@@ -2049,7 +2049,7 @@ local function EnsureAllScopeCatalog(provider, catalog)
     return true
 end
 
-local function CreateUserFromBuiltin(provider, catalog, builtinId, configurationMode)
+local function CreateUserFromBuiltin(provider, catalog, builtinId, configurationMode, recoverMissingAssignment)
     local builtin = provider.builtins[builtinId]
     if not builtin then return nil, "set_not_found" end
     configurationMode = NormalizeConfigurationMode(
@@ -2057,7 +2057,7 @@ local function CreateUserFromBuiltin(provider, catalog, builtinId, configuration
         configurationMode,
         SupportsConfigurationModes(provider)
     )
-    if CountItems(provider, catalog, configurationMode) >= provider.maxUserSets then
+    if not recoverMissingAssignment and CountItems(provider, catalog, configurationMode) >= provider.maxUserSets then
         return nil, "set_limit"
     end
 
@@ -4460,8 +4460,6 @@ function ConfigSets:ImportUserSet(providerId, value, metadata)
             false
         )
         if not configurationMode then return nil, "invalid_configuration_mode" end
-        local ensured, ensureCode, ensureDetail = EnsureEditableCatalog(provider)
-        if not ensured then return nil, ensureCode, ensureDetail end
     end
 
     local requestedName
@@ -4536,7 +4534,11 @@ function ConfigSets:ImportUserSet(providerId, value, metadata)
     end
 
     local catalog
-    catalog, code, detail = GetCatalog(provider, true)
+    if provider.editableUserSets then
+        catalog, code, detail = GetReadyEditableAssignmentCatalog(provider)
+    else
+        catalog, code, detail = GetCatalog(provider, true)
+    end
     if not catalog then return nil, code, detail end
     if CountItems(provider, catalog, configurationMode) >= provider.maxUserSets then
         return nil, "set_limit"

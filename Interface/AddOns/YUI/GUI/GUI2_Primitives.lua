@@ -5344,6 +5344,7 @@ local UI_ICON_NAMES = {
     background=true, grid=true, credits=true, tutorial=true, ["spell-alert"]=true,
     check=true, ["rotate-ccw"]=true, ["circle-slash"]=true, users=true, ["file-text"]=true, record=true,
     ["file-slash"]=true, ["grip-vertical"]=true, ["refresh-cw"]=true,
+    list=true, ["list-checks"]=true, globe=true, ["map-pin"]=true,
     ["raid-star"]=true, ["raid-circle"]=true, ["raid-diamond"]=true,
     ["raid-triangle"]=true, ["raid-moon"]=true, ["raid-square"]=true,
     ["raid-cross"]=true, ["raid-skull"]=true,
@@ -7713,13 +7714,31 @@ function GUI2:CloseDropdown(animated)
     return true
 end
 
-function GUI2:OpenDropdown(parent, options, onSelect, selectedValue, width, config)
+local NATIVE_DROPDOWN_BACKDROP = {
+    bgFile = "Interface\\FrameGeneral\\UI-Background-Rock",
+    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+    edgeSize = 12,
+    insets = { left = 3, right = 3, top = 3, bottom = 3 },
+}
+
+local function RefreshDropdownSurface(frame)
+    if frame.gui2Shadow then frame.gui2Shadow:SetShown(not frame.gui2NativeDropdown) end
+    if frame.gui2NativeDropdown then
+        frame:SetBackdrop(nil)
+        SetBorderTextureVisibility(frame, false)
+    else
+        GUI2:RefreshPrimitive(frame)
+    end
+end
+
+function GUI2:OpenDropdown(parent, options, onSelect, selectedValue, width, config, appearance)
     if not parent or not options then return end
+    local native = appearance == "native"
     local rowHeight = 28
     for _, option in ipairs(options) do
         if type(option.description) == "string" and option.description ~= "" then rowHeight = 46; break end
     end
-    local menuPadding = 2
+    local menuPadding = native and 7 or 2
     local checkColumnWidth = 18
     local checkSize = 6
     local checkInset = 6
@@ -7733,7 +7752,7 @@ function GUI2:OpenDropdown(parent, options, onSelect, selectedValue, width, conf
     local maxMenuHeight = 300
     local searchHeight = config and 38 or 0
     local needsScrollBar = (#options * rowHeight) > (maxMenuHeight - searchHeight - (menuPadding * 2))
-    local scrollRightInset = needsScrollBar and 16 or menuPadding
+    local scrollRightInset = needsScrollBar and (native and 20 or 16) or menuPadding
 
     local function HasOptionIcon(option)
         return type(option) == "table" and (option.iconData ~= nil or option.icon ~= nil or option.texture ~= nil or option.atlas ~= nil)
@@ -8010,6 +8029,17 @@ function GUI2:OpenDropdown(parent, options, onSelect, selectedValue, width, conf
     frame.gui2DropdownClosing = nil
     frame:EnableMouse(true)
     frame.anchor = parent
+    frame.gui2NativeDropdown = native
+    if native and not frame.nativeDropdownChrome then
+        local chrome = self:CreateFrame(frame, { template = "BackdropTemplate", allPoints = true, mouse = false })
+        chrome:SetFrameLevel(frame:GetFrameLevel())
+        chrome:SetBackdrop(NATIVE_DROPDOWN_BACKDROP)
+        chrome:SetBackdropColor(0.34, 0.27, 0.19, 1)
+        chrome:SetBackdropBorderColor(0.72, 0.59, 0.40, 1)
+        frame.nativeDropdownChrome = chrome
+        frame.RefreshTheme = RefreshDropdownSurface
+    end
+    if frame.nativeDropdownChrome then frame.nativeDropdownChrome:SetShown(native) end
     frame:SetParent(UIParent)
     local settings = YUI.Settings
     if settings and settings.SyncOwnedWindowScale then
@@ -8038,6 +8068,26 @@ function GUI2:OpenDropdown(parent, options, onSelect, selectedValue, width, conf
             row.separator:Show()
         else
             row.separator:Hide()
+        end
+    end
+
+    local function PaintRow(row, hovered, preview)
+        local selected = row.gui2Selected and not row.gui2DropdownDisabled
+        local active = not preview and (hovered or selected)
+        if native then
+            row.rowBg.gui2PaintKey = nil
+            row.rowBg:SetColorTexture(0.66, 0.46, 0.18, active and (hovered and 0.34 or 0.22) or 0)
+            row.text.gui2ColorKey = nil
+            if row.gui2DropdownDisabled then row.text:SetTextColor(0.62, 0.58, 0.51, 1)
+            elseif hovered or selected then row.text:SetTextColor(1, 0.86, 0.55, 1)
+            else row.text:SetTextColor(1, 0.94, 0.82, 1) end
+            row.selectedEdge:Hide()
+        else
+            self:SetTexturePaintKey(row.rowBg, active and (hovered and "color.control.hover" or "color.control.active") or "color.surface.popup")
+            self:SetTextColorKey(row.text, row.gui2DropdownDisabled and "color.text.disabled"
+                or (hovered or selected) and "color.text.accent" or "color.text.primary")
+            row.selectedEdge:SetShown(active)
+            if active then self:SetTexturePaintKey(row.selectedEdge, "color.border.accent") end
         end
     end
 
@@ -8141,7 +8191,9 @@ function GUI2:OpenDropdown(parent, options, onSelect, selectedValue, width, conf
         button:SetPoint("TOPRIGHT", 0, -height)
         button:SetHeight(rowHeight)
         button:SetWidth(contentWidth)
-        local isSelected = opt.checked == true or (selectedValue ~= nil and opt.value == selectedValue)
+        button.gui2DropdownDisabled = opt.disabled == true
+        button:SetEnabled(not button.gui2DropdownDisabled)
+        local isSelected = not button.gui2DropdownDisabled and (opt.checked == true or (selectedValue ~= nil and opt.value == selectedValue))
         button.gui2Selected = isSelected
         if button.gui2Selected then
             selectedIndex = rowIndex
@@ -8154,23 +8206,15 @@ function GUI2:OpenDropdown(parent, options, onSelect, selectedValue, width, conf
             button.text:SetPoint("LEFT", textLeft, 0)
             button.text:SetPoint("RIGHT", textRight, 0)
             button.text:SetWidth(math_max(button:GetWidth() - textLeft - 10 - actionWidth, 1))
-            button.text:SetFont(self:GetFont("font.family.body"), self:GetMetric("font.size.md", 13), "")
+            local nativeFont = native and _G.GameFontHighlight and _G.GameFontHighlight:GetFont()
+            button.text:SetFont(nativeFont or self:GetFont("font.family.body"),
+                native and 12 or self:GetMetric("font.size.md", 13), "")
             button.text:SetJustifyH("LEFT")
             button.text:SetWordWrap(false)
         end
-        if button.rowBg then
-            self:SetTexturePaintKey(button.rowBg, isSelected and "color.control.active" or "color.surface.popup")
-        end
-        if button.selectedEdge then
-            if isSelected then
-                button.selectedEdge:Show()
-                self:SetTexturePaintKey(button.selectedEdge, "color.border.accent")
-            else
-                button.selectedEdge:Hide()
-            end
-        end
         if button.separator then
-            button.separator:SetColorTexture(self:GetColor("color.border.subtle"))
+            if native then button.separator:SetColorTexture(0.73, 0.61, 0.43, 0.23)
+            else button.separator:SetColorTexture(self:GetColor("color.border.subtle")) end
             button.separator:ClearAllPoints()
             button.separator:SetPoint("BOTTOMLEFT", textLeft, 0)
             button.separator:SetPoint("BOTTOMRIGHT", -(8 + actionWidth), 0)
@@ -8198,8 +8242,10 @@ function GUI2:OpenDropdown(parent, options, onSelect, selectedValue, width, conf
         else
             button.check:Hide()
         end
-        self:SetTextColorKey(button.text, isSelected and "color.text.accent" or "color.text.primary")
-        if button.check then
+        if native then
+            button.check.gui2PaintKey = nil
+            button.check:SetColorTexture(0.96, 0.75, 0.37, 1)
+        else
             self:SetTexturePaintKey(button.check, "color.accent.primary")
         end
 
@@ -8211,33 +8257,24 @@ function GUI2:OpenDropdown(parent, options, onSelect, selectedValue, width, conf
             opt.render(button)
         end
         local isPreviewRow = SetDropdownPreviewState(button, button.gui2Selected and "selected" or "normal")
-        if isPreviewRow and button.rowBg then
-            self:SetTexturePaintKey(button.rowBg, "color.surface.popup")
-        end
+        PaintRow(button, false, isPreviewRow)
 
         button:SetScript("OnClick", function()
+            if button.gui2DropdownDisabled then return end
             GUI2:CloseDropdown(false)
             if opt.func then opt.func() end
             if onSelect then onSelect(opt.value, opt) end
         end)
         button:SetScript("OnEnter", function(self)
+            if self.gui2DropdownDisabled then return end
             if frame.hoveredOption and frame.hoveredOption.onLeave then frame.hoveredOption.onLeave(frame.hoveredRow) end
             frame.hoveredOption, frame.hoveredRow = opt, self
             if opt.onEnter then opt.onEnter(self) end
             local previewRow = SetDropdownPreviewState(self, "hover")
-            if self.rowBg and not previewRow then GUI2:SetTexturePaintKey(self.rowBg, "color.control.hover") end
-            if self.selectedEdge then
-                if previewRow then
-                    self.selectedEdge:Hide()
-                else
-                    self.selectedEdge:Show()
-                    GUI2:SetTexturePaintKey(self.selectedEdge, "color.border.accent")
-                end
-            end
+            PaintRow(self, true, previewRow)
             local previous = frame.buttons[rowIndex - 1]
             if previous and previous.separator then previous.separator:Hide() end
             if self.separator then self.separator:Hide() end
-            if self.text then GUI2:SetTextColorKey(self.text, "color.text.accent") end
         end)
         button:SetScript("OnLeave", function(self)
             if frame.hoveredRow == self then
@@ -8245,22 +8282,9 @@ function GUI2:OpenDropdown(parent, options, onSelect, selectedValue, width, conf
                 if opt.onLeave then opt.onLeave(self) end
             end
             local previewRow = SetDropdownPreviewState(self, self.gui2Selected and "selected" or "normal")
-            if self.rowBg then
-                GUI2:SetTexturePaintKey(self.rowBg, previewRow and "color.surface.popup" or (self.gui2Selected and "color.control.active" or "color.surface.popup"))
-            end
-            if self.selectedEdge then
-                if previewRow then
-                    self.selectedEdge:Hide()
-                elseif self.gui2Selected then
-                    self.selectedEdge:Show()
-                    GUI2:SetTexturePaintKey(self.selectedEdge, "color.border.accent")
-                else
-                    self.selectedEdge:Hide()
-                end
-            end
+            PaintRow(self, false, previewRow)
             UpdateDropdownSeparator(frame.buttons[rowIndex - 1], rowIndex - 1)
             UpdateDropdownSeparator(self, rowIndex)
-            if self.text then GUI2:SetTextColorKey(self.text, self.gui2Selected and "color.text.accent" or "color.text.primary") end
         end)
         button:SetScript("OnHide", function(self)
             if frame.hoveredRow == self then
@@ -8356,8 +8380,17 @@ function GUI2:OpenDropdown(parent, options, onSelect, selectedValue, width, conf
             frame.searchEmpty=self:CreateText(frame,'','font.size.md','color.text.secondary')
             frame.searchEmpty:SetPoint('TOPLEFT',12,-searchHeight-8)
         end
-        frame.searchBox:ClearAllPoints();frame.searchBox:SetPoint('TOPLEFT',8,-6)
-        frame.searchBox:SetWidth(dropdownWidth-16);frame.searchBox:Show()
+        local edit = frame.searchBox
+        if native and not edit.nativeDropdownChrome then
+            local chrome = self:CreateFrame(edit, { template = "InsetFrameTemplate", allPoints = true, mouse = false })
+            chrome:SetFrameLevel(math_max(edit:GetFrameLevel() - 1, 0))
+            edit.nativeDropdownChrome = chrome
+        end
+        if edit.nativeDropdownChrome then edit.nativeDropdownChrome:SetShown(native) end
+        edit.gui2Bg:SetShown(not native)
+        local searchInset = native and 11 or 8
+        edit:ClearAllPoints();edit:SetPoint('TOPLEFT',searchInset,-menuPadding-4)
+        edit:SetWidth(dropdownWidth-searchInset*2);edit:Show()
         frame.searchBox:SetValue('',true)
         for i,option in ipairs(options) do
             frame.buttons[i].searchText=tostring(option.text or option.value or ''):gsub('|c%x%x%x%x%x%x%x%x',''):gsub('|r',''):gsub('|T.-|t',''):gsub('|A.-|a',''):lower()
@@ -8393,7 +8426,7 @@ function GUI2:OpenDropdown(parent, options, onSelect, selectedValue, width, conf
         if frame.searchBox then frame.searchBox:ClearFocus();frame.searchBox:Hide();frame.searchEmpty:Hide() end
     end
 
-    self:RefreshPrimitive(frame)
+    RefreshDropdownSurface(frame)
     frame:Show()
     if config then frame.searchBox:SetFocus() end
     local scrollBar = GetScrollFrameScrollBar(frame.scrollFrame)

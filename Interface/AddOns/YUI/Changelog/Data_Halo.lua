@@ -1,6 +1,21 @@
 -- Generated from Docs/Products/YUI_YHUD/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("yhud", {
+-- YUI-Notes-Record: halo-123|mainline|5987325fe63a4eb92b67fe95bf8e00739b3f3987148969d00a9f3d9b2790e769
+-- YUI-Notes-Record: halo-123|forever|6435cf8d60c98d6533b6e0c9191ea722936259bd84379696762b6d0597900e54
+    {
+        version = "halo-123",
+        date = "2026-11-29",
+        clients = { "Retail", "Forever" },
+        content = {
+            zhCN = {
+                "更新共享组件，兼容新版 YUI 和 Flare 动作条。",
+            },
+            enUS = {
+                "Updated shared components for compatibility with the new YUI and Flare releases.",
+            },
+        },
+    },
 -- YUI-Notes-Record: halo-122|mainline|d93d9b1c7e5708ac041cace93b7b08a7b038970603434e4565fa583a7a4b10bf
     {
         version = "halo-122",
@@ -255,54 +270,6 @@ CL:Register("yhud", {
                 "Fixed errors when first opening resource settings and incomplete resource lists.",
                 "Resource previews now return to the current character after leaving resource group editing.",
                 "Fixed localization of default group names in font settings.",
-            },
-        },
-    },
--- YUI-Notes-Record: halo-113|mainline|7a595301b105b5abaf214d67743ce8bd2165dd2c6af40845f3033daa6c23f1a4
-    {
-        version = "halo-113",
-        date = "2026-10-31",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "新增资源管理，可添加冷却、充能和光环等自定义资源，支持跨专精启停及形态复制。",
-                "资源条支持竖向排列、同行等分和几何／原生资源点，新增分组阴影。",
-                "新增菱形、棱光与墨影图标外观，支持 Masque 皮肤及斜向排列。",
-                "驭龙术新增技能冷却显示样式与倒计时设置。",
-                "平衡德鲁伊新增日蚀、月蚀资源预设。",
-                "声音提醒列表支持跨类型与专精搜索。",
-                "修复资源条倒计时、反向填充和设计拖动异常，改善 ElvUI 按压反馈兼容。",
-            },
-            enUS = {
-                "Added resource management for custom cooldown, charge, and aura resources, with cross-specialization toggles and form copying.",
-                "Added vertical resource bars, equal-width rows, geometric or native resource points, and group shadows.",
-                "Added Diamond, Contour, and Shade icon appearances, Masque skin support, and diagonal layouts.",
-                "Added Skyriding ability cooldown styles and countdown settings.",
-                "Added Solar Eclipse and Lunar Eclipse resource presets for Balance Druids.",
-                "Sound alert searches now span alert types and specializations.",
-                "Fixed resource countdowns, reverse fills, and designer dragging; improved ElvUI press-feedback compatibility.",
-            },
-        },
-    },
--- YUI-Notes-Record: halo-113|forever|900a9611b1109eded5caf3d1e77b20fffb591379fc2c1a5d7b485b2f2ba09109
-    {
-        version = "halo-113",
-        date = "2026-10-31",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "新增资源管理，可添加冷却、充能和光环等自定义资源，支持跨专精启停及形态复制。",
-                "资源条支持竖向排列、同行等分和几何／原生资源点，新增分组阴影。",
-                "新增菱形、棱光与墨影图标外观，支持 Masque 皮肤及斜向排列。",
-                "声音提醒列表支持跨类型与专精搜索。",
-                "修复资源条倒计时、反向填充和设计拖动异常，改善 ElvUI 按压反馈兼容。",
-            },
-            enUS = {
-                "Added resource management for custom cooldown, charge, and aura resources, with cross-specialization toggles and form copying.",
-                "Added vertical resource bars, equal-width rows, geometric or native resource points, and group shadows.",
-                "Added Diamond, Contour, and Shade icon appearances, Masque skin support, and diagonal layouts.",
-                "Sound alert searches now span alert types and specializations.",
-                "Fixed resource countdowns, reverse fills, and designer dragging; improved ElvUI press-feedback compatibility.",
             },
         },
     },

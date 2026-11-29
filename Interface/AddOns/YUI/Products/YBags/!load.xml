@@ -2,6 +2,7 @@
     <Script file="Locales.lua"/>
     <Script file="GuildServicesLocale.lua"/>
     <Script file="Bootstrap.lua"/>
+    <Script file="Badges.lua"/>
     <Script file="Config.lua"/>
     <Script file="Classification.lua"/>
     <Script file="Stats.lua"/>
@@ -23,5 +24,7 @@
     <Script file="GuildServices.lua"/>
     <Script file="Sync.lua"/>
     <Script file="Runtime.lua"/>
+    <Script file="BadgeSettings.lua"/>
+    <Script file="CategorySettings.lua"/>
     <Script file="Settings.lua"/>
 </Ui>

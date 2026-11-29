@@ -189,6 +189,8 @@ YUI.Locale:Register("MailAssistant", "zhTW", {
     ["log.status.sent"] = "已寄出",
     ["log.no_subject"] = "（無主旨）",
     ["log.party"] = "對方",
+    ["log.party_menu_hint"] = "右鍵開啟聯絡人選單",
+    ["log.copy_name"] = "複製暱稱",
     ["log.character"] = "角色",
     ["log.gold"] = "金幣",
     ["log.cod.requested"] = "付款取信金額",

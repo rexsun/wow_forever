@@ -35,3 +35,7 @@ raid-moon: Moon
 raid-square: Square
 raid-cross: X
 raid-skull: Skull
+list: List
+list-checks: ListChecks
+globe: Globe
+map-pin: MapPin

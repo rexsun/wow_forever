@@ -74,6 +74,7 @@
     <Include file="Products\YMap\!load_Forever.xml"/>
     <Include file="Products\YChat\Locales\!load.xml"/>
     <Include file="Products\YChat\!load_Mainline.xml"/>
+    <Include file="Products\YQuestTracker\!load.xml"/>
     <Include file="Products\YHUD\Locales\!load.xml"/>
     <Include file="Products\YHUD\!load_Forever.xml"/>
     <Include file="Products\YBags\!load.xml"/>

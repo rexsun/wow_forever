@@ -22,6 +22,11 @@ local function RecentChange(changes,item,delta)
     if delta<0 then change.removed=(change.removed or 0)-delta end
     return change
 end
+local function PreviousArrival(change,item,cursor)
+    local previous=item.guid and change.departed and change.departed[item.guid]
+    if not previous and cursor and item.guid==cursor.guid and item.itemID==cursor.itemID then return cursor end
+    return previous
+end
 function Model:UpdateRecent(changes,allowNew,trackCombatLoot)
     -- Use the native new marker and matched GUIDs first. Net gain is the
     -- fallback bound when a newly marked slot could come from an old pile.
@@ -29,15 +34,22 @@ function Model:UpdateRecent(changes,allowNew,trackCombatLoot)
     local cursor=self.recentCursor
     for _,change in pairs(changes) do
         if change.arrivals then
-            local remaining=change.delta
+            local remaining=change.delta-(change.baselineGrowth or 0)
+            if change.hasBaseline then
+                -- Preserve paired moves, but old pickups cannot fund new marks in another bag.
+                for _,arrival in ipairs(change.arrivals) do
+                    if arrival.baseline and not PreviousArrival(change,arrival.item,cursor) then
+                        remaining=remaining-arrival.item.count
+                    end
+                end
+            end
             local combatGain=trackCombatLoot and remaining-(change.grown or 0)
             for _,arrival in ipairs(change.arrivals) do
                 local item=arrival.item
-                local previous=item.guid and change.departed and change.departed[item.guid]
-                if not previous and cursor and item.guid==cursor.guid and item.itemID==cursor.itemID then previous=cursor end
+                local previous=PreviousArrival(change,item,cursor)
                 if previous then
                     item.new=previous.new
-                elseif allowNew and arrival.signal then
+                elseif allowNew and not arrival.baseline and arrival.signal then
                     local removed=change.removed or 0
                     -- A new GUID with a larger stack than all observed losses
                     -- cannot have come entirely from those carried stacks.
@@ -55,7 +67,7 @@ function Model:UpdateRecent(changes,allowNew,trackCombatLoot)
                 end
                 -- Scripted loot can lack a native new-item marker. Require
                 -- a carried gain that cannot be explained by moving a stack.
-                if trackCombatLoot and allowNew and not previous and (item.new or
+                if trackCombatLoot and allowNew and not previous and not arrival.baseline and (item.new or
                     combatGain>=item.count and (item.guid or item.count>(change.removed or 0))) then
                     combatGain=combatGain-item.count
                     self.combatArrivals=self.combatArrivals or setmetatable({}, {__mode="k"})
@@ -67,7 +79,7 @@ function Model:UpdateRecent(changes,allowNew,trackCombatLoot)
     if cursor and not YUI.API.Bags.CursorBusy() then self.recentCursor=nil end
     return changed
 end
-function Model:ApplyBag(id, incoming, capacity, family, isInitial, kind, recentChanges, space, selectedSlots, changedSlots, trackCombatLoot)
+function Model:ApplyBag(id, incoming, capacity, family, isInitial, kind, recentChanges, space, selectedSlots, changedSlots, trackCombatLoot, recentBaseline, trackPlacementLoot)
     local bag = self.bags[id]
     local structural, changed, occupiedDelta = false, false, 0
     local chargeSlotsChanged=false
@@ -79,15 +91,21 @@ function Model:ApplyBag(id, incoming, capacity, family, isInitial, kind, recentC
     local trackSort=YUI.IsForever and bag.kind=="bags" and space~="keyring"
     local sortChanged=trackSort and structural
     local trackRecent=recentChanges and not isInitial and bag.kind=="bags"
+    local trackBaseline=trackRecent and recentBaseline
+    trackPlacementLoot=trackPlacementLoot and bag.kind=="bags" and space~="keyring"
     for index = 1, selectedSlots and #selectedSlots or math.max(capacity, bag.previousCapacity or 0) do
         local slot = selectedSlots and selectedSlots[index] or index
         local old, value = bag.slots[slot], incoming[slot]
+        local baseline=trackBaseline and (trackBaseline==true or trackBaseline[slot])
         local same = old and value and old.itemID == value.itemID and old.link == value.link and (not old.guid or not value.guid or old.guid==value.guid)
         if same then
             if trackRecent and old.count~=value.count then
                 local delta=value.count-old.count
                 local change=RecentChange(recentChanges,value,delta)
-                if delta>0 then change.grown=(change.grown or 0)+delta end
+                if delta>0 then
+                    if baseline then change.baselineGrowth=(change.baselineGrowth or 0)+delta
+                    else change.grown=(change.grown or 0)+delta end
+                end
             end
             -- Keep identity stable for existing views, but distinguish a
             -- remembered GUID from one actually observed in this slot read.
@@ -101,7 +119,8 @@ function Model:ApplyBag(id, incoming, capacity, family, isInitial, kind, recentC
                 or old.maxCharges~=value.maxCharges or old.chargeConsumable~=value.chargeConsumable or old.chargeSpellID~=value.chargeSpellID
             local loadedChanged=old.loaded~=value.loaded
             for _, key in ipairs(metadata) do if old[key] ~= value[key] then identityChanged = true; break end end
-            if old.count ~= value.count or old.locked ~= value.locked or old.bound ~= value.bound or old.questVisual ~= value.questVisual
+            if old.count ~= value.count or old.locked ~= value.locked or old.bound ~= value.bound
+                or old.questVisual ~= value.questVisual or old.isReadable ~= value.isReadable
                 or identityChanged or groupingChanged or loadedChanged then
                 if trackSort and not sortChanged then
                     sortChanged=old.count~=value.count or old.locked~=value.locked or groupingChanged or loadedChanged
@@ -109,14 +128,16 @@ function Model:ApplyBag(id, incoming, capacity, family, isInitial, kind, recentC
                         or old.classID~=value.classID or old.equipLoc~=value.equipLoc or old.quality~=value.quality
                 end
                 if old.chargeSpellID~=value.chargeSpellID then chargeSlotsChanged=true end
-                local boeChanged=YUI.IsForever and bindingChanged
+                local boeChanged=bindingChanged and (YUI.IsForever or self.compiled and self.compiled.usesBinding)
                     and B.Classification:IsUnboundEquipment(old)~=B.Classification:IsUnboundEquipment(value)
                 Total(old, -1)
                 local uid, wasNew, revision, guid = old.uid, old.new, old.revision, old.guid
+                local lootForPlacement=old.lootForPlacement
                 local section, group, groupOrder = old.section, old.group, old.groupOrder
                 for key in pairs(old) do old[key] = nil end
                 for key, field in pairs(value) do old[key] = field end
                 old.uid, old.new, old.revision = uid, wasNew, revision + 1
+                old.lootForPlacement=lootForPlacement
                 old.guid=old.guid or guid
                 old.bag, old.slot, old.key = id, slot, tostring(id) .. ":" .. slot
                 old.space=bag.space
@@ -140,9 +161,10 @@ function Model:ApplyBag(id, incoming, capacity, family, isInitial, kind, recentC
                 end
                 if value then
                     local change=RecentChange(recentChanges,value,value.count)
-                    if value.new or value.guid or trackCombatLoot then
+                    if value.new or value.guid or trackCombatLoot or baseline then
                         change.arrivals=change.arrivals or {}
-                        change.arrivals[#change.arrivals+1]={item=value,signal=value.new==true}
+                        change.arrivals[#change.arrivals+1]={item=value,signal=value.new==true,baseline=baseline or nil}
+                        if baseline then change.hasBaseline=true end
                     end
                 end
             end
@@ -156,6 +178,8 @@ function Model:ApplyBag(id, incoming, capacity, family, isInitial, kind, recentC
                 value.bag, value.slot, value.key = id, slot, tostring(id) .. ":" .. slot
                 value.space=bag.space
                 value.uid, value.revision = value.key .. ":" .. self.serial, 1
+                -- Retention uses the native signal even when Recent classification is disabled.
+                if trackPlacementLoot and value.new then value.lootForPlacement=true end
                 value.new = false
                 self.byUID[value.uid] = value
                 Total(value, 1)
@@ -169,8 +193,24 @@ function Model:ApplyBag(id, incoming, capacity, family, isInitial, kind, recentC
     if changed or structural then self.revision = self.revision + 1 end
     return structural, changed, occupiedDelta, chargeSlotsChanged, sortChanged
 end
+function Model:ClearRecentState(reclassifying)
+    local changed=self.combatArrivals~=nil
+    self.recentCursor,self.combatArrivals=nil,nil
+    for _,item in pairs(self.byUID) do
+        if item.new then
+            item.new=false
+            if item.section=="recent" then item.lootForPlacement=true end
+            item.revision=item.revision+1
+            if not reclassifying and item.section=="recent" then self:Tag(item) end
+            changed=true
+        end
+    end
+    if changed then self.revision=self.revision+1 end
+end
 function Model:Reclassify()
-    self.compiled = B.Classification:Compile(B:GetConfig().rules)
+    local config=B:GetConfig()
+    if config.showRecentItems==false then self:ClearRecentState(true) end
+    self.compiled = B.Classification:Compile(config.rules)
     for _, item in pairs(self.byUID) do self:Tag(item) end
 end
 function Model:List(ids)

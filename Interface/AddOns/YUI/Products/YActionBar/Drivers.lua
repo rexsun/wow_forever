@@ -178,12 +178,15 @@ function Drivers:ClearFrame(frame)
             self.mainPagingDrivers[frame] = nil
             self.mainPagingAuraPages[frame] = nil
             if self.mainPagingPolicies then self.mainPagingPolicies[frame] = nil end
-            for index = 1, 12 do
-                local button = frame:GetFrameRef("button" .. index)
-                if button and button:GetAttribute("yab-form-page-fallback") then
-                    button:SetAttribute("yab-form-page-fallback", nil)
+            -- GetFrameRef is only available on the restricted frame handle.
+            frame:Execute([[
+                for index = 1, 12 do
+                    local button = self:GetFrameRef("button" .. index)
+                    if button and button:GetAttribute("yab-form-page-fallback") then
+                        button:SetAttribute("yab-form-page-fallback", nil)
+                    end
                 end
-            end
+            ]])
         end
         if attrs and UnregisterStateDriver then
             for attr in pairs(attrs) do

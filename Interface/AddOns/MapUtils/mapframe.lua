@@ -1370,7 +1370,7 @@ local SmoothZoom = {
 	checkInterval = 0.1,
 	lastCheck = 0,
 	speed = 13,
-	snapLog = 0.002,
+	snapLog = 0.008,
 	settleEpsilon = 0.0005,
 	centerDuration = 0.6,
 	pinZoomRange = 150,
@@ -1807,14 +1807,10 @@ function SmoothZoom.SetView(container, scale, x, y, targetScale, targetX, target
 		local childW, childH = container.Child:GetSize()
 		local viewW, viewH = container:GetSize()
 		SmoothZoom.ApplyCView(container, scale, x, y, childW, childH, viewW, viewH)
-		SmoothZoom.view = {
-			["mapID"] = container.mapID,
-			["scale"] = scale,
-			["x"] = x,
-			["y"] = y,
-			["width"] = viewW,
-			["height"] = viewH,
-		}
+		local view = SmoothZoom.viewStore or {}
+		SmoothZoom.viewStore = view
+		view.mapID, view.scale, view.x, view.y, view.width, view.height = container.mapID, scale, x, y, viewW, viewH
+		SmoothZoom.view = view
 		if MapUtils.RescaleCanvasPins ~= nil then MapUtils:RescaleCanvasPins() end
 		if SmoothZoom.viewMapID ~= container.mapID then
 			SmoothZoom.viewMapID = container.mapID
@@ -2787,13 +2783,36 @@ end
 function CombatPins.Sweep()
 	CombatPins.sweepSoon = false
 	if CombatPins.IsGamepad() then return end
+	local queue = {}
 	for _, value in pairs(_G) do
-		CombatPins.Point(value)
+		if type(value) == "table" then queue[#queue + 1] = value end
 	end
 
 	for _, pool in pairs(frame.pinPools or {}) do
 		CombatPins.PointPool(pool)
 	end
+
+	CombatPins.queue, CombatPins.queueIndex = queue, 1
+	CombatPins.Step()
+end
+
+function CombatPins.Step()
+	local queue = CombatPins.queue
+	if queue == nil then return end
+	local first = CombatPins.queueIndex or 1
+	local last = math.min(#queue, first + 1999)
+	for i = first, last do
+		CombatPins.Point(queue[i])
+	end
+
+	if last >= #queue then
+		CombatPins.queue, CombatPins.queueIndex = nil, nil
+
+		return
+	end
+
+	CombatPins.queueIndex = last + 1
+	C_Timer.After(0, CombatPins.Step)
 end
 
 function CombatPins.Flush()

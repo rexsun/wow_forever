@@ -321,15 +321,34 @@ local function FontMedia()
     return media and media:HashTable("font") or {}
 end
 local function FontKey(path)
-    local options = Style.editor and Style.editor.target and Style.editor.target.fontOptions
+    local target = Style.editor and Style.editor.target
+    local options = target and target.fontOptions
     options = type(options) == "function" and options() or options
+    local themeOption
     for _, option in ipairs(options or {}) do
-        if option.fontPath == path then return option.value end
+        if option.value == "__theme" then themeOption = option
+        elseif option.fontPath == path then return option.value end
     end
-    for name, fontPath in pairs(FontMedia()) do
-        if fontPath == path then return name end
+    local saved = target and target.readStoredFont and target.readStoredFont()
+    local matchesTheme = themeOption and GUI.Form:FontPathsEqual(themeOption.fontPath, path)
+    if matchesTheme and (saved == nil or saved == "__theme") then return themeOption.value end
+    local fonts = FontMedia()
+    if saved and path and fonts[saved] == path then return saved end
+    local defaultLabel = matchesTheme and L["font.builtin.default"]
+    if defaultLabel == "font.builtin.default" then defaultLabel = nil end
+    local defaultName
+    for name, fontPath in pairs(fonts) do
+        if fontPath == path then
+            if not matchesTheme then return name end
+            local label = YUI.Locale.GetFontDisplayName and YUI.Locale:GetFontDisplayName(name) or name
+            if name == "default" or label == (defaultLabel or "Default") then
+                defaultName = name
+            else
+                return name
+            end
+        end
     end
-    return path
+    return defaultName or path
 end
 local function BindPosition(editor)
     if not (editor.target and editor.target.position) then return end
@@ -1147,11 +1166,12 @@ local function CreateCopyWindow()
 end
 function Style:OpenCopy(source)
     if not source or not source.group.current() then return end
+    local catalog
+    catalog, source = self:CaptureForCopy(source.key)
+    if not source or not source.group.current() then return end
     self.copyWindow = self.copyWindow or CreateCopyWindow()
     local window = self.copyWindow
-    window.catalog = self:Capture()
-    source = self:Find(window.catalog, source.key)
-    if not source or not source.group.current() then return end
+    window.catalog = catalog
     window.source = source
     window.sourceLabel:SetText(string.format(T("copy_source"), source.label))
     window.sourceBefore, window.values = source.group.snapshot(source.id), self.Copy(source.read())

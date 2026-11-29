@@ -249,26 +249,35 @@ local function GetCurrentCharacter()
     return nil
 end
 
-function System.GetAddOnEnabledState(nameOrIndex)
+local function IsCharacterGUID(character)
+    if type(_G.issecretvalue) == "function" and _G.issecretvalue(character) then return false end
+    return type(character) == "string" and character ~= ""
+end
+
+local function ReadNativeAddOnEnabledState(api, nameOrIndex, character)
+    local ok, state = pcall(api.GetAddOnEnableState, nameOrIndex, character)
+    if not ok then return nil, "API_ERROR" end
+    if type(_G.issecretvalue) == "function" and _G.issecretvalue(state) then return nil, "INVALID_RESULT" end
+    if type(state) ~= "number" then return nil, "INVALID_RESULT" end
+    local disabledState = Enum and Enum.AddOnEnableState and Enum.AddOnEnableState.None or 0
+    if type(disabledState) ~= "number" then disabledState = 0 end
+    return state > disabledState
+end
+
+function System.GetAddOnEnabledState(nameOrIndex, requireCurrentCharacter)
     if nameOrIndex == nil then
         return nil, "INVALID_ADDON"
     end
 
     if C_AddOns and type(C_AddOns.GetAddOnEnableState) == "function" then
-        local ok, state = pcall(C_AddOns.GetAddOnEnableState, nameOrIndex, GetCurrentCharacter())
-        if not ok then
-            return nil, "API_ERROR"
+        local character = GetCurrentCharacter()
+        if requireCurrentCharacter and not IsCharacterGUID(character) then
+            return nil, "CHARACTER_UNAVAILABLE"
         end
-        if type(state) ~= "number" then
-            return nil, "INVALID_RESULT"
-        end
-        local disabledState = Enum and Enum.AddOnEnableState and Enum.AddOnEnableState.None or 0
-        if type(disabledState) ~= "number" then
-            disabledState = 0
-        end
-        return state > disabledState
+        return ReadNativeAddOnEnabledState(C_AddOns, nameOrIndex, character)
     end
 
+    if requireCurrentCharacter then return nil, "MISSING_API" end
     if type(GetAddOnInfo) == "function" then
         local ok, _, _, _, enabled = pcall(GetAddOnInfo, nameOrIndex)
         if not ok then
@@ -831,13 +840,12 @@ end
 -- Cold-path addon administration. Never use the native all-character default.
 function System.SetCurrentCharacterAddOnEnabled(name, enabled)
     local character = GetCurrentCharacter()
-    if type(_G.issecretvalue) == "function" and _G.issecretvalue(character) then return false end
-    if type(character) ~= "string" or character == "" or type(name) ~= "string" or type(enabled) ~= "boolean" then return false end
+    if not IsCharacterGUID(character) or type(name) ~= "string" or type(enabled) ~= "boolean" then return false end
     local api = _G.C_AddOns
-    local setter = api and (enabled and api.EnableAddOn or api.DisableAddOn)
-    if type(setter) ~= "function" then return false end
+    local setter = api and api[enabled and "EnableAddOn" or "DisableAddOn"]
+    if type(setter) ~= "function" or type(api.GetAddOnEnableState) ~= "function" then return false end
     local ok = pcall(setter, name, character)
-    return ok and System.GetAddOnEnabledState(name) == enabled
+    return ok and ReadNativeAddOnEnabledState(api, name, character) == enabled
 end
 
 function System.GetRequiredAddOnDependencies(name)

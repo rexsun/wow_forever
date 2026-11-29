@@ -462,7 +462,7 @@ function QG.GetAvailableCache()
 
 	key = key .. (QG.showPvP and "1" or "0") .. (QG.showCloth and "1" or "0") .. (player.showLowLevel and "1" or "0") .. ":" .. (QG.questieMask or -1)
 	local now = GetTime()
-	if QG.available == nil or QG.stale or QG.availableKey ~= key or now - (QG.availableTime or 0) > 30 then
+	if QG.available == nil or QG.stale or QG.availableKey ~= key or now - (QG.availableTime or 0) > QG.availableMaxAge then
 		if QG.available == nil then
 			QG.CountCacheReason("first")
 		elseif QG.stale then
@@ -470,7 +470,7 @@ function QG.GetAvailableCache()
 		elseif QG.availableKey ~= key then
 			QG.CountCacheReason("player or quest log")
 		else
-			QG.CountCacheReason("older than 30 s")
+			QG.CountCacheReason("older than " .. QG.availableMaxAge .. " s")
 		end
 
 		QG.available = {}
@@ -996,19 +996,32 @@ function QG.HidePins()
 	layoutKey = nil
 end
 
+QG.clusterPool = {}
 function QG.BuildClusters(width, height, limit)
-	wipe(clusters)
+	local pool = QG.clusterPool
+	for i = #clusters, 1, -1 do
+		pool[#pool + 1] = clusters[i]
+		clusters[i] = nil
+	end
+
 	wipe(cells)
 	for _, spot in ipairs(spots) do
 		local key = math.floor(spot.x * width / limit) * 100000 + math.floor(spot.y * height / limit)
 		local cluster = cells[key]
 		if cluster == nil then
-			cluster = {
-				["x"] = 0,
-				["y"] = 0,
-				["count"] = 0,
-				["spots"] = {}
-			}
+			cluster = pool[#pool]
+			if cluster ~= nil then
+				pool[#pool] = nil
+				cluster.x, cluster.y, cluster.count = 0, 0, 0
+				wipe(cluster.spots)
+			else
+				cluster = {
+					["x"] = 0,
+					["y"] = 0,
+					["count"] = 0,
+					["spots"] = {}
+				}
+			end
 
 			cells[key] = cluster
 			tinsert(clusters, cluster)
@@ -1041,6 +1054,7 @@ function QG.BuildClusters(width, height, limit)
 					end
 
 					table.remove(clusters, j)
+					pool[#pool + 1] = b
 					merged = true
 				else
 					j = j + 1
@@ -1120,7 +1134,8 @@ function QG.Layout(canvas)
 	end
 end
 
-QG.collectMaxAge = 30
+QG.collectMaxAge = 600
+QG.availableMaxAge = 600
 function QG.GetLogSignature()
 	QG.ReadLog()
 	local logCount, logSum, doneCount, doneSum, nativeCount, nativeSum = 0, 0, 0, 0, 0, 0
@@ -1175,6 +1190,76 @@ function QG.Update()
 	QG.UpdateStyles()
 end
 
+QG.warm = {budget = 2, delay = 1}
+function QG.ScheduleWarm()
+	local warm = QG.warm
+	if warm.pending then return end
+	warm.pending = true
+	C_Timer.After(
+		warm.delay,
+		function()
+			warm.pending = false
+			QG.StartWarm()
+		end
+	)
+end
+
+function QG.StartWarm()
+	if WorldMapFrame:IsShown() or InCombatLockdown() then return end
+	local mapID = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player") or WorldMapFrame:GetMapID()
+	if mapID == nil or not QG.IsShownOnMap(mapID) or not QG.showStarts then return end
+	local questieMask = QG.GetQuestieMask(QG.GetQuestieProfile())
+	if questieMask ~= QG.questieMask then
+		QG.questieMask = questieMask
+		QG.collectSignature = nil
+	end
+
+	QG.ReadPlayer()
+	QG.ReadLog()
+	QG.ReadSkills()
+	local list = {}
+	for _, source in ipairs(QG.GetSources(mapID)) do
+		for _, giver in ipairs(GIVERS[source[1]] or {}) do
+			tinsert(list, giver)
+		end
+	end
+
+	local warm = QG.warm
+	warm.list, warm.index, warm.available = list, 0, QG.GetAvailableCache()
+	QG.StepWarm()
+end
+
+function QG.StepWarm()
+	local warm = QG.warm
+	if warm.list == nil then return end
+	if WorldMapFrame:IsShown() or warm.available ~= QG.available then
+		warm.list = nil
+
+		return
+	end
+
+	local start = debugprofilestop()
+	repeat
+		warm.index = warm.index + 1
+		local giver = warm.list[warm.index]
+		if giver == nil then
+			warm.list = nil
+
+			return
+		end
+
+		for _, questID in ipairs(giver[3]) do
+			local key = questID * 4 + (giver[4] or 0)
+			if warm.available[key] == nil then
+				local quest = INFO[questID]
+				warm.available[key] = quest ~= nil and QG.IsAvailable(questID, quest, giver[4])
+			end
+		end
+	until debugprofilestop() - start >= warm.budget
+	C_Timer.After(0, QG.StepWarm)
+end
+
+C_Timer.After(10, function() QG.ScheduleWarm() end)
 if MapUtils.CanvasPinUpdaters ~= nil then tinsert(MapUtils.CanvasPinUpdaters, QG.Update) end
 function MapUtils:RefreshQuestGivers()
 	dirty = true
@@ -1190,11 +1275,13 @@ updater:RegisterEvent("MINIMAP_UPDATE_TRACKING")
 updater:RegisterEvent("SKILL_LINES_CHANGED")
 updater:RegisterEvent("UPDATE_FACTION")
 updater:RegisterEvent("MODIFIER_STATE_CHANGED")
+pcall(updater.RegisterEvent, updater, "LEARNED_SPELL_IN_TAB")
 updater:SetScript(
 	"OnEvent",
 	function(_, event)
 		if event == "QUEST_LOG_UPDATE" then
 			dirty = true
+			QG.ScheduleWarm()
 
 			return
 		end
@@ -1203,6 +1290,7 @@ updater:SetScript(
 			dirty = true
 			QG.stale = true
 			QG.staleBy = event
+			QG.ScheduleWarm()
 
 			return
 		end

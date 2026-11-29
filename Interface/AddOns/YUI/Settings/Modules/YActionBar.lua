@@ -29,9 +29,7 @@ local TEXT_OFFSET_MAX = 16
 local SETTINGS_BODY_FIXED_HEIGHT = 250
 local SETTINGS_TAB_HEIGHT = 30
 local SELECTOR_DOT_SIZE = 8
-local HEADER_KEYBIND_WIDTH = 120
 local HEADER_CONFIG_SET_WIDTH = 92
-local HEADER_CONTROL_GAP = 8
 local HEADER_CONTROL_HEIGHT = 26
 local TEXT_ROW_CHECKBOX_WIDTH = 180
 local TEXT_ROW_GEAR_GAP = 10
@@ -150,6 +148,8 @@ end
 local SETTING_FIELDS = {
     "enabled",
     "visibility",
+    "keepVisibleOnCooldown",
+    "keepVisibleInInstance",
     "hideEmptySlots",
     "hideSkyriding",
     "buttons",
@@ -168,6 +168,10 @@ local SETTING_FIELDS = {
     "travelTextOffsetX", "travelTextOffsetY",
     "teamClassIconOffsetX", "teamClassIconOffsetY",
     "flyoutDirection",
+    "itemBarDisabled",
+    "showExperienceFoodBadge",
+    "redLimit",
+    "blueLimit",
     "showQuestItems",
     "showCampTools",
     "iconZoom",
@@ -229,6 +233,10 @@ DEFAULT_SETTING_CAPABILITIES.teamClassIconOffsetX,DEFAULT_SETTING_CAPABILITIES.t
 DEFAULT_SETTING_CAPABILITIES.travelTextOffsetX, DEFAULT_SETTING_CAPABILITIES.travelTextOffsetY = false, false
 DEFAULT_SETTING_CAPABILITIES.aspectOrder = false
 DEFAULT_SETTING_CAPABILITIES.flyoutDirection = false
+DEFAULT_SETTING_CAPABILITIES.itemBarDisabled = false
+DEFAULT_SETTING_CAPABILITIES.showExperienceFoodBadge = false
+DEFAULT_SETTING_CAPABILITIES.redLimit = false
+DEFAULT_SETTING_CAPABILITIES.blueLimit = false
 DEFAULT_SETTING_CAPABILITIES.showQuestItems = false
 DEFAULT_SETTING_CAPABILITIES.showCampTools = false
 
@@ -448,12 +456,18 @@ for _, id in ipairs({ "extraAction", "zoneAbility" }) do
     SpecialSettings.retailCapabilities[id].chargeRecoveryDisplay = true
 end
 
+function SpecialSettings:IsItemBar(barId)
+    local yab = YUI.YActionBar
+    local specialBars = yab and yab.SpecialBars
+    return specialBars and specialBars.IsItemBar and specialBars:IsItemBar(barId) or false
+end
+
 local function GetSettingCapabilities(barId)
     if barId == "pet" then
         BAR_SETTING_CAPABILITIES.pet.hideEmptySlots = HasClientCapability("petEmptySlots")
     end
     local yab = YUI.YActionBar
-    if barId == "questItems" or barId == "aspects" or barId == "totems" or barId == "classTools"
+    if SpecialSettings:IsItemBar(barId) or barId == "questItems" or barId == "aspects" or barId == "totems" or barId == "classTools"
         or (yab and yab.ClassTools and yab.ClassTools:IsClassBar(barId)) then
         local rule = yab and yab.SpecialBars and yab.SpecialBars:GetRule(barId)
         return rule and rule.capabilities or {}
@@ -486,12 +500,22 @@ SpecialSettings.textTypeSettingKeys = {
 
 function SpecialSettings:IsTextTypeSupported(barId, textType)
     if textType == "professionQuality" and not HasClientCapability("professionQuality") then return false end
+    local textStyle = YUI.YActionBar and YUI.YActionBar.TextStyle
+    if (textType == "hotkey" or textType == "count" or textType == "cooldown")
+        and textStyle and textStyle.IsSpecialBuiltinEnabled
+        and not textStyle:IsSpecialBuiltinEnabled(barId, textType) then return false end
     local key = self.textTypeSettingKeys[textType]
     return key ~= nil and IsSettingSupported(barId, key)
 end
 
+function SpecialSettings:GetRegisteredTexts(barId)
+    local textStyle = YUI.YActionBar and YUI.YActionBar.TextStyle
+    return textStyle and textStyle.GetSpecialTexts and textStyle:GetSpecialTexts(barId)
+end
+
 function SpecialSettings:IsTextSettingsSupported(barId)
-    return self:IsTextTypeSupported(barId, "hotkey")
+    local registered = self:GetRegisteredTexts(barId)
+    return (registered and #registered > 0) or self:IsTextTypeSupported(barId, "hotkey")
         or self:IsTextTypeSupported(barId, "count")
         or self:IsTextTypeSupported(barId, "macro")
         or self:IsTextTypeSupported(barId, "cooldown")
@@ -503,6 +527,9 @@ function SpecialSettings:ShouldCopyPreviewTextGeometry(options)
 end
 
 function SpecialSettings:IsSettingsGroupSupported(barId, groupId)
+    if groupId == "items" then
+        return HasClientCapability("itemBars") and self:IsItemBar(barId)
+    end
     if groupId == "class" then
         local yab = YUI.YActionBar
         return yab and yab.ClassTools and (barId == "classTools" or yab.ClassTools:IsClassBar(barId)) or false
@@ -533,6 +560,8 @@ local SPECIAL_BUTTON_WIDTHS = {
     vehicleExit = 96,
     specialActionsGroup = 110,
     questItems = 136,
+    equipmentTools = 142,
+    consumables = 120,
     classTools = 136,
     paladinBlessings = 168,
     mageTools = 152,
@@ -646,6 +675,9 @@ end
 
 function SpecialSettings:GetLayoutButtonCount(barId, cfg, snapshot)
     local yab = GetYAB()
+    if SpecialSettings:IsItemBar(barId) then
+        return ClampNumber(yab.SpecialBars:GetPreviewButtonCount(barId, cfg, snapshot), 1, 12, 1)
+    end
     if barId == "classTools" and yab.ClassTools then
         cfg = yab.ClassTools:GetPreviewConfig(barId)
         barId = yab.ClassTools:GetPreviewBarId(barId)
@@ -717,6 +749,7 @@ local function IsSpecialBar(db, barId)
 end
 
 local function IsSettingsSpecialBarVisible(yab, barId)
+    if SpecialSettings:IsItemBar(barId) then return HasClientCapability("itemBars") end
     if barId == "aspects" or barId == "totems" or barId == "mageTools" or barId == "classTools" then
         return yab and yab.Client and yab.Client.classBars == true
     end
@@ -1055,18 +1088,36 @@ end
 local function CopySettings(source, target, targetBarId, sourceBarId)
     if type(source) ~= "table" or type(target) ~= "table" then return end
     local capabilities = GetSettingCapabilities(targetBarId)
+    local itemSource = SpecialSettings:IsItemBar(sourceBarId)
+    local itemTarget = SpecialSettings:IsItemBar(targetBarId)
     for _, key in ipairs(SETTING_FIELDS) do
         local capabilityKey = TEXT_COLOR_CAPABILITIES[key] or key
-        local classMap = key == "classToolOrder" or key == "classToolDisabled" or key == "classToolSelected" or key == "teamBlessings" or key == "aspectOrder"
-        if capabilities[capabilityKey] == true and (not classMap or not sourceBarId or sourceBarId == targetBarId) then
+        local barMap = key == "itemBarDisabled" or key == "classToolOrder" or key == "classToolDisabled"
+            or key == "classToolSelected" or key == "teamBlessings" or key == "aspectOrder"
+        local itemCopy = not (itemSource or itemTarget) or not sourceBarId or sourceBarId == targetBarId
+            or (IsSettingSupported(sourceBarId, capabilityKey) and (key ~= "flyoutDirection" or itemTarget or source[key] ~= "auto"))
+        if itemCopy and capabilities[capabilityKey] == true and (not barMap or not sourceBarId or sourceBarId == targetBarId) then
             target[key] = CopyValue(source[key])
         end
+    end
+    if sourceBarId == targetBarId then
+        local styles
+        if type(source.specialText) == "table" then
+            for _, spec in ipairs(SpecialSettings:GetRegisteredTexts(targetBarId) or {}) do
+                if type(source.specialText[spec.id]) == "table" then
+                    styles = styles or {}
+                    styles[spec.id] = CopyValue(source.specialText[spec.id])
+                end
+            end
+        end
+        target.specialText = styles
     end
 end
 
 local function ResetSettingsToDefault(barId, cfg)
     local defaults = GetDefaultBar(barId)
     if not defaults or not cfg then return end
+    editorState.specialTextEpoch = (editorState.specialTextEpoch or 0) + 1
     CopySettings(defaults, cfg, barId, barId)
     local tools = GetYAB().ClassTools
     if tools and (barId == "classTools" or tools:IsClassBar(barId)) then
@@ -1275,13 +1326,14 @@ local function CreateTextLink(parent, text, width, onClick)
     return CreateButton(parent, text, width, onClick, "default", 22)
 end
 
-local function CreateSelectorItem(parent, text, width, enabled, selected, onClick)
+local function CreateSelectorItem(parent, text, width, enabled, selected, onClick, maxWidth)
     local button = CreateButton(parent, "", width, onClick, "default", 24)
     if button.text then button.text:SetText("") end
     if button.SetSelected then button:SetSelected(selected == true) end
 
+    local dotInset, labelGap, labelInset = 10, 8, 6
     local dot = GUI2:CreateFrame(button, { width = SELECTOR_DOT_SIZE, height = SELECTOR_DOT_SIZE })
-    dot:SetPoint("LEFT", button, "LEFT", 10, 0)
+    dot:SetPoint("LEFT", button, "LEFT", dotInset, 0)
     local dotTexture = dot:CreateTexture(nil, "ARTWORK")
     dotTexture:SetAllPoints()
     local colorKey = enabled == false and "color.text.disabled" or "color.state.success"
@@ -1290,8 +1342,13 @@ local function CreateSelectorItem(parent, text, width, enabled, selected, onClic
     dot.texture = dotTexture
 
     local label = GUI2:CreateText(button, text or "", "font.size.md", enabled == false and "color.text.disabled" or "color.text.accent", "LEFT")
-    label:SetPoint("LEFT", dot, "RIGHT", 8, 0)
-    label:SetPoint("RIGHT", button, "RIGHT", -6, 0)
+    if maxWidth then
+        local measure = label.GetUnboundedStringWidth or label.GetStringWidth
+        local textWidth = math.ceil(measure(label))
+        button:SetWidth(math.min(maxWidth, math.max(width, dotInset + SELECTOR_DOT_SIZE + labelGap + textWidth + labelInset)))
+    end
+    label:SetPoint("LEFT", dot, "RIGHT", labelGap, 0)
+    label:SetPoint("RIGHT", button, "RIGHT", -labelInset, 0)
     label:SetJustifyH("LEFT")
     label:SetWordWrap(false)
     button.yabSelectorDot = dot
@@ -1311,9 +1368,11 @@ local function ReleasePreviewButtons()
     editorState.previewButtons = nil
     local yab = GetYAB()
     local visuals = yab and yab.Visuals
+    local classTools = yab and yab.ClassTools
     for index = 1, #buttons do
         local button = buttons[index]
         if button then
+            if classTools and button.classToolKey then classTools:CancelDrag(button) end
             if visuals and visuals.ReleaseButton then
                 visuals:ReleaseButton(button)
             end
@@ -1598,6 +1657,10 @@ function SpecialSettings:BuildSpecialGroupPreviewLayout(db, cfg, snapshot)
     }
 end
 
+function SpecialSettings:IsItemTextPreviewActive(barId, id)
+    return editorState.specialTextPreviewBar == barId and editorState.specialTextPreviewId == id
+end
+
 local function GetPreviewButtonCount(db, barId, cfg, snapshot, record)
     if not IsOrdinaryBar(db, barId) then
         if barId == "stance" then
@@ -1607,7 +1670,13 @@ local function GetPreviewButtonCount(db, barId, cfg, snapshot, record)
         local specialBars = yab and yab.SpecialBars
         if specialBars and specialBars.GetPreviewButtonCount then
             local specialCount = specialBars:GetPreviewButtonCount(barId, cfg, snapshot)
-            if specialCount then return specialCount end
+            if specialCount then
+                if barId == "equipmentTools" and SpecialSettings:IsItemTextPreviewActive(barId, "equipmentSetName")
+                    and specialBars:GetItemBarCategoryCount(cfg, "set") == 0 then
+                    specialCount = specialCount + 1
+                end
+                return specialCount
+            end
         end
     end
     if IsSettingSupported(barId, "buttons") then
@@ -1762,8 +1831,11 @@ local function BuildPreviewLayout(db, barId, cfg, snapshot)
         or barId == "mageTools" and #GetYAB().MageTools:GetButtonKeys(cfg)
         or barId == "aspects" and cfg.showPetUtilities ~= false and 7 or 6)
         or GetPreviewButtonCount(db, barId, cfg, snapshot, record)
+    if count == 0 and SpecialSettings:IsItemBar(barId) then
+        return { count = 0, width = 1, height = 1, positions = {}, fromRecord = false }
+    end
     local configuredLayout = BuildFallbackPreviewLayout(db, barId, cfg, snapshot, count, record)
-    if sample or barId == "questItems" then return configuredLayout end
+    if sample or barId == "questItems" or SpecialSettings:IsItemBar(barId) then return configuredLayout end
     if record and record.classToolPrepared then
         local buttons = GetYAB().ClassTools:GetLayoutButtons(record)
         for index, position in ipairs(configuredLayout.positions) do position.realButton = buttons[index] end
@@ -1843,6 +1915,49 @@ local function CopyRealButtonVisualState(state, realButton, includeText, readVis
         return texture ~= nil or hotkey ~= nil or count ~= nil or name ~= nil
     end
     return texture ~= nil
+end
+
+SpecialSettings.itemPreview = {
+    trinket1 = { icon = 134092, firstSlot = 1 },
+    trinket2 = { icon = 133434, firstSlot = 2 },
+    set = { icon = 132725, firstSlot = 3 },
+    red = { icon = 134829, firstSlot = 1 },
+    blue = { icon = 134851, firstSlot = 3 },
+    food = { icon = 133964, firstSlot = 5, durationText = "15m", auraSpell = 19705 },
+    potion = { icon = 134712, firstSlot = 6 },
+    elixir = { icon = 134873, firstSlot = 7 },
+    flask = { icon = 134821, firstSlot = 8, durationText = "60m" },
+}
+
+function SpecialSettings:ApplyItemBarPreviewSample(state, barId, cfg, index)
+    local specialBars = GetYAB().SpecialBars
+    for _, key in ipairs(specialBars.itemBarKeys[barId]) do
+        local count = specialBars:GetItemBarCategoryCount(cfg, key)
+        if key == "set" and self:IsItemTextPreviewActive(barId, "equipmentSetName") then count = 1 end
+        if index <= count then
+            local sample = self.itemPreview[key]
+            state.texture = sample.icon
+            state.itemBarSlot = sample.firstSlot + index - 1
+            state.itemBarDurationSample = sample.durationText
+            state.hasAction = true
+            if sample.auraSpell and selectedGroup == "text" and (PreviewSafety:Number(cfg.cooldownTextSize) or 0) > 0 then
+                local spell = YUI.API and YUI.API.Spell
+                local icon = spell and spell.GetTexture and PreviewSafety:Value(spell.GetTexture(sample.auraSpell))
+                state.texture = icon or state.texture
+            end
+            if key == "set" then
+                local textStyle = GetYAB().TextStyle
+                local spec = textStyle and textStyle.GetSpecialText and textStyle:GetSpecialText(barId, "equipmentSetName")
+                local sampleText = spec and spec.sample
+                state.itemSetCaption = sampleText and T(sampleText, sampleText) or T("item_bars.equipment_set_sample")
+            elseif index == 1 and (key == "trinket1" or key == "trinket2") then
+                state.itemTrinket = true
+            end
+            if barId == "consumables" then state.count = key == "red" and index == 1 and 5 or 2 end
+            return
+        end
+        index = index - count
+    end
 end
 
 local function BuildPreviewButtonState(db, barId, cfg, snapshot, index, realButton, copyRealText)
@@ -1941,6 +2056,8 @@ local function BuildPreviewButtonState(db, barId, cfg, snapshot, index, realButt
         local icon = button and (button.icon or button.Icon or _G[button:GetName() .. "Icon"])
         state.texture = icon and PreviewSafety:Value(icon:GetTexture())
         state.hasAction = state.texture ~= nil
+    elseif SpecialSettings:IsItemBar(barId) then
+        SpecialSettings:ApplyItemBarPreviewSample(state, barId, cfg, index)
     elseif barId == "questItems" then
         local items = yab and yab.QuestItems
         local entry = items and items.bound and items.bound[realButton]
@@ -2023,8 +2140,13 @@ local function BuildPreviewButtonState(db, barId, cfg, snapshot, index, realButt
     CopyRealButtonVisualState(state, realButton, false, externalIcon)
 
     state.rangeMode = snapshot and snapshot.rangeMode or state.rangeMode
-    state.hotkeyText = snapshot and snapshot.showHotkeys == false and ""
-        or GetPreviewBindingText(barId, index, realButton, state.classToolKey)
+    if snapshot and snapshot.showHotkeys == false then
+        state.hotkeyText = ""
+    elseif state.itemBarSlot then
+        state.hotkeyText = GetPreviewBindingText(barId, state.itemBarSlot)
+    else
+        state.hotkeyText = GetPreviewBindingText(barId, index, realButton, state.classToolKey)
+    end
     state.countText = BuildPreviewCountText(state, snapshot)
     state.nameText = BuildPreviewNameText(state, snapshot)
     CopyRealButtonVisualState(state, realButton, copyRealText == true)
@@ -2145,6 +2267,42 @@ local function SyncPreviewTextOverlayLevel(button)
         if level and level > maxLevel then maxLevel = level end
     end
     overlay:SetFrameLevel(maxLevel + 1)
+    return true
+end
+
+function SpecialSettings:AnchorCooldownTextSample(button, visual, snapshot, anchors)
+    local label = button.yabCooldownTextSample
+    if not label then return end
+    anchors:ApplySingle(label, visual.cooldown, "CENTER", 0, 0,
+        anchors:OffsetValue(snapshot, "cooldownTextOffsetX"), anchors:OffsetValue(snapshot, "cooldownTextOffsetY"))
+end
+
+function SpecialSettings:RenderCooldownTextSample(button, visuals, durationText)
+    local visual = visuals and visuals.buttons and visuals.buttons[button]
+    local cooldown = visual and visual.cooldown
+    if not (cooldown and cooldown.GetCountdownFontString and visuals.CaptureStatusTimerStyle) then return false end
+    local style = visuals:CaptureStatusTimerStyle(button)
+    if not (style and style.font and style.size and not style.hidden) then return false end
+
+    local host = button.TextOverlayContainer
+    if not host then
+        host = GUI2:CreateFrame(button)
+        host:SetFrameLevel(math.max(GetPreviewFrameLevel(button) or 0, GetPreviewFrameLevel(cooldown) or 0,
+            GetPreviewFrameLevel(visual.chargeCooldown) or 0) + 1)
+    end
+    local label = CreatePreviewFontString(host)
+    if not label then return false end
+    label:SetFont(style.font, style.size, style.flags)
+    label:SetTextColor(style.r, style.g, style.b, style.a)
+    label:SetAlpha(style.alpha)
+    label:SetShadowColor(style.sr, style.sg, style.sb, style.sa)
+    label:SetShadowOffset(style.sx, style.sy)
+    label:SetText(durationText or "45")
+    button.yabCooldownTextSample = label
+    self:AnchorCooldownTextSample(button, visual, button.yabConfigSnapshot, visuals.TextAnchors)
+    if cooldown.SetHideCountdownNumbers then cooldown:SetHideCountdownNumbers(true) end
+    local charge = visual.chargeCooldown
+    if charge and charge.SetHideCountdownNumbers then charge:SetHideCountdownNumbers(true) end
     return true
 end
 
@@ -2380,6 +2538,37 @@ local function ApplyPreviewTextGeometry(button, realButton)
     CopyPreviewFontStringGeometry(button.Count, realButton.Count, realButton, button, false)
 end
 
+function SpecialSettings:RenderItemTextPreview(button, barId, cfg, state, index)
+    local itemBars = GetYAB().ItemBars
+    if not itemBars then return end
+    local id
+    if state.itemSetCaption and itemBars.CreateSetCaption then
+        id = "equipmentSetName"
+    elseif index == 1 and state.itemTrinket and itemBars.CreateTrinketLevelPreview
+        and self:IsItemTextPreviewActive(barId, "trinketItemLevel") then
+        id = "trinketItemLevel"
+    else
+        return
+    end
+    local preview = cfg
+    if self:IsItemTextPreviewActive(barId, id) then
+        local textStyle = GetYAB().TextStyle
+        local spec = textStyle:GetSpecialText(barId, id)
+        if spec and not self:IsRegisteredTextEnabled(cfg, spec) then
+            -- An editor sample is useful even when the live label is switched off.
+            local value = CopyValue(textStyle:ReadSpecialText(cfg, spec))
+            value.enabled = true
+            preview = { specialText = { [id] = value } }
+        end
+    end
+    button.yabSpecialTextId = id
+    if id == "equipmentSetName" then
+        button.yabSpecialTextLabel = itemBars:CreateSetCaption(button, state.itemSetCaption, preview)
+    else
+        button.yabSpecialTextLabel = itemBars:CreateTrinketLevelPreview(button, preview)
+    end
+end
+
 local function RenderPreviewButton(parent, db, barId, cfg, snapshot, index, width, height, visualSize, x, y, onRerender, options)
     options = options or {}
     local state = BuildPreviewButtonState(db, barId, cfg, snapshot, index, options.realButton, options.copyRealText == true)
@@ -2390,6 +2579,13 @@ local function RenderPreviewButton(parent, db, barId, cfg, snapshot, index, widt
     end
     ApplyPreviewVisual(button, db, barId, snapshot, width, height, visualSize, state)
     local yab = GetYAB()
+    local consumableData = yab.ConsumableData
+    if selectedGroup == "items" and barId == "consumables" and state.itemBarSlot == SpecialSettings.itemPreview.food.firstSlot
+        and IsSettingSupported(barId, "showExperienceFoodBadge") and cfg.showExperienceFoodBadge ~= false and consumableData then
+        consumableData.PrepareExperienceBadge(button)
+        consumableData.PaintExperienceBadge(button, { experienceFood = true }, true)
+    end
+    SpecialSettings:RenderItemTextPreview(button, barId, cfg, state, index)
     if yab.UtilityTools and yab.ClassTools:IsClassBar(barId) then
         local _, key = yab.UtilityTools:GetSampleSpellID(barId, index, cfg)
         local liveButton = options.realButton or not IsClassBarSamplePreview(barId) and GetPreviewRecordButton(GetPreviewRecord(barId), index)
@@ -2400,27 +2596,12 @@ local function RenderPreviewButton(parent, db, barId, cfg, snapshot, index, widt
         button.classToolId, button.classToolKey = barId, key
         button:RegisterForDrag("LeftButton")
         button:SetScript("OnDragStart", function(self)
-            if not IsShiftKeyDown() or yab.Adapter:InCombat() or yab.KeybindMode and yab.KeybindMode.active then return end
-            if editorState.classToolDrag then yab.ClassTools:CancelDrag() end
-            StopPreviewDrag()
-            if yab.ClassTools:BeginDrag(self, self.classToolId, self.classToolKey) then editorState.classToolDrag = self end
-        end)
-        button:SetScript("OnDragStop", function(self)
-            if editorState.classToolDrag ~= self then return end
-            editorState.classToolDrag = nil
-            local active = yab.ClassTools.dragButton == self
-            yab.ClassTools:CancelDrag()
-            if not active then return end
-            if yab.Adapter:InCombat() then return end
-            for _, target in ipairs(editorState.previewButtons or {}) do
-                if target ~= self and target.classToolId == self.classToolId and target:IsMouseOver() then
-                    if yab.ClassTools:SwapButtons(self.classToolId, self.classToolKey, target.classToolKey) and onRerender then onRerender() end
-                    break
-                end
+            if yab.ClassTools:BeginDrag(self, self.classToolId, editorState.previewButtons, snapshot.rows or cfg.rows) then
+                StopPreviewDrag()
             end
         end)
-        button:HookScript("OnHide", function(self)
-            if editorState.classToolDrag == self then editorState.classToolDrag = nil; yab.ClassTools:CancelDrag() end
+        button:SetScript("OnDragStop", function(self)
+            if yab.ClassTools:FinishDrag(self) and onRerender then onRerender() end
         end)
         yab.ClassTools:PrepareDragFeedback(button)
         local city = state.classToolSpell and yab.ClassToolData.cityKeys[state.classToolSpell]
@@ -2494,6 +2675,7 @@ local function RenderActionBarPreview(parent, db, barId, cfg, viewport, onRerend
     end
     UpdatePreviewStripPosition(viewport, strip)
 
+    local sampleShown, emptySampleButton
     for index = 1, count do
         local position = layout.positions and layout.positions[index]
         if position then
@@ -2508,7 +2690,7 @@ local function RenderActionBarPreview(parent, db, barId, cfg, viewport, onRerend
                     specialBars:NormalizeConfigSnapshot(previewBarId, previewSnapshot, cfg)
                 end
             end
-            RenderPreviewButton(
+            local button, state = RenderPreviewButton(
                 strip,
                 db,
                 previewBarId,
@@ -2526,7 +2708,23 @@ local function RenderActionBarPreview(parent, db, barId, cfg, viewport, onRerend
                     copyRealText = editorState.mode == PREVIEW_MODE_PREVIEW and cfg.enabled ~= false,
                 }
             )
+            if selectedGroup == "text" and not state.itemSetCaption
+                and SpecialSettings:IsTextTypeSupported(previewBarId, "cooldown")
+                and (PreviewSafety:Number(previewSnapshot.cooldownTextSize) or 0) > 0 then
+                if state.itemBarDurationSample then
+                    SpecialSettings:RenderCooldownTextSample(button, yab.Visuals, state.itemBarDurationSample)
+                elseif not sampleShown then
+                    if state.hasAction then
+                        sampleShown = SpecialSettings:RenderCooldownTextSample(button, yab.Visuals)
+                    elseif not emptySampleButton then
+                        emptySampleButton = button
+                    end
+                end
+            end
         end
+    end
+    if not sampleShown and emptySampleButton then
+        SpecialSettings:RenderCooldownTextSample(emptySampleButton, yab.Visuals)
     end
     if cfg.enabled == false then
         ApplyDisabledPreviewPresentation(strip)
@@ -2555,6 +2753,7 @@ local function RenderSelectorMenu(anchor, db, onSelect)
         shadow = true,
     })
     menu:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -4)
+    menu:SetClampedToScreen(true)
     menu:SetFrameLevel((anchor:GetFrameLevel() or 1) + 20)
     editorState.selectorMenu = menu
 
@@ -2588,16 +2787,19 @@ local function RenderSelectorMenu(anchor, db, onSelect)
                     cursorY, started = cursorY - 20, true
                 end
                 local current = barId
-                local width = SPECIAL_BUTTON_WIDTHS[barId] or 78
+                local minWidth = SPECIAL_BUTTON_WIDTHS[barId] or 78
+                local maxWidth = classTools and (menuWidth - padding * 2) or nil
+                local label = T(SpecialSettings:GetBarLabelKey(barId, true), GetBarLabel(barId, cfg))
+                local button = CreateSelectorItem(menu, label, minWidth, cfg.enabled ~= false, current == selectedBarId, function()
+                    ResetEditorForBarChange()
+                    SelectSettingsBar(db, current, true)
+                    if onSelect then onSelect() end
+                end, maxWidth)
+                local width = button:GetWidth()
                 if cursorX > padding and (barId == "questItems" or (cursorX + width) > (menuWidth - padding)) then
                     cursorX = padding
                     cursorY = cursorY - rowHeight
                 end
-                local button = CreateSelectorItem(menu, T(SpecialSettings:GetBarLabelKey(barId, true), GetBarLabel(barId, cfg)), width, cfg.enabled ~= false, current == selectedBarId, function()
-                    ResetEditorForBarChange()
-                    SelectSettingsBar(db, current, true)
-                    if onSelect then onSelect() end
-                end)
                 button:SetPoint("TOPLEFT", menu, "TOPLEFT", cursorX, cursorY)
                 cursorX = cursorX + width + 6
                 usedBottom = cursorY - 24
@@ -2674,6 +2876,95 @@ local function ShowCopyMenu(parent, db, barId, onRerender)
     menu:Show()
 end
 
+SpecialSettings.itemVisibilityOptions = {
+    { field = "keepVisibleOnCooldown", label = "item_bars.keep_visible_on_cooldown" },
+    { field = "keepVisibleInInstance", label = "item_bars.keep_visible_in_instance" },
+}
+
+function SpecialSettings:CloseItemVisibilityPopup()
+    local popup = self.itemVisibilityPopup
+    if popup and popup:IsShown() then popup:Hide() end
+end
+
+function SpecialSettings:OpenItemVisibilityPopup(anchor, cfg)
+    local popup = self.itemVisibilityPopup
+    if popup and popup:IsShown() and popup.anchor == anchor then popup:Hide(); return end
+    if GUI2.VisibilityRuleOpenEditor then GUI2.VisibilityRuleOpenEditor:ClosePanel() end
+    if GameTooltip then GameTooltip:Hide() end
+    if not popup then
+        local blocker = GUI2:CreateFrame(UIParent, { mouse = true, hidden = true })
+        blocker:SetAllPoints(UIParent)
+        blocker:SetFrameStrata("FULLSCREEN_DIALOG")
+        blocker:SetFrameLevel(715)
+        popup = GUI2:CreatePanel(UIParent, { width = 320, height = 172,
+            surface = "color.surface.popup", border = "color.popup.border", shadow = true })
+        popup:Hide()
+        popup:SetFrameStrata("FULLSCREEN_DIALOG")
+        -- The standard branch detail and its dismiss layer open above this panel.
+        popup:SetFrameLevel(716)
+        popup:SetClampedToScreen(true)
+        if S.RegisterScaleWindow then S:RegisterScaleWindow(popup) end
+        popup:EnableMouse(true)
+        popup:EnableKeyboard(true)
+        popup:SetScript("OnKeyDown", function(self, key)
+            self:SetPropagateKeyboardInput(key ~= "ESCAPE")
+            if key == "ESCAPE" and not self.rules:IsPanelOpen() then self:Hide() end
+        end)
+        popup:SetScript("OnHide", function(self)
+            self.rules:ClosePanel()
+            self.rules.binding = nil
+            self.anchor, self.config = nil, nil
+            blocker:Hide()
+        end)
+        blocker:SetScript("OnMouseDown", function() popup:Hide() end)
+        popup.blocker = blocker
+        local title = GUI2:CreateText(popup, CT("visibility.title", "显示规则"), "font.size.md", "color.text.heading", "LEFT")
+        title:SetPoint("TOPLEFT", 12, -12)
+        local close = CreateButton(popup, "", 24, function() popup:Hide() end, "default", 24, "x")
+        close:SetPoint("TOPRIGHT", -6, -6)
+        local function WriteSetting(field, value, profileOnly)
+            local config = popup.config
+            if not config or config ~= GetBarConfig(GetDB(), selectedBarId) then
+                popup:Hide()
+                return
+            end
+            SetSetting(config, field, value, "visibility", profileOnly)
+        end
+        popup.rules = GUI2.Form:CreateVisibilityRuleEditor(popup, {
+            width = 296, labelWidth = 84, controlWidth = 212, allowHover = true,
+            set = function(rule)
+                WriteSetting("visibility", rule)
+                if popup.anchor then popup.anchor:SetValue(rule, true) end
+            end,
+        })
+        popup.rules:SetPoint("TOPLEFT", 12, -36)
+        popup.checkboxes = {}
+        for index, option in ipairs(self.itemVisibilityOptions) do
+            local checkbox = GUI2.Form:CreateCheckbox(popup, {
+                text = T(option.label), width = 296, height = 26,
+                set = function(value) WriteSetting(option.field, value == true, true) end,
+            })
+            checkbox:SetPoint("TOPLEFT", 12, -108 - (index - 1) * 27)
+            popup.checkboxes[index] = checkbox
+        end
+        self.itemVisibilityPopup = popup
+    end
+    popup.anchor, popup.config, popup.rules.binding = anchor, cfg, cfg
+    popup.rules:SetValue(cfg.visibility, true)
+    for index, option in ipairs(self.itemVisibilityOptions) do
+        popup.checkboxes[index]:SetValue(cfg[option.field] ~= false, true)
+    end
+    popup:ClearAllPoints()
+    local below = (anchor:GetBottom() or 0) * anchor:GetEffectiveScale()
+    if below < (popup:GetHeight() + 4) * popup:GetEffectiveScale() then
+        popup:SetPoint("BOTTOMLEFT", anchor, "TOPLEFT", 0, 4)
+    else
+        popup:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -4)
+    end
+    popup.blocker:Show()
+    popup:Show()
+end
+
 local function CreateVisibilityEditor(parent, cfg, width, compact)
     if selectedBarId == "paladinBlessings" then
         return GUI2.Form:CreateDropdown(parent, {width=width,height=compact and 24 or 28,
@@ -2683,7 +2974,7 @@ local function CreateVisibilityEditor(parent, cfg, width, compact)
             get=function() return cfg.teamVisibility or "raid" end,
             set=function(value) SetSetting(cfg,"teamVisibility",value,"structure") end})
     end
-    return GUI2.Form:CreateVisibilityRuleEditor(parent, {
+    local editor = GUI2.Form:CreateVisibilityRuleEditor(parent, {
         width = width, height = compact and 24 or nil, popupWidth = 320,
         labelWidth = compact and 128 or math.min(128, math.floor(width * 0.35)),
         controlWidth = compact and 270 or math.max(width - math.min(128, math.floor(width * 0.35)) - 12, 60),
@@ -2692,6 +2983,16 @@ local function CreateVisibilityEditor(parent, cfg, width, compact)
         get = function() return cfg.visibility end,
         set = function(rule) SetSetting(cfg, "visibility", rule, "visibility") end,
     })
+    if compact and SpecialSettings:IsItemBar(selectedBarId) then
+        editor.button:SetScript("OnMouseUp", function()
+            if not editor.gui2Disabled then SpecialSettings:OpenItemVisibilityPopup(editor, cfg) end
+        end)
+        editor:HookScript("OnHide", function()
+            local popup = SpecialSettings.itemVisibilityPopup
+            if popup and popup.anchor == editor then popup:Hide() end
+        end)
+    end
+    return editor
 end
 
 local PREVIEW_CONTROL_GAP = 10
@@ -2750,7 +3051,7 @@ local function RenderPreviewControls(parent, db, barId, cfg, onRerender)
                     cfg.enabled,
                     "settings:enabled"
                 )
-                if IsSpecialBar(GetDB(), selectedBarId) and S.ShowReload then
+                if not SpecialSettings:IsItemBar(selectedBarId) and IsSpecialBar(GetDB(), selectedBarId) and S.ShowReload then
                     S:ShowReload()
                 end
                 if onRerender then
@@ -2956,6 +3257,7 @@ RefreshPreviewOnly = function(reason)
                     snapshot[prefix.."OffsetY"] = cfg[prefix.."OffsetY"] or 0
                 end
                 visuals.TextAnchors:Apply(button, visual, snapshot)
+                SpecialSettings:AnchorCooldownTextSample(button, visual, snapshot, visuals.TextAnchors)
             end
         end
         return true
@@ -3343,9 +3645,20 @@ local function GetEffectiveTextColor(cfg, spec)
     return NormalizeTextColor({ r, g, b, a })
 end
 
+SpecialSettings.textProviderId = "yactionbar-special"
+
+function SpecialSettings:TextEditorKey(barId, spec)
+    return self.textProviderId .. ":" .. barId .. "/" .. spec.id
+end
+
 CloseTextSettingsPopover = function(suppressPreviewRefresh)
     local professionQualityPreviewWasActive = editorState.textSettingsType == "professionQuality"
-    if GUI2.FontStyle then GUI2.FontStyle:CloseForProvider("yactionbar") end
+    local registeredTextPreviewWasActive = editorState.specialTextPreviewId ~= nil
+    editorState.specialTextPreviewId, editorState.specialTextPreviewBar = nil, nil
+    if GUI2.FontStyle then
+        GUI2.FontStyle:CloseForProvider("yactionbar")
+        GUI2.FontStyle:CloseForProvider(SpecialSettings.textProviderId)
+    end
     -- A shared editor may already have been reused by another provider.
     local popup = editorState.textSettingsPopover
     if popup and popup ~= (GUI2.FontStyle and GUI2.FontStyle.editor) then popup:Hide() end
@@ -3353,15 +3666,15 @@ CloseTextSettingsPopover = function(suppressPreviewRefresh)
     editorState.textSettingsPopover = nil
     editorState.textSettingsDismiss = nil
     editorState.textSettingsType = nil
-    if professionQualityPreviewWasActive
+    if (professionQualityPreviewWasActive or registeredTextPreviewWasActive)
         and suppressPreviewRefresh ~= true
         and RefreshPreviewOnly then
-        RefreshPreviewOnly("profession-quality-popover-closed")
+        RefreshPreviewOnly("text-sample-closed")
     end
-    return professionQualityPreviewWasActive
+    return professionQualityPreviewWasActive or registeredTextPreviewWasActive
 end
 
-local function CreateTextSettingsPopover(anchor, parent, cfg, spec, barId)
+local function CreateTextSettingsPopover(anchor, parent, cfg, spec, barId, registered)
     local currentPopup = editorState.textSettingsPopover
     local sharedEditor = GUI2.FontStyle and GUI2.FontStyle.editor
     if editorState.textSettingsType == spec.id and currentPopup and currentPopup:IsShown()
@@ -3369,13 +3682,34 @@ local function CreateTextSettingsPopover(anchor, parent, cfg, spec, barId)
         CloseTextSettingsPopover()
         return nil
     end
-    local professionQualityPreviewWasActive = CloseTextSettingsPopover(true)
+    local sampleWasActive = CloseTextSettingsPopover(true)
+
+    if registered then
+        local style = GUI2.FontStyle
+        local popup = style and style.OpenEditor
+            and style:OpenEditor(SpecialSettings:TextEditorKey(barId, spec), anchor, { placement = "right" })
+        if popup then
+            editorState.textSettingsPopover = popup
+            editorState.textSettingsType = spec.id
+            editorState.specialTextPreviewId, editorState.specialTextPreviewBar = spec.id, barId
+            if not popup.yabSpecialTextHideHook then
+                popup.yabSpecialTextHideHook = true
+                popup:HookScript("OnHide", function()
+                    if editorState.specialTextPreviewId then CloseTextSettingsPopover() end
+                end)
+            end
+        end
+        if (sampleWasActive or popup) and RefreshPreviewOnly then
+            RefreshPreviewOnly("text-sample-opened")
+        end
+        return popup
+    end
 
     if spec.id ~= "professionQuality" and GUI2.FontStyle and GUI2.FontStyle.OpenEditor then
         local prefix = spec.sizeKey:sub(1, -5)
         editorState.textSettingsPopover = GUI2.FontStyle:OpenEditor("yactionbar:" .. barId .. "/" .. prefix, anchor, {placement="right"})
         editorState.textSettingsType = spec.id
-        if professionQualityPreviewWasActive and RefreshPreviewOnly then RefreshPreviewOnly("profession-quality-popover-closed") end
+        if sampleWasActive and RefreshPreviewOnly then RefreshPreviewOnly("text-sample-closed") end
         return editorState.textSettingsPopover
     end
 
@@ -3514,10 +3848,269 @@ local function CreateTextSettingsPopover(anchor, parent, cfg, spec, barId)
     editorState.textSettingsPopover = popup
     editorState.textSettingsDismiss = dismiss
     editorState.textSettingsType = spec.id
-    if (professionQualityPreviewWasActive or spec.id == "professionQuality") and RefreshPreviewOnly then
+    if (sampleWasActive or spec.id == "professionQuality") and RefreshPreviewOnly then
         RefreshPreviewOnly("profession-quality-popover-opened")
     end
     return popup
+end
+
+function SpecialSettings:GetTextStyleDB()
+    local yab = GetYAB()
+    local profile = yab and yab.GetProfile and yab:GetProfile()
+    if profile then return profile[yab.STORAGE_KEY] end
+    return yab and yab.db
+end
+
+function SpecialSettings:SaveRegisteredText(barId, cfg, styles)
+    if styles and not next(styles) then styles = nil end
+    local previous = cfg.specialText
+    if GUI2.FontStyle.Equal(previous, styles) then return true end
+    cfg.specialText = styles
+    local ok, result, code = pcall(PatchConfigSetSetting, barId, "specialText", styles, "settings:special-text")
+    if ok and (result or result == nil and (code == "set_not_found" or code == "provider_not_found"
+        or code == "config-sets-unavailable" or code == "config-sets-service-unavailable")) then return true end
+    cfg.specialText = previous
+    return false
+end
+
+function SpecialSettings:RefreshRegisteredText(db, barId)
+    SyncConfigSnapshot(db, barId, "visual")
+    if barId == selectedBarId and RefreshPreviewOnly then RefreshPreviewOnly("special-text") end
+end
+
+function SpecialSettings:IsRegisteredTextEnabled(cfg, spec)
+    local enabled = GetYAB().TextStyle:ReadSpecialText(cfg, spec).enabled
+    if type(enabled) == "boolean" then return enabled end
+    return spec.enabledByDefault ~= false
+end
+
+function SpecialSettings:SetRegisteredTextEnabled(barId, cfg, spec, enabled)
+    local db = self:GetTextStyleDB()
+    if not db or cfg ~= GetBarConfig(db, barId) then return false end
+    if enabled == self:IsRegisteredTextEnabled(cfg, spec) then return true end
+    local styles = CopyValue(cfg.specialText or {})
+    local value = CopyValue(GetYAB().TextStyle:ReadSpecialText(cfg, spec))
+    value.enabled = nil
+    if enabled ~= (spec.enabledByDefault ~= false) then value.enabled = enabled end
+    styles[spec.id] = next(value) and value or nil
+    if not self:SaveRegisteredText(barId, cfg, styles) then return false end
+    self:RefreshRegisteredText(db, barId)
+    return true
+end
+
+function SpecialSettings:MoveRegisteredTextPreview(barId, spec, x, y)
+    if barId ~= selectedBarId then return end
+    for _, button in ipairs(editorState.previewButtons or {}) do
+        local label = button.yabSpecialTextId == spec.id and button.yabSpecialTextLabel
+        if label then
+            local point = spec.point or "CENTER"
+            label:ClearAllPoints()
+            label:SetPoint(point, button, spec.relativePoint or point, x, y)
+        end
+    end
+end
+
+function SpecialSettings:BuildRegisteredTextTarget(style, barId, cfg, spec, current, refresh)
+    local textStyle = GetYAB().TextStyle
+    local function Saved() return textStyle:ReadSpecialText(cfg, spec) end
+    local minimum, maximum = spec.minSize or 8, spec.maxSize or 24
+    local defaults = textStyle:GetSpecialTextDefaults(spec)
+    local target = {
+        id = barId .. "/" .. spec.id,
+        label = GetBarLabel(barId) .. " · " .. T(spec.labelKey),
+        capabilities = { font = true, size = true, outline = true, shadow = true, monochrome = true, color = true },
+        minSize = minimum, maxSize = maximum,
+        colorModes = { state = true, class = true },
+        fontOptionsPosition = "last",
+        fontOptions = function()
+            return { { value = "__theme", text = CT("font_style.follow_theme"), fontPath = defaults.font } }
+        end,
+        readStoredFont = function() return Saved().font end,
+    }
+    target.parent = function(key) return style.Copy(defaults[key]) end
+    target.read = function()
+        local saved = Saved()
+        local value = style.Copy(defaults)
+        for _, key in ipairs(style.attributes) do
+            if saved[key] ~= nil then value[key] = style.Copy(saved[key]) end
+        end
+        value.font = saved.font and style.FontPath(saved.font, defaults.font) or defaults.font
+        return value
+    end
+    target.colorInfo = function(mode)
+        local color = Saved().color or defaults.color
+        mode = mode or color.mode or "custom"
+        if mode == "custom" then
+            return { mode = mode, color = (not color.mode or color.mode == "custom") and color or nil }
+        end
+        if mode == "class" then
+            local class = color and color.mode == "class" and color or { mode = "class", alpha = 1 }
+            return { mode = mode, color = { style.ColorRGBA(class) } }
+        end
+        if defaults.color.mode ~= "state" then
+            return { mode = "state", color = { style.ColorRGBA(defaults.color) } }
+        end
+        if spec.qualityColor then return { mode = "state", dynamic = true } end
+        return { mode = "state", label = CT("font_style.follow_theme"),
+            color = { GUI2:GetColor("color.text.primary") } }
+    end
+
+    local pending, before
+    local function Position()
+        local saved = Saved()
+        return { x = saved.x or spec.x or 0, y = saved.y or spec.y or 0 }
+    end
+    local function WritePosition(x, y)
+        local styles = CopyValue(cfg.specialText or {})
+        local value = CopyValue(Saved())
+        value.x, value.y = x, y
+        styles[spec.id] = next(value) and value or nil
+        return self:SaveRegisteredText(barId, cfg, styles)
+    end
+    target.position = {
+        x = { min = -64, max = 64 }, y = { min = -64, max = 64 },
+        read = function() return style.Copy(pending or Position()) end,
+        apply = function(values)
+            if not current() then return false end
+            for axis, value in pairs(values) do
+                if (axis ~= "x" and axis ~= "y") or type(value) ~= "number" or value ~= value
+                    or value < -64 or value > 64 then return false end
+            end
+            local saved = Position()
+            if before and not style.Equal(before, saved) then return false end
+            local proposed = pending or style.Copy(saved)
+            for axis, value in pairs(values) do proposed[axis] = value end
+            if style.Equal(proposed, saved) then pending, before = nil, nil
+            else pending, before = proposed, before or saved end
+            self:MoveRegisteredTextPreview(barId, spec, proposed.x, proposed.y)
+            return true
+        end,
+        commit = function()
+            if not current() then return false end
+            if not pending then return true end
+            local saved = Position()
+            local proposed, original = pending, before
+            pending, before = nil, nil
+            local value = Saved()
+            local x, y = value.x, value.y
+            if proposed.x ~= original.x then
+                x = proposed.x ~= (spec.x or 0) and proposed.x or nil
+            end
+            if proposed.y ~= original.y then
+                y = proposed.y ~= (spec.y or 0) and proposed.y or nil
+            end
+            local ok = style.Equal(saved, original) and WritePosition(x, y)
+            if ok then refresh()
+            else self:MoveRegisteredTextPreview(barId, spec, saved.x, saved.y) end
+            return ok
+        end,
+        reset = function()
+            if not current() then return false end
+            pending, before = nil, nil
+            local ok = WritePosition(nil, nil)
+            if ok then refresh()
+            else
+                local saved = Position()
+                self:MoveRegisteredTextPreview(barId, spec, saved.x, saved.y)
+            end
+            return ok
+        end,
+    }
+    return target
+end
+
+function SpecialSettings:RegisterSpecialTextEditor(style)
+    style:Register(self.textProviderId, function()
+        local db = self:GetTextStyleDB()
+        if not db then return end
+        local group = { label = T("settings.title"), targets = {} }
+        local entries, bars = {}, {}
+        local epoch = editorState.specialTextEpoch
+        local function Current()
+            if self:GetTextStyleDB() ~= db or editorState.specialTextEpoch ~= epoch then return false end
+            for barId, cfg in pairs(bars) do
+                if cfg ~= GetBarConfig(db, barId) then return false end
+            end
+            return true
+        end
+        local textStyle = GetYAB().TextStyle
+        local function Add(barId, cfg, spec)
+            local target = self:BuildRegisteredTextTarget(style, barId, cfg, spec, Current,
+                function() self:RefreshRegisteredText(db, barId) end)
+            entries[target.id] = { barId = barId, cfg = cfg, spec = spec, target = target }
+            bars[barId] = cfg
+            group.targets[#group.targets + 1] = target
+        end
+        for _, barId in ipairs(GetSettingsSpecialBarOrder(GetYAB(), db)) do
+            local cfg = GetBarConfig(db, barId)
+            if cfg then
+                for _, spec in ipairs(self:GetRegisteredTexts(barId) or {}) do Add(barId, cfg, spec) end
+            end
+        end
+        if #group.targets == 0 then return end
+        group.current = Current
+        group.snapshot = function(id)
+            local entry = entries[id]
+            if not entry then return end
+            local value = {}
+            local saved = textStyle:ReadSpecialText(entry.cfg, entry.spec)
+            for _, key in ipairs(style.attributes) do value[key] = style.Copy(saved[key]) end
+            return value
+        end
+        local function Write(changes, restore, attributes)
+            if not Current() then return false end
+            local batches, byBar = {}, {}
+            for id, change in pairs(changes) do
+                local entry = entries[id]
+                if not entry then return false end
+                local values = restore and change or change.values or {}
+                local reset = not restore and change.reset
+                if not restore and next(values) then
+                    local edited = {}
+                    for key in pairs(values) do edited[key] = true end
+                    if not style.Validate(entry.target, values, edited) then return false end
+                end
+                local barId, cfg, spec = entry.barId, entry.cfg, entry.spec
+                local batch = byBar[barId]
+                if not batch then
+                    batch = { id = barId, cfg = cfg, before = cfg.specialText, styles = CopyValue(cfg.specialText or {}) }
+                    byBar[barId] = batch
+                    batches[#batches + 1] = batch
+                end
+                local edited = CopyValue(textStyle:ReadSpecialText(cfg, spec))
+                for _, key in ipairs(style.attributes) do
+                    if restore then
+                        if not attributes or attributes[key] then edited[key] = style.Copy(values[key]) end
+                    elseif reset and reset[key] then
+                        edited[key] = nil
+                    elseif values[key] ~= nil then
+                        local value = values[key]
+                        if key == "font" and value == "__theme" or key == "color" and value.mode == "state" then
+                            value = nil
+                        end
+                        edited[key] = style.Copy(value)
+                    end
+                end
+                batch.styles[spec.id] = next(edited) and edited or nil
+            end
+            for index, batch in ipairs(batches) do
+                if not self:SaveRegisteredText(batch.id, batch.cfg, batch.styles) then
+                    for rollbackIndex = index - 1, 1, -1 do
+                        local previous = batches[rollbackIndex]
+                        self:SaveRegisteredText(previous.id, previous.cfg, previous.before)
+                    end
+                    return false
+                end
+            end
+            for _, batch in ipairs(batches) do
+                if batch.before ~= batch.cfg.specialText then self:RefreshRegisteredText(db, batch.id) end
+            end
+            return true
+        end
+        group.apply = function(changes) return Write(changes, false) end
+        group.restore = function(changes, attributes) return Write(changes, true, attributes) end
+        return group
+    end)
 end
 
 local function RegisterTextStyle()
@@ -3531,11 +4124,7 @@ local function RegisterTextStyle()
         DEFAULT_SETTING_CAPABILITIES[field] = true
     end
     textStyle:RegisterEditor({
-        getDB=function()
-            local yab=GetYAB()
-            local profile=yab and yab.GetProfile and yab:GetProfile()
-            return profile and profile[yab.STORAGE_KEY] or yab and yab.db
-        end,
+        getDB=function() return SpecialSettings:GetTextStyleDB() end,
         getConfig=GetBarConfig, defaults=GetDefaultBar,
         label=GetBarLabel,
         supported=function(barId,role)
@@ -3556,47 +4145,63 @@ local function RegisterTextStyle()
             else SyncConfigSnapshot(GetDB(),barId,"visual") end
         end,
     })
+    SpecialSettings:RegisterSpecialTextEditor(GUI2.FontStyle)
     editorState.textStyleProvider, editorState.fontStyleRegistry = textStyle, GUI2.FontStyle
     return true
 end
 
 local function RenderTextSettingsRows(parent, cfg, barId, x, y, width)
+    RegisterTextStyle()
     local rowHeight = 34
     local rowGap = 8
     local rendered = 0
-    for _, spec in ipairs(TEXT_SETTING_TYPES) do
-        local rowSpec = spec
-        if SpecialSettings:IsTextTypeSupported(barId, rowSpec.id) then
-            local row = GUI2:CreateFrame(parent, { width = width, height = rowHeight })
-            row:SetPoint("TOPLEFT", x, y - rendered * (rowHeight + rowGap))
-            local checkboxWidth = math.min(TEXT_ROW_CHECKBOX_WIDTH, math.max(width - 42, 120))
-            local checkbox = GUI2.Form:CreateCheckbox(row, {
-                width = checkboxWidth,
-                height = rowHeight,
-                text = T(rowSpec.labelKey, rowSpec.labelFallback),
-                tooltip = CT("common.enable", "启用"),
-                get = function() return GetTextSettingEnabled(cfg, rowSpec) end,
-                set = function(value) SetTextSettingEnabled(cfg, rowSpec, value == true) end,
-            })
-            checkbox:SetPoint("LEFT", 0, 0)
-            local gear = GUI2.Form:CreateIconButton(row, {
-                size = 26,
-                icon = SettingsIcon("settings"),
-                crop = false,
-                tooltip = CT("common.settings", "设置"),
-                onClick = function(button)
-                    CreateTextSettingsPopover(button, parent, cfg, rowSpec, barId)
-                end,
-            })
-            gear:SetPoint("LEFT", checkbox, "RIGHT", TEXT_ROW_GEAR_GAP, 0)
-            gear:HookScript("OnHide", function(button)
-                local editor = GUI2.FontStyle and GUI2.FontStyle.editor
-                if editor and editor.anchor == button then GUI2.FontStyle:CloseEditor() end
-            end)
-            if gear.SetFrameLevel then gear:SetFrameLevel((parent:GetFrameLevel() or 1) + 41) end
-            rendered = rendered + 1
+    local function RenderRow(spec, registered)
+        local row = GUI2:CreateFrame(parent, { width = width, height = rowHeight })
+        row:SetPoint("TOPLEFT", x, y - rendered * (rowHeight + rowGap))
+        local checkboxWidth = math.min(TEXT_ROW_CHECKBOX_WIDTH, math.max(width - 42, 120))
+        local function Enabled()
+            if registered then return SpecialSettings:IsRegisteredTextEnabled(cfg, spec) end
+            return GetTextSettingEnabled(cfg, spec)
         end
+        local checkbox
+        checkbox = GUI2.Form:CreateCheckbox(row, {
+            width = checkboxWidth,
+            height = rowHeight,
+            text = T(spec.labelKey, spec.labelFallback),
+            tooltip = CT("common.enable", "启用"),
+            get = Enabled,
+            set = function(value)
+                if registered then
+                    if not SpecialSettings:SetRegisteredTextEnabled(barId, cfg, spec, value == true) then
+                        checkbox:SetValue(Enabled(), true)
+                    end
+                else
+                    SetTextSettingEnabled(cfg, spec, value == true)
+                end
+            end,
+        })
+        checkbox:SetPoint("LEFT", 0, 0)
+        local gear = GUI2.Form:CreateIconButton(row, {
+            size = 26,
+            icon = SettingsIcon("settings"),
+            crop = false,
+            tooltip = CT("common.settings", "设置"),
+            onClick = function(button)
+                CreateTextSettingsPopover(button, parent, cfg, spec, barId, registered)
+            end,
+        })
+        gear:SetPoint("LEFT", checkbox, "RIGHT", TEXT_ROW_GEAR_GAP, 0)
+        gear:HookScript("OnHide", function(button)
+            local editor = GUI2.FontStyle and GUI2.FontStyle.editor
+            if editor and editor.anchor == button then GUI2.FontStyle:CloseEditor() end
+        end)
+        if gear.SetFrameLevel then gear:SetFrameLevel((parent:GetFrameLevel() or 1) + 41) end
+        rendered = rendered + 1
     end
+    for _, spec in ipairs(TEXT_SETTING_TYPES) do
+        if SpecialSettings:IsTextTypeSupported(barId, spec.id) then RenderRow(spec, false) end
+    end
+    for _, spec in ipairs(SpecialSettings:GetRegisteredTexts(barId) or {}) do RenderRow(spec, true) end
     return rendered * rowHeight + math.max(rendered - 1, 0) * rowGap
 end
 
@@ -3606,11 +4211,11 @@ local function RenderDisplaySection(parent, cfg, barId, x, y, width, specialPare
     local fieldLayout = { labelWidth = 112, labelGap = 8, bodyWidth = math.max(width - 120, 60), minBodyWidth = 60 }
     local enabledFields = {}
     AddSettingField(enabledFields, barId, "enabled", {
-        type = "checkbox", label = T("settings.bar_enabled"), default = true,
+        type = "checkbox", label = T("settings.bar_enabled"), default = not SpecialSettings:IsItemBar(barId),
         get = function() return cfg.enabled == true end,
         set = function(value)
             SetSetting(cfg, "enabled", value == true, "structure")
-            if IsSpecialBar(GetDB(), barId) and S.ShowReload then S:ShowReload() end
+            if not SpecialSettings:IsItemBar(barId) and IsSpecialBar(GetDB(), barId) and S.ShowReload then S:ShowReload() end
         end,
     })
     AddSettingField(enabledFields, barId, "hideEmptySlots", {
@@ -3974,6 +4579,73 @@ function SpecialSettings:RenderClassToolsOptions(parent, width, onRerender)
     return RenderAligned(parent, fields, 20, -toggleHeight - 16, width - 40, 2) + toggleHeight + 32
 end
 
+function SpecialSettings:RenderItemBarOptions(parent, barId, cfg, width)
+    local yab = GetYAB()
+    local fields = {}
+    for _, key in ipairs(yab.SpecialBars.itemBarKeys[barId]) do
+        local icon = self.itemPreview[key].icon
+        fields[#fields + 1] = {
+            type = "checkbox",
+            label = "|T" .. icon .. ":16:16:0:0:64:64:4:60:4:60|t " .. T("item_bars.button." .. key),
+            height = 24,
+            get = function()
+                return yab.SpecialBars:GetItemBarCategoryCount(cfg, key) > 0
+            end,
+            set = function(value)
+                local enabled = value == true
+                if enabled == (yab.SpecialBars:GetItemBarCategoryCount(cfg, key) > 0) then return end
+                local disabled = CopyValue(cfg.itemBarDisabled or {})
+                if key == "set" then
+                    disabled[key] = not enabled
+                else
+                    disabled[key] = not enabled and true or nil
+                end
+                SetSetting(cfg, "itemBarDisabled", disabled, "structure")
+            end,
+        }
+    end
+    local _, _, height = S:RenderAlignedFields(parent, {
+        fields = fields, x = 20, y = -12, width = width,
+        columns = 3, labelPosition = "top", columnGap = 12, minColumnWidth = 132, rowHeight = 24, rowGap = 4,
+    })
+    local y = -12 - height
+    if barId == "consumables" then
+        local limits = {}
+        for _, option in ipairs({ { "redLimit", "item_bars.red_limit" }, { "blueLimit", "item_bars.blue_limit" } }) do
+            local field = option[1]
+            limits[#limits + 1] = {
+                type = "dropdown",
+                label = T(option[2]),
+                options = { { text = "1", value = 1 }, { text = "2", value = 2 } },
+                default = 1,
+                get = function() return yab:NormalizeItemBarLimit(cfg[field]) end,
+                set = function(value)
+                    local limit = yab:NormalizeItemBarLimit(value)
+                    if cfg[field] ~= limit then SetSetting(cfg, field, limit, "structure") end
+                end,
+            }
+        end
+        y = y - 12 - RenderAligned(parent, limits, 20, y - 12, width, 2)
+        if IsSettingSupported(barId, "showExperienceFoodBadge") then
+            local badge = yab.ConsumableData and yab.ConsumableData.experienceFoodBadgeAtlas
+            local label = T("item_bars.experience_food_badge")
+            if badge then label = label .. "  |A:" .. badge .. ":16:16|a" end
+            y = y - 12 - RenderAligned(parent, { {
+                type = "checkbox",
+                label = label,
+                get = function() return cfg.showExperienceFoodBadge ~= false end,
+                set = function(value)
+                    local enabled = value == true
+                    if enabled ~= (cfg.showExperienceFoodBadge ~= false) then
+                        SetSetting(cfg, "showExperienceFoodBadge", enabled, "visual")
+                    end
+                end,
+            } }, 20, y - 12, width, 1)
+        end
+    end
+    return -y + 8
+end
+
 local function RenderCurrentOptions(parent, cfg, formWidth, onRerender, db)
     local width = math.max(tonumber(formWidth) or 640, 320)
     local x = 20
@@ -3982,6 +4654,7 @@ local function RenderCurrentOptions(parent, cfg, formWidth, onRerender, db)
 
     local barId = selectedBarId
     if selectedGroup == "class" then return SpecialSettings:RenderClassToolsOptions(parent, formWidth, onRerender) end
+    if selectedGroup == "items" then return SpecialSettings:RenderItemBarOptions(parent, barId, cfg, sectionWidth) end
     if selectedGroup == "global" then
         db = db or GetDB()
         db.appearance = db.appearance or {}
@@ -4350,7 +5023,21 @@ local function RenderCurrentOptions(parent, cfg, formWidth, onRerender, db)
             set = function(value) SetSetting(cfg, "alignment", value or "left", "layout") end,
             hidden = function() return not IsAlignmentEffective(barId, cfg) end,
     })
-    if not SpecialSettings:IsSettingsGroupSupported(barId, "class") then
+    if SpecialSettings:IsItemBar(barId) then
+        local yab = GetYAB()
+        local directions = BuildMappedOptions(SpecialSettings.growthDirectionOptionKeys)
+        table.insert(directions, 1, { text = T("settings.option.flyout_direction.auto"), value = "auto" })
+        layoutFields[#layoutFields + 1] = {
+            type = "dropdown",
+            label = T("settings.flyout_direction"),
+            options = directions,
+            default = "auto",
+            get = function() return yab:NormalizeItemBarFlyoutDirection(cfg.flyoutDirection) end,
+            set = function(value)
+                SetSetting(cfg, "flyoutDirection", yab:NormalizeItemBarFlyoutDirection(value), "layout")
+            end,
+        }
+    elseif not SpecialSettings:IsSettingsGroupSupported(barId, "class") then
     AddSettingField(layoutFields, barId, "flyoutDirection", {
         type = "dropdown",
         label = barId == "aspects" and T("settings.pet_utility_direction", "宠物技能展开方向")
@@ -4450,6 +5137,7 @@ local SETTINGS_GROUPS = {
     { id = "text", label = "settings.section.text", fallback = "文本", icon = "text-initial" },
     { id = "global", label = "settings.section.global", fallback = "全局", icon = "settings" },
     { id = "class", label = "class_tools.tab", fallback = "职业条", icon = "user" },
+    { id = "items" },
 }
 
 local function RenderSettingsBody(parent, db, onRerender)
@@ -4476,7 +5164,7 @@ local function RenderSettingsBody(parent, db, onRerender)
     local tabItems = {}
     for _, group in ipairs(visibleGroups) do
         tabItems[#tabItems + 1] = {
-            text = T(group.label, group.fallback),
+            text = group.id == "items" and T("bar.short." .. barId) or T(group.label, group.fallback),
             value = group.id,
         }
     end
@@ -4629,27 +5317,6 @@ local function Render(parent)
         Rerender()
     end)
 
-    local keybind = GUI2.Form:CreateButton(content, {
-        text = T("settings.keybind", "键位设置"),
-        width = HEADER_KEYBIND_WIDTH,
-        height = HEADER_CONTROL_HEIGHT,
-        tone = "success",
-        microIcon = "keyboard",
-        iconSize = 16,
-        contentAlign = "center",
-        onClick = function()
-            CloseTextSettingsPopover()
-            local current = GetYAB()
-            if current and current.EnterBindMode then
-                local bindBarId = selectedBarId == SpecialSettings.specialGroupId and "extraAction" or selectedBarId
-                current:EnterBindMode("settings", bindBarId)
-            end
-        end,
-    })
-    if selectedBarId == "questItems" then keybind:SetDisabled(true) end
-    keybind:SetPoint("TOPRIGHT", content, "TOPRIGHT", -innerRight, selectorY)
-    if S.Search then S.Search:Bind({ searchKey = "settings.keybind" }, keybind) end
-
     local configSets = GUI2.Form:CreateButton(content, {
         text = T("settings.config_sets", "方案"),
         width = HEADER_CONFIG_SET_WIDTH,
@@ -4678,7 +5345,7 @@ local function Render(parent)
             end
         end,
     })
-    configSets:SetPoint("RIGHT", keybind, "LEFT", -HEADER_CONTROL_GAP, 0)
+    configSets:SetPoint("TOPRIGHT", content, "TOPRIGHT", -innerRight, selectorY)
     if S.Search then S.Search:Bind({ searchKey = "settings.config_sets" }, configSets) end
 
     local previewGap = 2
@@ -4702,6 +5369,7 @@ local function Render(parent)
 end
 
 local function RerenderSettingsModule()
+    SpecialSettings:CloseItemVisibilityPopup()
     local yab = GetYAB()
     local moduleId = yab and yab.SETTINGS_ENTRY or "yactionbar.settings"
     local module = S.modulesById and S.modulesById[moduleId]
@@ -4728,12 +5396,14 @@ end
 
 function S.YActionBarModule:RefreshFromConfigSet(_, providerId)
     if providerId ~= "yactionbar" then return false end
+    editorState.specialTextEpoch = (editorState.specialTextEpoch or 0) + 1
     return RerenderSettingsModule()
 end
 
 function S.YActionBarModule.SelectBar(barId, rerender, group)
     local ok = SelectSettingsBar(GetDB(), barId)
-    if ok and (group == "layout" or group == "appearance" or group == "display" or group == "text" or group == "class") then
+    if ok and (group == "layout" or group == "appearance" or group == "display" or group == "text" or group == "class"
+        or group == "items" and SpecialSettings:IsSettingsGroupSupported(selectedBarId, group)) then
         selectedGroup = group
     end
     if ok and rerender then
@@ -4768,8 +5438,12 @@ S:RegisterModule("Flare Action Bar", ACTION_BAR_NAV_ICON, Render, {
 
 if S.Search then
     S.Search:RegisterRoute("yactionbar.settings", function(group)
-        if group == "global" or group == "layout" or group == "appearance" or group == "display" or group == "text" then
+        if group == "keybind" and S:IsActionBarKeybindAvailable() then
+            S.Search:Bind({ searchKey = "settings.keybind" }, S.Elements.actionBarKeybindBtn)
+        elseif group == "global" or group == "layout" or group == "appearance" or group == "display" or group == "text" then
             selectedGroup = group
         end
+    end, function(group)
+        return group ~= "keybind" or S:IsActionBarKeybindAvailable()
     end)
 end

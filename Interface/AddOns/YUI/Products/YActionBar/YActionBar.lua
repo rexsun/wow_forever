@@ -263,12 +263,13 @@ function YAB:ClearReloadRequired()
     return true
 end
 
-function YAB:SetEnabled(enabled)
+function YAB:SetEnabled(enabled, forReload)
     local db = self:GetDB()
     if not db then return false end
     local nextEnabled = enabled == true
     local wasEnabled = db.enabled == true
     db.enabled = nextEnabled
+    if forReload then return true end
     if not nextEnabled and self.RankUpgrade then self.RankUpgrade:Stop() end
     db.runtime = db.runtime or {}
     db.runtime.takeoverMode = "strong"
@@ -932,8 +933,8 @@ if YUI.Module and YUI.Module.Register then
         getEnabled = function(owner)
             return owner:IsEnabled()
         end,
-        setEnabled = function(owner, enabled)
-            return owner:SetEnabled(enabled)
+        setEnabled = function(owner, enabled, _, forReload)
+            return owner:SetEnabled(enabled, forReload)
         end,
         OnInitialize = "Initialize",
         OnEnable = "OnLifecycleEnable",

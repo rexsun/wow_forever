@@ -1,6 +1,46 @@
 -- Generated from Docs/Products/YUI_NovaToolbox/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("toolbox", {
+-- YUI-Notes-Record: nova-143|mainline|a8a39eec6cca6e0b26dbe86e33ac9e102c623f77f11eced1db1e27444ea9a086
+    {
+        version = "nova-143",
+        date = "2026-11-29",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "邮箱收发记录可收藏联系人、复制角色名。",
+                "插件助手补充了更细的功能标签。",
+                "经验条可标出交任务升级后的预计进度。",
+            },
+            enUS = {
+                "You can favorite contacts and copy character names from mail history.",
+                "Addon Assistant has more detailed feature tags.",
+                "The XP bar now marks projected progress past the level-up point.",
+            },
+        },
+    },
+-- YUI-Notes-Record: nova-143|forever|fbf95a19fd72e0b25be22f23b48db0fe013a526dc2a6ae510c8f8eeaec2f3c80
+    {
+        version = "nova-143",
+        date = "2026-11-29",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "新增商人自动补货。",
+                "大地图新增 Questie 任务目标样式切换。",
+                "邮箱收发记录可收藏联系人、复制角色名。",
+                "插件助手补充了更细的功能标签。",
+                "经验条可标出交任务升级后的预计进度。",
+            },
+            enUS = {
+                "Added automatic restocking at merchants.",
+                "Added a world map control for switching Questie objective styles.",
+                "You can favorite contacts and copy character names from mail history.",
+                "Addon Assistant has more detailed feature tags.",
+                "The XP bar now marks projected progress past the level-up point.",
+            },
+        },
+    },
 -- YUI-Notes-Record: nova-142|mainline|2393d02911fd62c055c12f1a3a749500853729e72800e6182e469a6a1e40e811
     {
         version = "nova-142",
@@ -257,24 +297,6 @@ CL:Register("toolbox", {
             },
         },
     },
--- YUI-Notes-Record: nova-133|forever|8847e1c4ebaae43f62bfce79de05b1b556c6cffb4be42f9bad631f0fdbf0da2e
-    {
-        version = "nova-133",
-        date = "2026-11-04",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "插件助手支持分别勾选插件，并提示依赖异常。",
-                "插件性能监控窗口不再随 Esc 关闭。",
-                "修复延迟容限后台刷新干扰配置导入。",
-            },
-            enUS = {
-                "Addon Assistant now toggles each addon separately and warns about dependency issues.",
-                "The addon performance monitor now stays open when pressing Escape.",
-                "Fixed background latency-tolerance updates interfering with configuration imports.",
-            },
-        },
-    },
 -- YUI-Notes-Record: nova-132|mainline|ffd1c5081d2b24aec28444492c5a382291780abdf07523abda17f1d367d8ae21
     {
         version = "nova-132",
@@ -292,30 +314,6 @@ CL:Register("toolbox", {
                 "Added independent PVE icon text styling and positioning, plus a settings shortcut.",
                 "Chat bar text now has an independent font size, with matching mouseover areas.",
                 "Fixed automatic repair potentially remaining active after Trade Enhancement was disabled.",
-            },
-        },
-    },
--- YUI-Notes-Record: nova-131|mainline|73d96d02e77732d3d25b8e6b36818fe520a3dd6dde5b28e950ba336f917c60c9
-    {
-        version = "nova-131",
-        date = "2026-10-26",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "新增勾选收件、只收金币和批量删除空信。",
-                "新增邮件收发记录。",
-                "发件联系人支持搜索和最近寄送快捷收藏。",
-                "优化侧栏布局及其他邮件插件的兼容处理。",
-                "优化法术警报预览，按专精展示固定图案并标注布局占位。",
-                "战斗中的地图标记刷新延至脱战后执行。",
-            },
-            enUS = {
-                "Added selected-mail collection, gold-only collection, and bulk empty-mail deletion.",
-                "Added mail history for sent and received messages.",
-                "Added contact search and quick favorites for recent recipients.",
-                "Improved sidebar layout and compatibility with other mail addons.",
-                "Improved spell alert previews with fixed specialization layouts and labeled placeholders.",
-                "Map marker refreshes requested during combat now wait until combat ends.",
             },
         },
     },

@@ -1,6 +1,28 @@
 -- Generated from Docs/Products/YUI/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("suite", {
+-- YUI-Notes-Record: v370|mainline|8a1b2dd831c3dc8b97b8fcdaed9a3144a5edfcc16b0015eb7dcccd1c591d1b33
+    {
+        version = "v370",
+        date = "2026-11-29",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "邮箱收发记录可收藏联系人、复制角色名。",
+                "插件助手补充了更细的功能标签。",
+                "Flare 键位设置移到设置顶栏。",
+                "经验条可标出交任务升级后的预计进度。",
+                "修复 Orbit 悬停图标时的层级异常。",
+            },
+            enUS = {
+                "You can favorite contacts and copy character names from mail history.",
+                "Addon Assistant has more detailed feature tags.",
+                "Flare keybindings are now in the settings header.",
+                "The XP bar now marks projected progress past the level-up point.",
+                "Fixed Orbit icon layering when hovering.",
+            },
+        },
+    },
 -- YUI-Notes-Record: v366|mainline|8a4778a810356834d8c4915228d1396403a02a915856f01b59661914371eafa4
     {
         version = "v366",
@@ -152,28 +174,6 @@ CL:Register("suite", {
                 "Halo aura monitors now match glow rules against readable stack counts.",
                 "Fixed Halo's color picker closing unexpectedly while editing glow rules.",
                 "Fixed clipped title decorations in Addon Assistant's native style.",
-            },
-        },
-    },
--- YUI-Notes-Record: v357|mainline|1ba3518e62846ead56c8d7945b5c641a6f39779634268de9f0814590b9b6ebc9
-    {
-        version = "v357",
-        date = "2026-11-12",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "安装向导完善插件方案检查和不可用提示。",
-                "优化购物助手原生边框和标题按钮位置。",
-                "优化插件助手与其他插件管理器的共存，避免重复自动切换方案。",
-                "修复头像方案自动匹配后，重载可能未保留的问题。",
-                "修复特殊动作条分组中，已隐藏按钮仍占用空间。",
-            },
-            enUS = {
-                "Improved addon-profile checks and unavailable-profile messages in the setup wizard.",
-                "Improved Auction Helper's native borders and header button placement.",
-                "Prevented competing addon managers from automatically switching profiles at the same time.",
-                "Fixed automatically matched portrait profiles sometimes not persisting after a reload.",
-                "Fixed hidden buttons still taking up space in special action-bar groups.",
             },
         },
     },

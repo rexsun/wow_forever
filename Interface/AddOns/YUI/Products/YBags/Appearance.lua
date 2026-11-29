@@ -235,8 +235,10 @@ local function ItemFontStyle(font,size)
 end
 function P:ItemTextStyle(slotSize)
     local config=B:GetConfig()
+    local deferred=B.deferredBadgeStyles
+    local overrides=deferred and deferred.config==config and deferred.styles or config.badges
     local styles=self.itemTextStyles
-    if not styles or styles.fileKey~=config.itemFont or styles.percent~=config.itemTextScale then
+    if not styles or styles.fileKey~=config.itemFont or styles.percent~=config.itemTextScale or styles.badges~=overrides then
         local media=YUI.LSM or (LibStub and LibStub("LibSharedMedia-3.0",true))
         local name=config.itemFont=="default" and B:GetDefaultItemFont() or config.itemFont
         local font=name~="default" and media and media:Fetch("font",name,true) or "default"
@@ -248,7 +250,7 @@ function P:ItemTextStyle(slotSize)
             if language=="zhCN" then bindFont="Fonts\\ARKai_T.ttf"
             elseif language=="zhTW" then bindFont="Fonts\\bLEI00D.ttf" end
         end
-        styles={fileKey=config.itemFont,percent=config.itemTextScale,font=font,bindFont=bindFont,
+        styles={fileKey=config.itemFont,percent=config.itemTextScale,font=font,bindFont=bindFont,badges=overrides,
             scale=(config.itemTextScale or 100)/100,cooldowns={}}
         self.itemTextStyles=styles
     end
@@ -256,26 +258,65 @@ function P:ItemTextStyle(slotSize)
     if not style then
         local extra=slotSize-36
         local scale=styles.scale
-        style={level=ItemFontStyle(styles.font,(13+extra/3)*scale),
+        local base={level=ItemFontStyle(styles.font,(13+extra/3)*scale),
             count=ItemFontStyle(styles.font,(14+extra/3)*scale-1),
-            bind=ItemFontStyle(styles.bindFont,math.min((11+extra/4)*scale,(slotSize-4)/2)),
-            arrow=math.min(16,math.floor((12+extra/4)*scale+.5)),levelWidths={}}
+            bind=ItemFontStyle(styles.bindFont,math.min((11+extra/4)*scale,(slotSize-4)/2))}
+        local badges=styles.badges
+        base.charges=base.bind
+        style={base=base,badges=badges,arrow=math.min(16,math.floor((12+extra/4)*scale+.5)),levelWidths={}}
+        for id, font in pairs(base) do style[id]=B.Badges:FontStyle(font,badges[id]) end
         styles[slotSize]=style
     end
     return style,styles
 end
-function P:ApplyItemCountText(button,style)
+function P:ApplyCountColor(label,override,restoreDefault)
+    local color=override and override.color
+    if color then label:SetTextColor(color.r,color.g,color.b,color.a)
+    elseif restoreDefault then label:SetTextColor(1,1,1,1) end
+end
+function P:ApplyItemCountText(button,style,override,previous)
     local count=button.Count
     if not count then return end
     G:ApplyFontAppearance(count,style)
-    count:ClearAllPoints()
-    count:SetPoint("BOTTOMRIGHT",button,"BOTTOMRIGHT",-2,1)
+    B.Badges:Place(count,button,override,"BOTTOMRIGHT",-2,1)
+    self:ApplyCountColor(count,override,previous and previous.color)
 end
+function P:ApplySplitCountText(button,style)
+    local label=button.splitCountLabel
+    local override=style.badges.count
+    G:ApplyFontAppearance(label,style.count)
+    B.Badges:Place(label,button,override,"BOTTOMRIGHT",-2,1)
+    if override and override.color then
+        label.gui2ColorKey=nil
+        self:ApplyCountColor(label,override)
+    elseif not label.gui2ColorKey then G:SetTextColorKey(label,"color.text.primary") end
+    label:SetShown((button.splitCount or 0)>1 and not (override and override.enabled==false))
+end
+function P:ApplyChargeText(label,style)
+    G:ApplyFontAppearance(label,style.charges)
+    local color=style.badges.charges and style.badges.charges.color
+    if color then label:SetTextColor(color.r,color.g,color.b,color.a)
+    else label:SetTextColor(.68,.89,.92,1) end
+end
+local function HasPlacement(style) return style and (style.point or style.offsetX or style.offsetY) end
+local previousBadgePlacements=setmetatable({}, {__mode="k"})
 function P:ApplyItemText(button,style)
+    local badges=style.badges
+    local old=previousBadgePlacements[button]
     G:ApplyFontAppearance(button.badge,style.level)
     G:ApplyFontAppearance(button.bindBadge,style.bind)
-    if button.chargeBadge then G:ApplyFontAppearance(button.chargeBadge,style.bind) end
-    self:ApplyItemCountText(button,style.count)
+    if HasPlacement(badges.level) or old and HasPlacement(old.level) then
+        B.Badges:Place(button.badge,button,badges.level,"TOPLEFT",1,-1)
+    end
+    if HasPlacement(badges.bind) or old and HasPlacement(old.bind) then
+        B.Badges:Place(button.bindBadge,button,badges.bind,"BOTTOMLEFT",2,2)
+    end
+    if button.chargeBadge then self:ApplyChargeText(button.chargeBadge,style) end
+    self:ApplyItemCountText(button,style.count,badges.count,old and old.count)
+    if button.splitCountLabel then self:ApplySplitCountText(button,style) end
+    if HasPlacement(badges.level) or HasPlacement(badges.bind) or badges.count and badges.count.color then
+        previousBadgePlacements[button]=badges
+    elseif old then previousBadgePlacements[button]=nil end
 end
 function P:ItemCountdownStyle(shortSide,styles,slotHeight,countSize)
     local base=math.max(10,math.min(16,math.floor(shortSide*.38+.5)))
@@ -639,7 +680,8 @@ function P:ItemCooldownText(button)
     local state=self.cooldowns[button]
     if not state then return end
     local slotStyle,styles=self:ItemTextStyle(state.width)
-    local countSize=button.Count and button.Count:IsShown() and slotStyle.count.size or nil
+    local countStyle=slotStyle.badges.count
+    local countSize=button.Count and button.Count:IsShown() and not (countStyle and countStyle.enabled==false) and slotStyle.count.size or nil
     local style,offset=self:ItemCountdownStyle(state.shortSide,styles,state.height,countSize)
     if state.countdownStyled==style and state.countdownOffset==offset then return end
     local cooldown=button.Cooldown
@@ -879,6 +921,8 @@ local questBadgeAtlas="QuestNormal"
 local questBadgeArtwork
 local function PaintCellQuest(button,state)
     local mode=state.questVisual
+    local style=state.questStyle
+    if mode=="starter" and style and style.enabled==false then mode=nil end
     local badge,glow=state.questBadge,state.questGlow
     if mode=="starter" and not badge and not A.InCombat() then
         if not questBadgeArtwork then
@@ -898,14 +942,18 @@ local function PaintCellQuest(button,state)
     local short=slot and math.min(slot:GetWidth(),slot:GetHeight()) or state.size
     local mask=slot and state.mask or nil
     if mode==state.drawnQuest and (not mode or state.questAnchor==anchor and state.questShape==shape
-        and state.questShort==short and (mode~="item" or state.questMask==mask)) then return end
+        and state.questShort==short and (mode~="item" or state.questMask==mask)
+        and (mode~="starter" or state.drawnQuestStyle==style)) then return end
     if mode=="starter" then
         local inset=math.max(1,math.floor(short*(questBadgeInsets[shape] or .06)+.5))
-        local size=math.max(14,math.floor(short*.68+.5))
+        local size=style and style.size or math.max(14,math.floor(short*.68+.5))
         -- Align the glyph past QuestNormal's transparent side padding.
         local padding=questBadgeArtwork.atlas and math.floor(size*.30+.5) or 0
         badge:SetSize(size,size)
-        badge:ClearAllPoints();badge:SetPoint("TOPRIGHT",anchor,"TOPRIGHT",padding-inset,-inset)
+        B.Badges:Place(badge,anchor,style,"TOPRIGHT",padding-inset,-inset)
+        local color=style and style.color
+        if color then badge:SetVertexColor(color.r,color.g,color.b,color.a)
+        elseif state.drawnQuestStyle and state.drawnQuestStyle.color then badge:SetVertexColor(1,1,1,1) end
         badge:SetAlpha(state.alpha or 1)
     elseif mode=="item" then
         glow:ClearAllPoints()
@@ -925,12 +973,13 @@ local function PaintCellQuest(button,state)
     if badge then badge:SetShown(mode=="starter") end
     if glow then glow:SetShown(mode=="item") end
     state.drawnQuest,state.questAnchor,state.questShape,state.questShort=mode,anchor,shape,short
+    if mode=="starter" then state.drawnQuestStyle=style end
 end
 
-function P:CellQuest(button,mode)
+function P:CellQuest(button,mode,style)
     local state=self.artwork[button]
     if not state or not (mode or state.questVisual) then return end
-    state.questVisual=mode
+    state.questVisual,state.questStyle=mode,style
     PaintCellQuest(button,state)
 end
 

@@ -208,13 +208,7 @@ function Tools:SetButtonEnabled(id, key, enabled)
     return true
 end
 
-function Tools:SwapButtons(id, first, second)
-    if YAB.Adapter:InCombat() or not self:IsClassBar(id) or first == second then return false end
-    local config = YAB:GetDB().specialBars[id]
-    local order, a, b = self:GetButtonOrder(id, config)
-    for index, key in ipairs(order) do if key == first then a = index elseif key == second then b = index end end
-    if not a or not b then return false end
-    order[a], order[b] = order[b], order[a]
+local function SaveButtonOrder(self, id, config, order)
     config.classToolOrder = order
     if id == "aspects" then
         config.aspectOrder = {}
@@ -224,6 +218,38 @@ function Tools:SwapButtons(id, first, second)
     if YAB.ConfigSets then YAB.ConfigSets:SaveActiveSetting(id, "classToolOrder", order, "class-tool-order", self) end
     if YAB.ClassBars then YAB.ClassBars.configDirty[id] = true; YAB.ClassBars:Refresh(id) end
     return true
+end
+
+function Tools:SwapButtons(id, first, second)
+    if YAB.Adapter:InCombat() or not self:IsClassBar(id) or first == second then return false end
+    local config = YAB:GetDB().specialBars[id]
+    local order, a, b = self:GetButtonOrder(id, config)
+    for index, key in ipairs(order) do if key == first then a = index elseif key == second then b = index end end
+    if not a or not b then return false end
+    order[a], order[b] = order[b], order[a]
+    return SaveButtonOrder(self, id, config, order)
+end
+
+local function InsertButton(self, id, source, target, before, displayed)
+    local config = YAB:GetDB().specialBars[id]
+    if not config or source == target then return false end
+    local order, slots, keys = self:GetButtonOrder(id, config), {}, {}
+    local from, to
+    for index, key in ipairs(order) do
+        if displayed[key] then
+            local position = #keys + 1
+            slots[position], keys[position] = index, key
+            if key == source then from = position elseif key == target then to = position end
+        end
+    end
+    if not from or not to then return false end
+    local destination = to + (before and 0 or 1)
+    if from < destination then destination = destination - 1 end
+    if destination == from then return false end
+    table.insert(keys, destination, table.remove(keys, from))
+    -- Only displayed keys move. Disabled and unlearned keys keep their saved slots.
+    for index, slot in ipairs(slots) do order[slot] = keys[index] end
+    return SaveButtonOrder(self, id, config, order)
 end
 
 function Tools:ResetClassOptions(id)
@@ -262,153 +288,91 @@ local function OpenSettings(button, mouse, down)
     YAB:OpenSettings(Tools:GetSettingsBarId(meta.barId), "class")
 end
 
-function Tools:SetDragTarget(button)
-    if self.dragTarget == button then return end
-    local visuals = YAB.Visuals
-    if visuals and visuals.SetClassDragHighlight then
-        if self.dragTarget then visuals:SetClassDragHighlight(self.dragTarget, false) end
-        if button then visuals:SetClassDragHighlight(button, true) end
-    end
-    self.dragTarget = button
+local function HideDragTooltip(button)
+    if Tools.drag and Tools.drag.members[button] and GameTooltip then GameTooltip:Hide() end
 end
 
-local function DragEnter(button)
-    if not Tools.dragButton then return end
-    local meta = YAB.SecureFactory:GetButtonMeta(button)
-    local id = button.classToolId or meta and meta.barId
-    if button ~= Tools.dragButton and id == Tools.dragId and button:GetParent() == Tools.dragButton:GetParent()
-        and not YAB.Adapter:InCombat() then
-        Tools:SetDragTarget(button)
-    end
-    if GameTooltip then GameTooltip:Hide() end
+function Tools:CancelDrag(button)
+    local drag = self.drag
+    if not drag or button and not drag.members[button] then return end
+    self.drag = nil
+    YAB.ReorderDrag:Clear(self)
 end
 
-local function DragLeave(button)
-    if Tools.dragTarget == button then Tools:SetDragTarget(nil) end
+local function DragButtonHidden(button)
+    Tools:CancelDrag(button)
 end
 
 function Tools:PrepareDragFeedback(button)
-    if button.classToolDragFeedback then return end
-    button:HookScript("OnEnter", DragEnter)
-    button:HookScript("OnLeave", DragLeave)
-    button:HookScript("OnHide", DragLeave)
-    button.classToolDragFeedback = true
+    button:HookScript("OnEnter", HideDragTooltip)
+    button:HookScript("OnHide", DragButtonHidden)
 end
 
-function Tools:CancelDrag()
-    local button, alpha = self.dragButton, self.dragAlpha
-    self.dragButton, self.dragAlpha, self.dragId = nil, nil, nil
-    self:SetDragTarget(nil)
-    if self.dragVisual then self.dragVisual:StopMovingOrSizing(); self.dragVisual:Hide() end
-    if button then button:SetAlpha(alpha or 1) end
-end
-
-local function DragVisualHidden()
-    if Tools.dragButton then Tools:CancelDrag() end
-end
-
-function Tools:PrepareDragVisual()
-    if YAB.Adapter:InCombat() then return end
-    local gui = YUI.GUI2
-    if not (gui and gui.CreateIconSlot) then return end
-    if not self.dragVisual then
-        self.dragVisual = YUI.GUI2:CreateIconSlot(UIParent, {name="YUI_YActionBar_ClassDragVisual", size=32,
-            variant="bare", shape="square", border="none", animate=false})
-        self.dragVisual:SetFrameStrata("TOOLTIP")
-        self.dragVisual:EnableMouse(false)
-        self.dragVisual:SetMovable(true)
-        self.dragVisual:Hide()
-        self.dragIcon = self.dragVisual.icon
-        self.dragVisual:SetScript("OnHide", DragVisualHidden)
-        if UISpecialFrames then table.insert(UISpecialFrames, "YUI_YActionBar_ClassDragVisual") end
-    end
-    return self.dragVisual
-end
-
-function Tools:BeginDrag(button, id, key)
-    if YAB.Adapter:InCombat() or not IsShiftKeyDown() or (YAB.KeybindMode and YAB.KeybindMode.active)
+function Tools:BeginDrag(button, id, candidates, rows)
+    local reorder = YAB.ReorderDrag
+    if not reorder or YAB.Adapter:InCombat() or not IsShiftKeyDown() or (YAB.KeybindMode and YAB.KeybindMode.active)
         or (GetCursorInfo and GetCursorInfo() ~= nil) then return false end
-    self:CancelDrag()
-    local visual = YAB.Visuals and YAB.Visuals.buttons and YAB.Visuals.buttons[button]
-    local texture = visual and visual.icon and visual.icon.GetTexture and visual.icon:GetTexture()
-    local security = YUI.API.Security
-    texture = security.SafeNumber(texture) or security.SafeString(texture)
-    if not texture then
-        local spell = YAB.ClassToolData and YAB.ClassToolData.preview[id] and YAB.ClassToolData.preview[id][key]
-        local info = spell and YUI.API.Spell.GetInfo(spell)
-        texture = info and (security.SafeNumber(info.originalIconID) or security.SafeNumber(info.iconID))
+    if not candidates then
+        local record = YAB.BarManager.bars[id]
+        if not record or record.classBarEditing then return false end
+        candidates = self:GetLayoutButtons(record)
+        rows = record.configSnapshot and record.configSnapshot.rows
     end
-    local ghost = texture and GetCursorPosition and self:PrepareDragVisual()
-    if ghost then
-        local x, y = GetCursorPosition()
-        local scale = UIParent:GetEffectiveScale()
-        local sourceScale = button.GetEffectiveScale and button:GetEffectiveScale() or scale
-        local snapshot = visual and visual.runtimeSnapshot or self:GetConfig(id) or {}
-        local width = visual and visual.visualWidth or button:GetWidth() or 30
-        local height = visual and visual.visualHeight or button:GetHeight() or 30
-        ghost:SetIconAppearance({size=width * sourceScale / scale,
-            shape=visual and visual.runtimeSkin or snapshot.skin or "square", border=snapshot.border or "thin",
-            zoom=snapshot.iconZoom or 0.08})
-        ghost:SetSize(width * sourceScale / scale, height * sourceScale / scale)
-        ghost:SetIconBorderColor(snapshot.borderColor or visual and visual.borderColorOverride)
-        self.dragIcon:SetTexture(texture)
-        self.dragIcon:SetVertexColor(1, 1, 1, 1)
-        self.dragIcon:SetDesaturated(false)
-        local icon = visual and visual.icon
-        if icon and icon.GetVertexColor then
-            local r, g, b, a = icon:GetVertexColor()
-            r, g, b, a = security.SafeNumber(r), security.SafeNumber(g), security.SafeNumber(b), security.SafeNumber(a)
-            if r and g and b and a then self.dragIcon:SetVertexColor(r, g, b, a) end
-        end
-        if icon and icon.GetDesaturation and self.dragIcon.SetDesaturation then
-            local amount = security.SafeNumber(icon:GetDesaturation())
-            if amount then self.dragIcon:SetDesaturation(amount) end
-        elseif icon and icon.IsDesaturated then
-            self.dragIcon:SetDesaturated(security.SafeBoolean(icon:IsDesaturated()) == true)
-        end
-        if icon and icon.GetTexCoord then
-            local coords, valid = {icon:GetTexCoord()}, true
-            for index, value in ipairs(coords) do
-                coords[index] = security.SafeNumber(value)
-                if coords[index] == nil then valid = false end
+
+    local ordered, members, displayed = {}, {}, {}
+    local factory, parent = YAB.SecureFactory, button:GetParent()
+    for _, candidate in ipairs(candidates) do
+        if candidate:GetParent() == parent and candidate:IsVisible() then
+            local meta = factory:GetButtonMeta(candidate)
+            local key = candidate.classToolId == id and candidate.classToolKey or meta and meta.barId == id and meta.classToolKey
+            if key and not displayed[key] then
+                ordered[#ordered + 1] = candidate
+                members[candidate], displayed[key] = key, true
             end
-            if valid and (#coords == 4 or #coords == 8) then self.dragIcon:SetTexCoord(unpack(coords)) end
         end
-        ghost:ClearAllPoints(); ghost:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / scale, y / scale)
-        ghost:Show(); ghost:StartMoving()
     end
-    self.dragButton, self.dragAlpha, self.dragId = button, button:GetAlpha(), id
-    button:SetAlpha(0)
+    local key = members[button]
+    if not key or #ordered < 2 then return false end
+
+    self:CancelDrag()
+    local preview = YAB.ClassToolData and YAB.ClassToolData.preview[id]
+    local spell = preview and preview[key]
+    local info = spell and YUI.API.Spell.GetInfo(spell)
+    local security = YUI.API.Security
+    local texture = info and (security.SafeNumber(info.originalIconID) or security.SafeNumber(info.iconID))
+    local drag = { source = button, id = id, members = members, displayed = displayed }
+    if not reorder:Begin(self, button, ordered, {
+        texture = texture or 134400,
+        vertical = (tonumber(rows) or 1) >= #candidates,
+        onCancel = function()
+            if self.drag == drag then self.drag = nil end
+        end,
+    }) then return false end
+    self.drag = drag
     if GameTooltip then GameTooltip:Hide() end
     return true
 end
 
+function Tools:FinishDrag(button)
+    local drag = self.drag
+    if not drag or drag.source ~= button then return false end
+    local target, before
+    if not YAB.Adapter:InCombat() and not (YAB.KeybindMode and YAB.KeybindMode.active) then
+        target, before = YAB.ReorderDrag:GetTarget(self)
+    end
+    self:CancelDrag()
+    local targetKey = target and target:IsVisible() and drag.members[target]
+    if not (targetKey and before ~= nil and button:IsVisible()) then return false end
+    return InsertButton(self, drag.id, drag.members[button], targetKey, before, drag.displayed)
+end
+
 local function DragStart(button)
-    if YAB.Adapter:InCombat() or not IsShiftKeyDown() or (YAB.KeybindMode and YAB.KeybindMode.active)
-        or (GetCursorInfo and GetCursorInfo() ~= nil) then return end
     local meta = YAB.SecureFactory:GetButtonMeta(button)
-    local record = meta and YAB.BarManager.bars[meta.barId]
-    if not record or record.classBarEditing then return end
-    Tools:BeginDrag(button, meta.barId, meta.classToolKey)
+    if meta and meta.classToolKey then Tools:BeginDrag(button, meta.barId) end
 end
 
 local function DragStop(button)
-    if Tools.dragButton ~= button then return end
-    local meta = YAB.SecureFactory:GetButtonMeta(button)
-    local record = meta and YAB.BarManager.bars[meta.barId]
-    local target
-    if record and not YAB.Adapter:InCombat() then
-        for _, candidate in ipairs(Tools:GetLayoutButtons(record)) do
-            if candidate ~= button and candidate:IsMouseOver() then target = YAB.SecureFactory:GetButtonMeta(candidate); break end
-        end
-    end
-    Tools:CancelDrag()
-    if target then Tools:SwapButtons(meta.barId, meta.classToolKey, target.classToolKey) end
-end
-
-local function Hidden(button)
-    if Tools.dragButton == button then Tools:CancelDrag() end
-    if Tools.dragTarget == button then Tools:SetDragTarget(nil) end
+    Tools:FinishDrag(button)
 end
 
 -- A distinct native button suffix keeps keyboard modifiers out of mouse settings/drag gestures.
@@ -423,7 +387,6 @@ function Tools:PrepareButton(button, id, key)
     if not meta.classToolHooked then
         button:RegisterForDrag("LeftButton")
         button:SetScript("OnDragStart", DragStart); button:SetScript("OnDragStop", DragStop)
-        button:HookScript("OnHide", Hidden)
         self:PrepareDragFeedback(button)
         if id ~= "mageTools" or not LEGACY_FIELDS[key] then button:HookScript("PostClick", OpenSettings) end
         if YAB.Keybinds and YAB.Keybinds.HookButton then YAB.Keybinds:HookButton(button, meta.buttonKey) end
@@ -554,11 +517,10 @@ end
 
 function Tools:TooltipAction(tip, button, text, icon, reason, modifiers, reasonTone)
     local formatter = YUI.GUI2.Tooltip
-    text = formatter:IconText(text, icon)
     if reason then
         text = text .. " " .. formatter:ColorText(reason, reasonTone or "requirement")
     end
-    tip:AddLine(formatter:FormatAction({button=button, modifiers=modifiers, text=text,
+    tip:AddLine(formatter:FormatAction({button=button, modifiers=modifiers, text=text, icon=icon,
         keyTone="body", textTone=reason and "secondary" or "heading"}), 1, 1, 1, true)
 end
 

@@ -951,15 +951,19 @@ Components:RegisterFeature(FEATURE_KEY, {
         local db = GetDB()
         return featureEnabled and runtime.active, db.autoAccept, db.autoTurnIn
     end,
-    SetQuestAutomationEnabled = function(_, enabled)
-        enabled = enabled == true
+    SetQuestAutomationState = function(_, accept, turnIn)
+        accept, turnIn = accept == true, turnIn == true
         local db = GetDB()
-        db.autoAccept, db.autoTurnIn = enabled, enabled
-        if enabled and not featureEnabled then
+        db.autoAccept, db.autoTurnIn = accept, turnIn
+        if (accept or turnIn) and not featureEnabled then
             Components:SetFeatureEnabled(FEATURE_KEY, true)
+        else
+            RefreshRuntime()
         end
-        RefreshRuntime()
-        return not enabled or (featureEnabled and runtime.active)
+        return not (accept or turnIn) or (featureEnabled and runtime.active)
+    end,
+    SetQuestAutomationEnabled = function(feature, enabled)
+        return feature:SetQuestAutomationState(enabled, enabled)
     end,
     GetStats = function()
         return {

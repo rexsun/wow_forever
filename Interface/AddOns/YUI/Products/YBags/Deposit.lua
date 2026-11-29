@@ -520,7 +520,7 @@ local materialTools={
     [6218]=true, [6339]=true, [11130]=true, [11145]=true, [16207]=true, -- 附魔棒
 }
 local function KeepOnBatchDeposit(item)
-    return YUI.IsForever and B.Classification.IsCampingItem(item)
+    return YUI.IsForever and (item.itemID==4470 or B.Classification.IsCampingItem(item)) -- 普通木柴
 end
 
 local presets={

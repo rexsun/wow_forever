@@ -189,6 +189,8 @@ YUI.Locale:Register("MailAssistant", "zhCN", {
     ["log.status.sent"] = "已发送",
     ["log.no_subject"] = "（无主题）",
     ["log.party"] = "对方",
+    ["log.party_menu_hint"] = "右键打开联系人菜单",
+    ["log.copy_name"] = "复制昵称",
     ["log.character"] = "角色",
     ["log.gold"] = "金币",
     ["log.cod.requested"] = "付款取信金额",

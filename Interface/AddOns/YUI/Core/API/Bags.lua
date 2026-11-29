@@ -1031,6 +1031,7 @@ function A.Slot(bag,slot)
     end
     result.locked=S.SafeBoolean(info.isLocked)~=false
     result.bound=S.SafeBoolean(info.isBound)
+    if result.quality==0 then result.isReadable=S.SafeBoolean(info.isReadable) end
     result.quest,result.questVisual=A.SlotQuestState(bag,slot)
     result.new=C_NewItems and S.SafeBoolean(Call(C_NewItems.IsNewItem,bag,slot))==true or false
     result.family=ItemFamily(id,link)
@@ -1354,10 +1355,13 @@ function A.IsNonEquippable(item)
     local location=item.equipLoc
     return location=="" or location=="INVTYPE_NON_EQUIP" or location=="INVTYPE_NON_EQUIP_IGNORE"
 end
+function A.IsDeletableJunk(item)
+    return item and item.quality==0 and item.isReadable==false and not item.quest and not item.locked
+        and A.IsNonEquippable(item)
+end
 function A.Delete(bag,slot)
     if A.InCombat() or A.CursorBusy() or A.Context()~="travel" then return false end
-    local item=A.Slot(bag,slot)
-    if not item or item.quality~=0 or item.quest or item.locked or not A.IsNonEquippable(item) then return false end
+    if not A.IsDeletableJunk(A.Slot(bag,slot)) then return false end
     C_Container.PickupContainerItem(bag,slot)
     if not CursorHasItem() then return false end
     DeleteCursorItem()

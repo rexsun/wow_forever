@@ -26,6 +26,14 @@ YAB.MageData = {
     },
     armorSpells = { mage = 6117, ice = 7302, frost = 168 },
     intellectSpellID = 1459, brillianceSpellID = 23028,
+    -- Player spell ranks ordered from lowest to highest, separate from aura identities.
+    buffRanks = {
+        [1459] = { 1459, 1460, 1461, 10156, 10157 },
+        [23028] = { 23028 },
+        [168] = { 168, 7300, 7301 },
+        [7302] = { 7302, 7320, 10219, 10220 },
+        [6117] = { 6117, 22782, 22783 },
+    },
     -- wowf zhCN 1.60.1.70888 SpellName + SpellClassOptions (class set 3).
     -- Native candidate filters match exact IDs, including all same-name ranks.
     auraFamilies = {

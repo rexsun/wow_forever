@@ -3,6 +3,7 @@ local S = YUI and YUI.Settings
 local Service = S and S.ConfigSets
 local Migration = S and S.ConfigProfileMigration
 if not (Service and Migration and S.ConfigSetAssignments and Service._ProfileOwnershipContext) then return end
+if Service._sharedProfileOwnership then return end
 local Context = Service._ProfileOwnershipContext
 local Ownership = {}
 local imports = setmetatable({}, { __mode = 'k' })
@@ -175,9 +176,13 @@ function Ownership:CommitProfileStateImport(token)
     if previous ~= nil and (type(previous) ~= 'table' or previous.schemaVersion ~= 2
         or type(previous.providers) ~= 'table') then return nil, 'invalid_storage' end
     local merged = { schemaVersion = 2, providers = {} }
+    staged.activeBefore, staged.undoBefore = {}, {}
     for id, catalog in pairs(previous and previous.providers or {}) do merged.providers[id] = catalog end
     for id, catalog in pairs(staged.store.providers) do
         merged.providers[id] = catalog
+        local active, undo = Service.activeReferences[id], Service.transactions[id]
+        if active and active.database == db and active.profileName == staged.name then staged.activeBefore[id] = active end
+        if undo and undo.database == db and undo.profileName == staged.name then staged.undoBefore[id] = undo end
         Service.activeReferences[id], Service.transactions[id] = nil, nil
     end
     staged.installed = merged
@@ -194,7 +199,7 @@ function Ownership:RestoreProfileStateImport(token)
     staged.profile[Migration.STORAGE_KEY] = staged.previous
     staged.restored, token.restored = true, true
     for id in pairs(staged.store.providers) do
-        Service.activeReferences[id], Service.transactions[id] = nil, nil
+        Service.activeReferences[id], Service.transactions[id] = staged.activeBefore[id], staged.undoBefore[id]
     end
     return true
 end
@@ -270,21 +275,29 @@ function Ownership:IsReady(provider, catalog)
 end
 
 function Ownership:EnsureCatalog(provider, catalog)
+    local db, name, code = Context.profileIdentity(provider)
+    if not db then return nil, code end
     local created = {}
-    if #catalog.order == 0 then
-        local builtinId = provider.defaultAssignment and provider.defaultAssignment.id or provider.builtinOrder[1]
-        local reference, item, detail = Context.createFromBuiltin(provider, catalog, builtinId)
-        if not reference then return nil, item, detail end
-        catalog.assignments = { enabled = true, default = reference, bySpec = {} }
-        created[1] = item
+    local active = Service.activeReferences[provider.id]
+    local reference = active and active.database == db and active.profileName == name and active.reference
+    if #catalog.order == 0 or catalog.assignments == nil then
+        local recovering = #catalog.order > 0
+        local persisted = catalog.activeByProfile and catalog.activeByProfile[name]
+        local selected = reference and catalog.items[reference.id] and reference
+            or persisted and catalog.items[persisted] and Reference(persisted)
+        if not selected then
+            -- A stranded import was never applied. Give live edits their own default set.
+            local builtinId = provider.defaultAssignment and provider.defaultAssignment.id or provider.builtinOrder[1]
+            local item, detail
+            selected, item, detail = Context.createFromBuiltin(provider, catalog, builtinId, nil, recovering)
+            if not selected then return nil, item, detail end
+            created[1] = item
+        end
+        catalog.assignments = { enabled = not recovering, default = selected, bySpec = {} }
     end
     local snapshot = S.ConfigSetAssignments:Snapshot(catalog)
     if not snapshot then return nil, 'invalid_storage' end
     catalog.assignments.bySpec = snapshot.bySpec
-    local db, name, code = Context.profileIdentity(provider)
-    if not db then return nil, code end
-    local active = Service.activeReferences[provider.id]
-    local reference = active and active.database == db and active.profileName == name and active.reference
     if not reference or not catalog.items[reference.id] then
         local persisted = catalog.activeByProfile and catalog.activeByProfile[name]
         reference = persisted and catalog.items[persisted] and { kind = 'user', id = persisted }
@@ -512,4 +525,14 @@ end
 Service.ProfileOwnership = Ownership
 Service.SCHEMA_VERSION = 2
 for _, provider in pairs(Service.providers) do provider.configurationModes = nil end
+if YUI.PreserveSharedSettingsFields then
+    YUI:PreserveSharedSettingsFields(Service, {
+        _sharedProfileOwnership = true,
+        ProfileOwnership = Ownership,
+        PrepareIndependentSetImport = Service.PrepareIndependentSetImport,
+        ValidateIndependentSetImport = Service.ValidateIndependentSetImport,
+        RestoreIndependentSetImport = Service.RestoreIndependentSetImport,
+        CommitIndependentSetImport = Service.CommitIndependentSetImport,
+    })
+end
 return Ownership

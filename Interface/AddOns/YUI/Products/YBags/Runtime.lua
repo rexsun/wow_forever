@@ -365,10 +365,6 @@ function B:Flush(initial,canPresentBank)
     local structural,changed=false,false
     local bankChanged,carryReadinessChanged=false,false
     local sortSpaceChanged=false
-    local recentChanges={}
-    local player=self.View.windows.player
-    local loot=player and player.effectiveLayout=="category" and player.combatLoot
-    local trackCombatLoot=not initial and loot and #loot.prepared>0 and A.InCombat()
     -- Sorting and personal transfer receipts can observe a move before both
     -- BAG_UPDATE events arrive. Read both ends before confirming this step.
     local actions=self.Actions
@@ -473,6 +469,15 @@ function B:Flush(initial,canPresentBank)
     elseif gearReview then
         ReviewTimedSlots()
     end
+    local recentBaseline=Runtime.recentBaseline
+    local recentEnabled=self:GetConfig().showRecentItems~=false
+    local recentChanges=not initial and recentEnabled and {} or nil
+    local trackPlacementLoot=not recentEnabled and not initial and not splitDisplay and not carryBatch and not finalCarryBatch
+        and not self.bankOpen and not self.guildOpen and not actions.nativeSort and not actions.queue and not A.CursorBusy()
+        and A.Context()~="bank"
+    local player=self.View.windows.player
+    local loot=player and player.effectiveLayout=="category" and player.combatLootItems and player.combatLoot
+    local trackCombatLoot=recentChanges and loot and #loot.prepared>0 and A.InCombat()
     for id,read in pairs(Runtime.dirty) do
         Runtime.dirty[id]=nil
         local kind=Runtime.kind[id]
@@ -484,6 +489,7 @@ function B:Flush(initial,canPresentBank)
         local slots,capacity,family,space,selected=ReadDirtyBag(id,kind,retry and true or read)
         local wasReadable=Runtime.readable[id]
         if slots and (kind=="bags" or capacity>0) then
+            local baseline=recentBaseline and recentBaseline[id]
             Runtime.readable[id]=true
             self.Stats.reads=self.Stats.reads+(selected and #selected or capacity)
             if Runtime.gearSets and kind=="bags" then
@@ -495,7 +501,13 @@ function B:Flush(initial,canPresentBank)
                 or oldBag.family~=family or space and oldBag.space~=space)
             local changedSlots=transferWindows and {}
             local layout,patch,occupiedDelta,chargeSlotsChanged,sortChanged=self.Model:ApplyBag(
-                id,slots,capacity,family,initial,kind,not initial and recentChanges or nil,space,selected,changedSlots,trackCombatLoot)
+                id,slots,capacity,family,initial,kind,recentChanges,space,selected,changedSlots,trackCombatLoot,baseline,trackPlacementLoot)
+            if baseline and not selected then
+                recentBaseline[id]=nil
+            elseif baseline and baseline~=true then
+                for _,slot in ipairs(selected) do baseline[slot]=nil end
+                if not next(baseline) then recentBaseline[id]=nil end
+            end
             if YUI.IsForever and kind=="bags" and not selected and capacity>0 then
                 self.View:RecheckNativeSlotLocks(id,capacity)
             end
@@ -575,14 +587,18 @@ function B:Flush(initial,canPresentBank)
         local due=self.Cache.player and self.Cache.player.pendingBagReads
         if container and expected>0 then container.complete=complete and not (due and due[kind]) end
     end
-    local allowRecent=not initial and not splitDisplay and not finalCarryBatch and not self.bankOpen and not self.guildOpen and not self.Actions.nativeSort and not self.Actions.queue and not A.CursorBusy() and A.Context()~="bank"
+    if recentBaseline and not next(recentBaseline) then Runtime.recentBaseline=nil end
+    local allowRecent=recentChanges and not splitDisplay and not finalCarryBatch and not self.bankOpen and not self.guildOpen
+        and not actions.nativeSort and not actions.queue and not A.CursorBusy() and A.Context()~="bank"
     if actions.carrySortRecovery and not sortRound then actions:ReconcileCarrySortRecovery() end
-    if self.Model:UpdateRecent(recentChanges,allowRecent,trackCombatLoot) then changed=true;structural=true end
+    if recentChanges and self.Model:UpdateRecent(recentChanges,allowRecent,trackCombatLoot) then changed=true;structural=true end
     self.Stats.flushes=self.Stats.flushes+1
     local armed=self.Actions.deleteItem
     if armed then
         local current=A.Slot(armed.bag,armed.slot)
-        if not current or current.itemID~=armed.itemID or current.link~=armed.link or current.count~=armed.count or current.locked then self.Actions:CancelDelete() end
+        if not A.IsDeletableJunk(current) or current.itemID~=armed.itemID or current.link~=armed.link or current.count~=armed.count then
+            self.Actions:CancelDelete()
+        end
     end
     local recipeRefresh=Runtime.recipeRefresh
     if recipeRefresh then Runtime.recipeRefresh=nil;self.View:ResetRecipeStates() end
@@ -594,10 +610,12 @@ function B:Flush(initial,canPresentBank)
         sortRound=nil
     end
     if finalCarryBatch then
-        if finalCarryBatch.sortRound then self.View:FinishSortLayout(finalCarryBatch.sortRound)
+        local finished=finalCarryBatch.sortRound
+        if finished then
+            if finished.collectRecent then actions:CollectRecentAfterSort() end
+            self.View:FinishSortLayout(finished)
         else self:RefreshVisible(true,true) end
         self.View:RefreshItemInputs()
-        local finished=finalCarryBatch.sortRound
         if finished and finished.bank then
             local reason=finished.bankFinishReason
             if not self.bankOpen then reason="interrupted" end
@@ -669,6 +687,45 @@ function B:Flush(initial,canPresentBank)
 end
 function B:RefreshVisible(structural,splitDisplay)
     if self.View then self.View:Refresh(structural~=false,splitDisplay) end
+end
+function B:SetShowRecentItems(show)
+    local config=self:GetConfig()
+    show=show==true
+    if config.showRecentItems==show then return false end
+    if self.active and show then
+        -- Establish the disabled-mode inventory before a later pickup can share its events.
+        -- Keep unreadable or operation-owned slots suppressed when they are eventually read.
+        local pendingCarry
+        for id,read in pairs(Runtime.dirty) do
+            if Runtime.kind[id]=="bags" then
+                pendingCarry=true
+                local baseline=Runtime.recentBaseline or {}
+                Runtime.recentBaseline=baseline
+                local queued=baseline[id]
+                if read==true or not queued then
+                    baseline[id]=read==true or self:Copy(read)
+                elseif queued~=true then
+                    for slot in pairs(read) do queued[slot]=true end
+                end
+            end
+        end
+        local actions=self.Actions
+        if pendingCarry and not actions:BlocksItemInput() and not actions.queue and not actions.nativeSort then self:Flush() end
+        local player=self.View.windows.player
+        local source=player and player.dragSource
+        if source and source.guid then
+            local cursor=A.CursorItem()
+            if cursor and cursor.itemID==source.itemID and (not cursor.link or cursor.link==source.link) then
+                self.Model.recentCursor={guid=source.guid,itemID=source.itemID,new=false}
+            end
+        end
+    end
+    config.showRecentItems=show
+    if self.active then
+        if not show then self.Model:ClearRecentState() end
+        self.View:RefreshRecentLayout(show)
+    end
+    return true
 end
 local function OnBag(event,id,slot)
     if B.Actions.carrySortRecovery then
@@ -982,6 +1039,9 @@ local function OnUnlocked(event,bag,slot)
     elseif B.Actions.kind=="split" or B.Actions.kind=="split-groups" then B.Actions:Confirm() end
 end
 local function OnRegen()
+    local badgeStylesDeferred=B.deferredBadgeStyles
+    B.deferredBadgeStyles=nil
+    if badgeStylesDeferred and B.RefreshBadgeSettingsPreview then B:RefreshBadgeSettingsPreview() end
     if B.pendingDisable then B.pendingDisable=nil;Runtime:Restore();if B.View.pendingProfile then B.View:LoadProfile() end;return end
     if B.pendingEnable then
         local open=B.openBagsOnEnable
@@ -1330,9 +1390,12 @@ function B:OnLifecycleEnable()
     return true
 end
 function B:OnLifecycleDisable()
+    if self.CloseBadgeSettings then self:CloseBadgeSettings() end
+    self.deferredBadgeStyles=nil
     self.pendingNativeBags=nil
     self.pendingEnable=nil
     self.openBagsOnEnable=nil
+    Runtime.recentBaseline=nil
     Runtime.combatEndedAt=nil
     Runtime.bankBagOpenPending=nil
     Runtime.bankOpenDeferred,Runtime.bankPurchaseBlocked=nil,nil
@@ -1387,6 +1450,18 @@ function B:OnProfileChanged()
     self.View:LoadProfile()
     if self:IsEnabled() then self:OnLifecycleEnable() end
 end
+function B:RefreshTransferredConfig()
+    local runtime = YUI.Module
+    if not runtime:Disable(self.PRODUCT_ID) then return false end
+    if self.CloseBadgeSettings then self:CloseBadgeSettings() end
+    self.config = nil
+    self.View:LoadProfile()
+    if self:IsEnabled() and (not runtime:Enable(self.PRODUCT_ID)
+        or not (self.active or self.conflict or self.pendingEnable)) then
+        return false, "ybags_activation_failed"
+    end
+    return true
+end
 function B:OpenSettings(tab,subtab)
     if self.client=="forever" or tab then self:SetSettingsRoute(tab,subtab) end
     local settings=YUI.Settings
@@ -1402,7 +1477,7 @@ end
 
 YUI:RegisterProduct({id=B.PRODUCT_ID,title="YBags",titleKey="product.title",titleNamespace="YBags",
     shortTitle="YBags",shortTitleKey="product.nav",shortTitleNamespace="YBags",addonName=B.ADDON_NAME,
-    author="Ayan",profileExportPrefix="!YUI-YBags-1:",settingsScope=B.PRODUCT_ID,
+    author="Ayan",settingsScope=B.PRODUCT_ID,
     settings={enabled=true,entry=B.SETTINGS_ENTRY,commonPages={"core.profiles","core.about"},minimapIcon=false},
     db={enabled=false,savedVariable="YUI_DB",storageKey=B.STORAGE_KEY},commands={}})
 YUI.Module:Register({id=B.PRODUCT_ID,name="YBags",product=B.HOST_ID,scope=B.PRODUCT_ID,owner=B,defaultEnabled=false,

@@ -268,6 +268,26 @@ function Mage:GetSampleSpellID(position, config)
         or key == "armor" and self:ResolveArmor(config.mageArmorLeft)
 end
 
+function Mage:GetTooltipSpell(spellID)
+    local family = Data.buffRanks[spellID]
+    if not family then return spellID end
+    if not self.tooltipBuffRanks then self.tooltipBuffRanks = {} end
+    local cached = self.tooltipBuffRanks[spellID]
+    if cached ~= nil then return cached or nil end
+    for index = #family, 1, -1 do
+        local rankID = family[index]
+        local known = Spell.GetKnownState(rankID)
+        if known == true then
+            self.tooltipBuffRanks[spellID] = rankID
+            return rankID
+        elseif known == nil then
+            self.tooltipBuffRanksIncomplete = true
+            break
+        end
+    end
+    self.tooltipBuffRanks[spellID] = false
+end
+
 function Mage:ShowTooltip(button)
     local entry = self.states[button]
     if not entry then return end
@@ -288,9 +308,11 @@ function Mage:ShowTooltip(button)
     local leftSpell = entry.key == "scroll" and Data.comprehendSpellID
         or entry.key == "intellect" and Data.intellectSpellID
         or self.armorLeft or self:ResolveArmor(config.mageArmorLeft)
+    local descriptionSpell = self:GetTooltipSpell(leftSpell)
+    leftSpell = descriptionSpell or leftSpell
     local leftType = entry.key == "scroll" and "macro" or "spell"
-    if button:GetAttribute("type1") == leftType and Spell.GetKnownState(leftSpell) ~= false then
-        tools:TooltipSpellEffect(tip, leftSpell)
+    if descriptionSpell and button:GetAttribute("type1") == leftType and Spell.GetKnownState(descriptionSpell) ~= false then
+        tools:TooltipSpellEffect(tip, descriptionSpell)
     end
     if entry.key == "scroll" then
         local inventory = self.inventory
@@ -312,7 +334,8 @@ function Mage:ShowTooltip(button)
     elseif entry.key == "intellect" then
         tools:TooltipSpell(tip, "LeftButton", leftSpell)
         local count = self.powder
-        tools:TooltipSpell(tip, "RightButton", Data.brillianceSpellID,
+        local rightSpell = self:GetTooltipSpell(Data.brillianceSpellID) or Data.brillianceSpellID
+        tools:TooltipSpell(tip, "RightButton", rightSpell,
             count == nil and Text("state_unknown") or count == 0 and Text("missing") or nil,
             nil, count == nil and "secondary" or nil)
         tip:AddLine(" ")
@@ -321,7 +344,8 @@ function Mage:ShowTooltip(button)
             YUI.GUI2.Tooltip:ColorText(count or "—", tone)), Item.GetIcon(Data.powderItemID) or Data.powderIcon), 1, 1, 1, true)
     else
         tools:TooltipSpell(tip, "LeftButton", leftSpell)
-        tools:TooltipSpell(tip, "RightButton", self.armorRight or self:ResolveArmor(config.mageArmorRight or "mage"))
+        local rightSpell = self.armorRight or self:ResolveArmor(config.mageArmorRight or "mage")
+        tools:TooltipSpell(tip, "RightButton", self:GetTooltipSpell(rightSpell) or rightSpell)
     end
     tools:TooltipSettings(tip, button)
     tip:Show()
@@ -500,6 +524,10 @@ function Mage:OnEvent(event, ...)
     if YAB.ClassBars.mageCastEvents[event] then self:OnComprehensionCast(event, ...); return end
     local itemID = ...
     if event == "PLAYER_ENTERING_WORLD" then self:ClearComprehension() end
+    if event == "SPELLS_CHANGED" or event == "PLAYER_ENTERING_WORLD"
+        or self.tooltipBuffRanksIncomplete and (event == "ADDON_RESTRICTION_STATE_CHANGED" or event == "PLAYER_REGEN_ENABLED") then
+        self.tooltipBuffRanks, self.tooltipBuffRanksIncomplete = nil, nil
+    end
     if event == "GET_ITEM_INFO_RECEIVED" and not (Data.decoded[Number(itemID)] or itemID == Data.powderItemID) then return end
     if event == "UNIT_AURA" or event == "SPELLS_CHANGED" or event == "PLAYER_ENTERING_WORLD"
         or event == "PLAYER_REGEN_ENABLED" or event == "ADDON_RESTRICTION_STATE_CHANGED" then self.auraDirty = true end
@@ -528,6 +556,7 @@ function Mage:Stop()
         if GameTooltip:IsOwned(button) then GameTooltip:Hide() end
     end
     self.inventory, self.auras, self.powder, self.auraNames = nil, nil, nil, nil
+    self.tooltipBuffRanks, self.tooltipBuffRanksIncomplete = nil, nil
     self.aurasReady, self.auraUnavailable, self.armorLeft, self.armorRight = nil, nil, nil, nil
     self.inventoryDirty, self.auraDirty = true, true
     self.nativeTimersReady = nil

@@ -658,9 +658,23 @@ Render = function()
     Text(etaText, estimate or "")
     etaText:SetShown(colorPreview or (db.showETA and eta ~= nil and not atMax))
     if db.showCompleted and questsDirty then ScanQuests() end
-    local predicted = db.showCompleted and valid and completed and math.min(1 - fraction, completed / maximum) or 0
+    local questXP = db.showCompleted and valid and completed or 0
+    local predicted, questEnd = 0, fraction
     local restedFraction = db.showRested and valid and math.min(1 - fraction, rested / maximum) or 0
-    if colorPreview then predicted, restedFraction = 0.40, 0.20 end
+    if colorPreview then
+        predicted, restedFraction = 0.40, 0.20
+        questEnd = fraction + predicted
+    elseif questXP > 0 then
+        local displayXP = preview and atMax and fraction * maximum or state.xp
+        local projectedXP = displayXP + questXP
+        if projectedXP > maximum then
+            predicted = 1 - fraction
+            questEnd = (projectedXP % maximum) / maximum
+        else
+            predicted = questXP / maximum
+            questEnd = projectedXP / maximum
+        end
+    end
     for _, join in ipairs(joins) do
         local edge = join.edge
         local normal = fraction > 0 and (fraction > edge or not join.atLeft and fraction == edge)
@@ -677,10 +691,10 @@ Render = function()
         ShowSegment(secondFill, secondRestedOverlay, fraction, restedFraction, 2, true)
         ShowSegment(secondFill, secondPrediction, fraction, predicted, 2, true)
     end
-    local questEnd = math.min(1, fraction + predicted)
+    local showQuestMarker = colorPreview or questXP > 0
     local endsOnSecondBar = split and questEnd > 0.5
-    ShowQuestMarker(fill, questMarker, predicted > 0 and not endsOnSecondBar, split and questEnd * 2 or questEnd)
-    ShowQuestMarker(secondFill, secondQuestMarker, predicted > 0 and endsOnSecondBar, questEnd * 2 - 1)
+    ShowQuestMarker(fill, questMarker, showQuestMarker and not endsOnSecondBar, split and questEnd * 2 or questEnd)
+    ShowQuestMarker(secondFill, secondQuestMarker, showQuestMarker and endsOnSecondBar, questEnd * 2 - 1)
     if colorPreview or pinned or (hovering and db.hoverEnabled) then
         FillDetails(now, rate, eta, rested)
         SetDetails(true)

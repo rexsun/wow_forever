@@ -1066,24 +1066,60 @@ function YBar:SetIconSlotIcon(slot, iconData, fallbackTexture)
     return true
 end
 
+local pendingIconSlotLevels = setmetatable({}, { __mode = "k" })
+
+local function ApplyIconSlotFrameLevel(parent, raised)
+    local currentLevel = parent:GetFrameLevel()
+    if SecurityAPI.IsSecretValue(currentLevel) then return end
+    if parent.gui2IconSlotBaseLevel == nil then
+        parent.gui2IconSlotBaseLevel = currentLevel
+    end
+    local baseLevel = parent.gui2IconSlotBaseLevel
+    local targetLevel = raised and (baseLevel + 10) or baseLevel
+    if currentLevel == targetLevel then return true end
+
+    if parent.CanChangeProtectedState then
+        local canChange = parent:CanChangeProtectedState()
+        if SecurityAPI.IsSecretValue(canChange) or canChange ~= true then return false end
+    elseif SecurityAPI.InCombatLockdown() then
+        local protected = parent.IsProtected and parent:IsProtected()
+        if SecurityAPI.IsSecretValue(protected) or protected ~= false then return false end
+    end
+    parent:SetFrameLevel(targetLevel)
+    return true
+end
+
+local function ApplyPendingIconSlotLevels()
+    YBar.iconSlotLevelEvent = nil
+    local enabled = YBar:IsEnabled()
+    for parent, raised in pairs(pendingIconSlotLevels) do
+        pendingIconSlotLevels[parent] = nil
+        local visible = raised and enabled and parent:IsVisible()
+        ApplyIconSlotFrameLevel(parent, not SecurityAPI.IsSecretValue(visible) and visible == true)
+    end
+end
+
 function YBar:SetIconSlotState(slot, state)
     if slot and slot.SetState then
         slot:SetState(state or "normal")
     end
 
     local parent = slot and slot.GetParent and slot:GetParent()
-    if not parent or not parent.SetFrameLevel or not parent.GetFrameLevel then
-        return
-    end
+    if not parent or not parent.SetFrameLevel or not parent.GetFrameLevel then return end
 
-    if parent.gui2IconSlotBaseLevel == nil then
-        parent.gui2IconSlotBaseLevel = parent:GetFrameLevel()
-    end
-
-    if state == "hover" or state == "selected" or state == "active" then
-        parent:SetFrameLevel(parent.gui2IconSlotBaseLevel + 10)
+    local raised = state == "hover" or state == "selected" or state == "active"
+    local applied = ApplyIconSlotFrameLevel(parent, raised)
+    if applied == false and SecurityAPI.InCombatLockdown() then
+        pendingIconSlotLevels[parent] = raised
+        if not self.iconSlotLevelEvent then
+            self.iconSlotLevelEvent = YUI.Event:Once("PLAYER_REGEN_ENABLED", ApplyPendingIconSlotLevels, self)
+        end
     else
-        parent:SetFrameLevel(parent.gui2IconSlotBaseLevel)
+        pendingIconSlotLevels[parent] = nil
+        if self.iconSlotLevelEvent and not next(pendingIconSlotLevels) then
+            YUI.Event:Off(self.iconSlotLevelEvent)
+            self.iconSlotLevelEvent = nil
+        end
     end
 end
 

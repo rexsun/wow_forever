@@ -22,6 +22,8 @@ local definitions = {
         { "WorldTextStartPosRandomness_v2", 1.0 },
     } },
     { id = "loot", cvar = "autoLootDefault", label = "installer.settings.loot", value = 1 },
+    { id = "autoDismount", cvar = "autoDismount", label = "installer.settings.autoDismount", value = 1,
+        tooltip = "installer.settings.autoDismount.hint" },
     { id = "compare", cvar = "alwaysCompareItems", label = "installer.settings.compare", value = 1 },
     { id = "quest", cvar = "instantQuestText", label = "installer.settings.quest", value = 1 },
     { id = "deathEffect", cvar = "ffxDeath", label = "installer.settings.deathEffect", value = 0,
@@ -290,10 +292,11 @@ function Settings:BuildPage(content, onSelectionChanged)
     Checkbox(combat, "combatText", LC["installer.settings.combatText"], 56)
     local convenience = Card("installer.settings.convenience", 1, 96, 104, 370)
     Checkbox(convenience, "loot", LC["installer.settings.loot"], 27)
-    Checkbox(convenience, "compare", LC["installer.settings.compare"], 27, 198)
+    Checkbox(convenience, "autoDismount", LC["installer.settings.autoDismount"], 27, 198)
     Checkbox(convenience, "quest", LC["installer.settings.quest"], 53)
-    Checkbox(convenience, "deathEffect", LC["installer.settings.deathEffect"], 53, 198)
-    Checkbox(convenience, "autoPushSpell", LC["installer.settings.autoPushSpell"], 79, 9, 352)
+    Checkbox(convenience, "compare", LC["installer.settings.compare"], 53, 198)
+    Checkbox(convenience, "autoPushSpell", LC["installer.settings.autoPushSpell"], 79, 9, 181)
+    Checkbox(convenience, "deathEffect", LC["installer.settings.deathEffect"], 79, 198)
 
     RefreshFeedback = function()
         for id, checkbox in pairs(controls) do

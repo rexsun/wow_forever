@@ -925,25 +925,64 @@ local function PreloadMap(mapID)
 	end
 end
 
-local function Preload()
-	if preload.done then return end
+function preload.Start(parent)
 	preload.done = true
-	preload.frame = CreateFrame("FRAME", nil, WorldMapFrame.ScrollContainer)
+	preload.frame = CreateFrame("FRAME", nil, parent)
 	preload.frame:SetSize(1, 1)
 	preload.frame:SetPoint("TOPLEFT")
 	preload.frame:EnableMouse(false)
 	preload.files = {}
-	PreloadMap(WORLD)
+	local queue = {WORLD}
 	for _, continentID in ipairs(CONTINENTS) do
-		if SPACE_OF[continentID] == continentID then PreloadMap(continentID) end
-		local children = C_Map.GetMapChildrenInfo(continentID, Enum.UIMapType.Zone, false)
-		if children ~= nil then
-			for _, child in ipairs(children) do
-				PreloadMap(child.mapID)
-			end
+		if SPACE_OF[continentID] == continentID then tinsert(queue, continentID) end
+		for _, child in ipairs(C_Map.GetMapChildrenInfo(continentID, Enum.UIMapType.Zone, false) or {}) do
+			tinsert(queue, child.mapID)
 		end
 	end
 
+	preload.queue, preload.index = queue, 0
+end
+
+function preload.Step(count)
+	local queue = preload.queue
+	if queue == nil then return true end
+	for _ = 1, count do
+		preload.index = preload.index + 1
+		local mapID = queue[preload.index]
+		if mapID == nil then
+			preload.queue = nil
+			preload.Watch()
+
+			return true
+		end
+
+		PreloadMap(mapID)
+	end
+
+	return false
+end
+
+function preload.Prewarm()
+	if preload.done then return end
+	if InCombatLockdown() or WorldMapFrame == nil or WorldMapFrame.ScrollContainer == nil then
+		C_Timer.After(5, preload.Prewarm)
+
+		return
+	end
+
+	preload.Start(UIParent)
+	preload.frame:SetScript("OnUpdate", function() preload.Step(2) end)
+end
+
+local function Preload()
+	if not preload.done then preload.Start(WorldMapFrame.ScrollContainer) end
+	local finished = false
+	repeat
+		finished = preload.Step(50)
+	until finished
+end
+
+function preload.Watch()
 	local started, elapsed = GetTime(), 0
 	preload.frame:SetScript("OnUpdate", function(self, delta)
 		elapsed = elapsed + delta
@@ -1140,8 +1179,18 @@ base.cull = {
 	interval = 0.1,
 	hideDelay = 0.3,
 	switchWindow = 0.6,
-	minZonePixels = 12
+	minZonePixels = 12,
+	viewRect = {},
+	lists = {unders, zones, cities}
 }
+
+function base.cull.Apply(region, active, view)
+	if active then
+		base.cull.Set(region, not base.cull.InView(region, view))
+	elseif region.culled then
+		base.cull.Set(region, false)
+	end
+end
 
 function base.cull.Track(region)
 	if region.cullHooked then return end
@@ -1187,8 +1236,12 @@ function base.cull.SetWanted(region, shown)
 end
 
 function base.cull.Set(region, culled)
+	if not culled then
+		region.cullAt = nil
+		if not region.culled then return end
+	end
+
 	base.cull.Track(region)
-	if not culled then region.cullAt = nil end
 	if region.culled == culled then return end
 	if culled then
 		local now = GetTime()
@@ -1211,16 +1264,42 @@ function base.cull.Set(region, culled)
 	region.cullGuard = false
 end
 
+function base.cull.GetRect(region, view)
+	local rect = region.cullRect
+	if rect == nil or rect.key ~= view.key then
+		local left, bottom, width, height = region:GetRect()
+		if left == nil or width == nil or width <= 0 then return nil end
+		rect = rect or {}
+		rect.key, rect.left, rect.bottom, rect.width, rect.height = view.key, left - view.originX, bottom - view.originY, width, height
+		region.cullRect = rect
+	end
+
+	return rect.left + view.originX, rect.bottom + view.originY, rect.width, rect.height
+end
+
 function base.cull.InView(region, view)
-	local left, bottom, width, height = region:GetRect()
-	if left == nil or width == nil or width <= 0 then return true end
+	local left, bottom, width, height = base.cull.GetRect(region, view)
+	if left == nil then return true end
 
 	return left < view.right and left + width > view.left and bottom < view.top and bottom + height > view.bottom
+end
+
+function base.cull.Contains(region, view)
+	local left, bottom, width, height = base.cull.GetRect(region, view)
+	if left == nil then return false end
+
+	return left >= view.left and left + width <= view.right and bottom >= view.bottom and bottom + height <= view.top
 end
 
 function base.cull.Run()
 	local cull = base.cull
 	if container == nil then return end
+	if not WorldMapFrame:IsVisible() then
+		cull.dirty = true
+
+		return
+	end
+
 	local scroll = WorldMapFrame.ScrollContainer
 	local active = container:IsShown() and container.built ~= nil
 	local changed, effective
@@ -1255,22 +1334,20 @@ function base.cull.Run()
 		else
 			local margin = math.max(cull.margin, math.max(width, height) * cull.marginShare)
 			local ratio = scroll:GetEffectiveScale() / effective
-			view = {
-				left = (left - margin) * ratio,
-				right = (left + width + margin) * ratio,
-				bottom = (bottom - margin) * ratio,
-				top = (bottom + height + margin) * ratio
-			}
+			cull.rectState = cull.rectState or {}
+			if base.Changed(cull.rectState, cull.layoutVersion or 0) then cull.rectVersion = (cull.rectVersion or 0) + 1 end
+			view = cull.viewRect
+			view.left = (left - margin) * ratio
+			view.right = (left + width + margin) * ratio
+			view.bottom = (bottom - margin) * ratio
+			view.top = (bottom + height + margin) * ratio
+			view.originX = container:GetLeft() or 0
+			view.originY = container:GetBottom() or 0
+			view.key = cull.rectVersion or 0
 		end
 	end
 
-	local function Apply(region)
-		if active then
-			base.cull.Set(region, not base.cull.InView(region, view))
-		elseif region.culled then
-			base.cull.Set(region, false)
-		end
-	end
+	local Apply = cull.Apply
 
 	if detailed then
 		for _, entry in pairs(base.continents) do
@@ -1289,19 +1366,36 @@ function base.cull.Run()
 	end
 
 	local full = active and container.built == MODE_FULL
-	for index, list in ipairs({unders, zones, cities}) do
+	for index, list in ipairs(cull.lists) do
 		for _, art in pairs(list) do
 			local wasCulled = art.frame.culled
 			local continent = full and index < 3 and art.continent
 			if continent and continent.drawn and art.frame:GetWidth() * effective < cull.minZonePixels then
 				base.cull.Set(art.frame, true)
 			else
-				Apply(art.frame)
+				Apply(art.frame, active, view)
 			end
 			if not art.frame.culled and (detailed or wasCulled) then
-				for i = 1, art.count do
-					local texture = art.textures[i]
-					if texture then Apply(texture) end
+				if active and base.cull.Contains(art.frame, view) then
+					if art.anyCulled ~= false then
+						for i = 1, art.count do
+							local texture = art.textures[i]
+							if texture and texture.culled then base.cull.Set(texture, false) end
+						end
+
+						art.anyCulled = false
+					end
+				else
+					local anyCulled = false
+					for i = 1, art.count do
+						local texture = art.textures[i]
+						if texture then
+							Apply(texture, active, view)
+							if texture.culled then anyCulled = true end
+						end
+					end
+
+					art.anyCulled = anyCulled
 				end
 			end
 		end
@@ -1315,8 +1409,14 @@ local function GetCityHostRect(mapID)
 end
 
 local function Build(mode, space)
+	base.cull.layoutVersion = (base.cull.layoutVersion or 0) + 1
 	Preload()
 	ClearAll()
+	for _, list in ipairs({unders, zones, cities}) do
+		for _, art in pairs(list) do
+			art.anyCulled = nil
+		end
+	end
 	for _, entry in pairs(base.continents) do
 		entry.drawn = false
 		for _, texture in pairs(entry.pool) do
@@ -1579,6 +1679,8 @@ function base.fade.Update()
 	base.fade.Apply()
 end
 
+base.fade.Update = MapUtils.Profile("ZoneDetail.Fade", base.fade.Update)
+
 local function Update(force)
 	if container == nil then return end
 	local mapID = WorldMapFrame:GetMapID()
@@ -1630,7 +1732,8 @@ local function Update(force)
 	if MapUtils.zoneSwitching then return end
 	base.fade.Update()
 	MinimapLayer.Update()
-	base.cull.Run()
+	local cull = base.cull.RunProfiled or base.cull.Run
+	cull()
 end
 
 function MapUtils:TogglePreloadVisible()
@@ -1644,7 +1747,8 @@ function MapUtils:UpdateZoneDetailView()
 	base.fade.Update()
 	MinimapLayer.Update()
 	MinimapLayer.UpdateCityDetail(true)
-	base.cull.Run()
+	local cull = base.cull.RunProfiled or base.cull.Run
+	cull()
 end
 
 function MapUtils:RefreshZoneDetail()
@@ -1664,6 +1768,9 @@ MinimapLayer = {
 	parsed = {},
 	sources = {},
 	debugInfo = {},
+	scratch = {wanted = {}, caves = {}, buildings = {}, overlayIDs = {}, empty = {}},
+	corners = {{-1, -1}, {1, -1}, {-1, 1}, {1, 1}},
+	tintState = {},
 	transforms = {},
 	samplePoints = {{0.25, 0.25}, {0.75, 0.25}, {0.25, 0.75}, {0.75, 0.75}, {0.5, 0.5}, {0.5, 0.9}, {0.9, 0.5}, {0.1, 0.5}, {0.5, 0.1}, {0.9, 0.9}, {0.1, 0.9}},
 	masks = {},
@@ -2434,6 +2541,16 @@ function MinimapLayer.UpdateExploration(host)
 	end
 end
 
+function MinimapLayer.GetTintKey(fogTint)
+	local state = MinimapLayer.tintState
+	if state.key == nil or state[1] ~= fogTint[1] or state[2] ~= fogTint[2] or state[3] ~= fogTint[3] or state[4] ~= fogTint[4] or state[5] ~= fogTint[5] then
+		state[1], state[2], state[3], state[4], state[5] = fogTint[1], fogTint[2], fogTint[3], fogTint[4], fogTint[5]
+		state.key = format("%.3f,%.3f,%.3f,%.3f,%s", fogTint[1], fogTint[2], fogTint[3], fogTint[4], tostring(fogTint[5]))
+	end
+
+	return state.key
+end
+
 function MinimapLayer.Place(wanted, key, continentID, mask, transform, northX, westY, size, source, fogTint, fadedLOD, tileX, tileY, city)
 	local u1, v1 = MinimapLayer.ToWorld(transform, northX, westY)
 	local u2, v2 = MinimapLayer.ToWorld(transform, northX - size, westY - size)
@@ -2815,14 +2932,13 @@ function MinimapLayer.Update()
 	local centerU, centerV = (x - hostLeft) / spaceWidth, (y - hostTop) / spaceHeight
 	local halfU = scrollContainer:GetWidth() / (2 * scale * width) / spaceWidth
 	local halfV = scrollContainer:GetHeight() / (2 * scale * height) / spaceHeight
-	local wanted = {}
-	local wantedCaves = {}
-	local wantedBuildings = {}
+	local scratch = MinimapLayer.scratch
+	local wanted, wantedCaves, wantedBuildings = wipe(scratch.wanted), wipe(scratch.caves), wipe(scratch.buildings)
 	local alpha = 0
 	local cityAlpha = 0
 	local caveAlpha = 0
 	local buildingAlpha = 0
-	MinimapLayer.cityOverlays = {}
+	MinimapLayer.cityOverlays = wipe(MinimapLayer.cityOverlays or {})
 	if cityTerrain then
 		for mapID, city in pairs(cities) do
 			if CITY_MAPS[mapID] and not UNDERGROUND[mapID] and city.count > 0 then
@@ -2832,25 +2948,28 @@ function MinimapLayer.Update()
 		end
 	end
 
-	local overlayIDs = {}
+	local overlayIDs = wipe(scratch.overlayIDs)
 	for mapID in pairs(MinimapLayer.cityOverlays) do
 		tinsert(overlayIDs, mapID)
 	end
 
 	table.sort(overlayIDs)
-	local overlayKey = table.concat(overlayIDs, ",")
-	local tintKey = format("%.3f,%.3f,%.3f,%.3f,%s", fogTint[1], fogTint[2], fogTint[3], fogTint[4], tostring(fogTint[5]))
+	local overlayKey = #overlayIDs == 0 and "" or table.concat(overlayIDs, ",")
+	local tintKey = MinimapLayer.GetTintKey(fogTint)
 	for _, continentID in ipairs(CONTINENTS) do
 		local entry = base.continents[continentID]
-		for _, source in ipairs(entry and entry.drawn and MinimapLayer.GetSources(continentID) or {}) do
+		for _, source in ipairs(entry and entry.drawn and MinimapLayer.GetSources(continentID) or scratch.empty) do
 			local transform = MinimapLayer.GetTransform(source)
 			local tiles = transform and MinimapLayer.GetTiles(source.instance)
-			local info = {
-				["transform"] = transform ~= nil,
-				["tiles"] = tiles ~= nil
-			}
+			local info = MinimapLayer.debugInfo[source.id]
+			if info == nil then
+				info = {}
+				MinimapLayer.debugInfo[source.id] = info
+			else
+				wipe(info)
+			end
 
-			MinimapLayer.debugInfo[source.id] = info
+			info.transform, info.tiles = transform ~= nil, tiles ~= nil
 			if tiles then
 				local tileU = math.abs(transform[4]) * MinimapLayer.tile
 				local tilePixels = tileU * spaceWidth * width * scale
@@ -2861,7 +2980,7 @@ function MinimapLayer.Update()
 				info.tilePixels, info.share, info.caveShare, info.buildingShare = tilePixels, share, caveShare, buildingShare
 				if share > 0 or cityShare > 0 or caveShare > 0 or buildingShare > 0 then
 					local minX, maxX, minY, maxY
-					for _, corner in ipairs({{-1, -1}, {1, -1}, {-1, 1}, {1, 1}}) do
+					for _, corner in ipairs(MinimapLayer.corners) do
 						local yardX, yardY = MinimapLayer.ToYards(transform, centerU + corner[1] * halfU, centerV + corner[2] * halfV)
 						minX, maxX = math.min(minX or yardX, yardX), math.max(maxX or yardX, yardX)
 						minY, maxY = math.min(minY or yardY, yardY), math.max(maxY or yardY, yardY)
@@ -2891,7 +3010,7 @@ function MinimapLayer.Update()
 						local useTerrain = terrain or embeddedStyle == "TERRAIN"
 						local maxLimit = useTerrain and MinimapLayer.terrainMaxTiles or MinimapLayer.maxTiles
 						if minX <= maxX and minY <= maxY and x1 >= x0 and y1 >= y0 then x0, x1, y0, y1, count = MinimapLayer.PadRange(x0, x1, y0, y1, count, maxLimit) end
-						info.range = format("x %d-%d y %d-%d (%d)", x0, x1, y0, y1, count)
+						info.x0, info.x1, info.y0, info.y1, info.count = x0, x1, y0, y1, count
 						local lod = useTerrain and count > MinimapLayer.terrainMaxTiles and MinimapLayer.GetLOD(source.instance)
 						local coarse = useTerrain and tilePixels <= MinimapLayer.coarseMaxPixels and MinimapLayer.coarse[source.instance]
 						if coarse then lod = nil end
@@ -2899,9 +3018,8 @@ function MinimapLayer.Update()
 							if terrain or count <= MinimapLayer.maxTiles then alpha = math.max(alpha, MinimapLayer.maxAlpha * math.min(1, share)) end
 							if embeddedStyle == "TERRAIN" or count <= MinimapLayer.maxTiles then cityAlpha = math.max(cityAlpha, MinimapLayer.maxAlpha * math.min(1, cityShare)) end
 							info.drawn = coarse and "coarse" or lod and "lod" or "tiles"
-							local cacheKey = format("%s:%d:%d:%d:%d:%s:%s", info.drawn, x0, x1, y0, y1, overlayKey, tintKey)
 							local cached = MinimapLayer.placeCache[source.id]
-							local reuse = cached ~= nil and cached.key == cacheKey
+							local reuse = cached ~= nil and cached.drawn == info.drawn and cached.x0 == x0 and cached.x1 == x1 and cached.y0 == y0 and cached.y1 == y1 and cached.overlayKey == overlayKey and cached.tintKey == tintKey
 							if reuse then
 								for key in pairs(cached.wanted) do
 									if not MinimapLayer.active[key] then
@@ -2945,7 +3063,13 @@ function MinimapLayer.Update()
 
 							if not reuse then
 								MinimapLayer.placeCache[source.id] = {
-									["key"] = cacheKey,
+									["drawn"] = info.drawn,
+									["x0"] = x0,
+									["x1"] = x1,
+									["y0"] = y0,
+									["y1"] = y1,
+									["overlayKey"] = overlayKey,
+									["tintKey"] = tintKey,
 									["wanted"] = sourceWanted
 								}
 							end
@@ -3062,7 +3186,7 @@ function MapUtils:PrintMinimapTileDebug()
 					tinsert(samples, tostring(instance))
 				end
 
-				MinimapLayer.DebugLine(format("source %s: map %s instance %s data %s, transform %s, px/tile %s, share %s, %s, drawn %s", tostring(source.id), tostring(source.mapID), tostring(source.instance), tostring(MinimapLayer.data[source.instance] ~= nil), tostring(info.transform), info.tilePixels and format("%.1f", info.tilePixels) or "-", info.share and format("%.2f", info.share) or "-", info.range or "no range", tostring(info.drawn or false)))
+				MinimapLayer.DebugLine(format("source %s: map %s instance %s data %s, transform %s, px/tile %s, share %s, %s, drawn %s", tostring(source.id), tostring(source.mapID), tostring(source.instance), tostring(MinimapLayer.data[source.instance] ~= nil), tostring(info.transform), info.tilePixels and format("%.1f", info.tilePixels) or "-", info.share and format("%.2f", info.share) or "-", info.x0 and format("x %d-%d y %d-%d (%d)", info.x0, info.x1, info.y0, info.y1, info.count) or "no range", tostring(info.drawn or false)))
 				MinimapLayer.DebugLine("  sample instances: " .. table.concat(samples, ","))
 				local transform = MinimapLayer.transforms[source.id]
 				if transform then MinimapLayer.DebugLine(format("  transform %.6g %.6g %.6g %.6g %.6g %.6g", transform[1], transform[2], transform[3], transform[4], transform[5], transform[6])) end
@@ -3200,6 +3324,20 @@ function base.UpdateHover()
 	texture:Show()
 end
 
+base.viewWatch = {state = {}, recheck = 0.25}
+function base.ViewChanged()
+	local watch = base.viewWatch
+	local scroll = WorldMapFrame.ScrollContainer
+	local now = GetTime()
+	local x, y = MapUtils:GetCanvasScroll(scroll)
+	local width, height = scroll:GetSize()
+	local changed = base.Changed(watch.state, WorldMapFrame:GetMapID(), MapUtils:GetCanvasScale(scroll) or 0, x or 0, y or 0, width or 0, height or 0, container ~= nil and container:IsShown() or false, container ~= nil and container.signature or false, container ~= nil and container.built or false)
+	if not changed and watch.lastRun ~= nil and now - watch.lastRun < watch.recheck then return false end
+	watch.lastRun = now
+
+	return true
+end
+
 local function Install()
 	if hooked then return true end
 	if WorldMapFrame == nil or WorldMapFrame.ScrollContainer == nil or WorldMapFrame.ScrollContainer.Child == nil then return false end
@@ -3270,12 +3408,20 @@ local function Install()
 	WorldMapFrame.ScrollContainer:HookScript(
 		"OnUpdate",
 		MapUtils.Profile("zonedetail OnUpdate", function()
-			base.fade.Update()
-			MinimapLayer.Update()
-			MinimapLayer.UpdateCityDetail()
+			local viewChanged = base.ViewChanged()
+			if viewChanged or MinimapLayer.waitSince ~= nil then
+				base.fade.Update()
+				MinimapLayer.Update()
+				MinimapLayer.UpdateCityDetail()
+			end
+
 			SyncBlizzardArt()
 			base.cull.RunProfiled()
-			base.UpdateHoverProfiled()
+			local cursorX, cursorY = GetCursorPosition()
+			if viewChanged or cursorX ~= base.cursorX or cursorY ~= base.cursorY then
+				base.cursorX, base.cursorY = cursorX, cursorY
+				base.UpdateHoverProfiled()
+			end
 		end)
 	)
 
@@ -3299,6 +3445,7 @@ loader:SetScript(
 		end
 
 		Install()
+		if event == "PLAYER_LOGIN" then C_Timer.After(5, MapUtils.Profile("ZoneDetail.Prewarm", preload.Prewarm)) end
 	end
 )
 MapUtils.ProfileTable("MinimapLayer", MinimapLayer)

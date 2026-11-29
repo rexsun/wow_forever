@@ -1636,8 +1636,11 @@ if YUI.Module and YUI.Module.Register then
             if RETAIL_PRODUCT and owner.IsEnabled then return owner:IsEnabled() end
             return owner.sessionEnabled == true
         end,
-        setEnabled = function(owner, enabled)
+        setEnabled = function(owner, enabled, _, forReload)
             enabled = enabled == true
+            if forReload then
+                return RETAIL_PRODUCT and owner.SetEnabled and owner:SetEnabled(enabled, true, true) or false
+            end
             local shadow = owner.Shadow
             local pendingRestore = enabled
                 and (

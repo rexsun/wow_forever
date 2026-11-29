@@ -86,51 +86,17 @@ local function Confirm(text,callback)
     S:ShowConfirmPopup(text,callback,{titleText=T("action.confirm"),acceptTone="danger"})
 end
 local textPreview
-local function ItemTextPreview(parent)
+local function ItemTextPreview(parent,width)
     if textPreview then
         textPreview:SetParent(parent);textPreview:ClearAllPoints();textPreview:Show()
-        return textPreview
+    else
+        textPreview=B:CreateBadgeSettingsPreview(parent)
     end
-    local appearance=B.Appearance
-    local preview=G:CreateFrame(parent,{width=160,height=50})
-    local gearItem,potionItem={icon=132536,quality=3},{icon=134856,quality=1}
-    local questItem={icon="Interface\\Icons\\INV_Misc_Note_01",quality=1}
-    local function Slot(item,count)
-        local slot=appearance:Item(preview,false)
-        slot:EnableMouse(false)
-        SetItemButtonTexture(slot,item.icon)
-        if SetItemButtonQuality then SetItemButtonQuality(slot,item.quality) end
-        SetItemButtonCount(slot,count)
-        slot:Show()
-        return slot
-    end
-    local gear,potion,quest=Slot(gearItem,1),Slot(potionItem,79),Slot(questItem,1)
-    gear:SetPoint("LEFT")
-    potion:SetPoint("LEFT",gear,"RIGHT",8,0)
-    quest:SetPoint("LEFT",potion,"RIGHT",8,0)
-    local level=G:CreateText(gear,"92",13);level:SetPoint("TOPLEFT",1,-1)
-    local bind=G:CreateText(gear,T("item.bind_on_equip"),11);bind:SetPoint("BOTTOMLEFT",2,2)
-    local countdown=G:CreateText(potion,"1:32",14)
-    local r,g,b=YUI.API.Item.GetQualityColor(3)
-    level:SetTextColor(r,g,b);bind:SetTextColor(r,g,b)
-    function preview:RefreshText(size)
-        local style,styles=appearance:ItemTextStyle(size)
-        appearance:RefreshIconStyle()
-        gear:SetSize(size,size);potion:SetSize(size,size);quest:SetSize(size,size)
-        appearance:CellAppearance(gear,false,gearItem)
-        appearance:CellAppearance(potion,false,potionItem)
-        appearance:CellAppearance(quest,false,questItem)
-        appearance:CellQuest(quest,"starter")
-        G:ApplyFontAppearance(level,style.level)
-        G:ApplyFontAppearance(bind,style.bind)
-        appearance:ApplyItemCountText(potion,style.count)
-        local recipe=appearance.iconRecipe
-        local width,height=G:GetIconAppearanceSize(size,recipe and recipe.shape or "square")
-        local cooldownStyle,offset=appearance:ItemCountdownStyle(math.min(width,height),styles,size,style.count.size)
-        appearance:ApplyItemCountdownText(countdown,potion,cooldownStyle,offset)
-    end
-    textPreview=preview
-    return preview
+    textPreview:Fit(width)
+    return textPreview
+end
+function B:RefreshBadgeSettingsPreview()
+    if textPreview and textPreview:IsVisible() then textPreview:RefreshText(self:GetConfig().slotSize) end
 end
 local function InlineWindowFields(options,fields,group)
     for _,field in ipairs(fields) do
@@ -171,15 +137,30 @@ local function General(parent,options,c)
         {type="slider",label=T("settings.opacity"),min=.6,max=1,step=.05,get=function() return c.opacity end,set=function(v) c.opacity=v;B.View:ApplySkin(true) end},
     },"settings.group.shared_appearance")
     local defaultFont=B:GetDefaultItemFont()
+    local badges=Action(T("badges.title"),function(owner) B:OpenBadgeSettings(owner or parent) end)
+    badges.type,badges.span,badges.relief,badges.searchKey="custom","full","hairline","badges.title"
+    badges.render=function(container,control)
+        local button=G.Form:CreateButton(container,control)
+        button.gui2SurfaceToken="color.interaction.primary"
+        button.gui2HoverSurfaceToken="color.interaction.primaryHover"
+        button.gui2PressedSurfaceToken="color.interaction.primaryPressed"
+        button.gui2BorderToken,button.gui2HoverBorderToken,button.gui2PressedBorderToken=
+            "color.border.accent","color.border.accent","color.border.accent"
+        button.gui2TextColorKey,button.gui2HoverTextColorKey,button.gui2PressedTextColorKey=
+            "color.badge.text","color.badge.text","color.badge.text"
+        button:RefreshTheme()
+        return button
+    end
     Group(options,"settings.group.items",{
         {type="font",label=T("settings.item_font"),searchKey="settings.item_font",
             get=function() return c.itemFont=="default" and defaultFont or c.itemFont end,
             set=function(v) SetItemText("itemFont",v==defaultFont and "default" or v) end},
         {type="slider",label=T("settings.item_text_scale"),searchKey="settings.item_text_scale",min=80,max=130,step=1,
             instantUpdate=false,get=function() return c.itemTextScale end,set=function(v) SetItemText("itemTextScale",v) end},
-        {type="custom",label=T("settings.item_text_preview"),span="full",render=function(container)
-            preview=ItemTextPreview(container);RefreshPreview();return preview
+        {type="custom",label=T("settings.item_text_preview"),span="full",render=function(container,_,width)
+            preview=ItemTextPreview(container,width);RefreshPreview();return preview
         end},
+        badges,
         Check(T("settings.tint_unusable_recipes"),function() return c.tintUnusableRecipes end,function(v) SetRecipeTint("tintUnusableRecipes",v) end),
         Check(T("settings.tint_known_recipes"),function() return c.tintKnownRecipes end,function(v) SetRecipeTint("tintKnownRecipes",v) end),
     })
@@ -188,17 +169,6 @@ local function General(parent,options,c)
     autoOpenTrade.tooltip=T("settings.auto_open_trade_hint")
     autoOpenTrade.searchKey="settings.auto_open_trade"
     Group(options,"settings.group.interactions",{autoOpenTrade})
-    local export=Action(T("action.export"),function()
-        B.View:Dialog(T("action.export"),{{label=T("settings.share"),value=B:ExportConfig(),max=131072}},function() end)
-        local edit=B.View.dialog.inputs[1].edit;edit:SetFocus();edit:HighlightText()
-    end,"default")
-    local import=Action(T("action.import"),function()
-        B.View:Dialog(T("action.import"),{{label=T("settings.share"),max=131072}},function(values)
-            if not B:ImportConfig(values[1]) then B:Notify("error.import");return false end
-            Rerender(parent)
-        end)
-    end,"default")
-    Group(options,"settings.group.transfer",{export,import})
 end
 local function BagLayout(parent,options,c)
     local function Set(key,value)
@@ -221,9 +191,23 @@ local function BagLayout(parent,options,c)
     local aggregate=Check(T("settings.aggregate"),function() return c.aggregateItems end,function(v) Set("aggregateItems",v) end)
     subnames.disabled,aggregate.disabled=c.layout=="single",c.layout=="single"
     subnames.tooltip,aggregate.tooltip=T("settings.category_hint"),T("settings.category_hint")
-    local fields={subnames,aggregate,
+    local clearRecent=Action(T("action.clear_recent"),function() B.Actions:ClearRecent() end,"default")
+    local collectRecent=Check(T("settings.collect_recent_on_sort"),function() return c.collectRecentOnSort end,function(value)
+        c.collectRecentOnSort=value==true
+    end)
+    local function UpdateRecentControls()
+        clearRecent.disabled,collectRecent.disabled=not c.showRecentItems,not c.showRecentItems
+        if clearRecent.widget then clearRecent.widget:SetDisabled(clearRecent.disabled) end
+        if collectRecent.widget then collectRecent.widget:SetDisabled(collectRecent.disabled) end
+    end
+    local showRecent=Check(T("settings.show_recent_items"),function() return c.showRecentItems end,function(value)
+        if B:SetShowRecentItems(value) then UpdateRecentControls() end
+    end)
+    showRecent.disabled,showRecent.tooltip,showRecent.searchKey=c.layout=="single",T("settings.category_hint"),"settings.show_recent_items"
+    collectRecent.searchKey="settings.collect_recent_on_sort"
+    UpdateRecentControls()
+    local fields={subnames,aggregate,showRecent,collectRecent,clearRecent,
         ShortSelect(T("settings.empty"),Options({"all","one"},"empty."),function() return c.emptyMode end,function(v) Set("emptyMode",v) end),
-        Action(T("action.clear_recent"),function() B.Actions:ClearRecent() end,"default"),
     }
     if forever then
         local function RefreshCombinedLayout()
@@ -236,18 +220,21 @@ local function BagLayout(parent,options,c)
                 end
             end
         end
+        local function Wrap(key,option)
+            local field=Check(T(key),function() return c[option] end,function(v)
+                if c[option]==v then return end
+                c[option]=v
+                RefreshCombinedLayout()
+            end)
+            field.disabled,field.tooltip,field.searchKey=c.layout~="single",T("settings.combined_hint"),key
+            return field
+        end
         local direction=ShortSelect(T("settings.combined_sort_direction"),Options({"forward","reverse"},"sort_direction."),
             function() return c.combinedSortDirection end,function(v) c.combinedSortDirection=v end)
-        local wrap=Check(T("settings.combined_wrap_special_bags"),function() return c.combinedWrapSpecialBags end,function(v)
-            if c.combinedWrapSpecialBags==v then return end
-            c.combinedWrapSpecialBags=v
-            RefreshCombinedLayout()
-        end)
-        direction.disabled,wrap.disabled=c.layout~="single",c.layout~="single"
-        direction.tooltip,wrap.tooltip=T("settings.combined_hint"),T("settings.combined_hint")
-        direction.searchKey,wrap.searchKey="settings.combined_sort_direction","settings.combined_wrap_special_bags"
+        direction.disabled,direction.tooltip,direction.searchKey=c.layout~="single",T("settings.combined_hint"),"settings.combined_sort_direction"
         fields[#fields+1]=direction
-        fields[#fields+1]=wrap
+        fields[#fields+1]=Wrap("settings.combined_wrap_special_bags","combinedWrapSpecialBags")
+        fields[#fields+1]=Wrap("settings.combined_wrap_junk","combinedWrapJunk")
     end
     Group(options,"settings.group.items",fields)
 end
@@ -281,68 +268,13 @@ local function Bank(parent,options,c)
     Group(options,"settings.group.items",{subnames,empty})
 end
 
-local function Rules(parent,options,c)
-    local sections={};for _,id in ipairs(B.Classification.sections) do if id~="system" then sections[#sections+1]=T("section."..id) end end
-    Group(options,"rules.builtin",{Summary(nil,table.concat(sections,"  ·  "))})
-    local rules={}
-    for n,rule in ipairs(c.rules) do rules[#rules+1]={value=n,text=rule.name or rule.id} end
-    local picker
-    if #rules>0 then
-        state.rule=math.min(state.rule,#rules)
-        picker=ShortSelect(T("rules.select"),rules,function() return state.rule end,function(v) state.rule=v;Rerender(parent) end)
-    else picker=Summary(nil,T("rules.empty"));picker.span=1 end
-    local add=Action(T("rules.add"),function()
-        local id
-        repeat
-            state.serial=(state.serial or 0)+1;id="rule-"..time().."-"..state.serial
-            local found=false;for _,existing in ipairs(c.rules) do if existing.id==id then found=true end end
-            if not found then break end
-        until false
-        c.rules[#c.rules+1]={id=id,name=T("rules.new"),section="other",priority=0,order=0,contains="",enabled=true}
-        state.rule=#c.rules;B:ConfigChanged();Rerender(parent)
-    end)
-    Group(options,"rules.custom",{picker,add})
-    local rule=c.rules[state.rule]
-    if not rule then return end
-    local function Set(key,value) rule[key]=value;B:ConfigChanged() end
-    Group(options,"settings.group.rule_details",{
-        Input(T("rules.name"),rule.name,function(v) Set("name",v) end),
-        Select(T("rules.section"),Options({"general","consumable","equipment","material","system","other"},"section."),
-            function() return rule.section end,function(v) Set("section",v) end),
-        Input(T("rules.priority"),rule.priority or 0,function(v) Set("priority",tonumber(v) or 0) end),
-        Input(T("rules.order"),rule.order or 0,function(v) Set("order",tonumber(v) or 0) end),
-        Check(T("rules.enabled"),function() return rule.enabled~=false end,function(v) Set("enabled",v) end),
-    })
-    local classes=YUI.API.Bags.ClassOptions();table.insert(classes,1,{value=-1,text=T("rules.all")})
-    local qualities={{value=-1,text=T("rules.all")}}
-    for id=0,7 do qualities[#qualities+1]={value=id,text=_G["ITEM_QUALITY"..id.."_DESC"] or tostring(id)} end
-    local slots={{value="",text=T("rules.all")}}
-    for _,id in ipairs({"INVTYPE_WEAPON","INVTYPE_2HWEAPON","INVTYPE_WEAPONMAINHAND","INVTYPE_WEAPONOFFHAND","INVTYPE_SHIELD","INVTYPE_HOLDABLE","INVTYPE_HEAD","INVTYPE_NECK","INVTYPE_SHOULDER","INVTYPE_CLOAK","INVTYPE_CHEST","INVTYPE_ROBE","INVTYPE_WRIST","INVTYPE_HAND","INVTYPE_WAIST","INVTYPE_LEGS","INVTYPE_FEET","INVTYPE_FINGER","INVTYPE_TRINKET","INVTYPE_RANGED","INVTYPE_RANGEDRIGHT","INVTYPE_RELIC","INVTYPE_BODY","INVTYPE_TABARD"}) do slots[#slots+1]={value=id,text=_G[id] or id} end
-    local matchAny=Check(T("rules.any"),function() return rule.any==true end,function(v) Set("any",v) end)
-    matchAny.span="full";matchAny.tooltip=T("settings.match_hint")
-    Group(options,"settings.group.conditions",{
-        matchAny,
-        Input(T("rules.contains"),rule.contains,function(v) Set("contains",v) end),
-        Input(T("rules.exclude"),rule.exclude,function(v) Set("exclude",v) end),
-        ShortSelect(T("rules.class"),classes,function() return rule.classID or -1 end,function(v) Set("classID",v~=-1 and v or nil) end),
-        ShortSelect(T("rules.quality"),qualities,function() return rule.quality or -1 end,function(v) Set("quality",v~=-1 and v or nil) end),
-        ShortSelect(T("rules.equip"),slots,function() return rule.equipLoc or "" end,function(v) Set("equipLoc",v) end),
-        Input(T("rules.level"),rule.minLevel,function(v) Set("minLevel",tonumber(v)) end),
-    })
-    local preview=Action(T("rules.preview"),function(owner)
-        local count=0
-        for _,item in ipairs(B.Model:List(YUI.API.Bags.GetCarryBags(false))) do if B.Classification:RuleMatches(rule,item) then count=count+1 end end
-        B.View:Menu(owner or UIParent,{{text=string.format(T("rules.matches"),count)}})
-    end)
-    local delete=Action(T("rules.delete"),function()
-        Confirm(string.format(T("rules.delete_confirm"),rule.name or rule.id),function()
-            if B:GetConfig()~=c then return end
-            for index,entry in ipairs(c.rules) do
-                if entry==rule then table.remove(c.rules,index);state.rule=math.max(1,index-1);B:ConfigChanged();Rerender(parent);return end
-            end
-        end)
-    end,"danger")
-    Group(options,nil,{preview,delete})
+local function Rules(parent,options)
+    options[#options+1]={type="custom",render=function(container,x,y,width)
+        local panel,used,height=B:RenderCategoryRules(container,{width=width})
+        panel:ClearAllPoints()
+        panel:SetPoint("TOPLEFT",x,y)
+        return used,height
+    end}
 end
 local function Deposit(parent,options,c,target)
     local rule=c.deposit[target or state.target]
@@ -529,6 +461,12 @@ local function Navigation(parent,ids,selected,main)
 end
 Render=function(parent)
     local c=B:GetConfig()
+    if parent.HookScript and not parent.ybagsSettingsConfig then
+        parent:HookScript("OnShow",function(frame)
+            if frame.ybagsSettingsConfig~=B:GetConfig() then Rerender(frame) end
+        end)
+    end
+    parent.ybagsSettingsConfig=c
     B:SetSettingsRoute()
     local tab,subtab=B.SettingsTab,B.SettingsSubtab
     local options={{type="custom",render=function(container,x,y,width)
@@ -553,7 +491,7 @@ Render=function(parent)
     elseif tab=="guild" then Guild(parent,options,c)
     elseif tab=="bags" and subtab=="currencies" then Currencies(parent,options,c)
     elseif tab=="bags" then BagLayout(parent,options,c)
-    elseif tab=="rules" then Rules(parent,options,c)
+    elseif tab=="rules" then Rules(parent,options)
     elseif tab=="deposit" then Deposit(parent,options,c)
     elseif tab=="currencies" then Currencies(parent,options,c)
     elseif tab=="cache" then Cache(parent,options)
@@ -578,9 +516,9 @@ S:RegisterModule("YBags",133633,Render,{id=B.SETTINGS_ENTRY,product=B.PRODUCT_ID
     titleKey="product.title",titleNamespace="YBags",navTitleKey="product.nav",navTitleNamespace="YBags",navToggle={moduleId=B.PRODUCT_ID}})
 if S.Search then
     local function Catalog(route,keys) S.Search:RegisterCatalog(B.SETTINGS_ENTRY,"YBags",route,keys) end
-    local bagKeys="settings.layout settings.auto_size settings.subnames settings.aggregate settings.empty settings.columns settings.slot_size action.clear_recent"
-    if forever then bagKeys=bagKeys.." settings.combined_sort_direction settings.combined_wrap_special_bags" end
-    Catalog(forever and "general" or "appearance","action.open settings.skin settings.icon_skin settings.opacity settings.item_font settings.item_text_scale settings.tint_known_recipes settings.tint_unusable_recipes settings.auto_open_trade action.export action.import")
+    local bagKeys="settings.layout settings.auto_size settings.subnames settings.aggregate settings.show_recent_items settings.collect_recent_on_sort settings.empty settings.columns settings.slot_size action.clear_recent"
+    if forever then bagKeys=bagKeys.." settings.combined_sort_direction settings.combined_wrap_special_bags settings.combined_wrap_junk" end
+    Catalog(forever and "general" or "appearance","action.open settings.skin settings.icon_skin settings.opacity settings.item_font settings.item_text_scale badges.title settings.tint_known_recipes settings.tint_unusable_recipes settings.auto_open_trade")
     Catalog(forever and "layout" or "appearance",bagKeys)
     if forever then
         Catalog("personal","settings.bank_layout settings.bank_auto_size settings.bank_slot_size settings.bank_columns settings.bank_subnames settings.bank_empty")

@@ -44,6 +44,13 @@ function Tooltip:FormatAction(spec, settings)
         parts[#parts+1] = T(key)
     end
     local text = spec.text or (settings and T("tooltip.open_settings")) or ""
+    local format = T("tooltip.action_format", "%s: %s")
+    if spec.icon then
+        text = self:IconText(text, spec.icon)
+        -- Some locales do not put a space after the separator. Give leading
+        -- inline art the same gap in either case.
+        format = format:gsub("(%S)(%%s)$", "%1 %2")
+    end
     local keys = table.concat(parts, " + ")
     if spec.key and spec.keyAction == "hold" then
         keys = string.format(T("tooltip.key.hold", "Hold %s"), keys)
@@ -53,7 +60,7 @@ function Tooltip:FormatAction(spec, settings)
     local keyTone = spec.keyTone or (settings and "settings" or "body")
     local textTone = spec.textTone or (settings and "settings" or "action")
     -- 分隔符也跟随按键颜色；嵌套动作染色不依赖 AddLine 的默认颜色。
-    return Colored(string.format(T("tooltip.action_format", "%s: %s"), keys, Colored(text, textTone)), keyTone)
+    return Colored(string.format(format, keys, Colored(text, textTone)), keyTone)
 end
 
 local function Clear()

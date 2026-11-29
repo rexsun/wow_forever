@@ -633,7 +633,7 @@ function KeybindMode:HideUI()
 end
 
 function KeybindMode:CloseSettingsSource()
-    if self.source ~= "settings" then return end
+    if self.source ~= "settings" and self.source ~= "settings_header" then return end
     local settings = YUI.Settings
     if settings and settings.IsOpen and settings:IsOpen() and settings.Close then
         settings:Close()
@@ -641,8 +641,15 @@ function KeybindMode:CloseSettingsSource()
 end
 
 function KeybindMode:ReturnToSource(source, barId, forced)
-    if forced or source ~= "settings" then return end
-    if YAB.OpenSettings then YAB:OpenSettings(barId) end
+    if forced then return end
+    if source == "settings_header" then
+        local settings = YUI.Settings
+        if settings and settings.Open then
+            settings:Open({ productId = settings.ActiveProductId })
+        end
+    elseif source == "settings" and YAB.OpenSettings then
+        YAB:OpenSettings(barId)
+    end
 end
 
 function KeybindMode:Enter(source, barId)

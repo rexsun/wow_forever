@@ -44,10 +44,11 @@ end
 
 B.Defaults = {
     enabled = false, schema = 1, layout = "category", skin = "native", slotSize = 36, columns = 12,
-    autoSize = true, showSubnames = true, aggregateItems = true, emptyMode = "all", opacity = 1,
+    autoSize = true, showSubnames = true, aggregateItems = true, showRecentItems = true, collectRecentOnSort = true,
+    emptyMode = "all", opacity = 1,
     autoOpenTrade = true,
     itemFont = "default", itemTextScale = 100, tintUnusableRecipes = true, tintKnownRecipes = true,
-    favorites = {}, locks = {}, manual = {}, tracked = {}, position = {}, collapsed = {}, rules = {}, iconSkins = {},
+    favorites = {}, locks = {}, manual = {}, tracked = {}, position = {}, collapsed = {}, rules = {}, iconSkins = {}, badges = {},
     deposit = {
         bank = { mode = "materials", keep = 0, exclude = "" },
         shared = { mode = "materials", keep = 0, exclude = "" },
@@ -57,6 +58,7 @@ B.Defaults = {
 if B.client == "forever" then
     B.Defaults.combinedSortDirection = "forward"
     B.Defaults.combinedWrapSpecialBags = true
+    B.Defaults.combinedWrapJunk = true
     B.Defaults.tracked = {{kind="currency", id=3402}, {kind="currency", id=515}}
     B.Defaults.bankView = bankViewDefaults
     B.Defaults.guildView = {slotSize=B.Defaults.slotSize, showSubnames=B.Defaults.showSubnames}
@@ -74,12 +76,7 @@ local function Defaults(target, source)
         elseif type(value) == "table" and key ~= "tracked" then Defaults(target[key], value) end
     end
 end
-function B:GetConfig()
-    if self.config then return self.config end
-    local profile = YUI.DB:GetProfile(self.HOST_ID)
-    if type(profile) ~= "table" then return nil end
-    if type(profile.YBags) ~= "table" then profile.YBags = {} end
-    local config = profile.YBags
+local function NormalizeConfig(self, config)
     config.slotSize = math.max(30, math.min(48, tonumber(config.slotSize) or self.Defaults.slotSize))
     if self.Defaults.guildView then
         -- Inherit the old effective bag settings before recursive defaults can
@@ -99,16 +96,22 @@ function B:GetConfig()
     local textScale = tonumber(config.itemTextScale)
     config.itemTextScale = textScale and textScale == textScale and math.max(80, math.min(130, math.floor(textScale + .5))) or 100
     if type(config.itemFont) ~= "string" or config.itemFont == "" or #config.itemFont > 128 then config.itemFont = "default" end
+    config.badges = B.Badges:NormalizeSettings(config.badges)
     config.skin = config.skin == "minimal" and "minimal" or "native"
     for _, skin in ipairs(windowSkins) do
         config.iconSkins[skin] = NormalizeIconSkin(config.iconSkins[skin], skin)
     end
     config.layout = config.layout == "single" and "single" or "category"
+    config.showRecentItems = config.showRecentItems ~= false
+    config.collectRecentOnSort = config.collectRecentOnSort ~= false
     config.emptyMode = config.emptyMode == "one" and "one" or "all"
     if self.client == "forever" then
         config.combinedSortDirection = config.combinedSortDirection == "reverse" and "reverse" or "forward"
         if type(config.combinedWrapSpecialBags) ~= "boolean" then
             config.combinedWrapSpecialBags = self.Defaults.combinedWrapSpecialBags
+        end
+        if type(config.combinedWrapJunk) ~= "boolean" then
+            config.combinedWrapJunk = self.Defaults.combinedWrapJunk
         end
     end
     if self.Defaults.bankView then
@@ -116,8 +119,16 @@ function B:GetConfig()
             if not IsBankViewOptionValid(key, value) then config.bankView[key] = bankViewDefaults[key] end
         end
     end
-    self.config = config
     return config
+end
+
+function B:GetConfig()
+    if self.config then return self.config end
+    local profile = YUI.DB:GetProfile(self.HOST_ID)
+    if type(profile) ~= "table" then return nil end
+    if type(profile.YBags) ~= "table" then profile.YBags = {} end
+    self.config = NormalizeConfig(self, profile.YBags)
+    return self.config
 end
 
 local function RefreshBankWindows(self, kind, resetLayout, refresh)
@@ -192,19 +203,39 @@ function B:ConfigChanged(layout)
     if layout ~= false and self.View then self.View:Invalidate() end
     self:RefreshVisible()
 end
-function B:ExportConfig()
-    local library = LibStub and LibStub("AceSerializer-3.0", true)
-    if not library then return nil end
-    return "!YUI-YBags-1:" .. library:Serialize({ schema = 1, client = self.client, config = self:GetConfig() })
+
+function B:BadgeSettingsChanged()
+    if self.RefreshBadgeSettingsPreview then self:RefreshBadgeSettingsPreview() end
+    if self.active and self.View and not YUI.API.Bags.InCombat() then self.View:RefreshItemText() end
 end
-function B:ImportConfig(text)
+
+function B:ApplyBadgeStyles(config,styles)
+    if config~=self:GetConfig() or styles==config.badges then return false end
+    if self.active and YUI.API.Bags.InCombat() then
+        local deferred=self.deferredBadgeStyles
+        if not deferred or deferred.config~=config then
+            self.deferredBadgeStyles={config=config,styles=config.badges}
+        end
+    end
+    config.badges=styles
+    self:BadgeSettingsChanged()
+    return true
+end
+local LEGACY_PREFIX = "!YUI-YBags-1:"
+
+local function DecodeLegacyConfig(self, text)
     local library = LibStub and LibStub("AceSerializer-3.0", true)
-    if not library or type(text) ~= "string" or #text > 131072 or text:sub(1, 13) ~= "!YUI-YBags-1:" then return false end
-    local ok, value = library:Deserialize(text:sub(14))
-    if not ok or type(value) ~= "table" or value.schema ~= 1 or value.client ~= self.client or type(value.config) ~= "table" then return false end
+    if not library or type(text) ~= "string" or #text > 131072
+        or text:sub(1, #LEGACY_PREFIX) ~= LEGACY_PREFIX then return nil end
+    local ok, value = library:Deserialize(text:sub(#LEGACY_PREFIX + 1))
+    if not ok or type(value) ~= "table" or value.schema ~= 1 or value.client ~= self.client
+        or type(value.config) ~= "table" then return nil end
     local source,valid=self:Plain(value.config)
-    if not valid or not self:ValidateConfig(source) then return false end
-    local target=self:GetConfig()
+    if not valid or not self:ValidateConfig(source) then return nil end
+    return source
+end
+
+local function ApplyLegacyOptions(self, target, source)
     if self.Defaults.bankView and source.bankView and source.bankView.columns == nil then
         source.bankView.columns = target.bankView.columns
     end
@@ -222,6 +253,13 @@ function B:ImportConfig(text)
             otherOptions = true
         end
     end
+    return guildChanged, otherOptions
+end
+
+function B:ImportConfig(text)
+    local source = DecodeLegacyConfig(self, text)
+    if not source then return false end
+    local guildChanged, otherOptions = ApplyLegacyOptions(self, self:GetConfig(), source)
     if not otherOptions and self.Defaults.guildView and source.guildView then
         if guildChanged then RefreshBankWindows(self, "guild", false, true) end
         return true
@@ -239,6 +277,7 @@ function B:ValidateConfig(source)
         local direction, wrap = source.combinedSortDirection, source.combinedWrapSpecialBags
         if direction ~= nil and direction ~= "forward" and direction ~= "reverse" then return false end
         if wrap ~= nil and type(wrap) ~= "boolean" then return false end
+        if source.combinedWrapJunk ~= nil and type(source.combinedWrapJunk) ~= "boolean" then return false end
     end
     if self.Defaults.guildView and source.guildView ~= nil then
         if type(source.guildView) ~= "table" then return false end
@@ -263,6 +302,9 @@ function B:ValidateConfig(source)
         if value~=nil and (type(value)~="number" or value~=value) then return false end
     end
     if source.itemFont ~= nil and (type(source.itemFont) ~= "string" or #source.itemFont > 128) then return false end
+    if source.badges ~= nil and not self.Badges:ValidateSettings(source.badges) then return false end
+    if source.showRecentItems ~= nil and type(source.showRecentItems) ~= "boolean" then return false end
+    if source.collectRecentOnSort ~= nil and type(source.collectRecentOnSort) ~= "boolean" then return false end
     for _,key in ipairs({"favorites","locks","manual"}) do
         if source[key]~=nil then
             if type(source[key])~="table" then return false end
@@ -280,13 +322,20 @@ function B:ValidateConfig(source)
     if source.rules then
         if type(source.rules)~="table" or #source.rules>100 then return false end
         local sections={general=true,consumable=true,equipment=true,material=true,system=true,other=true}
-        local ids={}
-        for _,rule in pairs(source.rules) do
-            if type(rule)~="table" or type(rule.id)~="string" or #rule.id>80 or ids[rule.id] or not sections[rule.section] then return false end
+        local ids,count={},0
+        for index,rule in pairs(source.rules) do
+            if type(index)~="number" or index<1 or index>#source.rules or index%1~=0 then return false end
+            if type(rule)~="table" or type(rule.id)~="string" or #rule.id>80 or ids[rule.id] or not sections[rule.section]
+                or not self.Classification:ValidateRuleFields(rule) then return false end
             ids[rule.id]=true
+            count=count+1
             for _,key in ipairs({"name","contains","exclude","equipLoc"}) do if rule[key]~=nil and (type(rule[key])~="string" or #rule[key]>1024) then return false end end
-            for _,key in ipairs({"priority","order","minLevel","quality","classID"}) do if rule[key]~=nil and type(rule[key])~="number" then return false end end
+            for _,key in ipairs({"priority","order","minLevel","quality","classID"}) do
+                local value=rule[key]
+                if value~=nil and (type(value)~="number" or value~=value or math.abs(value)==math.huge) then return false end
+            end
         end
+        if count~=#source.rules then return false end
     end
     if source.deposit then
         if type(source.deposit)~="table" then return false end
@@ -302,3 +351,87 @@ function B:ValidateConfig(source)
     end
     return true
 end
+
+local Transfer = YUI.Settings and YUI.Settings.ConfigTransfer
+if not (YUI.IsForever and Transfer) then return end
+
+local MODULE_ID = "product.ybags"
+local transferFields = {
+    "enabled", "layout", "skin", "slotSize", "columns", "autoSize", "showSubnames", "showRecentItems", "collectRecentOnSort",
+    "aggregateItems", "emptyMode", "opacity", "autoOpenTrade", "itemFont", "itemTextScale",
+    "tintUnusableRecipes", "tintKnownRecipes", "favorites", "locks", "manual", "tracked",
+    "collapsed", "rules", "iconSkins", "deposit", "combinedSortDirection", "combinedWrapSpecialBags", "combinedWrapJunk",
+    "bankView", "guildView", "badges",
+}
+
+local function SavedConfig()
+    local profile = YUI.DB:GetProfile(B.HOST_ID)
+    return profile and profile[B.STORAGE_KEY]
+end
+
+local function ProjectConfig(source)
+    local result = {}
+    if type(source) == "table" then
+        for _, key in ipairs(transferFields) do result[key] = source[key] end
+    end
+    return result
+end
+
+local function CaptureConfig()
+    local config, valid = B:Plain(ProjectConfig(SavedConfig()))
+    if not valid then return nil, "invalid_module_payload" end
+    config = ProjectConfig(NormalizeConfig(B, config))
+    if not B:ValidateConfig(config) then return nil, "invalid_module_payload" end
+    return { config = config }
+end
+
+local function NormalizeTransfer(payload)
+    if type(payload) ~= "table" or type(payload.config) ~= "table"
+        or (payload.legacy ~= nil and payload.legacy ~= true) then return nil, "invalid_module_payload" end
+    for key in pairs(payload) do
+        if key ~= "config" and key ~= "legacy" then return nil, "invalid_module_payload" end
+    end
+    local source = ProjectConfig(payload.config)
+    for key, value in pairs(payload.config) do
+        if source[key] == nil or type(value) ~= type(B.Defaults[key]) then return nil, "invalid_module_payload" end
+    end
+    if not B:ValidateConfig(source) then return nil, "invalid_module_payload" end
+    return { config = source, legacy = payload.legacy }
+end
+
+local function ApplyTransfer(payload, entry)
+    local saved = entry.snapshot.data[B.STORAGE_KEY]
+    local target = NormalizeConfig(B, type(saved) == "table" and B:Copy(saved) or {})
+    local source = B:Copy(payload.config)
+    if payload.legacy then
+        ApplyLegacyOptions(B, target, source)
+    else
+        source = NormalizeConfig(B, source)
+        for _, key in ipairs(transferFields) do target[key] = source[key] end
+    end
+    entry.snapshot.database.profile[B.STORAGE_KEY] = NormalizeConfig(B, target)
+    return true
+end
+
+function B:ConvertLegacyConfigString(text)
+    local first = text:find("%S")
+    if not first or text:sub(first, first + #LEGACY_PREFIX - 1) ~= LEGACY_PREFIX then return text end
+    local source = DecodeLegacyConfig(self, text:sub(first):gsub("%s+$", ""))
+    if not source then return nil, "invalid_package" end
+    local config = ProjectConfig(source)
+    config.enabled = nil
+    for key, value in pairs(config) do
+        if type(value) ~= type(self.Defaults[key]) then config[key] = nil end
+    end
+    return Transfer:BuildImportString({ [MODULE_ID] = { config = config, legacy = true } })
+end
+
+Transfer:RegisterModule({
+    id = MODULE_ID, kind = "product", schemaVersion = 1,
+    label = "Bags", labelKey = "product.nav", labelNamespace = "YBags",
+    productId = function() return B.HOST_ID end,
+    clients = { forever = true }, dataPaths = { B.STORAGE_KEY },
+    maxPayloadNodes = 20016,
+    capture = CaptureConfig, normalize = NormalizeTransfer, apply = ApplyTransfer,
+    refresh = function() return B:RefreshTransferredConfig() end,
+})

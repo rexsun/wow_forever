@@ -289,9 +289,14 @@ function Utility:Variants(definition, selected)
                 for _, spell in ipairs(family) do if self:Known(spell) then variants[#variants + 1] = {value=spell, spellID=spell} end end
             else
                 local spell = self:Highest(family)
-                if spell then variants[#variants + 1] = {value=spell, spellID=spell, family=family[1]} end
-                local greater = definition.greater and self:Highest(definition.greater[family[1]])
-                if greater then variants[#variants + 1] = {value=greater, spellID=greater, family=family[1]} end
+                if spell then
+                    variants[#variants + 1] = {value=spell, spellID=spell, family=family[1], rankFamily=family}
+                end
+                local greaterRanks = definition.greater and definition.greater[family[1]]
+                local greater = greaterRanks and self:Highest(greaterRanks)
+                if greater then
+                    variants[#variants + 1] = {value=greater, spellID=greater, family=family[1], rankFamily=greaterRanks}
+                end
             end
         end
     end
@@ -803,6 +808,18 @@ function Utility:RefreshBuffTimerStyle(button)
     Tools:SyncAuraTimer(entry,button,"class-" .. entry.id .. "-" .. entry.key,entry.timerSpellIDs,style)
 end
 
+local function FindSavedRank(variants, saved)
+    -- Match the exact spell family, including separate ranks for greater blessings.
+    for _, variant in ipairs(variants) do
+        local family = variant.rankFamily
+        if family then
+            for _, spellID in ipairs(family) do
+                if spellID == saved then return variant end
+            end
+        end
+    end
+end
+
 function Utility:Configure(entry, record, config)
     local button, factory, definition = entry.button, YAB.SecureFactory, entry.definition
     local weaponItem = IsWeaponItem(definition)
@@ -821,7 +838,7 @@ function Utility:Configure(entry, record, config)
             end
         end
     end
-    local selected = entry.byValue[saved]
+    local selected = entry.byValue[saved] or (saved and FindSavedRank(entry.variants, saved))
     if not selected then selected = definition.ranks and entry.variants[#entry.variants] or entry.variants[1] end
     local available = #entry.variants > 0
     if definition.poison or definition.sharpening then

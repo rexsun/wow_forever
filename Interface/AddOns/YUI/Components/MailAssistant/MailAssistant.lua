@@ -1236,6 +1236,7 @@ function MailAssistant:SetFavorite(contact, favorite)
             realmUnknown = contact.realmUnknown,
             classFile = contact.classFile,
             faction = contact.faction,
+            manuallyAdded = contact.manuallyAdded,
             sortOrder = type(previous) == "table" and previous.sortOrder or nil,
         }
     else
@@ -1552,7 +1553,27 @@ function MailAssistant:GetMailLogParty(value, character, savedClass)
         local current = GetCurrentIdentity()
         if current and current.key == contact.key then classFile = resolveClass(current.classFile) end
     end
-    return YUI.IsForever and self:FormatRecipient(contact) or value, classFile or SavedMailLogClass(contact, savedClass)
+    return YUI.IsForever and self:FormatRecipient(contact) or value, classFile or SavedMailLogClass(contact, savedClass), contact
+end
+
+-- Older inbox records keep the sender label without a sender type.
+local MAIL_LOG_AUCTION_SENDERS = {
+    ["Auction House"] = true, ["Alliance Auction House"] = true, ["Horde Auction House"] = true,
+    ["Blackwater Auction House"] = true, ["Neutral Auction House"] = true,
+    ["拍卖行"] = true, ["联盟拍卖行"] = true, ["部落拍卖行"] = true, ["中立拍卖行"] = true,
+    ["拍賣場"] = true, ["聯盟拍賣場"] = true, ["部落拍賣場"] = true, ["中立拍賣場"] = true,
+}
+
+function MailAssistant:GetMailLogPartyActions(entry, contact, classFile)
+    if entry.direction == "in" and (MAIL_LOG_AUCTION_SENDERS[entry.party] or entry.party == _G.AUCTION_HOUSE) then return nil end
+    if contact and IsValidContactName(contact.name) and not IsCurrentCharacter(contact)
+        and (not contact.region or contact.region == GetForeverRegion()) then
+        contact.classFile = classFile
+        contact.manuallyAdded = entry.direction == "in" and not classFile or nil
+    else
+        contact = nil
+    end
+    return contact, self:FormatRecipient(contact) or (entry.party ~= "" and entry.party or nil)
 end
 
 function MailAssistant:GetMailClassColor(classFile)

@@ -736,11 +736,12 @@ function YChat:IsEnabled()
     return db and db.enabled == true
 end
 
-function YChat:SetEnabled(enabled, fromLifecycle)
+function YChat:SetEnabled(enabled, fromLifecycle, forReload)
     local db = self:GetDB()
     if not db then return false end
     enabled = enabled == true
     db.enabled = enabled
+    if forReload then return true end
     self.sessionEnabled = enabled
     if not fromLifecycle and YUI.Module and type(YUI.Module.SetEnabled) == "function" then
         return YUI.Module:SetEnabled(self.PRODUCT_ID, enabled)

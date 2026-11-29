@@ -3,6 +3,7 @@ local YUI = _G.YUI
 local Assistant = YUI and YUI.MailAssistant
 if not (Assistant and Assistant.MailLog) then return end
 local GUI, Appearance, Model = YUI.GUI2, YUI.GUI2.WindowAppearance, Assistant.MailLogModel
+local CoreLocale = YUI.Locale and YUI.Locale.Get and YUI.Locale:Get("Core") or {}
 local unpack = _G.unpack or table.unpack
 local View = { filter = { direction = "all", character = "all", days = 7, query = "" }, page = 1 }
 Assistant.MailLogView = View
@@ -144,11 +145,15 @@ function View:DetailLines(entry)
     return lines
 end
 
-function View:ShowTooltip(row)
+function View:ShowTooltip(row, partyHovered)
     self:HideTooltip()
-    if not row.record then return end
+    if not row.record or self.clearRequest or (self.copyDialog and self.copyDialog:IsShown())
+        or (self.partyMenuAnchor and GUI.DropdownFrame and GUI.DropdownFrame.anchor == self.partyMenuAnchor) then return end
     self.hovered = row
     local lines = self:DetailLines(row.record)
+    if partyHovered and row.partyAddress then
+        lines[#lines + 1] = { T("log.party_menu_hint", "Right-click for contact actions"), "color.text.secondary" }
+    end
     if self.context and self.context.source == "native" then
         if not self.nativeTip then
             self.nativeTip = _G.CreateFrame("GameTooltip", ADDON_NAME .. "_MailHistoryTooltip", self.window, "GameTooltipTemplate")
@@ -196,6 +201,95 @@ function View:ShowTooltip(row)
     tip:Show()
 end
 
+function View:ClosePartyMenu()
+    local anchor = self.partyMenuAnchor
+    self.partyMenuAnchor = nil
+    if anchor and GUI.DropdownFrame and GUI.DropdownFrame.anchor == anchor then
+        GUI:CloseDropdown(false)
+        return true
+    end
+    return false
+end
+
+function View:ClosePartyCopy()
+    if not self.copyDialog or not self.copyDialog:IsShown() then return false end
+    self.copyName.modern:ClearFocus()
+    if self.copyName.native then self.copyName.native:ClearFocus() end
+    self.copyName:SetText("")
+    self.copyDialog:Hide()
+    return true
+end
+
+function View:ShowPartyCopy(address)
+    if not self.copyDialog then
+        local dialog = GUI:CreateFrame(self.window, { width = 400, height = 120, mouse = true })
+        self.copyDialog = dialog
+        dialog:SetPoint("CENTER", self.window, "CENTER", 0, 0)
+        dialog:SetFrameLevel(self.window:GetFrameLevel() + 50)
+        dialog:Hide()
+        local title = Text(dialog, T("log.copy_name", "Copy Character Name"), 14, "color.text.heading", 40, -12, 320)
+        title:SetJustifyH("CENTER")
+        local hint = Text(dialog, CoreLocale["settings.copy_hint"] or "Press Ctrl+C to copy", 12, "color.text.secondary", 18, -89, 264)
+        dialog.close = Assistant:CreateMailControl(dialog, "button", { width = 84, height = 26, tone = "default",
+            text = T("editor.close", "Close"), mailAction = "quick",
+            onClick = function() View:ClosePartyCopy() end })
+        dialog.close:SetPoint("BOTTOMRIGHT", dialog, "BOTTOMRIGHT", -18, 12)
+        self.copyName = Assistant:CreateMailControl(dialog, "edit", { width = 364, height = 32 })
+        self.copyName:SetPoint("TOPLEFT", dialog, "TOPLEFT", 18, -43)
+        Appearance:Register(dialog, { blizzardWindow = "mail", nativeLayout = "Dialog", heading = title,
+            themeProvider = function() return Assistant:GetMailThemeStyle() end,
+            onRefresh = function(_, context)
+                Appearance:ApplyFont(hint, context)
+                dialog.close:ApplySkin(context)
+                self.copyName:ApplySkin(context)
+                for _, box in ipairs({ self.copyName.modern, self.copyName.native }) do
+                    box:SetScript("OnEscapePressed", function() View:ClosePartyCopy() end)
+                    box:SetScript("OnEnterPressed", function() View:ClosePartyCopy() end)
+                end
+            end })
+    end
+    self:HideTooltip()
+    Appearance:Refresh(self.copyDialog)
+    self.copyName:SetText(address)
+    self.copyDialog:Show()
+    local box = self.copyName.native and self.copyName.native:IsShown() and self.copyName.native or self.copyName.modern
+    box:SetFocus()
+    box:HighlightText(0, -1)
+end
+
+function View:ShowPartyMenu(row)
+    if not row.partyAddress or not row.record or self.clearRequest then return end
+    local sameAnchor = self.partyMenuAnchor == row.partyButton
+    if self:ClosePartyMenu() and sameAnchor then return end
+    self:ClosePartyCopy()
+    self:HideTooltip()
+    self.window:Raise()
+    self.search.modern:ClearFocus()
+    if self.search.native then self.search.native:ClearFocus() end
+    local entry, contact = row.record, row.partyContact
+    local address = row.partyAddress
+    local favorite = Assistant:IsFavorite(contact)
+    local options = {}
+    if contact then
+        options[1] = { value = "favorite", text = favorite and T("menu.remove_favorite", "Remove from Favorites")
+            or T("menu.add_favorite", "Add to Favorites") }
+    end
+    options[#options + 1] = { value = "copy", text = T("log.copy_name", "Copy Character Name") }
+    self.partyMenuAnchor = row.partyButton
+    GUI:OpenDropdown(row.partyButton, options, function(action)
+        if self.partyMenuAnchor ~= row.partyButton or row.record ~= entry or not self.window:IsShown() then return end
+        self.partyMenuAnchor = nil
+        if action == "copy" then
+            self:ShowPartyCopy(address)
+        elseif action == "favorite" and Assistant:IsFavorite(contact) == favorite and Assistant:SetFavorite(contact, not favorite) then
+            Assistant:RefreshNow(true)
+            if Assistant.runtime.contactEditor and Assistant.runtime.contactEditor:IsShown() then
+                Assistant:RefreshContactEditor()
+            end
+        end
+    end, nil, 208)
+end
+
 function View:ClearFilters()
     self.filter = { direction = "all", character = "all", days = 0, query = "" }
     self.dateRange:Hide()
@@ -219,6 +313,7 @@ end
 function View:RequestClear()
     local store = Assistant.MailLog:GetStore()
     if not self.window or not self.window:IsShown() or not store or #store.records == 0 then return false end
+    self:ClosePartyMenu(); self:ClosePartyCopy()
     self:EnsureClearDialog()
     self:HideTooltip(); self.dateRange:Hide()
     self.search.modern:ClearFocus(); if self.search.native then self.search.native:ClearFocus() end
@@ -241,7 +336,7 @@ function View:ConfirmClear()
 end
 
 function View:OnLogCleared()
-    self:CancelClear(); self:HideTooltip()
+    self:CancelClear(); self:HideTooltip(); self:ClosePartyMenu(); self:ClosePartyCopy()
     self.rows, self.goldIn, self.goldOut, self.page, self.pages = {}, 0, 0, 1, 1
     if self.window then
         for _, row in ipairs(self.rowFrames) do row.record, row.partyClass = nil, nil; row:Hide() end
@@ -276,13 +371,20 @@ function View:Refresh()
     self.page = math.min(self.page, self.pages)
     for index, row in ipairs(self.rowFrames) do
         local entry = self.rows[(self.page - 1) * PAGE_SIZE + index]
+        if row.record ~= entry and self.partyMenuAnchor == row.partyButton then self:ClosePartyMenu() end
         row.record = entry
+        row.partyContact, row.partyAddress = nil, nil
         row:SetShown(entry ~= nil)
         if entry then
             row.labels.time:SetText(Stamp(entry.at))
             row.labels.direction:SetText(T(entry.direction == "in" and "log.received" or "log.sent", entry.direction))
             ListColor(row.labels.direction, entry.direction == "in" and "color.state.success" or "color.text.accent", self.context and self.context.source == "native")
-            local party, classFile = Assistant:GetMailLogParty(entry.party, entry.character, entry.partyClass)
+            local party, classFile, contact = Assistant:GetMailLogParty(entry.party, entry.character, entry.partyClass)
+            row.partyContact, row.partyAddress = Assistant:GetMailLogPartyActions(entry, contact, classFile)
+            row.partyButton:SetShown(row.partyAddress ~= nil)
+            local favorite = Assistant:IsFavorite(row.partyContact)
+            row.favoriteIcon:SetShown(favorite)
+            row.labels.party:SetWidth(COLUMNS[3][3] - (favorite and 20 or 6))
             row.partyClass = classFile
             row.labels.party:SetText(party)
             PartyColor(row.labels.party, classFile, self.context)
@@ -328,7 +430,7 @@ end
 
 function View:ApplyAppearance(context)
     self.context = context
-    self:HideTooltip()
+    self:HideTooltip(); self:ClosePartyMenu(); self:ClosePartyCopy()
     local native = context and context.source == "native"
     for _, control in ipairs(self.controls) do control:ApplySkin(context) end
     for _, button in ipairs(self.tabButtons) do button:SetShown(native) end
@@ -364,6 +466,8 @@ function View:ApplyAppearance(context)
             ListColor(label, tone, native)
         end
         PartyColor(row.labels.party, row.partyClass, context)
+        ListFont(row.favoriteIcon, context)
+        ListColor(row.favoriteIcon, "color.state.warning", native)
         ItemColor(row.labels.contents, row.record and row.record.items[1], context)
         if native then
             row.highlight:SetColorTexture(unpack(NATIVE_LIST.highlight))
@@ -438,7 +542,8 @@ function View:EnsureUI()
     window:SetScript("OnMouseDown", function() window:Raise() end)
     window:SetScript("OnMouseWheel", function(_, delta) View:ChangePage(delta > 0 and -1 or 1) end)
     window:SetScript("OnHide", function()
-        View:CancelClear(); View:HideTooltip(); window:StopMovingOrSizing()
+        View:CancelClear(); View:HideTooltip(); View:ClosePartyMenu(); View:ClosePartyCopy()
+        window:StopMovingOrSizing()
         for _, edit in ipairs({ View.search, View.startDate, View.endDate }) do
             edit.modern:ClearFocus(); if edit.native then edit.native:ClearFocus() end
         end
@@ -448,6 +553,7 @@ function View:EnsureUI()
     window:SetScript("OnKeyDown", function(_, key)
         window:SetPropagateKeyboardInput(key ~= "ESCAPE")
         if key == "ESCAPE" then
+            if View:ClosePartyCopy() or View:ClosePartyMenu() then return end
             if View.clearRequest then View:CancelClear() else View:Hide() end
         end
     end)
@@ -535,11 +641,26 @@ function View:EnsureUI()
             local label = Text(row, "", 13, nil, column[2], -10, column[3] - 6)
             row.labels[column[1]] = label
         end
+        local partyColumn = COLUMNS[3]
+        row.favoriteIcon = Text(row, "♥", 12, "color.state.warning", partyColumn[2] + partyColumn[3] - 17, -10, 16)
+        row.favoriteIcon:Hide()
+        local partyButton = GUI:CreateButtonFrame(row, { width = partyColumn[3], height = 37, clicks = "RightButtonUp" })
+        partyButton:SetPoint("TOPLEFT", row, "TOPLEFT", partyColumn[2], 0)
+        partyButton:SetScript("OnClick", function(_, button)
+            if button == "RightButton" then View:ShowPartyMenu(row) end
+        end)
+        row.partyButton = partyButton
         row.icon = GUI:CreateTexture(row, { layer = "ARTWORK" })
         row.icon:SetPoint("LEFT", row, "LEFT", 332, 0); row.icon:SetSize(26, 26)
+        local function Leave()
+            row.highlight:Hide()
+            if View.hovered == row then View:HideTooltip() end
+        end
         row:SetScript("OnEnter", function() row.highlight:Show(); View:ShowTooltip(row) end)
-        row:SetScript("OnLeave", function() row.highlight:Hide(); if View.hovered == row then View:HideTooltip() end end)
-        row:SetScript("OnHide", function() row.highlight:Hide(); if View.hovered == row then View:HideTooltip() end end)
+        partyButton:SetScript("OnEnter", function() row.highlight:Show(); View:ShowTooltip(row, true) end)
+        partyButton:SetScript("OnLeave", Leave)
+        row:SetScript("OnLeave", Leave)
+        row:SetScript("OnHide", Leave)
         self.rowFrames[index] = row
     end
     self.empty = GUI:CreateFrame(self.body, { width = 500, height = 126 })

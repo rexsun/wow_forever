@@ -579,21 +579,77 @@ local DURATION_PATTERNS = {
     { "([%d%.]+)%s*mins?", 60 },
 }
 
--- Read only the client's typed Use line, without populating a GameTooltip.
+local function ReadPublicTooltipLines(reader, value)
+    if not (value and type(reader) == "function") then return end
+    local ok, data = pcall(reader, value)
+    if ok and CanReadTooltipTable(data) and CanReadTooltipTable(data.lines) then return data.lines end
+end
+
+local function PublicItemLineType(line, index, types, security)
+    if not CanReadTooltipTable(line) then return end
+    local kind = security.SafeNumber(line.type)
+    return kind, kind ~= nil and (kind == types.NestedBlock or index > 1 and kind == types.ItemName)
+end
+
+-- Read only the main item's typed Use line, without populating a GameTooltip.
 function Item.GetPublicUseText(itemID)
-    if IsSecretValue(itemID) or type(itemID) ~= "number"
-        or not (C_TooltipInfo and C_TooltipInfo.GetItemByID) then return nil end
-    local lineType = Enum and Enum.TooltipDataLineType and Enum.TooltipDataLineType.ItemSpellTriggerOnUse
+    local api = C_TooltipInfo
+    local types = Enum and Enum.TooltipDataLineType
     local security = YUI.API.Security
-    if not (lineType and security and security.CanAccessTable) then return nil end
-    local ok, data = pcall(C_TooltipInfo.GetItemByID, itemID)
-    if not ok or not security.CanAccessTable(data) or not security.CanAccessTable(data.lines) then return nil end
-    for _, line in ipairs(data.lines) do
-        if security.CanAccessTable(line) and security.SafeNumber(line.type) == lineType then
+    if IsSecretValue(itemID) or type(itemID) ~= "number"
+        or not (api and types and types.ItemSpellTriggerOnUse and security) then return end
+    local lines = ReadPublicTooltipLines(api.GetItemByID, itemID)
+    if not lines then return end
+    for index = 1, math.min(#lines, 64) do
+        local line = lines[index]
+        local kind, boundary = PublicItemLineType(line, index, types, security)
+        if boundary or kind == nil then break end
+        if kind == types.ItemSpellTriggerOnUse then
             local text = security.SafeString(line.leftText)
             if text and text ~= "" then return text end
         end
     end
+end
+
+-- Native tooltip data only. This does not populate a GameTooltip or invoke
+-- item-tooltip display hooks. Intended for on-demand detail panels.
+function Item.GetPublicTooltipDetails(itemID, link)
+    local api = C_TooltipInfo
+    local types = Enum and Enum.TooltipDataLineType
+    local requirements = Enum and Enum.TooltipDataUsageRequirementType
+    local security = YUI.API.Security
+    if not (api and types and security) then return end
+
+    local lines = ReadPublicTooltipLines(api.GetHyperlink, security.SafeString(link))
+        or ReadPublicTooltipLines(api.GetItemByID, security.SafeNumber(itemID))
+    if not lines then return end
+
+    local effects, restrictions, levelText, levelBlocked
+    for index = 1, math.min(#lines, 64) do
+        local line = lines[index]
+        local kind, boundary = PublicItemLineType(line, index, types, security)
+        if boundary then break end
+        if kind then
+            local text = security.SafeString(line.leftText)
+            if text and text ~= "" then
+                if kind == types.ItemSpellTriggerOnUse or kind == types.ItemSpellTriggerOnEquip
+                    or kind == types.ItemSpellTriggerOnProc then
+                    effects = effects or {}
+                    effects[#effects + 1] = text
+                elseif kind == types.UsageRequirement then
+                    local blocked = IsRedTooltipColor(line.leftColor)
+                    if requirements and requirements.Level ~= nil
+                        and security.SafeNumber(line.requirementType) == requirements.Level then
+                        levelText, levelBlocked = text, blocked
+                    elseif blocked then
+                        restrictions = restrictions or {}
+                        restrictions[#restrictions + 1] = text
+                    end
+                end
+            end
+        end
+    end
+    return effects, restrictions, levelText, levelBlocked
 end
 
 local function ParseUseEffectDuration(text)
@@ -666,7 +722,9 @@ function Item.IsDataCachedByID(itemInfo)
     if not itemInfo then return false end
 
     if C_Item and C_Item.IsItemDataCachedByID then
-        return C_Item.IsItemDataCachedByID(itemInfo) == true
+        local cached = C_Item.IsItemDataCachedByID(itemInfo)
+        if IsSecretValue(cached) or type(cached) ~= "boolean" then return nil end
+        return cached
     end
 
     return Item.GetInfo(itemInfo) ~= nil
@@ -1007,6 +1065,19 @@ function Item.RequestLoadDataByID(itemInfo)
     end
 
     return nil
+end
+
+-- Each owner supplies its own requests table and clears an entry once it has
+-- complete data or no longer carries the item. A later collection may retry once.
+function Item.RequestDataWithRetry(itemID, requests)
+    if not (C_Item and type(C_Item.RequestLoadItemDataByID) == "function") then return end
+    local request = requests[itemID]
+    if request and (request.waiting or request.attempts >= 2) then return end
+    request = request or { attempts = 0 }
+    request.attempts = request.attempts + 1
+    request.waiting = true
+    requests[itemID] = request
+    if not pcall(Item.RequestLoadDataByID, itemID) then request.waiting = false end
 end
 
 function Item.GetInventoryItemLink(unit, slot)

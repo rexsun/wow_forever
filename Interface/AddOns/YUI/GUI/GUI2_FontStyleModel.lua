@@ -271,6 +271,19 @@ end
 function Style:Find(catalog, key)
     for _, target in ipairs(catalog.entries) do if target.key == key then return target end end
 end
+function Style:CaptureForCopy(sourceKey)
+    local catalog = self:Capture()
+    local source = self:Find(catalog, sourceKey)
+    if not source then return end
+    local copy = { groups = {}, entries = {} }
+    for _, group in ipairs(catalog.groups) do
+        if group == source.group or not (source.group.copyWithinGroup or group.copyWithinGroup) then
+            copy.groups[#copy.groups + 1] = group
+            for _, target in ipairs(group.targets) do copy.entries[#copy.entries + 1] = target end
+        end
+    end
+    return copy, source
+end
 function Style.Validate(target, values, attributes)
     local count = 0
     for _, key in ipairs(Style.attributes) do

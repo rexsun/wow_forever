@@ -1512,7 +1512,7 @@ local function IsTooltipScopedButton(button)
     if not button then return false end
     if Factory.detachedButtons and Factory.detachedButtons[button] then return true end
     local meta = Factory:GetButtonMeta(button)
-    return meta and (meta.barId == "pet" or meta.barId == "stance"
+    return meta and (meta.barId == "pet" or meta.barId == "stance" or meta.itemBarPrimary or meta.itemBarChoice
         or YAB.ClassTools and YAB.ClassTools:IsClassBar(meta.barId)) or false
 end
 

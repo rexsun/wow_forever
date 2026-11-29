@@ -2875,20 +2875,34 @@ function MapUtils:GetOneMapForeignPins(mapID, piersOn, dungeonsOn, convergencesO
 	if hostLeft == nil or hostRight <= hostLeft or hostBottom <= hostTop then return nil end
 	local items = {}
 	local seen = {}
-	local function Remember(entry, u, v)
-		local bucketKey = tostring(entry.kind) .. "\1" .. tostring(entry.name)
-		local bucket = seen[bucketKey]
-		if bucket == nil then
-			bucket = {}
-			seen[bucketKey] = bucket
+	local function GetBucket(entry, create)
+		local kind, name = entry.kind, entry.name
+		if kind == nil then kind = false end
+		if name == nil then name = false end
+		local byKind = seen[kind]
+		if byKind == nil then
+			if not create then return nil end
+			byKind = {}
+			seen[kind] = byKind
 		end
 
+		local bucket = byKind[name]
+		if bucket == nil and create then
+			bucket = {}
+			byKind[name] = bucket
+		end
+
+		return bucket
+	end
+
+	local function Remember(entry, u, v)
+		local bucket = GetBucket(entry, true)
 		bucket[#bucket + 1] = u
 		bucket[#bucket + 1] = v
 	end
 
 	local function IsSeen(entry, u, v)
-		local bucket = seen[tostring(entry.kind) .. "\1" .. tostring(entry.name)]
+		local bucket = GetBucket(entry, false)
 		if bucket == nil then return false end
 		for index = 1, #bucket, 2 do
 			if math.abs(bucket[index] - u) < 0.004 and math.abs(bucket[index + 1] - v) < 0.004 then return true end
@@ -2995,6 +3009,13 @@ local worldConvergences = nil
 PinCache.worldByItem = {}
 PinCache.worldView = {}
 
+function PinCache.ApplyWorldLayout(pin, child, scale)
+	pin.layoutDirty = nil
+	pin:SetSize(pin.layoutSize, pin.layoutSize)
+	if MapUtils.SetCanvasPinScale ~= nil then MapUtils:SetCanvasPinScale(pin, scale) end
+	pin:SetPoint("CENTER", child, "TOPLEFT", pin.worldX, -pin.worldY)
+end
+
 function PinCache.CullWorldPins(child, w, h, baseLevel, layoutChanged)
 	local scroll = WorldMapFrame.ScrollContainer
 	local left, right, top, bottom
@@ -3020,7 +3041,9 @@ function PinCache.CullWorldPins(child, w, h, baseLevel, layoutChanged)
 		pin.baseLevel = baseLevel
 		if visible then
 			if not pin:IsShown() then
-				if pin.rescaleFactor ~= nil and pin.rescaleFactor ~= 1 then
+				if pin.layoutDirty then
+					PinCache.ApplyWorldLayout(pin, child, worldScale)
+				elseif pin.rescaleFactor ~= nil and pin.rescaleFactor ~= 1 then
 					MapUtils:SetCanvasPinScale(pin, worldScale)
 					pin:SetPoint("CENTER", child, "TOPLEFT", x, -y)
 				end
@@ -3178,32 +3201,33 @@ local function UpdateWorldPins()
 			pin:SetAlpha(MapUtils:GetDebugPinAlpha(entry) * (PinCache.IsOwnedLibraryBook(entry) and 0.5 or 1))
 		end
 		local factor = sizeFactors[entry.kind or ""] or MapUtils:GetPinKindSizeFactor(entry.kind)
+		local pinSize
 		if entry.kind == "crossing" or entry.kind == "dungeon" and entry.entrance == "path" then
-			pin:SetSize(dungeonSize * 0.7 * factor, dungeonSize * 0.7 * factor)
+			pinSize = dungeonSize * 0.7 * factor
 		elseif entry.kind == "dungeon" then
 			local sizeIcon = pin.icon == SPLIT_ICON and GetDungeonIcon() or pin.icon
-			local entranceSize = math.min(DUNGEON_ICON_SIZE, GetAtlasWidth(sizeIcon) or DUNGEON_ICON_SIZE) * poiScale / scale * factor
-			pin:SetSize(entranceSize, entranceSize)
+			pinSize = math.min(DUNGEON_ICON_SIZE, GetAtlasWidth(sizeIcon) or DUNGEON_ICON_SIZE) * poiScale / scale * factor
 		elseif entry.kind == "flight" then
-			local flightSize = (GetAtlasWidth(entry.icon) or ICON_SIZE) * poiScale / scale * factor
-			pin:SetSize(flightSize, flightSize)
+			pinSize = (GetAtlasWidth(entry.icon) or ICON_SIZE) * poiScale / scale * factor
 		else
 			local shipScale = pin.icon == TRANSPORT_ICONS["ship"] and SHIP_ICON_SCALE or 1
-			pin:SetSize(size * factor * shipScale, size * factor * shipScale)
+			pinSize = size * factor * shipScale
 		end
 
-		local wasRescaled = pin.rescaleFactor ~= nil and pin.rescaleFactor ~= 1
-		if MapUtils.SetCanvasPinScale ~= nil then MapUtils:SetCanvasPinScale(pin, scale) end
 		local x, y = 0, 0
 		for _, member in ipairs(cluster.items) do
 			x, y = x + member.x, y + member.y
 		end
 		pin.worldX, pin.worldY = w * x / #cluster.items, h * y / #cluster.items
-		pin.worldRadius = math.max(pin:GetWidth(), dungeonSize) / 2 + 3 / scale
-		pin:SetPoint("CENTER", child, "TOPLEFT", pin.worldX, -pin.worldY)
+		pin.worldRadius = math.max(pinSize, dungeonSize) / 2 + 3 / scale
+		pin.layoutSize = pinSize
 		if pin:IsShown() then
+			local wasRescaled = pin.rescaleFactor ~= nil and pin.rescaleFactor ~= 1
+			PinCache.ApplyWorldLayout(pin, child, scale)
 			UpdatePinStyle(pin)
 			if wasRescaled then PinCache.PlaceOutline(pin) end
+		else
+			pin.layoutDirty = true
 		end
 	end
 	PinCache.CullWorldPins(child, w, h, baseLevel, true)
@@ -3324,6 +3348,7 @@ MapUtils.MinimapState = {
 function MapUtils:WakeMinimapPins()
 	local state = MapUtils.MinimapState
 	state.time = 0
+	state.styleTime = 0
 	if state.updater ~= nil then state.updater:Show() end
 end
 
@@ -3360,6 +3385,8 @@ local function UpdateMinimapPins()
 	if MapUtils:GetCVar("rotateMinimap") ~= "1" then facing = 0 end
 	local cosF = math.cos(facing)
 	local sinF = math.sin(facing)
+	local restyle = state.styledList ~= list or state.styledWidth ~= width or now - (state.styleTime or 0) >= 1
+	if restyle then state.styledList, state.styledWidth, state.styleTime = list, width, now end
 	for i, entry in ipairs(list) do
 		local pin = minimapPins[i]
 		if pin == nil then
@@ -3367,13 +3394,16 @@ local function UpdateMinimapPins()
 			minimapPins[i] = pin
 		end
 
-		pin.entry = entry
-		ApplyIcon(pin, GetEntryIcon(entry))
-		ApplyEntryTint(pin, entry)
-		pin:SetAlpha(PinCache.IsOwnedLibraryBook(entry) and 0.5 or 1)
-		local minimapSize = ICON_SIZE * (pin.icon == TRANSPORT_ICONS["ship"] and SHIP_ICON_SCALE or 1)
-		pin:SetSize(minimapSize, minimapSize)
-		LayoutPinIcon(pin, minimapSize * GetEntryIconScale(entry), 0, 0)
+		if restyle or pin.entry ~= entry then
+			pin.entry = entry
+			ApplyIcon(pin, GetEntryIcon(entry))
+			ApplyEntryTint(pin, entry)
+			pin:SetAlpha(PinCache.IsOwnedLibraryBook(entry) and 0.5 or 1)
+			local minimapSize = ICON_SIZE * (pin.icon == TRANSPORT_ICONS["ship"] and SHIP_ICON_SCALE or 1)
+			pin:SetSize(minimapSize, minimapSize)
+			LayoutPinIcon(pin, minimapSize * GetEntryIconScale(entry), 0, 0)
+		end
+
 		local pos = GetEntryWorldPos(mapID, entry)
 		if pos == nil then
 			pin:Hide()
@@ -3981,8 +4011,12 @@ local function FixSuperTrackedFrame()
 	if superTrackedFixed or frame == nil then return superTrackedFixed end
 	superTrackedFixed = true
 	if frame.UpdateAlpha == nil then return true end
-	local function ShouldForceAlpha()
-		if MapUtils.IsInstancePositionScanning ~= nil and MapUtils:IsInstancePositionScanning() then return false end
+	local forceState = {
+		time = -1,
+		value = false
+	}
+
+	local function ComputeForceAlpha()
 		if not MapUtils:IsWaypointTracked() and not MapUtils:GetConfig("ALWAYSSHOWWAYPOINT", false) then return false end
 		if C_Navigation == nil or C_Navigation.GetDistance == nil then return false end
 		local distance = C_Navigation.GetDistance() or 0
@@ -3990,6 +4024,21 @@ local function FixSuperTrackedFrame()
 
 		return distance >= SUPERTRACKED_MIN_DISTANCE
 	end
+
+	local function ShouldForceAlpha()
+		local now = GetTime()
+		if now - forceState.time >= 0.25 then
+			forceState.time = now
+			forceState.value = ComputeForceAlpha()
+		end
+
+		return forceState.value
+	end
+
+	local superTrackWatcher = CreateFrame("FRAME")
+	pcall(superTrackWatcher.RegisterEvent, superTrackWatcher, "SUPER_TRACKING_CHANGED")
+	pcall(superTrackWatcher.RegisterEvent, superTrackWatcher, "USER_WAYPOINT_UPDATED")
+	superTrackWatcher:SetScript("OnEvent", function() forceState.time = -1 end)
 
 	local function IsBlizzardHidden(self)
 		if C_Navigation.HasValidScreenPosition ~= nil and not C_Navigation.HasValidScreenPosition() then return true end
@@ -4007,6 +4056,7 @@ local function FixSuperTrackedFrame()
 			"pins supertracked alpha",
 			function(self)
 				if MapUtils.IsInstancePositionScanning ~= nil and MapUtils:IsInstancePositionScanning() then
+					forceState.time = -1
 					self:SetAlpha(0)
 				elseif ShouldForceAlpha() and IsBlizzardHidden(self) then
 					self:SetAlpha(SUPERTRACKED_ALPHA)

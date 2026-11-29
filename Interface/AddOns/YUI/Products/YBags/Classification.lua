@@ -118,41 +118,184 @@ local equipmentOrder = { INVTYPE_WEAPON=1, INVTYPE_2HWEAPON=1, INVTYPE_WEAPONMAI
 local validSections = {}
 for _, id in ipairs(C.sections) do validSections[id] = true end
 
-function C:Compile(rules)
+C.ruleSections = { "general", "consumable", "equipment", "material", "system", "other" }
+C.ruleLimits = { rules = 100, types = 24, itemIDs = 64, classID = 255, subClassID = 255, itemID = 2147483647 }
+local function IsInteger(value, min, max)
+    return type(value) == "number" and value >= min and value <= max and value == math.floor(value)
+end
+local function IsBoundedList(list, limit)
+    if type(list) ~= "table" or #list > limit then return false end
+    local count = 0
+    for index in pairs(list) do
+        if not IsInteger(index, 1, #list) then return false end
+        count = count + 1
+    end
+    return count == #list
+end
+
+-- Additional schema fields. The profile validator still owns the legacy fields.
+function C:ValidateRuleFields(rule)
+    if type(rule) ~= "table" then return false end
+    local limits = self.ruleLimits
+    if rule.binding ~= nil and rule.binding ~= "unboundBoe" then return false end
+    if rule.types ~= nil then
+        if not IsBoundedList(rule.types, limits.types) then return false end
+        local seen = {}
+        for _, entry in ipairs(rule.types) do
+            if type(entry) ~= "table" or not IsInteger(entry.classID, 0, limits.classID)
+                or entry.subClassID ~= nil and not IsInteger(entry.subClassID, 0, limits.subClassID) then return false end
+            for key in pairs(entry) do if key ~= "classID" and key ~= "subClassID" then return false end end
+            local key = entry.subClassID and entry.classID * 256 + entry.subClassID or -entry.classID - 1
+            if seen[key] then return false end
+            seen[key] = true
+        end
+    end
+    if rule.itemIDs ~= nil then
+        if not IsBoundedList(rule.itemIDs, limits.itemIDs) then return false end
+        local seen = {}
+        for _, id in ipairs(rule.itemIDs) do
+            if not IsInteger(id, 1, limits.itemID) or seen[id] then return false end
+            seen[id] = true
+        end
+    end
+    return true
+end
+
+local function Priority(rule)
+    local value = tonumber(rule.priority)
+    if value and value == value then return value end
+    return 0
+end
+function C:OrderRules(rules, includeDisabled)
     local result = {}
     for _, rule in ipairs(type(rules) == "table" and rules or {}) do
-        if type(rule) == "table" and rule.enabled ~= false and type(rule.id) == "string" and validSections[rule.section] then
+        if type(rule) == "table" and (includeDisabled or rule.enabled ~= false)
+            and type(rule.id) == "string" and validSections[rule.section] then
             result[#result + 1] = rule
         end
     end
     table.sort(result, function(a,b)
-        local ap, bp = tonumber(a.priority) or 0, tonumber(b.priority) or 0
+        local ap, bp = Priority(a), Priority(b)
         if ap ~= bp then return ap > bp end
         return a.id < b.id
     end)
     return result
 end
-function C:RuleMatches(rule, item)
-    if type(rule.exclude) == "string" and rule.exclude ~= "" and item.name:find(rule.exclude, 1, true) then return false end
-    local checks, matches = 0, 0
-    local function Check(value) checks = checks + 1; if value then matches = matches + 1 end end
-    if rule.classID ~= nil then Check(item.classID == tonumber(rule.classID)) end
-    if rule.quality ~= nil then Check(item.quality == tonumber(rule.quality)) end
-    if rule.equipLoc and rule.equipLoc ~= "" then Check(item.equipLoc == rule.equipLoc) end
-    if rule.minLevel and rule.minLevel > 0 then Check((item.level or 0) >= rule.minLevel) end
-    if rule.contains and rule.contains ~= "" then Check(item.name:find(rule.contains, 1, true) ~= nil) end
-    return checks > 0 and (rule.any == true and matches > 0 or matches == checks)
+
+local function CompileRule(rule)
+    local result = {
+        id = rule.id, section = rule.section, name = rule.name, order = tonumber(rule.order) or 0,
+        contains = rule.contains, exclude = rule.exclude, any = rule.any,
+        classID = tonumber(rule.classID), quality = tonumber(rule.quality),
+        equipLoc = rule.equipLoc, minLevel = tonumber(rule.minLevel),
+        binding = rule.binding,
+    }
+    if type(rule.types) == "table" and #rule.types > 0 then
+        result.classID, result.typeLookup = nil, {}
+        for _, entry in ipairs(rule.types) do
+            if entry.subClassID == nil then
+                result.typeLookup[entry.classID] = true
+            elseif result.typeLookup[entry.classID] ~= true then
+                local subclasses = result.typeLookup[entry.classID] or {}
+                subclasses[entry.subClassID] = true
+                result.typeLookup[entry.classID] = subclasses
+            end
+        end
+    end
+    if type(rule.itemIDs) == "table" and #rule.itemIDs > 0 then
+        result.itemLookup = {}
+        for _, id in ipairs(rule.itemIDs) do result.itemLookup[id] = true end
+    end
+    return result
 end
+
+function C:PrepareRule(rule)
+    if self:ValidateRuleFields(rule) then return CompileRule(rule) end
+end
+
+function C:Compile(rules)
+    local result = self:OrderRules(rules)
+    result.byID = {}
+    local count = 0
+    for _, rule in ipairs(result) do
+        if self:ValidateRuleFields(rule) then
+            count = count + 1
+            local entry = CompileRule(rule)
+            result[count] = entry
+            if not result.byID[entry.id] then result.byID[entry.id] = entry end
+            if entry.binding then result.usesBinding = true end
+        end
+    end
+    for index = #result, count + 1, -1 do result[index] = nil end
+    return result
+end
+
+local function Contains(name, text)
+    return type(name) == "string" and name:find(text, 1, true) ~= nil
+end
+local function MatchRule(rule, item)
+    if type(rule.exclude) == "string" and rule.exclude ~= "" and Contains(item.name, rule.exclude) then return false end
+    local any = rule.any == true
+    local checked = false
+    if rule.typeLookup or rule.classID ~= nil then
+        local classes = rule.typeLookup
+        local entry = classes and classes[item.classID]
+        local match = classes and (entry == true or type(entry) == "table" and entry[item.subClassID] == true)
+            or not classes and item.classID == rule.classID
+        if match == any then return any end
+        checked = true
+    end
+    if rule.quality ~= nil then
+        if (item.quality == rule.quality) == any then return any end
+        checked = true
+    end
+    if type(rule.equipLoc) == "string" and rule.equipLoc ~= "" then
+        if (item.equipLoc == rule.equipLoc) == any then return any end
+        checked = true
+    end
+    if rule.minLevel and rule.minLevel > 0 then
+        if ((item.level or 0) >= rule.minLevel) == any then return any end
+        checked = true
+    end
+    if type(rule.contains) == "string" and rule.contains ~= "" then
+        if Contains(item.name, rule.contains) == any then return any end
+        checked = true
+    end
+    if rule.binding == "unboundBoe" then
+        if C:IsUnboundEquipment(item) == any then return any end
+        checked = true
+    end
+    if rule.itemLookup then
+        if (rule.itemLookup[item.itemID] == true) == any then return any end
+        checked = true
+    end
+    return checked and not any
+end
+function C:RuleMatches(rule, item)
+    local entry = self:PrepareRule(rule)
+    return entry ~= nil and MatchRule(entry, item)
+end
+
+function C:CompiledRuleMatches(rule, item)
+    return MatchRule(rule, item)
+end
+
+function C:IsFixedItemCategory(item)
+    return item.gearTrade or item.gearSet or item.quality == 0
+end
+
 function C:Classify(item, config, compiled, ignoreRecent)
-    if item.gearTrade then return "equipment", self.tradeGroup, -2 end
-    if item.gearSet then return "equipment", setGroupPrefix..item.gearSet.name, -1 end
-    if item.quality == 0 then return "junk", "", 0 end
-    if item.new and not ignoreRecent then return "recent", "", 0 end
+    if item.gearTrade then return "equipment", self.tradeGroup, -2, nil, "trade" end
+    if item.gearSet then return "equipment", setGroupPrefix..item.gearSet.name, -1, nil, "set" end
+    if item.quality == 0 then return "junk", "", 0, nil, "junk" end
+    if item.new and not ignoreRecent and config.showRecentItems~=false then return "recent", "", 0, nil, "recent" end
     local itemKey = tostring(item.itemID)
     local manual = config.manual[itemKey]
-    for _, rule in ipairs(compiled or {}) do
-        if manual == rule.id or (not manual and self:RuleMatches(rule, item)) then
-            return rule.section, rule.name or rule.id, tonumber(rule.order) or 0
+    if compiled then
+        local target = manual and compiled.byID and compiled.byID[manual]
+        if target then return target.section, target.name or target.id, target.order, target.id, "manual" end
+        for _, rule in ipairs(compiled) do
+            if MatchRule(rule, item) then return rule.section, rule.name or rule.id, rule.order, rule.id, "rule" end
         end
     end
     if config.favorites[itemKey] or YUI.IsForever and (item.itemID == hearthstoneID or C.IsConjured(item)) then
@@ -170,7 +313,8 @@ function C:Classify(item, config, compiled, ignoreRecent)
     if item.system then return "system", item.system, 0 end
     local class = item.classID
     if YUI.IsForever and supplyCrates[item.itemID] then return "other", "supply_crates", -2 end
-    if item.quest or class == 12 then
+    -- 塔贝萨的指令在无限服的原生类别是消耗品。
+    if item.quest or class == 12 or YUI.IsForever and item.itemID == 7516 then
         if YUI.IsForever then return "other", "quest", -3 end
         return "general", "quest", 1
     end

@@ -680,8 +680,10 @@ local function HandleSlash(args)
 		MapUtils:ToggleDebugMaskWindow()
 	elseif sub == "debug" then
 		MapUtils:ToggleDebug()
-	elseif sub == "profile" then
-		MapUtils:ToggleProfiler()
+	elseif sub == "profile" or sub:match("^profile%s") then
+		MapUtils:ProfilerCommand(strtrim(sub:sub(8)))
+	elseif sub == "layers" and MapUtils.ToggleRenderProfiler ~= nil then
+		MapUtils:ToggleRenderProfiler()
 	elseif sub == "count" and MapUtils.ToggleProfilerTextureCount ~= nil then
 		MapUtils:ToggleProfilerTextureCount()
 	elseif sub == "report" and MapUtils.ShowProfilerReport ~= nil then
@@ -692,6 +694,9 @@ local function HandleSlash(args)
 		MapUtils:PrintPlayerPosition()
 	elseif sub == "instpos" and MapUtils.PrintInstancePositionStatus ~= nil then
 		MapUtils:PrintInstancePositionStatus()
+	elseif sub == "instcal" and MapUtils.ToggleInstanceCalibration ~= nil then
+		if type(MAUTTAB) ~= "table" then MAUTTAB = {} end
+		MapUtils:ToggleInstanceCalibration(MAUTTAB)
 	elseif sub == "fade" then
 		MapUtils:PrintFadeDebug()
 	elseif sub == "preload" and MapUtils.TogglePreloadVisible ~= nil then

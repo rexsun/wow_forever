@@ -27,7 +27,7 @@ local animationOwner, previewOwner = {}, {}
 local settings = defaults
 local loaded, loadedProfile
 local nextOrdinary, previewSource = 0, nil
-local root, preview, initialized, enabled, editing, previewVisible, registered, previewRaised
+local root, preview, initialized, enabled, editing, previewVisible, registered, rootRaised
 local timer, timerDeadline, timerGeneration = nil, nil, 0
 local sequence, accepted, rejected, duplicates, expired = 0, 0, 0, 0, 0
 local merged, overflow, stale = 0, 0, 0
@@ -146,12 +146,10 @@ local function ApplyRowColor(row)
     end
 end
 
-local function PaintRow(row)
-    local record = row.record
-    local text = record.count > 1 and (record.text .. "  ×" .. record.count) or record.text
+local function FormatRowText(record, caption, position, wrapLabel)
+    local text = record.count > 1 and (caption .. "  ×" .. record.count) or caption
     local iconSize = 0
     local tooltip = YUI.GUI2.Tooltip
-    local position = record.iconPosition
     if position then
         local before, item = text:sub(1, position - 1), text:sub(position)
         if record.icon and tooltip and tooltip.IconText then
@@ -159,20 +157,61 @@ local function PaintRow(row)
             item = tooltip:IconText(item, record.icon, iconSize, true)
         end
         text = before .. item
-        local label = row.text
-        if position > 1 and label.GetUnboundedStringWidthForText
-            and label:GetUnboundedStringWidthForText(text) > label:GetWidth() then
+        if wrapLabel and position > 1 and wrapLabel.GetUnboundedStringWidthForText
+            and wrapLabel:GetUnboundedStringWidthForText(text) > wrapLabel:GetWidth() then
             text = before:gsub("%s+$", "") .. "\n" .. item
         end
     elseif record.icon and tooltip and tooltip.IconText then
         iconSize = settings.fontSize + 4
         text = tooltip:IconText(text, record.icon, iconSize)
     end
+    return text, iconSize
+end
+
+local function PaintRow(row)
+    local record, label = row.record, row.text
+    if row.textScaled then
+        label:SetTextScale(1)
+        row.textScaled = nil
+    end
+    local singleLine = record.singleLineFallback ~= nil
+    if singleLine ~= (row.singleLine == true) then
+        label:SetWordWrap(not singleLine)
+        label:SetNonSpaceWrap(not singleLine)
+        if label.SetMaxLines then label:SetMaxLines(singleLine and 1 or 0) end
+        row.singleLine = singleLine
+    end
+    local wrapLabel = not singleLine and label or nil
+    local text, iconSize = FormatRowText(record, record.text, record.iconPosition, wrapLabel)
+    local scale = 1
+    if singleLine then
+        if text:find("[\r\n]") then text = text:gsub("\r\n", " "):gsub("[\r\n]", " ") end
+        local width = label.GetUnboundedStringWidthForText and label:GetUnboundedStringWidthForText(text)
+        local available = label:GetWidth()
+        local canMeasure = Number(width) and Number(available)
+        if not canMeasure or width > available then
+            text, iconSize = FormatRowText(record, record.singleLineFallback, record.fallbackIconPosition)
+            if canMeasure and label.SetTextScale and available > 2 then
+                local compactWidth = label:GetUnboundedStringWidthForText(text)
+                if Number(compactWidth) and compactWidth > available then scale = (available - 2) / compactWidth end
+            end
+        end
+    end
     if row.displayText ~= text then
-        row.text:SetText(text)
+        label:SetText(text)
         row.displayText = text
     end
-    row.height = math.max(MIN_ROW, iconSize + 4, math.ceil(row.text:GetStringHeight()) + 4)
+    if scale < 1 then
+        label:SetTextScale(scale)
+        local step = 1 / settings.fontSize
+        for _ = 1, 3 do
+            if scale <= step or not label.IsTruncated or not label:IsTruncated() then break end
+            scale = math.max(step, scale - step)
+            label:SetTextScale(scale)
+        end
+        row.textScaled = true
+    end
+    row.height = math.max(MIN_ROW, math.ceil(iconSize * scale) + 4, math.ceil(label:GetStringHeight()) + 4)
     row:SetHeight(row.height)
 end
 
@@ -449,10 +488,15 @@ local function Visibility()
         StopAnimationOwner()
         if #queue == 0 then nextOrdinary, previewSource = 0, nil end
     end
-    local raised = previewSource ~= nil
-    if previewRaised ~= raised then
-        previewRaised = raised
-        root:SetFrameStrata(previewRaised and "TOOLTIP" or "MEDIUM")
+    local raised = not editing and previewSource ~= nil
+    if not editing and not raised then
+        for _, row in ipairs(live) do
+            if not row.exiting and row.record.aboveWindows then raised = true; break end
+        end
+    end
+    if rootRaised ~= raised then
+        rootRaised = raised
+        root:SetFrameStrata(raised and "TOOLTIP" or "MEDIUM")
     end
     if enabled and (#live > 0 or showPreview) then root:Show() else root:Hide() end
 end
@@ -619,10 +663,13 @@ local function Remember(record, status)
     record.history = entry
 end
 
-local function FindMerge(owner, mergeKey, text, icon, iconPosition, priority, now)
+local function FindMerge(owner, mergeKey, text, icon, iconPosition, singleLineFallback, fallbackIconPosition,
+    aboveWindows, priority, now)
     local function Matches(record)
         return rawequal(record.owner, owner) and record.mergeKey == mergeKey and record.text == text
             and record.icon == icon and record.iconPosition == iconPosition
+            and record.singleLineFallback == singleLineFallback and record.fallbackIconPosition == fallbackIconPosition
+            and record.aboveWindows == aboveWindows
             and record.priority == priority and now - record.time <= 2
     end
     for _, row in ipairs(live) do
@@ -653,6 +700,16 @@ function Service:Push(owner, text, opts)
     if not ValidKey(key) then return Reject("invalid-key") end
     local mergeKey = opts and rawget(opts, "mergeKey")
     if not ValidKey(mergeKey) then return Reject("invalid-merge-key") end
+    local singleLineFallback = opts and rawget(opts, "singleLineFallback")
+    if Secret(singleLineFallback) or singleLineFallback ~= nil and (type(singleLineFallback) ~= "string"
+        or #singleLineFallback > 1024 or not singleLineFallback:find("%S") or singleLineFallback:find("%c")) then
+        return Reject("invalid-single-line-fallback")
+    end
+    local aboveWindows = opts and rawget(opts, "aboveWindows")
+    if Secret(aboveWindows) or aboveWindows ~= nil and type(aboveWindows) ~= "boolean" then
+        return Reject("invalid-above-windows")
+    end
+    aboveWindows = aboveWindows or nil
     local icon = opts and rawget(opts, "icon")
     if not (Number(icon) and icon > 0 and icon <= 4294967295 and icon % 1 == 0)
         and not (not Secret(icon) and type(icon) == "string" and #icon <= 260
@@ -660,9 +717,10 @@ function Service:Push(owner, text, opts)
         icon = nil
     end
     local iconBefore = opts and rawget(opts, "iconBefore")
-    local iconPosition
-    if not Secret(iconBefore) and type(iconBefore) == "string" and #iconBefore > 0 and #iconBefore <= #text then
-        iconPosition = text:find(iconBefore, 1, true)
+    local iconPosition, fallbackIconPosition
+    if not Secret(iconBefore) and type(iconBefore) == "string" and #iconBefore > 0 then
+        if #iconBefore <= #text then iconPosition = text:find(iconBefore, 1, true) end
+        if singleLineFallback then fallbackIconPosition = singleLineFallback:find(iconBefore, 1, true) end
     end
     local priority = opts and rawget(opts, "priority")
     if Secret(priority) or priority ~= nil and (type(priority) ~= "string" or not priorityRank[priority]) then
@@ -701,7 +759,8 @@ function Service:Push(owner, text, opts)
     local now = Now()
     PruneQueue(now)
     if mergeKey ~= nil then
-        local record, row = FindMerge(owner, mergeKey, text, icon, iconPosition, priority, now)
+        local record, row = FindMerge(owner, mergeKey, text, icon, iconPosition, singleLineFallback, fallbackIconPosition,
+            aboveWindows, priority, now)
         if record then
             record.count = record.count + 1
             if record.history then record.history.count = record.count end
@@ -713,6 +772,7 @@ function Service:Push(owner, text, opts)
         end
     end
     local record = { owner = owner, text = text, icon = icon, iconPosition = iconPosition, duration = duration, color = color, priority = priority,
+        singleLineFallback = singleLineFallback, fallbackIconPosition = fallbackIconPosition, aboveWindows = aboveWindows,
         time = now, waitUntil = now + maxWait[priority], mergeKey = mergeKey, count = 1 }
     if (priority ~= "important" or #live > settings.maxRows) and not MakeRoom(priority) then
         overflow = overflow + 1

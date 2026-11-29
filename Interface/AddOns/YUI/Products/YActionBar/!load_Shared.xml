@@ -16,6 +16,11 @@
     <Script file="Keybinds.lua"/>
     <Script file="KeybindMode.lua"/>
     <Script file="BarManager.lua"/>
+    <Script file="ReorderDrag.lua"/>
+    <Script file="ConsumableData.lua"/>
+    <Script file="ItemBarEquipment.lua"/>
+    <Script file="ItemBarSecure.lua"/>
+    <Script file="ItemBars.lua"/>
     <Script file="SettingsBridge.lua"/>
     <Script file="Stats.lua"/>
     <Script file="YActionBar.lua"/>

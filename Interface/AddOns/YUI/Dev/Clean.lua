@@ -137,6 +137,13 @@ local function ClearYBagsPersonalData(global)
     return true
 end
 
+local function ClearMerchantRestockPersonalData()
+    local restock = YUI.Components and YUI.Components.MerchantRestock
+    if not restock or type(restock.ClearPersonalData) ~= "function" then return nil end
+    local ok, cleared = pcall(restock.ClearPersonalData, restock)
+    return ok and cleared == true
+end
+
 local function ClearYChatHistory()
     if YUI.IsRetail ~= true and YUI.IsForever ~= true then return nil end
     local ychat = YUI.YChat
@@ -186,6 +193,7 @@ function Dev:CleanSavedCharacterData()
     global.installedCharsByClient = {}
     global.Gold = {}
     global.ignoreYUISwitchPrompt = false
+    global.ignoredForeverAddonConflicts = nil
     global.lastChangelogVersion = nil
     global.devCpuProfile = nil
 
@@ -223,6 +231,9 @@ function Dev:CleanSavedCharacterData()
     local bagsCleared = ClearYBagsPersonalData(global)
     if bagsCleared == true then Print("背包个人数据和库存缓存已清理。")
     elseif bagsCleared == false then Print("背包个人数据清理失败。") end
+    local merchantRestockCleared = ClearMerchantRestockPersonalData()
+    if merchantRestockCleared == true then Print("当前角色的商人补货清单已清理。")
+    elseif merchantRestockCleared == false then Print("当前角色的商人补货清单清理失败。") end
     local ychatHistoryCleared = ClearYChatHistory()
     if ychatHistoryCleared == false then
         Print("YChat 全部角色聊天记录清理失败。")
@@ -233,5 +244,6 @@ function Dev:CleanSavedCharacterData()
     end
     local mailLogCleared = ClearMailAssistantLog(global)
     if not mailLogCleared then Print("邮箱收发记录清理失败。") end
-    return lootRollCleared ~= false and bagsCleared ~= false and ychatHistoryCleared ~= false and mailAssistantCleared ~= false and mailLogCleared
+    return lootRollCleared ~= false and bagsCleared ~= false and merchantRestockCleared ~= false
+        and ychatHistoryCleared ~= false and mailAssistantCleared ~= false and mailLogCleared
 end

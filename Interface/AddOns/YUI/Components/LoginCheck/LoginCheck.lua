@@ -34,6 +34,7 @@ local defaults = YUI.IsWrath and {
     Installer = true,
     EditModeSwitch = true,
     AutoMatchProfile = true,
+    CheckForeverAddonConflict = true,
 } or {
     Welcome = true,
     CVar = true,
@@ -109,6 +110,11 @@ function Feature.GetOptions(feature)
                 type = "checkbox", label = T("settings.profile_match.label"), tooltip = T("settings.profile_match.tooltip"),
                 get = function() return db.AutoMatchProfile end,
                 set = function(value) db.AutoMatchProfile = value end,
+            },
+            {
+                type = "checkbox", label = T("settings.forever_conflicts.label"), tooltip = T("settings.forever_conflicts.tooltip"),
+                get = function() return db.CheckForeverAddonConflict ~= false end,
+                set = function(value) db.CheckForeverAddonConflict = value end,
             },
         }
     end
@@ -475,6 +481,17 @@ local function BuildTasks()
                 id = "AutoMatchProfile", label = T("task.profile_match"), enabledKey = "AutoMatchProfile",
                 event = "YUI_WORLD_READY", delay = 0,
                 run = function(ctx) DoAutoMatchProfile(); ctx:Done() end,
+            },
+            {
+                id = "CheckForeverAddonConflict", label = T("settings.forever_conflicts.label"),
+                enabledKey = "CheckForeverAddonConflict", event = "YUI_WORLD_READY", blocking = false,
+                run = function()
+                    if Flow.CheckForeverAddonConflict then
+                        Flow:CheckForeverAddonConflict(function()
+                            return Components:IsEnabled("LoginCheck") and GetDB().CheckForeverAddonConflict ~= false
+                        end)
+                    end
+                end,
             },
         }
     end

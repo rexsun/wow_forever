@@ -23,6 +23,7 @@ function YAB:GetStats()
         activeBars = barStats.activeBars or 0,
         visibleBars = barStats.visibleBars or 0,
         buttonCount = barStats.buttonCount or 0,
+        itemBars = barStats.itemBars,
         directActionButtonCount = barStats.directActionButtonCount or 0,
         directActionListRebuilds = barStats.directActionListRebuilds or 0,
         directActionListFallbacks = barStats.directActionListFallbacks or 0,

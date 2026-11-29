@@ -16,6 +16,9 @@ local MONITOR_HEIGHT, MONITOR_MIN_HEIGHT = 350, 230
 local FILTER_X, TAG_X, COUNT_X = 512, 636, 760
 local RULE_WIDTH, RULE_GAP = WIDTH-42, 12
 local RULE_CARD_WIDTH = (RULE_WIDTH-RULE_GAP)/2
+local compactTagLabels = { npcDialogueSkin = true, buffReminders = true, cooldownTracking = true,
+    damageMeters = true, mythicTimer = true, resourceBars = true, errorCollection = true, auctionHouse = true,
+    addonManagement = true, questTracker = true, raidPartyFrames = true }
 
 -- Product surfaces use shared GUI2 rendering and theme-derived colors.
 local themeReady
@@ -43,7 +46,20 @@ G:RegisterTokenProvider("AddonAssistant", function(tokens)
     for key,alpha in pairs({header=.38,list=.32,stripe=.12,card=.24}) do
         derive("native."..key,"color.surface.panel",alpha)
     end
-    for tag, source in pairs(A.TagColors) do derive("tag." .. tag, source, .13) end
+    local panel = tokens["color.surface.panel"].value
+    for tag, source in pairs(A.TagColors) do
+        local textKey = "color.addonAssistant.tagText." .. tag
+        if type(source) == "string" then
+            tokens[textKey] = tokens[source]
+            derive("tag." .. tag, source, .13)
+        else
+            tokens[textKey] = G:CreateSolidPaint(source[1], source[2], source[3], 1)
+            tokens["color.addonAssistant.tag." .. tag] = G:CreateSolidPaint(
+                panel[1] * .85 + source[1] * .15,
+                panel[2] * .85 + source[2] * .15,
+                panel[3] * .85 + source[3] * .15, 1)
+        end
+    end
     local base=tokens["color.addonAssistant.card"].value
     for tone, source in pairs({accent="color.accent.primary",success="color.state.success",warning="color.state.warning",danger="color.state.danger"}) do
         local tint=tokens[source].value
@@ -844,9 +860,11 @@ function V:Build()
     end,{menuWidth=220,getLabel=function() return self.onlyChanges and (self.filter=="all" and L.onlyChanges or L[self.filter].." · "..L.changedShort) or L[self.filter] end})
     self.tagSelect=dropdown(self.plugins,TAG_X,-38,112,function()
         local options={{value="all",text=L.allTags}}
-        for _,key in ipairs(A.TagOrder) do options[#options+1]={value=key,text=L["tag."..key]} end
+        for _,key in ipairs(A.TagOrder) do
+            options[#options+1]={value=key,text=L["tag."..key],selectionText=compactTagLabels[key] and L["tag.selection."..key] or nil}
+        end
         return options
-    end,self.tag,function(value) self.tag=value; self:FilterRows() end,{menuWidth=180})
+    end,self.tag,function(value) self.tag=value; self:FilterRows() end,{menuWidth=216})
     self.metricValues={}
     self.listSurface=surface(self.plugins,"list",12,-76,WIDTH-24,396,6)
     self.head=G:CreateFrame(self.plugins,{width=WIDTH-24,height=28}); self.head:SetPoint("TOPLEFT",12,-76)
@@ -1272,25 +1290,36 @@ function V:RenderRows(viewportOnly)
             G:SetTextColorKey(row.title,issue and "color.state.error" or active and "color.text.primary" or "color.text.disabled")
             row.tags:ClearAllPoints(); row.tags:SetPoint("LEFT",positions.tags,0)
             row.tags:SetWidth(positions.cpu-positions.tags-12)
-            local tagX=0; local chipWidths={}
-            local totalWidth=0
+            local chipWidths={}
             local tagCount=math.min(3,#item.record.tags)
-            local tagBudget=(row.tags:GetWidth()-math.max(0,tagCount-1)*5)/math.max(1,tagCount)
+            local tagColumnWidth=row.tags:GetWidth()
+            local spacingWidth=math.max(0,tagCount-1)*5
+            local totalWidth=spacingWidth
             for index,label in ipairs(row.tagLabels) do
                 local tag = item.record.tags[index]
                 row.tagChips[index]:SetShown(tag~=nil)
                 if tag then row.tagChips[index]:SetSurfaceKey("color.addonAssistant.tag."..tag) end
                 label:SetText(index==3 and #item.record.tags>3 and ("+"..(#item.record.tags-2)) or (tag and L["tag."..tag] or ""))
-                G:SetTextColorKey(label,tag and A.TagColors[tag] or "color.text.primary")
-                local chipWidth=math.min(tagBudget,math.max(40,label:GetStringWidth()+14))
-                chipWidths[index]=chipWidth
-                if tag then totalWidth=totalWidth+chipWidth end
-                row.tagChips[index]:SetSize(chipWidth,22)
+                G:SetTextColorKey(label,tag and "color.addonAssistant.tagText."..tag or "color.text.primary")
+                if tag then
+                    local chipWidth=math.max(40,label:GetStringWidth()+14)
+                    chipWidths[index]=chipWidth
+                    totalWidth=totalWidth+chipWidth
+                end
             end
-            totalWidth=totalWidth+math.max(0,tagCount-1)*5
-            tagX=(row.tags:GetWidth()-totalWidth)/2
+            if totalWidth>tagColumnWidth then
+                local tagBudget=(tagColumnWidth-spacingWidth)/tagCount
+                totalWidth=spacingWidth
+                for index=1,tagCount do
+                    chipWidths[index]=math.min(tagBudget,chipWidths[index])
+                    totalWidth=totalWidth+chipWidths[index]
+                end
+            end
+            local tagX=(tagColumnWidth-totalWidth)/2
             for index=1,tagCount do
-                row.tagChips[index]:ClearAllPoints(); row.tagChips[index]:SetPoint("TOPLEFT",tagX,-4)
+                local chip=row.tagChips[index]
+                chip:SetSize(chipWidths[index],22)
+                chip:ClearAllPoints(); chip:SetPoint("TOPLEFT",tagX,-4)
                 tagX=tagX+chipWidths[index]+5
             end
             row.locked=locked==true
@@ -1351,17 +1380,21 @@ function V:RefreshMetrics()
 end
 
 function V:EditTags(record)
-    local m = self:Modal(L.tags.." · "..record.title, 280)
+    local contentHeight = math.ceil(#A.TagOrder / 2) * 32
+    local viewportHeight = math.min(contentHeight, 320)
+    local m = self:Modal(L.tags.." · "..record.title, viewportHeight + 108)
     if not self.tagPopup then
-        self.tagPopup = G:CreateFrame(m, {width=420,height=170}); self.tagPopup:SetPoint("TOPLEFT",18,-52)
+        self.tagPopup = G:CreateScrollFrame(m, {width=416,height=viewportHeight,childWidth=416,childHeight=contentHeight})
+        self.tagPopup:SetPoint("TOPLEFT",18,-52)
         self.tagChecks = {}
         for i,tag in ipairs(A.TagOrder) do
-            local check = checkbox(self.tagPopup,{text=L["tag."..tag],width=135,height=30})
-            check:SetPoint("TOPLEFT",((i-1)%3)*140,-math.floor((i-1)/3)*36); self.tagChecks[tag]=check
+            local check = checkbox(self.tagPopup.child,{text=L["tag."..tag],width=202,height=30})
+            check:SetPoint("TOPLEFT",((i-1)%2)*214,-math.floor((i-1)/2)*32); self.tagChecks[tag]=check
         end
         m:HookScript("OnHide",function() self.tagPopup:Hide() end)
     end
     self.tagPopup:Show()
+    self.tagPopup:SetVerticalScroll(0)
     local current={}; for _,tag in ipairs(record.tags) do current[tag]=true end
     for tag,check in pairs(self.tagChecks) do check:SetChecked(current[tag],true) end
     m.accept=function()

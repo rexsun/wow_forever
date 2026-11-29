@@ -3,6 +3,150 @@ local YAB = YUI and YUI.YActionBar
 if not YAB then return end
 local TextStyle = { prefixes = { "hotkey", "count", "macroName", "cooldownText" }, fields = {}, fieldOrder = {} }
 YAB.TextStyle = TextStyle
+local specialTexts, specialBuiltins = {}, {}
+local emptyText = {}
+local builtinKeys = { hotkey = "showHotkeys", count = "showCounts", cooldown = "cooldownTextSize" }
+local disabledBuiltin = { hotkey = false, count = false, cooldown = 0 }
+local fontEffects = {
+    NONE = { [true] = "shadow", [false] = "none" },
+    OUTLINE = { [true] = "outlineShadow", [false] = "outline" },
+    THICKOUTLINE = { [true] = "thickShadow", [false] = "thick" },
+}
+
+local function IsSpecialTextBarId(barId)
+    local bars = YAB.Defaults and YAB.Defaults.bars
+    return type(barId) == "string" and barId ~= "" and not (bars and bars[barId])
+end
+
+function TextStyle:RegisterSpecialText(barId, spec)
+    if not IsSpecialTextBarId(barId) or type(spec) ~= "table" or type(spec.id) ~= "string"
+        or not spec.id:match("^[%a][%w_]*$") or builtinKeys[spec.id] or spec.id == "macro" or spec.id == "professionQuality"
+        or type(spec.labelKey) ~= "string" or spec.labelKey == "" then return end
+    local registered = specialTexts[barId]
+    if not registered then
+        registered = { byId = {}, ordered = {} }
+        specialTexts[barId] = registered
+    end
+    if registered.byId[spec.id] then return end
+    registered.byId[spec.id] = spec
+    registered.ordered[#registered.ordered + 1] = spec
+    return spec
+end
+
+function TextStyle:GetSpecialTexts(barId)
+    local registered = specialTexts[barId]
+    return registered and registered.ordered
+end
+
+function TextStyle:GetSpecialText(barId, id)
+    local registered = specialTexts[barId]
+    return registered and registered.byId[id]
+end
+
+function TextStyle:SetSpecialBarBuiltins(barId, flags)
+    if not IsSpecialTextBarId(barId) or type(flags) ~= "table" then return false end
+    local values = specialBuiltins[barId] or {}
+    for id in pairs(builtinKeys) do
+        if type(flags[id]) == "boolean" then values[id] = flags[id] end
+    end
+    specialBuiltins[barId] = values
+    return true
+end
+
+function TextStyle:IsSpecialBuiltinEnabled(barId, id)
+    local values = specialBuiltins[barId]
+    return not values or values[id] ~= false
+end
+
+function TextStyle:ApplySpecialBarBuiltins(barId, snapshot)
+    local values = specialBuiltins[barId]
+    if not values then return end
+    for id, key in pairs(builtinKeys) do
+        if values[id] == false then snapshot[key] = disabledBuiltin[id] end
+    end
+end
+
+function TextStyle:ReadSpecialText(config, spec)
+    local styles = config and config.specialText
+    local saved = type(styles) == "table" and styles[spec.id]
+    return type(saved) == "table" and saved or emptyText
+end
+
+local function Bounded(value, low, high, default)
+    if type(value) ~= "number" or value ~= value then return default end
+    return math.max(low, math.min(high, value))
+end
+
+function TextStyle:GetSpecialTextDefaults(spec)
+    local gui = YUI.GUI2
+    local model = gui.FontStyle
+    local themeFont = gui:GetFont("font.family.body")
+    return {
+        font = model and spec.font and model.FontPath(spec.font, themeFont) or themeFont,
+        size = spec.size or 11, outline = spec.outline or "OUTLINE",
+        shadow = spec.shadow ~= false, monochrome = spec.monochrome == true,
+        color = spec.color or { mode = "state" },
+    }
+end
+
+-- Resolve text appearance on a settings or layout refresh. Content stays with the owning bar.
+function TextStyle:ResolveSpecialText(config, spec)
+    local saved = self:ReadSpecialText(config, spec)
+    local defaults = self:GetSpecialTextDefaults(spec)
+    local model = YUI.GUI2.FontStyle
+    local color, selectedColor = nil, saved.color or defaults.color
+    if model and type(selectedColor) == "table" and selectedColor.mode ~= "state" then
+        color = { model.ColorRGBA(selectedColor) }
+    end
+    local effects = fontEffects[saved.outline] or fontEffects[defaults.outline] or fontEffects.OUTLINE
+    local enabled = saved.enabled
+    if type(enabled) ~= "boolean" then enabled = spec.enabledByDefault ~= false end
+    local shadow, monochrome = saved.shadow, saved.monochrome
+    if type(shadow) ~= "boolean" then shadow = defaults.shadow end
+    if type(monochrome) ~= "boolean" then monochrome = defaults.monochrome end
+    return {
+        enabled = enabled,
+        font = model and type(saved.font) == "string" and model.FontPath(saved.font, defaults.font) or defaults.font,
+        size = Bounded(saved.size, spec.minSize or 8, spec.maxSize or 24, defaults.size),
+        maxSize = spec.maxSize or 24,
+        outline = effects[shadow], monochrome = monochrome,
+        color = color, x = Bounded(saved.x, -64, 64, spec.x or 0), y = Bounded(saved.y, -64, 64, spec.y or 0),
+    }
+end
+
+function TextStyle:ApplySpecialText(label, parent, spec, appearance)
+    local gui = YUI.GUI2
+    gui:ApplyFontAppearance(label, appearance)
+    label:ClearAllPoints()
+    label:SetPoint(spec.point or "CENTER", parent, spec.relativePoint or spec.point or "CENTER", appearance.x, appearance.y)
+    if appearance.color or spec.qualityColor then
+        label.gui2ColorKey = nil
+    else
+        label.gui2ColorKey = "color.text.primary"
+        label:SetTextColor(gui:GetColor(label.gui2ColorKey))
+    end
+end
+
+function TextStyle:CreateSpecialTextLabel(parent, spec)
+    local gui = YUI.GUI2
+    local label = gui:CreateText(parent, "", "font.size.sm", "color.text.primary", spec.justify or "CENTER")
+    label:SetWordWrap(false)
+    return label
+end
+
+if YAB.Client and YAB.Client.itemBars then
+    TextStyle:RegisterSpecialText("equipmentTools", {
+        id = "equipmentSetName", labelKey = "item_bars.text.set_name", size = 11,
+        sample = "item_bars.equipment_set_sample",
+        point = "CENTER", relativePoint = "TOP",
+    })
+    TextStyle:RegisterSpecialText("equipmentTools", {
+        id = "trinketItemLevel", labelKey = "item_bars.text.trinket_level", size = 11, sample = "47",
+        point = "TOPLEFT", justify = "LEFT", x = 2, y = -1, qualityColor = true,
+    })
+    TextStyle:SetSpecialBarBuiltins("equipmentTools", { count = false })
+end
+
 local function ClassText(barId)
     return YAB.ClassTools and (barId == "classTools" or YAB.ClassTools:IsClassBar(barId))
 end
@@ -100,7 +244,8 @@ function TextStyle:RegisterEditor(context)
                         capabilities={font=true,size=true,outline=not ClassText(barId),shadow=not ClassText(barId),monochrome=true,color=true},
                         minSize=prefix=="cooldownText" and 0 or 8,maxSize=prefix=="cooldownText" and 32 or 24,
                         fontOptions=function() return {{value="__theme",text=core["font_style.follow_theme"],
-                            fontPath=cfg[prefix.."Font"]==nil and gui:GetFont("font.family.body") or nil}} end,fontOptionsPosition="last",
+                            fontPath=gui:GetFont("font.family.body")}} end,fontOptionsPosition="last",
+                        readStoredFont=function() return cfg[entry.fields.font] end,
                         colorModes={state=true,class=true}}
                     target.read = function() return Read(entry) end
                     target.parent = function(attribute)

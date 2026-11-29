@@ -1,0 +1,13 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+    <Script file="Bootstrap.lua"/>
+    <Script file="Locales.lua"/>
+    <Script file="Data.lua"/>
+    <Script file="Model.lua"/>
+    <Script file="Actions.lua"/>
+    <Script file="Items.lua"/>
+    <Script file="NativeTracker.lua"/>
+    <Script file="View.lua"/>
+    <Script file="Stats.lua"/>
+    <Script file="Runtime.lua"/>
+    <Script file="Settings.lua"/>
+</Ui>

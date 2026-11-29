@@ -456,15 +456,32 @@ end
 function V:ItemMenu(owner,item)
     B.Actions:CancelDelete()
     local c=B:GetConfig();local id=tostring(item.itemID)
+    local category=B.CategorySettings
     local rows={
         {text=B:T(c.favorites[id] and "action.unfavorite" or "action.favorite"),action=function() c.favorites[id]=not c.favorites[id] or nil;B:ConfigChanged() end},
         {text=B:T(c.locks[item.key] and "action.unlock" or "action.lock"),action=function() c.locks[item.key]=not c.locks[item.key] or nil;B:ConfigChanged() end},
-        {text=B:T("action.auto_category"),action=function() c.manual[id]=nil;B:ConfigChanged() end},
     }
     if item.new then rows[#rows+1]={text=B:T("action.seen"),action=function() A.ClearNewItem(item.bag,item.slot);item.new=false;B.Model:Tag(item);V:Invalidate();B:RefreshVisible(true) end} end
-    for _,rule in ipairs(B.Model.compiled or {}) do
-        local target=rule.id
-        rows[#rows+1]={text=rule.name or target,action=function() c.manual[id]=target;B:ConfigChanged() end}
+    if category and not B.Classification:IsFixedItemCategory(item) then
+        rows[#rows+1]={text=B:T("action.assign_category"),action=function()
+            if B:GetConfig()~=c or A.InCombat() then return end
+            local targets={
+                {text=B:T("action.new_item_category"),action=function() category:OpenFromItem(c,item) end},
+                {text=B:T("action.auto_category"),action=c.manual[id] and function() category:Assign(c,item.itemID,nil) end},
+            }
+            for _,rule in ipairs(B.Model.compiled or {}) do
+                local target=rule.id
+                local name=rule.name and rule.name~="" and rule.name or target
+                targets[#targets+1]={
+                    text=B:T("section."..rule.section).." / "..name:gsub("|","||"),
+                    checked=c.manual[id]==target,
+                    action=function() category:Assign(c,item.itemID,target) end,
+                }
+            end
+            self:Menu(owner,targets,nil,true)
+        end}
+    elseif category and c.manual[id] then
+        rows[#rows+1]={text=B:T("action.auto_category"),action=function() category:Assign(c,item.itemID,nil) end}
     end
     if (item.maxStack or 1)>1 and (item.displayCount or item.count)>1 then rows[#rows+1]={text=B:T("split.batch"),action=function() self:Split(item,owner,true) end} end
     self:Menu(owner,rows)

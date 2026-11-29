@@ -212,6 +212,9 @@ local function MigrateClassBarPlacement(layoutId)
 end
 
 function LayoutBridge:Register(id, record, title, config)
+    local specialBars = YAB.SpecialBars
+    local itemBar = specialBars and specialBars.IsItemBar and specialBars:IsItemBar(id)
+    if itemBar and Client.itemBars ~= true then return false end
     local frame = ResolveRecordFrame(record)
     if not frame then return false end
     if not (YUI.Layout and YUI.Layout.RegisterFrame) then
@@ -268,11 +271,14 @@ function LayoutBridge:Register(id, record, title, config)
         onExitEditMode = record.onExitEditMode,
         onEditModeFilterChanged = record.onEditModeFilterChanged,
         onPlacementCommitted = function(_, placement, _, _, reason)
-            return PersistCommittedPlacement(layoutId, placement, reason)
+            local result = PersistCommittedPlacement(layoutId, placement, reason)
+            if YAB.ItemBars and YAB.ItemBars.running then YAB.ItemBars:Request("layout") end
+            return result
         end,
         openPluginSettings = function()
             if YAB.OpenSettings then
-                YAB:OpenSettings(YAB.ClassTools and YAB.ClassTools:GetSettingsBarId(id) or id)
+                local settingsId = YAB.ClassTools and YAB.ClassTools:GetSettingsBarId(id) or id
+                YAB:OpenSettings(settingsId, itemBar and "layout" or nil)
                 return true
             end
             return false

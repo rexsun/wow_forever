@@ -19,6 +19,7 @@ local BAR_IDS = YAB.BAR_ORDER or {
 local SPECIAL_BAR_IDS = YAB.SPECIAL_BAR_ORDER or {
     "pet", "stance", "possess", "extraAction", "zoneAbility", "vehicleExit",
 }
+local ITEM_BAR_IDS = { "equipmentTools", "consumables" }
 local SPECIAL_GROUP_ID = YAB.SPECIAL_GROUP_ID or "specialActionsGroup"
 
 local SCOPE_ORDER = {
@@ -72,6 +73,7 @@ local CONFIG_FIELDS = {
         "showPetUtilities",
         "showQuestItems",
         "showCampTools",
+        "itemBarDisabled",
         "teamVisibility", "classToolsEnabled", "classToolsIndependent", "classToolsInitialized", "classToolsDetached", "mageScroll", "mageIntellect", "mageArmor", "classToolDisabled",
         "hideSkyriding",
     },
@@ -86,6 +88,7 @@ local CONFIG_FIELDS = {
         "travelTextOffsetX", "travelTextOffsetY",
         "teamClassIconOffsetX", "teamClassIconOffsetY",
         "flyoutDirection",
+        "redLimit", "blueLimit", "rankOrder", "preferredItems",
         "mageArmorLeft", "mageArmorMiddle", "mageArmorRight", "mageManaGemCount",
     },
     appearance = {
@@ -104,6 +107,7 @@ local CONFIG_FIELDS = {
         "cooldownFade",
         "chargeRecoveryDisplay",
         "rangeMode",
+        "showExperienceFoodBadge",
     },
     text = {
         "showHotkeys",
@@ -129,6 +133,7 @@ local CONFIG_FIELDS = {
         "professionQualitySize",
         "professionQualityOffsetX",
         "professionQualityOffsetY",
+        "specialText",
     },
 }
 
@@ -170,6 +175,7 @@ local OPTIONAL_FIELDS = {
     countColor = true,
     macroNameColor = true,
     cooldownTextColor = true,
+    specialText = true,
 }
 for field in pairs(YAB.TextStyle and YAB.TextStyle.fields or {}) do OPTIONAL_FIELDS[field] = true end
 
@@ -190,6 +196,11 @@ local function MakeSet(values)
     end
     return result
 end
+
+local ITEM_BAR_ID_SET = MakeSet(ITEM_BAR_IDS)
+local ITEM_BAR_LAYOUT_IDS = MakeSet({ "yactionbar.equipmentTools", "yactionbar.consumables" })
+local CONSUMABLE_SETTING_FIELDS = MakeSet({ "redLimit", "blueLimit", "rankOrder", "preferredItems", "showExperienceFoodBadge" })
+local CONSUMABLE_RANK_CATEGORIES = MakeSet({ "food", "potion", "elixir", "flask" })
 
 local ALL_CONFIG_CAPABILITIES = {}
 for _, fields in pairs(CONFIG_FIELDS) do
@@ -292,7 +303,7 @@ local VALID_ANCHOR_POINT = MakeSet({
 
 local BOOLEAN_FIELDS = MakeSet({
     "enabled", "hideEmptySlots", "hideSkyriding", "cooldownFade", "shadow", "showUnlearned", "showPetUtilities", "showQuestItems", "showCampTools",
-    "showHotkeys", "showCounts", "showMacroNames", "showProfessionQuality",
+    "showHotkeys", "showCounts", "showMacroNames", "showProfessionQuality", "showExperienceFoodBadge",
     "classToolsEnabled", "classToolsIndependent", "classToolsInitialized", "classToolsDetached", "mageScroll", "mageIntellect", "mageArmor",
 })
 
@@ -438,6 +449,18 @@ local function GetSpecialCapabilities(barId)
 end
 
 local function IsFieldSupported(kind, id, field)
+    if field == "specialText" then
+        if kind ~= "specialBars" or not SPECIAL_BAR_ID_SET[id]
+            or (ITEM_BAR_ID_SET[id] and Client.itemBars ~= true) then return false end
+        local style = YAB.TextStyle
+        local specs = style and style.GetSpecialTexts and style:GetSpecialTexts(id)
+        return type(specs) == "table" and #specs > 0
+    end
+    if kind == "specialBars" and ITEM_BAR_ID_SET[id] then
+        local rule = Client.itemBars == true and YAB.SpecialBars:GetRule(id)
+        return rule and rule.capabilities[TEXT_COLOR_CAPABILITY[field] or field] == true or false
+    end
+    if field == "itemBarDisabled" or CONSUMABLE_SETTING_FIELDS[field] then return false end
     if field == "teamVisibility" then return Client.classBars == true and kind == "specialBars" and id == "paladinBlessings" end
     if field == "classToolsEnabled" then
         return Client.classBars == true and kind == "specialBars" and id ~= "paladinBlessings"
@@ -471,6 +494,10 @@ local function IsFieldSupported(kind, id, field)
 end
 
 local function IsPortableFieldSupported(kind, id, field)
+    if field == "specialText" or field == "itemBarDisabled" or CONSUMABLE_SETTING_FIELDS[field]
+        or (kind == "specialBars" and ITEM_BAR_ID_SET[id]) then
+        return IsFieldSupported(kind, id, field)
+    end
     if field == "teamVisibility" then return Client.classBars == true and kind == "specialBars" and id == "paladinBlessings" end
     if field == "classToolsEnabled" then return IsFieldSupported(kind, id, field) end
     if field == "teamBlessings" or field == "teamClassIconOffsetX" or field == "teamClassIconOffsetY" then return IsFieldSupported(kind, id, field) end
@@ -525,7 +552,180 @@ function ConfigSets:NormalizeMageGlow(value)
     return result
 end
 
+local function IsNumberInRange(value, minimum, maximum)
+    return type(value) == "number" and value >= minimum and value <= maximum
+end
+
+local RGBA_CHANNELS = { r = 1, g = 2, b = 3, a = 4 }
+
+local function NormalizeSpecialTextColor(value)
+    if type(value) ~= "table" then return nil end
+    if value.mode == "class" then
+        for key in pairs(value) do
+            if key ~= "mode" and key ~= "alpha" then return nil end
+        end
+        if not IsNumberInRange(value.alpha, 0, 1) then return nil end
+        return { mode = "class", alpha = value.alpha }
+    end
+    if value.mode ~= nil and value.mode ~= "custom" then return nil end
+
+    local result = {}
+    for key, channel in pairs(value) do
+        if key ~= "mode" then
+            local index = RGBA_CHANNELS[key] or key
+            if not IsNumberInRange(index, 1, 4) or index % 1 ~= 0
+                or not IsNumberInRange(channel, 0, 1) or result[index] ~= nil then return nil end
+            result[index] = channel
+        end
+    end
+    if result[1] == nil or result[2] == nil or result[3] == nil then return nil end
+    result[4] = result[4] or 1
+    return result
+end
+
+local function NormalizeSpecialText(value, barId, repair)
+    if type(value) ~= "table" then return nil, "expected special text map" end
+    local style = YAB.TextStyle
+    local result = {}
+    for id, overrides in pairs(value) do
+        local spec = type(id) == "string" and style and style.GetSpecialText and style:GetSpecialText(barId, id)
+        if not spec and not repair then return nil, "unregistered special text " .. tostring(id) end
+        if type(overrides) ~= "table" and not repair then return nil, "expected special text overrides" end
+        if spec and type(overrides) == "table" then
+            local text = {}
+            for attribute, setting in pairs(overrides) do
+                local normalized
+                local valid
+                if attribute == "enabled" or attribute == "shadow" or attribute == "monochrome" then
+                    valid = type(setting) == "boolean"
+                elseif attribute == "font" then
+                    valid = type(setting) == "string" and setting ~= "" and #setting <= 512
+                elseif attribute == "outline" then
+                    valid = setting == "NONE" or setting == "OUTLINE" or setting == "THICKOUTLINE"
+                elseif attribute == "size" then
+                    valid = IsNumberInRange(setting, spec.minSize or 8, spec.maxSize or 24)
+                elseif attribute == "x" or attribute == "y" then
+                    valid = IsNumberInRange(setting, -64, 64)
+                elseif attribute == "color" then
+                    normalized = NormalizeSpecialTextColor(setting)
+                    valid = normalized ~= nil
+                end
+                if valid then text[attribute] = normalized or setting
+                elseif not repair then return nil, "invalid special text " .. id .. "." .. tostring(attribute) end
+            end
+            if next(text) then result[id] = text end
+        end
+    end
+    if next(result) then return result end
+end
+
+local function NormalizeRankEntries(category, entries)
+    if not CONSUMABLE_RANK_CATEGORIES[category] or type(entries) ~= "table" then
+        return nil, "invalid consumable rank category"
+    end
+    local length = #entries
+    local order, seen, count = {}, {}, 0
+    for index, itemId in pairs(entries) do
+        if type(index) ~= "number" or index % 1 ~= 0 or index < 1 or index > length
+            or type(itemId) ~= "number" or itemId % 1 ~= 0 or itemId <= 0 or seen[itemId] then
+            return nil, "invalid consumable rank entry"
+        end
+        order[index], seen[itemId], count = itemId, true, count + 1
+    end
+    if count ~= length then return nil, "invalid consumable rank order" end
+    return order
+end
+
+local function NormalizeConsumableRankOrder(value, repair)
+    if type(value) ~= "table" then return nil, "invalid consumable rank order" end
+    local result = {}
+    for category, entries in pairs(value) do
+        local order, err = NormalizeRankEntries(category, entries)
+        if order then result[category] = order
+        elseif not repair then return nil, err end
+    end
+    return result
+end
+
+function ConfigSets:NormalizeItemBarProfile(db, repair)
+    if Client.itemBars ~= true then return db end
+    if type(db) ~= "table" then return nil, "expected action bar configuration" end
+    local specialBars = db.specialBars
+    if specialBars == nil and not repair then
+        specialBars = {}
+        db.specialBars = specialBars
+    end
+    if type(specialBars) ~= "table" then
+        if specialBars ~= nil and not repair then return nil, "specialBars: expected table" end
+        return db
+    end
+    for _, id in ipairs(ITEM_BAR_IDS) do
+        local config = specialBars[id]
+        if config == nil and not repair then
+            config = CopyValue(YAB.Defaults.specialBars[id])
+            specialBars[id] = config
+        end
+        if config ~= nil and type(config) ~= "table" and not repair then
+            return nil, "specialBars." .. id .. ": expected table"
+        end
+        if type(config) == "table" and config.specialText ~= nil then
+            local text, err = NormalizeSpecialText(config.specialText, id, repair)
+            if err and not repair then return nil, "specialBars." .. id .. ".specialText: " .. err end
+            if not ValuesEqual(config.specialText, text) then config.specialText = text end
+        end
+        if not repair and type(config) == "table" then
+            for _, field in ipairs({ "keepVisibleOnCooldown", "keepVisibleInInstance" }) do
+                local value = config[field]
+                if value ~= nil and type(value) ~= "boolean" then
+                    return nil, "specialBars." .. id .. "." .. field .. ": expected boolean"
+                end
+                if value == nil then config[field] = true end
+            end
+        end
+    end
+    local consumables = specialBars.consumables
+    if not repair and Client.id == "forever" and type(consumables) == "table" and consumables.showExperienceFoodBadge ~= nil
+        and type(consumables.showExperienceFoodBadge) ~= "boolean" then
+        return nil, "specialBars.consumables.showExperienceFoodBadge: expected boolean"
+    end
+    if type(consumables) == "table" and consumables.rankOrder ~= nil then
+        local order, err = NormalizeConsumableRankOrder(consumables.rankOrder, repair)
+        if err and not repair then return nil, "specialBars.consumables.rankOrder: " .. err end
+        order = order or {}
+        if not ValuesEqual(consumables.rankOrder, order) then consumables.rankOrder = order end
+    end
+    return db
+end
+
 local function NormalizeFieldValue(field, value, id)
+    if field == "specialText" then return NormalizeSpecialText(value, id) end
+    if field == "itemBarDisabled" then
+        if type(value) ~= "table" then return nil, "invalid item bar switches" end
+        local result = {}
+        for key, disabled in pairs(value) do
+            if type(disabled) ~= "boolean" or not YAB.SpecialBars:IsItemBarButtonKey(id, key) then
+                return nil, "invalid item bar switch"
+            end
+            if disabled or key == "set" then result[key] = disabled end
+        end
+        return result
+    end
+    if field == "redLimit" or field == "blueLimit" then
+        if value == 1 or value == 2 then return value end
+        return nil, "invalid potion slot limit"
+    end
+    if field == "preferredItems" then
+        if type(value) ~= "table" then return nil, "invalid consumable preferences" end
+        local result = {}
+        for key, itemID in pairs(value) do
+            if not YAB.SpecialBars:IsConsumablePreference(key, itemID) then
+                return nil, "invalid consumable preference"
+            end
+            result[key] = itemID
+        end
+        return result
+    end
+    if field == "rankOrder" then return NormalizeConsumableRankOrder(value) end
     if field == "teamVisibility" then
         if id == "paladinBlessings" and (value == "raid" or value == "group" or value == "always") then return value end
         return nil, "invalid blessing visibility"
@@ -671,7 +871,7 @@ local function NormalizeFieldValue(field, value, id)
         return nil, "invalid range mode"
     end
     if field == "flyoutDirection" then
-        if VALID_GROWTH_DIRECTION[value] then return value end
+        if VALID_GROWTH_DIRECTION[value] or (ITEM_BAR_ID_SET[id] and value == "auto") then return value end
         return nil, "invalid flyout direction"
     end
     if field == "growthDirection" then
@@ -761,6 +961,9 @@ local function CapturePlacement(layout, layoutId)
     local placement = CaptureRegisteredPlacement(layout, layoutId)
     if placement then return placement end
     placement = GetDormantPlacements()[layoutId]
+    if not placement and ITEM_BAR_LAYOUT_IDS[layoutId] and layout and layout._private and layout._private.GetSavedPlacement then
+        placement = layout._private.GetSavedPlacement(layoutId)
+    end
     return type(placement) == "table" and CopyValue(placement) or nil
 end
 
@@ -1189,6 +1392,10 @@ end
 
 local function BuildBaseline(supports, defaults, defaultPlacements)
     defaults = defaults or YAB.Defaults or {}
+    -- Special text styles inherit from their live registration when absent.
+    local function SupportsBaseline(kind, id, field)
+        return field ~= "specialText" and supports(kind, id, field)
+    end
     local data = {}
     for _, scopeId in ipairs({ "display", "layout", "appearance", "text" }) do
         local bucket = {}
@@ -1199,7 +1406,7 @@ local function BuildBaseline(supports, defaults, defaultPlacements)
             BAR_IDS,
             scopeId,
             "bars",
-            supports
+            SupportsBaseline
         )
         CaptureConfigBucket(
             bucket,
@@ -1208,7 +1415,7 @@ local function BuildBaseline(supports, defaults, defaultPlacements)
             SPECIAL_BAR_IDS,
             scopeId,
             "specialBars",
-            supports
+            SupportsBaseline
         )
         CaptureConfigBucket(
             bucket,
@@ -1217,7 +1424,7 @@ local function BuildBaseline(supports, defaults, defaultPlacements)
             nil,
             scopeId,
             "specialGrouping",
-            supports
+            SupportsBaseline
         )
         data[scopeId] = bucket
     end
@@ -1300,13 +1507,12 @@ local FROZEN_BASELINE = BuildBaseline(function(kind, id, field)
         and IsPortableFieldSupported(kind, id, field)
 end, schemaBaselineDefaults)
 -- Adding an optional client-specific bar must not change existing sparse hashes.
-for _, scopeId in ipairs({ "display", "layout", "appearance", "text" }) do
-    if FROZEN_BASELINE[scopeId].specialBars then FROZEN_BASELINE[scopeId].specialBars.questItems = nil end
+local optionalBarIds = { "questItems", "classTools" }
+for _, id in ipairs(YAB.ClassTools and YAB.ClassTools.ids or { "aspects", "totems", "mageTools" }) do
+    optionalBarIds[#optionalBarIds + 1] = id
 end
-FROZEN_BASELINE.screenPosition.placements["yactionbar.questItems"] = nil
-local optionalClassIds = { "classTools" }
-for _, id in ipairs(YAB.ClassTools and YAB.ClassTools.ids or { "aspects", "totems", "mageTools" }) do optionalClassIds[#optionalClassIds + 1] = id end
-for _, id in ipairs(optionalClassIds) do
+for _, id in ipairs(ITEM_BAR_IDS) do optionalBarIds[#optionalBarIds + 1] = id end
+for _, id in ipairs(optionalBarIds) do
     for _, scopeId in ipairs({ "display", "layout", "appearance", "text" }) do
         if FROZEN_BASELINE[scopeId].specialBars then FROZEN_BASELINE[scopeId].specialBars[id] = nil end
     end
@@ -1317,11 +1523,9 @@ FROZEN_BASELINE.global.appearance.assistedHighlight = nil
 FROZEN_BASELINE.global.appearance.showActionState = nil
 FROZEN_BASELINE.global.interaction.formPagingSpecs = nil
 local runtimeBaselineDefaults = schemaBaselineDefaults
-if Client.questItems == true or Client.classBars == true then
+if Client.questItems == true or Client.classBars == true or Client.itemBars == true then
     runtimeBaselineDefaults = CopyValue(schemaBaselineDefaults)
-    local optionalIds = { "questItems" }
-    for _, id in ipairs(optionalClassIds) do optionalIds[#optionalIds + 1] = id end
-    for _, id in ipairs(optionalIds) do
+    for _, id in ipairs(optionalBarIds) do
         local config = YAB.Defaults.specialBars[id]
         if config then runtimeBaselineDefaults.specialBars[id] = CopyValue(config) end
     end
@@ -1347,6 +1551,11 @@ local CURRENT_DEFAULT_SNAPSHOT = BuildBaseline(
     YAB.Defaults,
     YAB.DefaultPlacements
 )
+local ITEM_BAR_DEFAULT_PLACEMENTS = {}
+for layoutId in pairs(ITEM_BAR_LAYOUT_IDS) do
+    ITEM_BAR_DEFAULT_PLACEMENTS[layoutId] = CURRENT_DEFAULT_SNAPSHOT.screenPosition.placements[layoutId]
+    CURRENT_DEFAULT_SNAPSHOT.screenPosition.placements[layoutId] = nil
+end
 local blessingAppearance = CURRENT_DEFAULT_SNAPSHOT.appearance.specialBars
     and CURRENT_DEFAULT_SNAPSHOT.appearance.specialBars.paladinBlessings
 local iconSkins = YUI.GUI2 and YUI.GUI2.IconSkins
@@ -1391,6 +1600,52 @@ local function GetConfigPathValue(bucket, path)
         and bucket[container][id][field]
 end
 
+local function GetSparseBaselineValue(scopeId, path)
+    local container, id = ParseConfigPath(path)
+    local baseline = container == "specialBars" and ITEM_BAR_ID_SET[id] and RUNTIME_BASELINE or FROZEN_BASELINE
+    return GetConfigPathValue(baseline[scopeId], path)
+end
+
+-- Only a payload using the new bars needs the newer profile module format.
+-- The caller owns the export copy and can omit defaults without touching saved variables.
+function ConfigSets:PrepareItemBarExport(payload)
+    local profile = payload.data[YAB.STORAGE_KEY]
+    local bars = type(profile) == "table" and profile.specialBars
+    local usesItemBars = false
+    for _, id in ipairs(ITEM_BAR_IDS) do
+        local config = type(bars) == "table" and bars[id]
+        if config then
+            if ValuesEqual(config, YAB.Defaults.specialBars[id]) then
+                bars[id] = nil
+            else
+                usesItemBars = true
+            end
+        end
+        if payload.layoutPresent["yactionbar." .. id] then usesItemBars = true end
+    end
+    local provider = payload.configSets and payload.configSets.providers[ConfigSets.PROVIDER_ID]
+    for _, set in ipairs(provider and provider.sets or {}) do
+        for scopeId, values in pairs(set.data) do
+            for path, value in pairs(values) do
+                local _, id = ParseConfigPath(path)
+                if ITEM_BAR_ID_SET[id] then return 2 end
+                if scopeId == "screenPosition" and ITEM_BAR_LAYOUT_IDS[path] then
+                    local default = ITEM_BAR_DEFAULT_PLACEMENTS[path]
+                    if not ValuesEqual(value, NormalizePlacement(default, path)) then return 2 end
+                end
+            end
+        end
+    end
+    if usesItemBars then return 2 end
+    for layoutId in pairs(ITEM_BAR_LAYOUT_IDS) do
+        payload.layoutPresent[layoutId] = nil
+        for _, set in ipairs(provider and provider.sets or {}) do
+            if set.data.screenPosition then set.data.screenPosition[layoutId] = nil end
+        end
+    end
+    return 1
+end
+
 local function NormalizeSparseConfigBucket(source, scopeId)
     if type(source) ~= "table" then return nil, "expected table" end
     local result = {}
@@ -1405,7 +1660,7 @@ local function NormalizeSparseConfigBucket(source, scopeId)
                 or not IsPortableFieldSupported(container, id, field) then
                 return nil, "unsupported sparse path " .. tostring(path)
             end
-            local baseline = GetConfigPathValue(FROZEN_BASELINE[scopeId], path)
+            local baseline = GetSparseBaselineValue(scopeId, path)
             if type(value) == "table" and value[UNSET_MARKER_KEY] ~= nil and not IsUnsetMarker(value) then
                 return nil, "invalid unset marker " .. tostring(path)
             end
@@ -1541,12 +1796,12 @@ function ConfigSets:NormalizeSparse(data, scopeIds)
     return normalized
 end
 
-local function AddSparseConfigFields(result, target, baseline, scopeId)
+local function AddSparseConfigFields(result, target, scopeId)
     for _, container in ipairs({ "bars", "specialBars" }) do
         for id, fields in pairs(target[container] or {}) do
             for field, value in pairs(fields) do
                 local path = container .. "." .. id .. "." .. field
-                local baselineValue = GetConfigPathValue(baseline, path)
+                local baselineValue = GetSparseBaselineValue(scopeId, path)
                 if IsPortableFieldSupported(container, id, field)
                     and FIELD_SCOPE[field] == scopeId
                     and not ValuesEqual(value, baselineValue) then
@@ -1557,7 +1812,7 @@ local function AddSparseConfigFields(result, target, baseline, scopeId)
     end
     for field, value in pairs(target.specialGrouping or {}) do
         local path = "specialGrouping." .. field
-        local baselineValue = GetConfigPathValue(baseline, path)
+        local baselineValue = GetSparseBaselineValue(scopeId, path)
         if IsPortableFieldSupported("specialGrouping", SPECIAL_GROUP_ID, field)
             and FIELD_SCOPE[field] == scopeId
             and not ValuesEqual(value, baselineValue) then
@@ -1565,7 +1820,7 @@ local function AddSparseConfigFields(result, target, baseline, scopeId)
         end
     end
     for _, path in ipairs(target.unset or {}) do
-        if GetConfigPathValue(baseline, path) ~= nil then
+        if GetSparseBaselineValue(scopeId, path) ~= nil then
             result[path] = NewUnsetMarker()
         end
     end
@@ -1579,7 +1834,7 @@ function ConfigSets:BuildSparseFromFull(data, scopeIds)
             local bucket = {}
             local source = data[scopeId] or {}
             if CONFIG_FIELDS[scopeId] then
-                AddSparseConfigFields(bucket, source, FROZEN_BASELINE[scopeId], scopeId)
+                AddSparseConfigFields(bucket, source, scopeId)
             elseif scopeId == "global" then
                 for path in pairs(GLOBAL_PATHS) do
                     local value = GetGlobalPathValue(source, path)
@@ -1652,6 +1907,14 @@ function ConfigSets:MaterializeSparse(data, scopeIds)
                         SetMaterializedConfigValue(target, path, value)
                     end
                 end
+                if scopeId == "text" then
+                    for _, id in ipairs(SPECIAL_BAR_IDS) do
+                        if IsFieldSupported("specialBars", id, "specialText") then
+                            local path = "specialBars." .. id .. ".specialText"
+                            if normalized.text[path] == nil then AddUnsetPath(target, path) end
+                        end
+                    end
+                end
             elseif scopeId == "global" then
                 if target.appearance.assistedHighlight == nil then target.appearance.assistedHighlight = true end
                 if target.appearance.showActionState == nil then target.appearance.showActionState = true end
@@ -1704,7 +1967,7 @@ function ConfigSets:CaptureSparse(scopeIds, context)
         sparse.screenPosition = sparse.screenPosition or {}
         for layoutId, placement in pairs(GetDormantPlacements()) do
             local baseline = FROZEN_BASELINE.screenPosition.placements[layoutId]
-            if not ValuesEqual(placement, baseline) then
+            if not ITEM_BAR_LAYOUT_IDS[layoutId] and not ValuesEqual(placement, baseline) then
                 sparse.screenPosition[layoutId] = CopyValue(placement)
             end
         end
@@ -1754,10 +2017,12 @@ local function RecordBarChange(result, kind, id, scopeId, field)
         and (field == "classToolsEnabled" or field == "classToolsDetached" or field == "classToolOrder" or field == "classToolDisabled" or field == "classToolSelected" or field == "teamBlessings" or field == "teamVisibility"
             or id == "aspects" and (field == "showUnlearned" or field == "showPetUtilities")
             or id == "mageTools" and field == "mageManaGemCount")
-    if classDisplayStructure or field == "enabled" or field == "classToolsIndependent" or field == "mageScroll"
+    local itemBarStructure = kind == "specialBars" and ITEM_BAR_ID_SET[id] and
+        (field == "itemBarDisabled" or field == "redLimit" or field == "blueLimit" or field == "preferredItems")
+    if itemBarStructure or classDisplayStructure or field == "enabled" or field == "classToolsIndependent" or field == "mageScroll"
         or field == "mageIntellect" or field == "mageArmor" or field:match("^mageArmor") then
         result.structuralBars[id] = true
-        if kind == "specialBars" and field ~= "classToolsEnabled" and field ~= "mageManaGemCount" then
+        if kind == "specialBars" and not ITEM_BAR_ID_SET[id] and field ~= "classToolsEnabled" and field ~= "mageManaGemCount" then
             result.reloadRequired = true
         end
     end
@@ -1770,7 +2035,7 @@ local function ApplyFields(target, fields, result, kind, id, scopeId)
             RecordBarChange(result, kind, id, scopeId, field)
         end
     end
-    if scopeId == "layout" and id ~= "questItems" and id ~= "aspects" and id ~= "totems" and id ~= "mageTools" and id ~= "classTools"
+    if scopeId == "layout" and not ITEM_BAR_ID_SET[id] and id ~= "questItems" and id ~= "aspects" and id ~= "totems" and id ~= "mageTools" and id ~= "classTools"
         and not (YAB.ClassTools and YAB.ClassTools:IsClassBar(id))
         and target.buttons ~= nil and target.rows ~= nil then
         local maximum = math.max(1, math.floor(tonumber(target.buttons) or 1))
@@ -2497,7 +2762,7 @@ local function AppendActiveSettingChanges(changes, barId, field, value)
     local sparsePath = containerName .. "."
         .. (targetId and (tostring(targetId) .. ".") or "")
         .. tostring(field)
-    local baseline = GetConfigPathValue(FROZEN_BASELINE[scopeId], sparsePath)
+    local baseline = GetSparseBaselineValue(scopeId, sparsePath)
     local change = { path = { scopeId, sparsePath } }
     if value == nil then
         if not OPTIONAL_FIELDS[field] then return nil, "invalid-value" end

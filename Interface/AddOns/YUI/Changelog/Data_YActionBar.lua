@@ -1,41 +1,45 @@
 -- Generated from Docs/Products/YUI_YActionBar/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("yactionbar", {
--- YUI-Notes-Record: yactionbar-120|mainline|42c9fc88ad43ccafcb62f287e45b32ff0e0590eb22b668728ef37b1f6086b126
+-- YUI-Notes-Record: yactionbar-120|mainline|c1396550c02188ca3b9e76e0862bed632d301abb0fe7c8155afdb8b0b3e5770a
     {
         version = "yactionbar-120",
-        date = "2026-11-24",
+        date = "2026-11-29",
         clients = { "Retail" },
         content = {
             zhCN = {
                 "新增「主题外观」。",
+                "键位设置移到设置顶栏。",
                 "修复宠物条键位、姿态按钮和载具退出按钮异常。",
-                "修复换角色后方案漏应用。",
+                "修复换角色后方案漏应用，以及停用动作条时的翻页状态清理。",
             },
             enUS = {
-                "Added Theme & Appearance.",
-                "Fixed pet bar bindings, stance buttons, and Leave Vehicle button placement.",
-                "Fixed profiles failing to apply after switching characters.",
+                "Added theme and appearance settings.",
+                "Moved keybindings to the settings header.",
+                "Fixed issues with pet bar keybindings, stance buttons, and the Leave Vehicle button.",
+                "Fixed missing preset application after switching characters and paging state cleanup when disabling Flare.",
             },
         },
     },
--- YUI-Notes-Record: yactionbar-120|forever|dbe5b71a10a859d3faf077907e2d2968b38220d5d6c82eb202596d90047a9142
+-- YUI-Notes-Record: yactionbar-120|forever|9c07bccf3a821b4631c0267a6ae6d8a77adb9ae721d4e946c6763ebc74bb54e1
     {
         version = "yactionbar-120",
-        date = "2026-11-24",
+        date = "2026-11-29",
         clients = { "Forever" },
         content = {
             zhCN = {
-                "新增「主题外观」和圣骑士团队祝福条。",
-                "职业工具覆盖九个职业，支持武器消耗品计时和术士夜魔召唤。",
-                "布局编辑可调整其他职业的工具条。",
-                "改善任务物品识别和冷却显示。",
+                "新增消耗品条和饰品与装备管理条。",
+                "职业工具覆盖九个职业，包含圣骑士团队祝福、猎人强击光环和术士夜魔召唤。",
+                "新增「主题外观」，布局编辑可调整其他职业的工具条。",
+                "键位设置移到设置顶栏。",
+                "显示武器消耗品计时，并改善任务物品识别和职业技能等级判断。",
             },
             enUS = {
-                "Added Theme & Appearance and a Paladin group blessing bar.",
-                "Class tools now cover all nine classes, with weapon consumable timers and Summon Incubus for Warlocks.",
-                "Layout editing can reposition toolbars for other classes.",
-                "Improved quest item detection and cooldown display.",
+                "Added Consumables and Trinkets & Gear bars.",
+                "Class tools cover all nine classes, including Paladin group blessings, Hunter Trueshot Aura, and Warlock Summon Incubus.",
+                "Added theme and appearance settings. Layout editing can position other classes' toolbars.",
+                "Moved keybindings to the settings header.",
+                "Added weapon consumable timers and improved quest item detection and class spell rank selection.",
             },
         },
     },

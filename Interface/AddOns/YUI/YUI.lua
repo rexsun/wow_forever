@@ -2,7 +2,7 @@ local ADDON_NAME, YUI = ...
 local bootstrapState = _G.YUI_CORE_EMBED_STATE and _G.YUI_CORE_EMBED_STATE[ADDON_NAME]
 
 YUI.AddonName = ADDON_NAME
-YUI.CoreVersion = YUI.CoreVersion or (bootstrapState and bootstrapState.embeddedCoreVersion) or 47
+YUI.CoreVersion = YUI.CoreVersion or (bootstrapState and bootstrapState.embeddedCoreVersion) or 48
 YUI.CoreMode = YUI.CoreMode or (bootstrapState and bootstrapState.coreMode) or "suite"
 YUI.ProductId = YUI.ProductId or (bootstrapState and bootstrapState.productId) or "suite"
 YUI.SettingsScope = YUI.SettingsScope or (bootstrapState and bootstrapState.settingsScope) or "suite"
@@ -25,6 +25,18 @@ YUI.Products = YUI.Products or {}
 YUI.BlockedProducts = YUI.BlockedProducts or {}
 YUI.VersionType = YUI.VersionType or ""
 YUI.IsDev = YUI.IsDev or false
+
+-- Older embedded Settings files can run after the active implementation.
+-- Keep shared definitions on the metatable so their assignments cannot replace them.
+function YUI:PreserveSharedSettingsFields(target, fields)
+    for key in pairs(fields) do rawset(target, key, nil) end
+    setmetatable(target, {
+        __index = fields,
+        __newindex = function(object, key, value)
+            if fields[key] == nil then rawset(object, key, value) end
+        end,
+    })
+end
 
 local Player = YUI.Player
 

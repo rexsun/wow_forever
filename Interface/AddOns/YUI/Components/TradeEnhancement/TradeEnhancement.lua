@@ -2,6 +2,7 @@ local ADDON_NAME, addonTable = ...
 local YUI = _G.YUI or addonTable
 if not YUI or not YUI.Components then return end
 local Components = YUI.Components
+if Components.MerchantRestock and Components.features and Components.features.TradeEnhancement then return end
 local Social = (YUI.API and YUI.API.Social) or YUI.WOW_API or {}
 local PRODUCT_ID = YUI.GetAddonProductId and YUI:GetAddonProductId(ADDON_NAME, "suite")
     or YUI.ProductId or "suite"
@@ -52,6 +53,7 @@ local defaults = {
     knownItemColor = KnownItems.defaultColor,
     autoDelete = true,
     autoSellJunk = true,
+    autoRestock = Components.MerchantRestock and true or nil,
     batchBuy = true,
     batchBuyMaxQuantity = BATCH_BUY_DEFAULT_MAX_QUANTITY,
     batchBuyPriceWarningGold = BATCH_BUY_DEFAULT_PRICE_WARNING_GOLD,
@@ -374,6 +376,48 @@ local function GetNDui()
     end
 
     return nil, nil
+end
+
+function MerchantSkinCompat.ReadRegion(region, method)
+    local getter = region and region[method]
+    if type(getter) ~= "function" then return end
+    local ok, value = pcall(getter, region)
+    local security = YUI.API and YUI.API.Security
+    if ok and not (security and security.IsSecretValue(value)) then return value end
+end
+
+function MerchantSkinCompat:IsVisibleNativeTexture(texture)
+    return self.ReadRegion(texture, "IsVisible") == true and self.ReadRegion(texture, "GetAlpha") == 1
+end
+
+function MerchantSkinCompat:IsNativeAppearance(frame)
+    local system = self.system
+    if type(system.GetAddOnLoadedState) ~= "function" then return false end
+    local known, loaded = pcall(system.GetAddOnLoadedState, "EllesmereUIBlizzardSkin")
+    if not known or type(loaded) ~= "boolean" then return false end
+    if loaded then
+        local provider = _G.EllesmereUI
+        local getStyle = type(provider) == "table" and rawget(provider, "GetBlizzWindowStyle")
+        if type(getStyle) ~= "function" then return false end
+        local ok, style = pcall(getStyle, "merchant")
+        if not ok or (style ~= "off" and style ~= "blizzard") then return false end
+    end
+
+    local extra = _G.MerchantItem13
+    if extra and extra.__YUITradeSkin then return false end
+    local elv = GetElvUI()
+    if elv then
+        local skins = elv.private and elv.private.skins
+        local blizzard = skins and skins.blizzard
+        if not (blizzard and (blizzard.enable == false or blizzard.merchant == false)) then return false end
+    end
+    if GetNDui() then return false end
+    local edge = frame.NineSlice and frame.NineSlice.TopEdge
+    local portrait = _G.MerchantFramePortrait
+    local streaks = frame.TopTileStreaks
+    if self.ReadRegion(edge, "GetAtlas") ~= "_UI-Frame-Metal-EdgeTop" then return false end
+    return self:IsVisibleNativeTexture(edge) and self:IsVisibleNativeTexture(portrait)
+        and self:IsVisibleNativeTexture(streaks)
 end
 
 local function GetMerchantSkinReferenceIndex(index)
@@ -1648,6 +1692,7 @@ RunBatchBuyQueueStep = function(queue)
 end
 
 local function StartBatchBuyQueue(context, quantity, interval)
+    if Components.MerchantRestock then Components.MerchantRestock:StopBuying("pending") end
     StopBatchBuyQueue()
     batchBuyQueue = {
         context = context,
@@ -2659,6 +2704,7 @@ local function ShowBatchBuyFrame(context, anchor)
     if not frame or not context then
         return false
     end
+    if Components.MerchantRestock then Components.MerchantRestock:StopBuying("pending") end
 
     batchBuyContext = context
     context.quantity = 1
@@ -3284,6 +3330,12 @@ local function InstallMerchantHooks()
     if type(MerchantFrame_UpdateItemQualityBorders) == "function" then
         hooksecurefunc("MerchantFrame_UpdateItemQualityBorders", RefreshMerchantFrameExtension)
     end
+    if Components.MerchantRestock and type(MerchantFrame_Update) == "function" then
+        hooksecurefunc("MerchantFrame_Update", function() Components.MerchantRestock:OnWindowUpdate() end)
+    end
+    if Components.MerchantRestock and type(BuyMerchantItem) == "function" then
+        hooksecurefunc("BuyMerchantItem", function() Components.MerchantRestock:OnExternalPurchase() end)
+    end
 
     merchantHooksInstalled = true
 end
@@ -3581,6 +3633,7 @@ function Seller:Finish(remaining)
     self.phase = "idle"
     self.queue = nil
     self.pendingCandidate = nil
+    if Components.MerchantRestock then Components.MerchantRestock:Wake() end
 end
 
 function Seller:RecordNativeProgress(snapshot)
@@ -3835,12 +3888,53 @@ end
 return Seller
 end)()
 
+if Components.MerchantRestock then
+    Components.MerchantRestock:Configure({
+        getConfig = GetDB,
+        getGlobal = function()
+            if YUI.DB and YUI.DB:IsReady() then return YUI.DB:GetGlobal(PRODUCT_ID) end
+        end,
+        visitLegacyLists = function(visit)
+            local db = YUI.DB and YUI.DB:IsReady() and YUI.DB:GetAceDB(PRODUCT_ID)
+            if not db then return end
+            local function VisitProfile(profile)
+                if type(profile) ~= "table" then return end
+                for _, key in ipairs({ "Components", "YBox" }) do
+                    local store = rawget(profile, key)
+                    local config = type(store) == "table" and rawget(store, CONFIG_KEY)
+                    local rules = type(config) == "table" and rawget(config, "merchantRestockRules")
+                    if type(rules) == "table" then visit(rules) end
+                end
+            end
+            VisitProfile(db.profile)
+            local profiles = db.profiles or {}
+            local other = {}
+            for name, profile in pairs(profiles) do
+                if profile ~= db.profile then other[#other + 1] = name end
+            end
+            table.sort(other)
+            for _, name in ipairs(other) do VisitProfile(profiles[name]) end
+        end,
+        getKnownCharacters = function()
+            return YUI.CharacterMoney and YUI.CharacterMoney:Summary(PRODUCT_ID).rows or {}
+        end,
+        isEnabled = function() return isFeatureEnabled end,
+        isSelling = function() return JunkSeller.merchantOpen and JunkSeller.phase ~= "idle" end,
+        isManualBuying = function() return batchBuyContext ~= nil or batchBuyQueue ~= nil end,
+        isNativeAppearance = function(frame) return MerchantSkinCompat:IsNativeAppearance(frame) end,
+    })
+    YUI.Event:On("YUI_DB_READY", function() Components.MerchantRestock:MigrateLegacyLists() end)
+end
+
 local function OnMerchantEvent(event)
     if event == "MERCHANT_SHOW" or event == "MERCHANT_UPDATE" then
         KnownItems:InvalidateCache()
     end
     if event == "MERCHANT_SHOW" then
-        JunkSeller:Start()
+        if not Components.MerchantRestock or not Components.MerchantRestock:IsSameMerchant() then
+            if Components.MerchantRestock then Components.MerchantRestock:Open(true) end
+            JunkSeller:Start()
+        end
     elseif event == "MERCHANT_UPDATE" or event == "GET_ITEM_INFO_RECEIVED" then
         JunkSeller:OnActivity()
     end
@@ -3874,6 +3968,7 @@ local function OnMerchantEvent(event)
 end
 
 local function OnMerchantClosed()
+    if Components.MerchantRestock then Components.MerchantRestock:Close() end
     JunkSeller:Stop()
     KnownItems:InvalidateCache()
     DetachBatchBuyFrameEvents()
@@ -3894,6 +3989,7 @@ end
 local function OnBagUpdateDelayed()
     JunkSeller:OnActivity()
     KnownItems.OnBagUpdate()
+    if Components.MerchantRestock then Components.MerchantRestock:OnBagChanged() end
 end
 
 function KnownItems:RefreshFromSettings()
@@ -4155,8 +4251,10 @@ local function OnEnable(enable)
         KnownItems:Refresh()
         if MerchantFrame and MerchantFrame.IsShown and MerchantFrame:IsShown() then
             JunkSeller:Start()
+            if Components.MerchantRestock then Components.MerchantRestock:Open(false) end
         end
     else
+        if Components.MerchantRestock then Components.MerchantRestock:Close(true) end
         JunkSeller:Stop()
         KnownItems:InvalidateCache()
         DetachBatchBuyFrameEvents()
@@ -4181,6 +4279,24 @@ local Feature = {
     description = T("settings.general.feature.trade_enhancement.text"),
     default = true,
     callback = OnEnable,
+    transfer = Components.MerchantRestock and {
+        prepareStoredValue = function(path, value, context)
+            if path ~= CONFIG_KEY or type(value) ~= "table" or context.action == "snapshot" then return value end
+            local settings = {}
+            for key, data in pairs(value) do
+                if key ~= "merchantRestockRules" then settings[key] = data end
+            end
+            return settings
+        end,
+        personalData = {
+            schemaVersion = 1,
+            capture = function() return Components.MerchantRestock:CapturePersonalData() end,
+            normalize = function(data) return Components.MerchantRestock:NormalizePersonalData(data) end,
+            snapshot = function() return Components.MerchantRestock:SnapshotPersonalData() end,
+            apply = function(data, snapshot) return Components.MerchantRestock:ApplyPersonalData(data, snapshot) end,
+            restore = function(snapshot) return Components.MerchantRestock:RestorePersonalData(snapshot) end,
+        },
+    } or nil,
     GetOptions = function()
         local db = GetDB()
         local sectionWidth = 620
@@ -4227,9 +4343,11 @@ local Feature = {
                 set = function(v)
                     db.autoSellJunk = v == true
                     if db.autoSellJunk and MerchantFrame and MerchantFrame.IsShown and MerchantFrame:IsShown() then
+                        if Components.MerchantRestock then Components.MerchantRestock:StopBuying("pending") end
                         JunkSeller:Start()
                     elseif not db.autoSellJunk then
                         JunkSeller:Stop()
+                        if Components.MerchantRestock then Components.MerchantRestock:Wake() end
                     end
                 end,
             },
@@ -4282,6 +4400,37 @@ local Feature = {
                     KnownItems:RefreshFromSettings()
                 end,
             }
+            if Components.MerchantRestock then
+                table.insert(fourthRow, 1, thirdRow[2])
+                local toggle = {
+                    type = "checkbox", label = Components.MerchantRestock:T("label"), tooltip = Components.MerchantRestock:T("tooltip"),
+                    width = optionWidth - 24,
+                    get = function() return db.autoRestock end,
+                    set = function(value)
+                        db.autoRestock = value == true
+                        Components.MerchantRestock:OnSwitchChanged()
+                    end,
+                }
+                thirdRow[2] = {
+                    type = "custom", label = toggle.label, width = optionWidth, retainedFields = { toggle },
+                    render = function(parent)
+                        local GUI2 = YUI.GUI2
+                        local row = GUI2:CreateFrame(parent, { width = optionWidth, height = 32 })
+                        local checkbox = GUI2.Form:CreateCheckbox(row, toggle)
+                        checkbox:SetPoint("LEFT")
+                        local width = math.min(toggle.width, math.ceil(checkbox.text:GetStringWidth()) + 27)
+                        checkbox:SetWidth(width)
+                        checkbox.text:SetWidth(width - 26)
+                        local gear
+                        gear = GUI2.Form:CreateIconButton(row, {
+                            size = 20, icon = GUI2:GetSettingsIcon("settings"), tooltip = Components.MerchantRestock:T("settings"),
+                            onClick = function() Components.MerchantRestock:OpenSettings(gear) end,
+                        })
+                        gear:SetPoint("LEFT", checkbox, "RIGHT", 4, 0)
+                        return optionWidth, 32, row
+                    end,
+                }
+            end
         end
 
         local options = {

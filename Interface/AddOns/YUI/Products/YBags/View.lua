@@ -441,11 +441,11 @@ function V:Invalidate(keepSplits)
     end
     B.Actions:CancelDelete()
 end
-function V:ResetSortLayout(bank,keepSplits)
+function V:ResetSortLayout(bank,keepSplits,force)
     local w=self.windows[bank and "live-bank" or "player"]
     if not w then return end
     local resetSplits=not keepSplits and (next(w.splitPlacements or {}) or next(w.splitAnchors or {}))
-    local changed=w.keptSortPositions or next(w.pinnedSlots or {}) or next(w.expandedItems or {}) or resetSplits
+    local changed=force or w.keptSortPositions or next(w.pinnedSlots or {}) or next(w.expandedItems or {}) or resetSplits
     if changed then
         w.pinnedSlots,w.expandedItems={},{}
         if resetSplits then w.splitPlacements,w.splitAnchors={},{} end
@@ -563,9 +563,11 @@ function V:RememberCursor(button,item)
     if w and item and not item.empty and A.CursorBusy() then
         w.dragSource={bag=item.bag,slot=item.slot,itemID=item.itemID,link=item.link,guid=item.guid,
             stackKey=item.stackKey or B.Classification:StackKey(item)}
-        local bag=B.Model.bags[item.bag]
-        local source=bag and bag.slots[item.slot]
-        B.Model.recentCursor=source and source.guid and source.itemID==item.itemID and source.link==item.link and source or nil
+        if B:GetConfig().showRecentItems~=false then
+            local bag=B.Model.bags[item.bag]
+            local source=bag and bag.slots[item.slot]
+            B.Model.recentCursor=source and source.guid and source.itemID==item.itemID and source.link==item.link and source or nil
+        end
         self:RefreshItemInputs()
     end
 end
@@ -894,11 +896,14 @@ local function ReceivedItem(item,waiting)
 end
 local function BuildInventoryLayout(w,config,cols,force,reflow,grouping,transferLayout)
     local projection,emptyProjection={},{}
+    local junkSlots=config.combinedWrapJunk and w.transferPhysical and {} or nil
+    w.combinedJunkSlots=junkSlots
     local free=w.empties
     local waiting=YUI.IsForever and config.layout=="category" and (w.id=="player" or w.liveBank=="bank")
         and B.Actions:IsPersonalBatch() and (B.Actions.waiting or B.Actions.equipmentTransfer)
     w.pinnedSlots=w.pinnedSlots or {}
     for _,physical in ipairs(w.items) do
+        if junkSlots and physical.quality==0 then junkSlots[physical.key]=true end
         local item=physical
         if waiting then item=ReceivedItem(physical,waiting) end
         if item then
@@ -926,9 +931,20 @@ local function BuildInventoryLayout(w,config,cols,force,reflow,grouping,transfer
     local retainSlots=w.id=="player" or w.liveBank=="bank"
     local keepPositions=not force and config.layout=="category" and w.layoutKey==config.layout..":"..cols
     w.keptSortPositions=retainSlots and keepPositions or nil
+    local removedRecent
+    if w.removeRecentPositions then
+        w.removeRecentPositions=nil
+        if keepPositions and retainSlots then
+            previous={}
+            for _,node in ipairs(w.nodes) do
+                if node.section=="recent" then removedRecent=true
+                else previous[#previous+1]=node end
+            end
+        end
+    end
     if keepPositions and retainSlots then
         local first=B.Actions.queue and B.Actions.queue[1]
-        projection,free,previous=B.Layout:Retain(w.nodes,projection,free,live,
+        projection,free,previous=B.Layout:Retain(previous,projection,free,live,
             YUI.IsForever and (transferLayout or first and first.personalTransfer))
         -- Containers change the bag topology; their removed icons are not useful
         -- retained drop targets. Return those reserved cells to the empty area.
@@ -951,7 +967,7 @@ local function BuildInventoryLayout(w,config,cols,force,reflow,grouping,transfer
     for _,item in ipairs(free) do emptyProjection[#emptyProjection+1]=item end
     table.sort(emptyProjection,function(a,b) return a.bag==b.bag and a.slot<b.slot or a.bag<b.bag end)
     local nodes,height=B.Layout:Build(projection,emptyProjection,config,cols,w.collapsed,w.query)
-    if keepPositions and not reflow and (retainSlots or w.id=="keyring") and #w.nodes>0 then
+    if keepPositions and not reflow and not removedRecent and (retainSlots or w.id=="keyring") and #w.nodes>0 then
         nodes=B.Layout:KeepPositions(previous,nodes,live)
         height=0;for _,node in ipairs(nodes) do height=math.max(height,node.y+node.h) end
     end
@@ -985,6 +1001,7 @@ function V:Layout(w,force,transferLayout)
     local maxWindowHeight=screenHeight-48
     local config=setmetatable({layout=w.id=="keyring" and "single" or w.layout or profile.layout},{__index=profile})
     config.combinedWrapSpecialBags=YUI.IsForever and w.id=="player" and profile.combinedWrapSpecialBags==true
+    config.combinedWrapJunk=YUI.IsForever and w.id=="player" and config.layout=="single" and profile.combinedWrapJunk==true
     if personalBank then
         for key,value in pairs(profile.bankView) do config[key]=value end
     elseif guildView then
@@ -1003,7 +1020,8 @@ function V:Layout(w,force,transferLayout)
     w.effectiveLayout,w.slotSize=config.layout,(personalBank or guildView) and config.slotSize or nil
     if YUI.IsForever and w.id=="player" then
         w.combinedConfig=config.layout=="single" and config.emptyMode=="one" and
-            {layout="single",emptyMode="one",slotSize=config.slotSize,combinedWrapSpecialBags=config.combinedWrapSpecialBags} or nil
+            {layout="single",emptyMode="one",slotSize=config.slotSize,
+                combinedWrapSpecialBags=config.combinedWrapSpecialBags,combinedWrapJunk=config.combinedWrapJunk} or nil
     end
     config.splitPlacements=w.splitPlacements
     local physicalStacks=self:InteractionStacks(w)
@@ -1244,7 +1262,7 @@ function V:UpdateItemInput(button,cursor,merchantCursor)
     local input=self.itemInputs[button]
     if not data or not input then return end
     local item=data.item
-    local left,right=false,false
+    local left,right,delete=false,false,false
     local inCombat=A.InCombat()
     -- A deferred aggregate is still bound to just one physical stack.
     if item and not item.held and NeedsPhysicalStack(self,data) then
@@ -1260,9 +1278,13 @@ function V:UpdateItemInput(button,cursor,merchantCursor)
             or IsShiftKeyDown() and (item.count>1 or (item.displayCount or 0)>1) and not cursor
         if item.empty then right=not cursor
         elseif IsAltKeyDown() then right=HasItemMenu(data.window)
-        else right=item.quality==0 and A.IsNonEquippable(item) and A.Context()=="travel" and not B.Actions:Protected(item) end
+        else
+            delete=B.Actions:CanDelete(item,cursor) or false
+            right=delete
+        end
     end
-    if self.guildBagBlocked and IsCarriedWindow(data.window) then right=true end
+    if self.guildBagBlocked and IsCarriedWindow(data.window) then right,delete=true,false end
+    data.deleteRoute=delete
     local route=(left and 1 or 0)+(right and 2 or 0)
     if data.inputRoute==route then return end
     if left and right then input:SetPassThroughButtons("MiddleButton","Button4","Button5")
@@ -1324,7 +1346,7 @@ function V:ItemInputClick(button,mouse)
         ChooseGuildDestination(self,button)
     elseif IsShiftKeyDown() and mouse=="LeftButton" and not item.empty and (item.count>1 or (item.displayCount or 0)>1) and not A.CursorBusy() then
         if not A.HandleModifiedClick(item.link) then self:Split(item,button) end
-    elseif mouse=="RightButton" and not item.empty and item.quality==0 then B.Actions:DeleteClick(item,button) end
+    elseif mouse=="RightButton" and data.deleteRoute then B.Actions:DeleteClick(item,button) end
 end
 function V:EmptyTooltip(button,item)
     if not item.empty then return false end
@@ -1362,6 +1384,12 @@ local function AppendDragQuantity(view,data)
         GameTooltip:AddLine(string.format(B:T("stack.drag_quantity"),item.displayCount,item.count),1,.82,0)
     end
 end
+local function AppendLiveItemTooltip(view,button,data)
+    B.Cache:AppendTooltip(data.item)
+    AppendDragQuantity(view,data)
+    if data.deleteRoute then GameTooltip:AddLine(B.Actions:DeleteHint(data.item,button),1,.4,.3) end
+    GameTooltip:Show()
+end
 function V:CreateItem(w,live,parent)
     local button
     if live=="bank" then
@@ -1390,7 +1418,7 @@ function V:CreateItem(w,live,parent)
             local data=self.buttonData[owner]
             if not data or self:EmptyTooltip(owner,data.item) then return end
             if enter then enter(owner) else GameTooltip:SetOwner(owner,"ANCHOR_RIGHT");GameTooltip:SetBagItem(data.item.bag,data.item.slot) end
-            B.Cache:AppendTooltip(data.item);AppendDragQuantity(self,data);GameTooltip:Show()
+            AppendLiveItemTooltip(self,owner,data)
         end)
         local update=button.UpdateTooltip
         if type(update)=="function" then
@@ -1399,10 +1427,7 @@ function V:CreateItem(w,live,parent)
                 update(owner,...)
                 local data=self.buttonData[owner]
                 if data and not data.item.empty then
-                    B.Cache:AppendTooltip(data.item)
-                    AppendDragQuantity(self,data)
-                    if B.Actions.deleteButton==owner then GameTooltip:AddLine(B.Actions:DeleteHint(),1,.4,.3) end
-                    GameTooltip:Show()
+                    AppendLiveItemTooltip(self,owner,data)
                 end
             end
         end
@@ -1434,7 +1459,6 @@ function V:CreateItem(w,live,parent)
     end
     button.badge=Label(button,"",13);button.badge.gui2ColorKey=nil;button.badge:SetPoint("TOPLEFT",1,-1)
     button.badge:SetWordWrap(false)
-    button.slotLock=Label(button,"",10);button.slotLock:SetPoint("BOTTOMLEFT",1,1)
     button.bindBadge=Label(button,B:T("item.bind_on_equip"),11);button.bindBadge:SetPoint("BOTTOMLEFT",2,2)
     button.bindBadge.gui2ColorKey=nil
     button.bindBadge:Hide()
@@ -1481,8 +1505,10 @@ function V:ItemBadgeText(button,w,data,item,slotSize)
     data.badgeBindType=bind
     level=not item.empty and (class==2 or class==4) and B.Classification.HasEquipSlot(loc) and level
     level=level and level>1 and level or nil
+    local levelStyle,upgradeStyle=style.badges.level,style.badges.upgrade
+    local hideLevel=levelStyle and levelStyle.enabled==false
     local compare=w.id=="player" or w.liveBank=="bank" or w.liveBank=="guild" and not item.guildCached
-    local slot=level and compare and equipSlots[loc] or nil
+    local slot=level and compare and not (upgradeStyle and upgradeStyle.enabled==false) and equipSlots[loc] or nil
     if slot==18 and YUI.IsRetail then slot=16 end
     local revision=slot and self.equipmentRevision
     local candidate=slot and (item.link or item.itemID)
@@ -1491,7 +1517,8 @@ function V:ItemBadgeText(button,w,data,item,slotSize)
         or data.equipmentRevision~=revision or data.arrowBudget~=arrowBudget or data.upgradeCandidate~=candidate then
         data.level,data.upgradeSlot,data.equipmentRevision=level,slot,revision
         data.arrowBudget,data.upgradeCandidate=arrowBudget,candidate
-        local text=level and tostring(level) or ""
+        local text=level and not hideLevel and tostring(level) or ""
+        data.showUpgrade=false
         if slot then
             local equipped=self:EquippedLevel(slot)
             local second=(slot==11 or slot==13) and self:EquippedLevel(slot+1)
@@ -1501,7 +1528,9 @@ function V:ItemBadgeText(button,w,data,item,slotSize)
                 if wearable==nil and item.itemID then self.waitingEquipment[item.itemID]=true end
             end
             if wearable then
-                if arrowBudget then
+                if hideLevel or upgradeStyle then
+                    data.showUpgrade=true
+                elseif arrowBudget then
                     local size=math.min(style.arrow,math.floor(arrowBudget-2-B.Appearance:TextWidth(text,"level",style)))
                     if size>=6 then text=text..string.format("|A:bags-greenarrow:%d:%d:0:1|a",size,size) end
                 else text=upgradeArrow..text end
@@ -1512,28 +1541,53 @@ function V:ItemBadgeText(button,w,data,item,slotSize)
     data.textStyle=style
     return data.levelText
 end
+local function ApplyBadgeColors(button,data,item)
+    local style=data.textStyle
+    if data.badgeQuality==item.quality and data.badgeColorStyle==style then return end
+    local r,g,b=YUI.API.Item.GetQualityColor(item.quality)
+    r,g,b=S.SafeNumber(r) or 1,S.SafeNumber(g) or 1,S.SafeNumber(b) or 1
+    local level,bind=style.badges.level,style.badges.bind
+    local color=level and level.color
+    if color then button.badge:SetTextColor(color.r,color.g,color.b,color.a) else button.badge:SetTextColor(r,g,b,1) end
+    color=bind and bind.color
+    if color then button.bindBadge:SetTextColor(color.r,color.g,color.b,color.a) else button.bindBadge:SetTextColor(r,g,b,1) end
+    data.badgeQuality,data.badgeColorStyle=item.quality,style
+end
 local function ShowEquipmentBadges(button,data,item,visible)
     local showLevel=visible and data.badge~=""
     if data.badgeVisible~=showLevel then button.badge:SetShown(showLevel);data.badgeVisible=showLevel end
-    local showBind=visible and not item.empty and data.locked=="" and data.badgeBindType==onEquip and item.bound==false
+    local styles=data.textStyle.badges
+    local bind=styles.bind
+    local showBind=visible and not item.empty and not data.locked and data.badgeBindType==onEquip and item.bound==false
+        and not (bind and bind.enabled==false)
     if data.bindVisible~=showBind then button.bindBadge:SetShown(showBind);data.bindVisible=showBind end
+    if data.showUpgrade or button.upgradeBadge then
+        local shown=visible and data.showUpgrade
+        local upgrade=button.upgradeBadge
+        if shown and not upgrade and not A.InCombat() then
+            upgrade=G:CreateTexture(button,{atlas="bags-greenarrow",layer="OVERLAY",subLevel=3})
+            button.upgradeBadge=upgrade
+        end
+        if shown and upgrade and data.upgradeVisualStyle~=data.textStyle then
+            local spec=styles.upgrade
+            local size=spec and spec.size or data.textStyle.arrow
+            upgrade:SetSize(size,size)
+            B.Badges:Place(upgrade,button,spec,"TOPRIGHT",-1,-1)
+            local color=spec and spec.color
+            if color then upgrade:SetVertexColor(color.r,color.g,color.b,color.a) else upgrade:SetVertexColor(1,1,1,1) end
+            data.upgradeVisualStyle=data.textStyle
+        end
+        if upgrade and data.upgradeVisible~=shown then upgrade:SetShown(shown);data.upgradeVisible=shown end
+    end
     if button.chargeBadge then
         local showCharges=visible and data.shownCharges~=nil
-        local paired=showCharges and showBind and data.chargesOnEquipment
-        if paired and (data.pairStyle~=data.textStyle or data.pairCharges~=data.shownCharges) then
-            button.bindBadge:SetScale(1)
-            button.chargeBadge:SetScale(1)
-            local width=button.bindBadge:GetStringWidth()+button.chargeBadge:GetStringWidth()
-            if width>button:GetWidth()-5 then
-                local scale=(button:GetWidth()-5)/width
-                button.bindBadge:SetScale(scale)
-                button.chargeBadge:SetScale(scale)
+        if showCharges then
+            local compact=showBind and data.chargesOnEquipment or false
+            local count=data.shownCharges
+            if data.chargeTextCount~=count or data.chargeTextCompact~=compact then
+                button.chargeBadge:SetText(B.Badges:ChargeText(count,compact))
+                data.chargeTextCount,data.chargeTextCompact=count,compact
             end
-            data.pairStyle,data.pairCharges=data.textStyle,data.shownCharges
-        elseif not paired and data.pairStyle then
-            button.bindBadge:SetScale(1)
-            button.chargeBadge:SetScale(1)
-            data.pairStyle,data.pairCharges=nil,nil
         end
         if data.chargesVisible~=showCharges then
             button.chargeBadge:SetShown(showCharges)
@@ -1542,6 +1596,9 @@ local function ShowEquipmentBadges(button,data,item,visible)
     end
 end
 local function BindCharges(button,data,item)
+    local style=data.textStyle
+    local custom=style.badges.charges
+    if custom and custom.enabled==false then data.shownCharges=nil;return end
     local charges=not item.empty and not item.held and item.charges or nil
     if charges==nil then data.shownCharges=nil;return end
     local equipment=item.classID==2 or item.classID==4
@@ -1550,39 +1607,80 @@ local function BindCharges(button,data,item)
         badge=Label(button,"",11)
         badge.gui2ColorKey=nil
         badge:SetWordWrap(false)
-        badge:SetTextColor(.68,.89,.92,1)
-        G:ApplyFontAppearance(badge,data.textStyle.bind)
+        B.Appearance:ApplyChargeText(badge,style)
         button.chargeBadge=badge
     end
-    if data.chargesOnEquipment~=equipment then
-        badge:ClearAllPoints()
-        if equipment then badge:SetPoint("BOTTOMRIGHT",button,"BOTTOMRIGHT",-2,1)
-        else badge:SetPoint("TOPLEFT",button,"TOPLEFT",1,-1) end
-        data.chargesOnEquipment=equipment
+    if data.chargesOnEquipment~=equipment or data.chargeStyle~=style then
+        if equipment then B.Badges:Place(badge,button,custom,"BOTTOMRIGHT",-2,1)
+        else B.Badges:Place(badge,button,custom,"TOPLEFT",1,-1) end
+        data.chargesOnEquipment,data.chargeStyle=equipment,style
     end
-    if data.shownCharges~=charges then
-        badge:SetText(string.format(B:T("item.charge_count"),charges))
-        data.shownCharges=charges
+    data.shownCharges=charges
+end
+local function WriteItemCount(button,data,count,showOne)
+    SetItemButtonCount(button,count)
+    if not button.Count then return end
+    if showOne then button.Count:SetText("1");button.Count:Show() end
+    B.Appearance:ApplyCountColor(button.Count,data.textStyle.badges.count)
+end
+local function ApplyCountVisibility(button,data,countWritten)
+    local count=button.Count
+    if not count then return end
+    local custom=data.textStyle.badges.count
+    if custom and custom.enabled==false then
+        if count:IsShown() then count:Hide() end
+        data.countHidden=true
+    elseif data.countHidden then
+        if not countWritten then WriteItemCount(button,data,data.count or 0,data.showOne) end
+        data.countHidden=nil
     end
 end
-local function ShowExperienceFoodBadge(button,item,visible)
-    local badge=button.experienceFoodBadge
-    local shown=visible and not item.empty and B.Classification.IsExperienceFood(item.itemID)
+local function ShowCellArt(button,key,art,style,shown,alpha)
+    local badge=button[key]
+    shown=not not shown and not (style and style.enabled==false)
     if shown and not badge and not A.InCombat() then
-        badge=G:CreateTexture(button,{atlas="bonus-objective-star",width=14,height=14,layer="OVERLAY",subLevel=2})
-        badge:SetPoint("TOPLEFT",button,"TOPLEFT",1,-1)
-        button.experienceFoodBadge=badge
+        badge=G:CreateTexture(button,art)
+        if alpha then badge:SetAlpha(alpha) end
+        button[key]=badge
+    end
+    if shown and badge and badge.ybagsStyle~=(style or art) then
+        local size=style and style.size or art.size
+        local anchor=art.anchor
+        badge:SetSize(size,size)
+        B.Badges:Place(badge,button,style,anchor[1],anchor[2],anchor[3])
+        local color=style and style.color
+        if color then badge:SetVertexColor(color.r,color.g,color.b,color.a) else badge:SetVertexColor(1,1,1,1) end
+        badge.ybagsStyle=style or art
     end
     if badge and badge:IsShown()~=shown then badge:SetShown(shown) end
+end
+local cellArt=B.Badges.CellArt
+local function ShowExtraBadges(button,data,item,visible)
+    local styles=data.textStyle.badges
+    if YUI.IsForever then
+        local shown=visible and not item.empty and B.Classification.IsExperienceFood(item.itemID)
+        if shown or button.experienceFoodBadge then
+            ShowCellArt(button,"experienceFoodBadge",cellArt.experienceFood,styles.experienceFood,shown)
+        end
+    end
+    if button.slotLock or data.locked then
+        ShowCellArt(button,"slotLock",cellArt.slotLock,styles.slotLock,data.locked,data.alpha)
+    end
 end
 function V:RefreshEquipmentText(button,data)
     local badge=self:ItemBadgeText(button,data.window,data,data.item,data.size or button:GetWidth())
     if data.badge~=badge then button.badge:SetText(badge);data.badge=badge end
-    ShowEquipmentBadges(button,data,data.item,data.alpha==1 and not data.item.held)
+    BindCharges(button,data,data.item)
+    ApplyBadgeColors(button,data,data.item)
+    ApplyCountVisibility(button,data)
+    B.Appearance:CellQuest(button,data.questVisual,data.textStyle.badges.quest)
+    local visible=data.alpha==1 and not data.item.held
+    ShowEquipmentBadges(button,data,data.item,visible)
+    ShowExtraBadges(button,data,data.item,visible)
 end
 function V:RefreshItemText()
     for button,data in pairs(self.buttonData) do
-        if data.item and button:IsShown() then
+        if data.item and data.window and data.window.open and button:IsShown() then
             self:RefreshEquipmentText(button,data)
             B.Appearance:ItemCooldownText(button)
         end
@@ -1626,18 +1724,18 @@ local function ShowSplitCount(button,data,count)
     local label=button.splitCountLabel
     if not label then
         label=Label(button,"",12)
-        label:SetPoint("BOTTOMRIGHT",button,"BOTTOMRIGHT",-2,1)
         label:SetWordWrap(false)
         button.splitCountLabel=label
     end
-    if data.splitCountStyle~=data.textStyle then
-        G:ApplyFontAppearance(label,data.textStyle.count)
-        data.splitCountStyle=data.textStyle
-    end
     if button.splitCount~=count then
         label:SetText(count)
-        label:SetShown(count>1)
         button.splitCount=count
+        local override=data.textStyle.badges.count
+        label:SetShown(count>1 and not (override and override.enabled==false))
+    end
+    if data.splitCountStyle~=data.textStyle then
+        B.Appearance:ApplySplitCountText(button,data.textStyle)
+        data.splitCountStyle=data.textStyle
     end
     button.Count:SetAlpha(0)
     label:SetAlpha(data.alpha or 1)
@@ -1776,9 +1874,12 @@ function V:Bind(button,w,node,item,hidden)
         button.splitCount=nil
         button.Count:SetAlpha(data.alpha or 1)
     end
-    if binding or restoreCount or data.count~=count or data.showOne~=showOne then
-        SetItemButtonCount(button,count)
-        if showOne and button.Count then button.Count:SetText("1");button.Count:Show() end
+    local slotSize=w.slotSize or B:GetConfig().slotSize
+    local resized=data.size~=slotSize and not A.InCombat()
+    local badge=self:ItemBadgeText(button,w,data,item,resized and slotSize or data.size or slotSize)
+    local countWritten=binding or restoreCount or data.count~=count or data.showOne~=showOne
+    if countWritten then
+        WriteItemCount(button,data,count,showOne)
         data.count,data.showOne=count,showOne;changed=true
     end
     if binding or data.quality~=item.quality then if SetItemButtonQuality then SetItemButtonQuality(button,item.quality) end;data.quality=item.quality;changed=true end
@@ -1793,20 +1894,14 @@ function V:Bind(button,w,node,item,hidden)
         A.UpdateButtonState(button,item)
         data.stateID,data.stateEmpty,data.stateNew,data.stateQuest=item.itemID,item.empty,item.new,item.quest
     end
-    local slotSize=w.slotSize or B:GetConfig().slotSize
-    local resized=data.size~=slotSize and not A.InCombat()
-    local badge=self:ItemBadgeText(button,w,data,item,resized and slotSize or data.size or slotSize)
     if projected and (button.splitCountLabel or not A.InCombat()) then ShowSplitCount(button,data,split.unseparated) end
     BindCharges(button,data,item)
     if data.badge~=badge then button.badge:SetText(badge);data.badge=badge;changed=true end
-    if data.badgeQuality~=item.quality then
-        local r,g,b=YUI.API.Item.GetQualityColor(item.quality)
-        r,g,b=S.SafeNumber(r) or 1,S.SafeNumber(g) or 1,S.SafeNumber(b) or 1
-        button.badge:SetTextColor(r,g,b,1);button.bindBadge:SetTextColor(r,g,b,1);data.badgeQuality=item.quality
-    end
+    ApplyBadgeColors(button,data,item)
+    ApplyCountVisibility(button,data,countWritten)
     local locked=w.liveBank~="guild" and w.kind~="guild" and not item.empty and HasItemMenu(w)
-        and B:GetConfig().locks[item.key] and "|T134237:10|t" or ""
-    if data.locked~=locked then button.slotLock:SetText(locked);data.locked=locked;changed=true end
+        and B:GetConfig().locks[item.key]==true
+    if data.locked~=locked then data.locked=locked;changed=true end
     if changed then B.Stats.writes=B.Stats.writes+1 end
     if data.x~=node.x or data.y~=node.y then
         button:ClearAllPoints();button:SetPoint("TOPLEFT",node.content or w.content,"TOPLEFT",node.x,-node.y)
@@ -1823,7 +1918,8 @@ function V:Bind(button,w,node,item,hidden)
         B.Appearance:CellAppearance(button,item.empty==true,item,tint)
     end
     local questVisual=item.questVisual and self.itemInputs[button] and not item.empty and not item.held and item.questVisual or nil
-    B.Appearance:CellQuest(button,questVisual)
+    data.questVisual=questVisual
+    B.Appearance:CellQuest(button,questVisual,data.textStyle.badges.quest)
     data.space,data.recipeTint=space,tint
     local match=item.empty or B.Classification:Matches(item,w.query)
     local dimmed=otherBag
@@ -1843,7 +1939,7 @@ function V:Bind(button,w,node,item,hidden)
     end
     local showBadges=match and not dimmed and not item.held
     ShowEquipmentBadges(button,data,item,showBadges)
-    if YUI.IsForever then ShowExperienceFoodBadge(button,item,showBadges) end
+    ShowExtraBadges(button,data,item,showBadges)
     if w.liveBank=="guild" then B.GuildInventory:PaintHighlight(w,button,item)
     elseif button.ybagsGuildLocate then B.GuildInventory:ReleaseHighlight(button) end
     if self.presetPreview then PaintPresetHighlight(self.presetPreview,w,button,not hidden and item) end
@@ -2035,6 +2131,7 @@ end
 local function PatchCombatLoot(view,w)
     local loot=w.combatLoot
     if not loot then return end
+    if not w.combatLootItems or B:GetConfig().showRecentItems==false then view:HideCombatLoot(w);return end
     local revision=B.Model.revision
     local scrolled=w.scroll:GetVerticalScroll()>0
     if loot.revision==revision and loot.query==w.query and loot.scrolled==scrolled then return end
@@ -2358,7 +2455,9 @@ function V:Paint(w,transferLayout)
             if nativeSlotLocks[button] then nativeSlotLocks[button]=nil end
         end
     end
-    if YUI.IsForever and w.id=="player" and w.effectiveLayout=="category" then PrepareCombatLoot(self,w,slotSize) end
+    if YUI.IsForever and w.id=="player" and w.effectiveLayout=="category" and B:GetConfig().showRecentItems~=false then
+        PrepareCombatLoot(self,w,slotSize)
+    end
     if w.combinedConfig then PrepareCombinedSlots(self,w) end
 end
 function V:MarkTransferSlot(w,bag,slot)
@@ -2377,7 +2476,14 @@ function V:MarkTransferWindow(updates,bag,occupiedDelta,topology,structural,chan
     -- Aggregate drop targets and changes to the available slots require a new projection.
     if topology then updates[w]="layout";return end
     if changedSlots and w.transferPhysical then
-        for _,slot in ipairs(changedSlots) do self:MarkTransferSlot(w,bag.id,slot) end
+        local junkSlots=structural and w.combinedJunkSlots
+        for _,slot in ipairs(changedSlots) do
+            local item=bag.slots[slot]
+            if junkSlots and (item~=nil and item.quality==0)~=(junkSlots[bag.id..":"..slot]==true) then
+                updates[w]="layout";return
+            end
+            self:MarkTransferSlot(w,bag.id,slot)
+        end
     end
     local category=YUI.IsForever and w.effectiveLayout=="category" and (w.liveBank=="bank" or w.id=="player")
     if not w.transferPhysical and not category then updates[w]="layout";return end
@@ -2447,7 +2553,7 @@ function V:PatchTransferWindows(updates)
     for w,change in pairs(updates) do
         local changes=w.transferChanges
         w.transferChanges=nil
-        if change=="layout" or A.InCombat() then self:Layout(w,false)
+        if change=="layout" or A.InCombat() then self:Layout(w,false,change=="layout" and w.combinedJunkSlots~=nil)
         elseif not (change=="category" and RefreshTransferCategory(self,w)) then
             if change=="capacity" or change=="category" then self:RenderCapacity(w) end
             if w.transferPhysical and changes then
@@ -2579,6 +2685,27 @@ function V:Refresh(structural,splitDisplay)
         elseif w.id=="player" and not w.prepared and not A.InCombat() then self:PreparePlayer()
         end
     end
+end
+function V:RefreshRecentLayout(show)
+    local keyring=self.windows.keyring
+    if not show and keyring and keyring.open then self:Patch(keyring) end
+    local player=self.windows.player
+    if not player then return end
+    if not show then player.removeRecentPositions=true end
+    local inCombat=A.InCombat()
+    if not inCombat then player.combatLootItems,player.combatLootNodes=nil,nil end
+    if not player.open then
+        if not inCombat then
+            player.prepared=false
+            self:PreparePlayer()
+        end
+        return
+    end
+    -- Carried sorting and progressive splitting finish their own layout changes.
+    local actions=B.Actions
+    local round=actions.sortRound
+    if round and not round.bank or actions.selection and actions.selection.progressiveGroups then return end
+    self:Layout(player,false)
 end
 function V:PreparePlayer()
     if not B.active or A.InCombat() then return false end

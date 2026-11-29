@@ -1091,6 +1091,11 @@ local function ImportLegacyProfileString(value, profileName)
         YUI:Print(LC["settings.profiles.deserialize_failed"])
         return false
     end
+    for _, key in ipairs({ "Components", "YBox" }) do
+        local store = profileData[key]
+        local trade = type(store) == "table" and store.TradeEnhancement_Config
+        if type(trade) == "table" then trade.merchantRestockRules = nil end
+    end
     local preparedProfileState
     local importedProfileState = IsModernProfilePrefix(profilePrefix)
         and tableData.schema == 2 and tableData.configSets or nil
@@ -1436,6 +1441,13 @@ local function Render(parent)
                     if S.ShowConfigTransferImport then
                         S:ShowConfigTransferImport({
                             profileName = currentProfileName,
+                            convertImportString = function(value)
+                                local bags = YUI.YBags
+                                if bags and bags.ConvertLegacyConfigString then
+                                    return bags:ConvertLegacyConfigString(value)
+                                end
+                                return value
+                            end,
                             isLegacyString = IsLegacyProfileString,
                             importLegacy = ImportLegacyProfileString,
                             profileExists = function(name)

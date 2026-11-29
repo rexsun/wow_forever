@@ -3294,10 +3294,14 @@ function GUI2.Form:CreateDropdown(parent, opts)
         return true
     end
 
+    local function MatchesOptionValue(option, value)
+        return option.value == value or (option.gui2FontAliases ~= nil and option.gui2FontAliases[value] == true)
+    end
+
     local function FindOption(value, resolvedOptions)
         for _, option in ipairs(resolvedOptions or ResolveOptions()) do
             local optionTable = NormalizeOption(option)
-            if optionTable.value == value then
+            if MatchesOptionValue(optionTable, value) then
                 return optionTable
             end
         end
@@ -3409,6 +3413,14 @@ function GUI2.Form:CreateDropdown(parent, opts)
         if self.arrow then GUI2:SetDropdownGlyphColor(self.arrow, self.gui2Disabled and "color.text.disabled" or "color.accent.primary") end
     end
 
+    function frame:SetMenuAppearance(appearance)
+        if self.gui2MenuAppearance == appearance then return end
+        if GUI2.DropdownFrame and GUI2.DropdownFrame.anchor == self then
+            GUI2:CloseDropdown(false)
+        end
+        self.gui2MenuAppearance = appearance
+    end
+
     frame:SetScript("OnMouseUp", function(self)
         if self.gui2Disabled then return end
         local resolvedOptions = ResolveOptions()
@@ -3431,7 +3443,8 @@ function GUI2.Form:CreateDropdown(parent, opts)
                 text = opt.text or tostring(opt.value),
                 description = opt.description,
                 value = opt.value,
-                checked = self.value == opt.value,
+                checked = MatchesOptionValue(opt, self.value),
+                disabled = opt.disabled,
                 render = opt.render,
                 onEnter = opt.onEnter,
                 onLeave = opt.onLeave,
@@ -3464,7 +3477,9 @@ function GUI2.Form:CreateDropdown(parent, opts)
         menuWidth = math_max(menuWidth, self:GetWidth())
         local searchable=opts.searchable
         if type(searchable)=='function' then searchable=searchable() end
-        GUI2:OpenDropdown(self, menuOptions, nil, self.value, menuWidth, searchable and {searchPlaceholder=opts.searchPlaceholder,emptyText=opts.searchEmptyText} or nil)
+        GUI2:OpenDropdown(self, menuOptions, nil, self.value, menuWidth,
+            searchable and { searchPlaceholder = opts.searchPlaceholder, emptyText = opts.searchEmptyText } or nil,
+            self.gui2MenuAppearance)
     end)
     frame:SetScript("OnEnter", function(self)
         if self.gui2Disabled then return end
@@ -3510,6 +3525,39 @@ local function ResolveLSMFontPath(value)
         if type(path) == "string" and path ~= "" then return path end
     end
     return GUI2:GetFont("font.family.body")
+end
+
+function GUI2.Form:FontPathsEqual(left, right)
+    return type(left) == "string" and left ~= ""
+        and type(right) == "string" and right ~= ""
+        and (left == right or left:gsub("/", "\\"):lower() == right:gsub("/", "\\"):lower())
+end
+
+local function MergeThemeDefaultFontOption(options)
+    local themeOption
+    for _, option in ipairs(options) do
+        if option.value == "__theme" then
+            themeOption = option
+            break
+        end
+    end
+    if not (themeOption and themeOption.fontPath) then return end
+
+    local defaultLabel = GetCoreText("font.builtin.default", "Default")
+    local mediaFonts = LSM and LSM.HashTable and LSM:HashTable("font") or {}
+    for index = #options, 1, -1 do
+        local option = options[index]
+        if option ~= themeOption and (option.value == "default" or option.text == defaultLabel) then
+            local defaultPath = option.fontPath or (option.value == "default"
+                and GUI2:GetFont("font.family.body") or mediaFonts[option.value])
+            if GUI2.Form:FontPathsEqual(themeOption.fontPath, defaultPath) then
+                themeOption.gui2FontAliases = themeOption.gui2FontAliases or {}
+                themeOption.gui2FontAliases[option.value] = true
+                table.remove(options, index)
+                themeOption.text = defaultLabel
+            end
+        end
+    end
 end
 
 local function BuildLSMFontOptions(opts)
@@ -3576,6 +3624,7 @@ local function BuildLSMFontOptions(opts)
     local append = opts.appendOptions
     if type(append) == "function" then append = append() end
     for _, option in ipairs(type(append) == "table" and append or {}) do AddOption(option, true) end
+    if seen.__theme then MergeThemeDefaultFontOption(options) end
     return options
 end
 

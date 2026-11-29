@@ -1,6 +1,21 @@
 -- Generated from Docs/Products/YUI_AuctionHelper/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("auction_helper", {
+-- YUI-Notes-Record: yah-135|mainline|84865f94b8f454e94108e54b43754fcbcb7cd97fbff54906fbe16805389ff1f4
+-- YUI-Notes-Record: yah-135|forever|0aa92621c3ea2a7f8f222460111c431165f17a21295cc3a70dc629eca5e14767
+    {
+        version = "yah-135",
+        date = "2026-11-29",
+        clients = { "Retail", "Forever" },
+        content = {
+            zhCN = {
+                "更新共享组件，兼容新版 YUI 和 Flare 动作条。",
+            },
+            enUS = {
+                "Updated shared components for compatibility with the new YUI and Flare releases.",
+            },
+        },
+    },
 -- YUI-Notes-Record: yah-134|mainline|4123d3450b1cdbb4ea0da8f7ea6f67f6c0c42e0e81c54bb58a00aaa2dca0a105
     {
         version = "yah-134",
@@ -174,24 +189,6 @@ CL:Register("auction_helper", {
                 "同步共享核心，保持与新版 YUI 系列插件的兼容。",
             },
             enUS = {
-                "Updated the shared core for compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: yah-125|mainline|a76aebc07e2efcc71532fd1facecfe956d322bd53cd03533ac1e9cdd1f553166
-    {
-        version = "yah-125",
-        date = "2026-10-23",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "新增物品加载与超时提示，修复物品信息未就绪时点击搜索无响应的问题。",
-                "修复多个插件共同加载时的界面初始化异常。",
-                "同步共享核心，保持与新版 YUI 系列插件的兼容。",
-            },
-            enUS = {
-                "Added item-loading and timeout feedback, fixing unresponsive searches when item information is unavailable.",
-                "Fixed UI initialization issues when loaded alongside other addons.",
                 "Updated the shared core for compatibility with newer YUI addons.",
             },
         },

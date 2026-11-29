@@ -24,6 +24,10 @@ if Client.classBars == true then
     YAB.SPECIAL_BAR_ORDER[#YAB.SPECIAL_BAR_ORDER + 1] = "classTools"
     if blessingBar then YAB.SPECIAL_BAR_ORDER[#YAB.SPECIAL_BAR_ORDER + 1] = blessingBar end
 end
+if Client.itemBars == true then
+    YAB.SPECIAL_BAR_ORDER[#YAB.SPECIAL_BAR_ORDER + 1] = "equipmentTools"
+    YAB.SPECIAL_BAR_ORDER[#YAB.SPECIAL_BAR_ORDER + 1] = "consumables"
+end
 YAB.SPECIAL_GROUP_ID = "specialActionsGroup"
 YAB.SPECIAL_GROUPING_MODE_INDEPENDENT = "independent"
 YAB.SPECIAL_GROUPING_MODE_ALL = "all"
@@ -291,8 +295,68 @@ if Client.questItems == true then
             showMacroNames = false, rangeMode = "none" },
     }
 end
+if Client.itemBars == true then
+    for _, id in ipairs({ "equipmentTools", "consumables" }) do
+        local consumables = id == "consumables"
+        SPECIAL_BAR_RULES[id] = {
+            buttonMode = "runtime",
+            capabilities = { enabled = true, visibility = true, size = true, spacing = true,
+                rows = true, alignment = true, flyoutDirection = true, skin = true, skinId = true,
+                skinOptions = true, iconZoom = true,
+                border = true, borderColor = true, background = true, backgroundColor = true,
+                shadow = true, shadowColor = true, cooldownFade = true, cooldownTextSize = true,
+                cooldownTextOffsetX = true, cooldownTextOffsetY = true, showCounts = true,
+                countSize = true, countOffsetX = true, countOffsetY = true, showHotkeys = true,
+                hotkeySize = true, hotkeyOffsetX = true, hotkeyOffsetY = true,
+                itemBarDisabled = true, redLimit = consumables, blueLimit = consumables,
+                rankOrder = consumables, preferredItems = consumables,
+                showExperienceFoodBadge = consumables and Client.id == "forever",
+                keepVisibleOnCooldown = true, keepVisibleInInstance = true },
+            snapshotOverrides = { hideEmptySlots = false, showMacroNames = false, rangeMode = "none" },
+        }
+    end
+end
 YAB.SpecialBars = SpecialBars
 SpecialBars.rules = SPECIAL_BAR_RULES
+SpecialBars.itemBarKeys = {
+    equipmentTools = { "trinket1", "trinket2", "set" },
+    consumables = { "red", "blue", "food", "potion", "elixir", "flask" },
+}
+
+function SpecialBars:IsItemBar(barId)
+    return self.itemBarKeys[barId] ~= nil
+end
+
+function SpecialBars:IsItemBarButtonKey(barId, key)
+    local keys = self.itemBarKeys[barId]
+    if not keys then return false end
+    for _, buttonKey in ipairs(keys) do
+        if key == buttonKey then return true end
+    end
+    return false
+end
+
+function SpecialBars:GetItemBarCategoryCount(config, key)
+    local disabled = config and config.itemBarDisabled
+    if key == "set" then return type(disabled) == "table" and disabled.set == false and 1 or 0 end
+    if type(disabled) == "table" and disabled[key] == true then return 0 end
+    if key == "red" then return YAB:NormalizeItemBarLimit(config and config.redLimit) end
+    if key == "blue" then return YAB:NormalizeItemBarLimit(config and config.blueLimit) end
+    return 1
+end
+
+function SpecialBars:IsConsumablePreference(key, itemID)
+    return (key == "red2" or key == "blue2" or self:IsItemBarButtonKey("consumables", key))
+        and type(itemID) == "number" and itemID >= 1 and itemID <= 2147483647 and itemID % 1 == 0
+end
+
+function YAB:NormalizeItemBarFlyoutDirection(value)
+    return SPECIAL_GROUP_GROWTH_DIRECTIONS[value] and value or "auto"
+end
+
+function YAB:NormalizeItemBarLimit(value)
+    return tonumber(value) == 2 and 2 or 1
+end
 
 local function ClampSpecialButtonCount(value, minimum, maximum, fallback)
     local count = math.floor(tonumber(value) or tonumber(fallback) or minimum or 1)
@@ -349,6 +413,10 @@ end
 function SpecialBars:GetRuntimeButtonCount(barId, config, snapshot)
     local rule = SPECIAL_BAR_RULES[barId]
     if not rule then return nil end
+    if self:IsItemBar(barId) then
+        local itemBars = YAB.ItemBars
+        return itemBars and itemBars.GetRuntimeButtonCount and itemBars:GetRuntimeButtonCount(barId) or 0
+    end
     if barId == "aspects" or barId == "totems" or (YAB.ClassTools and YAB.ClassTools:IsClassBar(barId)) then
         local record = YAB.BarManager and YAB.BarManager.bars[barId]
         local keys = YAB.ClassTools and YAB.ClassTools.buttonKeys[barId]
@@ -391,6 +459,9 @@ end
 function SpecialBars:GetEditModeButtonCount(barId, config, snapshot)
     local rule = SPECIAL_BAR_RULES[barId]
     if not rule then return nil end
+    if self:IsItemBar(barId) then
+        return self:GetPreviewButtonCount(barId, config, snapshot)
+    end
     if barId == "pet" then
         return rule.maxButtons or rule.defaultButtons or 10
     end
@@ -406,10 +477,27 @@ local function ApplySnapshotOverrides(snapshot, overrides)
     end
 end
 
+local function ApplyBuiltinText(barId, snapshot)
+    if YAB.TextStyle then YAB.TextStyle:ApplySpecialBarBuiltins(barId, snapshot) end
+    return snapshot
+end
+
 function SpecialBars:NormalizeConfigSnapshot(barId, snapshot, config)
     if type(snapshot) ~= "table" then return snapshot end
     local rule = SPECIAL_BAR_RULES[barId]
-    if not rule then return snapshot end
+    if not rule then return ApplyBuiltinText(barId, snapshot) end
+
+    if self:IsItemBar(barId) then
+        ApplySnapshotOverrides(snapshot, rule.snapshotOverrides)
+        snapshot.buttons = math.max(self:GetRuntimeButtonCount(barId, config, snapshot), 1)
+        snapshot.rows = ClampSpecialButtonCount(config and config.rows or snapshot.rows, 1, 12, 1)
+        snapshot.flyoutDirection = YAB:NormalizeItemBarFlyoutDirection(config and config.flyoutDirection)
+        if barId == "consumables" then
+            snapshot.redLimit = YAB:NormalizeItemBarLimit(config and config.redLimit)
+            snapshot.blueLimit = YAB:NormalizeItemBarLimit(config and config.blueLimit)
+        end
+        return ApplyBuiltinText(barId, snapshot)
+    end
 
     if barId == "pet" or rule.fixedButtons or Client.deterministicSpecialBars == true then
         local buttonCount = barId == "stance" and Client.ownedStanceButtons == true
@@ -440,7 +528,7 @@ function SpecialBars:NormalizeConfigSnapshot(barId, snapshot, config)
         end
         snapshot.rows = ClampSpecialButtonCount(rowValue, 1, snapshot.buttons, 1)
     end
-    return snapshot
+    return ApplyBuiltinText(barId, snapshot)
 end
 
 function SpecialBars:GetPreviewButtonCount(barId, config, snapshot)
@@ -452,6 +540,16 @@ function SpecialBars:GetPreviewButtonCount(barId, config, snapshot)
     config = config or {}
     local rule = SPECIAL_BAR_RULES[barId]
     if not rule then return nil end
+    if self:IsItemBar(barId) then
+        local itemBars = YAB.ItemBars
+        local count = itemBars and itemBars.GetPreviewButtonCount and itemBars:GetPreviewButtonCount(barId, config)
+        if count ~= nil then return count end
+        local total = 0
+        for _, key in ipairs(self.itemBarKeys[barId]) do
+            total = total + self:GetItemBarCategoryCount(config, key)
+        end
+        return total
+    end
     if barId == "pet" then
         return self:GetRuntimeButtonCount(barId, config, snapshot)
     end
@@ -1040,6 +1138,34 @@ if Client.questItems == true then
         rangeMode = "none", layout = { point = "BOTTOM", relativePoint = "BOTTOM", x = 0, y = 200 } })
     YAB.Defaults.specialBars.questItems = config
 end
+if Client.itemBars == true then
+    for _, id in ipairs({ "equipmentTools", "consumables" }) do
+        local config = CopyValue(YAB.Defaults.specialBars.zoneAbility)
+        local consumables = id == "consumables"
+        ApplyOverrides(config, {
+            enabled = false,
+            label = consumables and "消耗品" or "饰品与装备管理",
+            size = YAB.Defaults.appearance.buttonSize,
+            flyoutDirection = "auto",
+            keepVisibleOnCooldown = true,
+            keepVisibleInInstance = true,
+            skin = "roundedSquare",
+            showMacroNames = false,
+            rangeMode = "none",
+            layout = { point = "BOTTOM", relativePoint = "BOTTOM", x = 0, y = consumables and 148 or 108 },
+        })
+        config.buttons = nil
+        config.itemBarDisabled = consumables and {} or { set = true }
+        if consumables then
+            config.redLimit = 1
+            config.blueLimit = 1
+            config.rankOrder = {}
+            config.preferredItems = {}
+            if Client.id == "forever" then config.showExperienceFoodBadge = true end
+        end
+        YAB.Defaults.specialBars[id] = config
+    end
+end
 
 local BUTTON_APPEARANCE_DEFAULTS = {
     shadow = true,
@@ -1231,6 +1357,38 @@ function YAB:MergeDefaults(db)
     if self.ClassTools then self.ClassTools:InitializeDB(db) end
     if self.MageTools then self.MageTools:InitializeDB(db) end
     FillDefaults(db, self.Defaults)
+    if Client.itemBars == true then
+        for _, id in ipairs({ "equipmentTools", "consumables" }) do
+            local config = db.specialBars[id]
+            if type(config) ~= "table" then
+                config = CopyValue(self.Defaults.specialBars[id])
+                db.specialBars[id] = config
+            end
+            config.flyoutDirection = self:NormalizeItemBarFlyoutDirection(config.flyoutDirection)
+            config.keepVisibleOnCooldown = config.keepVisibleOnCooldown ~= false
+            config.keepVisibleInInstance = config.keepVisibleInInstance ~= false
+            if type(config.itemBarDisabled) ~= "table" then config.itemBarDisabled = {} end
+            for key, value in pairs(config.itemBarDisabled) do
+                if (value ~= true and (key ~= "set" or value ~= false)) or not SpecialBars:IsItemBarButtonKey(id, key) then
+                    config.itemBarDisabled[key] = nil
+                end
+            end
+            if id == "equipmentTools" and config.itemBarDisabled.set == nil then config.itemBarDisabled.set = true end
+            if id == "consumables" then
+                config.redLimit = self:NormalizeItemBarLimit(config.redLimit)
+                config.blueLimit = self:NormalizeItemBarLimit(config.blueLimit)
+                if Client.id == "forever" and type(config.showExperienceFoodBadge) ~= "boolean" then
+                    config.showExperienceFoodBadge = true
+                end
+                if type(config.rankOrder) ~= "table" then config.rankOrder = {} end
+                if type(config.preferredItems) ~= "table" then config.preferredItems = {} end
+                for key, itemID in pairs(config.preferredItems) do
+                    if not SpecialBars:IsConsumablePreference(key, itemID) then config.preferredItems[key] = nil end
+                end
+            end
+        end
+        if self.ConfigSets and self.ConfigSets.NormalizeItemBarProfile then self.ConfigSets:NormalizeItemBarProfile(db, true) end
+    end
     if self.ClassTools then self.ClassTools:Invalidate() end
     if YUI.Visibility then
         for _, config in pairs(db.bars or {}) do UpgradeVisibilityConfig(config) end

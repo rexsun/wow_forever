@@ -2316,7 +2316,7 @@ local function OpenChangelogModule()
     end
 end
 
-local function ApplySolidHeaderButton(button, surfaceKey, borderKey, hoverSurfaceKey, pressedSurfaceKey)
+function S:ApplySolidHeaderButton(button, surfaceKey, borderKey, hoverSurfaceKey, pressedSurfaceKey)
     if not button then return end
 
     local function Paint(frame, hovered, pressed)
@@ -2376,7 +2376,7 @@ RefreshEditModeButton = function()
     elseif button.SetState then
         button:SetState(editing and "selected" or "normal")
     end
-    ApplySolidHeaderButton(
+    S:ApplySolidHeaderButton(
         button,
         "color.interaction.primary",
         "color.border.accent",
@@ -2390,7 +2390,7 @@ local function RefreshYHUDDesignerButton()
     if not button then return end
     if IsYHUDDesignerAvailable() then
         button:Show()
-        ApplySolidHeaderButton(
+        S:ApplySolidHeaderButton(
             button,
             "color.badge.orange",
             "color.badge.orange",
@@ -2402,9 +2402,37 @@ local function RefreshYHUDDesignerButton()
     end
 end
 
+function S:IsActionBarKeybindAvailable()
+    local actionBar = YUI.YActionBar
+    return actionBar ~= nil
+        and actionBar.KeybindMode ~= nil
+        and type(actionBar.EnterBindMode) == "function"
+        and type(actionBar.IsEnabled) == "function"
+        and actionBar:IsEnabled() == true
+        and actionBar.runtimeBlocked ~= true
+        and actionBar.BarManager ~= nil
+        and actionBar.BarManager.runtimeActive == true
+end
+
+local function RefreshActionBarKeybindButton()
+    local button = Elements.actionBarKeybindBtn
+    if not button then return end
+
+    local available = S:IsActionBarKeybindAvailable()
+    local changed = button:IsShown() ~= available
+    if available then
+        local neighbor = Elements.monitorDesignBtn:IsShown() and Elements.monitorDesignBtn or Elements.editModeBtn
+        button:ClearAllPoints()
+        button:SetPoint("RIGHT", neighbor, "LEFT", -8, 0)
+    end
+    button:SetShown(available)
+    if changed and S.Search then S.Search:Invalidate() end
+end
+
 RefreshHeaderActions = function()
     RefreshEditModeButton()
     RefreshYHUDDesignerButton()
+    RefreshActionBarKeybindButton()
 end
 
 function S:RefreshEditModeButton()
@@ -2689,10 +2717,11 @@ function S:CreateMainFrame()
     closeBtn:SetPoint("RIGHT", -10, 0)
     closeBtn:SetFrameLevel(header:GetFrameLevel() + 10)
 
+    local headerActionWidth = 100
     local editModeBtn = GUI2.Form:CreateButton(header, {
         text = LC["settings.edit_mode.short"],
-        tooltip = LC["settings.edit_mode"],
-        width = 112,
+        tooltip = LC["settings.edit_mode.tooltip"],
+        width = headerActionWidth,
         height = 26,
         tone = "accent",
         onClick = function()
@@ -2711,7 +2740,7 @@ function S:CreateMainFrame()
     })
     editModeBtn:SetPoint("RIGHT", closeBtn, "LEFT", -8, 0)
     editModeBtn:SetFrameLevel(header:GetFrameLevel() + 10)
-    ApplySolidHeaderButton(
+    S:ApplySolidHeaderButton(
         editModeBtn,
         "color.interaction.primary",
         "color.border.accent",
@@ -2722,8 +2751,8 @@ function S:CreateMainFrame()
 
     local monitorDesignBtn = GUI2.Form:CreateButton(header, {
         text = LC["settings.monitor_design.short"],
-        tooltip = LC["settings.monitor_design"],
-        width = 112,
+        tooltip = LC["settings.monitor_design.tooltip"],
+        width = headerActionWidth,
         height = 26,
         tone = "warning",
         onClick = function()
@@ -2736,7 +2765,7 @@ function S:CreateMainFrame()
     })
     monitorDesignBtn:SetPoint("RIGHT", editModeBtn, "LEFT", -8, 0)
     monitorDesignBtn:SetFrameLevel(header:GetFrameLevel() + 10)
-    ApplySolidHeaderButton(
+    S:ApplySolidHeaderButton(
         monitorDesignBtn,
         "color.badge.orange",
         "color.badge.orange",
@@ -2744,6 +2773,34 @@ function S:CreateMainFrame()
         "color.badge.orange.pressed"
     )
     Elements.monitorDesignBtn = monitorDesignBtn
+
+    local keybindBtn = GUI2.Form:CreateButton(header, {
+        text = YUI.Locale:Resolve("YActionBar", "settings.keybind"),
+        tooltip = YUI.Locale:Resolve("YActionBar", "settings.keybind.tooltip"),
+        width = headerActionWidth,
+        height = 26,
+        tone = "success",
+        onClick = function()
+            if S:IsActionBarKeybindAvailable() then
+                YUI.YActionBar:EnterBindMode("settings_header")
+            else
+                RefreshActionBarKeybindButton()
+            end
+        end,
+    })
+    local keybindLabel = keybindBtn:GetFontString()
+    local measureLabel = keybindLabel.GetUnboundedStringWidth or keybindLabel.GetStringWidth
+    keybindBtn:SetWidth(math.max(headerActionWidth, math.ceil(measureLabel(keybindLabel) or 0) + 16))
+    keybindBtn:SetFrameLevel(header:GetFrameLevel() + 10)
+    keybindBtn:Hide()
+    S:ApplySolidHeaderButton(
+        keybindBtn,
+        "color.badge.green",
+        "color.badge.green",
+        "color.badge.green.hover",
+        "color.badge.green.pressed"
+    )
+    Elements.actionBarKeybindBtn = keybindBtn
     RefreshHeaderActions()
     
     -- 分割线
@@ -5367,8 +5424,12 @@ if YUI.Event and YUI.Event.On then
     YUI.Event:On("UI_SCALE_CHANGED", RefreshScreenScale, S, { moduleId = "settings.core" })
     YUI.Event:On("DISPLAY_SIZE_CHANGED", RefreshScreenScale, S, { moduleId = "settings.core" })
     YUI.Event:On("YUI_EXTERNAL_STATE_CHANGED", function()
+        RefreshHeaderActions()
         S:RefreshSelectedModule()
-    end, S, { moduleId = "settings.core", traceName = "Settings:ExternalStateChanged" })
+    end, S, { moduleId = "settings.core", priority = -1, traceName = "Settings:ExternalStateChanged" })
+    YUI.Event:On("YUI_CONFIG_SET_PROVIDER_READY", function(productId)
+        if productId == "yactionbar" then RefreshActionBarKeybindButton() end
+    end, S, { moduleId = "settings.core" })
     YUI.Event:On("YUI_LAYOUT_EDIT_MODE_OPENED", RefreshEditModeButton, S, { moduleId = "settings.core" })
     YUI.Event:On("YUI_LAYOUT_EDIT_MODE_CLOSED", RefreshEditModeButton, S, { moduleId = "settings.core" })
     YUI.Event:On("PLAYER_REGEN_DISABLED", function()

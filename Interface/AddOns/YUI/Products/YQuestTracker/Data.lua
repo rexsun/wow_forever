@@ -1,0 +1,629 @@
+local YUI = _G.YUI
+local P = YUI and YUI.YQuestTracker
+if not P then return end
+local Data = {}
+P.Data = Data
+local EMPTY = {}
+
+local security = YUI.API and YUI.API.Security
+local isSecret = security and security.IsSecretValue or _G.issecretvalue
+local canAccessTable = security and security.CanAccessTable or _G.canaccesstable
+
+local function Public(value)
+    if not isSecret or not isSecret(value) then return value end
+end
+
+local function Read(fn, ...)
+    if type(fn) ~= "function" then return end
+    local ok, a, b, c = pcall(fn, ...)
+    if not ok then return end
+    if isSecret and (isSecret(a) or isSecret(b) or isSecret(c)) then
+        return Public(a), Public(b), Public(c), false
+    end
+    return a, b, c, true
+end
+
+local function IsTable(value)
+    return type(Public(value)) == "table" and (not canAccessTable or canAccessTable(value) ~= false)
+end
+
+local function Text(value)
+    if type(value) == "string" and value ~= "" then return value end
+end
+
+local function Number(value)
+    if type(value) == "number" and value >= 0 and value < math.huge then return value end
+end
+
+local function Integer(value)
+    if Number(value) and value == math.floor(value) then return value end
+end
+
+local function ID(value)
+    if Integer(value) and value > 0 then return value end
+end
+
+local function Boolean(value)
+    if type(value) == "boolean" then return value end
+end
+
+local function ReadQuestXP(questID)
+    return Integer(Read(_G.GetQuestLogRewardXP, questID))
+end
+
+local function ReadLevelXP()
+    local isAtCap = GameRulesUtil and GameRulesUtil.IsPlayerAtEffectiveMaxLevel
+    if isAtCap and Read(isAtCap) ~= false then return end
+    return ID(Read(_G.UnitXPMax, "player"))
+end
+
+local function SumQuestXP(rows, area, cache)
+    local completed, pending = 0, 0
+    local isLocal = P.Model.IsProgressLocal
+    for _, quest in ipairs(rows) do
+        if not area or isLocal(area, quest) then
+            local xp = cache and cache[quest.id]
+            if xp == nil then
+                xp = ReadQuestXP(quest.id)
+                if cache then cache[quest.id] = xp or false end
+            end
+            if not xp then return end
+            if quest.ready then completed = completed + xp else pending = pending + xp end
+        end
+    end
+    return completed, pending
+end
+
+function Data:ReadProgressXP(snapshot, areaOnly)
+    local levelXP = ReadLevelXP()
+    if not levelXP then return end
+    local completed, pending = SumQuestXP(snapshot.entries, areaOnly and snapshot)
+    if completed then return completed, pending, levelXP end
+end
+
+local function SumGroupXP(group, cache)
+    local completed, pending = SumQuestXP(group.rows or EMPTY, nil, cache)
+    if not completed then return end
+    for _, child in ipairs(group.subgroups or EMPTY) do
+        local childCompleted, childPending = SumGroupXP(child, cache)
+        if not childCompleted then return end
+        completed, pending = completed + childCompleted, pending + childPending
+    end
+    return completed, pending
+end
+
+function Data:ReadGroupXP(group, cache)
+    if cache.levelXP == nil then cache.levelXP = ReadLevelXP() or false end
+    if not cache.levelXP then return end
+    local completed, pending = SumGroupXP(group, cache)
+    if completed then return completed, pending, cache.levelXP end
+end
+
+function Data:ReadQuestText(questID)
+    local log = _G.C_QuestLog
+    if not log or not ID(Public(questID)) then return end
+    local index = ID(Read(log.GetLogIndexForQuestID, questID))
+    if not index or Read(log.GetQuestIDForLogIndex, index) ~= questID then return end
+    local description, summary = Read(_G.GetQuestLogQuestText, index)
+    return Text(description), Text(summary)
+end
+
+local function ReadEndpointNames(questID, endpoint, npcName)
+    local locations = Read(endpoint, questID)
+    local ids = IsTable(locations) and locations[1]
+    if not IsTable(ids) or #ids == 0 then return end
+    local names, seen = {}, {}
+    for index = 1, #ids do
+        local id = ID(Public(ids[index]))
+        local name = id and Text(Read(npcName, id))
+        if name and not seen[name] then
+            seen[name] = true
+            names[#names + 1] = name
+        end
+    end
+    if #names > 0 then return table.concat(names, ", ") end
+end
+
+function Data:ReadQuestNPCs(questID)
+    local provider = _G.LibQuestieDB
+    if not IsTable(provider) or Read(Public(provider.RequireContract), 1) ~= true then return end
+    local quest, npc = provider.Quest, provider.Npc
+    if not IsTable(quest) or not IsTable(npc) then return end
+    local npcName = Public(npc.name)
+    if type(npcName) ~= "function" then return end
+    return ReadEndpointNames(questID, Public(quest.startedBy), npcName), ReadEndpointNames(questID, Public(quest.finishedBy), npcName)
+end
+
+local function AddItemRewards(rewards, questID, countFunction, itemFunction, choice)
+    if type(itemFunction) ~= "function" then return end
+    local count = Integer(Read(countFunction, questID)) or 0
+    for index = 1, count do
+        local ok, name, texture, quantity, quality, _, itemID = pcall(itemFunction, index, questID)
+        name = ok and Text(Public(name))
+        if name then
+            quantity = Integer(Public(quantity))
+            texture = Public(texture)
+            rewards[#rewards + 1] = {
+                text = name, icon = ID(texture) or Text(texture),
+                quantity = quantity and quantity > 1 and quantity or nil,
+                quality = Integer(Public(quality)), choice = choice,
+                questID = questID, rewardIndex = index, itemID = ID(Public(itemID)),
+            }
+        end
+    end
+end
+
+function Data:ReadQuestRewards(questID)
+    local log = C_QuestLog
+    if not log or not ID(Public(questID)) or Read(log.IsOnQuest, questID) ~= true then return end
+
+    local rewards = {}
+    local xp = ReadQuestXP(questID)
+    if xp and xp > 0 then
+        local maxXP = ReadLevelXP()
+        rewards[1] = {
+            xp = xp, percent = maxXP and xp / maxXP * 100 or nil, icon = "Interface\\Icons\\XP_Icon",
+        }
+    end
+    local money = Integer(Read(GetQuestLogRewardMoney, questID))
+    if money and money > 0 then
+        local coinText = Text(Read(C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString, money, 12))
+            or Text(Read(GetCoinTextureString, money, 12)) or Text(Read(GetMoneyString, money))
+        if coinText then
+            rewards[#rewards + 1] = { text = coinText, icon = "Interface\\Icons\\INV_Misc_Coin_02", money = true }
+        end
+    end
+    AddItemRewards(rewards, questID, GetNumQuestLogRewards, GetQuestLogRewardInfo)
+    local currencies = Read(log.GetQuestRewardCurrencies, questID)
+    if IsTable(currencies) then
+        for index = 1, #currencies do
+            local currency = currencies[index]
+            if IsTable(currency) then
+                local name = Text(Public(currency.name))
+                local amount = Integer(Public(currency.totalRewardAmount))
+                if name and amount and amount > 0 then
+                    local texture = Public(currency.texture)
+                    rewards[#rewards + 1] = { text = ("%s ×%d"):format(name, amount), icon = ID(texture) or Text(texture) }
+                end
+            end
+        end
+    end
+    AddItemRewards(rewards, questID, GetNumQuestLogChoices, GetQuestLogChoiceInfo, true)
+    return rewards
+end
+
+function Data:FormatRewardXPPercent(percent)
+    return percent and (" |cff80caff(%.1f%%)|r"):format(percent) or ""
+end
+
+function Data:AddRewardTooltip(tooltip, questID)
+    local rewards = self:ReadQuestRewards(questID)
+    if not rewards or #rewards == 0 then return false end
+    tooltip:AddLine(" ")
+    tooltip:AddLine(P:T("reward.title"), 0.36, 1, 0.46)
+    local itemAPI = YUI.API and YUI.API.Item
+    local choices
+    for _, reward in ipairs(rewards) do
+        if reward.choice and not choices then
+            tooltip:AddLine(P:T("reward.choice"), 183/255, 188/255, 196/255)
+            choices = true
+        end
+        local value, r, g, b = reward.text
+        if reward.xp then
+            value = ("|cffcd90ff%d|r"):format(reward.xp) .. self:FormatRewardXPPercent(reward.percent)
+        elseif reward.quantity then
+            value = ("%s |cffffffff×%d|r"):format(value, reward.quantity)
+        end
+        if reward.quality and itemAPI then r, g, b = Read(itemAPI.GetQualityColor, reward.quality) end
+        tooltip:AddLine(YUI.GUI2.Tooltip:IconText(value, reward.icon, 18), r or 1, g or 1, b or 1, true)
+    end
+    return true
+end
+
+local function HasPoint(x, y)
+    return Number(x) and Number(y) and x <= 1 and y <= 1 and (x ~= 0 or y ~= 0)
+end
+
+local function GetMap(context, mapID)
+    mapID = ID(mapID)
+    if not mapID then return end
+    local cached = context.maps[mapID]
+    if cached ~= nil then return cached or nil end
+
+    local info = Read(context.map.GetMapInfo, mapID)
+    if IsTable(info) and Public(info.mapID) == mapID then
+        local name = Text(Public(info.name))
+        local mapType = Integer(Public(info.mapType))
+        if name and mapType then
+            cached = { id = mapID, name = name, kind = mapType, parent = ID(Public(info.parentMapID)) }
+        end
+    end
+    context.maps[mapID] = cached or false
+    return cached
+end
+
+-- UIMapType from 1.60.1.71139. Keep the leaf map for map opening and
+-- compare its nearest zone for grouping. A standalone dungeon can be its own region.
+local ZONE, DUNGEON = 3, 4
+
+local function GetRegion(context, map)
+    local instance
+    local parent = map
+    for _ = 1, 16 do
+        if not parent or parent.kind < ZONE then break end
+        if parent.kind == ZONE then return parent, instance end
+        if parent.kind == DUNGEON then instance = parent end
+        parent = GetMap(context, parent.parent)
+    end
+    return instance, instance
+end
+
+local function GetMapPOIs(context, map)
+    if not map then return end
+    local cached = context.pois[map.id]
+    if cached then return cached end
+    cached = {}
+    context.pois[map.id] = cached
+
+    local pois = Read(context.log.GetQuestsOnMap, map.id)
+    if not IsTable(pois) then return cached end
+    for i = 1, #pois do
+        local poi = pois[i]
+        if IsTable(poi) and Public(poi.isQuestStart) == false and Public(poi.isMapIndicatorQuest) ~= true then
+            local x, y = Public(poi.x), Public(poi.y)
+            local id = HasPoint(x, y) and ID(Public(poi.questID))
+            local location = id and GetMap(context, Public(poi.mapID))
+            if location then
+                local old = cached[id]
+                if not old or (old.location.kind <= ZONE and location.kind > old.location.kind) then
+                    -- POI coordinates belong to the queried map. The location map can be a child.
+                    cached[id] = { location = location, mapID = map.id, x = x, y = y }
+                end
+            end
+        end
+    end
+    return cached
+end
+
+local function GetQuestPOI(context, map, id)
+    local pois = GetMapPOIs(context, map)
+    return pois and pois[id]
+end
+
+local function QuestLocation(context, id, ready, failed)
+    if id == 1948 and not ready and not failed then
+        -- Items of Power: the bramble is made at the Circle of Outer Binding.
+        local item = YUI.API and YUI.API.Item
+        if Read(item and item.GetCount, 7272, false, false, false, false) == 0 then
+            local arathi = GetMap(context, 1417)
+            if arathi then return arathi, { mapID = arathi.id, x = 0.520, y = 0.508 } end
+        end
+    end
+    if not ready then
+        local mapID, x, y = Read(context.log.GetNextWaypoint, id)
+        local waypoint = HasPoint(x, y) and GetMap(context, mapID)
+        if waypoint then return waypoint, { mapID = waypoint.id, x = x, y = y } end
+    end
+
+    -- The native quest details use ignoreWaypoints to show the destination.
+    -- A map alone is useful for opening the log, but does not establish a point.
+    local destination = GetMap(context, Read(_G.GetQuestUiMapID, id, true))
+    if destination and not ready then
+        local x, y = Read(context.log.GetNextWaypointForMap, id, destination.id)
+        if HasPoint(x, y) then return destination, { mapID = destination.id, x = x, y = y } end
+    end
+    local poi = GetQuestPOI(context, destination, id)
+    if poi then return poi.location, poi end
+    local destinationRegion = GetRegion(context, destination)
+    if ready and destinationRegion then
+        if destination ~= destinationRegion then
+            poi = GetQuestPOI(context, destinationRegion, id)
+            if poi and GetRegion(context, poi.location) == destinationRegion then return poi.location, poi end
+        end
+        if context.region == destinationRegion and context.playerMap ~= destination and context.playerMap ~= destinationRegion then
+            poi = GetQuestPOI(context, context.playerMap, id)
+            if poi and GetRegion(context, poi.location) == destinationRegion then return poi.location, poi end
+        end
+        return destination
+    end
+
+    poi = GetQuestPOI(context, context.playerMap, id)
+    if not poi and context.region ~= context.playerMap then
+        poi = GetQuestPOI(context, context.region, id)
+    end
+    if poi then return poi.location, poi end
+    if destinationRegion then return destination end
+
+    if not ready then
+        local taskMap = GetMap(context, Read(context.task.GetQuestZoneID, id))
+        poi = GetQuestPOI(context, taskMap, id)
+        if poi then return poi.location, poi end
+        if GetRegion(context, taskMap) then return taskMap end
+        return destination or taskMap
+    end
+    return destination
+end
+
+local function ReadObjectives(log, id)
+    local objectives = {}
+    local list = Read(log.GetQuestObjectives, id)
+    if IsTable(list) then
+        for i = 1, #list do
+            local objective = list[i]
+            if IsTable(objective) then
+                local text = Text(Public(objective.text))
+                local finished = Boolean(Public(objective.finished))
+                if text and finished ~= nil then
+                    objectives[#objectives + 1] = { text = text, finished = finished }
+                end
+            end
+        end
+    end
+    return objectives
+end
+
+local function ReadItem(index, ready)
+    local read = _G.GetQuestLogSpecialItemInfo
+    if type(read) ~= "function" then return end
+    local ok, link, icon, charges, showWhenComplete = pcall(read, index)
+    if not ok or (isSecret and isSecret(link)) then return end
+    showWhenComplete = Public(showWhenComplete) == true
+    if ready and not showWhenComplete then return end
+    link = Text(link)
+    local id = link and ID(tonumber(link:match("^item:(%d+)") or link:match("|Hitem:(%d+)")))
+
+    icon = Public(icon)
+    icon = ID(icon) or Text(icon)
+    if not icon and id then
+        local item = YUI.API and YUI.API.Item
+        local texture = Read(item and item.GetIcon, id)
+        icon = ID(texture) or Text(texture)
+    end
+    if icon then
+        return { id = id, link = link, icon = icon, charges = Integer(Public(charges)), index = index,
+            showWhenComplete = showWhenComplete }
+    end
+end
+
+-- QuestTag includes separate dungeon, heroic and raid values on this build.
+local dungeonTags = { [62] = true, [81] = true, [85] = true, [88] = true, [89] = true }
+
+local function ReadRow(context, info, id, index, header)
+    local log = context.log
+    local title = Text(Public(info.title)) or Text(Read(log.GetTitleForQuestID, id))
+    local ready, _, _, readyRead = Read(log.ReadyForTurnIn, id)
+    local failed = Boolean(Read(log.IsFailed, id))
+    local watch, _, _, watchRead = Read(log.GetQuestWatchType, id)
+    if not title or not readyRead or failed == nil or not watchRead then return end
+    if (ready ~= nil and type(ready) ~= "boolean") or (watch ~= nil and Integer(watch) == nil) then return end
+    ready = ready == true and not failed
+
+    local tag = Read(log.GetQuestTagInfo, id)
+    local tagID = IsTable(tag) and Integer(Public(tag.tagID))
+    local dungeon = dungeonTags[tagID] == true
+    local elite = Boolean(Read(log.IsEliteQuest, id))
+    if elite == nil then elite = tagID == 1 or (IsTable(tag) and Public(tag.isElite) == true) end
+
+    local map, waypoint = QuestLocation(context, id, ready, failed)
+    if failed then waypoint = nil end
+    local area, instance = GetRegion(context, map)
+    local fromLog = not area and header and header == context.regionName
+    local objectiveAreaId, objectiveAreaName
+    local previous = ready and not dungeon and context.previousQuests and context.previousQuests[id]
+    if previous and not previous.failed then
+        if previous.ready then
+            objectiveAreaId, objectiveAreaName = previous.objectiveAreaId, previous.objectiveAreaName
+        else
+            objectiveAreaId, objectiveAreaName = previous.areaId, previous.areaName
+        end
+    end
+    local r, g, b
+    local difficulty = Read(C_PlayerInfo and C_PlayerInfo.GetContentDifficultyQuestForPlayer, id)
+    if Number(difficulty) then
+        local color = Read(_G.GetDifficultyColor, difficulty)
+        if IsTable(color) then
+            r, g, b = Public(color.r), Public(color.g), Public(color.b)
+            if not (Number(r) and Number(g) and Number(b) and r <= 1 and g <= 1 and b <= 1) then r, g, b = nil, nil, nil end
+        end
+    end
+    local expiresAt
+    if context.now and not ready then
+        local total, elapsed = Read(log.GetTimeAllowed, id)
+        if Number(total) and total > 0 and Number(elapsed) then
+            expiresAt = context.now + total - elapsed
+        end
+    end
+
+    local item
+    if not failed then item = ReadItem(index, ready) end
+    return {
+        id = id, title = title, level = Integer(Public(info.difficultyLevel)) or Integer(Public(info.level)),
+        r = r, g = g, b = b,
+        elite = elite == true,
+        dungeon = dungeon, instance = dungeon and (instance and instance.name or header) or nil,
+        instanceMapID = dungeon and instance and instance.id or nil,
+        areaId = area and area.id or (fromLog and context.region and context.region.id) or nil,
+        areaName = area and area.name or header, logAreaName = header,
+        objectiveAreaId = objectiveAreaId, objectiveAreaName = objectiveAreaName,
+        ready = ready, failed = failed, watched = watch ~= nil, navigable = waypoint ~= nil, waypoint = waypoint,
+        objectives = ReadObjectives(log, id),
+        item = item, campaign = ID(Public(info.campaignID)) ~= nil,
+        expiresAt = expiresAt, mapID = map and map.id or (fromLog and context.region and context.region.id) or nil,
+        canAbandon = Boolean(Read(log.CanAbandonQuest, id)),
+    }
+end
+
+local function ReadPopupIdentity(index)
+    local id, kind = Read(_G.GetAutoQuestPopUp, index)
+    return ID(id), Text(kind)
+end
+
+function Data:IsQuestPopupCurrent(id, kind)
+    if not ID(Public(id)) or not Text(Public(kind)) then return false end
+    if kind ~= "OFFER" and kind ~= "COMPLETE" then return false end
+    local count = Integer(Read(_G.GetNumAutoQuestPopUps))
+    if not count then return false end
+    local found = false
+    for index = 1, count do
+        local liveID, liveKind = ReadPopupIdentity(index)
+        if not liveID then return false end
+        if liveID == id then
+            -- The native removal API addresses a popup by quest ID alone.
+            if found or liveKind ~= kind then return false end
+            found = true
+        end
+    end
+    return found and Read(_G.GetNumAutoQuestPopUps) == count
+end
+
+local function ReadPopups(log, byID)
+    local popups = {}
+    if not _G.GetNumAutoQuestPopUps and not _G.GetAutoQuestPopUp then return popups end
+    local count = Integer(Read(_G.GetNumAutoQuestPopUps))
+    if count == nil then return end
+    for i = 1, count do
+        local id, kind = ReadPopupIdentity(i)
+        if id and (kind == "OFFER" or kind == "COMPLETE") then
+            local title = byID[id] and byID[id].title or Text(Read(log.GetTitleForQuestID, id))
+            popups[#popups + 1] = { questID = id, type = kind, title = title }
+        end
+    end
+    if Read(_G.GetNumAutoQuestPopUps) == count then return popups end
+end
+
+local function Percent(value)
+    value = Number(value)
+    if value and value <= 100 then return value end
+end
+
+local function ReadScenarioObjective(api, index, now)
+    local info = Read(api.GetCriteriaInfo, index)
+    if not IsTable(info) then return end
+    local text = Text(Public(info.description))
+    local finished, failed = Boolean(Public(info.completed)), Boolean(Public(info.failed))
+    local weighted, formatted = Boolean(Public(info.isWeightedProgress)), Boolean(Public(info.isFormatted))
+    if not text or finished == nil or failed == nil or weighted == nil or formatted == nil then return end
+    local quantity = Public(info.quantity)
+    local objective = { text = text, finished = finished, failed = failed }
+    if weighted then
+        objective.percent = finished and 100 or Percent(quantity)
+    elseif not formatted then
+        objective.quantity, objective.total = Integer(quantity), Integer(Public(info.totalQuantity))
+    end
+    local duration, elapsed = Number(Public(info.duration)), Number(Public(info.elapsed))
+    if now and duration and duration > 0 and elapsed and elapsed <= duration then
+        objective.expiresAt = now + (duration - elapsed)
+    end
+    return objective
+end
+
+function Data:ReadScenario()
+    local scenario, api = _G.C_Scenario, _G.C_ScenarioInfo
+    if not scenario or not api then return end
+    local info = Read(api.GetScenarioInfo)
+    if not IsTable(info) then return end
+    local current, total = ID(Public(info.currentStage)), ID(Public(info.numStages))
+    local id, title = Integer(Public(info.scenarioID)), Text(Public(info.name))
+    local complete = Boolean(Public(info.isComplete))
+    if not current or not total or not id or not title or complete == nil then return end
+    complete = complete or current > total
+    local result = { title = title, current = current, total = total, complete = complete, objectives = {} }
+    if complete then return result end
+
+    local step = Read(api.GetScenarioStepInfo)
+    if not IsTable(step) then return result end
+    result.stepTitle = Text(Public(step.title))
+    result.failed = Boolean(Public(step.stepFailed))
+    local count = Integer(Public(step.numCriteria))
+    local weighted = step.weightedProgress
+    if Read(scenario.ShouldShowCriteria) == true and (not isSecret or not isSecret(weighted)) then
+        if weighted ~= nil then
+            local description = Text(Public(step.description)) or result.stepTitle
+            local progress = Percent(weighted)
+            if description and progress then
+                result.objectives[1] = { text = description, percent = progress, failed = result.failed }
+            end
+        elseif count then
+            local now = Number(Read(_G.GetTime))
+            for index = 1, count do
+                local objective = ReadScenarioObjective(api, index, now)
+                if objective then result.objectives[#result.objectives + 1] = objective end
+            end
+        end
+    end
+
+    -- A stage transition can invalidate the step and criteria read above.
+    local latest = Read(api.GetScenarioInfo)
+    if IsTable(latest) and Public(latest.scenarioID) == id and Public(latest.currentStage) == current
+        and Public(latest.numStages) == total and Public(latest.isComplete) == false then return result end
+end
+
+function Data:Read(previous)
+    local log = _G.C_QuestLog
+    if not log then return end
+    local length, count = Read(log.GetNumQuestLogEntries)
+    local capacity = ID(Read(log.GetMaxNumQuestsCanAccept)) or ID(Public(_G.MAX_QUESTS))
+    if not Integer(length) or not Integer(count) or not capacity or (length == 0 and count > 0) then return end
+
+    local context = {
+        log = log, map = _G.C_Map or {}, task = _G.C_TaskQuest or {},
+        maps = {}, pois = {}, now = Number(Read(_G.GetTime)),
+        previousQuests = previous and previous.byID,
+    }
+    context.playerMap = GetMap(context, Read(context.map.GetBestMapForUnit, "player"))
+    local region, playerInstance = GetRegion(context, context.playerMap)
+    context.region = region
+    context.regionName = context.region and context.region.name or Text(Read(_G.GetRealZoneText))
+    local system = YUI.API and YUI.API.System
+    local inDungeon, currentDungeon, currentDungeonMapID = false
+    if system and system.GetCombatLogContext then
+        local kind, _, _, name = system.GetCombatLogContext()
+        inDungeon = kind == "party"
+        if inDungeon then
+            currentDungeon = Text(name)
+            currentDungeonMapID = playerInstance and playerInstance.id
+        end
+    end
+
+    local entries, byID = {}, {}
+    local header
+    -- Native quest log enumeration returns the rows under collapsed headers too.
+    for index = 1, length do
+        local info = Read(log.GetInfo, index)
+        if not IsTable(info) then return end
+        local isHeader = Boolean(Public(info.isHeader))
+        if isHeader == nil then return end
+        if isHeader then
+            header = Text(Public(info.title))
+        else
+            local hidden, internal, task = Public(info.isHidden), Public(info.isInternalOnly), Public(info.isTask)
+            if Boolean(hidden) == nil or Boolean(internal) == nil or Boolean(task) == nil then return end
+            if not (hidden or internal or task) then
+                local id = ID(Public(info.questID))
+                local bounty = Boolean(Public(info.isBounty))
+                if not id or byID[id] or bounty == nil then return end
+                local complete = not bounty or Boolean(Read(log.IsComplete, id))
+                if complete == nil then return end
+                if complete then
+                    local row = ReadRow(context, info, id, index, header)
+                    if not row then return end
+                    entries[#entries + 1], byID[id] = row, row
+                end
+            end
+        end
+    end
+
+    local superTrack = _G.C_SuperTrack and _G.C_SuperTrack.GetSuperTrackedQuestID
+    local navigation, _, _, navigationRead = Read(superTrack)
+    if superTrack and not navigationRead then return end
+    local popups = ReadPopups(log, byID)
+    local finalLength, finalCount = Read(log.GetNumQuestLogEntries)
+    if length ~= finalLength or count ~= finalCount then return end
+
+    return {
+        entries = entries, byID = byID, count = count, capacity = capacity,
+        currentArea = context.region and context.region.id, currentAreaName = context.regionName,
+        inDungeon = inDungeon, currentDungeon = currentDungeon, currentDungeonMapID = currentDungeonMapID,
+        navigation = ID(navigation), pendingPopups = popups, scenario = self:ReadScenario(),
+    }
+end

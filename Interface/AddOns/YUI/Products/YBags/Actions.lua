@@ -19,26 +19,35 @@ function Actions:Protected(item,allowQuestMove)
     return not item or item.locked or item.quest and not allowQuestMove
         or config.favorites[tostring(item.itemID)] or config.locks[item.key]
 end
+local function RefreshDeleteTooltip(button)
+    if button and GameTooltip.IsOwned and GameTooltip:IsOwned(button) and button:IsMouseOver() then
+        local enter=button:GetScript("OnEnter");if enter then enter(button) end
+    end
+end
 function Actions:CancelDelete()
     if self.deleteTimer then self.deleteTimer:Cancel();self.deleteTimer=nil;B.Stats.timers=math.max(0,B.Stats.timers-1) end
     local button=self.deleteButton
     self.deleteItem,self.deleteButton=nil,nil
     if button and button.deleteMark then button.deleteMark:Hide() end
-    if button and GameTooltip.IsOwned and GameTooltip:IsOwned(button) and button:IsMouseOver() then
-        local enter=button:GetScript("OnEnter");if enter then enter(button) end
-    end
+    RefreshDeleteTooltip(button)
 end
 local function DeleteExpired() Actions:CancelDelete() end
-function Actions:DeleteHint()
-    return self.deleteItem and string.format(B:T("action.delete_again"),self.deleteItem.count)
+function Actions:CanDelete(item,cursor)
+    return A.IsDeletableJunk(item) and not cursor and not self.queue and not self:IsVirtualChargeGroup(item)
+        and not self:Protected(item) and A.Context()=="travel"
+end
+function Actions:DeleteHint(item,button)
+    if self.deleteButton==button and Same(item,self.deleteItem) then
+        return string.format(B:T("action.delete_again"),self.deleteItem.count)
+    end
+    return B:T("action.delete")
 end
 function Actions:DeleteClick(item,button)
     if self:IsVirtualChargeGroup(item) then self:CancelDelete();return true end
-    if A.Context()~="travel" or A.InCombat() or A.CursorBusy() or self.queue
-        or item.quality~=0 or not A.IsNonEquippable(item) or self:Protected(item) then self:CancelDelete();return false end
+    if A.InCombat() or not self:CanDelete(item,A.CursorBusy()) then self:CancelDelete();return false end
     local fresh=A.Slot(item.bag,item.slot)
-    if not fresh or fresh.quality~=0 or fresh.quest or fresh.locked or not A.IsNonEquippable(fresh) then self:CancelDelete();return true end
-    if self.deleteItem and Same(fresh,self.deleteItem) and Same(item,self.deleteItem) then
+    if not Same(fresh,item) or not A.IsDeletableJunk(fresh) or self:Protected(fresh) then self:CancelDelete();return true end
+    if self.deleteButton==button and Same(fresh,self.deleteItem) then
         self:CancelDelete()
         if not A.Delete(item.bag,item.slot) then B:Notify("error.operation") end
         return true
@@ -48,7 +57,7 @@ function Actions:DeleteClick(item,button)
     self.deleteButton=button
     if button.deleteMark then button.deleteMark:Show() end
     self.deleteTimer=C_Timer.NewTimer(5,DeleteExpired);B.Stats.timers=B.Stats.timers+1
-    GameTooltip:AddLine(self:DeleteHint(),1,.4,.3);GameTooltip:Show()
+    RefreshDeleteTooltip(button)
     return true
 end
 function Actions:FreeSlot(item,ids,used,space,excludedBag)
@@ -722,6 +731,30 @@ function Actions:AdvanceSplitBatch()
     if batch.head<=#batch.ready or #pending>kept then B:QueueFlush() end
     return true
 end
+local function ClearRecentMarks(ids)
+    local changed=false
+    B.Model.recentCursor=nil
+    for _,id in ipairs(ids) do
+        local bag=B.Model.bags[id]
+        if bag then for _,item in pairs(bag.slots) do
+            if item.new then
+                A.ClearNewItem(item.bag,item.slot);item.new=false;item.revision=item.revision+1
+                B.Model:Tag(item);changed=true
+            end
+        end end
+    end
+    if changed then B.Model.revision=B.Model.revision+1 end
+    return changed
+end
+function Actions:CollectRecentAfterSort()
+    local config=B:GetConfig()
+    if not B.active or config.showRecentItems==false or config.collectRecentOnSort==false
+        or A.InCombat() or A.CursorBusy() then return false end
+    local ids=A.GetCarryBags(false)
+    -- Clear native markers only after the model knows their current physical slots.
+    for _,id in ipairs(ids) do if not B.Runtime.readable[id] then return false end end
+    return ClearRecentMarks(ids)
+end
 function Actions:FinishNativeSort()
     if not self.nativeSort then return end
     local bank=self.nativeSort=="bank"
@@ -736,28 +769,19 @@ function Actions:FinishNativeSort()
             end
             B.View:RefreshItemInputs()
         else
-            self:Start(self:PlanRestack(),"restack")
+            local steps=self:PlanRestack()
+            if #steps==0 then self:CollectRecentAfterSort()
+            else self:Start(steps,"restack") end
             B.View:Invalidate();B:RefreshVisible(true)
         end
     end
 end
 function Actions:ClearRecent(ids)
-    if not B.active then return false end
+    if not B.active or B:GetConfig().showRecentItems==false then return false end
     if B.Stats.pendingRefresh then B:ReadAll(false) end
     self:CancelDelete()
-    local changed=false
-    B.Model.recentCursor=nil
-    for _,id in ipairs(ids or A.GetCarryBags(true)) do
-        local bag=B.Model.bags[id]
-        if bag then for _,item in pairs(bag.slots) do
-            if item.new then
-                A.ClearNewItem(item.bag,item.slot);item.new=false;item.revision=item.revision+1
-                B.Model:Tag(item);changed=true
-            end
-        end end
-    end
+    local changed=ClearRecentMarks(ids or A.GetCarryBags(true))
     if changed then
-        B.Model.revision=B.Model.revision+1
         if not A.InCombat() then B.View:Invalidate(true) end
         B:RefreshVisible(true)
     end
@@ -1275,6 +1299,7 @@ function Actions:Stop(reason,carryReconciled)
     if splitTrace and splitTrace.observe then splitTrace.observe("finish",InventoryActionTime(),nil,reason or "interrupted") end
     local bankSorting=self:IsSortingBank()
     local sorting=self.nativeSort or self.kind=="sort" or self.kind=="restack"
+    local collectRecent=reason=="complete" and (self.kind=="sort" or self.kind=="restack")
     local removing=self.removalPlan~=nil
     local transfer=self.transferResult
     local blocked=self:BlocksItemInput()
@@ -1318,12 +1343,17 @@ function Actions:Stop(reason,carryReconciled)
     if personalBatch then B.View:FinishTransferDisplay() end
     if B.active then
         if carryBatch then
-            if sortRound and sortRound.bank then sortRound.bankFinishReason=reason or "interrupted" end
+            if sortRound then
+                if sortRound.bank then sortRound.bankFinishReason=reason or "interrupted"
+                else sortRound.collectRecent=collectRecent end
+            end
             if not carryReconciled then B:FinishCarryBatch(carryBatch,sortRound) end
-        elseif sortRound then
-            B.View:FinishSortLayout(sortRound)
-        elseif bankSorting then B.BankView:Refresh("bank",true)
-        elseif sorting or removing then B.View:Invalidate();B:RefreshVisible(true) end
+        else
+            if collectRecent then self:CollectRecentAfterSort() end
+            if sortRound then B.View:FinishSortLayout(sortRound)
+            elseif bankSorting then B.BankView:Refresh("bank",true)
+            elseif sorting or removing then B.View:Invalidate();B:RefreshVisible(true) end
+        end
         if blocked then B.View:RefreshItemInputs() end
         B.View:UpdateGrouping()
         if B.bankOpen or B.guildOpen then B.BankView:UpdateBankControls(true) end
@@ -2390,8 +2420,12 @@ function Actions:SortInventory(bank,direction)
     if bankObserver then bankObserver("start",InventoryActionTime()) end
     local steps,compaction,phase,waves,placement=PlanSortDispatch(self,bank,direction)
     if not compaction and not placement and #steps==0 then
-        local w=B.View:ResetSortLayout(bank,true)
-        if w then B.View:Layout(w,true) end
+        local collected=not bank and self:CollectRecentAfterSort()
+        local w=B.View:ResetSortLayout(bank,true,collected)
+        if w then
+            if collected and not w.open then B.View:PreparePlayer()
+            else B.View:Layout(w,true) end
+        end
         if bankObserver then bankObserver("no-movement",InventoryActionTime()) end
         return true
     end
@@ -2426,14 +2460,19 @@ end
 function Actions:Sort()
     if A.InCombat() or A.CursorBusy() or self.queue or self.nativeSort then return false end
     if YUI.IsForever then return self:SortInventory(false,self:DirectionalSort()) end
-    self:CancelDelete();B.View:Invalidate();B:RefreshVisible(true)
+    self:CancelDelete()
     if next(B:GetConfig().locks)==nil then
+        B.View:Invalidate();B:RefreshVisible(true)
         self.nativeSort=true;self.sortTimer=C_Timer.NewTimer(2,SortSettled);B.Stats.timers=B.Stats.timers+1
         local ok=pcall(C_Container.SortBags)
         if not ok then self:Stop();B:Notify("error.operation");return false end
         return true
     end
-    return self:Start(self:PlanSort(),"sort")
+    if B.Stats.pendingRefresh then B:Flush() end
+    local steps=self:PlanSort()
+    local collected=#steps==0 and self:CollectRecentAfterSort()
+    B.View:Invalidate();B:RefreshVisible(true)
+    return collected or self:Start(steps,"sort")
 end
 function Actions:SortBank()
     local w=B.View.windows["live-bank"]

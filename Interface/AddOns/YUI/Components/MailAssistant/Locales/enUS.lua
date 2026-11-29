@@ -189,6 +189,8 @@ YUI.Locale:Register("MailAssistant", "enUS", {
     ["log.status.sent"] = "Sent",
     ["log.no_subject"] = "(No subject)",
     ["log.party"] = "Other party",
+    ["log.party_menu_hint"] = "Right-click for contact actions",
+    ["log.copy_name"] = "Copy Character Name",
     ["log.character"] = "Character",
     ["log.gold"] = "Gold",
     ["log.cod.requested"] = "COD requested",

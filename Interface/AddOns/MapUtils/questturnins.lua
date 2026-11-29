@@ -22,14 +22,16 @@ function MapUtils:UpdateVisibleQuestPins(state)
 	return changed
 end
 
+MapUtils.clusterGrids = MapUtils.clusterGrids or {}
 function MapUtils:ClusterMapPins(items, width, height)
-	local clusters, types, emptyCell = {}, {}, {}
+	local clusters, grids = {}, MapUtils.clusterGrids
+	local stride = 1048576
 	for _, item in ipairs(items) do
 		local kind = item.kind or ""
-		local grid = types[kind]
+		local grid = grids[kind]
 		if grid == nil then
 			grid = {}
-			types[kind] = grid
+			grids[kind] = grid
 		end
 
 		local distance = item.distance
@@ -38,25 +40,35 @@ function MapUtils:ClusterMapPins(items, width, height)
 		local target, nearest = nil, 1
 		for i = col - 1, col + 1 do
 			for j = row - 1, row + 1 do
-				for _, cluster in ipairs(grid[i] and grid[i][j] or emptyCell) do
+				local cluster = grid[i * stride + j]
+				while cluster ~= nil do
 					local dx, dy = x - cluster.x, y - cluster.y
 					local squared = dx * dx + dy * dy
 					if squared < nearest then
 						target, nearest = cluster, squared
 					end
+
+					cluster = cluster.nextInCell
 				end
 			end
 		end
 
 		if target == nil then
-			grid[col] = grid[col] or {}
-			grid[col][row] = grid[col][row] or {}
-			target = {x = x, y = y, items = {}}
-			tinsert(grid[col][row], target)
+			local cell = col * stride + row
+			target = {x = x, y = y, items = {}, nextInCell = grid[cell]}
+			grid[cell] = target
 			tinsert(clusters, target)
 		end
 
 		tinsert(target.items, item)
+	end
+
+	for _, grid in pairs(grids) do
+		wipe(grid)
+	end
+
+	for _, cluster in ipairs(clusters) do
+		cluster.nextInCell = nil
 	end
 
 	return clusters
@@ -112,8 +124,43 @@ function MapUtils:QueueCanvasPinsUpdate()
 	MapUtils.canvasPinsQueued = true
 	C_Timer.After(0, function()
 		MapUtils.canvasPinsQueued = false
-		MapUtils:UpdateCanvasPinsNow()
+		MapUtils:UpdateCanvasPinsSpread()
 	end)
+end
+
+MapUtils.CanvasPinSpread = {budget = 4}
+function MapUtils.CanvasPinSpread.Step()
+	local spread = MapUtils.CanvasPinSpread
+	if spread.index == nil then return end
+	if WorldMapFrame == nil or not WorldMapFrame:IsShown() then
+		spread.index = nil
+
+		return
+	end
+
+	local start = debugprofilestop()
+	repeat
+		spread.index = spread.index + 1
+		local updater = MapUtils.CanvasPinUpdaters[spread.index]
+		if updater == nil then
+			spread.index = nil
+			MapUtils:RescaleCanvasPins()
+
+			return
+		end
+
+		updater()
+	until debugprofilestop() - start >= spread.budget
+	MapUtils:RescaleCanvasPins()
+	C_Timer.After(0, spread.Step)
+end
+
+function MapUtils:UpdateCanvasPinsSpread()
+	if WorldMapFrame == nil or not WorldMapFrame:IsShown() then return end
+	local spread = MapUtils.CanvasPinSpread
+	local running = spread.index ~= nil
+	spread.index = 0
+	if not running then spread.Step() end
 end
 
 if WorldMapFrame ~= nil and WorldMapFrame.OnMapChanged ~= nil then hooksecurefunc(WorldMapFrame, "OnMapChanged", MapUtils.Profile("questturnins map changed", function() MapUtils:QueueCanvasPinsUpdate() end)) end

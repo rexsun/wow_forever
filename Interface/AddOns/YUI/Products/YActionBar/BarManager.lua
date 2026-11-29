@@ -409,7 +409,7 @@ local VEHICLE_PAGE_IDENTITY_EVENTS = {
 
 local SPECIAL_NATIVE_SUPPRESSION_KINDS = { "pet", "stance", "possess" }
 local MANAGED_SPECIAL_BUTTON_KINDS = { pet = true, stance = true, possess = true }
-local COMPACT_SPECIAL_LAYOUT_KINDS = { stance = true, possess = true }
+local COMPACT_SPECIAL_LAYOUT_KINDS = { stance = true, possess = true, equipmentTools = true, consumables = true }
 local ALIGNMENT_VALUES = { left = true, center = true, right = true }
 local EXTERNAL_SPECIAL_BARS
 
@@ -518,7 +518,7 @@ function BarManager:ApplyBindPresentationLayers()
         return false, "holder layer restore failed"
     end
     local snapshots = self.bindPresentationHolderLayers
-    for _, record in pairs(self.bars or {}) do
+    local function ApplyRecordLayer(record)
         local holder = record and record.holder
         if holder and self:IsBindPresentationEligible(record) then
             local strataOk, strata = false, nil
@@ -539,6 +539,19 @@ function BarManager:ApplyBindPresentationLayers()
             if not (setStrataOk and setLevelOk) then
                 self:RestoreBindPresentationLayers()
                 return false, "holder layer raise failed"
+            end
+        end
+        return true
+    end
+    for _, record in pairs(self.bars or {}) do
+        local ok, reason = ApplyRecordLayer(record)
+        if not ok then return false, reason end
+    end
+    if YAB.ItemBars then
+        for _, record in pairs(YAB.ItemBars.records) do
+            if record.enabled then
+                local ok, reason = ApplyRecordLayer(record)
+                if not ok then return false, reason end
             end
         end
     end
@@ -4960,7 +4973,12 @@ function BarManager:ApplyLayout(record, config, db)
     record.layoutWidth = width
     record.layoutHeight = height
     if record.mover then
-        record.mover:SetSize(width, height)
+        local anchorWidth = width
+        if record.kind == "equipmentTools" and layoutButtonCount == 0 and not record.editing then
+            -- Layout needs a positive width for the empty bar to remain a valid anchor.
+            anchorWidth = 0.001
+        end
+        record.mover:SetSize(anchorWidth, height)
         record.mover:Show()
     end
     record.holder:SetSize(width, height)
@@ -5837,6 +5855,10 @@ function BarManager:CreateBarById(barId, db)
     end
     local config = GetSpecialConfig(db, barId)
     if not config then return nil, "missing special bar config" end
+    if YAB.ItemBars and YAB.ItemBars:Owns(barId) then
+        YAB.ItemBars:SyncEnabled(true)
+        return YAB.ItemBars.records[barId]
+    end
     if YAB.ClassBars and YAB.ClassBars:Owns(barId) then
         if YAB.ClassTools then YAB.ClassTools:Invalidate() end
         YAB.ClassBars:SyncEnabled()
@@ -5880,6 +5902,9 @@ function BarManager:ApplyBarStructureChange(
     if barId == "questItems" and YAB.QuestItems then
         YAB.QuestItems:SyncEnabled()
         return true
+    end
+    if YAB.ItemBars and YAB.ItemBars:Owns(barId) then
+        return YAB.ItemBars:SyncEnabled(true)
     end
     if InCombat() then
         self.pendingStructuralBars[barId] = reason or true
@@ -7575,6 +7600,7 @@ function BarManager:CreateRuntime()
     if YAB.RankUpgrade then YAB.RankUpgrade:SyncEnabled() end
     if YAB.QuestItems then YAB.QuestItems:SyncEnabled() end
     if YAB.ClassBars then YAB.ClassBars:SyncEnabled() end
+    if YAB.ItemBars then YAB.ItemBars:SyncEnabled(true) end
     return true
 end
 
@@ -7588,6 +7614,7 @@ function BarManager:ShutdownRuntime()
     if InCombat() then
         return false, "combat lockdown"
     end
+    if YAB.ItemBars then YAB.ItemBars:Stop() end
     if YUI.Layout and type(YUI.Layout.ReleaseNativeEditModeOwner) == "function" then
         YUI.Layout:ReleaseNativeEditModeOwner(self)
     end
@@ -8488,7 +8515,7 @@ function BarManager:UpdateMouseoverAlpha(record, animate)
     local bindPresentation = self:IsRecordInBindPresentation(record)
     local baseAlpha = bindPresentation and 1 or GetSnapshotAlpha(snapshot)
     local branch = snapshot and snapshot.visibilityRule and YUI.Visibility:GetBranch(snapshot.visibilityRule, InCombat())
-    local mouseoverMode = not bindPresentation and snapshot
+    local mouseoverMode = not bindPresentation and not record.keepVisible and snapshot
         and (branch and branch.mode == "hover" or not branch and snapshot.visibility == "mouseover")
     local visibilityAlpha = 1
     if mouseoverMode then
@@ -8588,8 +8615,9 @@ function BarManager:ApplyRecordEmptySlotVisibility(record)
 end
 
 function BarManager:BuildRecordVisibilityDriver(record)
-    if self:IsRecordInBindPresentation(record)
-        or (record and record.id == "paladinBlessings" and record.classBarEditing == true and not InCombat()) then
+    if self:IsRecordInBindPresentation(record) then return "show" end
+    if record and not InCombat() and (record.editing and YAB.ItemBars and YAB.ItemBars:Owns(record.id)
+        or record.id == "paladinBlessings" and record.classBarEditing == true) then
         return "show"
     end
     local snapshot = record and record.configSnapshot
@@ -8612,7 +8640,11 @@ function BarManager:ApplyRecordVisibility(record)
     if not (service and rule) then
         return YAB.Drivers:RegisterVisibility(record.holder, self:BuildRecordVisibilityDriver(record))
     end
+    if record.keepVisible and YAB.ItemBars and YAB.ItemBars:Owns(record.id) then
+        rule = YAB.ItemBars:GetKeptVisibilityRule(record, rule)
+    end
     local bypass = self:IsRecordInBindPresentation(record)
+        or (record.editing and YAB.ItemBars and YAB.ItemBars:Owns(record.id) and not InCombat())
         or (record.id == "paladinBlessings" and record.classBarEditing == true and not InCombat())
         or (self.emptySlotGridVisible == true and record.kind == "action" and not InCombat())
     bypass = bypass and "outOfCombat" or false
@@ -9229,6 +9261,13 @@ function BarManager:RefreshDirtySettings(db, pageState, dirtySettingBars, diagno
     for barId, scope in pairs(dirtySettingBars or self.dirtySettingBars) do
         if YAB.ClassBars and YAB.ClassBars:Owns(barId) then YAB.ClassBars:SyncEnabled() end
         if barId == "questItems" and YAB.QuestItems then YAB.QuestItems:SyncEnabled() end
+        if YAB.ItemBars and YAB.ItemBars:Owns(barId) then
+            if scope == "visibility" then
+                YAB.ItemBars:QueueVisibilityRefresh(barId)
+            else
+                YAB.ItemBars:SyncEnabled(true)
+            end
+        end
         local record = self.bars and self.bars[barId]
         if record then
             local config = GetBarConfig(db, barId) or GetSpecialConfig(db, barId)
@@ -9433,6 +9472,7 @@ function BarManager:RefreshVisuals(reason, diagnostic)
     if fullRefresh then
         if YAB.QuestItems then YAB.QuestItems:SyncEnabled() end
         if YAB.ClassBars then YAB.ClassBars:SyncEnabled() end
+        if YAB.ItemBars then YAB.ItemBars:SyncEnabled() end
         self.fullRefreshCount = (self.fullRefreshCount or 0) + 1
         self.lastFullRefreshReason = passReason
     end
@@ -9544,6 +9584,7 @@ function BarManager:ApplyVisibility()
             end
         end
     end
+    if YAB.ItemBars and not YAB.ItemBars:ApplyVisibility() then ok = false end
     self:MarkDirectActionListDirty()
     self:ApplySpecialActionGrouping("visibility applied")
     return ok
@@ -9627,6 +9668,7 @@ function BarManager:GetStats()
     self:AuditActionBroadcasterEvents("stats")
     return {
         questItems = YAB.QuestItems and YAB.QuestItems:GetStats() or nil,
+        itemBars = YAB.ItemBars and YAB.ItemBars:GetStats() or nil,
         classBars = YAB.ClassBars and YAB.ClassBars:GetStats() or nil,
         activeBars = activeBars,
         visibleBars = visibleBars,

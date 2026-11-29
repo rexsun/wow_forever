@@ -357,6 +357,8 @@ sound.settings.current_pack
 ]])
 Search:RegisterCatalog("yactionbar.settings", "YActionBar", "", [[
 settings.config_sets
+]])
+Search:RegisterCatalog("yactionbar.settings", "YActionBar", "keybind", [[
 settings.keybind
 ]])
 Search:RegisterCatalog("yactionbar.settings", "YActionBar", "appearance", [[

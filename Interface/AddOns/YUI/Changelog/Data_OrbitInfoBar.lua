@@ -1,6 +1,48 @@
 -- Generated from Docs/Products/YUI_OrbitInfoBar/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("ybar", {
+-- YUI-Notes-Record: orbit-137|mainline|9627497ce6ebf0c6100f3f75d51c52e905db8465cce4569b6a5cd39c4b6c809d
+    {
+        version = "orbit-137",
+        date = "2026-11-29",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "修复鼠标悬停图标时的层级异常。",
+            },
+            enUS = {
+                "Fixed icon layering when hovering.",
+            },
+        },
+    },
+-- YUI-Notes-Record: orbit-137|forever|40cbc8ae0287dba3851d988ee29e045cf9f9c395153f823476b38182fbd7ab5b
+    {
+        version = "orbit-137",
+        date = "2026-11-29",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "修复鼠标悬停图标时的层级异常。",
+            },
+            enUS = {
+                "Fixed icon layering when hovering.",
+            },
+        },
+    },
+-- YUI-Notes-Record: orbit-136|forever|f79e43738040536559e700f66028167602246c2c2e0c716e7da2b536fe019e0f
+    {
+        version = "orbit-136",
+        date = "2026-11-26",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "修复部分角色金币未计入统计的问题。",
+            },
+            enUS = {
+                "Fixed missing character balances in gold totals.",
+            },
+        },
+    },
 -- YUI-Notes-Record: orbit-135|forever|f939df83eb241f717a215c506eb673b42e0313f4e25aca18a0e791bd508d5313
     {
         version = "orbit-135",
@@ -198,11 +240,10 @@ CL:Register("ybar", {
         },
     },
 -- YUI-Notes-Record: orbit-127|mainline|d013ec6fabbdf5204e19bf7bb6e0ef78604472c960f0cfa8e631040c2566df2c
--- YUI-Notes-Record: orbit-127|forever|a98508a923669d37523ae791f8ef01b686e11ba7fc5ebe9362a89d49564b63dc
     {
         version = "orbit-127",
         date = "2026-11-05",
-        clients = { "Retail", "Forever" },
+        clients = { "Retail" },
         content = {
             zhCN = {
                 "同步共享核心，兼容新版 YUI 系列插件。",
@@ -213,11 +254,10 @@ CL:Register("ybar", {
         },
     },
 -- YUI-Notes-Record: orbit-126|mainline|21b85b633425c76b4852ae8fa148ecc8c289ebb4a729bdb148e9d11e5249b40b
--- YUI-Notes-Record: orbit-126|forever|b4ae83c2858cc7bdc81c359c5fcbfa1f41e9efd8b9577c8add82be7a52ca3197
     {
         version = "orbit-126",
         date = "2026-10-31",
-        clients = { "Retail", "Forever" },
+        clients = { "Retail" },
         content = {
             zhCN = {
                 "同步共享核心，保持与新版 YUI 系列插件的兼容。",
@@ -244,24 +284,6 @@ CL:Register("ybar", {
                 "Audio synchronization now pauses for 30 seconds when triggered too frequently while preserving the toggle state.",
                 "Fixed audio synchronization recovery and notification issues to reduce repeated restarts.",
                 "Fixed potential ESC errors in combat caused by bag bar hiding.",
-            },
-        },
-    },
--- YUI-Notes-Record: orbit-124|mainline|d27b7032d37fa22ab0139f30ffbf75d4160f79aeb30be795b18dbb3aee30c574
-    {
-        version = "orbit-124",
-        date = "2026-10-23",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "调整标记条默认外观，采用彩色工具图标与无背景样式，保留已有设置。",
-                "修复多个单体共同加载时的配置导入异常。",
-                "同步共享核心，保持与新版 YUI 系列插件的兼容。",
-            },
-            enUS = {
-                "Updated marker bar defaults to colored tool icons with no background, preserving existing settings.",
-                "Fixed configuration import issues when multiple standalone addons are loaded together.",
-                "Updated the shared core for compatibility with newer YUI addons.",
             },
         },
     },

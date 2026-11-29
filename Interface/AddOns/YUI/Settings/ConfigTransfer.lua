@@ -6,6 +6,7 @@ local S = YUI.Settings or {}
 YUI.Settings = S
 
 local ConfigTransfer = S.ConfigTransfer or {}
+if ConfigTransfer._sharedTransferLoaded then return end
 S.ConfigTransfer = ConfigTransfer
 YUI.ConfigTransfer = ConfigTransfer
 
@@ -616,7 +617,8 @@ local function RegisterAutomaticModules(self)
                 end
                 local layoutIds = CopyArray(PRODUCT_LAYOUTS[productId])
                 local optionalLayoutIds
-                local classTools = productId == "yactionbar" and YUI.IsForever and YUI.YActionBar and YUI.YActionBar.ClassTools
+                local actionBar = productId == "yactionbar" and YUI.YActionBar
+                local classTools = actionBar and YUI.IsForever and actionBar.ClassTools
                 if classTools then
                     optionalLayoutIds = { ["yactionbar.classTools"] = true }
                     layoutIds[#layoutIds + 1] = "yactionbar.classTools"
@@ -626,12 +628,21 @@ local function RegisterAutomaticModules(self)
                         layoutIds[#layoutIds + 1] = layoutId
                     end
                 end
+                local itemBars = actionBar and actionBar.Client and actionBar.Client.itemBars == true
+                if itemBars then
+                    optionalLayoutIds = optionalLayoutIds or {}
+                    for _, layoutId in ipairs({ "yactionbar.equipmentTools", "yactionbar.consumables" }) do
+                        optionalLayoutIds[layoutId] = true
+                        layoutIds[#layoutIds + 1] = layoutId
+                    end
+                end
                 self:RegisterModule({
                     id = id,
                     kind = "product",
                     clients = { retail = true, mists = true, wrath = true, forever = true },
                     label = product.shortTitle or product.title or productId,
-                    schemaVersion = 1,
+                    schemaVersion = itemBars and 2 or 1,
+                    migrate = itemBars and function(payload) return payload end or nil,
                     productId = productId,
                     dataPaths = { product.db.storageKey },
                     layoutIds = layoutIds,
@@ -688,6 +699,7 @@ local function RegisterAutomaticModules(self)
                 layoutIds = transfer.layoutIds or COMPONENT_LAYOUTS[key] or {},
                 capture = transfer.capture,
                 normalize = transfer.normalize,
+                prepareStoredValue = transfer.prepareStoredValue,
                 apply = transfer.apply,
                 restore = transfer.restore,
                 refresh = transfer.refresh,
@@ -1080,8 +1092,13 @@ local function BuildPackage(self, moduleIds, context, payloads)
             maxDepth = GetPayloadMaxDepth(definition),
         })
         if not cloned then return nil, code, id end
+        local schemaVersion = definition.schemaVersion
+        local actionBar = not payloads and schemaVersion == 2 and definition.productId == "yactionbar" and YUI.YActionBar
+        if actionBar and actionBar.ConfigSets and actionBar.ConfigSets.PrepareItemBarExport then
+            schemaVersion = actionBar.ConfigSets:PrepareItemBarExport(cloned)
+        end
         package.modules[#package.modules + 1] = {
-            id = id, schemaVersion = definition.schemaVersion, payload = cloned,
+            id = id, schemaVersion = schemaVersion, payload = cloned,
         }
     end
     table.sort(package.modules, function(left, right) return left.id < right.id end)
@@ -1706,6 +1723,7 @@ local function SnapshotStandard(definition, payload, includePersonalData, contex
     }
     for _, path in ipairs(definition.dataPaths) do
         local value = GetPath(root, path)
+        local stored
         if value ~= nil and type(definition.prepareStoredValue) == "function" then
             local ok, prepared, prepareCode, prepareDetail = pcall(
                 definition.prepareStoredValue,
@@ -1723,16 +1741,19 @@ local function SnapshotStandard(definition, payload, includePersonalData, contex
             if prepared == nil then
                 return nil, prepareCode or "snapshot_failed", prepareDetail
             end
-            snapshot.data[path] = prepared
-        else
+            -- A pass-through value still needs an isolated rollback copy.
+            if not rawequal(prepared, value) then stored = prepared end
+        end
+        if stored == nil then
             local maxNodes = definition.maxPayloadNodes or MAX_NODES
             local cloned, cloneCode = ClonePortable(value, {
                 maxNodes = maxNodes,
                 maxDepth = MAX_DEPTH,
             }, NewPortableCloneState(work, "prepare-snapshot", 0.52, 0.18, maxNodes))
             if cloneCode then return nil, cloneCode end
-            snapshot.data[path] = cloned
+            stored = cloned
         end
+        snapshot.data[path] = stored
     end
     local Layout = YUI.Layout
     for _, layoutId in ipairs(definition.layoutIds) do
@@ -1919,6 +1940,12 @@ function ConfigTransfer:PrepareImport(parsed, moduleIds, context, work)
             if not payload then
                 return nil, code or "invalid_module_payload", ImportFailureDetail("prepare", id, code)
             end
+        end
+        local actionBar = definition.productId == "yactionbar" and YUI.YActionBar
+        local actionBarSets = actionBar and actionBar.ConfigSets
+        if actionBarSets and actionBarSets.NormalizeItemBarProfile and payload.data[actionBar.STORAGE_KEY] ~= nil then
+            local normalized, reason = actionBarSets:NormalizeItemBarProfile(payload.data[actionBar.STORAGE_KEY])
+            if not normalized then return nil, "invalid_module_payload", ImportFailureDetail("prepare", id, reason) end
         end
         if type(definition.prepareStoredValue) == "function" then
             local productId = ResolveProductId(definition)
@@ -2243,10 +2270,17 @@ local function ApplyStandard(entry)
             SetPath(root, path, nil)
         end
     end
-    local Layout = YUI.Layout
+    local actionBar = definition.optionalLayoutIds and YUI.YActionBar
+    local sets = actionBar and actionBar.ConfigSets
     for _, layoutId in ipairs(definition.layoutIds) do
         local present = payload.layoutPresent[layoutId]
         if present ~= nil then
+            if sets and sets.GetDormantPlacement and sets.ClearDormantPlacement and actionBar.SpecialBars
+                and actionBar.SpecialBars:IsItemBar(layoutId:match("^yactionbar%.(.+)$")) then
+                entry.itemBarDormantBefore = entry.itemBarDormantBefore or {}
+                entry.itemBarDormantBefore[layoutId] = sets:GetDormantPlacement(layoutId) or false
+                sets:ClearDormantPlacement(layoutId)
+            end
             local placement = payload.layouts and payload.layouts[layoutId]
             local ok, code = WriteLayoutPlacement(layoutId, placement, present)
             if not ok then return nil, code end
@@ -2280,6 +2314,13 @@ local function RestoreStandard(entry)
         local placement = snapshot.layouts[layoutId]
         local ok = WriteLayoutPlacement(layoutId, placement, snapshot.layoutPresent[layoutId])
         if not ok then return nil, "layout_restore_failed" end
+    end
+    if entry.itemBarDormantBefore then
+        local sets = YUI.YActionBar.ConfigSets
+        for layoutId, placement in pairs(entry.itemBarDormantBefore) do
+            if placement then sets:PreserveDormantPlacement(layoutId, placement)
+            else sets:ClearDormantPlacement(layoutId) end
+        end
     end
     if entry.configSetsPrepared and entry.configSetsPrepared.committed == true
         and S.ConfigSets and S.ConfigSets.RestoreProfileStateImport then
@@ -2588,7 +2629,8 @@ function ConfigTransfer:CommitImport(prepared, owner)
         if entry.definition.optionalLayoutIds then
             local sets = YUI.YActionBar.ConfigSets
             for layoutId in pairs(entry.definition.optionalLayoutIds) do
-                if entry.payload.layoutPresent[layoutId] ~= nil and sets and sets.ClearDormantPlacement then
+                if entry.payload.layoutPresent[layoutId] ~= nil and sets and sets.ClearDormantPlacement
+                    and not (entry.itemBarDormantBefore and entry.itemBarDormantBefore[layoutId] ~= nil) then
                     sets:ClearDormantPlacement(layoutId)
                 end
             end
@@ -2615,4 +2657,12 @@ function ConfigTransfer:CommitImport(prepared, owner)
     end
     FinishCommit("ok")
     return true, result
+end
+
+if YUI.PreserveSharedSettingsFields then
+    local fields = { _sharedTransferLoaded = true }
+    for key, value in pairs(ConfigTransfer) do
+        if type(value) == "function" then fields[key] = value end
+    end
+    YUI:PreserveSharedSettingsFields(ConfigTransfer, fields)
 end

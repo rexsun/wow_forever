@@ -48,7 +48,8 @@ function Layout:RefreshAggregate(group,live,fixed,preparedBags)
     if not representative then return false end
     local uid=group.uid
     for key,value in pairs(representative) do group[key]=value end
-    group.questVisual=representative.questVisual
+    group.questVisual,group.isReadable=representative.questVisual,representative.isReadable
+    group.lootForPlacement=representative.lootForPlacement
     group.uid,group.physicalUID,group.displayCount=uid,representative.uid,total
     group.key=tostring(representative.bag)..":"..representative.slot
     return true
@@ -180,8 +181,34 @@ function Layout:Build(items, empties, config, cols, collapsed, query)
             for _,group in ipairs(self:EmptyGroups(empties,true,wrapSpecialBags)) do cells[#cells+1]=group.items[1] end
         else for _, item in ipairs(empties) do cells[#cells+1]=item end end
         table.sort(cells,SingleCellLess)
+        local junk
+        if config.combinedWrapJunk then
+            local kept=0
+            for _,item in ipairs(cells) do
+                if not item.empty and item.quality==0 then
+                    junk=junk or {}
+                    junk[#junk+1]=item
+                else
+                    kept=kept+1
+                    cells[kept]=item
+                end
+            end
+            for i=#cells,kept+1,-1 do cells[i]=nil end
+        end
         local index,previousBag=0,nil
+        local function PlaceJunk()
+            index=math.ceil(index/cols)*cols
+            for _,item in ipairs(junk) do
+                Cell(item,(index%cols)*step,math.floor(index/cols)*step)
+                index=index+1
+            end
+            junk=nil
+        end
         for _,item in ipairs(cells) do
+            if junk and BagTypeOrder(item)~=1 then
+                PlaceJunk()
+                index=math.ceil(index/cols)*cols
+            end
             if wrapSpecialBags and item.bag~=previousBag then
                 if BagTypeOrder(item)~=1 then index=math.ceil(index/cols)*cols end
                 previousBag=item.bag
@@ -189,6 +216,7 @@ function Layout:Build(items, empties, config, cols, collapsed, query)
             Cell(item,(index%cols)*step,math.floor(index/cols)*step)
             index=index+1
         end
+        if junk then PlaceJunk() end
         return nodes, math.ceil(index/cols)*step
     end
     local sections={}
@@ -363,11 +391,18 @@ function Layout:Retain(previous,items,empties,live,personalTransfer)
             local identity=Identity(item,domain);local bucket=candidates[identity]
             if not bucket then bucket={next=1};candidates[identity]=bucket end
             bucket[#bucket+1]=item
-            local key=ReplacementKey(item,domain)
-            if key and not (item.guid and oldGUID[item.guid]) then
-                local group=replacements[key]
-                if not group then group={next=1};replacements[key]=group end
-                group[#group+1]=item
+            if not (item.guid and oldGUID[item.guid]) then
+                if item.lootForPlacement then
+                    local section=domain or item.section or "other"
+                    remaining[section]=remaining[section]+1
+                else
+                    local key=ReplacementKey(item,domain)
+                    if key then
+                        local group=replacements[key]
+                        if not group then group={next=1};replacements[key]=group end
+                        group[#group+1]=item
+                    end
+                end
             end
         end
     end
@@ -375,7 +410,7 @@ function Layout:Retain(previous,items,empties,live,personalTransfer)
         if not bucket then return nil end
         while bucket.next<=#bucket do
             local item=bucket[bucket.next];bucket.next=bucket.next+1
-            if not item.new and not used[item.uid] and not (item.guid and oldGUID[item.guid]) then return item end
+            if not item.new and not item.lootForPlacement and not used[item.uid] and not (item.guid and oldGUID[item.guid]) then return item end
         end
     end
     -- Resolve every surviving/returning identity before assigning replacements.
@@ -402,7 +437,8 @@ function Layout:Retain(previous,items,empties,live,personalTransfer)
                     local current
                     if pass==1 then
                         current=bySlot[SlotKey(old)]
-                        if current and (used[current.uid] or oldUID[current.uid] or current.guid and oldGUID[current.guid] or ReplacementKey(current,domains and domains[current])~=key) then current=nil end
+                        if current and (current.lootForPlacement or used[current.uid] or oldUID[current.uid]
+                            or current.guid and oldGUID[current.guid] or ReplacementKey(current,domains and domains[current])~=key) then current=nil end
                     else current=Take(replacements[key]) end
                     if current then matched[node]=current;used[current.uid]=true end
                 end

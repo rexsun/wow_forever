@@ -3459,6 +3459,8 @@ local function EnsureVisual(button, options)
     local meta = GetButtonMeta(button)
     local isQuestItem = meta and meta.kind == "questItems"
         and YAB.Client and YAB.Client.questItems == true
+    local isItemBarButton = meta and (meta.itemBarPrimary or meta.itemBarChoice)
+        and YAB.Client and YAB.Client.itemBars == true
     local isClassSpell = meta and (meta.barId == "aspects" or meta.barId == "mageTools" or meta.kind == "totems"
         or (YAB.ClassTools and YAB.ClassTools:IsClassBar(meta.barId)))
         and YAB.Client and YAB.Client.classBars == true
@@ -3475,7 +3477,7 @@ local function EnsureVisual(button, options)
         externalSpecialKind = externalSpecialKind,
         nativeSpecialKind = isNativeSpecial and meta and meta.barId or externalSpecialKind,
         flyoutPopup = isFlyoutPopup,
-        enhanced = isAction or isNativeSpecial or isExternalSpecial or isQuestItem or isClassSpell,
+        enhanced = isAction or isNativeSpecial or isExternalSpecial or isQuestItem or isItemBarButton or isClassSpell,
         classSpell = isClassSpell == true,
         nativeChecked = nativeChecked ~= nil,
         icon = button.icon or button.Icon or (isExternalSpecial and Visuals:GetExternalButtonIcon(button)),
@@ -3489,7 +3491,7 @@ local function EnsureVisual(button, options)
     }
     Visuals.buttons[button] = visual
     -- Owned item and class spell hosts have no template regions, but use the full skin.
-    if isQuestItem or isClassSpell then EnsureFallbackVisual(button, visual) end
+    if isQuestItem or isItemBarButton or isClassSpell then EnsureFallbackVisual(button, visual) end
     if visual.enhanced then
         if visual.isAction then
             EnsureCooldown(button, visual, "cooldown", "action")

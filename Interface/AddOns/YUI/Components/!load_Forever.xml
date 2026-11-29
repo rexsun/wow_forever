@@ -39,6 +39,7 @@
     <Script file="Installer\Installer.lua"/>
     <Include file="LoginCheck\Locales\!load.xml"/>
     <Script file="LoginCheck\LoginCheck.lua"/>
+    <Script file="LoginCheck\ForeverAddonConflict.lua"/>
     <Include file="UtilityTools\Locales\!load.xml"/>
     <Script file="UtilityTools\FriendlyNameplates.lua"/>
     <Script file="UtilityTools\NameplateOutline.lua"/>
@@ -73,6 +74,8 @@
     <Include file="WhisperManager\Locales\!load.xml"/>
     <Script file="WhisperManager\Gradient.lua"/>
     <Script file="WhisperManager\WhisperManager.lua"/>
+    <Script file="TradeEnhancement\MerchantRestock.lua"/>
+    <Script file="TradeEnhancement\MerchantRestockView.lua"/>
     <Script file="TradeEnhancement\TradeEnhancement.lua"/>
     <Include file="MailAssistant\Locales\!load.xml"/>
     <Script file="MailAssistant\MailAssistant.lua"/>
