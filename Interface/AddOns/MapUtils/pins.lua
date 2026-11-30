@@ -4005,6 +4005,29 @@ function MapUtils:HookWaypointDistance()
 	return true
 end
 
+function MapUtils:GetWaypointFadeFactor(frame)
+	local factor = 1
+	if C_Navigation ~= nil and C_Navigation.GetDistance ~= nil then
+		local yards = C_Navigation.GetDistance()
+		if type(yards) == "number" and not (issecretvalue and issecretvalue(yards)) and yards > 0 then
+			local radius = (MapUtils:GetConfig("WAYPOINTFADERADIUS", 15) or 15) / 0.9144
+			factor = math.min(1, math.max(0, (yards - radius) / (radius * 0.5)))
+		end
+	end
+	if frame ~= nil and frame.GetCenter ~= nil and GetCursorPosition ~= nil then
+		local cx, cy = frame:GetCenter()
+		if cx ~= nil then
+			local scale = frame:GetEffectiveScale()
+			local mx, my = GetCursorPosition()
+			local dx, dy = mx / scale - cx, my / scale - cy
+			local near = 90
+			factor = factor * math.min(1, math.max(0, (math.sqrt(dx * dx + dy * dy) - 15) / near))
+		end
+	end
+
+	return factor
+end
+
 local superTrackedFixed = false
 local function FixSuperTrackedFrame()
 	local frame = SuperTrackedFrame
@@ -4057,9 +4080,23 @@ local function FixSuperTrackedFrame()
 			function(self)
 				if MapUtils.IsInstancePositionScanning ~= nil and MapUtils:IsInstancePositionScanning() then
 					forceState.time = -1
+					self._muFadeAlpha = 0
 					self:SetAlpha(0)
-				elseif ShouldForceAlpha() and IsBlizzardHidden(self) then
-					self:SetAlpha(SUPERTRACKED_ALPHA)
+				elseif MapUtils:GetConfig("WAYPOINTFADE", true) then
+					local target
+					if IsBlizzardHidden(self) then
+						target = ShouldForceAlpha() and SUPERTRACKED_ALPHA or 0
+					else
+						target = self.GetTargetAlphaBaseValue ~= nil and self:GetTargetAlphaBaseValue() or 1
+					end
+					target = target * MapUtils:GetWaypointFadeFactor(self)
+					local current = self._muFadeAlpha or self:GetAlpha()
+					current = current + (target - current) * 0.15
+					self._muFadeAlpha = current
+					self:SetAlpha(current)
+				else
+					self._muFadeAlpha = nil
+					if ShouldForceAlpha() and IsBlizzardHidden(self) then self:SetAlpha(SUPERTRACKED_ALPHA) end
 				end
 			end
 		)

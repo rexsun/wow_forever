@@ -8,6 +8,7 @@ Quarterly logs:
 
 ## 2026 Q4
 
+- 2026-11-30 · **Four addon packages**: [Update four addon packages](AddOns/updates-2026-Q4.md#2026-11-30---update-four-addon-packages)
 - 2026-11-29 · **Settings sync for all addons**: [Sync settings of every installed addon](AddOns/updates-2026-Q4.md#2026-11-29---sync-settings-of-every-installed-addon)
 - 2026-11-29 · **Four addon packages**: [Update four addon packages](AddOns/updates-2026-Q4.md#2026-11-29---update-four-addon-packages)
 - 2026-11-28 · **OverlapSettingsGuard 0.28.0**: [Update two addon packages (OverlapSettingsGuard 0.28.0)](AddOns/updates-2026-Q4.md#2026-11-28---update-two-addon-packages-overlapsettingsguard-0280)

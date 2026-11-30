@@ -12,8 +12,9 @@ local ADDED_1017 = "2026-10-17"
 local ADDED_1019 = "2026-10-19"
 local ADDED_1022 = "2026-10-22"
 local ADDED_1104 = "2026-11-04"
-local SHARED_KEYS = {"DUNGEONWORLDMAPPINS", "MEETINGSTONEWORLDMAPPINS", "DUNGEONMINIMAPPINS", "MEETINGSTONEMINIMAPPINS", "INSTANCEPINS_BOSS", "INSTANCEPINS_ITEM", "INSTANCEPINS_QUEST", "INSTANCEPINS_ENTRANCE", "INSTANCEPINS_LEVEL", "INSTANCEPLAYERPOS", "INSTANCEGROUPPOS"}
+local SHARED_KEYS = {"DUNGEONWORLDMAPPINS", "MEETINGSTONEWORLDMAPPINS", "DUNGEONMINIMAPPINS", "MEETINGSTONEMINIMAPPINS", "INSTANCEPINS_BOSS", "INSTANCEPINS_ITEM", "INSTANCEPINS_QUEST", "INSTANCEPINS_ENTRANCE", "INSTANCEPINS_LEVEL", "INSTANCEPLAYERPOS", "INSTANCEGROUPPOS", "BOSSDRAGONS", "BOSSRAREDRAGONS"}
 local maset = nil
+if MapUtils.RegisterInstancePinScale ~= nil then MapUtils:RegisterInstancePinScale(function() return MAUTTAB end) end
 local sharedCheckboxes = {}
 local cvarCheckboxes = {}
 local guildCheckboxes = {}
@@ -393,6 +394,10 @@ function MapUtils:ToggleSettings()
 	maset:Toggle()
 end
 
+function MapUtils:IsBossDragonShown(rank)
+	return MapUtils:GetConfig((rank == 2 or rank == 4) and "BOSSRAREDRAGONS" or "BOSSDRAGONS", false) ~= false
+end
+
 function MapUtils:OnSharedOptionChanged(key, value)
 	if sharedCheckboxes[key] ~= nil then sharedCheckboxes[key]:SetChecked(value) end
 	MapUtils:RefreshPins()
@@ -466,7 +471,7 @@ MapUtils:RegisterSharedSettings(
 	{
 		["keys"] = SHARED_KEYS,
 		["getDB"] = function() return MAUTTAB end,
-		["get"] = function(key) return MapUtils:GetConfig(key, true) end,
+		["get"] = function(key) return MapUtils:GetConfig(key, key ~= "BOSSDRAGONS" and key ~= "BOSSRAREDRAGONS") end,
 		["set"] = function(key, value) MAUTTAB[key] = value end,
 		["onChange"] = function(key, value) MapUtils:OnSharedOptionChanged(key, value) end,
 	}
@@ -527,7 +532,7 @@ local function AddSharedCheckbox(key, label, added)
 			["label"] = label,
 			["search"] = key,
 			["added"] = added,
-			["value"] = MapUtils:GetConfig(key, true),
+			["value"] = MapUtils:GetConfig(key, key ~= "BOSSDRAGONS" and key ~= "BOSSRAREDRAGONS"),
 			["func"] = function(value) MapUtils:SetSharedOption(key, value) end
 		}
 	)
@@ -836,6 +841,10 @@ function MapUtils:InitSetting()
 	if MapUtils:IsForever() or MapUtils.RefreshQuestTurnIns or MapUtils.RefreshQuestGivers or MapUtils.HasQuestItemTooltip then AddCategory("QUESTS", 2, nil, ADDED_1104) end
 	if MapUtils.RefreshQuestGivers then
 		AddTooltip(AddPinCategory("QUESTGIVERWORLDMAPPINS", function() MapUtils:RefreshQuestGivers() end, "LID_QUESTGIVERWORLDMAPPINS", ADDED_1104), "LID_QUESTGIVERWORLDMAPPINS", "LID_QUESTGIVERWORLDMAPPINSDESC")
+		for _, key in ipairs({"QUESTGIVERNORMAL", "QUESTGIVERDUNGEON", "QUESTGIVERRAID"}) do
+			Requires(AddCheckbox(key, true, function() MapUtils:RefreshQuestGivers() end, nil, "2026-11-30"), "QUESTGIVERWORLDMAPPINS_ENABLED")
+		end
+
 		for _, key in ipairs({"QUESTGIVEREVENT", "QUESTGIVERDAILY", "QUESTGIVERREP", "QUESTGIVERPVP", "QUESTGIVERCLOTH"}) do
 			local added = key == "QUESTGIVERCLOTH" and "2026-11-20" or (key == "QUESTGIVERREP" or key == "QUESTGIVERPVP") and "2026-11-16" or ADDED_1104
 			Requires(AddCheckbox(key, false, function() MapUtils:RefreshQuestGivers() end, nil, added), "QUESTGIVERWORLDMAPPINS_ENABLED")
@@ -929,6 +938,8 @@ function MapUtils:InitSetting()
 	end
 	AddCategory("NAVIGATION", 2, nil, ADDED_0928)
 	AddTooltip(AddCheckbox("ALWAYSSHOWWAYPOINT", false, nil, nil, ADDED_0928), "LID_ALWAYSSHOWWAYPOINT", "LID_ALWAYSSHOWWAYPOINTDESC")
+	AddTooltip(AddCheckbox("WAYPOINTFADE", true, nil, nil, "2026-11-30"), "LID_WAYPOINTFADE", "LID_WAYPOINTFADEDESC")
+	Requires(AddSlider("WAYPOINTFADERADIUS", 15, 5, 100, 5, nil, nil, "2026-11-30"), "WAYPOINTFADE")
 	if (C_Navigation and C_Navigation.GetDistance) or WorldMapPin_GetDistance then
 		AddDropdown("WAYPOINTDISTANCE", "METERS", {
 			{["value"] = "METERS", ["label"] = MapUtils:Trans("LID_DISTANCEMETERS")},
@@ -1015,7 +1026,22 @@ function MapUtils:InitSetting()
 			AddTooltip(AddSharedCheckbox("INSTANCEPLAYERPOS", "LID_INSTANCEPLAYERPOS", "2026-11-26"), "LID_INSTANCEPLAYERPOS", "LID_INSTANCEPLAYERPOSDESC")
 			AddTooltip(AddSharedCheckbox("INSTANCEGROUPPOS", "LID_INSTANCEGROUPPOS", "2026-11-28"), "LID_INSTANCEGROUPPOS", "LID_INSTANCEGROUPPOSDESC")
 		end
+		if MapUtils.GetInstancePinScale ~= nil then
+			maset:AddSlider({
+				["label"] = "LID_INSTANCEPINSCALE",
+				["search"] = "INSTANCEPINSCALE",
+				["added"] = "2026-11-30",
+				["value"] = math.floor(MapUtils:GetInstancePinScale() * 100 + 0.5),
+				["min"] = 50,
+				["max"] = 250,
+				["step"] = 5,
+				["decimals"] = 0,
+				["func"] = function(value) MapUtils:SetInstancePinScale(value / 100) end
+			})
+		end
 		AddSharedCheckbox("INSTANCEPINS_BOSS", "LID_SHOWBOSSPINS", ADDED_1004)
+		AddTooltip(AddSharedCheckbox("BOSSDRAGONS", "LID_BOSSDRAGONS", "2026-11-30"), "LID_BOSSDRAGONS", "LID_BOSSDRAGONSDESC")
+		AddTooltip(AddSharedCheckbox("BOSSRAREDRAGONS", "LID_BOSSRAREDRAGONS", "2026-11-30"), "LID_BOSSRAREDRAGONS", "LID_BOSSRAREDRAGONSDESC")
 		AddSharedCheckbox("INSTANCEPINS_ITEM", "LID_SHOWQUESTITEMPINS", ADDED_1004)
 		AddSharedCheckbox("INSTANCEPINS_QUEST", "LID_SHOWQUESTPINS", "2026-11-15")
 		AddSharedCheckbox("INSTANCEPINS_ENTRANCE", "LID_SHOWENTRANCEPINS", ADDED_1004)

@@ -2,7 +2,7 @@
 
 ## Title: Skinner
 ## Author: Jncl
-## Version: beta12.70938.1
+## Version: beta12.71139.2
 
 ## IconTexture: Interface\Icons\INV_Misc_Pelt_Wolf_01
 

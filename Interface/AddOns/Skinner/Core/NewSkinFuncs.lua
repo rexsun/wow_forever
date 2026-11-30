@@ -1363,9 +1363,15 @@ function aObj:skinStatusTrackingBars(container)
 		self:skinObject("statusbar", {obj=bar.StatusBar, bg=bar.StatusBar.Background, other=otherSBs, hookFunc=true})
 	end
 	if self.isFrvr then
-		for element in container.HorizontalDividersPool:EnumerateActive() do
-			if element.BarDividerTexture then
-				element.BarDividerTexture:SetTexture(nil)
+		if container.HorizontalDividersPool then
+			for element in container.HorizontalDividersPool:EnumerateActive() do
+				if element.BarDividerTexture then
+					element.BarDividerTexture:SetTexture(nil)
+				end
+			end
+		elseif container.dividers then
+			for _, div in _G.pairs(container.dividers) do
+				div:SetAlpha(0)
 			end
 		end
 	end
@@ -1380,7 +1386,7 @@ if aObj.isMorF then
 			element.RewardCardBG:SetTexture(nil)
 			self:changeTex2Black(element, {"LevelSquare"})
 			element.LevelSquare:SetSize(18, 18)
-			self:skinObject("frame", {obj=element, fType=ftype, fb=true, ofs=-4, x2=-5, y2=5, clr="brownish"})
+			self:skinObject("frame", {obj=element, fType=ftype, fb=true, ofs=-4, x2=-5, y2=5, clr="bronze"})
 		end
 
 	end

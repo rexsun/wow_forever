@@ -1523,7 +1523,7 @@ if aObj.isMorF then
 			end
 			if self.modBtnBs then
 				for _, btn in _G.pairs(this.SmallButtons.ControlButtons) do
-					self:addButtonBorder{obj=btn, fType=ftype, ofs=-4, x1=5, y2=5, clr=not self.isFrvr and "brownish" or nil, sechk=true}
+					self:addButtonBorder{obj=btn, fType=ftype, ofs=-4, x1=5, y2=5, clr=not self.isFrvr and "bronze" or nil, sechk=true}
 				end
 			end
 			if self.isFrvr then
@@ -5144,7 +5144,11 @@ if aObj.isMorF then
 				end
 				if self.modBtnBs then
 					self:addButtonBorder{obj=fObj.ConcentrationDisplay, fType=ftype, relTo=fObj.ConcentrationDisplay.Icon, ofs=3}
-					self:addButtonBorder{obj=fObj.LinkButton, fType=ftype--[[, ofs=-2, x1=0, y1=-4]]}
+					if self.isMnln then
+						self:addButtonBorder{obj=fObj.LinkButton, fType=ftype, ofs=-2, x1=0, y1=-4}
+					else
+						self:addButtonBorder{obj=fObj.LinkButton, fType=ftype}
+					end
 					for _, btn in _G.pairs(fObj.InventorySlots) do
 						btn.NormalTexture:SetTexture(nil)
 						self:addButtonBorder{obj=btn, fType=ftype, ibt=true}
