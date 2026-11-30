@@ -955,7 +955,7 @@
 					abbreviationIsGlobal = true,
 				},
 				{
-					breakpoint = 0.000001,
+					breakpoint = 1,
 					abbreviation = "",
 					significandDivisor = 1,
 					fractionDivisor = 1,

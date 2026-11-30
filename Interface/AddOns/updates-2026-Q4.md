@@ -2,6 +2,12 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-11-30 - Hold alpha-channel Auctionator and Details
+
+- Revert Auctionator 357-1-g96e525a to 357 ([file 9879114](https://www.curseforge.com/wow/addons/auctionator/files/9879114)) and Details 15450.172-4-g3a40ae5 to 15450.172 ([file 9801507](https://www.curseforge.com/wow/addons/details/files/9801507)), restoring both folders exactly as they were before the [four-package update](#2026-11-30---update-four-addon-packages). The owner's one-off allowance covered beta-channel and prerelease builds; alpha builds stay held. The Details modules were unchanged by that update and stay as they are.
+- MapUtils 1.9.8 (stable) and Skinner beta12.71139.2 (prerelease) from the same update stay installed.
+- Local patches: the Details patches were already part of the restored files; the patch check confirms they are in place.
+
 ## 2026-11-30 - Update four addon packages
 
 - Update Auctionator 357 to 357-1-g96e525a (alpha channel, [file 9918335](https://www.curseforge.com/wow/addons/auctionator/files/9918335)), Details 15450.172 to 15450.172-4-g3a40ae5 (alpha channel, [file 9817297](https://www.curseforge.com/wow/addons/details/files/9817297)), MapUtils 1.9.6 to 1.9.8 (stable, forever build, [file 9936183](https://www.curseforge.com/wow/addons/maputils/files/9936183)) and Skinner beta12.70938.1 to beta12.71139.2 (GitHub prerelease, [release](https://github.com/jncl/Skinner/releases/tag/beta12.71139.2), 2026-11-27). For this run only, the owner allowed beta-channel and prerelease builds, so the newest build of any channel was the candidate. Every TOC still lists Interface 16001; only the version lines changed. No game-type load condition, dependency or SavedVariables declaration changed. Skinner's `_AddonSkins.xml` adds skins for Attune, ForeverBestiaryPetHunter, GearQuestForever, HuntersFieldGuide and TrueshotLodge, none installed. Nothing was removed. New files load only after a full client restart. !BugGrabber, Bagnon, GatherLite, Lueur, Waypoint UI, YUI and You Don't Need This were already current; Details_Streamer and Details_Vanguard stay uninstalled.
