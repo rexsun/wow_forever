@@ -1,0 +1,21 @@
+{
+  "$table": [
+    {
+      "key": {
+        "$text": "text-0004346"
+      },
+      "value": {
+        "$table": [
+          {
+            "key": {
+              "$text": "text-0004347"
+            },
+            "value": {
+              "$table": []
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

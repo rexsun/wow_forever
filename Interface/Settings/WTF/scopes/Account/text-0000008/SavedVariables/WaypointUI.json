@@ -1,0 +1,45 @@
+{
+  "$table": [
+    {
+      "key": {
+        "$text": "text-0004341"
+      },
+      "value": {
+        "$table": [
+          {
+            "key": {
+              "$text": "text-0004342"
+            },
+            "value": {
+              "$text": "text-0001241"
+            }
+          },
+          {
+            "key": {
+              "$text": "text-0004343"
+            },
+            "value": {
+              "$number": "number-0001263"
+            }
+          },
+          {
+            "key": {
+              "$text": "text-0004344"
+            },
+            "value": {
+              "$number": "number-0001263"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": {
+        "$text": "text-0004345"
+      },
+      "value": {
+        "$table": []
+      }
+    }
+  ]
+}

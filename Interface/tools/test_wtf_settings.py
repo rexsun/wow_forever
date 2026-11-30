@@ -15,6 +15,13 @@ MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 
 
+INSTALLED = (
+    "YUI", "EllesmereUI", "EllesmereUINameplates", "EllesmereUIRaidFrames", "EllesmereUIUnitFrames",
+    "GearInsight_Forever", "MapUtils", "Auctionator", "Details", "GatherLite", "Lueur", "Bagnon",
+    "WaypointUI", "Skinner", "!BugGrabber", "BagBrother", "CharacterUIBaseline",
+)
+
+
 class SettingsTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -23,6 +30,10 @@ class SettingsTests(unittest.TestCase):
         self.saved = self.game / "WTF/Account/SECRET123/SavedVariables"
         self.saved.mkdir(parents=True)
         (self.game / "Interface").mkdir()
+        for addon in INSTALLED:
+            folder = self.game / "Interface/AddOns" / addon
+            folder.mkdir(parents=True)
+            (folder / (addon + ".toc")).write_text("## Interface: 16001")
         self.state = self.root / "private"
         self.output = self.game / "Interface/Settings/WTF"
         subprocess.run(["git", "init", "-q", str(self.game)], check=True)
@@ -36,14 +47,50 @@ class SettingsTests(unittest.TestCase):
     def export(self):
         return MODULE.export_settings(self.game, self.state)
 
-    def test_current_pack_exports_gearinsight_and_excludes_retired_addons(self):
+    def test_exports_every_installed_addon_except_data_files_and_retired_addons(self):
         (self.saved / "GearInsight_Forever.lua").write_text('GearInsightForeverDB = {keysHud=false, qm={autoPlates=false}}')
-        for name in ("RXPGuides", "DungeonsForever", "TalentsForeverBook"):
-            (self.saved / (name + ".lua")).write_text('RetiredDB = {enabled=true}')
+        for name in ("Skinner", "WaypointUI", "Bagnon", "!BugGrabber", "BagBrother", "CharacterUIBaseline", "RXPGuides", "LootRollMover", "Blizzard_CombatLog"):
+            (self.saved / (name + ".lua")).write_text('SomeDB = {enabled=true}')
+        character = self.saved.parent / "Realm/Hero/SavedVariables"
+        character.mkdir(parents=True)
+        (character / "Skinner.lua").write_text('SkinnerCharDB = {enabled=true}')
         self.export()
         files = {p.name for p in self.output.rglob("*.json")}
-        self.assertIn("GearInsight_Forever.json", files)
-        self.assertTrue(files.isdisjoint({"RXPGuides.json", "DungeonsForever.json", "TalentsForeverBook.json"}))
+        self.assertEqual(files, {"YUI.json", "GearInsight_Forever.json", "Skinner.json", "WaypointUI.json", "Bagnon.json"})
+
+    def test_data_caches_excluded_and_kept_live_by_restore(self):
+        auctionator = self.saved / "Auctionator.lua"
+        auctionator.write_text('AUCTIONATOR_CONFIG={undercut_percentage=5} AUCTIONATOR_SHOPPING_LISTS={{name="Herbs"}} AUCTIONATOR_PRICE_DATABASE={["PvE Horde"]={["123"]={m=500}}} AUCTIONATOR_RECENT_SEARCHES={"Secret Search"}')
+        details = self.saved / "Details.lua"
+        details.write_text('_detalhes_global={always_use_profile=true,__profiles={Main={row_height=14}},__char_profiles={Hero="Main"},boss_icon_cache={a=1},combat_id_global=8880} __details_backup={_exit_error={"boom"}}')
+        lueur = self.saved / "Lueur.lua"
+        lueur.write_text('LueurDB={size=120,savedCVars={SoftTargetInteract="3"},containers={[759]=true},questObjects={[1]=true}}')
+        gather = self.saved / "GatherLite.lua"
+        gather.write_text('GatherLiteSettings={global={nodes={herb={1}},controlsGuideSeen=true},char={Hero={x=1}},profiles={Default={}}}')
+        self.export()
+        readable = MODULE.readable_snapshot(self.output, self.state)
+        for wanted in ("undercut_percentage", "Herbs", "row_height", "always_use_profile", "controlsGuideSeen"):
+            self.assertIn(wanted, readable)
+        for unwanted in ("PRICE_DATABASE", "Secret Search", "__char_profiles", "boss_icon_cache", "combat_id_global", "__details_backup", "savedCVars", "containers", "questObjects", "nodes"):
+            self.assertNotIn(unwanted, readable)
+        lueur.write_text('LueurDB={size=90,savedCVars={SoftTargetInteract="1"},containers={[1]=true}}')
+        details.write_text('_detalhes_global={always_use_profile=false,__char_profiles={Alt="Other"},combat_id_global=9999}')
+        MODULE.restore_settings(self.game, self.state)
+        self.assertEqual(MODULE.parse_lua(lueur.read_text()), {'LueurDB': {'size': 120, 'savedCVars': {'SoftTargetInteract': '1'}, 'containers': {1: True}}})
+        restored = MODULE.parse_lua(details.read_text())['_detalhes_global']
+        self.assertEqual(restored['__char_profiles'], {'Alt': 'Other'})
+        self.assertEqual(restored['combat_id_global'], 9999)
+        self.assertTrue(restored['always_use_profile'])
+        self.assertEqual(restored['__profiles'], {'Main': {'row_height': 14}})
+
+    def test_restore_skips_snapshot_of_removed_addon(self):
+        (self.saved / "Skinner.lua").write_text('SkinnerDB={profiles={Default={enabled=true}}}')
+        self.export()
+        for toc in (self.game / "Interface/AddOns/Skinner").glob("*.toc"):
+            toc.unlink()
+        (self.saved / "Skinner.lua").write_text('SkinnerDB={profiles={Default={enabled=false}}}')
+        MODULE.restore_settings(self.game, self.state)
+        self.assertIn('enabled=false', (self.saved / "Skinner.lua").read_text().replace(' ', ''))
 
     def test_privacy_and_stable_aliases(self):
         self.export()
@@ -191,8 +238,15 @@ class SettingsTests(unittest.TestCase):
 
     def test_check_ignores_unapproved_files(self):
         self.export()
-        (self.saved / "Bagnon.lua").write_text('Bagnon_Sets = {}')
+        (self.saved / "LootRollMover.lua").write_text('LRMDB = {}')
+        (self.saved / "BagBrother.lua").write_text('BrotherBags = {}')
+        character = self.saved.parent / "Realm/Hero/SavedVariables"
+        character.mkdir(parents=True)
+        (character / "YUI.lua").write_text('YUI_CHAR = {}')
         MODULE.check_fresh(self.game, self.state)
+        (self.saved / "Bagnon.lua").write_text('Bagnon_Sets = {}')
+        with self.assertRaises(MODULE.SettingsError):
+            MODULE.check_fresh(self.game, self.state)
 
     def test_restart_before_publication_preserves_snapshot(self):
         self.export()
@@ -552,6 +606,26 @@ class SettingsTests(unittest.TestCase):
         MODULE.restore_settings(self.game, self.state)
         actual = MODULE.parse_lua(gear.read_text())
         self.assertEqual(actual, {'GearInsightForeverDB': {'keysHud': False, 'chars': {'Hero': {'level': 26}}, 'qm': {'autoPlates': False, 'declined': {'New': True}}, 'futureRecords': {'Hero': 900}}})
+
+    def test_maputils_exports_top_level_preferences_only(self):
+        (self.saved / 'MapUtils.lua').write_text('MAUTTAB={INSTANCEPLAYERPOS=true,MAPSTYLE="MIXED",WORLDMAPPINS_ENABLED=false,minimapPos=0,flightKnowledgeVersion=4,WINDOWHEIGHT=683,TRANSPORTSYNC={forever={{s="Friend Name",b="71139"}}},flightKnowledge={["Player-1-0001"]={[58]=true}},SHAREDSETTINGS={INSTANCEPLAYERPOS=1795894779},WHATSNEW={enabled=false},FutureTable={secret="Hidden#1"}}')
+        self.export()
+        snapshot = next(self.output.rglob('MapUtils.json'))
+        aliases = MODULE.load_aliases(self.game)
+        reverse = {k: {v: a for a, v in aliases[k].items()} for k in ('strings', 'numbers')}
+        actual = MODULE.restore_decode(json.loads(snapshot.read_bytes()), reverse)
+        self.assertEqual(actual, {'MAUTTAB': {'INSTANCEPLAYERPOS': True, 'MAPSTYLE': 'MIXED', 'WORLDMAPPINS_ENABLED': False, 'minimapPos': 0, 'FutureTable': {}}})
+        for secret in ('Friend Name', 'Player-1-0001', 'Hidden#1', '1795894779'):
+            self.assertNotIn(secret, MODULE.readable_snapshot(self.output, self.state))
+
+    def test_restore_maputils_switches_preference_and_keeps_runtime_data(self):
+        saved = self.saved / 'MapUtils.lua'
+        saved.write_text('MAUTTAB={INSTANCEPLAYERPOS=true,MAPSTYLE="MIXED"}')
+        self.export()
+        saved.write_text('MAUTTAB={INSTANCEPLAYERPOS=false,MAPSTYLE="MIXED",WINDOWHEIGHT=500,flightKnowledge={Hero={[58]=true}},SHAREDSETTINGS={INSTANCEPLAYERPOS=1795000000},FutureTable={kept=true}}')
+        MODULE.restore_settings(self.game, self.state)
+        actual = MODULE.parse_lua(saved.read_text())
+        self.assertEqual(actual, {'MAUTTAB': {'INSTANCEPLAYERPOS': True, 'MAPSTYLE': 'MIXED', 'WINDOWHEIGHT': 500, 'flightKnowledge': {'Hero': {58: True}}, 'SHAREDSETTINGS': {'INSTANCEPLAYERPOS': 1795000000}, 'FutureTable': {'kept': True}}})
 
     def test_restore_missing_file_never_resurrects_legacy_character_data(self):
         self.source.write_text('YUI_DB={profiles={Default={scale=0.8}},char={Hero={xp=10}},global={Gold={Hero=50}}}')

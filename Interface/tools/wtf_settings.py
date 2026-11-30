@@ -17,10 +17,37 @@ from typing import NamedTuple
 import uuid
 
 
-APPROVED_LUA = frozenset({
-    "EllesmereUI.lua", "EllesmereUINameplates.lua", "EllesmereUIRaidFrames.lua",
-    "EllesmereUIUnitFrames.lua", "YUI.lua", "GearInsight_Forever.lua",
+# Every installed addon's account-level file is exported except these, which hold no
+# settings: BugGrabber's error log, BagBrother's cached bags of every character, and
+# CharacterUIBaseline's captured source baseline (published through its generated files).
+EXCLUDED_LUA = frozenset({"!BugGrabber.lua", "BagBrother.lua", "CharacterUIBaseline.lua"})
+DETAILS_RUNTIME = frozenset({
+    '__char_profiles', 'class_time_played', 'exit_log', 'exit_errors', 'data_wipes_exp',
+    'exp90temp', 'trinket_data', 'spell_school_cache', 'spell_pool', 'spell_category_savedtable',
+    'shield_spellid_cache', 'recent_players', 'raid_data', 'npcid_pool', 'keystone_cache',
+    'keystone_alts_cache', 'item_level_pool', 'installed_skins_cache', 'encounter_spell_pool',
+    'encounter_journal_cache', 'dungeon_data', 'current_exp_raid_encounters', 'boss_wipe_counter',
+    'boss_icon_cache', 'latest_report_table', 'latest_spell_pool_access',
+    'latest_shield_spellid_cache_access', 'latest_npcid_pool_access',
+    'latest_encounter_spell_pool_access', 'last_10days_cache_cleanup', 'lastUpdateWarning',
+    'combat_id_global', 'spell_category_latest_sent', 'spell_category_latest_save',
+    'spell_category_latest_query', 'latest_news_saw', 'last_changelog_size',
 })
+# Caches, histories and machine-local state inside otherwise exported files. Restore keeps
+# the live value of each excluded path.
+EXCLUDED_PATHS = {
+    'Auctionator.lua': frozenset((name,) for name in (
+        'AUCTIONATOR_SAVEDVARS', 'AUCTIONATOR_PRICE_DATABASE', 'AUCTIONATOR_POSTING_HISTORY',
+        'AUCTIONATOR_VENDOR_PRICE_CACHE', 'AUCTIONATOR_RECENT_SEARCHES')),
+    'Details.lua': frozenset(
+        {('__details_backup',), ('__details_debug',), ('_detalhes_global', 'boss_mods_timers', 'latest_boss_mods_access')}
+        | {('_detalhes_global', key) for key in DETAILS_RUNTIME}),
+    'GatherLite.lua': frozenset({('GatherLiteSettings', 'global', 'nodes')}),
+    # savedCVars is Lueur's backup of this machine's own CVars, returned when it is disabled.
+    'Lueur.lua': frozenset(('LueurDB', key) for key in ('questObjects', 'containers', 'savedCVars', 'cvarsReturned')),
+    'Bagnon.lua': frozenset({('Bagnon_Sets', 'latest')}),
+    'WaypointUI.lua': frozenset({('WaypointDB_Global', 'lastLoadedVersion')}),
+}
 APPROVED_CVARS = frozenset({
     "gxWindowedResolution", "gxMaximize", "gxWindow", "useUiScale", "uiScale",
     "cameraDistanceMaxZoomFactor", "nameplateMaxDistance", "targetNearestDistanceRadius",
@@ -45,6 +72,18 @@ GEARINSIGHT_SETTINGS = {
     'leveling': frozenset({'shown', 'pos'}),
     'qm': frozenset({'share', 'onlyBehind', 'onlyZone', 'range', 'autoPlates'}),
 }
+# MapUtils keeps its preferences as top-level scalars of MAUTTAB; every nested table is
+# runtime data (friends' transport sightings, per-character flight knowledge, captured pins,
+# What's New state, D4 shared-setting timestamps, window geometry), so nothing below the top
+# level is exported. These top-level keys are excluded too, so they appear neither as values
+# nor as empty placeholders.
+MAPUTILS_EXCLUDED = frozenset({
+    'TRANSPORTSYNC', 'TRANSPORTLOG', 'flightKnowledge', 'flightKnowledgeVersion',
+    'CUSTOMMARKERS', 'PINEDITS', 'PINADDS', 'CONVERGENCECAPTURES', 'captures', 'POIICONS',
+    'WHATSNEW', 'SHAREDSETTINGS', 'MapUtils', 'COLLAPSED', 'INSTANCEMINIMAPVIEWS',
+    'BENCH', 'TILEDEBUG', 'WORLDMAPPOS', 'WORLDMAPMAXIMIZEDPOS', 'WORLDMAPSIZE',
+    'WINDOWWIDTH', 'WINDOWHEIGHT',
+})
 MISSING = object()
 EXPORT_RECORD = 'last-export.json'
 
@@ -357,8 +396,28 @@ def reject_links(path):
         raise SettingsError("Linked settings or private-state paths are not supported.")
 
 
-def approved_inventory(wtf):
-    return {p for p in wtf.rglob("*") if p.is_file() and (p.name in APPROVED_LUA or p == wtf / "Config.wtf")}
+def installed_addons(game):
+    addons = Path(game) / "Interface/AddOns"
+    if not addons.is_dir():
+        return frozenset()
+    return frozenset(p.name for p in addons.iterdir() if p.is_dir() and any(p.glob("*.toc")))
+
+
+def addon_file_exported(name, addons):
+    """True for an installed addon's saved-variables file that is not excluded as pure data.
+
+    Files left behind by removed addons, and Blizzard's own UI data, have no installed folder.
+    """
+    return name.endswith(".lua") and name not in EXCLUDED_LUA and name[:-4] in addons
+
+
+def approved_inventory(game):
+    game = Path(game)
+    wtf = game / "WTF"
+    addons = installed_addons(game)
+    found = {p for p in wtf.glob("Account/*/SavedVariables/*.lua") if p.is_file() and addon_file_exported(p.name, addons)}
+    config = wtf / "Config.wtf"
+    return found | ({config} if config.is_file() else set())
 
 
 def wtf_fingerprint(wtf, contents):
@@ -388,7 +447,7 @@ def check_fresh(game, state):
         raise SettingsError("The private export record is invalid; run watch_wtf_settings.ps1 -Mode Export.")
     if not wtf.is_dir():
         raise SettingsError("WTF directory is missing.")
-    contents = {path: path.read_bytes() for path in approved_inventory(wtf)}
+    contents = {path: path.read_bytes() for path in approved_inventory(game)}
     if wtf_fingerprint(wtf, contents) != recorded['wtf']:
         raise SettingsError("Saved game settings changed after the last export; wait for the watcher's export or run watch_wtf_settings.ps1 -Mode Export.")
     skipped = recorded.get('skipped', [])
@@ -398,7 +457,7 @@ def check_fresh(game, state):
 
 
 def settings_path_allowed(filename, path):
-    if path == ('YUI_CPUDiagnostics',):
+    if path == ('YUI_CPUDiagnostics',) or path in EXCLUDED_PATHS.get(filename, ()):
         return False
     if len(path) == 2 and path[1] in CHARACTER_SCOPES:
         return False
@@ -415,6 +474,12 @@ def settings_path_allowed(filename, path):
         if len(path) == 3:
             fields = GEARINSIGHT_SETTINGS.get(path[1])
             return fields is None or path[2] in fields
+    elif filename == 'MapUtils.lua':
+        if not path:
+            return True
+        if len(path) == 1:
+            return path[0] == 'MAUTTAB'
+        return len(path) == 2 and path[1] not in MAPUTILS_EXCLUDED
     elif filename == 'EllesmereUI.lua' and len(path) == 2:
         return path[1] not in {'lastSpecByChar', 'lastLoginVersion', 'patchDotPending', 'restoreOnUninstall'}
     return True
@@ -482,13 +547,14 @@ def export_settings(game, state, dry_run=False, before_publish=None):
         snapshots = {}
         observed = {}
         skipped = []
+        inventory = approved_inventory(game)
         for folder, directories, files in os.walk(wtf, followlinks=False):
             directories.sort()
             for name in directories:
                 reject_links(Path(folder) / name)
             for name in sorted(files):
                 path = Path(folder) / name
-                if name not in APPROVED_LUA and path != wtf / "Config.wtf":
+                if path not in inventory:
                     continue
                 reject_links(path)
                 raw = path.read_bytes()
@@ -519,7 +585,7 @@ def export_settings(game, state, dry_run=False, before_publish=None):
                 snapshots[relative] = json_text(aliases.encode(values))
         if not snapshots:
             raise SettingsError("No approved settings could be exported." + (" Skipped " + "; ".join(skipped) if skipped else ""))
-        if approved_inventory(wtf) != set(observed) or any(path.read_bytes() != raw for path, raw in observed.items()):
+        if approved_inventory(game) != set(observed) or any(path.read_bytes() != raw for path, raw in observed.items()):
             raise SettingsError("WTF changed during export; retry after the game exits.")
         if before_publish:
             before_publish()
@@ -537,7 +603,7 @@ def export_settings(game, state, dry_run=False, before_publish=None):
             save_aliases(game, data)
             if before_publish:
                 before_publish()
-            if approved_inventory(wtf) != set(observed) or any(path.read_bytes() != raw for path, raw in observed.items()):
+            if approved_inventory(game) != set(observed) or any(path.read_bytes() != raw for path, raw in observed.items()):
                 raise SettingsError("WTF changed during export; retry after the game exits.")
             if output.exists():
                 if not output.is_dir():
@@ -755,6 +821,7 @@ def restore_settings(game, state, dry_run=False, before_publish=None):
             reverse[name] = {v: k for k, v in mapping.items()}
         sources = {}
         plan = {}
+        addons = installed_addons(game)
         for source in sorted(bundle.rglob('*')):
             reject_links(source)
             if source.is_dir():
@@ -769,8 +836,12 @@ def restore_settings(game, state, dry_run=False, before_publish=None):
                 if len(parts) not in {5, 7} or parts[:2] != ('scopes', 'Account') or parts[-2] != 'SavedVariables' or Path(parts[-1]).suffix != '.json':
                     raise SettingsError("Unrecognized snapshot path.")
                 filename = Path(parts[-1]).stem + '.lua'
-                if filename not in APPROVED_LUA:
+                if filename in EXCLUDED_LUA:
                     raise SettingsError("Unapproved addon snapshot.")
+                if not addon_file_exported(filename, addons):
+                    # A snapshot can outlive its addon until the next export; skipping it keeps
+                    # an addon removal from blocking every other restore.
+                    continue
                 try:
                     components = [validate_component(reverse['strings'][part]) for part in parts[2:-2]]
                 except KeyError:
