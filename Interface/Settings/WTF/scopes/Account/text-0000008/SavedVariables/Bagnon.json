@@ -715,6 +715,14 @@
             "value": {
               "$table": []
             }
+          },
+          {
+            "key": {
+              "$text": "text-0004348"
+            },
+            "value": {
+              "$number": "number-0000025"
+            }
           }
         ]
       }
