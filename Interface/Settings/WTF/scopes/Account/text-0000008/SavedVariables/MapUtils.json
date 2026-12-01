@@ -979,6 +979,50 @@
             "value": {
               "$number": "number-0000708"
             }
+          },
+          {
+            "key": {
+              "$text": "text-0004356"
+            },
+            "value": true
+          },
+          {
+            "key": {
+              "$text": "text-0004357"
+            },
+            "value": {
+              "$number": "number-0000345"
+            }
+          },
+          {
+            "key": {
+              "$text": "text-0004358"
+            },
+            "value": true
+          },
+          {
+            "key": {
+              "$text": "text-0004359"
+            },
+            "value": true
+          },
+          {
+            "key": {
+              "$text": "text-0004360"
+            },
+            "value": false
+          },
+          {
+            "key": {
+              "$text": "text-0004361"
+            },
+            "value": false
+          },
+          {
+            "key": {
+              "$text": "text-0004362"
+            },
+            "value": true
           }
         ]
       }
