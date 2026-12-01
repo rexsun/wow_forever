@@ -582,7 +582,7 @@ function ns.ShowDungeonQuests(d, parent, focus)
 end
 
 -- 11-23 用户「如果是任务的，可以直接打开任务链」：奖励物品 → 副本任务（奖励 / 任选奖励里有它的优先，没有按任务名对）→ 打开那个副本的任务弹框并定位
-function ns.DQOpenForItem(id, qname)
+function ns.DQOpenForItem(id, qname, dry)   -- dry = 只问找不找得到，不打开（11-26 BiS 任务线面板的「在副本任务页查看」）
     if not ns.DQ then return false end
     local best, byName
     for k, q in pairs(ns.DQ.quests) do
@@ -596,7 +596,7 @@ function ns.DQOpenForItem(id, qname)
     local qid = best or byName
     if not qid then return false end
     for _, d in ipairs(ns.DQ.dungeons) do
-        if d.k == ns.DQ.quests[qid].d then ns.ShowDungeonQuests(d, nil, qid); return qid end
+        if d.k == ns.DQ.quests[qid].d then if not dry then ns.ShowDungeonQuests(d, nil, qid) end; return qid end
     end
     return false
 end

@@ -121,6 +121,7 @@ end
 -- 查一次：返回 true = 弹了；false, 原因（测试 / 诊断用）
 function SA.Check()
     if not SA.On() then return false, "off" end
+    if ns.QuietToday() then return false, "quiet" end   -- GI-371 今天不弹
     if combat() then SA.pending = true; return false, "combat" end
     local inInst, inst = BA.InDungeon()
     if not (inInst and clean(call(IsInGroup))) then return false, "nodungeon" end
@@ -173,6 +174,7 @@ SA.TIPS = {
     ask = function(o) return L("点了才发，在队伍频道说：\n", "Sends this to party chat (only when you click):\n") .. SA.PartyText(o) end,
     no = function(o) return L("点了才发，私聊术士：\n", "Whispers the Warlock (only when you click):\n") .. SA.ChatText(o) end,
     mute = function() return L("队里有术士不再提醒绑灵魂石（/gi buff 石头 开 重新打开）", "Stop Soulstone prompts (/gi buff soulstone on to re-enable)") end,
+    never = function() return L("今天所有自动弹框都不弹，明天自动恢复", "Mute all pop-ups for today") end,
 }
 local function hookTips(f)
     if f._ssTips then return end
@@ -200,7 +202,7 @@ function SA.Show(o)
     f.ask:SetText(L("队伍里说", "Ask party")); f.ask.label = L("队伍里说", "Ask party")
     f.no:SetText(L("密他", "Whisper")); f.no.label = L("密他", "Whisper")
     f.mute:SetText(L("以后别问", "Don't ask again")); f.mute.label = L("以后别问", "Don't ask again")
-    f.never:Hide()
+    f.never:SetText(L("今天不弹", "Not today")); f.never.label = L("今天不弹", "Not today"); f.never:Show()   -- GI-371 借「不再弹框」那格
     for _, b in ipairs(f.picks or {}) do b:Hide() end
     if f.pickLbl then f.pickLbl:Hide() end
     BA.PaintExtras(f, false)
@@ -252,7 +254,7 @@ function SA.Never()
 end
 
 -- 三个按钮：要 BUFF 的框按 BA.cur 分流，灵魂石框先截下来（包一层，不改 BuffAsk.lua）
-for k, fn in pairs({ BtnA = SA.Party, BtnB = SA.Whisper, BtnC = SA.Never }) do
+for k, fn in pairs({ BtnA = SA.Party, BtnB = SA.Whisper, BtnC = SA.Never, Never = function() BA.HideField(); ns.QuietToday(true) end }) do
     local orig = BA[k]
     BA[k] = function(...) if BA.cur and BA.cur.ss then return fn() end return orig(...) end
 end

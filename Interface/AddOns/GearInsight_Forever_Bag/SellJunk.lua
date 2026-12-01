@@ -35,6 +35,7 @@ S.BATCH = 12          -- 每次点击最多卖几件（= 商人购回页的格�
 S.MAX_ROWS = 14       -- 面板上一屏列几行（滚轮翻页）
 S.CONFIRM_SEC = 3     -- 绿色及以上：两次点击间隔不超过几秒才算确认
 S.GONE_SEC = 3        -- 刚卖掉的格子：背包事件还没到时别再列出来
+S.whyOf = {}          -- 11-29 排查：物品 ID → 没列出的原因（S.Log 写进存档）
 S.AUTO_GAP = 0.6      -- 自动卖灰：两批之间隔多久
 S.AUTO_MAX = 10       -- 自动卖灰：一次开商人最多卖几批
 S.WHITE_CLASS = { [2] = true, [4] = true }   -- 白色只卖武器 / 护甲
@@ -160,7 +161,7 @@ function S.Scan(grayOnly)
                 local q = s.q
                 if not q or q < 0 then q = info.q end
                 if not info.known then
-                    S.loading = S.loading + 1
+                    S.loading = S.loading + 1; S.whyOf[s.id] = "loading"
                 elseif S.Eligible(q, info.classID, grayOnly) then
                     local unit = s.noValue and 0 or (tonumber(info.sell) or 0)
                     local e = { bag = bag, slot = slot, id = s.id, count = s.count or 1, locked = s.locked, link = s.link or info.link,
@@ -170,7 +171,7 @@ function S.Scan(grayOnly)
                     e.cmp = S.Compare and S.Compare(e.id) or nil
                     local why = tr.SkipReason(e)
                     if not why and unit <= 0 then why = "novalue" end
-                    if why then hidden[why] = (hidden[why] or 0) + 1 else list[#list + 1] = e end
+                    if why then hidden[why] = (hidden[why] or 0) + 1; S.whyOf[s.id] = why else list[#list + 1] = e end
                 end
             end
         end
@@ -342,7 +343,25 @@ function S.Confirming(e)
     local c = S.confirm
     return c ~= nil and c.key == S.ConfirmKey(e) and now() - c.t <= S.CONFIRM_SEC
 end
+-- 11-29 用户「点了好多下都没卖」：每次点一行的结果记进存档（最近 20 条，/reload 后能读），排查用
+function S.Log(e, r)
+    if not ns.db then return end
+    local t = ns.db.sellLog or {}
+    ns.db.sellLog = t
+    t[#t + 1] = string.format("%s %s %s q=%s im=%s ev=%s mf=%s blk=%s api=%s", date and date("%H:%M:%S") or "", tostring(e and e.id), tostring(r), tostring(e and e.q),
+        tostring(S.Interacting()), tostring(S.merchant or S.evOpen), tostring(shown("MerchantFrame")), tostring(S.Blocked()), tostring(S.apiErr))
+    while #t > 20 do table.remove(t, 1) end
+    local w = {}
+    for id, why in pairs(S.whyOf) do w[#w + 1] = id .. ":" .. why end
+    ns.db.sellWhy = table.concat(w, " ") .. " | list=" .. #(S.list or {})
+end
 function S.ClickRow(e)
+    local ok, r = S.ClickRow0(e)
+    pcall(S.Log, e, ok and "sold" or r)
+    if ok then return true end
+    return ok, r
+end
+function S.ClickRow0(e)
     if not e then return false, "none" end
     local why = S.CanSell()
     if why then ns.Print(S.WhyText(why)); return false, why end

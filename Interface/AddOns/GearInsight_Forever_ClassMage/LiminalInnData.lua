@@ -1,4 +1,4 @@
--- 自动生成：scripts/gi_forever_liminal_inns.py（vmangos 旅店老板 + Questie 坐标，经典旧世数据，《无限》可能有调整）。别手改。
+-- 自动生成：scripts/gi_forever_liminal_inns.py（vmangos 旅店老板 + Questie 坐标，经典旧世数据，《无限》可能有调整；11-29 GI-380 补《无限》新增旅店 FOREVER_INNS：海加尔山等）。别手改。
 -- 法师专属子插件：只有法师角色才加载（文件头再挡一次）
 local _, ns = ...; ns = _G.GearInsightForever or ns
 if not ns or select(2, UnitClass("player")) ~= "MAGE" then return end
@@ -41,6 +41,7 @@ ns.LiminalInnData = { inns = {
     { 1444, 74.8, 45.2, "旅店老板格鲁尔", "Innkeeper Greul", "H", 7737 },
     { 1445, 66.6, 45.2, "旅店老板詹妮", "Innkeeper Janene", "A", 6272 },
     { 1446, 52.5, 27.9, "旅店老板菲兹格瑞博", "Innkeeper Fizzgrimble", "N", 7733 },
+    { 1447, 12.4, 77.2, "伯杜恩·崖酿", "Berdun Cliffbrew", "A", 240482 },
     { 1451, 51.9, 39.2, "卡兰德拉斯", "Calandrath", "N", 15174 },
     { 1452, 61.4, 38.8, "旅店老板维兹奇", "Innkeeper Vizzie", "N", 11118 },
     { 1453, 60.4, 75.3, "旅店老板奥里森", "Innkeeper Allison", "A", 6740 },
@@ -49,6 +50,14 @@ ns.LiminalInnData = { inns = {
     { 1456, 45.8, 64.7, "旅店老板帕拉", "Innkeeper Pala", "H", 6746 },
     { 1457, 67.4, 15.7, "旅店老板塞琳尼", "Innkeeper Saelienne", "A", 6735 },
     { 1458, 67.7, 37.9, "旅店老板诺曼", "Innkeeper Norman", "H", 6741 },
+    { 2482, 70.9, 51.5, "塞贝利亚", "Sebelia", "N", 243815 },
+    { 2482, 12.9, 52.9, "奥塔克·隆戈克", "Ortak Lomgok", "H", 244512 },
+    { 2482, 15.7, 50.4, "凯提尔·燧斧", "Caitir Flinthew", "A", 258380 },
+    { 2521, 43.0, 43.2, "科里埃拉·平风", "Coriella Calmbreeze", "N", 254089 },
+    { 2521, 62.2, 72.6, "多纳尔·微风", "Donaal Downbreeze", "N", 255940 },
+    { 2548, 78.8, 54.0, "旅店老板吉兹普林克", "Innkeeper Zizplink", "N", 255894 },
+    { 2548, 58.0, 45.0, "旅店老板托卡", "Innkeeper Toka", "H", 256675 },
+    { 2652, 42.4, 69.4, "阿达瑞恩", "Adarien", "N", 252691 },
 }, zones = {
     [1411] = { "杜隆塔尔", "Durotar" },
     [1412] = { "莫高雷", "Mulgore" },
@@ -78,6 +87,7 @@ ns.LiminalInnData = { inns = {
     [1444] = { "菲拉斯", "Feralas" },
     [1445] = { "尘泥沼泽", "Dustwallow Marsh" },
     [1446] = { "塔纳利斯", "Tanaris" },
+    [1447] = { "艾萨拉", "Azshara" },
     [1451] = { "希利苏斯", "Silithus" },
     [1452] = { "冬泉谷", "Winterspring" },
     [1453] = { "暴风城", "Stormwind City" },
@@ -86,4 +96,8 @@ ns.LiminalInnData = { inns = {
     [1456] = { "雷霆崖", "Thunder Bluff" },
     [1457] = { "达纳苏斯", "Darnassus" },
     [1458] = { "幽暗城", "Undercity" },
+    [2482] = { "海加尔山", "Mount Hyjal" },
+    [2521] = { "泽风岛", "Zephras Isle" },
+    [2548] = { "河林", "Riverglades" },
+    [2652] = { "辛德拉", "Shen'dralas" },
 } }

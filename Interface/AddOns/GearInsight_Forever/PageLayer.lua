@@ -162,8 +162,10 @@ local function build(p)
     end)
     p.ahBtn:SetPoint("TOPRIGHT", body, "TOPLEFT", 12 + CARD_W, y - 3)
     p.ahBtn:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
-        GameTooltip:AddLine(L("我没组队时，别人求换层直接邀请（不弹框）；队伍 / 战斗 / 副本里不拉", "When solo, invite layer requests without a popup"), 1, 1, 1)
+        -- 11-24 用户截图「规则写到这里」：原来锚左下 + 一整行不折行 → 提示框跑出屏幕左边看不全；改锚按钮正下方、每条一行、长的折行
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        if ns.LayerCredit and ns.LayerCredit.AhTip then ns.LayerCredit.AhTip(GameTooltip)
+        else GameTooltip:AddLine(L("我没组队时，别人求换层直接邀请（不弹框）；队伍 / 战斗 / 副本里不拉", "When solo, invite layer requests without a popup"), 1, 1, 1, true) end
         GameTooltip:Show()
     end)
     p.ahBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -250,9 +252,10 @@ local function build(p)
         local m, z = LY.Mine()
         if m and z then
             local no = LY.LayerNo(m, z)
-            p.me:SetText(ns.EnSafe(string.format(L("我现在：%s · %s%s|r", "Me: %s - %s%s|r"), LY.MapName(m), hex(layerRGB(no)), LY.LayerName(m, z))))
-            p.meCode:SetText(L("层码 ", "code ") .. LY.Tail(z))
-            p.meHint:SetText("|cff999999" .. L("「第几层」按这张图在用的层码从小到大编，公会会员之间一致；不是官方层号", "Numbered by layer code; not official") .. "|r")
+            -- 11-24 层码为主（大字，不换层永不变），「第 N 层」名次放后面灰色小字（会随别人的层码出现 / 过期变）
+            p.me:SetText(ns.EnSafe(string.format(L("我现在：%s · %s层码 %s|r", "Me: %s - %scode %s|r"), LY.MapName(m), hex(layerRGB(no)), LY.Tail(z))))
+            p.meCode:SetText("")   -- 11-29 不再写「第 N 层」名次（见 Layer.lua LY.LayerName）
+            p.meHint:SetText("|cff999999" .. L("层码不换层就不变", "Code stays until you move") .. "|r")
         else
             p.me:SetText(ns.EnSafe(string.format(L("我现在：%s · 还没认出在哪层", "Me: %s - layer unknown"), LY.MapName(m))))
             p.meCode:SetText("")
@@ -305,8 +308,8 @@ local function build(p)
             if g then
                 local col = layerRGB(g.no)
                 local n = #g.members + (g.mine and 1 or 0)
-                c.title:SetText(string.format("%s%s|r  |cffcccccc%d %s|r", hex(col), g.name, n, L("人", "")))
-                c.code:SetText(L("层码 ", "code ") .. LY.Tail(g.z))
+                c.title:SetText(string.format("%s%s|r  |cffcccccc%d %s|r", hex(col), g.name, n, L("人", "")))   -- 11-24 g.name = LayerName：「层码 9776（第 N 层）」层码为主
+                c.code:SetText("")
                 c.tag:SetText(g.mine and ("|cff33ff66" .. L("你在这里", "You are here") .. "|r")
                     or ((g.known and #g.members == 0) and ("|cff888888" .. L("你来过 · 现在没有公会会员", "visited - no guildmates now") .. "|r") or ""))
                 c.bar:SetColorTexture(col[1], col[2], col[3], 1)

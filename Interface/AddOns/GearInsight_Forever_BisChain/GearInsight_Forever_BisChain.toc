@@ -1,0 +1,17 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Lv60 BiS quest chains
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 60 级 BiS 任务线
+## Notes: GearInsight Forever: full quest chains for Lv60 BiS quest rewards (goal / giver / location per step), loads the first time you click a quest reward
+## Notes-zhCN: GearInsight 无限版 60 级 BiS 任务奖励件的完整任务线（每环目标 / 接任务人 / 位置），第一次点任务件时才加载
+## Author: GearInsight
+## Version: 1.6.3
+## Dependencies: GearInsight_Forever
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\INV_Misc_Book_08
+
+# 11-27 用户截图密林头盔「这个任务链做好」：每环加目标 / 任务说明，_Bis 内存 169.9 / 170 KB 放不下 → 任务线面板代码 + 数据从 _Bis 搬到这里，
+#   _Bis 的 BisTop.lua 第一次点任务件时 LoadAddOn（ns.BisChainLoad）。不在 MERGED / LAZY / MANIFEST_KEYS（合并包里也是独立文件夹，按需加载）；
+#   网易DD 包并进主文件夹（gi_forever_pack.DD_FOLD，排 _Bis 后、_Gate 前）
+#   ⛔ 这里的文件都晚于主插件 / _Plan / _Bis 加载：文件头一律 ns = _G.GearInsightForever or ns
+QuestChainData.lua
+BisChain.lua

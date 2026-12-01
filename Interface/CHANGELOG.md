@@ -8,6 +8,7 @@ Quarterly logs:
 
 ## 2026 Q4
 
+- 2026-11-30 · **EllesmereUI 9.9.6, GearInsight 1.6.3**: [Update EllesmereUI and GearInsight Forever](AddOns/updates-2026-Q4.md#2026-11-30---update-ellesmereui-and-gearinsight-forever)
 - 2026-11-30 · **Hidden group sharing accepted**: [Accept hidden group data sharing](AddOns/updates-2026-Q4.md#2026-11-30---accept-hidden-group-data-sharing)
 - 2026-11-30 · **Alpha builds held**: [Hold alpha-channel Auctionator and Details](AddOns/updates-2026-Q4.md#2026-11-30---hold-alpha-channel-auctionator-and-details)
 - 2026-11-30 · **Four addon packages**: [Update four addon packages](AddOns/updates-2026-Q4.md#2026-11-30---update-four-addon-packages)

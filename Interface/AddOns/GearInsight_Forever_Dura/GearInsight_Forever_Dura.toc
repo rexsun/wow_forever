@@ -1,0 +1,17 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Durability
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 耐久百分比
+## Notes: GearInsight Forever: durability % on each character panel slot plus average / lowest. Loads the first time you open the character panel
+## Notes-zhCN: GearInsight 无限版的角色面板耐久百分比：每个装备格 + 平均 / 最低；第一次打开角色面板时才加载
+## Author: GearInsight
+## Version: 1.6.3
+## Dependencies: GearInsight_Forever
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\Trade_BlackSmithing
+
+# 11-29 用户「加一个角色面板耐久度百分比功能」：
+#   触发钩子是 _Plan 的 DuraHook.lua（内核放不下桩；第一次打开角色面板 PaperDollFrame OnShow 才 LoadAddOn 这里）；不在 MERGED / LAZY / MANIFEST_KEYS
+#   开关在 Dura.lua 里登记（设置 → 装备 →「装等」组 / /gi dura）
+#   整个子插件 HOLD（_hold.txt）：发版脚本整个文件夹不进包（gi_forever_pack.WHOLE_HOLD_OK），网易DD 包也不并；游戏里实测过、用户说「发版」才解除
+#   ⛔ 这里的文件都晚于主插件加载：文件头一律 ns = _G.GearInsightForever or ns
+Dura.lua

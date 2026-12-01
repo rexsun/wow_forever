@@ -1,0 +1,16 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Party gear
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 队伍装备
+## Notes: GearInsight Forever party gear: who in your group needs the same BIS (loaded when you join a group or open Party gear)
+## Notes-zhCN: GearInsight 无限版「队伍装备」：队友之间交换还缺哪些 BIS、和谁撞装；进队或点开「队伍装备」页才加载
+## Author: GearInsight
+## Version: 1.6.3
+## Dependencies: GearInsight_Forever, GearInsight_Forever_Group
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\INV_Chest_Plate16
+
+# 11-28 用户「这版没带、还在 HOLD 的…都加进去」→ 1.6.2：放在组队信标里登录就加载 +102 KB（内核 5840 线放不下），用户选「拆按需加载」：
+#   _Group/BuffCheckHook.lua 进队 / 进世界 / 脱战时在队里 → LoadAddOn；单刷时点「队伍装备」子页签（_GroupUI QM.SetMode）才加载；/gi pg 加载后才有
+#   不在 MERGED / LAZY / MANIFEST_KEYS；网易DD 包并进主文件夹（gi_forever_pack.DD_FOLD，排 _GroupRec 后）
+BisShare.lua
+PartyGear.lua

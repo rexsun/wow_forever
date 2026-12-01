@@ -12,9 +12,28 @@ local idx = {}          -- itemId → { d=, b=, it= }
 
 -- 10-10 三期：掉落页列表 = 地下城 + 末尾一个「野外稀有」虚拟条目（ns.Data.rares，有掉落的才列，按等级排）。
 --   ⛔ 只在掉落页 / 物品提示里拼，不写回 ns.Data.loot：那张表是升级规划装备候选的来源，世界稀有掉落不该进 BiS 现算
-local lootCache
-local function lootList()
-    if lootCache then return lootCache end
+-- 等级段 / 地点（Data.leveling.dungeons 里按名字找；血色 / 厄运 / 斯坦索姆分区按英文名前缀认大本）
+--   ⛔ 11-29 修：原来读的是 ns.Data.dungeons —— 这张表根本不存在（副本等级在 leveling 下面），卡片 / 横幅的「等级 xx」一直是空的
+local function dungeonInfo(d)
+    local lv = ns.Data.leveling
+    for _, x in ipairs(lv and lv.dungeons or ns.Data.dungeons or {}) do
+        if x.n == d.n or x.nEn == d.nEn or (d.nEn or ""):find(x.nEn or "\001", 1, true) then return x end
+    end
+end
+-- 11-29 用户「都加上适合等级，然后按照等级从小到大排」：「13–18」→ 13, 18（只有一个数 = 上下限相同；没有等级 = nil）
+local function lvRange(d)
+    local info = dungeonInfo(d)
+    local a, b = tostring(info and info.lv or ""):match("^%s*(%d+)%D*(%d*)")
+    if not a then return nil end
+    a = tonumber(a)
+    return a, tonumber(b) or a
+end
+ns.LootLvRange = lvRange   -- 测试用
+
+local lootCache, baseCache
+-- 数据原序（副本 + 野外稀有）：只给 buildIndex 用 —— 常驻索引 LootIndexData.lua 按这个顺序「同一件取最后一次」，两边得一致
+local function lootBase()
+    if baseCache then return baseCache end
     local out = {}
     for _, d in ipairs(ns.Data.loot.dungeons or {}) do out[#out + 1] = d end
     -- 11-12：等级下限并列的按数据里的先后排（table.sort 不稳定，光比等级的话并列的谁先谁后不确定）——
@@ -27,6 +46,27 @@ local function lootList()
         return ord[a] < ord[b]
     end)
     if #rs > 0 then out[#out + 1] = { n = "野外稀有", nEn = "World Rares", virtual = true, bosses = rs } end
+    baseCache = out
+    return out
+end
+-- 掉落页左侧列表：副本按适合等级从小到大（先比下限、再比上限、都一样按数据原序，分区本保持墓地→图书馆→军械库→大教堂），
+--   没等级的副本排在有等级的后面，「野外稀有」虚拟条目永远在最后
+local function lootList()
+    if lootCache then return lootCache end
+    local base, out, ord = lootBase(), {}, {}
+    local lo, hi = {}, {}
+    for i, d in ipairs(base) do
+        out[i] = d; ord[d] = i
+        if not d.virtual then lo[d], hi[d] = lvRange(d) end
+    end
+    table.sort(out, function(a, b)
+        if (a.virtual or false) ~= (b.virtual or false) then return not a.virtual end
+        local la, lb = lo[a] or 999, lo[b] or 999
+        if la ~= lb then return la < lb end
+        local ha, hb = hi[a] or 999, hi[b] or 999
+        if ha ~= hb then return ha < hb end
+        return ord[a] < ord[b]
+    end)
     lootCache = out
     return out
 end
@@ -119,7 +159,7 @@ function ns.RareLinesFull(npcId)
 end
 
 local function buildIndex()
-    for _, d in ipairs(lootList()) do
+    for _, d in ipairs(lootBase()) do
         for _, b in ipairs(d.bosses) do
             for _, it in ipairs(b.items) do idx[it.id] = { d = d, b = b, it = it } end
         end
@@ -246,12 +286,6 @@ local RARE_TAG = { [1] = { "精英", "Elite" }, [2] = { "稀有精英", "Rare El
 local function rareTag(b)
     local t = b.rare and RARE_TAG[b.rare]
     return t and ("|cffc0a060[" .. ns.L(t[1], t[2]) .. "]|r ") or ""
-end
-
-local function dungeonInfo(d)   -- 等级段 / 地点（Data.dungeons 里按名字找）
-    for _, x in ipairs(ns.Data.dungeons or {}) do
-        if x.n == d.n or x.nEn == d.nEn or (d.nEn or ""):find(x.nEn or "\001", 1, true) then return x end
-    end
 end
 
 -- ---------- 页面 ----------

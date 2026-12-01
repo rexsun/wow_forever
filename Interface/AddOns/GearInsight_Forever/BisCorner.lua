@@ -13,10 +13,7 @@
 --   按当前天赋（SpecGear.Current：手动选的 > 点数最多的那系）的属性权重打分，同分按装等 / 物品 ID 定死；
 --   戒指 / 饰品两格不重复；双手 vs 单手 + 副手比总分（双持副手秒伤算一半）。网站 / 小程序 gear.json 同一份结果。
 -- 悬停：推荐件原生提示（SetItemByID，没缓存用掉落页简版）+ 状态 + 获取方式 + 这件对当前天赋最值钱的属性 + 点击说明
--- 点击：掉落件 → 打开掉落页那个副本（首领 / 入口 / 攻略横幅）；右键 → 地图标副本入口 + 聊天框给路线；
---       任务件 → 地图标接任务的人（副本任务数据 / 职业任务链数据里找得到的）；
---       商人件 → 地图标商人（按阵营挑商人）+ 聊天框给售价；制造件 → 会这个专业打开「专业」页，不会就给「找人做 / 拍卖行」（ns.GearGuide，PagePlan 同一个）；
---       Shift 发聊天 / Ctrl 试穿
+-- 点击：11-26 起一律打开「推荐装备」页（60 级 = 60 级 BiS 视图并高亮这一格；不到 60 级目标等级回到当前等级），不再跳掉落 / 任务 / 专业页；Shift 发聊天 / Ctrl 试穿
 -- ⛔ 不碰暴雪全局、只 HookScript；按钮是我们自己建的子框（不是安全框），战斗中不新建（脱战补）
 -- ⛔ 只在角色面板开着时算：事件来了面板没开直接返回
 local _, ns = ...
@@ -115,7 +112,7 @@ end
 
 local function itemIlvl(id)
     if not id then return nil end
-    local ok, _, _, _, lv = pcall(GetItemInfo or function() end, id)
+    local ok, _, _, _, lv = pcall(ns.ItemInfo, id)
     return ok and tonumber(lv) or nil
 end
 
@@ -132,7 +129,7 @@ function BC.Compute(lvOverride)
     if ns.PlanLoad then ns.PlanLoad() end
     if not (cls and ns.PlanBestGearItems) then return {}, nil, nil end
     local lv = playerLevel(lvOverride)
-    local ok, best, spec, alts = pcall(ns.PlanBestGearItems, lv, cls)
+    local ok, best, spec, alts, cur = pcall(ns.PlanBestGearItems, lv, cls)
     if not ok or type(best) ~= "table" then return {}, nil, lv end
     local SG = ns.SpecGear
     local eq = {}
@@ -145,6 +142,7 @@ function BC.Compute(lvOverride)
             local scoreSlot = (key == "off") and "副手" or it.slot
             if e.eq == it.id or (PAIR[key] and eq[PAIR[key]] == it.id) then
                 e.state, e.why = "check", "worn"
+            elseif cur then e.state = "icon"   -- 11-26 60 级：推荐 = 当前天赋 BiS 第 1 名，没穿它就出图标（不再按属性分判「不比推荐差」）
             else
                 local sNew = spec and e.eq and SG and SG.Score(it.id, scoreSlot, cls, spec, lv) or nil
                 local sOld = sNew and SG.Score(e.eq, scoreSlot, cls, spec, lv) or nil
@@ -163,28 +161,13 @@ function BC.Compute(lvOverride)
 end
 
 -- ---------- 获取方式 ----------
--- 地名 → 地图编号（副本任务数据里入口 / 接任务的人都带 ui；职业任务链只给地名）
-local zoneUi
-local function zoneIndex()
-    if zoneUi then return zoneUi end
-    zoneUi = {}
-    for _, d in ipairs(ns.DQ and ns.DQ.dungeons or {}) do
-        local e = d.ent
-        if e and e.zc and e.zc ~= "" and (e.ui or 0) > 0 then zoneUi[e.zc] = zoneUi[e.zc] or e.ui end
-        for _, o in ipairs(d.off or {}) do
-            if o.z and o.z ~= "" and (o.ui or 0) > 0 then zoneUi[o.z] = zoneUi[o.z] or o.ui end
-        end
-    end
-    return zoneUi
-end
-
--- 任务件：接任务的人 { n=, z=, x=, y=, ui= }（找不到 → nil）
+-- 任务件：接任务的人 { n=, z=, x=, y= }（找不到 → nil；只给悬停「获取」一行用，11-26 起点击不再标地图）
 function BC.QuestGiver(title)
     if not title or title == "" then return nil end
     for _, d in ipairs(ns.DQ and ns.DQ.dungeons or {}) do
         for _, o in ipairs(d.off or {}) do
-            if o.c == title and o.g and (o.ui or 0) > 0 and (o.x or 0) > 0 then
-                return { n = o.g, z = o.z, x = o.x, y = o.y, ui = o.ui }
+            if o.c == title and o.g and (o.x or 0) > 0 then
+                return { n = o.g, z = o.z, x = o.x, y = o.y }
             end
         end
     end
@@ -194,7 +177,7 @@ function BC.QuestGiver(title)
             for _, q in ipairs(v.q or {}) do
                 local g = q.t == title and q.g and q.g[1]
                 if g then
-                    return { n = g.n, z = g.z, x = g.x, y = g.y, ui = (g.z and zoneIndex()[g.z]) or nil }
+                    return g
                 end
             end
         end
@@ -206,6 +189,8 @@ local function reqLv(it) return (it.req and it.req > 0) and it.req or (it.min or
 -- 获取方式一行（悬停 / 聊天框共用）
 function BC.SourceText(it)
     if (it.src == "craft" or it.src == "vendor") and ns.GearSourceText then return ns.GearSourceText(it) end
+    -- 11-26 用户截图「写清楚来源」：60 级 BiS 池外件（商人 / 声望 / 任务 / 世界掉落…）按它自己的来源写，别一律叫「地下城掉落」
+    if it.src == "bis" and ns.BisSrcText then return ns.BisSrcText(it.how, it.srcName, it.srcName) end
     if it.src == "quest" then
         local t = ns.L("任务「", "Quest \"") .. ns.TD(it.srcName or "?") .. ns.L("」", "\"")
         local g = BC.QuestGiver(it.srcName)
@@ -218,49 +203,31 @@ function BC.SourceText(it)
     return ns.L("地下城掉落：", "Dungeon drop: ") .. ns.TD(it.srcName or it.dn or "?")
 end
 
-local function openLoot(dn)
-    if not ns.LootShowDungeon then return false end
-    ns.LootShowDungeon(dn)
-    -- 主面板本来就停在掉落页 → ToggleMain 会把它关掉，再开一次
-    local f = _G.GearInsightForeverMain
-    if f and f.IsShown and not f:IsShown() then ns.LootShowDungeon(dn) end
-    return true
-end
-
--- 点击指引：button = "LeftButton" / "RightButton"
-function BC.Guide(it, button)
+-- 点击：11-26 用户截图「点角标一律打开推荐装备页」：60 级（有 BisData）= 60 级 BiS 视图并高亮这一格（ns.BisOpenSlot，_Bis）；
+--   不到 60 级 / BiS 页打不开 = 推荐装备页、目标等级回到当前等级。⛔ 不再跳掉落 / 任务 / 专业页（不管来源是副本、任务还是制造）
+local function b60() local B = ns.BisData; return B and (BC.lv or 0) >= (B.lv or 60) end
+function BC.Guide(it, button, key)
     if not it then return end
     if ns.ItemModClick and ns.ItemModClick(it.id, it.n) then return "mod" end   -- Shift 发聊天 / Ctrl 试穿
-    if (it.src == "craft" or it.src == "vendor") and ns.GearGuide then return ns.GearGuide(it) end
-    if it.src == "quest" then
-        local g = BC.QuestGiver(it.srcName)
-        ns.Print(BC.SourceText(it) .. ns.L("（", " (") .. reqLv(it) .. ns.L(" 级可接）", "+)"))
-        if g and g.ui and (g.x or 0) > 0 and ns.ShowOnMap then
-            ns.ShowOnMap(g.ui, { { g.x, g.y } }, g.n)
-            return "questmap"
-        end
-        return "questtext"
-    end
-    if button == "RightButton" then
-        local d = ns.DQForDungeon and ns.DQForDungeon(it.dn)
-        if d and ns.DQEntrance and ns.DQEntrance(d) then ns.DQPinEntrance(d); return "entrance" end
-        ns.Print(BC.SourceText(it))
-        return "droptext"
-    end
-    if it.dn and openLoot(it.dn) then return "loot" end
-    ns.Print(BC.SourceText(it))
-    return "droptext"
+    if b60() and ns.BisLoad and ns.BisLoad() and ns.BisOpenSlot and ns.BisOpenSlot(key) then return "bispage" end
+    if not ns.OpenPage then return end
+    if ns.db and ns.db.ui then ns.db.ui.gearTgt = nil end
+    ns.OpenPage("gear")
+    if ns.RefreshGearPage then ns.RefreshGearPage() end
+    return "gearpage"
 end
 
 -- ---------- 悬停 ----------
 local function eqName(id)
     if not id then return "|cffff5555" .. ns.L("（空）", "(empty)") .. "|r" end
-    local ok, name, _, q = pcall(GetItemInfo or function() end, id)
+    local ok, name, _, q = pcall(ns.ItemInfo, id)
     if ok and name then
         local c = ITEM_QUALITY_COLORS and q and ITEM_QUALITY_COLORS[q]
         return (c and c.hex or "|cffffffff") .. name .. "|r"
     end
-    return "item:" .. id
+    -- 11-26 用户截图「你现在：item:12653」：名字还没缓存 → 请求一次，先显示「读取中」，再指上去就有了
+    if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+    return ns.L("（读取中，再指一次）", "(loading...)")
 end
 
 function BC.OnEnter(m)
@@ -293,7 +260,7 @@ function BC.OnEnter(m)
     end
     -- 获取方式：掉落那行全局物品提示（PageLoot）已经加了就不重复（10-07 用户嫌重复）
     if it.src == "quest" or it.src == "craft" or it.src == "vendor" or rawget(GameTooltip, "__gifItem") ~= it.id then
-        GameTooltip:AddLine("|cff33ff99GI|r " .. ns.L("获取：", "Source: ") .. BC.SourceText(it) .. ns.L("（需要 ", " (req ") .. reqLv(it) .. ns.L(" 级）", ")"), 1, 0.82, 0.4, true)
+        GameTooltip:AddLine("|cff33ff99GI|r " .. ns.L("获取：", "Source: ") .. BC.SourceText(it) .. (reqLv(it) > 0 and (ns.L("（需要 ", " (req ") .. reqLv(it) .. ns.L(" 级）", ")")) or ""), 1, 0.82, 0.4, true)
     end
     if e.alt and ns.GearAltText then
         GameTooltip:AddLine("|cff33ff99GI|r " .. ns.GearAltText(e.alt), 0.4, 0.8, 1, true)
@@ -302,18 +269,7 @@ function BC.OnEnter(m)
         local top = SG.TopStats(it.id, it.slot, cls, BC.spec, BC.lv, 3)
         if #top > 0 then GameTooltip:AddLine(ns.L("对这个天赋最值钱：", "Best stats for this spec: ") .. table.concat(top, " · "), 0.8, 0.8, 0.8, true) end
     end
-    if it.src == "quest" then
-        GameTooltip:AddLine(ns.L("点击：在地图上标出接任务的人", "Click: pin the quest giver on the map"), 0.55, 0.55, 0.55)
-    elseif it.src == "vendor" then
-        GameTooltip:AddLine(ns.L("点击：在地图上标出商人", "Click: pin the vendor on the map"), 0.55, 0.55, 0.55)
-    elseif it.src == "craft" then
-        local mine = ns.PlanPlayerProfs and ns.PlanPlayerProfs()[it.pf]
-        GameTooltip:AddLine(mine and ns.L("点击：打开「专业」页找这个配方", "Click: open the Professions page")
-            or ns.L("点击：聊天框给出制作信息（找人做 / 拍卖行）", "Click: print crafting info (crafter / AH)"), 0.55, 0.55, 0.55)
-    else
-        GameTooltip:AddLine(ns.L("点击：打开掉落页「", "Click: open \"") .. ns.TD(it.dn or "") .. ns.L("」（首领 / 入口 / 攻略）", "\" on the Loot page"), 0.55, 0.55, 0.55)
-        GameTooltip:AddLine(ns.L("右键：在地图上标出副本入口", "Right-click: pin the dungeon entrance"), 0.55, 0.55, 0.55)
-    end
+    GameTooltip:AddLine(ns.L("点击：打开推荐装备页", "Click: open Gear picks"), 0.55, 0.55, 0.55)
     GameTooltip:AddLine(ns.L("Shift + 点击：发到聊天框 · Ctrl + 点击：试穿", "Shift-click: link in chat - Ctrl-click: try on"), 0.55, 0.55, 0.55)
     GameTooltip:AddLine(string.format(ns.L("Alt + 点击：角标换到另一个角（现在在%s）· 设置页可关", "Alt-click: move icons to another corner (now %s) - can be turned off in Settings"), BC.PosName()), 0.55, 0.55, 0.55, true)
     GameTooltip:Show()
@@ -342,8 +298,9 @@ local function mark(inv)
     m.check:SetTexture(CHECK)
     m.check:Hide()
     if m.RegisterForClicks then m:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
-    m:SetScript("OnEnter", function(s) local ok, err = pcall(BC.OnEnter, s); if not ok then BC.lastErr = err end end)
-    m:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    -- 11-26 用户截图「这个视图按 SHIFT 也应该有效」：指着角标时按 / 松 Shift 重画提示（只在指着时听这个事件）
+    m:SetScript("OnEnter", function(s) BC.hover = s; pcall(BC.ev.RegisterEvent, BC.ev, "MODIFIER_STATE_CHANGED"); local ok, err = pcall(BC.OnEnter, s); if not ok then BC.lastErr = err end end)
+    m:SetScript("OnLeave", function() BC.hover = nil; pcall(BC.ev.UnregisterEvent, BC.ev, "MODIFIER_STATE_CHANGED"); GameTooltip:Hide() end)
     m:SetScript("OnClick", function(s, button)
         if IsAltKeyDown and IsAltKeyDown() then
             BC.NextPos()
@@ -351,10 +308,17 @@ local function mark(inv)
             if GameTooltip:IsOwned(s) then pcall(BC.OnEnter, s) end
             return
         end
-        local e = s._e; if e then pcall(BC.Guide, e.it, button) end
+        local e = s._e; if e then pcall(BC.Guide, e.it, button, e.key) end
     end)
     marks[inv] = m
     return m
+end
+
+-- 11-28 用户截图「黎明护甲为啥是？」：新物品数据里没图标名（it.i 空）→ 找游戏要图标，要不到才用问号
+function BC.Icon(id)
+    local f = id and ((C_Item and C_Item.GetItemIconByID) or GetItemIcon)
+    local ok, v = pcall(f or function() end, id)
+    return ok and v or nil
 end
 
 local function hideAll() for _, m in pairs(marks) do m:Hide() end end
@@ -378,7 +342,7 @@ function BC.Update(lvOverride)
             local check = e.state == "check"
             m.icon:SetShown(not check); m.border:SetShown(not check); m.check:SetShown(check)
             if not check then
-                m.icon:SetTexture((e.it.i and e.it.i ~= "") and ("Interface\\Icons\\" .. e.it.i) or QM)
+                m.icon:SetTexture((e.it.i and e.it.i ~= "") and ("Interface\\Icons\\" .. e.it.i) or BC.Icon(e.it.id) or QM)
                 m.icon:SetDesaturated(e.state == "down")
             end
             m:Show()
@@ -415,6 +379,10 @@ for _, e in ipairs({ "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP", "CHARACTER_P
 end
 ev:SetScript("OnEvent", function(_, e, a1)
     if e == "PLAYER_ENTERING_WORLD" then BC.Hook(); return end
+    if e == "MODIFIER_STATE_CHANGED" then
+        if BC.hover and (a1 == "LSHIFT" or a1 == "RSHIFT") and GameTooltip:IsOwned(BC.hover) then pcall(BC.OnEnter, BC.hover) end
+        return
+    end
     if e == "PLAYER_REGEN_ENABLED" then
         if not BC.pendingCombat then return end
         BC.pendingCombat = nil

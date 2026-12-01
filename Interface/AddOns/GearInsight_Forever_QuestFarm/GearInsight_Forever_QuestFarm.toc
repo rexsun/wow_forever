@@ -1,0 +1,18 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Quest item farm
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 任务物品去哪刷
+## Notes: GearInsight Forever: where to farm the items a quest asks for (mobs / objects / vendors, zone, level; click to mark the map). Loads the first time you open a quest dialog or the quest log
+## Notes-zhCN: GearInsight 无限版的「任务要的物品去哪刷」：掉落的怪 / 物件 / 商人、地区、等级，点了在地图上插旗；第一次打开任务对话框 / 任务日志时才加载
+## Author: GearInsight
+## Version: 1.6.3
+## Dependencies: GearInsight_Forever
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\INV_Misc_Map_01
+
+# 11-28 用户截图「狩猎换药膏 → 需要物品：被污染的灵魂碎片 ×6」「这个界面帮忙定位下去哪里刷」：
+#   主插件 QuestFarmStub.lua 是触发桩（设置开关 + 第一次 QUEST_DETAIL / QUEST_PROGRESS / 打开任务日志才 LoadAddOn 这里）；不在 MERGED / LAZY / MANIFEST_KEYS
+#   QuestFarmData.lua 由 scripts/gi_forever_quest_farm_build.py 从 QuestieDB Forever 生成（⛔ 不用 DungeonsForever 数据）
+#   整个子插件 HOLD（_hold.txt）：发版脚本整个文件夹不进包（gi_forever_pack.WHOLE_HOLD_OK），网易DD 包也不并；游戏里实测过、用户说「发版」才解除
+#   ⛔ 这里的文件都晚于主插件加载：文件头一律 ns = _G.GearInsightForever or ns
+QuestFarmData.lua
+QuestFarm.lua

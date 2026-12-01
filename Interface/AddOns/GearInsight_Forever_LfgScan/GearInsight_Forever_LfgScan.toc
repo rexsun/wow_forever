@@ -1,0 +1,15 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Group Finder scan
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 集合石扫描
+## Notes: GearInsight Forever: adds Group Finder dungeon groups to the Find group list (loaded when you open Find group)
+## Notes-zhCN: GearInsight 无限版：副本组队「求组」列表并进集合石里的地下城队伍；点开求组页才加载
+## Author: GearInsight
+## Version: 1.6.3
+## Dependencies: GearInsight_Forever, GearInsight_Forever_GroupUI
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\INV_Misc_GroupNeedMore
+
+# 11-28 用户「这版没带、还在 HOLD 的…都加进去」→ 1.6.2：放在 _GroupUI 里 +41 KB（620 线放不下），用户选「拆按需加载」：
+#   _GroupUI/LfgScanEntry.lua 在玩家点击里（求组页签 / 副本组队 / 右侧组队页签，求组页看得见时）LoadAddOn，同一下点击里搜一次
+#   不在 MERGED / LAZY / MANIFEST_KEYS；网易DD 包并进主文件夹（gi_forever_pack.DD_FOLD，排 _BisShare 后）
+LfgListScan.lua

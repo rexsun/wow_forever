@@ -46,6 +46,39 @@ if type(ns.Data) == "table" and not getmetatable(ns.Data) then
     end })
 end
 
+-- ---------- 2b. 合并打包：gear 相同的行合并成一张表 ----------
+-- 11-29 合并包内存：整份 Data.lua 里 gear 九个职业各存一份（9,692 行，其中同一件装备的行逐字相同的占大头），
+--   拆分包的 DataGear.lua 早就是「行池」（相同的行只建一张表，2,268 行）。合并包这里登录时做同一件事：内容完全相同的行换成同一张表，
+--   重复的那些随后被回收。效果和拆分包一致（多个职业共用同一张行表，⛔只读别改行里的字段 —— 拆分包本来就这样）。
+--   只在顶层 do 块里跑（跑完代码就释放，拆分包这里 gear 还没加载 = rawget 是 nil，什么都不做，内核不占内存）
+do
+    local G = type(ns.Data) == "table" and rawget(ns.Data, "gear")
+    if type(G) == "table" then
+        local pool, keys, buf = {}, {}, {}
+        local sort, concat, tostring, type = table.sort, table.concat, tostring, type
+        for _, rows in pairs(G) do
+            if type(rows) == "table" then
+                for i = 1, #rows do
+                    local r = rows[i]
+                    if type(r) == "table" then
+                        local n = 0
+                        for k in pairs(r) do n = n + 1; keys[n] = tostring(k) end
+                        for j = #keys, n + 1, -1 do keys[j] = nil end
+                        sort(keys)
+                        for j = 1, n do
+                            local v = r[keys[j]]
+                            buf[j] = keys[j] .. "\1" .. type(v) .. "\1" .. tostring(v)
+                        end
+                        local key = concat(buf, "\2", 1, n)
+                        local p = pool[key]
+                        if p then rows[i] = p else pool[key] = r end
+                    end
+                end
+            end
+        end
+    end
+end
+
 -- ---------- 4. 外壳：主插件里可能在子插件加载前就调到的函数 ----------
 -- 真函数加载后会把 ns[name] 盖掉；这里调用时再读一次 ns[name]，读到的还是自己 = 没加载上 → 返回 nil（调用方都按「没有」处理）
 local function shell(name)

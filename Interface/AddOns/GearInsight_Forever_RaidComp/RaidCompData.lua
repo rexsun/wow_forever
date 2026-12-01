@@ -1,0 +1,32 @@
+-- 自动生成：scripts/gi_forever_raidcomp_lua.py 读 data/forever_raidcomp.json（⛔ 别手改，改数据后重跑生成器）
+-- caps[key] = { 中文, 英文, 类别, { { 职业, 阵营|false, 天赋|false, 法术id }, ... }, 短名中文, 短名英文 }（阵营 false = 两边都有）
+-- dg[组队页副本名] = { k, zh, en, n = 人数, lo, hi, key = 钥匙物品, w = { 通关场数, 起, 止 }, r = { T/H/D = {最少, 建议, 最多} },
+--   need = { { cap, 权重, 原因中文, 原因英文, 首领key... } }, b = { { key, 中文, 英文, npc, opt = 可选, need = {cap...} } }, pre = { { 中文, 英文, 物品id } } }
+local _, ns = ...; ns = _G.GearInsightForever or ns
+ns.RCData = {
+caps = {
+aoe={"群体伤害（AoE）","AoE damage","aoe",{{"MAGE",false,false,10202},{"PALADIN",false,false,20924},{"WARLOCK",false,false,11684},{"HUNTER",false,false,2643},{"WARRIOR",false,false,1680},{"SHAMAN",false,false,408345},{"DRUID",false,false,9908},{"ROGUE",false,"Blade Flurry",13877},{"PRIEST",false,"Holy Nova",27801}},"AoE","AoE damage"},
+aoe_taunt={"群体嘲讽","AoE taunt","offtank",{{"WARRIOR",false,false,1161},{"DRUID",false,false,5209}}},
+battle_res={"战复（复生）","Battle res (Rebirth)","res",{{"DRUID",false,false,20748}},"战复","Battle res"},
+battle_shout={"战斗怒吼","Battle Shout","buff",{{"WARRIOR",false,false,11551}}},
+cc_humanoid={"控人（人形怪）","CC humanoids","cc",{{"MAGE",false,false,12826},{"ROGUE",false,false,11297},{"HUNTER",false,false,14311},{"PALADIN",false,"Repentance",20066},{"WARLOCK",false,false,6358}},"控人","CC humanoids"},
+decurse={"解诅咒","Remove curse","dispel",{{"MAGE",false,false,475},{"DRUID",false,false,2782}}},
+dispel_magic={"驱散魔法（友方减益）","Dispel magic (friendly debuffs)","dispel",{{"PRIEST",false,false,988},{"PALADIN",false,false,4987}},"驱散魔法","Dispel magic"},
+fear_counter={"反恐惧","Fear counter","util",{{"SHAMAN",false,false,8143},{"PRIEST",false,false,6346},{"WARRIOR",false,false,18499}}},
+fire_res={"火焰抗性","Fire Resistance","buff",{{"PALADIN",false,false,19900},{"SHAMAN",false,false,10538}}},
+intellect={"智力（奥术智慧）","Intellect (Arcane Intellect)","buff",{{"MAGE",false,false,23028}},"智力","Intellect"},
+interrupt={"打断","Interrupt","util",{{"ROGUE",false,false,1769},{"WARRIOR",false,false,6554},{"MAGE",false,false,2139},{"SHAMAN",false,false,10414},{"PRIEST",false,"Silence",15487}}},
+key_ubrs={"晋升印章（黑上钥匙）","Seal of Ascension (UBRS key)","key",{},"晋升印章","Seal of Ascension"},
+kings={"王者祝福","Blessing of Kings","buff",{{"PALADIN",false,"Blessing of Kings",20217}}},
+mana_regen={"团队回蓝（激活/法力之潮）","Mana regen (Innervate / Mana Tide)","util",{{"DRUID",false,false,29166},{"SHAMAN",false,"Mana Tide Totem",1325256}},"团队回蓝","Mana regen"},
+motw={"野性印记","Mark of the Wild","buff",{{"DRUID",false,false,21850}}},
+offtank={"副坦","Off-tank","offtank",{{"WARRIOR",false,false,71},{"PALADIN",false,false,25780},{"DRUID",false,false,9634}}},
+soulstone={"灵魂石","Soulstone","res",{{"WARLOCK",false,false,20765}}},
+stamina={"耐力（真言术：韧）","Stamina (Fortitude)","buff",{{"PRIEST",false,false,21564}},"耐力","Stamina"},
+trueshot={"强击光环","Trueshot Aura","buff",{{"HUNTER",false,"Trueshot Aura",20906}}},
+windfury={"风怒图腾","Windfury Totem","buff",{{"SHAMAN",false,false,10614}}},
+},
+dg = {
+["黑石塔上层"]={k="ubrs",zh="黑石塔上层",en="Upper Blackrock Spire",n=10,lo=58,hi=60,key=12344,w={590,"11-18","11-26"},r={T={1,2,2},H={2,2,3},D={5,6,7}},need={{"key_ubrs",5,"没有晋升印章进不了上层；队里一人带就行","No Seal of Ascension, no entry; one holder is enough"},{"fear_counter",5,"比斯巨兽的恐吓咆哮会群体恐惧（80 场抽样里 76 场有人中）；69 场插了战栗图腾，38 场放了防护恐惧结界","The Beast's Terrifying Roar fears the group (hit someone in 76/80 sampled kills); Tremor Totem in 69, Fear Ward in 38","beast"},{"aoe",5,"雷德竞技场的连续几波小怪、索拉卡的雏龙都要 AoE；抽样里奉献 75 场、多重射击 62 场、魔爆术 59 场","Rend's arena waves and Solakar's whelps need AoE; Consecration in 75/80, Multi-Shot 62, Arcane Explosion 59","rend","solakar","emberseer"},{"offtank",4,"达基萨斯身边两个多彩精英卫士、雷德的小怪潮都要第二个坦克；590 场里 75% 带 2 个坦","Drakkisath's two Chromatic Elite Guards and Rend's waves need a second tank; 75% of 590 kills ran 2 tanks","drakkisath","rend"},{"dispel_magic",4,"献祭（比斯）、雷霆一击（达基萨斯）、烈焰打击、冰霜新星、冰冻术都是可驱散的魔法减益（WCL 驱散记录）","Immolate (Beast), Thunderclap (Drakkisath), Flame Buffet, Frost Nova and Freeze are all dispelled as magic in WCL","beast","drakkisath","emberseer","rend"},{"decurse",4,"黑手恐法师的暗影迷雾（降治疗）和荆棘诅咒几乎每场都要解（65/80 场）","Blackhand Dreadweavers' Veil of Shadow (healing debuff) and Curse of Thorns are removed in 65/80 kills","rend"},{"fire_res",3,"三个 BOSS 主要打火焰伤害；抽样里 40 场开了火焰抗性光环、12 场插抗火图腾","Three bosses deal mostly fire damage; Fire Resistance Aura in 40/80 kills, Fire Resistance Totem in 12","drakkisath","beast","emberseer"},{"battle_res",3,"长副本（中位用时约 50 分钟）容错；灵魂石 46/80 场、复生 25/80 场","Long run (median ~50 min); Soulstone used in 46/80 kills, Rebirth in 25/80"},{"soulstone",3,"同上，灵魂石最常见","As above; Soulstone is the most common"},{"interrupt",2,"黑手召唤师的火球术、恐法师的暗影箭可打断；脚踢 64 场、法术反制 52 场","Blackhand Summoner Fireball / Dreadweaver Shadow Bolt are interruptible; Kick in 64/80, Counterspell 52","rend","emberseer"},{"cc_humanoid",2,"清黑手系人形小怪时控场：变形术 35 场、闷棍 32 场、冰冻陷阱 23 场","CC on Blackhand humanoid trash: Polymorph 35/80, Sap 32, Freezing Trap 23"},{"windfury",3,"近战多的队伍收益大；71/80 场插了风怒图腾","Big melee gain; Windfury Totem in 71/80 kills"},{"battle_shout",2,"79/80 场都有","Present in 79/80"},{"kings",2,"76/80 场有王者祝福","Blessing of Kings in 76/80"},{"stamina",2,"真言术：韧 62/80 场","Fortitude in 62/80"},{"motw",2,"野性印记 60/80 场","Mark of the Wild in 60/80"},{"intellect",2,"奥术智慧 61/80 场","Arcane Intellect in 61/80"},{"trueshot",1,"强击光环 51/80 场","Trueshot Aura in 51/80"},{"mana_regen",1,"激活 59 场、法力之潮 39 场","Innervate 59/80, Mana Tide 39"},{"aoe_taunt",1,"雷德小怪潮应急：挑战怒吼 46 场","Emergency on Rend waves: Challenging Shout in 46/80","rend"}},b={{"emberseer","烈焰卫士艾博希尔","Pyroguard Emberseer",9816,need={"aoe","dispel_magic","fire_res","interrupt"}},{"solakar","索拉卡·火冠","Solakar Flamewreath",10264,opt=true,need={"aoe","offtank"}},{"goraluk","古拉鲁克","Goraluk Anvilcrack",10899,opt=true,need={}},{"rend","大酋长雷德·黑手 & 盖斯","Warchief Rend Blackhand & Gyth",10429,need={"aoe","offtank","decurse","dispel_magic","interrupt","aoe_taunt"}},{"beast","比斯巨兽","The Beast",10430,need={"fear_counter","dispel_magic","fire_res"}},{"drakkisath","达基萨斯将军","General Drakkisath",10363,need={"offtank","fire_res","dispel_magic"}},{"valthalak","瓦塔拉克公爵","Lord Valthalak",16042,opt=true,need={"interrupt"}}},pre={{"晋升印章（一人携带即可开门）","Seal of Ascension (one holder opens the door)",12344},{"钥匙任务链：原始晋升印章 → 三颗宝钻 → 未铸造 → 铸造好的晋升印章","Key chain: Unadorned Seal → three gemstones → Unforged → Forged Seal",12219},{"可选：符咒火盆召唤瓦塔拉克公爵","Optional: Brazier of Invocation summons Lord Valthalak",22057}}},
+},
+}

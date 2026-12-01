@@ -742,6 +742,7 @@ local warned = {}   -- key → 已提醒到第几档（1 = 浮出来，2 = 高�
 local hadBuff = {}  -- key → 上次检查时这项在生效
 local pending = {}  -- 战斗中攒着，出战斗再报
 local missAt = {}   -- key → 第一次读到「缺」的时间（GI-211 防抖）
+local gone = {}     -- 11-30 用户「经验BUFF食物没了咋不提示」：报过「没了」的 → 提醒条留一个红色「没了」，补上（ok）/ 右键按掉才收
 local MISS_CONFIRM = 4
 XC.MISS_CONFIRM = MISS_CONFIRM
 local function flash(msg)
@@ -775,6 +776,7 @@ function XC.Alerts(res)
         elseif r.st == "miss" and hadBuff[r.key] then
             hadBuff[r.key] = nil; warned[r.key] = nil; missAt[r.key] = nil
             if r.key ~= "tent" and r.key ~= "fire" then   -- 帐篷 / 营火离开就没，不唠叨
+                gone[r.key] = true
                 flash(string.format(L("GearInsight：%s 没了", "GearInsight: %s ended"), T(r.key)) .. ((r.how and r.how[1]) and ("  " .. r.how[1]) or ""))
             end
         elseif not active then
@@ -941,10 +943,13 @@ local function barItems(res)
         -- 补上 / 刷新了 → 下次快没了照样弹。11-15 用户截图「要不到谁咋整」：原来缺（miss）也会立刻清掉 → 右键按不掉红框；
         --   改成拿到了（ok）才清：缺的右键 = 这次先不红（变灰），拿到以后再缺照样红
         if r.st == "ok" then snooze[r.key] = nil end
+        if r.st ~= "miss" then gone[r.key] = nil end
         if on then
             -- 快没了才弹：只认有倒计时的 + 睡袋层数（休息经验快满不算「快没了」，去页里看）
             local ending = r.st == "warn" and (r.left or r.key == "bag")
-            if ending then
+            -- 11-30 掉了的（报过「没了」）也留着，红框写「没了」；用户又说「为什么还是没食物提醒」（reload 时食物刚好到期 → 插件没见过它生效 → 不算「没了」）
+            --   → 经验食物只要没生效（没吃 / 掉了）就挂着，写「没吃」；吃上就收，右键按掉到下次吃了再掉
+            if ending or (r.st == "miss" and (gone[r.key] or r.key == "food")) then
                 if not snooze[r.key] then t[#t + 1] = r end
             elseif always then   -- 11-09 用户截图「没看见啊」：一直半透明 = 五项都摆出来（缺的灰掉），不是只摆有倒计时的
                 t[#t + 1] = r
@@ -981,7 +986,7 @@ function XC.Draw(res)
         elseif ending then b.bg:SetColorTexture(1, 0.82, 0.1, 0.9)
         else b.bg:SetColorTexture(0, 0, 0, 0.85) end
         local c = ((r.hi and not snooze[r.key]) or miss) and COLOR.miss or (r.st == "warn" and COLOR.warn) or (dim and COLOR.info) or { 1, 1, 1 }
-        local label = (r.left and short(r.left)) or (r.pct and (r.pct .. "%")) or (r.st == "miss" and L("缺", "-")) or ""
+        local label = (r.left and short(r.left)) or (r.pct and (r.pct .. "%")) or (r.st == "miss" and (gone[r.key] and L("没了", "Gone") or (r.key == "food" and L("没吃", "None")) or L("缺", "-"))) or ""
         b.time:SetText(label); b.time:SetTextColor(c[1], c[2], c[3])
         b:Show()
     end

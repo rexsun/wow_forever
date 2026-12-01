@@ -1,0 +1,14 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Buff check auras
+## Title-zhCN: GearInsight |cff33ff99无限版|r · BUFF 检查 · 光环
+## Notes: GearInsight Forever buff check: paladin auras / Trueshot Aura rows (loaded when the group has a paladin or hunter)
+## Notes-zhCN: GearInsight 无限版 BUFF 检查的「光环」两行：圣骑士光环谁开了什么 / 重复 / 你没开，猎人强击光环；队里有圣骑士 / 猎人时才加载（_BuffCheck 触发）
+## Author: GearInsight
+## Version: 1.6.3
+## Dependencies: GearInsight_Forever
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\Spell_Holy_DevotionAura
+
+# 11-28 用户「其实光环加一下提醒」：_BuffCheck 的 B.LoadAura 在队里有圣骑士 / 猎人时 LoadAddOn（只试一次）；_BuffCheck 内存只剩 2.5 KB 才单拆
+#   不在 MERGED / LAZY / MANIFEST_KEYS；整个文件夹 HOLD 时发版不出这个文件夹（gi_forever_pack.WHOLE_HOLD_OK）；⛔ 解除 HOLD 时并进网易DD 包（DD_FOLD，排 _BuffCheck 后）
+BuffAura.lua

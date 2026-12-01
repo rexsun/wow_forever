@@ -161,16 +161,22 @@ local function readProfs()
     return out
 end
 
+-- 返回 g（[[slot, itemId]]）, ge（11-29 附魔 [[slot, enchantId]]，只带有附魔的格；链接 item:ID:ENCH:…）
 local function readGear()
-    local out = {}
-    if not GetInventoryItemID then return out end
+    local out, ge = {}, {}
+    if not GetInventoryItemID then return out, ge end
     for slot = 1, 18 do
         if slot ~= 4 then   -- 4 = 衬衣
             local id = num(try(GetInventoryItemID, "player", slot))
-            if id and id > 0 then out[#out + 1] = { slot, math.floor(id) } end
+            if id and id > 0 then
+                out[#out + 1] = { slot, math.floor(id) }
+                local link = GetInventoryItemLink and try(GetInventoryItemLink, "player", slot)
+                local e = type(link) == "string" and not secret(link) and tonumber(link:match("item:%-?%d+:(%d+)")) or 0
+                if e > 0 then ge[#ge + 1] = { slot, e } end
+            end
         end
     end
-    return out
+    return out, ge
 end
 
 local function readWish()
@@ -312,6 +318,7 @@ function R.Build()
     local ch = part(readChar) or { cls = "", race = "", fac = "", lv = 0, xp = 0, hc = 0, gb = 0, map = 0 }
     local realm = realmName()
     local realmLower = realm and asciiLower(realm) or nil
+    local gear, ge = part(readGear)
     local doc = {
         v = 1,
         uid = (ns.db and ns.db.uid) or "",
@@ -327,13 +334,14 @@ function R.Build()
         pl = 0,
         d = arr(part(readDeaths, cid)),
         pr = arr(part(readProfs)),
-        g = arr(part(readGear)),
+        g = arr(gear),
         w = arr(part(readWish)),
         q = part(readQuests) or { n = 0, sc = arr() },
         pa = part(readParty),
         qm = part(readQM),
         opt = opt,
     }
+    if ge and #ge > 0 then doc.ge = ge end   -- 11-29 附魔（可选键，旧网站忽略；没有附魔就不带）
     if ns.PlayedNow then
         local total = try(ns.PlayedNow)
         doc.pl = int(total)
@@ -358,6 +366,7 @@ local TRIM = {
     { "d10", function(doc) local d = doc.d; if #d > 10 then local t = {}; for i = #d - 9, #d do t[#t + 1] = d[i] end; doc.d = t end end },
     { "w5", function(doc) local w = doc.w; if #w > 5 then doc.w = { w[1], w[2], w[3], w[4], w[5] } end end },
     { "lvmap", function(doc) local t = {}; for i, r in ipairs(doc.lv) do t[i] = { r[1], r[2] } end; doc.lv = arr(t) end },
+    { "ge0", function(doc) doc.ge = nil end },
     { "d0", function(doc) doc.d = arr() end },
     { "gu", function(doc) if doc.gu then doc.gu.cl, doc.gu.pf = {}, {} end end },
 }

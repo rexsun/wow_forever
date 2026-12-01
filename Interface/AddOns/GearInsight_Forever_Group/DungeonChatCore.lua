@@ -119,10 +119,14 @@ function DC.Whisper(text, limit)
 end
 local function me() return clean(UnitName and UnitName("player")) end
 -- 11-10 用户「复制的文案带上姓啊」：《无限》角色名是「名 姓」，UnitName 只回「名」→ GetUnitName(unit, true) 回全名（去掉 -服务器）
-local function fullName(u)
+-- 11-28 realm = true：密语对象 / 记名的键（要 BUFF / 法师吃喝 MW.Tell / 回谢 / 解散道谢）—— 跨服队友（战场里多）光「名 姓」密不到 → 原样带「-服务器」；
+--   同服的 GetUnitName 本来就不带服务器（和以前的键一致）。不传 = 老样子去掉服务器（显示 / 复制文案）
+--   ⛔ 信标算进内核登录内存（没余量）：不另开函数，加一个参数
+local function fullName(u, realm)
     if GetUnitName then
         local ok, n = pcall(GetUnitName, u, true)
-        n = ok and short(clean(n))
+        n = ok and clean(n)
+        if not realm then n = short(n) end
         if n and n ~= "" then return n end
     end
     return clean(UnitName and UnitName(u))
@@ -164,24 +168,27 @@ end
 DC.FULL_N = 5
 function DC.FullText() return CL("人员已满，立刻发车", "Group is full - heading out now") end
 function DC.CheckFull()
-    local n = DC.PartyCount()
+    local n, full = DC.PartyCount(), DC.GroupMax and DC.GroupMax() or DC.FULL_N   -- 11-29 用户「黑石塔上10人」：满员按副本人数（_GroupRec DC.GroupMax）
     local prev = DC.fullPrev
     DC.fullPrev = n
-    if n < DC.FULL_N then DC.fullDone = nil; return false end
-    if prev == nil or prev >= DC.FULL_N or DC.fullDone then return false end
+    if n < full then DC.fullDone = nil; return false end
+    if prev == nil or prev >= full or DC.fullDone then return false end
     local r = DC.DB().rec
     if not (r.fullSay or r.fullTell) then return false end
-    if IsInRaid then local ok, v = pcall(IsInRaid); if ok and clean(v) then return false end end
+    local raid = false
+    if IsInRaid then local ok, v = pcall(IsInRaid); raid = ok and clean(v) and true or false end
+    if raid and full <= 5 then return false end
     if UnitIsGroupLeader then local ok, v = pcall(UnitIsGroupLeader, "player"); if ok and not clean(v) then return false end end
     local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
     if not send then return false end
     DC.fullDone = true
     local text = DC.Tagged(DC.FullText(), DC.MAX_BYTES)
-    if r.fullSay then pcall(send, text, "PARTY") end
+    if r.fullSay then pcall(send, text, raid and "RAID" or "PARTY") end
     if r.fullTell then
-        for i = 1, 4 do
-            local ok, e = pcall(UnitExists or function() end, "party" .. i)
-            local who = ok and clean(e) and fullName("party" .. i) or nil
+        for i = 1, raid and n or 4 do
+            local u = (raid and "raid" or "party") .. i
+            local ok, e = pcall(UnitExists or function() end, u)
+            local who = ok and clean(e) and not (UnitIsUnit and UnitIsUnit(u, "player")) and fullName(u, true) or nil   -- 11-28 带「-服务器」（跨服队友）
             if who and who ~= "" then pcall(send, text, "WHISPER", nil, who) end
         end
     end
@@ -315,7 +322,7 @@ function DC.OnTradeShow()
     if not (okC and clean(cls) == "MAGE") then return false end
     local okM, _, mine = pcall(UnitClass, "player")
     if okM and clean(mine) == "MAGE" then return false end
-    local who = fullName("NPC")
+    local who = fullName("NPC", true)   -- 11-28 密语带「-服务器」
     if not who or who == "" then return false end
     DC.mageAsked = DC.mageAsked or {}
     local t = now()
@@ -333,7 +340,7 @@ local NOT_WATER = { "水平", "水晶", "下水道", "水下", "水元素", "水
 local WATER_W = { "水", "喝的", "喝点", "饮料" }
 local FOOD_W = { "面包", "麵包", "吃的", "吃点", "食物", "粮", "馒头", "饼" }
 local BOTH_W = { "吃喝", "吃的喝的", "水和面包", "水跟面包", "水面包", "水和麵包" }
-local INTENT_W = { "求", "要", "给", "来", "麻烦", "能", "有", "发", "整", "搞", "弄", "谢", "法师", "老板", "大佬", "拜托", "一组", "点", "些", "蹭", "辛苦", "方便", "點", "謝", "給", "麻煩", "法師", "老闆", "拜託", "plz", "pls", "please", "need", "?", "？" }
+local INTENT_W = { "求", "要", "给", "来", "麻烦", "能", "有", "发", "整", "搞", "弄", "谢", "法师", "老板", "大佬", "拜托", "一组", "点", "些", "蹭", "辛苦", "方便", "點", "謝", "給", "麻煩", "法師", "老闆", "拜託", "plz", "pls", "please", "need", "?", "？", "买", "買", "收", "buy", "pay" }   -- 11-27 出价：「1G买4组水和面包」「I'd pay 1g for…」
 local NEG_W = { "不用", "不要", "不需要", "够了", "有了", "我有", "不缺", "别给", "不渴", "no need" }
 -- 英文按整词认（⛔ 用 a-z 字节范围，别用 %a：跟区域设置走，中文字节可能被当成字母）
 local EN_WATER = { "%f[a-z]water%f[^a-z]", "%f[a-z]drinks?%f[^a-z]" }
@@ -382,7 +389,8 @@ end
 DC.ROLE_WORDS = {
     -- 11-19 外服别人回英文：原有 tank / heal / dps 外补 prot / resto / holy / damage / dmg / melee / ranged（纯输出职业靠 GUID 职业认，见 PURE_DPS）
     ["TANK"] = { "坦克", "坦", "mt", "tank", "%f[a-z]t%f[^a-z]", "%f[a-z]tn%f[^a-z]", "prot" },
-    ["HEALER"] = { "治疗", "奶", "heal", "%f[a-z]n%f[^a-z]", "%f[a-z]tn%f[^a-z]", "牧师", "萨满", "resto", "holy" },
+    -- 11-29 用户「怎么不问等级和职责」：「36萨满」被当成奶不再反问 → 牧师 / 萨满能奶能输出，说职业不算报职责
+    ["HEALER"] = { "治疗", "奶", "heal", "%f[a-z]n%f[^a-z]", "%f[a-z]tn%f[^a-z]", "resto", "holy" },
     ["DAMAGER"] = { "输出", "dps", "%f[a-z]dd%f[^a-z]", "法师", "术士", "猎人", "盗贼", "近战", "远程",
         "%f[a-z]ss%f[^a-z]", "%f[a-z]fs%f[^a-z]", "%f[a-z]lr%f[^a-z]", "%f[a-z]dz%f[^a-z]", "damage", "dmg", "melee", "ranged" },
 }
@@ -515,8 +523,11 @@ function DC.CoreAskText(p)
     local hasRole = false
     for _, r in ipairs({ "TANK", "HEALER", "DAMAGER" }) do if p.roles and p.roles[r] then hasRole = true end end
     if not hasRole and p.cls and PURE_DPS[p.cls] then hasRole = true end
-    if not lv and not hasRole then return CL("老哥报下等级和职责哈（比如 25奶 / 28T / 30输出）", "Hi, what's your level and role? (e.g. 25 healer / 28 tank / 30 dps)") end
-    if not lv then return CL("老哥报下等级哈", "Hi, what's your level?") end
+    -- 11-28 用户「60级就是装等」：满级本（_GroupUI 没加载时按自己 60 级算）问装等
+    local mx = DC.MaxLv; mx = (mx and mx()) or (not mx and ((UnitLevel and UnitLevel("player")) or 0) >= 60)
+    if mx then lv = (DC.TextIlvl and DC.TextIlvl(p.text)) or tonumber(tostring(p.text or ""):match("装等%s*(%d+)") or tostring(p.text or ""):match("(%d+)%s*装")) end
+    if not lv and not hasRole then return mx and CL("老哥报下装等和职责哈（比如 装等58奶）", "Hi, what's your iLvl and role?") or CL("老哥报下等级和职责哈（比如 25奶 / 28T / 30输出）", "Hi, what's your level and role? (e.g. 25 healer / 28 tank / 30 dps)") end
+    if not lv then return mx and CL("老哥报下装等哈", "Hi, what's your iLvl?") or CL("老哥报下等级哈", "Hi, what's your level?") end
     if not hasRole then return CL("老哥报下职责哈（T / 奶 / 输出）", "Hi, what's your role? (tank / healer / dps)") end
     return nil
 end
@@ -536,8 +547,9 @@ function DC.CoreMaybeAsk(p)
         local cur
         for _, x in ipairs(DC.Replies()) do if x.short == p.short then cur = x; break end end
         local f = DC.AskText or DC.CoreAskText   -- 这 2 秒里面板可能加载了：用面板那版（会读附近玩家等级）
-        local t = f(cur or p)
+        local t, kind = f(cur or p)
         if not t then return end
+        if DC.WithNote then t = DC.WithNote(t, kind) end   -- 面板加载了才有（_GroupUI）
         local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
         if send then pcall(send, DC.Whisper(t, DC.MAX_BYTES), "WHISPER", nil, p.author) end
     end

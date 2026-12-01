@@ -3,7 +3,7 @@
 --   ① 野外 / 主城（不在任何副本 / 战场）：目标 / 鼠标指向 / 友方姓名板 / 队友名单来了一个单位查一个（不轮询）——
 --      同阵营在线玩家，职业能给我身上还没有、而且对我有用的 BUFF → 弹小框「附近有牧师 XX，你没有耐力，要不要密他要？」
 --      ⛔ 只弹框：玩家点「密他要」才发私聊；不点不发。同一个人 10 分钟内只问一次（不管点没点）；任意两次弹框至少隔 2 分钟；
---      「这次不再提示」= 本次登录不再弹（/reload 或重登恢复）；弹框 60 秒没人理自己收起；进战斗 / 进副本收起
+--      「今天不弹」= 今天所有自动弹框都不弹（GI-371，原「这次不再提示」）；弹框 60 秒没人理自己收起；进战斗 / 进副本收起
 --   ② 副本（IsInInstance = party / raid）：进本 5 秒后 + 队伍变动 2 秒后看队伍配置：队里哪些职业能给哪些 BUFF、我身上缺哪个 →
 --      缺了且队里有人能给 → 自动发一句（默认队伍频道，团队里发团队频道；设置里可改成私聊那个人）。
 --      每次进本每种 BUFF 只要一次（出副本 / 换副本才清）；战斗中不发（脱战后补查一次）；任意两次自动发至少隔 COOLDOWN 秒；
@@ -92,6 +92,8 @@ local function call(f, ...)
     return pass(pcall(f, ...))
 end
 local short = DC.Short
+-- 11-28 用户「BuffAsk 的密语也修一下」：DC.FullName 去掉了「-服务器」→ 跨服的人（战场里多）密不到。
+--   对方名字（密语对象 + 记名的键：问过 / 弹过 / 附近 / 谁给我挂的祝福）一律 DC.FullName(u, true)（GetUnitName(u, true) 原样），同服不带服务器（老键不变）；显示照旧 short
 local function combat() return InCombatLockdown and InCombatLockdown() and true or false end
 local function unitClass(u) local _, c = call(UnitClass, u); return clean(c) end
 local function myClass() return unitClass("player") end
@@ -317,7 +319,7 @@ function BA.BlessFrom()
             if type(src) == "string" and src ~= "" and not isMe(src) then
                 for _, t in ipairs(BA.TYPES) do
                     if t.fam == "bless" and hasType(t, id and { [id] = true } or {}, type(name) == "string" and { [name] = true } or {}) then
-                        local who = clean(DC.FullName(src))
+                        local who = clean(DC.FullName(src, true))
                         if type(who) == "string" and who ~= "" then out[who] = t.k end
                         break
                     end
@@ -434,8 +436,8 @@ function BA.Here()
     local ok2, link = pcall(PS.PinLink, m, x, y)
     return ok2 and type(link) == "string" and link ~= "" and link or nil
 end
--- 11-24 用户截图「地图标记搞个开关」：rec.askPin = false 关（nil = 默认带）
-function BA.PinOn() return not (ns.db and DC.DB().rec.askPin == false) end
+-- 11-24 用户截图「地图标记搞个开关」→ 同日「默认不加这个位置，设置里可以打开」：rec.askPin = true 才带（nil / 老存档 false = 不带）
+function BA.PinOn() return ns.db ~= nil and DC.DB().rec.askPin == true end
 function BA.WithHere(text)
     local w = BA.PinOn() and BA.Here()
     local s = w and (text .. " " .. w)
@@ -449,11 +451,17 @@ function BA.ArmThank(who, list)
     if not XC.ThankArmAsk and ns.XpLoad then pcall(ns.XpLoad) end
     if XC.ThankArmAsk then pcall(XC.ThankArmAsk, who, list) end
 end
-function BA.Send(text, chan, to)
+-- 11-27 用户截图「小队通报加上插件前缀」：队伍 / 团队 / 团队警告通报走 DC.Tagged（同组队喊话的 [Gearinsight插件]，招人页「带标识」可关）；
+--   私聊照旧不带（11-19 私聊带标识疑被服务器拦）。noTag = 多行连发的第 2 行起不再带（PartyPost）
+function BA.Send(text, chan, to, noTag)
     if not text or not BA.CanChat() then return false end
     local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
     if not send then return false end
-    local ok, err = pcall(send, DC.CutBytes(chan == "WHISPER" and BA.WithHere(text) or text, DC.MAX_BYTES), chan, nil, to)
+    local out
+    if chan == "WHISPER" then out = DC.CutBytes(BA.WithHere(text), DC.MAX_BYTES)
+    elseif noTag or not DC.Tagged then out = DC.CutBytes(text, DC.MAX_BYTES)
+    else out = DC.Tagged(text, DC.MAX_BYTES) end
+    local ok, err = pcall(send, out, chan, nil, to)
     BA.lastSendErr = (not ok) and tostring(err) or nil   -- 11-18 右键「找他要BUFF」没反应：报错原文留给调用方打印
     if ok and DC.AskSent then DC.AskSent(text, to) end   -- 11-17 话术变体：发出去了才换下一句
     return ok
@@ -482,21 +490,32 @@ function BA.MarkSeen(who, t)
     mark(d.seen, who, t)
 end
 
-local function inAnyInstance()
-    if not IsInInstance then return false end
-    local r = { pcall(IsInInstance) }
-    return (r[1] and clean(r[2])) and true or false
+-- 在副本 / 战场里 → 类型（party / raid / pvp …；读不到类型 = true）；不在 = nil（11-28 三个判断合用一次 IsInInstance，省信标内存）
+local function instKind()
+    local r = { pcall(IsInInstance or error) }
+    if r[1] and clean(r[2]) then return clean(r[3]) or true end
 end
+local function inAnyInstance() return instKind() ~= nil end
 -- 在不在副本（party / raid）：返回 true/false, 副本名
 local function inDungeon()
-    if not IsInInstance then return false end
-    local r = { pcall(IsInInstance) }
-    if not (r[1] and clean(r[2])) then return false end
-    local kind = clean(r[3])
-    if not (kind == nil or kind == "party" or kind == "raid") then return false end
+    local k = instKind()
+    if not (k == true or k == "party" or k == "raid") then return false end
     return true, clean(call(GetInstanceInfo)) or "inst"
 end
 BA.InDungeon = inDungeon
+-- 11-28 战场（IsInInstance → "pvp"，一定是团队）以前副本 / 野外两路都被挡掉：副本这一路战场里也跑（每场每种问一次，同副本规则）；
+--   灵魂石照旧只认地下城（BA.InDungeon 不变）。返回 在不在, 这一场的键, 是不是战场
+local function inRun()
+    local a, b = inDungeon()
+    if a then return a, b end
+    if instKind() == "pvp" then return true, "pvp", true end
+    return false
+end
+-- 队伍喊话频道：战场走 INSTANCE_CHAT（RAID 在战场团里发不出去；和队伍 / 团队通报一样走 BA.Send 带插件前缀，11-27 小队通报加前缀）；不在战场照旧 RAID / PARTY
+local function partyChan()
+    if select(3, inRun()) then return "INSTANCE_CHAT" end
+    return clean(call(IsInRaid)) and "RAID" or "PARTY"
+end
 local function groupUnits()
     local out = {}
     if clean(IsInRaid and call(IsInRaid)) then
@@ -575,7 +594,7 @@ function BA.PartyPlan(missing)
         if exists(u) and not isMe(u) and online(u) then
             local cls = unitClass(u)
             if cls and BA.CLS_CN[cls] and not seen[cls] then
-                local full, lv = DC.FullName(u), unitLevel(u)
+                local full, lv = DC.FullName(u, true), unitLevel(u)
                 local list = BA.CanGive(cls, lv, left, full)
                 local who = (#list > 0) and full or nil
                 if who and not BA.Near(u) then plan.far, who = true, nil end   -- 11-20 能给但离得远：先不算（同职业的下一个近的顶上），AutoCheck 挂起等他走近
@@ -592,7 +611,7 @@ function BA.PartyPlan(missing)
 end
 function BA.AutoCheck(reason)
     if not ns.db or not BA.AutoOn() then return false, "off" end
-    local inInst, inst = inDungeon()
+    local inInst, inst = inRun()
     if not inInst then return false, "notinst" end
     if not (IsInGroup and clean(call(IsInGroup))) then return false, "solo" end
     if bool(call(UnitIsDeadOrGhost, "player")) then return false, "dead" end
@@ -619,6 +638,7 @@ function BA.AutoCheck(reason)
     if #plan == 0 then return false, plan.far and "far" or "nogiver" end
     -- 11-16 默认「弹框问我」：只弹框，点了才发；弹过的这几样这次进本不再问（不管点没点）
     if BA.DMode() == "ask" then
+        if ns.QuietToday() then return false, "quiet" end   -- GI-371 今天不弹：不弹也不补
         if BA.frame and BA.frame:IsShown() and BA.cur and not BA.cur.dungeon then BA.HideField() end
         if BA.frame and BA.frame:IsShown() then BA.pendingAuto = reason or true; return false, "showing" end
         for _, p in ipairs(plan) do for _, x in ipairs(p.list) do BA.runAsked[x.k] = true end end
@@ -638,8 +658,7 @@ function BA.AutoCheck(reason)
             if done then for _, x in ipairs(p.list) do BA.runAsked[x.k] = true end end
         end
     else
-        local chan = clean(IsInRaid and call(IsInRaid)) and "RAID" or "PARTY"
-        if not BA.Send(BA.PartyText(plan), chan) then return false, "send" end
+        if not BA.Send(BA.PartyText(plan), partyChan()) then return false, "send" end
         sentAny = true
         for _, p in ipairs(plan) do BA.ArmThank(p.who, p.list) end
         for _, p in ipairs(plan) do
@@ -667,8 +686,8 @@ do
         return ok, why
     end
 end
--- 11-21 /gi buff 诊断（BA.WHY / BA.WhyText / BA.Diag）搬进按需加载的 _GroupMage 的 BuffAskDiag.lua（给灵魂石提醒的登录触发腾内存）；
---   这里只把它要用的几个小工具挂出去，命令里先 ns.LoadModule("mage") 再调
+-- 11-21 /gi buff 诊断（BA.WHY / BA.WhyText / BA.Diag）搬进按需加载的 _GroupMage 的 BuffAskDiag.lua（给灵魂石提醒的登录触发腾内存；11-27 再搬到 _GroupUI，敲命令时加载 groupui）；
+--   这里只把它要用的几个小工具挂出去，命令里先 ns.LoadModule("groupui") 再调
 BA.ClsName, BA.JoinNames, BA.BuffName = clsName, joinNames, buffName
 
 local function autoSoon(reason, delay)
@@ -679,13 +698,13 @@ end
 -- ================= ① 野外：探测附近，弹框问（点了才发）=================
 function BA.FieldGate()
     if not ns.db or not BA.FieldOn() then return false, "off" end
-    if BA.muted then return false, "muted" end
+    if ns.QuietToday() then return false, "muted" end   -- GI-371 今天不弹（任意弹框点了「今天不弹」）
     if BA.frame and BA.frame:IsShown() then return false, "showing" end
     local d, t = BA.DB(), wall()
     if d.fieldLast and d.fieldLast <= t and t - d.fieldLast < BA.FIELD_GAP then return false, "gap" end
     -- 11-17 用户截图「飞机上不弹」：坐飞行点（UnitOnTaxi）跟战斗中一样不弹
     if combat() or bool(call(UnitOnTaxi, "player")) then return false, "combat" end
-    if inAnyInstance() then return false, "instance" end
+    if inAnyInstance() then return false, "instance" end   -- 战场里也不弹：战场友方都在团里，走副本那一路（inRun，每场每种问一次），别两路一起弹
     return true
 end
 function BA.FieldCheck(u)
@@ -700,7 +719,7 @@ function BA.FieldCheck(u)
     if mf and pf and mf ~= pf then return false, "faction" end
     if not online(u) then return false, "offline" end
     if bool(call(UnitIsDeadOrGhost, u)) then return false, "dead" end
-    local who = DC.FullName(u)
+    local who = DC.FullName(u, true)
     if not who or who == "" then return false, "noname" end
     if BA.RecentlyAsked(who) then return false, "asked" end
     if BA.SeenRecently(who) then return false, "seen" end
@@ -873,8 +892,7 @@ function BA.DungeonParty()
         ns.Print(L("现在发不了（战斗中 / 聊天受限），过一会儿再点", "Can't send right now (combat / chat locked) - try again in a moment"))
         return false
     end
-    local chan = clean(IsInRaid and call(IsInRaid)) and "RAID" or "PARTY"
-    if not BA.Send(BA.PartyText(o.plan), chan) then return false end
+    if not BA.Send(BA.PartyText(o.plan), partyChan()) then return false end
     for _, p in ipairs(o.plan) do BA.ArmThank(p.who, p.list) end
     local t = wall()
     for _, p in ipairs(o.plan) do BA.MarkAsked(p.who, t); BA.NoteBless(p.who, p.list, t) end
@@ -910,7 +928,6 @@ function BA.DungeonNever()
 end
 -- 11-17 用户「这些弹出的功能都确保能永久关闭」：野外弹框上的 [不再弹框] = 关掉「野外弹框」那一项（存档 ns.db.buffAsk.field = false，重载 / 换角色都不弹）
 function BA.Never()
-    BA.muted = nil
     BA.HideField()
     BA.SetOpt("field", false)
     if ns.CloseHint then
@@ -922,10 +939,10 @@ end
 function BA.BtnA() if BA.cur and BA.cur.dungeon then return BA.DungeonParty() end return BA.FieldSend() end
 function BA.BtnB() if BA.cur and BA.cur.dungeon then return BA.DungeonWhisper() end BA.HideField() end
 function BA.BtnC() if BA.cur and BA.cur.dungeon then return BA.DungeonNever() end return BA.Mute() end
+-- GI-371：原「这次不再提示」（本次登录）→「今天不弹」= 今天所有自动弹框都不弹（GroupParts.lua ns.QuietToday）
 function BA.Mute()
-    BA.muted = true
     BA.HideField()
-    ns.Print(L("这次登录不再提示附近能给 BUFF 的人（/reload 或重登恢复；彻底关：组队设置 →「要 BUFF」）", "Buff prompts muted for this session (back after /reload; turn off in Group settings > Buffs)"))
+    ns.QuietToday(true)
 end
 function BA.Build()
     if BA.frame then return BA.frame end
@@ -998,10 +1015,10 @@ function BA.Build()
         if o and o.dungeon then return L("点了才发，私聊能给的人一句（10 分钟内密过的不再密）", "Whispers each player who can give it (skips anyone asked in the last 10 min)") end
         return L("关掉这个框；这个人 10 分钟内不再提示", "Close; this player won't be suggested again for 10 min")
     end)
-    f.mute = btn(L("这次不再提示", "Not this session"), 98, 234, function() BA.BtnC() end, function()
+    f.mute = btn(L("今天不弹", "Not today"), 98, 234, function() BA.BtnC() end, function()
         local o = BA.cur
         if o and o.dungeon then return L("副本里缺 BUFF 不再问；/gi buff 弹框 重新打开", "Stop asking in dungeons; /gi buff ask turns it back on") end
-        return L("这次登录不再弹；/reload 或重登恢复。永久关掉点右边「不再弹框」", "Muted until /reload; use \"Never\" to turn it off for good")
+        return L("今天所有自动弹框都不弹，明天自动恢复", "Mute all pop-ups for today")
     end)
     -- 11-17「确保能永久关闭」：野外框多一个永久的（副本框隐藏，「以后别问」已经是永久的）
     f.never = btn(L("不再弹框", "Never"), 84, 336, function() BA.Never() end, function()
@@ -1058,8 +1075,8 @@ function BA.ShowField(o)
     f.title:SetText(L("要 BUFF · 附近有人能给", "Buffs - someone nearby can buff you"))
     f.ask:SetText(L("密他要", "Whisper")); f.ask.label = L("密他要", "Whisper")
     f.no:SetText(L("不用", "No thanks")); f.no.label = L("不用", "No thanks")
-    f.mute:SetText(L("这次不再提示", "Not this session")); f.mute.label = L("这次不再提示", "Not this session")
-    f.never:Show()
+    f.mute:SetText(L("今天不弹", "Not today")); f.mute.label = L("今天不弹", "Not today")
+    f.never:SetText(L("不再弹框", "Never")); f.never.label = L("不再弹框", "Never"); f.never:Show()   -- 灵魂石框 / 灵魂石没了框借过这格
     BA.PaintExtras(f, true)
     local extra = BA.PaintChoices(f, o)
     f.text:SetText(BA.FieldText(o))
@@ -1100,13 +1117,16 @@ BA.EVENTS = {
     auto = { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "GROUP_ROSTER_UPDATE", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED" },
 }
 BA.ALL_EVENTS = { "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "NAME_PLATE_UNIT_ADDED", "PLAYER_REGEN_DISABLED", "GROUP_ROSTER_UPDATE",
-    "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_ENABLED" }
+    "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_ENABLED", "PARTY_LEADER_CHANGED", "UNIT_AURA" }
+local SS_EV = { GROUP_ROSTER_UPDATE = true, PARTY_LEADER_CHANGED = true, PLAYER_ENTERING_WORLD = true, PLAYER_REGEN_ENABLED = true }   -- 11-25 全队灵魂石：没加载前借这个框体等触发；加载后再加 UNIT_AURA 全转给它（两边都不另建框体，省内存）
+local ssPartyChk   -- 下面「全队灵魂石」那段（文件在包里才挂）赋值；不挂 ns（ns / BA 表各多一个键就可能撑到扩容，离线内存测得到）
 function BA.WantedEvents()
     local want = {}
     if not ns.db then return want end
     local function add(list) for _, e in ipairs(list) do want[e] = true end end
     if BA.FieldOn() or (BA.frame and BA.frame:IsShown()) then add(BA.EVENTS.field) end
     if BA.AutoOn() or (not ns.SoulstoneAsk and ssWant()) then add(BA.EVENTS.auto) end
+    if ssPartyChk then for e in pairs(SS_EV) do want[e] = true end; if ns.SoulstoneParty then want.UNIT_AURA = true end end
     return want
 end
 local ev = CreateFrame("Frame")
@@ -1129,7 +1149,7 @@ function BA.Note(u)
     if not (cls and BA.CLS_CN[cls]) then return end
     local mf, pf = clean(call(UnitFactionGroup, u)), clean(call(UnitFactionGroup, "player"))
     if (mf and pf and mf ~= pf) or bool(call(UnitIsDeadOrGhost, u)) then return end
-    local who = DC.FullName(u)
+    local who = DC.FullName(u, true)
     if not who or who == "" then return end
     local n, t = 0, now()
     for k, v in pairs(BA.near) do if t - v.t > BA.NEAR_TTL or v.t > t then BA.near[k] = nil else n = n + 1 end end
@@ -1236,20 +1256,26 @@ local function onUnit(u)
     if BA.FieldOn() then pcall(BA.Note, u); pcall(BA.FieldCheck, u) end
 end
 ev:SetScript("OnEvent", function(_, e, a1)
+    if SS_EV[e] or e == "UNIT_AURA" then
+        local sp = ns.SoulstoneParty
+        if sp then pcall(sp.OnEvent, e, a1) elseif ssPartyChk then pcall(ssPartyChk) end
+        if e == "PARTY_LEADER_CHANGED" or e == "UNIT_AURA" then return end
+    end
     if e == "PLAYER_TARGET_CHANGED" then onUnit("target")
     elseif e == "UPDATE_MOUSEOVER_UNIT" then onUnit("mouseover")
     elseif e == "NAME_PLATE_UNIT_ADDED" then if type(a1) == "string" then onUnit(a1) end
     elseif e == "PLAYER_REGEN_DISABLED" then if BA.frame and BA.frame:IsShown() then BA.HideField() end
     elseif e == "PLAYER_ENTERING_WORLD" or e == "ZONE_CHANGED_NEW_AREA" then
-        local inInst, inst = inDungeon()
+        local inInst, inst, bg = inRun()
         if not inInst then BA.runInst, BA.runAsked = nil, {}         -- 出了副本：下次进本重新要
         elseif BA.runInst ~= inst then BA.runInst, BA.runAsked = inst, {} end
         if inAnyInstance() and BA.frame and BA.frame:IsShown() and not (BA.cur and BA.cur.dungeon) then BA.HideField() end
         if not inInst and BA.cur and BA.cur.dungeon then BA.HideField() end
         if e == "PLAYER_ENTERING_WORLD" then pcall(BA.MigrateNote) end
-        if inInst then autoSoon("enter", BA.ENTER_DELAY); ssLoad(e) end
+        if inInst then autoSoon("enter", BA.ENTER_DELAY); if not bg then ssLoad(e) end end
     elseif e == "GROUP_ROSTER_UPDATE" then
-        if inDungeon() then autoSoon("roster", 2); ssLoad(e) end
+        local inInst, _, bg = inRun()
+        if inInst then autoSoon("roster", 2); if not bg then ssLoad(e) end end
         if BA.FieldOn() then pcall(BA.FieldRoster) end
     elseif e == "PLAYER_REGEN_ENABLED" then
         if BA.pendingAuto then local r = BA.pendingAuto; BA.pendingAuto = nil; autoSoon(r, 2) end
@@ -1341,10 +1367,52 @@ if ns.RegisterSettings then
             { type = "check", id = "buffask.fixed", indent = 18, text = function() return L("固定一种说法（不勾 = 每次换个说法，像真人说话；要水也按这个）", "Use one fixed phrase (unchecked = vary the wording each time; also for water)") end,
               get = function() return DC.AskFixed() end, set = function(v) DC.DB().rec.askFixed = v and true or nil end },
             { type = "check", id = "buffask.pin", indent = 18, text = function() return L("私聊要 BUFF 时句尾带 [地图标记位置]（对方点了看到你在哪）", "Add a [map pin] link when whispering for buffs") end,
-              get = function() return BA.PinOn() end, set = function(v) if v then DC.DB().rec.askPin = nil else DC.DB().rec.askPin = false end end },
+              get = function() return BA.PinOn() end, set = function(v) if v then DC.DB().rec.askPin = true else DC.DB().rec.askPin = nil end end },
         }) })
 end
 
+-- 11-25 队长视图「全队灵魂石」（_GroupMage 的 SoulstoneParty.lua，HOLD）：文件在包里才挂（HOLD 时这段不跑）。
+--   ssParty.mode：nil = 我是队长 / 团长 / 助理才显示（默认）· "all" = 不是队长也显示 · "off" = 关；条件满足（不在战斗）→ 静默加载 _GroupMage，之后它自己管
+--   两个开关挂在上面「要 BUFF」设置组末尾（不另起一组，省登录内存）
+if ns.ModHas and ns.ModHas("mage", "SoulstoneParty.lua") then
+    local function spd() if type(ns.db.ssParty) ~= "table" then ns.db.ssParty = {} end return ns.db.ssParty end
+    local function spChk()
+        if ns.SoulstoneParty or not ns.db or combat() or not bool(call(IsInGroup)) then return end
+        local m = spd().mode
+        if m == "all" or (m ~= "off" and (bool(call(UnitIsGroupLeader, "player")) or bool(call(UnitIsGroupAssistant, "player")))) then
+            pcall(ns.LoadModule, "mage", true)
+            if ns.SoulstoneParty then pcall(BA.SyncEvents) end   -- 加载后加注册 UNIT_AURA（事件都由上面的 OnEvent 转给它）
+        end
+    end
+    ssPartyChk = spChk
+    local g, all = ns.SettingsGroup and ns.SettingsGroup("buffask"), ns._SettingsItems
+    if g and all then
+        for _, d in ipairs({
+            { "ssparty.on", nil, "全队灵魂石：我是队长 / 团长 / 助理时显示谁身上有、剩多久、谁上的", "Party soulstones: as leader / assist, show who has one, time left, who cast it" },
+            { "ssparty.all", 18, "全队灵魂石：不是队长也显示", "Party soulstones: show even when not leader" },
+            { "ssparty.pop", 18, "灵魂石没了时弹框问要不要提醒（点了按钮才发话）", "When a soulstone is gone, pop up a prompt (sends only when you click)" } }) do
+            local id = d[1]
+            local it = { type = "check", id = id, indent = d[2], keys = "灵魂石 soulstone 全队 队长 团长", group = g, text = L(d[3], d[4]),   -- 语言登录时就定了（ns.zh 按客户端），直接存字串省闭包
+                get = function()
+                    if id == "ssparty.pop" then return ns.db.ssGonePop ~= false end
+                    local m = spd().mode
+                    if id == "ssparty.all" then return m == "all" end
+                    return m ~= "off"
+                end,
+                set = function(v)
+                    if id == "ssparty.pop" then if v then ns.db.ssGonePop = nil else ns.db.ssGonePop = false end return end
+                    local m = spd().mode
+                    if id == "ssparty.all" then if v then m = "all" elseif m == "all" then m = nil end
+                    elseif v then if m == "off" then m = nil end
+                    else m = "off" end
+                    spd().mode = m; spChk()
+                    if ns.SoulstoneParty then pcall(ns.SoulstoneParty.Update, "set") end
+                end }
+            g.items[#g.items + 1] = it
+            all[id] = it
+        end
+    end
+end
 -- /gi buff · /gi 要buff：打开组队设置；/gi buff test = 弹一个示例框（不发任何话）
 ns.ExtraSlash = ns.ExtraSlash or {}
 BA.BLESS_WORD = { ["王者"] = "kings", kings = "kings", ["力量"] = "might", might = "might", ["智慧"] = "wis", wisdom = "wis", ["自动"] = "auto", auto = "auto" }
@@ -1364,7 +1432,7 @@ function BA.BlessSlash(rest)
     return true
 end
 local function slash(rest)
-    if rest == "why" or rest == "诊断" or rest == "check" then pcall(ns.LoadModule, "mage"); return BA.Diag and BA.Diag() end
+    if rest == "why" or rest == "诊断" or rest == "check" then pcall(ns.LoadModule, "groupui"); return BA.Diag and BA.Diag() end
     -- 11-21 /gi buff 石头 …：灵魂石提醒没加载时先加载再转过去（它加载后自己接管这条命令）
     if rest and (rest:match("^石头") or rest:match("^灵魂石") or rest:match("^soulstone") or rest:match("^ss")) and ssLoad() and ns.ExtraSlash.buff ~= slash then return ns.ExtraSlash.buff(rest) end
     -- 11-16：不用进设置页就能切
@@ -1379,8 +1447,8 @@ local function slash(rest)
         ns.Print(L("要 BUFF：副本里缺了 → ", "Buffs: in dungeons -> ") .. BA.DModeText(dm))
         return
     end
-    -- 示例框 /gi buff test | test2 | test3（不发任何话）：11-23 搬进按需加载的 _GroupMage BuffAskDiag.lua（BA.Test），给内核腾内存
-    if rest and (rest:match("^test") or rest:match("^测试")) then pcall(ns.LoadModule, "mage"); return BA.Test and BA.Test(rest) end
+    -- 示例框 /gi buff test | test2 | test3（不发任何话）：11-23 搬进按需加载的 BuffAskDiag.lua（BA.Test，11-27 起在 _GroupUI），给内核腾内存
+    if rest and (rest:match("^test") or rest:match("^测试")) then pcall(ns.LoadModule, "groupui"); return BA.Test and BA.Test(rest) end
     if ns.JumpToSetting and ns.JumpToSetting("buffask.on") then return end
     ns.Print(string.format(L("要 BUFF：总开关%s · 野外弹框%s · 副本里缺了：%s · 圣骑士祝福：%s（/gi buff 开 | 关 | 自动 | 弹框 | 不管 · 王者 | 力量 | 智慧 | 祝福 自动）",
         "Buffs: %s / field %s / dungeon: %s / blessings: %s (/gi buff on | off | auto | ask | none | kings | might | wisdom | bless auto)"),
@@ -1408,16 +1476,15 @@ if ns.RegisterWindow then
         state = function()
             if not BA.Opt("on") then return L("要 BUFF 总开关关着", "Buffs master switch is off") end
             if not BA.Opt("field") then return L("已关闭", "Closed") end
-            if BA.muted then return L("这次登录静音（重载恢复）", "Muted this session") end
             return L("碰到能给你缺的 BUFF 的人时弹出", "Pops up when someone nearby can buff you")
         end,
         actions = function()
-            local on = BA.FieldOn() and not BA.muted
+            local on = BA.FieldOn()
             return {
                 { text = on and L("关闭", "Turn off") or L("打开", "Turn on"), fn = function()
-                    if on then BA.Never() else BA.muted = nil; BA.SetOpt("on", true); BA.SetOpt("field", true) end
+                    if on then BA.Never() else BA.SetOpt("on", true); BA.SetOpt("field", true) end
                 end },
-                { text = L("示例", "Preview"), fn = function() pcall(ns.LoadModule, "mage"); return BA.Test and BA.Test("test") end },
+                { text = L("示例", "Preview"), fn = function() pcall(ns.LoadModule, "groupui"); return BA.Test and BA.Test("test") end },
             }
         end })
     ns.RegisterWindow({ key = "buffAskDungeon", order = 63, title = function() return L("要 BUFF 副本弹框", "Dungeon buff prompt") end,

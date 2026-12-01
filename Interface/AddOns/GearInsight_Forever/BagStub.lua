@@ -44,6 +44,7 @@ if M then
         icon = "Interface\\Icons\\INV_Misc_Bag_07", file = "Trash.lua" })
     M:Slash({ "摧毁", "trash" }, "Trash.lua")
     M:Slash({ "卖", "sell", "卖垃圾" }, "SellJunk.lua")
+    M:Slash({ "itemprobe" }, "ItemProbe.lua")   -- 11-24 1.5.1 内核减肥：物品接口探针（开发诊断）从 Perf.lua 搬进子插件
     M:Shell("SellJunkOpen", { file = "SellJunk.lua" })   -- 背包上的「卖垃圾」按钮
     M:Shell("TrashFullTip", { file = "Trash.lua" })      -- 背包满提示（要扫背包找最便宜的那件）
     M:Shell("SellJunkMerchant", { file = "SellJunk.lua" })   -- 开商人：弹面板 / 自动卖灰
@@ -169,7 +170,7 @@ function A.AHPrice(id)
     return nil
 end
 function A.VendorPrice(id)
-    local r = { pcall(GetItemInfo, id) }
+    local r = { pcall(ns.ItemInfo, id) }
     if not r[1] then return nil end
     return tonumber(r[12]), r[15]   -- 商人收购价（单个）, 绑定类型
 end
@@ -205,6 +206,11 @@ function A.HookTooltip()
     tipHooked = true
     local function add(tt, id)
         if not id or tt.__gifAH == id or not ns.SellCfg.Opt("ahTip") then return end
+        local eq = (C_Item and C_Item.IsEquippedItem) or IsEquippedItem   -- 11-29 用户「身上的装备不要显示」：穿着的不说卖店 / 拍卖
+        if eq and eq(id) then return end
+        -- 11-29 用户「这个没去掉吗」：对比框（当前装备）/ 人物面板格子上的也不说
+        local o = tt.GetOwner and tt:GetOwner()
+        if tostring(tt.GetName and tt:GetName()):find("^ShoppingTooltip") or (o and o.GetName and tostring(o:GetName()):find("^Character.-Slot$")) then return end
         local ln = A.TipLine(id)
         if not ln then return end
         tt.__gifAH = id

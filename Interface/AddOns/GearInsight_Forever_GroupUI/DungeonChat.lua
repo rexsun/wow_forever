@@ -3,7 +3,7 @@
 --   求组：最上面选我的职责（坦克 / 治疗 / 伤害输出；只能打输出的职业另外两个置灰、自动选输出）→
 --         下面列出识别到的组队消息：副本名 + 建议等级 + 缺什么职责（没写就写「没写职责」）+ 谁 · 多久前 → 「申请」=
 --         自动私聊队长（带我的职业 / 等级 / 职责）；之后 10 分钟内只自动接受这个队长的组队邀请（用户 11-10 选「只自动接我密过的队长」）
---   招人：选副本（显示建议等级）+ 等级范围拖动条（最低 / 最高）+ 需要的职责多选 + 发到哪些频道 → 一键发到勾选的频道；
+--   组队（11-27 原「招人」页签改名）：选副本（显示建议等级）+ 等级范围拖动条（最低 / 最高）+ 需要的职责多选 + 发到哪些频道 → 一键发到勾选的频道；
 --         发完 15 分钟内密我的人列在下面，点「邀请」；11-13 起这份名单存进存档一直留着（重新喊话 / 重载不清），「清空」/ 行尾 × 才删
 --   ⛔ 发频道 / 私聊 / 邀请都只在按钮点击里调（硬件事件）；读聊天只注册 CHAT_MSG_CHANNEL / CHAT_MSG_WHISPER，不碰暴雪聊天框
 --   界面挂进 QuestMates 抽屉的 d.lfg 盖板（ns.BuildDungeonPanel），没加载这个文件 = 抽屉和以前一样
@@ -17,6 +17,12 @@ local DC = ns.DungeonChat
 if not DC then return end
 local now, clean, short, lowerAscii = DC._now, DC._clean, DC.Short, DC.LowerAscii
 local me, fullName, isMe = DC._me, DC.FullName, DC._isMe
+-- 11-28 鼠标提示共用（QuestMatesUI.lua 的 ns.GTip / ns.TipHide，省内存）；那边没加载就退回最简单的
+local HIDE = ns.TipHide or function() GameTooltip:Hide() end
+local tip = ns.GTip or function(b, head, body)
+    b:SetScript("OnEnter", function(self) GameTooltip:SetOwner(self, "ANCHOR_TOP"); GameTooltip:AddLine(head, 1, 0.82, 0); GameTooltip:AddLine(type(body) == "string" and body or "", 1, 1, 1, true); GameTooltip:Show() end)
+    b:SetScript("OnLeave", HIDE)
+end
 
 -- ---------- 副本表：名字 + 建议等级（ns.Data.leveling.dungeons）+ 常用叫法 ----------
 -- 叫法照国服聊天习惯；英文缩写按整词认（%f 边界；⛔ 用 a-z0-9 字节范围，别用 %a / %w：跟区域设置走，中文字节可能被当成字母），「DM」死亡矿井 / 厄运之槌两边都有人叫，不认
@@ -89,6 +95,44 @@ function DC.FitsLevel(d, lv)
     return lv >= d.lo - 2 and lv <= d.hi
 end
 
+-- ---------- 11-28 按需子插件 GearInsight_Forever_GroupRec（_GroupUI 内存卡 600 KB 放不下）----------
+--   G团识别 / 设置、满级装等、职业职责数量 → 缺口 → 自动回复、组队页选副本弹层、面板按窗口宽高重排都在那边；
+--   打开副本组队面板时（ns.BuildDungeonPanel）DC.LoadRec() 才 C_AddOns.LoadAddOn；网易DD 包并进主文件夹 = 登录就在。
+--   下面是它没加载时的桩（= 以前的行为），它加载后换成完整版
+local EMPTY = {}
+local REC_ADDON = "GearInsight_Forever_GroupRec"
+function DC.LoadRec()
+    if DC.recReady then return true end
+    local load = (C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn
+    if load then pcall(load, REC_ADDON) end
+    return DC.recReady and true or false
+end
+DC.ParseGdkp = DC.ParseGdkp or function() return nil end
+-- 11-28 用户「60级就是装等，不是等级」：满级判断留在 _GroupUI（_GroupRec 没加载时也得对）
+function DC.MaxLv()
+    local d = DC.RecDungeon()
+    return (d and (d.hi or 0) >= 60) or ((DC.RecRange()) or 0) >= 60
+end
+DC.TextIlvl = DC.TextIlvl or function() return nil end
+-- 等级 / 装等：_GroupRec 的 DC.LvIl 按他说过的每一句拆（「60.56」「58装」「111」…）；没加载 = 老办法只认等级
+DC.LvIl = DC.LvIl or function(p, lv0) return lv0 or rawget(p, "lv") or (not p.ch and DC.TextLevel(p.text)) or nil, nil end
+DC.PosOf = DC.PosOf or function(p) local e = rawget(p, "lfg"); return type(e) == "table" and e.area or nil end
+DC.NeedSet = DC.NeedSet or function() return { class = EMPTY, role = EMPTY } end
+DC.RoleVal = DC.RoleVal or function(R) return DC.DB().rec.roles[R] and true or false end
+DC.StepRole = DC.StepRole or function(R) local rr = DC.DB().rec.roles; rr[R] = not rr[R] or nil end
+DC.AddClsNeed = DC.AddClsNeed or function(c) DC.CycleCls(c) end
+DC.Relayout = DC.Relayout or function() end
+DC.ToggleRecMenu = DC.ToggleRecMenu or function()
+    if DC.LoadRec() then return DC.ToggleRecMenu() end
+    local _, i = DC.RecDungeon(); DC.PickRecDungeon(i + 1); DC.Render()   -- 子插件不在：退回一个个往后翻
+end
+-- 公开接口（_RaidComp 用，挂 ns.DC）：先加载 _GroupRec 再调它的完整版；加载不上回安全默认值
+--   DC.Needs(key) → 还缺几个 { class = {…}, role = { tank, heal, dps } }；DC.SetNeeds(key, 总数)；DC.GdkpText(key) → 话术片段 / ""
+DC.Needs = DC.Needs or function(key) if DC.LoadRec() then return DC.Needs(key) end return { class = {}, role = { tank = 0, heal = 0, dps = 0 } } end
+DC.SetNeeds = DC.SetNeeds or function(key, t) if DC.LoadRec() then return DC.SetNeeds(key, t) end return false end
+DC.GdkpText = DC.GdkpText or function(key) if DC.LoadRec() then return DC.GdkpText(key) end return "" end
+ns.DC = ns.DC or DC
+
 function DC.Parse(msg)
     msg = clean(msg)
     if type(msg) ~= "string" or msg == "" then return nil end
@@ -102,8 +146,10 @@ function DC.Parse(msg)
     -- 去空格再认（「来 T奶」）；「4=1」「N4==1」「3=2」这种人数也算招人
     local tight = lower:gsub("%s+", "")
     local lfg, lfm = has(tight, LFG_WORDS), has(tight, LFM_WORDS) or tight:find("%d=+%d") ~= nil
+    local gk = DC.ParseGdkp(text)   -- 11-28 G团喊话（「黑上G团 开门10G 地板20起…」）没写「缺 / 来」也算招人
+    if gk then lfm = true end
     if not lfg and not lfm then return nil end
-    local p = { d = di, lfg = lfg and not lfm, roles = {}, text = text }
+    local p = { d = di, lfg = lfg and not lfm, roles = {}, text = text, gk = gk }
     for _, w in ipairs(WINGS) do if text:find(w, 1, true) then p.wing = w; break end end
     for role, words in pairs(ROLE_WORDS) do
         if has(roleText, words) then p.roles[role] = true end
@@ -116,7 +162,6 @@ function DC.Parse(msg)
     end
     return p
 end
-
 
 -- 11-10 用户截图「人的等级职业列出来」：职业从聊天事件带的 GUID 读（GetPlayerInfoByGUID，陌生人也有）；
 --   等级聊天里没有 → 公会名单 / 同队 / 好友能查到就显示（GuildChatLevel.Info），查不到不写
@@ -138,15 +183,18 @@ local function nearbyLevel(s)
     end
 end
 DC.NearbyLevel = nearbyLevel
-function DC.LevelOf(p)
+-- → 等级, 装等（11-28 拆两列；DC.LevelOf 只回等级）。文字里的等级只认私聊（频道招人消息里的「18-25级」是招人范围，不是他自己的等级）
+local function lvIl(p)
     local GL = ns.GuildChatLevel
     local lv
     if GL and GL.Info then local ok, l = pcall(GL.Info, p.author); if ok then lv = l end end
-    -- 文字里的等级只认私聊（频道招人消息里的「18-25级」是招人范围，不是他自己的等级）
-    lv = lv or nearbyLevel(p.short) or rawget(p, "lv") or (not p.ch and DC.TextLevel(p.text)) or nil
+    local il
+    lv, il = DC.LvIl(p, lv or nearbyLevel(p.short))
     if lv then rawset(p, "lv", lv) end   -- 看到过一次就记住（走远了也还显示）
-    return lv
+    return lv, il
 end
+function DC.LevelOf(p) return (lvIl(p)) end
+function DC.IlvlOf(p) return (select(2, lvIl(p))) end
 -- 私聊的人的职责：他说了的（蓝）> 纯输出职业推出来的（灰，法师 / 术士 / 盗贼 / 猎人只能输出）
 local PURE_DPS = { MAGE = true, WARLOCK = true, ROGUE = true, HUNTER = true }
 function DC.RolesOf(p)
@@ -186,6 +234,7 @@ function DC.OnChannel(msg, author, channelBase, guid)
     -- 同一个人只留最新一条
     for i = #DC.posts, 1, -1 do if DC.posts[i].short == p.short then table.remove(DC.posts, i) end end
     table.insert(DC.posts, 1, p)
+    DC.lastPost = p.t   -- 11-28 状态行「最后收到组队消息：x秒前」
     while #DC.posts > DC.MAX_POSTS do table.remove(DC.posts) end
     DC.dirty = true
     return true
@@ -261,17 +310,21 @@ end
 function DC.SeekList(lv)
     local all = DC.Live()
     local onlyMine = DC.DB().fitLv ~= false
-    local out, lvOut, dgOut = {}, 0, 0
+    local out, lvOut, dgOut, gkOut = {}, 0, 0, 0
+    local gf = DC.DB().gkF
     for _, p in ipairs(all) do
         local d = DC.Dungeons()[p.d]
         if d then
             if onlyMine and not DC.FitsLevel(d, lv) then lvOut = lvOut + 1
             elseif not DC.DgPass(p) then dgOut = dgOut + 1
+            elseif (gf == "only" and not p.gk) or (gf == "no" and p.gk) then gkOut = gkOut + 1
             else out[#out + 1] = p end
         end
     end
-    return out, all, lvOut, dgOut
+    return out, all, lvOut, dgOut, gkOut
 end
+-- 11-28 求组页「G团」筛选：全部 → 只看G团 → 不看G团 → 全部（存档 gkF）
+function DC.CycleGkF() local d = DC.DB(); d.gkF = (d.gkF == nil and "only") or (d.gkF == "only" and "no") or nil; return d.gkF end
 -- 下拉里的副本 → seen（频道里有人组的，条数多的在前）, idle（适合我等级但暂时没人组的 + 选了但现在没消息的，条数 0 灰显）
 --   条数跟着「适合我等级」走：开着时只数等级合适的（= 选上后列表里真能看到几条）
 --   每项 { n, lo, hi, cnt, on, fit }
@@ -344,7 +397,12 @@ function DC.ClsName(c, shortOne, chat)
     if shortOne then return L(t[3], t[2]:sub(1, 3)) end
     return (chat and CL or L)(t[1], t[2])
 end
-function DC.ClsPick(c) local r = DC.DB().rec; return r.cls and r.cls[c] or nil end
+function DC.ClsPick(c)
+    local n = DC.NeedSet().class   -- 11-28 设了职业数量：要几个 > 0 = 要，其余 = 不要（集合石散人 / 名字着色也跟着）
+    if next(n) then return (n[c] or 0) > 0 and "want" or "no" end
+    local r = DC.DB().rec
+    return r.cls and r.cls[c] or nil
+end
 function DC.CycleCls(c)
     local r = DC.DB().rec
     r.cls = r.cls or {}
@@ -435,6 +493,17 @@ function DC.SetRecDungeon(i)
     local r = DC.DB().rec
     r.dungeon, r.lo, r.hi = d.n, d.lo, d.hi   -- 换副本：等级范围跟着换成建议等级
 end
+-- 11-28 用户「副本改成根据菜单选择…换副本自动清除下面的信息」：下拉里点了别的副本 → 换副本 + 清空「来密我的人」（和「清空」按钮同一套）；
+--   点的就是当前副本 = 什么都不动（返回 false）。会发话术本来就按副本各存（手改过的只留在那个副本，换过去显示新副本自己的）
+function DC.PickRecDungeon(i)
+    local _, cur = DC.RecDungeon()
+    if i == cur or not DC.Dungeons()[i] then return false end
+    DC.SetRecDungeon(i)
+    DC.ClearReplies()
+    if ns.LfgSolo and ns.LfgSolo.HideAll then pcall(ns.LfgSolo.HideAll) end
+    DC.expanded = {}
+    return true
+end
 function DC.RecRange()
     local d, r = DC.RecDungeon(), DC.DB().rec
     local lo, hi = r.lo or (d and d.lo) or 1, r.hi or (d and d.hi) or 60
@@ -472,6 +541,25 @@ function DC.VoiceText()
     if tool == "" or num == "" then return "" end
     return tool .. CL("：", ": ") .. num .. (chan ~= "" and (CL(" 频道", " ch ") .. chan) or "")
 end
+-- 11-27 用户「招人改名组队，加一个要求上语音，可选 KK 或 YY」：rec.needVoice = "KK" | "YY" | nil，喊话带「要求上KK语音」
+--   和「语音」号码一起开：工具一样合成一句「要求上语音 KK：号码」，工具不一样两句都带；自定义话术里同样走「{语音}」占位
+function DC.NeedVoice()
+    local v = DC.DB().rec.needVoice
+    return (v == "KK" or v == "YY") and v or nil
+end
+function DC.CycleNeedVoice()   -- 不要求 → KK → YY → 不要求
+    local r, v = DC.DB().rec, DC.NeedVoice()
+    r.needVoice = (v == nil and "KK") or (v == "KK" and "YY") or nil
+    return r.needVoice
+end
+function DC.VoiceFull()
+    local nv, vt = DC.NeedVoice(), DC.VoiceText()
+    if not nv then return vt end
+    local need = string.format(CL("要求上%s语音", "%s voice required"), nv)
+    if vt == "" then return need end
+    if (DC.Voice()):upper() == nv then return CL("要求上语音 ", "Voice required - ") .. vt end
+    return need .. CL("，", ", ") .. vt
+end
 function DC.Custom()
     local d = DC.RecDungeon()
     local c = DC.DB().rec.custom
@@ -488,11 +576,11 @@ function DC.SaveCustom(text)
         if r.custom then r.custom[d.n] = nil end
         return false
     end
-    local vt = DC.VoiceText()
-    if vt ~= "" then
-        local a, b = text:find(vt, 1, true)
-        if a then text = text:sub(1, a - 1) .. "{语音}" .. text:sub(b + 1) end
-    end
+    local vf, vt = DC.VoiceFull(), DC.VoiceText()
+    local a, b
+    if vf ~= "" then a, b = text:find(vf, 1, true) end
+    if not a and vt ~= "" then a, b = text:find(vt, 1, true) end
+    if a then text = text:sub(1, a - 1) .. "{语音}" .. text:sub(b + 1) end
     local ct = DC.CountText()
     if ct ~= "" then
         local a, b = text:find(ct, 1, true)
@@ -506,7 +594,7 @@ function DC.RecText()
     local c = DC.Custom()
     if c then
         local ct = DC.CountText()
-        local vt = DC.VoiceText()
+        local vt = DC.VoiceFull()
         local t = c
         if t:find("{语音}", 1, true) then
             if vt ~= "" then t = t:gsub("{语音}", function() return vt end) else t = t:gsub("，%s*{语音}", ""):gsub(",%s*{语音}", ""):gsub("{语音}", "") end   -- 「，」是 3 字节，别写成「，?」
@@ -537,6 +625,14 @@ function DC.AvgLevel()
     if n == 0 then return nil end
     return math.floor(sum / n + 0.5), n
 end
+-- 11-28 用户截图「满级问装等」：组队副本建议上限 60（或最低等级拉到 60）= 满级本（DC.MaxLv 等在 _GroupRec）
+-- 「报均级」：普通本报队伍平均等级；满级本报自己的平均装等
+function DC.AvgPart(r)
+    if not r.avg then return "" end
+    if DC.MaxLv() then local il = DC.MyIlvl(); return il and string.format(CL("，装等%d", ", iLvl %d"), il) or "" end
+    local a = DC.AvgLevel()
+    return a and string.format(CL("，当前平均%d级", ", avg Lv%d"), a) or ""
+end
 function DC.RecDefaultText()
     local d = DC.RecDungeon()
     local lo, hi = DC.RecRange()
@@ -544,18 +640,21 @@ function DC.RecDefaultText()
     local need = {}
     for _, role in ipairs({ "TANK", "HEALER", "DAMAGER" }) do if r.roles[role] then need[#need + 1] = DC.RoleShout(role) end end
     local lv = lo == hi and string.format(CL("%d级", "Lv%d"), lo) or string.format(CL("%d-%d级", "Lv%d-%d"), lo, hi)
-    local needTxt = #need > 0 and (CL("缺", "LF ") .. table.concat(need, CL("、", "/"))) or CL("缺人", "LF more")
+    local set = DC.NeedSet()
+    local ns_ = DC.NeedShout and DC.NeedShout(set, DC.Gaps(set, DC.PartyList(), r.roles))   -- 11-28 设了职业 / 职责数量：「缺法师1 术士1 治疗1」（按缺口）
+    local needTxt = ns_ or (#need > 0 and (CL("缺", "LF ") .. table.concat(need, CL("、", "/"))) or CL("缺人", "LF more"))
     -- 11-10 用户「？=？也说一下，注意是超过3个人发」：队里超过 3 人（4 人）才带「4=1」（有几个 = 还差几个，按 5 人本）
     local cnt = DC.PartyCount()
     local head = CL("【", "[") .. DC.ChatDungeon(d) .. CL("】", "] ") .. ((cnt > DC.CNT_MIN and cnt < 5) and (cnt .. "=" .. (5 - cnt) .. " ") or "")
     -- 11-10 用户截图「等级可以不喊」：关了「喊等级」就不带等级范围
     -- 11-11 用户「加一个选项，有SS可拉」：队里有术士能拉人，勾上就带一句（记住选择）
     -- 11-12 用户「带职责等级M，加这个」：结尾改「M我带职责等级」（回的人写上职责 / 等级，下面「来密我的人」直接认出来）
-    local ct = DC.ClsText()
-    return head .. (r.noLv and "" or (lv .. " ")) .. needTxt .. (ct ~= "" and (" " .. ct) or "") .. (r.ss and CL("，有SS可拉", ", warlock summons") or "")
-        .. ((r.avg and DC.AvgLevel()) and string.format(CL("，当前平均%d级", ", avg Lv%d"), (DC.AvgLevel())) or "")
-        .. (DC.VoiceText() ~= "" and (CL("，", ", ") .. DC.VoiceText()) or "")
-        .. CL("，M我带职责等级", " - whisper me your role & level")
+    local ct = ns_ and "" or DC.ClsText()
+    local gk = DC.recReady and DC.GdkpText() or ""   -- 11-28 G团：「G团 开门10G 地板20起 主手100 其它10G起 流拍算地板」紧跟副本名
+    return head .. (gk ~= "" and (gk .. " ") or "") .. (r.noLv and "" or (lv .. " ")) .. needTxt .. (ct ~= "" and (" " .. ct) or "") .. (r.ss and CL("，有SS可拉", ", warlock summons") or "")
+        .. DC.AvgPart(r)
+        .. (DC.VoiceFull() ~= "" and (CL("，", ", ") .. DC.VoiceFull()) or "")
+        .. (DC.MaxLv() and CL("，M我带职责装等", " - whisper me your role & iLvl") or CL("，M我带职责等级", " - whisper me your role & level"))
 end
 
 -- 加入的频道（去掉插件自己的隐藏频道）：{ { id, name } … }
@@ -594,8 +693,15 @@ end
 -- 喊完 15 分钟内密我的人：DC.OnWhisper 11-13 搬进小核（DungeonChatCore.lua）——面板没加载也收、记进存档、不再被清掉
 
 -- 自动反问：没报等级 / 职责 → 密他一句（每人一次；开关在「来密我的人」右边，默认开）
-DC.ASK_TAG = "报下"
+-- 11-30 删掉没人用的 DC.ASK_TAG，给下面 DC.WithNote 腾位置（DC 键数过 2 的幂哈希翻倍，_GroupRec +10 KB）
 function DC.AskOn() return DC.DB().rec.autoAsk ~= false end
+-- 11-30 用户「集合石没说明 → 加到M语里，回复的时候加上说明」：自己改过喊话文案才带（去掉开头【副本】）；已满 / 职责满的拒绝不带
+function DC.WithNote(t, kind)
+    if not t or kind == "full" or kind == "no" or not DC.Custom() then return t end
+    local n = DC.RecText():gsub("^【.-】%s*", "")
+    return n ~= "" and (t .. CL("｜说明：", " | Note: ") .. n) or t
+end
+-- 自动反问的简版（面板没开过时）；11-28 打开过副本组队面板 = _GroupRec 换成按职业 / 职责数量判「已满 / 马上拉」的完整版
 function DC.AskText(p)
     local noLv = not DC.LevelOf(p)
     local rs = DC.RolesOf(p)
@@ -617,10 +723,10 @@ function DC.MaybeAsk(p)
         -- 这一会儿他可能已经补上了：发之前再看一眼（用最新那一行）
         local cur
         for _, x in ipairs(DC.replies) do if x.short == p.short then cur = x; break end end
-        local t = DC.AskText(cur or p)
+        local t, kind = DC.AskText(cur or p)
         if not t then return end
         local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
-        if send then pcall(send, DC.Whisper(t, DC.MAX_BYTES), "WHISPER", nil, p.author) end
+        if send then pcall(send, DC.Whisper(DC.WithNote(t, kind), DC.MAX_BYTES), "WHISPER", nil, p.author) end
     end
     if C_Timer and C_Timer.After then C_Timer.After(2, go) else go() end
     return true
@@ -632,6 +738,33 @@ function DC.Tell(name)
     if ChatFrame_SendTell then return (pcall(ChatFrame_SendTell, name)) end
     if ChatFrameUtil and ChatFrameUtil.SendTell then return (pcall(ChatFrameUtil.SendTell, name)) end
     return false
+end
+
+-- 11-28 用户「组队点私聊，就是问来不，并且带上目前团队情况」：
+--   「老哥来不？【斯坦索姆后门】现在3/5：战士(T)、牧师(奶)、法师，缺DPS」；第一次点直接密（玩家点击才发），15 分钟内再点 = 打开私聊框
+function DC.InviteAskText()
+    local d = DC.RecDungeon()
+    local mem = {}
+    for _, m in ipairs(DC.PartyList and DC.PartyList() or {}) do   -- 11-29 黑石塔上层 10 人：团队也列全（_GroupRec 的 PartyList）
+        mem[#mem + 1] = DC.ClsName(m.cls, false, true) .. ((m.role == "TANK" and "(T)") or (m.role == "HEALER" and CL("(奶)", "(heal)")) or "")
+    end
+    -- 「缺…」截到下一个逗号（按字节找整串，别用 [^，] 字符类——会把中文切半）
+    local s, need = tostring(DC.RecText() or ""), ""
+    local a = s:find("缺", 1, true)
+    if a then local rest = s:sub(a); local e = rest:find("，", 1, true) or rest:find(",", 1, true); need = e and rest:sub(1, e - 1) or rest end
+    local st = #mem > 1 and (string.format(CL("现在%d/%d：", "now %d/%d: "), #mem, DC.GroupMax and DC.GroupMax(d) or 5) .. table.concat(mem, CL("、", ", "))) or CL("刚开组", "just started")
+    return CL("老哥来不？", "Want to join? ") .. CL("【", "[") .. DC.ChatDungeon(d) .. CL("】", "] ") .. st .. (need ~= "" and (CL("，", ", ") .. need) or "")
+end
+DC.asked = DC.asked or {}
+function DC.AskJoin(p)
+    if not (p and p.author) then return false end
+    local t = DC.asked[p.author]
+    local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
+    if (t and GetTime() - t <= 900) or not send then return DC.Tell(p.author) end
+    local text = (DC.Whisper or DC.Tagged)(DC.InviteAskText(), DC.MAX_BYTES)
+    local ok = pcall(send, text, "WHISPER", nil, p.author)
+    if ok then DC.asked[p.author] = GetTime() end
+    return ok
 end
 
 function DC.Invite(name)
@@ -649,7 +782,11 @@ for _, e in ipairs({ "CHAT_MSG_CHANNEL", "CHAT_MSG_GUILD", "CHAT_MSG_WHISPER", "
 ev:SetScript("OnEvent", function(_, e, a1, a2, _, a4, _, _, _, _, a9, _, _, a12)
     if e == "CHAT_MSG_CHANNEL" then pcall(DC.OnChannel, a1, a2, a9 or a4, a12)
     elseif e == "CHAT_MSG_GUILD" then pcall(DC.OnChannel, a1, a2, L("公会", "Guild"), a12)
-    elseif e == "CHAT_MSG_WHISPER" then pcall(DC.OnWhisper, a1, a2, a12)
+    elseif e == "CHAT_MSG_WHISPER" then
+        pcall(DC.OnWhisper, a1, a2, a12)
+        -- 11-28 用户截图：G团团长常直接密人（「悄悄地说：黑上G团 开门10G…」）→ G团的私聊也进求组列表（频道写「密语」）
+        local okG, gk = pcall(DC.ParseGdkp, a1)
+        if okG and gk then pcall(DC.OnChannel, a1, a2, L("密语", "Whisper"), a12) end
     elseif e == "PARTY_INVITE_REQUEST" then pcall(DC.OnInvite, a1)
     elseif e == "TRADE_SHOW" then pcall(DC.OnTradeShow)
     elseif e == "GROUP_ROSTER_UPDATE" then   -- 人数变了：招人预览的「4=1」跟着变
@@ -693,6 +830,15 @@ function DC.AgoShortAt(at)
     if s < 3600 then return string.format(L("%d分", "%dm"), math.floor(s / 60)) end
     if s < 86400 then return string.format(L("%d时", "%dh"), math.floor(s / 3600)) end
     return string.format(L("%d天", "%dd"), math.floor(s / 86400))
+end
+-- 11-28 用户截图「时间列只剩 1… 2… 看不出几分钟前」：表格时间列改「刚刚 / 3分钟前」，一小时以上写钟点「12:05」，隔天「11-27」
+function DC.AgoCol(at)
+    at = tonumber(at) or 0
+    local s = math.max(0, math.floor(DC._epoch() - at))
+    if s < 60 then return L("刚刚", "now") end
+    if s < 3600 then return string.format(L("%d分钟前", "%dm ago"), math.floor(s / 60)) end
+    if not date then return DC.AgoShortAt(at) end
+    return date(s < 86400 and "%H:%M" or "%m-%d", at)
 end
 -- 这人已经在我队伍里（标「已在队」，不删）
 function DC.InMyGroup(name)
@@ -784,7 +930,7 @@ local function rowFrame(parent, i, w)
         for k = 2, #self.tip do GameTooltip:AddLine(self.tip[k], 1, 1, 1, true) end
         GameTooltip:Show()
     end)
-    r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    r:SetScript("OnLeave", HIDE)
     rows[i] = r
     return r
 end
@@ -793,8 +939,49 @@ end
 -- 11-13 用户截图「这里有一些信息被缩略掉了，可以展开点不」：「说的话」只露两三个字 → 列宽重分（378 宽的表）：
 --   名字列带职业图标（职业名进悬停 / 展开），等级职责合成一列（「25 奶」「30 坦/奶」），时间短写（「3分」），按钮收窄；
 --   说的话还放不下 → 点这一行展开成多行完整原文（全名-服务器 + 他说过的每一句），再点收起；悬停也给全文
-DC.TCOL = { { "name", 4, 82 }, { "lr", 90, 46 }, { "txt", 140, 0 } }
-DC.ROW_H, DC.ROW_GAP, DC.LINE_H, DC.AGO_W = 22, 1, 13, 26
+-- 11-28 用户截图「名字被截断（燕知春…）」「时间只剩 1…」：窗口加宽后名字列跟着宽（全名「名 姓」放得下），时间列写「3分钟前 / 12:05」
+-- 11-28 用户截图「等级和装等分开列」「所在位置单独一列」：名字 | 等级 | 装等（满级本才有）| 职责 | 位置 | 说的话 | 时间 | 按钮；
+--   { 键, x, 宽 }，宽 0 = 这列藏起来；「说的话」(txt) 吃剩下的宽；窗口窄了先压「说的话」，压到 120 以下再藏「位置」
+DC.TCOL = { { "name", 4, 120 }, { "lv", 128, 26 }, { "il", 158, 0 }, { "role", 158, 40 }, { "pos", 202, 0 }, { "txt", 202, 0 } }
+DC.ROW_H, DC.ROW_GAP, DC.LINE_H, DC.AGO_W = 22, 1, 13, 54
+local colV, colSig = 0, nil   -- 列宽变了才 +1（各行 / 表头按它挪）
+function DC.SetNameW(listW)
+    listW = tonumber(listW) or 376
+    local nw = math.max(90, math.min(150, math.floor(listW * 0.19)))
+    local w = { name = nw, lv = 26, il = DC.MaxLv() and 30 or 0, role = 40, pos = 0 }
+    local x = 4 + nw + 4 + 26 + 4 + (w.il > 0 and w.il + 4 or 0) + 40 + 4
+    local free = listW - 155 - x   -- 155 = 时间 + 私聊 / 邀请 / ×
+    if free - 94 >= 120 then w.pos = math.min(110, math.max(90, math.floor(free * 0.25))) end
+    local sig, cx = "", 4
+    for _, c in ipairs(DC.TCOL) do
+        c[2], c[3] = cx, w[c[1]] or 0
+        if c[3] > 0 then cx = cx + c[3] + 4 end
+        sig = sig .. c[2] .. ":" .. c[3] .. ","
+    end
+    if sig ~= colSig then colSig, colV = sig, colV + 1 end
+    return nw
+end
+function DC.PlaceCols(r)
+    if rawget(r, "colv") == colV then return end
+    rawset(r, "colv", colV)
+    for _, c in ipairs(DC.TCOL) do
+        local fs = r.c[c[1]]
+        fs:ClearAllPoints(); fs:SetPoint("TOPLEFT", c[2], -5)
+        if c[1] == "txt" then fs:SetPoint("RIGHT", r.ago, "LEFT", -4, 0); fs:Show() else fs:SetWidth(c[3]); fs:SetShown(c[3] > 0) end
+    end
+end
+-- 表头跟着列：能排序的列（名字 / 等级 / 装等 / 职责）是按钮，「位置」「说的话」是字
+local function placeHead(R)
+    if rawget(R, "headv") == colV then return end
+    rawset(R, "headv", colV)
+    for _, c in ipairs(DC.TCOL) do
+        local h = R.sortBtns[c[1]] or rawget(R, "hd_" .. c[1])
+        if h then
+            h:ClearAllPoints(); h:SetPoint("LEFT", R.repHead, "LEFT", c[2], 0)
+            if c[1] == "txt" then h:SetPoint("RIGHT", R.repHead, "RIGHT", -153, 0) else h:SetWidth(math.max(1, c[3])); h:SetShown(c[3] > 0) end
+        end
+    end
+end
 DC.REP_TOP = 118   -- 11-15 列表顶边（「来密我的人」那行下面多了一行筛选条：筛选条 -80、表头 -100、列表 -118）
 DC.expanded = DC.expanded or {}
 local function smallFont(b)
@@ -822,11 +1009,11 @@ local function repRow(parent, i, w)
     r.c = {}
     for _, col in ipairs(DC.TCOL) do
         local fs = r:CreateFontString(nil, "OVERLAY", col[1] == "name" and "GameFontNormalSmall" or "GameFontHighlightSmall")
-        fs:SetPoint("TOPLEFT", col[2], -5); fs:SetJustifyH("LEFT")
-        if col[3] > 0 then fs:SetWidth(col[3]) else fs:SetPoint("RIGHT", r.ago, "LEFT", -4, 0) end
+        fs:SetJustifyH("LEFT")
         if fs.SetWordWrap then fs:SetWordWrap(false) end
         r.c[col[1]] = fs
     end
+    DC.PlaceCols(r)
     -- 展开后的完整原文（整行宽，按钮下面）
     r.full = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     r.full:SetPoint("TOPLEFT", 6, -DC.ROW_H); r.full:SetWidth(w - 12); r.full:SetJustifyH("LEFT")
@@ -851,7 +1038,7 @@ local function repRow(parent, i, w)
         end
         GameTooltip:Show()
     end)
-    r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    r:SetScript("OnLeave", HIDE)
     rows[i] = r
     return r
 end
@@ -876,7 +1063,7 @@ end
 function DC.ReplyCells(p)
     local col = p.cls and RAID_CLASS_COLORS and RAID_CLASS_COLORS[p.cls]
     local hex = col and (col.colorStr or (col.r and string.format("ff%02x%02x%02x", col.r * 255, col.g * 255, col.b * 255))) or "ffffffff"
-    local lv = DC.LevelOf(p)
+    local lv, il = lvIl(p)
     local rs, guessed = DC.RolesOf(p)
     local rn = {}
     -- 一个职责写全（坦克 / 治疗 / 输出）；能打多个就用单字（坦/奶/输），不然这一列被截成「坦克/…」
@@ -890,17 +1077,22 @@ function DC.ReplyCells(p)
     if pick == "no" then clsTxt = "|cffff5555×" .. clsTxt .. "|r" elseif pick == "want" then clsTxt = "|cff33ff99" .. clsTxt .. "|r"
     else clsTxt = "|c" .. hex .. clsTxt .. "|r" end
     local guild = DC.IsGuild(p.author)
+    local asked = rawget(p, "asked") and ("|cffffaa33" .. L("问了", "asked") .. "|r") or "|cff777777—|r"
+    -- 11-28「说的话」开头别重复已经抽成列的：只挂了集合石的散人，原话是「在集合石单人求组 · 在暴风城」→ 地区进「位置」列
+    local txt = p.text
+    local e = rawget(p, "lfgOnly") and rawget(p, "lfg")
+    if type(e) == "table" and not e.comment and not e.title then txt = "" end   -- 开头的「[集合石]」标签就够了
     return {
         guild = guild,
         name = icon .. "|c" .. hex .. p.short .. "|r",
         cls = icon .. clsTxt,
-        lv = lv and tostring(lv) or (rawget(p, "asked") and "|cffffaa33" .. L("问了", "asked") .. "|r" or "|cff777777-|r"),
+        lv = lv and tostring(lv) or ((not DC.MaxLv()) and asked or "|cff777777—|r"),
+        il = il and tostring(il) or (DC.MaxLv() and asked or "|cff777777—|r"),
+        pos = DC.PosOf(p) or "",
         role = #rn > 0 and ((guessed and "|cff9a9a9a" or "|cff66ccff") .. table.concat(rn, "/") .. "|r")
             or (rawget(p, "asked") and "|cffffaa33" .. L("问了", "asked") .. "|r" or "|cff777777-|r"),
-        -- 11-13 等级职责合成一列：「25 奶」「30 坦/奶」（职责一律单字），都没有「问了」/「-」
-        lr = DC.LvRoleText(lv, rs, guessed, rawget(p, "asked")),
         -- 名字列只有 92 宽，标签放「说的话」开头（一直看得见，不挤名字）
-        txt = guild and (DC.GuildTag() .. " " .. p.text) or p.text,
+        txt = guild and (DC.GuildTag() .. " " .. txt) or txt,
     }
 end
 
@@ -909,7 +1101,7 @@ end
 --     没报等级 / 职责未知的不管正反都排最后；职责按 坦 → 奶 → 输 → 未知（能打几样的按排最前的那样算）
 --   筛选：只影响显示，不删数据；记存档 rec.rfilter = { roles = {TANK=true…}, lvAny, unasked, full, cls = {MAGE="want"/"no"} }
 --     等级默认跟招人的最低 / 最高级走（没报等级的照常显示），lvAny = 不限
-DC.RSORT_KEYS = { name = true, lv = true, role = true, time = true }
+DC.RSORT_KEYS = { name = true, lv = true, il = true, role = true, time = true }
 DC.ROLE_RANK = { TANK = 1, HEALER = 2, DAMAGER = 3 }
 function DC.RepSort()
     local s = DC.DB().rec.rsort
@@ -934,6 +1126,7 @@ function DC.SortReplies(list)
         local v
         if k == "name" then v = DC.LowerAscii(tostring(p.short or ""))
         elseif k == "lv" then v = DC.LevelOf(p)
+        elseif k == "il" then v = DC.IlvlOf(p)
         elseif k == "role" then v = DC.RoleRank(p); if v >= 4 then v = nil end
         else v = tonumber(p.at) end
         items[#items + 1] = { p = p, i = i, v = v }
@@ -1016,14 +1209,11 @@ end
 
 -- 「副本：」下拉弹层（插件没有通用下拉控件 → 简单的弹出按钮列表）：顶上「全部副本」，
 --   下面两段两列按钮：「频道里有人组」（带条数）/「适合你等级 · 暂时没人组」（条数 0 灰显，也能先选上等人）；点一下选上 / 取消，可多选
-local function dgPop()
-    local S = DC.panel and DC.panel.seek
-    if not S then return nil end
-    local f = rawget(S, "dgPop")
-    if f then return f end
-    f = CreateFrame("Frame", nil, S, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    f:SetPoint("TOPLEFT", 0, -50)
-    f:SetWidth(rawget(S, "w") or 380)
+-- 弹层外框（求组页按副本筛选 / 11-28 组队页选副本 共用）：深底金边 + 标题 + 右上「关闭」
+local function popFrame(host, y, title)
+    local f = CreateFrame("Frame", nil, host, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    f:SetPoint("TOPLEFT", 0, y)
+    f:SetWidth(rawget(host, "w") or 380)
     f:SetFrameStrata("DIALOG")
     f:EnableMouse(true)
     if f.SetBackdrop then
@@ -1031,18 +1221,26 @@ local function dgPop()
         f:SetBackdropColor(0.04, 0.045, 0.06, 0.98); f:SetBackdropBorderColor(1, 0.82, 0, 0.8)
     end
     local t = f:CreateFontString(nil, "OVERLAY", "GameFontNormal"); t:SetPoint("TOPLEFT", 8, -8)
-    t:SetText(L("按副本筛选（可多选）", "Filter by dungeon (multi-select)"))
+    t:SetText(title)
     f.close = ns.Button(f, L("关闭", "Close"), 52, 20, function() f:Hide() end)
     f.close:SetPoint("TOPRIGHT", -6, -5)
+    rawset(f, "_btns", {})
+    f:Hide()
+    return f
+end
+local function dgPop()
+    local S = DC.panel and DC.panel.seek
+    if not S then return nil end
+    local f = rawget(S, "dgPop")
+    if f then return f end
+    f = popFrame(S, -50, L("按副本筛选（可多选）", "Filter by dungeon (multi-select)"))
     f.all = seg(f, L("全部副本", "All dungeons"), 120, function() DC.ClearDg(); DC.Render() end)
     f.all:SetPoint("TOPLEFT", 8, -30)
     f.h1 = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     f.h2 = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     f.none = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     f.none:SetText(L("还没识别到组队消息，也没有适合你等级的副本", "No group posts yet and no dungeon fits your level"))
-    rawset(f, "_btns", {})
     rawset(S, "dgPop", f)
-    f:Hide()
     return f
 end
 function DC.RenderDgMenu(lv)
@@ -1080,7 +1278,7 @@ function DC.RenderDgMenu(lv)
                 GameTooltip:AddLine(L("点一下选上 / 取消，可多选；副本里的各个区（如图书馆 / 墓地）都算在这个副本里", "Click to toggle (multi-select); all wings count"), 0.8, 0.8, 0.8, true)
                 GameTooltip:Show()
             end)
-            b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+            b:SetScript("OnLeave", HIDE)
             items[#items + 1] = { n = it.n, cnt = it.cnt, on = it.on, idle = isIdle }
         end
         y = y - 4
@@ -1103,6 +1301,27 @@ function DC.ToggleDgMenu()
     f:Show()
     DC.RenderDgMenu()
 end
+-- 11-28 用户「如何能刷新」：状态行第二行「最后收到组队消息：x秒前 · 正在监听：综合 / 交易 / 寻求组队…」（就是 DC.Channels 那份加入的频道）
+DC.LFG_CHANS = { "寻求组队", "lookingforgroup", "世界", "world" }
+function DC.HasLfgChan()
+    for _, c in ipairs(DC.Channels()) do
+        if not c.guild and has(lowerAscii(c.name), DC.LFG_CHANS) then return true end
+    end
+    return false
+end
+function DC.ListenText()
+    local n = {}
+    for _, c in ipairs(DC.Channels()) do n[#n + 1] = (c.name:gsub("%s*%-.*$", "")) end
+    local s = (DC.lastPost and string.format(L("最后收到组队消息：%s", "Last group post: %s"), ago(DC.lastPost)) or L("还没收到组队消息", "No group posts yet"))
+        .. "  ·  " .. (#n > 0 and (L("正在监听：", "Listening: ") .. table.concat(n, " / ")) or L("没加入任何频道", "Not in any channel"))
+    local LS = ns.LfgScan
+    if LS and LS.Status then local ok, t = pcall(LS.Status); if ok and type(t) == "string" and t ~= "" then s = s .. "  ·  " .. t end end
+    return s
+end
+function DC.JoinLfg()   -- 只在玩家点「加入寻求组队」时调
+    if not JoinChannelByName then return false end
+    return (pcall(JoinChannelByName, L("寻求组队", "LookingForGroup")))
+end
 
 local function renderSeek(P)
     local my = DC.MyRole()
@@ -1115,8 +1334,13 @@ local function renderSeek(P)
     local lv = tonumber(clean(UnitLevel and UnitLevel("player"))) or 0
     local onlyMine = DC.DB().fitLv ~= false
     sel(P.fit, onlyMine)
-    local picked, list, lvOut, dgOut = DC.SeekList(lv)
+    local picked, list, lvOut, dgOut, gkOut = DC.SeekList(lv)
     local shown = 0
+    local gf = DC.DB().gkF
+    if rawget(P, "gkBtn") then
+        P.gkBtn:SetText(gf == "only" and L("只看G团", "GDKP only") or gf == "no" and L("不看G团", "No GDKP") or L("G团", "GDKP"))
+        sel(P.gkBtn, gf ~= nil)
+    end
     local filtered = DC.DgFilter() ~= nil
     if rawget(P, "dgBtn") then
         P.dgBtn:SetText(DC.DgLabel() .. " |TInterface\\Buttons\\Arrow-Down-Up:12:12:0:-3|t")
@@ -1133,12 +1357,20 @@ local function renderSeek(P)
             r:Show()
             -- 11-10 用户「区分是求组，还是组人」：开头标签，组人（队长在招人）橙色、求组（散人找队）蓝色
             r.t:SetText((p.lfg and ("|cff66ccff[" .. L("求组", "LFG") .. "]|r ") or ("|cffff9933[" .. L("组人", "LFM") .. "]|r "))
+                .. (p.gk and ("|cffff66cc[" .. L("G团", "GDKP") .. "]|r ") or "")   -- 11-28 G团（金币拍卖团）粉色标签
                 .. GOLD .. d.n .. (p.wing and ("·" .. p.wing) or "") .. "|r  " .. DIM .. string.format(L("建议 %d-%d 级", "Lv %d-%d"), d.lo, d.hi) .. "|r")
             r.w:SetScript("OnClick", function() DC.Tell(p.author) end)
             -- 11-10 用户「公会的人，特别标注」：名字后绿色「公会」，排在前面
-            r.s:SetText(DC.NeedText(p) .. "  ·  " .. DC.WhoText(p) .. (p.guild and (" " .. DC.GuildTag()) or "") .. "  ·  " .. ago(p.t))
+            local gb = p.gk and DC.GdkpBrief and DC.GdkpBrief(p.gk) or ""
+            r.s:SetText((gb ~= "" and ("|cffff99dd" .. gb .. "|r  ·  ") or "") .. DC.NeedText(p) .. "  ·  " .. DC.WhoText(p) .. (p.guild and (" " .. DC.GuildTag()) or "") .. "  ·  " .. ago(p.t))
             r.tip = { p.short .. (p.ch and ("（" .. p.ch .. "）") or ""), p.text }
             if p.guild then r.tip[3] = DC.GuildTip() end
+            -- G团：悬停先列解析出来的（开门费 / 地板价 / 起拍 / 其它 / 规则，认不出的不写），下面是原话
+            if p.gk and DC.GdkpTip then
+                local gt = DC.GdkpTip(p.gk)
+                table.insert(gt, 1, "|cffff66cc" .. L("G团（金币拍卖团）", "GDKP") .. "|r")
+                for k = #gt, 1, -1 do table.insert(r.tip, 2, gt[k]) end
+            end
             local applied = DC.Applied(p.author)
             if p.lfg then
                 r.b:SetText(L("邀请", "Invite")); r.b:SetEnabled(true)
@@ -1147,6 +1379,7 @@ local function renderSeek(P)
                 r.b:SetText(applied and L("已申请", "Applied") or L("申请", "Apply")); r.b:SetEnabled(not applied)
                 r.b:SetScript("OnClick", function() DC.Apply(p); DC.Render() end)
             end
+            if ns.LfgScan then pcall(ns.LfgScan.Decorate, r, p, d) end   -- 11-28 集合石（LfgListScan.lua，HOLD）：集合石队伍整行重画 / 频道那条挂「[集合石 3/5人]」
         end
     end
     local rows = rawget(P.list, "_rows") or {}
@@ -1166,25 +1399,50 @@ local function renderSeek(P)
     if filtered then
         st = st .. string.format(L("；已按副本筛选，筛掉 %d 条（点「全部副本」看全部）", "; dungeon filter on, %d hidden (click All dungeons)"), dgOut)
     end
-    P.status:SetText(st)
+    if gkOut > 0 then st = st .. string.format(L("；G团筛选挡住 %d 条", "; GDKP filter hid %d"), gkOut) end
+    if ns.LfgScan and ns.LfgScan.Note then local okN, nt = pcall(ns.LfgScan.Note, P); if okN and type(nt) == "string" and nt ~= "" then st = st .. nt end end   -- 11-28 集合石（LfgListScan.lua，HOLD）「；集合石 N 条（x 秒前搜的，点刷新再搜）」；Note(P) 顺带放空态「搜索集合石」按钮
+    P.status:SetText(st .. "\n" .. DC.ListenText())
+    if rawget(P, "joinBtn") then P.joinBtn:SetShown(not DC.HasLfgChan()) end
 end
 
 local function renderRecruit(P)
     local d = DC.RecDungeon()
     local lo, hi = DC.RecRange()
-    P.dname:SetText(GOLD .. (d and d.n or "?") .. "|r  " .. DIM .. string.format(L("建议 %d-%d 级", "suggested Lv %d-%d"), d and d.lo or 0, d and d.hi or 0) .. "|r")
+    P.dname:SetText(GOLD .. (d and d.n or "?") .. "|r  " .. DIM .. string.format(L("建议 %d-%d 级", "suggested Lv %d-%d"), d and d.lo or 0, d and d.hi or 0) .. "|r |TInterface\\Buttons\\Arrow-Down-Up:12:12:0:-3|t")
     rawset(P, "busy", true)
     P.sLo:SetValue(lo); P.sHi:SetValue(hi)
     rawset(P, "busy", false)
     P.loTxt:SetText(string.format(L("最低 %d 级", "Min Lv %d"), lo)); P.hiTxt:SetText(string.format(L("最高 %d 级", "Max Lv %d"), hi))
     local r = DC.DB().rec
-    for role, b in pairs(P.needBtns) do sel(b, r.roles[role] and true or false) end
+    -- 11-28「需要」按钮：不要 / 要 / 要几个（「坦克×2」）；职业图标角上数字 = 要几个
+    for role, b in pairs(P.needBtns) do
+        local v = DC.RoleVal(role)
+        b:SetText(DC.RoleName(role) .. (type(v) == "number" and ("×" .. v) or ""))
+        sel(b, v ~= false)
+    end
+    local need = DC.NeedSet()
+    local gd = DC.RenderRecExtras and DC.RenderRecExtras(P) or 0   -- 11-28 开了 G团多一排（_GroupRec）
+    P.cl:ClearAllPoints(); P.cl:SetPoint("TOPLEFT", 0, -118 - gd)
+    P.chanBox:ClearAllPoints(); P.chanBox:SetPoint("TOPLEFT", 50, -114 - gd)
+    P.noChan:ClearAllPoints(); P.noChan:SetPoint("TOPLEFT", 50, -118 - gd)
+    if P.avgBtn then P.avgBtn:SetText(DC.MaxLv() and L("报装等", "Say iLvl") or L("报均级", "Avg lvl")) end
+    local pop = rawget(P, "recPop")
+    if pop and pop:IsShown() and DC.RenderRecMenu then DC.RenderRecMenu() end
     sel(P.lvBtn, not r.noLv)
     sel(P.ssBtn, r.ss and true or false)
     if P.voiceBtn then sel(P.voiceBtn, DC.VoiceText() ~= "") end
+    if P.nvBtn then
+        local nv = DC.NeedVoice()
+        P.nvBtn:SetText(nv == "KK" and L("要求KK语音", "Need KK") or nv == "YY" and L("要求YY语音", "Need YY") or L("要求语音", "Need voice"))
+        sel(P.nvBtn, nv ~= nil)
+    end
     if P.abbrBtn then sel(P.abbrBtn, r.abbr and true or false) end
     if P.avgBtn then sel(P.avgBtn, r.avg and true or false) end
-    for c, b in pairs(P.clsBtns or {}) do paintCls(b, c, DC.ClsPick(c)) end
+    for c, b in pairs(P.clsBtns or {}) do
+        local n = need.class[c]
+        paintCls(b, c, (n and n > 0) and "want" or DC.ClsPick(c))
+        if rawget(b, "_n") then b._n:SetText(n and n > 0 and n or "") end
+    end
     for _, w in ipairs({ P.sLo, P.sHi, P.loTxt, P.hiTxt }) do w:SetAlpha(r.noLv and 0.35 or 1) end
     -- 频道按钮：按当前加入的频道重排
     local chans = DC.Channels()
@@ -1207,7 +1465,7 @@ local function renderRecruit(P)
     for i = #chans + 1, #P.chanBtns do P.chanBtns[i]:Hide() end
     if ns.LfgListAuto then x, y = ns.LfgListAuto.Place(P, x, y) end   -- 11-13 集合石（LfgListAuto.lua，HOLD）：「发到」那排最后一个 +「下架」
     if ns.LfgSolo then pcall(ns.LfgSolo.Place, P) end   -- 11-15 读取集合石散人（LfgSolo.lua，HOLD）：「复制到聊天群」那排最右「集合石散人」+「刷新」
-    local extra = math.max(0, math.floor(-y / 26 + 0.5) - 1) * 26   -- 第 3 行起每多一行往下挪 26
+    local extra = math.max(0, math.floor(-y / 26 + 0.5) - 1) * 26 + gd   -- 第 3 行起每多一行往下挪 26；开了 G团多一行
     if rawget(P, "lower") then P.lower:ClearAllPoints(); P.lower:SetPoint("TOPLEFT", 0, -(P.lowY + extra)) end
     DC.FitRepList(P, extra)
     P.noChan:SetShown(#chans == 0)
@@ -1223,15 +1481,24 @@ local function renderRecruit(P)
     P.send:SetEnabled(left == 0)
     local shown, y = 0, 0
     local view, cut, total = DC.ViewReplies()   -- 11-15 筛过、排过序的（只影响显示）
+    local g, pc = DC.CurGaps and DC.CurGaps(), DC.PartyCount()
+    DC.SetNameW(P.listW); placeHead(P)   -- 11-28 列宽（满级本多一列装等、窄了藏位置）
     for _, p in ipairs(view) do
         shown = shown + 1
         local row = repRow(P.rep, shown, P.listW)
         row:Show()
+        DC.PlaceCols(row)
         local cells = DC.ReplyCells(p)
         if p.lfg and ns.LfgSolo then pcall(ns.LfgSolo.Cells, p, cells) end   -- 「说的话」开头灰色「[集合石]」
+        -- 11-28 按缺口判：已满的整行灰 +「[已满]」，正缺的金底；装了 GI 插件的标「GI」
+        local kind = g and DC.Verdict(g, p.cls, p.roles, pc, r.cls) or nil
+        rawset(row, "verdict", kind)
+        if kind == "no" or kind == "full" then cells.txt = "|cff888888[" .. L("已满", "Full") .. "]|r " .. cells.txt end
+        if rawget(p, "gi") then cells.txt = "|cff33ccff[GI]|r " .. cells.txt end
+        row:SetAlpha((kind == "no" or kind == "full") and 0.55 or 1)
         for k, fs in pairs(row.c) do fs:SetText(cells[k] or "") end
-        -- 时间列短写（「3分」「2时」），悬停给「3分钟前」
-        row.ago:SetText(p.at and DC.AgoShortAt(p.at) or agoShort(p.t))
+        -- 时间列「刚刚 / 3分钟前 / 12:05」，悬停给完整时间
+        row.ago:SetText(p.at and DC.AgoCol(p.at) or agoShort(p.t))
         rawset(row, "who", p.short)
         rawset(row, "pp", p)   -- 11-14 BIS 撞装：鼠标提示里要他的职业 / 等级
         -- 点行展开 / 收起
@@ -1254,13 +1521,20 @@ local function renderRecruit(P)
         -- 同公会：整行淡绿底 + 「说的话」开头绿色 [公会] + 悬停第二行「同公会」
         rawset(row, "guild", cells.guild)
         if row.bg then
-            if cells.guild then row.bg:SetColorTexture(0.25, 1, 0.25, 0.14) else row.bg:SetColorTexture(1, 1, 1, row.alt or 0.05) end
+            if cells.guild then row.bg:SetColorTexture(0.25, 1, 0.25, 0.14)
+            elseif kind == "ok" then row.bg:SetColorTexture(1, 0.82, 0.2, 0.14)
+            else row.bg:SetColorTexture(1, 1, 1, row.alt or 0.05) end
         end
-        -- 悬停：全名-服务器 · 职业、他说过的每一句（全文，自动换行）、多久前；点一下展开 / 收起
+        -- 悬停：全名-服务器 · 职业、等级 / 装等、来自哪、他说过的每一句（全文，自动换行）、多久前 + 钟点；点一下展开 / 收起
         local tip = { tostring(p.author or p.short) .. (p.clsName and (" · " .. p.clsName) or "") }
         if cells.guild then tip[#tip + 1] = DC.GuildTip() end
+        local lv, il = lvIl(p)
+        tip[#tip + 1] = (lv and string.format(L("%d级", "Lv%d"), lv) or L("等级没报", "Level ?")) .. "  ·  " .. (il and (L("装等 ", "iLvl ") .. il) or L("装等没报", "iLvl ?"))
+            .. (cells.pos ~= "" and ("  ·  " .. L("在 ", "in ") .. cells.pos) or "")
+            .. "  ·  " .. (p.lfg and L("来自：集合石", "From: group finder") or L("来自：密语", "From: whisper")) .. (rawget(p, "gi") and ("  ·  |cff33ccff" .. L("装了 GI 插件", "has GI addon") .. "|r") or "")
+        if kind == "no" or kind == "full" then tip[#tip + 1] = "|cff888888" .. L("按组队页设的职业 / 职责数量，他这个已经满了", "Already full per your class / role counts") .. "|r" end
         for _, t in ipairs(p.hist or { p.text }) do tip[#tip + 1] = t end
-        if p.at then tip[#tip + 1] = "|cff9a9a9a" .. DC.AgoAt(p.at) .. "|r" end
+        if p.at then tip[#tip + 1] = "|cff9a9a9a" .. DC.AgoAt(p.at) .. (date and ("  " .. date("%H:%M", p.at)) or "") .. "|r" end
         row.tip = tip
         -- 11-13 已经进了我的队：按钮写「已在队」、点不了（不删这一行）
         local inGrp = DC.InMyGroup(p.author)
@@ -1271,7 +1545,7 @@ local function renderRecruit(P)
         if p.firstAt and p.at and p.at - p.firstAt >= 60 then tip[#tip + 1] = "|cff9a9a9a" .. L("第一次密你：", "First whispered: ") .. DC.AgoAt(p.firstAt) .. "|r" end
         tip[#tip + 1] = "|cff9a9a9a" .. (open and L("点一下收起", "Click to collapse") or L("点一下展开完整的话", "Click to expand")) .. "|r"
         row.b:SetScript("OnClick", function() DC.Invite(p.author) end)
-        row.w:SetScript("OnClick", function() DC.Tell(p.author) end)
+        row.w:SetScript("OnClick", function() DC.AskJoin(p) end)
         if p.lfg and ns.LfgSolo then pcall(ns.LfgSolo.Decorate, row, p) end   -- 集合石的悬停几行 /「私聊」发招呼
     end
     local rrows = rawget(P.rep, "_trows") or {}
@@ -1295,7 +1569,7 @@ local function renderRecruit(P)
 end
 
 -- 11-15 表头排序箭头 + 筛选条的选中状态 +「已筛掉 N 人」
-DC.RSORT_HEAD = { name = { "名字", "Name" }, lv = { "等级", "Lv" }, role = { "职责", "Role" }, time = { "时间", "Time" } }
+DC.RSORT_HEAD = { name = { "名字", "Name" }, lv = { "等级", "Lv" }, il = { "装等", "iLvl" }, role = { "职责", "Role" }, time = { "时间", "Time" } }
 function DC.RenderRepTools(P, total, cut)
     local k, desc = DC.RepSort()
     for key, b in pairs(rawget(P, "sortBtns") or {}) do
@@ -1350,13 +1624,7 @@ local function rfClsPop()
         local b = clsIconBtn(f, c, 30, function() DC.CycleRfCls(c); DC.Render() end)
         b:SetHeight(26)
         b:SetPoint("TOPLEFT", 7 + (i - 1) * 32, -28)
-        b:SetScript("OnEnter", function(self)
-            GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:AddLine(DC.ClsName(c), 1, 0.82, 0)
-            GameTooltip:AddLine(L("点一下切换：不限 → 只看这些（要）→ 不看（不要）；只影响列表显示", "Click: any -> only these -> hide; display only"), 1, 1, 1, true)
-            GameTooltip:Show()
-        end)
-        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        tip(b, DC.ClsName(c), L("点一下切换：不限 → 只看这些（要）→ 不看（不要）；只影响列表显示", "Click: any -> only these -> hide; display only"))
         f.btns[c] = b
     end
     rawset(F, "pop", f)
@@ -1391,6 +1659,7 @@ end
 function DC.Render()
     local P = DC.panel
     if not P then return end
+    DC.Relayout(P)   -- _GroupRec（没加载 = 桩，什么都不做）
     sel(P.vSeek, DC.view == "seek"); sel(P.vRec, DC.view == "recruit")
     P.seek:SetShown(DC.view == "seek"); P.rec:SetShown(DC.view == "recruit")
     if DC.view == "seek" then renderSeek(P.seek) else renderRecruit(P.rec) end
@@ -1399,7 +1668,7 @@ end
 -- ---------- 复制到聊天群（11-10 用户「有个可以发到聊天群的功能，弹出来直接复制，可以介绍目前队伍情况（可勾选）」
 --   「职业，等级，位置情况都行」「弹出可复制框」）：生成一段文字，弹框 Ctrl+C，贴到 QQ / 微信群 ----------
 DC.COPY_OPTS = {
-    { "cnt", L("人数", "Count") }, { "lv", L("招人等级", "Level range") }, { "need", L("缺什么", "Needs") },
+    { "cnt", L("人数", "Count") }, { "lv", L("等级范围", "Level range") }, { "need", L("缺什么", "Needs") },
     { "cls", L("队员职业", "Classes") }, { "mlv", L("队员等级", "Levels") }, { "zone", L("队员位置", "Zones") },
     { "tell", L("密我名字", "Whisper me") },
 }
@@ -1616,13 +1885,7 @@ function DC.ShowVoice(anchor)
                 DC.SendVoice(c[1], f.boxes[1]:GetText(), f.boxes[2]:GetText(), f.boxes[3]:GetText())
             end)
             b:SetPoint("TOPLEFT", px, -187); px = px + 76
-            b:SetScript("OnEnter", function(self)
-                GameTooltip:SetOwner(self, "ANCHOR_TOP")
-                GameTooltip:AddLine(string.format(L("把语音发到%s", "Send the voice line to %s"), c[2]), 1, 0.82, 0)
-                GameTooltip:AddLine(DC.VoiceLine(f.boxes[1]:GetText(), f.boxes[2]:GetText(), f.boxes[3]:GetText()) or L("（先填工具和号码）", "(fill in app and number first)"), 1, 1, 1, true)
-                GameTooltip:Show()
-            end)
-            b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+            tip(b, string.format(L("把语音发到%s", "Send the voice line to %s"), c[2]), function() return DC.VoiceLine(f.boxes[1]:GetText(), f.boxes[2]:GetText(), f.boxes[3]:GetText()) or L("（先填工具和号码）", "(fill in app and number first)") end)
             f.sendBtns[c[1]] = b
         end
         -- 快捷一排：本公会 YY / KK（一点就填好并带进喊话）+ 只填工具名的 YY / KK / QQ
@@ -1663,7 +1926,7 @@ function DC.ShowVoice(anchor)
                         end
                         GameTooltip:Show()
                     end)
-                    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+                    b:SetScript("OnLeave", HIDE)
                     b:Show()
                 else
                     rawset(b, "_q", nil); b:Hide()
@@ -1747,9 +2010,11 @@ function ns.BuildDungeonPanel(host, w, h)
     local P = CreateFrame("Frame", nil, host)
     P:SetAllPoints(host)
     DC.panel = P
+    DC.LoadRec()   -- 11-28 _GroupRec 先加载（选副本弹层 / G团那一排 / 重排都在那边）
+    rawset(P, "bw", w); rawset(P, "bh", h)   -- 量不到实际宽高时按建的时候的算（DC.Relayout）
     P.vSeek = seg(P, L("求组", "Find group"), 96, function() DC.view = "seek"; DC.Render() end)
     P.vSeek:SetPoint("TOPLEFT", 10, -6)
-    P.vRec = seg(P, L("招人", "Recruit"), 96, function() DC.view = "recruit"; DC.Render() end)
+    P.vRec = seg(P, L("组队", "Recruit"), 96, function() DC.view = "recruit"; if ns.LfgSolo and ns.LfgSolo.Kick then ns.LfgSolo.Kick() end; DC.Render() end)
     P.vRec:SetPoint("LEFT", P.vSeek, "RIGHT", 6, 0)
     local innerW = w - 20
 
@@ -1762,13 +2027,7 @@ function ns.BuildDungeonPanel(host, w, h)
     for _, role in ipairs({ "TANK", "HEALER", "DAMAGER" }) do
         local b = seg(S, DC.RoleName(role), role == "DAMAGER" and 84 or 64, function() DC.SetRole(role); DC.Render() end)
         b:SetPoint("TOPLEFT", x, 0); x = x + (role == "DAMAGER" and 88 or 68)
-        b:SetScript("OnEnter", function(self)
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:AddLine(DC.RoleName(role), 1, 0.82, 0)
-            GameTooltip:AddLine(DC.CanRole(role) and L("申请时私聊里写这个职责", "Sent in your apply whisper") or L("你的职业只能打伤害输出", "Your class can only deal damage"), 1, 1, 1, true)
-            GameTooltip:Show()
-        end)
-        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        tip(b, DC.RoleName(role), DC.CanRole(role) and L("申请时私聊里写这个职责", "Sent in your apply whisper") or L("你的职业只能打伤害输出", "Your class can only deal damage"), "ANCHOR_RIGHT")
         S.roleBtns[role] = b
     end
     S.fit = seg(S, L("适合我等级", "My level"), 92, function() local d = DC.DB(); d.fitLv = (d.fitLv == false); DC.Render() end)
@@ -1778,15 +2037,25 @@ function ns.BuildDungeonPanel(host, w, h)
     local dl = S:CreateFontString(nil, "OVERLAY", "GameFontNormal"); dl:SetPoint("TOPLEFT", 0, -30); dl:SetText(L("副本：", "Dungeon: "))
     S.dgBtn = seg(S, "", innerW - 74 - 98, function() DC.ToggleDgMenu() end)
     S.dgBtn:SetPoint("TOPLEFT", 74, -26)
-    S.dgBtn:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine(L("按副本筛选", "Filter by dungeon"), 1, 0.82, 0)
-        GameTooltip:AddLine(L("点开选副本（可多选）：列出频道里有人组的副本（带条数）和适合你等级的副本；只看选上的副本，副本里的各个区都算", "Pick dungeons (multi-select); wings count as their dungeon"), 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
-    S.dgBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    tip(S.dgBtn, L("按副本筛选", "Filter by dungeon"), L("点开选副本（可多选）：列出频道里有人组的副本（带条数）和适合你等级的副本；只看选上的副本，副本里的各个区都算", "Pick dungeons (multi-select); wings count as their dungeon"), "ANCHOR_RIGHT")
     S.dgAll = seg(S, L("全部副本", "All"), 92, function() DC.ClearDg(); DC.Render() end)
     S.dgAll:SetPoint("TOPRIGHT", 0, -26)
+    -- 11-28 用户「如何能刷新」：「全部副本」左边「刷新」（集合石那边要点击里搜，顺带叫一下）+ 第一排「G团」筛选
+    S.refresh = seg(S, L("刷新", "Refresh"), 56, function(self)
+        if ns.LfgScan and ns.LfgScan.Search then pcall(ns.LfgScan.Search, true) end
+        DC.Render()
+        self:SetText(L("已刷新", "Done"))
+        if C_Timer and C_Timer.After then C_Timer.After(1.5, function() self:SetText(L("刷新", "Refresh")) end) end
+    end)
+    S.refresh:SetPoint("RIGHT", S.dgAll, "LEFT", -4, 0)
+    tip(S.refresh, L("刷新", "Refresh"), L("列表本来每 5 秒自动更新。只收你已加入的频道里 10 分钟内的组队喊话（登录前的喊话收不到）；想看更多就加入「寻求组队」/ 世界频道（如大脚世界频道）",
+        "The list refreshes every 5 s by itself. Only group posts from channels you're in, from the last 10 min (nothing from before you logged in); join LookingForGroup / a world channel to see more"))
+    S.gkBtn = seg(S, L("G团", "GDKP"), 64, function() DC.CycleGkF(); DC.Render() end)
+    S.gkBtn:SetPoint("RIGHT", S.fit, "LEFT", -4, 0)
+    tip(S.gkBtn, L("G团筛选", "GDKP filter"), L("点一下切换：全部 → 只看G团（金币拍卖团）→ 不看G团", "Click: all -> GDKP only -> no GDKP"))
+    S.joinBtn = seg(S, L("加入寻求组队", "Join LFG"), 100, function() DC.JoinLfg(); DC.Render() end)
+    S.joinBtn:SetHeight(18); S.joinBtn:SetPoint("BOTTOMRIGHT", 0, 4)
+    tip(S.joinBtn, L("加入寻求组队", "Join LookingForGroup"), L("你还没加入「寻求组队」或世界频道：点一下加入「寻求组队」，之后那里的组队喊话也会列进来", "You're not in LookingForGroup or a world channel: click to join, its posts will show up here"))
     if S.HookScript then S:HookScript("OnHide", function() local f = rawget(S, "dgPop"); if f then f:Hide() end end) end
     S.listW = innerW - 24
     local sf, child = ns.Scroll(S, 0, -56, innerW - 24, h - 40 - 56 - 26)
@@ -1802,11 +2071,14 @@ function ns.BuildDungeonPanel(host, w, h)
     -- 招人
     local R = CreateFrame("Frame", nil, P); R:SetPoint("TOPLEFT", 10, -34); R:SetSize(innerW, h - 40)
     P.rec, R.w, R.listW = R, innerW, innerW - 24
-    local prev = ns.Button(R, "<", 26, 22, function() local _, i = DC.RecDungeon(); DC.SetRecDungeon(i - 1); DC.Render() end)
-    prev:SetPoint("TOPLEFT", 0, 0)
-    local nxt = ns.Button(R, ">", 26, 22, function() local _, i = DC.RecDungeon(); DC.SetRecDungeon(i + 1); DC.Render() end)
-    nxt:SetPoint("LEFT", prev, "RIGHT", 4, 0)
-    R.dname = R:CreateFontString(nil, "OVERLAY", "GameFontNormal"); R.dname:SetPoint("LEFT", nxt, "RIGHT", 8, 0)
+    -- 11-28 用户「副本改成根据菜单选择，不是一个个点」：左右箭头换成「副本：」下拉（单选，弹层同求组页）；换了副本清空下面「来密我的人」
+    rawset(R, "w", innerW)
+    local rdl = R:CreateFontString(nil, "OVERLAY", "GameFontNormal"); rdl:SetPoint("TOPLEFT", 0, -4); rdl:SetText(L("副本：", "Dungeon: "))
+    R.dgBtn = seg(R, "", 230, function() DC.ToggleRecMenu() end)
+    R.dgBtn:SetPoint("TOPLEFT", 50, 0)
+    R.dname = R.dgBtn
+    tip(R.dgBtn, L("选副本", "Pick dungeon"), L("点开选副本（适合你等级的绿字）；换了副本会清空下面「来密我的人」（那些回复是冲着上一个副本的），选同一个不清。会发的话按副本各存一句", "Pick a dungeon (green = fits your level). Switching clears the whisper list; picking the same one doesn't"))
+    if R.HookScript then R:HookScript("OnHide", function() local f = rawget(R, "recPop"); if f then f:Hide() end end) end
     R.lvBtn = seg(R, L("喊等级", "Say level"), 80, function() local rr = DC.DB().rec; rr.noLv = not rr.noLv or nil; DC.Render() end)
     R.lvBtn:SetPoint("TOPRIGHT", 0, 0)
     R.ssBtn = seg(R, L("有SS可拉", "Warlock summon"), 80, function() local rr = DC.DB().rec; rr.ss = not rr.ss or nil; DC.Render() end)
@@ -1821,68 +2093,73 @@ function ns.BuildDungeonPanel(host, w, h)
         GameTooltip:AddLine(vt ~= "" and (L("喊话里会带：", "Shouts include: ") .. vt) or L("点开填语音工具和号码（YY / KK / QQ…），喊话末尾带上；本公会登记的 YY / KK 点「快捷」一下就带上", "Fill in your voice app and number; your guild's YY / KK are one click under Quick"), 1, 1, 1, true)
         GameTooltip:Show()
     end)
-    R.voiceBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    R.loTxt = R:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); R.loTxt:SetPoint("TOPLEFT", 0, -34)
-    R.sLo = slider(R, innerW - 90); R.sLo:SetPoint("TOPLEFT", 80, -32)
-    R.hiTxt = R:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); R.hiTxt:SetPoint("TOPLEFT", 0, -58)
-    R.sHi = slider(R, innerW - 90); R.sHi:SetPoint("TOPLEFT", 80, -56)
+    R.voiceBtn:SetScript("OnLeave", HIDE)
+    -- 11-28 最低 / 最高两条拖动条并成一排（省一行给列表；宽度 DC.Relayout 按窗口分）
+    R.loTxt = R:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); R.loTxt:SetPoint("TOPLEFT", 0, -32)
+    R.sLo = slider(R, 160); R.sLo:SetPoint("TOPLEFT", 66, -30)
+    R.hiTxt = R:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); R.hiTxt:SetPoint("TOPLEFT", 242, -32)
+    R.sHi = slider(R, 160); R.sHi:SetPoint("TOPLEFT", 308, -30)
     R.sLo:SetScript("OnValueChanged", function(_, v) if rawget(R, "busy") then return end local _, hi = DC.RecRange(); DC.SetRange(v, math.max(hi, v)); DC.Render() end)
     R.sHi:SetScript("OnValueChanged", function(_, v) if rawget(R, "busy") then return end local lo = DC.RecRange(); DC.SetRange(math.min(lo, v), v); DC.Render() end)
-    local nl = R:CreateFontString(nil, "OVERLAY", "GameFontNormal"); nl:SetPoint("TOPLEFT", 0, -86); nl:SetText(L("需要：", "Need: "))
+    local nl = R:CreateFontString(nil, "OVERLAY", "GameFontNormal"); nl:SetPoint("TOPLEFT", 0, -58); nl:SetText(L("需要：", "Need: "))
     R.needBtns = {}
     x = 50
+    -- 11-28 用户「可以先选目前要什么职业，数量」：左键往后 / 右键往前：不要 → 要 → 要1个 → 2 → 3（按副本记）
     for _, role in ipairs({ "TANK", "HEALER", "DAMAGER" }) do
-        local b = seg(R, DC.RoleName(role), role == "DAMAGER" and 84 or 64, function()
-            local rr = DC.DB().rec.roles; rr[role] = not rr[role] or nil; DC.Render()
-        end)
-        b:SetPoint("TOPLEFT", x, -82); x = x + (role == "DAMAGER" and 88 or 68)
+        local b = seg(R, DC.RoleName(role), role == "DAMAGER" and 92 or 70, nil)
+        if b.RegisterForClicks then b:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
+        b:SetScript("OnClick", function(_, btn) DC.StepRole(role, btn == "RightButton" and -1 or 1); DC.Render() end)
+        b:SetPoint("TOPLEFT", x, -54); x = x + (role == "DAMAGER" and 96 or 74)
+        tip(b, DC.RoleName(role), L("左键往后、右键往前：不要 → 要（不限数）→ 要 1 个 → 2 → 3。按副本记住；有数量时喊话写「缺治疗1」，自动回复按缺口判已满", "Left / right click: off -> any -> 1 -> 2 -> 3 (per dungeon); counts drive the shout and auto-replies"))
         R.needBtns[role] = b
     end
     R.abbrBtn = seg(R, L("简称", "Short"), 60, function() local rr = DC.DB().rec; rr.abbr = not rr.abbr or nil; DC.Render() end)
-    R.abbrBtn:SetPoint("TOPRIGHT", 0, -82)
-    R.abbrBtn:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine(L("简称", "Short names"), 1, 0.82, 0)
-        GameTooltip:AddLine(L("勾上后喊话里职责写 T / N / DPS，职业写 ZS、FS、MS 这类缩写", "Shout roles as T / N / DPS and classes as short codes"), 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
-    R.abbrBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    R.abbrBtn:SetPoint("TOPRIGHT", 0, -54)
+    tip(R.abbrBtn, L("简称", "Short names"), L("勾上后喊话里职责写 T / N / DPS，职业写 ZS、FS、MS 这类缩写", "Shout roles as T / N / DPS and classes as short codes"))
     R.avgBtn = seg(R, L("报均级", "Avg lvl"), 64, function() local rr = DC.DB().rec; rr.avg = not rr.avg or nil; DC.Render() end)
     R.avgBtn:SetPoint("RIGHT", R.abbrBtn, "LEFT", -4, 0)
-    R.avgBtn:SetScript("OnEnter", function(self)
+    tip(R.avgBtn, L("报当前平均等级", "Report average level"), L("勾上后喊话里带一句「当前平均××级」（你和队友的平均等级）。默认不带。", "Adds your party's current average level to the shout. Off by default."))
+    -- 11-27 要求上语音：点一下 不要求 → KK → YY（「需要」这排 输出 和 报均级 之间，宽 80 不压两边）
+    R.nvBtn = seg(R, L("要求语音", "Need voice"), 80, function() DC.CycleNeedVoice(); DC.Render() end)
+    R.nvBtn:SetPoint("RIGHT", R.avgBtn, "LEFT", -4, 0)
+    R.nvBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine(L("报当前平均等级", "Report average level"), 1, 0.82, 0)
-        GameTooltip:AddLine(L("勾上后喊话里带一句「当前平均××级」（你和队友的平均等级）。默认不带。", "Adds your party's current average level to the shout. Off by default."), 1, 1, 1, true)
+        GameTooltip:AddLine(L("要求上语音", "Voice required"), 1, 0.82, 0)
+        GameTooltip:AddLine(L("点一下切换：不要求 → 要求KK → 要求YY；开了喊话里带一句「要求上KK语音」", "Click: off -> KK -> YY; adds \"KK voice required\" to the shout"), 1, 1, 1, true)
+        local vf = DC.NeedVoice() and DC.VoiceFull() or ""
+        GameTooltip:AddLine(vf ~= "" and (L("喊话里会带：", "Shouts include: ") .. vf) or L("现在：不要求", "Now: off"), 0.6, 1, 0.6, true)
+        GameTooltip:AddLine(L("「语音」里填了同一个工具的号码会合成一句「要求上语音 KK：号码」", "With a matching number under Voice it becomes one line"), 0.7, 0.7, 0.7, true)
         GameTooltip:Show()
     end)
-    R.avgBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    local kl = R:CreateFontString(nil, "OVERLAY", "GameFontNormal"); kl:SetPoint("TOPLEFT", 0, -114); kl:SetText(L("职业：", "Class: "))
+    R.nvBtn:SetScript("OnLeave", HIDE)
+    local kl = R:CreateFontString(nil, "OVERLAY", "GameFontNormal"); kl:SetPoint("TOPLEFT", 0, -86); kl:SetText(L("职业：", "Class: "))
     R.clsBtns = {}
     x = 50
+    -- 11-28 职业图标改「要几个」：左键 +1、右键 -1（0 = 不设），角上数字；设了数量 = 只要这些职业，按缺口回复（按副本记）
     for _, c in ipairs(DC.CLS_ORDER) do
-        local b = clsIconBtn(R, c, 36, function() DC.CycleCls(c); DC.Render() end)
-        b:SetPoint("TOPLEFT", x, -110); x = x + 38
-        b:SetScript("OnEnter", function(self)
-            GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:AddLine(DC.ClsName(c), 1, 0.82, 0)
-            GameTooltip:AddLine(L("点一下切换：不限 → 要 → 不要（会写进喊话；来密你的人里也会标出来）", "Click: any -> wanted -> not wanted"), 1, 1, 1, true)
-            GameTooltip:Show()
-        end)
-        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        local b = clsIconBtn(R, c, 36, nil)
+        if b.RegisterForClicks then b:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
+        b:SetScript("OnClick", function(_, btn) DC.AddClsNeed(c, btn == "RightButton" and -1 or 1); DC.Render() end)
+        local n = b:CreateFontString(nil, "OVERLAY", "NumberFontNormal"); n:SetPoint("BOTTOMRIGHT", -2, 2); rawset(b, "_n", n)
+        b:SetPoint("TOPLEFT", x, -82); x = x + 38
+        tip(b, DC.ClsName(c), L("左键 +1、右键 -1：要几个这个职业（角上数字，0 = 不设）。设了数量就只要这些职业，喊话写「缺法师1」，队里有了自动减；自动回复按缺口判已满", "Left +1 / right -1: how many of this class (0 = unset). Counts drive the shout and auto-replies"))
         R.clsBtns[c] = b
     end
-    local cl = R:CreateFontString(nil, "OVERLAY", "GameFontNormal"); cl:SetPoint("TOPLEFT", 0, -142); cl:SetText(L("发到：", "Send to: "))
-    R.chanBox = CreateFrame("Frame", nil, R); R.chanBox:SetPoint("TOPLEFT", 50, -138); R.chanBox:SetSize(innerW - 50, 52)
-    R.noChan = R:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); R.noChan:SetPoint("TOPLEFT", 50, -142)
+    if DC.BuildRecExtras then DC.BuildRecExtras(R, innerW) end   -- 11-28 G团开关 + 开门 / 地板 / 起拍 / 流拍一排（_GroupRec）
+    local cl = R:CreateFontString(nil, "OVERLAY", "GameFontNormal"); cl:SetPoint("TOPLEFT", 0, -118); cl:SetText(L("发到：", "Send to: "))
+    R.cl = cl
+    R.chanBox = CreateFrame("Frame", nil, R); R.chanBox:SetPoint("TOPLEFT", 50, -114); R.chanBox:SetSize(innerW - 50, 52)
+    R.noChan = R:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); R.noChan:SetPoint("TOPLEFT", 50, -118)
     R.noChan:SetText(L("还没加入任何频道", "Not in any channel"))
     -- 11-10 用户截图：频道多（加了「公会」）换到第三行压住「会发」→ 下半截装进 R.lower，按频道行数往下挪
-    local LOW = 196   -- 11-12 多了「职业」一排 +28
+    local LOW = 172   -- 11-12 多了「职业」一排 +28；11-28 选副本改下拉 + 两条拖动条并一排 -24
     R.lower = CreateFrame("Frame", nil, R); R.lower:SetPoint("TOPLEFT", 0, -LOW); R.lower:SetSize(innerW, h - 40 - LOW)
     R.lowY = LOW
     local LR = R.lower
     local pl = LR:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); pl:SetPoint("TOPLEFT", 0, -3); pl:SetText(L("会发：", "Will send: "))
     local ebg = CreateFrame("Frame", nil, LR, BackdropTemplateMixin and "BackdropTemplate" or nil)
     ebg:SetPoint("TOPLEFT", 40, 2); ebg:SetSize(innerW - 40 - 58, 20)
+    R.ebg = ebg
     if ebg.SetBackdrop then
         ebg:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
         ebg:SetBackdropColor(0, 0, 0, 0.5); ebg:SetBackdropBorderColor(0.3, 0.3, 0.32, 1)
@@ -1906,7 +2183,7 @@ function ns.BuildDungeonPanel(host, w, h)
         GameTooltip:AddLine(L("队伍人数「4=1」会跟着队伍自动变", "The party count (4=1) keeps updating"), 1, 1, 1, true)
         GameTooltip:Show()
     end)
-    e:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    e:SetScript("OnLeave", HIDE)
     R.edit = e
     R.def = ns.Button(LR, L("默认", "Reset"), 52, 20, function()
         local d = DC.RecDungeon(); local rr = DC.DB().rec
@@ -1927,13 +2204,7 @@ function ns.BuildDungeonPanel(host, w, h)
     local rl = LR:CreateFontString(nil, "OVERLAY", "GameFontNormal"); rl:SetPoint("TOPLEFT", 0, -58); rl:SetText(L("来密我的人", "Whispers to me"))
     R.askBtn = seg(LR, L("自动反问", "Auto-ask"), 80, function() local rr = DC.DB().rec; if rr.autoAsk == false then rr.autoAsk = nil else rr.autoAsk = false end; DC.Render() end)
     R.askBtn:SetPoint("TOPRIGHT", 0, -54)
-    R.askBtn:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine(L("自动反问", "Auto-ask"), 1, 0.82, 0)
-        GameTooltip:AddLine(L("密你的人没报等级或职责，插件过 2 秒自动密他「老哥报下等级和职责哈」，每人只问一次；他补的会合进同一行", "Whisper back once asking for level / role if missing"), 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
-    R.askBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    tip(R.askBtn, L("自动反问", "Auto-ask"), L("密你的人没报等级（60 级本问装等）或职责，插件过 2 秒自动密他问一句，每人只问一次；他补的会合进同一行", "Whisper back once asking for level (iLvl in level-60 dungeons) / role if missing"))
     -- 11-12 前缀开关（默认开）：管招人喊话 / 申请私聊 / 自动反问 / 复制到聊天群
     R.tagBtn = seg(LR, L("带标识", "Tag"), 64, function() local rr = DC.DB().rec; rr.noTag = (not rr.noTag) or nil; DC.Render(); if DC.copyBox and DC.copyBox:IsShown() then DC.RefreshCopy() end end)
     R.tagBtn:SetPoint("RIGHT", R.askBtn, "LEFT", -4, 0)
@@ -1941,10 +2212,10 @@ function ns.BuildDungeonPanel(host, w, h)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:AddLine(L("带标识 ", "Tag ") .. DC.TAG, 1, 0.82, 0)
         GameTooltip:AddLine(L("插件发出去的话开头加「", "Prefix everything the addon sends with \"") .. DC.TAG
-            .. L("」：招人喊话、申请私聊、自动反问、复制到聊天群", "\": recruit shouts, apply whispers, auto-ask, chat copy"), 1, 1, 1, true)
+            .. L("」：组队喊话、申请私聊、自动反问、复制到聊天群", "\": recruit shouts, apply whispers, auto-ask, chat copy"), 1, 1, 1, true)
         GameTooltip:Show()
     end)
-    R.tagBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    R.tagBtn:SetScript("OnLeave", HIDE)
     -- 11-12 满员自动通知（两个都默认关）
     local function fullBtn(key, zh, en, w, tipZh, tipEn, anchor)
         local b = seg(LR, L(zh, en), w, function()
@@ -1953,13 +2224,7 @@ function ns.BuildDungeonPanel(host, w, h)
             DC.Render()
         end)
         b:SetPoint("RIGHT", anchor, "LEFT", -4, 0)
-        b:SetScript("OnEnter", function(self)
-            GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:AddLine(L(zh, en), 1, 0.82, 0)
-            GameTooltip:AddLine(L(tipZh, tipEn), 1, 1, 1, true)
-            GameTooltip:Show()
-        end)
-        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        tip(b, L(zh, en), L(tipZh, tipEn))
         return b
     end
     R.fullTellBtn = fullBtn("fullTell", "满员私聊", "Full: tell", 72,
@@ -1991,8 +2256,21 @@ function ns.BuildDungeonPanel(host, w, h)
         if mageClick then mageClick(self, btn, ...) end
         if ns.MageWater and ns.MageWater.RefreshSettings then pcall(ns.MageWater.RefreshSettings) end
     end)
+    -- 11-27 完整说明从 MageWater.lua 的 MW.Tip 搬来（_GroupMage 内存要给战场要水），文字同原来 + 战场
     R.mageBtn:SetScript("OnEnter", function(self)
-        if ns.MageWater and ns.MageWater.Tip then ns.MageWater.Tip(self) elseif mageTip then mageTip(self) end
+        local MW = ns.MageWater
+        if not MW then if mageTip then mageTip(self) end; return end
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine(L("法师吃喝", "Mage food & water") .. (MW.On() and L("（开）", " (on)") or L("（关）", " (off)")), 1, 0.82, 0)
+        GameTooltip:AddLine(L("左键：开 / 关　右键：细项设置（/gi 吃喝 也行）", "Left-click: on / off   Right-click: options (/gi water)"), 0.6, 0.9, 1, true)
+        local mage = MW.IsMage()
+        GameTooltip:AddLine(L("不是法师 → 帮你要", "Not a mage - asks for you") .. ((not mage) and L("（当前角色）", " (this character)") or ""), 1, 0.82, 0)
+        GameTooltip:AddLine(L("副本 / 战场里跟法师开交易，或进副本 / 战场 / 队伍满 5 人时队里有法师，背包吃喝不到一组就私聊他要，按你的等级报能吃的水和面包；战士 / 盗贼只要面包；每个法师 10 分钟最多一次", "Whispers the mage for the right tier when you trade them, enter a dungeon / battleground or the party fills - only if you're short, max once per 10 min per mage"), 1, 1, 1, true)
+        GameTooltip:AddLine(L("野外 / 战场遇到法师（不受这个开关管，默认开）", "Out in the world / battlegrounds (separate from this switch, on by default)"), 1, 0.82, 0)
+        GameTooltip:AddLine(L("不在副本时（战场里也算）碰到同阵营法师、你的水（战士 / 盗贼看面包）不到一组，弹个小框问要不要密他；点「要水 / 要面包 / 都要」才发（不报数量）。战场里敲 /gi 要水 = 在战场频道喊一句。关：右键细项里取消「野外 / 主城碰到法师、背包水不够时弹框…」", "When a mage is nearby and you're short, a small prompt asks if you want to whisper them - nothing is sent unless you click. In a battleground /gi askwater asks in battleground chat. Turn off in the options (right-click)"), 1, 1, 1, true)
+        GameTooltip:AddLine(L("是法师 → 帮你发", "Mage - hands it out") .. (mage and L("（当前角色）", " (this character)") or ""), 1, 0.82, 0)
+        GameTooltip:AddLine(L("队友要水自动回一句并弹提醒条（带造水 / 造食按钮）；开交易时交易窗下面出「一键放入」，点一下放好水和面包，你再点「交易」确认", "Auto-replies and pops a request bar with Conjure buttons; a one-click button under the trade window puts the right stacks in - then you click Trade"), 1, 1, 1, true)
+        GameTooltip:Show()
     end)
     -- 11-15 筛选条（「来密我的人」下面一行）：[全部][坦][奶][输] 职责多选 · [15-25级 / 不限等级] · [没问过] · [报全] · [职业 ▸弹层] ……… 最右「已筛掉 N 人 · 清除」
     --   只影响显示，不删数据；全记存档（DC.RepFilter）
@@ -2005,13 +2283,7 @@ function ns.BuildDungeonPanel(host, w, h)
         local fs = rawget(b, "_segFs")
         if fs and fs.SetFontObject then pcall(fs.SetFontObject, fs, "GameFontNormalSmall") end
         b:SetPoint("TOPLEFT", x, 0)
-        b:SetScript("OnEnter", function(self)
-            GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:AddLine(tipT, 1, 0.82, 0)
-            GameTooltip:AddLine(tipB, 1, 1, 1, true)
-            GameTooltip:Show()
-        end)
-        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        tip(b, tipT, tipB)
         return b
     end
     local roleTip = L("只看能打这些职责的人（可多选，职业推出来的「输」也算）；只影响列表显示", "Only show these roles (multi-select); display only")
@@ -2024,13 +2296,13 @@ function ns.BuildDungeonPanel(host, w, h)
         rx = rx + 28
     end
     F.lv = rfBtn("", 70, rx + 4, function() DC.ToggleRfLv(); DC.Render() end, L("等级筛选", "Level filter"),
-        L("默认跟上面招人设置的最低 / 最高级走（没报等级的照常显示）；点一下切到「不限等级」，再点切回来", "Follows the recruit min / max level (unknown levels still shown); click for any level"))
+        L("默认跟组队页设置的最低 / 最高级走（没报等级的照常显示）；点一下切到「不限等级」，再点切回来", "Follows the recruit min / max level (unknown levels still shown); click for any level"))
     F.unasked = rfBtn(L("没问过", "Not asked"), 50, rx + 78, function() DC.ToggleRf("unasked"); DC.Render() end, L("只看没问过的", "Not asked yet"),
         L("插件自动反问过的人（等级那格橙色「问了」）先不显示", "Hide people the addon already auto-asked"))
     F.full = rfBtn(L("报全", "Complete"), 40, rx + 132, function() DC.ToggleRf("full"); DC.Render() end, L("只看报全了的", "Complete only"),
         L("等级和职责都有的才显示（职业推出来的灰色「输」算有职责）", "Only people with both level and role known"))
     F.cls = rfBtn(L("职业", "Class"), 50, rx + 176, function() DC.ToggleRfCls() end, L("按职业筛选", "Class filter"),
-        L("点开选职业（跟招人页一样的职业图标）：要 = 只看这些，不要 = 不看", "Pick classes: want = only these, not = hide"))
+        L("点开选职业（跟组队页一样的职业图标）：要 = 只看这些，不要 = 不看", "Pick classes: want = only these, not = hide"))
     -- 「已筛掉 N 人 · 清除」：点一下清掉全部筛选（等级切到不限）
     F.cut = CreateFrame("Button", nil, F)
     F.cut:SetSize(110, 18); F.cut:SetPoint("RIGHT", F, "RIGHT", 0, 0)
@@ -2039,13 +2311,7 @@ function ns.BuildDungeonPanel(host, w, h)
     F.cut.SetText = function(self, t) self.fs:SetText("|cffffaa33" .. t .. "|r") end
     local chl = F.cut:CreateTexture(nil, "HIGHLIGHT"); chl:SetAllPoints(); chl:SetColorTexture(1, 0.82, 0, 0.12)
     F.cut:SetScript("OnClick", function() DC.ClearRf(); DC.Render() end)
-    F.cut:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine(L("清除筛选", "Clear filters"), 1, 0.82, 0)
-        GameTooltip:AddLine(L("被筛掉的人只是先不显示，没删；点一下全部显示（等级切到「不限等级」）", "Hidden people are not deleted; click to show everyone"), 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
-    F.cut:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    tip(F.cut, L("清除筛选", "Clear filters"), L("被筛掉的人只是先不显示，没删；点一下全部显示（等级切到「不限等级」）", "Hidden people are not deleted; click to show everyone"))
     F.cut:Hide()
     if LR.HookScript then LR:HookScript("OnHide", function() local pp = rawget(F, "pop"); if pp then pp:Hide() end end) end
     -- 表头（11-15 名字 / 等级 / 职责 / 时间 点一下排序，再点反过来，▲▼ 标当前那列；时间列对齐行里的「刚刚」，按钮列不动）
@@ -2070,35 +2336,35 @@ function ns.BuildDungeonPanel(host, w, h)
             GameTooltip:AddLine(({
                 name = L("点一下按名字排，再点一下反过来", "Click to sort, click again to reverse"),
                 lv = L("点一下从低到高，再点一下从高到低；没报等级的总在最后", "Low to high, click again to reverse; unknown always last"),
+                il = L("点一下从低到高，再点一下从高到低；没报装等的总在最后", "Low to high, click again to reverse; unknown always last"),
                 role = L("点一下 坦 → 奶 → 输，再点一下反过来；职责未知的总在最后", "Tank > healer > dps, click again to reverse; unknown last"),
                 time = L("点一下最新在上，再点一下最早在上", "Newest first, click again for oldest first"),
             })[key] .. L("（下次打开还记得）", " (remembered)"), 1, 1, 1, true)
             GameTooltip:Show()
         end)
-        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        b:SetScript("OnLeave", HIDE)
         R.sortBtns[key] = b
         return b
     end
     sortHead("name", 82, 4)
-    sortHead("lv", 25, 89)
-    sortHead("role", 25, 115)
+    sortHead("lv", 26, 89)
+    sortHead("il", 30, 119)   -- 11-28 装等单独一列（满级本才显示）
+    sortHead("role", 40, 153)
+    local ph = hd:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); ph:SetJustifyH("LEFT"); ph:SetText(L("位置", "Where"))
+    rawset(R, "hd_pos", ph)
     -- 时间列：行里「刚刚」右边贴着私聊按钮（× 18 + 邀请 42 + 私聊 34 + 3 = 97）
-    sortHead("time", 34, -97, true)
+    sortHead("time", DC.AGO_W, -97, true)
     local said = hd:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); said:SetPoint("LEFT", 142, 0)
-    said:SetPoint("RIGHT", hd, "RIGHT", -133, 0); said:SetJustifyH("LEFT")
+    said:SetPoint("RIGHT", hd, "RIGHT", -153, 0); said:SetJustifyH("LEFT")
+    R.said = said
+    rawset(R, "hd_txt", said)   -- 11-28 表头跟着列走（placeHead）
     if said.SetWordWrap then said:SetWordWrap(false) end
     said:SetText(L("说的话（点行展开）", "Said (click a row)"))
     R.repHead = hd
     -- 11-13 用户「记录在这里不要老清除」：列表不再自己清，表头这一行最右边给个「清空」
     R.clearBtn = ns.Button(hd, L("清空", "Clear"), 44, 16, function() DC.ClearReplies(); if ns.LfgSolo then ns.LfgSolo.HideAll() end; DC.Render() end)
     R.clearBtn:SetPoint("RIGHT", hd, "RIGHT", 0, 0)
-    R.clearBtn:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine(L("清空「来密我的人」", "Clear the list"), 1, 0.82, 0)
-        GameTooltip:AddLine(string.format(L("列表不会自己清：重新喊话、/reload、重新登录都还在；最多留 %d 人、%d 小时，超出丢最旧的。只删一个人点那一行最右边的 ×", "The list is kept across shouts, /reload and relogs (max %d people, %d h; oldest dropped). Use x on a row to remove one"), DC.REC_MAX, math.floor(DC.REC_AGE / 3600)), 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
-    R.clearBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    tip(R.clearBtn, L("清空「来密我的人」", "Clear the list"), string.format(L("列表不会自己清：重新喊话、/reload、重新登录都还在；最多留 %d 人、%d 小时，超出丢最旧的。只删一个人点那一行最右边的 ×", "The list is kept across shouts, /reload and relogs (max %d people, %d h; oldest dropped). Use x on a row to remove one"), DC.REC_MAX, math.floor(DC.REC_AGE / 3600)))
     local rsf, rchild = ns.Scroll(LR, 0, -DC.REP_TOP, innerW - 24, h - 40 - 246 - 6 - 52 - 28 - 18 - (DC.REP_TOP - 96))
     R.rsf, R.rep = rsf, rchild
     R.h = h
@@ -2112,7 +2378,9 @@ function ns.BuildDungeonPanel(host, w, h)
     local acc = 0
     P:SetScript("OnUpdate", function(_, el) acc = acc + (el or 0); if acc >= 5 then acc = 0; pcall(DC.Render) end end)
     P:SetScript("OnShow", function() pcall(DC.Render) end)
+    P:SetScript("OnSizeChanged", function() pcall(DC.Render) end)   -- 11-28 拖窗口宽高：跟着重排
     DC.Render()
     return true
 end
 function ns.RefreshDungeonPanel() pcall(DC.Render) end
+DC._ui = { seg = seg, sel = sel, tip = tip, popFrame = popFrame }   -- 11-28 _GroupRec 用的界面小工具

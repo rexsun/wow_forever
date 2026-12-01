@@ -5,6 +5,8 @@
 --     ② 进副本 / 队伍满 5 人，队里有法师、背包里能吃的水或面包不到一组 → 自动要一次（每个法师 10 分钟最多一次；默认私聊，可改队伍频道）
 --     没蓝的职业（战士 / 盗贼）只要面包；德鲁伊按职业算有蓝（变形后能量 / 怒气不算数）
 --     ⑤ 11-12 野外（不在副本 / 战场）碰到同阵营法师、背包水不够 → 弹小框问要不要密他（只弹框，点了才发；细项 fieldAsk 默认开，不受总开关管）
+--     11-27 用户「战场要不了水」：战场（IsInInstance → "pvp"，一定是团队）里 ①②⑤ 和 /gi 要水 以前全被「副本 / 团队」挡掉 → 战场放行；
+--       密语名带「-服务器」（MW.Tell）；队伍喊话走 INSTANCE_CHAT（MW.GroupChan）；战场版话术（MW.BgParts）；/gi 要水 在战场频道喊一句（MW.BgShout）
 --     11-12 实测连发两条后：话术不报数量、弹框三选一（要水 / 要面包 / 都要，记住上次选的）；所有路径经 MW.AskMage，同一法师 10 分钟只发一次；档位统一口径
 --   是法师 → 帮你发：
 --     ③ 队友私聊 / 队伍里说要水要面包 → 自动回一句 + 弹「有人要吃喝」提醒条（带「造水术」「造食术」一键施法按钮）
@@ -78,6 +80,42 @@ local function unitClass(u) local _, c = call(UnitClass, u); return clean(c) end
 local function unitClassName(u) local n = call(UnitClass, u); return clean(n) end
 local function unitLevel(u) local v = tonumber(clean(call(UnitLevel, u))); if v and v > 0 then return v end return nil end
 local function myClass() return unitClass("player") end
+-- 11-27 用户「战场要不了水」：战场里队友多是别的服务器，DC.FullName 去掉了「-服务器」→ 私聊发给「名 姓」密不到。
+--   密语对象一律 GetUnitName(u, true) 原样（同服的本来就不带服务器）
+--   11-28 挪进信标 DungeonChatCore.lua：DC.FullName(u, true)（要 BUFF / 回谢也用）
+local function tell(u) return DC.FullName(u, true) end
+MW.Tell = tell
+-- 战场：IsInInstance 第二个返回 "pvp"
+local function inBG()
+    local r = { pcall(IsInInstance or error) }
+    return (r[1] and clean(r[2]) and clean(r[3]) == "pvp") and true or false
+end
+MW.InBG = inBG
+-- 战场版要水话术（用户「增加一些战场特定要水的话语，增加成功率」）：只在战场里、只换称呼（对一个法师 call1 / 对团队 callN）和结尾前 6 种；
+--   请求格（「求点水，」/ 出价「1G买4组水，」）、句尾「（我29级：魔法泉水）」、手滑错字、称呼自定义（义父 → ns.ApplyCall）照旧；不在战场原话术一字不变
+--   开门前（准备就绪 BUFF，或战场开了不到 2 分钟；法师最闲）用「趁还没开门」那套，开打后用「刚复活 / 守点 / 打完一波」那套
+--   ⛔ 不带插件名；⛔ 别用「不用 / 不要 / 有了 / 够了…」（法师端 NEG_W 会当成「不要」）
+--   _GroupMage 只剩约 2 KB：片段写成一整串（「|」隔种、「#」隔 call1 / callN），拼句时才切开（单独成文件实测 +16 KB 放不下）
+function MW.BgPrep()
+    local A = C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID
+    if A and (call(A, 44521) or call(A, 32727)) then return true end
+    local t = tonumber(clean(call(GetBattlefieldInstanceRunTime)))
+    return (t and t >= 0 and t < 120000) and true or false
+end
+local function split(s, d) local t = {}; for x in (s .. d):gmatch("(.-)" .. d) do t[#t + 1] = x end; return t end
+function MW.BgParts(P)
+    local c = split(MW.BgPrep()
+        and CL("义父，趁还没开门，|义父，开门前|门口等开门的义父，|义父，马上开门了，|打扰下义父，开门前#法师义父们，趁还没开门，|马上开门了，法师义父们，|门口等开门的法师义父们，|开门前哪位法师义父方便，|开门前打扰下法师义父们，",
+            "Hey, before the gates open, |Hi, while we wait at the gate, |Hey, gates open soon - |Sorry to bother, before we start, #Mages, before the gates open - |Gates open soon, mages - |Any mage free before we start? ")
+        or CL("义父，刚复活，|义父，守点回个状态，|义父，打完一波，|义父，脱战回个血，|打扰下义父，下一波前，|义父，包里吃喝见底了，#团里的法师义父们，|哪位法师义父方便，|法师义父们，刚复活，|法师义父们，下一波前，|打扰下各位法师义父，|法师义父们，打完这波，",
+            "Hey, just respawned - |Hey, holding the node - |Hey, after that fight - |Sorry to bother, before the next push - #Mages in the raid, |Any mage free? |Mages, just respawned - |Mages, before the next push - "), "#")
+    for i, k in ipairs({ "call1", "callN" }) do
+        local s = split(c[i], "|")
+        for j = 1, #P[k] do P[k][j] = s[(j - 1) % #s + 1] end
+    end
+    for i, d in ipairs(split(CL("谢谢~一起赢|多谢，这把必赢！|谢啦，一起冲！|感谢，赢了再谢|辛苦啦，加油|先谢过，这把稳了", "Thanks - let's win this!|Much appreciated, gg!|Thanks, let's go!|Thank you, gl!"), "|")) do P.done[i] = d end
+    return P
+end
 function MW.IsMage() return myClass() == "MAGE" end
 function MW.WantsWater(cls) return not (cls and MW.NO_MANA[cls]) end
 
@@ -118,7 +156,7 @@ function MW.ItemName(e)
     if not e then return "" end
     local n
     if C_Item and C_Item.GetItemNameByID then n = call(C_Item.GetItemNameByID, e.id) end
-    if (type(n) ~= "string" or n == "") and GetItemInfo then n = call(GetItemInfo, e.id) end
+    if (type(n) ~= "string" or n == "") and ns.ItemInfo then n = call(ns.ItemInfo, e.id) end
     if type(n) == "string" and n ~= "" then return n end
     return L(e.n, e.en or e.n)
 end
@@ -200,8 +238,9 @@ function MW.Send(text, chan, to, showOwn)
     if not MW.CanChat() then MW.lastSendErr = combat() and "combat" or "chat-lockdown"; return false end
     local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
     if not send then return false end
-    local out = (chan == "WHISPER" and DC.Whisper) and DC.Whisper(text, DC.MAX_BYTES) or DC.Tagged(text, DC.MAX_BYTES)   -- 11-19 私聊不带标识
-    if showOwn and chan == "WHISPER" and DC.ownSent then DC.ownSent[out] = nil end
+    -- 11-19 私聊不带标识；11-27 战场团队频道（INSTANCE_CHAT）同样不带（网易：自动发言不带插件名）
+    local out = ((chan == "WHISPER" or chan == "INSTANCE_CHAT") and DC.Whisper) and DC.Whisper(text, DC.MAX_BYTES) or DC.Tagged(text, DC.MAX_BYTES)
+    if showOwn and DC.ownSent then DC.ownSent[out] = nil end
     local ok, err = pcall(send, out, chan, nil, to)
     MW.lastSendErr = (not ok) and tostring(err):sub(1, 120) or nil   -- 11-18「点要水无效」：发不出去时把报错留给调用方打出来
     if ok and DC.AskSent then DC.AskSent(text, to) end   -- 11-17 话术变体：发出去了才换下一句
@@ -299,6 +338,37 @@ function MW.SetLastKind(k) if k == "water" or k == "food" or k == "both" then DC
 -- 这次默认要什么：上次选的 > 按背包推荐
 function MW.DefaultKind(scan) return MW.LastKind() or MW.Recommend(scan) end
 
+-- ---------- 出价（11-27 用户「要水这里增加一个配置，可以带出价：X 金买 Y 组，或者只说 G 买」；玩家里流行「1G求4组大水」）----------
+--   存档 mw.pay：nil = 不出价（默认，话术跟以前一样）/ "g" = 「G买」不报数量 / { g = X, n = Y } = 「X金买Y组」（X 1-99 金，Y 1-20 组）；mw.payLast = 切走时留着的数字
+--   出价换掉请求那段（「求点水，」→「1G买4组水，」），称呼 / 结尾 / 错字照旧随机；句尾「（我29级：魔法泉水）」不动（法师端靠它认档位）
+--   ⛔ 只是话里带出价：不自动花钱、不往交易栏放金币（交易时只在聊天框提醒一句「记得放钱」）
+-- 现在的出价 → 档（nil / "g" / "n"）, X 金（1-99）, Y 组（1-20）；不在「X金买Y组」档时数字 = 上次设的（默认 1 金 4 组）
+local function clamp(v, hi, d) v = math.floor(tonumber(v) or d); return math.max(1, math.min(hi, v)) end
+function MW.Pay()
+    local o = MW.Opts()
+    local p = o.pay
+    local t = type(p) == "table" and p or o.payLast or {}
+    return (p == "g" and "g") or (type(p) == "table" and "n") or nil, clamp(t.g, 99, 1), clamp(t.n, 20, 4), type(p) == "table" and p.y or nil
+end
+-- v = nil（不出价）/ "g" / { g = X, n = Y, y = 银币? } / "cycle"（循环：不出价 → G买 → 30Y → 50Y → X金买Y组 → 不出价）
+--   11-28 用户「加上30Y的选项」「50Y」：y = true 是银币档，数字框改的是银数；payLast 只记金币档
+function MW.SetPay(v)
+    local o = MW.Opts()
+    local m, x, n, y = MW.Pay()
+    if v == "cycle" then v = (not m and "g") or (m == "g" and { g = 30, n = n, y = true }) or (y and x == 30 and { g = 50, n = n, y = true }) or (y and (o.payLast or {})) or nil end
+    if type(o.pay) == "table" and not o.pay.y then o.payLast = o.pay end
+    if type(v) == "table" then o.pay, o.payLast = { g = clamp(v.g, 99, 1), n = clamp(v.n, 20, 4), y = v.y or nil }, v.y and o.payLast or nil else o.pay = (v == "g") and v or nil end
+    local f = MW.fieldFrame
+    if f and f.pay then f.pay:SetText(MW.PayLabel()) end
+    if MW.optFrame and MW.RefreshSettings then pcall(MW.RefreshSettings) end
+end
+function MW.PayLabel()
+    local m, x, n, y = MW.Pay()
+    if not m then return L("不出价", "No offer") end
+    if m == "g" then return L("G买", "For gold") end
+    return string.format(y and L("%dY买%d组", "%ds for %d") or L("%dG买%d组", "%dg for %d"), x, n)
+end
+
 -- 要吃喝的话（⛔ 不报数量）：「法师老板，求点水，谢谢~（我29级：魔法泉水）」——11-17 起说法随机换（「好心的法师，能给点水吗？多谢！（我29级：魔法泉水）」…）
 --   mode = "trade"（开了交易：按 kind 要，不管够不够）/ "auto"（自动要：只要 kind 里缺的；一样都不缺 → nil）/ "pick"（弹框里点的：按 kind 要）
 --   kind = nil → 上次选的 / 按背包推荐；mageLv = 对方法师等级（知道就按他造得出的口径报档）
@@ -320,7 +390,33 @@ function MW.AskText(mode, mageLv, kind, who)
     -- 11-17 称呼 × 请求 × 结尾随机组合（DC.AskPhrase）；句尾「（我29级：魔法泉水）」照旧（法师端靠它认档位）
     local lvTxt = lv and string.format(CL("我%d级：", "Lv%d: "), lv) or ""
     local tail = CL("（", " (") .. lvTxt .. table.concat(names, " / ") .. CL("）", ")")
-    return DC.AskPhrase(who or "*", "MAGE", "food", DC.AskFoodWord(w, f), tail)   -- cls 只区分「对一个人」
+    local what = DC.AskFoodWord(w, f)
+    local m, x, n, y = MW.Pay()
+    local rq
+    if m then   -- 11-27 出价：这一句的「请求」格临时换成出价版 6 种（DC.AskParts 只在这次拼句时替换，拼完还原）
+        local k = { w = what, n = n, s = n > 1 and "s" or "" }
+        if m == "g" then k.p, k.q = CL("G", "gold"), CL("点{w}", "some {w}"):gsub("{(%l)}", k)
+        else k.p, k.q = x .. (y and CL("Y", "s") or CL("G", "g")),((w and f) and CL("{w}各{n}组", "{n} stack{s} each of {w}") or CL("{n}组{w}", "{n} stack{s} of {w}")):gsub("{(%l)}", k) end
+        rq = { CL("{p}买{q}，", "buying {q} for {p}? "), CL("{p}求{q}，", "could I buy {q} for {p}? "), CL("想{p}买{q}，", "I'd pay {p} for {q}, "),
+            CL("{p}收{q}，", "{p} for {q}? "), CL("{p}要{q}，", "can I buy {q} for {p}? "), CL("能{p}买{q}吗？", "paying {p} for {q} if you can, ") }
+        for i, r in ipairs(rq) do rq[i] = r:gsub("{(%l)}", k) end
+    end
+    -- 11-27 战场：称呼 / 结尾换战场版（MW.BgParts）；who == "@" = 对团队喊（「各位」那套称呼）
+    local bg = inBG()
+    local cls = who ~= "@" and "MAGE" or nil
+    if rq or bg then
+        local P0 = DC.AskParts
+        DC.AskParts = function()
+            local P = P0()
+            if bg then MW.BgParts(P) end
+            if rq then for i = 1, #P.reqFood do P.reqFood[i] = rq[(i - 1) % #rq + 1] end end
+            return P
+        end
+        local ok, t = pcall(DC.AskPhrase, who or "*", cls, "food", what, tail)
+        DC.AskParts = P0
+        if ok and t then return t end
+    end
+    return DC.AskPhrase(who or "*", cls, "food", what, tail)   -- cls 只区分「对一个人 / 对大家」
 end
 
 -- 给某个法师发要水私聊的唯一出口：同一个法师 AUTO_CD（10 分钟）内不管哪条路径（交易 / 进本 / 满员 / 野外弹框）只发一次
@@ -335,7 +431,7 @@ function MW.AskMage(who, text, chan, showOwn)
     local t = now()
     if MW.RecentlyAsked(who, t) then return false, "asked" end
     local ok
-    if chan == "PARTY" then ok = MW.Send(text, "PARTY") else ok = MW.Send(text, "WHISPER", who, showOwn) end
+    if chan then ok = MW.Send(text, chan) else ok = MW.Send(text, "WHISPER", who, showOwn) end   -- chan = PARTY / 战场 INSTANCE_CHAT（MW.GroupChan）
     if not ok then return false, "send" end
     MW.MarkAsked(who, t)
     -- 弹框正问着同一个法师 → 已经要过了，收起
@@ -351,13 +447,19 @@ local function inDungeon()
     return kind == nil or kind == "party" or kind == "raid", kind
 end
 MW.InDungeon = inDungeon
+-- 队伍喊话走哪个频道：战场 / 随机组的副本团 = INSTANCE_CHAT（"PARTY" / "RAID" 在战场团里发不出去）；团队 RAID；否则 PARTY
+function MW.GroupChan()
+    local I = LE_PARTY_CATEGORY_INSTANCE
+    if I and IsInGroup and clean(call(IsInGroup, I)) then return "INSTANCE_CHAT" end
+    return clean(IsInRaid and call(IsInRaid)) and "RAID" or "PARTY"
+end
 
--- ① 交易法师（1.0.0 原功能：只在副本里；同一个法师 DC.MAGE_CD 秒内一次）
+-- ① 交易法师（1.0.0 原功能：只在副本里；11-27 战场里也要；同一个法师 DC.MAGE_CD 秒内一次）
 function MW.AskOnTrade()
     if not MW.Opt("askTrade") then return false end
-    if not inDungeon() then return false end
+    if not (inDungeon() or inBG()) then return false end
     if unitClass("NPC") ~= "MAGE" then return false end
-    local who = DC.FullName("NPC")
+    local who = tell("NPC")
     if not who or who == "" then return false end
     DC.mageAsked = DC.mageAsked or {}
     local t = now()
@@ -391,7 +493,7 @@ function MW.PartyMages()
         if exists(u) and not isMe(u) and unitClass(u) == "MAGE" then
             local on = UnitIsConnected and call(UnitIsConnected, u)
             if on == nil or clean(on) ~= false then
-                local who = DC.FullName(u)
+                local who = tell(u)
                 if who and who ~= "" then out[#out + 1] = who; lvs[who] = unitLevel(u); us[who] = u end
             end
         end
@@ -432,9 +534,11 @@ end
 function MW.AutoCheck(reason)
     if not MW.On() or not MW.Opt("askAuto") or MW.IsMage() then return false, "off" end
     if not (IsInGroup and call(IsInGroup)) then return false, "solo" end
-    if clean(IsInRaid and call(IsInRaid)) then return false, "raid" end
+    -- 11-27 战场一定是团队：以前这里一律「raid」返回 → 战场里从来不自动要
+    local bg = inBG()
+    if clean(IsInRaid and call(IsInRaid)) and not bg then return false, "raid" end
     if combat() then MW.pendingAuto = reason or true; return false, "combat" end
-    local inInst = inDungeon()
+    local inInst = inDungeon() or bg
     local full = DC.PartyCount() >= DC.FULL_N
     if not inInst and not full then return false, "notyet" end
     local mages, lvs, us = MW.PartyMages()
@@ -457,8 +561,9 @@ function MW.AutoCheck(reason)
         if far then MW.Wait("a") end
         return false, far and "far" or (low and "lowlevel" or "asked")
     end
-    local text = MW.AskText("auto", lvs[target], nil, target)
-    if not MW.AskMage(target, text, MW.Opt("askParty") and "PARTY" or nil) then return false, "send" end
+    local chan = MW.Opt("askParty") and (bg and MW.GroupChan() or "PARTY") or nil
+    local text = MW.AskText("auto", lvs[target], nil, (bg and chan) and "@" or target)
+    if not MW.AskMage(target, text, chan) then return false, "send" end
     -- 队里几个法师都算问过了（发队伍频道本来就是问所有人；私聊只问一个，别挨个刷）
     for _, m in ipairs(mages) do MW.MarkAsked(m, t); MW.autoKeys[inst .. "|" .. m] = true end
     MW.pendingAuto = nil
@@ -490,14 +595,16 @@ function MW.FieldDB()
     f.mages = f.mages or {}
     return f
 end
+-- GI-371：「今天别再提示」并进全局「今天不弹」（组队信标 ns.QuietToday：任意弹框点了 = 今天所有自动弹框都不弹）；旧存档 mwField.off 照认
 function MW.FieldMuted()
-    if MW.fieldMuted then return true end
+    if ns.QuietToday() then return true end   -- 法师吃喝只由组队信标加载，信标里一定有它
     local f = MW.FieldDB()
     return f.off ~= nil and f.off == today()
 end
 function MW.FieldMute(v)
     local f = MW.FieldDB()
-    if v then MW.fieldMuted = true; f.off = today() else MW.fieldMuted = nil; f.off = nil end
+    f.off = v and today() or nil
+    ns.QuietToday(v and true or false)
     if MW.optFrame and MW.RefreshSettings then pcall(MW.RefreshSettings) end   -- 11-12 细项面板开着时跟着变（见 RefreshSettings）
 end
 local function inAnyInstance()
@@ -509,8 +616,8 @@ end
 function MW.FieldGate()
     if not MW.Opt("fieldAsk") then return false, "off" end
     if MW.IsMage() then return false, "mage" end
-    if MW.FieldMuted() then return false, "muted" end
     local f, t = MW.FieldDB(), wall()
+    if MW.FieldMuted() and not f.pin then return false, "muted" end   -- GI-371 钉住（/gi 要水 自己打开的常驻框）不算自动弹框
     -- 11-15 用户「主城要水，窗口怎么能常驻打开」：钉住 = 框常驻，空着时下一个碰到的法师直接填进来（不等 5 分钟间隔）；正显示着一个法师时不换人
     if f.pin then
         if MW.fieldCur then return false, "showing" end
@@ -521,7 +628,7 @@ function MW.FieldGate()
     if combat() then return false, "combat" end
     -- 11-18 GI-277「飞行时能不能不跳求吃喝求BUFF的提示」：坐飞行点（UnitOnTaxi）不弹（要 BUFF 那边 1.2.14 已经加了）
     if UnitOnTaxi and clean(call(UnitOnTaxi, "player")) then return false, "taxi" end
-    if inAnyInstance() then return false, "instance" end
+    if inAnyInstance() and not inBG() then return false, "instance" end   -- 11-27 战场里照样弹（用户「战场要不了水」）
     return true
 end
 -- 我缺什么：有蓝看水、没蓝看面包 → list, 能吃的有几个, 我能吃的最高档（够一组 = nil）
@@ -565,7 +672,7 @@ function MW.FieldCheck(u)
     if mf and pf and mf ~= pf then return false, "faction" end
     local on = UnitIsConnected and call(UnitIsConnected, u)
     if on ~= nil and clean(on) == false then return false, "offline" end
-    local who = DC.FullName(u)
+    local who = tell(u)
     if not who or who == "" then return false, "noname" end
     local f, t, gt = MW.FieldDB(), wall(), now()
     local last = f.mages[who]
@@ -670,16 +777,36 @@ function MW.ShowFieldIdle()
     f:Show()
     return f
 end
+-- 11-27 /gi 要水（战场里）：在战场频道（INSTANCE_CHAT，不带插件名）喊一句「法师义父们，趁还没开门，求点水，…」；玩家自己敲的，60 秒一次
+function MW.BgShout()
+    local t = now()
+    if MW.IsMage() or not inBG() or (MW.bgShoutT and t - MW.bgShoutT < 60) then return false end
+    if MW.Send(MW.AskText("pick", nil, nil, "@"), MW.GroupChan(), nil, true) then MW.bgShoutT = t; return true end
+    ns.Print(L("要水没发出去（", "Water request not sent (") .. tostring(MW.lastSendErr or "?") .. L("）", ")"))
+    return false
+end
 -- /gi 要水：常驻打开（钉住 + 立刻摆出来；当前目标是法师就直接填上）
 function MW.OpenFieldPinned()
     if MW.IsMage() then ns.Print(L("你自己就是法师～", "You are a mage yourself")); return false end
-    if inAnyInstance() then ns.Print(L("副本里用不了，出本后再开（队里有法师时「法师吃喝」会自动要）", "Not available inside instances")); return false end
-    if MW.FieldMuted() then MW.FieldMute(false) end
+    if inAnyInstance() and not inBG() then ns.Print(L("副本里用不了，出本后再开（队里有法师时「法师吃喝」会自动要）", "Not available inside instances")); return false end
+    MW.BgShout()   -- 11-27 战场里：先在战场频道喊一句，框照样常驻等法师
+    MW.FieldDB().off = nil   -- GI-371 只清旧的法师静音；全局「今天不弹」不动（钉住的框不受它管）
     if not MW.Opt("fieldAsk") then MW.SetOpt("fieldAsk", true) end   -- 11-17：「不再弹」关掉过 → 手动常驻打开 = 重新打开
     MW.SetFieldPin(true)
     MW.ShowFieldIdle()
     pcall(MW.FieldCheck, "target")
     return true
+end
+-- 鼠标提示：标题 + 一段说明（几处按钮共用同一套 OnEnter / OnLeave）
+local function hideTip() GameTooltip:Hide() end
+local function tipOn(b, title, body, anchor)
+    b:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, anchor or "ANCHOR_TOP")
+        GameTooltip:AddLine(title, 1, 0.82, 0)
+        GameTooltip:AddLine(body, 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", hideTip)
 end
 local KIND_LABEL = { water = { "要水", "Water" }, food = { "要面包", "Food" }, both = { "都要", "Both" } }
 MW.KIND_LABEL = KIND_LABEL
@@ -711,13 +838,8 @@ function MW.BuildField()
     if ns.SkinButton then ns.SkinButton(f.opt) end   -- 11-14 按键美化：扁平样式
     f.opt:SetText(L("设置", "Options"))
     f.opt:SetScript("OnClick", function() MW.OpenSettings() end)   -- 弹框在屏幕上方，挂在它上面会出屏 → 居中开
-    f.opt:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine(L("法师吃喝设置", "Mage food & water options"), 1, 0.82, 0)
-        GameTooltip:AddLine(L("以后也能在：右侧「组队」页签 → 法师吃喝 · 右键小地图按钮 → 法师吃喝 · /gi 吃喝 · 主界面「设置」→ 全部设置里搜「法师」", "Also under the Group tab > Mage food, the minimap right-click menu, /gi water, or search Settings"), 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
-    f.opt:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    tipOn(f.opt, L("法师吃喝设置", "Mage food & water options"),
+        L("以后也能在：右侧「组队」页签 → 法师吃喝 · 右键小地图按钮 → 法师吃喝 · /gi 吃喝 · 主界面「设置」→ 全部设置里搜「法师」", "Also under the Group tab > Mage food, the minimap right-click menu, /gi water, or search Settings"))
     -- 11-15「主城要水，窗口怎么能常驻打开」：钉住 = 不再 60 秒自己收起，要完一个空着等下一个法师；× 关掉 = 取消钉住
     f.pinBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate"); f.pinBtn:SetSize(58, 18); f.pinBtn:SetPoint("RIGHT", f.opt, "LEFT", -2, 0)
     if ns.SkinButton then ns.SkinButton(f.pinBtn) end
@@ -727,14 +849,8 @@ function MW.BuildField()
         MW.SetFieldPin(v)
         if v and not MW.fieldCur then MW.ShowFieldIdle() end
     end)
-    f.pinBtn:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine(L("钉住（常驻）", "Pin"), 1, 0.82, 0)
-        GameTooltip:AddLine(L("钉住后这个框一直开着：要完一个法师就空出来，下一个碰到的法师自动填进来；包里水够也照样填。\n右上角 × 关掉 = 取消钉住。随时打开：/gi 要水",
-            "Keeps this box open: after one mage it waits for the next. Close with × to unpin. Open any time: /gi askwater"), 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
-    f.pinBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    tipOn(f.pinBtn, L("钉住（常驻）", "Pin"), L("钉住后这个框一直开着：要完一个法师就空出来，下一个碰到的法师自动填进来；包里水够也照样填。\n右上角 × 关掉 = 取消钉住。随时打开：/gi 要水",
+        "Keeps this box open: after one mage it waits for the next. Close with × to unpin. Open any time: /gi askwater"))
     f.text = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); f.text:SetPoint("TOPLEFT", 10, -28); f.text:SetWidth(310); f.text:SetJustifyH("LEFT")
     local function btn(label, w, x, y, onClick, tipB)
         local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
@@ -748,7 +864,7 @@ function MW.BuildField()
             GameTooltip:AddLine(type(tipB) == "function" and tipB(self) or tipB, 1, 1, 1, true)
             GameTooltip:Show()
         end)
-        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        b:SetScript("OnLeave", hideTip)
         return b
     end
     -- 第一排：要水 / 要面包 / 都要（点哪个发哪种；默认那个高亮）
@@ -759,20 +875,23 @@ function MW.BuildField()
             local o = MW.fieldCur
             local t = o and MW.AskText("pick", o.mageLv, k, o.who)
             return L("点了才发，私聊他这句：\n", "Sends this whisper (only when you click):\n") .. (t and DC.StripTag(t) or "")
+                .. L("\n出价：", "\nOffer: ") .. MW.PayLabel()
                 .. L("\n|cff999999选过的下次默认它；交易 / 进副本 / 满员自动要也按它|r", "\n|cff999999Remembered as the default next time|r")
         end)
         b.kind = k
         f.kinds[k] = b
     end
-    -- 第二排：不用 / 今天别再提示
-    f.no = btn(L("不用", "No thanks"), 96, 10, 8, function() MW.HideField() end,
+    -- 第二排：不用 / 今天不弹（GI-371 = 今天所有自动弹框都不弹）
+    f.no = btn(L("不用", "No thanks"), 80, 10, 8, function() MW.HideField() end,
         L("关掉这个框；这个法师 30 分钟内不再提示", "Close; this mage won't be suggested again for 30 min"))
-    f.mute = btn(L("今天别再提示", "Not today"), 130, 114, 8, function()
-        MW.FieldMute(true); MW.HideField()
-        ns.Print(L("今天不再提示附近的法师了；明天自动恢复。想现在恢复：主界面「设置」→ 窗口与提醒 点「解除静音」，或右键小地图按钮 →「法师吃喝」重新勾上", "Muted for today - unmute in Settings > Windows, or the minimap right-click menu > Mage food & water"))
-    end, L("这次登录和今天都不再弹；明天自动恢复，或者在主界面「设置」→ 窗口与提醒 点「解除静音」", "Muted for this session and today; back tomorrow, or unmute it in Settings > Windows"))
+    f.mute = btn(L("今天不弹", "Not today"), 96, 94, 8, function() MW.FieldMute(true); MW.HideField() end,
+        L("今天所有自动弹框都不弹，明天自动恢复", "Mute all pop-ups for today"))
+    -- 11-27 出价：点一下循环 不出价 → G买 → X金买Y组（数字在设置里改）
+    f.pay = btn(MW.PayLabel(), 68, 194, 8, function() MW.SetPay("cycle") end, L("点一下切换：不出价 → G买 → 30Y → 50Y → X金买Y组（数字在「设置」里改）。\n只是话里带出价，插件不会替你花钱、放金币",
+        "Click to cycle: no offer > for gold > Xg for Y stacks (numbers in Options).\nOnly changes the wording - the addon never spends or trades your gold"))
+    f.pay.label = L("要水出价", "Offer gold")
     -- 11-17 用户「这些弹出的功能都确保能永久关闭」：第二排再加一个永久的
-    f.never = btn(L("不再弹", "Never"), 66, 252, 8, function() MW.FieldNever() end,
+    f.never = btn(L("不再弹", "Never"), 56, 266, 8, function() MW.FieldNever() end,
         L("永久不再弹这个框（记进存档，重载 / 换角色都不弹）。找回：主界面「设置」→ 窗口与提醒「野外找法师要水弹框」点「打开」，或 /gi 要水",
             "Never show this prompt again (saved). Bring it back in Settings > Windows & alerts, or /gi askwater"))
     -- 60 秒没人理自己收起（只在开着时跑）
@@ -848,7 +967,8 @@ end
 
 local function autoSoon(reason, delay)
     if not MW.On() then return end
-    if C_Timer and C_Timer.After then C_Timer.After(delay or 2, function() pcall(MW.AutoCheck, reason) end) else pcall(MW.AutoCheck, reason) end
+    local function run() local _, ok, why = pcall(MW.AutoCheck, reason); MW.lastAuto = { ok = ok, why = why, t = now() } end   -- 11-27 记下结果给 /gi 要水 诊断
+    if C_Timer and C_Timer.After then C_Timer.After(delay or 2, run) else run() end
 end
 
 -- ================= 法师：发 =================
@@ -912,7 +1032,7 @@ function MW.OnAsk(msg, author)
     if not (water or food) then return false end
     local lv = unitLevel(u)
     local p = MW.PlanFor(cls, lv, water, food)
-    local who = DC.FullName(u) or s
+    local who = tell(u) or s
     MW.orders[who] = { who = who, cls = cls, clsName = unitClassName(u), lv = lv, water = p.water, food = p.food, t = now() }
     -- 正在跟他交易：交易窗下面就有按钮，不用再回话
     local t = now()
@@ -971,7 +1091,7 @@ local function tradeItems()
     return have
 end
 function MW.TradeTarget()
-    local who = DC.FullName("NPC")
+    local who = tell("NPC")
     if (not who or who == "") and _G.TradeFrameRecipientNameText and TradeFrameRecipientNameText.GetText then
         who = clean(call(TradeFrameRecipientNameText.GetText, TradeFrameRecipientNameText))
     end
@@ -1042,7 +1162,7 @@ function MW.BuildGiveBtn()
         GameTooltip:AddLine(L("左键放入  ·  右键永久关闭", "Left: put in  ·  Right: close for good"), 0.25, 0.9, 0.35, true)
         GameTooltip:Show()
     end)
-    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    b:SetScript("OnLeave", hideTip)
     b:Hide()
     MW.giveBtn = b
     return b
@@ -1167,13 +1287,19 @@ end
 -- 交易开 / 关（DungeonChat 的 TRADE_SHOW 转过来）
 function MW.OnTradeShow()
     pcall(MW.ThankStart)   -- ⑥ 道谢不受总开关管
-    if not MW.On() then return false end
-    MW.tradeOpen, MW.tradeReplied, MW.served = true, nil, nil
-    if MW.IsMage() then
-        MW.tradeWith = MW.TradeTarget()
-        return MW.ShowGive()
+    local r = false
+    if MW.On() then
+        MW.tradeOpen, MW.tradeReplied, MW.served = true, nil, nil
+        if MW.IsMage() then
+            MW.tradeWith = MW.TradeTarget()
+            return MW.ShowGive()
+        end
+        r = MW.AskOnTrade()
     end
-    return MW.AskOnTrade()
+    -- 11-27 出价：10 分钟内跟这个法师出过价 → 只在聊天框提醒一句（⛔ 不替玩家放金币）
+    local who = MW.Pay() and not MW.IsMage() and unitClass("NPC") == "MAGE" and MW.TradeTarget()
+    if who and MW.RecentlyAsked(who) then ns.Print(L("你出价「", "You offered \"") .. MW.PayLabel() .. L("」，记得自己往交易栏放钱（插件不会替你放）", "\" - put the gold in the trade yourself")) end
+    return r
 end
 function MW.OnTradeClosed()
     MW.tradeOpen, MW.tradeWith = nil, nil
@@ -1224,13 +1350,7 @@ function MW.BuildBar()
     if ns.SkinButton then ns.SkinButton(f.never) end
     f.never:SetText(L("不再弹", "Never"))
     f.never:SetScript("OnClick", function() MW.BarNever() end)
-    f.never:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine(L("永久关闭提醒条", "Turn the request bar off"), 1, 0.82, 0)
-        GameTooltip:AddLine(L("以后有人要吃喝也不弹（记进存档）；找回：设置 → 窗口与提醒「法师发水提醒条」点「打开」", "Won't pop up on requests any more (saved); bring it back in Settings > Windows & alerts"), 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
-    f.never:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    tipOn(f.never, L("永久关闭提醒条", "Turn the request bar off"), L("以后有人要吃喝也不弹（记进存档）；找回：设置 → 窗口与提醒「法师发水提醒条」点「打开」", "Won't pop up on requests any more (saved); bring it back in Settings > Windows & alerts"))
     f.list = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); f.list:SetPoint("TOPLEFT", 8, -24); f.list:SetWidth(264); f.list:SetJustifyH("LEFT")
     f.stock = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); f.stock:SetPoint("BOTTOMLEFT", 8, 34); f.stock:SetWidth(264); f.stock:SetJustifyH("LEFT")
     -- 造水 / 造食：安全施法按钮（玩家点了才施法）
@@ -1247,7 +1367,7 @@ function MW.BuildBar()
             else GameTooltip:AddLine(L("还没学会", "Not learned yet"), 1, 0.3, 0.3, true) end
             GameTooltip:Show()
         end)
-        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        b:SetScript("OnLeave", hideTip)
         return b
     end
     f.cw = castBtn("GearInsightForeverMageCastWater", MW.WATER, L("造水术", "Conjure Water"), 8)
@@ -1357,7 +1477,7 @@ function MW.RefreshBar(show)
     f.stock:SetText(MW.StockText(scan))
     if not combat() then
         f:SetHeight(70 + 14 * #lines)
-        if not f:IsShown() then MW.UpdateCastSpells(); f:Show() end
+        if not f:IsShown() and not MW.FieldMuted() then MW.UpdateCastSpells(); f:Show() end   -- GI-371 今天不弹：有人要也不弹出来（单子照记）
     elseif not f:IsShown() then MW.pendingBar = true end
     return true
 end
@@ -1372,8 +1492,12 @@ local OPT_ROWS = {
     { k = "thank", zh = "法师给了水 / 面包、交易完成后自动私聊道谢", en = "Whisper thanks after a mage trades you food / water",
       tipZh = "法师跟你交易、给了水或面包，交易完成后自动私聊他一句谢谢（话术在下面「法师给水后道谢」里改）。不受总开关管，默认开", tipEn = "Whispers thanks after a mage trades you food / water. Not tied to the master switch; on by default." },
     { k = "fieldAsk", zh = "野外 / 主城碰到法师、背包水不够时弹框问要不要密他（点了才发）", en = "Pop a prompt when a mage is nearby and you're low on water (only sends if you click)",
-      tipZh = "不在副本 / 战场时，目标、鼠标指向、姓名板或队友里出现同阵营法师，你背包里能喝的水不到一组（战士 / 盗贼看面包）、他的等级造得出你能用的那档，就弹个小框问你要不要密他。点「要水 / 要面包 / 都要」才发私聊（不报数量，选过的下次默认它）。同一个法师 10 分钟内不管哪条路只密一次。战斗中不弹；同一个法师 30 分钟一次；两次弹框至少隔 5 分钟；框上点「今天别再提示」今天就不弹了",
+      tipZh = "不在副本 / 战场时，目标、鼠标指向、姓名板或队友里出现同阵营法师，你背包里能喝的水不到一组（战士 / 盗贼看面包）、他的等级造得出你能用的那档，就弹个小框问你要不要密他。点「要水 / 要面包 / 都要」才发私聊（不报数量，选过的下次默认它）。同一个法师 10 分钟内不管哪条路只密一次。战斗中不弹；同一个法师 30 分钟一次；两次弹框至少隔 5 分钟；框上点「今天不弹」今天就不弹了",
       tipEn = "Outside instances: when a same-faction mage shows up (target, mouseover, nameplate or party) and you're short, a small prompt asks if you want to whisper them. Nothing is sent unless you click. Never in combat; once per mage per 30 min; at least 5 min between prompts." },
+    -- 11-27 出价：按钮循环三档 + 两个数字框（X 金 1-99、Y 组 1-20；改数字 = 切到「X金买Y组」）
+    { pay = true, zh = "要水出价", en = "Offer gold",
+      tipZh = "要水那句话里带上出价：不出价（默认，跟以前一样）/「G买」/「30Y」「50Y」（银币）/「X金买Y组」（例：老哥，1G买4组水，谢谢~）。交易、进本、满员自动要和野外弹框都按它；弹框上的出价按钮也能切。只是话里带出价，插件不会替你花钱、放金币",
+      tipEn = "Adds an offer to the ask: none (default) / \"for gold\" / \"Xg for Y stacks\". Used by every ask path; the prompt's offer button cycles it too. Wording only - the addon never spends or trades your gold." },
     { head = true, zh = "是法师：帮你发", en = "Mage: hand it out", mage = true },
     { k = "reply", zh = "队友要水时自动回一句", en = "Auto-reply when a party member asks" },
     { k = "giveBtn", zh = "交易窗下面出「一键放入」按钮", en = "Show a one-click \"put in\" button under the trade window" },
@@ -1383,6 +1507,31 @@ MW.OPT_ROWS = OPT_ROWS
 -- 11-12 界面重构第 2 期（§6 拍板 4）：法师吃喝的设置做成右侧「组队」抽屉的第三个子页签 [任务组队][副本组队][法师吃喝]，
 --   所有入口（/gi 吃喝、小地图右键、招人页按钮右键、野外弹框「设置」、设置页索引「前往」）都指到这里；
 --   面板本身还是这个具名框体（GearInsightForeverMageWaterOpts），抽屉里挂进子页签那层；组队抽屉建不起来时照旧独立弹出（兜底）
+-- 11-27 设置面板「要水出价」一行：[出价按钮（点了循环三档）] [X] 金 [Y] 组；改了数字（和现在的不同）= 切到「X金买Y组」
+function MW.PayRow(f, y, row)
+    local lb = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); lb:SetPoint("TOPLEFT", 34, y - 5); lb:SetText(L(row.zh, row.en) .. L("：", ": "))
+    local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate"); b:SetSize(100, 20); b:SetPoint("LEFT", lb, "RIGHT", 6, 0)
+    if ns.SkinButton then ns.SkinButton(b) end
+    b:SetScript("OnClick", function() MW.SetPay("cycle") end)
+    tipOn(b, L(row.zh, row.en), L(row.tipZh, row.tipEn), "ANCHOR_RIGHT")
+    f.payBtn = b
+    local function box(i, at, unit)
+        local e = CreateFrame("EditBox", nil, f, "InputBoxTemplate")
+        e:SetSize(28, 20); e:SetPoint("LEFT", at, "RIGHT", 12, 0); e:SetAutoFocus(false); e:SetMaxLetters(2)
+        if e.SetNumeric then e:SetNumeric(true) end
+        local function save(self)
+            local v, n = { select(2, MW.Pay()) }, tonumber(self:GetText())
+            if n and n ~= v[i] then v[i] = n; MW.SetPay({ g = v[1], n = v[2], y = v[3] }) else MW.RefreshSettings() end
+        end
+        e:SetScript("OnEnterPressed", function(self) save(self); self:ClearFocus() end)
+        e:SetScript("OnEscapePressed", function(self) MW.RefreshSettings(); self:ClearFocus() end)
+        e:SetScript("OnEditFocusLost", save)
+        local u = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); u:SetPoint("LEFT", e, "RIGHT", 2, 0); u:SetText(unit)
+        return e, u
+    end
+    f.payG, f.payU = box(1, b, L("金", "g"))
+    f.payN = box(2, f.payU, L("组", "stacks"))
+end
 function MW.BuildSettings()
     local f = MW.optFrame
     if not f then
@@ -1422,13 +1571,13 @@ function MW.BuildSettings()
                     if tip then GameTooltip:AddLine(tip, 1, 1, 1, true) end
                     GameTooltip:Show()
                 end)
-                c:SetScript("OnLeave", function() GameTooltip:Hide() end)
+                c:SetScript("OnLeave", hideTip)
             end
             f.checks[#f.checks + 1] = c
             return c
         end
         local y = -38
-        check(y, L("总开关（和招人页「法师吃喝」按钮是同一个）", "Master switch (same as the Mage food button)"), MW.On, function(v) MW.SetOn(v); if ns.RefreshDungeonPanel then ns.RefreshDungeonPanel() end end)
+        check(y, L("总开关（和组队页「法师吃喝」按钮是同一个）", "Master switch (same as the Mage food button)"), MW.On, function(v) MW.SetOn(v); if ns.RefreshDungeonPanel then ns.RefreshDungeonPanel() end end)
         y = y - 30
         f.heads = {}
         for _, row in ipairs(OPT_ROWS) do
@@ -1437,6 +1586,9 @@ function MW.BuildSettings()
                 fs.row = row
                 f.heads[#f.heads + 1] = fs
                 y = y - 24
+            elseif row.pay then
+                MW.PayRow(f, y, row)
+                y = y - 26
             else
                 local k = row.k
                 -- 11-12 重构第 1 期：弹框上点了「今天别再提示」后这里还显示勾着（设置页那项已经不勾）→ 两处口径统一：
@@ -1474,7 +1626,7 @@ function MW.BuildSettings()
         y = y - 28
         f.note = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); f.note:SetPoint("TOPLEFT", 14, y - 4); f.note:SetWidth(400); f.note:SetJustifyH("LEFT")
         f.note:SetText(L("施法、放进交易栏、确认交易都要你自己点（暴雪规定）；发出去的话带不带「", "Casting, putting items in and confirming trade need your click; the \"")
-            .. DC.TAG .. L("」跟招人页「带标识」走", "\" prefix follows the Tag button"))
+            .. DC.TAG .. L("」跟组队页「带标识」走", "\" prefix follows the Tag button"))
         f:SetHeight(-y + 30)
         f.closeBtn = close
         MW.optFrame = f
@@ -1546,25 +1698,16 @@ function MW.RefreshSettings()
             c.text:SetText(c.label .. (muted and ("  |cffff9933" .. L("（今天已静音，重新勾上恢复）", "(muted today - tick to resume)") .. "|r") or ""))
         end
     end
+    if f.payBtn then
+        local _, x, n, y = MW.Pay()
+        f.payBtn:SetText(MW.PayLabel()); f.payG:SetText(tostring(x)); f.payN:SetText(tostring(n)); f.payU:SetText(y and L("银", "s") or L("金", "g"))
+    end
 end
 
 -- 11-12 第 2 期：设置页「窗口与提醒」那行点了关闭 / 解除静音（或别处改了同一个开关）→ 子页签里的勾跟着刷
 if ns.OnSettingsRefresh then ns.OnSettingsRefresh(function() if MW.optFrame then MW.RefreshSettings() end end) end
 
--- 招人页「法师吃喝」按钮的鼠标提示（DungeonChat 调）
-function MW.Tip(owner)
-    GameTooltip:SetOwner(owner, "ANCHOR_TOP")
-    GameTooltip:AddLine(L("法师吃喝", "Mage food & water") .. (MW.On() and L("（开）", " (on)") or L("（关）", " (off)")), 1, 0.82, 0)
-    GameTooltip:AddLine(L("左键：开 / 关　右键：细项设置（/gi 吃喝 也行）", "Left-click: on / off   Right-click: options (/gi water)"), 0.6, 0.9, 1, true)
-    local mage = MW.IsMage()
-    GameTooltip:AddLine(L("不是法师 → 帮你要", "Not a mage - asks for you") .. ((not mage) and L("（当前角色）", " (this character)") or ""), 1, 0.82, 0)
-    GameTooltip:AddLine(L("副本里跟法师开交易，或进副本 / 队伍满 5 人时队里有法师，背包吃喝不到一组就私聊他要，按你的等级报能吃的水和面包；战士 / 盗贼只要面包；每个法师 10 分钟最多一次", "Whispers the mage for the right tier when you trade them, enter a dungeon or the party fills - only if you're short, max once per 10 min per mage"), 1, 1, 1, true)
-    GameTooltip:AddLine(L("野外遇到法师（不受这个开关管，默认开）", "Out in the world (separate from this switch, on by default)"), 1, 0.82, 0)
-    GameTooltip:AddLine(L("不在副本时碰到同阵营法师、你的水（战士 / 盗贼看面包）不到一组，弹个小框问要不要密他；点「要水 / 要面包 / 都要」才发（不报数量）。关：右键细项里取消「野外 / 主城碰到法师、背包水不够时弹框…」", "When a mage is nearby and you're short, a small prompt asks if you want to whisper them - nothing is sent unless you click. Turn off in the options (right-click)"), 1, 1, 1, true)
-    GameTooltip:AddLine(L("是法师 → 帮你发", "Mage - hands it out") .. (mage and L("（当前角色）", " (this character)") or ""), 1, 0.82, 0)
-    GameTooltip:AddLine(L("队友要水自动回一句并弹提醒条（带造水 / 造食按钮）；开交易时交易窗下面出「一键放入」，点一下放好水和面包，你再点「交易」确认", "Auto-replies and pops a request bar with Conjure buttons; a one-click button under the trade window puts the right stacks in - then you click Trade"), 1, 1, 1, true)
-    GameTooltip:Show()
-end
+-- 招人页「法师吃喝」按钮的鼠标提示：11-27 搬到 _GroupUI 的 DungeonChat.lua（按钮本来就在那；给战场要水腾 _GroupMage 内存）
 
 -- ---------- 事件 ----------
 -- 11-13 界面重构第 5 期：原来登录就注册全部 21 个事件 → 按开关只注册用得上的那一半（处理函数一字没改，没注册的那些本来进来也是第一行就回）：
@@ -1578,11 +1721,11 @@ MW.EVENTS = {
     thank = { "TRADE_CLOSED", "TRADE_TARGET_ITEM_CHANGED", "TRADE_ACCEPT_UPDATE", "UI_INFO_MESSAGE", "UI_ERROR_MESSAGE", "CHAT_MSG_SYSTEM" },
     ask = { "TRADE_CLOSED", "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "GROUP_ROSTER_UPDATE", "PLAYER_REGEN_ENABLED" },
     give = { "TRADE_CLOSED", "CHAT_MSG_WHISPER", "CHAT_MSG_PARTY", "CHAT_MSG_PARTY_LEADER", "CHAT_MSG_RAID", "CHAT_MSG_RAID_LEADER",
-        "BAG_UPDATE_DELAYED", "SPELLS_CHANGED", "PLAYER_REGEN_ENABLED" },
+        "CHAT_MSG_INSTANCE_CHAT", "CHAT_MSG_INSTANCE_CHAT_LEADER", "BAG_UPDATE_DELAYED", "SPELLS_CHANGED", "PLAYER_REGEN_ENABLED" },
 }
--- 原来的全集（21 个）
+-- 原来的全集（21 个；11-27 + 战场频道 2 个）
 MW.ALL_EVENTS = { "TRADE_CLOSED", "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "GROUP_ROSTER_UPDATE", "PLAYER_REGEN_ENABLED",
-    "CHAT_MSG_WHISPER", "CHAT_MSG_PARTY", "CHAT_MSG_PARTY_LEADER", "CHAT_MSG_RAID", "CHAT_MSG_RAID_LEADER", "BAG_UPDATE_DELAYED", "SPELLS_CHANGED",
+    "CHAT_MSG_WHISPER", "CHAT_MSG_PARTY", "CHAT_MSG_PARTY_LEADER", "CHAT_MSG_RAID", "CHAT_MSG_RAID_LEADER", "CHAT_MSG_INSTANCE_CHAT", "CHAT_MSG_INSTANCE_CHAT_LEADER", "BAG_UPDATE_DELAYED", "SPELLS_CHANGED",
     "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "NAME_PLATE_UNIT_ADDED", "PLAYER_REGEN_DISABLED",
     "TRADE_TARGET_ITEM_CHANGED", "TRADE_ACCEPT_UPDATE", "UI_INFO_MESSAGE", "UI_ERROR_MESSAGE", "CHAT_MSG_SYSTEM" }
 -- 开交易时要不要 MW.OnTradeShow（DungeonChatCore.lua 的 TRADE_SHOW 问这里）
@@ -1631,12 +1774,12 @@ ev:SetScript("OnEvent", function(_, e, a1, a2)
         pcall(MW.OnThankEvent, e, a1, a2); return
     end
     if e == "TRADE_CLOSED" then pcall(MW.OnThankEvent, e); pcall(MW.OnTradeClosed)
-    elseif e == "CHAT_MSG_WHISPER" or e == "CHAT_MSG_PARTY" or e == "CHAT_MSG_PARTY_LEADER" or e == "CHAT_MSG_RAID" or e == "CHAT_MSG_RAID_LEADER" then
+    elseif e:find("^CHAT_MSG_") then
         pcall(MW.OnAsk, a1, a2)
     elseif e == "PLAYER_ENTERING_WORLD" or e == "ZONE_CHANGED_NEW_AREA" then
         -- 出了副本：这个副本的「问过了」清掉，下次再进同名副本还能再要
-        if not inDungeon() then MW.autoKeys = {} end
-        if inAnyInstance() then
+        if not inDungeon() and not inBG() then MW.autoKeys = {} end
+        if inAnyInstance() and not inBG() then
             if MW.fieldFrame and MW.fieldFrame:IsShown() then MW.HideField(true) end
         elseif MW.FieldPinned() and not MW.IsMage() and not (MW.fieldFrame and MW.fieldFrame:IsShown()) then
             pcall(MW.ShowFieldIdle)   -- 钉住着：登录 / 出副本后框回来
@@ -1662,7 +1805,11 @@ MW._event = ev:GetScript("OnEvent")   -- 测试用
 ns.ExtraSlash = ns.ExtraSlash or {}
 for _, c in ipairs({ "吃喝", "water", "mw" }) do ns.ExtraSlash[c] = function() MW.OpenSettings() end end
 -- 11-15 /gi 要水 · /gi askwater：「附近有法师」框常驻打开（钉住）
-for _, c in ipairs({ "要水", "要面包", "askwater" }) do ns.ExtraSlash[c] = function() MW.OpenFieldPinned() end end
+-- 11-27 /gi 要水 诊断：战场 / 频道 / 团里法师 / 上次自动要（BA.WaterDiag 在 _GroupUI 的 BuffAskDiag.lua，敲命令时才加载）
+for _, c in ipairs({ "要水", "要面包", "askwater" }) do ns.ExtraSlash[c] = function(rest)
+    if rest == "诊断" or rest == "why" then pcall(ns.LoadModule, "groupui"); local BA = ns.BuffAsk; return BA and BA.WaterDiag and BA.WaterDiag() end
+    MW.OpenFieldPinned()
+end end
 
 -- 按需加载：加载时登录早就过了 → 现在按开关注册（登录时随组队子插件一起加载也走这里；存档还没好时由 ns.GroupSync 补）
 if ns.db then pcall(MW.SyncEvents) end

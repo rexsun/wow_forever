@@ -392,7 +392,7 @@ local GROUPS = ns.LateL({   -- 11-09 GI-202：手动切语言后跟着换
     --   页 key / 页面本身一个没改，只改分组：掉落·心愿单 → 副本；清背包 → 背包（原来在装备里）；专业 → 专业（原来是不进大类的独立一格）；社交（公会 / 组队 / 位面）仍是右侧页签，不在左栏。
     --   只有一页的组（副本 / 专业 / 背包）就是单独一格（见 navEntries：点了直接开那一页，不展开小按钮）；icon 不写 = 用那一页自己的图标
     { key = "grp_dungeon", order = 1.15, title = ns.L("副本", "Dungeons"), members = { "loot" } },
-    { key = "grp_gear", order = 1.2, title = ns.L("装备", "Gear"), icon = "Interface\\Icons\\INV_Chest_Plate03", members = { "gear", "tier" } },   -- 11-17 第 6 期：掉落 loot 搬去「副本」、清背包 trash 搬去「背包」
+    { key = "grp_gear", order = 1.2, title = ns.L("装备", "Gear"), icon = "Interface\\Icons\\INV_Chest_Plate03", members = { "gear", "tier", "stat" } },   -- 11-28 stat = 属性阈值（StatThrStub.lua，HOLD：不加载 = 没这页）；   -- 11-17 第 6 期：掉落 loot 搬去「副本」、清背包 trash 搬去「背包」
     -- 11-10 用户「游戏里弄个职业百宝箱页签…」：职业专属页（带 class 字段，别的职业看不到）也在这组
     --   11-14 法师「造水」conj（MageConjure.lua，HOLD：文件不加载 = 没登记这页 → 成员里的 conj 不出，其余照旧）
     { key = "grp_rot", order = 1.3, title = ns.L("职业", "Class"), icon = "Interface\\Icons\\INV_Misc_Book_11", members = { "talent", "cguide", "rot", "keys", "macro", "pet", "ammo", "conj", "pally", "liminal" } },   -- 11-16 liminal = 法师阈限传送（Liminal.lua，HOLD）；11-14 pally = 圣骑士一键祝福（PallyBless.lua，HOLD）；11-15 cguide = 职业攻略（PageClassGuide.lua，HOLD）
@@ -436,8 +436,7 @@ MODS.groupui = { addon = "GearInsight_Forever_GroupUI", zh = "组队界面", en 
 MODS.mage = { addon = "GearInsight_Forever_GroupMage", zh = "法师吃喝", en = "Mage food",
     ready = function() return ns.MageWater ~= nil end,
     attach = function() end }
--- 11-23 任务配对（HOLD，默认关）：开关开着时信标登录加载；/gi qp 先加载再执行
-MODS.qp = { addon = "GearInsight_Forever_GroupPair", zh = "任务配对", en = "Quest pairing", ready = function() return ns._qpReady == true end, attach = function() end }
+-- 11-30 任务配对（_GroupPair）用户「删掉这个功能」：模块登记 / /gi qp 一起去掉，老用户磁盘上残留的文件夹也没人加载
 
 local function addonInfo(name)
     local f = (C_AddOns and C_AddOns.GetAddOnInfo) or GetAddOnInfo
@@ -523,7 +522,7 @@ function ns.LoadModule(key, quiet)
     if m.ready() then return true end
     -- 11-18 用户截图（插件列表里「法师吃喝」「组队界面」没挂在主插件下面）：这两个的 toc 依赖只留主插件（多一个依赖列表就不往下挂），
     --   游戏不再自动先加载组队信标 → 这里先加载组队，加载不上就不加载它们
-    if (key == "mage" or key == "groupui" or key == "qp") and not ns.LoadModule("group", quiet) then return false end
+    if (key == "mage" or key == "groupui") and not ns.LoadModule("group", quiet) then return false end
     local load = (C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn
     if not load then return false end
     if quiet and ns.ModuleDisabled(key) then return false end
@@ -620,7 +619,7 @@ end
 
 -- 模块的斜杠命令：没加载时先加载再执行（加载后子插件会用真函数盖掉这里的占位）
 ns.ExtraSlash = ns.ExtraSlash or {}
-for key, cmds in pairs({ group = { "qm", "感谢", "thanks", "组队", "lfg", "lfg2", "lfgprobe", "吃喝", "water", "mw" }, guild = { "guildprobe" }, qp = { "qp" } }) do   -- 升级播报 / lvlshare 10-19 随 LevelShare.lua 搬回主插件，不再是占位
+for key, cmds in pairs({ group = { "qm", "感谢", "thanks", "组队", "lfg", "lfg2", "lfgprobe", "吃喝", "water", "mw" }, guild = { "guildprobe" } }) do   -- 升级播报 / lvlshare 10-19 随 LevelShare.lua 搬回主插件，不再是占位
     for _, c in ipairs(cmds) do
         local stub
         stub = function(rest, rawRest)
@@ -695,8 +694,10 @@ local function navEntries()
     for _, g in ipairs(GROUPS) do
         local mem = groupMembers(g)
         -- 11-17 第 6 期：只有一页可见的组 = 单独一格（标题 / 图标用大类的，点了直接开那一页）
-        if #mem == 1 then t[#t + 1] = { order = g.order, page = mem[1], single = g }
-        elseif #mem > 1 then t[#t + 1] = { order = g.order, grp = g } end
+        -- 11-26 用户「满级以后升级放到最下面」：满级后「升级」排到左栏最后
+        local o = g.key == "grp_up" and (UnitLevel("player") or 0) >= ((GetMaxPlayerLevel and GetMaxPlayerLevel()) or 60) and 999 or g.order
+        if #mem == 1 then t[#t + 1] = { order = o, page = mem[1], single = g }
+        elseif #mem > 1 then t[#t + 1] = { order = o, grp = g } end
     end
     table.sort(t, function(a, b) return a.order < b.order end)
     return t

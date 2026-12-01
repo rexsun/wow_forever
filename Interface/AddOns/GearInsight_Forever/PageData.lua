@@ -508,7 +508,7 @@ ns.RegisterWindow({ key = "mageBar", order = 60, title = function() return ns.L(
         local m = mwSaved()
         if m and m.bar == false then return ns.L("已关闭", "Off") end
         local rec = ns.db.dchat and ns.db.dchat.rec
-        if not (rec and rec.mageAsk) then return ns.L("招人页「法师吃喝」总开关没开", "Master switch (Mage food) is off") end
+        if not (rec and rec.mageAsk) then return ns.L("组队页「法师吃喝」总开关没开", "Master switch (Mage food) is off") end
         return ns.L("有人要水时弹出", "Pops up when someone asks")
     end,
     actions = function()

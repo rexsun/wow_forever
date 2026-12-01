@@ -1,0 +1,18 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Raid comp helper
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 团本配置助手
+## Notes: GearInsight Forever dungeon/raid composition helper (loaded the first time you click "Comp" on the dungeon group page)
+## Notes-zhCN: GearInsight 无限版的「团本配置助手」：职责位置 / BUFF 与功能覆盖 / 下一个该招谁 / 招人话术；在副本组队页点「配置」时才加载
+## Author: GearInsight
+## Version: 1.6.3
+## Dependencies: GearInsight_Forever
+## LoadOnDemand: 1
+## X-GIF-RC: 黑石塔上层
+## IconTexture: Interface\Icons\INV_Misc_Note_01
+
+# 11-28 用户「做，框架通用，数据先黑上」：副本配置助手。组队页入口 _GroupUI/RcEntry.lua 读上面的「## X-GIF-RC:」（有数据的副本，生成器写）决定显不显示「配置」按钮，
+#   点了才 LoadAddOn；不在 MERGED / LAZY / MANIFEST_KEYS；整个文件夹 HOLD 时发版不出这个文件夹（gi_forever_pack.WHOLE_HOLD_OK）；网易DD 包并进主文件夹（DD_FOLD，排 _Gate 前）
+# 数据：scripts/gi_forever_raidcomp_lua.py 读 data/forever_raidcomp.json 生成（⛔ 别手改 RaidCompData.lua）
+RaidCompData.lua
+RaidComp.lua
+RaidCompUI.lua

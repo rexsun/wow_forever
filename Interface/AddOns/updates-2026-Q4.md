@@ -2,6 +2,25 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-11-30 - Update EllesmereUI and GearInsight Forever
+
+- Update the EllesmereUI suite 9.9.5 to 9.9.6 ([file 9843031](https://www.curseforge.com/wow/addons/ellesmereui/files/9843031), 2026-11-27) and GearInsight Forever 1.4.20 to 1.6.3 (beta channel, [file 9932898](https://www.curseforge.com/wow/addons/gearinsight-forever/files/9932898), 2026-11-30). GearInsight has never published a stable file; the owner allowed this beta for this update only, and the daily job's stable-only rule is unchanged. Only the seven installed EllesmereUI folders were replaced. GearInsight adds 19 module folders, all installed: Mount, Dura, ClassRogue, ClassWarlock, Bis, BisChain, InspBis, StatThr, BisShare, BuffCheck, BuffAura, Party, PartyUI, GroupRec, LfgScan, RaidComp, QuestFarm, SSMenu and SSPop. All are load-on-demand except the Rogue and Warlock tools, which load only on those classes. Every TOC lists Interface 16001.
+- EllesmereUI 9.9.6 loads LibSpecialization on Forever (its TOC dropped the standard-only gate). That was the only reason it was held since 2026-11-27, and it is accepted under the [owner's decision on hidden group data sharing](#2026-11-30---accept-hidden-group-data-sharing). Nothing installed uses the library's data. Other changes: pet frames show debuffs, dispel highlights and Buff Manager indicators; Player Aura Bars gain "Decimals Below" and "Color Below" (both off); the flight timer learns route times locally.
+- GearInsight's hidden group messages (BisShare `GIFBIS1`, Party `GIFPS1`, Paladin blessing `GIFPB`) are accepted under the same decision and left on.
+- Guard 0.29.0, 72 rules:
+  - Added, written before login while YUI loads: `gi.aspecttrinket` (`aspTr.on`: the Hunter aspect trinket swap equips the Hyjal Postal Buckle with Aspect of the Cheetah or the Pack), `gi.commissiontrinket` (`mtComm`: Argent Dawn Commission auto-equip in the Plaguelands), `gi.hunterremind` (`tsRemind.on`, `aspRemind.on`: click-to-cast Trueshot Aura and aspect reminder icons that YUI's class-tools bar covers) and `gi.slotdurability` (`ui.dura`: slot durability that YUI's equipment info shows).
+  - Removed by the owner's decision: `gi.guildchatlevel`, so GearInsight's guild, officer, whisper and party level and zone prefixes are on (its default), and `gi.layernetwork`, so the layer network keeps GearInsight's defaults. The auto-accept, auto-invite and auto-leave layer rules stay. The live saved values the removed rules had written (`ui.guildChatLevel`, `ui.whisperChatLevel`, `ui.partyChatLevel`, `layer.on`, `layer.pub`, `layer.helper`, `layer.helperV`) were cleared so GearInsight applies its defaults.
+  - Kept at GearInsight's default by the owner's decision: the Rogue poison reminder (`poison.on`).
+  - Test pins moved: the mount swap moved from `GearInsight_Forever_Bag` to `GearInsight_Forever_Mount` (still off through `gi.mounttrinket`, now also gloves and boots); the layer auto-invite and auto-leave anchors were reworded; `Keys.RestorePlan` is classed read-only. A new test checks that the guard leaves the chat prefixes and the layer network alone.
+- Chat level coverage: GearInsight adds `[level·zone]` only in guild, officer, whisper and party chat, from the guild roster, the group and the friends list. Say, yell, raid, instance and public channels get no prefix, and no installed addon offers one.
+- Local patches: all 27 reapply unchanged.
+- Line endings: every replaced file keeps HEAD's line endings; no conversion was needed.
+- Verification:
+  - 3,178 Lua files under AddOns compile under Lua 5.1.
+  - 108 guard tests pass; the rule count is 72. Removing any one new rule makes the rule tests fail.
+  - 89 pytest tests, the patch check (27 patches) and the adoption, sync (99), helper (3) and watcher (27) tests pass.
+  - Nothing was run in game or checked at the three supported resolutions.
+
 ## 2026-11-30 - Accept hidden group data sharing
 
 - Record the owner's decision in [readme.md](readme.md#feature-ownership-and-overlaps): hidden addon messages that share game data with the group or guild are accepted. EllesmereUI 9.9.6's LibSpecialization (`LibSpec`) and GearInsight's BisShare (`GIFBIS1`), Party (`GIFPS1`) and Paladin blessing (`GIFPB`) messages are therefore no longer reasons to hold those addons, and no guard rule turns them off. Visible chat, chat whispers and actions without a click are still reviewed.

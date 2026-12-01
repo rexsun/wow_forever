@@ -1,0 +1,14 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Party soulstones menu
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 全队灵魂石菜单
+## Notes: GearInsight Forever party soulstones right-click menu / announce (loaded the first time you right-click the panel)
+## Notes-zhCN: GearInsight 无限版的「全队灵魂石」右键菜单：队伍 / 团队里说灵魂石情况、密术士要；第一次在框上点右键时才加载
+## Author: GearInsight
+## Version: 1.6.3
+## Dependencies: GearInsight_Forever
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\INV_Misc_Orb_04
+
+# 11-27 用户「这里 UI 优化，然后同时兼顾播报」：队长视图 SoulstoneParty.lua（法师吃喝 _GroupMage）内存没余量 → 单独一个小子插件，
+#   P.Pop 第一次右键时才 LoadAddOn（同 _SSPop）；不在 MERGED / LAZY / MANIFEST_KEYS；网易DD 包并进主文件夹（gi_forever_pack.DD_FOLD，排 _Gate 前）
+SSMenu.lua

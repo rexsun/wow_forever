@@ -159,7 +159,7 @@ function MC.ItemName(e)
     if not e then return "" end
     local n
     if C_Item and C_Item.GetItemNameByID then n = clean(call(C_Item.GetItemNameByID, e.id)) end
-    if (type(n) ~= "string" or n == "") and GetItemInfo then n = clean(call(GetItemInfo, e.id)) end
+    if (type(n) ~= "string" or n == "") and ns.ItemInfo then n = clean(call(ns.ItemInfo, e.id)) end
     if type(n) == "string" and n ~= "" then return n end
     return L(e.n, e.en or e.n)
 end
@@ -651,6 +651,7 @@ function MC.BuildAsk()
     f.never = CreateFrame("Button", nil, f, "UIPanelButtonTemplate"); if ns.SkinButton then ns.SkinButton(f.never) end
     f.never:SetSize(64, 18); f.never:SetPoint("RIGHT", close, "LEFT", -2, 0); f.never:SetText(L("不再弹", "Never"))
     f.never:SetScript("OnClick", function() MC.Never() end)
+    if ns.QuietBtn then ns.QuietBtn(f, MC.HideAsk, "TOPRIGHT", -92, 0) end   -- GI-371「今天不弹」（组队信标 GroupParts.lua）
     f.text = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); f.text:SetPoint("TOPLEFT", 10, -28); f.text:SetWidth(330); f.text:SetJustifyH("LEFT")
     -- 造水 / 造食（普通按钮，鼠标移上去盖安全按钮）
     f.cw = plainBtn(f, 160, 24); f.cf = plainBtn(f, 160, 24)
@@ -734,6 +735,7 @@ function MC.RefreshAsk()
     return cur ~= nil or o.lv == nil
 end
 function MC.ShowAsk()
+    if ns.QuietToday and ns.QuietToday() then return nil end   -- GI-371 今天不弹：单子照记、自动回话照发，只是不弹窗
     local f = MC.BuildAsk()
     if not MC.Current() then return nil end
     MC.RefreshAsk()

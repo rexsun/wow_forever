@@ -929,7 +929,7 @@ local function giver(u)
     local function b(f, ...) if not f then return nil end local ok, v = pcall(f, ...); if ok and not secret(v) then return v end end
     if b(UnitIsUnit, u, "player") or not b(UnitIsPlayer, u) then return nil end
     local DC = ns.DungeonChat
-    local who = DC and DC.FullName and DC.FullName(u)
+    local who = DC and DC.FullName and DC.FullName(u, true)   -- 11-28 回谢私聊对象带「-服务器」（跨服的密不到；同服不带）
     if type(who) ~= "string" or secret(who) then who = b(UnitName, u) end
     if type(who) ~= "string" or secret(who) or who == "" then return nil end
     return who
@@ -956,6 +956,7 @@ function XC.ThankAura()
 end
 XC.thanked = {}
 function XC.ThankOffer(who, ks)
+    if ns.QuietToday and ns.QuietToday() then return false, "quiet" end   -- GI-371 今天不弹
     local t = now()
     local last = XC.thanked[who]
     if last and t - last < XC.THANK_GAP then return false, "gap" end
@@ -1004,7 +1005,7 @@ function XC.ThankShow(who, ks)
     local f = XC.thankFrame
     if not f then
         f = CreateFrame("Frame", "GearInsightForeverXpThank", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-        f:SetSize(300, 70); f:SetFrameStrata("DIALOG"); f:SetPoint("TOP", UIParent, "TOP", 0, -200)
+        f:SetSize(380, 70); f:SetFrameStrata("DIALOG"); f:SetPoint("TOP", UIParent, "TOP", 0, -200)   -- GI-371 多了「今天不弹」：300 → 380
         f:SetMovable(true); if f.EnableMouse then f:EnableMouse(true) end
         if f.RegisterForDrag then f:RegisterForDrag("LeftButton") end
         f:SetScript("OnDragStart", function(self) self:StartMoving() end)
@@ -1024,6 +1025,7 @@ function XC.ThankShow(who, ks)
         f.yes = btn(L("谢谢他", "Thank them"), 84, 10, function() XC.ThankSend() end)
         f.no = btn(L("不用", "No"), 64, 100, function() XC.ThankHide() end)
         f.never = btn(L("不再提示", "Never"), 96, 170, function() XC.ThankNever() end)
+        if ns.QuietBtn then ns.QuietBtn(f, XC.ThankHide, "BOTTOMLEFT", 272, 8) end
         f:SetScript("OnUpdate", function(self, el)
             self.age = (self.age or 0) + (el or 0)
             if self.age >= XC.THANK_TTL then XC.ThankHide() end
@@ -1044,7 +1046,7 @@ function XC.Sources(r)
     if k == "tent" then
         if ok then src(sl, ICON.tent, L("在帐篷旁休息过", "Rested by a tent"), true, nil, nil, nil, L("帐篷", "Tent"))
         elseif r.near then src(sl, ICON.tent, string.format(L("附近：%s 的帐篷", "%s's tent nearby"), r.near), true,
-            function() if ns.Camp and ns.Camp.Offer then ns.Camp.Offer(r.near) end end, L("点了弹「请求进队蹭露营」小框（点了才发）", "Opens the tent invite prompt"), nil, r.near)
+            function() local C = ns.Camp; if C and C.Offer then C.click = true; pcall(C.Offer, r.near); C.click = nil end end, L("点了弹「请求进队蹭露营」小框（点了才发）", "Opens the tent invite prompt"), nil, r.near)
         elseif r.st == "info" then src(sl, ICON.wait, r.text, false, nil, nil, nil, L("冷却", "CD"))
         else src(sl, ICON.tent, L("别人的帐篷（鼠标指一下）", "Someone's tent (mouse over it)"), false, nil, L("鼠标指到帐篷，插件弹窗帮你请求进队", "Mouse over a tent to ask for an invite"), nil, L("蹭帐篷", "Tent")) end
     elseif k == "fire" then

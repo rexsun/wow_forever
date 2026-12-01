@@ -26,8 +26,8 @@ function A.ItemName(id)
     local it = D() and D().items and D().items[id]
     if not it then it = AD() and AD().items and AD().items[id] end
     if it then return ns.L(it[1] ~= "" and it[1] or it[2], it[2] ~= "" and it[2] or it[1]) end
-    if GetItemInfo then
-        local ok, nm = pcall(GetItemInfo, id)
+    if ns.ItemInfo then
+        local ok, nm = pcall(ns.ItemInfo, id)
         if ok and type(nm) == "string" then return nm end
     end
     return tostring(id)
@@ -163,17 +163,22 @@ function A.Reroute(key, rank)
 end
 
 -- 一步从当前技能起还要做几次、要多少材料。rank = nil 或还没到这一步：用路线上的整步数字（和网站一致）
---   返回 { c = 次数, mats = { {item, n} }, part = 是不是只算了后半截 }；这一步已经过了返回 nil
+--   返回 { c = 次数, mats = { {item, n} }, part = 是不是只算了后半截, x = 合计算账用的次数（= c，整数） }；这一步已经过了返回 nil
+--   ⛔ 11-27 GI-373 口径：材料 = 单次用量 × 整数次数 c。以前后半截按 ceil(单次 × 小数期望次数) 各自取整，
+--      裁缝 125 点看 125-140 冥想手套显示 ×21、却要 82 毛布卷 61 细线（应为 84 / 63）。合计也按 c 算，和逐段一致
+--   助手数据和随包路线不是同一版（法术对不上）时不用它的单次材料；后半截次数不超过整段（人工路线的整段次数是作者给的）
 function A.StepRemain(key, st, rank)
     if rank and rank >= st.t then return nil end
-    if not rank or rank <= st.f then return { c = st.c, mats = st.m, part = false, x = A.Expect(st.y, st.gr, st.f, st.t) } end
-    local e = A.Expect(st.y, st.gr, rank, st.t)
     local info = AD().steps[key] and AD().steps[key][st.f]
-    if not e or not info then return { c = st.c, mats = st.m, part = false, x = A.Expect(st.y, st.gr, st.f, st.t) } end
-    local c = math.ceil(e - 1e-9)
-    local mats = {}
-    for _, mt in ipairs(info.pm) do mats[#mats + 1] = { mt[1], math.ceil(mt[2] * e - 1e-9) } end
-    return { c = c, mats = mats, part = true, x = e }
+    if info and info.sp ~= st.sp then info = nil end
+    local e = info and rank and rank > st.f and A.Expect(st.y, st.gr, rank, st.t)
+    local c = e and math.min(st.c, math.ceil(e - 1e-9)) or st.c
+    local mats = st.m
+    if info then
+        mats = {}
+        for _, mt in ipairs(info.pm) do mats[#mats + 1] = { mt[1], mt[2] * c } end
+    end
+    return { c = c, mats = mats, part = e and true or false, x = c }
 end
 
 function A.StepInfo(key, st)

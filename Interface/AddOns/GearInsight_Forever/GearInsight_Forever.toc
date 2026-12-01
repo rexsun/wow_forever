@@ -4,7 +4,7 @@
 ## Notes: WoW: Forever helper - talent planner, leveling plan, loot table and wishlist, Tier 1 sets, macros, news, change tooltips, beta data
 ## Notes-zhCN: 《无限》助手：天赋模拟 · 升级规划 · 掉落表与心愿单 · T1 套装 · 宏库 · 资讯 · 改动提示 · 公测数据
 ## Author: GearInsight
-## Version: 1.4.20
+## Version: 1.6.3
 ## SavedVariables: GearInsightForeverDB
 ## IconTexture: Interface\Icons\inv_misc_map_01
 ## AddonCompartmentFunc: GearInsightForever_OnAddonCompartmentClick
@@ -44,6 +44,8 @@ Card.lua
 Pack.lua
 UI.lua
 PlanStub.lua
+# 11-28 属性阈值页占位（HOLD）：「装备」大类第三页，第一次点开才 LoadAddOn GearInsight_Forever_StatThr；排在 PlanStub.lua 后面
+StatThrStub.lua
 ModStub.lua
 ClassStub.lua
 InfoStub.lua
@@ -101,6 +103,8 @@ BagStub.lua
 BagButtons.lua
 # 11-20 上马自动换饰品（HOLD）：触发桩，排在 BagStub.lua 后面；换装逻辑在 _Bag 的 MountTrinket.lua，上马且背包里有胡萝卜等才加载
 MountStub.lua
+# 11-24 瘟疫之地自动戴银色黎明委任徽章（HOLD，和 _Mount 的 MountCommission.lua 一起解除）：设置总开关 + 进区加载 _Mount；排在 MountStub.lua 后面（往它的设置组里加一项）
+MountCommStub.lua
 # 11-15 交易成功后私聊对方交易回执（HOLD）
 TradeReceipt.lua
 # 11-15 副本导航样品（HOLD）：进黑暗深渊弹「副本导航」小面板（首领顺序 / 怎么走 / 注意事项，击杀自动推进），/gi 导航
@@ -108,6 +112,12 @@ DungeonNav.lua
 DungeonNavData.lua
 DungeonNavMap.lua
 # 11-21 GI-329 外服登录自动加入 Chinese 频道（HOLD）：排在 Settings.lua / Layer.lua 后面（登记设置项、认插件自己的频道）
+# 11-24 发现稀有 → 弹框问要不要喊公会（HOLD，和 _Gate 的 RareCall.lua 一起解除）：认稀有 + 防打扰 + 设置项；排在 Settings.lua 后面（用 ns.RegisterSettings）
+RareCallStub.lua
+# 11-24 插件过期提醒（1.5.1 解除 HOLD）：排在 Layer.lua / Settings.lua 后面（往位面心跳加 v 字段、登记设置项）
+VerNotice.lua
+# 11-28 任务物品「去哪刷」（HOLD，和 _QuestFarm 子插件一起解除）：第一次打开任务对话框 / 任务日志才加载子插件（设置开关在子插件里）；排在 BagStub.lua 后面（借它的事件框）
+QuestFarmStub.lua
 # 合并打包：以下来自 GearInsight_Forever_Plan，这个包里和主插件一起登录加载
 BisData.lua
 SpecGearData.lua
@@ -119,6 +129,8 @@ PagePlan.lua
 PageLoot.lua
 PageTier.lua
 PageAch.lua
+DuraHook.lua
+InspBisHook.lua
 PlanInit.lua
 # 合并打包：以下来自 GearInsight_Forever_Prof，这个包里和主插件一起登录加载
 ProfData.lua

@@ -433,6 +433,8 @@ local function bisSource(i)
     end
     return c
 end
+local BIS_ITEM_DEF = { n = "", nEn = "", i = "", ilvl = 0, req = 0, q = "q3", slot = "" }   -- 自己当元表（__index 指自己，省一张表）
+BIS_ITEM_DEF.__index = BIS_ITEM_DEF
 -- 某件物品的来源 + 显示信息（池外物品才有名字 / 图标…）
 local function bisItem(id)
     local c = bisItC[id]
@@ -440,38 +442,79 @@ local function bisItem(id)
     local raw = id and bisLine("I" .. id .. "\t")
     if not raw then return nil end
     local f = splitTab(raw)
-    local s = bisSource(tonumber(f[1]) or 0)
+    local si, pn = string.match(f[1], "^(%d+)x?(%d*)")
+    local s = bisSource(tonumber(si) or 0)
     local fl = f[2] or ""
-    c = { id = id, how = s.how, s = s.s, sEn = s.sEn, n = f[3] or "", nEn = f[4] or "", i = f[5] or "", ilvl = tonumber(f[6]) or 0,
-        req = tonumber(f[7]) or 0, q = (f[8] and f[8] ~= "") and f[8] or "q3", slot = f[9] or "",
-        two = string.find(fl, "2", 1, true) ~= nil, uniq = string.find(fl, "u", 1, true) ~= nil }
+    -- 11-27 池内物品（I 行只有来源 + 标记）只存 4~7 个键，其余（名字 / 图标 / 装等…空值）走元表默认值：表从 16 格降到 8 格，BiS 页一次少几 KB（_Bis 内存闸 170 KB）
+    c = setmetatable({ id = id, how = s.how, s = s.s, sEn = s.sEn }, BIS_ITEM_DEF)
+    -- 11-27 牌子价「序号x数量」：那条 R 行是模板「…（%s 个褪色的安德麦雷亚尔）」，填上数量（gi_forever_bis_curated.price_text 同一条；四子插件全加载内存很紧，别加长）
+    if pn ~= "" then c.s, c.sEn = s.s:format(pn), s.sEn:format(pn) end
+    if f[3] then
+        -- 11-27 图标省「inv_」前缀（别的前缀写「/全名」）、品质只写数字：_Plan 常驻的 BisData 字符串少约 1.4 KB
+        local ic = f[5] or ""
+        c.n, c.nEn, c.ilvl, c.req = f[3], f[4] or "", tonumber(f[6]) or 0, tonumber(f[7]) or 0
+        c.i = (ic == "" and "") or (string.byte(ic) == 47 and ic:sub(2)) or ("inv_" .. ic)
+        c.q, c.slot = "q" .. ((f[8] and f[8] ~= "") and f[8] or "3"), f[9] or ""
+    end
+    if string.find(fl, "2", 1, true) then c.two = true end
+    if string.find(fl, "u", 1, true) then c.uniq = true end
+    c.fac = string.match(fl, "[AH]")
     bisItC[id] = c
     return c
 end
 ns.BisItemInfo = bisItem
--- 一个 WCL 专精（"Rogue/Combat"）→ { n = 样本, zh, full, lv, head = { {id, pct, cnt, src, rank}… }… }，第一次用到才拆；pct = 人数 / 样本（一位小数）
+-- 11-27 用户截图「这里BIS识别下联盟版本和部落版本」：玩家阵营 "A" / "H"（UnitFactionGroup；拿不到 / 中立 = nil → 和原来一样不分阵营）
+local function bisFaction()
+    if ns._bisFacTest ~= nil then return ns._bisFacTest or nil end   -- 测试用（false = 中立）
+    local f = UnitFactionGroup and UnitFactionGroup("player")
+    return (f == "Alliance" and "A") or (f == "Horde" and "H") or nil
+end
+-- 一格的条目串（"id,人数[来源 c / k，不写 = WCL][阵营][:对等件];…"）→ 这个阵营看到的前 5：{ {id, cnt, src(字母), alt 另一阵营版本, fac}… }
+--   本阵营拿不到的（标了另一阵营）：有对等件 → 换成对等件（人数是两版合计），没有 → 跳过、后面的往前补；fac = nil = 前 5 原样（gi_forever_bis_wcl.fac_view 同一条）
+-- 11-28 用户拍板「强度最高的算 BiS」：S 行顺序 = 强度顺序（第 1 名 = 分最高，物品提示 / 角标 / BiS 页名次都读它）；
+-- 并列（gi_forever_bis_wcl.score_slots，强度分差 < 3）：同一并列组相邻两件用「~」隔开 → g 组号；同组在 S 行里挨着、视角只删不换位 →
+--   看得见的同组 = out 里相邻，有相邻同组才 tie（fac_view → mark_ties 同一条）。强度分 / 更强（少人有）在 _Bis（EnchantData C 行）
+local function bisView(body, fac)
+    local out, top, g = {}, 5, 0
+    for id, cnt, src, f, o, t in string.gmatch(body or "", "(%d+),(%d+)(%l?)(%u?):?(%d*)(~?)") do
+        if #out >= top then break end
+        id, o = tonumber(id), tonumber(o)
+        if src == "" then src = "w" end
+        if fac and f ~= "" and f ~= fac then
+            if o then out[#out + 1] = { id = o, cnt = tonumber(cnt), src = src, alt = id, fac = fac, g = g } end
+        else
+            out[#out + 1] = { id = id, cnt = tonumber(cnt), src = src, alt = o, fac = f ~= "" and f or nil, g = g }
+        end
+        if t == "" then g = g + 1 end
+    end
+    for i = 2, #out do if out[i].g == out[i - 1].g then out[i].tie, out[i - 1].tie = true, true end end
+    return out
+end
+-- 一个 WCL 专精（"Rogue/Combat"）→ { n = 样本, zh, full, lv, fac, head = { {id, pct, cnt, src, rank, alt, fac}… }… }，第一次用到才拆；pct = 人数 / 样本（一位小数）
+--   11-27 按玩家阵营取版本（alt = 另一阵营的对等件，悬停写「部落版：XXX」）；缓存按 专精 + 阵营
 local function bisSpec(full)
-    local c = bisSpC[full]
+    local fac = bisFaction()
+    local ck = full .. "|" .. (fac or "")
+    local c = bisSpC[ck]
     if c then return c end
     local raw = bisLine("S\t" .. full .. "\t")
     if not raw then return nil end
     local f = splitTab(raw)
     local n = tonumber(f[1]) or 0
-    c = { n = n, zh = f[2] or "", full = full, lv = ns.BisData.lv or 60 }
+    c = { n = n, zh = f[2] or "", full = full, lv = ns.BisData.lv or 60, fac = fac }
     for k = 3, #f do
         local key, body = string.match(f[k], "^(%a+)=(.*)$")
         if key and BIS_SLOT_CN[key] then
-            local lst = {}
-            for id, cnt, src in string.gmatch(body, "(%d+),(%d+),(%a)") do
-                cnt = tonumber(cnt)
-                lst[#lst + 1] = { id = tonumber(id), cnt = cnt, pct = n > 0 and math.floor(cnt * 1000 / n + 0.5) / 10 or 0,
-                    src = BIS_SRC[src] or src, rank = #lst + 1 }
+            local lst = bisView(body, fac)
+            for i, e in ipairs(lst) do
+                e.pct = n > 0 and math.floor(e.cnt * 1000 / n + 0.5) / 10 or 0
+                e.src, e.rank = BIS_SRC[e.src] or e.src, i
             end
             c[key] = lst
         end
     end
     for key in pairs(BIS_SLOT_CN) do c[key] = c[key] or {} end
-    bisSpC[full] = c
+    bisSpC[ck] = c
     return c
 end
 -- 插件天赋键 → WCL 专精名（"Combat"）
@@ -484,6 +527,9 @@ local function bisWclSpec(cls, spec)
         local SG = ns.SpecGear
         local first = SG and SG.Available() and SG.Specs(cls)[1]
         v = first and m[first.k]
+        -- 11-26 用户「之前 TOP 的装备视图没了？」：有天赋数据但 map 里找不到这个键 → 本职业第一个 WCL 专精（S 行），60 级 BiS 视图不退回老纸娃娃
+        --   （没有 SpecGear = 只按装等，和网站导出一致，不在这里兜）
+        if v == nil and first then return string.match(B.d or "", "\nS\t" .. cls .. "/(%a+)\t") end
     end
     if type(v) == "table" then
         if cls == myClass() and ns.MyMainTree then
@@ -501,6 +547,17 @@ local function bisFor(cls, spec, lv)
     return w and bisSpec(cls .. "/" .. w)
 end
 ns.PlanBisFor = bisFor
+-- 11-26 用户「角色面板的小方块必须跟当前天赋的第一 BIS 对应」：60 级 BiS 用哪个专精只在这里判断（BiS 页 / 角色面板角标 / BisShare 同一个）
+--   BiS 页下拉手动选过的 WCL 专精（ns.db.ui.bisWcl[职业]）> 装备页「天赋」选的 / 点数最多的系（SpecGear.Current → BisData.map）
+local function bisChosen(cls)
+    local u = ns.db and ns.db.ui and ns.db.ui.bisWcl
+    local ws = u and u[cls]
+    if ws and bisSpec(cls .. "/" .. ws) then return cls .. "/" .. ws, false end
+    local SG = ns.SpecGear
+    local c = bisFor(cls, SG and SG.Available() and SG.Current(cls) or nil, ns.BisData and ns.BisData.lv or 60)
+    return c and c.full, true
+end
+ns.BisChosen = bisChosen
 -- 11-23 用户「60 bis有排名的展示，专精，WCL排名第几」：任何地方鼠标指装备（背包 / 聊天链接 / 掉落 / 观察…），这件在任一专精的 60 级 BiS 前 5 里
 --   → 加一行「GI 60 级 BiS：射击猎 远程 第2 18%，生存猎 远程 第1 25%」：本职业的专精排前面、金色；再按名次、使用率排；最多 3 个，其余写「等 N 个专精」。
 --   ⛔ 不另存反查表：BisData.d 里 S 行就是「=id,人数,来源」「;id,人数,来源」，第一次指到某件时明文找一遍（约 0.1 ms），结果按物品缓存成一串字；
@@ -508,6 +565,8 @@ ns.PlanBisFor = bisFor
 --   使用率只给 WCL 实测件（人工清单 / 推算件只写名次）；网站对照：scripts/gi_forever_bis_wcl.py 的 reverse_index（测试逐件比）
 do
     local CLS_ZH = { Warrior = "战", Paladin = "骑", Hunter = "猎", Rogue = "贼", Priest = "牧", Shaman = "萨", Mage = "法", Warlock = "术", Druid = "德" }
+    -- 11-27 两阵营对等件（人数两版合计）：提示另起一行「部落版：卫兵队长符文」/「联盟版：…」
+    local BIS_FAC_ZH, BIS_FAC_EN = { H = "部落版：", A = "联盟版：" }, { H = "Horde version: ", A = "Alliance version: " }
     local SHORT = { ["野兽控制"] = "兽王", ["恶魔学识"] = "恶魔" }
     local tipC, tipN, rows = {}, 0, nil
     -- 物品 → { { cls, ws, zh, slot, rank, pct }… }（同一专精多格取最好名次）；不在任何前 5 → 空表；没有 BisData → nil
@@ -519,33 +578,32 @@ do
             rows = { d = d }
             for a, cls, ws, n, zh, e in string.gmatch(d, "\n()S\t(%a+)/(%a+)\t(%d+)\t([^\t]*)[^\n]*()") do rows[#rows + 1] = { a, e, cls, ws, tonumber(n), zh } end
         end
-        local out, key, p, lastR = {}, id .. ",", 1, nil
-        while true do
-            local a = string.find(d, key, p, true)
-            if not a then break end
-            p = a + 1
-            local b = string.byte(d, a - 1)
-            if b == 61 or b == 59 then   -- 前一个字是「=」或「;」= 物品编号（不是人数里的一截）
-                local r
-                for _, x in ipairs(rows) do if a > x[1] and a < x[2] then r = x; break end end
-                if not r then break end   -- S 行都在 I / R 行前面
-                local t, u, rank = r[1], nil, 1
-                while true do u = string.find(d, "\t", t, true); if not u or u > a then break end; t = u + 1 end
-                u = t
-                while true do u = string.find(d, ";", u, true); if not u or u > a then break end; rank = rank + 1; u = u + 1 end
-                local slot = string.match(d, "^(%a+)=", t)
-                local cnt, src = string.match(d, "^%d+,(%d+),(%a)", a)
-                if slot and cnt then
-                    local e = { cls = r[3], ws = r[4], zh = r[6], slot = slot, rank = rank, pct = src == "w" and r[5] > 0 and math.floor(cnt * 100 / r[5] + 0.5) or nil }
-                    if lastR ~= r then out[#out + 1] = e; lastR = r elseif rank < out[#out].rank then out[#out] = e end
+        -- 11-27 阵营：只拆出现过这个编号的 S 行，按玩家阵营的前 5（bisView，和 BiS 页同一条）找名次；对等件（「:编号」）换过来的也算
+        local out, ids, fac = {}, tostring(id), bisFaction()
+        for _, r in ipairs(rows) do
+            local a = string.find(d, ids, r[1], true)
+            if a and a < r[2] then
+                local best
+                for slot, body in string.gmatch(d:sub(r[1], r[2] - 1), "\t(%a+)=([^\t]*)") do
+                    for rank, e in ipairs(bisView(body, fac)) do
+                        if e.id == id then
+                            if not best or rank < best.rank then
+                                best = { cls = r[3], ws = r[4], zh = r[6], slot = slot, rank = rank, pct = e.src == "w" and r[5] > 0 and math.floor(e.cnt * 100 / r[5] + 0.5) or nil,
+                                    alt = e.alt and { e.alt, e.fac == "A" and "H" or "A" }, tie = e.tie }
+                            end
+                            break
+                        end
+                    end
                 end
+                if best then out[#out + 1] = best end
             end
         end
         return out
     end
     ns._BisTipFind = find   -- 测试用
     -- 排序（本职业在前 → 名次 → 使用率，没有使用率的排后）+ 拼一行
-    local function build(id)
+    -- 11-25 用户截图「等 2 个专精怎么能展示全」：按住 Shift 再指上去 = 全部专精，一行一个
+    local function build(id, all)
         local lst = find(id)
         if not lst or #lst == 0 then return nil end
         local me = myClass()
@@ -556,13 +614,19 @@ do
             return x.cls .. x.ws < y.cls .. y.ws
         end)
         local parts = {}
-        for i = 1, math.min(3, #lst) do
+        for i = 1, all and #lst or math.min(3, #lst) do
             local e = lst[i]
             parts[i] = (e.cls == me and "|cffffd100" or "|cffc0c0c0") .. ns.L((SHORT[e.zh] or e.zh) .. (CLS_ZH[e.cls] or "") .. " " .. (BIS_SLOT_CN[e.slot] or e.slot) .. " 第",
-                e.ws .. " " .. e.cls .. " " .. e.slot .. " #") .. e.rank .. (e.pct and (" " .. e.pct .. "%") or "") .. "|r"
+                e.ws .. " " .. e.cls .. " " .. e.slot .. " #") .. e.rank .. (e.pct and (" " .. e.pct .. "%") or "")
+                .. (e.tie and ns.L(" 并列", " tie") or "") .. "|r"   -- 11-28 并列
         end
+        -- 11-27 两阵营对等件（使用率两版合计）：另起一行「部落版：卫兵队长符文」/「联盟版：…」
+        local alt, a = "", nil
+        for _, e in ipairs(lst) do a = a or e.alt end
+        if a then alt = "\n|cff808080" .. ns.L(BIS_FAC_ZH[a[2]], BIS_FAC_EN[a[2]]) .. ns.BisCuratedName({ id = a[1] }) .. "|r" end
+        if all then return "|cff33ff99GI|r " .. ns.L("60 级 BiS（全部 " .. #lst .. " 个专精）", "Lv60 BiS (all " .. #lst .. " specs)") .. "\n  " .. table.concat(parts, "\n  ") .. alt end
         return "|cff33ff99GI|r " .. ns.L("60 级 BiS：", "Lv60 BiS: ") .. table.concat(parts, ns.L("，", ", "))
-            .. (#lst > 3 and ns.L("  等 " .. (#lst - 3) .. " 个专精", "  +" .. (#lst - 3) .. " specs") or "")
+            .. (#lst > 3 and ns.L("  等 " .. (#lst - 3) .. " 个专精 |cff808080(按住 Shift 看全部)|r", "  +" .. (#lst - 3) .. " specs |cff808080(hold Shift)|r") or "") .. alt
     end
     ns._BisTipText = build   -- 测试用
     local function clear(self) self.__gifBis = nil end
@@ -570,11 +634,13 @@ do
         if not tt or not id or tt.__gifBis == id or not tt.AddLine then return end
         if ns.db and ns.db.ui and ns.db.ui.bisTip == false then return end   -- 11-24 GI-348 关掉（设置 → 装备 → 推荐装备「物品提示里的 60 级 BiS 排名」）
         if not tt.__gifBisHk and tt.HookScript then tt.__gifBisHk = true; tt:HookScript("OnTooltipCleared", clear) end
-        local s = tipC[id]
+        local all = IsShiftKeyDown and IsShiftKeyDown() or false
+        local key = all and -id or id
+        local s = tipC[key]
         if s == nil then
             if tipN >= 400 then tipC, tipN = {}, 0 end   -- 只缓存最近指过的 400 件
-            s = build(id) or false
-            tipC[id], tipN = s, tipN + 1
+            s = build(id, all) or false
+            tipC[key], tipN = s, tipN + 1
         end
         if not s then return end
         tt.__gifBis = id
@@ -610,7 +676,7 @@ local function curName(e)
     local info = bisItem(e.id) or {}
     if info.n and info.n ~= "" then return ns.ItemNmId(e.id, info.n, info.nEn) end
     local a = ns.ItemNameRaw and ns.ItemNameRaw(e.id)
-    local nm = a or (GetItemInfo and GetItemInfo(e.id))
+    local nm = a or (ns.ItemInfo and ns.ItemInfo(e.id))
     if nm then return nm end
     for _, cl in ipairs(BIS_CLASSES) do
         for _, it in ipairs((ns.Data.gear or {})[cl] or {}) do if it.id == e.id then return ns.ItemNm(it) end end
@@ -639,7 +705,7 @@ local function curItem(cls, e, key)
     if idx[e.id] then return idx[e.id] end
     local c = curMade[e.id]
     if c then
-        if not c.n or c.n == "" then c.n = (GetItemInfo and GetItemInfo(e.id)) or nil end
+        if not c.n or c.n == "" then c.n = (ns.ItemInfo and ns.ItemInfo(e.id)) or nil end
         return c
     end
     if not anyById then   -- 别的职业池里的（项链 / 戒指 / 饰品 / 武器常见）+ 制造表
@@ -659,7 +725,7 @@ local function curItem(cls, e, key)
     else
         c = { id = e.id, nEn = info.nEn, i = info.i, ilvl = info.ilvl, req = info.req, q = info.q, slot = (info.slot ~= "" and info.slot) or BIS_SLOT_CN[key] or "",
             type = "", src = "bis", srcName = ns.L(info.s, info.sEn), how = info.how, two = info.two }
-        c.n = (info.n ~= "" and info.n) or (GetItemInfo and GetItemInfo(e.id)) or nil
+        c.n = (info.n ~= "" and info.n) or (ns.ItemInfo and ns.ItemInfo(e.id)) or nil
     end
     curMade[e.id] = c
     return c
@@ -718,6 +784,7 @@ ns.BisSrcText = bisSrcText
 
 local DW_CLASS = { Warrior = true, Rogue = true, Hunter = true }   -- 没天赋数据时按职业：经典旧世只有这三个职业能学双持
 local function bestGearBySlot(targetLv, cls, spec, profs)
+    local asked = spec
     cls = cls or myClass()
     if profs == nil then profs = (cls == myClass()) and playerProfs() or {} end
     local SG = ns.SpecGear
@@ -793,6 +860,7 @@ local function bestGearBySlot(targetLv, cls, spec, profs)
     end
     out.ranged = pick("远程")
     local cur = bisFor(cls, spec, targetLv)
+    if cur and asked == nil and cls == myClass() then cur = bisSpec(bisChosen(cls) or "") or cur end
     if cur then return applyCurated(cur, cls, out), spec, {}, cur end   -- 前 5 里已经含制造件，不再出「也可以」备选
     return out, spec, craftAlts(targetLv, cls, spec, profs, out)
 end
@@ -812,6 +880,25 @@ ns.PlanCraftAlts = function(lv, cls, spec, profs)
 end
 -- 11-06 角色面板 BiS 角标（BisCorner.lua，HOLD）：同一套挑法，返回整条候选（名字 / 图标 / 来源）+ 用的天赋
 ns.PlanBestGearItems = function(lv, cls, spec, profs) return bestGearBySlot(lv, cls, spec, profs) end
+-- ---------- 60 级 BiS：「前5」小面板 + 装备页 + 正式服样式纸娃娃（带附魔）----------
+-- 11-25 用户「60 的 BIS 界面换成正式服的那种，有附魔各种的，展示」（「都按推荐」）：「前5」面板 / 装备页（11-23）连同新版 60 级纸娃娃 + 附魔数据
+--   搬进按需加载的 GearInsight_Forever_Bis（只给 60 级用；合并包 / 全加载两条线只降不升，内核不动）。这里只留加载钩子：
+--   目标 60 级且有 BisData → 第一次 LoadAddOn("GearInsight_Forever_Bis") → ns.Bis60Render(gp, 目标等级)；子插件不在（HOLD 没进包 / 没装）→ 照旧显示这页的老纸娃娃，不报错
+--   网易DD 包子插件并进主文件夹：文件登录就执行过，ns.Bis60Render 已经在，不再 LoadAddOn
+local function bisLoad()
+    if ns.Bis60Render then return true end
+    if gp.bisTried then return false end
+    gp.bisTried = true
+    -- 11-26 用户截图「装备为啥没有附魔」：《无限》客户端没有全局 LoadAddOn（只有 C_AddOns.LoadAddOn），原来这行整个被跳过，60 级新页从没加载过
+    local load = (C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn
+    if load then pcall(load, "GearInsight_Forever_Bis") end
+    return ns.Bis60Render ~= nil
+end
+ns.BisLoad = bisLoad
+ns.BisCurItem = curItem
+ns.BisSpecRaw = bisSpec
+ns.BisPicks = function(cur, cls) return applyCurated(cur, cls or myClass(), {}) end
+
 
 -- ---------- 任务链弹窗 ----------
 local qPop
@@ -1383,7 +1470,7 @@ local function getSlotBtn(key)
     b.hit:SetScript("OnLeave", function() GameTooltip:Hide() end)
     b.hit:SetScript("OnClick", function() local f = b:GetScript("OnClick"); if f then f(b) end end)
     -- 11-23 用户「旁边加个按钮是看前5」：60 级有 BiS 数据的格子，名字那行末端放「前5」（setSlotItem 定位 / 显隐）
-    b.t5 = ns.Button(gp.gearFrame, ns.L("前5", "Top 5"), T5_W, 16, function() ns.BisShowTop(b) end)
+    b.t5 = ns.Button(gp.gearFrame, ns.L("前5", "Top 5"), T5_W, 16, function() if bisLoad() then ns.BisShowTop(b) end end)
     b.t5:SetFrameLevel((b.hit:GetFrameLevel() or 0) + 3); b.t5:Hide()
     gp.gearBtns[key] = b
     return b
@@ -1475,7 +1562,7 @@ local function setSlotItem(b, g, it, mainTwo)
         end
     end
     local top5 = it and gp.curTop and gp.curTop[CUR_KEYS[g[1]] or ""]
-    local t5on = (top5 and #top5 > 0) or false
+    local t5on = (top5 and #top5 > 0 and ns.BisShowTop ~= nil) or false   -- 11-25「前5」面板在 _Bis 里：子插件不在就不出按钮
     b.t5:SetShown(t5on)
     if t5on and b.labW then
         local off = 6 + b.labW - T5_W
@@ -1561,106 +1648,13 @@ local function setSlotItem(b, g, it, mainTwo)
     end)
     b:SetScript("OnClick", function()
         if it and ns.ItemModClick and ns.ItemModClick(it.id, it.n) then return end   -- Shift 发聊天 / Ctrl 试穿
-        if it and gp.curTop and gp.curTop[CUR_KEYS[g[1]] or ""] then ns.BisOpenItem(it.id); return end   -- 60 级 BiS：装备页
+        if it and gp.curTop and gp.curTop[CUR_KEYS[g[1]] or ""] and bisLoad() then ns.BisOpenItem(it.id); return end   -- 60 级 BiS：装备页（_Bis）
         if it and (it.src == "craft" or it.src == "vendor") then ns.GearGuide(it); return end
         if it and it.src ~= "quest" and it.src ~= "bis" and it.dn and ns.LootShowDungeon then ns.LootShowDungeon(it.dn) end
     end)
 end
 
--- ---------- 11-23 60 级 BiS「前5」小面板 + 装备页 ----------
--- 用户截图「不要这样列出来，是旁边加个按钮是看前5，然后点击装备可以打开一个装备页，展示当前BOSS和掉落装备视图」：
---   「前5」= 这个小面板（图标 · 品质色名字 / 使用率 · 人数 · 来源；悬停物品提示，Shift 发聊天 / Ctrl 试穿，ESC 关）。
---   点装备 = 装备页：副本 → 掉落页定位到首领并高亮这件（ns.LootShowItem）；任务 → 副本任务链定位到那条任务（ns.DQOpenForItem）；
---   制造 → 专业页配方库定位到配方（ns.ProfOpenRecipe）；找不到 / 声望 / 野外 / 商人 → 这个面板换成「这件 + 来源说明」
---   ⛔ 合并包登录内存预算紧（MERGED_EXTRA_KB）：框体第一次点才建，一个面板两种用法，别再加函数
-local bisPop
-local function rowEnter(self)
-    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    pcall(GameTooltip.SetItemByID, GameTooltip, self.id)
-    GameTooltip:AddLine(ns.L("点击：打开装备页 · Shift + 点击：发到聊天框 · Ctrl + 点击：试穿", "Click: item page - Shift-click: link - Ctrl-click: try on"), 0.6, 0.6, 0.6, true)
-    GameTooltip:Show()
-end
-local function rowClick(self) if not (ns.ItemModClick and ns.ItemModClick(self.id, self.nm)) then ns.BisOpenItem(self.id) end end
--- list = 要列的条目（{ id, rank, cnt, pct }…，最多 5 行）；note = 装备页的来源说明（前 5 时 nil）
-local function bisShow(title, list, key, note)
-    local f = bisPop
-    if not f then
-        f = CreateFrame("Frame", "GearInsightForeverBisTop", gp.page, BackdropTemplateMixin and "BackdropTemplate" or nil)
-        f:SetSize(400, 214); f:SetFrameStrata("DIALOG"); f:EnableMouse(true); f:SetClampedToScreen(true)
-        if f.SetBackdrop then
-            f:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-                edgeSize = 14, insets = { left = 3, right = 3, top = 3, bottom = 3 } })
-            f:SetBackdropColor(0.04, 0.04, 0.07, 0.97)
-        end
-        f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        f.title:SetPoint("TOPLEFT", 12, -10); f.title:SetPoint("RIGHT", -30, 0); f.title:SetJustifyH("LEFT")
-        local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
-        close:SetPoint("TOPRIGHT", 0, 0); close:SetScript("OnClick", function() f:Hide() end)
-        f.note = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-        f.note:SetPoint("TOPLEFT", 14, -84); f.note:SetPoint("RIGHT", -14, 0); f.note:SetJustifyH("LEFT")
-        f.rows = {}
-        for i = 1, 5 do
-            local r = CreateFrame("Button", nil, f)
-            r:SetPoint("TOPLEFT", 10, -44 - (i - 1) * 32); r:SetPoint("RIGHT", -10, 0); r:SetHeight(30)
-            r.ic = r:CreateTexture(nil, "ARTWORK"); r.ic:SetSize(26, 26); r.ic:SetPoint("LEFT"); r.ic:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-            r.t = r:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); r.t:SetPoint("TOPLEFT", 32, -1)
-            r.s = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); r.s:SetPoint("BOTTOMLEFT", 32, 1)
-            for _, fs in ipairs({ r.t, r.s }) do fs:SetPoint("RIGHT", 0, 0); fs:SetWordWrap(false); fs:SetJustifyH("LEFT") end
-            local hl = r:CreateTexture(nil, "HIGHLIGHT"); hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.08)
-            r:SetScript("OnEnter", rowEnter); r:SetScript("OnLeave", function() GameTooltip:Hide() end); r:SetScript("OnClick", rowClick)
-            f.rows[i] = r
-        end
-        if UISpecialFrames then table.insert(UISpecialFrames, "GearInsightForeverBisTop") end
-        bisPop = f
-    end
-    f.title:SetText(title)
-    for i, r in ipairs(f.rows) do
-        local e = list[i]
-        r:SetShown(e ~= nil)
-        if e then
-            local it, info = curItem(myClass(), e, key), bisItem(e.id) or {}
-            local ic = (it.i and it.i ~= "") and it.i or info.i
-            r.ic:SetTexture((ic and ic ~= "") and ("Interface\\Icons\\" .. ic) or (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(e.id))
-                or "Interface\\Icons\\inv_misc_questionmark")
-            r.id, r.nm = e.id, curName(e)
-            r.t:SetText("|cff" .. (QCOLOR[it.q or info.q] or "ffffff") .. (e.rank and (e.rank .. ". ") or "") .. r.nm .. "|r")
-            r.s:SetText((e.cnt and (bisStatText(e) .. " · ") or "") .. bisSrcText(info.how, info.s, info.sEn))
-        end
-    end
-    f.note:SetText(note or ""); f.note:SetShown(note ~= nil)
-    f:Show()
-    return f
-end
--- 格子旁「前5」
-function ns.BisShowTop(b)
-    local key, ct = CUR_KEYS[b.slotKey or ""], gp.curTop
-    local top = key and ct and ct[key]
-    if not top or #top == 0 then return nil end
-    local f = bisShow(string.format(ns.L("%s · %d 级 BiS 前 %d（WCL 全球 %d 名%s实测）", "%s - Lv %d BiS top %d (WCL, %d %s players worldwide)"),
-        ns.L(ns.TD(BIS_SLOT_CN[key]), key), ct.lv or 60, #top, ct.n or 0, ns.L(ct.zh or "", (ct.full or ""):match("/(.+)$") or "")), top, key)
-    f:ClearAllPoints()
-    if b.side == "L" then f:SetPoint("TOPRIGHT", b, "BOTTOMRIGHT", 0, -2) else f:SetPoint("TOPLEFT", b, "BOTTOMLEFT", 0, -2) end
-    return f
-end
--- 装备页：返回去了哪（测试用）loot / quest / recipe / note
-function ns.BisOpenItem(id)
-    local info = bisItem(id) or {}
-    local how, s = info.how, info.s or ""
-    local went = (how == "drop" and ns.LootShowItem and ns.LootShowItem(id) and "loot")
-        or (how == "quest" and ns.DQOpenForItem and ns.DQOpenForItem(id, (s:gsub("^任务：", ""))) and "quest")
-    if not went and how == "craft" and ns.LoadModule then
-        pcall(ns.LoadModule, "prof", true)
-        went = ns.ProfOpenRecipe and ns.ProfOpenRecipe(id) and "recipe"
-    end
-    if went then
-        if bisPop then bisPop:Hide() end
-        return went
-    end
-    local e, was = { id = id }, bisPop and bisPop:IsShown()
-    local f = bisShow(ns.L("装备页 · ", "Item - ") .. curName(e), { e }, nil, ns.L("来源：", "Source: ") .. bisSrcText(how, s, info.sEn))
-    if not was then f:ClearAllPoints(); f:SetPoint("CENTER", gp.page, "CENTER", 0, 0) end
-    return "note"
-end
+-- 11-23 60 级 BiS「前5」小面板 + 装备页：11-25 搬进 GearInsight_Forever_Bis/BisTop.lua（加载钩子 bisLoad 在 ns.PlanBestGearItems 后面）
 
 -- 中间的角色模型：试穿推荐装备。⛔ 无限客户端不确定有 DressUpModel / TryOn → pcall，失败退回 PlayerModel 只显示角色
 local function buildModel(parent)
@@ -1686,6 +1680,8 @@ local function buildModel(parent)
     m:SetScript("OnLeave", function() GameTooltip:Hide() end)
     return m
 end
+
+ns.PlanBuildModel = buildModel   -- 11-25 _Bis 的 60 级纸娃娃也用这个模型（拖动转身）
 
 local function dressModel(bySlot)
     local m = gp.model
@@ -1984,8 +1980,8 @@ local function refreshFarm(lo, tgt)
         bar.level = ns.Button(bar, ns.L("按等级", "By level"), 64, 22, function() set("farmSort", "level") end)
         bar.level:SetPoint("LEFT", bar.count, "RIGHT", 4, 0)
         local tips = {
-            { bar.route, ns.L("升级路线", "Leveling route"), ns.L("等级范围里每一级「当时能拿到的最好」都列出来，带「用到几级」——一路升级一路换", "Every piece that's the best at some level in the range, with how long you'll use it") },
-            { bar.bis, ns.L("毕业装备（BiS）", "Best in slot"), ns.L("只看等级条右端那一级能拿到的最好装备（和「装备」页同一套）。先点「当前等级」再选这个 = 你现在这一级的 BiS", "Only the best gear for the top of the level range (same set as the Gear view). Click \"Current level\" first for your BiS right now") },
+            { bar.route, ns.L("升级路线", "Leveling route"), ns.L("每一级当时最好的都列出来，带「用到几级」", "The best at each level, with how long it lasts") },
+            { bar.bis, ns.L("毕业装备（BiS）", "Best in slot"), ns.L("只看等级条右端那一级的最好装备（同「装备」页）", "Best gear at the top of the range (same as Gear view)") },
             { bar.count, ns.L("排序", "Sort"), ns.L("推荐件数多的副本排在最上面，一趟拿得多", "Dungeons with the most picks on top") },
             { bar.level, ns.L("排序", "Sort"), ns.L("按副本需要的等级从低到高", "By dungeon level, low to high") },
         }
@@ -2360,8 +2356,7 @@ local function buildRangeBar(p, x, y, w)
     end)
     bar:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM"); GameTooltip:AddLine(ns.L("等级范围", "Level range"), 1, 0.82, 0)
-        GameTooltip:AddLine(ns.L("拖左边定最低等级，拖右边定最高等级；两个都拖 = 只看中间一段。比你现在低的等级也能看（补学漏掉的技能）。",
-            "Drag the left handle for the lowest level, the right one for the highest; drag both to see a middle band. Levels below yours are shown too (catch up on missed spells)."), 1, 1, 1, true)
+        GameTooltip:AddLine(ns.L("拖左右两端定最低 / 最高等级；低于你的等级也能看（补学漏掉的技能）", "Drag the ends to set the lowest / highest level; lower levels work too"), 1, 1, 1, true)
         GameTooltip:Show()
     end)
     bar:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -2485,6 +2480,7 @@ end
 -- 放在左栏「装备」大类第一个（UI.lua GROUPS grp_gear）。没有升级规划的等级范围条了 → 自己一行「目标等级」：
 --   默认跟着你当前等级走（db 里不存），点 -/+ 或快捷按钮才记一个固定等级；点「当前等级」恢复跟随。
 local function gearTarget()
+    if curLv() >= 60 then return 60 end   -- 11-26 自己 60 级：永远是 60 级 BiS 视图（目标等级一行已收起，早先存的低等级目标不再把页面拉回老视图）
     local v = ns.db and ns.db.ui and ns.db.ui.gearTgt
     return v and clampLv(v) or clampLv(curLv())
 end
@@ -2515,6 +2511,10 @@ local function refreshGearPage()
             gp.specBtn:Hide()
         end
     end
+    -- 11-25 60 级有 BisData：正式服样式纸娃娃（_Bis，带附魔 / 专精下拉）；渲染成功就不画老纸娃娃
+    --   11-26 自己 60 级：BiS 视图收起「目标等级」一行（gp.row，_Bis 的 Bis60Render 藏 / Bis60Hide 还原）
+    if ns.BisData and t >= (ns.BisData.lv or 60) and bisLoad() and ns.Bis60Render(gp, t) then return end
+    if ns.Bis60Hide then ns.Bis60Hide(gp) end
     refreshGear(t)   -- 到这一级能拿到的最好
 end
 ns.RefreshGearPage = refreshGearPage
@@ -2525,6 +2525,25 @@ local function setGearTarget(v)
     refreshGearPage()
 end
 ns.SetGearTarget = setGearTarget
+
+-- 天赋菜单（内核 ns.PopMenu，⛔ 不用 UIDropDownMenu）：「自动（按天赋）」+ 本职业每个天赋；选了清掉 60 级 BiS 页手选的专精（角标 / BiS 页跟着走）
+local function specMenu()
+    local SG, cls = ns.SpecGear, myClass()
+    local picked = SG.Picked(cls) or "auto"
+    local items = { { k = "auto", t = ns.L("自动（按天赋）", "Auto (by talents)") } }
+    for _, sp in ipairs(SG.Specs(cls)) do items[#items + 1] = { k = sp.k, t = ns.L(sp.zh, sp.en) } end
+    for _, it in ipairs(items) do
+        it.text = (picked == it.k and "|cff33ff99> |r" or "   ") .. it.t
+        it.fn = function()
+            SG.Set(cls, it.k)
+            local u = ns.db.ui
+            if u and u.bisWcl then u.bisWcl[cls] = nil end
+            if ns.BisCorner then pcall(ns.BisCorner.Update) end
+            refreshGearPage()
+        end
+    end
+    return ns.PopMenu(gp.specBtn, ns.L("按天赋挑装备", "Gear by spec"), items)
+end
 
 local function buildGearPage(p)
     gp.page = p
@@ -2539,13 +2558,13 @@ local function buildGearPage(p)
     gp.tgtTxt:SetPoint("LEFT", gp.minus, "RIGHT", 4, 0); gp.tgtTxt:SetWidth(30); gp.tgtTxt:SetJustifyH("CENTER")
     gp.plus = ns.Button(p, "+", 24, 22, function() setGearTarget(gearTarget() + 1) end)
     gp.plus:SetPoint("LEFT", gp.tgtTxt, "RIGHT", 4, 0)
-    gp.quick = {}
+    gp.quick, gp.row = {}, { lbl, gp.minus, gp.tgtTxt, gp.plus }
     local prev, first = gp.plus, true
     for _, q in ipairs({
-        { "now", ns.L("当前等级", "My level"), 70, function() return nil end, ns.L("看你现在这一级能穿的最好装备；之后升级会自动跟着变", "Best gear for your current level; follows you as you level") },
-        { "p5", ns.L("+5 级", "+5"), 52, function() return curLv() + 5 end, ns.L("看 5 级后能拿到的最好装备", "Best gear 5 levels from now") },
-        { "p10", ns.L("+10 级", "+10"), 56, function() return curLv() + 10 end, ns.L("看 10 级后能拿到的最好装备", "Best gear 10 levels from now") },
-        { "max", ns.L("60 级", "60"), 52, function() return 60 end, ns.L("看满级能拿到的最好装备", "Best gear at level 60") },
+        { "now", ns.L("当前等级", "My level"), 70, function() return nil end, ns.L("跟着你的等级走", "Follows your level") },
+        { "p5", ns.L("+5 级", "+5"), 52, function() return curLv() + 5 end, ns.L("5 级后的", "5 levels on") },
+        { "p10", ns.L("+10 级", "+10"), 56, function() return curLv() + 10 end, ns.L("10 级后的", "10 levels on") },
+        { "max", ns.L("60 级", "60"), 52, function() return 60 end, ns.L("满级的", "At 60") },
     }) do
         local b = ns.Button(p, q[2], q[3], 22, function() setGearTarget(q[4]()) end)
         b:SetPoint("LEFT", prev, "RIGHT", first and 14 or 4, 0); prev, first = b, false
@@ -2555,36 +2574,22 @@ local function buildGearPage(p)
         end)
         b:SetScript("OnLeave", function() GameTooltip:Hide() end)
         gp.quick[q[1]] = b
+        gp.row[#gp.row + 1] = b
     end
-    -- 10-18 按天赋挑：点一下换下一套（自动 → 各天赋 → 自动），按角色存
-    gp.specBtn = ns.Button(p, ns.L("天赋：自动", "Spec: auto"), 170, 22, function()
-        local SG, cls = ns.SpecGear, myClass()
-        local keys = { "auto" }
-        for _, sp in ipairs(SG.Specs(cls)) do keys[#keys + 1] = sp.k end
-        local cur = SG.Picked(cls) or "auto"
-        local nxt = keys[1]
-        for i, k in ipairs(keys) do if k == cur then nxt = keys[i % #keys + 1] end end
-        SG.Set(cls, nxt)
-        refreshGearPage()
-    end)
+    -- 10-18 按天赋挑，按角色存；11-26 用户「我点了不是弹出天赋选择？」：点了弹菜单（自动 + 本职业全部天赋），原来是点一下轮换下一套
+    gp.specBtn = ns.Button(p, ns.L("天赋：自动", "Spec: auto"), 170, 22, specMenu)
     gp.specBtn:SetPoint("TOPRIGHT", p, "TOPRIGHT", -12, -46)
     gp.specBtn:SetScript("OnEnter", function(self)
-        local SG, cls = ns.SpecGear, myClass()
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
         GameTooltip:AddLine(ns.L("按天赋挑装备", "Gear by spec"), 1, 0.82, 0)
-        GameTooltip:AddLine(ns.L("每个天赋看重的属性不同（野德要敏捷力量，奶德要治疗智力）。默认按你点数最多的那一系自动选，点这里可以手动换。",
-            "Each spec values different stats. By default the spec follows your most-invested talent tree; click to switch."), 1, 1, 1, true)
-        local auto = SG.AutoSpec(cls)
-        for _, sp in ipairs(SG.Specs(cls)) do
-            local mark = (sp.k == SG.Current(cls)) and "|cff33ff99> |r" or "   "
-            GameTooltip:AddLine(mark .. ns.L(sp.zh, sp.en) .. (sp.k == auto and ns.L("  |cff888888自动识别|r", "  |cff888888auto|r") or ""), 0.9, 0.9, 0.9)
-        end
+        GameTooltip:AddLine(ns.L("默认按点数最多的一系，点开可手动换", "Defaults to your main tree; click to pick"), 1, 1, 1, true)
         GameTooltip:Show()
     end)
     gp.specBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
     gp.hint = p:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     gp.hint:SetPoint("LEFT", prev, "RIGHT", 10, 0)
     gp.hint:SetPoint("RIGHT", gp.specBtn, "LEFT", -8, 0); gp.hint:SetJustifyH("LEFT"); gp.hint:SetWordWrap(false)
+    gp.row[#gp.row + 1] = gp.hint
     buildGearFrame(p, 4, -76, 646, 474 - 76 - 8)
 end
 
@@ -2594,11 +2599,23 @@ ns.RegisterPage({ key = "gear", order = 1.95, title = ns.L("推荐装备", "Gear
 -- 换装备 / 升级：纸娃娃上「已穿 / 可升级」角标和跟随等级要跟着变
 do
     local ev = CreateFrame("Frame")
-    for _, e in ipairs({ "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP" }) do
+    for _, e in ipairs({ "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP", "MODIFIER_STATE_CHANGED" }) do
         local valid = not (C_EventUtils and C_EventUtils.IsEventValid) or C_EventUtils.IsEventValid(e)
         if valid then pcall(ev.RegisterEvent, ev, e) end
     end
-    ev:SetScript("OnEvent", function()
+    ev:SetScript("OnEvent", function(_, e, k)
+        -- 11-26 用户「按住 Shift 看全部，按了没反应」：BiS 行只在生成提示时读 Shift → 指着不动按 / 松 Shift 重画（只管带 BiS 行的提示；同一个框省内存）
+        if e == "MODIFIER_STATE_CHANGED" then
+            local tt = GameTooltip
+            local id = (k or ""):find("SHIFT") and tt:IsShown() and tt.__gifBis
+            if id then
+                tt.__gifBis = nil
+                local o = tt:GetOwner()
+                local fn = o and o:GetScript("OnEnter")
+                if tt.RefreshData then pcall(tt.RefreshData, tt) elseif fn then pcall(fn, o) else pcall(tt.SetItemByID, tt, id) end
+            end
+            return
+        end
         if gp.page and gp.page:IsShown() then C_Timer.After(0.3, function() if gp.page:IsShown() then refreshGearPage() end end) end
     end)
 end

@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever mage food helper (loaded at login only when its options are on)
 ## Notes-zhCN: GearInsight 无限版的法师吃喝：野外弹框 / 交易道谢 / 总开关开着时登录加载，否则打开「法师吃喝」子页签时才加载；队友的灵魂石提醒也在这里（副本里组队时才加载）
 ## Author: GearInsight
-## Version: 1.4.20
+## Version: 1.6.3
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\inv_misc_map_01
@@ -14,7 +14,9 @@
 #   排在 MageWater.lua 后面，依赖信标的 ns.BuffAsk / ns.DungeonChat；术士角色文件开头就返回（什么都不建）
 
 # 11-21 要 BUFF 诊断（/gi buff 诊断）BuffAskDiag.lua 从信标 BuffAsk.lua 搬来（给上面灵魂石提醒的登录触发腾内存）：敲命令时才 ns.LoadModule("mage")
+# 11-27 BuffAskDiag.lua 再搬到 _GroupUI（法师吃喝加「要水出价」，本子插件内存到 300 KB 线；诊断只在敲命令时用，_GroupUI 有余量）
 MageWater.lua
 SoulstoneAsk.lua
-BuffAskDiag.lua
 AskTypo.lua
+# 11-25 队长视图「全队灵魂石」（HOLD）：队长 / 团长 / 助理（或设置「不是队长也显示」）在队里时由组队信标 BuffAsk.lua 触发加载；术士浮标显示着就贴在它下面
+SoulstoneParty.lua

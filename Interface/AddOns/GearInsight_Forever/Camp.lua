@@ -50,7 +50,7 @@ local function on(k) return CP.DB()[k] ~= false end
 function CP.Enabled() return on("on") end
 function CP.SetOn(v) CP.DB().on = v and true or false; if not v and CP.pop then CP.pop:Hide() end end
 -- 11-24 GI-347「改成按 ctrl+鼠标指向弹窗，不然主城门口一直弹很烦；满级角色能不能就别弹了」：
---   ctrl（nil = 默认开，false = 关）：只在按住 Ctrl 指帐篷时弹 —— 主城门口帐篷一片，路过就弹正是投诉点；第一次没按 Ctrl 路过帐篷时聊天框说一次怎么用
+--   ctrl（11-25 用户「按ctrl是配置项，不是都改」「默认还是直接光标移上去就是」：true = 只按 Ctrl 才弹；nil = 默认鼠标路过就弹）：原 nil = 默认开，只在按住 Ctrl 指帐篷时弹 —— 主城门口帐篷一片，路过就弹正是投诉点；第一次没按 Ctrl 路过帐篷时聊天框说一次怎么用
 --   maxLv（nil = 默认满级不弹，true = 满级也弹）：60 级拿不到经验，弹了没用
 --   设置页 camp.ctrl / camp.maxLv 直接读写这两个键（内核内存紧，不另包函数）
 CP.MAX_LV = 60
@@ -203,7 +203,7 @@ function CP.CanOffer(who)
     if not on("on") then return false, "off" end
     local d = CP.DB()
     if not d.maxLv and (tonumber(UnitLevel and UnitLevel("player")) or 0) >= CP.MAX_LV then return false end
-    if d.ctrl ~= false and not (CP.ctrlHeld or (IsControlKeyDown and IsControlKeyDown())) then return false, "ctrl" end
+    if d.ctrl == true and not (CP.ctrlHeld or (IsControlKeyDown and IsControlKeyDown())) then return false, "ctrl" end
     if InCombatLockdown and InCombatLockdown() then return false end
     if IsInInstance then local inst = IsInInstance(); if inst then return false end end
     if now() - (CP.asked[who] or -1e9) < CP.ASK_CD then return false, "asked" end
@@ -411,7 +411,7 @@ ev:SetScript("OnEvent", function(_, e, a1, a2, a3, a4)
     elseif e == "WHO_LIST_UPDATE" then if CP.pendingWho then pcall(CP.OnWho) end
     elseif e == "MODIFIER_STATE_CHANGED" then
         -- GI-347：已经指着帐篷再按下 Ctrl → 世界物体的提示框不会重画，这里重读一次（ReadTooltip 只认帐篷）
-        if a2 == 1 and (a1 == "LCTRL" or a1 == "RCTRL") and CP.DB().ctrl ~= false and GameTooltip and GameTooltip:IsShown() then CP.ctrlHeld = true; pcall(CP.ReadTooltip, GameTooltip); CP.ctrlHeld = nil end
+        if a2 == 1 and (a1 == "LCTRL" or a1 == "RCTRL") and CP.DB().ctrl == true and GameTooltip and GameTooltip:IsShown() then CP.ctrlHeld = true; pcall(CP.ReadTooltip, GameTooltip); CP.ctrlHeld = nil end
     elseif CP.OnRoster then pcall(CP.OnRoster) end
 end)
 

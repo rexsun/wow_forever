@@ -6,6 +6,29 @@
 --   是法师但总开关关着：法师那一半（自动回话 / 提醒条 / 一键放入）全挂在总开关上，登录不加载，打开「法师吃喝」子页签 / /gi 吃喝 时再加载。
 --   加载以后由 MageWater.lua 的 MW.SyncEvents 按同样的开关只注册用得上的那一半事件；开关一改（细项面板 / 招人页按钮 / 窗口与提醒）就调 ns.GroupSync 重算。
 local _, ns = ...; ns = _G.GearInsightForever or ns
+
+-- GI-371「弹窗太多了」：任意自动弹框点「今天不弹」= 今天所有自动弹框都不弹（账号级存档 ns.db.quietDay = 日期，明天自动恢复）
+--   ns.QuietToday() = 今天静音了没有；ns.QuietToday(true / false) = 静音 / 恢复（合成一个函数省内存）
+--   ⛔ 内核登录内存 / 「全加载比拆分前省」都没余量 → 函数放在登录就加载的组队信标里；信标没加载（设置里改成点了才加载）时
+--   ns.QuietToday 为 nil，各处一律照常弹（调用处都写 ns.QuietToday and ns.QuietToday()）
+function ns.QuietToday(set)
+    local d, t = ns.db, (date or os.date)("%Y-%m-%d")
+    if set == nil then return d ~= nil and d.quietDay == t end
+    if d then d.quietDay = set and t or nil end
+    if set then ns.Print(ns.L("今天所有弹框都不再弹，明天自动恢复；想现在恢复：设置→窗口与提醒", "All pop-ups muted for today (back tomorrow). Undo: Settings > Windows & alerts")) end
+end
+-- 弹框上的「今天不弹」按钮（只建一次）：hide = 怎么收（不给 = f:Hide()）；... = SetPoint 参数
+function ns.QuietBtn(f, hide, ...)
+    local b = rawget(f, "quiet") or ns.Button(f, ns.L("今天不弹", "Not today"), 70, 22, function() ns.QuietToday(true); if hide then hide() else f:Hide() end end)
+    b:ClearAllPoints(); b:SetPoint(...)
+    f.quiet = b
+    return b
+end
+ns.RegisterWindow({ key = "quietToday", order = 1, title = function() return ns.L("所有自动弹框", "All pop-ups") end,
+    state = function() return ns.QuietToday() and ns.L("今天已静音所有弹框（明天自动恢复）", "Muted for today") or ns.L("照常弹出", "On") end,
+    actions = function() local q = ns.QuietToday(); return { { text = q and ns.L("恢复", "Restore") or ns.L("今天不弹", "Not today"), fn = function() ns.QuietToday(not q) end } } end })
+-- 主插件里的自动弹框（被杀 / 击杀 / 升级播报 / 天赋、换层求助、密语要水）在各自文件里直接查 ns.QuietToday
+
 local QM, DC = ns.QM, ns.DungeonChat
 if not (QM and DC) then return end
 

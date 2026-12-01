@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever group window (loads when you open the Group tab)
 ## Notes-zhCN: GearInsight 无限版的组队窗口（任务组队列表 / 副本组队）：点右侧「组队」页签时才加载
 ## Author: GearInsight
-## Version: 1.4.20
+## Version: 1.6.3
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\inv_misc_map_01
@@ -17,4 +17,7 @@ QuestMatesUI.lua
 DungeonChat.lua
 # 11-15 招人读取集合石散人（HOLD）：排在 DungeonChat.lua 后面（要 ns.DungeonChat 的面板函数）
 LfgSolo.lua
-# 11-14 BIS 撞装「队伍装备」子页签（HOLD）
+# 11-28 1.6.2 求组页并进集合石队伍 LfgListScan.lua 搬进按需子插件 GearInsight_Forever_LfgScan（入口 LfgScanEntry.lua 在 _GroupRec）
+# 11-27 要 BUFF 诊断 / 示例框（/gi buff 诊断 · test）BuffAskDiag.lua 从 _GroupMage 搬来（那边加「要水出价」到 300 KB 线）：信标 BuffAsk.lua 敲命令时 ns.LoadModule("groupui") 再调 BA.Diag / BA.Test
+BuffAskDiag.lua
+# 11-28 副本配置助手入口 RcEntry.lua：1.6.2 搬到 _GroupRec（_GroupUI 620 KB 线放不下）

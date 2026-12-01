@@ -87,7 +87,7 @@ test("the shipped policy has no errors", function()
   local w = Stubs.Fresh(ADDON_ROOT, {})
   local problems = w.ns.ValidatePolicy(w.ns.policy, w.ns.adapters)
   eq(#problems, 0, "policy problems: " .. table.concat(problems, "; "))
-  eq(#w.ns.policy, 70, "rule count")
+  eq(#w.ns.policy, 72, "rule count")
 end)
 
 test("ValidatePolicy reports bad rules", function()
@@ -162,7 +162,7 @@ test("current YUI and EllesmereUI policy has enforceable rules", function()
   for _, id in ipairs({ "yui.nameplateoutline", "yui.friendlynameplates", "eui.classpower",
     "yui.playerhealth", "yui.playercast", "eui.nameplatepower",
     "gi.friendlynameplates", "gi.combathud", "gi.resources", "gi.levelingstats", "gi.actionbaredits",
-    "yui.chatkeywordfilter", "gi.guildchatlevel" }) do
+    "yui.chatkeywordfilter" }) do
     ok(ids[id], id)
   end
 end)

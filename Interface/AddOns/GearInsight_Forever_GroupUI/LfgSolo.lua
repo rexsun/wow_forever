@@ -74,6 +74,8 @@ local function str(v)
 end
 local function truthy(v) v = clean(v); return v == true or v == 1 end
 local function say(msg) if msg and ns.Print then ns.Print(msg) end end
+-- 11-28 求组页集合石（LfgListScan.lua，HOLD）共用这几个小工具和活动表，不另抄一份
+S._api = { fn = fn, tcall = tcall, num = num, str = str, ACT2DG = ACT2DG }
 
 -- 探针：读不到 / 被拦都记进存档（不弹错），/gi lfgsolo 和 /gi lfgprobe ⑧ 带出来
 local function probe(k, v)
@@ -339,6 +341,7 @@ end
 
 -- 「私聊」：第一次 = 发招呼（招人话术 + 必要时反问，带前缀规则）；招呼过 = 打开对他的私聊输入框
 function S.GreetText(p)
+    if DC.InviteAskText then return DC.InviteAskText() end   -- 11-28 用户：私聊 = 问来不 + 目前队伍情况
     local base = DC.RecText and DC.RecText() or ""
     local ask = DC.AskText and DC.AskText(p)
     if ask and not DC.IsAutoText(base) then base = base .. " " .. ask end   -- 招人话术里已有「M我…」/ 11-19 英文 whisper me your…（话术本身走对外说话语言）
@@ -382,7 +385,7 @@ function S.Decorate(row, p)
     end
     if p.lfgOnly then
         tip[#tip + 1] = S.GRAY .. (S.Greeted(p.author) and L("「私聊」= 打开对他的私聊输入框（已招呼过）", "Whisper opens a whisper to them (already greeted)")
-            or L("「私聊」= 密他一句招人话术（带标识规则同喊话）；之后再点打开私聊输入框", "Whisper sends your recruit line once; later clicks open a whisper")) .. "|r"
+            or L("「私聊」= 密他一句组队话术（带标识规则同喊话）；之后再点打开私聊输入框", "Whisper sends your recruit line once; later clicks open a whisper")) .. "|r"
         row.w:SetScript("OnClick", function() S.Greet(p); DC.Render() end)
     end
     if last then tip[#tip + 1] = last end
@@ -552,7 +555,18 @@ end
 -- ---------- 招人页上的开关（DungeonChat renderRecruit 调；R = 招人页）----------
 local function sel(b, on) if ns.SegSelect and rawget(b, "_segFs") then ns.SegSelect(b, on) end end
 local EMPTY_HINT = { "；集合石里单人求组、合你设置的散人也会列在这里，开头标灰色「[集合石]」", "; solo Group Finder listings that fit show here too, tagged [LFG]" }
-function S.EmptyHint() return S.On() and L(EMPTY_HINT[1], EMPTY_HINT[2]) or "" end
+-- 11-25 用户「为啥没有立刻扫描集合石的单人申请」：空着时把上次搜的结果（几条 / 几个合设置 / 筛掉几个 / 被拦）直接写在列表里，不用去指按钮
+function S.EmptyHint()
+    if not S.On() then return "" end
+    local ok, note = pcall(S.Note)
+    return L(EMPTY_HINT[1], EMPTY_HINT[2]) .. ((ok and type(note) == "string" and note ~= "") and ("\n|cff909090" .. L("集合石：", "Group Finder: ") .. note .. "|r") or "")
+end
+-- 点「招人」页签 / 点喊话 = 玩家点击 → 顺手立刻搜一次（以前打开页面靠计时器搜：要等、还可能被游戏拦）
+function S.Kick() if S.On() then pcall(S.Search, true) end end
+if type(DC.Shout) == "function" then
+    local shout = DC.Shout
+    DC.Shout = function(...) local a, b = shout(...); S.Kick(); return a, b end
+end
 function S.Place(R)
     local LR = rawget(R, "lower") or R
     local tg = rawget(R, "lfgSoloBtn")
@@ -566,7 +580,7 @@ function S.Place(R)
         tg:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
             GameTooltip:AddLine(L("读取集合石散人", "Read Group Finder solos"), 1, 0.82, 0)
-            GameTooltip:AddLine(L("开着时，招人页每 45 秒搜一次集合石（按 I 的寻求组队），把单人挂单求组、挂了这个副本的人列进下面「来密我的人」，开头标灰色「[集合石]」；按上面的等级范围、需要的职责、职业「不要」筛。同一个人密过你又挂了集合石，合成一行。",
+            GameTooltip:AddLine(L("开着时，组队页每 45 秒搜一次集合石（按 I 的寻求组队），把单人挂单求组、挂了这个副本的人列进下面「来密我的人」，开头标灰色「[集合石]」；按上面的等级范围、需要的职责、职业「不要」筛。同一个人密过你又挂了集合石，合成一行。",
                 "When on, searches Group Finder every 45s and lists solo players listed for this dungeon below, tagged [LFG], filtered by your level range, needed roles and unwanted classes."), 1, 1, 1, true)
             GameTooltip:AddLine(S.Note(), 0.6, 0.6, 0.6, true)
             GameTooltip:Show()

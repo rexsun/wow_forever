@@ -369,18 +369,23 @@ function S.Solve(prof, s0, s1, price, opts)
         if not any or sameTable(nb, budget) then break end
         budget = nb
     end
-    local out, gap = {}, nil
+    -- 11-27 GI-373 口径：一段做 c = ceil(期望次数) 次，材料 = 单次用量 × c、估价 = 单次估价 × c；
+    --   合计按逐段整数次数重新算账（和 Python 同步）。选路线仍按期望次数（小数）
+    local out, gap, ints = {}, nil, {}
     for _, st in ipairs(best[1]) do
         if st.gap then
             gap = st.f
         else
             local r, x = st.rec, st.x
+            local c = ceilq(x)
             local m = {}
-            for i, mt in ipairs(r.mats) do m[i] = { mt[1], ceilq(mt[2] * x) } end
-            out[#out + 1] = { f = st.f, t = st.t, sp = r.spell, c = ceilq(x), x = x, m = m, cost = ucost[r.spell] * x, rec = r }
+            for i, mt in ipairs(r.mats) do m[i] = { mt[1], mt[2] * c } end
+            ints[#ints + 1] = { rec = r, x = c }
+            out[#out + 1] = { f = st.f, t = st.t, sp = r.spell, c = c, x = x, m = m, cost = ucost[r.spell] * c, rec = r }
         end
     end
-    return { steps = out, gap = gap, total = totalOf(best[2]), round = best[3], acc = best[2] }
+    local acc = S.Account(ints, val, mode, makers, opts.have)
+    return { steps = out, gap = gap, total = totalOf(acc), round = best[3], acc = acc }
 end
 
 -- 给一条现成路线按同一口径算账。segs = { { f, t, 法术 } }；from = 从哪一点起算（已经练过的部分不算）
@@ -405,7 +410,8 @@ function S.RouteCost(prof, segs, price, opts)
                 if p <= 0 then x = nil break end
                 x = x + 1 / p
             end
-            if x then steps[#steps + 1] = { f = f, t = sg[2], sp = sg[3], rec = r, x = x } end
+            -- 11-27 GI-373：和 Solve 同口径，x 取整数次数（ceil(期望次数)）算账
+            if x then steps[#steps + 1] = { f = f, t = sg[2], sp = sg[3], rec = r, x = ceilq(x) } end
         end
     end
     local acc = S.Account(steps, val, mode, makers, opts.have)

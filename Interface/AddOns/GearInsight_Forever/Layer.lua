@@ -56,6 +56,8 @@ function LY.InGIGuild()
     if not ok or type(name) ~= "string" or name == "" or (ns.Secret and ns.Secret(name)) then return nil end
     return name:lower() == LY.GI_GUILD
 end
+-- 11-27 GI-370：是不是网易 DD 包（toc ## X-GIF-Channel: dd，gi_forever_pack.dd_variant 加；同 VerNotice.lua）。文件加载时读一次，读不到 = 常规包
+local dd = select(2, pcall((C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata, "GearInsight_Forever", "X-GIF-Channel")) == "dd"
 function LY.DB()
     ns.db.layer = ns.db.layer or {}
     local d = ns.db.layer
@@ -67,6 +69,9 @@ function LY.DB()
     -- 11-06 用户「我的目的是给练级过程中的会员用的，互相互助切位面」+「设置都可以关闭，默认打开」：
     --   帮手默认开；旧存档里自动写进去的 false 一次性改成 true（helperV=2 记已迁，之后玩家自己关的不再动）
     if d.helperV ~= 2 then d.helper = true; d.helperV = 2 end
+    -- 11-28 用户截图冬泉谷「同图插件用户 0 人」（同图 2 个会员也不在公共频道）+「三条都先改了」：1.6.1 及以前频道被动退掉（YOU_LEFT）就把 pub 永久写成 false、
+    --   没提示 → 很多人公共频道早被悄悄关了。存档里的 false 分不出是自己关的还是被误关的 → 一次性改回 true（pubV=2 记已迁），之后 /gi layer pub off / 设置里关的不再动
+    if d.pubV ~= 2 then d.pub = true; d.pubV = 2 end
     -- 11-06 照 Guild Master Forever（无限外服公会插件，MIT）的真机做法：会员求助自动拉、到了新层自动退队（都能关，默认开）
     --   autoHelp（公会会员求助：我没在队伍里就直接邀请，不弹框；路人求助照旧弹框）/ autoLeave（求助换层：进队、看到层变了就自动退队）同上，不给默认值
     -- 11-13 老存档迁移（askV=1 记已迁，只跑一次）：1.1.1 及以前 DB() 一打开就把默认值 true 写进存档，没有「玩家改过」的记号，
@@ -88,6 +93,11 @@ function LY.DB()
             elseif not inGI and d.giAuto[k] and d[k] == true then d[k] = nil; d.giAuto[k] = nil end
         end
     end
+    -- 11-27 GI-370 用户「换位面没得人拉」→「换层求助自动拉 CF / 盒子包默认开，网易 DD 包不动」：常规包 autoHelp 还没表过态（nil）= 按开，
+    --   照上面公会自动开的做法写 true + giAuto 记「默认开的」（玩家自己点过开 / 关会清掉记号，之后不动）；路人求助也直接拉（见 LayerHop.lua LY.handlers.R）。
+    --   DD 包（toc ## X-GIF-Channel: dd）不走这条：nil 照旧第一次碰到问一次；万一存档从常规包带过来，上面「不在 GI 公会」那条会把默认开的退回 nil
+    --   （内核内存没余量：不加「有效值」函数，全部判断点照旧认 autoHelp == true，只多这一行）
+    if not dd and d.autoHelp == nil then d.autoHelp = true; d.giAuto.autoHelp = true end
     d.order = type(d.order) == "table" and d.order or {}   -- [地图] = { zoneUID, … }：这张图见过的层码（「你来过」）
     d.orderT = type(d.orderT) == "table" and d.orderT or {}   -- 11-19 [地图] = { [zoneUID] = 最近见到的 time() }：老存档里没时间的层码当已过期，不参与编号
     d.xmap = type(d.xmap) == "table" and d.xmap or {}      -- 11-06 跨地图对照表：["m:z_m:z"] = { s = { [来源] = 时间 }, t = 最近时间 }
@@ -193,7 +203,7 @@ function LY.Feed(guid, map, name)
     local expect = LY.ExpectZ and LY.ExpectZ(map)
     local p = LY.pend
     if not p or p.z ~= g.zuid then p = { z = g.zuid, npcs = {} }; LY.pend = p end
-    p.npcs[key] = true
+    p.npcs[key], p.at = true, now()   -- 11-24 at：最近一次读到这层（LayerHop 判「新层稳住 SETTLE 秒、期间没再读到原层」）
     -- 11-06 用户「切过来，看到位面换了，但是这里没有展示」：进 / 退队后层随时会被传走，这 90 秒里见到 1 只新层的怪就换（LY.fastUntil）
     -- 11-20 用户录像「狂刷」：放宽期里新层旧层的怪混着出现，见 1 只就换 → 来回换十几次。
     --   放宽只给一次（换过一次就收回）；换回 BOUNCE 秒内刚离开的层也不走放宽，照平时门槛（2 只 + 原层 6 秒没见到）
@@ -282,9 +292,12 @@ function LY.LayerNo(map, z)
     local l = LY.Label(map, z)
     return tonumber(l:match("^L(%d+)$"))
 end
+-- 11-24 用户「不切位面的时候，层数为啥老自己变动」：「第 N 层」是名次（别人的层码出现 / 过期就跳）→ 层码为主（不换层永不变、会员之间一致），名次放后面
+-- 11-29 用户截图荆棘谷「层码 0005（第 1 层）· 4639（第 3 层）· 1210（第 7 层）」「展示是不是有问题」→ 选「去掉名次只留层码」：
+--   名次按完整 zoneUID 排、层码只是末 4 位 → 1210 排在 4639 后面；还算上没列出来的层 → 跳号。界面上只写层码（LY.LayerNo 留给内部排序 / 配色）
 function LY.LayerName(map, z)
-    local n = LY.LayerNo(map, z)
-    return n and string.format(L("第 %d 层", "layer %d"), n) or L("某一层", "a layer")
+    if not z then return L("某一层", "a layer") end
+    return L("层码 ", "code ") .. LY.Tail(z)
 end
 -- 地图中文名（读不到给编号）
 function LY.MapName(map)
@@ -525,17 +538,7 @@ function LY.ReadAll()
     return changed
 end
 
--- 11-12 读不到任何怪时，按队长（进队就到他那层，暴雪机制）心跳里报的层认我的层：标 inferred，之后亲眼读到别的层照常改过来
-function LY.Adopt(map, z, why)
-    if not map or not z or secret(z) then return false end
-    local old = (LY.cur.map == map) and LY.cur.z or nil
-    if old == z then return false end
-    LY.cur = { map = map, z = z, conf = 2, npcs = {}, seenAt = now(), inferred = why or true }
-    LY.pend = nil
-    LY.Remember(map, z)
-    fire(old, z, map)
-    return true
-end
+-- LY.Adopt（按队长报的层认我的层）11-23 起没人调了，11-24 删掉省内核
 
 function LY.ScanPlates()
     if not (C_NamePlate and C_NamePlate.GetNamePlates) then return 0 end
@@ -572,7 +575,7 @@ end
 -- ⛔ 11-16 GI-286「聊天频道加入太多就爆掉了」：游戏最多 10 个自定义频道，插件再占一个，玩家自己的频道就加不进去 →
 --   ① 加之前数一下：已经占了 CHAN_LIMIT 个（默认 8，给玩家留 2 个空位）就不加，聊天框说一次；
 --   ② 万一还是撞上「频道太多」（系统消息 ERR_TOO_MANY_CHAT_CHANNELS）→ 马上退掉插件的频道腾位置，CHAN_FULL_CD 秒内不再加
-LY.CHAN_LIMIT, LY.CHAN_FULL_CD = 8, 600
+LY.CHAN_LIMIT, LY.CHAN_FULL_CD = 18, 600   -- 11-28 8 → 18（见 LY.ChanRoom 上方）
 -- 已加入的频道名（GI-287 也拿来找插件自己的频道）
 local function chanList()
     local out = {}
@@ -596,10 +599,14 @@ function LY.ChanCount() return #chanList() end
 function LY.ChanUsed(keep)
     local n = 0
     for _, nm in ipairs(chanList()) do
-        if not LY.IsOurChannel(nm) or (keep and nm == keep) then n = n + 1 end
+        if not LY.IsOurChannel(nm) or not chanIndex(nm) or (keep and nm == keep) then n = n + 1 end   -- 11-28 GI-376：停用的旧 GIFM（GetChannelName 给 0）退不掉、照占客户端 20 格 → 照算
     end
     return n
 end
+-- 11-28 用户冬泉谷「同图插件用户 0 人」→「能不能刚到哪个地图就加入这个，如果满了，就退掉最老的那个」：
+--   原来玩家自己的频道（连综合 / 交易 / 本地防务 / 寻求组队这些系统频道一起算）到 CHAN_LIMIT = 8 个就不加 → 开着大脚世界频道等的玩家几乎永远进不了公共频道。
+--   客户端上限是 20 个（系统提示「你最多同时进入20个频道」）→ 玩家自己的频道 ≤ CHAN_LIMIT（18）就加，给玩家留 1 格；
+--   插件自己的旧频道（旧图 GIFM / 备用名）不算占位：SyncPub 加之前先把它们全退掉（= 满了退最老的，一换一）。⛔ 玩家自己的频道一个都不碰
 function LY.ChanRoom()
     if LY.chanFullAt and now() - LY.chanFullAt < LY.CHAN_FULL_CD then return false, "full" end
     local n = LY.ChanUsed(LY.GatherChannel and LY.GatherChannel())
@@ -614,7 +621,7 @@ local function joinChannel(name)
     if not room then
         if not LY.chanNoted then
             LY.chanNoted = true
-            ns.Print(string.format(L("聊天频道快满了（%s/10）：GI 位面频道这次不加（位面照样走公会）", "Chat channels nearly full (%s/10): GI layer channel not joined"), tostring(n == "full" and 10 or n)))
+            ns.Print(string.format(L("聊天频道快满了（%s/20）：GI 位面频道这次不加（位面照样走公会）", "Channels full (%s/20)"), tostring(n == "full" and 20 or n)))
         end
         return false
     end
@@ -636,6 +643,7 @@ LY.pubJoined = nil
 --   ⛔ 内核内存：LY 表再加字段会触发整表扩容（实测 +5 KB）→ 换备用的时间记在 pubAlt[-地图]、公共频道心跳计数记在 pubAlt.rx（_LayerUI /gi layer pub 读）
 LY.pubAlt = {}
 local ALT_BACK = 600
+local pubPaused   -- 11-28：频道被退掉（不是插件退的）= 这次登录不再自动加入；不写存档（原来写 pub=false = 永久关）。⛔ 局部变量，不给 LY 加字段
 function LY.PubChannel()
     local m = myMap()
     if type(m) ~= "number" then return nil end
@@ -643,21 +651,24 @@ function LY.PubChannel()
     return "GIFM" .. m .. (LY.pubAlt[m] and ("x" .. LY.pubAlt[m]) or "")
 end
 local leftAt = {}   -- GI-287：插件自己退的频道 → 时间（YOU_LEFT 回来时分清是不是玩家手动退的）
-local function leave(name)
-    if name and LeaveChannelByName and chanIndex(name) then leftAt[name] = now(); pcall(LeaveChannelByName, name) end
+-- 11-26 探针：GetChannelList 里挂着 6 个停用的旧图 GIFM（1453/1429/1447/1434/1452/1433，disabled=true、GetChannelName 给 0），
+--   原来只退 GetChannelName 有编号的 → 这些永远退不掉、跨登录一直占着格子（客户端频道格 MaxChatChannels=20）。
+--   any = 列表里看到的插件频道不管有没有编号都退；同一个名字 10 分钟最多退一次（退不掉也不刷）
+local function leave(name, any)
+    if name and LeaveChannelByName and (chanIndex(name) or any and now() - (leftAt[name] or -999) > 600) then leftAt[name] = now(); pcall(LeaveChannelByName, name); return true end
 end
 -- 让「我在的公共频道」= 这张图的频道。返回 true = 现在已经在这张图的频道里
 -- ⛔ GI-287「自动加入频道 关闭后 也无法删除」：原来只退内存里记的 pubJoined，/reload 后它是空的 → 关掉不退、换图旧图频道也留着；
 --   现在按名字找全插件自己的频道（GIFM<图> / GIForeverLY / 不在用的 GIFL 口令频道）都退，玩家自己的频道不碰；位面识别关了也不加
 function LY.SyncPub()
     local d = LY.DB()
-    local want = (d.on and d.pub and not inInstance()) and LY.PubChannel() or nil
+    local want = (d.on and d.pub and not pubPaused and not inInstance()) and LY.PubChannel() or nil
     local g = LY.GatherChannel()
     for _, nm in ipairs(chanList()) do
-        if nm ~= want and nm ~= g and LY.IsOurChannel(nm) then leave(nm) end
+        if nm ~= want and nm ~= g and LY.IsOurChannel(nm) then leave(nm, true) end
     end
     leave(PUB)   -- 旧的全服频道
-    if LY.pubJoined and LY.pubJoined ~= want then leave(LY.pubJoined); LY.pubJoined = nil end
+    if LY.pubJoined and LY.pubJoined ~= want then LY.pubAlt[LY.pubJoined] = nil; leave(LY.pubJoined); LY.pubJoined = nil end   -- 11-29 顺手清回声计时：回到这个频道时别拿旧时间立刻判 NOECHO
     if not want then return false end
     if joinChannel(want) then
         if LY.pubJoined ~= want then LY.Log("频道 已加入 " .. want) end
@@ -666,6 +677,7 @@ function LY.SyncPub()
     return false
 end
 function LY.SetPub(v)
+    pubPaused = nil
     LY.DB().pub = v and true or false
     LY.SyncPub()
     if v then LY.Beat(true) end
@@ -677,14 +689,14 @@ function LY.GatherChannel() return LY.gather and ("GIFL" .. LY.gather) or nil en
 function LY.OnTooMany(msg)
     local err = _G.ERR_TOO_MANY_CHAT_CHANNELS
     if type(msg) ~= "string" or ns.Secret(msg) or type(err) ~= "string" or msg ~= err then return false end
-    LY.chanFullAt = now()
-    local left = false
-    for _, nm in ipairs({ LY.pubJoined, LY.GatherChannel() }) do
-        if nm and chanIndex(nm) then leave(nm); left = true end
-    end
+    LY.chanFullAt = now()   -- 11-28 GI-376：退了旧频道也进冷却（原来退一个就回 true、不冷却 → 每次心跳再加再报错 = 刷屏）
+    -- 11-26 先退列表里残留的插件旧频道（停用的旧图 GIFM / 备用名 x1..x3）腾格子，不进 10 分钟冷却，下次心跳再进本图的；没有可退的才照旧
+    for _, nm in ipairs(chanList()) do if nm ~= LY.pubJoined and LY.IsOurChannel(nm) and leave(nm, true) then LY.Log("频道太多 退旧频道"); return true end end
+    local left = leave(LY.pubJoined)
+    left = leave(LY.GatherChannel()) or left
     LY.pubJoined = nil
     if left then
-        ns.Print(L("聊天频道满了：已退出 GI 位面频道腾位置，10 分钟内不再自动加", "Channel limit: left the GI layer channel (no rejoin for 10 min)"))
+        ns.Print(L("聊天频道满了：已退出 GI 位面频道腾位置，10 分钟内不再自动加", "Channel limit: left GI channel"))
     end
     return left
 end
@@ -693,8 +705,25 @@ function LY.PubMsg(on)
     return on and L("已打开公共频道（每张图一个）：同图其他公会的插件用户也能互相看到层、互相拉", "Public channel on (one per map)")
         or L("已退出公共频道：位面只和公会会员互通（" .. (ns.SlashHint or "/gi") .. " layer pub on 重新加入）", "Public channel off (guild only)")
 end
+-- 11-29 用户截图海加尔山「已加入（7 号）」却「同图其他玩家 0 人」：探针（暴风城 GIFM1453，40 分钟）频道列表里有编号、GetChannelList 标 disabled，
+--   每条发送都返回 7（InvalidChannel）、自己回声 0、别人 0；重登时收到 NOT_ALLOWED_IN_CHANNEL。原来只认「有编号 = 在频道里」→ 不重进、不换备用名
+--   （回声看门狗只在返回 0 时才计时），整次登录在这张图又聋又哑。→ 发送返回 7 / 收到 NOT_ALLOWED：先退掉 5 秒后重进；
+--   重进 30 秒后还是这样 → 照密码错误换备用名（标记记在 pubAlt[频道名 .. "!"]，发成功就清：不给 LY 加字段）
 function LY.OnNotice(kind, chan)
-    if (kind == "WRONG_PASSWORD" or kind == "BANNED") and LY.IsOurChannel(chan) then
+    if (kind == "INVALID" or kind == "NOT_ALLOWED_IN_CHANNEL") and LY.IsOurChannel(chan) then
+        local a, base = LY.pubAlt, chan:gsub("^%d+%.%s*", "")
+        if base ~= LY.PubChannel() then return true end
+        local k = base .. "!"
+        if not a[k] then
+            a[k] = now(); leave(base); LY.pubJoined = nil
+            LY.Log("频道 " .. kind .. " 重进 " .. base)
+            if C_Timer and C_Timer.After then C_Timer.After(5, LY.SyncPub) end
+            return true
+        end
+        if now() - a[k] < 30 then return true end
+        a[k], kind = nil, "NOECHO"
+    end
+    if (kind == "WRONG_PASSWORD" or kind == "BANNED" or kind == "NOECHO") and LY.IsOurChannel(chan) then   -- NOECHO：rawSend 发了 150 秒没收到自己的回声
         local m, a = myMap(), LY.pubAlt
         if m and chan:gsub("^%d+%.%s*", ""):upper() == LY.PubChannel():upper() and (a[m] or 0) < 3 then
             a[m], a[-m] = (a[m] or 0) + 1, now()
@@ -708,9 +737,9 @@ function LY.OnNotice(kind, chan)
     if now() - (leftAt[base] or -99) < 15 then return false end
     if base == LY.GatherChannel() then LY.SetGather(nil); ns.Print(L("已退出集合频道", "Left gather channel")); return true end
     if LY.pubJoined == base then LY.pubJoined = nil end
-    if not LY.DB().pub then return false end
-    LY.DB().pub = false; LY.dirty = true
-    ns.Print(LY.PubMsg(false))
+    if not LY.DB().pub or pubPaused then return false end
+    pubPaused = true; LY.dirty = true
+    ns.Print(L("已退出公共频道，这次登录不再自动加入（一直关：/gi layer pub off）", "Left public channel (/gi layer pub off)"))
     return true
 end
 
@@ -751,7 +780,7 @@ local function rawSend(dist, msg)
         if not (IsInGuild and IsInGuild()) then return true end   -- 没公会：丢掉，不重试
         ok, res = pcall(fn, PREFIX, msg, "GUILD")
     elseif dist == "GATHER" or dist == "PUB" then
-        if dist == "PUB" and not (LY.DB().pub and LY.DB().on) then return true end   -- GI-201：公共频道关了 → 丢掉，不加频道
+        if dist == "PUB" and not (LY.DB().pub and LY.DB().on and not pubPaused) then return true end   -- GI-201：公共频道关了 → 丢掉，不加频道
         local name = (dist == "PUB") and LY.PubChannel() or LY.GatherChannel()
         if not name then return true end
         if dist == "PUB" and inInstance() then return true end
@@ -760,6 +789,16 @@ local function rawSend(dist, msg)
             if not LY.SyncPub() then return false end
         elseif not joinChannel(name) then return false end
         ok, res = pcall(fn, PREFIX, msg, "CHANNEL", chanIndex(name))
+        -- 11-26「海加尔山公共频道没人」：频道被主人设成禁言（/moderate）或我被禁言时，服务器静默丢掉插件消息、发送照样返回 0，
+        --   也没有密码 / 拉黑那种提示。自己发到频道的插件消息自己也收得到（11-26 探针：奥特兰克 GIFM1416 回声 8 次）→
+        --   发成功后 150 秒都没收到自己的回声 = 这个频道发不出去，照 WRONG_PASSWORD 换备用名（等回声的时间记在 pubAlt[频道名]：不给 LY 加字段）
+        local a = LY.pubAlt
+        if dist == "PUB" and ok then a.res = res end   -- 11-29 /gi layer pub 诊断：最近一次发送结果
+        if dist == "PUB" and ok and res == 7 then LY.OnNotice("INVALID", name)
+        elseif dist == "PUB" and ok and (res == nil or res == true or res == 0) then
+            a[name .. "!"] = nil
+            if not a[name] then a[name] = now() elseif now() - a[name] > 150 then a[name] = nil; LY.OnNotice("NOECHO", name) end
+        end
     elseif dist:sub(1, 8) == "WHISPER:" then
         ok, res = pcall(fn, PREFIX, msg, "WHISPER", dist:sub(9))
     else
@@ -854,7 +893,7 @@ end
 function LY.Handle(msg, sender, via)
     local s = short(sender)
     if not s or secret(s) then return end
-    if LY.IsMe(s) then return end
+    if LY.IsMe(s) then if via == "pub" then LY.pubAlt[LY.pubJoined or 0] = nil end return end
     local t = LY.Decode(msg)
     if not t then return end
     if t.kind == "H" then
@@ -1143,6 +1182,23 @@ function LY.Stat(k, n)
     if ns.Obs then (ns.db.obs or {})["lh\1" .. td .. "\1" .. (b.x or "")] = nil; ns.Obs.Add("lh", td, s); b.x = s end
 end
 
+-- 11-24 位面悬浮小球（_LayerUI 的 LayerOrb.lua，HOLD 时包里没有 → 这里都不动）：位面识别开着、球设成显示 → 进图 3 秒后加载 _LayerUI（下面 PLAYER_ENTERING_WORLD）。
+--   11-24 用户拍板（1.5.0）：小球默认不显示：没打开过的登录不加载 _LayerUI；「显示」= 存档 orb.show 为真，或拖过位置（orb.pos）且没隐藏（老存档：之前就在用的号照常显示）。
+--   打开途径：位面页勾「屏幕上显示位面小球」/ 窗口与提醒「位面小球 → 显示」/ /gi layer orb show（LayerOrb.lua O.Shown / O.SetHide）
+--   「窗口与提醒」一行登记在内核（球隐藏时子插件没加载也找得回），名字 / 状态 / 按钮第一次被读时才加载 _LayerUI 去取（LayerOrb.lua 的 O.Win）
+--   ⛔ 内核内存：不给 LY 加字段；函数越少越好（每个函数原型都常驻）
+local function orbLoad(force)
+    local m, o = ns._ModFiles and ns._ModFiles.layerui, LY.DB().orb
+    if not (m and m["LayerOrb.lua"]) then return false end   -- 包里没有（HOLD）：不加载
+    if not ns.LayerOrb and (force or LY.DB().on and not (o and o.hide)) then pcall((C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn, "GearInsight_Forever_LayerUI") end
+    return ns.LayerOrb
+end
+if ns.RegisterWindow then ns.RegisterWindow(setmetatable({ key = "layerOrb", order = 74 }, { __index = function(_, k)
+    local O = orbLoad(true)
+    if O then return O.Win[k] end
+    if k == "avail" then return orbLoad end   -- 包里没有 / 加载不上：avail 返回假，这一行不出
+end })) end
+
 -- ---------- 事件 ----------
 local ev = CreateFrame("Frame")
 LY._ev = ev
@@ -1174,12 +1230,14 @@ ev:SetScript("OnEvent", function(_, e, a1, a2, a3, a4, a5, a6, a7, a8)
         if via then pcall(LY.Handle, a2, a4, via) end
     elseif e == "CHAT_MSG_SYSTEM" then pcall(LY.OnTooMany, a1)
     elseif e == "CHAT_MSG_CHANNEL_NOTICE" then pcall(LY.OnNotice, a1, a4)
-    elseif e == "NAME_PLATE_UNIT_ADDED" then pcall(LY.ReadUnit, a1)
-    elseif e == "UPDATE_MOUSEOVER_UNIT" then pcall(LY.ReadUnit, "mouseover")
-    elseif e == "PLAYER_TARGET_CHANGED" then pcall(LY.ReadUnit, "target")
+    elseif e == "NAME_PLATE_UNIT_ADDED" or e == "UPDATE_MOUSEOVER_UNIT" or e == "PLAYER_TARGET_CHANGED" then
+        local u = e == "NAME_PLATE_UNIT_ADDED" and a1 or e == "PLAYER_TARGET_CHANGED" and "target" or "mouseover"
+        pcall(LY.ReadUnit, u)
+        if ns.RareCall and type(u) == "string" then pcall(ns.RareCall.Check, u) end   -- 11-24 发现稀有喊公会（RareCallStub.lua）借这个框体的事件
     elseif e == "PARTY_INVITE_REQUEST" then pcall(LY.OnInvite, a1)
     elseif e == "PLAYER_REGEN_ENABLED" then
         LY.scanAt = now() + 1
+        if ns.RareCall then pcall(ns.RareCall.Regen) end
         -- 11-13：战斗中碰到的「问一次」脱战后再问（等 2 秒，别一脱战就糊脸）
         if #LY.askQ > 0 then
             if C_Timer and C_Timer.After then C_Timer.After(2, function() pcall(LY.AskNext) end) else pcall(LY.AskNext) end
@@ -1211,13 +1269,14 @@ ev:SetScript("OnEvent", function(_, e, a1, a2, a3, a4, a5, a6, a7, a8)
         if e == "PLAYER_ENTERING_WORLD" and C_Timer and C_Timer.After then
             -- GI-215：真正上线（isInitialLogin）记时间，等系统频道加完（CHAN_WAIT 秒后）再加公共频道；/reload、进出副本照旧 8 秒
             if a1 == true then LY.loginAt = now() end
+            C_Timer.After(3, orbLoad)   -- 11-24 位面悬浮小球
             local wait = LY.ChanReady() and 8 or (LY.CHAN_WAIT - (now() - LY.loginAt) + 1)
             C_Timer.After(wait, function() pcall(LY.SyncPub); LY.Beat(true) end)
         else
-            -- 换图：停稳 5 秒再换频道（一路跑过好几张图不跟着进进出出）
+            -- 换图：停稳 1 秒再换频道（11-28 用户「刚到哪个地图就加入」5 → 1；只防地图边上来回闪）
             LY._pubTok = (LY._pubTok or 0) + 1
             local tok = LY._pubTok
-            if C_Timer and C_Timer.After then C_Timer.After(5, function() if LY._pubTok == tok and LY.ChanReady() then pcall(LY.SyncPub) end end) end
+            if C_Timer and C_Timer.After then C_Timer.After(1, function() if LY._pubTok == tok and LY.ChanReady() then pcall(LY.SyncPub) end end) end
             LY.Beat(true)
         end
     end
@@ -1262,26 +1321,20 @@ LY._onUpdate = onUpdate
 
 -- ---------- 斜杠命令 /gi layer … ----------
 -- 11-22 帮助文字（和新加的 /gi layer stat 换层成功率）搬到按需加载的 _LayerUI（LayerCredit.lua 的 ns.LayerSlash），省主插件登录内存
-local function help(sub)
-    pcall((C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn, "GearInsight_Forever_LayerUI")
-    if ns.LayerSlash then ns.LayerSlash(sub) end
-end
 
 -- 11-13：三个自动行为的命令开关（存 true / false，之后不再问）
-local AUTO_TEXT = {
-    autoHelp = function(on) return on and L("换层求助：自动拉（没组队时，不弹框）", "Layer requests: auto-invite when solo") or L("换层求助：每次弹框问我", "Layer requests: ask each time") end,
-    autoAccept = function(on) return on and L("会长 / 官员的组队邀请：自动接受", "Leader/officer invites: auto-accept") or L("会长 / 官员的组队邀请：不再自动接受", "Leader/officer invites: manual") end,
-    autoLeave = function(on) return on and L("换过去后：自动退队", "After the move: leave the group") or L("换过去后：不自动退队", "After the move: stay in the group") end,
-}
+-- 1.5.0 内核减肥（11-24）：改完说的那句（原 AUTO_TEXT 三组文字）搬进 _LayerUI（LayerCredit.lua 的 LC.AutoText；
+--   调这里的只有位面页按钮和 /gi layer 命令，那时 _LayerUI 都已加载；万一没装 = 照改，只是不说那句）
 function LY.SetAuto(key, on)
-    if not AUTO_TEXT[key] then return false end
+    if key ~= "autoHelp" and key ~= "autoAccept" and key ~= "autoLeave" then return false end
     LY.DB()[key] = on and true or false
     LY.DB().giAuto[key] = nil   -- 玩家自己定的：不再算「公会自动开的」
     if askFrame and askFrame.key == key then askFrame.key, askFrame.opts = nil, nil; askFrame:Hide(); LY.AskNext() end
     for i = #LY.askQ, 1, -1 do if LY.askQ[i].key == key then table.remove(LY.askQ, i) end end
     if ns.RefreshSettings then pcall(ns.RefreshSettings) end
     LY.dirty = true
-    ns.Print(AUTO_TEXT[key](on) .. L("（右侧『位面』页签 → 设置里也能改）", " (also in the Layers tab -> Settings)"))
+    pcall((C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn, "GearInsight_Forever_LayerUI")
+    if ns.LayerCredit then ns.Print(ns.LayerCredit.AutoText(key, on)) end
     return true
 end
 
@@ -1299,35 +1352,14 @@ function LY.SetGather(code, lead)
     LY.dirty = true
 end
 
+-- 1.5.0 内核减肥（11-24）：/gi layer 各子命令（lead / join / leave / accept / autohelp / autoleave / auto / helper / pub / probe / log / on / off）
+--   原样搬进按需加载的 _LayerUI（LayerCredit.lua 的 ns.LayerSlash），这里只留「不带参数 = 打开位面页」和拆参数
 ns.ExtraSlash = ns.ExtraSlash or {}
 ns.ExtraSlash.layer = function(rest, rawRest)
     local sub, arg = (rest or ""):match("^(%S*)%s*(.-)$")
-    local rawArg = (rawRest or ""):match("^%S*%s*(.-)$") or arg
-    local d = LY.DB()
-    if sub == "" then ns.ToggleMain("layer")
-    elseif sub == "lead" or sub == "join" then
-        if rawArg == "" then help(); return end
-        LY.SetGather(rawArg, sub == "lead")
-        ns.Print(sub == "lead" and L("集合频道已建，口令「" .. rawArg .. "」发到群里让会员 /gi layer join " .. rawArg, "Gather channel up; members: /gi layer join " .. rawArg)
-            or L("已加入集合频道「" .. rawArg .. "」", "Joined gather channel " .. rawArg))
-    elseif sub == "leave" then LY.SetGather(nil); ns.Print(L("已退出集合频道", "Left gather channel"))
-    elseif sub == "accept" and (arg == "on" or arg == "off") then LY.SetAuto("autoAccept", arg == "on")
-    elseif sub == "autohelp" and (arg == "on" or arg == "off") then LY.SetAuto("autoHelp", arg == "on")
-    elseif sub == "autoleave" and (arg == "on" or arg == "off") then LY.SetAuto("autoLeave", arg == "on")
-    elseif sub == "auto" and (arg == "on" or arg == "off") then
-        for _, k in ipairs(LY.ASK_KEYS) do LY.SetAuto(k, arg == "on") end
-    elseif sub == "helper" and (arg == "on" or arg == "off") then
-        d.helper = (arg == "on"); LY.Beat(true)
-        ns.Print(d.helper and L("已打开「帮别人换到我这层」：收到请求会弹提示，点了才邀请", "Helping others hop: on (you click to invite)") or L("已关闭「帮别人换层」", "Helping others hop: off"))
-    elseif sub == "pub" and (arg == "on" or arg == "off") then
-        LY.SetPub(arg == "on")
-        ns.Print(LY.PubMsg(d.pub))
-    elseif sub == "probe" and ns.LayerProbe then ns.LayerProbe.Toggle()
-    elseif sub == "log" then
-        ns.ShowBox(L("换层记录", "Layer log"), L("复制全部发给开发者", "Copy all and send to the developer"), table.concat(d.log or {}, "\n"))
-    elseif sub == "off" or sub == "on" then
-        d.on = (sub == "on"); LY.SyncPub(); ns.Print(d.on and L("位面识别已打开", "Layer detection on") or L("位面识别已关闭", "Layer detection off"))
-    else help(sub) end
+    if sub == "" then return ns.ToggleMain("layer") end
+    pcall((C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn, "GearInsight_Forever_LayerUI")
+    if ns.LayerSlash then ns.LayerSlash(sub, (rawRest or ""):match("^%S*%s*(.-)$") or arg, arg) end
 end
 ns.ExtraSlash["位面"] = ns.ExtraSlash.layer
 

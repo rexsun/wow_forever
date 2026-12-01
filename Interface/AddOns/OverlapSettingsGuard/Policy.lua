@@ -67,11 +67,6 @@ OSG.policy = {
     reason = "YUI owns action bars and bindings; GearInsight's key display is read-only and macro import remains available.",
   },
   {
-    id = "gi.guildchatlevel", adapter = "GearInsight", key = "GuildChatLevel",
-    label = "GearInsight: Guild, officer, whisper and party chat level prefixes", when = { "GearInsight_Forever", "YUI" },
-    reason = "YUI owns chat; GearInsight must not rewrite guild, officer, whisper or party messages.",
-  },
-  {
     id = "gi.cityplates", adapter = "GearInsight", key = "CityPlates",
     label = "GearInsight: Friendly nameplates hidden in capitals", when = { "GearInsight_Forever", "EllesmereUINameplates" },
     reason = "EllesmereUI owns friendly nameplate visibility; GearInsight must not change its CVars.",
@@ -99,11 +94,9 @@ OSG.policy = {
   },
 }
 
--- No other addon offers these, so they follow the guard's chat and group owner, YUI. Early,
--- because GearInsight sends its first layer heartbeat on the first frame after loading.
+-- These follow the guard's chat, group and class-tools owner, YUI. Early, because GearInsight reads
+-- them as soon as it loads.
 local gearInsightGroup = {
-  { id = "layernetwork", key = "LayerNetwork", label = "Layer network heartbeats, public per-map channel and hop helper",
-    reason = "GearInsight must not broadcast your level, class, map, layer and quests to guild and hidden public channels." },
   { id = "layerautoaccept", key = "LayerAutoAccept", label = "Auto-accept guild officers' party invites",
     reason = "Party invites stay with the normal accept dialog." },
   { id = "layerautoinvite", key = "LayerAutoInvite", label = "Auto-invite guildmates who ask for your layer",
@@ -134,6 +127,15 @@ local gearInsightGroup = {
     reason = "YUI owns the experience display; GearInsight's checklist page stays available." },
   { id = "selljunk", key = "SellJunk", label = "Sell-junk panel at every merchant and automatic grey selling",
     reason = "YUI owns junk selling at merchants." },
+  -- 1.6.x: both equip a trinket without a click.
+  { id = "aspecttrinket", key = "AspectTrinket", label = "Hunter aspect trinket swap (Hyjal Postal Buckle with Cheetah or Pack)",
+    reason = "Equipment changes stay manual; GearInsight must not swap trinkets when an aspect starts or ends." },
+  { id = "commissiontrinket", key = "CommissionTrinket", label = "Argent Dawn Commission auto-equip in the Plaguelands",
+    reason = "Equipment changes stay manual; GearInsight must not equip the Commission on its own." },
+  { id = "hunterremind", key = "HunterRemind", label = "Hunter Trueshot Aura and aspect reminder icons",
+    reason = "YUI's class-tools bar owns Hunter aspects and auras; GearInsight must not add click-to-cast icons of its own." },
+  { id = "slotdurability", key = "SlotDurability", label = "Durability on character equipment slots",
+    reason = "YUI already shows durability on the character equipment slots." },
 }
 
 -- Early, because each is read when its window, tooltip or button first appears after login.

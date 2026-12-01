@@ -1,0 +1,17 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Inspect BiS
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 观察 BiS 视角
+## Notes: GearInsight Forever: BiS corner icons on the inspect window (their spec's BiS, rank in top 5). Loads the first time you inspect someone
+## Notes-zhCN: GearInsight 无限版的观察窗 BiS 视角：按对方天赋的 BiS，每格是不是 BiS / 前 5 第几；第一次观察别人时才加载
+## Author: GearInsight
+## Version: 1.6.3
+## Dependencies: GearInsight_Forever
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\INV_Misc_Spyglass_02
+
+# 11-29 用户截图观察窗「这里加入BIS视角」：
+#   触发钩子是 _Plan 的 InspBisHook.lua（内核放不下桩；第一次打开观察窗 InspectFrame OnShow 才 LoadAddOn 这里）；不在 MERGED / LAZY / MANIFEST_KEYS
+#   开关登记在 InspBisHook.lua（设置 → 装备角标「观察别人时也显示」/ /gi inspbis）
+#   整个子插件 HOLD（_hold.txt）：发版脚本整个文件夹不进包（gi_forever_pack.WHOLE_HOLD_OK），网易DD 包也不并；游戏里实测过、用户说「发版」才解除
+#   ⛔ 这里的文件都晚于主插件加载：文件头一律 ns = _G.GearInsightForever or ns
+InspBis.lua

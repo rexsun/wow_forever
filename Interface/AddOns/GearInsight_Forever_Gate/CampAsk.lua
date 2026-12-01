@@ -12,12 +12,24 @@ local function str(v) return type(v) == "string" and not ns.Secret(v) and v ~= "
 local function short(n) n = str(n); return n and (n:match("^([^%-]+)") or n) or nil end
 local function on(k) return CP.DB()[k] ~= false end
 
+-- 11-28 用户「蹭帐篷也加上可以花G的选项」：求组那句带上辛苦费（存 camp.pay = 铜币数，nil = 不出价，默认不出价）；
+--   弹窗「不出价」按钮点一下换一档：不出价 → 30Y → 50Y → 1G → 不出价；/gi camp pay 30y | 50y | 1g | off
+--   ⛔ 只是话里说给：插件不替你交易、不往交易栏放钱，进队时聊天框提醒一句自己交易
+--   ⛔ 全用 local，不往 CP 上加键（CP 表扩容实测 +8 KB，_Gate 全部文件只剩 0.03 KB）
+local function payNow() local v = tonumber(CP.DB().pay); return v and v > 0 and v or nil end
+local function money(c, f) return c >= 10000 and (c / 10000 .. f("G", "g")) or (c / 100 .. f("Y", "s")) end
+local function payLabel() local v = payNow(); return v and (L("给 ", "Tip ") .. money(v, L)) or L("不出价", "No tip") end
+local function payRemind()
+    local v = payNow()
+    if v then ns.Print(string.format(L("你说了给 %s 辛苦费：进队后记得自己交易给他（插件不会替你放钱）", "You offered a %s tip - trade it yourself once you're in (the addon never moves your gold)"), money(v, L))) end
+end
+
 
 -- ---------- 弹窗 ----------
 local pop
 local function buildPop()
     local f = CreateFrame("Frame", "GearInsightForeverCampPop", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    f:SetSize(360, 74); f:SetPoint("TOP", 0, -150); f:SetFrameStrata("DIALOG"); f:SetClampedToScreen(true)
+    f:SetSize(500, 74); f:SetPoint("TOP", 0, -150); f:SetFrameStrata("DIALOG"); f:SetClampedToScreen(true)
     if f.SetBackdrop then
         pcall(f.SetBackdrop, f, { bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
         f:SetBackdropColor(0.03, 0.035, 0.05, 0.9); f:SetBackdropBorderColor(0.85, 0.68, 0.25, 0.85)
@@ -28,20 +40,24 @@ local function buildPop()
     f.yes:SetPoint("BOTTOMLEFT", 10, 8)
     f.no = ns.Button(f, L("不用", "No thanks"), 80, 22, function() f:Hide() end)
     f.no:SetPoint("LEFT", f.yes, "RIGHT", 8, 0)
+    -- 11-28 用户「蹭帐篷也加上可以花G的选项」：辛苦费一档一档点（不出价 → 30Y → 50Y → 1G），框 410 → 500 放它
+    f.pay = ns.Button(f, payLabel(), 80, 22, function() local v = payNow(); CP.DB().pay = (not v and 3000) or (v == 3000 and 5000) or (v == 5000 and 10000) or nil; f.pay:SetText(payLabel()) end)
+    f.pay:SetPoint("LEFT", f.no, "RIGHT", 8, 0)
     -- 11-08 玩家「鼠标路过别人帐篷 组队的 哪里关啊」：弹窗上直接给「不再提示」，设置页也有开关
     f.off = ns.Button(f, L("不再提示", "Don't ask again"), 90, 22, function()
-        f:Hide(); CP.SetOn(false)
+        CP.SetOn(false)   -- 关开关时内核 CP.SetOn 顺手收起 CP.pop（= 本框）
         -- 11-17「永久关闭」：存档 camp.on = false（功能中心「帐篷蹭露营」同一个键）；找回提示同一句最多说 3 次（ns.CloseHint）
-        local msg = string.format(L("帐篷蹭露营提示已永久关闭。找回 / 重新打开：GI 菜单 → 窗口与提醒 → 帐篷蹭露营弹窗，或 %s camp on", "Tent prompts off for good - bring them back: GI menu > Windows & alerts > Tent prompt, or %s camp on"), ns.SlashHint or "/gi")
-        if ns.CloseHint then ns.CloseHint("campPop", msg) else ns.Print(msg) end
+        ns.CloseHint("campPop", string.format(L("帐篷蹭露营提示已永久关闭。找回 / 重新打开：GI 菜单 → 窗口与提醒 → 帐篷蹭露营弹窗，或 %s camp on", "Tent prompts off for good - bring them back: GI menu > Windows & alerts > Tent prompt, or %s camp on"), ns.SlashHint or "/gi"))   -- GI-371 省内存：CloseHint 内核一定有
     end)
     f.off:SetPoint("BOTTOMRIGHT", -10, 8)
+    if ns.QuietBtn then ns.QuietBtn(f, nil, "RIGHT", f.off, "LEFT", -10, 0) end   -- GI-371（框 360 → 410 放它）
     f:Hide()
     return f
 end
 
 -- 弹窗本体（内核 Camp.lua 的 CP.Offer 判断过要弹、记了「问过」才调这里）
 function CP.Show(who)
+    if not CP.click and ns.QuietToday and ns.QuietToday() then return false end   -- GI-371 今天不弹（经验页点「附近 XX 的帐篷」= 玩家自己点的照弹）
     pop = pop or buildPop()
     CP.pop = pop
     pop.owner = who
@@ -53,6 +69,7 @@ function CP.Show(who)
         text = text .. "\n" .. string.format(L("你身上的「%s」没有经验加成：进他队伍后在帐篷旁坐满 60 秒才有", "Your \"%s\" gives no XP: join their group and sit by the tent for 60 seconds"), CP.nonxp)
     end
     pop.t:SetText(text)
+    if pop.pay then pop.pay:SetText(payLabel()) end
     -- 11-08 用户截图：主人名字长（「看我脸色行事 大天使泰瑞尔」）时第三行被截掉 → 按文字实际高度撑开
     local th = tonumber(pop.t.GetStringHeight and pop.t:GetStringHeight()) or 28
     pop:SetHeight(math.max(74, th + 50))
@@ -231,7 +248,7 @@ function CP.DoRequest(who)
     if CP.ReqJoinOn() and C_PartyInfo and C_PartyInfo.RequestInviteFromUnit then
         req = (pcall(C_PartyInfo.RequestInviteFromUnit, who))
     end
-    local msg = CP.DB().msg or CP.Pick(CP.ASK)
+    local msg = (CP.DB().msg or CP.Pick(CP.ASK)) .. (payNow() and string.format(ns.ChatL(" 给你%s辛苦费~", " Happy to tip you %s."), money(payNow(), ns.ChatL)) or "")
     local sent = send(msg, who)
     -- 11-09 用户「只主动拒绝露营申请的人」：再发一个插件暗号，对方插件靠它认出这是来蹭露营的（自定义话术里没「帐篷」也认得出）
     local am = (C_ChatInfo and C_ChatInfo.SendAddonMessage) or SendAddonMessage
@@ -240,6 +257,7 @@ function CP.DoRequest(who)
     CP.whispered[who] = now()
     ns.Print(string.format(req and L("已密 %s 并发了入队申请，等对方同意", "Whispered %s and sent a join request - waiting for them to accept")
         or L("已密 %s 求组，等对方拉你", "Whispered %s - waiting for an invite"), who))
+    payRemind()
     return true
 end
 CP.Whisper = CP.Request
@@ -261,6 +279,7 @@ function CP.OnRoster()
         if now() - t < 7200 and CP.InGroupWith(who) then
             CP.joined = { who = who, at = now() }
             ns.Print(L("已进队：在帐篷旁坐下（按 X）满 60 秒才拿到奖励经验", "Joined: sit (X) next to the tent for 60 sec to get the rested XP"))
+            payRemind()
             if CP.ZoneCheckOn() and CP.OwnerMapDiffers(who) then   -- GI-282
                 ns.Print(string.format(L("注意：帐篷主人 %s 现在不在这张地图，20%% 经验加成不会生效（专业制作的效果照常）", "Note: tent owner %s is not in this zone - the 20%% XP bonus won't apply (crafting buffs still do)"), short(who) or who))
             end
@@ -283,14 +302,14 @@ ns.ExtraSlash.camp = function(rest, rawRest)
     elseif sub == "decline" and (arg == "on" or arg == "off") then d.reqDecline = arg == "on" or nil
     elseif sub == "msg" then d.msg = rawArg ~= "" and rawArg or nil
     elseif sub == "thanks" then d.thankMsg = rawArg ~= "" and rawArg or nil
+    elseif sub == "pay" then d.pay = ({ ["30y"] = 3000, ["50y"] = 5000, ["1g"] = 10000 })[arg:lower()]
     elseif sub == "probe" then
         ns.ShowBox(L("帐篷探针", "Tent probe"), L("复制全部发给开发者", "Copy all and send to the developer"), table.concat(d.probe or {}, "\n"))
         return
     end
-    local function st(k) return on(k) and L("开", "on") or L("关", "off") end
-    local function st2(v) return v and L("开", "on") or L("关", "off") end
-    ns.Print(string.format(L("帐篷蹭露营：%s · 离队自动感谢：%s · 入队申请单人自动同意：%s · 自动拒绝蹭露营的：%s", "Tent: %s - thank on leave: %s - auto-accept solo: %s - decline tent requests: %s"),
-        st("on"), st("thank"), st2(d.reqAcceptSolo), st2(d.reqDecline))
-        .. "\n" .. L(C .. " on|off · " .. C .. " thank on|off · " .. C .. " accept on|off 单人自动同意 · " .. C .. " decline on|off 拒绝蹭露营的 · " .. C .. " msg 求组话术 · " .. C .. " thanks 感谢话术 · " .. C .. " probe 探针",
-            C .. " on|off · thank on|off · accept on|off · decline on|off · msg <text> · thanks <text> · probe"))
+    local function st2(v) return v and L("开", "on") or L("关", "off") end   -- GI-371 省内存：原 st(k) = st2(on(k)) 合成一个
+    ns.Print(string.format(L("帐篷蹭露营：%s · 离队自动感谢：%s · 入队申请单人自动同意：%s · 自动拒绝蹭露营的：%s · 辛苦费：%s", "Tent: %s - thank on leave: %s - auto-accept solo: %s - decline tent requests: %s - tip: %s"),
+        st2(on("on")), st2(on("thank")), st2(d.reqAcceptSolo), st2(d.reqDecline), payLabel())
+        .. "\n" .. L(C .. " on|off · " .. C .. " thank on|off · " .. C .. " accept on|off 单人自动同意 · " .. C .. " decline on|off 拒绝蹭露营的 · " .. C .. " msg 求组话术 · " .. C .. " thanks 感谢话术 · " .. C .. " pay 30y|50y|1g|off 辛苦费 · " .. C .. " probe 探针",
+            C .. " on|off · thank on|off · accept on|off · decline on|off · msg <text> · thanks <text> · pay 30y|50y|1g|off · probe"))
 end

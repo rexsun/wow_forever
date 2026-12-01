@@ -296,6 +296,21 @@ function PS.SetTalent(st, more)
     return true
 end
 
+-- 弹出来（三种弹法共用）：GI-371 今天不弹 = 不弹（返回 false，不补弹；自己放帐篷后的喊人框照弹）；框上补「今天不弹」；120 秒没人理自己收起
+local function popShow(f)
+    if f.kind ~= "tent" and ns.QuietToday and ns.QuietToday() then return false end
+    if ns.QuietBtn then ns.QuietBtn(f, nil, "BOTTOMLEFT", 122, 17) end
+    f:Show()
+    local token = {}
+    f.token = token
+    if C_Timer and C_Timer.After then C_Timer.After(120, function() if f.token == token then f:Hide() end end) end
+    return true
+end
+-- 第一个能发的频道（公会 → 小队 → 团队）；没有 = nil
+local function firstCh()
+    for _, c in ipairs(PS.CHANNELS) do if PS.ChannelOk(c[1]) then return c[1] end end
+end
+
 -- 只提示天赋（这一级没弹播报框时：逢 5 级自动发 / 播报关着 / 没公会没队伍）
 function PS.OfferTalent(st, more)
     if not st then return false end
@@ -305,11 +320,7 @@ function PS.OfferTalent(st, more)
     f.preview:SetText("|cffaaaaaa" .. L("点「去点」打开天赋面板，要点的格子会套上绿框（和升级规划一致）", "Go opens the talent panel and highlights the talent (same as the Leveling plan).") .. "|r")
     shareMode(f, false)
     PS.SetTalent(st, more)
-    f:Show()
-    local token = {}
-    f.token = token
-    if C_Timer and C_Timer.After then C_Timer.After(120, function() if f.token == token then f:Hide() end end) end
-    return true
+    return popShow(f)
 end
 function PS.Showing(kind) return pop ~= nil and pop:IsShown() and pop.kind == kind end
 
@@ -319,8 +330,7 @@ function PS.Offer(kind, name, desc)
     ns.db.pvpShoutAt = ns.db.pvpShoutAt or {}
     local last = tonumber(ns.db.pvpShoutAt[kind]) or 0
     if now() - last < PS.GetCD(kind) then return false end
-    local first
-    for _, c in ipairs(PS.CHANNELS) do if PS.ChannelOk(c[1]) then first = c[1]; break end end
+    local first = firstCh()
     if not first then return false end   -- 没公会也没队伍：没处可发
     local msg = PS.Format(kind, name, desc)
     if not msg then return false end
@@ -331,18 +341,13 @@ function PS.Offer(kind, name, desc)
     f.preview:SetText(msg)
     layout(f)   -- 11-14 按这句话折几行重算高度
     PS.PickChannel(first)   -- 默认公会；没公会退到小队 / 团队
-    f:Show()
-    local token = {}
-    f.token = token
-    if C_Timer and C_Timer.After then C_Timer.After(120, function() if f.token == token then f:Hide() end end) end
-    return true
+    return popShow(f)
 end
 
 -- 通用：弹框发一句现成的话（LevelShare 升级播报用）；不看野外 / 冷却，onSent = 发出去后回调
 function PS.OfferMsg(kind, msg, onSent)
     if type(msg) ~= "string" or msg == "" then return false end
-    local first
-    for _, c in ipairs(PS.CHANNELS) do if PS.ChannelOk(c[1]) then first = c[1]; break end end
+    local first = firstCh()
     if not first then return false end
     local f = mkPop()
     f.msg, f.test, f.kind, f.onSent = msg, false, kind, onSent or false
@@ -351,11 +356,7 @@ function PS.OfferMsg(kind, msg, onSent)
     f.preview:SetText(msg)
     layout(f)   -- 11-14 按这句话折几行重算高度
     PS.PickChannel(first)
-    f:Show()
-    local token = {}
-    f.token = token
-    if C_Timer and C_Timer.After then C_Timer.After(120, function() if f.token == token then f:Hide() end end) end
-    return true
+    return popShow(f)
 end
 
 -- 11-07 用户「升级弹窗，我点发送到工会，没有发」：① 聊天一条最多 255 字节（中文 3 字节一个），升级那句带排名 + 用时 + 战绩容易超 →

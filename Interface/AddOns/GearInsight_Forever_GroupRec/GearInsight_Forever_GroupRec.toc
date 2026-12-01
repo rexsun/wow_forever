@@ -1,0 +1,18 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Dungeon group extras
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 副本组队增强
+## Notes: GearInsight Forever dungeon-group extras: GDKP, iLvl, class/role counts, dungeon picker (loads when you open Dungeon group)
+## Notes-zhCN: GearInsight 无限版副本组队增强（G团 / 满级装等 / 职业职责数量自动回复 / 选副本）：打开「副本组队」时才加载
+## Author: GearInsight
+## Version: 1.6.3
+## Dependencies: GearInsight_Forever
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\inv_misc_map_01
+
+# 11-28 用户拍板「拆成按需子插件」：从 _GroupUI 的 DungeonChat.lua 挪出来的副本组队新功能（_GroupUI 内存卡 600 KB）；
+#   打开副本组队面板时 DC.LoadRec() 才 LoadAddOn；不在 MERGED / LAZY / MANIFEST_KEYS；网易DD 包并进主文件夹（gi_forever_pack.DD_FOLD，排 _GroupUI 后）
+GroupRec.lua
+# 11-28 1.6.2 用户「都加进去」解除 HOLD 时 _GroupUI 超 620 KB → 两个副本组队面板的小入口搬来这里（打开副本组队面板才加载，和它们挂的面板同时在）：
+#   副本配置助手「配置」按钮（点了才加载 _RaidComp）、求组页集合石（点击里加载 _LfgScan）
+RcEntry.lua
+LfgScanEntry.lua

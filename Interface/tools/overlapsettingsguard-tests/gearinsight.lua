@@ -25,58 +25,26 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf)
       "PlaceSpellAt", "ClearSlot", "ClearSpellEverywhere", "ResetMainBar", "UnbindKey" }) do
       gi.Keys[name] = function() w.edited = true; return 7 end
     end
-    -- Mirrors GuildChatLevel.lua 1.0.1: nil means on for every channel.
-    local function Switch(field)
-      return function() return not (gi.db and gi.db.ui and gi.db.ui[field] == false) end,
-        function(on)
-          gi.db.ui = gi.db.ui or {}
-          gi.db.ui[field] = on and true or false
-        end
-    end
-    gi.GuildChatLevel = {}
-    gi.GuildChatLevel.Enabled, gi.GuildChatLevel.SetEnabled = Switch("guildChatLevel")
-    gi.GuildChatLevel.WhisperOn, gi.GuildChatLevel.SetWhisperOn = Switch("whisperChatLevel")
-    gi.GuildChatLevel.PartyOn, gi.GuildChatLevel.SetPartyOn = Switch("partyChatLevel")
     return gi
   end
 
-  test("GearInsight guild chat level prefix is switched off under YUI and stays off", function()
-    local w = Stubs.Fresh(ADDON_ROOT, { loaded = CurrentLoaded() })
-    local gi = BuildGI(w)
-    eq(w.ns.adapters.GearInsight.Read("GuildChatLevel"), true, "nil default reads as on")
+  -- The owner keeps GearInsight's defaults for its chat level prefixes and its layer network
+  -- (2026-11-30), so the guard must not write their switches.
+  test("GearInsight chat level prefixes and the layer network keep GearInsight's defaults", function()
+    local db = { leveling = { shown = true }, qm = {}, keysHud = true, layer = {} }
+    local w = Stubs.Fresh(ADDON_ROOT, { loaded = CurrentLoaded(), beforeGuard = function() GearInsightForeverDB = db end })
+    BuildGI(w, db)
     w.Login()
-    eq(gi.db.ui.guildChatLevel, false)
-    eq(gi.db.ui.whisperChatLevel, false)
-    eq(gi.db.ui.partyChatLevel, false)
-    eq(StatusOf(w.ns.Check(), "gi.guildchatlevel"), "off")
-    gi.GuildChatLevel.SetEnabled(true)
-    w.RunTimers()
-    eq(gi.db.ui.guildChatLevel, false, "settings toggle is reverted on the next frame")
-    gi.GuildChatLevel.SetWhisperOn(true)
-    w.RunTimers()
-    eq(gi.db.ui.whisperChatLevel, false, "whisper toggle is reverted on the next frame")
-    gi.GuildChatLevel.SetPartyOn(true)
-    w.RunTimers()
-    eq(gi.db.ui.partyChatLevel, false, "party toggle is reverted on the next frame")
-    gi.db.ui.guildChatLevel = nil
     w.Tick()
-    eq(gi.db.ui.guildChatLevel, false, "direct resets are caught by the ticker")
-  end)
-
-  test("GearInsight guild chat level prefix is left alone without YUI or its API", function()
-    local loaded = CurrentLoaded()
-    loaded.YUI = nil
-    local w = Stubs.Fresh(ADDON_ROOT, { loaded = loaded })
-    local gi = BuildGI(w)
-    w.Login()
-    eq(gi.db.ui, nil, "inactive without the chat and item-level owner")
-    w = Stubs.Fresh(ADDON_ROOT, { loaded = CurrentLoaded() })
-    gi = BuildGI(w)
-    gi.GuildChatLevel = nil
-    local status = StatusOf(w.ns.Check(), "gi.guildchatlevel")
-    eq(status, "blocked", "missing API is reported")
-    eq(gi.db.ui.guildChatLevel, nil, "nothing written when the API is missing")
-    eq(gi.db.ui.whisperChatLevel, nil, "nothing written when the API is missing")
+    for _, field in ipairs({ "guildChatLevel", "whisperChatLevel", "partyChatLevel", "guildChatZone" }) do
+      eq(db.ui and db.ui[field], nil, "ui." .. field .. " is left at GearInsight's default")
+    end
+    for _, field in ipairs({ "on", "pub", "helper", "helperV" }) do
+      eq(db.layer[field], nil, "layer." .. field .. " is left at GearInsight's default")
+    end
+    for _, rule in ipairs(w.ns.policy) do
+      ok(rule.key ~= "GuildChatLevel" and rule.key ~= "LayerNetwork", rule.id .. " must not guard chat levels or the layer network")
+    end
   end)
 
   test("GearInsight defaults and visible duplicates are disabled without changing planning data", function()
@@ -266,7 +234,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf)
     for name in ([[ActiveView AddonBarKeys Backup CurrentFormKey DebugMacros DiagView FirstFreeSideSlot FormByKey
       FormChoices FormKnown Forms GroupOf Grouped InForm KeyAction KeyFree KeyMap LiveMap MacroSpellNames MainPosOfKey
       MainPosSlot MainTree Plan RacialEntries Resolve SharedForms SlotCommand SlotKey SlotMacroSpells SpellOfKey Status
-      StolenTable ViewOf]]):gmatch("%S+") do readOnly[name] = true end
+      RestorePlan StolenTable ViewOf]]):gmatch("%S+") do readOnly[name] = true end
     local w = Stubs.Fresh(ADDON_ROOT, { loaded = CurrentLoaded() })
     local locked = {}
     for _, name in ipairs(w.ns.adapters.GearInsight.EDITS) do locked[name] = true end

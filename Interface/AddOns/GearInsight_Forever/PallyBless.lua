@@ -124,6 +124,11 @@ function PB.TypeName(t, greater)
     if greater then return L(d.gcn, d.gen) end
     return L(d.cn, d.en)
 end
+-- 11-29 用户「加上图标」：一键祝福页上祝福名前带图标
+function PB.IconName(t)
+    local d = t and PB.TYPES[t]
+    return (d and d.icon and ("|T" .. d.icon .. ":14:14|t ") or "") .. PB.TypeName(t)
+end
 function PB.ClassName(c) return L(PB.CLASS_CN[c] or c or "?", PB.CLASS_EN[c] or c or "?") end
 
 -- ---------- 设置（ns.db.pally；nil = 默认）----------
@@ -148,7 +153,15 @@ function PB.SetSoon(sec)
     PB.Refresh()
 end
 -- 职业的首选：玩家设过的（"M" / "W" / "K" / "0" = 不加）> 全给王者 > 默认
+--   11-25 队长分配（_Party，HOLD）：这支队伍里队长给我分了祝福 → 先听队长的（只在这支队伍里、不写存档；设置「队长的分配覆盖我自己的设置」可关）；
+--     没有分配表 / 没装 _Party = ns.PartyPlan 是 nil = 和以前一模一样
 function PB.ClassPref(c)
+    local PP = ns.PartyPlan
+    if PP and PP.BlessFor then
+        local v = PP.BlessFor(c)
+        if v == "0" then return nil end
+        if v and PB.TYPES[v] and PB.Knows(v) then return v end
+    end
     local by = PB.DB().by
     local v = type(by) == "table" and by[c] or nil
     if v == "0" then return nil end
@@ -327,6 +340,9 @@ function PB.OnAddonMsg(msg, sender)
         if before ~= planText(PB.peers[n].plan) then PB.Refresh(); PB.Broadcast() end
     elseif kind == "Q" then
         PB.Broadcast(true)
+    elseif kind == "G" then
+        local t, who, dur = rest:match("^%d+\t([MWK])\t([^\t]+)\t(%d+)")
+        if t then PB.MarkFor(PB.otherGiven, t, who, dur); PB.Refresh() end
     end
 end
 
@@ -368,6 +384,33 @@ local function inRange(u, id)
 end
 
 PB.inflight = nil     -- { guid, cls, id, at, greater }
+-- 11-29 用户截图（战场 / 黑上）「一直重复加一个人」：副本 / 战场里队友身上的光环读出来是 secret → 认不出谁有祝福，永远挑同一个人。
+--   兜底：我施放成功（UNIT_SPELLCAST_SUCCEEDED）就记下「谁有我的哪种、到什么时候」，读不到光环时按记的算；死了清掉
+PB.given = {}         -- [guid] = { [类型] = 到期时间 }
+PB.GIVEN_DUR, PB.GIVEN_DUR_G = 300, 900   -- 普通 5 分钟 / 强效 15 分钟（宁短勿长：短了顶多早点补）
+function PB.MarkGiven(id)
+    local inf, info = PB.inflight, PB.BY_ID[tonumber(id) or -1]
+    if not (inf and info) then return false end
+    local dur = inf.greater and PB.GIVEN_DUR_G or PB.GIVEN_DUR
+    PB.MarkFor(PB.given, info.t, inf.greater and inf.cls or inf.guid, dur)
+    -- 11-29 用户「团本分配能做好吗」：团里别的圣骑士也读不到我的祝福 → 施放成功告诉装了插件的圣骑士（谁 / 哪个职业、哪种、多久）
+    if inGroup() and C_ChatInfo and C_ChatInfo.SendAddonMessage then
+        call(C_ChatInfo.SendAddonMessage, PB.PREFIX, "G\t1\t" .. info.t .. "\t" .. tostring(inf.greater and inf.cls or inf.guid) .. "\t" .. dur, inRaid() and "RAID" or "PARTY")
+    end
+    return true
+end
+-- 记到 tbl：who = GUID（单体）或职业（强效，同职业都算）
+PB.otherGiven = {}    -- 别的圣骑士告诉我的：[guid] = { [类型] = 到期时间 }（当成「别人已加」）
+function PB.MarkFor(tbl, t, who, dur)
+    local till = now() + (tonumber(dur) or PB.GIVEN_DUR)
+    for _, u in ipairs(PB.Roster()) do
+        local g = call(UnitGUID, u)
+        if g and (g == who or classOf(u) == who) then
+            tbl[g] = tbl[g] or {}
+            tbl[g][t] = till
+        end
+    end
+end
 PB.blocked = {}       -- [guid] = 到这个时间之前不挑他
 PB.tooLow = {}        -- [guid] = { lv = 报过「目标等级太低」的那一级的学习等级, at = 当时目标等级 }（目标升级后作废）
 local function capFor(guid, lv)
@@ -390,9 +433,15 @@ function PB.Eval()
             local e = { unit = u, guid = guid, name = name, cls = cls, lv = tonumber(call(UnitLevel, u)) or 0 }
             list[#list + 1] = e
             if UnitIsConnected and not call(UnitIsConnected, u) then e.st = "offline"
-            elseif UnitIsDeadOrGhost and call(UnitIsDeadOrGhost, u) then e.st = "dead"
+            elseif UnitIsDeadOrGhost and call(UnitIsDeadOrGhost, u) then e.st = "dead"; PB.given[guid] = nil; PB.otherGiven[guid] = nil
             else
                 local au = PB.Auras(u)
+                for gt, till in pairs(PB.given[guid] or {}) do   -- 读不到光环时按我记下的施放算
+                    if till > t0 and not (au[gt] and au[gt].mine) then au[gt] = au[gt] or {}; au[gt].mine = till - t0 end
+                end
+                for gt, till in pairs(PB.otherGiven[guid] or {}) do   -- 别的圣骑士（装了插件）告诉我的：算「别人已加」
+                    if till > t0 and not au[gt] then au[gt] = { other = true } end
+                end
                 local who = PB.WhoPref(short(name))
                 local t
                 if who == "0" then t = nil
@@ -743,7 +792,7 @@ local function classLabel(c, plan, taken)
     local by = PB.DB().by
     local set = type(by) == "table" and by[c] or nil
     local t = plan[c]
-    local txt = "|cff" .. col .. PB.ClassName(c) .. "|r：" .. (t and PB.TypeName(t) or ("|cff888888" .. L("不加", "none") .. "|r"))
+    local txt = "|cff" .. col .. PB.ClassName(c) .. "|r：" .. (t and PB.IconName(t) or ("|cff888888" .. L("不加", "none") .. "|r"))
     if not set then txt = txt .. "|cff888888" .. L("（默认）", " (default)") .. "|r" end
     local pref = PB.Candidates(c)[1]
     if pref and t ~= pref and taken[c] and taken[c][pref] then
@@ -781,7 +830,7 @@ function PB.PaintPage(p)
             local who = PB.WhoPref(short(e.name))
             r.name:SetText("|cff" .. col .. (short(e.name) or "?") .. "|r" .. (e.lv > 0 and (" |cff888888" .. e.lv .. "|r") or "")
                 .. (who and ("|cffffd100" .. L(" *", " *") .. "|r") or ""))
-            r.bless:SetText(e.t and PB.TypeName(e.t) or "")
+            r.bless:SetText(e.t and PB.IconName(e.t) or "")
             r.st:SetText(PB.StatusText(e))
             rawset(r, "pbName", short(e.name))
             r:Show()
@@ -1072,7 +1121,10 @@ function PB.OnEvent(e, a1, a2, a3, a4)
             soon()
         end
     elseif e == "UNIT_SPELLCAST_SUCCEEDED" then
-        if a1 == "player" and PB.BY_ID[a3 or a2] then soon() end
+        local sid = unsecret(a3 or a2)
+        local inf = PB.inflight
+        if a1 == "player" and not sid and inf and now() - inf.at < PB.INFLIGHT then sid = inf.id end   -- 副本里法术 ID 也可能是 secret：刚点完按钮的那一下就算它
+        if a1 == "player" and sid and PB.BY_ID[sid] then PB.MarkGiven(sid); PB.inflight = nil; soon() end
     elseif e == "UI_ERROR_MESSAGE" then
         PB.OnError(type(a2) == "string" and a2 or a1)
     elseif e == "UNIT_SPELLCAST_FAILED" or e == "UNIT_SPELLCAST_FAILED_QUIET" then

@@ -1,0 +1,16 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Stat goals
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 属性阈值
+## Notes: GearInsight Forever stat goals: top players' gear stat averages per spec + top-5 full sets (loaded when you open the page)
+## Notes-zhCN: GearInsight 无限版「属性阈值」：各专精 WCL 前 10 名装备属性平均 + 前 5 名整套配装；点开这一页才加载
+## Author: GearInsight
+## Version: 1.6.3
+## Dependencies: GearInsight_Forever
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\INV_Misc_Spyglass_02
+
+# 11-28 用户「设计并加入正式服那样的属性阈值设定，单独的TAB，统计高手的平均阈值」「就用前十名的吧」「各个专精」「然后把前5名的各个专精的玩家，整套搬入进来」：
+#   内核占位 StatThrStub.lua 第一次点「装备 → 属性阈值」才 LoadAddOn；不在 MERGED / LAZY / MANIFEST_KEYS；
+#   整个文件夹 HOLD 时发版不出这个文件夹（gi_forever_pack.WHOLE_HOLD_OK）；网易DD 包并进主文件夹（DD_FOLD，排 _Gate 前）
+StatThrData.lua
+StatThr.lua

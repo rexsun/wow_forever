@@ -20,10 +20,11 @@ function DC.AskParts()
             CL("义父义父，", "Hey hey friend, "), CL("义父哈喽，", "Hiya friend, "), CL("路过的义父，", "Hey passing friend, ") },
         callN = { CL("哈喽各位义父，", "Yo all, "), CL("在座的义父们，", "Hiya folks, "), CL("那个 各位义父，", "Um guys, "),
             CL("嘿 义父们，", "Hey hey all, "), CL("队里的义父们，", "Hi team, "), CL("各位路过的义父，", "Hey there all, ") },
-        reqBuff = { CL("%s来一个呗，", "%s pls? "), CL("能不能给个%s，", "can I get %s? "), CL("顺手给个%s呗，", "could you toss %s on me? "),
-            CL("%s能给一下吗？", "any %s? "), CL("加个%s可以不，", "%s if you get a sec? "), CL("求求了，%s加一下，", "%s would be great, ") },
-        reqFood = { CL("%s来点呗，", "some %s pls? "), CL("能不能给点%s，", "can I get some %s? "), CL("顺手做点%s呗，", "could you toss me some %s? "),
-            CL("%s能给一点吗？", "any %s to spare? "), CL("讨点%s，", "spare some %s? "), CL("做点%s可以不，", "some %s if you get a sec? ") },
+        -- 11-28 用户截图「水来点呗，麻烦了」嫌不客气：去掉「来点呗 / 可以不 / 讨点」这类催人的说法，都换成「能麻烦 / 方便的话 / 帮忙」开头
+        reqBuff = { CL("能麻烦加个%s吗？", "could I please get %s? "), CL("方便的话给个%s，", "%s when you have a sec? "), CL("能帮忙加个%s吗？", "would you mind %s? "),
+            CL("想麻烦你加个%s，", "could I trouble you for %s? "), CL("劳驾加个%s，", "%s if you get a sec? "), CL("想求个%s，", "%s would be great, ") },
+        reqFood = { CL("能麻烦给点%s吗？", "could I please get some %s? "), CL("方便的话给点%s，", "some %s when you have a sec? "), CL("能帮忙做点%s吗？", "would you mind making some %s? "),
+            CL("能分我一点%s吗？", "any %s to spare? "), CL("想麻烦你做点%s，", "could I trouble you for some %s? "), CL("劳驾做点%s，", "some %s if you get a sec? ") },
         done = { CL("谢谢哈", "Thx!"), CL("麻烦了", "Ty!"), CL("感激不尽", "Many thanks!"),
             CL("谢谢你啊", "Thank you so much!"), CL("好人一生平安", "You're a star!"), CL("感谢大佬", "Big thanks!") },
     }

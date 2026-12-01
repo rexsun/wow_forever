@@ -12,6 +12,11 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     { id = "gi.auctionpricetip", values = { sellJunk = { ahTip = false } }, owner = "Auctionator" },
     { id = "gi.profshopping", values = { prof = { quick = false, btn = false } }, owner = "Auctionator" },
     { id = "gi.bagbuttons", values = { bagButtons = { show = false } }, owner = "Bagnon" },
+    -- 1.6.x
+    { id = "gi.aspecttrinket", values = { aspTr = { on = false } }, owner = "YUI" },
+    { id = "gi.commissiontrinket", values = { [""] = { mtComm = false } }, owner = "YUI" },
+    { id = "gi.hunterremind", values = { tsRemind = { on = false }, aspRemind = { on = false } }, owner = "YUI" },
+    { id = "gi.slotdurability", values = { ui = { dura = false } }, owner = "YUI" },
   }
   local BUFFASK = { buffAsk = { auto = false, field = false, dmode = "off", ss = false } }
 
@@ -65,10 +70,6 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       end
     end
     local gi = { db = db, Keys = {}, KeysHud = { Toggle = function() end }, calls = calls }
-    gi.GuildChatLevel = {
-      Enabled = function() return false end, WhisperOn = function() return false end, PartyOn = function() return false end,
-      SetEnabled = function() end, SetWhisperOn = function() end, SetPartyOn = function() end,
-    }
     gi.TradeReceipt = { SetOn = onSwitch("ui", "tradeReceipt") }
     gi.MountTrinket = { Sync = count("mtSync"), BtnUpdate = count("mtBtn") }
     gi.AuraRemind = { SetOn = onSwitch("auraRemind", "on"), Refresh = count("aura") }
@@ -175,6 +176,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     eq(db.buffAsk.dmode, "off", "dungeon buff request mode is reverted")
     ok((calls.sync or 0) > before.sync, "buff request events are resynced at once")
     db.xpcheck.prep, db.prof.quick, db.prof.btn, db.buffAsk.ss = nil, nil, nil, nil
+    db.aspTr.on, db.tsRemind.on, db.aspRemind.on, db.mtComm, db.ui.dura = true, nil, nil, nil, nil
     w.Tick()
     for _, rule in ipairs(RULES) do AssertValues(db, rule.values, rule.id .. " after settings-page edits") end
     AssertValues(db, BUFFASK, "gi.buffask after settings-page edits")
@@ -206,7 +208,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       "function TR.On() local u = ui(); return u ~= nil and u.tradeReceipt ~= false end", "function TR.SetOn(v)" })
     has("MountStub.lua", { "local function mtGet() return ns.db.mountTrinket ~= false end",
       "if MT then MT.wait = true; pcall(MT.Sync); pcall(MT.BtnUpdate) end" })
-    has("../GearInsight_Forever_Bag/MountTrinket.lua", { "ns.MountTrinket = MT",
+    -- 1.6.x moved the mount swap into the Mount module.
+    has("../GearInsight_Forever_Mount/MountTrinket.lua", { "ns.MountTrinket = MT",
       "function MT.BtnDB() ns.db.mtBtn = ns.db.mtBtn or {}; return ns.db.mtBtn end" })
     has("AuraRemind.lua", { "ns.AuraRemind = AR",
       "function AR.On() return not (ns.db and type(ns.db.auraRemind) == \"table\" and ns.db.auraRemind.on == false) end" })
@@ -229,5 +232,22 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     -- YUI's HUD shows the equipped ammo count on Forever, which the ammo reminder duplicates.
     local hud = ReadFile(root .. "../YUI/Products/YHUD/Catalog/Forever/DefaultProfile.lua")
     ok(hud:find('["sourceType"] = "yhud.ammo-count"', 1, true), "YUI's Forever HUD shows ammo")
+    -- 1.6.x: nil reads as on and false as off, each time the feature runs.
+    has("../GearInsight_Forever_ClassHunter/HunterAspect.lua", { "ns.HunterAspect = A",
+      "if type(ns.db.aspTr) ~= \"table\" then ns.db.aspTr = {} end", "function A.On() return ns.db ~= nil and A.DB().on ~= false end" })
+    has("../GearInsight_Forever_ClassHunter/TrueshotRemind.lua", { "ns.TrueshotRemind = T",
+      "if type(ns.db.tsRemind) ~= \"table\" then ns.db.tsRemind = {} end", "function T.On() return ns.db ~= nil and T.DB().on ~= false end" })
+    has("../GearInsight_Forever_ClassHunter/AspectRemind.lua", { "ns.AspectRemind = A",
+      "if type(ns.db.aspRemind) ~= \"table\" then ns.db.aspRemind = {} end", "function A.On() return ns.db ~= nil and A.DB().on ~= false end" })
+    has("../GearInsight_Forever_Mount/MountCommission.lua", { "function On() return ns.db ~= nil and ns.db.mtComm ~= false end" })
+    has("MountCommStub.lua", { "if v == nil then return ns.db.mtComm ~= false end" })
+    has("../GearInsight_Forever_Dura/Dura.lua", { "ns.Dura = D",
+      "function D.Enabled() return not (ns.db and ns.db.ui and ns.db.ui.dura == false) end" })
+    -- The YUI features these duplicate.
+    local tools = ReadFile(root .. "../YUI/Products/YActionBar/ClassToolData_Forever.lua")
+    ok(tools:find("trueshotAura = {", 1, true), "YUI's class tools track Trueshot Aura")
+    ok(tools:find("aspects = { aspect1=", 1, true), "YUI's class tools carry Hunter aspects")
+    local slots = ReadFile(root .. "../YUI/Components/CharacterEquipmentInfo/CharacterEquipmentInfo.lua")
+    ok(slots:find("slotDurability = true,", 1, true), "YUI shows durability on character slots by default")
   end)
 end

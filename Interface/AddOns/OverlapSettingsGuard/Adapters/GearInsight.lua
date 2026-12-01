@@ -3,8 +3,7 @@ local _, OSG = ...
 local adapter = {}
 OSG.adapters.GearInsight = adapter
 
-local KEYS = { FriendlyNameplates = true, CombatHUD = true, LevelingStats = true, ActionBarEditing = true,
-  GuildChatLevel = true }
+local KEYS = { FriendlyNameplates = true, CombatHUD = true, LevelingStats = true, ActionBarEditing = true }
 -- GearInsight reads these straight from its saved table and treats nil as on. They are written
 -- to GearInsightForeverDB so early rules work before GearInsight publishes ns.db; InitDB keeps an
 -- existing table, and its section accessors (Layer.DB, DC.DB, MW.Opts) only fill nil fields.
@@ -14,9 +13,6 @@ local function Call(target, name)
 end
 
 local SETTINGS = {
-  -- helperV=2 marks GearInsight's one-time migration as done; otherwise it forces helper back on.
-  LayerNetwork = { values = { layer = { on = false, pub = false, helper = false, helperV = 2 } },
-    apply = function(gi) if type(gi.Layer) == "table" and type(gi.Layer.SyncPub) == "function" then gi.Layer.SyncPub() end end },
   LayerAutoAccept = { values = { layer = { autoAccept = false } } },
   LayerAutoInvite = { values = { layer = { autoHelp = false } } },
   LayerAutoLeave = { values = { layer = { autoLeave = false } } },
@@ -47,6 +43,10 @@ local SETTINGS = {
     apply = function(gi) Call(gi.MountTrinket, "Sync"); Call(gi.MountTrinket, "BtnUpdate") end },
   AuraRemind = { values = { auraRemind = { on = false } }, apply = function(gi) Call(gi.AuraRemind, "Refresh") end },
   AmmoRemind = { values = { ammoRemind = { on = false } }, apply = function(gi) Call(gi.AmmoRemind, "Update") end },
+  AspectTrinket = { values = { aspTr = { on = false } } },
+  CommissionTrinket = { values = { [""] = { mtComm = false } } },
+  HunterRemind = { values = { tsRemind = { on = false }, aspRemind = { on = false } } },
+  SlotDurability = { values = { ui = { dura = false } } },
   -- Prep lives in the load-on-demand Xp module.
   XpPrep = { values = { xpcheck = { prep = false } },
     apply = function(gi) Call(type(gi.XpCheck) == "table" and gi.XpCheck.Prep, "Hide") end },
@@ -67,7 +67,6 @@ local SETTINGS = {
   ItemLevel = { values = { ui = { ilvl = false } },
     apply = function(gi) if type(gi.ItemLevel) == "table" and type(gi.ItemLevel.RefreshAll) == "function" then gi.ItemLevel.RefreshAll() end end },
 }
-local CHAT_SETTERS = { "SetEnabled", "SetWhisperOn", "SetPartyOn" }
 local EDITS = { "PlaceMissing", "Restore", "AssignSlotKey", "ApplyKeyTemplate", "RestoreStolen",
   "PlaceSpellAt", "ClearSlot", "ClearSpellEverywhere", "ResetMainBar", "UnbindKey" }
 adapter.EDITS = EDITS
@@ -111,12 +110,6 @@ local function MissingAPI(gi, key)
     end
   elseif key == "ActionBarEditing" and type(gi.Keys) ~= "table" then
     return "GearInsight Keys is unavailable"
-  elseif key == "GuildChatLevel" then
-    local chat = gi.GuildChatLevel
-    if type(chat) ~= "table" then return "GearInsight GuildChatLevel is unavailable" end
-    for _, name in ipairs({ "Enabled", "WhisperOn", "PartyOn", "SetEnabled", "SetWhisperOn", "SetPartyOn" }) do
-      if type(chat[name]) ~= "function" then return "GearInsight GuildChatLevel." .. name .. " is unavailable" end
-    end
   end
 end
 
@@ -199,9 +192,6 @@ function adapter.Read(key)
       end
     end
     return false
-  elseif key == "GuildChatLevel" then
-    local chat = gi.GuildChatLevel
-    return (chat.Enabled() or chat.WhisperOn() or chat.PartyOn()) and true or false
   end
   return nil, "unknown GearInsight setting"
 end
@@ -244,9 +234,6 @@ function adapter.Revert(key)
       local edit = gi.Keys[name]
       if type(edit) == "function" and edit ~= locks[name] then LockEdit(gi, name) end
     end
-  elseif key == "GuildChatLevel" then
-    -- The chat filters read their switches per message, so no reload is needed.
-    for _, name in ipairs(CHAT_SETTERS) do gi.GuildChatLevel[name](false) end
   else
     return false, "unknown GearInsight setting"
   end
@@ -259,8 +246,7 @@ function adapter.Watch(onChange)
   local gi = Live()
   if not gi then return end
   for _, spec in ipairs({ { gi, "ToggleLeveling" }, { gi, "SetLevelingShown" }, { gi.KeysHud, "Toggle" },
-    { gi.QM, "PlatesOnOpen" }, { gi.QM, "PlatesOnClose" }, { gi.GuildChatLevel, "SetEnabled" },
-    { gi.GuildChatLevel, "SetWhisperOn" }, { gi.GuildChatLevel, "SetPartyOn" }, { gi.Layer, "SetPub" },
+    { gi.QM, "PlatesOnOpen" }, { gi.QM, "PlatesOnClose" },
     { gi.CityPlates, "SetOn" }, { gi.ItemLevel, "SetOn" }, { gi.LowRank, "SetOn" },
     { gi.LowRank, "SetWhisper" }, { gi.LowRank, "SetParty" }, { gi.BuffAsk, "SetOpt" }, { gi.BuffAsk, "SetDMode" },
     { gi.PallyBless, "SetFloat" }, { gi, "SetFeature" }, { gi.TradeReceipt, "SetOn" }, { gi.AuraRemind, "SetOn" },

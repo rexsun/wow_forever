@@ -576,6 +576,7 @@ function Prep.MenuItems()
     items[#items + 1] = { text = (d.prep ~= false) and L("进城不再自动弹", "Don't auto-open in town") or L("进城自动弹", "Auto-open in town"),
         fn = function() local on = d.prep == false; Prep.SetAuto(on); if not on then Prep.Hide() end end }
     items[#items + 1] = { text = L("恢复默认大小和位置", "Reset size and position"), fn = function() Prep.Reset() end }
+    if ns.QuietToday then items[#items + 1] = { text = L("今天不弹", "Not today"), fn = function() ns.QuietToday(true); Prep.Hide() end } end   -- GI-371
     -- 11-18 用户「自定义 义父替代在哪里，要做到UI的」：齿轮菜单里也放称呼
     if ns.CallMenu and ns.CallWord then
         items[#items + 1] = { text = string.format(L("求人称呼：%s（点了改）", "Form of address: %s (change)"), ns.CallWord()),
@@ -947,7 +948,7 @@ end
 -- auto = 进城自动弹（本次进城点过关闭就不再弹，离开再回来才弹）
 function Prep.Show(auto)
     if inCombat() then return false end
-    if auto and Prep.closed then return false end
+    if auto and (Prep.closed or ns.QuietToday and ns.QuietToday()) then return false end   -- GI-371 今天不弹
     Prep.f = Prep.f or buildPrep()
     XC.prepFrame = Prep.f
     Prep.f:Show()

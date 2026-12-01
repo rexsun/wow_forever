@@ -1,6 +1,5 @@
 return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
   local EARLY = {
-    { id = "gi.layernetwork", values = { layer = { on = false, pub = false, helper = false, helperV = 2 } }, owner = "YUI" },
     { id = "gi.layerautoaccept", values = { layer = { autoAccept = false } }, owner = "YUI" },
     { id = "gi.layerautoinvite", values = { layer = { autoHelp = false } }, owner = "YUI" },
     { id = "gi.layerautoleave", values = { layer = { autoLeave = false } }, owner = "YUI" },
@@ -34,14 +33,6 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
   -- Mirrors the 1.0.1 runtime pieces the guard calls or hooks.
   local function BuildGI(w, db)
     local gi = { db = db, Keys = {}, KeysHud = { Toggle = function() end }, QM = nil, calls = {} }
-    gi.GuildChatLevel = {
-      Enabled = function() return false end, WhisperOn = function() return false end, PartyOn = function() return false end,
-      SetEnabled = function() end, SetWhisperOn = function() end, SetPartyOn = function() end,
-    }
-    gi.Layer = {
-      SyncPub = function() gi.calls.syncPub = (gi.calls.syncPub or 0) + 1 end,
-      SetPub = function(v) gi.db.layer.pub = v and true or false end,
-    }
     gi.CityPlates = {
       Restore = function() gi.calls.restore = (gi.calls.restore or 0) + 1 end,
       SetOn = function(v) gi.db.cityPlates.on = v and true or false end,
@@ -128,22 +119,11 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     for _, rule in ipairs(EARLY) do AssertOff(db, rule) end
   end)
 
-  test("GearInsight's helper migration cannot switch the hop helper back on", function()
-    local db = { layer = { on = false, pub = false, helper = false } }
-    local w = Stubs.Fresh(ADDON_ROOT, { loaded = CurrentLoaded(), beforeGuard = Saved(db) })
-    eq(db.layer.helperV, 2, "a missing migration marker counts as on")
-    eq(db.layer.helper, false)
-  end)
-
   test("GearInsight switches turned back on are reverted and live state is released", function()
     local db = UserData()
     local w = Stubs.Fresh(ADDON_ROOT, { loaded = CurrentLoaded(), beforeGuard = Saved(db) })
     local gi = BuildGI(w, db)
     w.Login()
-    gi.Layer.SetPub(true)
-    w.RunTimers()
-    eq(db.layer.pub, false, "public channel toggle is reverted on the next frame")
-    ok(gi.calls.syncPub >= 1, "the per-map channel is left at once")
     gi.CityPlates.SetOn(true)
     w.RunTimers()
     eq(db.cityPlates.on, false, "city plate toggle is reverted")
@@ -166,7 +146,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     w.RunTimers()
     eq(db.pally.float, false, "floating blessing button toggle is reverted")
     ok((gi.calls.pally or 0) > refreshes, "the floating button is hidden at once")
-    db.layer.autoAccept, db.layer.autoHelp, db.layer.autoLeave, db.layer.on = true, true, true, true
+    db.layer.autoAccept, db.layer.autoHelp, db.layer.autoLeave = true, true, true
     db.qm.thanks, db.ui.groupLazy, db.qm.share = nil, nil, true
     db.dchat.mw = nil
     w.Tick()
@@ -191,7 +171,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     eq(db.ui.lowRank, nil)
     eq(db.buffAsk.auto, nil)
     eq(db.pally.float, nil)
-    for _, id in ipairs({ "gi.layernetwork", "gi.groupautoload", "gi.questshare", "gi.magewater", "gi.lowrank", "gi.buffask",
+    for _, id in ipairs({ "gi.groupautoload", "gi.questshare", "gi.magewater", "gi.lowrank", "gi.buffask",
       "gi.pallyfloat", "gi.cityplates", "gi.itemlevel" }) do
       eq(StatusOf(w.ns.Check(), id), "inactive", id)
     end
@@ -200,19 +180,17 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
   test("guarded GearInsight 1.0 switches exist in the installed source", function()
     local root = ADDON_ROOT .. "../GearInsight_Forever/"
     local layer = ReadFile(root .. "Layer.lua")
-    for _, needle in ipairs({ "if d.on == nil then d.on = true end", "if d.pub == nil then d.pub = true end",
-      "if d.helperV ~= 2 then d.helper = true; d.helperV = 2 end",
-      -- 1.1.x: nil asks once and the one-time migration clears only true, so the guard's false survives.
-      "if d[k] == true then d[k] = nil end",
-      "local want = (d.on and d.pub and not inInstance())", "function LY.SyncPub()", "function LY.SetPub(v)" }) do
+    -- 1.1.x: nil asks once and the one-time migration clears only true, so the guard's false survives.
+    -- 1.6.x fills a nil autoHelp with true; the guard's false is not nil.
+    for _, needle in ipairs({ "if d[k] == true then d[k] = nil end",
+      "if not dd and d.autoHelp == nil then d.autoHelp = true; d.giAuto.autoHelp = true end" }) do
       ok(layer:find(needle, 1, true), "Layer.lua: " .. needle)
     end
-    local _, beats = layer:gsub("if not d.on then return end", "")
-    eq(beats, 2, "heartbeat building and sending both check layer.on")
     ok(ReadFile(root .. "LayerGuild.lua"):find("if LY.DB().autoAccept == false then return nil end", 1, true), "auto-accept switch")
     local hop = ReadFile(root .. "LayerHop.lua")
-    ok(hop:find("local ah = LY%.DB%(%)%.autoHelp%s+if ah == false then return false end"), "auto-invite switch")
-    ok(hop:find("if a == true then doLeave(LH.LEAVE_DELAY); return true end", 1, true), "auto-leave switch")
+    ok(hop:find("local ah = LY.DB().autoHelp", 1, true), "auto-invite switch is read")
+    ok(hop:find("(LH.autoAll or ah or ah == nil and not ng)", 1, true), "auto-invite stays off when autoHelp is false")
+    ok(hop:find("if a == true then doLeave(LH.LEAVE_DELAY, ld); return true end", 1, true), "auto-leave switch")
     local plates = ReadFile(root .. "CityPlates.lua")
     ok(plates:find("function CP.Enabled() return CP.DB().on ~= false end", 1, true), "city plate switch")
     ok(plates:find("function CP.Restore()", 1, true), "city plate restore")
@@ -260,9 +238,5 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     -- YUI v361 added the raid blessing bar that owns this job beside YUI's action bars.
     local yuiBars = ReadFile(root .. "../YUI/Products/YActionBar/!load_Forever.xml")
     ok(yuiBars:find("PaladinBlessings_Forever.lua", 1, true), "YUI loads its Paladin blessing bar on Forever")
-    local chat = ReadFile(root .. "GuildChatLevel.lua")
-    for _, name in ipairs({ "GL.WhisperOn()", "GL.PartyOn()", "GL.SetWhisperOn(on)", "GL.SetPartyOn(on)", "GL.SetEnabled(on)" }) do
-      ok(chat:find("function " .. name, 1, true), "GuildChatLevel " .. name)
-    end
   end)
 end
