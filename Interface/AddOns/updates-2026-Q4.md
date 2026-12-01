@@ -2,6 +2,10 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-11-30 - Accept hidden group data sharing
+
+- Record the owner's decision in [readme.md](readme.md#feature-ownership-and-overlaps): hidden addon messages that share game data with the group or guild are accepted. EllesmereUI 9.9.6's LibSpecialization (`LibSpec`) and GearInsight's BisShare (`GIFBIS1`), Party (`GIFPS1`) and Paladin blessing (`GIFPB`) messages are therefore no longer reasons to hold those addons, and no guard rule turns them off. Visible chat, chat whispers and actions without a click are still reviewed.
+
 ## 2026-11-30 - Hold alpha-channel Auctionator and Details
 
 - Revert Auctionator 357-1-g96e525a to 357 ([file 9879114](https://www.curseforge.com/wow/addons/auctionator/files/9879114)) and Details 15450.172-4-g3a40ae5 to 15450.172 ([file 9801507](https://www.curseforge.com/wow/addons/details/files/9801507)), restoring both folders exactly as they were before the [four-package update](#2026-11-30---update-four-addon-packages). The owner's one-off allowance covered beta-channel and prerelease builds; alpha builds stay held. The Details modules were unchanged by that update and stay as they are.
