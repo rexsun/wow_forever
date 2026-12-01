@@ -211,8 +211,8 @@ local Party = {
 	interval = 0.5,
 	maxMembers = 4,
 	offColor = {0.5, 0.5, 0.5},
-	sampleClasses = {"WARRIOR", "PRIEST", "MAGE", "HUNTER"},
-	sampleRaces = {{"Human", 2}, {"NightElf", 3}, {"Dwarf", 2}, {"Orc", 3}},
+	sampleClasses = {"PALADIN", "WARRIOR", "PRIEST", "MAGE", "HUNTER"},
+	sampleRaces = {{"Dwarf", 3}, {"Human", 2}, {"NightElf", 3}, {"Dwarf", 2}, {"Orc", 3}},
 	buttons = {},
 }
 
@@ -221,7 +221,9 @@ local Player = {
 	icon = "Interface\\Minimap\\MinimapArrow",
 	glow = "Interface\\Buttons\\UI-ActionButton-Border",
 	followInterval = 0.02,
-	following = false,
+	glowScale = 1.5,
+	pinGlowScale = 1.9,
+	glowColor = {1, 0.82, 0.2},
 }
 
 local MapSettings = {
@@ -988,13 +990,57 @@ function Notify.Create()
 end
 
 function Party.GetMembers()
-	local members = {}
+	local members = {"player"}
 	for i = 1, Party.maxMembers do
 		local unit = "party" .. i
 		if UnitExists(unit) then tinsert(members, unit) end
 	end
 
 	return members
+end
+
+function Party.ShowTooltip(button)
+	local info = button.info
+	if GameTooltip == nil or info == nil or button.unit == nil then return end
+	GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
+	local c = info.color or {
+		r = 1,
+		g = 1,
+		b = 1
+	}
+
+	GameTooltip:SetText(info.name or button.unit, c.r, c.g, c.b)
+	if info.taxi then
+		GameTooltip:AddLine(MapUtils:Trans("LID_ONTAXIFLIGHT"), 1, 0.82, 0)
+	elseif info.ghost then
+		GameTooltip:AddLine(MapUtils:Trans("LID_GHOST"), 0.72, 0.72, 0.72)
+	elseif info.dead then
+		GameTooltip:AddLine(DEAD or "Dead", 1, 0.25, 0.25)
+	end
+
+	if info.mapID ~= nil and C_Map ~= nil and C_Map.GetMapInfo ~= nil then
+		local mapInfo = C_Map.GetMapInfo(info.mapID)
+		if mapInfo ~= nil and mapInfo.name ~= nil then GameTooltip:AddLine(mapInfo.name, 0.85, 0.85, 0.85) end
+	end
+
+	Player.AddClickLines(button.unit)
+	GameTooltip:Show()
+end
+
+function Party.OnClick(button, mouseButton)
+	if button.unit == nil then return end
+	if mouseButton == "RightButton" then
+		MapUtils:SetFollowUnit(Player.followUnit ~= button.unit and button.unit or nil)
+		if GameTooltip ~= nil and GameTooltip:IsOwned(button) then Party.ShowTooltip(button) end
+	else
+		MapUtils:CenterWorldMapOnUnit(button.unit)
+	end
+end
+
+function Party.RefreshGlow()
+	for _, button in ipairs(Party.buttons) do
+		Player.SetGlow(button, button:IsShown() and button.unit ~= nil and button.unit == Player.followUnit)
+	end
 end
 
 function Party.CreateButton()
@@ -1013,26 +1059,10 @@ function Party.CreateButton()
 		button.text:SetPoint("CENTER", button, "CENTER", 0, 0)
 	end
 
-	button:SetScript("OnClick", function(self) if self.unit ~= nil then MapUtils:CenterWorldMapOnUnit(self.unit) end end)
-	button:SetScript("OnEnter", function(self)
-		local info = self.info
-		if GameTooltip == nil or info == nil or self.unit == nil then return end
-		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		local c = info.color or {r = 1, g = 1, b = 1}
-		GameTooltip:SetText(info.name or self.unit, c.r, c.g, c.b)
-		if info.taxi then
-			GameTooltip:AddLine(MapUtils:Trans("LID_ONTAXIFLIGHT"), 1, 0.82, 0)
-		elseif info.ghost then
-			GameTooltip:AddLine(MapUtils:Trans("LID_GHOST"), 0.72, 0.72, 0.72)
-		elseif info.dead then
-			GameTooltip:AddLine(DEAD or "Dead", 1, 0.25, 0.25)
-		end
-		if info.mapID ~= nil and C_Map ~= nil and C_Map.GetMapInfo ~= nil then
-			local mapInfo = C_Map.GetMapInfo(info.mapID)
-			if mapInfo ~= nil and mapInfo.name ~= nil then GameTooltip:AddLine(mapInfo.name, 0.85, 0.85, 0.85) end
-		end
-		GameTooltip:Show()
-	end)
+	Player.CreateGlow(button, button.pin or button, Party.pinSize * Player.pinGlowScale)
+	button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	button:SetScript("OnClick", Party.OnClick)
+	button:SetScript("OnEnter", Party.ShowTooltip)
 	button:SetScript("OnLeave", function(self) if GameTooltip ~= nil and GameTooltip:IsOwned(self) then GameTooltip:Hide() end end)
 
 	return button
@@ -1096,6 +1126,7 @@ function Party.Update(force)
 	local frame = Party.frame
 	if frame == nil then return end
 	local entries = {}
+	Player.SyncFollow()
 	if Widgets.IsEditing() then
 		entries = Party.GetSample()
 	else
@@ -1133,7 +1164,7 @@ function Party.Layout(entries, align, vertical)
 		button.info = entry[5]
 		button.text:SetText(entry[2])
 		button.text:SetTextColor(entry[3].r, entry[3].g, entry[3].b)
-		button:SetEnabled(entry[4])
+		button:SetEnabled(entry[1] ~= nil)
 		if button.pin ~= nil and button.info ~= nil and MapUtils.ApplyPartyPin ~= nil then
 			MapUtils:ApplyPartyPin(button.pin, button.info, Party.pinSize, 1)
 			button.pin:SetAlpha((button.info.known ~= false and button.info.connected ~= false) and 1 or 0.55)
@@ -1171,6 +1202,7 @@ function Party.Layout(entries, align, vertical)
 
 	frame:SetSize(math.max(width, 1), math.max(height, 1))
 	frame:SetShown(#entries > 0 and MapUtils:IsMapEditElementVisible(Party.element))
+	Party.RefreshGlow()
 end
 
 function Party.Create()
@@ -1192,7 +1224,7 @@ function Party.Create()
 	}
 
 	MapUtils:RegisterMapEditElement(Party.element)
-	local events = CreateFrame("Frame")
+	local events = CreateFrame("Frame", nil, map)
 	for _, event in ipairs({"GROUP_ROSTER_UPDATE", "PARTY_MEMBERS_CHANGED", "UNIT_NAME_UPDATE", "UNIT_FLAGS", "UNIT_AURA", "UNIT_CONNECTION"}) do
 		pcall(events.RegisterEvent, events, event)
 	end
@@ -1208,49 +1240,122 @@ function Party.Create()
 	end))
 end
 
+function Player.AddClickLines(unit)
+	local following = unit ~= nil and Player.followUnit == unit
+	local state = following and "|cff20ff20" .. MapUtils:Trans("LID_STATUSON") .. "|r" or "|cffff4040" .. MapUtils:Trans("LID_STATUSOFF") .. "|r"
+	GameTooltip:AddLine(" ")
+	GameTooltip:AddDoubleLine(format("|cffffd100%s|r", MapUtils:Trans("LID_LEFTCLICK")), MapUtils:Trans("LID_CENTERMAP"), 1, 1, 1, 1, 1, 1)
+	GameTooltip:AddDoubleLine(format("|cffffd100%s|r", MapUtils:Trans("LID_RIGHTCLICK")), format("%s: %s", MapUtils:Trans("LID_KEEPCENTERED"), state), 1, 1, 1, 1, 1, 1)
+	GameTooltip:AddLine(MapUtils:Trans("LID_KEEPCENTEREDDESC"), 0.7, 0.7, 0.7, true)
+end
+
 function Player.ShowTooltip(button)
 	GameTooltip:SetOwner(button, "ANCHOR_TOP")
 	GameTooltip:SetText(MapUtils:Trans("LID_CENTERONPLAYER"))
-	GameTooltip:AddLine(MapUtils:Trans("LID_FOLLOWPLAYER"), 1, 1, 1, true)
+	Player.AddClickLines("player")
 	GameTooltip:Show()
 end
 
-function Player.SetFollowing(following)
-	Player.following = following
-	Player.button.glow:SetShown(following)
-	if following then
-		Player.button.pulse:Play()
-		Player.elapsed = Player.followInterval
+function Player.CreateGlow(button, anchor, size)
+	button.glow = button:CreateTexture(nil, "OVERLAY")
+	button.glow:SetPoint("CENTER", anchor, "CENTER", 0, 0)
+	button.glow:SetSize(size, size)
+	button.glow:SetTexture(Player.glow)
+	button.glow:SetBlendMode("ADD")
+	button.glow:SetVertexColor(Player.glowColor[1], Player.glowColor[2], Player.glowColor[3])
+	button.glow:Hide()
+	button.pulse = button.glow:CreateAnimationGroup()
+	button.pulse:SetLooping("BOUNCE")
+	local fade = button.pulse:CreateAnimation("Alpha")
+	fade:SetFromAlpha(1)
+	fade:SetToAlpha(0.4)
+	fade:SetDuration(0.8)
+end
+
+function Player.SetGlow(button, shown)
+	if button == nil or button.glow == nil or button.glow:IsShown() == shown then return end
+	button.glow:SetShown(shown)
+	if shown then
+		button.pulse:Play()
 	else
-		Player.button.pulse:Stop()
+		button.pulse:Stop()
 	end
 end
 
+function Player.GetGUID(unit)
+	local guid = UnitGUID ~= nil and UnitGUID(unit) or nil
+	if guid == nil or MapUtils:IsSecret(guid) then return nil end
+
+	return guid
+end
+
+function MapUtils:SetFollowUnit(unit)
+	if unit ~= nil and not UnitExists(unit) then unit = nil end
+	Player.followUnit = unit
+	Player.followGUID = unit ~= nil and Player.GetGUID(unit) or nil
+	Player.elapsed = Player.followInterval
+	if Player.ticker ~= nil then Player.ticker:SetShown(unit ~= nil) end
+	Player.SetGlow(Player.button, unit == "player" and Player.frame ~= nil and Player.frame:IsShown())
+	Party.RefreshGlow()
+end
+
+function MapUtils:GetFollowUnit()
+	if Player.followUnit == nil or not map:IsShown() then return nil end
+
+	return Player.followUnit
+end
+
 function MapUtils:IsFollowingPlayer()
-	return Player.following == true and map:IsShown()
+	return MapUtils:GetFollowUnit() == "player"
+end
+
+function Player.SyncFollow()
+	local unit = Player.followUnit
+	if unit == nil or unit == "player" then return end
+	local guid = Player.followGUID
+	if guid == nil then
+		if not UnitExists(unit) then MapUtils:SetFollowUnit(nil) end
+
+		return
+	end
+
+	if Player.GetGUID(unit) == guid then return end
+	for _, member in ipairs(Party.GetMembers()) do
+		if Player.GetGUID(member) == guid then
+			MapUtils:SetFollowUnit(member)
+
+			return
+		end
+	end
+
+	MapUtils:SetFollowUnit(nil)
 end
 
 function Player.OnClick(_, mouseButton)
 	if mouseButton == "RightButton" then
-		Player.SetFollowing(not Player.following)
+		MapUtils:SetFollowUnit(Player.followUnit ~= "player" and "player" or nil)
+		if GameTooltip:IsOwned(Player.button) then Player.ShowTooltip(Player.button) end
 	else
 		MapUtils:CenterWorldMapOnUnit("player")
 	end
 end
 
 function Player.OnUpdate(_, delta)
-	if not Player.following or not map:IsShown() then return end
+	local unit = MapUtils:GetFollowUnit()
+	if unit == nil then return end
 	Player.elapsed = (Player.elapsed or 0) + delta
 	if Player.elapsed < Player.followInterval then return end
 	Player.elapsed = 0
-	MapUtils:CenterWorldMapOnUnit("player", true)
+	MapUtils:CenterWorldMapOnUnit(unit, true)
 end
 
 function Player.Layout()
 	local frame = Player.frame
 	if frame == nil then return end
+	local visible = MapUtils:IsMapEditElementVisible(Player.element)
 	frame:SetSize(Player.size, Player.size)
-	frame:SetShown(MapUtils:IsMapEditElementVisible(Player.element))
+	frame:SetShown(visible)
+	Player.SetGlow(Player.button, visible and Player.followUnit == "player")
 end
 
 function Player.Create()
@@ -1262,22 +1367,12 @@ function Player.Create()
 	button.icon:SetAllPoints(button)
 	button.icon:SetTexture(Player.icon)
 	button:SetHighlightTexture(Player.icon, "ADD")
-	button.glow = button:CreateTexture(nil, "OVERLAY")
-	button.glow:SetPoint("CENTER", button, "CENTER", 0, 0)
-	button.glow:SetSize(Player.size * 1.5, Player.size * 1.5)
-	button.glow:SetTexture(Player.glow)
-	button.glow:SetBlendMode("ADD")
-	button.glow:SetVertexColor(1, 0.82, 0.2)
-	button.glow:Hide()
-	button.pulse = button.glow:CreateAnimationGroup()
-	button.pulse:SetLooping("BOUNCE")
-	local fade = button.pulse:CreateAnimation("Alpha")
-	fade:SetFromAlpha(1)
-	fade:SetToAlpha(0.4)
-	fade:SetDuration(0.8)
+	Player.CreateGlow(button, button, Player.size * Player.glowScale)
 	button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	button:SetScript("OnClick", Player.OnClick)
-	frame:SetScript("OnUpdate", MapUtils.Profile("widgets player OnUpdate", Player.OnUpdate))
+	Player.ticker = CreateFrame("Frame", nil, map)
+	Player.ticker:Hide()
+	Player.ticker:SetScript("OnUpdate", MapUtils.Profile("widgets follow OnUpdate", Player.OnUpdate))
 	button:SetScript("OnEnter", Player.ShowTooltip)
 	button:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	Player.button = button
@@ -1285,6 +1380,7 @@ function Player.Create()
 		key = "PLAYERWIDGET",
 		title = "LID_PLAYERWIDGET",
 		frame = frame,
+		defaultShown = false,
 		defaultPoint = {"BOTTOM", 0, Widgets.inset},
 		defaultAlign = "CENTER",
 		options = {

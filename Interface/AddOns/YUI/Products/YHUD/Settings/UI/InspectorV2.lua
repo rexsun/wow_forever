@@ -222,9 +222,11 @@ local GLOW_CONDITION_TEXT = {
     },
     ["aura-present"] = { "designer.glow.aura_present", "Aura Present" },
     ["aura-missing"] = { "designer.glow.aura_missing", "Aura Missing" },
+    ["icon-visible"] = { "designer.glow.icon_visible", "Icon Visible" },
     ["aura-stacks"] = { "designer.glow.aura_stacks", "Aura Stacks" },
     ["condition-met"] = { "designer.glow.timer_active", "Timer Active" },
     ["timer-expiring"] = { "designer.glow.timer_expiring_3s", "3 Seconds Remaining" },
+    ["timer-remaining"] = { "designer.glow.timer_remaining", "Time Remaining" },
 }
 
 local function GlowConditionText(conditionType, capabilities)
@@ -435,6 +437,8 @@ local function HideMonitorEffectsPage(self)
         self.skillAuraOverrideDropdown,
         self.monitorVisibilityLabel,
         self.monitorVisibilityDropdown,
+        self.monitorVisibilityConditionLabel,
+        self.monitorVisibilityConditionDropdown,
         self.monitorVisibilityLayoutInfo,
         self.monitorEffectsTitle,
         self.monitorEffectsBack,
@@ -3140,20 +3144,92 @@ local function BuildMonitorBrowser(self)
         width = CONTENT_WIDTH,
         height = 30,
         options = function()
-            return {
+            local profile = Designer:GetProfile()
+            local monitor = Designer:GetSelectedMonitor()
+            local entry = monitor and profile and profile.entries
+                and profile.entries[monitor.entryKey]
+            if not entry then return {} end
+            if YHUD:CanConfigureCooldownVisibility(entry, monitor.view) then
+                return {
+                    {
+                        value = "active",
+                        text = T("designer.monitor.visibility_always", "始终显示"),
+                    },
+                    {
+                        value = "cooldown",
+                        text = T("designer.monitor.visibility_cooldown", "冷却中显示"),
+                    },
+                    {
+                        value = "ready",
+                        text = T("designer.monitor.visibility_ready", "就绪显示"),
+                    },
+                }
+            end
+            local options = {
                 {
                     value = "active",
                     text = T("designer.monitor.visibility_active", "激活显示"),
                 },
-                {
+            }
+            if YHUD:SupportsPersistentDisplay(entry) then
+                options[#options + 1] = {
                     value = "always",
                     text = T("designer.monitor.visibility_always", "始终显示"),
-                },
-            }
+                }
+            end
+            if YHUD:CanShowMissingAura(entry) then
+                local limited = entry.origin == "custom"
+                    and not YHUD:CanConfirmCustomMissingAuraInCombat(entry)
+                options[#options + 1] = {
+                    value = "missing",
+                    text = limited
+                        and T("designer.monitor.visibility_missing_limited", "缺失显示（战斗受限）")
+                        or T("designer.monitor.visibility_missing", "缺失显示"),
+                    description = limited and T(
+                        "designer.monitor.visibility_missing_limited_desc",
+                        "战斗中无法确认缺失时隐藏。"
+                    ) or nil,
+                }
+            end
+            if monitor.view == "icon" and YHUD:IsColdPowerPreset(entry) then
+                options[#options + 1] = {
+                    value = "missing-3",
+                    text = T("designer.monitor.visibility_missing_3", "剩余3秒及缺失显示"),
+                }
+                options[#options + 1] = {
+                    value = "missing-10",
+                    text = T("designer.monitor.visibility_missing_10", "剩余10秒及缺失显示"),
+                }
+            end
+            return options
         end,
         set = function(value)
             if DesignerUI.v2Refreshing then return end
             if Designer:SetMonitorVisibilityMode(nil, value) ~= nil then
+                DesignerUI:ApplyPreview()
+                DesignerUI:Refresh(false, false)
+            end
+        end,
+    })
+    self.monitorVisibilityConditionLabel = GUI2:CreateText(
+        body, T("designer.monitor.visibility_condition", "显示条件"),
+        "font.size.md", "color.text.primary", "LEFT"
+    )
+    self.monitorVisibilityConditionDropdown = GUI2.Form:CreateDropdown(body, {
+        width = CONTENT_WIDTH,
+        height = 30,
+        options = function()
+            return {
+                { value = "group", text = T("designer.monitor.visibility_condition.group", "跟随分组") },
+                { value = "combat", text = T("designer.monitor.visibility_condition.combat", "仅战斗中") },
+                { value = "instance", text = T("designer.monitor.visibility_condition.instance", "仅副本内") },
+                { value = "combatOrInstance",
+                    text = T("designer.monitor.visibility_condition.combat_or_instance", "副本内或战斗中") },
+            }
+        end,
+        set = function(value)
+            if DesignerUI.v2Refreshing then return end
+            if Designer:SetMonitorVisibilityCondition(nil, value) ~= nil then
                 DesignerUI:ApplyPreview()
                 DesignerUI:Refresh(false, false)
             end
@@ -3869,15 +3945,17 @@ local function BuildMonitorBrowser(self)
         row.stackValue:SetPoint("LEFT", row.stackOperator, "RIGHT", 8, 0)
         row.stackValue:SetNumeric(true)
         row.stackValue:SetMaxLetters(3)
-        local function CommitStackValue(input)
+        local function CommitGlowValue(input)
             if DesignerUI.v2Refreshing then return end
             local _, monitor = SelectedGlowContext()
             if not monitor or monitor.id ~= row.stackMonitorId then return end
             local config = CopySelectedGlowRules(monitor)
             local rule = config.rules[row.index]
-            if not (rule and rule.condition.type == "aura-stacks") then return end
+            local conditionType = rule and rule.condition.type
+            if conditionType ~= "aura-stacks" and conditionType ~= "timer-remaining" then return end
             local value = tonumber(input:GetText())
-            if not value or value < 1 or value > 100 or value ~= math.floor(value) then
+            local maximum = conditionType == "timer-remaining" and 60 or 100
+            if not value or value < 1 or value > maximum or value ~= math.floor(value) then
                 input:SetText(tostring(rule.condition.value))
                 return
             end
@@ -3886,10 +3964,10 @@ local function BuildMonitorBrowser(self)
             FinishGlowMutation(Designer:SetMonitorGlow(monitor.id, config))
         end
         row.stackValue:SetScript("OnEnterPressed", function(input)
-            CommitStackValue(input)
+            CommitGlowValue(input)
             input:ClearFocus()
         end)
-        row.stackValue:HookScript("OnEditFocusLost", CommitStackValue)
+        row.stackValue:HookScript("OnEditFocusLost", CommitGlowValue)
         row.combatLabel = GUI2:CreateText(
             row,
             T("designer.glow.combat_only", "Combat Only"),
@@ -3950,8 +4028,8 @@ local function BuildMonitorBrowser(self)
     monitorGlowAuraWarning.text = GUI2:CreateText(
         monitorGlowAuraWarning,
         T(
-            "designer.glow.aura_missing_requires_always",
-            "Aura Missing requires Always Show."
+            "designer.glow.aura_missing_requires_visible",
+            "The icon must be visible when the aura is missing to glow."
         ),
         "font.size.md",
         "color.text.warning",
@@ -7157,7 +7235,7 @@ function DesignerUI:RefreshMonitorBrowser()
                 or BloodlustBadgeText(entry)
                 or button.yhudSpecialMonitor
                     and T("designer.monitor.special_badge", "特殊")
-            I.SetMonitorIconLabel(button.bundleLabel, shortLabel)
+            I.SetMonitorIconLabel(button.bundleLabel, shortLabel, MONITOR_ICON_SIZE)
         else
             button.yhudEntry = nil
             button.yhudMonitorName = nil
@@ -9319,22 +9397,31 @@ function I.PlaceMonitorGlowSettings(
             local conditionType = rule.condition and rule.condition.type
             row.condition:SetValue(conditionType, true)
             local stacks = conditionType == "aura-stacks"
+            local remaining = conditionType == "timer-remaining"
             local usable = conditionType == "self-usable"
             row.stackMonitorId = monitor.id
             SetDisabled(row.up, index == 1)
             SetDisabled(row.down, index == #rules)
             row.color:SetValue(rule.appearance.color, true)
             SetDisabled(row.color, rule.appearance.style == "none")
-            row.stackLabel:SetShown(stacks)
+            row.stackLabel:SetShown(stacks or remaining)
             row.stackOperator:SetShown(stacks)
-            row.stackValue:SetShown(stacks)
+            row.stackValue:SetShown(stacks or remaining)
             row.weakenLabel:SetShown(usable)
             row.weaken:SetShown(usable)
             if usable then row.weaken:SetValue(rule.weakenWithoutPower ~= false, true) end
-            local rowHeight = MONITOR_GLOW_RULE_HEIGHT + ((stacks or usable) and 36 or 0)
+            local rowHeight = MONITOR_GLOW_RULE_HEIGHT + ((stacks or remaining or usable) and 36 or 0)
             row:SetHeight(rowHeight)
-            if stacks then
-                row.stackOperator:SetValue(rule.condition.operator, true)
+            if stacks or remaining then
+                row.stackLabel:SetText(remaining and T("designer.glow.remaining_seconds", "Seconds (1–60)")
+                    or T("designer.glow.stack_threshold", "Stacks (1–100)"))
+                row.stackValue:ClearAllPoints()
+                if remaining then
+                    row.stackValue:SetPoint("TOPLEFT", row, "TOPLEFT", 176, -72)
+                else
+                    row.stackOperator:SetValue(rule.condition.operator, true)
+                    row.stackValue:SetPoint("LEFT", row.stackOperator, "RIGHT", 8, 0)
+                end
                 row.stackValue:SetText(tostring(rule.condition.value))
             end
             if row.style.RefreshOptions then row.style:RefreshOptions() end
@@ -9354,7 +9441,8 @@ function I.PlaceMonitorGlowSettings(
         end
     end
 
-    if hasMissingRule and monitor.visibilityMode ~= "always" then
+    if hasMissingRule and monitor.visibilityMode ~= "always"
+        and not YHUD:IsMissingAuraDisplayMode(entry, monitor.view, monitor.visibilityMode) then
         Place(self.monitorGlowAuraWarning, body, 0, y, CONTENT_WIDTH)
         self.monitorGlowAuraWarning:Show()
         y = y - 46 - MONITOR_GLOW_RULE_GAP
@@ -9702,7 +9790,10 @@ local function RefreshMonitorPage(self, group, monitor)
     local monitorEditable = monitor
         and Designer:GetMonitorAccess(monitor.id) == true or false
     local supportsAura = entry and YHUD:CanConfigureSkillAuraDisplay(entry)
-    local supportsPersistent = entry and YHUD:SupportsPersistentDisplay(entry)
+    local supportsAuraVisibility = entry and (YHUD:SupportsPersistentDisplay(entry)
+        or YHUD:CanShowMissingAura(entry))
+    local supportsVisibility = supportsAuraVisibility
+        or (entry and YHUD:CanConfigureCooldownVisibility(entry, monitor.view))
     local supportsEffects = entry and YHUD:CanConfigureMonitorStateEffects(entry)
     local supportsSwipe = group.layout == "icons"
     local supportsAppearance = monitorEditable and (group.layout == "bars"
@@ -9712,7 +9803,7 @@ local function RefreshMonitorPage(self, group, monitor)
     -- Independent reminders are edited through the global sound center.
     local soundCapabilities = nil
     local supportsSettings = monitorEditable and (supportsEffects
-        or supportsSwipe or glowCapabilities ~= nil)
+        or supportsVisibility or supportsSwipe or glowCapabilities ~= nil)
     if not monitorEditable then
         self.monitorEffectsEditing = false
         self.monitorSoundEditing = false
@@ -9773,39 +9864,46 @@ local function RefreshMonitorPage(self, group, monitor)
             Place(control, body, FIELD_LABEL_WIDTH, y, FIELD_CONTROL_WIDTH)
             y = y - 44
         end
-        if supportsEffects then
-            if supportsPersistent then
-                local projectionStrategy, projectionReason
-                if YHUD.GetFilteredAuraProjectionStrategy then
-                    projectionStrategy, projectionReason =
-                        YHUD:GetFilteredAuraProjectionStrategy(profile, monitor)
-                end
-                local mixedFixed = projectionStrategy ==
-                    YHUD.FILTERED_AURA_LAYOUT_MIXED_FIXED
-                PlaceEffect(self.monitorVisibilityLabel, self.monitorVisibilityDropdown)
-                self.monitorVisibilityDropdown:SetWidth(
-                    mixedFixed and FIELD_CONTROL_WIDTH - 34
-                        or FIELD_CONTROL_WIDTH
-                )
-                SetDisabled(self.monitorVisibilityDropdown, false)
-                self.monitorVisibilityDropdown:SetValue(
-                    monitor.visibilityMode == "always" and "always" or "active",
-                    true
-                )
-                self.monitorVisibilityLayoutInfo.yhudProjectionReason =
-                    projectionReason
-                if mixedFixed then
-                    self.monitorVisibilityLayoutInfo:ClearAllPoints()
-                    self.monitorVisibilityLayoutInfo:SetPoint(
-                        "LEFT",
-                        self.monitorVisibilityDropdown,
-                        "RIGHT",
-                        8,
-                        0
-                    )
-                    self.monitorVisibilityLayoutInfo:Show()
-                end
+        if supportsVisibility then
+            local projectionStrategy, projectionReason
+            if supportsAuraVisibility and YHUD.GetFilteredAuraProjectionStrategy then
+                projectionStrategy, projectionReason =
+                    YHUD:GetFilteredAuraProjectionStrategy(profile, monitor)
             end
+            local mixedFixed = projectionStrategy ~= nil and projectionStrategy ==
+                YHUD.FILTERED_AURA_LAYOUT_MIXED_FIXED
+            PlaceEffect(self.monitorVisibilityLabel, self.monitorVisibilityDropdown)
+            self.monitorVisibilityDropdown:SetWidth(
+                mixedFixed and FIELD_CONTROL_WIDTH - 34 or FIELD_CONTROL_WIDTH
+            )
+            SetDisabled(self.monitorVisibilityDropdown, false)
+            self.monitorVisibilityDropdown:SetValue(
+                YHUD:NormalizeMonitorVisibilityMode(
+                    entry, monitor.view, monitor.visibilityMode
+                ),
+                { silent = true, force = true }
+            )
+            self.monitorVisibilityLayoutInfo.yhudProjectionReason = projectionReason
+            if mixedFixed then
+                self.monitorVisibilityLayoutInfo:ClearAllPoints()
+                self.monitorVisibilityLayoutInfo:SetPoint(
+                    "LEFT",
+                    self.monitorVisibilityDropdown,
+                    "RIGHT",
+                    8,
+                    0
+                )
+                self.monitorVisibilityLayoutInfo:Show()
+            end
+            if YHUD:IsMissingAuraDisplayMode(entry, monitor.view, monitor.visibilityMode) then
+                PlaceEffect(self.monitorVisibilityConditionLabel, self.monitorVisibilityConditionDropdown)
+                self.monitorVisibilityConditionDropdown:SetValue(
+                    YHUD:NormalizeMonitorVisibilityCondition(monitor.visibilityCondition) or "group",
+                    { silent = true, force = true }
+                )
+            end
+        end
+        if supportsEffects then
             if supportsAura then
                 PlaceEffect(self.skillAuraOverrideLabel, self.skillAuraOverrideDropdown)
                 if self.skillAuraOverrideDropdown.RefreshOptions then

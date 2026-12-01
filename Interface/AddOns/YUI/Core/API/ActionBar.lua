@@ -205,6 +205,47 @@ function ActionBar:IsAvailable()
         or type(_G.GetActionInfo) == "function"
 end
 
+local function FindIndexedSpellSlot(reader, searchID, spellID)
+    local ok, candidates = pcall(reader, searchID)
+    local security = YUI.API and YUI.API.Security
+    if not ok or IsSecretValue(candidates) or type(candidates) ~= "table"
+        or security and security.CanAccessTable and not security.CanAccessTable(candidates) then return nil end
+    local spell = YUI.API and YUI.API.Spell
+    local overrideSlot
+    for index = 1, #candidates do
+        local slot = SafeNumber(candidates[index])
+        if slot and slot > 0 and slot % 1 == 0 then
+            local actionType, actionID = ReadActionInfo(slot)
+            if actionType == "spell" then
+                if actionID == spellID then return slot end
+                if actionID == searchID and spell and spell.GetEffectiveSpellID
+                    and spell.GetEffectiveSpellID(actionID) == spellID then
+                    overrideSlot = overrideSlot or slot
+                end
+            end
+        end
+    end
+    return overrideSlot
+end
+
+function ActionBar:FindSpellUsabilitySlot(spellID)
+    spellID = SafeNumber(spellID)
+    local reader = _G.C_ActionBar and _G.C_ActionBar.FindSpellActionButtons
+    if not spellID or spellID <= 0 or type(reader) ~= "function" then return nil end
+    local slot = FindIndexedSpellSlot(reader, spellID, spellID)
+    if slot then return slot end
+    local spell = YUI.API and YUI.API.Spell
+    local baseID = spell and spell.GetBaseSpellID and spell.GetBaseSpellID(spellID)
+    if baseID and baseID ~= spellID then return FindIndexedSpellSlot(reader, baseID, spellID) end
+end
+
+function ActionBar:ReadInsufficientResources(slot)
+    local reader = _G.C_ActionBar and _G.C_ActionBar.IsUsableAction or _G.IsUsableAction
+    if type(reader) ~= "function" then return nil end
+    local ok, _, insufficient = pcall(reader, slot)
+    if ok and not IsSecretValue(insufficient) and type(insufficient) == "boolean" then return insufficient end
+end
+
 function ActionBar:GetProfessionQualityAtlas(slot)
     if (YUI.IsForever or YUI.IsRetail) ~= true then return nil end
     slot = SafeNumber(slot)

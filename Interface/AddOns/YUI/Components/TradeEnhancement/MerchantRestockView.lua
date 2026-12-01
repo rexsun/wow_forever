@@ -10,8 +10,6 @@ local RESULT_FONT_SIZE, RECEIPT_ICON = 14, 14
 local RECEIPT_ICON_Y_OFFSET = -8
 local RECEIPT_SEPARATOR = " · "
 local SUMMARY_COUNT_SIZE_KEY = "font.size.md"
-local BAR_STRATA, BAR_LEVEL = "DIALOG", 700
-local HIGHER_STRATA = { FULLSCREEN = true, FULLSCREEN_DIALOG = true, TOOLTIP = true }
 local PANEL_WIDTH, ROW_HEIGHT, VISIBLE_ROWS = 482, 48, 5
 local PANEL_HEIGHT = 59 + 113 + ROW_HEIGHT * VISIBLE_ROWS
 local INSET = 14
@@ -96,11 +94,27 @@ local function AlignReceiptIcons(text)
         end))
 end
 
+local function ReadMoneyText(formatter, amount, option)
+    if type(formatter) ~= "function" then return end
+    local ok, text = pcall(formatter, amount, option)
+    if ok then return YUI.API.Security.SafeString(text) end
+end
+
+local function FormatMoney(copper, iconSize)
+    local currency = _G.C_CurrencyInfo
+    local text = ReadMoneyText(currency and currency.GetCoinTextureString, copper, iconSize)
+        or ReadMoneyText(_G.GetCoinTextureString, copper, iconSize)
+        or ReadMoneyText(_G.GetMoneyString, copper, true)
+    if text then return text end
+    local amount = math.max(0, math.floor(copper))
+    return ("%d|TInterface\\MoneyFrame\\UI-GoldIcon:%d|t %d|TInterface\\MoneyFrame\\UI-SilverIcon:%d|t %d|TInterface\\MoneyFrame\\UI-CopperIcon:%d|t")
+        :format(math.floor(amount / 10000), iconSize, math.floor(amount / 100) % 100, iconSize, amount % 100, iconSize)
+end
+
 local function BuildReceipt(restock, receipt)
     local tooltip = YUI.GUI2.Tooltip
-    local money = YUI.API.Bags.MoneyText
     local heading = ColorText(restock:T("result_title"), "color.state.success")
-    local total = ColorText(money(receipt.total, RECEIPT_ICON), "color.text.rewardHeading")
+    local total = ColorText(FormatMoney(receipt.total, RECEIPT_ICON), "color.text.rewardHeading")
     local itemFormat = restock:T("result_item")
     local items = {}
     for i, item in ipairs(receipt.items) do
@@ -306,7 +320,7 @@ end
 local function CreateBar()
     local gui = YUI.GUI2
     local bar = gui:CreateFrame(UIParent, {
-        height = BAR_HEIGHT, frameStrata = BAR_STRATA, frameLevel = BAR_LEVEL, hidden = true, mouse = false,
+        height = BAR_HEIGHT, hidden = true, mouse = false,
     })
     bar.buttons = {}
     bar.result = gui:CreateText(bar, "", RESULT_FONT_SIZE, PRIMARY, "LEFT")
@@ -570,10 +584,15 @@ local function UpdateBar(bar, restock, merchant, native)
         bar.merchant, bar.xOffset, bar.yOffset = merchant, xOffset, yOffset
     end
     if bar:GetWidth() ~= width then bar:SetWidth(width) end
-    -- A visible sibling on the merchant's ordinary strata can still be covered by its chrome.
-    local merchantStrata = merchant:GetFrameStrata()
-    local strata = HIGHER_STRATA[merchantStrata] and merchantStrata or BAR_STRATA
-    local level = strata == merchantStrata and math.max(BAR_LEVEL, merchant:GetFrameLevel() + 1) or BAR_LEVEL
+    local strata = merchant:GetFrameStrata()
+    local level = merchant:GetFrameLevel() + 1
+    local border = merchant.NineSlice
+    if inside and strata == "MEDIUM" then
+        -- Level 1 on HIGH clears the merchant chrome and sits below the bag windows.
+        strata, level = "HIGH", 1
+    elseif inside and IsShown(border) and border:GetFrameStrata() == strata then
+        level = math.max(level, border:GetFrameLevel() + 1)
+    end
     if bar:GetFrameStrata() ~= strata then bar:SetFrameStrata(strata) end
     if bar:GetFrameLevel() ~= level then bar:SetFrameLevel(level) end
     bar:Show()
@@ -606,14 +625,7 @@ local function UpdatePrice(row, value)
         elseif price == nil then
             reason = restock:T("unknown_price")
         else
-            local copper = (target / pack) * price
-            local currency = _G.C_CurrencyInfo
-            local formatMoney = currency and currency.GetCoinTextureString or _G.GetCoinTextureString
-            if type(formatMoney) == "function" then
-                text = formatMoney(copper, 12)
-            elseif type(_G.GetMoneyString) == "function" then
-                text = _G.GetMoneyString(copper, true)
-            end
+            text = FormatMoney((target / pack) * price, 12)
         end
     end
     SetText(row.total, text)

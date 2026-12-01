@@ -666,11 +666,39 @@ local function ObserveClassExtra(binding, state)
     end
 end
 
+local function ObserveColdPower(binding, state, baseline)
+    local cycle = Number(state.coldPowerCycle)
+    if not cycle or cycle <= 0 or binding.coldPowerHandledCycle == cycle then return end
+
+    local stage = Number(state.coldPowerStage)
+    local target = binding.coldPowerStage
+    local available = Boolean(state.available)
+    if baseline then
+        -- A deadline can be due before the shared source has published its stage.
+        local start, duration = Number(state.startTime), Number(state.duration)
+        if (stage and stage <= target) or (target > 0 and available == true
+            and start and duration and GetTime() >= start + duration - target) then
+            binding.coldPowerHandledCycle = cycle
+        end
+        return
+    end
+    if stage ~= target then return end
+    binding.coldPowerHandledCycle = cycle
+    local self = binding.runtime
+    if not self.enabled or Boolean(state.resolved) ~= true or available ~= (stage > 0) then return end
+    self.stats.triggered = self.stats.triggered + 1
+    self.play(binding.rule, binding)
+end
+
 local function Observe(binding,state,sourceKey,reason,forced,baseline)
     local self=binding.runtime
     if not binding.active then return end
     if self:IsReadyBinding(binding) and self:IsReadySuppressed() then ResetReady(binding);return end
     self.stats.observations=self.stats.observations+1
+    if binding.coldPowerStage ~= nil then
+        ObserveColdPower(binding, state, baseline == true)
+        return
+    end
     local rule=binding.rule
     if rule.trigger.extension=='devourer-transform' or rule.trigger.extension=='brewmaster-elixir' then
         ObserveClassExtra(binding,state); return
@@ -968,7 +996,7 @@ local function ApplyRules(self,normalized,preserveBindings,preserveUnchanged,pre
                 and self.monitor.Data.sources[binding.sourceKey]==binding.handle.source
             local unchanged=preserveUnchanged and binding.handle and binding.handle.active
                 and self.monitor.Data.sources[binding.sourceKey]==binding.handle.source
-            if binding.active and (spell or nativeAura or unchanged) then
+            if binding.active and (spell or nativeAura or unchanged or binding.coldPowerStage~=nil) then
                 candidates[Model:Key(rule)]=binding
             end
         end
@@ -1011,7 +1039,8 @@ local function ApplyRules(self,normalized,preserveBindings,preserveUnchanged,pre
                         local binding={runtime=self,rule=rule,active=false,spellID=source.params and source.params.spellID,
                             sourceKey=source.key,sourceType=source.type,sourceParams=source.params,
                             nativeAuraID=source.nativeAuraID,nativeAuraUnit=source.nativeAuraUnit,
-                            nativeAuraIDs=source.nativeAuraIDs}
+                            nativeAuraIDs=source.nativeAuraIDs,
+                            coldPowerStage=source.type=='yhud.forever-cold-power' and Model:ColdPowerStage(rule.trigger) or nil}
                         local acquired,handle,why=pcall(self.monitor.AcquireSource,self.monitor,binding,source.key,source.type,source.params,Observe)
                         if not acquired or not handle then
                             for _,old in ipairs(acquiredBindings) do self.monitor:ReleaseSource(old.handle) end
@@ -1071,7 +1100,7 @@ local function ApplyRules(self,normalized,preserveBindings,preserveUnchanged,pre
             if binding.rule.trigger.duration or binding.rule.trigger.event=='cast' or binding.rule.trigger.event=='castAfter' then
                 binding.previous=Number(source.state.sequence)
             end
-            Observe(binding,source.state)
+            Observe(binding,source.state,nil,nil,nil,binding.coldPowerStage~=nil)
         end
     end
     return true,nil,retained
@@ -1134,6 +1163,8 @@ function Runtime:SetEnabled(enabled)
                     binding.extraSession,binding.extraFired=state.session,true
                 end
                 ObserveClassExtra(binding,state)
+            elseif binding.coldPowerStage~=nil then
+                if binding.handle.source.initialized then ObserveColdPower(binding,binding.handle.source.state,true) end
             elseif (binding.rule.object.kind=='aura' or binding.rule.object.kind=='equipmentAura' or binding.rule.object.kind=='totem') and binding.handle.source.initialized then
                 ObserveAura(binding,binding.handle.source.state)
             end
@@ -1154,6 +1185,15 @@ end
 
 function Runtime.ResolveCommon(rule,previous,context,readNativeAuraEntries)
     local o,event=rule.object,rule.trigger.event
+    if rule.trigger.coldPower then
+        local spec = context and context.spec
+        if not YUI.IsForever or not spec or not spec:match('^MAGE:%d+$') then
+            return nil,'specialization-mismatch'
+        end
+        local common = YUI.Monitor and YUI.Monitor.CommonSources
+        if not (common and common.DescribeColdPower) then return nil,'source-unavailable' end
+        return common:DescribeColdPower()
+    end
     if rule.trigger.extension=='devourer-transform' or rule.trigger.extension=='brewmaster-elixir' then
         local common=YUI.Monitor and YUI.Monitor.CommonSources
         if not (common and common.DescribeClassExtra) then return nil,'source-unavailable' end

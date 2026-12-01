@@ -36,10 +36,12 @@ local IRONFUR_RESOURCE_SOURCE_TYPE = "yhud.ironfur-timer-resource"
 local SWING_RESOURCE_SOURCE_TYPE = "yhud.player-swing"
 local BUFF_TIMER_SOURCE_TYPE = YHUD.CAST_BUFF_TIMER_SOURCE_TYPE
     or "yhud.cast-buff-timer"
+local COLD_POWER_SOURCE_TYPE = "yhud.forever-cold-power"
 local SPELL_EVENT_WINDOW_SOURCE_TYPE = YHUD.SPELL_EVENT_WINDOW_SOURCE_TYPE
     or "yhud.spell-event-window"
 local PLAYER_AURA_SOURCE_TYPE = YHUD.PLAYER_AURA_SOURCE_TYPE
     or "yhud.player-aura"
+local PLAYER_AURA_PRESENCE_SOURCE_TYPE = "yhud.player-aura-presence"
 local OFFICIAL_AURA_SOURCE_TYPE = "yhud.official-cdm-aura"
 local OFFICIAL_TOTEM_SOURCE_TYPE = "yhud.official-cdm-totem"
 local BLOODLUST_SOURCE_TYPE = "yhud.bloodlust-window"
@@ -613,6 +615,53 @@ local function GetPlayerAuraIdentity(params)
     return params.identity
 end
 
+local function ReadPlayerAuraPresence(source, state)
+    local params = source.params
+    local present = Unit.ReadPlayerAuraPresence(params.spellIDs)
+    if present == nil and params.nativeCooldownID then
+        present = CooldownViewer:ReadTrackedPlayerAuraPresence(
+            params.nativeCategory, params.nativeCooldownID, params.nativeExactSpellID
+        )
+    end
+    local resolved, available = present ~= nil, present == true
+    local changed = state.resolved ~= resolved or state.available ~= available
+    state.resolved = resolved
+    state.available = available
+    return changed
+end
+
+local function QueueNativeAuraPresence(keys)
+    if not keys then return end
+    for index = 1, #keys do
+        Monitor:QueueSource(keys[index], "native-aura-presence")
+    end
+end
+
+function Sources:OnNativeAuraPresenceChanged(_, identity, previousIdentity, frame)
+    local keysByIdentity = self.nativeAuraPresenceSources
+    if not keysByIdentity then return end
+    if identity or previousIdentity then
+        QueueNativeAuraPresence(keysByIdentity[identity])
+        if previousIdentity ~= identity then QueueNativeAuraPresence(keysByIdentity[previousIdentity]) end
+    elseif not frame then
+        for _, keys in pairs(keysByIdentity) do QueueNativeAuraPresence(keys) end
+    end
+end
+
+function Sources:SetNativeAuraPresenceSources(keysByIdentity)
+    local Event = YUI.Event
+    self.nativeAuraPresenceSources = keysByIdentity
+    if keysByIdentity and not self.nativeAuraPresenceListener and Event and Event.On then
+        self.nativeAuraPresenceListener = Event:On(
+            CooldownViewer.AURA_REFRESH_EVENT, "OnNativeAuraPresenceChanged", self,
+            { moduleId = "YUI.YHUD.Sources" }
+        )
+    elseif not keysByIdentity and self.nativeAuraPresenceListener then
+        if Event and Event.Off then Event:Off(self.nativeAuraPresenceListener) end
+        self.nativeAuraPresenceListener = nil
+    end
+end
+
 local function CreateOfficialAuraState(params)
     return {
         sourceKind = "aura",
@@ -940,6 +989,27 @@ function Sources:RegisterPlayerAuraSourceType()
     end
     self.playerAuraSourceTypeRegistered = true
     return true
+end
+
+function Sources:RegisterAuraPresenceSourceType()
+    if self.auraPresenceSourceTypeRegistered then return true end
+    if not (Unit and Unit.ReadPlayerAuraPresence) then return false end
+    local sourceType, code = Monitor:RegisterSourceType(PLAYER_AURA_PRESENCE_SOURCE_TYPE, {
+        createState = CreatePlayerAuraState,
+        getIdentity = GetPlayerAuraIdentity,
+        read = ReadPlayerAuraPresence,
+        events = {
+            { event = "UNIT_AURA", unit = "player", all = true },
+            { event = "PLAYER_REGEN_DISABLED", all = true },
+            { event = "PLAYER_REGEN_ENABLED", all = true },
+            { event = "ENCOUNTER_START", all = true },
+            { event = "ENCOUNTER_END", all = true },
+            { event = "ADDON_RESTRICTION_STATE_CHANGED", all = true },
+            { event = "PLAYER_ENTERING_WORLD", all = true },
+        },
+    })
+    self.auraPresenceSourceTypeRegistered = sourceType ~= nil or code == "source-type-exists"
+    return self.auraPresenceSourceTypeRegistered
 end
 
 function Sources:RegisterOfficialAuraSourceType()
@@ -1318,6 +1388,60 @@ function Sources:RegisterSourceTypes()
         or bloodlustOK == true
 end
 
+local function ReleaseVisibilityCompletion(watch)
+    if watch.handle then Spell.ReleaseCooldownCompletion(watch.handle) end
+    watch.handle, watch.mode, watch.spellID, watch.probeActive = nil, nil, nil, nil
+end
+
+local function OnVisibilityCooldownDone(watch, _, _, handle)
+    if watch.handle ~= handle then return end
+    watch.probeActive = nil
+    local acquired = Sources.handles[watch.sourceKey]
+    if acquired then
+        Monitor:QueueSource(acquired.source or watch.sourceKey, "halo-visibility-complete", true)
+    end
+end
+
+function Sources:QueueCooldownCompletion(sourceKey)
+    local handle = self.handles[sourceKey]
+    return Monitor:QueueSource(handle and handle.source or sourceKey, "cooldown-done")
+end
+
+local function ReadCooldownVisibilityActivity(watch, state)
+    if state.sourceKind ~= "spell" or state.available ~= true or state.isEnabled == false then
+        ReleaseVisibilityCompletion(watch)
+        return nil
+    end
+
+    local mode = state.durationMode
+    local spellID = mode == "charge" and state.chargeSpellID or state.spellID
+    if watch.mode ~= mode or watch.spellID ~= spellID then ReleaseVisibilityCompletion(watch) end
+    if (mode == "cooldown" or mode == "charge") and state.durationObject ~= nil
+        and Spell.AcquireCooldownCompletion and Spell.ArmCooldownCompletion then
+        if not watch.handle then
+            watch.handle = Spell.AcquireCooldownCompletion(watch, spellID, mode, OnVisibilityCooldownDone)
+            if watch.handle then watch.mode, watch.spellID = mode, spellID end
+        end
+        if watch.handle then
+            local active, resolved = Spell.ArmCooldownCompletion(watch.handle, state.durationObject)
+            watch.probeActive = nil
+            if resolved then watch.probeActive = active == true end
+        end
+    end
+
+    if state.chargeActive == true or watch.probeActive == true
+        or (state.cooldownActive == true and state.cooldownGCDResolved == true
+            and not (mode == "cooldown" and watch.probeActive == false)) then
+        return true
+    end
+    local cooldownKnownInactive = (state.cooldownReadResolved == true and state.cooldownActive ~= true)
+        or (mode == "cooldown" and watch.probeActive == false)
+    local chargeKnownInactive = (state.hasCharges ~= true and state.chargeMetadataSecret ~= true)
+        or (state.chargeReadResolved == true and state.chargeActive ~= true)
+        or (mode == "charge" and watch.probeActive == false)
+    if cooldownKnownInactive and chargeKnownInactive then return false end
+end
+
 function Sources:OnSourceState(state, sourceKey, _, forced)
     local hawk = YHUD.SummonHawk
     if hawk and sourceKey == hawk.SOURCE_KEY and YHUD.Model then
@@ -1332,10 +1456,28 @@ function Sources:OnSourceState(state, sourceKey, _, forced)
     end
     if YHUD.ClassExtra then state = YHUD.ClassExtra:Project(state, sourceKey) end
     if YHUD.Model then
-        local changed = YHUD.Model:OnSourceState(state, sourceKey, forced == true)
+        local watch = self.cooldownVisibilitySources and self.cooldownVisibilitySources[sourceKey]
+        local cooldownActivity
+        if watch then cooldownActivity = ReadCooldownVisibilityActivity(watch, state) end
+        local changed = YHUD.Model:OnSourceState(state, sourceKey, forced == true, cooldownActivity)
         return changed
     end
     return false
+end
+
+local function AcquireRuntimeSource(owner, sourceKey, typeId, params)
+    if typeId ~= SPELL_SOURCE_TYPE and typeId ~= COLD_POWER_SOURCE_TYPE then
+        return Monitor:AcquireSource(owner, sourceKey, typeId, params, "OnSourceState")
+    end
+    -- The shared reader can already belong to a different spell alias.
+    local handle, code = Monitor:AcquireSource(owner, sourceKey, typeId, params,
+        function(consumer, state, _, reason, forced)
+            consumer:OnSourceState(state, sourceKey, reason, forced)
+        end)
+    if handle and handle.source and handle.source.initialized then
+        Monitor:QueueSource(handle.source, "yhud-spell-acquire", true)
+    end
+    return handle, code
 end
 
 function Sources:OnBloodlustWindow(state, reason)
@@ -1397,7 +1539,8 @@ local function ResolveSource(profile, sourceKey, monitorIds)
                 candidate.view,
                 candidateEntry
             )
-            and candidate.visibilityMode ~= "always"
+            and candidate.visibilityMode ~= "always" and candidate.visibilityMode ~= "missing"
+            and candidate.visibilityMode ~= "cooldown" and candidate.visibilityMode ~= "ready"
         if candidateEntry and not nativeOfficial then
             monitor = candidate
             entry = candidateEntry
@@ -1416,8 +1559,9 @@ function Sources:ResolveEntrySource(profile, entry, monitor, sourceKey)
         return YHUD.ArcaneBlast.SOURCE_TYPE, YHUD.ArcaneBlast.SOURCE_KEY,
             { icon = entry.icon, signature = "forever-arcane-blast:199342" }
     end
-    local nativeSkillDuration = entry.origin == "official-cdm"
-        and YHUD:CanUseSkillDurationSource(entry, monitor)
+    local officialSpellSource = entry.origin == "official-cdm"
+        and (YHUD:CanUseSkillDurationSource(entry, monitor)
+            or monitor.visibilityMode == "cooldown" or monitor.visibilityMode == "ready")
     if YHUD.Ammo and entry.sourceType == YHUD.Ammo.SOURCE_TYPE then
         if YHUD.Ammo:IsApplicable(rawget(profile, "_yhudSpecKey")
             or YHUD:GetCurrentSpecKey()) then
@@ -1429,10 +1573,10 @@ function Sources:ResolveEntrySource(profile, entry, monitor, sourceKey)
         if slotID then
             return SLOT_SOURCE_TYPE, slotID, { slotID = slotID }
         end
-    elseif entry.sourceType == SPELL_SOURCE_TYPE or nativeSkillDuration then
+    elseif entry.sourceType == SPELL_SOURCE_TYPE or officialSpellSource then
         local spellID = tonumber(
             entry.runtimeSpellId
-                or (not nativeSkillDuration and entry.overrideTooltipSpellId)
+                or (not officialSpellSource and entry.overrideTooltipSpellId)
                 or entry.overrideSpellId
                 or entry.spellId
         )
@@ -1468,6 +1612,12 @@ function Sources:ResolveEntrySource(profile, entry, monitor, sourceKey)
             }
         end
     elseif entry.sourceType == BUFF_TIMER_SOURCE_TYPE then
+        if YHUD:IsColdPowerPreset(entry) then
+            local common = Monitor.CommonSources
+            local coldPower = common and common.DescribeColdPower and common:DescribeColdPower()
+            if coldPower then return coldPower.type, coldPower.key, coldPower.params end
+            return nil
+        end
         local spellID = tonumber(entry.spellId)
         local durationSeconds = tonumber(entry.durationSeconds)
         if spellID and durationSeconds then
@@ -1507,13 +1657,15 @@ function Sources:ResolveEntrySource(profile, entry, monitor, sourceKey)
             }
         end
     elseif entry.sourceType == PLAYER_AURA_SOURCE_TYPE then
+        local missing = monitor.visibilityMode == "missing"
+        if missing and not self:RegisterAuraPresenceSourceType() then return nil end
         -- Managed collections are native-only; missing native capabilities
         -- must not fan out their candidate lists into per-ID queries.
         if (YHUD.IsForeverSealPreset and YHUD:IsForeverSealPreset(entry))
             or (YHUD.IsFoodDrinkPreset and YHUD:IsFoodDrinkPreset(entry)) then
             return nil
         end
-        if YHUD.CanUseFilteredAuraDisplay
+        if not missing and YHUD.CanUseFilteredAuraDisplay
             and YHUD:IsFilteredAuraMonitor(entry, monitor)
             and YHUD:CanUseFilteredAuraDisplay() then
             if YHUD:CanObserveOfficialTotemDuration(entry, monitor) then
@@ -1530,7 +1682,7 @@ function Sources:ResolveEntrySource(profile, entry, monitor, sourceKey)
         end
         local fallbackSpellID = YHUD.GetOfficialAuraFallbackSpellID and YHUD:GetOfficialAuraFallbackSpellID(entry)
         if fallbackSpellID then
-            return PLAYER_AURA_SOURCE_TYPE, sourceKey, {
+            return missing and PLAYER_AURA_PRESENCE_SOURCE_TYPE or PLAYER_AURA_SOURCE_TYPE, sourceKey, {
                 identity = sourceKey,
                 spellIDs = { fallbackSpellID },
                 signature = tostring(fallbackSpellID),
@@ -1551,19 +1703,46 @@ function Sources:ResolveEntrySource(profile, entry, monitor, sourceKey)
                 spellIDs[#spellIDs + 1] = value
             end
         end
-        AddSpellID(entry.overrideTooltipSpellId)
-        AddSpellID(entry.overrideSpellId)
-        AddSpellID(entry.spellId)
-        for index = 1, #(type(entry.spellIds) == "table"
-            and entry.spellIds or {}) do
-            AddSpellID(entry.spellIds[index])
+        local exactSpellIDs
+        if missing then
+            local _, _, verifiedIDs = YHUD:GetFilteredAuraScopeKey(entry, true)
+            exactSpellIDs = verifiedIDs
         end
-        for index = 1, #(type(entry.linkedSpellIds) == "table"
-            and entry.linkedSpellIds or {}) do
-            AddSpellID(entry.linkedSpellIds[index])
+        if exactSpellIDs then
+            for index = 1, #exactSpellIDs do AddSpellID(exactSpellIDs[index]) end
+        else
+            AddSpellID(entry.overrideTooltipSpellId)
+            AddSpellID(entry.overrideSpellId)
+            AddSpellID(entry.spellId)
+            for index = 1, #(type(entry.spellIds) == "table"
+                and entry.spellIds or {}) do
+                AddSpellID(entry.spellIds[index])
+            end
+            for index = 1, #(type(entry.linkedSpellIds) == "table"
+                and entry.linkedSpellIds or {}) do
+                AddSpellID(entry.linkedSpellIds[index])
+            end
         end
         if #spellIDs > 0 then
             table.sort(spellIDs)
+            if missing then
+                local category, cooldownID, exactSpellID
+                if CooldownViewer and CooldownViewer.ReadTrackedPlayerAuraPresence then
+                    category, cooldownID, exactSpellID = YHUD:ResolveMissingAuraNativeSource(entry)
+                end
+                local signature = table.concat(spellIDs, ",")
+                if cooldownID then
+                    signature = signature .. ":" .. category .. ":" .. tostring(cooldownID)
+                end
+                return PLAYER_AURA_PRESENCE_SOURCE_TYPE, sourceKey, {
+                    identity = sourceKey,
+                    spellIDs = spellIDs,
+                    nativeCategory = category,
+                    nativeCooldownID = cooldownID,
+                    nativeExactSpellID = exactSpellID,
+                    signature = signature,
+                }
+            end
             if entry.sourceIdentity == "bloodlust-heroism" then
                 return BLOODLUST_SOURCE_TYPE, entry.sourceIdentity, {
                     identity = entry.sourceIdentity,
@@ -1651,6 +1830,9 @@ function Sources:ApplyConfig(profile, deferTrinketView)
     local talentMaxRetryPending = false
     local auraApplicationMaxRetryPending = false
     local activeAuraApplicationMaxSpellIDs = {}
+    local previousCooldownVisibility = self.cooldownVisibilitySources or {}
+    local cooldownVisibility = {}
+    local nativeAuraPresenceSources
     for sourceKey, monitorIds in pairs(sourceIndex.sources) do
         local typeId, identity, params = ResolveSource(profile, sourceKey, monitorIds)
         if typeId then
@@ -1659,8 +1841,33 @@ function Sources:ApplyConfig(profile, deferTrinketView)
                 identity = identity,
                 params = params,
             }
+            if typeId == PLAYER_AURA_PRESENCE_SOURCE_TYPE and params.nativeCooldownID then
+                nativeAuraPresenceSources = nativeAuraPresenceSources or {}
+                local nativeIdentity = "aura:cdm:" .. tostring(params.nativeCooldownID)
+                local keys = nativeAuraPresenceSources[nativeIdentity]
+                if not keys then
+                    keys = {}
+                    nativeAuraPresenceSources[nativeIdentity] = keys
+                end
+                keys[#keys + 1] = sourceKey
+            end
+            if typeId == SPELL_SOURCE_TYPE then
+                for index = 1, #monitorIds do
+                    local mode = profile.monitors[monitorIds[index]].visibilityMode
+                    if mode == "cooldown" or mode == "ready" then
+                        cooldownVisibility[sourceKey] = previousCooldownVisibility[sourceKey]
+                            or { sourceKey = sourceKey }
+                        break
+                    end
+                end
+            end
         end
     end
+    for sourceKey, watch in pairs(previousCooldownVisibility) do
+        if not cooldownVisibility[sourceKey] then ReleaseVisibilityCompletion(watch) end
+    end
+    self.cooldownVisibilitySources = cooldownVisibility
+    self:SetNativeAuraPresenceSources(nativeAuraPresenceSources)
 
     if YHUD.ClassExtra then YHUD.ClassExtra:Configure(profile, desired) end
 
@@ -2076,6 +2283,8 @@ function Sources:ApplyConfig(profile, deferTrinketView)
             or handle._yhudDuration ~= definition.params.durationSeconds
             or handle._yhudSignature ~= definition.params.signature then
             CancelTimedWindow(sourceKey)
+            local watch = cooldownVisibility[sourceKey]
+            if watch then ReleaseVisibilityCompletion(watch) end
             Monitor:ReleaseSource(handle)
             self.handles[sourceKey] = nil
             if YHUD.Model and YHUD.SummonHawk and sourceKey == YHUD.SummonHawk.SOURCE_KEY then
@@ -2083,15 +2292,20 @@ function Sources:ApplyConfig(profile, deferTrinketView)
             end
         end
     end
+    for sourceKey in pairs(cooldownVisibility) do
+        local acquired = self.handles[sourceKey]
+        if acquired and not previousCooldownVisibility[sourceKey] then
+            Monitor:QueueSource(acquired.source or sourceKey, "halo-visibility-config", true)
+        end
+    end
 
     for sourceKey, definition in pairs(desired) do
         if not self.handles[sourceKey] then
-            local acquired, code = Monitor:AcquireSource(
+            local acquired, code = AcquireRuntimeSource(
                 self,
                 sourceKey,
                 definition.typeId,
-                definition.params,
-                "OnSourceState"
+                definition.params
             )
             if acquired then
                 acquired._yhudTypeId = definition.typeId
@@ -2809,12 +3023,11 @@ function Sources:RebindSpellFamily(baseSpellID, overrideSpellID)
         Monitor:ReleaseSource(current)
         self.handles[sourceKey] = nil
     end
-    local acquired, code = Monitor:AcquireSource(
+    local acquired, code = AcquireRuntimeSource(
         self,
         sourceKey,
         SPELL_SOURCE_TYPE,
-        definition.params,
-        "OnSourceState"
+        definition.params
     )
     if not acquired then
         if YHUD.Stats then YHUD.Stats:Add("sourceErrors") end
@@ -3124,7 +3337,7 @@ function Sources:Refresh(reason, rehydrateTransient)
     if not self.active then return false end
     for sourceKey, handle in pairs(self.handles) do
         Monitor:QueueSource(
-            sourceKey,
+            handle.source or sourceKey,
             reason or "yhud-refresh",
             rehydrateTransient == true
                 and TRANSIENT_REHYDRATE_TYPES[handle._yhudTypeId] == true
@@ -3138,6 +3351,7 @@ function Sources:Disable()
     self:CancelAuraApplicationMaxSettle()
     self:CancelAuraControlRefresh()
     self.auraIdentityTrusted = nil
+    self:SetNativeAuraPresenceSources(nil)
     self.active = false
     self.talentMaxRefreshPending = false
     self.talentMaxRetryCount = 0
@@ -3167,6 +3381,8 @@ function Sources:Disable()
     for sourceKey in pairs(self.timedWindows) do
         CancelTimedWindow(sourceKey)
     end
+    for _, watch in pairs(self.cooldownVisibilitySources or {}) do ReleaseVisibilityCompletion(watch) end
+    self.cooldownVisibilitySources = nil
     if YHUD.ClassExtra then YHUD.ClassExtra:Clear() end
     Monitor:ReleaseSourceOwner(self)
     self.bloodlustSourceKeys = {}

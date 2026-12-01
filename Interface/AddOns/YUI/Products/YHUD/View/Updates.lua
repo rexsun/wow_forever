@@ -294,11 +294,18 @@ function View:ApplyCooldown(slot, state, runtime)
     slot._yhudCooldownFlashEligible = cooldownActive and state.isOnGCD ~= true
 end
 
-local function RefreshUsableMonitorGlow(slot)
+local function RefreshMonitorGlow(slot)
     local monitorId = slot._yhudMonitorId
     local monitor = View.desiredMonitors[monitorId]
     if View.active and monitor and View.byMonitor[monitorId] == slot then
         View:ApplyMonitorGlow(slot, monitor, YHUD.Model:GetState(monitor.sourceKey))
+    end
+end
+
+function View:RefreshGroupRemainingGlow(groupId)
+    if not self.remainingGlowSlots then return end
+    for slot in pairs(self.remainingGlowSlots) do
+        if slot._yhudGroupId == groupId then RefreshMonitorGlow(slot) end
     end
 end
 
@@ -326,9 +333,16 @@ function View:ApplyMonitorGlow(
         or monitor and monitor._yhudGlowRuntime
     local preview = (self.preview == true or slot._yhudDesignProjection == true)
         and not (state and state.classExtraPreview == true)
+    local tracksRemaining = supportsGlow and not preview and compiled and compiled.hasRemainingRule
+    if tracksRemaining then
+        self.remainingGlowSlots = self.remainingGlowSlots or {}
+        self.remainingGlowSlots[slot] = true
+    elseif self.remainingGlowSlots then
+        self.remainingGlowSlots[slot] = nil
+    end
     local usableStatus
     if supportsGlow and not preview and self.active and compiled and compiled.usableSpellID then
-        usableStatus = Glow:WatchUsable(slot, compiled, state and state.spellID, RefreshUsableMonitorGlow)
+        usableStatus = Glow:WatchUsable(slot, compiled, state and state.spellID, RefreshMonitorGlow)
     else
         Glow:ReleaseUsable(slot)
     end
@@ -342,8 +356,9 @@ function View:ApplyMonitorGlow(
         auraResolved = true
         auraPresent = state.available == true
     end
-    if persistentSlot == nil and compiled and compiled.kind == "aura" then
-        persistentSlot = monitor and monitor.visibilityMode == "always"
+    if persistentSlot == nil and compiled and (compiled.kind == "aura" or compiled.kind == "simulated-aura") then
+        persistentSlot = monitor and (monitor.visibilityMode == "always" or monitor.visibilityMode == "missing"
+            or monitor._yhudColdPowerDisplayLead ~= nil)
     end
     local publicAuraStacks = Glow:GetPublicAuraStacks(state)
     local stackSet = slot._yhudAuraStackSet
@@ -370,14 +385,14 @@ function View:ApplyMonitorGlow(
             return armed
         end
     end
-    local kind, appearance, rule
+    local kind, appearance, rule, remainingDueAt
     local procTarget = I.GetNativeProcGlowTarget(slot, runtime)
     if not procTarget and compiled and compiled.nativeConfig
         and compiled.nativeConfig.mode == "default" then
         nativeSignal = false
     end
     if supportsGlow then
-        kind, appearance, rule = Glow:Resolve(
+        kind, appearance, rule, remainingDueAt = Glow:Resolve(
             compiled,
             state,
             self.inCombat == true,
@@ -386,12 +401,17 @@ function View:ApplyMonitorGlow(
             auraResolved,
             auraPresent,
             persistentSlot,
-            usableStatus
+            usableStatus,
+            tracksRemaining and (runtime and runtime.frame:IsShown() == true or false),
+            compiled and compiled.kind == "simulated-aura" and slot._yhudView == "icon" and slot:IsShown()
         )
         if slot._yhudDesignProjection == true and self.designGlowPreviewAppearance
             and (slot._yhudLogicalMonitorId or slot._yhudMonitorId) == self.designGlowPreviewMonitorId then
             kind, appearance, rule = "custom-rule", self.designGlowPreviewAppearance, nil
         end
+    end
+    if remainingDueAt or slot._yhudGlowDueAt then
+        Glow:ScheduleRemainingRefresh(slot, remainingDueAt, RefreshMonitorGlow)
     end
     local stackGate = slot._yhudAuraStackGate
     local stackCondition = rule and rule.stackCondition
@@ -623,13 +643,23 @@ function View:UpdateMonitor(monitorId, state)
     end
 
     local officialCDM = entry and entry.origin == "official-cdm"
-    local nativeOfficialView = officialCDM
+    local coldPowerLead = monitor._yhudColdPowerDisplayLead
+    local missingDisplay = monitor.visibilityMode == "missing" or coldPowerLead ~= nil
+    local nativeOfficialView = officialCDM and not missingDisplay
         and YHUD.IsOfficialNativeView
         and YHUD:IsOfficialNativeView(
             entry.officialCategory,
             monitor.view,
             entry
         )
+    local cooldownMode = monitor.visibilityMode
+    local conditionalCooldown = cooldownMode == "cooldown" or cooldownMode == "ready"
+    if conditionalCooldown and nativeOfficialView and not self.preview then
+        local bridge = YHUD.NativeBridge
+        if bridge and bridge.UpdateMonitorCooldownVisibility then
+            bridge:UpdateMonitorCooldownVisibility(monitorId, state)
+        end
+    end
     local persistentDisplay = monitor.visibilityMode == "always"
         and YHUD.SupportsPersistentDisplay
         and YHUD:SupportsPersistentDisplay(entry)
@@ -650,7 +680,9 @@ function View:UpdateMonitor(monitorId, state)
         and filteredAuraChainProjection ~= true then
         return self:ReleaseSlot(monitorId), monitor.groupId
     end
-    local inactivePersistent = persistentDisplay
+    local confirmedMissing = missingDisplay and YHUD.Conditions
+        and YHUD.Conditions:Matches("aura-missing", "aura", state, nil, nil, true)
+    local inactivePersistent = confirmedMissing or persistentDisplay
         and (nativePersistentPlaceholder
             or not state or state.available ~= true)
     local explicitlyUnavailable =
@@ -676,6 +708,15 @@ function View:UpdateMonitor(monitorId, state)
             or (not explicitlyUnavailable
                 and (inactivePersistent
                     or (state and state.available == true)))
+    end
+    if missingDisplay and not self.preview then
+        local expiresSoon = coldPowerLead and state and state.available == true
+            and state.resolved == true and not state.secret and state.startTime and state.duration
+            and GetTime() >= state.startTime + state.duration - coldPowerLead
+        visible = not explicitlyUnavailable and (confirmedMissing or expiresSoon)
+            and self:IsMonitorVisibilityConditionMet(monitorId)
+    elseif conditionalCooldown and not self.preview then
+        visible = visible and state.cooldownVisibilityActive == (cooldownMode == "cooldown")
     end
     if state and state.classExtraVisible == false
         and not (self.preview or self.designMode or self.layoutEditMode) then
@@ -877,6 +918,13 @@ function View:UpdateMonitor(monitorId, state)
         SetSlotIcon(slot, icon)
         AddViewWrite(false)
     end
+    local spellFeedback = YHUD.SpellIconFeedback
+    if spellFeedback and runtime.view == "icon" then
+        local spellID = not self.preview and not self.designMode and not self.layoutEditMode
+            and entry and entry.origin == "custom" and entry.sourceType == "spell-cooldown"
+            and state and state.sourceKind == "spell" and state.spellID or nil
+        spellFeedback:Bind(slot, spellID)
+    end
     if runtime.view == "icon" and (slot._yhudKeybindItemID ~= (state and state.itemID)
         or slot._yhudKeybindSpellID ~= (state and state.spellID)) then
         slot._yhudKeybindItemID = state and state.itemID
@@ -975,7 +1023,7 @@ function View:ObserveMonitorSound(monitor, state)
         state,
         auraResolved,
         auraPresent,
-        monitor.visibilityMode == "always",
+        monitor.visibilityMode == "always" or monitor.visibilityMode == "missing",
         self.preview == true
             or self.designMode == true
             or self.layoutEditMode == true

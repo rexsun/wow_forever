@@ -1,6 +1,70 @@
 -- Generated from Docs/Products/YUI_NovaToolbox/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("toolbox", {
+-- YUI-Notes-Record: nova-144|forever|974520cb13a5ae92a080afbf928810cb11cf52e404f30776d3df1b62c7862e8c
+    {
+        version = "nova-144",
+        date = "2026-12-01",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "目标和焦点距离：现在支持更丝滑的单数字显示模式，可选单位样式。",
+                "距离文字新增透明度调节。",
+                "属性面板：重做右键详情面板，智能检测猫和熊。",
+                "配装总览显示已穿戴装备和当前装等。",
+                "配装总览可临时查看其他天赋的属性。",
+                "配装总览补充法术伤害和五系抗性。",
+                "猫熊手选可按天赋方案分别保存。",
+                "Questie 的「仅当前详细」模式现在也适用于小地图。",
+                "Nova 任务图钉跟随 Questie 的单任务显隐快捷操作。",
+                "Nova 任务图钉跟随 Questie 的焦点任务筛选。",
+                "探索新区域时补上刚露出的任务目标点。",
+                "聊天条新增可选的综合和交易频道按钮。",
+                "修复普通密语和战网密语中 Shift+Tab 退出频道的行为。",
+                "修复商人补货工具条的遮挡问题。",
+                "统一补货预计花费和收据的金银铜显示。",
+                "购物助手：检测到 Polestar 购物清单时自动隐藏，清单关闭后恢复。",
+            },
+            enUS = {
+                "Target and focus distance now support a smoother single-number display mode with adjustable unit styling.",
+                "Distance text opacity is now adjustable.",
+                "Reworked the stats panel’s right-click details and added automatic detection for Cat and Bear builds.",
+                "Gear Overview shows equipped items and current item level.",
+                "Gear Overview can preview stats for other talent trees.",
+                "Gear Overview adds spell damage and all five school resistances.",
+                "Manual Cat and Bear choices can be saved per talent loadout.",
+                "Questie’s current-quest-only detail mode now also applies to the minimap.",
+                "Nova quest pins follow Questie’s per-quest visibility shortcut.",
+                "Nova quest pins follow Questie’s focused-quest filter.",
+                "Exploring new areas reveals newly visible quest objective pins.",
+                "Added optional General and Trade buttons to the chat bar.",
+                "Fixed Shift+Tab when leaving character and Battle.net whispers.",
+                "Fixed the merchant restock toolbar being covered.",
+                "Standardized coin display in restock estimates and receipts.",
+                "Auction Helper hides when it detects the Polestar shopping list and returns when the list closes.",
+            },
+        },
+    },
+-- YUI-Notes-Record: nova-144|mainline|d90a763693476e7e17b9da22bf4500f27b86aaabd580c774449a1f8f2eb4b5cb
+    {
+        version = "nova-144",
+        date = "2026-12-01",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "目标和焦点距离：现在支持更丝滑的单数字显示模式，可选单位样式。",
+                "距离文字新增透明度调节。",
+                "聊天条新增可选的综合和交易频道按钮。",
+                "修复普通密语和战网密语中 Shift+Tab 退出频道的行为。",
+            },
+            enUS = {
+                "Target and focus distance now support a smoother single-number display mode with adjustable unit styling.",
+                "Distance text opacity is now adjustable.",
+                "Added optional General and Trade buttons to the chat bar.",
+                "Fixed Shift+Tab when leaving character and Battle.net whispers.",
+            },
+        },
+    },
 -- YUI-Notes-Record: nova-143|mainline|a8a39eec6cca6e0b26dbe86e33ac9e102c623f77f11eced1db1e27444ea9a086
     {
         version = "nova-143",
@@ -263,20 +327,6 @@ CL:Register("toolbox", {
             },
         },
     },
--- YUI-Notes-Record: nova-134|forever|6843b3599b60c167be6087d0b807728c721c43d08a44e1e4bc63551c28a1c938
-    {
-        version = "nova-134",
-        date = "2026-11-05",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "同步共享核心，兼容新版 YUI 系列插件。",
-            },
-            enUS = {
-                "Updated the shared core for compatibility with newer YUI addons.",
-            },
-        },
-    },
 -- YUI-Notes-Record: nova-133|mainline|5128f2381bcbc1731da35f3c78f1e79bfba13e164cc86f121224b65ec73b94ed
     {
         version = "nova-133",
@@ -294,26 +344,6 @@ CL:Register("toolbox", {
                 "The addon performance monitor now stays open when pressing Escape.",
                 "Fixed background latency-tolerance updates interfering with configuration imports.",
                 "Fixed minimap displacement and blocked mouse interactions after cinematics.",
-            },
-        },
-    },
--- YUI-Notes-Record: nova-132|mainline|ffd1c5081d2b24aec28444492c5a382291780abdf07523abda17f1d367d8ae21
-    {
-        version = "nova-132",
-        date = "2026-10-31",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "新增插件助手独立窗口与游戏菜单入口，支持按场景和专精管理插件方案。",
-                "PVE 图标文字支持独立样式与位置设置，并新增设置快捷入口。",
-                "聊天条支持独立调整文字字号，并同步调整鼠标悬停区域。",
-                "修复关闭交易增强后自动修理仍可能执行的问题。",
-            },
-            enUS = {
-                "Added a dedicated Addon Assistant window and game menu entry, with addon profiles by activity and specialization.",
-                "Added independent PVE icon text styling and positioning, plus a settings shortcut.",
-                "Chat bar text now has an independent font size, with matching mouseover areas.",
-                "Fixed automatic repair potentially remaining active after Trade Enhancement was disabled.",
             },
         },
     },

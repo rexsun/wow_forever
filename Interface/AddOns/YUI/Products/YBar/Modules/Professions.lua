@@ -17,6 +17,7 @@ local GUI2 = YUI.GUI2
 local YBar = YUI.YBar
 local L = YUI.Locale and YUI.Locale:Get("YBar") or {}
 local LC = YUI.Locale and YUI.Locale:Get("Core") or {}
+local OWNED_LABEL = YUI.Locale and YUI.Locale.Resolve and YUI.Locale:Resolve("Core", "common.owned") or "Owned"
 local LegacyAPI = YUI.WOW_API
 local API = YUI.API and YUI.API.Profession or LegacyAPI
 local SecurityAPI = (YUI.API and YUI.API.Security) or LegacyAPI
@@ -279,7 +280,7 @@ function Module:ShowForeverMenu(anchor, professions, cooking, enchanting)
                 action = craftAction}
             rows[#rows + 1] = {key = "use", kind = "use", text = T("professions.forever.use", "使用营火"),
                 icon = SafeNumber(ItemAPI.GetIcon(state.itemID)) or 7808148,
-                rText = T("professions.forever.kits", "持有 %s", state.kits or "--"),
+                rText = OWNED_LABEL .. " " .. (state.kits or "--"),
                 disabled = state.kits == nil or state.kits < 1,
                 -- SecureCmdItemParse treats an unprefixed number as an equipment slot.
                 action = {kind = "item", item = "item:" .. state.itemID}}

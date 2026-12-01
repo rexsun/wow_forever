@@ -580,7 +580,7 @@ function Window:CreateSettings(page)
     local note=UI.Text(rail,T("window.settings.autosave"),"GameFontDisableSmall")
     note:SetPoint("BOTTOMLEFT",12,16); note:SetWidth(160)
 end
--- Bundled highlights for release 8.4.19. Update these alongside user-facing changes.
+-- Bundled highlights for release 8.4.21. Update these alongside user-facing changes.
 function Window:CreateChangelog(page)
     UI.Parchment(page)
     local title=UI.InkText(page,T("window.tab.changelog"),"GameFontNormalHuge")
@@ -593,17 +593,8 @@ function Window:CreateChangelog(page)
     scroll:SetPoint("TOPLEFT",28,-90); scroll:SetPoint("BOTTOMRIGHT",-42,20)
     self.changelogScroll=scroll
     local sections={
-        {"ROUTES AND WORLD MAP",{
-            "Ground routes now stay within the selected map bounds. Existing saved routes are recalculated.",
-            "The world-map route planner shows only selected resources, including in OpenMap. Clear the selection or close the planner to restore your normal markers.",
-        }},
-        {"ON-SCREEN OVERLAYS",{
-            "Compass GPS and Circular HUD have separate settings and can run together. The circular HUD shows nearby nodes and your route in a flat, transparent ring and is off by default.",
-            "Assign shortcuts for both HUDs, the game minimap, gathering markers on each map, and the active route.",
-        }},
         {"MINIMAP",{
-            "Enable optional node labels in Minimap settings. Label colors reflect your gathering skill where difficulty is known.",
-            "Minimap pins load in batches and refresh after zoom changes. Unchanged route lines and marker layouts reuse their existing display.",
+            "Fixed the minimap tooltip setting so it hides tooltips for gathering markers and the GatherLite minimap button.",
         }},
     }
     local y=0

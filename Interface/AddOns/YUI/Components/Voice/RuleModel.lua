@@ -6,6 +6,23 @@ local M = {}
 YUI.Sound.RuleModel = M
 M.SCHEMA_VERSION = 2
 M.MAX_RULES = 512
+M.COLD_POWER_AURA_ID = 1326891
+M.COLD_POWER_SPEC_IDS = {11582,11594,11601}
+
+function M:IsColdPowerAura(object)
+    return object.kind == 'aura' and object.id == self.COLD_POWER_AURA_ID
+end
+
+local function ColdPowerStage(trigger)
+    if trigger.event == 'auraRemoved' then return 0 end
+    if trigger.event == 'auraRemaining' and (trigger.value == 10 or trigger.value == 3) then
+        return trigger.value
+    end
+end
+
+function M:ColdPowerStage(trigger)
+    if trigger.coldPower == true then return ColdPowerStage(trigger) end
+end
 
 local function Copy(t)
     if type(t) ~= "table" then return t end
@@ -33,6 +50,11 @@ local function Set(values)
     return result
 end
 
+local function Contains(values,value)
+    for _,v in ipairs(values or {}) do if v==value then return true end end
+    return false
+end
+
 local EVENTS = {
     occurred=true,
     ready=true, cooldownStarted=true, charge=true, cast=true, castAfter=true,
@@ -55,7 +77,11 @@ function M:Normalize(raw)
         return nil, "invalid-trigger"
     end
     for k in pairs(o) do if k~="kind" and k~="id" and k~="unit" then return nil,"invalid-object-field" end end
-    for k in pairs(t) do if k~="event" and k~="value" and k~="operator" and k~="extension" and k~='duration' and k~='policy' and k~='lossDelay' and k~='params' then return nil,"invalid-trigger-field" end end
+    for k in pairs(t) do if k~="event" and k~="value" and k~="operator" and k~="extension" and k~='duration' and k~='policy' and k~='lossDelay' and k~='params' and k~='coldPower' then return nil,"invalid-trigger-field" end end
+    local coldPowerAura=self:IsColdPowerAura(o)
+    if t.coldPower~=nil and (not coldPowerAura or type(t.coldPower)~='boolean') then
+        return nil,'invalid-trigger-object'
+    end
     local notification=o.kind=='event'
     if notification then
         if t.event~='occurred' or o.unit~=nil and o.unit~='player' or raw.specs~=nil or raw.exceptSpecs~=nil
@@ -117,6 +143,10 @@ function M:Normalize(raw)
         return nil,"invalid-trigger-object"
     end
     if o.kind=="aura" and not t.event:match("^aura") then return nil,"invalid-trigger-object" end
+    local coldPower=t.coldPower==true
+    local coldPowerStage=coldPowerAura and ColdPowerStage(t)
+    if coldPower and (not YUI.IsForever or unit~='cdm' or coldPowerStage==nil
+        or (t.lossDelay or 0)~=0) then return nil,'invalid-trigger-object' end
     local trigger={event=t.event,extension=t.extension,duration=t.duration,policy=t.policy}
     if notification then
         local params,why=YUI.Sound.EventDefinitions:Normalize(o.id,t.params)
@@ -147,10 +177,32 @@ function M:Normalize(raw)
         exceptSpecs,code=Set(raw.exceptSpecs)
         if code then return nil,code end
     end
+    if coldPowerAura then
+        -- The first preset saved ordinary Aura triggers with an explicit Mage scope
+        -- and without a loss-delay field. An explicit false keeps manual rules stable
+        -- when normalizing defaults, editing a threshold or clipping an export scope.
+        local priorPreset=t.coldPower==nil and YUI.IsForever and o.unit=='cdm'
+            and raw.category=='class' and specs and coldPowerStage~=nil and t.lossDelay==nil
+        local mageSpecs={}
+        if coldPower or priorPreset then
+            for _,id in ipairs(self.COLD_POWER_SPEC_IDS) do
+                local key='MAGE:'..id
+                if (not specs or Contains(specs,key)) and not Contains(exceptSpecs,key) then
+                    mageSpecs[#mageSpecs+1]=key
+                end
+            end
+        end
+        coldPower=coldPower or priorPreset and #mageSpecs==#specs or false
+        if coldPower then
+            if #mageSpecs==0 then return nil,'invalid-trigger-object' end
+            specs,exceptSpecs=mageSpecs,nil
+        end
+        trigger.coldPower=coldPower
+    end
     if raw.enabled~=nil and type(raw.enabled)~="boolean" then return nil,"invalid-enabled" end
     if raw.category~=nil and raw.category~='class' and raw.category~='general' then return nil,'invalid-category' end
     local received=o.kind=='aura' and unit=='received'
-    local category=(notification or received) and 'general' or raw.category or ((o.kind=='item' or o.kind=='itemGroup' or o.kind=='spellGroup' or o.kind=='slot') and 'general' or 'class')
+    local category=coldPower and 'class' or (notification or received) and 'general' or raw.category or ((o.kind=='item' or o.kind=='itemGroup' or o.kind=='spellGroup' or o.kind=='slot') and 'general' or 'class')
     local racial=YUI.API and YUI.API.Racial
     local member=not notification and racial and racial.GetEntry(o.id,o.kind)
     if member then category='general'; specs=nil; exceptSpecs=nil end
@@ -212,12 +264,8 @@ function M:Key(rule)
     if t.extension=='bone-shield' then return 'spell:195181:player:bone-shield' end
     local key=o.kind..":"..tostring(o.id)..":"..o.unit..":"..t.event..":"..tostring(t.value or "")..":"..(t.operator or "")
     if t.duration then key=key..':'..t.duration..':'..t.policy end
+    if t.coldPower then return key..':cold-power' end
     return t.extension and key..':'..t.extension or key
-end
-
-local function Contains(values,value)
-    for _,v in ipairs(values or {}) do if v==value then return true end end
-    return false
 end
 
 local function Includes(rule,spec)

@@ -2976,6 +2976,73 @@ local function IsKnownFromGlobal(spellID, isPet)
     return nil
 end
 
+local function IsPublicPositiveInteger(value)
+    return not IsSecretValue(value) and type(value) == "number" and value > 0 and value % 1 == 0
+end
+
+local function FindMatchingPlayerSpellBookSlot(book, bank, spellType, canAccessTable, lookupID, spellID)
+    local ok, slot, foundBank = pcall(book.FindSpellBookSlotForSpell, lookupID, true, false, false, false)
+    if not ok or not IsPublicPositiveInteger(slot) or SafeRawValue(foundBank) ~= bank then return nil end
+
+    local itemOK, info = pcall(book.GetSpellBookItemInfo, slot, bank)
+    if not itemOK or not canAccessTable(info) or SafeRawValue(info.itemType) ~= spellType
+        or SafeRawValue(info.isPassive) ~= false or SafeRawValue(info.isOffSpec) ~= false then
+        return nil
+    end
+
+    local baseID, effectiveID = info.actionID, info.spellID
+    if not IsPublicPositiveInteger(baseID) or not IsPublicPositiveInteger(effectiveID) then return nil end
+    if baseID == spellID or effectiveID == spellID then return slot end
+end
+
+-- Bind on identity changes. Recheck the exact rank against the active player entry.
+function Spell.FindPlayerSpellUsabilitySlot(spellID)
+    if not IsPublicPositiveInteger(spellID) then return nil end
+    local book = C_SpellBook
+    local bank = Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player
+    local spellType = Enum and Enum.SpellBookItemType and Enum.SpellBookItemType.Spell
+    local security = YUI.API.Security
+    local canAccessTable = security and security.CanAccessTable
+    if bank == nil or spellType == nil or not canAccessTable or not book
+        or type(book.FindSpellBookSlotForSpell) ~= "function"
+        or type(book.GetSpellBookItemInfo) ~= "function" then
+        return nil
+    end
+
+    local slot = FindMatchingPlayerSpellBookSlot(book, bank, spellType, canAccessTable, spellID, spellID)
+    if slot then return slot end
+
+    -- Alias lookups may find the entry, but the entry must still prove the original ID.
+    local baseID = Spell.GetBaseSpellID(spellID)
+    if IsPublicPositiveInteger(baseID) and baseID ~= spellID then
+        slot = FindMatchingPlayerSpellBookSlot(book, bank, spellType, canAccessTable, baseID, spellID)
+        if slot then return slot end
+    end
+
+    local effectiveID = Spell.GetEffectiveSpellID(spellID)
+    if IsPublicPositiveInteger(effectiveID) and effectiveID ~= spellID and effectiveID ~= baseID then
+        return FindMatchingPlayerSpellBookSlot(book, bank, spellType, canAccessTable, effectiveID, spellID)
+    end
+    return nil
+end
+
+-- Read an already resolved player slot. Either flag may independently be unknown.
+function Spell.GetPlayerSpellBookUsableState(slot)
+    local book = C_SpellBook
+    local bank = Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player
+    if bank == nil or not book or type(book.IsSpellBookItemUsable) ~= "function"
+        or not IsPublicPositiveInteger(slot) then
+        return nil, nil
+    end
+
+    local ok, usable, insufficient = pcall(book.IsSpellBookItemUsable, slot, bank)
+    if not ok then return nil, nil end
+    usable, insufficient = SafeRawValue(usable), SafeRawValue(insufficient)
+    if type(usable) ~= "boolean" then usable = nil end
+    if type(insufficient) ~= "boolean" then insufficient = nil end
+    return usable, insufficient
+end
+
 local function QuerySpellBookBankBoolean(funcName, spellID, extraArg)
     if not (C_SpellBook and C_SpellBook[funcName]) then
         return nil
@@ -3170,13 +3237,19 @@ function Spell.GetPublicTooltipDescription(spellID)
     return description
 end
 
-function Spell.GetPublicManaCost(spellID)
+local function ReadPublicSpellPowerCosts(spellID)
     if IsSecretValue(spellID) or type(spellID) ~= "number"
         or not (C_Spell and C_Spell.GetSpellPowerCost) then return nil end
     local security = YUI.API.Security
     if not (security and security.CanAccessTable) then return nil end
     local ok, costs = pcall(C_Spell.GetSpellPowerCost, spellID)
     if not ok or not security.CanAccessTable(costs) then return nil end
+    return costs, security
+end
+
+function Spell.GetPublicManaCost(spellID)
+    local costs, security = ReadPublicSpellPowerCosts(spellID)
+    if not costs then return nil end
     local mana = Enum and Enum.PowerType and Enum.PowerType.Mana or 0
     for _, cost in ipairs(costs) do
         if security.CanAccessTable(cost) and security.SafeNumber(cost.type) == mana
@@ -3184,6 +3257,39 @@ function Spell.GetPublicManaCost(spellID)
             return security.SafeNumber(cost.cost)
         end
     end
+end
+
+-- Read the current cost of the exact ID supplied by the caller. The client
+-- resolves conditional costs; multiple applicable mana rows are ambiguous.
+function Spell.GetPublicMinimumManaCost(spellID)
+    if not IsPublicPositiveInteger(spellID) then return nil end
+    local costs, security = ReadPublicSpellPowerCosts(spellID)
+    if not costs then return nil end
+
+    local mana = Enum and Enum.PowerType and Enum.PowerType.Mana or 0
+    local minimum
+    for _, cost in ipairs(costs) do
+        if not security.CanAccessTable(cost) then return nil end
+        local powerType = SafeRawValue(cost.type)
+        if type(powerType) ~= "number" then return nil end
+        if powerType == mana then
+            local auraID = SafeRawValue(cost.requiredAuraID)
+            local applies = true
+            if auraID ~= 0 then
+                if not IsPublicPositiveInteger(auraID) then return nil end
+                applies = SafeRawValue(cost.hasRequiredAura)
+                if type(applies) ~= "boolean" then return nil end
+            end
+            if applies then
+                if minimum ~= nil then return nil end
+                minimum = SafeRawValue(cost.minCost)
+                if type(minimum) ~= "number" or not (minimum >= 0 and minimum < math.huge) then
+                    return nil
+                end
+            end
+        end
+    end
+    return minimum
 end
 
 -- Forever cast-family candidates, cold path only. A positive ID is a known,

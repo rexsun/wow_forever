@@ -144,6 +144,13 @@ local function ClearMerchantRestockPersonalData()
     return ok and cleared == true
 end
 
+local function ClearConsumableItemPriorities()
+    local bars = YUI.YActionBar and YUI.YActionBar.ItemBars
+    if not bars or type(bars.ClearItemPriorities) ~= "function" then return nil end
+    local ok, cleared = pcall(bars.ClearItemPriorities, bars)
+    return ok and cleared == true
+end
+
 local function ClearYChatHistory()
     if YUI.IsRetail ~= true and YUI.IsForever ~= true then return nil end
     local ychat = YUI.YChat
@@ -234,6 +241,9 @@ function Dev:CleanSavedCharacterData()
     local merchantRestockCleared = ClearMerchantRestockPersonalData()
     if merchantRestockCleared == true then Print("当前角色的商人补货清单已清理。")
     elseif merchantRestockCleared == false then Print("当前角色的商人补货清单清理失败。") end
+    local itemPrioritiesCleared = ClearConsumableItemPriorities()
+    if itemPrioritiesCleared == true then Print("当前动作条方案的消耗品优先级已恢复默认。")
+    elseif itemPrioritiesCleared == false then Print("消耗品优先级清理失败。") end
     local ychatHistoryCleared = ClearYChatHistory()
     if ychatHistoryCleared == false then
         Print("YChat 全部角色聊天记录清理失败。")
@@ -245,5 +255,5 @@ function Dev:CleanSavedCharacterData()
     local mailLogCleared = ClearMailAssistantLog(global)
     if not mailLogCleared then Print("邮箱收发记录清理失败。") end
     return lootRollCleared ~= false and bagsCleared ~= false and merchantRestockCleared ~= false
-        and ychatHistoryCleared ~= false and mailAssistantCleared ~= false and mailLogCleared
+        and itemPrioritiesCleared ~= false and ychatHistoryCleared ~= false and mailAssistantCleared ~= false and mailLogCleared
 end

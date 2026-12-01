@@ -114,7 +114,7 @@ local function RecordTransientDispatchError(sourceKey, err)
     end
 end
 
-function Model:OnSourceState(source, sourceKey, forced)
+function Model:OnSourceState(source, sourceKey, forced, cooldownVisibilityActive)
     if type(source) ~= "table" or type(sourceKey) ~= "string" then return false end
     local state = self.states[sourceKey]
     if not state then
@@ -212,7 +212,9 @@ function Model:OnSourceState(source, sourceKey, forced)
             and source.opaqueRevision
             or state.opaqueRevision
         local cooldownActive = source.cooldownActive == true
+        local isOnGCD = source.isOnGCD == true
         local chargeActive = source.chargeActive == true
+        local chargeStateSecret = source.chargeStateSecret == true
         local hasCharges = source.hasCharges == true
         local chargeReadResolved = source.chargeReadResolved
         local chargeCountSecret = source.chargeCountSecret == true
@@ -230,7 +232,10 @@ function Model:OnSourceState(source, sourceKey, forced)
         if state.durationMode ~= durationMode
             or state.opaqueRevision ~= opaqueRevision
             or state.cooldownActive ~= cooldownActive
+            or state.isOnGCD ~= isOnGCD
+            or state.cooldownVisibilityActive ~= cooldownVisibilityActive
             or state.chargeActive ~= chargeActive
+            or state.chargeStateSecret ~= chargeStateSecret
             or state.hasCharges ~= hasCharges
             or state.chargeReadResolved ~= chargeReadResolved
             or state.chargeCountSecret ~= chargeCountSecret
@@ -243,7 +248,10 @@ function Model:OnSourceState(source, sourceKey, forced)
             state.durationMode = durationMode
             state.opaqueRevision = opaqueRevision
             state.cooldownActive = cooldownActive
+            state.isOnGCD = isOnGCD
+            state.cooldownVisibilityActive = cooldownVisibilityActive
             state.chargeActive = chargeActive
+            state.chargeStateSecret = chargeStateSecret
             state.hasCharges = hasCharges
             state.chargeReadResolved = chargeReadResolved
             state.chargeCountSecret = chargeCountSecret
@@ -279,7 +287,10 @@ function Model:OnSourceState(source, sourceKey, forced)
             state.durationMode = nil
             state.opaqueRevision = nil
             state.cooldownActive = nil
+            state.isOnGCD = nil
+            state.cooldownVisibilityActive = nil
             state.chargeActive = nil
+            state.chargeStateSecret = nil
             state.hasCharges, state.chargeReadResolved, state.chargeCountSecret = nil, nil, nil
             state.currentCharges = nil
             state.maxCharges = nil

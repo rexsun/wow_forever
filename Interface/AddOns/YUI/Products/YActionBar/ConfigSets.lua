@@ -71,6 +71,7 @@ local CONFIG_FIELDS = {
         "hideEmptySlots",
         "showUnlearned",
         "showPetUtilities",
+        "ammoThreshold",
         "showQuestItems",
         "showCampTools",
         "itemBarDisabled",
@@ -201,6 +202,10 @@ local ITEM_BAR_ID_SET = MakeSet(ITEM_BAR_IDS)
 local ITEM_BAR_LAYOUT_IDS = MakeSet({ "yactionbar.equipmentTools", "yactionbar.consumables" })
 local CONSUMABLE_SETTING_FIELDS = MakeSet({ "redLimit", "blueLimit", "rankOrder", "preferredItems", "showExperienceFoodBadge" })
 local CONSUMABLE_RANK_CATEGORIES = MakeSet({ "food", "potion", "elixir", "flask" })
+if Client.id == "forever" then
+    CONSUMABLE_RANK_CATEGORIES.drink = true
+    CONSUMABLE_RANK_CATEGORIES.bandage = true
+end
 
 local ALL_CONFIG_CAPABILITIES = {}
 for _, fields in pairs(CONFIG_FIELDS) do
@@ -478,7 +483,7 @@ local function IsFieldSupported(kind, id, field)
             or (Client.questItems == true and id == "questItems"))
     end
     if field == "showQuestItems" or field == "showCampTools" then return Client.questItems == true and kind == "specialBars" and id == "questItems" end
-    if field == "aspectOrder" or field == "aspectActiveStyle" or field == "showPetUtilities" then
+    if field == "aspectOrder" or field == "aspectActiveStyle" or field == "showPetUtilities" or field == "ammoThreshold" then
         return Client.classBars == true and kind == "specialBars" and id == "aspects"
     end
     local capabilityField = TEXT_COLOR_CAPABILITY[field] or field
@@ -503,7 +508,8 @@ local function IsPortableFieldSupported(kind, id, field)
     if field == "teamBlessings" or field == "teamClassIconOffsetX" or field == "teamClassIconOffsetY" then return IsFieldSupported(kind, id, field) end
     if field == "classToolOrder" or field == "classToolDisabled" or field == "classToolSelected" then return IsFieldSupported(kind, id, field) end
     if field == "mageMissingBuffGlow" or field == "mageManaGemCount" then return IsFieldSupported(kind, id, field) end
-    if field == "aspectOrder" or field == "aspectActiveStyle" or field == "showPetUtilities" or field == "flyoutDirection" or field == "showQuestItems" or field == "showCampTools" then
+    if field == "aspectOrder" or field == "aspectActiveStyle" or field == "showPetUtilities" or field == "ammoThreshold"
+        or field == "flyoutDirection" or field == "showQuestItems" or field == "showCampTools" then
         return IsFieldSupported(kind, id, field)
     end
     local capabilityField = TEXT_COLOR_CAPABILITY[field] or field
@@ -706,7 +712,11 @@ local function NormalizeFieldValue(field, value, id)
             if type(disabled) ~= "boolean" or not YAB.SpecialBars:IsItemBarButtonKey(id, key) then
                 return nil, "invalid item bar switch"
             end
-            if disabled or key == "set" then result[key] = disabled end
+            if disabled or YAB.SpecialBars:IsItemBarButtonDefaultOff(key) then result[key] = disabled end
+        end
+        -- V2 switch maps saved before drink was added omit its default-off flag.
+        if id == "consumables" and Client.id == "forever" and result.drink == nil then
+            result.drink = true
         end
         return result
     end
@@ -820,6 +830,11 @@ local function NormalizeFieldValue(field, value, id)
         local count = tonumber(value)
         if not count or count ~= count then return nil, "expected number" end
         return YAB.ClassTools:GetManaGemCount({mageManaGemCount=count})
+    end
+    if field == "ammoThreshold" then
+        local count = tonumber(value)
+        if not count or count ~= count then return nil, "expected number" end
+        return YAB.ClassTools:GetAmmoThreshold({ ammoThreshold = count })
     end
     local limits = NUMBER_LIMITS[field]
     if limits then
@@ -2304,8 +2319,11 @@ local function QueueTouchedBarRefreshes(manager, result)
                     if manager.RefreshConfigSnapshot then
                         manager:RefreshConfigSnapshot(id, YAB:GetDB())
                     end
+                    local fields = scopes.fields or {}
+                    if fields.ammoThreshold and manager.QueueSpecialRefresh then
+                        manager:QueueSpecialRefresh(id, "config-set", "ammo")
+                    end
                     if manager.QueueSettingsRefresh then
-                        local fields = scopes.fields or {}
                         local needsLayout = scopes.layout == true
                         local needsVisual = scopes.appearance == true
                             or scopes.text == true
@@ -2313,6 +2331,7 @@ local function QueueTouchedBarRefreshes(manager, result)
                             or fields.hideEmptySlots == true
                             or fields.rangeMode == true
                             or fields.cooldownFade == true
+                            or fields.ammoThreshold == true and not manager.QueueSpecialRefresh
                         local needsVisibility = fields.visibility == true
                             or fields.hideSkyriding == true
 

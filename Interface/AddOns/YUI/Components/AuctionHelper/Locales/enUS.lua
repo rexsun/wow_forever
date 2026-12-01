@@ -6,6 +6,7 @@ YUI.Locale:Register("AuctionHelper", "enUS", {
     ["product.title"] = "Auction Helper · Ayan",
     ["product.notes"] = "Auction Helper · Ayan",
     ["title.short"] = "Shopping Assistant",
+    ["notice.shopping_list_folded"] = "Polestar is showing its shopping list. Shopping Assistant collapsed automatically.",
     ["feature.name"] = "Shopping Assistant",
     ["feature.description"] = "Adds a sidebar of common item categories to the Auction House for one-click searches.",
 
@@ -42,7 +43,6 @@ YUI.Locale:Register("AuctionHelper", "enUS", {
     ["settings.tag_font"] = "Tag Font",
     ["settings.quantity_font"] = "Quantity Font",
     ["settings.quantity_font_size"] = "Quantity Size",
-    ["tooltip.owned_count"] = "Owned: %d",
     ["settings.title"] = "Settings",
     ["settings.default_collapsed"] = "Start Collapsed",
     ["settings.recipe_tracking_enabled"] = "Track Recipes",

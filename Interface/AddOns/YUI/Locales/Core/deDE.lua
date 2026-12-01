@@ -118,6 +118,7 @@ YUI.Locale:Register("Core", "deDE", {
     ["common.switch.on"] = "J",
     ["common.switch.off"] = "N",
     ["common.enable"] = "Aktivieren",
+    ["common.owned"] = "Besitz",
     ["cpu_scene.phase.waiting"] = "Warten auf Welteintritt",
     ["cpu_scene.phase.sampling"] = "Aufzeichnung",
     ["cpu_scene.phase.ADDON_LOADED"] = "Addons laden",

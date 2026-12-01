@@ -1,4 +1,4 @@
-local _, addon = ...
+local addonName, addon = ...
 local YUI = _G.YUI or addon
 if not YUI or not YUI.IsForever then return end
 
@@ -28,7 +28,7 @@ local MAX_METER_TARGET = 1000000
 local METER_HEIGHT, METER_GAP, ICON_GAP = 3, 3, 6
 local HORIZONTAL_CELL_INSET = 2
 local METER_Y_OFFSET_LIMIT = 8
-local BuildOverview, PrepareOverview
+local BuildOverview, OpenOverview
 local RESOURCE_KEYS = { hp = "healthDisplay", mana = "manaDisplay" }
 local DEFAULT_RESOURCE_MODE = "CURRENT"
 local RESOURCE_MODES = { DEFAULT_RESOURCE_MODE, "CURRENT_PERCENT", "PERCENT", "CURRENT_MAX", "MAX" }
@@ -37,7 +37,6 @@ local RESOURCE_FORMATS = {
     CURRENT_PERCENT = "%d (%.0f%%)", PERCENT = WHOLE_PERCENT_FORMAT,
     CURRENT_MAX = "%d / %d", CURRENT = "%d", MAX = "%d",
 }
-local OVERVIEW_RESOURCE_FORMATS = { CURRENT_PERCENT = "%d (%.1f%%)", PERCENT = DECIMAL_PERCENT_FORMAT }
 
 function Forever.InitializeNewConfig(settings)
     settings.panelWidth = 115
@@ -122,7 +121,7 @@ local function ReadResource(module, id)
     return state, changed
 end
 
-local function PaintResourceText(hooks, text, state, mode, detailed)
+local function PaintResourceText(hooks, text, state, mode)
     if not text then return end
     if state.publicMaxValue == 0 then hooks.text(text, "—"); return end
     local current, maximum = state.valueRaw, state.maxValueRaw
@@ -147,7 +146,7 @@ local function PaintResourceText(hooks, text, state, mode, detailed)
     end
     local firstPublic = IsPublic(first)
     local secondPublic = count == 1 or IsPublic(second)
-    local pattern = (detailed and OVERVIEW_RESOURCE_FORMATS[mode]) or RESOURCE_FORMATS[mode]
+    local pattern = RESOURCE_FORMATS[mode]
     if (firstPublic and not PublicNumber(first)) or (count == 2 and secondPublic and not PublicNumber(second)) then
         hooks.text(text, "—")
     elseif not firstPublic or not secondPublic then
@@ -283,6 +282,14 @@ local function PaintStatText(hooks, text, def, mode, first, second, detailed)
         return false
     end
     return true
+end
+
+function Forever.PaintCharacterSheetStat(state, sink, text, def)
+    local display, _, mode, first, second = ReadStatDisplay(state, def, true)
+    if not PaintStatText(sink, text, def, mode, first, second, true) then
+        sink.text(text, display)
+    end
+    return mode == "cached"
 end
 
 local function SameParameter(value, default)
@@ -447,7 +454,7 @@ function Forever.GetColor(config, id)
     if type(value) == "number" and value >= 0 and value <= 16777215 then
         return floor(value / 65536) / 255, floor(value / 256) % 256 / 255, value % 256 / 255
     end
-    local def = Data.byID[id]
+    local def = Data.byID[id] or (Data.overviewByID and Data.overviewByID[id])
     if def then return unpack(def.color) end
     return 1, 1, 1
 end
@@ -491,22 +498,59 @@ local function FindPreset(class, id)
     end
 end
 
+local function GetTreePreset(class)
+    local info = Talent.GetCurrentConfigurationSpecializationInfo and Talent.GetCurrentConfigurationSpecializationInfo()
+    local trees = Data.treePresets[class]
+    return info and trees and trees[info.treeIndex or info.specIndex], info
+end
+
+local function TreeForPreset(id)
+    return id == "bear" and "cat" or id
+end
+
+-- Forever 1.60.1.71139: 变形之力、原始撕咬、掠食戒律、自然反射、割伤。
+local FERAL_NODES = { 113563, 104956, 104951, 104954, 104949 }
+
+local function GetFeralPreset(info, manual)
+    if manual == "cat" or manual == "bear" then return manual end
+    local ranks = Talent.GetAppliedTraitNodeRanks and Talent.GetAppliedTraitNodeRanks(info.configID, FERAL_NODES)
+    if not ranks then return nil end
+    local shiftingPower, primalBite, discipline, reflexes, lacerate = unpack(ranks)
+    local bearPair = reflexes > 0 and lacerate > 0
+    if shiftingPower > 0 then
+        if primalBite == 0 and not bearPair then return "cat" end
+        return nil
+    end
+    if primalBite > 0 then
+        if (reflexes > 0 or lacerate > 0) and (discipline == 0 or bearPair) then return "bear" end
+        return nil
+    end
+    if bearPair then
+        if discipline == 0 then return "bear" end
+    elseif discipline > 0 then
+        return "cat"
+    end
+end
+
+local function GetTalentIdentity(class)
+    local group = PublicNumber(Talent.GetActiveTalentGroup and Talent.GetActiveTalentGroup())
+    local configID = PublicNumber(Talent.GetCurrentConfigID and Talent.GetCurrentConfigID())
+    return class .. ":" .. (configID and ("config:" .. configID) or (group and ("group:" .. group) or "unassigned"))
+end
+
 function Forever.Resolve(module)
     if module.foreverContext and not module.foreverIdentityDirty then return module.foreverContext end
     if module.foreverContext and InCombat() then return module.foreverContext end
     local class = Unit.GetClassToken("player")
     if type(class) ~= "string" then return nil end
-    local info = Talent.GetCurrentConfigurationSpecializationInfo and Talent.GetCurrentConfigurationSpecializationInfo()
-    local group = PublicNumber(Talent.GetActiveTalentGroup and Talent.GetActiveTalentGroup())
-    local configID = PublicNumber(Talent.GetCurrentConfigID and Talent.GetCurrentConfigID())
-    local identity = class .. ":" .. (configID and ("config:" .. configID) or (group and ("group:" .. group) or "unassigned"))
+    local recommended, info = GetTreePreset(class)
+    local identity = GetTalentIdentity(class)
     local config = Forever.EnsureSettings(module.settings)
     local manual = config.selections[identity]
+    local feral = recommended == "cat" and GetFeralPreset(info, manual) or nil
     local preset = FindPreset(class, manual)
     local automatic = not preset
-    local treePresets = Data.treePresets[class]
-    local recommended = info and treePresets and treePresets[info.treeIndex or info.specIndex]
-    preset = preset or FindPreset(class, recommended) or (Data.presets[class] and Data.presets[class][1])
+    preset = preset or FindPreset(class, feral or recommended) or (Data.presets[class] and Data.presets[class][1])
     if not preset then return nil end
     local profileKey = class .. ":" .. preset.id
     local profile = config.profiles[profileKey]
@@ -516,7 +560,7 @@ function Forever.Resolve(module)
     end
     if type(profile.fields) ~= "table" then profile.fields = {} end
     module.foreverContext = { class = class, identity = identity, preset = preset, profile = profile, profileKey = profileKey,
-        automatic = automatic, known = recommended ~= nil, config = config }
+        automatic = automatic, known = recommended ~= nil, config = config, treePreset = recommended, feral = feral }
     Forever.SaveProfile(module.foreverContext)
     module.foreverIdentityDirty = false
     module.foreverPlan = nil
@@ -634,10 +678,7 @@ function Forever.CompactSavedProfiles(config)
     end
 end
 
-function Forever.Plan(module)
-    local context = ViewContext(module)
-    if not context then return nil end
-    if module.foreverPlan and (InCombat() or not module.foreverPlanDirty) then return module.foreverPlan end
+local function BuildPlan(context)
     local plan = { context = context, rows = {} }
     for index, def in ipairs(Data.definitions) do
         if Forever.Mode(context, def.id) == RESIDENT then
@@ -663,6 +704,14 @@ function Forever.Plan(module)
             if id == kind .. "_" .. attack then row.shortKey = Data.byID[kind .. "_melee"].shortKey end
         end
     end
+    return plan
+end
+
+function Forever.Plan(module)
+    local context = ViewContext(module)
+    if not context then return nil end
+    if module.foreverPlan and (InCombat() or not module.foreverPlanDirty) then return module.foreverPlan end
+    local plan = BuildPlan(context)
     module.foreverPlan, module.foreverPlanDirty = plan, false
     return plan
 end
@@ -705,92 +754,20 @@ end
 
 function Forever.CloseOverview(module)
     if module.foreverOverview then module.foreverOverview:Hide() end
-    module.foreverOverviewRows = nil
 end
 
-function Forever.OverviewRows(module)
-    if module.foreverOverviewRows then return module.foreverOverviewRows end
-    local context = Forever.Resolve(module)
-    if not context then return {} end
-    local included, rows = {}, {}
-    for _, preset in ipairs(Data.presets[context.class]) do
-        local profile = context.config.profiles[context.class .. ":" .. preset.id]
-        if type(profile) ~= "table" or type(profile.fields) ~= "table" then profile = { fields = {} } end
-        local view = { class = context.class, preset = preset, profile = profile }
-        for _, def in ipairs(Data.definitions) do
-            if Forever.Mode(view, def.id) == RESIDENT then included[def.id] = true end
-        end
-    end
-    for _, def in ipairs(Data.definitions) do
-        if included[def.id] then rows[#rows + 1] = { def = def } end
-    end
-    module.foreverOverviewRows = rows
-    return rows
-end
-
-function Forever.UpdateOverview(module, hooks)
+function Forever.OnOverviewDataEvent(module, event)
     if not Forever.OverviewShown(module) then return end
-    local popup, settings = module.foreverOverview, module.settings
-    popup.speedLineValue = nil
-    local rows = Forever.OverviewRows(module)
-    local screenWidth, screenHeight = UIParent:GetWidth(), UIParent:GetHeight()
-    local fontSize = math.max(11, math.min(settings.fontSize or 14, 16))
-    local count = math.max(1, math.ceil(#rows / 2))
-    local width = math.min(360, screenWidth > 100 and screenWidth - 32 or 360)
-    local font = hooks.fontPath(settings.font)
-    local valueFont, valueSize, valueEffect, valueMonochrome = ValueTextStyle(settings, hooks, font)
-    valueSize = math.max(11, math.min(valueSize, 16))
-    local pitch = math.max(fontSize, valueSize) + 8
-    hooks.font(popup.subtitle, font, 16, settings.fontEffect)
-    hooks.textWidth(popup.subtitle, width - popup.identityInset - 16)
-    local bodyTop = 36 + math.max(20, popup.subtitle:GetStringHeight()) + 8
-    local height = math.min(bodyTop + 16 + count * pitch, screenHeight > 100 and screenHeight - 32 or 600)
-    local columnWidth = (width - 64) / 2
-    hooks.size(popup, width, height)
-    if popup.foreverBodyTop ~= bodyTop then
-        popup.scroll:ClearAllPoints()
-        popup.scroll:SetPoint("TOPLEFT", 16, -bodyTop)
-        popup.foreverBodyTop = bodyTop
+    local popup = module.foreverOverview
+    if event == "UNIT_INVENTORY_CHANGED" then
+        popup.layoutDirty, popup.itemLevelDirty, popup.equipmentDirty = true, true, true
+    elseif event == "UNIT_PET" then
+        popup.layoutDirty = true
+    elseif event == "PLAYER_AVG_ITEM_LEVEL_UPDATE" then
+        popup.itemLevelDirty = true
+    elseif event == "PLAYER_LEVEL_UP" then
+        popup.identityDirty = true
     end
-    hooks.size(popup.scroll, width - 48, height - bodyTop - 16)
-    hooks.size(popup.scroll.child, width - 48, count * pitch)
-    local context = Forever.Resolve(module)
-    local resourceLines = popup.resourceLines or {}
-    popup.resourceLines = resourceLines
-    resourceLines.hp, resourceLines.mana = nil, nil
-    for index, row in ipairs(rows) do
-        local line = popup.rows[index]
-        local x, y = floor((index - 1) / count) * (columnWidth + 16), -((index - 1) % count) * pitch
-        if line.foreverX ~= x or line.foreverY ~= y then
-            line:ClearAllPoints()
-            line:SetPoint("TOPLEFT", popup.scroll.child, "TOPLEFT", x, y)
-            line.foreverX, line.foreverY = x, y
-        end
-        hooks.size(line, columnWidth, pitch)
-        hooks.font(line.label, font, fontSize, settings.fontEffect)
-        hooks.font(line.value, valueFont, valueSize, valueEffect, valueMonochrome)
-        hooks.color(line, settings.appearanceStyle, Forever.GetColor(context.config, row.def.id))
-        hooks.text(line.label, T(row.def.shortKey))
-        local valueWidth = math.min(columnWidth * .7, math.max(columnWidth * .5, valueSize * 6))
-        local id = row.def.id
-        if RESOURCE_KEYS[id] then
-            local mode = ResourceMode(context.config, id)
-            PaintResourceText(hooks, line.value, ReadResource(module, id), mode, true)
-            resourceLines[id] = line
-            valueWidth = math.min(columnWidth - fontSize * 2 - 4, math.max(valueWidth, ResourceTextWidth(mode, valueSize)))
-        elseif id == "movespeed" then
-            popup.speedLineValue = line.value
-        else
-            local display, _, mode, first, second = ReadStatDisplay(module, row.def, true)
-            if not PaintStatText(hooks, line.value, row.def, mode, first, second, true) then
-                hooks.text(line.value, display)
-            end
-        end
-        hooks.textWidth(line.label, columnWidth - valueWidth); hooks.textWidth(line.value, valueWidth)
-        line.foreverRow = row
-        hooks.shown(line, true)
-    end
-    for index = #rows + 1, #popup.rows do popup.rows[index].foreverRow = nil; hooks.shown(popup.rows[index], false) end
 end
 
 function Forever.SelectView(module, value)
@@ -804,10 +781,8 @@ function Forever.SelectView(module, value)
     local context = Forever.Resolve(module)
     if not context then return false end
     if value == "ALL" then
-        local popup = module.foreverOverview or BuildOverview(module)
-        PrepareOverview(module, popup)
         Forever.HideTooltip(module)
-        popup:Show()
+        OpenOverview(module, context)
     else
         local preset = value ~= "DEFAULT" and FindPreset(context.class, value) or nil
         if value ~= "DEFAULT" and not preset then return false end
@@ -825,10 +800,10 @@ function Forever.CycleView(module)
     local context = ViewContext(module)
     local presets = context and Data.treePresets[context.class]
     if not presets then return false end
-    local index = Contains(presets, context.preset.id) or 0
+    local index = Contains(presets, TreeForPreset(context.preset.id)) or 0
     local nextID = presets[index % #presets + 1]
     local saved = Forever.Resolve(module)
-    return Forever.SelectView(module, nextID == saved.preset.id and "DEFAULT" or nextID)
+    return Forever.SelectView(module, nextID == TreeForPreset(saved.preset.id) and "DEFAULT" or nextID)
 end
 
 function Forever.HideTooltip(module)
@@ -1045,14 +1020,15 @@ end
 function Forever.ShowTooltip(module, line)
     if not GameTooltip or not line.foreverRow or not module.foreverPlan or module.foreverDragging then return end
     Forever.RestoreTooltipValue(module)
-    local row, context = line.foreverRow, module.foreverPlan.context
+    local row = line.foreverRow
+    local context = line.foreverContext or module.foreverPlan.context
     local def = row.def
     local tooltip = GameTooltip
     tooltip:SetOwner(line, "ANCHOR_RIGHT")
     tooltip:ClearLines()
     local labelR, labelG, labelB = line.label:GetTextColor()
     local valueR, valueG, valueB = line.value:GetTextColor()
-    local resource = RESOURCE_KEYS[def.id]
+    local resource = not line.foreverOverview and RESOURCE_KEYS[def.id]
     local hooks = module.foreverRenderHooks
     local state = resource and hooks and module.foreverResourceStates and module.foreverResourceStates[def.id]
     local hasCachedValue
@@ -1256,19 +1232,14 @@ function Forever.RefreshResource(module, id)
     local plan = module.foreverPlan
     if not hooks or not plan or not module.enabled or not module.statsFrame:IsShown() then return end
     local line = module.foreverResourceLines and module.foreverResourceLines[id]
-    local popup = module.foreverOverview
-    local overview = Forever.OverviewShown(module) and popup.resourceLines and popup.resourceLines[id]
-    if not line and not overview then return end
+    if not line then return end
     local state, changed = ReadResource(module, id)
     if not changed then return end
     local mode = ResourceMode(plan.context.config, id)
-    if line then
-        PaintResourceText(hooks, line.value, state, mode)
-        PaintResourceMeter(line.foreverActiveResourceMeter, state, hooks)
-    end
-    if overview then PaintResourceText(hooks, overview.value, state, mode, true) end
+    PaintResourceText(hooks, line.value, state, mode)
+    PaintResourceMeter(line.foreverActiveResourceMeter, state, hooks)
     local hovered = module.foreverHoveredLine
-    if hovered and (hovered == line or hovered == overview) and GameTooltip and GameTooltip:IsOwned(hovered) then
+    if hovered == line and GameTooltip and GameTooltip:IsOwned(hovered) then
         PaintResourceText(hooks, module.foreverResourceTipCurrent, state, "CURRENT")
         PaintResourceText(hooks, module.foreverResourceTipMax, state, "MAX")
     end
@@ -1523,71 +1494,647 @@ function Forever.MoveField(module, id, offset)
     return true
 end
 
-BuildOverview = function(module)
-    local gui = YUI.GUI2
-    local popup = gui:CreateFrame(UIParent, { name = "YUIStatsSpecializationOverview", hidden = true,
-        width = 360, height = 240, movable = true, drag = "LeftButton", clamped = true, mouse = true })
-    popup:SetFrameStrata("DIALOG")
-    popup:SetPoint("CENTER", UIParent, "CENTER")
-    popup.title = gui:CreateText(popup, T("forever.overview_title"), 14, "color.text.heading")
-    popup.title:SetPoint("TOPLEFT", 16, -14)
-    popup.identityIcon = gui:CreateTexture(popup, { width = 20, height = 20 })
-    popup.identityIcon:SetPoint("TOPLEFT", 16, -34)
-    popup.subtitle = gui:CreateText(popup, "", 16, "color.text.primary", "LEFT")
-    popup.subtitle.gui2ColorKey = nil
-    popup.subtitle:SetWordWrap(true)
-    popup.close = gui.Form:CreateButton(popup, { text = T("forever.overview_close"), width = 52, height = 24,
-        onClick = function() popup:Hide() end })
-    popup.close:SetPoint("TOPRIGHT", -12, -9)
-    popup.scroll = gui:CreateScrollFrame(popup, { width = 420, height = 160, childWidth = 420, autoHide = true })
-    popup.scroll:SetPoint("TOPLEFT", 16, -60)
-    popup.rows = {}
-    popup:SetScript("OnHide", function()
-        popup:StopMovingOrSizing()
-        popup.speedLineValue = nil
-        if not module.statsFrame.speedLineValue then module:StopSpeedTicker() end
-        if module.foreverHoveredLine and module.foreverHoveredLine.foreverOverview then Forever.HideTooltip(module) end
-        module.foreverOverviewRows = nil
-        for _, line in ipairs(popup.rows) do line.foreverRow = nil end
-    end)
-    if gui.EnableEscapeClose then gui:EnableEscapeClose(popup, function() popup:Hide() end) end
-    if gui.WindowAppearance then
-        gui.WindowAppearance:Register(popup, { role = "dialog", themeProvider = function() return "native" end,
-            headings = { popup.title } })
-    end
-    module.foreverOverview = popup
-    return popup
-end
+do
+    local INSET, GAP, SECTION = 16, 16, 20
+    local OVERVIEW_WIDTH = 426
+    local CONTENT_INSET, ROW_GAP = 8, 6
+    local SCROLL_GUTTER, OVERVIEW_FONT_EFFECT = 16, "SHADOW"
+    local HEADER_TOP, PORTRAIT_SIZE, IDENTITY_GAP, FOOTER_HEIGHT = 12, 44, 3, 22
+    local TALENT_SIZE, TALENT_GAP, TALENT_HEIGHT = 23, 6, 30
+    local GEAR_MIN, GEAR_MAX, GEAR_GAP = 15, 24, 1
+    local GEAR_SHAPE = "roundedSquare"
+    local GEAR_SHADOW = { enabled = true, shape = GEAR_SHAPE }
+    local VERSION_START, VERSION_END = { .77, .80, .86 }, { 1, .82, .53 }
+    local PLAYER = { unit = "player" }
+    local CLASS_TEXT = { WARRIOR = { .84, .67, .49 }, SHAMAN = { .42, .71, 1 },
+        WARLOCK = { .71, .64, .89 }, DRUID = { 1, .59, .25 } }
 
-PrepareOverview = function(module, popup)
-    local context = Forever.Resolve(module)
-    local name = Unit.GetCharacterName and Unit.GetCharacterName("player")
-    popup.subtitle:SetText(IsPublic(name) and type(name) == "string" and name ~= "" and name or "—")
-    local color = Unit.GetClassColor and Unit.GetClassColor(context.class)
-    popup.subtitle:SetTextColor(color and color.r or 1, color and color.g or 1, color and color.b or 1)
-    local icons = YUI.API.Icons
-    local icon = icons and icons.GetClassIcon and icons.GetClassIcon(context.class)
-    popup.identityInset = icon and 42 or 16
-    popup.subtitle:ClearAllPoints()
-    popup.subtitle:SetPoint("TOPLEFT", popup.identityInset, -36)
-    popup.identityIcon:SetShown(icon ~= nil)
-    if icon then
-        popup.identityIcon:SetTexture(icon.texture)
-        popup.identityIcon:SetTexCoord(unpack(icon.texCoord))
+    local function PublicText(value)
+        return IsPublic(value) and type(value) == "string" and value ~= "" and value or nil
     end
-    for index = 1, #Forever.OverviewRows(module) do
-        if not popup.rows[index] then
-            local line = YUI.GUI2:CreateFrame(popup.scroll.child, { mouse = true })
-            line.label = YUI.GUI2:CreateText(line, "", 14, "color.text.primary")
-            line.value = YUI.GUI2:CreateText(line, "", 14, "color.text.primary", "RIGHT")
-            line.label:SetPoint("LEFT")
-            line.value:SetPoint("RIGHT")
-            line.label:SetWordWrap(false); line.value:SetWordWrap(false)
-            line.label.gui2ColorKey, line.value.gui2ColorKey = nil, nil
-            line.foreverOverview = true
-            line:SetScript("OnEnter", function() Forever.ShowTooltip(module, line) end)
-            line:SetScript("OnLeave", function() Forever.HideTooltip(module) end)
-            popup.rows[index] = line
+
+    local function OverviewPreset(popup, context, index)
+        local id = Data.treePresets[context.class][index]
+        if id == "cat" and popup.bear then id = "bear" end
+        return FindPreset(context.class, id)
+    end
+
+    local function OverviewEquipment()
+        local item = YUI.API.Item
+        local enum = _G.Enum
+        local offhand = item and item.GetInventoryItemID and PublicNumber(item.GetInventoryItemID("player", 17))
+        local offClass, offSubclass
+        if offhand and item.GetInfoInstant then
+            local ok, _, _, _, _, _, classID, subclassID = pcall(item.GetInfoInstant, offhand)
+            if ok then offClass, offSubclass = PublicNumber(classID), PublicNumber(subclassID) end
+        end
+        local classes = enum and enum.ItemClass
+        local armor = enum and enum.ItemArmorSubclass
+        local pet = Unit.UnitExists and Unit.UnitExists("pet")
+        return {
+            offhandWeapon = offClass == (classes and classes.Weapon or 2),
+            shield = offClass == (classes and classes.Armor or 4) and offSubclass == (armor and armor.Shield or 6),
+            rangedWeapon = item and item.GetInventoryItemID and PublicNumber(item.GetInventoryItemID("player", 18)) ~= nil,
+            pet = IsPublic(pet) and pet == true,
+        }
+    end
+
+    local function OverviewView(popup, context)
+        local preset = OverviewPreset(popup, context, popup.tree)
+        local profile = context.config.profiles[context.class .. ":" .. preset.id]
+        if type(profile) ~= "table" or type(profile.fields) ~= "table" then profile = { fields = {} } end
+        return { class = context.class, preset = preset, profile = profile, config = context.config }
+    end
+
+    local function OverviewEntries(view)
+        local seen, resident = {}, {}
+        local extra = Data.overviewByID
+        local function Add(rows, id, shortKey, core)
+            local def = Data.byID[id] or extra[id]
+            if not def or seen[id] then return end
+            seen[id] = true
+            rows[#rows + 1] = { def = def, shortKey = shortKey or def.shortKey, core = core }
+        end
+        local fields = Data.BuildOverviewGroups(view.class, view.preset.id, OverviewEquipment())
+        for _, id in ipairs(fields.basic) do
+            if RESOURCE_KEYS[id] then Add(resident, id, nil, true) end
+        end
+        local resourceCount = #resident
+        local showsSpellPower
+        for _, id in ipairs(view.preset.core) do
+            if id:match("^sp_") then showsSpellPower = true; break end
+        end
+        local plan = BuildPlan(view)
+        for _, row in ipairs(plan.rows) do
+            local id = row.def.id
+            if not RESOURCE_KEYS[id] then
+                local spellSchool = id:match("^sp_")
+                if showsSpellPower and spellSchool then Add(resident, "sp_all", nil, true) end
+                Add(resident, id, spellSchool and row.def.shortKey or row.shortKey, row.core)
+            end
+        end
+        if showsSpellPower and not seen.sp_all then
+            table.insert(resident, resourceCount + 1, { def = extra.sp_all, shortKey = extra.sp_all.shortKey, core = true })
+            seen.sp_all = true
+        end
+        local function Group(key, ids)
+            local rows = {}
+            for _, id in ipairs(ids) do Add(rows, id) end
+            if #rows > 0 then return { key = key, rows = rows } end
+        end
+        local basic = Group("forever.overview.basic", fields.basic)
+        local combat = {}
+        for _, group in ipairs(fields.combat) do combat[#combat + 1] = Group(group.key, group.ids) end
+        return resident, basic, combat, Group("forever.overview.defense", fields.defense),
+            Group("forever.overview.resistance", fields.resistances)
+    end
+
+    local function GroupHeight(group, pitch, columns)
+        return group and (math.ceil(#group.rows / (columns or 1)) * pitch + SECTION + 6) or 0
+    end
+
+    local function OverviewColumns(basic, combat, defense, pitch)
+        local left = { groups = { basic }, height = GroupHeight(basic, pitch) }
+        local right = { groups = { combat[1] }, height = GroupHeight(combat[1], pitch) }
+        local remaining, placement = {}, {}
+        for index = 2, #combat do remaining[#remaining + 1] = combat[index] end
+        remaining[#remaining + 1] = defense
+        local largestFirst = { unpack(remaining) }
+        table.sort(largestFirst, function(a, b) return #a.rows > #b.rows end)
+        for _, group in ipairs(largestFirst) do
+            local column = left.height <= right.height and left or right
+            placement[group] = column
+            column.height = column.height + GroupHeight(group, pitch)
+        end
+        for _, group in ipairs(remaining) do
+            local groups = placement[group].groups
+            groups[#groups + 1] = group
+        end
+        return left, right, math.abs(left.height - right.height), math.max(left.height, right.height)
+    end
+
+    local function OverviewLayout(width, pitch, corePitch, resident, basic, combat, defense, resistance)
+        local layout = { rows = {}, headings = {} }
+        local function Grid(rows, x, y, available, count, gap, height, compact)
+            local rowWidth = (available - (count - 1) * gap) / count
+            for index, row in ipairs(rows) do
+                row.x = x + ((index - 1) % count) * (rowWidth + gap)
+                row.y = y + floor((index - 1) / count) * height
+                row.width, row.height, row.compact = rowWidth, height, compact
+                layout.rows[#layout.rows + 1] = row
+            end
+            return y + math.ceil(#rows / count) * height
+        end
+        local function Section(group, x, y, available, columns, rowHeight, compact)
+            if not group then return y end
+            layout.headings[#layout.headings + 1] = { key = group.key, x = x, y = y, width = available }
+            return Grid(group.rows, x, y + SECTION, available, columns, compact and 6 or GAP, rowHeight, compact) + 6
+        end
+        local contentWidth = width - 2 * CONTENT_INSET
+        local coreVerticalInset = CONTENT_INSET - ROW_GAP / 2
+        local top = Grid(resident, CONTENT_INSET, coreVerticalInset, contentWidth, 2, GAP, corePitch)
+        layout.coreHeight = #resident > 0 and top + coreVerticalInset or 0
+        top = layout.coreHeight + 8
+        local left, right, gap, height = OverviewColumns(basic, combat, defense, pitch)
+        local pairedDefense
+        if defense and gap > 2 * pitch then
+            local l, r, pairedGap, pairedHeight = OverviewColumns(basic, combat, nil, pitch)
+            if pairedGap < gap and pairedHeight + GroupHeight(defense, pitch, 2) <= height then
+                left, right, pairedDefense = l, r, defense
+            end
+        end
+        local columnWidth = (contentWidth - GAP) / 2
+        local bottomLeft, bottomRight = top, top
+        for _, group in ipairs(left.groups) do bottomLeft = Section(group, CONTENT_INSET, bottomLeft, columnWidth, 1, pitch) end
+        for _, group in ipairs(right.groups) do bottomRight = Section(group, CONTENT_INSET + columnWidth + GAP, bottomRight, columnWidth, 1, pitch) end
+        local bottom = Section(pairedDefense, CONTENT_INSET, math.max(bottomLeft, bottomRight), contentWidth, 2, pitch)
+        local resistColumns = contentWidth >= 264 and 5 or 3
+        layout.height = Section(resistance, CONTENT_INSET, bottom, contentWidth, resistColumns, 36, true)
+        return layout
+    end
+
+    local function SetOverviewSelection(module, popup, index, bear)
+        if InCombat() or not popup:IsShown() or (popup.tree == index and popup.bear == bear) then return end
+        Forever.HideTooltip(module)
+        popup.tree, popup.bear, popup.layoutDirty = index, bear, true
+        popup.scroll:SetVerticalScroll(0)
+        module:UpdateStatsPanel()
+    end
+
+    local function RefreshPortrait(popup)
+        if not popup:IsShown() then return end
+        local texture = popup.portrait.icon
+        if texture and Unit.SetPortraitTexture and Unit.SetPortraitTexture(texture, "player", true) then
+            texture:SetTexCoord(.06, .94, .06, .94)
+        else
+            local icons = YUI.API.Icons
+            local classIcon = icons and icons.GetClassIcon and icons.GetClassIcon(popup.class)
+            popup.portrait:SetIcon(classIcon and classIcon.texture or 134400)
+            if classIcon and texture then texture:SetTexCoord(unpack(classIcon.texCoord)) end
+        end
+    end
+
+    local function PlayOverviewBrand(popup)
+        local animation, frames = YUI.Animation, popup.brandFrames
+        if not (animation and frames and frames[1]) then return end
+        local lastStep = 0
+        animation:Tween({ owner = popup, target = popup.brand, key = "character_stats.overview_brand",
+            from = 0, to = 1, duration = .9, easing = "linear",
+            onUpdate = function(progress)
+                local step = floor(progress * 12 + .5)
+                if step == lastStep then return end
+                lastStep = step
+                popup.brand:SetText(popup.brandPrefix .. (frames[step] or frames[0]))
+            end,
+        })
+    end
+
+    local function HideOverviewEquipmentTooltip(icon)
+        if not (icon and GameTooltip and GameTooltip:IsOwned(icon)) then return end
+        if Security and Security.HideTooltip then Security.HideTooltip(GameTooltip)
+        else GameTooltip:Hide() end
+    end
+
+    local function ShowOverviewEquipmentTooltip(icon)
+        local tooltip = GameTooltip
+        if not (tooltip and tooltip.SetInventoryItem and icon.equipmentSlot) then return end
+        tooltip:SetOwner(icon, "ANCHOR_TOP")
+        local hasItem = tooltip:SetInventoryItem("player", icon.equipmentSlot)
+        if IsPublic(hasItem) and hasItem then tooltip:Show()
+        else HideOverviewEquipmentTooltip(icon) end
+    end
+
+    BuildOverview = function(module)
+        local gui = YUI.GUI2
+        local popup = gui:CreateFrame(UIParent, { name = "YUIStatsSpecializationOverview", hidden = true,
+            width = OVERVIEW_WIDTH, height = 380, movable = true, drag = "LeftButton", clamped = true, mouse = true })
+        popup:SetFrameStrata("DIALOG")
+        popup:SetPoint("CENTER", UIParent, "CENTER")
+        local shade = gui:CreateTexture(popup, "color.surface.sunken", "BORDER")
+        shade:SetPoint("TOPLEFT", 1, -1)
+        shade:SetPoint("BOTTOMRIGHT", -1, 1)
+        shade:SetAlpha(.28)
+        popup.portrait = gui:CreateIconSlot(popup, { size = PORTRAIT_SIZE, icon = 134400, variant = "bare", shape = "circle",
+            border = "thin", animate = false })
+        popup.portrait:EnableMouse(false)
+        popup.subtitle = gui:CreateText(popup, "", 18, "color.text.primary", "LEFT")
+        popup.subtitle.gui2ColorKey = nil
+        popup.subtitle:SetWordWrap(true)
+        popup.identity = gui:CreateText(popup, "", 12, "color.text.secondary", "LEFT")
+        popup.identity:SetPoint("TOPLEFT", popup.subtitle, "BOTTOMLEFT", 0, -IDENTITY_GAP)
+        popup.identity:SetWordWrap(false)
+        popup.itemLevel = gui:CreateText(popup, "", 18, "color.text.heading", "RIGHT")
+        popup.itemLevelLabel = gui:CreateText(popup, T("forever.overview.item_level"), 11, "color.text.secondary", "RIGHT")
+        popup.itemLevelLabel:SetPoint("TOPRIGHT", popup.itemLevel, "BOTTOMRIGHT", 0, -1)
+        popup.close = gui:CreateBareMicroIconButton(popup, { iconName = "x", size = 22, microIconSize = 12,
+            colorKey = "color.text.secondary", tooltip = T("forever.overview_close"),
+            onClick = function() popup:Hide() end })
+        popup.close:SetPoint("TOPRIGHT", -3, -3)
+        popup.equipment = gui:CreateFrame(popup, { hidden = true })
+        popup.equipmentEntries, popup.equipmentIcons = {}, {}
+        popup.talents = gui:CreateFrame(popup, { height = TALENT_HEIGHT })
+        local talentDivider = gui:CreateTexture(popup.talents, "color.border.subtle", "ARTWORK")
+        talentDivider:SetPoint("TOPLEFT"); talentDivider:SetPoint("TOPRIGHT"); talentDivider:SetHeight(1)
+        popup.talentName = gui:CreateText(popup.talents, "", 13, "color.text.heading", "LEFT")
+        popup.talentName:SetPoint("LEFT")
+        popup.tabs, popup.forms, popup.rows, popup.headings = {}, {}, {}, {}
+        for index = 1, 3 do
+            local button = gui:CreateIconSlot(popup.talents, { size = TALENT_SIZE, icon = 134400, variant = "bare", shape = "circle",
+                border = "thin", clicks = "LeftButtonUp", selectedBorderColor = { .945, .804, .439, 1 }, animate = false,
+                onClick = function() SetOverviewSelection(module, popup, index, popup.bear) end })
+            button:SetPoint("RIGHT", popup.talents, "RIGHT", -(3 - index) * (TALENT_SIZE + TALENT_GAP), 0)
+            button:HookScript("OnEnter", function()
+                if not GameTooltip or not button.overviewName then return end
+                popup.hoveredTab = button
+                GameTooltip:SetOwner(button, "ANCHOR_TOP")
+                GameTooltip:ClearLines()
+                GameTooltip:AddLine(button.overviewName)
+                GameTooltip:Show()
+            end)
+            button:HookScript("OnLeave", function()
+                if GameTooltip and GameTooltip:IsOwned(button) then GameTooltip:Hide() end
+                popup.hoveredTab = nil
+            end)
+            popup.tabs[index] = button
+        end
+        for index, key in ipairs({ "cat", "bear" }) do
+            local button = gui.Form:CreateButton(popup.talents, { text = T("forever.overview." .. key), width = 40, height = 20,
+                onClick = function() SetOverviewSelection(module, popup, 2, key == "bear") end })
+            button:SetPoint("LEFT", popup.talentName, "RIGHT", 5 + (index - 1) * 42, 0)
+            popup.forms[index] = button
+        end
+        popup.scroll = gui:CreateScrollFrame(popup, { width = 390, height = 220, childWidth = 390, autoHide = true })
+        popup.coreBackground = gui:CreateTexture(popup.scroll.child, "color.surface.sunken", "BACKGROUND")
+        popup.coreBackground:SetPoint("TOPLEFT")
+        popup.coreBackground:SetAlpha(.44)
+        local footerDivider = gui:CreateTexture(popup, "color.border.subtle", "ARTWORK")
+        footerDivider:SetPoint("BOTTOMLEFT", INSET, FOOTER_HEIGHT)
+        footerDivider:SetPoint("BOTTOMRIGHT", -INSET, FOOTER_HEIGHT)
+        footerDivider:SetHeight(gui.mult or 1)
+        local system = YUI.API.System
+        local version = system and system.GetAddOnMetadata and PublicText(system.GetAddOnMetadata(addonName or YUI.AddonName or "YUI", "Version"))
+        local functions = YUI.F
+        local brand = functions and functions.BrandText or "YUI"
+        if version and functions and functions.GetGradientSweepFrames then
+            popup.brandFrames = functions:GetGradientSweepFrames(version, VERSION_START, VERSION_END, 255, 255, 247)
+        end
+        popup.brandPrefix = version and brand .. " " or brand
+        popup.brandCaption = popup.brandPrefix .. (popup.brandFrames and popup.brandFrames[0] or version or "")
+        popup.brand = gui:CreateText(popup, popup.brandCaption, 11, "color.text.secondary", "CENTER")
+        popup.brand:SetPoint("BOTTOM", 0, 4)
+        popup.RefreshPortrait = RefreshPortrait
+        popup:SetScript("OnHide", function()
+            popup:StopMovingOrSizing()
+            if YUI.Event then YUI.Event:OffOwner(popup) end
+            if popup.brandFrames then
+                if YUI.Animation then YUI.Animation:StopOwner(popup, false) end
+                popup.brand:SetText(popup.brandCaption)
+            end
+            if popup.hoveredTab and GameTooltip and GameTooltip:IsOwned(popup.hoveredTab) then GameTooltip:Hide() end
+            if GameTooltip and GameTooltip:IsOwned(popup.close) then GameTooltip:Hide() end
+            HideOverviewEquipmentTooltip(popup.hoveredEquipment)
+            popup.hoveredEquipment = nil
+            popup.hoveredTab = nil
+            popup.speedLineValue, popup.layout = nil, nil
+            if not module.statsFrame.speedLineValue then module:StopSpeedTicker() end
+            if module.foreverHoveredLine and module.foreverHoveredLine.foreverOverview then Forever.HideTooltip(module) end
+            for _, line in ipairs(popup.rows) do line.foreverRow, line.foreverContext = nil, nil end
+        end)
+        gui:EnableEscapeClose(popup, function() popup:Hide() end)
+        if gui.WindowAppearance then
+            gui.WindowAppearance:Register(popup, { role = "dialog", themeProvider = function() return "native" end })
+        end
+        module.foreverOverview = popup
+        return popup
+    end
+
+    OpenOverview = function(module, context)
+        local popup = module.foreverOverview or BuildOverview(module)
+        local trees = Data.treePresets[context.class]
+        popup.tree = Contains(trees, context.treePreset) or Contains(trees, TreeForPreset(context.preset.id)) or 1
+        popup.bear, popup.class = context.feral == "bear" or context.preset.id == "bear", context.class
+        popup.itemLevelDirty, popup.identityDirty, popup.layoutDirty, popup.equipmentDirty = true, true, true, true
+        popup.scroll:SetVerticalScroll(0)
+        popup:Show()
+        RefreshPortrait(popup)
+        PlayOverviewBrand(popup)
+        if YUI.Event then
+            YUI.Event:On("UNIT_PORTRAIT_UPDATE", "RefreshPortrait", popup, PLAYER)
+            YUI.Event:On("UNIT_MODEL_CHANGED", "RefreshPortrait", popup, PLAYER)
+            YUI.Event:On("PORTRAITS_UPDATED", "RefreshPortrait", popup)
+        end
+    end
+
+    local function OverviewIdentity(popup, hooks)
+        local class = popup.class
+        local name = Unit.GetCharacterName and Unit.GetCharacterName("player")
+        hooks.text(popup.subtitle, PublicText(name) or "—")
+        local color = CLASS_TEXT[class]
+        local native = not color and Unit.GetClassColor and Unit.GetClassColor(class)
+        if color then popup.subtitle:SetTextColor(unpack(color))
+        else popup.subtitle:SetTextColor(native and native.r or 1, native and native.g or 1, native and native.b or 1) end
+        local token = Unit.GetRaceToken and Unit.GetRaceToken("player")
+        local race = token and Unit.GetRaceInfoByFile(token)
+        local className = Unit.UnitClass and PublicText(Unit.UnitClass("player")) or class
+        local level = Unit.GetLevel and PublicNumber(Unit.GetLevel("player"))
+        local identity = race and race.raceName and format(T("forever.overview.race_class"), race.raceName, className) or className
+        hooks.text(popup.identity, level and format(T("forever.overview.level_identity"), level, identity) or identity)
+        popup.identityDirty = false
+    end
+
+    local function OverviewTabs(popup, view, hooks)
+        local core = YUI.Locale:Get("Core")
+        local icons = YUI.API.Icons
+        for index, button in ipairs(popup.tabs) do
+            local preset = FindPreset(view.class, Data.treePresets[view.class][index])
+            local key = "talent.configuration." .. view.class:lower() .. "." .. index
+            button.overviewName = core[key] or T(preset.nameKey)
+            button:SetIcon(icons and icons.GetForeverTalentTreeIcon and icons.GetForeverTalentTreeIcon(view.class, index) or 134400)
+            button:SetSelected(popup.tree == index)
+            button:SetAlpha(popup.tree == index and 1 or .68)
+        end
+        hooks.text(popup.talentName, popup.tabs[popup.tree].overviewName)
+        local showForms = view.class == "DRUID" and popup.tree == 2
+        for index, button in ipairs(popup.forms) do
+            hooks.shown(button, showForms)
+            button:SetSelected(index == (popup.bear and 2 or 1))
+        end
+    end
+
+    local function ReadOverviewEquipmentStrip(popup)
+        local item, entries = YUI.API.Item, popup.equipmentEntries
+        local count = 0
+        if item and item.GetInventoryItemTexture and PaperDoll.GetSlotDefinitions then
+            for _, definition in ipairs(PaperDoll.GetSlotDefinitions()) do
+                local slot = definition.slot.slotID
+                local texture = item.GetInventoryItemTexture("player", slot)
+                local kind = type(texture)
+                if IsPublic(texture) and ((kind == "number" and texture > 0) or (kind == "string" and texture ~= "")) then
+                    count = count + 1
+                    local entry = entries[count] or {}
+                    entry.slot, entry.texture = slot, texture
+                    entry.quality = item.GetInventoryItemQuality and PublicNumber(item.GetInventoryItemQuality("player", slot))
+                    entries[count] = entry
+                end
+            end
+        end
+        for index = #entries, count + 1, -1 do entries[index] = nil end
+        popup.equipmentDirty = false
+    end
+
+    local function LayoutOverviewEquipment(popup, hooks, width, top)
+        local refresh = popup.equipmentDirty
+        if refresh then ReadOverviewEquipmentStrip(popup) end
+        local entries, icons = popup.equipmentEntries, popup.equipmentIcons
+        local count = #entries
+        for index = count + 1, #icons do
+            local icon = icons[index]
+            icon.equipmentSlot = nil
+            if popup.hoveredEquipment == icon then
+                HideOverviewEquipmentTooltip(icon)
+                popup.hoveredEquipment = nil
+            end
+            hooks.shown(icon, false)
+        end
+        hooks.shown(popup.equipment, count > 0)
+        if count == 0 then return 0 end
+        local gui = YUI.GUI2
+        local perRow = math.max(1, math.min(count, floor((width + GEAR_GAP) / (GEAR_MIN + GEAR_GAP))))
+        local size = math.min(GEAR_MAX, floor((width + GEAR_GAP) / perRow - GEAR_GAP))
+        local appearance = { size = size, shape = GEAR_SHAPE, border = "contour", zoom = .03, materialTint = true }
+        local iconWidth, iconHeight = gui:GetIconAppearanceSize(size, appearance.shape)
+        local height = math.ceil(count / perRow) * (iconHeight + GEAR_GAP) - GEAR_GAP
+        hooks.size(popup.equipment, width, height)
+        PositionRegion(popup.equipment, "TOPLEFT", popup, "TOPLEFT", INSET, -top)
+        for index, entry in ipairs(entries) do
+            local icon = icons[index]
+            if not icon then
+                icon = gui:CreateIconSlot(popup.equipment, { size = size, shape = appearance.shape, border = appearance.border,
+                    zoom = appearance.zoom, materialTint = true, variant = "bare", animate = false, icon = entry.texture })
+                icon:EnableMouse(true)
+                icon:SetScript("OnEnter", function(owner)
+                    popup.hoveredEquipment = owner
+                    ShowOverviewEquipmentTooltip(owner)
+                end)
+                icon:SetScript("OnLeave", function(owner)
+                    HideOverviewEquipmentTooltip(owner)
+                    if popup.hoveredEquipment == owner then popup.hoveredEquipment = nil end
+                end)
+                icon.equipmentTexture = entry.texture
+                icon.equipmentShadow = gui:CreateShapeShadow(icon)
+                icons[index] = icon
+            end
+            icon.equipmentSlot = entry.slot
+            if icon.equipmentTexture ~= entry.texture then
+                icon:SetIcon(entry.texture)
+                icon.equipmentTexture = entry.texture
+            end
+            if icon.equipmentSize ~= size then
+                if icon.equipmentSize then icon:SetIconAppearance(appearance) end
+                gui:ApplyShapeShadow(icon.equipmentShadow, GEAR_SHADOW, { anchor = icon, width = iconWidth, height = iconHeight })
+                icon.equipmentSize = size
+            end
+            if icon.equipmentQuality ~= entry.quality then
+                local red, green, blue
+                if entry.quality and YUI.API.Item.GetQualityColor then
+                    red, green, blue = YUI.API.Item.GetQualityColor(entry.quality)
+                    red, green, blue = PublicNumber(red), PublicNumber(green), PublicNumber(blue)
+                end
+                icon:SetIconBorderColor(red and green and blue and { red, green, blue, 1 } or nil)
+                icon.equipmentQuality = entry.quality
+            end
+            local row = floor((index - 1) / perRow)
+            local rowCount = math.min(perRow, count - row * perRow)
+            local left = (width - rowCount * iconWidth - (rowCount - 1) * GEAR_GAP) / 2
+            local x = left + ((index - 1) % perRow) * (iconWidth + GEAR_GAP)
+            PositionRegion(icon, "TOPLEFT", popup.equipment, "TOPLEFT", x, -row * (iconHeight + GEAR_GAP))
+            hooks.shown(icon, true)
+        end
+        local hovered = popup.hoveredEquipment
+        if refresh and hovered and GameTooltip and GameTooltip:IsOwned(hovered) then ShowOverviewEquipmentTooltip(hovered) end
+        return height
+    end
+
+    local function LayoutOverviewHeader(popup, hooks, width, font)
+        hooks.font(popup.subtitle, font, 18, OVERVIEW_FONT_EFFECT)
+        hooks.font(popup.identity, font, 12, OVERVIEW_FONT_EFFECT)
+        popup.subtitle:SetWidth(math.max(1, width - 2 * INSET - 118))
+        hooks.textWidth(popup.identity, math.max(1, width - 2 * INSET - 114))
+        local identityHeight = popup.subtitle:GetStringHeight() + IDENTITY_GAP + popup.identity:GetStringHeight()
+        local headerHeight = math.max(PORTRAIT_SIZE, identityHeight)
+        PositionRegion(popup.portrait, "TOPLEFT", popup, "TOPLEFT", INSET,
+            -HEADER_TOP - floor((headerHeight - PORTRAIT_SIZE) / 2 + .5))
+        PositionRegion(popup.subtitle, "TOPLEFT", popup, "TOPLEFT", INSET + 54,
+            -HEADER_TOP - floor((headerHeight - identityHeight) / 2 + .5))
+        PositionRegion(popup.itemLevel, "TOPRIGHT", popup, "TOPRIGHT", -INSET - 9,
+            -HEADER_TOP - floor((headerHeight - 30) / 2 + .5))
+        local headerBottom = HEADER_TOP + headerHeight
+        local equipmentHeight = LayoutOverviewEquipment(popup, hooks, width - 2 * INSET, headerBottom + 5)
+        return headerBottom + 5 + (equipmentHeight > 0 and equipmentHeight + 5 or 0)
+    end
+
+    local function AcquireOverviewLine(module, popup, index)
+        if popup.rows[index] then return popup.rows[index] end
+        local gui = YUI.GUI2
+        local line = gui:CreateFrame(popup.scroll.child, { mouse = true })
+        line.label = gui:CreateText(line, "", 14, "color.text.primary", "LEFT")
+        line.value = gui:CreateText(line, "", 14, "color.text.primary", "RIGHT")
+        line.label:SetWordWrap(false); line.value:SetWordWrap(false)
+        line.label.gui2ColorKey, line.value.gui2ColorKey = nil, nil
+        line.foreverOverview = true
+        line:SetScript("OnEnter", function() Forever.ShowTooltip(module, line) end)
+        line:SetScript("OnLeave", function() Forever.HideTooltip(module) end)
+        popup.rows[index] = line
+        return line
+    end
+
+    local function OverviewIconAppearance(config, size)
+        local gui = YUI.GUI2
+        local appearance = gui.IconSkins:Resolve(GetIconSkin(config), ICON_PRODUCT)
+        appearance.size = size
+        appearance.width, appearance.height = gui:GetIconAppearanceSize(size, appearance.shape)
+        return appearance
+    end
+
+    local function AcquireOverviewHeading(popup, index)
+        if popup.headings[index] then return popup.headings[index] end
+        local gui = YUI.GUI2
+        local heading = gui:CreateFrame(popup.scroll.child, { height = 15 })
+        heading.label = gui:CreateText(heading, "", 12, "color.text.secondary", "LEFT")
+        heading.label:SetPoint("LEFT")
+        local rule = gui:CreateTexture(heading, "color.border.subtle", "ARTWORK")
+        rule:SetPoint("LEFT", heading.label, "RIGHT", 6, 0)
+        rule:SetPoint("RIGHT")
+        rule:SetHeight(gui.mult or 1)
+        popup.headings[index] = heading
+        return heading
+    end
+
+    local function PaintOverviewLayout(module, popup, view, hooks, screenWidth, screenHeight)
+        local settings, scroll = module.settings, popup.scroll
+        local font = hooks.fontPath(settings.font)
+        local labelSize = math.max(11, math.min(settings.fontSize or 14, 16))
+        local valueFont, valueSize, _, valueMonochrome = ValueTextStyle(settings, hooks, font)
+        valueSize = math.max(11, math.min(valueSize, 16))
+        local enlarge = Forever.GetOption(view.config, "enlargeCore")
+        local coreSize = enlarge and floor(valueSize * 1.35 + .5) or valueSize
+        local width = math.min(OVERVIEW_WIDTH, screenWidth > 100 and screenWidth - 32 or OVERVIEW_WIDTH)
+        local scrollWidth = width - 2 * INSET
+        local bodyWidth = scrollWidth
+        local pitch = math.max(labelSize, valueSize) + ROW_GAP
+        local corePitch = math.max(labelSize, coreSize) + ROW_GAP
+        local talentsTop = LayoutOverviewHeader(popup, hooks, width, font)
+        local bodyTop = talentsTop + TALENT_HEIGHT + ROW_GAP
+        local maxHeight = screenHeight > 100 and screenHeight - 32 or 640
+        local resident, basic, combat, defense, resistance = OverviewEntries(view)
+        local layout = OverviewLayout(bodyWidth, pitch, corePitch, resident, basic, combat, defense, resistance)
+        if bodyTop + FOOTER_HEIGHT + layout.height > maxHeight then
+            bodyWidth = scrollWidth - SCROLL_GUTTER
+            layout = OverviewLayout(bodyWidth, pitch, corePitch, resident, basic, combat, defense, resistance)
+        end
+        local height = math.min(bodyTop + FOOTER_HEIGHT + layout.height, maxHeight)
+        popup.layout, popup.layoutDirty, popup.speedLineValue = layout, false, nil
+        popup.screenWidth, popup.screenHeight = screenWidth, screenHeight
+        OverviewTabs(popup, view, hooks)
+        hooks.size(popup, width, height)
+        hooks.size(popup.talents, width - 2 * INSET, TALENT_HEIGHT)
+        PositionRegion(popup.talents, "TOPLEFT", popup, "TOPLEFT", INSET, -talentsTop)
+        PositionRegion(scroll, "TOPLEFT", popup, "TOPLEFT", INSET, -bodyTop)
+        hooks.size(scroll, scrollWidth, math.max(1, height - bodyTop - FOOTER_HEIGHT))
+        hooks.size(scroll.child, bodyWidth, layout.height)
+        hooks.size(popup.coreBackground, bodyWidth, math.max(1, layout.coreHeight))
+        hooks.shown(popup.coreBackground, layout.coreHeight > 0)
+
+        local gui = YUI.GUI2
+        local iconLift = gui.mult or 1
+        for index, placement in ipairs(layout.headings) do
+            local heading = AcquireOverviewHeading(popup, index)
+            hooks.text(heading.label, T(placement.key))
+            hooks.size(heading, placement.width, 15)
+            PositionRegion(heading, "TOPLEFT", scroll.child, "TOPLEFT", placement.x, -placement.y)
+            hooks.shown(heading, true)
+        end
+        for index = #layout.headings + 1, #popup.headings do hooks.shown(popup.headings[index], false) end
+
+        local regularIcon = gui.IconSkins and OverviewIconAppearance(view.config, 16)
+        local compactIcon = gui.IconSkins and OverviewIconAppearance(view.config, 13)
+        for index, row in ipairs(layout.rows) do
+            local line = AcquireOverviewLine(module, popup, index)
+            line.foreverRow, line.foreverContext = row, view
+            local compact = row.compact
+            local labelFontSize = compact and math.min(12, labelSize) or labelSize
+            local numericSize = compact and math.min(12, valueSize) or row.core and coreSize or valueSize
+            local appearance = row.def.icon and (compact and compactIcon or regularIcon)
+            local iconGap = compact and 3 or 4
+            local labelInset = appearance and appearance.width + iconGap or 0
+            local valueWidth = compact and row.width or row.width * .49
+            hooks.size(line, row.width, row.height)
+            hooks.font(line.label, font, labelFontSize, OVERVIEW_FONT_EFFECT)
+            hooks.font(line.value, valueFont, numericSize, OVERVIEW_FONT_EFFECT, valueMonochrome)
+            local red, green, blue = Forever.GetColor(view.config, row.def.id)
+            hooks.color(line, settings.appearanceStyle, red, green, blue)
+            hooks.text(line.label, T(row.shortKey))
+            local labelWidth = math.max(1, row.width - labelInset - (compact and 0 or valueWidth + 4))
+            local left = 0
+            if compact then
+                if not line.resistancePlate then
+                    local plate = gui:CreateTexture(line, { layer = "BACKGROUND" })
+                    plate:SetPoint("TOPLEFT", 0, -1)
+                    plate:SetPoint("BOTTOMRIGHT", 0, 1)
+                    line.resistancePlate = plate
+                end
+                line.resistancePlate:SetColorTexture(red, green, blue, .075)
+                labelWidth = math.min(labelWidth, math.ceil(line.label:GetStringWidth()) + 2)
+                left = math.max(0, (row.width - labelInset - labelWidth) / 2)
+            end
+            if line.resistancePlate then hooks.shown(line.resistancePlate, compact == true) end
+            hooks.textWidth(line.label, labelWidth)
+            hooks.textWidth(line.value, valueWidth)
+            line.value:SetJustifyH(compact and "CENTER" or "RIGHT")
+            RenderIcon(line, row.def.icon, appearance, hooks)
+            PositionRegion(line, "TOPLEFT", scroll.child, "TOPLEFT", row.x, -row.y)
+            local labelY = compact and (numericSize + 3) / 2 or 0
+            PositionRegion(line.label, "LEFT", line, "LEFT", left + labelInset, labelY)
+            if compact then
+                local titleHeight = math.max(labelFontSize, appearance and appearance.height or 0)
+                PositionRegion(line.value, "CENTER", line, "CENTER", 0, -(titleHeight + 3) / 2)
+            else PositionRegion(line.value, "RIGHT", line, "RIGHT", 0, 0) end
+            if appearance then PositionRegion(line.foreverIcon, "RIGHT", line.label, "LEFT", -iconGap, iconLift) end
+            if row.def.id == "movespeed" then popup.speedLineValue = line.value end
+            hooks.shown(line, true)
+        end
+        for index = #layout.rows + 1, #popup.rows do
+            local line = popup.rows[index]
+            line.foreverRow, line.foreverContext = nil, nil
+            hooks.shown(line, false)
+        end
+    end
+
+    function Forever.UpdateOverview(module, hooks)
+        if not Forever.OverviewShown(module) then return end
+        local popup = module.foreverOverview
+        if popup.identityDirty then OverviewIdentity(popup, hooks); popup.layoutDirty = true end
+        if popup.itemLevelDirty then
+            popup.itemLevelDirty = false
+            local itemLevel = PaperDoll.ReadAverageItemLevel and PaperDoll.ReadAverageItemLevel("player")
+            local equipped = itemLevel and itemLevel.equipped
+            local public = PublicNumber(equipped)
+            if public then hooks.text(popup.itemLevel, Forever.Format(public))
+            elseif not IsPublic(equipped) then hooks.secretText(popup.itemLevel, "%.1f", 1, equipped)
+            else hooks.text(popup.itemLevel, "—") end
+        end
+        local screenWidth, screenHeight = UIParent:GetWidth(), UIParent:GetHeight()
+        if not InCombat() and (popup.layoutDirty or popup.screenWidth ~= screenWidth or popup.screenHeight ~= screenHeight) then
+            if module.foreverHoveredLine and module.foreverHoveredLine.foreverOverview then Forever.HideTooltip(module) end
+            PaintOverviewLayout(module, popup, OverviewView(popup, Forever.Resolve(module)), hooks, screenWidth, screenHeight)
+        end
+        if not popup.layout then return end
+        for index, row in ipairs(popup.layout.rows) do
+            if row.def.id ~= "movespeed" then
+                local text = popup.rows[index].value
+                local display, _, mode, first, second = ReadStatDisplay(module, row.def, true)
+                if not PaintStatText(hooks, text, row.def, mode, first, second, true) then hooks.text(text, display) end
+            end
         end
     end
 end
@@ -1727,7 +2274,9 @@ function Forever.GetOptions(module, feature, shared)
             collapseKey = "component.character_stats_panel.compact." .. key, collapsed = false }
     end
     local autoText = T("forever.automatic")
-    if context.automatic then autoText = autoText .. " · " .. T(context.preset.nameKey) end
+    if context.automatic and (context.treePreset ~= "cat" or context.feral) then
+        autoText = autoText .. " · " .. T(context.preset.nameKey)
+    end
     local presetOptions = { { text = autoText, value = "AUTO" } }
     for _, preset in ipairs(Data.presets[context.class]) do
         presetOptions[#presetOptions + 1] = { text = T(preset.nameKey), value = preset.id }
@@ -1771,8 +2320,12 @@ function Forever.GetOptions(module, feature, shared)
             get = function() return Forever.GetOption(config, "orientation") end,
             set = function(value) Forever.SetOption(config, "orientation", value); Refresh(true) end },
         { type = "dropdown", label = T("forever.playstyle"), options = presetOptions,
-            get = function() return config.selections[context.identity] or "AUTO" end,
-            set = function(value) config.selections[context.identity] = value ~= "AUTO" and value or nil; Refresh(true) end },
+            get = function() return config.selections[GetTalentIdentity(context.class)] or "AUTO" end,
+            set = function(value)
+                if not module.settings or module.settings.forever ~= config then return end
+                config.selections[GetTalentIdentity(context.class)] = value ~= "AUTO" and value or nil
+                Refresh(true)
+            end },
         ResourceField("hp"), ResourceField("mana"),
     })
     options[#options + 1] = { type = "row", gap = 12, rowGap = 8,

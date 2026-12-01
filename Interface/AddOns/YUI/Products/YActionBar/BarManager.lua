@@ -4439,7 +4439,7 @@ function BarManager:IsSpecialRefreshRelevant(kind, db)
     return true, record, config, "relevant"
 end
 
-function BarManager:QueueSpecialRefresh(kind, reason)
+function BarManager:QueueSpecialRefresh(kind, reason, mode)
     if self.runtimeActive ~= true or not kind then
         return false, "inactive"
     end
@@ -4460,7 +4460,7 @@ function BarManager:QueueSpecialRefresh(kind, reason)
         return true, "combat-pending"
     end
     self:MarkReason(reason, kind or "special", true, "special")
-    self.dirtySpecialBars[kind] = true
+    self.dirtySpecialBars[kind] = mode and (self.dirtySpecialBars[kind] or mode) or true
     if HotDiagnostics and HotDiagnostics.enabled then
         HotDiagnostics:RecordRefreshQueue(reason, kind or "special", "special")
     end
@@ -7783,6 +7783,7 @@ function BarManager:RegisterEvents()
         self.hotEventFrame = CreateFrame("Frame", "YUI_YActionBar_HotEventFrame")
     end
     self.eventCount = 0
+    self.classGroupAura, self.classPetAura = false, false
     self.hotEventFrame:SetScript("OnEvent", function(_, event, ...)
         BarManager:OnEvent(event, ...)
     end)
@@ -7806,15 +7807,17 @@ function BarManager:SyncClassBarEvents()
         local registered = frame:IsEventRegistered(event)
         local groupAura=event=="UNIT_AURA" and ((bars.active.paladinBlessings and YAB.PaladinBlessings and YAB.PaladinBlessings.groupAuraActive)
             or (bars.active.warlockTools and YAB.SoulstoneBinding and YAB.SoulstoneBinding.groupAuraActive)) == true
-        if event=="UNIT_AURA" and registered and (self.classGroupAura==true)~=groupAura then
+        local petAura = event == "UNIT_AURA" and not groupAura and (bars.HasSoulLinkMonitor and bars:HasSoulLinkMonitor()) == true
+        if event=="UNIT_AURA" and registered and ((self.classGroupAura==true)~=groupAura or (self.classPetAura==true)~=petAura) then
             frame:UnregisterEvent(event);registered=false;self.eventCount=math.max(self.eventCount-1,0)
         end
         if wanted and not registered then
             local ok
             if groupAura then ok=pcall(frame.RegisterEvent,frame,event)
+            elseif petAura then ok=pcall(frame.RegisterUnitEvent, frame, event, "player", "pet")
             elseif event == "UNIT_AURA" or event == "UNIT_PET" or event == "UNIT_INVENTORY_CHANGED" or bars.mageCastEvents and bars.mageCastEvents[event] then
                 ok = pcall(frame.RegisterUnitEvent, frame, event, "player")
-            elseif event == "UNIT_HAPPINESS" or event == "UNIT_NAME_UPDATE" then
+            elseif event == "UNIT_HAPPINESS" or event == "UNIT_NAME_UPDATE" or event == "UNIT_HEALTH" then
                 ok = pcall(frame.RegisterUnitEvent, frame, event, "pet")
             elseif event == "UNIT_LEVEL" then
                 ok = pcall(frame.RegisterUnitEvent, frame, event, "target")
@@ -7824,7 +7827,9 @@ function BarManager:SyncClassBarEvents()
             frame:UnregisterEvent(event)
             self.eventCount = math.max(self.eventCount - 1, 0)
         end
-        if event=="UNIT_AURA" then self.classGroupAura=wanted and groupAura or false end
+        if event=="UNIT_AURA" then
+            self.classGroupAura, self.classPetAura = wanted and groupAura or false, wanted and petAura or false
+        end
     end
 end
 
@@ -9207,9 +9212,11 @@ function BarManager:FlushPendingStanceRefresh()
 end
 
 function BarManager:RefreshDirtySpecialBars(db, dirtySpecialBars)
-    for kind in pairs(dirtySpecialBars or self.dirtySpecialBars) do
+    for kind, mode in pairs(dirtySpecialBars or self.dirtySpecialBars) do
         if EXTERNAL_SPECIAL_BARS[kind] then
             self:RefreshExternalSpecialBar(kind, "queued external special", db)
+        elseif kind == "aspects" and mode == "ammo" and YAB.ClassBars then
+            YAB.ClassBars:Refresh(kind, true)
         else
             self:RefreshSpecialRecord(kind, db)
         end

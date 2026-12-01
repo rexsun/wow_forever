@@ -578,6 +578,17 @@ local function GetLinkedAPI()
         and type(api.Cancel) == "function" and type(api.Active) == "function" then return api end
 end
 
+local function GetGuideSearch()
+    local addon = _G.Polestar
+    local ui = type(addon) == "table" and addon.UI
+    local picker = type(ui) == "table" and ui.Picker
+    local showQuest = type(picker) == "table" and picker.ShowQuest
+    if type(showQuest) ~= "function" or type(addon.Hidden) ~= "function" or type(addon.GamepadUI) ~= "function" then return end
+    if Read("GuideSearchHidden", addon.Hidden) == false and Read("GuideSearchGamepad", addon.GamepadUI) == false then
+        return showQuest
+    end
+end
+
 local function ReadLinkedOwner(api)
     local ok, active, owner = Call("LinkedNavigationActive", api.Active)
     if ok and type(active) == "boolean" and not Security.IsSecretValue(active) and not Security.IsSecretValue(owner) then
@@ -847,7 +858,31 @@ local function OnMenuAction(session, action)
         OpenQuest(id, session.owner, true)
     elseif action == "abandon" then
         OpenAbandon(id)
+    elseif action == "showInGuides" then
+        local showQuest = GetGuideSearch()
+        if not showQuest then
+            P:Notify("fallback.guideSearchUnavailable")
+        elseif GetQuest(id) and Read("ShowQuestInGuides", showQuest, id) ~= true then
+            P:Notify("fallback.actionFailed")
+        end
     end
+end
+
+local function ShowRowMenu(session, build)
+    local owner = session.owner
+    if not menuOwners[owner] then
+        menuOwners[owner] = true
+        owner:HookScript("OnHide", function(frame)
+            if menuSession and menuSession.owner == frame then Actions:CloseMenu() end
+        end)
+    end
+    local menu = MenuUtil.CreateContextMenu(owner, build)
+    if not menu then return false end
+    session.menu, menuSession = menu, session
+    menu:SetClosedCallback(function()
+        if menuSession == session then menuSession = nil end
+    end)
+    return true
 end
 
 function Actions:OpenMenu(owner, id)
@@ -856,34 +891,49 @@ function Actions:OpenMenu(owner, id)
     local quest = GetQuest(id)
     if not quest then return false end
 
-    if not menuOwners[owner] then
-        menuOwners[owner] = true
-        owner:HookScript("OnHide", function(frame)
-            if menuSession and menuSession.owner == frame then Actions:CloseMenu() end
-        end)
-    end
     local pinned = P:GetState().pinned
     local watched = GetWatched(id)
     if watched == nil then watched = quest.watched end
     local canAbandon = quest.canAbandon and CanAbandon(id) and CanOpenNativePanel()
     local session = { owner = owner, id = id }
-    local menu = MenuUtil.CreateContextMenu(owner, function(_, root)
+    return ShowRowMenu(session, function(_, root)
         root:SetTag("MENU_YUI_QUEST_TRACKER")
         root:CreateTitle(quest.title)
         root:CreateButton(P:T(pinned[id] and "menu.unpin" or "menu.pin"), function() OnMenuAction(session, "pin") end)
         root:CreateButton(P:T(watched and "menu.unwatch" or "menu.watch"), function() OnMenuAction(session, "watch") end)
         root:CreateButton(P:T("menu.openDetails"), function() OnMenuAction(session, "details") end)
+        if GetGuideSearch() then
+            root:CreateButton(P:T("menu.showInGuides"), function() OnMenuAction(session, "showInGuides") end)
+        end
         root:CreateDivider()
         local abandonLabel = P:T("menu.abandon")
         if canAbandon and RED_FONT_COLOR then abandonLabel = RED_FONT_COLOR:WrapTextInColorCode(abandonLabel) end
         root:CreateButton(abandonLabel, function() OnMenuAction(session, "abandon") end):SetEnabled(canAbandon == true)
     end)
-    if not menu then return false end
-    session.menu, menuSession = menu, session
-    menu:SetClosedCallback(function()
-        if menuSession == session then menuSession = nil end
+end
+
+function Actions:OpenRecipeMenu(owner, recipe)
+    self:CloseMenu()
+    if not owner:IsVisible() or not MenuUtil or not MenuUtil.CreateContextMenu then return false end
+    local session = { owner = owner }
+    local function CurrentRecipe()
+        local entry = owner.entry
+        if menuSession == session and owner:IsVisible() and entry and entry.key == recipe.key then return entry end
+    end
+    return ShowRowMenu(session, function(_, root)
+        root:SetTag("MENU_YUI_PROFESSIONS_TRACKER")
+        root:CreateTitle(recipe.title)
+        if not recipe.isRecraft then
+            root:CreateButton(_G.PROFESSIONS_TRACKING_VIEW_RECIPE or P:T("menu.openRecipe"), function()
+                local entry = CurrentRecipe()
+                if entry then P.Recipes:Open(entry) end
+            end)
+        end
+        root:CreateButton(_G.PROFESSIONS_UNTRACK_RECIPE or P:T("menu.unwatch"), function()
+            local entry = CurrentRecipe()
+            if entry then P.Recipes:Untrack(entry) end
+        end)
     end)
-    return true
 end
 
 function Actions:Stop()

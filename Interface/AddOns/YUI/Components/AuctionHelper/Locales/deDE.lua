@@ -263,5 +263,4 @@ YUI.Locale:Register("AuctionHelper", "deDE", {
     ["settings.tag_font"] = "Tag-Schriftart",
     ["settings.quantity_font"] = "Mengenschriftart",
     ["settings.quantity_font_size"] = "Mengengröße",
-    ["tooltip.owned_count"] = "Besitz: %d",
 })

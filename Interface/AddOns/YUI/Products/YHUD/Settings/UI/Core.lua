@@ -122,7 +122,7 @@ local function CreateMonitorIconLabel(icon)
         icon, "", "font.size.sm", "color.text.primary", "CENTER"
     )
     local font, size = label:GetFont()
-    label:SetFont(font, size - 1, "OUTLINE")
+    label:SetFont(font, size + 1, "OUTLINE")
     label:SetShadowColor(0, 0, 0, 0.8)
     label:SetPoint("BOTTOM", icon, "BOTTOM", 0, 0)
     label:SetWidth(0)
@@ -131,13 +131,24 @@ local function CreateMonitorIconLabel(icon)
     return label
 end
 
-local function SetMonitorIconLabel(label, text)
+local function SetMonitorIconLabel(label, text, iconWidth)
     local shown = type(text) == "string" and text ~= ""
     label:SetText(shown and text or "")
+    if shown and label.SetTextScale then
+        label:SetTextScale(1)
+        local width = label:GetStringWidth()
+        local availableWidth = iconWidth - 2
+        if width > availableWidth then
+            label:SetTextScale(availableWidth / width)
+        end
+    end
     SetShown(label, shown)
 end
 
 local function MonitorPresetThumbnailLabel(item)
+    if YHUD:IsColdPowerPreset(item) then
+        return T(YHUD.COLD_POWER_PRESET.presetLabelKey, "极寒")
+    end
     local entryKey = item and item.entryKey
     if entryKey == "buff-aura:food-drink" then
         return T("designer.preset.label.food_drink", "吃喝")

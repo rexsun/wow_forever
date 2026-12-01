@@ -8,6 +8,19 @@ YUI.API.Unit = Unit
 
 local Legacy = YUI.WOW_API
 
+-- The native setter returns no value. Report whether the call completed.
+function Unit.SetPortraitTexture(texture, unit, disableMasking)
+    if not texture or type(SetPortraitTexture) ~= "function" then return false end
+
+    local ok
+    if type(disableMasking) == "nil" then
+        ok = pcall(SetPortraitTexture, texture, unit)
+    else
+        ok = pcall(SetPortraitTexture, texture, unit, disableMasking)
+    end
+    return ok
+end
+
 local function SafeCall(func, ...)
     if type(func) ~= "function" then
         return nil
@@ -913,6 +926,56 @@ function Unit.GetPlayerAuraBySpellID(spellID)
     return nil, "aura-api-unavailable"
 end
 
+local function CanConfirmPublicPlayerAuraAbsence()
+    local secrets = _G.C_Secrets
+    local generallySecret = SafeBool(secrets and secrets.ShouldAurasBeSecret)
+    return (generallySecret == false and Unit.IsAuraRestricted() ~= true)
+        or (generallySecret == nil and Unit.CanConfirmAuraAbsence())
+end
+
+function Unit.IsAuraNeverSecret(spellID)
+    local secrets = _G.C_Secrets
+    local secrecyLevels = _G.Enum and _G.Enum.SecrecyLevel
+    local level = SafeValue(secrets and secrets.GetSpellAuraSecrecy, spellID)
+    return level ~= nil and secrecyLevels ~= nil and level == secrecyLevels.NeverSecret
+end
+
+local function CanConfirmPlayerSpellAuraAbsence(spellID, publicContext)
+    local secrets = _G.C_Secrets
+    local spellSecret = SafeBool(secrets and secrets.ShouldSpellAuraBeSecret, spellID)
+    if spellSecret ~= nil then return spellSecret == false end
+    return publicContext or Unit.IsAuraNeverSecret(spellID)
+end
+
+-- Tri-state presence for positive player Aura identities. A restricted or failed
+-- query cannot confirm absence, even if no matching Aura was returned.
+function Unit.ReadPlayerAuraPresence(spellIDs, includeIdentity)
+    if IsSecretValue(spellIDs) or type(spellIDs) ~= "table" or #spellIDs == 0 then return nil end
+    local publicContext = CanConfirmPublicPlayerAuraAbsence()
+    local absenceConfirmed = true
+    for index = 1, #spellIDs do
+        local spellID = spellIDs[index]
+        if IsSecretValue(spellID) or type(spellID) ~= "number" or spellID <= 0 then
+            absenceConfirmed = false
+        else
+            local aura, code = Unit.GetPlayerAuraBySpellID(spellID)
+            if aura ~= nil then
+                local security = includeIdentity and YUI.API.Security
+                if security and security.CanAccessTable and security.SafeNumber and security.CanAccessTable(aura) then
+                    return true, security.SafeNumber(aura.auraInstanceID), security.SafeNumber(aura.expirationTime)
+                end
+                return true
+            end
+            if code then
+                absenceConfirmed = false
+            elseif absenceConfirmed then
+                absenceConfirmed = CanConfirmPlayerSpellAuraAbsence(spellID, publicContext)
+            end
+        end
+    end
+    if absenceConfirmed then return false end
+end
+
 function Unit.GetLevel(unit)
     if IsSecretValue(unit) or type(unit) ~= "string" or unit == "" then return nil end
     local level = SafeValue(UnitLevel, unit)
@@ -1435,15 +1498,15 @@ local function GetRangeCheckLibrary()
         return nil
     end
 
-    local ok, lib
+    local ok, lib, minor
     if type(libStub.GetLibrary) == "function" then
-        ok, lib = pcall(libStub.GetLibrary, libStub, "LibRangeCheck-3.0", true)
+        ok, lib, minor = pcall(libStub.GetLibrary, libStub, "LibRangeCheck-3.0", true)
     else
-        ok, lib = pcall(libStub, "LibRangeCheck-3.0", true)
+        ok, lib, minor = pcall(libStub, "LibRangeCheck-3.0", true)
     end
 
     if ok and type(lib) == "table" and type(lib.GetRange) == "function" then
-        return lib
+        return lib, minor
     end
     return nil
 end
@@ -1535,36 +1598,289 @@ local function GetRestrictedHostileRangeEstimate(lib, unit, noItems)
     return minRange, maxRange
 end
 
-function Unit.GetRangeEstimate(unit, checkVisible, noItems, maxCacheAge)
+local MAX_UNASSISTABLE_ITEM_PROBES = 6
+local COARSE_RANGE_WIDTH = 10
+local MAX_NEAR_FRIEND_LOWER = 10
+local MAX_NEAR_FRIEND_ITEM_PROBES = 2
+local rangeCheckerItemIDs = setmetatable({}, { __mode = "k" })
+local rangeCheckerSpellIDs = setmetatable({}, { __mode = "k" })
+local rangeCheckerSpellIndices = setmetatable({}, { __mode = "k" })
+
+local function RangeProbeStatus(ok, value)
+    if not ok then return "error" end
+    if IsSecretValue(value) then return "secret" end
+    if value == true then return "in" end
+    if value == false then return "out" end
+    return "unknown"
+end
+
+local function GetRangeCheckerSpellID(entry)
+    local spellID = rangeCheckerSpellIDs[entry]
+    if spellID == nil then
+        spellID = type(entry.info) == "string" and tonumber(entry.info:match("^spell:(%d+):")) or false
+        rangeCheckerSpellIDs[entry] = spellID
+    end
+    return spellID
+end
+
+local function CheckRangeSpell(lib, entry, unit)
+    local index = rangeCheckerSpellIndices[entry]
+    if index == nil then
+        local spellID = GetRangeCheckerSpellID(entry)
+        -- The catalog label is the configured ID. The checker can use a different
+        -- spell ID on modern clients or a spellbook slot with the legacy API.
+        index = spellID and SafeNumberValue(SafeCall(lib.findSpellIndex, lib, spellID)) or false
+        rangeCheckerSpellIndices[entry] = index
+    end
+    if not index then return "unread" end
+
+    if type(IsSpellInRange) == "function" then
+        local bank = BOOKTYPE_SPELL or (Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player)
+        if not bank then return "unread" end
+        local ok, value = pcall(IsSpellInRange, index, bank, unit)
+        local status = RangeProbeStatus(ok, value)
+        if status == "unknown" then
+            if value == 1 then return "in" end
+            if value == 0 then return "out" end
+        end
+        return status
+    end
+    local checkSpell = C_Spell and C_Spell.IsSpellInRange
+    if type(checkSpell) ~= "function" then return "unread" end
+    return RangeProbeStatus(pcall(checkSpell, index, unit))
+end
+
+local function CaptureRangeBoundChecks(lib, unit, noItems, minRange, maxRange, diagnostic)
+    local attackable, assistable = diagnostic.attackable, diagnostic.assistable
+    local dead, combat = diagnostic.dead, diagnostic.combat
+    if attackable == nil or assistable == nil or dead == nil or combat == nil then return end
+
+    local catalog
+    if dead then
+        catalog = assistable and "resRC" or "miscRC"
+    elseif attackable then
+        catalog = noItems and "harmNoItemsRC" or "harmRC"
+    elseif SafeBool(UnitIsUnit, "pet", unit) == true then
+        local friendCatalog = noItems and "friendNoItemsRC" or "friendRC"
+        local suffix = combat and "InCombat" or ""
+        diagnostic.catalog = friendCatalog .. suffix .. "/petRC" .. suffix
+        return
+    elseif assistable then
+        catalog = noItems and "friendNoItemsRC" or "friendRC"
+    else
+        catalog = "miscRC"
+    end
+    if combat and not attackable then catalog = catalog .. "InCombat" end
+    diagnostic.catalog = catalog
+
+    local checkers = lib[catalog]
+    if type(checkers) ~= "table" then return end
+    local checks = diagnostic.baseChecks
+    for index = #checkers, 1, -1 do
+        local entry = checkers[index]
+        local range = type(entry) == "table" and entry.range
+        if type(range) == "number" and (range == minRange or range == maxRange) then
+            local info = type(entry.info) == "string" and entry.info or "?"
+            local itemID = tonumber(info:match("^item:(%d+)$"))
+            local spellID = GetRangeCheckerSpellID(entry)
+            local status = "unread"
+            if itemID and combat then
+                status = "combat"
+            elseif itemID and C_Item and type(C_Item.IsItemInRange) == "function" then
+                status = RangeProbeStatus(pcall(C_Item.IsItemInRange, itemID, unit))
+            elseif spellID then
+                status = CheckRangeSpell(lib, entry, unit)
+            elseif not itemID and type(entry.checker) == "function" then
+                status = RangeProbeStatus(pcall(entry.checker, unit, true))
+                if status == "unknown" then status = "no-positive" end
+            end
+            checks[#checks + 1] = ("%g#%s=%s"):format(range, info, status)
+        end
+    end
+end
+
+local function ProbeRangeItems(checkers, checkItem, unit, lower, upperLimit, budget, diagnostic, startIndex, step)
+    local descending = step == 1
+    local first = startIndex or #checkers
+    local last = descending and #checkers or 1
+    local upper
+    local count = 0
+    -- The catalog is ordered farthest to nearest. Start below a suspect lower bound
+    -- for near targets; otherwise search for the first in-range item above the lower bound.
+    for index = first, last, step or -1 do
+        local entry = checkers[index]
+        local range = type(entry) == "table" and entry.range
+        if type(range) == "number" and range > lower and range < upperLimit then
+            local itemID = rangeCheckerItemIDs[entry]
+            if itemID == nil then
+                itemID = type(entry.info) == "string" and tonumber(entry.info:match("^item:(%d+)$")) or false
+                rangeCheckerItemIDs[entry] = itemID
+            end
+            if itemID then
+                count = count + 1
+                local status = RangeProbeStatus(pcall(checkItem, itemID, unit))
+                if diagnostic then
+                    local probes = diagnostic.probes
+                    probes[#probes + 1] = ("%g#%d=%s"):format(range, itemID, status)
+                end
+                if status == "in" then
+                    if not descending then return lower, range, count end
+                    upper = range
+                elseif status == "out" then
+                    lower = range
+                    if descending then break end
+                end
+                if count >= budget then break end
+            end
+        end
+    end
+    return lower, upper, count
+end
+
+local function RefineDisplayRange(lib, unit, minRange, maxRange, diagnostic)
+    local lower = minRange or 0
+    if not (lower >= 0 and lower < math.huge) then
+        return minRange, maxRange, "bounded"
+    end
+    local coarse = not maxRange or (maxRange < math.huge and maxRange > lower + COARSE_RANGE_WIDTH)
+    local checkers = lib.friendRC
+    local boundaryIndex
+    if type(checkers) == "table" and maxRange and lower > 0 and lower <= MAX_NEAR_FRIEND_LOWER
+        and maxRange > lower and maxRange < math.huge then
+        for index = #checkers, 1, -1 do
+            local entry = checkers[index]
+            local range = type(entry) == "table" and entry.range
+            if type(range) == "number" and range >= lower then
+                if range == lower and (not entry.minRange or entry.minRange == 0) and GetRangeCheckerSpellID(entry) then
+                    boundaryIndex = index
+                end
+                break
+            end
+        end
+    end
+    if not (coarse or boundaryIndex) then return minRange, maxRange, "bounded" end
+    if SafeBool(InCombatLockdown) ~= false then return minRange, maxRange, "combat-or-unknown" end
+    if SafeBool(UnitCanAttack, "player", unit) ~= false then return minRange, maxRange, "attackable-or-unknown" end
+
+    local assistable = SafeBool(UnitCanAssist, "player", unit)
+    local nearFriend = boundaryIndex and assistable == true
+    if not nearFriend and (not coarse or assistable ~= false) then
+        return minRange, maxRange, "assistable-or-unknown"
+    end
+    if SafeBool(UnitIsDeadOrGhost, unit) ~= false then return minRange, maxRange, "dead-or-unknown" end
+
+    local checkItem = C_Item and C_Item.IsItemInRange
+    if not nearFriend then
+        if type(checkers) ~= "table" or type(checkItem) ~= "function" then
+            return minRange, maxRange, "no-item-catalog"
+        end
+        local foundMin, foundMax, count = ProbeRangeItems(
+            checkers, checkItem, unit, lower, maxRange or math.huge, MAX_UNASSISTABLE_ITEM_PROBES, diagnostic)
+        if foundMax then return foundMin, foundMax, "item-upper", "LibRangeCheckItems" end
+        if foundMin > lower then return foundMin, maxRange, "item-lower", "LibRangeCheckItems" end
+        return minRange, maxRange, count > 0 and "no-usable-item-result" or "no-item-tier"
+    end
+
+    local status = CheckRangeSpell(lib, checkers[boundaryIndex], unit)
+    if status == "error" or status == "secret" or status == "unread" then
+        return minRange, maxRange, "near-spell-" .. status
+    end
+    if status == "out" then return minRange, maxRange, "near-spell-out" end
+
+    local upper = status == "in" and minRange or maxRange
+    lower = 0
+    if type(checkItem) == "function" then
+        local itemUpper, count
+        lower, itemUpper, count = ProbeRangeItems(
+            checkers, checkItem, unit, lower, minRange, MAX_NEAR_FRIEND_ITEM_PROBES, diagnostic, boundaryIndex + 1, 1)
+        if not itemUpper and status == "unknown" and count < MAX_NEAR_FRIEND_ITEM_PROBES then
+            lower, itemUpper = ProbeRangeItems(checkers, checkItem, unit, lower, upper,
+                MAX_NEAR_FRIEND_ITEM_PROBES - count, diagnostic, boundaryIndex - 1)
+        end
+        if itemUpper then return lower, itemUpper, "near-item-upper", "LibRangeCheckNear" end
+    end
+    return lower, upper, status == "in" and "near-spell-upper" or "near-spell-no-lower", "LibRangeCheckNear"
+end
+
+-- The final arguments are optional. Display callers opt in; diagnostics are populated only on request.
+function Unit.GetRangeEstimate(unit, checkVisible, noItems, maxCacheAge, refineForDisplay, diagnostic)
+    if diagnostic then
+        diagnostic.status = "no-unit"
+        diagnostic.baseMin, diagnostic.baseMax = nil, nil
+        diagnostic.libraryMinor, diagnostic.catalog = nil, nil
+        diagnostic.player, diagnostic.attackable, diagnostic.assistable = nil, nil, nil
+        diagnostic.dead, diagnostic.combat = nil, nil
+        diagnostic.probes = {}
+        diagnostic.baseChecks = {}
+    end
     if type(unit) ~= "string" or unit == "" then
         return nil, nil, nil
     end
     if not Unit.Exists(unit) then
         return nil, nil, nil
     end
+    if diagnostic then
+        diagnostic.player = SafeBool(UnitIsPlayer, unit)
+        diagnostic.attackable = SafeBool(UnitCanAttack, "player", unit)
+        diagnostic.assistable = SafeBool(UnitCanAssist, "player", unit)
+        diagnostic.dead = SafeBool(UnitIsDeadOrGhost, unit)
+        diagnostic.combat = SafeBool(InCombatLockdown)
+    end
     if checkVisible and UnitIsVisible and SafeBool(UnitIsVisible, unit) ~= true then
+        if diagnostic then diagnostic.status = "not-visible" end
         return nil, nil, nil
     end
 
-    local lib = GetRangeCheckLibrary()
+    local lib, minor = GetRangeCheckLibrary()
+    if diagnostic then
+        diagnostic.libraryMinor = minor
+        diagnostic.status = "no-library"
+    end
     if lib then
         if YUI.IsForever and IsSecretValue(SafeCall(UnitGUID, unit))
             and SafeBool(UnitCanAttack, "player", unit) == true
             and SafeBool(UnitIsDeadOrGhost, unit) == false then
             local ok, minRange, maxRange = pcall(GetRestrictedHostileRangeEstimate, lib, unit, noItems)
+            if diagnostic then
+                diagnostic.status = "restricted-hostile"
+                if ok then
+                    diagnostic.baseMin, diagnostic.baseMax = minRange, maxRange
+                    CaptureRangeBoundChecks(lib, unit, noItems, minRange, maxRange, diagnostic)
+                end
+            end
             if ok and (minRange or maxRange) then
                 return minRange, maxRange, "LibRangeCheck"
             end
             return nil, nil, nil
         end
 
-        local ok, minRange, maxRange = pcall(lib.GetRange, lib, unit, checkVisible, noItems, maxCacheAge)
+        local ok, rawMinRange, rawMaxRange = pcall(lib.GetRange, lib, unit, checkVisible, noItems, maxCacheAge)
         if ok then
-            minRange = SafeNumberValue(minRange)
-            maxRange = SafeNumberValue(maxRange)
+            local minRange, maxRange = SafeNumberValue(rawMinRange), SafeNumberValue(rawMaxRange)
+            local restricted = (refineForDisplay or diagnostic)
+                and ((not minRange and IsSecretValue(rawMinRange)) or (not maxRange and IsSecretValue(rawMaxRange)))
+            if diagnostic then
+                diagnostic.status = restricted and "secret-bounds" or "no-bounds"
+            end
             if minRange or maxRange then
+                if diagnostic then
+                    diagnostic.baseMin, diagnostic.baseMax = minRange, maxRange
+                    if not restricted then
+                        diagnostic.status = "base"
+                        CaptureRangeBoundChecks(lib, unit, noItems, minRange, maxRange, diagnostic)
+                    end
+                end
+                if refineForDisplay and not restricted and not noItems and (YUI.IsRetail or YUI.IsForever) then
+                    local lower, upper, status, source = RefineDisplayRange(lib, unit, minRange, maxRange, diagnostic)
+                    if diagnostic then diagnostic.status = status end
+                    if lower ~= minRange or upper ~= maxRange then
+                        return lower, upper, source
+                    end
+                end
                 return minRange, maxRange, "LibRangeCheck"
             end
+        elseif diagnostic then
+            diagnostic.status = "library-error"
         end
     end
 
@@ -2182,6 +2498,10 @@ local function GetPowerPercentDisplayCurve()
     return curve
 end
 
+function Unit.GetPublicPower(unit, powerType)
+    return SafeNumberValue(SafeValue(UnitPower, unit, powerType))
+end
+
 function Unit.ReadPowerDisplay(unit, powerType, state, colorCurve)
     state = type(state) == "table" and state or {}
     unit = type(unit) == "string" and unit ~= "" and unit or "player"
@@ -2448,7 +2768,15 @@ function Unit.ReadAuraDurationResourceDisplay(unit, spellID, state)
     if not spellID then return state, false, "invalid-spell" end
 
     local aura, code = Unit.GetUnitAuraBySpellID(unit, spellID)
-    if aura == nil and code == nil then code = "aura-absent" end
+    if aura == nil and code == nil then
+        local absenceConfirmed
+        if unit == "player" then
+            absenceConfirmed = CanConfirmPublicPlayerAuraAbsence() or Unit.IsAuraNeverSecret(spellID)
+        else
+            absenceConfirmed = Unit.CanConfirmAuraAbsence()
+        end
+        code = absenceConfirmed and "aura-absent" or "aura-absence-unknown"
+    end
     local durationRaw, durationSecret = ReadAuraRawField(aura, "duration")
     local expirationRaw, expirationSecret = ReadAuraRawField(
         aura,

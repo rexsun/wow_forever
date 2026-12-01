@@ -263,5 +263,4 @@ YUI.Locale:Register("AuctionHelper", "esMX", {
     ["settings.tag_font"] = "Fuente de etiqueta",
     ["settings.quantity_font"] = "Fuente de cantidad",
     ["settings.quantity_font_size"] = "Tamaño de cantidad",
-    ["tooltip.owned_count"] = "En posesión: %d",
 })

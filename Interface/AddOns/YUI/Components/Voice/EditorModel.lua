@@ -22,6 +22,13 @@ function E:CanonicalSpellID(id,spec)
 end
 local function Text(key) return YUI.Locale:Get('Core')['sound.center.' .. key] end
 local function Client() return YUI.IsForever and 'forever' or YUI.IsRetail and 'mainline' or YUI.IsWrath and 'wrath' or 'mists' end
+local coldPower = S.RuleModel and S.RuleModel.COLD_POWER_AURA_ID and {
+    kind='aura', id=S.RuleModel.COLD_POWER_AURA_ID, unit='cdm', specs=S.RuleModel.COLD_POWER_SPEC_IDS,
+    order=-10, coldPower=true,
+}
+local function IsColdPowerAura(object)
+    return YUI.IsForever and coldPower and S.RuleModel:IsColdPowerAura(object)
+end
 local function Copy(raw)
     if type(raw)~='table' then return raw end
     local value={}; for key,item in pairs(raw) do value[key]=Copy(item) end; return value
@@ -44,6 +51,7 @@ function E:PickerKind(object,extension)
     return object.kind
 end
 function E:Definition(object)
+    if IsColdPowerAura(object) then return coldPower end
     for _,row in ipairs(S.ObjectDefinitions or {}) do
         if row.client==Client() and row.kind==object.kind and row.id==object.id then return row end
     end
@@ -211,6 +219,7 @@ function E:HasCharges(object,spec)
     end
 end
 function E:ObjectInfo(object, extension, spec)
+    if IsColdPowerAura(object) then return Text('coldPower'),132097 end
     if object.kind=='event' then
         local entry=S.EventDefinitions and S.EventDefinitions.byID[object.id]
         return entry and S.EventDefinitions:Text(object.id) or tostring(object.id),entry and entry.icon or 134400
@@ -321,9 +330,10 @@ function E:BuildObjectRows(category,spec,kind)
         local received=self:ReceivedBuff(object)
         local aura=YUI.IsRetail and object.kind=='aura' and not received and self:Definition(object)
         if aura and aura.auraPickerID then return end
-        local alias=not received and native and catalog and catalog.nativeAliases and catalog.nativeAliases[object.id]
+        local nativeCatalog=not received and not IsColdPowerAura(object) and native and catalog
+        local alias=nativeCatalog and nativeCatalog.nativeAliases and nativeCatalog.nativeAliases[object.id]
         if object.kind=='aura' and alias and alias~=object.id then return end
-        local entry=not received and object.kind=='aura' and native and catalog and catalog.nativeEntries and catalog.nativeEntries[object.id]
+        local entry=object.kind=='aura' and nativeCatalog and nativeCatalog.nativeEntries and nativeCatalog.nativeEntries[object.id]
         if self:IsRacial(object) then
             if category~='racial' and category~='all' then return end
             local member=YUI.API.Racial.GetEntry(object.id,object.kind)
@@ -343,7 +353,7 @@ function E:BuildObjectRows(category,spec,kind)
         seen[identity]=true
         local sorting=spec and object.sortBySpec and object.sortBySpec[spec] or object.sortBase or {}
         rows[#rows+1]={object={kind=object.kind,id=object.id,unit=received and 'received' or object.kind=='aura' and 'cdm' or 'player'},name=name,icon=icon,
-            displayID=self:DisplayID(object,spec),extension=extension,category=self:ObjectCategory(object),specs=object.specs,order=object.order or 1000,pvp=sorting.pvp==true,cooldown=sorting.cooldown,
+            displayID=self:DisplayID(object,spec),extension=extension,coldPower=object.coldPower,category=self:ObjectCategory(object),specs=object.specs,order=object.order or 1000,pvp=sorting.pvp==true,cooldown=sorting.cooldown,
             nativeCooldownID=entry and entry.cooldownID or (YUI.IsForever and object.nativeCooldownID or nil),
             nativeMemberIDs=entry and entry.memberIDs or object.memberIDs,
             auraFamilyIDs=aura and aura.auraDisplayBase and aura.memberIDs}
@@ -388,6 +398,11 @@ function E:BuildObjectRows(category,spec,kind)
         if not spec or spec==1480 then Add({kind='spell',id=1217607,specs={1480},order=-10},'devourer-transform') end
         if not spec or spec==268 then Add({kind='spell',id=455139,specs={268},order=-10},'brewmaster-elixir') end
     end
+    if YUI.IsForever and coldPower then
+        for _,id in ipairs(coldPower.specs) do
+            if not spec or spec==id then Add(coldPower);break end
+        end
+    end
     for _,object in ipairs(S.ObjectDefinitions or {}) do
         local replaced=S.ForeverCatalog and catalog and object.specs and S.ForeverCatalog:Matches(catalog,object.specs[1])
         if object.client==Client() and not object.retiredCDM and not replaced and not self:PotionBuff(object) then
@@ -417,6 +432,7 @@ function E:BuildObjectRows(category,spec,kind)
         local id=row.object.id
         local name=row.name
         local canGroup=row.object.kind=='aura' and row.object.unit~='received' and not row.extension and name~='#'..tostring(id)
+            and not IsColdPowerAura(row.object)
             and not (self.auraMergeExceptions and self.auraMergeExceptions[id])
         -- A reviewed display family cannot absorb another spec's same-name aura.
         local groupKey=name..':'..row.object.unit..':'..tostring(row.pvp)..':'..tostring(row.nativeCooldownID or '')
@@ -556,6 +572,10 @@ end
 function E:ManualObject(kind,id,spec)
     if self.catalogDirty then self:RefreshCatalog() end
     if (kind~='spell' and kind~='aura') or type(id)~='number' or id%1~=0 or id<1 or id>2147483647 then return nil,'invalid-object' end
+    if YUI.IsForever and coldPower and id==coldPower.id then
+        if kind~=coldPower.kind then return nil,'object-kind-mismatch' end
+        return {object={kind=kind,id=id,unit=coldPower.unit},specs=Copy(coldPower.specs),coldPower=true}
+    end
     if kind=='spell' then
         local racial=YUI.API.Racial
         local member=racial and racial.GetEntry(id)
@@ -577,6 +597,10 @@ function E:ManualObject(kind,id,spec)
     return {object={kind=kind,id=id,unit=kind=='aura' and 'cdm' or 'player'},unverified=not exact or not name}
 end
 function E:TriggerLabel(rule,spec)
+    local stage=rule.trigger.coldPower and S.RuleModel:ColdPowerStage(rule.trigger) or nil
+    if stage~=nil then
+        return stage==0 and Text('coldPowerMissing') or string.format(Text('coldPowerRemaining'),stage)
+    end
     if rule.object.kind=='event' then
         local label=S.EventDefinitions:Text(rule.object.id,'when')
         return rule.object.id=='repair-needed' and string.format(label,(rule.trigger.params or {}).threshold or 20) or label

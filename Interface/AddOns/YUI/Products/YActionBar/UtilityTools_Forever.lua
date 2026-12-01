@@ -7,6 +7,7 @@ local Spell, Item, Unit, Security = YUI.API.Spell, YUI.API.Item, YUI.API.Unit, Y
 local Utility = { records = {}, states = {}, itemEffects = {},
     inventoryDirty = true, bookDirty = true, auraDirty = true }
 YAB.UtilityTools = Utility
+local OWNED_LABEL = YUI.Locale and YUI.Locale.Resolve and YUI.Locale:Resolve("Core", "common.owned") or "Owned"
 local function Number(value) return Security.SafeNumber(value) end
 local function Text(key) return YUI.Locale:Get("YActionBar")["class_tools." .. key] end
 local function Info(id) return id and Spell.GetInfo(id) end
@@ -46,6 +47,31 @@ function Utility:SoulstoneStatus(entry)
         and not (self.auraUnavailable and self.auraUnavailable[entry.key])
     local peer = known and YAB.SoulstoneBinding and YAB.SoulstoneBinding.binding
     return nil, AuraIsActive(peer, now) and peer or nil, known
+end
+
+local function SoulLinkPetState()
+    local exists = Unit.UnitExists and Security.SafeBoolean(Unit.UnitExists("pet"))
+    if exists == false then return "absent" end
+    if exists ~= true then return "unknown" end
+    -- Preserve unknown. Unit.IsDead reduces an unreadable result to false.
+    local ok, value = pcall(_G.UnitIsDead, "pet")
+    if not ok then return "unknown" end
+    local dead = Security.SafeBoolean(value)
+    if dead == nil then return "unknown" end
+    return dead and "dead" or "alive"
+end
+
+local function ReadSoulLinkStatus(petState, auraID)
+    if petState ~= "alive" then return petState end
+    local pet, petIssue = Unit.GetUnitAuraBySpellID("pet", auraID)
+    if type(pet) == "table" then return "active" end
+    local player, playerIssue = Unit.GetPlayerAuraBySpellID(auraID)
+    if type(player) == "table" then return "active" end
+    if pet == nil and player == nil and not petIssue and not playerIssue
+        and not YAB.Adapter:InCombat() and Unit.IsAuraRestricted() == false then
+        return "missing"
+    end
+    return "unknown"
 end
 
 function Utility:ReadBook()
@@ -556,8 +582,8 @@ end
 local function TooltipStock(tip, started, itemID)
     local count = Count(itemID)
     local tone = count == nil and "secondary" or count == 0 and "requirement" or "heading"
-    return StatusLine(tip, started, string.format(Text("inventory_count"),
-        YUI.GUI2.Tooltip:ColorText(CountText(count), tone)), nil, Item.GetIcon(itemID))
+    return StatusLine(tip, started, OWNED_LABEL .. " " ..
+        YUI.GUI2.Tooltip:ColorText(CountText(count), tone), nil, Item.GetIcon(itemID))
 end
 
 local function TooltipActiveEffect(tip, entry, variant, weapon)
@@ -604,6 +630,21 @@ local function TooltipActiveEffect(tip, entry, variant, weapon)
     end
     if weapon and weapon.imbueUnknown then started = StatusLine(tip, started, Text("state_unknown"), "secondary") end
     return started
+end
+
+local SOUL_LINK_STATUS_TEXT = {
+    active = "soul_link_active", missing = "soul_link_missing", absent = "pet_absent",
+    dead = "pet_dead", unknown = "state_unknown",
+}
+
+local function TooltipSoulLink(tip, entry)
+    local started
+    if entry.soulLinkPetName then
+        started = StatusLine(tip, started, string.format(Text("active_pet"), entry.soulLinkPetName))
+    end
+    local status = entry.soulLinkStatus or "unknown"
+    return StatusLine(tip, started, Text(SOUL_LINK_STATUS_TEXT[status]),
+        status == "active" and "success" or status == "missing" and "heading" or "secondary")
 end
 
 function Utility:ShowTooltip(button)
@@ -660,7 +701,9 @@ function Utility:ShowTooltip(button)
         Tools:TooltipAction(tip, "LeftButton", left, leftIcon, leftReason, nil, leftTone)
         if right then Tools:TooltipAction(tip, "RightButton", right, rightIcon, rightReason, nil, rightTone) end
         local hoverChoices = definition.hoverMenu and (not definition.shield or #entry.variants > 2)
-        local started = TooltipActiveEffect(tip, entry, variant, weapon)
+        local started
+        if definition.soulLinkAura then started = TooltipSoulLink(tip, entry)
+        else started = TooltipActiveEffect(tip, entry, variant, weapon) end
         if hoverChoices then started = StatusLine(tip, started, Text("hover_choices")) end
         if definition.weaponSlot and not weaponItem then
             started = StatusLine(tip, started, Text(definition.weaponSlot == 16 and "mainhand_target" or "offhand_target"))
@@ -740,6 +783,32 @@ local function ClearToolHover(button)
     Utility.states[button].hovered = nil
     if GameTooltip:IsOwned(button) then GameTooltip:Hide() end
 end
+
+local function SetSoulLinkGlow(entry, shown)
+    if entry.soulLinkGlow and entry.soulLinkGlowShown ~= shown then
+        entry.soulLinkGlow:SetGlowShown(shown)
+        entry.soulLinkGlowShown = shown
+    end
+end
+
+local function ClearSoulLink(entry)
+    entry.soulLinkStatus, entry.soulLinkPetState, entry.soulLinkPetName = nil, nil, nil
+    entry.soulLinkDirty, entry.soulLinkVisualDirty = true, true
+    SetSoulLinkGlow(entry, false)
+    if GameTooltip:IsOwned(entry.button) then GameTooltip:Hide() end
+end
+
+local function SoulLinkHidden(button)
+    ClearSoulLink(Utility.states[button])
+end
+
+local function SoulLinkShown(button)
+    local entry = Utility.states[button]
+    if entry.enabled and YAB.ClassBars.active[entry.id] then
+        YAB.BarManager:QueueSpecialRefresh(entry.id, "soul-link-shown")
+    end
+end
+
 local function CooldownDone(cooldown)
     local button = cooldown:GetParent()
     local entry = Utility.states[button]
@@ -751,11 +820,41 @@ local function CooldownDone(cooldown)
     end
 end
 
+local function PrepareSoulLinkGlow(entry, snapshot)
+    if YAB.Adapter:InCombat() or not (YUI.GUI2 and YUI.GUI2.CreateGlow) then return end
+    local button = entry.button
+    local width, height, shape = snapshot.size, snapshot.buttonHeight or snapshot.size, snapshot.skin
+    local level, strata = button:GetFrameLevel() + 6, button:GetFrameStrata()
+    local layout = entry.soulLinkGlowLayout
+    if layout and layout.trustedWidth == width and layout.trustedHeight == height and layout.shape == shape
+        and layout.trustedFrameLevel == level and layout.trustedFrameStrata == strata then return end
+
+    local options = {
+        style = "pixel", lines = 6, thickness = 2, length = 20, speed = 0.25, alpha = 0.9, size = 1,
+        color = { 1, 0.82, 0.12, 1 }, hidden = true, restrictedParent = true, skinOwner = button,
+        trustedWidth = width, trustedHeight = height, trustedFrameLevel = level, trustedFrameStrata = strata,
+        shape = shape, targetShape = shape,
+    }
+    local glow = YUI.GUI2:CreateGlow(button, options)
+    if not glow then return end
+    if not entry.soulLinkGlow then
+        glow:SetGlowShown(true)
+        glow:SetGlowShown(false)
+        entry.soulLinkGlowShown = false
+    end
+    entry.soulLinkGlow, entry.soulLinkGlowLayout = glow, options
+end
+
 function Utility:PrepareVisual(button, entry, snapshot)
     if YAB.Adapter:InCombat() then return end
     YAB.Skins:ApplyButton(button, YAB.Skins:Normalize("default"), { size=snapshot.size, width=snapshot.size,
         height=snapshot.buttonHeight or snapshot.size, zoom=snapshot.iconZoom, snapshot=snapshot })
     YAB.BarManager.buttonConfigSnapshots[button] = snapshot
+    if entry.definition.soulLinkAura then
+        entry.soulLinkVisualDirty = true
+        if entry.enabled then PrepareSoulLinkGlow(entry, snapshot) end
+        return
+    end
     local visual = YAB.Visuals.buttons[button]
     if visual and visual.cooldown and entry.cooldownHook ~= visual.cooldown then
         visual.cooldown:HookScript("OnCooldownDone", CooldownDone); entry.cooldownHook = visual.cooldown
@@ -877,6 +976,10 @@ function Utility:Configure(entry, record, config)
     entry.selected = selected
     local enabled = Tools:IsButtonEnabled(entry.id, entry.key, config)
     entry.enabled = enabled and available == true and not record.classBarEditing and not YAB.BarManager.bindPresentationActive
+    if definition.soulLinkAura then
+        entry.soulLinkDirty = true
+        if not entry.enabled then ClearSoulLink(entry) end
+    end
     entry.timerWanted = (definition.aura == true or definition.binding == true or definition.activeAura == true
         or definition.shield == true) and entry.enabled == true
     if entry.timerWanted then
@@ -981,7 +1084,8 @@ function Utility:Configure(entry, record, config)
     Tools:PrepareButton(button, entry.id, entry.key)
     self:RefreshBuffTimerStyle(button)
     if not entry.enabled then factory:SetSecureAttribute(button, "*type-Keybind", "none") end
-    if enabled and (available or record.classBarEditing and entry.id ~= "aspects" and not definition.manaGemSlot) then
+    if enabled and (available or record.classBarEditing and entry.id ~= "aspects"
+        and not definition.manaGemSlot and not definition.soulLinkAura) then
         button:Show(); record.buttons[#record.buttons + 1] = button
         record.classButtons[#record.classButtons + 1] = entry.panel
         return true
@@ -1034,7 +1138,7 @@ function Utility:Build(record, config, append)
             and (not definition.manaGemSlot or entries[key]
                 or self.manaGemSpells[definition.manaGemSlot] and Tools:IsButtonEnabled(record.id, key, config)) then
             local entry = entries[key]
-            local dynamicBinding = definition.manaGemSlot or IsWeaponItem(definition)
+            local dynamicBinding = definition.manaGemSlot or definition.soulLinkAura or IsWeaponItem(definition)
             local wasShown = entry and entry.button:IsShown() or false
             if not entry then
                 local button, panel = YAB.SecureFactory:CreateClassTool(record.holder, record.id, key, definition.hoverMenu, definition.targetCraft)
@@ -1060,6 +1164,10 @@ function Utility:Build(record, config, append)
                     button:SetScript("OnLeave", Leave)
                 end
                 if PreviewsLeftOnHover(definition) then button:HookScript("OnHide", ClearToolHover) end
+                if definition.soulLinkAura then
+                    button:HookScript("OnHide", SoulLinkHidden)
+                    button:HookScript("OnShow", SoulLinkShown)
+                end
             end
             entry.button:SetParent(record.holder); entry.panel:SetParent(record.holder)
             if definition.team and YAB.PaladinBlessings then YAB.PaladinBlessings:Build(entry, record, config)
@@ -1356,6 +1464,34 @@ function Utility:UpdateVisual(button, entry, variant, choice)
     entry.cooldownUpdating = nil
 end
 
+local function RefreshSoulLink(entry)
+    local button = entry.button
+    if not (entry.soulLinkDirty or entry.soulLinkVisualDirty) or not button:IsVisible() then return end
+
+    local previousStatus, previousName = entry.soulLinkStatus, entry.soulLinkPetName
+    if entry.soulLinkDirty and entry.enabled then
+        local petState = SoulLinkPetState()
+        entry.soulLinkPetState = petState
+        entry.soulLinkPetName = (petState == "alive" or petState == "dead") and Unit.Name
+            and Security.SafeString(Unit.Name("pet")) or nil
+        entry.soulLinkStatus = ReadSoulLinkStatus(petState, entry.definition.soulLinkAura)
+        entry.soulLinkDirty = nil
+    end
+
+    local status = entry.soulLinkStatus
+    if entry.soulLinkVisualDirty or status ~= previousStatus then
+        local state = entry.visual
+        state.hasAction, state.texture = true, entry.selected.texture
+        state.usable, state.missingBuff = status == "active", status ~= "active"
+        YAB.Visuals:UpdateButton(button, state, "full")
+        entry.soulLinkVisualDirty = nil
+    end
+    SetSoulLinkGlow(entry, status == "missing")
+    if (status ~= previousStatus or entry.soulLinkPetName ~= previousName) and GameTooltip:IsOwned(button) then
+        Utility:ShowTooltip(button)
+    end
+end
+
 function Utility:Refresh(record)
     if not Data.catalog[record.id] then return end
     self:ReadInventory(record.id)
@@ -1369,6 +1505,8 @@ function Utility:Refresh(record)
     end
     for _, entry in pairs(self.records[record.id] or {}) do
         if entry.definition.team and YAB.PaladinBlessings then YAB.PaladinBlessings:Refresh(entry)
+        elseif entry.definition.soulLinkAura then
+            if entry.button:IsShown() then RefreshSoulLink(entry) end
         elseif entry.button:IsShown() then
             local variant = entry.byValue[entry.button:GetAttribute("class-tool-selected")] or entry.selected
             if entry.definition.poison or entry.definition.sharpening then
@@ -1402,6 +1540,12 @@ function Utility:RefreshConjureTargetTooltip()
     end
 end
 
+function Utility:HasSoulLinkMonitor()
+    local entries = self.records.warlockTools
+    local entry = entries and entries.soulLink
+    return entry ~= nil and entry.enabled == true and entry.button:IsShown()
+end
+
 function Utility:OnEvent(event, ...)
     if event == "PLAYER_ENTERING_WORLD" then
         local initialLogin, reloadingUi = ...
@@ -1410,6 +1554,24 @@ function Utility:OnEvent(event, ...)
         end
     end
     local active=YAB.ClassBars.active
+    local warlock = active.warlockTools and self.records.warlockTools
+    local soulLink = warlock and warlock.soulLink
+    local unit = (event == "UNIT_AURA" or event == "UNIT_PET" or event == "UNIT_HEALTH") and Security.SafeString((...))
+    local petAura = event == "UNIT_AURA" and unit == "pet"
+    if petAura or event == "UNIT_HEALTH" then
+        if soulLink and soulLink.enabled and not soulLink.soulLinkDirty
+            and (petAura or unit == "pet" and SoulLinkPetState() ~= soulLink.soulLinkPetState) then
+            soulLink.soulLinkDirty = true
+            YAB.BarManager:QueueSpecialRefresh("warlockTools", event)
+        end
+        return
+    end
+    if soulLink and soulLink.enabled and (event == "UNIT_AURA" and (unit == "player" or unit == nil)
+        or event == "UNIT_PET" and unit == "player" or event == "PLAYER_ENTERING_WORLD"
+        or event == "ADDON_RESTRICTION_STATE_CHANGED" or event == "PLAYER_REGEN_DISABLED"
+        or event == "PLAYER_REGEN_ENABLED") then
+        soulLink.soulLinkDirty = true
+    end
     local hasUtility=active.paladinBlessings
     for id in pairs(active) do if Data.catalog[id] then hasUtility=true;break end end
     if not hasUtility then return end
@@ -1451,6 +1613,7 @@ function Utility:OnEvent(event, ...)
         end
     end
     local bookChanged = event == "SPELLS_CHANGED" or event == "PLAYER_ENTERING_WORLD"
+        or active.warlockTools and event == "PLAYER_TALENT_UPDATE"
         or active.rogueTools and event == "SKILL_LINES_CHANGED"
     local weaponChanged = event == "UNIT_INVENTORY_CHANGED" or event == "PLAYER_EQUIPMENT_CHANGED"
     if bookChanged then self.bookDirty = true end
@@ -1472,6 +1635,10 @@ function Utility:Stop(id)
     if id=="warlockTools" and YAB.SoulstoneBinding then YAB.SoulstoneBinding:Stop() end
     for _, entry in pairs(self.records[id] or {}) do
         if entry.definition.team and YAB.PaladinBlessings then YAB.PaladinBlessings:Stop(entry) end
+        if entry.definition.soulLinkAura then
+            entry.enabled = false
+            ClearSoulLink(entry)
+        end
         self:ReleaseBuffTimer(entry)
         entry.timerWanted = nil
         entry.panel:Hide()
@@ -1504,7 +1671,7 @@ function Utility:GetPreviewKeys(id, config)
         if Tools:IsButtonEnabled(id, key, config)
             and (not gemSlot or not self.manaGemSpells or self.manaGemSpells[gemSlot])
             and (id ~= "paladinBlessings" or key=="manage" or config.teamBlessings and config.teamBlessings[key])
-            and (id ~= "aspects" or key ~= "aspect7" and key ~= "aspect8") then
+            and (id ~= "aspects" or YAB.ClassBars:IsAspectOptionAvailable(key)) then
             result[#result + 1] = key
         end
     end

@@ -9,6 +9,7 @@ local YUI = ns
 local GUI2 = ns.GUI2
 local Components = ns.Components
 local L = ns.Locale and ns.Locale:Get("AuctionHelper") or setmetatable({}, { __index = function(_, key) return tostring(key) end })
+local OWNED_LABEL = ns.Locale and ns.Locale.Resolve and ns.Locale:Resolve("Core", "common.owned") or "Owned"
 local PRODUCT_ID = ns.GetAddonProductId and ns:GetAddonProductId(ADDON_NAME, "auction_helper")
     or ns.ProductId or "auction_helper"
 local TOOLBOX_MANAGED = PRODUCT_ID == "suite" or PRODUCT_ID == "toolbox"
@@ -1007,20 +1008,23 @@ local function CreateUI()
         end
     end)
     
+    local function SetHelperPosition(offset)
+        f:ClearAllPoints()
+        f:SetPoint("TOPLEFT", parent, "TOPRIGHT", offset, 0)
+        f:SetPoint("BOTTOMLEFT", parent, "BOTTOMRIGHT", offset, 0)
+    end
+
+    local collapsing = false
     expandBtn:SetScript("OnClick", function()
         expandBtn:Hide()
         f:Show()
-        f:ClearAllPoints()
-        f:SetPoint("TOPLEFT", parent, "TOPRIGHT", -48, 0)
-        f:SetPoint("BOTTOMLEFT", parent, "BOTTOMRIGHT", -48, 0)
+        SetHelperPosition(-48)
         
         animGroup.trans:SetOffset(50, 0) 
         animGroup.alpha:SetFromAlpha(0)
         animGroup.alpha:SetToAlpha(1)
         animGroup:SetScript("OnFinished", function()
-             f:ClearAllPoints()
-             f:SetPoint("TOPLEFT", parent, "TOPRIGHT", 2, 0)
-             f:SetPoint("BOTTOMLEFT", parent, "BOTTOMRIGHT", 2, 0)
+            SetHelperPosition(2)
         end)
         animGroup:Play()
     end)
@@ -1517,34 +1521,32 @@ local function CreateUI()
         collapseBtn:SetBackdropColor(0, 0, 0, 0)
         YUI.HideGameTooltip()
 
+        collapsing = true
         animGroup.trans:SetOffset(-50, 0) -- Slide out to left
         animGroup.alpha:SetFromAlpha(1)
         animGroup.alpha:SetToAlpha(0)
         animGroup:SetScript("OnFinished", function()
+            collapsing = false
             f:Hide()
             expandBtn:Show()
         end)
         animGroup:Play()
     end)
     
+    local function ShowDefaultPanel()
+        if f:IsShown() or expandBtn:IsShown() then return end
+        if DB:Get().defaultCollapsed then
+            expandBtn:Show()
+        else
+            f:Show()
+            f:SetAlpha(1)
+        end
+        SetHelperPosition(2)
+    end
+
     -- Hook OnShow to ensure frame visibility on re-open
     parent:HookScript("OnShow", function()
-        if DB:IsEnabled() then
-            local db = DB:Get()
-            if not f:IsShown() and not expandBtn:IsShown() then
-                if db and db.defaultCollapsed then
-                     expandBtn:Show()
-                else
-                     f:Show()
-                     f:SetAlpha(1)
-                end
-                
-                -- Reset position just in case
-                f:ClearAllPoints()
-                f:SetPoint("TOPLEFT", parent, "TOPRIGHT", 2, 0)
-                f:SetPoint("BOTTOMLEFT", parent, "BOTTOMRIGHT", 2, 0)
-            end
-        end
+        if DB:IsEnabled() then ShowDefaultPanel() end
     end)
 
     parent:HookScript("OnHide", function()
@@ -1709,7 +1711,7 @@ local function CreateUI()
                         GUI2:SetBorderColor(self, "color.border.accent")
                         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
                         GameTooltip:SetItemByID(self.primaryID)
-                        GameTooltip:AddLine(L["tooltip.owned_count"]:format(self.ownedCount or 0), 1, 1, 1)
+                        GameTooltip:AddLine(OWNED_LABEL .. " " .. (self.ownedCount or 0), 1, 1, 1)
                         search:AddTooltip(self, GameTooltip)
                         GameTooltip:Show()
                     end)
@@ -1939,6 +1941,105 @@ local function CreateUI()
         f:StartCountUpdates()
     end)
     f:SetScript("OnHide", function() f:StopCountUpdates() end)
+
+    if ns.IsForever then
+        local listUI, listFrame, loadHandle, displaced
+
+        local function SyncShoppingList()
+            if not auctionHelperFeatureActive or not DB:IsEnabled() or not parent:IsVisible() then return end
+            local docked = false
+            if listFrame and listFrame:IsVisible() then
+                local _, anchor, edge = listFrame:GetPoint(1)
+                docked = anchor == parent and edge == "TOPRIGHT"
+            end
+
+            if docked and not displaced then
+                if collapsing or expandBtn:IsShown() then
+                    displaced = "collapsed"
+                else
+                    displaced = f:IsShown() and "expanded" or "closed"
+                end
+                animGroup:Stop()
+                collapsing = false
+                SetHelperPosition(2)
+                f:SetAlpha(1)
+                f:Hide()
+                expandBtn:Hide()
+                if displaced == "expanded" then YUI:Print(L["notice.shopping_list_folded"]) end
+            elseif not docked and displaced then
+                local previous = displaced
+                displaced = nil
+                if previous == "expanded" then
+                    f:Show()
+                elseif previous == "collapsed" then
+                    expandBtn:Show()
+                end
+            end
+        end
+
+        local function ObserveShoppingList()
+            if not auctionHelperFeatureActive or not parent:IsVisible() then return end
+            local window = _G.PolestarAuctionBuys
+            if window and window ~= listFrame then
+                listFrame = window
+                window:HookScript("OnShow", SyncShoppingList)
+                window:HookScript("OnHide", SyncShoppingList)
+            end
+            SyncShoppingList()
+        end
+
+        local function ConnectShoppingList()
+            local addon = _G.Polestar
+            local ui = addon and addon.UI and addon.UI.AuctionBuys
+            if not ui or type(ui.Show) ~= "function" then return end
+            if listUI ~= ui then
+                listUI = ui
+                -- 购买清单首次显示时才创建，也可能在已显示时重新停靠。
+                hooksecurefunc(ui, "Show", ObserveShoppingList)
+            end
+            ObserveShoppingList()
+            return true
+        end
+
+        local function StopWaitingForShoppingList()
+            if not loadHandle then return end
+            YUI.Event:Off(loadHandle)
+            loadHandle = nil
+        end
+
+        local function StartShoppingListWatch()
+            if not auctionHelperFeatureActive or not parent:IsVisible() then return end
+            if ConnectShoppingList() then
+                StopWaitingForShoppingList()
+            elseif not loadHandle and C_AddOns.GetAddOnInfo and C_AddOns.GetAddOnInfo("Polestar") then
+                loadHandle = YUI.Event:On("ADDON_LOADED", function(_, name)
+                    if name == "Polestar" then
+                        StopWaitingForShoppingList()
+                        ConnectShoppingList()
+                    end
+                end, f)
+            end
+        end
+
+        function f:ShowForFeature()
+            if not parent:IsVisible() then return end
+            if not displaced then ShowDefaultPanel() end
+            StartShoppingListWatch()
+        end
+
+        function f:StopShoppingListWatch()
+            StopWaitingForShoppingList()
+            displaced = nil
+            animGroup:Stop()
+            collapsing = false
+            expandBtn:Hide()
+            settingsFrame:Hide()
+        end
+
+        parent:HookScript("OnShow", StartShoppingListWatch)
+        parent:HookScript("OnHide", f.StopShoppingListWatch)
+        StartShoppingListWatch()
+    end
     
     f:StartCountUpdates()
     InstallBrowseResultsFontHooks()
@@ -1976,8 +2077,9 @@ ns.Components:RegisterFeature("AuctionHelper", {
         if enable then
             -- 如果已经创建了 Frame，则直接显示
             if ns.AuctionHelperFrame then
-                ns.AuctionHelperFrame:Show()
-                ns.AuctionHelperFrame:StartCountUpdates()
+                local frame = ns.AuctionHelperFrame
+                if frame.ShowForFeature then frame:ShowForFeature() else frame:Show() end
+                frame:StartCountUpdates()
                 InstallBrowseResultsFontHooks()
                 return
             end
@@ -2010,8 +2112,10 @@ ns.Components:RegisterFeature("AuctionHelper", {
                 ns.AuctionHelperEditor:Close()
             end
             if ns.AuctionHelperFrame then
-                ns.AuctionHelperFrame:Hide()
-                ns.AuctionHelperFrame:StopCountUpdates()
+                local frame = ns.AuctionHelperFrame
+                if frame.StopShoppingListWatch then frame:StopShoppingListWatch() end
+                frame:Hide()
+                frame:StopCountUpdates()
             end
             if ns.AuctionHelperLoadHandle then
                 YUI.Event:Off(ns.AuctionHelperLoadHandle)

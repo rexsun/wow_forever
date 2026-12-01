@@ -162,6 +162,7 @@ local SETTING_FIELDS = {
     "skin",
     "aspectActiveStyle",
     "showPetUtilities",
+    "ammoThreshold",
     "mageMissingBuffGlow",
     "mageScroll", "mageIntellect", "mageArmor", "mageArmorLeft", "mageArmorMiddle", "mageArmorRight", "mageManaGemCount",
     "classToolOrder", "classToolDisabled", "classToolSelected", "teamBlessings", "teamVisibility", "aspectOrder",
@@ -222,6 +223,7 @@ for _, key in ipairs(SETTING_FIELDS) do
 end
 DEFAULT_SETTING_CAPABILITIES.aspectActiveStyle = false
 DEFAULT_SETTING_CAPABILITIES.showPetUtilities = false
+DEFAULT_SETTING_CAPABILITIES.ammoThreshold = false
 DEFAULT_SETTING_CAPABILITIES.mageMissingBuffGlow = false
 for _, key in ipairs({ "mageScroll", "mageIntellect", "mageArmor", "mageArmorLeft", "mageArmorMiddle", "mageArmorRight", "mageManaGemCount" }) do
     DEFAULT_SETTING_CAPABILITIES[key] = false
@@ -686,6 +688,7 @@ function SpecialSettings:GetLayoutButtonCount(barId, cfg, snapshot)
             return cfg.showPetUtilities ~= false and 7 or 6
         end
     end
+    if barId == "aspects" and yab.UtilityTools then return math.max(#yab.UtilityTools:GetPreviewKeys(barId, cfg), 1) end
     if yab.UtilityTools and yab.ClassTools:IsClassBar(barId) then return math.max(yab.UtilityTools:GetPreviewButtonCount(barId, cfg), 1) end
     if barId == "questItems" then
         return math.max((cfg.showQuestItems ~= false and 3 or 0) + (cfg.showCampTools ~= false and 5 or 0), 1)
@@ -764,6 +767,7 @@ local function IsClassBarSamplePreview(barId)
     local yab = GetYAB()
     if not (yab and yab.Client and yab.Client.classBars == true) then return false end
     if barId == "classTools" or barId == "mageTools" then return true end
+    if barId == "aspects" and yab.UtilityTools then return true end
     if yab.ClassTools and yab.ClassTools:IsClassBar(barId) and barId ~= "aspects" and barId ~= "totems" then return true end
     if barId ~= "aspects" and barId ~= "totems" then return false end
     return yab.SpecialBars:GetPlayerClassToken() ~= (barId == "aspects" and "HUNTER" or "SHAMAN")
@@ -1093,7 +1097,7 @@ local function CopySettings(source, target, targetBarId, sourceBarId)
     for _, key in ipairs(SETTING_FIELDS) do
         local capabilityKey = TEXT_COLOR_CAPABILITIES[key] or key
         local barMap = key == "itemBarDisabled" or key == "classToolOrder" or key == "classToolDisabled"
-            or key == "classToolSelected" or key == "teamBlessings" or key == "aspectOrder"
+            or key == "classToolSelected" or key == "teamBlessings" or key == "aspectOrder" or key == "ammoThreshold"
         local itemCopy = not (itemSource or itemTarget) or not sourceBarId or sourceBarId == targetBarId
             or (IsSettingSupported(sourceBarId, capabilityKey) and (key ~= "flyoutDirection" or itemTarget or source[key] ~= "auto"))
         if itemCopy and capabilities[capabilityKey] == true and (not barMap or not sourceBarId or sourceBarId == targetBarId) then
@@ -1373,6 +1377,7 @@ local function ReleasePreviewButtons()
         local button = buttons[index]
         if button then
             if classTools and button.classToolKey then classTools:CancelDrag(button) end
+            if button.yabAmmoPreviewGlow then button.yabAmmoPreviewGlow:SetGlowShown(false) end
             if visuals and visuals.ReleaseButton then
                 visuals:ReleaseButton(button)
             end
@@ -1825,9 +1830,13 @@ local function BuildPreviewLayout(db, barId, cfg, snapshot)
     if barId == "questItems" and cfg.showQuestItems == false and cfg.showCampTools == false then
         return { count = 0, width = 1, height = 1, positions = {}, fromRecord = false }
     end
-    local record = GetPreviewRecord(barId)
     local sample = IsClassBarSamplePreview(barId)
-    local count = sample and (GetYAB().UtilityTools and GetYAB().UtilityTools:GetPreviewButtonCount(barId, cfg)
+    local utility = GetYAB().UtilityTools
+    if sample and barId == "aspects" and utility then
+        return BuildFallbackPreviewLayout(db, barId, cfg, snapshot, #utility:GetPreviewKeys(barId, cfg))
+    end
+    local record = GetPreviewRecord(barId)
+    local count = sample and (utility and utility:GetPreviewButtonCount(barId, cfg)
         or barId == "mageTools" and #GetYAB().MageTools:GetButtonKeys(cfg)
         or barId == "aspects" and cfg.showPetUtilities ~= false and 7 or 6)
         or GetPreviewButtonCount(db, barId, cfg, snapshot, record)
@@ -1921,13 +1930,23 @@ SpecialSettings.itemPreview = {
     trinket1 = { icon = 134092, firstSlot = 1 },
     trinket2 = { icon = 133434, firstSlot = 2 },
     set = { icon = 132725, firstSlot = 3 },
-    red = { icon = 134829, firstSlot = 1 },
-    blue = { icon = 134851, firstSlot = 3 },
-    food = { icon = 133964, firstSlot = 5, durationText = "15m", auraSpell = 19705 },
-    potion = { icon = 134712, firstSlot = 6 },
-    elixir = { icon = 134873, firstSlot = 7 },
-    flask = { icon = 134821, firstSlot = 8, durationText = "60m" },
+    red = { icon = 134829 },
+    blue = { icon = 134851 },
+    bandage = { icon = 133682 },
+    drink = { icon = 132794 },
+    food = { icon = 133964, durationText = "15m", auraSpell = 19705 },
+    potion = { icon = 134712 },
+    elixir = { icon = 134873 },
+    flask = { icon = 134821, durationText = "60m" },
 }
+
+SpecialSettings.ammoPreviewCount = 199
+
+function SpecialSettings:GetAmmoPreviewIcon()
+    local item = YUI.API and YUI.API.Item
+    local ammo = item and item.ReadEquippedAmmo and item.ReadEquippedAmmo()
+    return ammo and PreviewSafety:Value(ammo.icon) or 132383
+end
 
 function SpecialSettings:ApplyItemBarPreviewSample(state, barId, cfg, index)
     local specialBars = GetYAB().SpecialBars
@@ -1937,7 +1956,8 @@ function SpecialSettings:ApplyItemBarPreviewSample(state, barId, cfg, index)
         if index <= count then
             local sample = self.itemPreview[key]
             state.texture = sample.icon
-            state.itemBarSlot = sample.firstSlot + index - 1
+            local firstSlot = sample.firstSlot or specialBars.consumableFirstSlots[key]
+            state.itemBarSlot = firstSlot + index - 1
             state.itemBarDurationSample = sample.durationText
             state.hasAction = true
             if sample.auraSpell and selectedGroup == "text" and (PreviewSafety:Number(cfg.cooldownTextSize) or 0) > 0 then
@@ -1963,8 +1983,13 @@ end
 local function BuildPreviewButtonState(db, barId, cfg, snapshot, index, realButton, copyRealText)
     local yab = GetYAB()
     local adapter = yab and yab.Adapter
-    realButton = realButton or GetPreviewRecordButton(GetPreviewRecord(barId), index)
-    local hunterUtility = barId == "aspects" and yab and yab.UtilityTools and yab.UtilityTools.states[realButton]
+    if barId == "aspects" and yab and yab.UtilityTools then
+        realButton = nil
+    else
+        realButton = realButton or GetPreviewRecordButton(GetPreviewRecord(barId), index)
+    end
+    local aspectMeta = barId == "aspects" and realButton and yab and yab.SecureFactory
+        and yab.SecureFactory:GetButtonMeta(realButton)
     local state = {
         texture = nil,
         hasAction = false,
@@ -2001,7 +2026,7 @@ local function BuildPreviewButtonState(db, barId, cfg, snapshot, index, realButt
         end
         if adapter.ReadActionState then adapter:ReadActionState(slot, state) end
         if adapter.ReadActionGlow then adapter:ReadActionGlow(slot, state) end
-    elseif IsClassBarSamplePreview(barId) and yab.ClassBars then
+    elseif yab.ClassBars and IsClassBarSamplePreview(barId) then
         local spellID, sampleKey = yab.ClassBars:GetSampleSpellID(barId, index, cfg)
         local info = spellID and YUI.API.Spell.GetInfo(spellID)
         state.texture = info and (PreviewSafety:Value(info.originalIconID) or PreviewSafety:Value(info.iconID))
@@ -2018,12 +2043,6 @@ local function BuildPreviewButtonState(db, barId, cfg, snapshot, index, realButt
             state.checked = sampleKey == "aspect2" or not sampleKey and index == 2
             state.aspectDimmed = not state.checked
         end
-    elseif hunterUtility then
-        local live = hunterUtility.visual
-        state.texture = PreviewSafety:Value(live.texture)
-        state.hasAction, state.checked = state.texture ~= nil, live.checked == true
-        state.classToolKey = hunterUtility.key
-        state.classToolSpell = hunterUtility.selected and hunterUtility.selected.spellID
     elseif barId == "aspects" and yab and yab.ClassBars and yab.ClassBars.petUtilities
         and realButton == yab.ClassBars.petUtilities.toggle and realButton ~= nil then
         local live = yab.ClassBars.petUtilities.toggleState
@@ -2032,11 +2051,11 @@ local function BuildPreviewButtonState(db, barId, cfg, snapshot, index, realButt
         state.checked = live.checked == true
         state.aspectActiveStyle = "innerGlow"
     elseif barId == "aspects" and yab and yab.ClassBars then
-        local meta = realButton and yab.SecureFactory:GetButtonMeta(realButton)
+        local family = aspectMeta and yab.ClassBars.aspectFamilies[aspectMeta.index]
         local spellID, known
-        if meta then
-            spellID, known = yab.ClassBars:ResolveAspect(yab.ClassBars.aspectFamilies[meta.index])
-        else
+        if family then
+            spellID, known = yab.ClassBars:ResolveAspect(family)
+        elseif not aspectMeta then
             spellID, known = yab.ClassBars:GetAspectPreview(index, cfg)
         end
         if spellID and known then
@@ -2139,6 +2158,15 @@ local function BuildPreviewButtonState(db, barId, cfg, snapshot, index, realButt
     if barId == "extraAction" and not realButton and index == 1 then realButton = _G.ExtraActionButton1 end
     CopyRealButtonVisualState(state, realButton, false, externalIcon)
 
+    if aspectMeta and not state.classToolKey then state.classToolKey = aspectMeta.classToolKey end
+    if barId == "aspects" and state.classToolKey == "ammo" then
+        state.texture = SpecialSettings:GetAmmoPreviewIcon()
+        state.hasAction = true
+        state.count = SpecialSettings.ammoPreviewCount
+        state.ammoWarning = state.count < yab.ClassTools:GetAmmoThreshold(cfg)
+        copyRealText = false
+    end
+
     state.rangeMode = snapshot and snapshot.rangeMode or state.rangeMode
     if snapshot and snapshot.showHotkeys == false then
         state.hotkeyText = ""
@@ -2157,6 +2185,9 @@ local function BuildPreviewButtonState(db, barId, cfg, snapshot, index, realButt
         if snapshot.showHotkeys == false then state.hotkeyText = "" end
         if snapshot.showCounts == false then state.countText = "" end
         if snapshot.showMacroNames == false then state.nameText = "" end
+    end
+    if barId == "aspects" and state.classToolKey == "ammo" then
+        state.countText, state.hotkeyText = tostring(SpecialSettings.ammoPreviewCount), ""
     end
 
     return state
@@ -2372,6 +2403,11 @@ local function ApplyPreviewVisual(button, db, barId, snapshot, width, height, vi
     if visuals.UpdateButton then
         visuals:UpdateButton(button, state, "full")
     end
+    if state.ammoWarning ~= nil and GUI2.CreateGlow then
+        local glow = GUI2:CreateGlow(button, yab.ClassBars:GetAmmoGlowOptions(button, snapshot and snapshot.skin))
+        button.yabAmmoPreviewGlow = glow
+        if glow then glow:SetGlowShown(state.ammoWarning) end
+    end
     return true
 end
 
@@ -2580,14 +2616,14 @@ local function RenderPreviewButton(parent, db, barId, cfg, snapshot, index, widt
     ApplyPreviewVisual(button, db, barId, snapshot, width, height, visualSize, state)
     local yab = GetYAB()
     local consumableData = yab.ConsumableData
-    if selectedGroup == "items" and barId == "consumables" and state.itemBarSlot == SpecialSettings.itemPreview.food.firstSlot
+    if selectedGroup == "items" and barId == "consumables" and state.itemBarSlot == yab.SpecialBars.consumableFirstSlots.food
         and IsSettingSupported(barId, "showExperienceFoodBadge") and cfg.showExperienceFoodBadge ~= false and consumableData then
         consumableData.PrepareExperienceBadge(button)
         consumableData.PaintExperienceBadge(button, { experienceFood = true }, true)
     end
     SpecialSettings:RenderItemTextPreview(button, barId, cfg, state, index)
     if yab.UtilityTools and yab.ClassTools:IsClassBar(barId) then
-        local _, key = yab.UtilityTools:GetSampleSpellID(barId, index, cfg)
+        local key = state.classToolKey or select(2, yab.UtilityTools:GetSampleSpellID(barId, index, cfg))
         local liveButton = options.realButton or not IsClassBarSamplePreview(barId) and GetPreviewRecordButton(GetPreviewRecord(barId), index)
         if liveButton then
             local meta = yab.SecureFactory:GetButtonMeta(liveButton)
@@ -4425,18 +4461,16 @@ function SpecialSettings:RenderClassToolsOptions(parent, width, onRerender)
     if yab.UtilityTools and id ~= "paladinBlessings" then
         for _, key in ipairs(yab.ClassTools:GetButtonOrder(id, cfg)) do
             local gemSlot = id == "mageTools" and yab.ClassTools.manaGemSlot[key]
-            local show = true
-            if id == "aspects" and (key == "aspect7" or key == "aspect8") then
-                local family = yab.ClassBars.aspectFamilies[tonumber(key:sub(7))]
-                show = yab.SpecialBars:GetPlayerClassToken() == "HUNTER"
-                    and select(2, yab.ClassBars:ResolveAspect(family)) == true
-            end
+            local show = id ~= "aspects" or yab.ClassBars:IsAspectOptionAvailable(key)
             if show and (not gemSlot or gemSlot == 1) then
                 local spell = yab.ClassToolData.preview[id] and yab.ClassToolData.preview[id][key]
                 local info = spell and YUI.API.Spell.GetInfo(spell)
-                local icon = info and (PreviewSafety:Value(info.originalIconID) or PreviewSafety:Value(info.iconID)) or 134400
+                local icon = key == "ammo" and self:GetAmmoPreviewIcon()
+                    or info and (PreviewSafety:Value(info.originalIconID) or PreviewSafety:Value(info.iconID)) or 134400
                 local labelKey = id == "totems" and key == "water" and "water_totem" or key
-                local label = key:match("^aspect%d+$") and info and info.name or T("class_tools." .. labelKey)
+                local label = key == "ammo" and T("class_tools.show_ammo", T("class_tools.ammo"))
+                    or key == "soulLink" and T("class_tools.show_soul_link", T("class_tools.soulLink"))
+                    or key:match("^aspect%d+$") and info and info.name or T("class_tools." .. labelKey)
                 fields[#fields + 1] = {type="checkbox", height=24,
                     label="|T" .. tostring(icon) .. ":16:16:0:0:64:64:4:60:4:60|t " .. label,
                     get=function() return yab.ClassTools:IsButtonEnabled(id, key, cfg) end,
@@ -4553,7 +4587,32 @@ function SpecialSettings:RenderClassToolsOptions(parent, width, onRerender)
         if form and form.Relayout then height = form:Relayout() end
         return toggleHeight + height + 36
     end
-    if id == "aspects" and not yab.UtilityTools then
+    local threshold
+    if id == "aspects" and yab.UtilityTools then
+        threshold = { type = "slider", layoutPreset = "inlineSelector", controlWidth = 80, minControlWidth = 80,
+            label = T("class_tools.ammo_threshold"), min = 0, max = 99999, step = 1,
+            get = function() return yab.ClassTools:GetAmmoThreshold(cfg) end,
+            set = function(value)
+                for _, button in ipairs(editorState.previewButtons or {}) do
+                    local glow = button.yabAmmoPreviewGlow
+                    if glow then
+                        glow:SetGlowShown(self.ammoPreviewCount < value)
+                        break
+                    end
+                end
+            end,
+            onCommit = function(_, value)
+                if GetDB() ~= db or db.specialBars[id] ~= cfg or value == yab.ClassTools:GetAmmoThreshold(cfg) then return end
+                cfg.ammoThreshold = value
+                local manager = yab.BarManager
+                if manager and manager.RefreshConfigSnapshot then manager:RefreshConfigSnapshot(id, db)
+                else yab.ClassTools:Invalidate() end
+                if manager and manager.QueueSpecialRefresh then manager:QueueSpecialRefresh(id, "settings:ammoThreshold", "ammo") end
+                PatchConfigSetSetting(id, "ammoThreshold", value, "settings:ammoThreshold")
+            end,
+        }
+        fields[#fields + 1] = threshold
+    elseif id == "aspects" then
         fields[#fields + 1] = { type = "checkbox", label = T("settings.show_pet_utilities"),
             get = function() return cfg.showPetUtilities == true end,
             set = function(value) Set("showPetUtilities", value == true) end }
@@ -4576,6 +4635,15 @@ function SpecialSettings:RenderClassToolsOptions(parent, width, onRerender)
         options = BuildMappedOptions(SpecialSettings.growthDirectionOptionKeys),
         get = function() return cfg.flyoutDirection or "up" end, set = function(value) Set("flyoutDirection", value) end }
     end
+    if threshold then
+        local form, _, height = S:RenderAlignedFields(parent, { fields = fields, x = 20, y = -toggleHeight - 16,
+            width = availableWidth, columns = 2, labelPosition = "top", columnGap = 12,
+            minColumnWidth = 216, rowHeight = 26, rowGap = 8, topLabelGap = 4 })
+        local widget = threshold.widget
+        if widget and widget.SetCompactMode then widget:SetCompactMode(true, widget:GetWidth(), threshold.onCommit) end
+        if form and form.Relayout then height = form:Relayout() end
+        return toggleHeight + (height or 0) + 32
+    end
     return RenderAligned(parent, fields, 20, -toggleHeight - 16, width - 40, 2) + toggleHeight + 32
 end
 
@@ -4595,7 +4663,7 @@ function SpecialSettings:RenderItemBarOptions(parent, barId, cfg, width)
                 local enabled = value == true
                 if enabled == (yab.SpecialBars:GetItemBarCategoryCount(cfg, key) > 0) then return end
                 local disabled = CopyValue(cfg.itemBarDisabled or {})
-                if key == "set" then
+                if yab.SpecialBars:IsItemBarButtonDefaultOff(key) then
                     disabled[key] = not enabled
                 else
                     disabled[key] = not enabled and true or nil

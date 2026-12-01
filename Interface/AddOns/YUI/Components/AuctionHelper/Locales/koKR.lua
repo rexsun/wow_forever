@@ -263,5 +263,4 @@ YUI.Locale:Register("AuctionHelper", "koKR", {
     ["settings.tag_font"] = "태그 글꼴",
     ["settings.quantity_font"] = "수량 글꼴",
     ["settings.quantity_font_size"] = "수량 크기",
-    ["tooltip.owned_count"] = "보유: %d",
 })

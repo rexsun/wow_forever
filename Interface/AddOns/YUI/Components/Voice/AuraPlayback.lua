@@ -174,7 +174,8 @@ function A:Sync(bindings, preferences)
             binding.fallbackRequired=nil;binding.directAuraID=nil;binding.issue=nil
         elseif rule.trigger.extension=='boiling-point' then
             binding.fallbackRequired=nil;binding.directAuraID=nil;binding.issue=nil
-        elseif rule.object.kind == 'aura' and (rule.trigger.event == 'auraAdded' or rule.trigger.event == 'auraRemoved') then
+        elseif binding.coldPowerStage == nil and rule.object.kind == 'aura'
+            and (rule.trigger.event == 'auraAdded' or rule.trigger.event == 'auraRemoved') then
             binding.fallbackRequired = true
             local source = binding.handle.source
             self.monitor:RefreshSourceNow(source, 'aura-playback-bind', true)

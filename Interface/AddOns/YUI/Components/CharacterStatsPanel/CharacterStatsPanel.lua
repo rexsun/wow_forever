@@ -2226,20 +2226,23 @@ function Module:RequestStatsPanelRefresh(immediate)
     end)
 end
 
-function Module:OnDataEvent(event, _, powerToken)
+function Module:OnDataEvent(event, unitOrConfig, powerToken)
     if Forever and event == "UNIT_HEALTH" then Forever.RefreshResource(self, "hp"); return end
     if Forever and event == "UNIT_POWER_UPDATE" then
         if not IsSecretValue(powerToken) and powerToken == "MANA" then Forever.RefreshResource(self, "mana") end
         return
     end
     if Forever and event == "MODIFIER_STATE_CHANGED" then Forever.UpdateMoveHighlight(self); return end
+    if Forever and event == "TRAIT_CONFIG_UPDATED" and TalentAPI.IsAppliedTraitConfigUpdate
+        and not TalentAPI.IsAppliedTraitConfigUpdate(unitOrConfig) then return end
     if Forever and event == "PLAYER_REGEN_DISABLED" then
         Forever.FinishDrag(self, false)
     end
     if Forever and (event == "PLAYER_TALENT_UPDATE" or event == "ACTIVE_TALENT_GROUP_CHANGED"
-        or event == "TRAIT_CONFIG_UPDATED" or event == "YUI_WORLD_READY") then
+        or event == "ACTIVE_COMBAT_CONFIG_CHANGED" or event == "TRAIT_CONFIG_UPDATED" or event == "YUI_WORLD_READY") then
         Forever.Invalidate(self, true)
     end
+    if Forever then Forever.OnOverviewDataEvent(self, event) end
     self:RequestStatsPanelRefresh(false)
 end
 
@@ -2272,6 +2275,7 @@ function Module:AttachDataEvents()
         On("MODIFIER_STATE_CHANGED")
         On("PLAYER_TALENT_UPDATE")
         On("ACTIVE_TALENT_GROUP_CHANGED")
+        On("ACTIVE_COMBAT_CONFIG_CHANGED")
         On("TRAIT_CONFIG_UPDATED")
         On("UNIT_MAXHEALTH", PLAYER_PET_UNIT_FILTER)
         On("UNIT_MAXPOWER", PLAYER_UNIT_FILTER)

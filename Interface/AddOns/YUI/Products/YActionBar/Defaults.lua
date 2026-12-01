@@ -230,7 +230,7 @@ if Client.classBars == true then
                 cooldownTextSize = true, cooldownTextOffsetX = true, cooldownTextOffsetY = true,
                 showHotkeys = true, hotkeySize = true, hotkeyOffsetX = true, hotkeyOffsetY = true,
                 showUnlearned = id == "aspects", showPetUtilities = id == "aspects", aspectOrder = id == "aspects",
-                aspectActiveStyle = id == "aspects", classToolsIndependent = true, classToolsInitialized = true,
+                aspectActiveStyle = id == "aspects", ammoThreshold = id == "aspects", classToolsIndependent = true, classToolsInitialized = true,
                 classToolsDetached = true },
             snapshotOverrides = { hideEmptySlots = false, rangeMode = "none",
                 showCounts = false, showMacroNames = false },
@@ -322,6 +322,19 @@ SpecialBars.itemBarKeys = {
     equipmentTools = { "trinket1", "trinket2", "set" },
     consumables = { "red", "blue", "food", "potion", "elixir", "flask" },
 }
+SpecialBars.consumableFirstSlots = { red = 1, blue = 3, food = 5, potion = 6, elixir = 7, flask = 8 }
+if Client.id == "forever" then
+    table.insert(SpecialBars.itemBarKeys.consumables, 3, "drink")
+    table.insert(SpecialBars.itemBarKeys.consumables, 3, "bandage")
+    SpecialBars.consumableFirstSlots.drink = 9
+    SpecialBars.consumableFirstSlots.bandage = 10
+end
+
+local ITEM_BAR_DEFAULT_OFF = { set = true, drink = true }
+
+function SpecialBars:IsItemBarButtonDefaultOff(key)
+    return ITEM_BAR_DEFAULT_OFF[key] == true
+end
 
 function SpecialBars:IsItemBar(barId)
     return self.itemBarKeys[barId] ~= nil
@@ -338,7 +351,7 @@ end
 
 function SpecialBars:GetItemBarCategoryCount(config, key)
     local disabled = config and config.itemBarDisabled
-    if key == "set" then return type(disabled) == "table" and disabled.set == false and 1 or 0 end
+    if ITEM_BAR_DEFAULT_OFF[key] then return type(disabled) == "table" and disabled[key] == false and 1 or 0 end
     if type(disabled) == "table" and disabled[key] == true then return 0 end
     if key == "red" then return YAB:NormalizeItemBarLimit(config and config.redLimit) end
     if key == "blue" then return YAB:NormalizeItemBarLimit(config and config.blueLimit) end
@@ -519,6 +532,9 @@ function SpecialBars:NormalizeConfigSnapshot(barId, snapshot, config)
     if barId == "mageTools" or barId == "classTools" then
         snapshot.travelTextOffsetX = math.max(-64, math.min(64, tonumber(config and config.travelTextOffsetX) or (barId == "mageTools" and 2 or 0)))
         snapshot.travelTextOffsetY = math.max(-64, math.min(64, tonumber(config and config.travelTextOffsetY) or 0))
+    end
+    if barId == "aspects" and YAB.ClassTools then
+        snapshot.ammoThreshold = YAB.ClassTools:GetAmmoThreshold(config)
     end
     if barId ~= "aspects" and barId ~= "totems" and barId ~= "questItems" and barId ~= "classTools" and not (YAB.ClassTools and YAB.ClassTools:IsClassBar(barId))
         and (barId == "pet" or Client.deterministicSpecialBars == true) and snapshot.buttons then
@@ -1161,7 +1177,10 @@ if Client.itemBars == true then
             config.blueLimit = 1
             config.rankOrder = {}
             config.preferredItems = {}
-            if Client.id == "forever" then config.showExperienceFoodBadge = true end
+            if Client.id == "forever" then
+                config.itemBarDisabled.drink = true
+                config.showExperienceFoodBadge = true
+            end
         end
         YAB.Defaults.specialBars[id] = config
     end
@@ -1369,11 +1388,12 @@ function YAB:MergeDefaults(db)
             config.keepVisibleInInstance = config.keepVisibleInInstance ~= false
             if type(config.itemBarDisabled) ~= "table" then config.itemBarDisabled = {} end
             for key, value in pairs(config.itemBarDisabled) do
-                if (value ~= true and (key ~= "set" or value ~= false)) or not SpecialBars:IsItemBarButtonKey(id, key) then
+                if (value ~= true and (value ~= false or not ITEM_BAR_DEFAULT_OFF[key]))
+                    or not SpecialBars:IsItemBarButtonKey(id, key) then
                     config.itemBarDisabled[key] = nil
                 end
             end
-            if id == "equipmentTools" and config.itemBarDisabled.set == nil then config.itemBarDisabled.set = true end
+            FillDefaults(config.itemBarDisabled, self.Defaults.specialBars[id].itemBarDisabled)
             if id == "consumables" then
                 config.redLimit = self:NormalizeItemBarLimit(config.redLimit)
                 config.blueLimit = self:NormalizeItemBarLimit(config.blueLimit)
@@ -1420,6 +1440,7 @@ if Client.classBars == true then
             config.aspectOrder = { 1, 2, 3, 4, 5, 6, 7, 8 }
             config.aspectActiveStyle = "innerGlow"
             config.showPetUtilities = true
+            config.ammoThreshold = 200
         end
         config.showCounts, config.showMacroNames = false, false
         config.classToolDisabled = id == "paladinTools" and { righteous = true, seal = true } or {}

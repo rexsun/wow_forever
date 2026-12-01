@@ -118,6 +118,7 @@ YUI.Locale:Register("Core", "esMX", {
     ["common.switch.on"] = "S",
     ["common.switch.off"] = "N",
     ["common.enable"] = "Activar",
+    ["common.owned"] = "En posesión",
     ["cpu_scene.phase.waiting"] = "Esperando entrada mundial",
     ["cpu_scene.phase.sampling"] = "Grabación",
     ["cpu_scene.phase.ADDON_LOADED"] = "Carga addons",

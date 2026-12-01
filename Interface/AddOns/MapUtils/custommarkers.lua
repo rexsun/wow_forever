@@ -159,7 +159,10 @@ function CM.SetWaypoint(pin)
 		if x == nil then return end
 	end
 
-	if MapUtils:SetTrackedWaypoint(mapID, x, y) and SOUNDKIT and SOUNDKIT.UI_MAP_WAYPOINT_SUPER_TRACK_ON then PlaySound(SOUNDKIT.UI_MAP_WAYPOINT_SUPER_TRACK_ON) end
+	if MapUtils:SetTrackedWaypoint(mapID, x, y) then
+		if MapUtils.SetWaypointPinIcon ~= nil then MapUtils:SetWaypointPinIcon({icon = CM.ResolveIcon(marker.icon), round = true}) end
+		if SOUNDKIT and SOUNDKIT.UI_MAP_WAYPOINT_SUPER_TRACK_ON then PlaySound(SOUNDKIT.UI_MAP_WAYPOINT_SUPER_TRACK_ON) end
+	end
 end
 
 function CM.OnClick(pin, button)
@@ -191,6 +194,13 @@ function CM.CreatePin(canvas)
 end
 
 function CM.UpdatePins()
+	local list = CM.GetList()
+	if #list == 0 then
+		if #CM.pins > 0 then CM.HidePins() end
+
+		return
+	end
+
 	local mapID = WorldMapFrame:GetMapID()
 	if not CM.IsShown(mapID) then return CM.HidePins() end
 	local canvas = WorldMapFrame:GetCanvas()
@@ -202,7 +212,7 @@ function CM.UpdatePins()
 	local low, high = CM.GetClip(mapID)
 	local font = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
 	local items = {}
-	for _, marker in ipairs(CM.GetList()) do
+	for _, marker in ipairs(list) do
 		local x, y = CM.GetMapPos(marker, mapID)
 		if x ~= nil and x >= low and x <= high and y >= low and y <= high then
 			tinsert(items, {marker = marker, x = x, y = y, distance = CM.size / pinScale})
@@ -487,7 +497,7 @@ tinsert(MapUtils.CanvasPinLists, CM.pins)
 tinsert(MapUtils.CanvasPinUpdaters, CM.UpdatePins)
 if WorldMapFrame.OnCanvasScaleChanged ~= nil then
 	hooksecurefunc(WorldMapFrame, "OnCanvasScaleChanged", function()
-		if WorldMapFrame:IsShown() then CM.UpdatePins() end
+		if WorldMapFrame:IsShown() and #CM.GetList() > 0 and not (MapUtils.IsSmoothZooming ~= nil and MapUtils:IsSmoothZooming()) then CM.UpdatePins() end
 	end)
 end
 if MapUtils.RegisterRenderLayer ~= nil then MapUtils:RegisterRenderLayer("Custom markers", function() return CM.pins end) end

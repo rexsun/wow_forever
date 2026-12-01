@@ -2,7 +2,7 @@ local _, addonTable = ...
 local YUI = _G.YUI or addonTable
 if not YUI or not YUI.IsForever then return end
 
-local Data = { definitions = {}, byID = {}, presets = {}, treePresets = {} }
+local Data = { definitions = {}, byID = {}, overviewByID = {}, presets = {}, treePresets = {} }
 
 local RED = { 255 / 255, 85 / 255, 85 / 255 }
 local GREEN = { 85 / 255, 255 / 255, 85 / 255 }
@@ -23,9 +23,9 @@ local BLOCK = { 184 / 255, 150 / 255, 228 / 255 }
 local REGEN = { 102 / 255, 186 / 255, 255 / 255 }
 local NEUTRAL = { 231 / 255, 229 / 255, 223 / 255 }
 
-local function Define(id, color, percent, related)
+local function CreateDefinition(id, color, percent, related)
     local prefix = "forever.stat." .. id
-    local definition = {
+    return {
         id = id,
         shortKey = prefix .. ".short",
         nameKey = prefix .. ".name",
@@ -34,6 +34,10 @@ local function Define(id, color, percent, related)
         percent = percent,
         related = related,
     }
+end
+
+local function Define(id, color, percent, related)
+    local definition = CreateDefinition(id, color, percent, related)
     Data.definitions[#Data.definitions + 1] = definition
     Data.byID[id] = definition
 end
@@ -117,6 +121,19 @@ for id, def in pairs(Data.byID) do
 end
 Data.byID.movespeed.icon = "Interface\\Icons\\Ability_Rogue_Sprint"
 
+local function DefineOverview(id, color, icon)
+    local definition = CreateDefinition(id, color, false)
+    definition.icon = icon
+    Data.overviewByID[id] = definition
+end
+
+DefineOverview("sp_all", SPELL, 135735)
+DefineOverview("res_arcane", SPELL, "Interface\\Icons\\Spell_Arcane_ArcaneResilience")
+DefineOverview("res_fire", { 1, 153 / 255, 126 / 255 }, "Interface\\Icons\\Spell_Fire_FireArmor")
+DefineOverview("res_frost", { 132 / 255, 200 / 255, 1 }, "Interface\\Icons\\Spell_Fire_BlueFireward")
+DefineOverview("res_nature", HEALING, "Interface\\Icons\\Spell_Nature_ResistNature")
+DefineOverview("res_shadow", { 189 / 255, 161 / 255, 1 }, "Interface\\Icons\\Spell_Shadow_AntiShadow")
+
 Data.schools = {
     PALADIN = { sp_holy = true }, PRIEST = { sp_holy = true, sp_shadow = true },
     SHAMAN = { sp_nature = true, sp_fire = true, sp_frost = true },
@@ -192,5 +209,98 @@ Data.treePresets.SHAMAN = { "elemental", "enhancement", "restoration" }
 Data.treePresets.MAGE = { "arcane", "fire", "frost" }
 Data.treePresets.WARLOCK = { "affliction", "demonology", "destruction" }
 Data.treePresets.DRUID = { "balance", "cat", "restoration" }
+
+local overviewStyles = {
+    WARRIOR = { arms = "melee", fury = "melee", protection = "melee" },
+    PALADIN = { holy = "healing", protection = "hybrid", retribution = "hybrid" },
+    HUNTER = { beast = "ranged", marks = "ranged", survival = "melee" },
+    ROGUE = { assassination = "melee", combat = "melee", subtlety = "melee" },
+    PRIEST = { discipline = "healing", holy = "healing", shadow = "spell", smite = "spell" },
+    SHAMAN = { elemental = "spell", enhancement = "hybrid", restoration = "healing" },
+    MAGE = { arcane = "spell", fire = "spell", frost = "spell", frostfire = "spell" },
+    WARLOCK = { affliction = "spell", demonology = "spell", destruction = "spell" },
+    DRUID = { balance = "spell", cat = "melee", bear = "melee", restoration = "healing" },
+}
+
+local casterBasics = { "int", "sta", "spirit" }
+local rangedBasics = { "agi", "sta", "int" }
+local hybridBasics = { "str", "agi", "sta", "int" }
+local agilityBasics = { "agi", "str", "sta" }
+local meleeBasics = { "str", "agi", "sta" }
+local meleeStats = {
+    "ap", "hit_melee", "crit_melee", "haste_melee", "expertise", "armorpen",
+    "main_damage", "main_speed", "main_skill",
+}
+local offhandStats = { "off_damage", "off_speed", "off_skill", "hit_offhand", "expertise_off" }
+local rangedStats = { "rap", "hit_ranged", "crit_ranged", "haste_ranged" }
+local rangedWeaponStats = { "ranged_damage", "ranged_speed", "ranged_skill" }
+local spellStats = { "sp_all", "hit_spell", "crit_spell", "haste_spell", "piercing", "regen_cast", "regen_idle" }
+local healingStats = { "healing", "crit_spell", "haste_spell", "regen_cast", "regen_idle" }
+local schoolOrder = { "sp_holy", "sp_fire", "sp_frost", "sp_shadow", "sp_arcane", "sp_nature" }
+local resistanceStats = { "res_arcane", "res_fire", "res_frost", "res_nature", "res_shadow" }
+local parryClasses = { WARRIOR = true, PALADIN = true, HUNTER = true, ROGUE = true, SHAMAN = true }
+local shieldClasses = { WARRIOR = true, PALADIN = true, SHAMAN = true }
+
+local function AppendIDs(ids, extra)
+    for _, id in ipairs(extra) do ids[#ids + 1] = id end
+end
+
+local function OverviewBasics(classFile, style)
+    if style == "spell" or style == "healing" then return casterBasics end
+    if style == "ranged" then return rangedBasics end
+    if style == "hybrid" or classFile == "HUNTER" then return hybridBasics end
+    if classFile == "ROGUE" or classFile == "DRUID" then return agilityBasics end
+    return meleeBasics
+end
+
+-- Returns fresh group data. The renderer owns de-duplication against resident rows.
+function Data.BuildOverviewGroups(classFile, presetID, equipment)
+    local styles = overviewStyles[classFile]
+    local style = styles and (styles[presetID] or styles[Data.treePresets[classFile][1]])
+    equipment = equipment or {}
+    local groups = {
+        basic = { "hp" },
+        combat = {},
+        defense = { "armor", "defense", "dodge" },
+        resistances = CopyIDs(resistanceStats),
+    }
+    if style and classFile ~= "WARRIOR" and classFile ~= "ROGUE" then
+        groups.basic[#groups.basic + 1] = "mana"
+    end
+    AppendIDs(groups.basic, OverviewBasics(classFile, style))
+    if parryClasses[classFile] then groups.defense[#groups.defense + 1] = "parry" end
+    if equipment.shield and shieldClasses[classFile] then
+        groups.defense[#groups.defense + 1] = "block"
+        groups.defense[#groups.defense + 1] = "block_value"
+    end
+
+    local combat = groups.combat
+    if style == "ranged" then
+        local ids = CopyIDs(rangedStats)
+        if equipment.rangedWeapon then AppendIDs(ids, rangedWeaponStats) end
+        combat[#combat + 1] = { key = "forever.overview.ranged", ids = ids }
+    elseif style == "melee" or style == "hybrid" then
+        local ids = CopyIDs(meleeStats)
+        if equipment.offhandWeapon then AppendIDs(ids, offhandStats) end
+        combat[#combat + 1] = { key = "forever.overview.melee", ids = ids }
+    end
+
+    if style == "healing" then
+        combat[#combat + 1] = { key = "forever.overview.healing", ids = CopyIDs(healingStats) }
+    elseif style == "spell" or style == "hybrid" then
+        combat[#combat + 1] = { key = "forever.overview.spell", ids = CopyIDs(spellStats) }
+        local classSchools = Data.schools[classFile]
+        local ids = {}
+        for _, id in ipairs(schoolOrder) do
+            if classSchools[id] then ids[#ids + 1] = id end
+        end
+        combat[#combat + 1] = { key = "forever.overview.schools", ids = ids }
+    end
+
+    if equipment.pet and (classFile == "HUNTER" or classFile == "WARLOCK") then
+        combat[#combat + 1] = { key = "forever.overview.pet", ids = { "pet_hp", "pet_armor", "pet_ap" } }
+    end
+    return groups
+end
 
 YUI.CharacterStatsPanelForeverData = Data

@@ -19,11 +19,12 @@ local SpecialBars = YAB.SpecialBars
 local cooldownOwners = setmetatable({}, { __mode = "k" })
 local cooldownHooks = setmetatable({}, { __mode = "k" })
 local EQUIPMENT, CONSUMABLES = "equipmentTools", "consumables"
+local OWNED_LABEL = YUI.Locale and YUI.Locale.Resolve and YUI.Locale:Resolve("Core", "common.owned") or "Owned"
 local IDS = { EQUIPMENT, CONSUMABLES }
 local VISIBILITY_BRANCHES = { "inCombat", "outOfCombat" }
 local CATEGORIES = SpecialBars.itemBarKeys[CONSUMABLES]
 local EQUIPMENT_SLOTS = SpecialBars.itemBarKeys[EQUIPMENT]
-local FIRST_INDEX = { red = 1, blue = 3, food = 5, potion = 6, elixir = 7, flask = 8 }
+local FIRST_INDEX = SpecialBars.consumableFirstSlots
 local AUTO = { red = true, blue = true }
 local AURAS = { "food", "flask" }
 local GCD_SPELL_ID = 61304
@@ -36,6 +37,7 @@ local TOOLTIP_BACKGROUND_ALPHA = .90
 local EMPTY = {}
 local QUESTION = 134400
 local PREVIEW = { 134465, 133604, 135349, 135230, 134834, 134856, 134854, 133899, 134875, 134812, 134842 }
+if FIRST_INDEX.bandage then PREVIEW[3 + FIRST_INDEX.bandage] = 133682 end
 local DIRECTIONS = {
     up = { "up", "down", "right", "left" },
     down = { "down", "up", "right", "left" },
@@ -90,22 +92,37 @@ end
 
 -- A partial bag read may omit carried entries. Keep known entries while the
 -- native count still confirms stock, and let a complete scan replace the list.
-local function KeepKnownItems(previous, snapshot, excluded)
+local function KeepKnownItems(previous, snapshot, excluded, collectDrink)
     if not previous then return end
     local seen = {}
     for _, category in ipairs(CATEGORIES) do
-        for _, entry in ipairs(snapshot[category]) do seen[entry.id] = true end
+        if category ~= "drink" then
+            for _, entry in ipairs(snapshot[category]) do seen[entry.id] = true end
+        end
     end
     for _, category in ipairs(CATEGORIES) do
         local entries = snapshot[category]
-        for _, entry in ipairs(previous[category]) do
-            if not seen[entry.id] and not (excluded and excluded[entry.id]) then
-                local count = Bars:ReadCount(entry.id)
-                if count and count > 0 then
-                    local retained = Mixin({}, entry)
-                    retained.count = count
-                    entries[#entries + 1], seen[entry.id] = retained, true
+        if entries and (category ~= "drink" or collectDrink) then
+            local scannedCount = #entries
+            local retainedIDs = seen
+            if category == "drink" then
+                retainedIDs = {}
+                for _, entry in ipairs(entries) do retainedIDs[entry.id] = true end
+            end
+            for _, entry in ipairs(previous[category] or EMPTY) do
+                if not retainedIDs[entry.id] and not (excluded and excluded[entry.id]) then
+                    local count = Bars:ReadCount(entry.id)
+                    if count and count > 0 then
+                        local retained = Mixin({}, entry)
+                        retained.count = count
+                        entries[#entries + 1], retainedIDs[entry.id] = retained, true
+                    end
                 end
+            end
+            if #entries > 1 and #entries > scannedCount then
+                local compare = category == "drink" and Data.BetterDrinkEntry
+                    or category == "bandage" and Data.BetterBandageEntry
+                if compare then table.sort(entries, compare) end
             end
         end
     end
@@ -155,8 +172,8 @@ function Bars:Ordered(category, config)
     return result
 end
 
-function Bars:Pick(category, config, order)
-    local limit = math.min(#order, Limit(config, category))
+function Bars:Pick(category, config, order, limit)
+    limit = math.min(#order, limit or Limit(config, category))
     local picks = config.preferredItems or EMPTY
     local found, selected, used = {}, {}, {}
     for _, entry in ipairs(order) do found[entry.id] = entry end
@@ -236,17 +253,23 @@ function Bars:BuildDescriptors(id, config, editing)
         end
         return list
     end
+    local foodOrder, foodPicks
     for _, category in ipairs(CATEGORIES) do
         local limit = Limit(config, category)
         if limit > 0 then
-            local order = self:Ordered(category, config)
-            local picks = self:Pick(category, config, order)
+            local order = category == "food" and foodOrder or self:Ordered(category, config)
+            local picks = category == "food" and foodPicks or self:Pick(category, config, order)
             local count = #picks
             if editing then count = limit end
             if count == 0 and self.auras[category] then count = 1 end
             local preferred = config.preferredItems or EMPTY
             for rank = 1, count do
                 local descriptor = Describe(FIRST_INDEX[category] + rank - 1, category, rank, picks[rank], order)
+                if category == "drink" and descriptor.entry and not editing then
+                    foodOrder = self:Ordered("food", config)
+                    foodPicks = self:Pick("food", config, foodOrder, 1)
+                    descriptor.food = foodPicks[1]
+                end
                 if #order == 1 and preferred[PreferenceKey(category, rank)] == order[1].id then
                     descriptor.restoreAutomatic = true
                 end
@@ -464,7 +487,7 @@ function Bars:Tooltip(button, desc, option)
             AddItemDetails(tip, entry, not gear)
         end
         if count and not aura then
-            tip:AddLine(string.format(Text("item_bars.tooltip.count", "Carried: %d"), count), .8, .8, .8)
+            tip:AddLine(OWNED_LABEL .. " " .. count, .8, .8, .8)
         end
     elseif category == "trinket" then
         tip:SetText(Text("item_bars.tooltip.empty_trinket", "Empty trinket slot"), .88, .88, .88)
@@ -505,7 +528,18 @@ function Bars:Tooltip(button, desc, option)
     else
         if not option and category ~= "set" and entry and (not gear or entry.usable) then
             local key = record and record.keys[desc.index]
-            Action("LeftButton", Text("item_bars.tooltip.use", "Use"), aura and icon or nil)
+            if category == "drink" then
+                local text = Text("item_bars.button.drink", "Drink")
+                local water = formatter:IconText("", icon, nil, true)
+                Action("LeftButton", text .. " " .. water)
+                local meal = Text("item_bars.tooltip.meal", "Eat and drink") .. " " .. water
+                local food = desc.food
+                if food and food.id ~= entry.id then meal = meal .. " " .. formatter:IconText("", food.icon, nil, true) end
+                Hint(formatter:FormatAction({ button = "RightButton", text = meal,
+                    textTone = combat and "secondary" or "heading" }))
+            else
+                Action("LeftButton", Text("item_bars.tooltip.use", "Use"), aura and icon or nil)
+            end
             if key and key ~= "" then
                 Hint(string.format(Text("item_bars.tooltip.binding", "Shortcut: %s"), key), .78, .78, .78)
             end
@@ -545,14 +579,38 @@ function Bars:HideTooltip(button)
     end
 end
 
+local function CanSaveWithoutScheme(code)
+    return code == "set_not_found" or code == "provider_not_found" or code == "config-sets-service-unavailable"
+end
+
 local function SaveConsumableField(config, field, value, reason)
     local sets = YAB.ConfigSets
     if sets and sets.SaveActiveSetting then
         local saved, code = sets:SaveActiveSetting(CONSUMABLES, field, value, reason, Bars)
-        if not saved and code ~= "set_not_found" and code ~= "provider_not_found"
-            and code ~= "config-sets-service-unavailable" then return false end
+        if not saved and not CanSaveWithoutScheme(code) then return false end
     end
     config[field] = value
+    return true
+end
+
+function Bars:ClearItemPriorities()
+    local db = YAB:GetDB()
+    local config = Config(db, CONSUMABLES)
+    if not config then return true end
+
+    local ranks, picks = {}, {}
+    local sets = YAB.ConfigSets
+    if sets and sets.SaveActiveSettings then
+        local saved, code = sets:SaveActiveSettings(CONSUMABLES, {
+            { field = "rankOrder", value = ranks },
+            { field = "preferredItems", value = picks },
+        }, "item-bar-clear-priorities", self)
+        if not saved and not CanSaveWithoutScheme(code) then return false end
+    end
+    if next(config.rankOrder or EMPTY) or next(config.preferredItems or EMPTY) then
+        config.rankOrder, config.preferredItems = ranks, picks
+        if self.running and self.db == db then self:Request("selection") end
+    end
     return true
 end
 
@@ -1029,6 +1087,7 @@ end
 
 local function SameDescriptor(left, right)
     return left and right and left.index == right.index and SameEntry(left.entry, right.entry)
+        and SameEntry(left.food, right.food)
         and SameEntry(left.currentSet, right.currentSet) and left.restoreAutomatic == right.restoreAutomatic
         and SameList(left.options, right.options)
 end
@@ -1530,6 +1589,7 @@ function Bars:ApplyRecord(record, now, layoutRequested)
             if not record.editing and entry then
                 if desc.category == "trinket" and entry.usable then action = { kind = "trinket", id = 12 + desc.rank }
                 elseif desc.category == "set" then action = { kind = "gear", id = entry.id }
+                elseif desc.category == "drink" then action = { kind = "drink", id = entry.id, foodID = desc.food and desc.food.id }
                 elseif desc.category ~= "trinket" then action = { kind = "item", id = entry.id } end
             end
             Secure:BindPrimary(button, action)
@@ -1647,10 +1707,13 @@ function Bars:Flush()
         RefreshPotionCombatMenu(self)
     end
     local trackFood, trackFlask = self.trackFood, self.trackFlask
+    local collectDrink
     if not combat then
         local config = Enabled(self.db, CONSUMABLES) and Config(self.db, CONSUMABLES)
         trackFood = config and Limit(config, "food") > 0 or false
         trackFlask = config and Limit(config, "flask") > 0 or false
+        collectDrink = config and Limit(config, "drink") > 0 or false
+        if config and collectDrink ~= (self.collectedDrink == true) then self.itemsDirty = true end
     end
     local consumableChanged, equipmentChanged
     if not combat then
@@ -1675,15 +1738,16 @@ function Bars:Flush()
         end
         if self.itemsDirty and Enabled(self.db, CONSUMABLES) then
             self.itemsDirty = false
-            local snapshot, pending, excluded, newFlaskAura = Data.Collect()
+            local snapshot, pending, excluded, newFlaskAura = Data.Collect(collectDrink)
             if snapshot then
-                if pending then KeepKnownItems(self.items, snapshot, excluded) end
+                if pending then KeepKnownItems(self.items, snapshot, excluded, collectDrink) end
                 self.items = snapshot
                 wipe(self.counts)
                 for _, category in ipairs(CATEGORIES) do
-                    for _, entry in ipairs(snapshot[category]) do self.counts[entry.id] = entry.count end
+                    for _, entry in ipairs(snapshot[category] or EMPTY) do self.counts[entry.id] = entry.count end
                 end
             end
+            self.collectedDrink = collectDrink
             if trackFlask and newFlaskAura then self.auraDirty = true end
             consumableChanged = true
             Increment("inventoryScans")
@@ -1915,6 +1979,7 @@ function Bars:Stop()
     for _, record in pairs(self.records) do self:ReleaseRecord(record) end
     self.equipment, self.items, self.auras = nil, nil, {}
     self.trackFood, self.trackFlask, self.consumableSelectionDirty, self.potionMenuDirty = nil, nil, nil, nil
+    self.collectedDrink = nil
     wipe(self.countCache)
     self.drag = nil
     Equipment.ClearPending()

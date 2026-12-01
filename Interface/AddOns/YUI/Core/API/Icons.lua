@@ -33,6 +33,23 @@ local NATIVE_SPEC_TEXCOORD = { 0.08, 0.92, 0.08, 0.92 }
 local DEFAULT_TEXTURE_INDEX_ROOT = "Interface\\Icons\\"
 
 if YUI.IsForever then
+    -- Keep the TalentTab textures used in equipment inspection where the catalog differs.
+    local talentTreeIconOverrides = {
+        PRIEST = { [2] = 237542 },
+        WARRIOR = { [3] = 134952 },
+    }
+
+    function Icons.GetForeverTalentTreeIcon(classFile, treeIndex)
+        local overrides = talentTreeIconOverrides[classFile]
+        local icon = overrides and overrides[treeIndex]
+        if icon then return icon end
+
+        local catalog = Talent.ConfigurationCatalog
+        local classEntry = catalog and catalog[classFile]
+        local tree = classEntry and classEntry.trees[treeIndex]
+        return tree and tree.icon
+    end
+
     local characterStatIcons = {
         str = 236314, agi = 132307, sta = 135987, int = 133739, spirit = 135977,
         ap = 135274, rap = 135495, healing = 135915,

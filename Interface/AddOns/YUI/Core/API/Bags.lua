@@ -106,8 +106,9 @@ function A.HandleModifiedClick(link)
     return S.SafeBoolean(Call(HandleModifiedItemClick,link))==true
 end
 function A.PlayerPortrait(texture)
-    if not texture or type(SetPortraitTexture)~="function" then return false end
-    return pcall(SetPortraitTexture,texture,"player")
+    local unit=YUI.API.Unit
+    if not unit or not unit.SetPortraitTexture then return false end
+    return unit.SetPortraitTexture(texture,"player")
 end
 function A.PlayerName()
     local unit=YUI.API.Unit

@@ -587,6 +587,7 @@ local function ProjectRuntimeVisibility(self, runtime)
             or (self.designMode and runtime.ignoreDesignBypass ~= true)
         )
     local holderWrote = SetLayoutShown(runtime.frame, shown)
+    if holderWrote and self.remainingGlowSlots then self:RefreshGroupRemainingGlow(runtime.id) end
     local nativeChanged = false
     local bridge = YHUD.NativeBridge
     if bridge and bridge.ApplyGroupVisibility then
@@ -3512,7 +3513,16 @@ function View:ApplyConfig(profile, options)
     end
     local combatGlowMonitors = {}
     local combatResourceMonitors = {}
+    local monitorVisibilityConditions
     for monitorId, monitor in pairs(desiredMonitors) do
+        local entry = profile.entries and profile.entries[monitor.entryKey]
+        monitor._yhudColdPowerDisplayLead = YHUD:GetColdPowerDisplayLead(entry, monitor.view, monitor.visibilityMode)
+        local condition = (monitor.visibilityMode == "missing" or monitor._yhudColdPowerDisplayLead ~= nil)
+            and YHUD:NormalizeMonitorVisibilityCondition(monitor.visibilityCondition)
+        if condition then
+            monitorVisibilityConditions = monitorVisibilityConditions or {}
+            monitorVisibilityConditions[monitorId] = condition
+        end
         local compiledGlow = I.Glow and I.Glow.Compile
             and I.Glow:Compile(profile, monitor) or nil
         monitor._yhudGlowRuntime = compiledGlow
@@ -3520,9 +3530,8 @@ function View:ApplyConfig(profile, options)
             and RuntimeSound.Compile
             and RuntimeSound:Compile(profile, monitor) or nil
         monitor._yhudSoundRuntime = compiledSound
-        local entry = profile.entries
-            and profile.entries[monitor.entryKey]
         monitor._yhudNativeAuraSoundManaged = compiledSound ~= nil
+            and monitor.visibilityMode ~= "missing"
             and entry ~= nil
             and entry.origin == "official-cdm"
             and (entry.officialCategory == "trackedBuff"
@@ -3555,6 +3564,7 @@ function View:ApplyConfig(profile, options)
     self.combatResourceMonitors = combatResourceMonitors
     self.monitorsBySource = monitorsBySource
     self.unavailableMonitors = unavailableMonitors
+    self:SyncMonitorVisibilityConditions(monitorVisibilityConditions)
 
     self:ApplyGroupDisplayLayers(profile)
 

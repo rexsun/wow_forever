@@ -783,6 +783,7 @@ local RUNTIME_LAYOUT_FIELDS = {
     "cooldownSwipe",
     "chargeRecoveryDisplay",
     "cooldownGCD",
+    "cooldownBling",
     "cooldownTextFont",
     "cooldownTextSize",
     "cooldownTextOutline", "cooldownTextMonochrome",
@@ -1124,6 +1125,87 @@ function View:SetVisibilityBypass(enabled)
     return changed
 end
 
+local MONITOR_CONTEXT_RULES = {
+    -- Visibility treats unknown as allowed for both rules. The pair observes
+    -- transitions between unknown and either confirmed state.
+    combat = { { combat = "in" }, { combat = "out" } },
+    instance = { { instance = "inside" }, { instance = "outside" } },
+}
+
+local function MatchesMonitorContext(condition, combat, instance)
+    return (condition ~= "instance" and combat == true)
+        or (condition ~= "combat" and instance == true)
+end
+
+function View:IsMonitorVisibilityConditionMet(monitorId)
+    local condition = self.monitorVisibilityConditions and self.monitorVisibilityConditions[monitorId]
+    return not condition or self.preview or self.layoutEditMode
+        or MatchesMonitorContext(condition, self.monitorContextCombat, self.monitorContextInstance)
+end
+
+function View:OnMonitorVisibilityContextChanged()
+    local service = YUI.Visibility
+    local combat = service:GetState("combat") == true
+    local instance = service:GetState("instance") == true
+    local previousCombat, previousInstance = self.monitorContextCombat, self.monitorContextInstance
+    self.monitorContextCombat, self.monitorContextInstance = combat, instance
+    if (combat == previousCombat and instance == previousInstance)
+        or not self.monitorVisibilityConditions or self.syncingMonitorVisibilityConditions
+        or not self.active or self.preview or self.layoutEditMode then return end
+
+    local changedGroups
+    for monitorId, condition in pairs(self.monitorVisibilityConditions) do
+        if MatchesMonitorContext(condition, previousCombat, previousInstance)
+            ~= MatchesMonitorContext(condition, combat, instance) then
+            local monitor = self.desiredMonitors[monitorId]
+            local state = monitor and YHUD.Model and YHUD.Model:GetState(monitor.sourceKey)
+            local changed, groupId = self:UpdateMonitor(monitorId, state)
+            if changed and groupId then
+                changedGroups = changedGroups or {}
+                changedGroups[groupId] = true
+            end
+        end
+    end
+    if changedGroups then
+        for groupId in pairs(changedGroups) do self:RelayoutGroup(groupId) end
+    end
+end
+
+function View:SyncMonitorVisibilityConditions(conditions)
+    self.monitorVisibilityConditions = conditions
+    local service = YUI.Visibility
+    if not (service and service.Watch and service.GetState and service.Release) then return end
+    if not conditions and not self.monitorContextHandles then return end
+    local needsCombat, needsInstance
+    for _, condition in pairs(conditions or {}) do
+        needsCombat = needsCombat or condition ~= "instance"
+        needsInstance = needsInstance or condition ~= "combat"
+    end
+    local handles = self.monitorContextHandles or {}
+    self.monitorContextHandles = handles
+    self.syncingMonitorVisibilityConditions = true
+    for stateKey, rules in pairs(MONITOR_CONTEXT_RULES) do
+        local needed = stateKey == "combat" and needsCombat or stateKey == "instance" and needsInstance
+        local stateHandles = handles[stateKey]
+        if needed then
+            stateHandles = stateHandles or {}
+            handles[stateKey] = stateHandles
+            for index, rule in ipairs(rules) do
+                if not stateHandles[index] then
+                    stateHandles[index] = service:Watch(self, rule, "OnMonitorVisibilityContextChanged",
+                        { moduleId = YHUD.PRODUCT_ID })
+                end
+            end
+        elseif stateHandles then
+            for _, handle in pairs(stateHandles) do service:Release(handle) end
+            handles[stateKey] = nil
+        end
+    end
+    self:OnMonitorVisibilityContextChanged()
+    self.syncingMonitorVisibilityConditions = nil
+    if not next(handles) then self.monitorContextHandles = nil end
+end
+
 function View:Disable()
     self.countdownDecimalThresholdPending = nil
     if YHUD.QueuedAttack then YHUD.QueuedAttack:Disable() end
@@ -1146,6 +1228,8 @@ function View:Disable()
     if YUI.Visibility and YUI.Visibility.ReleaseOwner then
         YUI.Visibility:ReleaseOwner(self)
     end
+    self.monitorVisibilityConditions, self.monitorContextHandles = nil, nil
+    self.monitorContextCombat, self.monitorContextInstance = nil, nil
     for groupId in pairs(self.visibilityHandles or {}) do
         self.visibilityHandles[groupId] = nil
     end

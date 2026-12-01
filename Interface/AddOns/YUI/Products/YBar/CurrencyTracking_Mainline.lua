@@ -1,6 +1,7 @@
 local YUI = _G.YUI
 local YBar = YUI.YBar
 local L = YUI.Locale:Get("YBar")
+local OWNED_LABEL = YUI.Locale.Resolve and YUI.Locale:Resolve("Core", "common.owned") or "Owned"
 local Tracking = {}
 YBar.CurrencyTracking = Tracking
 
@@ -98,7 +99,7 @@ function Tracking.Progress(info)
     local lines = {}
     if info.maxQuantity and info.maxQuantity > 0 then
         local total = info.useTotalEarnedForMaxQty and info.totalEarned or info.quantity
-        lines[#lines+1] = {L[info.useTotalEarnedForMaxQty and "tracking.total" or "tracking.holding"],
+        lines[#lines+1] = {info.useTotalEarnedForMaxQty and L["tracking.total"] or OWNED_LABEL,
             BreakUpLargeNumbers(total or 0) .. " / " .. BreakUpLargeNumbers(info.maxQuantity)}
     end
     if info.maxWeeklyQuantity and info.maxWeeklyQuantity > 0 then

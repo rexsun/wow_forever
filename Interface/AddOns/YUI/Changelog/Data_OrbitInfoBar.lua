@@ -1,6 +1,38 @@
 -- Generated from Docs/Products/YUI_OrbitInfoBar/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("ybar", {
+-- YUI-Notes-Record: orbit-138|forever|3fc0fba3414e46d654577c4cafff031167a887c8a1e653044ba65d02eab8a25e
+    {
+        version = "orbit-138",
+        date = "2026-12-01",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "好友和公会提示窗重新打开时从顶部显示。",
+                "统一营火数量提示中的「拥有」文案。",
+            },
+            enUS = {
+                "Friends and Guild popups start at the top when reopened.",
+                "Standardized the owned quantity label for campfire kits.",
+            },
+        },
+    },
+-- YUI-Notes-Record: orbit-138|mainline|72c69d416aff3e797161cf8e031b1d957abe28e8fdce90b45a4710e4bca88fc4
+    {
+        version = "orbit-138",
+        date = "2026-12-01",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "好友和公会提示窗重新打开时从顶部显示。",
+                "统一货币追踪中的「拥有」数量文案。",
+            },
+            enUS = {
+                "Friends and Guild popups start at the top when reopened.",
+                "Standardized the owned quantity label in currency tracking.",
+            },
+        },
+    },
 -- YUI-Notes-Record: orbit-137|mainline|9627497ce6ebf0c6100f3f75d51c52e905db8465cce4569b6a5cd39c4b6c809d
     {
         version = "orbit-137",
@@ -225,20 +257,6 @@ CL:Register("ybar", {
             },
         },
     },
--- YUI-Notes-Record: orbit-128|forever|0e27d19020b16232bce9d1c2829118c9be1bf9d46d9a3432de27ff1eb4c693d3
-    {
-        version = "orbit-128",
-        date = "2026-11-06",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "优化无限服训练提示，识别任务奖励技能并显示超出十项的技能数量。",
-            },
-            enUS = {
-                "Improved Forever training tooltips to recognize quest-reward spells and indicate how many additional skills are hidden beyond ten.",
-            },
-        },
-    },
 -- YUI-Notes-Record: orbit-127|mainline|d013ec6fabbdf5204e19bf7bb6e0ef78604472c960f0cfa8e631040c2566df2c
     {
         version = "orbit-127",
@@ -264,26 +282,6 @@ CL:Register("ybar", {
             },
             enUS = {
                 "Updated the shared core for compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: orbit-125|mainline|8bddcb1fee11b789c2ea7a5486cdcc90d29ed3a1bca0f34ab19ac6ed81dfe163
-    {
-        version = "orbit-125",
-        date = "2026-10-26",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "原生界面新增背包栏控制开关，可关闭接管并保留显示模式。",
-                "优化音频同步，异常频繁时暂停同步 30 秒并保留开关状态。",
-                "修复音频同步恢复与提示异常，减少重复重启。",
-                "修复背包栏隐藏可能引发的战斗中 ESC 报错。",
-            },
-            enUS = {
-                "Added a bag bar control toggle that releases control while retaining the selected display mode.",
-                "Audio synchronization now pauses for 30 seconds when triggered too frequently while preserving the toggle state.",
-                "Fixed audio synchronization recovery and notification issues to reduce repeated restarts.",
-                "Fixed potential ESC errors in combat caused by bag bar hiding.",
             },
         },
     },

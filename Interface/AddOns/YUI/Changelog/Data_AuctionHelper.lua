@@ -1,6 +1,38 @@
 -- Generated from Docs/Products/YUI_AuctionHelper/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("auction_helper", {
+-- YUI-Notes-Record: yah-136|forever|3e620adf3efb8336d379bd6710f058ba511e54502c310142cf60e161cbbb4998
+    {
+        version = "yah-136",
+        date = "2026-12-01",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "购物助手：检测到 Polestar 购物清单时自动隐藏，清单关闭后恢复。",
+                "统一物品提示中的「拥有」数量文案。",
+            },
+            enUS = {
+                "Auction Helper hides when it detects the Polestar shopping list and returns when the list closes.",
+                "Standardized the owned quantity label in item tooltips.",
+            },
+        },
+    },
+-- YUI-Notes-Record: yah-136|mainline|aec1fdcefc1532752b3d865188fd3ff712be9ceeed426ffacda08c99fa54dfd6
+    {
+        version = "yah-136",
+        date = "2026-12-01",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "统一物品提示中的「拥有」数量文案。",
+                "更新共享组件，改善与新版 YUI 和 Halo 的共存兼容性。",
+            },
+            enUS = {
+                "Standardized the owned quantity label in item tooltips.",
+                "Updated shared components for compatibility with the new YUI and Halo releases.",
+            },
+        },
+    },
 -- YUI-Notes-Record: yah-135|mainline|84865f94b8f454e94108e54b43754fcbcb7cd97fbff54906fbe16805389ff1f4
 -- YUI-Notes-Record: yah-135|forever|0aa92621c3ea2a7f8f222460111c431165f17a21295cc3a70dc629eca5e14767
     {
@@ -169,20 +201,6 @@ CL:Register("auction_helper", {
     {
         version = "yah-127",
         date = "2026-10-31",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "同步共享核心，保持与新版 YUI 系列插件的兼容。",
-            },
-            enUS = {
-                "Updated the shared core for compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: yah-126|mainline|0ab2a8e578d10b753308e1c01144300286e1b72d1fa1893234f277ffe9e86e54
-    {
-        version = "yah-126",
-        date = "2026-10-26",
         clients = { "Retail" },
         content = {
             zhCN = {

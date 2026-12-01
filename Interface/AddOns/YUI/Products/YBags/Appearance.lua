@@ -364,40 +364,19 @@ end
 local tradeGold,tradeAmber={1,.83,.48},{1,.60,.28}
 local recentMint,recentCyan={.72,1,.92},{.38,.79,1}
 local sweepSteps=12
-local function MakeCaptionFrames(text,first,last,red,green,blue)
-    local gradient=YUI.F
-    if not gradient or not gradient.GetGradientText then return nil end
-    local base=gradient:GetGradientText(text,first,last)
-    local frames={[0]=base,[sweepSteps]=base}
-    local colorPattern="|cff(%x%x)(%x%x)(%x%x)"
-    local _,count=base:gsub(colorPattern,"")
-    if count>1 then
-        local radius=.32
-        for step=1,sweepSteps-1 do
-            local center=-radius+(1+2*radius)*step/sweepSteps
-            local index=0
-            frames[step]=base:gsub(colorPattern,function(r,g,b)
-                local weight=1-math.abs(index/(count-1)-center)/radius
-                index=index+1
-                if weight<=0 then return nil end
-                weight=weight*weight*(3-2*weight)
-                local r0,g0,b0=tonumber(r,16),tonumber(g,16),tonumber(b,16)
-                return string.format("|cff%02x%02x%02x",math.floor(r0+(red-r0)*weight+.5),
-                    math.floor(g0+(green-g0)*weight+.5),math.floor(b0+(blue-b0)*weight+.5))
-            end)
-        end
-    end
-    return frames
-end
 function P:TradeCaptionFrames(text)
     if self.tradeCaptionText~=text or not self.tradeCaptionFrames then
-        self.tradeCaptionText,self.tradeCaptionFrames=text,MakeCaptionFrames(text,tradeGold,tradeAmber,255,250,216)
+        local gradient=YUI.F
+        if not gradient or not gradient.GetGradientSweepFrames then return nil end
+        self.tradeCaptionText,self.tradeCaptionFrames=text,gradient:GetGradientSweepFrames(text,tradeGold,tradeAmber,255,250,216)
     end
     return self.tradeCaptionFrames
 end
 function P:RecentCaptionFrames(text)
     if self.recentCaptionText~=text or not self.recentCaptionFrames then
-        self.recentCaptionText,self.recentCaptionFrames=text,MakeCaptionFrames(text,recentMint,recentCyan,255,255,255)
+        local gradient=YUI.F
+        if not gradient or not gradient.GetGradientSweepFrames then return nil end
+        self.recentCaptionText,self.recentCaptionFrames=text,gradient:GetGradientSweepFrames(text,recentMint,recentCyan,255,255,255)
     end
     return self.recentCaptionFrames
 end

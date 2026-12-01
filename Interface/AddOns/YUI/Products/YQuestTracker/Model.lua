@@ -113,9 +113,10 @@ local function AddItems(rows, items, seenItems)
     end
 end
 
-function Model:Build(snapshot, config, state, dungeonLocalOnly, navigation)
+function Model:Build(snapshot, config, state, dungeonLocalOnly, navigation, collapsed)
     if not snapshot then return end
     config, state = config or EMPTY, state or EMPTY
+    if collapsed == nil then collapsed = state.collapsed == true end
     local localOnly = state.localOnly == true
     if snapshot.inDungeon then localOnly = dungeonLocalOnly ~= false end
     local pinned = state.pinned or EMPTY
@@ -123,7 +124,7 @@ function Model:Build(snapshot, config, state, dungeonLocalOnly, navigation)
     local localTurnIns
     navigation = navigation or snapshot.navigation
     local focusID = config.focusFirst and navigation or nil
-    local countProgress = config.showProgressBar and config.progressBarEnabled and not state.collapsed
+    local countProgress = config.showProgressBar and config.progressBarEnabled and not collapsed
     local areaProgress = config.progressMode == "area"
     local progressCount, progressReady = 0, 0
     for _, row in ipairs(snapshot.entries) do
@@ -207,7 +208,7 @@ function Model:Build(snapshot, config, state, dungeonLocalOnly, navigation)
 
             -- The View applies state.closed. External items follow the filtered
             -- log order inside each group and remain available when that group closes.
-            if not state.collapsed then
+            if not collapsed then
                 AddItems(rows, items, seenItems)
                 if turnIns then AddItems(turnIns, items, seenItems) end
             end
@@ -218,5 +219,5 @@ function Model:Build(snapshot, config, state, dungeonLocalOnly, navigation)
         table.insert(groups, buckets.pinned and 2 or 1, currentDungeon)
     end
     return { groups = groups, items = items, localOnly = localOnly, navigation = navigation,
-        progressCount = progressCount, progressReady = progressReady }
+        collapsed = collapsed, progressCount = progressCount, progressReady = progressReady }
 end

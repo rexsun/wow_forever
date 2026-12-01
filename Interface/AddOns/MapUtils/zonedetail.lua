@@ -212,7 +212,10 @@ end
 
 local function ClearZone(zone)
 	for i = 1, zone.count do
-		zone.textures[i]:Hide()
+		local texture = zone.textures[i]
+		texture.cullWanted = false
+		texture.culled = false
+		texture:Hide()
 	end
 
 	zone.count = 0
@@ -276,6 +279,8 @@ local function PlaceTile(zone, fileID, x, y, pixelWidth, pixelHeight, fileWidth,
 	texture:SetPoint("TOPLEFT", zone.frame, "TOPLEFT", x * zone.scaleX, -y * zone.scaleY)
 	texture:SetDesaturated(tint[5] == true)
 	texture:SetVertexColor(tint[1], tint[2], tint[3], tint[4])
+	texture.cullWanted = true
+	texture.culled = false
 	texture:Show()
 end
 
@@ -763,9 +768,19 @@ local function GetSpaceRect(mapID)
 end
 
 function MapUtils:IsZoneDetailMap(mapID)
-	if GetMode() ~= MODE_FULL then return false end
+	if not MapUtils:IsOneMap() or mapID == nil or container == nil or container.built == nil then return false end
+	local cache = base.detailMapCache
+	if cache == nil then
+		cache = {}
+		base.detailMapCache = cache
+	end
 
-	return GetSpaceRect(mapID) ~= nil
+	local cached = cache[mapID]
+	if cached ~= nil then return cached end
+	cached = GetSpaceRect(mapID) ~= nil
+	cache[mapID] = cached
+
+	return cached
 end
 
 local function DrawnRect(width, height, left, right, top, bottom)
@@ -792,10 +807,24 @@ local function LayerSize(mapID)
 end
 
 function MapUtils:GetZoneDetailSpaceRect(mapID)
-	if GetMode() ~= MODE_FULL then return nil end
-	local width, height = LayerSize(mapID)
+	if not MapUtils:IsOneMap() or mapID == nil or container == nil or container.built == nil then return nil end
+	local cache = base.spaceRectCache
+	if cache == nil then
+		cache = {}
+		base.spaceRectCache = cache
+	end
 
-	return DrawnRect(width, height, GetSpaceRect(mapID))
+	local cached = cache[mapID]
+	if cached == nil then
+		local width, height = LayerSize(mapID)
+		local left, right, top, bottom = DrawnRect(width, height, GetSpaceRect(mapID))
+		cached = left ~= nil and {left, right, top, bottom} or false
+		cache[mapID] = cached
+	end
+
+	if not cached then return nil end
+
+	return cached[1], cached[2], cached[3], cached[4]
 end
 
 function MapUtils:GetZoneDetailSpace(mapID)
@@ -807,11 +836,16 @@ function MapUtils:GetZoneDetailContinent(mapID)
 end
 
 function MapUtils:GetZoneDetailContinents(space)
+	base.continentsCache = base.continentsCache or {}
+	local cached = base.continentsCache[space]
+	if cached ~= nil then return cached end
 	local list = {}
 	for _, continentID in ipairs(CONTINENTS) do
 		local entry = base.continents[continentID]
 		if SPACE_OF[continentID] == space and entry ~= nil and entry.drawn then tinsert(list, continentID) end
 	end
+
+	base.continentsCache[space] = list
 
 	return list
 end
@@ -840,16 +874,38 @@ end
 
 function MapUtils:GetZoneDetailCityZone(mapID)
 	local mode = GetMode(mapID)
-	if mode ~= MODE_AREAS and mode ~= MODE_FULL or container == nil or container.built == nil or mapID == nil or HasArt(mapID) then return nil end
+	if mode ~= MODE_AREAS and mode ~= MODE_FULL or container == nil or container.built == nil or mapID == nil then return nil end
+	container.cityZones = container.cityZones or {}
+	local cached = container.cityZones[mapID]
+	if cached ~= nil then return cached or nil end
+	if HasArt(mapID) then
+		container.cityZones[mapID] = false
+
+		return nil
+	end
+
 	local info = C_Map.GetMapInfo(mapID)
 	local continentID = info and info.mapType == Enum.UIMapType.Zone and GetContinent(mapID)
 	local entry = continentID and base.continents[continentID]
-	if not entry or not entry.drawn or mapID == continentID then return nil end
-	if info.parentMapID ~= nil and info.parentMapID ~= continentID and HasArt(info.parentMapID) then return info.parentMapID end
+	if not entry or not entry.drawn or mapID == continentID then
+		container.cityZones[mapID] = false
+
+		return nil
+	end
+
+	if info.parentMapID ~= nil and info.parentMapID ~= continentID and HasArt(info.parentMapID) then
+		container.cityZones[mapID] = info.parentMapID
+
+		return info.parentMapID
+	end
+
 	local left, right, top, bottom = C_Map.GetMapRectOnMap(mapID, continentID)
-	if left == nil then return nil end
-	container.cityZones = container.cityZones or {}
-	if container.cityZones[mapID] ~= nil then return container.cityZones[mapID] or nil end
+	if left == nil then
+		container.cityZones[mapID] = false
+
+		return nil
+	end
+
 	local x, y = (left + right) / 2, (top + bottom) / 2
 	local votes, best = {}, nil
 	for _, radius in ipairs(CITY_RING) do
@@ -893,6 +949,7 @@ function MapUtils:IsZoneDetailArtFull()
 end
 
 function MapUtils:GetZoneDetailSources()
+	if base.sourcesCache ~= nil then return base.sourcesCache end
 	local sources = {}
 	for _, continentID in ipairs(CONTINENTS) do
 		local entry = base.continents[continentID]
@@ -906,6 +963,8 @@ function MapUtils:GetZoneDetailSources()
 			end
 		end
 	end
+
+	base.sourcesCache = sources
 
 	return sources
 end
@@ -1184,31 +1243,39 @@ base.cull = {
 	lists = {unders, zones, cities}
 }
 
-function base.cull.Apply(region, active, view)
+function base.cull.Apply(region, active, view, isTexture)
 	if active then
-		base.cull.Set(region, not base.cull.InView(region, view))
+		base.cull.Set(region, not base.cull.InView(region, view), isTexture)
 	elseif region.culled then
-		base.cull.Set(region, false)
+		base.cull.Set(region, false, isTexture)
 	end
+end
+
+function base.cull.Want(region, shown)
+	if region.cullGuard then return end
+	region.cullWanted = shown and true or false
+	if shown and region.culled then
+		region.cullGuard = true
+		region:Hide()
+		region.cullGuard = false
+	end
+end
+
+function base.cull.OnShow(region)
+	base.cull.Want(region, true)
+end
+
+function base.cull.OnHide(region)
+	base.cull.Want(region, false)
 end
 
 function base.cull.Track(region)
 	if region.cullHooked then return end
 	region.cullHooked = true
 	region.cullWanted = region:IsShown()
-	local function Want(self, shown)
-		if self.cullGuard then return end
-		self.cullWanted = shown and true or false
-		if shown and self.culled then
-			self.cullGuard = true
-			self:Hide()
-			self.cullGuard = false
-		end
-	end
-
-	hooksecurefunc(region, "Show", function(self) Want(self, true) end)
-	hooksecurefunc(region, "Hide", function(self) Want(self, false) end)
-	hooksecurefunc(region, "SetShown", Want)
+	hooksecurefunc(region, "Show", base.cull.OnShow)
+	hooksecurefunc(region, "Hide", base.cull.OnHide)
+	hooksecurefunc(region, "SetShown", base.cull.Want)
 end
 
 function base.Changed(store, ...)
@@ -1235,13 +1302,18 @@ function base.cull.SetWanted(region, shown)
 	if region:IsShown() ~= shown then region:SetShown(shown) end
 end
 
-function base.cull.Set(region, culled)
+function base.cull.Set(region, culled, isTexture)
 	if not culled then
 		region.cullAt = nil
 		if not region.culled then return end
 	end
 
-	base.cull.Track(region)
+	if isTexture then
+		if region.cullWanted == nil then region.cullWanted = region:IsShown() end
+	else
+		base.cull.Track(region)
+	end
+
 	if region.culled == culled then return end
 	if culled then
 		local now = GetTime()
@@ -1265,30 +1337,77 @@ function base.cull.Set(region, culled)
 end
 
 function base.cull.GetRect(region, view)
-	local rect = region.cullRect
-	if rect == nil or rect.key ~= view.key then
+	if region.cullKey ~= view.key then
 		local left, bottom, width, height = region:GetRect()
 		if left == nil or width == nil or width <= 0 then return nil end
-		rect = rect or {}
-		rect.key, rect.left, rect.bottom, rect.width, rect.height = view.key, left - view.originX, bottom - view.originY, width, height
-		region.cullRect = rect
+		local l, b = left - view.originX, bottom - view.originY
+		region.cullKey, region.cullL, region.cullB, region.cullR, region.cullT = view.key, l, b, l + width, b + height
 	end
 
-	return rect.left + view.originX, rect.bottom + view.originY, rect.width, rect.height
+	return region.cullL + view.originX, region.cullB + view.originY, region.cullR - region.cullL, region.cullT - region.cullB
 end
 
 function base.cull.InView(region, view)
-	local left, bottom, width, height = base.cull.GetRect(region, view)
-	if left == nil then return true end
+	if region.cullKey ~= view.key then
+		local left, bottom, width, height = region:GetRect()
+		if left == nil or width == nil or width <= 0 then return true end
+		local l, b = left - view.originX, bottom - view.originY
+		region.cullKey, region.cullL, region.cullB, region.cullR, region.cullT = view.key, l, b, l + width, b + height
+	end
 
-	return left < view.right and left + width > view.left and bottom < view.top and bottom + height > view.bottom
+	return region.cullL < view.localRight and region.cullR > view.localLeft and region.cullB < view.localTop and region.cullT > view.localBottom
 end
 
 function base.cull.Contains(region, view)
-	local left, bottom, width, height = base.cull.GetRect(region, view)
-	if left == nil then return false end
+	if region.cullKey ~= view.key then
+		local left, bottom, width, height = region:GetRect()
+		if left == nil or width == nil or width <= 0 then return false end
+		local l, b = left - view.originX, bottom - view.originY
+		region.cullKey, region.cullL, region.cullB, region.cullR, region.cullT = view.key, l, b, l + width, b + height
+	end
 
-	return left >= view.left and left + width <= view.right and bottom >= view.bottom and bottom + height <= view.top
+	return region.cullL >= view.localLeft and region.cullR <= view.localRight and region.cullB >= view.localBottom and region.cullT <= view.localTop
+end
+
+function base.cull.CullTextures(art, active, view, viewKey, originX, originY, vLeft, vRight, vBottom, vTop)
+	local Set = base.cull.Set
+	local textures = art.textures
+	if not active or base.cull.Contains(art.frame, view) then
+		if art.anyCulled ~= false then
+			for i = 1, art.count do
+				local texture = textures[i]
+				if texture and texture.culled then Set(texture, false, true) end
+			end
+
+			art.anyCulled = false
+		end
+
+		return
+	end
+
+	local anyCulled = false
+	for i = 1, art.count do
+		local texture = textures[i]
+		if texture then
+			if texture.cullKey ~= viewKey then
+				local tl, tb, tw, th = texture:GetRect()
+				if tl ~= nil and tw ~= nil and tw > 0 then
+					local l, b = tl - originX, tb - originY
+					texture.cullKey, texture.cullL, texture.cullB, texture.cullR, texture.cullT = viewKey, l, b, l + tw, b + th
+				end
+			end
+
+			local wantCull = false
+			if texture.cullKey == viewKey then
+				wantCull = not (texture.cullL < vRight and texture.cullR > vLeft and texture.cullB < vTop and texture.cullT > vBottom)
+			end
+
+			if wantCull ~= (texture.culled == true) then Set(texture, wantCull, true) end
+			if texture.culled then anyCulled = true end
+		end
+	end
+
+	art.anyCulled = anyCulled
 end
 
 function base.cull.Run()
@@ -1303,30 +1422,39 @@ function base.cull.Run()
 	local scroll = WorldMapFrame.ScrollContainer
 	local active = container:IsShown() and container.built ~= nil
 	local changed, effective
+	local zooming = MapUtils.IsSmoothZooming ~= nil and MapUtils:IsSmoothZooming()
 	if active then
 		local scale = MapUtils:GetCanvasScale(scroll) or 0
 		local width, height = scroll:GetSize()
 		local sx, sy = MapUtils:GetCanvasScroll(scroll)
 		local x, y = sx or 0, sy or 0
 		effective = container:GetEffectiveScale()
-		changed = base.Changed(cull.view, true, scale, width, height, container.signature, effective)
+		changed = base.Changed(cull.view, true, width, height, container.signature)
+		if not changed then
+			local lastScale = cull.lastScale
+			if lastScale == nil or (not zooming and scale ~= lastScale) or math.abs(scale - lastScale) >= lastScale * 0.04 then changed = true end
+		end
+
 		local threshold = cull.margin
 		if changed or cull.x == nil or math.abs(x - cull.x) * scroll.Child:GetWidth() * scale >= threshold or math.abs(y - cull.y) * scroll.Child:GetHeight() * scale >= threshold then
 			changed = true
-			cull.x, cull.y = x, y
+			cull.x, cull.y, cull.lastScale = x, y, scale
 		end
 	else
-		changed = base.Changed(cull.view, false, 0, 0, 0, nil, nil)
+		changed = base.Changed(cull.view, false, 0, 0, nil)
+		cull.lastScale = nil
 	end
 
 	if changed then cull.version = cull.version + 1 end
 	local now = GetTime()
-	local due = cull.lastRun == nil or now - cull.lastRun >= cull.interval
+	local interval = zooming and (cull.interval * 2) or cull.interval
+	local due = cull.lastRun == nil or now - cull.lastRun >= interval
 	local detailed = cull.dirty or not active and changed or (cull.version ~= cull.textureVersion or cull.pending) and due
 	if not changed and not detailed then return end
 	cull.dirty = false
 	if detailed then cull.pending, cull.textureVersion, cull.lastRun = false, cull.version, now end
 	local view
+	local vLeft, vRight, vBottom, vTop, originX, originY, viewKey
 	if active then
 		local left, bottom, width, height = scroll:GetRect()
 		if left == nil then
@@ -1337,66 +1465,56 @@ function base.cull.Run()
 			cull.rectState = cull.rectState or {}
 			if base.Changed(cull.rectState, cull.layoutVersion or 0) then cull.rectVersion = (cull.rectVersion or 0) + 1 end
 			view = cull.viewRect
+			originX = container:GetLeft() or 0
+			originY = container:GetBottom() or 0
+			viewKey = cull.rectVersion or 0
 			view.left = (left - margin) * ratio
 			view.right = (left + width + margin) * ratio
 			view.bottom = (bottom - margin) * ratio
 			view.top = (bottom + height + margin) * ratio
-			view.originX = container:GetLeft() or 0
-			view.originY = container:GetBottom() or 0
-			view.key = cull.rectVersion or 0
+			view.originX = originX
+			view.originY = originY
+			view.localLeft = view.left - originX
+			view.localRight = view.right - originX
+			view.localBottom = view.bottom - originY
+			view.localTop = view.top - originY
+			view.key = viewKey
+			vLeft, vRight, vBottom, vTop = view.localLeft, view.localRight, view.localBottom, view.localTop
 		end
 	end
 
 	local Apply = cull.Apply
+	local Set = cull.Set
 
 	if detailed then
 		for _, entry in pairs(base.continents) do
 			for _, texture in pairs(entry.pool) do
-				if texture.culled then base.cull.Set(texture, false) end
+				if texture.culled then Set(texture, false) end
 			end
 		end
 
 		for _, texture in pairs(base.world) do
-			if texture.culled then base.cull.Set(texture, false) end
+			if texture.culled then Set(texture, false) end
 		end
 
 		for _, texture in pairs(base.extra) do
-			if texture.culled then base.cull.Set(texture, false) end
+			if texture.culled then Set(texture, false) end
 		end
 	end
 
 	local full = active and container.built == MODE_FULL
 	for index, list in ipairs(cull.lists) do
 		for _, art in pairs(list) do
-			local wasCulled = art.frame.culled
+			local artFrame = art.frame
+			local wasCulled = artFrame.culled
 			local continent = full and index < 3 and art.continent
-			if continent and continent.drawn and art.frame:GetWidth() * effective < cull.minZonePixels then
-				base.cull.Set(art.frame, true)
+			if continent and continent.drawn and artFrame:GetWidth() * effective < cull.minZonePixels then
+				Set(artFrame, true)
 			else
-				Apply(art.frame, active, view)
+				Apply(artFrame, active, view)
 			end
-			if not art.frame.culled and (detailed or wasCulled) then
-				if active and base.cull.Contains(art.frame, view) then
-					if art.anyCulled ~= false then
-						for i = 1, art.count do
-							local texture = art.textures[i]
-							if texture and texture.culled then base.cull.Set(texture, false) end
-						end
-
-						art.anyCulled = false
-					end
-				else
-					local anyCulled = false
-					for i = 1, art.count do
-						local texture = art.textures[i]
-						if texture then
-							Apply(texture, active, view)
-							if texture.culled then anyCulled = true end
-						end
-					end
-
-					art.anyCulled = anyCulled
-				end
+			if not artFrame.culled and (detailed or wasCulled) then
+				cull.CullTextures(art, active, view, viewKey, originX, originY, vLeft, vRight, vBottom, vTop)
 			end
 		end
 	end
@@ -1410,6 +1528,12 @@ end
 
 local function Build(mode, space)
 	base.cull.layoutVersion = (base.cull.layoutVersion or 0) + 1
+	base.sourcesCache = nil
+	base.continentsCache = nil
+	base.detailMapCache = nil
+	base.spaceRectCache = nil
+	base.syncedCityLevel = nil
+	base.blizzardArtDirty = true
 	Preload()
 	ClearAll()
 	for _, list in ipairs({unders, zones, cities}) do
@@ -1479,6 +1603,9 @@ local function Build(mode, space)
 		end
 	end
 
+	base.detailMapCache = nil
+	base.spaceRectCache = nil
+
 	return true
 end
 
@@ -1503,8 +1630,10 @@ end
 
 local MinimapLayer
 local function SyncBlizzardArt()
-	local cityDetail = MinimapLayer.cityDetailHost ~= nil and MinimapLayer.cityDetailHost == WorldMapFrame:GetMapID()
-	local hide = cityDetail or container ~= nil and container:IsShown() and container.built == MODE_FULL and (not container.cityMode or GetEmbeddedCityStyle(WorldMapFrame:GetMapID()) ~= nil)
+	local mapID = WorldMapFrame:GetMapID()
+	local cityDetail = MinimapLayer.cityDetailHost ~= nil and MinimapLayer.cityDetailHost == mapID
+	local embeddedStyle = GetEmbeddedCityStyle(mapID)
+	local hide = cityDetail or container ~= nil and container:IsShown() and container.built == MODE_FULL and (not container.cityMode or embeddedStyle ~= nil)
 	local terrainLevel = MinimapLayer.frame and MinimapLayer.frame:GetFrameLevel()
 	if container and container:IsShown() and not hide and MinimapLayer.frame then
 		local level = container:GetFrameLevel() + 4
@@ -1517,11 +1646,14 @@ local function SyncBlizzardArt()
 	end
 
 	local interiorBase = terrainLevel
-	if terrainLevel and GetEmbeddedCityStyle(WorldMapFrame:GetMapID()) then
+	if terrainLevel and embeddedStyle then
 		local cityLevel = terrainLevel + 1
-		for mapID, city in pairs(cities) do
-			if CITY_MAPS[mapID] and city.frame:GetFrameLevel() ~= cityLevel then city.frame:SetFrameLevel(cityLevel) end
-			if city.terrain and city.terrain:GetFrameLevel() ~= cityLevel + 1 then city.terrain:SetFrameLevel(cityLevel + 1) end
+		if base.syncedCityLevel ~= cityLevel then
+			base.syncedCityLevel = cityLevel
+			for cityID, city in pairs(cities) do
+				if CITY_MAPS[cityID] and city.frame:GetFrameLevel() ~= cityLevel then city.frame:SetFrameLevel(cityLevel) end
+				if city.terrain and city.terrain:GetFrameLevel() ~= cityLevel + 1 then city.terrain:SetFrameLevel(cityLevel + 1) end
+			end
 		end
 
 		interiorBase = cityLevel + 1
@@ -1532,7 +1664,10 @@ local function SyncBlizzardArt()
 		if MinimapLayer.buildingFrame and MinimapLayer.buildingFrame:GetFrameLevel() ~= interiorBase + 2 then MinimapLayer.buildingFrame:SetFrameLevel(interiorBase + 2) end
 	end
 
+	if container == nil then return end
 	if not hide and not container.blizzardHidden then return end
+	if hide == container.blizzardHidden and not base.blizzardArtDirty then return end
+	base.blizzardArtDirty = false
 	container.blizzardHidden = hide
 	if WorldMapFrame.detailLayerPool ~= nil then
 		for layer in WorldMapFrame.detailLayerPool:EnumerateActive() do
@@ -1576,6 +1711,7 @@ function base.ApplyLevels(level, embedded)
 	local key = format("%d:%d:%s:%s", level, base.artCount or 0, tostring(embedded), tostring(container.blizzardHidden))
 	if key == base.levelKey then return end
 	base.levelKey = key
+	base.syncedCityLevel = nil
 	container:SetFrameLevel(level)
 	for _, under in pairs(unders) do
 		under.frame:SetFrameLevel(level + 1)
@@ -1752,6 +1888,8 @@ function MapUtils:UpdateZoneDetailView()
 end
 
 function MapUtils:RefreshZoneDetail()
+	base.blizzardArtDirty = true
+	base.syncedCityLevel = nil
 	Update(true)
 	if container ~= nil then MinimapLayer.UpdateCityDetail(true) end
 	SyncBlizzardArt()
@@ -2942,7 +3080,10 @@ function MinimapLayer.Update()
 	if cityTerrain then
 		for mapID, city in pairs(cities) do
 			if CITY_MAPS[mapID] and not UNDERGROUND[mapID] and city.count > 0 then
-				if not city.terrain then city.terrain = CreateFrame("FRAME", nil, city.frame) end
+				if not city.terrain then
+					city.terrain = CreateFrame("FRAME", nil, city.frame)
+					base.syncedCityLevel = nil
+				end
 				MinimapLayer.cityOverlays[mapID] = city
 			end
 		end
@@ -3244,7 +3385,9 @@ end
 function base.HideHover()
 	if base.hover ~= nil then
 		base.hover.texture:Hide()
-		base.hover.key = nil
+		base.hover.target = nil
+		base.hover.parent = nil
+		base.hover.fileDataID = nil
 	end
 end
 
@@ -3261,6 +3404,9 @@ function MapUtils:RefreshOneMapHover()
 end
 
 function base.GetHoverLevel()
+	local cacheKey = base.levelKey
+	local cityLevel = base.syncedCityLevel
+	if base.hoverLevel ~= nil and base.hoverLevelKey == cacheKey and base.hoverLevelCity == cityLevel then return base.hoverLevel end
 	local level = MinimapLayer.frame and MinimapLayer.frame:GetFrameLevel() or container:GetFrameLevel() + 4
 	if MinimapLayer.caveFrame then level = math.max(level, MinimapLayer.caveFrame:GetFrameLevel()) end
 	if MinimapLayer.buildingFrame then level = math.max(level, MinimapLayer.buildingFrame:GetFrameLevel()) end
@@ -3273,7 +3419,11 @@ function base.GetHoverLevel()
 		if type(detail) == "table" and detail.frame then level = math.max(level, detail.frame:GetFrameLevel()) end
 	end
 
-	return level + 1
+	base.hoverLevel = level + 1
+	base.hoverLevelKey = cacheKey
+	base.hoverLevelCity = cityLevel
+
+	return base.hoverLevel
 end
 
 function base.UpdateHover()
@@ -3308,12 +3458,11 @@ function base.UpdateHover()
 	if fileDataID == nil or fileDataID <= 0 or textureX == nil or textureX <= 0 or textureY <= 0 then return base.HideHover() end
 	local shift = 0
 	if target ~= continent then shift = select(5, ArtRect(target, space)) or 0 end
-	local key = format("%d:%d:%d", target, parent, fileDataID)
 	local texture = hover.texture
 	local level = base.GetHoverLevel()
 	if hover.frame:GetFrameLevel() ~= level then hover.frame:SetFrameLevel(level) end
-	if hover.key == key and texture:IsShown() then return end
-	hover.key = key
+	if hover.target == target and hover.parent == parent and hover.fileDataID == fileDataID and texture:IsShown() then return end
+	hover.target, hover.parent, hover.fileDataID = target, parent, fileDataID
 	local refWidth, refHeight = container.refWidth, container.refHeight
 	texture:SetTexture(fileDataID, nil, nil, "TRILINEAR")
 	texture:SetTexCoord(0, texPercentageX, 0, texPercentageY)
@@ -3324,7 +3473,7 @@ function base.UpdateHover()
 	texture:Show()
 end
 
-base.viewWatch = {state = {}, recheck = 0.25}
+base.viewWatch = {state = {}, recheck = 1.0}
 function base.ViewChanged()
 	local watch = base.viewWatch
 	local scroll = WorldMapFrame.ScrollContainer
@@ -3332,10 +3481,19 @@ function base.ViewChanged()
 	local x, y = MapUtils:GetCanvasScroll(scroll)
 	local width, height = scroll:GetSize()
 	local changed = base.Changed(watch.state, WorldMapFrame:GetMapID(), MapUtils:GetCanvasScale(scroll) or 0, x or 0, y or 0, width or 0, height or 0, container ~= nil and container:IsShown() or false, container ~= nil and container.signature or false, container ~= nil and container.built or false)
-	if not changed and watch.lastRun ~= nil and now - watch.lastRun < watch.recheck then return false end
-	watch.lastRun = now
+	if changed then
+		watch.lastRun = now
 
-	return true
+		return true, true
+	end
+
+	if watch.lastRun == nil or now - watch.lastRun >= watch.recheck then
+		watch.lastRun = now
+
+		return false, true
+	end
+
+	return false, false
 end
 
 local function Install()
@@ -3347,6 +3505,7 @@ local function Install()
 	container:EnableMouse(false)
 	container:Hide()
 	local function Refresh()
+		base.blizzardArtDirty = true
 		Update(false)
 		if not MapUtils.zoneSwitching then MinimapLayer.UpdateCityDetail(true) end
 		SyncBlizzardArt()
@@ -3403,24 +3562,39 @@ local function Install()
 	end)
 	MapUtils:RegisterRenderLayer("Texture preload", function() return preload.frame end)
 	hooksecurefunc(WorldMapFrame, "OnMapChanged", MapUtils.Profile("zonedetail Refresh", Refresh))
+	if WorldMapFrame.RefreshDetailLayers ~= nil then
+		hooksecurefunc(WorldMapFrame, "RefreshDetailLayers", function()
+			base.blizzardArtDirty = true
+			SyncBlizzardArt()
+		end)
+	end
+
 	WorldMapFrame:HookScript("OnShow", MapUtils.Profile("zonedetail Refresh", Refresh))
 	child:HookScript("OnSizeChanged", MapUtils.Profile("zonedetail size changed", OnChildSizeChanged))
 	WorldMapFrame.ScrollContainer:HookScript(
 		"OnUpdate",
 		MapUtils.Profile("zonedetail OnUpdate", function()
-			local viewChanged = base.ViewChanged()
+			local viewChanged, recheckDue = base.ViewChanged()
 			if viewChanged or MinimapLayer.waitSince ~= nil then
 				base.fade.Update()
 				MinimapLayer.Update()
 				MinimapLayer.UpdateCityDetail()
 			end
 
-			SyncBlizzardArt()
-			base.cull.RunProfiled()
+			if recheckDue or base.blizzardArtDirty then
+				if recheckDue then base.blizzardArtDirty = true end
+				SyncBlizzardArt()
+			end
+
+			local cull = base.cull
+			if viewChanged or cull.dirty or cull.pending or cull.version ~= cull.textureVersion then cull.RunProfiled() end
 			local cursorX, cursorY = GetCursorPosition()
 			if viewChanged or cursorX ~= base.cursorX or cursorY ~= base.cursorY then
-				base.cursorX, base.cursorY = cursorX, cursorY
-				base.UpdateHoverProfiled()
+				local now = GetTime()
+				if viewChanged or now - (base.lastHoverTime or 0) >= 0.04 then
+					base.cursorX, base.cursorY, base.lastHoverTime = cursorX, cursorY, now
+					base.UpdateHoverProfiled()
+				end
 			end
 		end)
 	)

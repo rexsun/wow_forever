@@ -23,8 +23,21 @@ function MapUtils:UpdateVisibleQuestPins(state)
 end
 
 MapUtils.clusterGrids = MapUtils.clusterGrids or {}
+MapUtils.clusterPool = MapUtils.clusterPool or {}
+MapUtils.clusterResult = MapUtils.clusterResult or {}
 function MapUtils:ClusterMapPins(items, width, height)
-	local clusters, grids = {}, MapUtils.clusterGrids
+	local clusters = MapUtils.clusterResult
+	local pool = MapUtils.clusterPool
+	for i = 1, #clusters do
+		local c = clusters[i]
+		c.items = nil
+		c.nextInCell = nil
+		pool[#pool + 1] = c
+		clusters[i] = nil
+	end
+
+	if #items == 0 then return clusters end
+	local grids = MapUtils.clusterGrids
 	local stride = 1048576
 	for _, item in ipairs(items) do
 		local kind = item.kind or ""
@@ -55,20 +68,29 @@ function MapUtils:ClusterMapPins(items, width, height)
 
 		if target == nil then
 			local cell = col * stride + row
-			target = {x = x, y = y, items = {}, nextInCell = grid[cell]}
+			local pn = #pool
+			if pn > 0 then
+				target = pool[pn]
+				pool[pn] = nil
+				target.x, target.y, target.items, target.nextInCell = x, y, {}, grid[cell]
+			else
+				target = {x = x, y = y, items = {}, nextInCell = grid[cell]}
+			end
+
 			grid[cell] = target
-			tinsert(clusters, target)
+			clusters[#clusters + 1] = target
 		end
 
-		tinsert(target.items, item)
+		local list = target.items
+		list[#list + 1] = item
 	end
 
 	for _, grid in pairs(grids) do
 		wipe(grid)
 	end
 
-	for _, cluster in ipairs(clusters) do
-		cluster.nextInCell = nil
+	for i = 1, #clusters do
+		clusters[i].nextInCell = nil
 	end
 
 	return clusters
@@ -81,26 +103,39 @@ function MapUtils:SetCanvasPinScale(pin, scale)
 	pin.canvasMapID = WorldMapFrame and WorldMapFrame:GetMapID()
 	if pin:GetScale() ~= 1 then pin:SetScale(1) end
 	pin.rescaleFactor = 1
+	pin.basePoint = nil
+	MapUtils.lastRescaleScale = nil
 end
 
-function MapUtils:RescaleCanvasPins()
+function MapUtils:CachePinBasePoint(pin, old)
+	local p, rel, rp, x, y = pin:GetPoint(1)
+	if p ~= nil and x ~= nil and y ~= nil then
+		pin.basePoint, pin.baseRel, pin.baseRelPoint, pin.baseX, pin.baseY = p, rel, rp, x * old, y * old
+	end
+end
+
+function MapUtils:RescaleCanvasPins(force)
 	local canvas = WorldMapFrame and WorldMapFrame:GetCanvas()
 	local scale = canvas and canvas:GetScale()
 	if scale == nil or scale <= 0 then return end
 	local mapID = WorldMapFrame:GetMapID()
+	if not force and MapUtils.lastRescaleScale == scale and MapUtils.lastRescaleMapID == mapID then return end
+	MapUtils.lastRescaleScale = scale
+	MapUtils.lastRescaleMapID = mapID
 	for _, list in ipairs(MapUtils.CanvasPinLists) do
-		for _, pin in ipairs(list) do
+		for i = 1, #list do
+			local pin = list[i]
 			if pin.canvasScale ~= nil and pin:IsShown() then
 				if pin.canvasMapID ~= mapID then
 					pin:Hide()
 				else
 					local old = pin.rescaleFactor or pin:GetScale()
 					local factor = pin.canvasScale / scale
-					if math.abs(old - factor) > 0.0001 then
-						local point, relative, relativePoint, x, y = pin:GetPoint(1)
+					if math.abs(old - factor) > 0.0005 then
+						if pin.basePoint == nil then self:CachePinBasePoint(pin, old) end
 						pin:SetScale(factor)
 						pin.rescaleFactor = factor
-						if point ~= nil and x ~= nil and y ~= nil then pin:SetPoint(point, relative, relativePoint, x * old / factor, y * old / factor) end
+						if pin.basePoint ~= nil then pin:SetPoint(pin.basePoint, pin.baseRel, pin.baseRelPoint, pin.baseX / factor, pin.baseY / factor) end
 					end
 				end
 			end
@@ -128,7 +163,7 @@ function MapUtils:QueueCanvasPinsUpdate()
 	end)
 end
 
-MapUtils.CanvasPinSpread = {budget = 4}
+MapUtils.CanvasPinSpread = {budget = 1.5}
 function MapUtils.CanvasPinSpread.Step()
 	local spread = MapUtils.CanvasPinSpread
 	if spread.index == nil then return end
@@ -264,6 +299,8 @@ local function HidePins()
 	for _, pin in ipairs(pins) do
 		pin:Hide()
 	end
+
+	updater.layoutMapID = nil
 end
 
 local function ProjectPosition(sourceID, targetID, x, y)
@@ -483,8 +520,13 @@ local function UpdateNativeTurnInPins()
 end
 
 local function UpdatePins()
-	UpdateNativeTurnInPins()
 	local mapID = WorldMapFrame:GetMapID()
+	local nativeChanged = MapUtils:UpdateVisibleQuestPins(nativeQuests)
+	if dirty or nativeChanged or mapID ~= lastMapID or updater.nativeDirty then
+		updater.nativeDirty = false
+		UpdateNativeTurnInPins()
+	end
+
 	local mapType = GetMapType(mapID)
 	local getter = C_CVar and C_CVar.GetCVarBool or GetCVarBool
 	if mapType == nil or Enum == nil or Enum.UIMapType == nil or (mapType ~= Enum.UIMapType.World and mapType ~= Enum.UIMapType.Continent and MapUtils:GetOneMapQuestSources(mapID) == nil) or not MapUtils:IsPinShownOnMap("QUESTTURNINWORLDMAPPINS", true, mapID) or (getter and not getter("questPOI")) then
@@ -502,15 +544,26 @@ local function UpdatePins()
 		return
 	end
 
+	local collected = false
 	if dirty or mapID ~= lastMapID then
 		CollectEntries(mapID)
 		dirty = false
 		lastMapID = mapID
+		collected = true
 	end
 
-	MapUtils:UpdateVisibleQuestPins(nativeQuests)
 	local pinScale = scale / MapUtils:GetPinSizeFactor("QUESTTURNINWORLDMAPPINS")
-	local items = {}
+	local superTracked = C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID and C_SuperTrack.GetSuperTrackedQuestID() or 0
+	if not collected and not nativeChanged and updater.layoutMapID == mapID and updater.layoutScale == scale and updater.layoutWidth == width and updater.layoutHeight == height and updater.layoutPinScale == pinScale and updater.layoutSuperTracked == superTracked then return end
+	updater.layoutMapID, updater.layoutScale, updater.layoutWidth, updater.layoutHeight, updater.layoutPinScale, updater.layoutSuperTracked = mapID, scale, width, height, pinScale, superTracked
+	local items = updater.items
+	if items == nil then
+		items = {}
+		updater.items = items
+	else
+		wipe(items)
+	end
+
 	for _, entry in ipairs(entries) do
 		if not nativeQuests.current[entry.questID] then
 			tinsert(items, {entry = entry, x = entry.x, y = entry.y, distance = 20 / pinScale})
@@ -518,6 +571,7 @@ local function UpdatePins()
 	end
 
 	local clusters = MapUtils:ClusterMapPins(items, width, height)
+	local level = canvas:GetFrameLevel() + 30
 	for index, cluster in ipairs(clusters) do
 		local entry = cluster.items[1].entry
 		local pin = pins[index]
@@ -536,7 +590,7 @@ local function UpdatePins()
 		end
 
 		SetPinTurnInIcon(pin, iconKind)
-		local selected = C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID and C_SuperTrack.GetSuperTrackedQuestID() == entry.questID or false
+		local selected = superTracked == entry.questID
 		if pin.selected ~= selected then
 			pin.selected = selected
 			SetPinAtlas(pin.normal, selected and "UI-QuestPoi-QuestNumber-SuperTracked" or "UI-QuestPoi-QuestNumber")
@@ -548,7 +602,7 @@ local function UpdatePins()
 			if texture.pixelWidth then texture:SetSize(texture.pixelWidth / pinScale, texture.pixelHeight / pinScale) end
 		end
 
-		pin:SetFrameLevel(canvas:GetFrameLevel() + 30)
+		pin:SetFrameLevel(level)
 		MapUtils:SetCanvasPinScale(pin, scale)
 		pin:ClearAllPoints()
 		pin:SetPoint("CENTER", canvas, "TOPLEFT", width * entry.x, -height * entry.y)
@@ -564,23 +618,29 @@ end
 tinsert(MapUtils.CanvasPinUpdaters, UpdatePins)
 function MapUtils:RefreshQuestTurnIns()
 	dirty = true
+	updater.nativeDirty = true
 	HidePins()
 end
 
 updater:RegisterEvent("QUEST_LOG_UPDATE")
 updater:RegisterEvent("QUEST_POI_UPDATE")
 updater:RegisterEvent("CVAR_UPDATE")
-updater:SetScript("OnEvent", function() dirty = true end)
+pcall(updater.RegisterEvent, updater, "SUPER_TRACKING_CHANGED")
+updater:SetScript("OnEvent", function()
+	dirty = true
+	updater.nativeDirty = true
+end)
 updater:SetScript("OnUpdate", MapUtils.Profile("questturnins OnUpdate", function(_, elapsed)
 	elapsedTime = elapsedTime + elapsed
-	if elapsedTime < 0.1 then return end
+	if elapsedTime < 0.25 then return end
 	elapsedTime = 0
 	UpdatePins()
 end))
 
 WorldMapFrame:HookScript("OnShow", function()
 	dirty = true
-	elapsedTime = 0
+	updater.nativeDirty = true
+	elapsedTime = 0.25
 end)
 
 WorldMapFrame:HookScript("OnHide", HidePins)

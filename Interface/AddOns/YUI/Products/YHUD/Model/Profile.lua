@@ -1929,9 +1929,12 @@ function ProfileModel:AddMonitor(draft, definition)
             == "table" and YHUD:NormalizeNativeProcGlow(
                 definition.nativeProcGlowOverride
             ) or nil,
-        visibilityMode = YHUD:SupportsPersistentDisplay(entry)
-            and definition.visibilityMode == "always"
-            and "always" or "active",
+        visibilityMode = YHUD:NormalizeMonitorVisibilityMode(
+            entry,
+            view,
+            definition.visibilityMode
+        ),
+        visibilityCondition = YHUD:NormalizeMonitorVisibilityCondition(definition.visibilityCondition),
         stateEffects = YHUD:NormalizeMonitorStateEffects(
             definition.stateEffects,
             entry,
@@ -2409,7 +2412,14 @@ function ProfileModel:SyncMonitorToSpecializations(
                 report.skipped = report.skipped + 1
             else
                 if syncDisplay then
-                    targetMonitor.visibilityMode = source.visibilityMode
+                    targetMonitor.visibilityMode =
+                        YHUD:NormalizeMonitorVisibilityMode(
+                            targetEntry,
+                            targetMonitor.view,
+                            source.visibilityMode
+                        )
+                    targetMonitor.visibilityCondition =
+                        YHUD:NormalizeMonitorVisibilityCondition(source.visibilityCondition)
                     targetMonitor.stateEffects =
                         YHUD:NormalizeMonitorStateEffects(
                             YHUD:CopyValue(source.stateEffects),
@@ -2503,19 +2513,46 @@ end
 function ProfileModel:SetMonitorVisibilityMode(draft, monitorId, value)
     local open, code = EnsureOpenDraft(draft)
     if not open then return nil, code end
-    if value ~= "active" and value ~= "always" then
+    if value ~= "active" and value ~= "always" and value ~= "missing"
+        and value ~= "cooldown" and value ~= "ready" and value ~= "missing-3" and value ~= "missing-10" then
         return nil, "invalid-visibility-mode"
     end
     local monitor, entry
     monitor, entry, code = GetMutableMonitor(draft, monitorId)
     if not monitor then return nil, code end
-    if not YHUD:SupportsPersistentDisplay(entry) then
+    local normalized = YHUD:NormalizeMonitorVisibilityMode(
+        entry,
+        monitor.view,
+        value
+    )
+    if normalized ~= value or (value == "active"
+        and not YHUD:SupportsPersistentDisplay(entry)
+        and not YHUD:CanShowMissingAura(entry)
+        and not YHUD:CanConfigureCooldownVisibility(entry, monitor.view)) then
         return nil, "persistent-display-unsupported"
     end
     monitor.visibilityMode = value
     local group = draft.profile.groups.items[monitor.groupId]
     if group then NormalizeSpecialOverflowOrder(draft.profile, group) end
     MarkDirty(draft, monitor.groupId, true)
+    return value
+end
+
+function ProfileModel:SetMonitorVisibilityCondition(draft, monitorId, value)
+    local open, code = EnsureOpenDraft(draft)
+    if not open then return nil, code end
+    local condition = YHUD:NormalizeMonitorVisibilityCondition(value)
+    if not condition and value ~= "group" then return nil, "invalid-visibility-condition" end
+    local monitor, entry
+    monitor, entry, code = GetMutableMonitor(draft, monitorId)
+    if not monitor then return nil, code end
+    if condition and not YHUD:IsMissingAuraDisplayMode(entry, monitor.view, monitor.visibilityMode) then
+        return nil, "visibility-condition-unsupported"
+    end
+    if monitor.visibilityCondition ~= condition then
+        monitor.visibilityCondition = condition
+        MarkDirty(draft, monitor.groupId, true)
+    end
     return value
 end
 
@@ -2906,6 +2943,11 @@ function ProfileModel:MoveMonitor(
     NormalizeMonitorOrders(profile, targetGroupId)
     monitor.groupId = targetGroupId
     monitor.view = targetView
+    monitor.visibilityMode = YHUD:NormalizeMonitorVisibilityMode(
+        entry,
+        targetView,
+        monitor.visibilityMode
+    )
     monitor.appearanceOverride =
         self:NormalizeMonitorAppearanceForLayout(
             monitor.appearanceOverride,
@@ -3344,6 +3386,11 @@ local function RestoreCategoryInDraft(
                 monitor.sourceKey = entry.sourceKey
                 monitor.groupId = targetGroupId
                 monitor.view = view
+                monitor.visibilityMode = YHUD:NormalizeMonitorVisibilityMode(
+                    entry,
+                    view,
+                    monitor.visibilityMode
+                )
                 monitor.appearanceOverride =
                     ProfileModel:NormalizeMonitorAppearanceForLayout(
                         monitor.appearanceOverride,

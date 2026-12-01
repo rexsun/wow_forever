@@ -118,6 +118,7 @@ YUI.Locale:Register("Core", "ruRU", {
     ["common.switch.on"] = "Д",
     ["common.switch.off"] = "Н",
     ["common.enable"] = "Включить",
+    ["common.owned"] = "В наличии",
     ["cpu_scene.phase.waiting"] = "В ожидании мирового входа",
     ["cpu_scene.phase.sampling"] = "Запись",
     ["cpu_scene.phase.ADDON_LOADED"] = "Загрузка аддонов",

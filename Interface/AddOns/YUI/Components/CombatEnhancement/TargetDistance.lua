@@ -6,6 +6,9 @@ local CombatEnhancement = YUI.CombatEnhancement
 if not (CombatEnhancement and CombatEnhancement.RegisterSubFeature) then return end
 
 local UnitAPI = YUI.API and YUI.API.Unit
+local SecurityAPI = YUI.API and YUI.API.Security
+local IsSecretValue = SecurityAPI and SecurityAPI.IsSecretValue or issecretvalue
+local GetPlayerPosition, GetTargetSpeed = UnitPosition, GetUnitSpeed
 local GUI2 = YUI.GUI2
 local LSM = LibStub and LibStub("LibSharedMedia-3.0", true)
 
@@ -23,11 +26,25 @@ local RUNTIME_FRAME_NAME = "YUI_CombatEnhancement_DistanceRuntimeDriver"
 
 local DEFAULT_FONT = "default"
 local DEFAULT_FONT_SIZE = 18
+local DEFAULT_TEXT_OPACITY = 100
 local MIN_FONT_SIZE = 10
 local MAX_FONT_SIZE = 48
 local DEFAULT_FRAME_WIDTH = 110
 local DEFAULT_FRAME_HEIGHT = 32
 local UPDATE_INTERVAL = 0.2
+local DISPLAY_RANGE = "range"
+local DISPLAY_SINGLE = "single"
+local UNIT_HIDDEN = "hidden"
+local UNIT_SAME_SIZE = "same"
+local UNIT_SMALL = "small"
+local UNIT_FONT_SCALE = 0.6
+local STEP_MIN_INTERVAL = 0.025
+local STEP_MAX_INTERVAL = 0.06
+local STEP_CATCHUP_TIME = 0.25
+local MAX_MOTION_SAMPLE_GAP = 0.5
+local MAX_MOTION_DISTANCE_SQUARED = 64
+local MIN_MOTION_DISTANCE_SQUARED = 0.0025
+local MAX_MOTION_SIDEWAYS = 2
 local MAX_VISIBLE_MIN_RANGE = 60
 local HIDE_AT_MIN_RANGE = 70
 local TEXT_STYLE_NONE = "none"
@@ -98,6 +115,9 @@ local runtimeDriver
 local runtimeRunning = false
 local activeRuntimeDB
 local updateElapsed = UPDATE_INTERVAL
+local runtimeTime = 0
+local playerSampleTime, playerX, playerY, playerMap
+local singleUnitFormat
 local eventFrame
 local eventsRegistered = false
 local EventOwner = {}
@@ -150,6 +170,11 @@ local function NormalizeTextStyle(value)
     return DEFAULT_TEXT_STYLE
 end
 
+local function NormalizeTextOpacity(value)
+    value = ClampNumber(value, 0, 100, DEFAULT_TEXT_OPACITY)
+    return value == value and Round(value) or DEFAULT_TEXT_OPACITY
+end
+
 local function CopyColor(color)
     return {
         color and color[1] or 1,
@@ -183,9 +208,13 @@ end
 TargetDistance.defaults = {
     targetDistanceEnabled = true,
     focusDistanceEnabled = false,
+    targetDistanceDisplayMode = DISPLAY_RANGE,
+    targetDistanceShowUnit = false,
+    targetDistanceUnitStyle = UNIT_SMALL,
     targetDistanceFont = DEFAULT_FONT,
     targetDistanceFontSize = DEFAULT_FONT_SIZE,
     targetDistanceTextStyle = DEFAULT_TEXT_STYLE,
+    targetDistanceTextOpacity = DEFAULT_TEXT_OPACITY,
     targetDistanceRangeColors = BuildDefaultRangeColors(),
 }
 
@@ -204,11 +233,15 @@ function TargetDistance:NormalizeDB(db)
     if type(db) ~= "table" then db = self.defaults end
     db.targetDistanceEnabled = db.targetDistanceEnabled ~= false
     db.focusDistanceEnabled = db.focusDistanceEnabled == true
+    db.targetDistanceDisplayMode = db.targetDistanceDisplayMode == DISPLAY_SINGLE and DISPLAY_SINGLE or DISPLAY_RANGE
+    db.targetDistanceShowUnit = db.targetDistanceShowUnit == true
+    db.targetDistanceUnitStyle = db.targetDistanceUnitStyle == UNIT_SAME_SIZE and UNIT_SAME_SIZE or UNIT_SMALL
     if type(db.targetDistanceFont) ~= "string" or db.targetDistanceFont == "" then
         db.targetDistanceFont = DEFAULT_FONT
     end
     db.targetDistanceFontSize = ClampNumber(db.targetDistanceFontSize, MIN_FONT_SIZE, MAX_FONT_SIZE, DEFAULT_FONT_SIZE)
     db.targetDistanceTextStyle = NormalizeTextStyle(db.targetDistanceTextStyle)
+    db.targetDistanceTextOpacity = NormalizeTextOpacity(db.targetDistanceTextOpacity)
     db.targetDistanceRangeColors = NormalizeRangeColors(db.targetDistanceRangeColors)
     return db
 end
@@ -298,17 +331,14 @@ local function ResolveRangeEstimateText(minRange, maxRange, source)
     return nil, nil
 end
 
-local function ResolveDistanceText(indicator)
-    if indicator.previewActive then
-        return "30 - 35", "range_30_35"
-    end
+local function ReadDistance(indicator, diagnostic)
     if not UnitExistsCompat(indicator.unit) then
+        if diagnostic then diagnostic.status = "no-unit" end
         return nil, nil
     end
 
     if UnitAPI and UnitAPI.GetRangeEstimate then
-        local minRange, maxRange, source = UnitAPI.GetRangeEstimate(indicator.unit)
-        return ResolveRangeEstimateText(minRange, maxRange, source)
+        return UnitAPI.GetRangeEstimate(indicator.unit, nil, nil, diagnostic and 0 or nil, true, diagnostic)
     end
 
     return nil, nil
@@ -464,41 +494,87 @@ function TargetDistance:MeasureLayoutSize(fontSize)
     return math.max(DEFAULT_FRAME_WIDTH, fontSize * 5), math.max(DEFAULT_FRAME_HEIGHT, fontSize + 14)
 end
 
+local function ApplyDistanceFont(text, fontPath, fontSize, flags)
+    if not text.SetFont then return end
+    local ok
+    if GUI2 and GUI2.FontStyle and GUI2.FontStyle.TryFont then
+        ok = GUI2.FontStyle.TryFont(text, fontPath, fontSize, flags)
+    else
+        local called, applied = pcall(text.SetFont, text, fontPath, fontSize, flags)
+        ok = called and applied ~= false
+    end
+    if not ok and fontPath ~= GetDefaultFontPath() then
+        pcall(text.SetFont, text, GetDefaultFontPath(), fontSize, flags)
+    end
+end
+
+local function UpdateSmallUnitVisibility(indicator, show)
+    if show == (indicator.smallUnitVisible == true) then return false end
+    indicator.smallUnitVisible = show
+    if not show then
+        indicator.unitText:Hide()
+        return false
+    end
+
+    local created = indicator.unitText == nil
+    if created then
+        indicator.unitText = indicator.frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        indicator.unitText:SetText(T("settings.target_distance_unit_suffix", "码"))
+    end
+    indicator.unitText:Show()
+    indicator.lastBucketKey = nil
+    return created
+end
+
+local function ApplyTextOpacity(db)
+    local opacity = db.targetDistanceTextOpacity
+    for index = 1, #INDICATORS do
+        local indicator = INDICATORS[index]
+        local frame = indicator.frame
+        -- The parent alpha remains independent of both font strings' range colors.
+        if frame and frame.SetAlpha and indicator.appliedTextOpacity ~= opacity then
+            frame:SetAlpha(opacity / 100)
+            indicator.appliedTextOpacity = opacity
+        end
+    end
+end
+
 local function ApplyIndicatorAppearance(indicator, db)
     local frame = EnsureIndicatorFrame(indicator)
     if not (frame and indicator.text) then return end
 
-    db = GetDB(db)
     local fontName = db.targetDistanceFont
     local fontSize = db.targetDistanceFontSize
     local textStyle = db.targetDistanceTextStyle
-    if indicator.appliedFont ~= fontName
+    local fontChanged = indicator.appliedFont ~= fontName
         or indicator.appliedFontSize ~= fontSize
         or indicator.appliedTextStyle ~= textStyle
-        or indicator.appliedMonochrome ~= (db.targetDistanceMonochrome == true) then
-        if indicator.text.SetFont then
-            local fontPath = ResolveFontPath(fontName)
-            local flags = GetTextStyleFontFlags(textStyle)
-            if db.targetDistanceMonochrome then flags = flags and flags .. ",MONOCHROME" or "MONOCHROME" end
-            local ok
-            if GUI2 and GUI2.FontStyle and GUI2.FontStyle.TryFont then
-                ok = GUI2.FontStyle.TryFont(indicator.text, fontPath, fontSize, flags)
-            else
-                local called, applied = pcall(indicator.text.SetFont, indicator.text, fontPath, fontSize, flags)
-                ok = called and applied ~= false
-            end
-            if not ok and fontPath ~= GetDefaultFontPath() then
-                pcall(indicator.text.SetFont, indicator.text, GetDefaultFontPath(), fontSize, flags)
-            end
+        or indicator.appliedMonochrome ~= (db.targetDistanceMonochrome == true)
+    local unitCreated = UpdateSmallUnitVisibility(indicator,
+        db.targetDistanceDisplayMode == DISPLAY_SINGLE and db.targetDistanceShowUnit and db.targetDistanceUnitStyle == UNIT_SMALL)
+    if fontChanged or unitCreated then
+        local fontPath = ResolveFontPath(fontName)
+        local flags = GetTextStyleFontFlags(textStyle)
+        if db.targetDistanceMonochrome then flags = flags and flags .. ",MONOCHROME" or "MONOCHROME" end
+        if fontChanged then
+            ApplyDistanceFont(indicator.text, fontPath, fontSize, flags)
+            ApplyTextShadow(indicator.text, textStyle)
+            indicator.appliedFont = fontName
+            indicator.appliedFontSize = fontSize
+            indicator.appliedTextStyle = textStyle
+            indicator.appliedMonochrome = db.targetDistanceMonochrome == true
+            frame:SetSize(TargetDistance:MeasureLayoutSize(fontSize))
         end
-        ApplyTextShadow(indicator.text, textStyle)
-        indicator.appliedFont = fontName
-        indicator.appliedFontSize = fontSize
-        indicator.appliedTextStyle = textStyle
-        indicator.appliedMonochrome = db.targetDistanceMonochrome == true
-        frame:SetSize(TargetDistance:MeasureLayoutSize(fontSize))
+        if indicator.unitText then
+            local unitFontSize = math.max(8, Round(fontSize * UNIT_FONT_SCALE))
+            ApplyDistanceFont(indicator.unitText, fontPath, unitFontSize, flags)
+            ApplyTextShadow(indicator.unitText, textStyle)
+            -- Font string edges include space below the visible glyphs.
+            local baselineOffset = Round((fontSize - unitFontSize) / 3)
+            indicator.unitText:SetPoint("BOTTOMLEFT", indicator.text, "BOTTOMRIGHT",
+                math.max(2, Round(fontSize * 0.1)), baselineOffset)
+        end
     end
-    ApplyRuntimeLayer(frame)
 end
 
 local function ApplyAppearance(db)
@@ -582,15 +658,26 @@ local function StopRuntimeUpdates()
     runtimeRunning = false
     activeRuntimeDB = nil
     updateElapsed = UPDATE_INTERVAL
+    playerSampleTime, playerX, playerY, playerMap = nil, nil, nil, nil
 end
 
-local function ResetIndicatorCache(indicator)
-    indicator.lastText = nil
-    indicator.lastBucketKey = nil
+local function ResetDistanceMotion(indicator)
+    indicator.playerX, indicator.playerY, indicator.playerMap, indicator.motionTime = nil, nil, nil, nil
+    indicator.outwardX, indicator.outwardY, indicator.sideways = nil, nil, nil
+end
+
+local function ResetSingleDistance(indicator)
+    if not indicator.singleValue then return end
+    indicator.singleValue, indicator.singleGoal, indicator.nextStepAt = nil, nil, nil
+    indicator.stepInterval = nil
+    indicator.rangeMin, indicator.rangeMax = nil, nil
+    indicator.estimatedDistance, indicator.motionStatus = nil, nil
+    ResetDistanceMotion(indicator)
 end
 
 local function HideIndicator(indicator)
-    ResetIndicatorCache(indicator)
+    ResetSingleDistance(indicator)
+    indicator.lastText, indicator.lastBucketKey, indicator.lastNumber = nil, nil, nil
     if indicator.frame and indicator.visible then
         indicator.frame:Hide()
     end
@@ -605,24 +692,191 @@ local function ShouldTrackIndicator(indicator, db)
     return featureActive and IsIndicatorEnabled(indicator, db) and UnitExistsCompat(indicator.unit)
 end
 
-local function RefreshIndicatorDisplay(indicator, db)
-    local frame = EnsureIndicatorFrame(indicator)
-    if not (frame and indicator.text) then return false end
+local function IsPublicMotionNumber(value)
+    return (not IsSecretValue or not IsSecretValue(value)) and type(value) == "number"
+        and value > -math.huge and value < math.huge
+end
 
-    local text, bucketKey = ResolveDistanceText(indicator)
-    if not text then
-        HideIndicator(indicator)
-        return false
+local function ReadStationaryTargetMotion(indicator)
+    if not (GetPlayerPosition and GetTargetSpeed) then return nil, nil, nil, "unavailable" end
+    if playerSampleTime ~= runtimeTime then
+        playerSampleTime = runtimeTime
+        playerX, playerY, playerMap = nil, nil, nil
+        local ok, x, y, _, map = pcall(GetPlayerPosition, "player")
+        if ok and IsPublicMotionNumber(x) and IsPublicMotionNumber(y) and IsPublicMotionNumber(map) then
+            playerX, playerY, playerMap = x, y, map
+        end
+    end
+    if not playerX then
+        ResetDistanceMotion(indicator)
+        return nil, nil, nil, "no-player-position"
     end
 
-    ApplyIndicatorAppearance(indicator, db)
+    local ok, speed = pcall(GetTargetSpeed, indicator.unit)
+    if not ok or not IsPublicMotionNumber(speed) then
+        ResetDistanceMotion(indicator)
+        return nil, nil, nil, "no-target-speed"
+    end
+    if speed ~= 0 then
+        ResetDistanceMotion(indicator)
+        return nil, nil, nil, "target-moving"
+    end
+
+    local oldX, oldY = indicator.playerX, indicator.playerY
+    local oldMap, oldTime = indicator.playerMap, indicator.motionTime
+    indicator.playerX, indicator.playerY, indicator.playerMap = playerX, playerY, playerMap
+    indicator.motionTime = runtimeTime
+    if not oldTime then return nil, nil, nil, "no-crossing" end
+    if oldMap ~= playerMap or runtimeTime - oldTime > MAX_MOTION_SAMPLE_GAP then
+        return nil, nil, nil, "position-discontinuity"
+    end
+
+    local dx, dy = playerX - oldX, playerY - oldY
+    local lengthSquared = dx * dx + dy * dy
+    if lengthSquared <= MAX_MOTION_DISTANCE_SQUARED then return dx, dy, lengthSquared end
+    return nil, nil, nil, "position-discontinuity"
+end
+
+local function EstimateSingleDistance(indicator, minRange, maxRange, sampleMotion)
+    if not maxRange or not (maxRange >= 0 and maxRange < math.huge)
+        or (minRange and not (minRange >= 0 and minRange <= maxRange))
+        or ShouldHideRangeEstimate(minRange, maxRange) then
+        return nil
+    end
+
+    minRange = minRange or 0
+    local midpoint = (minRange + maxRange) * 0.5
+    local previousMin, previousMax = indicator.rangeMin, indicator.rangeMax
+    indicator.rangeMin, indicator.rangeMax = minRange, maxRange
+    local sameRange = previousMin == minRange and previousMax == maxRange
+    local estimate = sameRange and indicator.estimatedDistance or midpoint
+    if not sampleMotion or minRange == maxRange then
+        if not sameRange then ResetDistanceMotion(indicator) end
+        indicator.estimatedDistance = estimate
+        indicator.motionStatus = minRange == maxRange and "exact" or nil
+        return Round(estimate)
+    end
+
+    local dx, dy, lengthSquared, motionStatus = ReadStationaryTargetMotion(indicator)
+    if not lengthSquared or not sameRange then
+        indicator.outwardX, indicator.outwardY, indicator.sideways = nil, nil, nil
+        if lengthSquared and lengthSquared >= MIN_MOTION_DISTANCE_SQUARED and previousMin and previousMax > previousMin then
+            local direction, edge, gap
+            if previousMax <= minRange then
+                direction, edge, gap = 1, minRange, minRange - previousMax
+            elseif maxRange <= previousMin then
+                direction, edge, gap = -1, maxRange, previousMin - maxRange
+            end
+            if direction and lengthSquared >= gap * gap then
+                -- Reserve the displacement needed to cross the gap before estimating inside the new bracket.
+                local length = math.sqrt(lengthSquared)
+                local scale = direction / length
+                indicator.outwardX, indicator.outwardY = dx * scale, dy * scale
+                indicator.sideways = 0
+                estimate = edge + direction * (length - gap) * 0.5
+            elseif direction then
+                motionStatus = "gap-exceeds-movement"
+            end
+        end
+    elseif indicator.outwardX and lengthSquared >= MIN_MOTION_DISTANCE_SQUARED then
+        local outwardX, outwardY = indicator.outwardX, indicator.outwardY
+        local along = dx * outwardX + dy * outwardY
+        indicator.sideways = indicator.sideways + dy * outwardX - dx * outwardY
+        if math.abs(indicator.sideways) > MAX_MOTION_SIDEWAYS then
+            indicator.outwardX, indicator.outwardY, indicator.sideways = nil, nil, nil
+            motionStatus = "sideways"
+        elseif 2 * along * along >= lengthSquared then
+            -- Use measured displacement only. The sign changes as soon as the player reverses.
+            estimate = estimate + along
+        end
+    end
+
+    indicator.motionStatus = indicator.outwardX and "anchored" or motionStatus
+        or (sameRange and indicator.motionStatus) or "no-crossing"
+    indicator.estimatedDistance = math.max(minRange, math.min(maxRange, estimate))
+    return Round(indicator.estimatedDistance)
+end
+
+local function SetSingleGoal(indicator, value)
+    if indicator.singleGoal == value then return end
+    indicator.singleGoal = value
+    if not indicator.singleValue then
+        indicator.singleValue = value
+    end
+    local gap = math.abs(value - indicator.singleValue)
+    if gap == 0 then
+        indicator.nextStepAt = nil
+        return
+    end
+
+    local interval = math.max(STEP_MIN_INTERVAL, math.min(STEP_MAX_INTERVAL, STEP_CATCHUP_TIME / gap))
+    indicator.stepInterval = interval
+    -- A settled indicator can take its first step on the sampling frame.
+    indicator.nextStepAt = math.min(indicator.nextStepAt or runtimeTime, runtimeTime + interval)
+end
+
+local function WriteIndicatorText(indicator, db, text, bucketKey)
     if text ~= indicator.lastText then
         indicator.text:SetText(text)
         indicator.lastText = text
     end
     if bucketKey ~= indicator.lastBucketKey then
-        SetTextColor(indicator.text, GetColorForBucket(db, bucketKey))
+        local color = GetColorForBucket(db, bucketKey)
+        SetTextColor(indicator.text, color)
+        if indicator.smallUnitVisible then SetTextColor(indicator.unitText, color) end
         indicator.lastBucketKey = bucketKey
+    end
+end
+
+local function WriteSingleDistance(indicator, db, value)
+    local inlineUnit = db.targetDistanceShowUnit and db.targetDistanceUnitStyle == UNIT_SAME_SIZE
+    if indicator.lastNumber == value and indicator.lastInlineUnit == inlineUnit and indicator.lastBucketKey then return end
+    local text
+    if inlineUnit then
+        singleUnitFormat = singleUnitFormat or T("settings.target_distance_unit_format", "%d 码")
+        text = string.format(singleUnitFormat, value)
+    else
+        text = tostring(value)
+    end
+    indicator.lastNumber, indicator.lastInlineUnit = value, inlineUnit
+    WriteIndicatorText(indicator, db, text, GetBucketKeyForMinRange(value))
+end
+
+local function RefreshIndicatorDisplay(indicator, db, timedSample)
+    local frame = EnsureIndicatorFrame(indicator)
+    if not (frame and indicator.text) then return false end
+
+    local single = db.targetDistanceDisplayMode == DISPLAY_SINGLE
+    -- A refresh between timed samples can reuse the goal without consuming a range crossing.
+    local reuseGoal = single and not (timedSample or indicator.previewActive) and indicator.singleGoal ~= nil
+    local minRange, maxRange, source
+    if indicator.previewActive then
+        minRange, maxRange = 30, 35
+        ResetSingleDistance(indicator)
+    elseif not reuseGoal then
+        minRange, maxRange, source = ReadDistance(indicator)
+    end
+
+    if single then
+        local value = reuseGoal and indicator.singleGoal
+            or EstimateSingleDistance(indicator, minRange, maxRange, not indicator.previewActive)
+        if not value then
+            HideIndicator(indicator)
+            return false
+        end
+        SetSingleGoal(indicator, value)
+        ApplyIndicatorAppearance(indicator, db)
+        WriteSingleDistance(indicator, db, indicator.singleValue)
+    else
+        if indicator.singleValue then ResetSingleDistance(indicator) end
+        indicator.lastNumber = nil
+        local text, bucketKey = ResolveRangeEstimateText(minRange, maxRange, source)
+        if not text then
+            HideIndicator(indicator)
+            return false
+        end
+        ApplyIndicatorAppearance(indicator, db)
+        WriteIndicatorText(indicator, db, text, bucketKey)
     end
     if not indicator.visible then
         frame:Show()
@@ -631,25 +885,51 @@ local function RefreshIndicatorDisplay(indicator, db)
     return true
 end
 
+local function IsSingleStepDue(indicator)
+    return indicator.nextStepAt and runtimeTime >= indicator.nextStepAt
+end
+
+local function AdvanceSingleDistance(indicator, db)
+    if not IsSingleStepDue(indicator) then return end
+
+    local value, goal = indicator.singleValue, indicator.singleGoal
+    value = value + (goal > value and 1 or -1)
+    indicator.singleValue = value
+    -- A long frame may delay the animation. Only advance one integer on each visible frame.
+    indicator.nextStepAt = value ~= goal and math.max(indicator.nextStepAt + indicator.stepInterval, runtimeTime) or nil
+    WriteSingleDistance(indicator, db, value)
+end
+
 local cpuWatchdog = YUI.CPUWatchdog
 local function OnRuntimeUpdate(frame, elapsed)
-    updateElapsed = updateElapsed + (tonumber(elapsed) or 0)
-    if updateElapsed < UPDATE_INTERVAL then return end
+    elapsed = tonumber(elapsed) or 0
+    updateElapsed = updateElapsed + elapsed
+    local db = activeRuntimeDB
+    local single = db.targetDistanceDisplayMode == DISPLAY_SINGLE
+    if single then runtimeTime = runtimeTime + elapsed end
+    local sampleDue = updateElapsed >= UPDATE_INTERVAL
+    if not sampleDue and not (single and (IsSingleStepDue(TARGET_INDICATOR) or IsSingleStepDue(FOCUS_INDICATOR))) then return end
+
     local cpuStartedAt = cpuWatchdog and cpuWatchdog.timingActive and cpuWatchdog:BeginProbeTiming()
-    updateElapsed = 0
-    local db = activeRuntimeDB or GetDB()
-    local hasTrackedIndicator = false
-    for index = 1, #INDICATORS do
-        local indicator = INDICATORS[index]
-        if not indicator.previewActive and ShouldTrackIndicator(indicator, db) then
-            hasTrackedIndicator = true
-            RefreshIndicatorDisplay(indicator, db)
-        elseif not indicator.previewActive then
-            HideIndicator(indicator)
+    if sampleDue then
+        updateElapsed = 0
+        local hasTrackedIndicator = false
+        for index = 1, #INDICATORS do
+            local indicator = INDICATORS[index]
+            if not indicator.previewActive and ShouldTrackIndicator(indicator, db) then
+                hasTrackedIndicator = true
+                RefreshIndicatorDisplay(indicator, db, single)
+            elseif not indicator.previewActive then
+                HideIndicator(indicator)
+            end
+        end
+        if not hasTrackedIndicator then
+            StopRuntimeUpdates()
         end
     end
-    if not hasTrackedIndicator then
-        StopRuntimeUpdates()
+    if single then
+        AdvanceSingleDistance(TARGET_INDICATOR, db)
+        AdvanceSingleDistance(FOCUS_INDICATOR, db)
     end
     if cpuStartedAt then cpuWatchdog:EndProbeTiming("component.target-distance", cpuStartedAt) end
 end
@@ -676,8 +956,10 @@ local function HasTrackedRuntimeIndicator(db)
 end
 
 local function SetIndicatorLayoutPreview(indicator, active)
+    if indicator.previewActive and active ~= true then ResetSingleDistance(indicator) end
     indicator.previewActive = active == true
     local db = GetDB()
+    ApplyTextOpacity(db)
     if indicator.previewActive or ShouldTrackIndicator(indicator, db) then
         RefreshIndicatorDisplay(indicator, db)
     else
@@ -782,10 +1064,15 @@ function TargetDistance:RefreshRuntime(db)
     end
     db = GetDB(db)
     RegisterLayouts()
+    ApplyTextOpacity(db)
 
     local hasTrackedIndicator = false
     for index = 1, #INDICATORS do
         local indicator = INDICATORS[index]
+        if activeRuntimeDB and activeRuntimeDB ~= db then
+            ResetSingleDistance(indicator)
+            indicator.lastBucketKey = nil
+        end
         if indicator.previewActive then
             RefreshIndicatorDisplay(indicator, db)
         elseif ShouldTrackIndicator(indicator, db) then
@@ -802,7 +1089,16 @@ function TargetDistance:RefreshRuntime(db)
     end
 end
 
-local function OnRuntimeEvent()
+local function OnRuntimeEvent(event)
+    if event == "PLAYER_TARGET_CHANGED" then
+        ResetSingleDistance(TARGET_INDICATOR)
+    elseif event == "PLAYER_FOCUS_CHANGED" then
+        ResetSingleDistance(FOCUS_INDICATOR)
+    elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
+        ResetSingleDistance(TARGET_INDICATOR)
+        ResetSingleDistance(FOCUS_INDICATOR)
+        playerSampleTime = nil
+    end
     TargetDistance:RefreshRuntime()
 end
 
@@ -836,7 +1132,7 @@ local function AttachEvents()
                 pcall(eventFrame.RegisterEvent, eventFrame, eventName)
             end
         end
-        eventFrame:SetScript("OnEvent", OnRuntimeEvent)
+        eventFrame:SetScript("OnEvent", function(_, event) OnRuntimeEvent(event) end)
         eventsRegistered = "frame"
     end
 end
@@ -938,6 +1234,9 @@ local function BuildRangeColorFields(db)
                 end,
                 set = function(value)
                     db.targetDistanceRangeColors[key] = NormalizeColor(value, defaultColor)
+                    for _, indicator in ipairs(INDICATORS) do
+                        if indicator.lastBucketKey == key then indicator.lastBucketKey = nil end
+                    end
                     TargetDistance:RefreshRuntime(db)
                 end,
             }
@@ -983,6 +1282,45 @@ function TargetDistance:BuildOptions(db)
                 db.focusDistanceEnabled = value == true
                 TargetDistance:RefreshRuntime(db)
                 RefreshLayoutFrames()
+            end,
+        },
+    }, { columns = 2 })
+
+    AddAlignedFieldRow(options, {
+        {
+            type = "dropdown",
+            label = T("settings.target_distance_display_mode", "距离显示"),
+            layoutPreset = "inlineSelector",
+            searchKey = "settings.target_distance_display_mode",
+            options = function()
+                return {
+                    { text = T("settings.target_distance_mode_range", "区间"), value = DISPLAY_RANGE },
+                    { text = T("settings.target_distance_mode_single", "单数字"), value = DISPLAY_SINGLE },
+                }
+            end,
+            get = function() return db.targetDistanceDisplayMode end,
+            set = function(value)
+                db.targetDistanceDisplayMode = value == DISPLAY_SINGLE and DISPLAY_SINGLE or DISPLAY_RANGE
+                TargetDistance:RefreshRuntime(db)
+            end,
+        },
+        {
+            type = "dropdown",
+            label = T("settings.target_distance_show_unit", "单数字单位"),
+            layoutPreset = "inlineSelector",
+            searchKey = "settings.target_distance_show_unit",
+            options = function()
+                return {
+                    { text = T("settings.target_distance_unit_hidden", "不显示"), value = UNIT_HIDDEN },
+                    { text = T("settings.target_distance_unit_same_size", "同字号"), value = UNIT_SAME_SIZE },
+                    { text = T("settings.target_distance_unit_small", "右下小字"), value = UNIT_SMALL },
+                }
+            end,
+            get = function() return db.targetDistanceShowUnit and db.targetDistanceUnitStyle or UNIT_HIDDEN end,
+            set = function(value)
+                db.targetDistanceShowUnit = value == UNIT_SAME_SIZE or value == UNIT_SMALL
+                db.targetDistanceUnitStyle = value == UNIT_SAME_SIZE and UNIT_SAME_SIZE or UNIT_SMALL
+                TargetDistance:RefreshRuntime(db)
             end,
         },
     }, { columns = 2 })
@@ -1039,6 +1377,20 @@ function TargetDistance:BuildOptions(db)
                 if GUI2 and GUI2.FontStyle then GUI2.FontStyle:RefreshControls() end
             end,
         },
+        {
+            type = "slider",
+            label = T("settings.target_distance_text_opacity", "文字透明度"),
+            searchKey = "settings.target_distance_text_opacity",
+            min = 0,
+            max = 100,
+            step = 1,
+            default = DEFAULT_TEXT_OPACITY,
+            get = function() return db.targetDistanceTextOpacity end,
+            set = function(value)
+                db.targetDistanceTextOpacity = NormalizeTextOpacity(value)
+                ApplyTextOpacity(db)
+            end,
+        },
     }
     if GUI2 and GUI2.Form and GUI2.Form.CreateFontStyle then table.remove(textFields, 2) end
     AddAlignedFieldGroup(options, T("settings.target_distance_appearance", "共享显示样式"), textFields)
@@ -1080,6 +1432,47 @@ end
 function TargetDistance:OnSettingsLeave(db)
     if GUI2 and GUI2.FontStyle and GUI2.FontStyle.CloseForProvider then GUI2.FontStyle:CloseForProvider("combat_distance") end
     self:RefreshRuntime(db)
+end
+
+if SlashCmdList then
+    SLASH_YUIDISTANCE1 = "/yuidist"
+    SlashCmdList.YUIDISTANCE = function(message)
+        local token = (message or ""):lower():match("^%s*(%S+)")
+        local indicator = token == "focus" and FOCUS_INDICATOR or TARGET_INDICATOR
+        local db = GetDB()
+        local diagnostic = { status = "no-diagnostics" }
+        local minRange, maxRange, source = ReadDistance(indicator, diagnostic)
+        local screen = indicator.visible and indicator.lastText
+        if not screen then
+            if not featureActive or not IsIndicatorEnabled(indicator, db) then
+                screen = "disabled"
+            elseif ShouldHideRangeEstimate(minRange, maxRange) then
+                screen = "distance-limit"
+            elseif not minRange and not maxRange then
+                screen = "no-bounds"
+            elseif db.targetDistanceDisplayMode == DISPLAY_SINGLE and not maxRange then
+                screen = "no-upper"
+            else
+                screen = "hidden"
+            end
+        end
+        local version, build
+        if GetBuildInfo then version, build = GetBuildInfo() end
+        print(("YUI distance %s build=%s.%s LRC=%s mode=%s base=%s..%s range=%s..%s source=%s status=%s screen=%s goal=%s alpha=%d")
+            :format(indicator.unit, version or "?", build or "?", diagnostic.libraryMinor or "?",
+                db.targetDistanceDisplayMode, diagnostic.baseMin or "?", diagnostic.baseMax or "?",
+                minRange or "?", maxRange or "?", source or "?", diagnostic.status, screen,
+                indicator.singleGoal or "?", db.targetDistanceTextOpacity))
+        print(("YUI distance base-checks player=%s attack=%s assist=%s combat=%s catalog=%s estimate=%s motion=%s %s")
+            :format(tostring(diagnostic.player), tostring(diagnostic.attackable), tostring(diagnostic.assistable),
+                tostring(diagnostic.combat), diagnostic.catalog or "?",
+                indicator.estimatedDistance and ("%.2f"):format(indicator.estimatedDistance) or "?",
+                indicator.motionStatus or "?",
+                diagnostic.baseChecks and table.concat(diagnostic.baseChecks, " ") or ""))
+        if diagnostic.probes and #diagnostic.probes > 0 then
+            print("YUI distance items " .. table.concat(diagnostic.probes, " "))
+        end
+    end
 end
 
 CombatEnhancement.TargetDistance = TargetDistance

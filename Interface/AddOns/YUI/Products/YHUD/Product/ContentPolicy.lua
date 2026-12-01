@@ -329,6 +329,7 @@ end
 function YHUD:IsFilteredAuraMonitor(entry, monitor)
     if type(entry) ~= "table"
         or type(monitor) ~= "table"
+        or monitor.visibilityMode == "missing"
         or entry.sourceType ~= self.PLAYER_AURA_SOURCE_TYPE
         or entry.sourceIdentity == "bloodlust-heroism"
         or self:UsesArcaneBlastSimulation(entry) then
@@ -393,15 +394,26 @@ function YHUD:CanObserveOfficialTotemDuration(entry, monitor)
         and self:IsFilteredAuraMonitor(entry, monitor)
 end
 
+function YHUD:IsColdPowerPreset(entry)
+    local preset = self.COLD_POWER_PRESET
+    return YUI.IsForever == true and preset ~= nil and type(entry) == "table"
+        and entry.origin == "preset" and entry.sourceType == preset.sourceType
+        and entry.sourceKey == preset.sourceKey and entry.spellId == preset.displaySpellID
+end
+
 function YHUD:GetMonitorRuntimeSourceKey(entry, monitor)
     if self:UsesArcaneBlastSimulation(entry) then return self.ArcaneBlast.SOURCE_KEY end
     if self:CanObserveOfficialTotemDuration(entry, monitor) then
         return "totem:cdm:" .. tostring(PositiveInteger(entry.cooldownId))
     end
     if type(monitor) ~= "table" then return nil end
+    if monitor.visibilityMode == "missing" and not self:IsColdPowerPreset(entry) then
+        return "aura:missing:" .. monitor.entryKey
+    end
     if monitor.sourceKey ~= nil then return monitor.sourceKey end
     if entry and entry.origin == "official-cdm"
-        and self:CanUseSkillDurationSource(entry, monitor) then
+        and (self:CanUseSkillDurationSource(entry, monitor)
+            or monitor.visibilityMode == "cooldown" or monitor.visibilityMode == "ready") then
         local spellID = PositiveInteger(entry.spellId)
             or PositiveInteger(entry.overrideSpellId)
         return spellID and ("spell:" .. tostring(spellID)) or nil
@@ -596,6 +608,7 @@ end
 -- The third result limits a mixed native projection to the associated effects
 -- that provided its scope. The base spell may apply a different effect.
 -- The fourth result identifies a verified native totem without a projectable Aura.
+-- The fifth identifies a recipient Aura whose native slot still tracks a totem.
 function YHUD:GetFilteredAuraScopeKey(entry, resolveLinked)
     if type(entry) == "table" then
         if entry.bundleKind == "externalBuff" then
@@ -628,7 +641,7 @@ function YHUD:GetFilteredAuraScopeKey(entry, resolveLinked)
         local auraIDs = entry.canUseAuraForCooldown ~= false and entry.selfAura ~= false
             and GetVerifiedTotemRecipientAuras(entry, family)
         if auraIDs then
-            return self.FILTERED_AURA_SCOPE_PLAYER_HELPFUL_CDM_EXTENDED, true, auraIDs
+            return self.FILTERED_AURA_SCOPE_PLAYER_HELPFUL_CDM_EXTENDED, true, auraIDs, nil, true
         end
         local nativeSpells = self.Client and self.Client.nativeTotemSpells
         local aliases = nativeSpells and nativeSpells[entry.cooldownId]
@@ -725,7 +738,7 @@ function YHUD:GetFilteredAuraGroupProjectionStrategy(
             end
             if not filtered then
                 state.otherCount = state.otherCount + projectedCount
-                if candidateEntry.origin == "official-cdm" then
+                if candidateEntry.origin == "official-cdm" and candidate.visibilityMode ~= "missing" then
                     local displayCategory = candidateEntry.displayCategory
                         or candidateEntry.officialCategory
                     local nativeIcon = candidate.view == "icon"
@@ -986,12 +999,23 @@ local SUMMON_HAWK_GLOW_CAPABILITIES = {
     kind = "summon-hawk", conditions = { "timer-expiring" }, labelKind = "timer",
 }
 
-function YHUD:GetEntryMonitorConditionCapabilities(entry, channel)
+function YHUD:GetEntryMonitorConditionCapabilities(entry, channel, view)
     if type(entry) ~= "table" then return nil end
     channel = channel == "sound" and "sound" or "glow"
     if channel == "sound" and self.Client and self.Client.soundReminders == false then return nil end
     if self:IsSummonHawkEntry(entry) then
         return channel == "glow" and SUMMON_HAWK_GLOW_CAPABILITIES or nil
+    end
+    if self:IsColdPowerPreset(entry) then
+        if channel ~= "glow" then return nil end
+        local conditions = { "timer-remaining", "aura-present", "aura-missing" }
+        if view == "icon" then conditions[#conditions + 1] = "icon-visible" end
+        return {
+            kind = "simulated-aura",
+            conditions = conditions,
+            labelKind = "aura",
+            persistent = true,
+        }
     end
     local officialCooldown = entry.origin == "official-cdm"
         and (entry.officialCategory == "essential"
@@ -1062,7 +1086,7 @@ function YHUD:GetMonitorConditionCapabilities(profile, monitor, channel)
         return nil
     end
     local entry = profile.entries and profile.entries[monitor.entryKey]
-    local capabilities = self:GetEntryMonitorConditionCapabilities(entry, channel)
+    local capabilities = self:GetEntryMonitorConditionCapabilities(entry, channel, monitor.view)
     if capabilities and channel ~= "sound"
         and not self:CanUseAuraStackGlow(entry, monitor, true) then
         if capabilities.kind == "aura" then capabilities.conditions = AURA_MONITOR_CONDITIONS
@@ -1175,6 +1199,89 @@ function YHUD:SupportsPersistentDisplay(entry)
     return entry.origin == "official-cdm"
         and (entry.officialCategory == "trackedBuff"
             or entry.officialCategory == "trackedBar")
+end
+
+function YHUD:CanShowMissingAura(entry)
+    if self:IsColdPowerPreset(entry) then return true end
+    if type(entry) ~= "table" or entry.sourceType ~= self.PLAYER_AURA_SOURCE_TYPE
+        or not self:SupportsPersistentDisplay(entry) or entry.bundleKind
+        or entry.sourceIdentity == "bloodlust-heroism"
+        or self:UsesArcaneBlastSimulation(entry)
+        or self:IsFoodDrinkPreset(entry) or self:IsForeverSealPreset(entry) then
+        return false
+    end
+    if self:GetOfficialAuraFallbackSpellID(entry) then return true end
+    local scope, known, _, nativeTotem = self:GetFilteredAuraScopeKey(entry, true)
+    return not nativeTotem and scope ~= self.FILTERED_AURA_SCOPE_TARGET_HARMFUL
+        and (entry.origin ~= "official-cdm" or known == true)
+        and PositiveInteger(entry.spellId or entry.overrideSpellId) ~= nil
+end
+
+function YHUD:ResolveMissingAuraNativeSource(entry)
+    local scope, known, _, nativeTotem, totemRecipient = self:GetFilteredAuraScopeKey(entry, true)
+    local playerAura = scope == self.FILTERED_AURA_SCOPE_PLAYER_HELPFUL
+        or scope == self.FILTERED_AURA_SCOPE_PLAYER_HELPFUL_CDM_EXTENDED
+    if not (known and playerAura) or nativeTotem or totemRecipient then return nil end
+    if entry.origin == "official-cdm" then
+        local category = entry.displayCategory or entry.officialCategory
+        local cooldownID = PositiveInteger(entry.cooldownId)
+        if cooldownID and entry.canUseAuraForCooldown == true and not entry.equipSlot
+            and not self:GetOfficialAuraFallbackSpellID(entry)
+            and (category == "trackedBuff" or category == "trackedBar") then
+            return category, cooldownID
+        end
+    elseif entry.origin == "custom" then
+        local spellID = PositiveInteger(entry.spellId)
+        local ids = entry.spellIds
+        local adapter = YUI.API and YUI.API.CooldownViewer
+        if not spellID or (type(ids) == "table" and (#ids ~= 1 or ids[1] ~= spellID))
+            or not (adapter and adapter.ResolveExactTrackedPlayerAuraSource) then return nil end
+        local native = adapter:ResolveExactTrackedPlayerAuraSource(spellID)
+        if native then return native.category, native.cooldownID, spellID end
+    end
+end
+
+function YHUD:CanConfirmCustomMissingAuraInCombat(entry)
+    local unit = YUI.API and YUI.API.Unit
+    return (unit and unit.IsAuraNeverSecret and unit.IsAuraNeverSecret(entry.spellId) == true)
+        or self:ResolveMissingAuraNativeSource(entry) ~= nil
+end
+
+function YHUD:CanConfigureCooldownVisibility(entry, view)
+    if view ~= "icon" or type(entry) ~= "table"
+        or self:GetEntrySemantic(entry) ~= "cooldown"
+        or entry.itemId or entry.itemID or entry.equipSlot or entry.slotId then
+        return false
+    end
+    return entry.sourceType == "spell-cooldown"
+        or (entry.origin == "official-cdm" and PositiveInteger(entry.spellId) ~= nil
+            and (entry.officialCategory == "essential" or entry.officialCategory == "utility"))
+end
+
+function YHUD:GetColdPowerDisplayLead(entry, view, mode)
+    if view ~= "icon" or (mode ~= "missing-3" and mode ~= "missing-10")
+        or not self:IsColdPowerPreset(entry) then return nil end
+    return mode == "missing-3" and 3 or 10
+end
+
+function YHUD:IsMissingAuraDisplayMode(entry, view, mode)
+    return (mode == "missing" and self:CanShowMissingAura(entry))
+        or self:GetColdPowerDisplayLead(entry, view, mode) ~= nil
+end
+
+function YHUD:NormalizeMonitorVisibilityMode(entry, view, value)
+    if value == "always" and self:SupportsPersistentDisplay(entry)
+        or self:IsMissingAuraDisplayMode(entry, view, value)
+        or (value == "cooldown" or value == "ready") and self:CanConfigureCooldownVisibility(entry, view) then
+        return value
+    end
+    return "active"
+end
+
+function YHUD:NormalizeMonitorVisibilityCondition(value)
+    if value == "combat" or value == "instance" or value == "combatOrInstance" then
+        return value
+    end
 end
 
 function YHUD:CanConfigureMonitorStateEffects(entry)

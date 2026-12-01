@@ -1,6 +1,54 @@
 -- Generated from Docs/Products/YUI_YActionBar/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("yactionbar", {
+-- YUI-Notes-Record: yactionbar-121|forever|efb8572fca44e454697377a24b55e322d37ccfc4066b098770ae9e0e2bb889f2
+    {
+        version = "yactionbar-121",
+        date = "2026-12-01",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "猎人职业条新增弹药余量和低弹药提醒，提醒阈值可调。",
+                "猎人职业条设置可预览和排序未学的守护。",
+                "弹药预览使用与实际动作条一致的像素警示。",
+                "术士职业条新增灵魂链接按钮和状态提醒。",
+                "消耗品条新增默认开启的绷带按钮。",
+                "消耗品条新增可选的饮水按钮，右键可吃喝。",
+                "修复空的饰品与装备管理条占用布局空间的问题。",
+                "修复消耗品展开列表被其他动作条元素遮挡的问题。",
+                "统一物品提示和职业工具中的「拥有」数量文案。",
+                "战斗中锁定设置侧栏的 Flare 开关。",
+            },
+            enUS = {
+                "The Hunter class bar now shows remaining ammo and warns at a configurable low-ammo threshold.",
+                "Hunter class bar settings can preview and reorder unlearned Aspects.",
+                "The ammo preview uses the same pixel glow as the live action bar.",
+                "The Warlock class bar adds a Soul Link button and status alerts.",
+                "Added a Bandage button to the Consumables bar, enabled by default.",
+                "Added an optional Drink button to the Consumables bar. Right-click it to eat and drink.",
+                "Fixed an empty Trinkets & Gear bar still taking up layout space.",
+                "Fixed the consumables flyout being covered by other action bar elements.",
+                "Standardized the owned quantity label in item and class tool tooltips.",
+                "The Flare sidebar toggle is locked in combat.",
+            },
+        },
+    },
+-- YUI-Notes-Record: yactionbar-121|mainline|5ba99ef3e00b542ac10b2a13f622e627ea0cc48c8026cd71ec6f73f89dbafe93
+    {
+        version = "yactionbar-121",
+        date = "2026-12-01",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "战斗中锁定设置侧栏的 Flare 开关。",
+                "更新共享组件，改善与新版 YUI 和 Halo 的共存兼容性。",
+            },
+            enUS = {
+                "The Flare sidebar toggle is locked in combat.",
+                "Updated shared components for compatibility with the new YUI and Halo releases.",
+            },
+        },
+    },
 -- YUI-Notes-Record: yactionbar-120|mainline|c1396550c02188ca3b9e76e0862bed632d301abb0fe7c8155afdb8b0b3e5770a
     {
         version = "yactionbar-120",
@@ -240,27 +288,6 @@ CL:Register("yactionbar", {
             enUS = {
                 "Improved action bar performance by reducing redundant work when switching forms.",
                 "Fixed action bar configuration imports potentially failing on the first attempt.",
-            },
-        },
-    },
--- YUI-Notes-Record: yactionbar-111|mainline|b7f045ca829f030ce3cf6351a2d9168056248882d312a8a74a94eb149b37a3c5
--- YUI-Notes-Record: yactionbar-111|forever|0f3b2f1a20a833f6984860c6fcbc968a0f588661259155b272c0eba5f99e0b0d
-    {
-        version = "yactionbar-111",
-        date = "2026-10-31",
-        clients = { "Retail", "Forever" },
-        content = {
-            zhCN = {
-                "新增统一图标皮肤选择，支持菱形、棱光、墨影及 Masque 外观。",
-                "完善异形按钮的冷却、发光与自动施法效果，修复宏名显示层级。",
-                "修复宠物技能冷却结束后的变灰残留及自动施法状态显示。",
-                "同步共享核心，保持与新版 YUI 系列插件的兼容。",
-            },
-            enUS = {
-                "Added unified icon skin selection with Diamond, Contour, Shade, and Masque appearances.",
-                "Improved cooldown, glow, and autocast effects for shaped buttons; fixed macro name layering.",
-                "Fixed lingering desaturation after pet ability cooldowns and incorrect autocast status displays.",
-                "Updated the shared core for compatibility with newer YUI addons.",
             },
         },
     },

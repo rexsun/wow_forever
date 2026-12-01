@@ -118,6 +118,7 @@ YUI.Locale:Register("Core", "koKR", {
     ["common.switch.on"] = "켜",
     ["common.switch.off"] = "꺼",
     ["common.enable"] = "활성화",
+    ["common.owned"] = "보유",
     ["cpu_scene.phase.waiting"] = "세계 입국을 기다립니다",
     ["cpu_scene.phase.sampling"] = "관련 기사",
     ["cpu_scene.phase.ADDON_LOADED"] = "로딩 addons",

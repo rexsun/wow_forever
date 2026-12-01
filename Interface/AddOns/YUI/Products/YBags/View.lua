@@ -308,7 +308,10 @@ function V:NewWindow(id,title)
     w.currencyButtons={}
     root:SetScript("OnHide",function()
         if w.id=="player" or w.liveBank then B.BankView:ClearPresetPreview() end
-        if w.id=="player" then self:HideHelp(w) end
+        if w.id=="player" then
+            if B.active and SOUNDKIT then YUI.API.Sound.PlayKit(SOUNDKIT.IG_BACKPACK_CLOSE) end
+            self:HideHelp(w)
+        end
         if w.combatLoot then self:HideCombatLoot(w);w.combatLoot.revision=nil end
         if w.capacityEquipmentChanged then
             YUI.Event:OffOwner(w.capacity)
@@ -363,6 +366,7 @@ function V:NewWindow(id,title)
         if w.liveBank=="guild" then self:RefreshGuildBagRoute() end
     end)
     root:SetScript("OnShow",function()
+        if w.id=="player" and B.active and SOUNDKIT then YUI.API.Sound.PlayKit(SOUNDKIT.IG_BACKPACK_OPEN) end
         if w.sortSpaceLabel and B.SortSpaceVisibility then B:SortSpaceVisibility(true) end
         if w.capacityEquipmentChanged then
             w.capacitySockets=nil

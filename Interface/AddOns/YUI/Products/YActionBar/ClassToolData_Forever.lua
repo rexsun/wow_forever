@@ -27,6 +27,8 @@ Data.catalog.totems = {
 }
 Data.catalog.warlockTools = {
     demon = { mode = "cast", pet = true, counter = 6265, families = { {688},{697},{712},{691},{713} } },
+    -- Forever 1.60.1.71139: 19028 casts on the demon; 25228 applies the link.
+    soulLink = { families = { {19028} }, soulLinkAura = 25228 },
     healthstone = { stone = true, families = { Family(6201,6202,5699,11729,11730) },
         items = {5512,19004,19005,5511,19006,19007,5509,19008,19009,5510,19010,19011,9421,19012,19013} },
     soulstone = { stone = true, friend = true, binding = true, boundAuras = {20707,20762,20763,20764,20765}, families = { Family(693,20752,20755,20756,20757) },
@@ -165,7 +167,7 @@ Data.preview = {
     aspects = { aspect1=13163,aspect2=13165,aspect3=5118,aspect4=13161,aspect5=13159,aspect6=20043,
         aspect7=415423,aspect8=469145,trueshotAura=TRUESHOT_AURA[1],pet=883 },
     totems = { summon=66842,earth=8071,fire=3599,water=5394,air=8512,recall=36936,imbue=8232,shield=324 },
-    warlockTools = { demon=688,healthstone=6201,soulstone=693,firestone=6366,spellstone=2362,armor=706,ritual=698 },
+    warlockTools = { demon=688,soulLink=19028,healthstone=6201,soulstone=693,firestone=6366,spellstone=2362,armor=706,ritual=698 },
     rogueTools = { mainhand=8679,mainhandStone=2828,offhand=2823,offhandStone=2828 }, priestTools={fortitude=1243,spirit=14752,shadow=976,innerfire=588},
     paladinBlessings={manage=25898,MAGE=25894,HUNTER=25782,SHAMAN=25894,WARLOCK=25894,ROGUE=25782,PRIEST=25894,PALADIN=25898,DRUID=25898,WARRIOR=25782},
     paladinTools={blessing=19740,teamBlessing=25898,righteous=25780,seal=20154},druidTools={mark=1126,thorns=467},warriorTools={battle=6673},

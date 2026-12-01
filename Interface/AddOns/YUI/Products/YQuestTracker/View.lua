@@ -2,7 +2,9 @@ local YUI = _G.YUI
 local P = YUI and YUI.YQuestTracker
 if not P then return end
 
-local View = { rows = {}, rowsByQuestID = {}, groups = {}, popupRows = {}, docks = {}, slots = {}, timers = {}, atlases = {} }
+local View = { rows = {}, rowsByQuestID = {}, groups = {}, popupRows = {}, extraRows = {},
+    docks = {}, slots = {}, timers = {}, atlases = {} }
+local EMPTY = {}
 P.View = View
 local GUI = YUI.GUI2
 local Style = GUI.FontStyle
@@ -33,6 +35,7 @@ local ITEM_TOOLTIP_SIDE_SPACE = 220
 local NAV_ATLAS_SIZE, MIN_TITLE_HEIGHT, NAV_WIDTH, NAV_GAP = 30, 24, 32, 2
 local ROW_MORE_WIDTH = 17
 local SUBGROUP_INDENT = 14
+local SUBGROUP_FONT_OFFSET = -2
 local QUEST_BADGE_SIZE, QUEST_BADGE_SPACING = 13, 15
 local TEXT_INSET = NAV_WIDTH + NAV_GAP
 local ITEM = P.ItemAppearance
@@ -41,6 +44,17 @@ local ANCHOR_HEIGHT = 26
 local function T(key, fallback) return P:T(key, fallback) end
 local function SetColor(region, color)
     region:SetTextColor(color[1], color[2], color[3], color[4] or 1)
+end
+
+local function SetClockLabel(clock, text, color)
+    if clock.questClockText ~= text then
+        clock.questClockText = text
+        clock:SetText(text)
+    end
+    if clock.questClockColor ~= color then
+        clock.questClockColor = color
+        SetColor(clock, color)
+    end
 end
 
 local function HasAtlas(atlas)
@@ -151,17 +165,28 @@ local function AddQuestTooltipSummary(tooltip, questID)
     end
 end
 
+local function FormatTooltipNPCs(entries, green, gray)
+    local labels = {}
+    for index, entry in ipairs(entries) do
+        local label = green .. entry.name .. "|r"
+        if entry.region then label = label .. " " .. gray .. entry.region .. "|r" end
+        labels[index] = label
+    end
+    return table.concat(labels, ", ")
+end
+
 local function AddQuestTooltipNPCs(tooltip, questID)
     local starter, finisher = P.Data:ReadQuestNPCs(questID)
     if not starter and not finisher then return false end
     local color = FACTION_GREEN_COLOR
     local green = color and color:GenerateHexColorMarkup() or "|cff2cb026"
+    local gray = GRAY_FONT_COLOR and GRAY_FONT_COLOR:GenerateHexColorMarkup() or "|cff808080"
     tooltip:AddLine(" ")
     if starter then
-        tooltip:AddLine(T("tooltip.questStarter") .. "  " .. green .. starter .. "|r", 1, 1, 1, true)
+        tooltip:AddLine(T("tooltip.questStarter") .. "  " .. FormatTooltipNPCs(starter, green, gray), 1, 1, 1, true)
     end
     if finisher then
-        tooltip:AddLine(T("tooltip.questFinisher") .. "  " .. green .. finisher .. "|r", 1, 1, 1, true)
+        tooltip:AddLine(T("tooltip.questFinisher") .. "  " .. FormatTooltipNPCs(finisher, green, gray), 1, 1, 1, true)
     end
     return true
 end
@@ -229,7 +254,7 @@ local function Tooltip(button, anchorType)
     end
     local text = button.tip
     if not text then return end
-    if button.tipLabel and Security.SafeBoolean(button.tipLabel:IsTruncated()) ~= true then
+    if button.tipLabel and not button.tipDetail and Security.SafeBoolean(button.tipLabel:IsTruncated()) ~= true then
         if GameTooltip:IsOwned(button) then GameTooltip:Hide() end
         return
     end
@@ -367,7 +392,8 @@ function View:UpdateScrollbar()
 end
 
 local function Enter(button)
-    SetRowActionsOwner(button.questRow and button or nil)
+    local row = button.questRow
+    SetRowActionsOwner(row and row.more and button or nil)
     if button.titleHighlight and not (button == View.header and View.dragPoint) then
         button.titleHighlight:Show()
     end
@@ -487,7 +513,6 @@ end
 
 function View:ManualScrollTo(value)
     local motion = self:StopScrollAnimation()
-    self.hoverOrigin = nil
     local moved = self:ScrollTo(value)
     if motion and not moved then
         if self.config.itemLayout == "row" then self:SyncItems() end
@@ -500,7 +525,6 @@ local function ApplyAnimatedScroll(value) View:ScrollTo(value, true) end
 local function FinishAnimatedScroll(_, _, finished)
     if not finished then return end
     View.scrollAnimation = nil
-    if not View.itemHoverAnchor then View.hoverOrigin = nil end
     if View.config.itemLayout == "row" then View:SyncItems() end
     View:UpdateScrollbar()
     P:ResumeClock()
@@ -811,21 +835,15 @@ end
 
 function View:ScrollToTop()
     ResetItemHighlight(self)
-    self.hoverOrigin = nil
     if self.scrollAnimation or self.scroll:GetVerticalScroll() ~= 0 then self:AnimateScrollTo(0) end
 end
 
-function View:ClearItemHover(owner, animate)
-    if owner and owner ~= self.itemHoverAnchor and owner ~= self.itemHoverOwner then return end
+function View:ClearItemHover(owner, keepScrolling)
+    local anchor = self.itemHoverAnchor
+    if owner and owner ~= anchor and owner ~= self.itemHoverOwner then return end
     ResetItemHighlight(self)
-    local target = self.hoverOrigin
-    if owner and not target then return end
-    if target and animate and not self.rendering and self.frame:IsVisible() then
-        self:AnimateScrollTo(target)
-    else
+    if not owner or (not keepScrolling and anchor and anchor.previewScroll) then
         self:StopScrollAnimation()
-        self.hoverOrigin = nil
-        if target then self:ScrollTo(target, true) end
     end
 end
 
@@ -843,7 +861,6 @@ function View:HighlightItem(anchor, owner)
         if anchor.previewScroll and self.range > 0 then
             local offset, height = self.scroll:GetVerticalScroll(), self.scroll:GetHeight()
             if row.titleTop < offset or row.titleBottom > offset + height then
-                self.hoverOrigin = self.hoverOrigin or offset
                 self:AnimateScrollTo(row.titleTop - min(20, height / 4))
             end
         end
@@ -1052,9 +1069,9 @@ local function RenderObjectives(row, objectives, y, width, indent, config, timer
             line.check:SetSize(checkSize, checkSize)
             line.check:SetPoint("TOPLEFT", 0, -floor(max(0, size - 10) / 2))
         end
-        line.marker:SetShown(not done)
+        line.marker:SetShown(not done and not objective.heading)
         line.check:SetShown(done == true)
-        if timers and objective.expiresAt then
+        if timers and objective.expiresAt and not (objective.finished or objective.failed) then
             line.expiresAt = objective.expiresAt
             if not line.clock then
                 line.clock = Text(line)
@@ -1069,7 +1086,7 @@ local function RenderObjectives(row, objectives, y, width, indent, config, timer
         elseif line.clock then
             line.clock:Hide()
         end
-        line.tip = text
+        line.tip, line.tipDetail = text, objective.detail
         line:ClearAllPoints()
         y = y + config.objectiveGap
         line:SetPoint("TOPLEFT", indent, -y)
@@ -1080,6 +1097,45 @@ local function RenderObjectives(row, objectives, y, width, indent, config, timer
     end
     for index = count + 1, #row.objectives do row.objectives[index]:Hide() end
     return y
+end
+
+local function AddScenarioIcons(rows, entries, heading)
+    if not entries then return end
+    rows[#rows + 1] = { text = heading, heading = true }
+    for _, entry in ipairs(entries) do
+        local text = entry.name or heading
+        if entry.icon then text = ("|T%d:0:0:0:0|t %s"):format(entry.icon, text) end
+        rows[#rows + 1] = { text = text, detail = entry.description }
+    end
+end
+
+local function ScenarioObjectives(scenario)
+    local timer, bonus, spells, traits = scenario.timer, scenario.bonusSteps, scenario.spells, scenario.traits
+    if not (timer or bonus or spells or traits) then return scenario.objectives end
+
+    local rows = {}
+    if timer then
+        local challenge = timer.kind == "challenge"
+        local label = T(challenge and "scenario.challengeTimer" or "scenario.provingTimer")
+        if timer.level then label = T("scenario.challengeLevel"):format(timer.level) end
+        if timer.wave and timer.wave > 0 then label = label .. " · " .. T("scenario.wave"):format(timer.wave) end
+        rows[#rows + 1] = { text = label, heading = true, expiresAt = timer.expiresAt }
+        if timer.deathCount then
+            local detail = timer.timeLost and T("scenario.deathTime"):format(floor(timer.timeLost))
+            rows[#rows + 1] = { text = T("scenario.deaths"):format(timer.deathCount), detail = detail }
+        end
+        if timer.score then rows[#rows + 1] = { text = T("scenario.score"):format(timer.score) } end
+        AddScenarioIcons(rows, timer.affixes, T("scenario.affixes"))
+    end
+    for _, objective in ipairs(scenario.objectives or EMPTY) do rows[#rows + 1] = objective end
+    for _, step in ipairs(bonus or EMPTY) do
+        rows[#rows + 1] = { text = step.title or T("scenario.bonus"), heading = true,
+            finished = step.complete, failed = step.failed }
+        for _, objective in ipairs(step.objectives) do rows[#rows + 1] = objective end
+    end
+    AddScenarioIcons(rows, spells, T("scenario.spells"))
+    AddScenarioIcons(rows, traits, T("scenario.traits"))
+    return rows
 end
 
 local function ClickQuestPopup(button, click)
@@ -1127,7 +1183,10 @@ end
 function View:RenderScenario(scenario, y, width)
     local block = self.scenarioBlock
     if not scenario then
-        if block then block:Hide() end
+        if block then
+            block.scenario, block.displayObjectives = nil, nil
+            block:Hide()
+        end
         return y
     end
     if not block then
@@ -1150,7 +1209,10 @@ function View:RenderScenario(scenario, y, width)
     local stageSize = SetFont(block.stage, config, "title", nil, scenario.failed and RED or scenario.complete and READY or GOLD)
     local height = SetLabel(block.title, heading, width - 4, config.wrapTitles, titleSize) + 3
     height = height + SetLabel(block.stage, stage, width - 4, config.wrapTitles, stageSize)
-    height = RenderObjectives(block, scenario.objectives, height, width, SUBGROUP_INDENT, config, self.timers)
+    if block.scenario ~= scenario then
+        block.scenario, block.displayObjectives = scenario, ScenarioObjectives(scenario)
+    end
+    height = RenderObjectives(block, block.displayObjectives, height, width, SUBGROUP_INDENT, config, self.timers)
     if y > 0 then y = y + 5 end
     block:ClearAllPoints()
     block:SetPoint("TOPLEFT", 0, -y)
@@ -1219,7 +1281,7 @@ function View:RenderRow(quest, y, width, indent)
     row:ClearAllPoints()
     row:SetPoint("TOPLEFT", self.content, "TOPLEFT", indent, -y)
     row:SetWidth(width)
-    row.questID, row.expiresAt = quest.id, quest.expiresAt
+    row.questID, row.expiresAt = quest.id, not quest.failed and quest.expiresAt or nil
     self.rowsByQuestID[quest.id] = row
     row.itemHighlight:SetShown(self.itemHoverQuestID == quest.id)
     local itemID = quest.item and (quest.item.id or -quest.id)
@@ -1245,14 +1307,13 @@ function View:RenderRow(quest, y, width, indent)
     end
 
     local title = P.Model.QuestTitle(quest)
-    local color = quest.failed and RED or GOLD
     local titleSize = SetFont(row.label, config, "title")
     local titleBandHeight = max(MIN_TITLE_HEIGHT, titleSize + 4)
     row.nav:SetSize(NAV_WIDTH, titleBandHeight)
     local showEliteBadge = config.showQuestTypeIcons and quest.elite == true and HasAtlas(P.QuestTypeAtlas.elite)
     local showDungeonBadge = config.showQuestTypeIcons and quest.dungeon == true and HasAtlas(P.QuestTypeAtlas.dungeon)
     local showCheck = quest.ready and config.completionMark
-    local showClock = not quest.ready and (quest.expiresAt ~= nil or quest.failed)
+    local showClock = row.expiresAt ~= nil or quest.failed
     local eliteSpace = showEliteBadge and QUEST_BADGE_SPACING or 0
     local badgeSpace = eliteSpace + (showDungeonBadge and QUEST_BADGE_SPACING or 0)
     local metadata = badgeSpace + (showCheck and 13 or 0)
@@ -1297,9 +1358,8 @@ function View:RenderRow(quest, y, width, indent)
         row.clock:SetWidth(inlineClock and 50 or max(25, width - clockX - 14))
         row.clock:SetWordWrap(false)
         row.clock:Show()
-        SetColor(row.clock, color)
-        if quest.failed then row.clock:SetText(T("state.failed", "Failed")) end
-        if quest.expiresAt then self.timers[#self.timers + 1] = row end
+        if quest.failed then SetClockLabel(row.clock, T("state.failed", "Failed"), RED) end
+        if row.expiresAt then self.timers[#self.timers + 1] = row end
         if not inlineClock then height = height + 13 end
     else
         row.clock:Hide()
@@ -1319,7 +1379,7 @@ function View:RenderGroup(group, y, indent, width, closed, color)
     if not button then button = GroupButton(self.content); self.groups[self.groupCount] = button end
     if button.groupKey ~= group.key then EndTooltip(button) end
     local current = group.key == "current"
-    local size = SetFont(button.label, self.config, "section", current and 2 or indent > 0 and -2 or 0, color)
+    local size = SetFont(button.label, self.config, "section", current and 2 or indent > 0 and SUBGROUP_FONT_OFFSET or 0, color)
     local title = group.label or ""
     if closed then title = ("%s (%d)"):format(title, group.count) end
     button.label:SetText(title)
@@ -1338,6 +1398,70 @@ function View:RenderGroup(group, y, indent, width, closed, color)
         SetTooltipText(button, group.label, detail)
     end
     return y + size + 4
+end
+
+local function OpenExtraRow(button, click)
+    local entry = button.entry
+    if not entry or not entry.recipeID then return end
+    if click == "LeftButton" then
+        P.Recipes:Click(entry)
+    elseif click == "RightButton" then
+        P.Actions:OpenRecipeMenu(button, entry)
+    end
+end
+
+local function ReleaseExtraRow(row)
+    P.Actions:ReleaseRow(row)
+    row.title.entry = nil
+    ClearButtonFeedback(row.title)
+    for _, line in ipairs(row.objectives) do EndTooltip(line) end
+end
+
+function View:RenderExtraSection(key, title, entries, y, width, state)
+    if not entries or #entries == 0 then return y end
+    if y > 0 then y = y + 5 end
+    local groupKey = "extra:" .. key
+    local closed = state.closed[groupKey] == true
+    y = self:RenderGroup({ key = groupKey, label = title, count = #entries },
+        y, 0, width, closed, P:GetSectionColor("current", self.config))
+    if closed then return y end
+
+    local config = self.config
+    local rowIndent, fontRole, fontOffset = 0, "title", 0
+    if key == "recipes" then
+        rowIndent, fontRole, fontOffset = SUBGROUP_INDENT, "section", SUBGROUP_FONT_OFFSET
+    end
+    local rowWidth = width - rowIndent
+    for _, entry in ipairs(entries) do
+        self.extraCount = self.extraCount + 1
+        local row = self.extraRows[self.extraCount]
+        if not row then
+            row = GUI:CreateFrame(self.content)
+            row.title, row.objectives = Button(row, OpenExtraRow), {}
+            row.title.label = Text(row.title)
+            row.title.tipLabel = row.title.label
+            row.title:SetPoint("TOPLEFT", 2, 0)
+            row.title.label:SetPoint("TOPLEFT")
+            self.extraRows[self.extraCount] = row
+        end
+        if row.sectionKey ~= groupKey or row.entryKey ~= entry.key then
+            ReleaseExtraRow(row)
+        end
+        row.sectionKey, row.entryKey = groupKey, entry.key
+        row.title.entry, row.title.questRow = entry, row
+        row.title:SetMouseClickEnabled(entry.recipeID ~= nil)
+        SetTooltipText(row.title, entry.title)
+        local size = SetFont(row.title.label, config, fontRole, fontOffset, GOLD)
+        local height = SetLabel(row.title.label, entry.title, rowWidth - 4, config.wrapTitles, size)
+        row.title:SetSize(rowWidth - 4, height + 1)
+        height = RenderObjectives(row, entry.objectives, height + 1, rowWidth, SUBGROUP_INDENT, config, self.timers)
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", self.content, "TOPLEFT", rowIndent, -y)
+        row:SetSize(rowWidth, height)
+        row:Show()
+        y = y + height + config.questGap
+    end
+    return y
 end
 
 function View:RenderDocks(items, size, width, mode, side, listHeight, railLimit)
@@ -1382,7 +1506,6 @@ function View:RenderDocks(items, size, width, mode, side, listHeight, railLimit)
     return stripHeight, sideMode and railHeight + shadowInset or 0
 end
 
-local EMPTY = {}
 local function SetHeaderFonts(view, config, offset)
     local size = SetFont(view.heading, config, "heading", offset)
     SetFont(view.count, config, "heading", offset, WHITE)
@@ -1587,7 +1710,7 @@ function View:LayoutProgress(plan, snapshot, config, collapsed, fresh)
 end
 
 function View:Render(plan, snapshot, config, state, fresh)
-    local collapsed = state.collapsed == true
+    local collapsed = plan.collapsed
     if collapsed then self:ClearItemHover() end
     if fresh or self.snapshot ~= snapshot then self.groupXP = nil end
     self.config, self.snapshot = config, snapshot
@@ -1599,7 +1722,7 @@ function View:Render(plan, snapshot, config, state, fresh)
             self.fontPaths[role] = style.font and Style.FontPath(style.font, self.baseFont) or self.baseFont
         end
     end
-    self.rowCount, self.groupCount = 0, 0
+    self.rowCount, self.groupCount, self.extraCount = 0, 0, 0
     for id in pairs(self.rowsByQuestID) do self.rowsByQuestID[id] = nil end
     self.slotPool = self.slotPool or {}
     self.seenInline = self.seenInline or {}
@@ -1649,8 +1772,20 @@ function View:Render(plan, snapshot, config, state, fresh)
             local colorKey = group.isCurrentDungeon and "current" or group.colorKey or group.key
             LayoutGroup(group, 0, 0, P:GetSectionColor(colorKey, config))
         end
+        y = self:RenderExtraSection("recipes", _G.PROFESSIONS_TRACKER_HEADER_PROFESSION or T("section.professions"),
+            P.recipeRows, y, bodyWidth, state)
+        for _, section in ipairs(P.extraSections or EMPTY) do
+            y = self:RenderExtraSection(section.key, section.title, section.rows, y, bodyWidth, state)
+        end
     end
     for i = self.rowCount + 1, #self.rows do self.rows[i]:Hide() end
+    for i = self.extraCount + 1, #self.extraRows do
+        local row = self.extraRows[i]
+        if row:IsShown() then
+            ReleaseExtraRow(row)
+            row:Hide()
+        end
+    end
     for i = self.groupCount + 1, #self.groups do
         local button = self.groups[i]
         button.xpGroup = nil
@@ -1727,11 +1862,10 @@ function View:RefreshClock(now)
         if row:IsVisible() then
             local remaining = ceil(row.expiresAt - now)
             if remaining <= 0 then
-                row.clock:SetText(T("state.expired", "Time expired"))
-                SetColor(row.clock, RED)
+                local label = row.questID and T("state.expired", "Time expired") or T("state.timerExpired", "Expired")
+                SetClockLabel(row.clock, label, RED)
             else
-                row.clock:SetText(("%d:%02d"):format(floor(remaining / 60), remaining % 60))
-                SetColor(row.clock, GOLD)
+                SetClockLabel(row.clock, ("%d:%02d"):format(floor(remaining / 60), remaining % 60), GOLD)
                 if bottom and top and row:GetTop() and row:GetBottom() and row:GetTop() >= bottom and row:GetBottom() <= top then
                     active = true
                 end
@@ -1739,6 +1873,10 @@ function View:RefreshClock(now)
         end
     end
     return active
+end
+
+function View:SetShown(shown)
+    self.frame:SetShown(shown)
 end
 
 function View:GetFrame() return self.anchor end
@@ -1762,7 +1900,14 @@ function View:Stop()
         button.popup = nil
         button:Hide()
     end
-    if self.scenarioBlock then self.scenarioBlock:Hide() end
+    if self.scenarioBlock then
+        self.scenarioBlock.scenario, self.scenarioBlock.displayObjectives = nil, nil
+        self.scenarioBlock:Hide()
+    end
+    for _, row in ipairs(self.extraRows) do
+        ReleaseExtraRow(row)
+        row:Hide()
+    end
     if self.questTooltipOwner then EndTooltip(self.questTooltipOwner) end
     if self.groupTooltipOwner then EndTooltip(self.groupTooltipOwner) end
     self.groupXP = nil

@@ -123,6 +123,8 @@ CooldownViewer.auraIdentityByUnit = CooldownViewer.auraIdentityByUnit or {
 CooldownViewer.auraRefreshViewerHooks =
     CooldownViewer.auraRefreshViewerHooks
     or setmetatable({}, { __mode = "k" })
+CooldownViewer.auraViewerVisibility = CooldownViewer.auraViewerVisibility
+    or setmetatable({}, { __mode = "k" })
 CooldownViewer.auraRefreshStats = CooldownViewer.auraRefreshStats or {
     frameSignals = 0,
     frameSignalsCoalesced = 0,
@@ -137,6 +139,7 @@ CooldownViewer.auraRefreshStats = CooldownViewer.auraRefreshStats or {
 
 CooldownViewer.runtimeFrames = CooldownViewer.runtimeFrames or {}
 CooldownViewer.auraStackSources = CooldownViewer.auraStackSources or {}
+CooldownViewer.exactPlayerAuraSources = CooldownViewer.exactPlayerAuraSources or {}
 CooldownViewer.auraStackSourceSpecTag =
     CooldownViewer.auraStackSourceSpecTag or nil
 CooldownViewer.auraStackSourcesReady =
@@ -780,6 +783,17 @@ local AURA_ACQUIRE_CALLBACKS = {
     trackedBar = OnTrackedBarFrameAcquired,
 }
 
+local function OnAuraViewerVisibilityUpdated(viewer)
+    if not CooldownViewer.auraRefreshNotificationsEnabled then return end
+    local ok, value = SafeMethod(viewer, "IsShown")
+    local shown = ok and SafeBoolean(value) == true
+    if CooldownViewer.auraViewerVisibility[viewer] == shown then return end
+    CooldownViewer.auraViewerVisibility[viewer] = shown
+    if YUI.Event and YUI.Event.Emit then
+        YUI.Event:Emit(CooldownViewer.AURA_REFRESH_EVENT)
+    end
+end
+
 function CooldownViewer:ObserveAuraViewer(category, viewer)
     if not viewer then return false end
     local observed = false
@@ -789,9 +803,30 @@ function CooldownViewer:ObserveAuraViewer(category, viewer)
             for frame in pool:EnumerateActive() do
                 observed = self:ObserveAuraFrame(category, frame, viewer)
                     or observed
+                local cooldownID = GetFrameCooldownID(frame)
+                if cooldownID then
+                    self.runtimeFrames[category][cooldownID] = frame
+                    if not self.auraRefreshFrames[frame] then
+                        self.auraRefreshFrames[frame] = {
+                            cooldownID = cooldownID,
+                            identity = GetAuraIdentity(category, cooldownID),
+                            revision = 0,
+                        }
+                    end
+                end
             end
         end)
         if not ok then observed = false end
+    end
+
+    if self.auraViewerVisibility[viewer] == nil then
+        local hook = _G.hooksecurefunc
+        local methodOK, method = pcall(ReadMember, viewer, "UpdateShownState")
+        if type(hook) == "function" and methodOK and type(method) == "function"
+            and pcall(hook, viewer, "UpdateShownState", OnAuraViewerVisibilityUpdated) then
+            local ok, value = SafeMethod(viewer, "IsShown")
+            self.auraViewerVisibility[viewer] = ok and SafeBoolean(value) == true
+        end
     end
 
     if self.auraRefreshViewerHooks[viewer] ~= category then
@@ -845,14 +880,15 @@ end
 
 function CooldownViewer:OnAuraRefreshAddonLoaded(_, addonName)
     if addonName ~= "Blizzard_CooldownViewer" then return end
-    local installed = self:InstallAuraRefreshHooks()
-    if installed and self.auraRefreshNotificationsEnabled == true
+    self:InstallAuraRefreshHooks()
+    if self.auraRefreshNotificationsEnabled == true
         and YUI.Event and YUI.Event.Emit then
         YUI.Event:Emit(self.AURA_REFRESH_EVENT)
     end
 end
 
 function CooldownViewer:SetAuraRefreshNotificationsEnabled(enabled)
+    local wasEnabled = self.auraRefreshNotificationsEnabled
     self.auraRefreshNotificationsEnabled = enabled == true
     if not self.auraRefreshNotificationsEnabled then
         if self.auraRefreshTimer and self.auraRefreshTimer.Cancel then
@@ -894,6 +930,9 @@ function CooldownViewer:SetAuraRefreshNotificationsEnabled(enabled)
         )
     end
     local installed, code = self:InstallAuraRefreshHooks()
+    if not wasEnabled and YUI.Event and YUI.Event.Emit then
+        YUI.Event:Emit(self.AURA_REFRESH_EVENT)
+    end
     if installed then return true end
     if not self.auraRefreshLoadListener and YUI.Event and YUI.Event.On then
         self.auraRefreshLoadListener = YUI.Event:On(
@@ -977,6 +1016,51 @@ function CooldownViewer:GetRuntimeFrame(category, cooldownID)
     if frame and cache then cache[cooldownID] = frame end
     if frame then self:ObserveAuraFrame(category, frame) end
     return frame
+end
+
+local function TracksAuraSpell(info, spellID)
+    if SafePositiveInteger(info.spellID) == spellID
+        or SafePositiveInteger(info.overrideSpellID) == spellID
+        or SafePositiveInteger(info.overrideTooltipSpellID) == spellID then return true end
+    local linked = SafeTable(info.linkedSpellIDs)
+    for index = 1, linked and #linked or 0 do
+        if SafePositiveInteger(linked[index]) == spellID then return true end
+    end
+    return false
+end
+
+-- Only a live, identified Blizzard slot can confirm absence. The client
+-- permits comparison with nil for an opaque instance identifier.
+function CooldownViewer:ReadTrackedPlayerAuraPresence(category, cooldownID, exactSpellID)
+    cooldownID = SafePositiveInteger(cooldownID)
+    if self.auraRefreshNotificationsEnabled ~= true
+        or not cooldownID
+        or (category ~= "trackedBuff" and category ~= "trackedBar") then return nil end
+    local viewer = _G[RUNTIME_VIEWERS[category]]
+    local frame = self.runtimeFrames[category][cooldownID]
+    if not viewer or not frame or self.auraObservedViewers[frame] ~= viewer
+        or GetFrameCooldownID(frame) ~= cooldownID then return nil end
+    local shownOK, shown = SafeMethod(viewer, "IsShown")
+    if not shownOK or SafeBoolean(shown) ~= true then return nil end
+
+    if exactSpellID then
+        local infoOK, info = SafeMethod(frame, "GetCooldownInfo")
+        if not infoOK or not SafeTable(info) then return nil end
+        local matchesOK, matches = pcall(TracksAuraSpell, info, exactSpellID)
+        if not matchesOK or not matches then return nil end
+    end
+    local instanceOK, instance = SafeMethod(frame, "GetAuraSpellInstanceID")
+    if not instanceOK then return nil end
+    if instance == nil then
+        local totemOK, totem = SafeMethod(frame, "GetTotemData")
+        if totemOK and totem ~= nil then return nil end
+        return false
+    end
+    local unitOK, unit = SafeMethod(frame, "GetAuraDataUnit")
+    if not unitOK or SafeString(unit) ~= "player" then return nil end
+    if not exactSpellID then return true end
+    local spellOK, auraSpellID = SafeMethod(frame, "GetAuraSpellID")
+    if spellOK and SafePositiveInteger(auraSpellID) == exactSpellID then return true end
 end
 
 local function PreserveOrHideAuraState(
@@ -2198,9 +2282,23 @@ local function IndexAuraSpell(target, spellID, source)
     if spellID and target[spellID] == nil then target[spellID] = source end
 end
 
+local function IndexPlayerAuraPresence(target, spellID, source)
+    spellID = SafePositiveInteger(spellID)
+    if not spellID then return end
+    local previous = target[spellID]
+    if previous == nil then
+        target[spellID] = source
+    elseif previous and previous.cooldownID ~= source.cooldownID then
+        target[spellID] = false
+    end
+end
+
 function CooldownViewer:InvalidateAuraStackSources()
     for spellID in pairs(self.auraStackSources) do
         self.auraStackSources[spellID] = nil
+    end
+    for spellID in pairs(self.exactPlayerAuraSources) do
+        self.exactPlayerAuraSources[spellID] = nil
     end
     self.auraStackSourceSpecTag = nil
     self.auraStackSourcesReady = false
@@ -2236,6 +2334,18 @@ function CooldownViewer:PrimeAuraStackSources(entries, specTag)
                     source
                 )
             end
+            if entry.selfAura == true and entry.hasAura == true
+                and entry.isKnown ~= false and entry.nativeVisible ~= false
+                and entry.equipSlot == nil
+                and (entry.category == "trackedBuff" or entry.category == "trackedBar") then
+                local target = self.exactPlayerAuraSources
+                IndexPlayerAuraPresence(target, entry.spellID, source)
+                IndexPlayerAuraPresence(target, entry.overrideSpellID, source)
+                IndexPlayerAuraPresence(target, entry.overrideTooltipSpellID, source)
+                for linkedIndex = 1, type(linked) == "table" and #linked or 0 do
+                    IndexPlayerAuraPresence(target, linked[linkedIndex], source)
+                end
+            end
         end
     end
     self.auraStackSourceSpecTag = specTag or self:GetCurrentSpecTag()
@@ -2260,6 +2370,13 @@ function CooldownViewer:ResolveAuraStackSource(spellID)
     local source = self.auraStackSources[spellID]
     if not source then return nil, "aura-source-unmapped" end
     return source
+end
+
+function CooldownViewer:ResolveExactTrackedPlayerAuraSource(spellID)
+    spellID = SafePositiveInteger(spellID)
+    if not spellID then return nil end
+    self:ResolveAuraStackSource(spellID)
+    return self.exactPlayerAuraSources[spellID] or nil
 end
 
 local function ReadFrameAuraInstanceID(frame)

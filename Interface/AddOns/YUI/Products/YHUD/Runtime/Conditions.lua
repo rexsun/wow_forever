@@ -69,7 +69,7 @@ function Conditions:Evaluate(
             true
     end
 
-    if kind == "aura" then
+    if kind == "aura" or kind == "simulated-aura" then
         local resolved, present = ResolveAuraState(
             state,
             auraResolved,

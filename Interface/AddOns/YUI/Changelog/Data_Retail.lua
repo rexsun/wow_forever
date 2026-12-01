@@ -1,6 +1,42 @@
 -- Generated from Docs/Products/YUI/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("suite", {
+-- YUI-Notes-Record: v371|mainline|13f3da9283bcd76754323cd34288ae2e5026de9b3b757e213841ee71e7275c7b
+    {
+        version = "v371",
+        date = "2026-12-01",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "目标和焦点距离：现在支持更丝滑的单数字显示模式。",
+                "距离文字新增透明度调节。",
+                "Halo 支持在自身增益缺失时显示监控，可限定战斗或副本。",
+                "Halo 技能图标可仅在冷却中或就绪时显示。",
+                "Halo 自定义冷却图标以红色提示超出射程，蓝色提示资源不足。",
+                "修复 Halo 技能冷却结束后图标仍褪色的问题。",
+                "修复 Halo 冷却结束闪光未按分组设置生效的问题。",
+                "聊天条新增可选的综合和交易频道按钮。",
+                "修复普通密语和战网密语中 Shift+Tab 退出频道的行为。",
+                "恢复随身背包开启和关闭时的音效。",
+                "好友和公会提示窗重新打开时从顶部显示。",
+                "战斗中锁定设置侧栏的模块开关。",
+            },
+            enUS = {
+                "Target and focus distance now support a smoother single-number display mode.",
+                "Distance text opacity is now adjustable.",
+                "Halo can show supported player buff monitors when a buff is missing, with optional combat or instance conditions.",
+                "Halo spell icons can appear only on cooldown or only when ready.",
+                "Halo custom cooldown icons show red for out of range and blue for insufficient resources.",
+                "Fixed Halo spell icons staying faded after cooldown.",
+                "Fixed Halo cooldown completion flashes ignoring group settings.",
+                "Added optional General and Trade buttons to the chat bar.",
+                "Fixed Shift+Tab when leaving character and Battle.net whispers.",
+                "Restored the sounds for opening and closing the backpack.",
+                "Friends and Guild popups start at the top when reopened.",
+                "Settings sidebar module toggles are locked in combat.",
+            },
+        },
+    },
 -- YUI-Notes-Record: v370|mainline|8a1b2dd831c3dc8b97b8fcdaed9a3144a5edfcc16b0015eb7dcccd1c591d1b33
     {
         version = "v370",
@@ -156,24 +192,6 @@ CL:Register("suite", {
             enUS = {
                 "Fixed action bar icons occasionally disappearing or displaying an outdated image.",
                 "Fixed macro names and cooldown displays failing to update when actions change.",
-            },
-        },
-    },
--- YUI-Notes-Record: v358|mainline|e336065ff1ca9f08ce6a9c5464a3b4a594adbbade2e536785e83d272fc14af86
-    {
-        version = "v358",
-        date = "2026-11-13",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "Halo 光环监控支持按可读取的层数匹配发光规则。",
-                "修复 Halo 发光规则取色时选择器意外关闭。",
-                "修复插件助手原生样式的标题装饰被裁剪。",
-            },
-            enUS = {
-                "Halo aura monitors now match glow rules against readable stack counts.",
-                "Fixed Halo's color picker closing unexpectedly while editing glow rules.",
-                "Fixed clipped title decorations in Addon Assistant's native style.",
             },
         },
     },

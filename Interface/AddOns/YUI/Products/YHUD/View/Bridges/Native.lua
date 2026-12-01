@@ -567,9 +567,21 @@ local function IsShown(frame)
     return ok and SafeBoolean(shown) == true
 end
 
+function NativeBridge._MatchesCooldownVisibility(mode, state)
+    if not state then return false end
+    local active = SafeBoolean(state.cooldownVisibilityActive)
+    return active ~= nil and active == (mode == "cooldown")
+end
+
+function NativeBridge._IncludesNativeCooldown(binding)
+    return not binding or not binding.cooldownVisibilityMode
+        or binding.cooldownVisibilityIncluded == true
+end
+
 local function BuildMonitorMap(profile, category, layout)
     local result = {}
     local hasSoundRules = false
+    local cooldownVisibilityByMonitor
     local groups = profile and profile.groups and profile.groups.items
     local view = YHUD.View
     local monitors = view and view.profile == profile
@@ -593,8 +605,14 @@ local function BuildMonitorMap(profile, category, layout)
             and monitor.visibilityMode == "always"
             and category == "trackedBuff"
             and layout == "icons"
+        local mode = monitor and monitor.visibilityMode
+        local canSetCooldownVisibility = (mode == "always" or mode == "cooldown" or mode == "ready")
+            and (category == "essential" or category == "utility")
+            and layout == "icons" and YHUD.CanConfigureCooldownVisibility
+            and YHUD:CanConfigureCooldownVisibility(entry, monitor.view)
         if monitor and monitor.enabled ~= false
-            and (monitor.visibilityMode ~= "always" or persistentAuraOverlay)
+            and monitor.visibilityMode ~= "missing"
+            and (mode ~= "always" or persistentAuraOverlay or canSetCooldownVisibility)
             and group and group.enabled == true
             and group.layout == layout
             and entry
@@ -674,7 +692,9 @@ local function BuildMonitorMap(profile, category, layout)
                 and YHUD.GetIconGroupStyle
                 and YHUD:GetIconGroupStyle(profile, monitor.groupId))
             local cooldownGCD = not groupStyle or groupStyle.cooldownGCD ~= false
-            result[entry.cooldownId] = {
+            local cooldownCompletionTint = gcdEligible and canUseAuraForCooldown == true
+                and skillAuraDisplay == false and entry.charges ~= true
+            local binding = {
                 cooldownId = entry.cooldownId,
                 monitorId = monitorId,
                 groupId = monitor.groupId,
@@ -703,7 +723,8 @@ local function BuildMonitorMap(profile, category, layout)
                 baseSpellId = entry.spellId,
                 overrideSpellId = entry.overrideSpellId,
                 chargeSpellId = chargeSpellId,
-                cooldownCompletionEnabled = hasCooldownRules,
+                cooldownCompletionEnabled = hasCooldownRules or cooldownCompletionTint,
+                cooldownCompletionTint = cooldownCompletionTint,
                 cooldownCompletionCooldownSpellId = spellId,
                 cooldownCompletionChargeSpellId = chargeSpellId,
                 keybindSpellEligible = spellEligible,
@@ -712,9 +733,25 @@ local function BuildMonitorMap(profile, category, layout)
                 itemId = entry.itemId or entry.itemID,
                 itemIds = entry.itemIds,
             }
+            if canSetCooldownVisibility and (mode == "cooldown" or mode == "ready") then
+                binding.cooldownVisibilityMode = mode
+            end
+            result[entry.cooldownId] = binding
         end
     end
-    return result, hasSoundRules
+    for _, binding in pairs(result) do
+        if binding.cooldownVisibilityMode then
+            local model = YHUD.Model
+            local sourceState = binding.sourceKey and model and model:GetState(binding.sourceKey)
+            binding.cooldownVisibilityIncluded = NativeBridge._MatchesCooldownVisibility(
+                binding.cooldownVisibilityMode,
+                sourceState
+            )
+            cooldownVisibilityByMonitor = cooldownVisibilityByMonitor or {}
+            cooldownVisibilityByMonitor[binding.monitorId] = binding
+        end
+    end
+    return result, hasSoundRules, cooldownVisibilityByMonitor
 end
 
 local function GetActiveConfigProfile()
@@ -2587,7 +2624,24 @@ local function GetNativeCompletionDurationObject(binding, mode)
     return nil
 end
 
-local function ApplyNativeCooldownCompletion(binding, mode, active)
+function NativeBridge:_FinishSkillSpellTimer(frame, styleState, binding)
+    if not (binding and binding.cooldownCompletionTint
+        and self.active and not IsNativeEditModeActive() and styleState.nativeIncluded == true
+        and not styleState.restoring and binding.cooldownId == GetCooldownID(frame)
+        and styleState.skillSpellTimerWidget == frame.Cooldown and styleState.skillSpellTimerBinding == binding
+        and styleState.skillSpellTimerEnded ~= true) then return false end
+    styleState.skillSpellTimerEnded = true
+    local display = styleState.skillCooldownDisplay
+    styleState.skillSpellTimerPublicActive = display and display.cooldownStateSecret ~= true
+        and display.cooldownActive == true or nil
+    if binding.inactiveDesaturate ~= true then
+        local ok, desaturated = SafeMethod(frame.Icon, "IsDesaturated")
+        if not ok or SafeBoolean(desaturated) ~= false then SafeMethod(frame.Icon, "SetDesaturated", false) end
+    end
+    return true
+end
+
+local function ApplyNativeCooldownCompletion(binding, mode, active, tintOnly)
     local frames = binding and binding.cooldownCompletionFrames
     if type(frames) ~= "table"
         or binding.cooldownCompletionMode ~= mode then
@@ -2601,7 +2655,10 @@ local function ApplyNativeCooldownCompletion(binding, mode, active)
             or styleState.nativeStyleBinding or styleState.binding)
         if NativeBridge.active and currentBinding == binding
             and styleState.nativeIncluded == true then
-            local state = styleState.nativeGlowCooldownState
+            if mode == "cooldown" and active == false then
+                changed = NativeBridge:_FinishSkillSpellTimer(frame, styleState, binding) or changed
+            end
+            local state = not tintOnly and styleState.nativeGlowCooldownState
             if type(state) == "table" then
                 local wasActive = state.available == true
                     and state.secret ~= true
@@ -2630,6 +2687,17 @@ end
 
 local OnNativeCooldownCompletion
 
+function NativeBridge:_ReleaseCooldownCompletion(binding)
+    local handle = binding.cooldownCompletionHandle
+    if handle then
+        local spell = YUI.API and YUI.API.Spell
+        if spell and spell.ReleaseCooldownCompletion then spell.ReleaseCooldownCompletion(handle) end
+    end
+    binding.cooldownCompletionHandle = nil
+    binding.cooldownCompletionMode = nil
+    binding.cooldownCompletionActive = nil
+end
+
 local function EnsureNativeCooldownCompletionHandle(binding, mode)
     if not (binding and binding.cooldownCompletionEnabled == true
         and (mode == "cooldown" or mode == "charge")) then
@@ -2642,13 +2710,7 @@ local function EnsureNativeCooldownCompletionHandle(binding, mode)
 
     local spell = YUI.API and YUI.API.Spell
     if not (spell and spell.AcquireCooldownCompletion) then return nil end
-    if binding.cooldownCompletionHandle
-        and spell.ReleaseCooldownCompletion then
-        spell.ReleaseCooldownCompletion(binding.cooldownCompletionHandle)
-    end
-    binding.cooldownCompletionHandle = nil
-    binding.cooldownCompletionMode = nil
-    binding.cooldownCompletionActive = nil
+    NativeBridge:_ReleaseCooldownCompletion(binding)
 
     local spellID = mode == "charge"
         and binding.cooldownCompletionChargeSpellId
@@ -2679,7 +2741,12 @@ OnNativeCooldownCompletion = function(
         return
     end
     local durationObject = GetNativeCompletionDurationObject(binding, mode)
-    if durationObject == nil then return end
+    if durationObject == nil then
+        if mode == "cooldown" and binding.cooldownCompletionTint then
+            ApplyNativeCooldownCompletion(binding, mode, false, true)
+        end
+        return
+    end
     local spell = YUI.API and YUI.API.Spell
     local active, resolved = spell.ArmCooldownCompletion(
         handle,
@@ -2693,7 +2760,7 @@ OnNativeCooldownCompletion = function(
     )
 end
 
-ArmNativeCooldownCompletion = function(binding, frame, active, mode)
+ArmNativeCooldownCompletion = function(binding, frame, active, mode, durationObject)
     local handle = EnsureNativeCooldownCompletionHandle(binding, mode)
     if not handle then return false end
     local frames = binding.cooldownCompletionFrames
@@ -2703,7 +2770,7 @@ ArmNativeCooldownCompletion = function(binding, frame, active, mode)
         return false
     end
 
-    local durationObject = GetNativeCompletionDurationObject(binding, mode)
+    durationObject = durationObject or GetNativeCompletionDurationObject(binding, mode)
     if durationObject == nil then return false end
     local spell = YUI.API and YUI.API.Spell
     local armed, resolved = spell.ArmCooldownCompletion(
@@ -2722,19 +2789,37 @@ ArmNativeCooldownCompletion = function(binding, frame, active, mode)
     return true
 end
 
-local function ReleaseCooldownCompletionBindings(state)
-    local spell = YUI.API and YUI.API.Spell
-    for _, binding in pairs(state and state.monitorByCooldown or {}) do
-        local handle = binding and binding.cooldownCompletionHandle
-        if handle and spell and spell.ReleaseCooldownCompletion then
-            spell.ReleaseCooldownCompletion(handle)
+function NativeBridge:_TransferSkillSpellTimers(previous, binding)
+    local frames = previous.cooldownCompletionFrames
+    local nextFrames = binding and binding.cooldownCompletionFrames
+    if not (frames and nextFrames and previous.cooldownCompletionTint and binding.cooldownCompletionTint
+        and previous.monitorId == binding.monitorId
+        and previous.cooldownCompletionCooldownSpellId == binding.cooldownCompletionCooldownSpellId) then
+        return
+    end
+    for frame in pairs(frames) do
+        local state = self.frameStates[frame]
+        if state and state.nativeBinding == previous and state.nativeIncluded == true
+            and state.skillSpellTimerBinding == previous and state.skillSpellTimerWidget == frame.Cooldown
+            and GetCooldownID(frame) == binding.cooldownId then
+            state.skillSpellTimerBinding = binding
+            nextFrames[frame] = true
         end
-        if binding then
-            binding.cooldownCompletionHandle = nil
-            binding.cooldownCompletionMode = nil
-            binding.cooldownCompletionFrames = nil
-            binding.cooldownCompletionActive = nil
-        end
+    end
+    -- Join the same shared probe before releasing its old owner so its armed clock survives.
+    if next(nextFrames) and previous.cooldownCompletionActive == true
+        and previous.cooldownCompletionMode == "cooldown"
+        and EnsureNativeCooldownCompletionHandle(binding, "cooldown") then
+        binding.cooldownCompletionActive = true
+    end
+end
+
+local function ReleaseCooldownCompletionBindings(bindings, nextBindings)
+    if not bindings then return end
+    for cooldownID, binding in pairs(bindings) do
+        if nextBindings then NativeBridge:_TransferSkillSpellTimers(binding, nextBindings[cooldownID]) end
+        NativeBridge:_ReleaseCooldownCompletion(binding)
+        binding.cooldownCompletionFrames = nil
     end
 end
 
@@ -2973,7 +3058,9 @@ end
 
 ApplyManagedFrameVisibility = function(state, frame, styleState, verify)
     if not (state and frame and styleState) then return false, false end
+    local binding = styleState.nativeBinding
     local visible = styleState.nativeIncluded == true
+        and NativeBridge._IncludesNativeCooldown(binding)
         and IsNativeGroupVisible(styleState.nativeGroupId)
     local view = YHUD.View
     local monitorId = styleState.monitorId
@@ -3044,7 +3131,8 @@ ApplyManagedFrameVisibility = function(state, frame, styleState, verify)
         if styleState.nativeAuraStackSet then
             YHUD.Glow:ApplyStackSet(styleState.nativeAuraStackSet, false, false)
         end
-    elseif styleState.nativeCustomGlow or (wasSuppressed and totemMonitorId) then
+    elseif styleState.nativeCustomGlow or (wasSuppressed
+        and (totemMonitorId or binding and binding.cooldownVisibilityMode)) then
         -- A totem can take over its cell before a custom glow has been created.
         SyncNativeProcGlow(frame, styleState, styleState.compiledIcon)
         if styleState.nativeCustomGlow then
@@ -3480,6 +3568,13 @@ local function RestoreNativeChrome(styleState)
     end
 end
 
+local function SetSkillSpellTimer(state, widget, binding, ended, publicActive)
+    state.skillSpellTimerWidget = widget
+    state.skillSpellTimerBinding = binding
+    state.skillSpellTimerEnded = ended
+    state.skillSpellTimerPublicActive = publicActive
+end
+
 local function ApplySkillAuraDisplay(frame, reason)
     local styleState = frame and GetFrameStyleState(frame)
     if not styleState or styleState.applyingSkillAuraDisplay then return false end
@@ -3498,6 +3593,7 @@ local function ApplySkillAuraDisplay(frame, reason)
         and binding.cooldownGCD == false
         and styleState.nativeGCDTimer == true
     if enabled and not filterGCD then
+        if styleState.skillSpellTimerWidget then SetSkillSpellTimer(styleState) end
         if styleState.skillAuraForcedOff then
             local refreshedByBlizzard = reason == "UNIT_AURA"
                 or reason == "SPELL_UPDATE_COOLDOWN"
@@ -3540,8 +3636,9 @@ local function ApplySkillAuraDisplay(frame, reason)
         styleState.nativeGCDTimer = display.durationObject == nil
             and (display.isOnGCD == true or SafeBoolean(cachedGCD) == true)
         SafeMethod(cooldown, "SetUseAuraDisplayTime", false)
+        local timerBound
         if durationObject ~= nil then
-            SafeMethod(
+            timerBound = SafeMethod(
                 cooldown,
                 "SetCooldownFromDurationObject",
                 durationObject,
@@ -3552,13 +3649,54 @@ local function ApplySkillAuraDisplay(frame, reason)
         end
         SafeMethod(cooldown, "SetSwipeColor", 0, 0, 0, 0.7)
         local icon = frame.Icon
+        -- Blizzard's color refresh may still use the longer Aura clock.
+        -- The successfully bound spell clock can confirm its own expiry.
+        local spellTimerEnded = timerBound and display.durationMode == "cooldown"
+            and NativeBridge:_GetNativeAuraTimerShown(frame) == false
+        local tracksSpellTimer = not enabled and binding.hasChargesHint ~= true
+            and display.hasCharges ~= true and display.chargeMetadataSecret ~= true
+            and display.chargeStateSecret ~= true and display.chargeActive ~= true
+            and display.durationMode ~= "charge"
+        local publicActive
+        if tracksSpellTimer and binding.cooldownCompletionTint and display.cooldownStateSecret ~= true then
+            if display.cooldownActive == true then
+                publicActive = true
+            elseif display.cooldownReadResolved ~= false then
+                publicActive = false
+            end
+        end
+        if tracksSpellTimer and timerBound and display.durationMode == "cooldown" then
+            SetSkillSpellTimer(styleState, cooldown, binding, spellTimerEnded == true, spellTimerEnded and publicActive)
+            if binding.cooldownCompletionTint then
+                local frames = binding.cooldownCompletionFrames
+                if frames and not frames[frame] then frames[frame] = true end
+                if not spellTimerEnded and not binding.cooldownCompletionActive then
+                    -- Keep the shared spell completion armed if the viewer later clears its clock.
+                    ArmNativeCooldownCompletion(binding, frame, true, "cooldown", durationObject)
+                end
+            end
+        elseif styleState.skillSpellTimerWidget then
+            if not tracksSpellTimer or styleState.skillSpellTimerWidget ~= cooldown
+                or styleState.skillSpellTimerBinding ~= binding then
+                SetSkillSpellTimer(styleState)
+            elseif styleState.skillSpellTimerEnded and display.durationMode == "none" and publicActive ~= nil then
+                -- A new public active edge invalidates the old completion even before its clock is available.
+                if publicActive and styleState.skillSpellTimerPublicActive ~= true then
+                    SetSkillSpellTimer(styleState)
+                else
+                    styleState.skillSpellTimerPublicActive = publicActive
+                end
+            end
+        end
+        spellTimerEnded = spellTimerEnded
+            or (tracksSpellTimer and display.durationMode == "none" and styleState.skillSpellTimerEnded)
         if icon and icon.SetDesaturated
-            and display.cooldownStateSecret ~= true
+            and (display.cooldownStateSecret ~= true or spellTimerEnded)
             and display.chargeStateSecret ~= true then
             SafeMethod(
                 icon,
                 "SetDesaturated",
-                display.cooldownActive == true
+                (display.cooldownActive == true and not spellTimerEnded)
                     or (display.chargeActive == true
                         and (display.currentCharges or 0) < 1)
             )
@@ -3722,6 +3860,14 @@ function NativeBridge._ActivationTimerDone(cooldown)
         or state.applyingSkillAuraDisplay or state.restoring
         or state.nativeAuraTimerID ~= GetCooldownID(frame) then
         return
+    end
+    local binding = state.nativeBinding
+    local display = state.skillCooldownDisplay
+    if binding and binding.cooldownCompletionActive ~= true and display
+        and display.durationMode == "none" and NativeBridge:_GetNativeAuraTimerShown(frame) == false then
+        -- The replacement clock can finish without the API returning a final
+        -- duration object. Remember its result across native tint refreshes.
+        NativeBridge:_FinishSkillSpellTimer(frame, state, binding)
     end
     local expired = NativeBridge:_GetNativeAuraExpired(frame)
     if expired == false then return end
@@ -3985,6 +4131,7 @@ end
 local function ResolveNativeTooltipMotion(styleState)
     return styleState
         and styleState.nativeIncluded == true
+        and NativeBridge._IncludesNativeCooldown(styleState.nativeBinding)
         and IsNativeGroupVisible(styleState.nativeGroupId)
         and styleState.nativeTooltipMouseRequested == true
 end
@@ -4162,12 +4309,10 @@ end
 local function ApplyNativeTooltipMouse(frame, runtime, styleState)
     if not (frame and runtime and styleState) then return false end
     styleState.nativeTooltipMouseRequested = runtime.showTooltip ~= false
-    local visible = styleState.nativeIncluded == true
-        and IsNativeGroupVisible(styleState.nativeGroupId)
     local _, wrote = SetNativeTooltipMouseEnabled(
         frame,
         styleState,
-        visible and styleState.nativeTooltipMouseRequested
+        ResolveNativeTooltipMotion(styleState)
     )
     return wrote == true
 end
@@ -6029,6 +6174,15 @@ local function DetachStaticFrameBinding(styleState, frame, view, category)
     if YHUD.Glow and YHUD.Glow.ReleaseUsable then YHUD.Glow:ReleaseUsable(frame) end
     if YHUD.QueuedAttack then YHUD.QueuedAttack:Release(frame) end
     local binding = styleState and styleState.nativeBinding
+    if styleState and styleState.skillSpellTimerWidget then SetSkillSpellTimer(styleState) end
+    local frames = binding and binding.cooldownCompletionFrames
+    if frames and frames[frame] then
+        frames[frame] = nil
+        if not next(frames) then NativeBridge:_ReleaseCooldownCompletion(binding) end
+    end
+    if binding and binding.cooldownVisibilityFrame == frame then
+        binding.cooldownVisibilityFrame = nil
+    end
     if not (binding and binding.groupId and binding.monitorId
         and view and view.DetachNativeStableFrame) then
         return false
@@ -6056,6 +6210,47 @@ local function RequestStaticMemberLayout(state, category, previousGroupId, group
         "static-membership",
         DIRTY_MEMBERSHIP
     )
+end
+
+function NativeBridge:UpdateMonitorCooldownVisibility(monitorId, sourceState)
+    if not self.active or IsNativeEditModeActive() then return false end
+    local categoryState = self.states.essential
+    local bindings = categoryState and categoryState.cooldownVisibilityByMonitor
+    local binding = bindings and bindings[monitorId]
+    if not binding then
+        categoryState = self.states.utility
+        bindings = categoryState and categoryState.cooldownVisibilityByMonitor
+        binding = bindings and bindings[monitorId]
+    end
+    if not binding then return false end
+
+    local include = NativeBridge._MatchesCooldownVisibility(binding.cooldownVisibilityMode, sourceState)
+    if include == binding.cooldownVisibilityIncluded then return false end
+    binding.cooldownVisibilityIncluded = include
+    local view = YHUD.View
+    if self.layoutPreviewActive then
+        return self:RequestCategorySync(categoryState.category, "cooldown-visibility", DIRTY_MEMBERSHIP)
+    end
+    if not view or view.preview == true then return false end
+
+    local frame = binding.cooldownVisibilityFrame
+    local styleState = frame and self.frameStates[frame]
+    if not styleState or styleState.nativeBinding ~= binding then return false end
+    local cooldownID = GetCooldownID(frame)
+    if (include or cooldownID) and cooldownID ~= binding.cooldownId then return false end
+
+    local category = categoryState.category
+    local groupId = binding.groupId
+    local changed
+    if include then
+        changed = view:ReattachNativeStableFrame(groupId, monitorId, frame, category)
+    else
+        changed = view:DetachNativeStableFrame(groupId, monitorId, frame, category)
+    end
+    local ok = ApplyManagedFrameVisibility(categoryState, frame, styleState, true)
+    if not ok and IsInCombat() then self:ScheduleDeferred("sync") end
+    if changed then RequestStaticMemberLayout(categoryState, category, groupId) end
+    return changed == true
 end
 
 function NativeBridge:OnStaticFrameCooldownIDSet(frame)
@@ -6126,6 +6321,7 @@ function NativeBridge:OnStaticFrameCooldownIDSet(frame)
     styleState.nativeManaged = true
     styleState.nativeIncluded = true
     styleState.nativeGroupId = binding.groupId
+    if binding.cooldownVisibilityMode then binding.cooldownVisibilityFrame = frame end
     ApplyNativeStyle(
         frame,
         runtime,
@@ -6138,6 +6334,16 @@ function NativeBridge:OnStaticFrameCooldownIDSet(frame)
     InstallSkillAuraDisplayHook(frame, descriptor)
     ApplySkillAuraDisplay(frame, "native-refresh")
     ApplyManagedFrameVisibility(state, frame, styleState, true)
+    if not NativeBridge._IncludesNativeCooldown(binding) then
+        local detached = view:DetachNativeStableFrame(binding.groupId, binding.monitorId, frame, category)
+        RequestStaticMemberLayout(
+            state,
+            category,
+            previousBinding ~= binding and previousGroupId or nil,
+            detached and binding.groupId or nil
+        )
+        return false
+    end
     local reattached = view:ReattachNativeStableFrame(
         binding.groupId,
         binding.monitorId,
@@ -6200,7 +6406,8 @@ function NativeBridge:OnStaticFrameSetPoint(
     if not (styleState and styleState.nativeIncluded == true
         and styleState.repairingStaticPosition ~= true
         and state and state.viewer == styleState.nativeViewer
-        and binding and binding.groupId and binding.monitorId) then
+        and binding and binding.groupId and binding.monitorId
+        and NativeBridge._IncludesNativeCooldown(binding)) then
         return false
     end
     local view = YHUD.View
@@ -6364,10 +6571,18 @@ function NativeBridge:OnStaticViewerLayoutComplete(viewer, category)
         if not needsRepair and binding then
             local runtime = YHUD.View and YHUD.View.groups
                 and YHUD.View.groups[binding.groupId]
-            local slot = runtime and runtime.nativeStableSlots
-                and runtime.nativeStableSlots[binding.monitorId]
-            local ok, _, relativeTo = SafeMethod(frame, "GetPoint", 1)
-            needsRepair = not (slot and ok and relativeTo == slot)
+            local include = NativeBridge._IncludesNativeCooldown(binding)
+            if include then
+                local slot = runtime and runtime.nativeStableSlots
+                    and runtime.nativeStableSlots[binding.monitorId]
+                local ok, _, relativeTo = SafeMethod(frame, "GetPoint", 1)
+                needsRepair = not (slot and ok and relativeTo == slot)
+            end
+            if not needsRepair and binding.cooldownVisibilityMode then
+                local content = runtime and runtime.nativeCategories and runtime.nativeCategories[category]
+                local projected = content and content.byMonitor[binding.monitorId]
+                needsRepair = (projected == frame) ~= include
+            end
             if not needsRepair and runtime then
                 ApplyNativeKeybindText(frame, runtime, descriptor, binding, styleState)
             end
@@ -6682,7 +6897,7 @@ function NativeBridge:RefreshKeybindTexts()
 end
 
 local function RestoreNativeState(state, status)
-    ReleaseCooldownCompletionBindings(state)
+    ReleaseCooldownCompletionBindings(state.monitorByCooldown)
     ClearNativeFrames(state)
     RestoreMouseInputState(state.itemContainer, state.itemContainerInput)
     RestoreMouseInputState(state.viewer, state.viewerInput)
@@ -6698,6 +6913,7 @@ local function RestoreNativeState(state, status)
     end
     state.groupId = nil
     state.monitorByCooldown = nil
+    state.cooldownVisibilityByMonitor = nil
     state.hasAuraSoundRules = nil
     state.fallbackGroupId = nil
     state.pandemicGlowEnabled = nil
@@ -6910,7 +7126,8 @@ local function ApplyNativeFrameSet(
             InstallSkillAuraDisplayHook(frame, descriptor)
             ApplySkillAuraDisplay(frame, "native-sync")
             if binding then
-                bucket.byMonitor[binding.monitorId] = frame
+                if binding.cooldownVisibilityMode then binding.cooldownVisibilityFrame = frame end
+                if NativeBridge._IncludesNativeCooldown(binding) then bucket.byMonitor[binding.monitorId] = frame end
             else
                 bucket.frames[#bucket.frames + 1] = frame
             end
@@ -7178,13 +7395,14 @@ local function ApplyNativeDescriptor(
     state.fallbackGroupId = fallbackGroupId
     state.itemAlphaFrames = state.itemAlphaFrames
         or setmetatable({}, { __mode = "k" })
-    ReleaseCooldownCompletionBindings(state)
-    state.monitorByCooldown, state.hasAuraSoundRules = BuildMonitorMap(
+    local previousBindings = state.monitorByCooldown
+    state.monitorByCooldown, state.hasAuraSoundRules, state.cooldownVisibilityByMonitor = BuildMonitorMap(
         profile,
         descriptor.category,
         descriptor.layout
     )
     InitializeCooldownCompletionBindings(state, descriptor)
+    ReleaseCooldownCompletionBindings(previousBindings, state.monitorByCooldown)
     state.pandemicGlowEnabled = not (
         type(profile.style) == "table"
         and profile.style.pandemicGlow == false
@@ -8806,7 +9024,7 @@ function NativeBridge:Disable()
     self:UnregisterEditModeCallbacks()
     for index = 1, #DESCRIPTORS do
         ReleaseCooldownCompletionBindings(
-            GetState(DESCRIPTORS[index].category)
+            GetState(DESCRIPTORS[index].category).monitorByCooldown
         )
     end
     if IsInCombat() then

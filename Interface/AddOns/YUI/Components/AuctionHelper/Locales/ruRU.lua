@@ -263,5 +263,4 @@ YUI.Locale:Register("AuctionHelper", "ruRU", {
     ["settings.tag_font"] = "Шрифт метки",
     ["settings.quantity_font"] = "Шрифт количества",
     ["settings.quantity_font_size"] = "Размер количества",
-    ["tooltip.owned_count"] = "В наличии: %d",
 })

@@ -29,6 +29,7 @@
     <Script file="View\BarProgress.lua"/>
     <Script file="View\ResourceManager.lua"/>
     <Script file="View\Slots.lua"/>
+    <Script file="View\SpellIconFeedback.lua"/>
     <Script file="View\PlayerBars.lua"/>
     <Script file="View\FilteredAuras.lua"/>
     <Script file="View\Layout.lua"/>

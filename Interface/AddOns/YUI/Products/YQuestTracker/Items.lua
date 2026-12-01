@@ -27,9 +27,9 @@ local function IsID(value)
     return IsNumber(value) and value > 0 and value % 1 == 0
 end
 
-local function HideTooltip(host, animate)
+local function HideTooltip(host, keepScrolling)
     if Items.tooltipHost == host then Items.tooltipHost, Items.tooltipTitle, Items.tooltipCharges = nil, nil, nil end
-    if P.View then P.View:ClearItemHover(host, animate == true) end
+    if P.View then P.View:ClearItemHover(host, keepScrolling) end
     local tooltip = _G.GameTooltip
     if tooltip and tooltip:IsOwned(host) then tooltip:Hide() end
 end

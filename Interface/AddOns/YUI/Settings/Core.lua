@@ -4831,6 +4831,7 @@ local function GetModuleNavToggleState(module)
 end
 
 local function SetModuleNavToggleState(module, enabled)
+    if SettingsInCombat() then return false end
     local toggle = GetModuleNavToggle(module)
     if not toggle then
         return false
@@ -5119,6 +5120,7 @@ local function ConfigureNavToggleButton(navButton, module)
     RefreshNavToggleVisual(toggleButton, GetModuleNavToggleState(module))
 
     toggleButton:SetScript("OnClick", function(frame)
+        if SettingsInCombat() then return end
         local navModule = frame.yuiSettingsModule
         local nextEnabled = not GetModuleNavToggleState(navModule)
         local function applyToggle()

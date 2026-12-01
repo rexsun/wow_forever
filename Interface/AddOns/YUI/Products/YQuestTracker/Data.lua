@@ -108,32 +108,6 @@ function Data:ReadQuestText(questID)
     return Text(description), Text(summary)
 end
 
-local function ReadEndpointNames(questID, endpoint, npcName)
-    local locations = Read(endpoint, questID)
-    local ids = IsTable(locations) and locations[1]
-    if not IsTable(ids) or #ids == 0 then return end
-    local names, seen = {}, {}
-    for index = 1, #ids do
-        local id = ID(Public(ids[index]))
-        local name = id and Text(Read(npcName, id))
-        if name and not seen[name] then
-            seen[name] = true
-            names[#names + 1] = name
-        end
-    end
-    if #names > 0 then return table.concat(names, ", ") end
-end
-
-function Data:ReadQuestNPCs(questID)
-    local provider = _G.LibQuestieDB
-    if not IsTable(provider) or Read(Public(provider.RequireContract), 1) ~= true then return end
-    local quest, npc = provider.Quest, provider.Npc
-    if not IsTable(quest) or not IsTable(npc) then return end
-    local npcName = Public(npc.name)
-    if type(npcName) ~= "function" then return end
-    return ReadEndpointNames(questID, Public(quest.startedBy), npcName), ReadEndpointNames(questID, Public(quest.finishedBy), npcName)
-end
-
 local function AddItemRewards(rewards, questID, countFunction, itemFunction, choice)
     if type(itemFunction) ~= "function" then return end
     local count = Integer(Read(countFunction, questID)) or 0
@@ -258,6 +232,116 @@ local function GetRegion(context, map)
     return instance, instance
 end
 
+local npcZoneProvider, npcZoneMaps
+
+local function ReadZoneTable(source)
+    if IsTable(source) then return source end
+    if type(Public(source)) ~= "string" then return EMPTY end
+    -- The provider publishes these numeric lookup tables as Lua literals.
+    local chunk
+    if _G.loadstring then
+        chunk = Read(_G.loadstring, source, "YQuestTracker.ZoneTable")
+        if not chunk or not Read(_G.setfenv, chunk, {}) then return EMPTY end
+    else
+        chunk = Read(_G.load, source, "YQuestTracker.ZoneTable", "t", {})
+    end
+    local result = Read(chunk)
+    return IsTable(result) and result or EMPTY
+end
+
+local function GetNPCZoneMaps(provider)
+    if npcZoneProvider == provider then return npcZoneMaps end
+    local support = provider.Support
+    local zones = IsTable(support) and Read(Public(support.Get), "ZoneDB")
+    local source = IsTable(zones) and zones.private
+    if not IsTable(source) then return end
+    npcZoneProvider = provider
+    npcZoneMaps = {
+        areaToMap = ReadZoneTable(source.areaIdToUiMapId),
+        mapOverrides = ReadZoneTable(source.areaIdToUiMapIdOverride),
+        parents = ReadZoneTable(source.subZoneToParentZone),
+        parentOverrides = ReadZoneTable(source.subZoneToParentZoneOverride),
+    }
+    return npcZoneMaps
+end
+
+local function GetNPCMapRegion(context, mapID)
+    local region, dungeon = GetRegion(context, GetMap(context, mapID))
+    return dungeon or region
+end
+
+local function ResolveNPCArea(context, areaID)
+    local zones = context.zones
+    for _ = 1, 16 do
+        if not areaID then return end
+        local mapID = Public(zones.mapOverrides[areaID]) or Public(zones.areaToMap[areaID])
+        if mapID == 0 then return end
+        local region = GetNPCMapRegion(context, mapID)
+        if region then return region end
+        areaID = ID(Public(zones.parentOverrides[areaID]) or Public(zones.parents[areaID]))
+    end
+end
+
+local function ReadNPCOutsideRegion(context, npc, id)
+    if not context then return end
+    local primary = ResolveNPCArea(context, ID(Read(Public(npc.zoneID), id)))
+    if primary == context.current then return end
+    local spawns, _, _, readable = Read(Public(npc.spawns), id)
+    if readable == false or (spawns ~= nil and not IsTable(spawns)) then return end
+    local first, multiple, hasPrimary
+    for areaID, points in pairs(spawns or EMPTY) do
+        if not IsTable(points) then return end
+        if #points > 0 then
+            local region = ResolveNPCArea(context, ID(Public(areaID)))
+            if not region or region == context.current then return end
+            if region == primary then hasPrimary = true end
+            if not first then first = region elseif region ~= first then multiple = true end
+        end
+    end
+    if multiple then return hasPrimary and primary.name or nil end
+    local region = first or primary
+    return region and region.name
+end
+
+local function ReadEndpointNPCs(questID, endpoint, npc, context)
+    local locations = Read(endpoint, questID)
+    local ids = IsTable(locations) and locations[1]
+    if not IsTable(ids) or #ids == 0 then return end
+    local entries, seen = {}, {}
+    for index = 1, #ids do
+        local id = ID(Public(ids[index]))
+        local name = id and Text(Read(Public(npc.name), id))
+        if name then
+            local region = ReadNPCOutsideRegion(context, npc, id)
+            local key = name .. "\0" .. (region or "")
+            if not seen[key] then
+                seen[key] = true
+                entries[#entries + 1] = { name = name, region = region }
+            end
+        end
+    end
+    if #entries > 0 then return entries end
+end
+
+function Data:ReadQuestNPCs(questID)
+    local provider = _G.LibQuestieDB
+    if not ID(Public(questID)) or not IsTable(provider) or Read(Public(provider.RequireContract), 1) ~= true then return end
+    local quest, npc = provider.Quest, provider.Npc
+    if not IsTable(quest) or not IsTable(npc) or type(Public(npc.name)) ~= "function" then return end
+    local context
+    local map = _G.C_Map
+    if map and (type(Public(npc.spawns)) == "function" or type(Public(npc.zoneID)) == "function") then
+        local candidate = { map = map, maps = {} }
+        candidate.current = GetNPCMapRegion(candidate, Read(map.GetBestMapForUnit, "player"))
+        if candidate.current then
+            candidate.zones = GetNPCZoneMaps(provider)
+            if candidate.zones then context = candidate end
+        end
+    end
+    return ReadEndpointNPCs(questID, Public(quest.startedBy), npc, context),
+        ReadEndpointNPCs(questID, Public(quest.finishedBy), npc, context)
+end
+
 local function GetMapPOIs(context, map)
     if not map then return end
     local cached = context.pois[map.id]
@@ -344,9 +428,15 @@ local function QuestLocation(context, id, ready, failed)
     return destination
 end
 
+local function Percent(value)
+    value = Number(value)
+    if value and value <= 100 then return value end
+end
+
 local function ReadObjectives(log, id)
     local objectives = {}
     local list = Read(log.GetQuestObjectives, id)
+    local progress
     if IsTable(list) then
         for i = 1, #list do
             local objective = list[i]
@@ -354,12 +444,36 @@ local function ReadObjectives(log, id)
                 local text = Text(Public(objective.text))
                 local finished = Boolean(Public(objective.finished))
                 if text and finished ~= nil then
-                    objectives[#objectives + 1] = { text = text, finished = finished }
+                    local line = { text = text, finished = finished }
+                    if Public(objective.type) == "progressbar" then
+                        if finished then
+                            line.percent = 100
+                        else
+                            if progress == nil then progress = Percent(Read(_G.GetQuestProgressBarPercent, id)) or false end
+                            line.percent = progress or nil
+                        end
+                    end
+                    objectives[#objectives + 1] = line
                 end
             end
         end
     end
     return objectives
+end
+
+local function ReadQuestTimers(log, now)
+    if not now then return EMPTY end
+    local list = Read(log.GetQuestTimers)
+    if not IsTable(list) or #list == 0 then return EMPTY end
+    local timers = {}
+    for index = 1, #list do
+        local entry = list[index]
+        if IsTable(entry) then
+            local id, remaining = ID(Public(entry.questID)), Number(Public(entry.questTimer))
+            if id and remaining then timers[id] = now + remaining end
+        end
+    end
+    return timers
 end
 
 local function ReadItem(index, ready)
@@ -381,8 +495,9 @@ local function ReadItem(index, ready)
     end
     if icon then
         return { id = id, link = link, icon = icon, charges = Integer(Public(charges)), index = index,
-            showWhenComplete = showWhenComplete }
+            showWhenComplete = showWhenComplete }, id
     end
+    return nil, id
 end
 
 -- QuestTag includes separate dungeon, heroic and raid values on this build.
@@ -426,16 +541,20 @@ local function ReadRow(context, info, id, index, header)
             if not (Number(r) and Number(g) and Number(b) and r <= 1 and g <= 1 and b <= 1) then r, g, b = nil, nil, nil end
         end
     end
-    local expiresAt
-    if context.now and not ready then
+    local expiresAt = not failed and context.questTimers[id] or nil
+    if context.now and not (expiresAt or ready or failed) then
         local total, elapsed = Read(log.GetTimeAllowed, id)
         if Number(total) and total > 0 and Number(elapsed) then
             expiresAt = context.now + total - elapsed
         end
     end
 
-    local item
-    if not failed then item = ReadItem(index, ready) end
+    local item, itemID
+    if not failed then item, itemID = ReadItem(index, ready) end
+    if item or itemID then
+        context.questItemIDs = context.questItemIDs or {}
+        context.questItemIDs[itemID or 0] = true
+    end
     return {
         id = id, title = title, level = Integer(Public(info.difficultyLevel)) or Integer(Public(info.level)),
         r = r, g = g, b = b,
@@ -491,11 +610,6 @@ local function ReadPopups(log, byID)
     if Read(_G.GetNumAutoQuestPopUps) == count then return popups end
 end
 
-local function Percent(value)
-    value = Number(value)
-    if value and value <= 100 then return value end
-end
-
 local function ReadScenarioObjective(api, index, now)
     local info = Read(api.GetCriteriaInfo, index)
     if not IsTable(info) then return end
@@ -511,13 +625,13 @@ local function ReadScenarioObjective(api, index, now)
         objective.quantity, objective.total = Integer(quantity), Integer(Public(info.totalQuantity))
     end
     local duration, elapsed = Number(Public(info.duration)), Number(Public(info.elapsed))
-    if now and duration and duration > 0 and elapsed and elapsed <= duration then
+    if now and not (finished or failed) and duration and duration > 0 and elapsed then
         objective.expiresAt = now + (duration - elapsed)
     end
     return objective
 end
 
-function Data:ReadScenario()
+function Data:ReadScenario(provingScore)
     local scenario, api = _G.C_Scenario, _G.C_ScenarioInfo
     if not scenario or not api then return end
     local info = Read(api.GetScenarioInfo)
@@ -526,39 +640,43 @@ function Data:ReadScenario()
     local id, title = Integer(Public(info.scenarioID)), Text(Public(info.name))
     local complete = Boolean(Public(info.isComplete))
     if not current or not total or not id or not title or complete == nil then return end
-    complete = complete or current > total
-    local result = { title = title, current = current, total = total, complete = complete, objectives = {} }
-    if complete then return result end
-
-    local step = Read(api.GetScenarioStepInfo)
-    if not IsTable(step) then return result end
-    result.stepTitle = Text(Public(step.title))
-    result.failed = Boolean(Public(step.stepFailed))
-    local count = Integer(Public(step.numCriteria))
-    local weighted = step.weightedProgress
-    if Read(scenario.ShouldShowCriteria) == true and (not isSecret or not isSecret(weighted)) then
-        if weighted ~= nil then
-            local description = Text(Public(step.description)) or result.stepTitle
-            local progress = Percent(weighted)
-            if description and progress then
-                result.objectives[1] = { text = description, percent = progress, failed = result.failed }
-            end
-        elseif count then
-            local now = Number(Read(_G.GetTime))
-            for index = 1, count do
-                local objective = ReadScenarioObjective(api, index, now)
-                if objective then result.objectives[#result.objectives + 1] = objective end
+    local result = { title = title, current = current, total = total, complete = complete or current > total,
+        type = Integer(Public(info.type)), objectives = {} }
+    local now = Number(Read(_G.GetTime))
+    local step = not result.complete and Read(api.GetScenarioStepInfo)
+    if IsTable(step) then
+        result.stepTitle = Text(Public(step.title))
+        result.failed = Boolean(Public(step.stepFailed))
+        if P.ScenarioExtras then result.stepSpells = Public(step.spells) end
+        local count = Integer(Public(step.numCriteria))
+        local weighted = step.weightedProgress
+        if Read(scenario.ShouldShowCriteria) == true and (not isSecret or not isSecret(weighted)) then
+            if weighted ~= nil then
+                local description = Text(Public(step.description)) or result.stepTitle
+                local progress = Percent(weighted)
+                if description and progress then
+                    result.objectives[1] = { text = description, percent = progress, failed = result.failed }
+                end
+            elseif count then
+                for index = 1, count do
+                    local objective = ReadScenarioObjective(api, index, now)
+                    if objective then result.objectives[#result.objectives + 1] = objective end
+                end
             end
         end
+    end
+    if P.ScenarioExtras then
+        result.provingScore = provingScore
+        P.ScenarioExtras:Read(result, now)
     end
 
     -- A stage transition can invalidate the step and criteria read above.
     local latest = Read(api.GetScenarioInfo)
     if IsTable(latest) and Public(latest.scenarioID) == id and Public(latest.currentStage) == current
-        and Public(latest.numStages) == total and Public(latest.isComplete) == false then return result end
+        and Public(latest.numStages) == total and Public(latest.isComplete) == complete then return result end
 end
 
-function Data:Read(previous)
+function Data:Read(previous, provingScore)
     local log = _G.C_QuestLog
     if not log then return end
     local length, count = Read(log.GetNumQuestLogEntries)
@@ -570,6 +688,7 @@ function Data:Read(previous)
         maps = {}, pois = {}, now = Number(Read(_G.GetTime)),
         previousQuests = previous and previous.byID,
     }
+    context.questTimers = ReadQuestTimers(log, context.now)
     context.playerMap = GetMap(context, Read(context.map.GetBestMapForUnit, "player"))
     local region, playerInstance = GetRegion(context, context.playerMap)
     context.region = region
@@ -624,6 +743,7 @@ function Data:Read(previous)
         entries = entries, byID = byID, count = count, capacity = capacity,
         currentArea = context.region and context.region.id, currentAreaName = context.regionName,
         inDungeon = inDungeon, currentDungeon = currentDungeon, currentDungeonMapID = currentDungeonMapID,
-        navigation = ID(navigation), pendingPopups = popups, scenario = self:ReadScenario(),
+        navigation = ID(navigation), pendingPopups = popups, scenario = self:ReadScenario(provingScore),
+        questItemIDs = context.questItemIDs,
     }
 end

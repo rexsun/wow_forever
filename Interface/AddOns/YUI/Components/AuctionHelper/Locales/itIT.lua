@@ -263,5 +263,4 @@ YUI.Locale:Register("AuctionHelper", "itIT", {
     ["settings.tag_font"] = "Font etichetta",
     ["settings.quantity_font"] = "Font quantità",
     ["settings.quantity_font_size"] = "Dimensione quantità",
-    ["tooltip.owned_count"] = "Posseduti: %d",
 })

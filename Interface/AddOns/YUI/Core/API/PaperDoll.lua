@@ -1517,6 +1517,20 @@ if YUI.IsForever then
         if value ~= nil then return value * 5 end
     end
 
+    -- Forever 1.60.1.71139: Camelot/PaperDollFrame.lua:1074-1102 takes the
+    -- minimum of the six magical schools (Lua indices 2 through 7).
+    local function SpellPower()
+        if type(GetSpellBonusDamage) ~= "function" then return nil end
+        local minimum
+        for school = 2, 7 do
+            local value, restricted = Number(GetSpellBonusDamage(school))
+            if restricted then return nil, "restricted" end
+            if value == nil then return nil end
+            minimum = minimum and math.min(minimum, value) or value
+        end
+        return minimum
+    end
+
     local readers = {
         str = function(unit) return ReadNumber(UnitStat, 2, unit, 1) end,
         agi = function(unit) return ReadNumber(UnitStat, 2, unit, 2) end,
@@ -1526,6 +1540,7 @@ if YUI.IsForever then
         ap = function(unit) return AttackPower(UnitAttackPower, unit) end,
         rap = function(unit) return AttackPower(UnitRangedAttackPower, unit) end,
         healing = function() return ReadNumber(GetSpellBonusHealing, 1) end,
+        sp_all = SpellPower,
         sp_holy = function() return ReadNumber(GetSpellBonusDamage, 1, 2) end,
         sp_fire = function() return ReadNumber(GetSpellBonusDamage, 1, 3) end,
         sp_nature = function() return ReadNumber(GetSpellBonusDamage, 1, 4) end,
@@ -1556,6 +1571,13 @@ if YUI.IsForever then
         parry = function() return ReadNumber(GetParryChance, 1) end,
         block = function() return ReadNumber(GetBlockChance, 1) end,
         block_value = function() return ReadNumber(GetShieldBlock, 1) end,
+        -- UnitResistance takes zero-based Damageclass values, unlike GetSpellBonusDamage.
+        -- Its third result is the effective resistance used by the native character pane.
+        res_arcane = function(unit) return ReadNumber(UnitResistance, 3, unit, 6) end,
+        res_fire = function(unit) return ReadNumber(UnitResistance, 3, unit, 2) end,
+        res_frost = function(unit) return ReadNumber(UnitResistance, 3, unit, 4) end,
+        res_nature = function(unit) return ReadNumber(UnitResistance, 3, unit, 3) end,
+        res_shadow = function(unit) return ReadNumber(UnitResistance, 3, unit, 5) end,
         regen_cast = function() return ManaRegen(2) end,
         regen_idle = function() return ManaRegen(1) end,
         piercing = function() return ReadNumber(GetSpellPenetration, 1) end,
@@ -1575,6 +1597,7 @@ if YUI.IsForever then
     local unitReaders = {
         str = true, agi = true, sta = true, int = true, spirit = true,
         ap = true, rap = true, hp = true, mana = true, armor = true, defense = true,
+        res_arcane = true, res_fire = true, res_frost = true, res_nature = true, res_shadow = true,
         haste_spell = true, main_speed = true, off_speed = true, ranged_speed = true,
         main_damage_min = true, main_damage_max = true, off_damage_min = true, off_damage_max = true,
         ranged_damage_min = true, ranged_damage_max = true,

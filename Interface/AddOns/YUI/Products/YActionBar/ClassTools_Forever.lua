@@ -11,7 +11,7 @@ local Tools = { ids = { "aspects", "totems", "mageTools", "warlockTools", "rogue
     classOrder = { "MAGE", "HUNTER", "SHAMAN", "WARLOCK", "ROGUE", "PRIEST", "PALADIN", "DRUID", "WARRIOR" }, cache = {} }
 YAB.ClassTools = Tools
 local OWN_FIELDS = { flyoutDirection = true, aspectOrder = true, aspectActiveStyle = true, showUnlearned = true,
-    showPetUtilities = true, mageScroll = true, mageIntellect = true, mageArmor = true,
+    showPetUtilities = true, ammoThreshold = true, mageScroll = true, mageIntellect = true, mageArmor = true,
     mageArmorLeft = true, mageArmorMiddle = true, mageArmorRight = true, mageMissingBuffGlow = true, mageManaGemCount = true,
     classToolOrder = true, classToolDisabled = true, classToolSelected = true, teamBlessings = true, teamVisibility = true,
     travelTextOffsetX = true, travelTextOffsetY = true, teamClassIconOffsetX = true, teamClassIconOffsetY = true,
@@ -24,9 +24,9 @@ for index, key in ipairs(Tools.manaGemKeys) do Tools.manaGemSlot[key] = index en
 
 Tools.buttonKeys = {
     mageTools = { "scroll", "intellect", "armor", "water", "bread", unpack(Tools.manaGemKeys) },
-    aspects = { "aspect1", "aspect2", "aspect3", "aspect4", "aspect5", "aspect6", "aspect7", "aspect8", "trueshotAura", "pet" },
+    aspects = { "aspect1", "aspect2", "aspect3", "aspect4", "aspect5", "aspect6", "aspect7", "aspect8", "trueshotAura", "pet", "ammo" },
     totems = { "summon", "earth", "fire", "water", "air", "recall", "imbue", "shield" },
-    warlockTools = { "demon", "healthstone", "soulstone", "firestone", "spellstone", "armor", "ritual" },
+    warlockTools = { "demon", "soulLink", "healthstone", "soulstone", "firestone", "spellstone", "armor", "ritual" },
     rogueTools = { "mainhand", "mainhandStone", "offhand", "offhandStone" }, priestTools = { "fortitude", "spirit", "shadow", "innerfire" },
     paladinTools = { "blessing", "righteous", "seal" }, druidTools = { "mark", "thorns" },
     warriorTools = { "battle" },
@@ -40,6 +40,12 @@ function Tools:GetManaGemCount(config)
     local count = tonumber(config and config.mageManaGemCount)
     if not count or count ~= count then return self.defaultManaGemCount end
     return math.max(1, math.min(#self.manaGemKeys, math.floor(count)))
+end
+
+function Tools:GetAmmoThreshold(config)
+    local value = tonumber(config and config.ammoThreshold)
+    if not value or value ~= value then return 200 end
+    return math.max(0, math.min(99999, math.floor(value)))
 end
 
 function Tools:IsClassBar(id)
@@ -111,7 +117,7 @@ function Tools:GetClassToken(id)
     for class, candidate in pairs(self.classes) do if candidate == id then return class end end
 end
 
-local ADDED_AFTER = { mainhandStone="mainhand", offhandStone="offhand", firestone="soulstone", spellstone="firestone" }
+local ADDED_AFTER = { ammo="pet", soulLink="demon", mainhandStone="mainhand", offhandStone="offhand", firestone="soulstone", spellstone="firestone" }
 
 function Tools:GetButtonOrder(id, config)
     local defaults, result, seen = self.buttonKeys[id] or {}, {}, {}
@@ -376,22 +382,29 @@ local function DragStop(button)
 end
 
 -- A distinct native button suffix keeps keyboard modifiers out of mouse settings/drag gestures.
-function Tools:PrepareButton(button, id, key)
+function Tools:PrepareButton(button, id, key, monitorOnly)
     local factory = YAB.SecureFactory
     local meta = factory:GetButtonMeta(button) or { barId = id }
     meta.classToolKey = key
-    meta.buttonKey = meta.buttonKey or (id .. "." .. key)
-    if not meta.commandName and button:GetName() then meta.commandName = "CLICK " .. button:GetName() .. ":Keybind" end
-    meta.keybindClickButton = "Keybind"
+    if not monitorOnly then
+        meta.buttonKey = meta.buttonKey or (id .. "." .. key)
+        if not meta.commandName and button:GetName() then meta.commandName = "CLICK " .. button:GetName() .. ":Keybind" end
+        meta.keybindClickButton = "Keybind"
+    end
     factory:SetButtonMeta(button, meta)
     if not meta.classToolHooked then
         button:RegisterForDrag("LeftButton")
         button:SetScript("OnDragStart", DragStart); button:SetScript("OnDragStop", DragStop)
         self:PrepareDragFeedback(button)
-        if id ~= "mageTools" or not LEGACY_FIELDS[key] then button:HookScript("PostClick", OpenSettings) end
-        if YAB.Keybinds and YAB.Keybinds.HookButton then YAB.Keybinds:HookButton(button, meta.buttonKey) end
+        if monitorOnly then
+            button:HookScript("OnClick", OpenSettings)
+        else
+            if id ~= "mageTools" or not LEGACY_FIELDS[key] then button:HookScript("PostClick", OpenSettings) end
+            if YAB.Keybinds and YAB.Keybinds.HookButton then YAB.Keybinds:HookButton(button, meta.buttonKey) end
+        end
         meta.classToolHooked = true
     end
+    if monitorOnly then return end
     for _, prefix in ipairs({ "alt-", "alt-ctrl-", "alt-shift-", "alt-ctrl-shift-", "shift-", "ctrl-shift-" }) do
         factory:SetSecureAttribute(button, prefix .. "type1", "none")
     end

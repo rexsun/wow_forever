@@ -1775,6 +1775,7 @@ local MONITOR_GLOW_STYLES = {
 }
 
 local MONITOR_GLOW_CONDITIONS = {
+    ["icon-visible"] = true,
     ["self-ready"] = true,
     ["self-usable"] = true,
     ["self-cooldown"] = true,
@@ -1783,6 +1784,7 @@ local MONITOR_GLOW_CONDITIONS = {
     ["aura-stacks"] = true,
     ["condition-met"] = true,
     ["timer-expiring"] = true,
+    ["timer-remaining"] = true,
 }
 
 local MONITOR_SOUND_CONDITIONS = {
@@ -2069,6 +2071,11 @@ local function NormalizeMonitorGlow(glow)
         local normalizedCondition = conditionType == "aura-stacks"
             and YHUD:NormalizeAuraStackCondition(condition)
             or conditionType ~= "aura-stacks" and { type = conditionType } or nil
+        if conditionType == "timer-remaining" then
+            local seconds = type(condition) == "table" and tonumber(condition.value)
+            normalizedCondition.value = seconds and seconds >= 1 and seconds <= 60
+                and seconds == math.floor(seconds) and seconds or 5
+        end
         local key = normalizedCondition and YHUD:GetGlowConditionKey(normalizedCondition)
         if MONITOR_GLOW_CONDITIONS[conditionType]
             and normalizedCondition and not seen[key]
@@ -2152,7 +2159,7 @@ local function FilterMonitorGlowForEntry(glow, entry, monitor)
     if not (glow and type(entry) == "table") then return nil end
     local capabilities = type(YHUD.GetEntryMonitorConditionCapabilities)
             == "function"
-        and YHUD:GetEntryMonitorConditionCapabilities(entry, "glow") or nil
+        and YHUD:GetEntryMonitorConditionCapabilities(entry, "glow", monitor and monitor.view) or nil
     if not capabilities then return nil end
     local supportedConditions = {}
     for index = 1, #(capabilities.conditions or {}) do
@@ -3477,6 +3484,11 @@ function YHUD:MaterializeDefaultSlotPresets(profile, content, specKey)
                 monitor.groupId = groupId
                 monitor.enabled = monitor.enabled ~= false
                 monitor.view = monitor.view or "icon"
+                monitor.visibilityMode = self:NormalizeMonitorVisibilityMode(
+                    entry,
+                    monitor.view,
+                    monitor.visibilityMode
+                )
                 content.monitors[monitorId] = monitor
                 local members = content.groupMembers[monitor.groupId]
                 if type(members) ~= "table" then
@@ -4456,9 +4468,12 @@ local function NormalizeContent(profile, content, scope, specKey)
             type(monitor.nativeProcGlowOverride) == "table"
                 and NormalizeNativeProcGlow(monitor.nativeProcGlowOverride)
                 or nil
-        monitor.visibilityMode = YHUD:SupportsPersistentDisplay(entry)
-            and monitor.visibilityMode == "always"
-            and "always" or "active"
+        monitor.visibilityMode = YHUD:NormalizeMonitorVisibilityMode(
+            entry,
+            monitor.view,
+            monitor.visibilityMode
+        )
+        monitor.visibilityCondition = YHUD:NormalizeMonitorVisibilityCondition(monitor.visibilityCondition)
         monitor.stateEffects = YHUD:NormalizeMonitorStateEffects(
             monitor.stateEffects,
             entry,
@@ -4529,9 +4544,12 @@ local function NormalizeContent(profile, content, scope, specKey)
                     and NormalizeNativeProcGlow(
                         monitor.nativeProcGlowOverride
                     ) or nil
-            monitor.visibilityMode = YHUD:SupportsPersistentDisplay(entry)
-                and monitor.visibilityMode == "always"
-                and "always" or "active"
+            monitor.visibilityMode = YHUD:NormalizeMonitorVisibilityMode(
+                entry,
+                monitor.view,
+                monitor.visibilityMode
+            )
+            monitor.visibilityCondition = YHUD:NormalizeMonitorVisibilityCondition(monitor.visibilityCondition)
             monitor.stateEffects = YHUD:NormalizeMonitorStateEffects(
                 monitor.stateEffects,
                 entry,

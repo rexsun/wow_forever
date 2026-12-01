@@ -6,6 +6,7 @@ YUI.Locale:Register("AuctionHelper", "zhCN", {
     ["product.title"] = "购物助手 · 言工坊",
     ["product.notes"] = "购物助手 · 言工坊",
     ["title.short"] = "购物助手",
+    ["notice.shopping_list_folded"] = "检测到Polestar正在提供购物清单，购物助手自动折叠。",
     ["feature.name"] = "购物助手",
     ["feature.description"] = "在拍卖行侧边栏提供常用物品分类，一键快速搜索。",
 
@@ -42,7 +43,6 @@ YUI.Locale:Register("AuctionHelper", "zhCN", {
     ["settings.tag_font"] = "标签字体",
     ["settings.quantity_font"] = "数量字体",
     ["settings.quantity_font_size"] = "数量尺寸",
-    ["tooltip.owned_count"] = "拥有：%d",
     ["settings.title"] = "设置",
     ["settings.default_collapsed"] = "默认折叠",
     ["settings.recipe_tracking_enabled"] = "启用配方追踪",

@@ -20,6 +20,9 @@ Stats.values = Stats.values or {
     resourceFormForcedReads = 0,
 }
 Stats.values.resourceFormRequests = Stats.values.resourceFormRequests or 0
+Stats.values.spellFeedbackRangeReads = Stats.values.spellFeedbackRangeReads or 0
+Stats.values.spellFeedbackUsabilityReads = Stats.values.spellFeedbackUsabilityReads or 0
+Stats.values.spellFeedbackWrites = Stats.values.spellFeedbackWrites or 0
 Stats.values.resourceFormChanges = Stats.values.resourceFormChanges or 0
 Stats.values.resourceFormNoops = Stats.values.resourceFormNoops or 0
 Stats.values.resourceFormForcedReads =

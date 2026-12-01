@@ -6,7 +6,8 @@ local Bars = { active = {}, pool = {}, states = {}, configDirty = {}, structureD
     pending = false, passes = 0, nativeFrames = setmetatable({}, { __mode = "k" }),
     totems = { main = {}, panels = {}, choices = {}, bindings = {}, bindingByCommand = {},
         states = {}, spellLists = {}, selected = {}, learnedTimes = {} },
-    petUtilities = { pool = {}, states = {}, buttons = {} } }
+    petUtilities = { pool = {}, states = {}, buttons = {} },
+    ammo = { data = {}, visual = { hasAction = true } } }
 YAB.ClassBars = Bars
 local Spell = YUI.API.Spell
 local Item = YUI.API.Item
@@ -32,8 +33,10 @@ Bars.events[#Bars.events + 1], Bars.events[#Bars.events + 2] = "GROUP_ROSTER_UPD
 Bars.events[#Bars.events + 1] = "WEAPON_ENCHANT_CHANGED"
 Bars.events[#Bars.events + 1], Bars.events[#Bars.events + 2] = "PLAYER_TOTEM_UPDATE", "ADDON_RESTRICTION_STATE_CHANGED"
 Bars.events[#Bars.events + 1], Bars.events[#Bars.events + 2] = "PLAYER_TARGET_CHANGED", "UNIT_LEVEL"
+Bars.events[#Bars.events + 1] = "UNIT_HEALTH"
 local COMMON_EVENTS = { SPELLS_CHANGED = true, PLAYER_ENTERING_WORLD = true,
     PLAYER_REGEN_ENABLED = true, UPDATE_BINDINGS = true }
+local AMMO_EVENTS = { BAG_UPDATE_DELAYED = true, UNIT_INVENTORY_CHANGED = true, PLAYER_EQUIPMENT_CHANGED = true }
 local MAGE_EVENTS = { UNIT_AURA = true, SPELL_UPDATE_COOLDOWN = true, SPELL_UPDATE_USABLE = true,
     BAG_UPDATE_DELAYED = true, BAG_UPDATE_COOLDOWN = true, SKILL_LINES_CHANGED = true,
     GET_ITEM_INFO_RECEIVED = true, PLAYER_LEVEL_UP = true,
@@ -77,16 +80,27 @@ local function Config(id) return YAB.ClassTools:GetConfig(id) end
 local function Text(key) return YUI.Locale:Get("YActionBar")[key] end
 local function Number(value) return Security.SafeNumber(value) end
 local function Boolean(value) return Security.SafeBoolean(value) end
+local AMMO_ICON = 132383
+local AMMO_COLORS = { low = { 1, .80, .45, 1 }, empty = { 1, .32, .24, 1 } }
+local OWNED_LABEL = YUI.Locale and YUI.Locale.Resolve and YUI.Locale:Resolve("Core", "common.owned") or "Owned"
 
 function Bars:Owns(id) return id == "classTools" or YAB.ClassTools:IsClassBar(id) end
 
+function Bars:HasSoulLinkMonitor()
+    local utility = YAB.UtilityTools
+    return self.active.warlockTools == true and utility and utility.HasSoulLinkMonitor and utility:HasSoulLinkMonitor() == true
+end
+
 function Bars:ConsumesEvent(event)
+    if AMMO_EVENTS[event] and self.active.aspects and self.ammo.enabled then return true end
+    if event == "UNIT_HEALTH" then return self:HasSoulLinkMonitor() end
     if event == "WEAPON_ENCHANT_CHANGED" then return self.active.rogueTools == true or self.active.totems == true or self.active.warlockTools == true end
     if event == "GROUP_ROSTER_UPDATE" then return self.active.paladinBlessings == true or self.active.warlockTools == true end
     if event == "PLAYER_TOTEM_UPDATE" then return Totem ~= nil and self.active.totems == true end
     if event == "ADDON_RESTRICTION_STATE_CHANGED" then return next(self.active) ~= nil end
     if event == "PLAYER_REGEN_DISABLED" then
         return self.active.paladinBlessings == true or self.active.totems == true or self.active.mageTools == true
+            or self:HasSoulLinkMonitor()
     end
     if event == "UNIT_SPELLCAST_SUCCEEDED" and Totem and self.active.totems then return true end
     if self.mageCastEvents[event] then
@@ -122,6 +136,14 @@ end
 
 function Bars:ResolveAspect(family)
     return ResolveKnownFamily(family, self.active.aspects and self.aspectKnown)
+end
+
+function Bars:IsAspectOptionAvailable(key)
+    if key ~= "aspect7" and key ~= "aspect8" then return true end
+    if YAB.SpecialBars:GetPlayerClassToken() ~= "HUNTER" then return false end
+    local family = self.aspectFamilies[tonumber(key:sub(7))]
+    local _, known = self:ResolveAspect(family)
+    return known == true
 end
 
 function Bars:GetAspectOrder(config)
@@ -358,6 +380,134 @@ local function SetAspectActions(factory, button, spellID, cancelMacro)
     factory:SetSecureAttribute(button, "*macrotext2", cancelMacro)
 end
 
+function Bars:ReadAmmo(config)
+    local ammo, tools = self.ammo, YAB.ClassTools
+    local enabled = Item.ReadEquippedAmmo ~= nil and tools:IsButtonEnabled("aspects", "ammo", config)
+    if ammo.enabled ~= enabled then
+        ammo.enabled, ammo.dirty = enabled, true
+        if YAB.BarManager.SyncClassBarEvents then YAB.BarManager:SyncClassBarEvents() end
+    end
+    if not ammo.dirty then return end
+    ammo.dirty = false
+    local data = ammo.data
+    if not enabled then
+        wipe(data)
+        ammo.lastID, ammo.lastIcon = nil, nil
+        return
+    end
+    Item.ReadEquippedAmmo(data)
+    if data.ammoStatus == "selected" then
+        ammo.lastID, ammo.lastIcon = data.itemID, data.icon
+    elseif data.ammoStatus == "missing" and ammo.lastID then
+        -- The client may clear the equipped slot when the final stack is spent.
+        local remaining = Number(Item.GetCount(ammo.lastID, false, false, false, false))
+        if remaining == 0 then
+            data.ammoStatus, data.itemID, data.icon, data.displayCount = "selected", ammo.lastID, ammo.lastIcon, 0
+        else
+            ammo.lastID, ammo.lastIcon = nil, nil
+        end
+    elseif data.ammoStatus == "unsupported" then
+        ammo.lastID, ammo.lastIcon = nil, nil
+    end
+end
+
+local function AmmoEnter(button)
+    local ammo = Bars.ammo
+    if not (Bars.active.aspects and ammo.visible) then return end
+    local interaction = YAB:GetDB().interaction
+    if interaction.tooltipMode == "outOfCombat" and InCombat() then return end
+    local data, tools, tip = ammo.data, YAB.ClassTools, GameTooltip
+    local name = data.itemID and Item.GetName and Security.SafeString(Item.GetName(data.itemID))
+    tip:SetOwner(button, "ANCHOR_RIGHT")
+    tools:TooltipIconTitle(tip, name or Text("class_tools.ammo"), data.icon or AMMO_ICON)
+    if ammo.level then
+        local tone = (ammo.level == "empty" or ammo.level == "missing") and "requirement" or "heading"
+        tools:TooltipEffect(tip, Text("class_tools.ammo_" .. ammo.level), tone)
+    end
+    if data.displayCount ~= nil then
+        tip:AddLine(OWNED_LABEL .. " " .. data.displayCount, 1, 1, 1)
+    elseif data.ammoStatus == "unknown" then
+        tools:TooltipEffect(tip, Text("class_tools.ammo_unknown"), "secondary")
+    end
+    tools:TooltipSettings(tip)
+    tip:Show()
+end
+
+function Bars:StopAmmo()
+    local ammo, manager = self.ammo, YAB.BarManager
+    if not ammo.visible then return end
+    local button = ammo.button
+    ammo.visible, ammo.level, ammo.color = false, nil, nil
+    if ammo.glow then ammo.glow:SetGlowShown(false) end
+    button:Hide()
+    YAB.Visuals:ReleaseButton(button)
+    manager.buttonConfigSnapshots[button], manager.mouseoverRecords[button] = nil, nil
+end
+
+function Bars:BuildAmmo(record)
+    local ammo, manager, gui = self.ammo, YAB.BarManager, YUI.GUI2
+    if not ammo.enabled or ammo.data.ammoStatus == "unsupported" then self:StopAmmo(); return end
+    local button = ammo.button
+    if not button then
+        button = gui:CreateButtonFrame(record.holder, { backdrop = false, clicks = "LeftButtonUp" })
+        button:SetScript("OnEnter", AmmoEnter)
+        button:SetScript("OnLeave", Leave)
+        button:SetScript("OnHide", Leave)
+        YAB.ClassTools:PrepareButton(button, "aspects", "ammo", true)
+        ammo.button = button
+    end
+    if button:GetParent() ~= record.holder then button:SetParent(record.holder) end
+    manager.buttonConfigSnapshots[button] = record.configSnapshot
+    record.buttons[#record.buttons + 1] = button
+    ammo.visible = true
+    button:Show()
+end
+
+function Bars:RefreshAmmoVisuals(config, force)
+    local ammo = self.ammo
+    if not ammo.visible then return end
+    local data, visual, button = ammo.data, ammo.visual, ammo.button
+    local count, status, icon = data.displayCount, data.ammoStatus, data.icon or AMMO_ICON
+    local level
+    if status == "missing" then level = "missing"
+    elseif status == "selected" then
+        level = count == 0 and "empty" or count < YAB.ClassTools:GetAmmoThreshold(config) and "low" or "enough"
+    end
+    local color = AMMO_COLORS[level == "missing" and "empty" or level]
+    local usable = status == "selected" and count > 0
+    if force or ammo.count ~= count or ammo.tooltipStatus ~= status or visual.texture ~= icon or visual.usable ~= usable then
+        ammo.count, visual.texture, visual.usable = count, icon, usable
+        visual.countText = count ~= nil and tostring(count) or status == "unknown" and "—" or ""
+        YAB.Visuals:UpdateButton(button, visual, "full")
+    end
+    local tooltipChanged = ammo.tooltipStatus ~= status or ammo.tooltipID ~= data.itemID
+        or ammo.tooltipCount ~= count or ammo.level ~= level
+    ammo.tooltipStatus, ammo.tooltipID, ammo.tooltipCount, ammo.level = status, data.itemID, count, level
+    if ammo.glow and ammo.color ~= color then
+        if color then ammo.glow:SetGlowColor(color) end
+        ammo.glow:SetGlowShown(color ~= nil)
+        ammo.color = color
+    end
+    if tooltipChanged and GameTooltip and GameTooltip:IsOwned(button) then AmmoEnter(button) end
+end
+
+function Bars:GetAmmoGlowOptions(button, skin)
+    return { style = "pixel", lines = 6, size = 1,
+        thickness = 2, speed = .25, color = AMMO_COLORS.low, hidden = true,
+        shape = skin, targetShape = skin, skinOwner = button }
+end
+
+local function PrepareAmmoGlow(ammo, snapshot)
+    if InCombat() or not (ammo.visible and YUI.GUI2.CreateGlow) then return end
+    local previous = ammo.glow
+    ammo.glow = YUI.GUI2:CreateGlow(ammo.button, Bars:GetAmmoGlowOptions(ammo.button, snapshot.skin))
+    if ammo.glow and not previous then
+        ammo.glow:SetGlowShown(true)
+        ammo.glow:SetGlowShown(false)
+    end
+    ammo.color = false
+end
+
 function Bars:BuildAspects(record, config)
     self:CancelAspectDrag()
     local manager, factory = YAB.BarManager, YAB.SecureFactory
@@ -431,9 +581,11 @@ function Bars:BuildAspects(record, config)
     end
     self:BuildPetUtilities(record)
     if YAB.UtilityTools then YAB.UtilityTools:Build(record, config, true) end
+    self:BuildAmmo(record)
     record.classToolPrepared = YAB.ClassTools.GetLayoutButtons ~= nil
     record.configSnapshot.buttons = math.max(#record.buttons, 1)
     manager:ApplyLayout(record, config, YAB:GetDB())
+    PrepareAmmoGlow(self.ammo, record.configSnapshot)
     if YAB.UtilityTools then YAB.UtilityTools:Layout(record) end
     YAB.Keybinds:ApplyRuntimeBindings()
 end
@@ -1508,12 +1660,23 @@ function Bars:RefreshTotemVisuals(record, prepareHidden)
     end
 end
 
-function Bars:Refresh(id)
+function Bars:Refresh(id, ammoOnly)
     if not self.active[id] then return end
     local record = YAB.BarManager.bars[id]
     if not record then return end
     local config = Config(id)
     local structural = self.configDirty[id] or (id == "aspects" and self.structureDirty)
+    if id == "aspects" then
+        self:ReadAmmo(config)
+        local ammo = self.ammo
+        local wanted = ammo.enabled and ammo.data.ammoStatus ~= "unsupported"
+        structural = structural or (ammo.visible == true) ~= wanted
+        if ammoOnly and (not structural or InCombat()) then
+            if structural then self.pending = true end
+            self:RefreshAmmoVisuals(config)
+            return
+        end
+    end
     if structural and InCombat() then self.pending = true end
     if structural and not InCombat() then
         local layoutId = YAB.ClassTools:GetLayoutId(id)
@@ -1546,6 +1709,7 @@ function Bars:Refresh(id)
         YAB.BarManager:ApplyMouseoverVisibility(record)
     end
     if id == "aspects" then
+        self:RefreshAmmoVisuals(config, structural and not InCombat())
         self:RefreshAspectVisuals(record)
         self:RefreshPetUtilityVisuals()
     elseif id == "mageTools" then
@@ -1561,6 +1725,21 @@ function Bars:Refresh(id)
 end
 
 function Bars:OnEvent(event, ...)
+    if event == "UNIT_HEALTH" then
+        if YAB.UtilityTools then YAB.UtilityTools:OnEvent(event, ...) end
+        return
+    end
+    if self.active.aspects and self.ammo.enabled then
+        if AMMO_EVENTS[event] then
+            if event ~= "UNIT_INVENTORY_CHANGED" or Security.SafeString((...)) == "player" then
+                self.ammo.dirty = true
+                YAB.BarManager:QueueSpecialRefresh("aspects", event, "ammo")
+            end
+            return
+        end
+        if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_REGEN_ENABLED"
+            or event == "ADDON_RESTRICTION_STATE_CHANGED" then self.ammo.dirty = true end
+    end
     if event == "PLAYER_TARGET_CHANGED" or event == "UNIT_LEVEL" then
         if self.active.mageTools and YAB.UtilityTools
             and (event ~= "UNIT_LEVEL" or Security.SafeString((...)) == "target") then
@@ -1600,6 +1779,10 @@ function Bars:OnEvent(event, ...)
     end
     if event=="UNIT_AURA" then
         local unit=Security.SafeString((...))
+        if unit == "pet" then
+            if self:HasSoulLinkMonitor() then YAB.UtilityTools:OnEvent(event, ...) end
+            return
+        end
         if self.active.paladinBlessings and YAB.PaladinBlessings then YAB.PaladinBlessings:OnUnitAura(unit) end
         if self.active.warlockTools and YAB.SoulstoneBinding then YAB.SoulstoneBinding:OnUnitAura(unit) end
         if unit and unit~="player" then return end
@@ -1764,6 +1947,9 @@ function Bars:StopBar(id)
         YAB.MageTools:Stop()
     elseif id == "aspects" then
         self:CancelAspectDrag()
+        self:StopAmmo()
+        self.ammo.enabled, self.ammo.dirty, self.ammo.lastID, self.ammo.lastIcon = nil, true, nil, nil
+        wipe(self.ammo.data)
         self:StopPetUtilities()
         self.currentAspect = nil
         for index, button in pairs(self.pool) do

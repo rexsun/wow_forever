@@ -38,14 +38,15 @@ local pointsPerBatch = 24
 local watched = setmetatable({}, { __mode = "k" })
 local boundMaps = setmetatable({}, { __mode = "k" })
 local readyCallbacks = setmetatable({}, { __mode = "k" })
-local hiddenIcons, extraQuests, dirtyQuests, drawing, freePins = {}, {}, {}, {}, {}
+local world = { hidden = {}, deferred = {}, extra = {}, dirty = {}, drawing = {} }
+local minimap = { isMinimap = true, hidden = {}, deferred = {}, extra = {}, dirty = {}, drawing = {} }
+local freePins = {}
 local queuedNotes, readyNotes = {}, {}
 local enabled, map, button, menu, source, route, routeHandles, routeOff, pending
 local buttonMode, manualMode, manualSettings
-local appliedMode, trackedID, routeID, watchedID, focusedID, usingExtra, profile
-local refilter, refreshExtra, trackingEventsActive
+local trackedID, routeID, watchedID, trackingEventsActive, preferMinimap
 local previousPOI, previousPOITheme, writtenPOI
-local Queue, Sync, OpenMap
+local Queue, Sync, OpenMap, Attach
 
 local function GetMode()
     local mode = YMap:GetDB().worldMap.questObjectiveMode
@@ -57,7 +58,7 @@ local buttonTooltip = {
     content = function(body)
         local mode = GetMode()
         local label = modeNames[mode]
-        if mode == "auto" and not focusedID then
+        if mode == "auto" and not world.focus then
             label = locale["world_map.quest_objectives.fallback"]:format(label, modeNames.blizzard)
         end
         body:AddLine(locale["world_map.quest_objectives.current"]:format(label))
@@ -78,44 +79,44 @@ local function Ordinary(icon)
     return icon and not icon:IsForbidden() and not icon:IsProtected()
 end
 
-local function UpstreamData(icon)
-    local data = icon and icon.data
-    if icon and icon.miniMapIcon == false and type(data) == "table" and objectiveTypes[data.Type] then
-        return data
-    end
-end
-
-local function RestoreIcon(icon, data)
-    hiddenIcons[icon] = nil
+local function RestoreIcon(display, icon, data)
+    display.hidden[icon] = nil
     if icon.data == data and icon.hidden and Ordinary(icon) and not icon:ShouldBeHidden() then
         icon:FakeShow()
     end
 end
 
 local function FilterIcon(icon)
-    if not appliedMode or not enabled or not map:IsShown() then return end
-    local data = UpstreamData(icon)
-    if not data then return end
+    if not enabled or not icon or type(icon.miniMapIcon) ~= "boolean" then return end
+    local display = icon.miniMapIcon and minimap or world
+    local mode = display.mode
+    if not mode or (display == world and not map:IsShown()) then return end
+    local data = icon.data
+    if type(data) ~= "table" or data.StarterType or not objectiveTypes[data.Type] then return end
+    local allowed = mode == "questie" or (mode == "auto" and data.Id == display.focus)
+    local hidden = display.hidden[icon]
+    if (allowed and not hidden) or (not allowed and icon.hidden) then return end
     if InCombatLockdown() then
-        refilter = true
+        display.deferred[icon] = data
         return
     end
-    if appliedMode == "questie" or (appliedMode == "auto" and data.Id == focusedID) then
-        if hiddenIcons[icon] then RestoreIcon(icon, hiddenIcons[icon]) end
+    if allowed then
+        RestoreIcon(display, icon, hidden)
         return
     end
-    if icon.hidden or not Ordinary(icon) then return end
+    if not Ordinary(icon) then return end
     if not watched[icon] then
         watched[icon] = true
         hooksecurefunc(icon, "FakeShow", FilterIcon)
     end
-    hiddenIcons[icon] = data
+    display.hidden[icon] = data
     icon:FakeHide()
 end
 
-local function FilterQuest(id)
+local function FilterQuest(display, id)
     for _, name in pairs(source.map.questIdFrames[id] or {}) do
-        FilterIcon(_G[name])
+        local icon = _G[name]
+        if icon and icon.miniMapIcon == (display == minimap) then FilterIcon(icon) end
     end
 end
 
@@ -148,7 +149,6 @@ local function ExtraPin()
     if pin then return pin end
     pin = GUI:CreateFrame(UIParent, { width = 16, height = 16, mouse = true })
     -- The world-map provider also visits these frames for resize and hover.
-    pin.miniMapIcon = false
     pin.GlowUpdate = UpdateExtraGlow
     pin.texture = pin:CreateTexture(nil, "ARTWORK")
     pin.texture:SetAllPoints()
@@ -159,13 +159,17 @@ local function ExtraPin()
     return pin
 end
 
-local function DropExtra(id)
-    local entry = extraQuests[id]
+local function DropExtra(display, id)
+    local entry = display.extra[id]
     if not entry then return end
-    extraQuests[id] = nil
-    drawing[id] = nil
+    display.extra[id] = nil
+    display.drawing[id] = nil
     for _, pin in ipairs(entry) do
-        source.pins:RemoveWorldMapIcon(Feature, pin)
+        if display.isMinimap then
+            source.pins:RemoveMinimapIcon(Feature, pin)
+        else
+            source.pins:RemoveWorldMapIcon(Feature, pin)
+        end
         HideExtraTooltip(pin)
         pin:Hide()
         pin.questName, pin.objectiveText, pin.data = nil, nil, nil
@@ -182,12 +186,16 @@ local function VisitSpawn(entry)
 end
 
 local function AddSpawnPin(entry, seen, style, texture, area, mapID, x, y)
-    if not mapID or type(x) ~= "number" or type(y) ~= "number" or x < 0 or x > 100 or y < 0 or y > 100
-        or (profile.hideUnexploredMapIcons and not source.map.utils.IsExplored(mapID, x, y)) then return false end
+    local config = entry.profile
+    if not mapID or type(x) ~= "number" or type(y) ~= "number" or x < 0 or x > 100 or y < 0 or y > 100 then return false end
     local positions = seen[mapID] or {}
     seen[mapID] = positions
     local key = x .. "/" .. y
     if positions[key] then return false end
+    if entry.exploration and not source.map.utils.IsExplored(mapID, x, y) then
+        entry.unexplored = true
+        return false
+    end
     positions[key] = true
 
     local pin = ExtraPin()
@@ -195,26 +203,37 @@ local function AddSpawnPin(entry, seen, style, texture, area, mapID, x, y)
     pin.questName, pin.objectiveText = tooltip.Title, tooltip.Body[1]
     pin.AreaID, pin.UiMapID, pin.x, pin.y = area, mapID, x, y
     pin.data = style
+    local isMinimap = entry.isMinimap
+    pin.miniMapIcon = isMinimap
     pin.texture:SetTexture(texture)
-    local color = profile.questObjectiveColors and entry.quest.Color
+    local useColor = isMinimap and config.questMinimapObjectiveColors or (not isMinimap and config.questObjectiveColors)
+    local color = useColor and entry.quest.Color
     if color then pin.texture:SetVertexColor(color[1], color[2], color[3])
     else pin.texture:SetVertexColor(1, 1, 1) end
-    local size = 16 * (profile.globalScale or 0.7)
+    local scale = isMinimap and (config.globalMiniMapScale or 0.7) or (config.globalScale or 0.7)
+    local size = 16 * scale
     pin:SetSize(size, size)
     entry[#entry + 1] = pin
-    source.pins:AddWorldMapIconMap(Feature, pin, mapID, x / 100, y / 100, _G.HBD_PINS_WORLDMAP_SHOW_WORLD)
+    if isMinimap then
+        source.pins:AddMinimapIconMap(Feature, pin, mapID, x / 100, y / 100, true, config.floatIconsOnMinimapEdge)
+    else
+        source.pins:AddWorldMapIconMap(Feature, pin, mapID, x / 100, y / 100, _G.HBD_PINS_WORLDMAP_SHOW_WORLD)
+    end
     source.map.utils.SetDrawOrder(pin)
     return true
 end
 
 local function AddSpawns(entry, quest, objective, spawns)
-    local seen = {}
+    local exploration = entry.exploration
+    local placements = exploration and exploration[objective] or { seen = {}, count = 0 }
+    if exploration then exploration[objective] = placements end
+    local seen = placements.seen
     local questName = quest.name
     if type(questName) ~= "string" or questName == "" then questName = "#" .. quest.Id end
     local tooltip = { Title = questName, Body = { objective.Description }, disableShiftToRemove = true }
-    local limit = profile.enableIconLimit and tonumber(profile.iconLimit) or 1500
+    local config = entry.profile
+    local limit = config.enableIconLimit and tonumber(config.iconLimit) or 1500
     limit = math.min(limit or 1500, 1500)
-    local count = 0
     for _, spawn in pairs(spawns) do
         local texture = source.addon.usedIcons[spawn.Icon]
         if texture then
@@ -229,7 +248,7 @@ local function AddSpawns(entry, quest, objective, spawns)
                 local mapID = source.zones:GetUiMapIdByAreaId(area)
                 local entrances
                 for _, point in ipairs(points) do
-                    if count >= limit then return end
+                    if placements.count >= limit then return end
                     VisitSpawn(entry)
                     local x, y = point[1], point[2]
                     if source.phasing.IsSpawnVisible(point[3]) then
@@ -241,17 +260,17 @@ local function AddSpawns(entry, quest, objective, spawns)
                             end
                             if type(entrances) == "table" then
                                 for index, entrance in ipairs(entrances) do
-                                    if count >= limit then return end
+                                    if placements.count >= limit then return end
                                     if index > 1 then VisitSpawn(entry) end
                                     local entranceArea = entrance[1]
                                     local entranceMap = source.zones:GetUiMapIdByAreaId(entranceArea)
                                     if AddSpawnPin(entry, seen, style, texture, entranceArea, entranceMap, entrance[2], entrance[3]) then
-                                        count = count + 1
+                                        placements.count = placements.count + 1
                                     end
                                 end
                             end
                         elseif AddSpawnPin(entry, seen, style, texture, area, mapID, x, y) then
-                            count = count + 1
+                            placements.count = placements.count + 1
                         end
                     end
                 end
@@ -260,8 +279,8 @@ local function AddSpawns(entry, quest, objective, spawns)
     end
 end
 
-local function WantsExtra(id)
-    return usingExtra and (appliedMode == "questie" or (appliedMode == "auto" and id == focusedID))
+local function WantsExtra(display, id)
+    return display.usingExtra and (display.mode == "questie" or (display.mode == "auto" and id == display.focus))
 end
 
 local function CanDrawExtra(quest, objective)
@@ -269,19 +288,40 @@ local function CanDrawExtra(quest, objective)
         and objectiveTypes[objective.Type] and type(objective.spawnList) == "table" and next(objective.spawnList)
 end
 
-local function GetExtraQuest(id)
-    if not WantsExtra(id) then return end
-    local acceptance = source.active.Get(id)
+local function GetUnfinishedQuest(id)
+    local acceptance = id and source.active.Get(id)
     local quest = acceptance and acceptance.quest
-    if quest and quest:IsComplete() ~= 1 and source.quest:ShouldShowQuestNotes(id) then return quest end
+    if not quest then return end
+    local status = quest:IsComplete()
+    if status ~= 1 and status ~= -1 then return quest end
 end
 
-local function DrawExtra(id)
-    DropExtra(id)
-    local quest = GetExtraQuest(id)
+local function GetExtraQuest(display, id)
+    if not WantsExtra(display, id) then return end
+    local character = source.addon.db.char
+    local focus = character and character.TrackerFocus
+    if display.profile.hideUnfocusedQuestObjectiveIcons and focus and focus ~= id then return end
+    local quest = GetUnfinishedQuest(id)
+    if quest and source.quest:ShouldShowQuestNotes(id) then return quest end
+end
+
+local function StartDrawing(display, id, entry)
+    entry.unexplored, entry.retryExploration = nil, nil
+    display.drawing[id] = coroutine.create(function()
+        for objective, spawns in pairs(entry.objectives) do AddSpawns(entry, entry.quest, objective, spawns) end
+    end)
+end
+
+local function DrawExtra(display, id)
+    DropExtra(display, id)
+    local quest = GetExtraQuest(display, id)
     if not quest then return end
-    local entry = { quest = quest, objectives = {}, count = 0, visited = 0 }
-    extraQuests[id] = entry
+    local entry = {
+        quest = quest, objectives = {}, count = 0, visited = 0,
+        profile = display.profile, isMinimap = display == minimap,
+        exploration = display.hideUnexplored and {} or nil,
+    }
+    display.extra[id] = entry
     for _, objectives in pairs({ quest.Objectives, quest.SpecialObjectives }) do
         for _, objective in pairs(objectives) do
             if CanDrawExtra(quest, objective) then
@@ -291,28 +331,52 @@ local function DrawExtra(id)
         end
     end
     if next(entry.objectives) then
-        drawing[id] = coroutine.create(function()
-            for objective, spawns in pairs(entry.objectives) do AddSpawns(entry, quest, objective, spawns) end
-        end)
+        StartDrawing(display, id, entry)
     end
 end
 
-local function ContinueDrawing()
-    local id, worker = next(drawing)
+local function ContinueDrawing(drawWorld)
+    local hasWorldWork = drawWorld and next(world.drawing)
+    local hasMinimapWork = next(minimap.drawing)
+    local display = hasWorldWork and (not hasMinimapWork or not preferMinimap) and world or minimap
+    local id, worker = next(display.drawing)
     if not worker then return end
+    preferMinimap = display == world
     local ok, reason = coroutine.resume(worker)
     if not ok then
-        DropExtra(id)
+        DropExtra(display, id)
         geterrorhandler()(reason)
     elseif coroutine.status(worker) == "dead" then
-        drawing[id] = nil
+        display.drawing[id] = nil
+        local entry = display.extra[id]
+        if entry.retryExploration then StartDrawing(display, id, entry) end
     end
-    if next(drawing) then Queue() end
+    if (drawWorld and next(world.drawing)) or next(minimap.drawing) then Queue() end
 end
 
-local function ExtraHasChanged(id)
-    local quest = GetExtraQuest(id)
-    local entry = extraQuests[id]
+local function RetryExploration(display)
+    if not display.profile or not display.profile.hideUnexploredMapIcons then return end
+    for id, entry in pairs(display.extra) do
+        if entry.unexplored then
+            if display.drawing[id] then
+                entry.retryExploration = true
+            else
+                StartDrawing(display, id, entry)
+            end
+            Queue()
+        end
+    end
+end
+
+local function OnExplorationUpdated()
+    if not enabled then return end
+    RetryExploration(world)
+    RetryExploration(minimap)
+end
+
+local function ExtraHasChanged(display, id)
+    local quest = GetExtraQuest(display, id)
+    local entry = display.extra[id]
     if not quest then return entry ~= nil end
     if not entry or entry.quest ~= quest then return true end
     local count = 0
@@ -328,32 +392,33 @@ local function ExtraHasChanged(id)
 end
 
 local function OnQuestUpdated(id)
-    if not enabled or not appliedMode or not map:IsShown()
+    if not enabled or not (world.mode or minimap.mode)
         or type(id) ~= "number" or Security.IsSecretValue(id) then return end
-    if id ~= trackedID and id ~= routeID and id ~= watchedID and not WantsExtra(id) and not extraQuests[id] then return end
+    if id ~= trackedID and id ~= routeID and id ~= watchedID
+        and not WantsExtra(world, id) and not WantsExtra(minimap, id)
+        and not world.extra[id] and not minimap.extra[id] then return end
     queuedNotes[id] = true
     Queue()
 end
 
 local function OnNotesVisibilityChanged()
-    if usingExtra then refreshExtra = true end
+    if world.usingExtra then world.refreshExtra = true end
+    if minimap.usingExtra then minimap.refreshExtra = true end
     Queue()
 end
 
 local function OnQuestVisibilityChanged()
-    if not usingExtra then return end
-    if focusedID then
-        OnQuestUpdated(focusedID)
-    else
+    if not (world.usingExtra or minimap.usingExtra) then return end
+    if world.usingExtra and world.mode == "questie" then
         for id in pairs(source.active.GetAll()) do OnQuestUpdated(id) end
+    else
+        local target = world.focus or minimap.focus
+        if target then OnQuestUpdated(target) end
     end
 end
 
 local function ReconcileQueuedNotes()
-    for id in pairs(readyNotes) do
-        readyNotes[id] = nil
-        if not dirtyQuests[id] and ExtraHasChanged(id) then dirtyQuests[id] = true end
-    end
+    wipe(readyNotes)
     -- The notification can precede the timers that populate the cache.
     -- Defer these IDs through the next pass even when a refresh was already pending.
     for id in pairs(queuedNotes) do
@@ -452,21 +517,16 @@ local function GetRouteTarget(addon)
         and type(kind) == "string" and kind ~= "" and kind ~= "accept" and kind ~= "turnin" then return id end
 end
 
-local function IsEligibleTarget(id)
-    local acceptance = id and source.active.Get(id)
-    return acceptance and acceptance.quest and acceptance.quest:IsComplete() ~= 1
-end
-
 local function GetCurrentTarget()
     trackedID = Quest and Quest.GetSuperTrackedQuestID and Quest.GetSuperTrackedQuestID() or nil
     routeID, watchedID = nil, nil
-    if IsEligibleTarget(trackedID) then return trackedID end
+    if GetUnfinishedQuest(trackedID) then return trackedID end
 
     routeID = GetRouteTarget(route)
-    if IsEligibleTarget(routeID) then return routeID end
+    if GetUnfinishedQuest(routeID) then return routeID end
 
     watchedID = Quest and Quest.GetSingleWatchedQuestID and Quest.GetSingleWatchedQuestID() or nil
-    if IsEligibleTarget(watchedID) then return watchedID end
+    if GetUnfinishedQuest(watchedID) then return watchedID end
 end
 
 local function IsManualMode(mode)
@@ -539,77 +599,121 @@ local function UpdateButton(mode, focusChanged)
     if focusChanged then GUI.Tooltip:Refresh(button) end
 end
 
-local function StopDisplay()
-    appliedMode, trackedID, routeID, watchedID, focusedID = nil, nil, nil, nil, nil
-    usingExtra, profile, refilter, refreshExtra = nil, nil, nil, nil
-    for icon, data in pairs(hiddenIcons) do RestoreIcon(icon, data) end
-    for id in pairs(extraQuests) do DropExtra(id) end
-    wipe(dirtyQuests)
-    wipe(queuedNotes)
-    wipe(readyNotes)
-    RestorePOI()
+local function StopDisplay(display)
+    if not display.mode then return end
+    display.mode, display.focus, display.usingExtra, display.profile = nil, nil, nil, nil
+    display.refreshExtra, display.hideUnexplored = nil, nil
+    for icon, data in pairs(display.hidden) do RestoreIcon(display, icon, data) end
+    for id in pairs(display.extra) do DropExtra(display, id) end
+    wipe(display.deferred)
+    wipe(display.dirty)
+end
+
+local function SyncDisplay(display, mode, target, config, usingExtra)
+    local oldID = display.focus
+    local changed = mode ~= display.mode
+    local hideUnexplored = usingExtra and config.hideUnexploredMapIcons or false
+    local rebuild = changed or usingExtra ~= display.usingExtra or config ~= display.profile
+        or hideUnexplored ~= display.hideUnexplored or display.refreshExtra
+    display.refreshExtra = nil
+    display.hideUnexplored = hideUnexplored
+    display.mode, display.focus, display.usingExtra, display.profile = mode, target, usingExtra, config
+
+    if changed then
+        for id in pairs(source.map.questIdFrames) do FilterQuest(display, id) end
+    else
+        if oldID ~= target then
+            if oldID then FilterQuest(display, oldID) end
+            if target then FilterQuest(display, target) end
+        end
+        for icon, data in pairs(display.deferred) do
+            if icon.data == data then FilterIcon(icon) end
+        end
+    end
+    wipe(display.deferred)
+
+    local dirty = display.dirty
+    if rebuild then
+        for id in pairs(display.extra) do DropExtra(display, id) end
+        if usingExtra and mode == "questie" then
+            for id in pairs(source.active.GetAll()) do dirty[id] = true end
+        elseif usingExtra and target then
+            dirty[target] = true
+        end
+    elseif oldID ~= target then
+        if oldID then DropExtra(display, oldID) end
+        if usingExtra and target then dirty[target] = true end
+    end
+    if usingExtra then
+        for id in pairs(readyNotes) do
+            if not dirty[id] and ExtraHasChanged(display, id) then dirty[id] = true end
+        end
+    end
+    for id in pairs(dirty) do
+        dirty[id] = nil
+        DrawExtra(display, id)
+    end
+end
+
+local function CanUseMinimap(config)
+    return source.hasMinimap and config.enabled and config.enableMiniMapIcons
+end
+
+local function CancelRefresh()
+    if not pending then return end
+    pending:Cancel()
+    pending = nil
 end
 
 Sync = function()
     if InCombatLockdown() then return end
-    if not enabled or not map or not map:IsShown() or not source then
-        StopDisplay()
-        return
-    end
-
-    local config = source.addon.db.profile
-    local mode = ResolveMode(config)
-    local currentOnly = mode == "auto"
+    local config = enabled and source and source.addon.db.profile
+    local mapOpen = config and map and map:IsShown()
+    local mode = config and (mapOpen and ResolveMode(config) or GetMode())
+    local showMinimap = mode == "auto" and CanUseMinimap(config)
+    local currentOnly = mode == "auto" and (mapOpen or showMinimap) or false
     SetRoute(currentOnly and GetRoute() or nil)
     SetTrackingEvents(currentOnly)
-    if mode == "off" then
-        StopDisplay()
-        UpdateButton(mode)
-        return
-    end
     local target
     if currentOnly then
         target = GetCurrentTarget()
     else
         trackedID, routeID, watchedID = nil, nil, nil
     end
-    local extra = config.enabled and config.enableMapIcons and not config.enableObjectives or false
-    local changed = mode ~= appliedMode
-    if (currentOnly or mode == "questie" or not source.executeTheme) and not SetPOI("1") then return end
 
-    local oldID = focusedID
-    local rebuildExtra = changed or extra ~= usingExtra or config ~= profile or refreshExtra
-    refreshExtra = nil
-    appliedMode, focusedID, usingExtra, profile = mode, target, extra, config
-    if changed or refilter then
-        refilter = nil
-        for id in pairs(source.map.questIdFrames) do FilterQuest(id) end
-    elseif oldID ~= target then
-        if oldID then FilterQuest(oldID) end
-        if target then FilterQuest(target) end
+    local drawWorld = false
+    if not mapOpen or mode == "off" then
+        StopDisplay(world)
+        RestorePOI()
+        if mapOpen then UpdateButton(mode) end
+    elseif (mode == "blizzard" and source.executeTheme) or SetPOI("1") then
+        local oldID = world.focus
+        local extra = config.enabled and config.enableMapIcons and not config.enableObjectives or false
+        SyncDisplay(world, mode, target, config, extra)
+        UpdateButton(mode, oldID ~= target)
+        drawWorld = true
     end
-    if rebuildExtra then
-        for id in pairs(extraQuests) do DropExtra(id) end
-        if extra and mode == "questie" then
-            for id in pairs(source.active.GetAll()) do dirtyQuests[id] = true end
-        elseif target then
-            dirtyQuests[target] = true
-        end
-    elseif oldID ~= target then
-        if oldID then DropExtra(oldID) end
-        if target then dirtyQuests[target] = true end
+
+    if showMinimap then
+        SyncDisplay(minimap, "auto", target, config, not config.enableObjectives)
+    else
+        StopDisplay(minimap)
     end
-    ReconcileQueuedNotes()
-    for id in pairs(dirtyQuests) do
-        dirtyQuests[id] = nil
-        DrawExtra(id)
+
+    if world.mode or minimap.mode then
+        ReconcileQueuedNotes()
+        ContinueDrawing(drawWorld)
+    else
+        CancelRefresh()
+        wipe(queuedNotes)
+        wipe(readyNotes)
     end
-    UpdateButton(mode, oldID ~= target)
-    ContinueDrawing()
 end
 
 Queue = function()
-    if pending or not enabled or not map or not map:IsShown() or InCombatLockdown() then return end
+    if pending or not enabled or InCombatLockdown() then return end
+    if not ((map and map:IsShown()) or minimap.mode
+        or (source and GetMode() == "auto" and CanUseMinimap(source.addon.db.profile))) then return end
     pending = C_Timer.NewTimer(0, function()
         pending = nil
         Sync()
@@ -633,7 +737,7 @@ local function BindSource()
         if not readyCallbacks[api] and type(api.RegisterOnReady) == "function" then
             readyCallbacks[api] = true
             api.RegisterOnReady(function()
-                if enabled and map and map:IsShown() then OpenMap(map) end
+                if enabled then Attach() end
             end)
         end
         return false
@@ -646,6 +750,7 @@ local function BindSource()
     local options = modules.QuestieOptionsUtils
     local optionsEngine = modules.QuestieOptionsEngine
     local pool = modules.QuestieFramePool
+    local visibility = modules.MapIconVisibility
     if not (HasMethods(pins, "AddWorldMapIconMap", "RemoveWorldMapIcon")
         and HasMethods(quest, "ShouldShowQuestNotes")
         and type(questMap) == "table" and type(questMap.questIdFrames) == "table"
@@ -656,17 +761,23 @@ local function BindSource()
         return false
     end
     source = { addon = addon, pins = pins, quest = quest, map = questMap, active = active, zones = zones, phasing = phasing }
+    source.hasMinimap = HasMethods(pins, "AddMinimapIconMap", "RemoveMinimapIcon")
     if HasMethods(options, "ExecuteTheme") then
         source.executeTheme = options.ExecuteTheme
         hooksecurefunc(options, "ExecuteTheme", Queue)
     end
     if HasMethods(optionsEngine, "RefreshStates") then source.optionsEngine = optionsEngine end
-    hooksecurefunc(pins, "AddWorldMapIconMap", function(_, owner, icon)
+    local function OnUpstreamPinAdded(_, owner, icon)
         if owner == addon then FilterIcon(icon) end
-    end)
+    end
+    hooksecurefunc(pins, "AddWorldMapIconMap", OnUpstreamPinAdded)
+    if source.hasMinimap then hooksecurefunc(pins, "AddMinimapIconMap", OnUpstreamPinAdded) end
     if HasMethods(pool, "UnloadFrame") then
         hooksecurefunc(pool, "UnloadFrame", function(_, icon)
-            if type(icon) == "table" and not icon.data then hiddenIcons[icon] = nil end
+            if type(icon) == "table" and not icon.data then
+                world.hidden[icon], minimap.hidden[icon] = nil, nil
+                world.deferred[icon], minimap.deferred[icon] = nil, nil
+            end
         end)
     end
     if type(api.RegisterForQuestUpdates) == "function" then api.RegisterForQuestUpdates(OnQuestUpdated) end
@@ -679,6 +790,13 @@ local function BindSource()
     end
     if type(quest.ToggleNotes) == "function" then hooksecurefunc(quest, "ToggleNotes", OnNotesVisibilityChanged) end
     if type(quest.ToggleQuestNotes) == "function" then hooksecurefunc(quest, "ToggleQuestNotes", OnQuestVisibilityChanged) end
+    if HasMethods(visibility, "ToggleQuestNotes") then
+        hooksecurefunc(visibility, "ToggleQuestNotes", OnQuestVisibilityChanged)
+    end
+    if HasMethods(visibility, "Refresh") then hooksecurefunc(visibility, "Refresh", Queue) end
+    if HasMethods(questMap.utils, "MapExplorationUpdate") then
+        hooksecurefunc(questMap.utils, "MapExplorationUpdate", OnExplorationUpdated)
+    end
     if type(quest.SmoothReset) == "function" then hooksecurefunc(quest, "SmoothReset", Queue) end
     return true
 end
@@ -774,40 +892,43 @@ end
 
 local function CloseMap(frame)
     if map ~= frame then return end
-    if pending then pending:Cancel(); pending = nil end
     CloseButtonMenu()
     if button then
         GUI.Tooltip:Hide(button)
         button:Hide()
     end
-    SetRoute(nil)
-    SetTrackingEvents(false)
+    if not enabled or not minimap.mode then
+        CancelRefresh()
+        SetRoute(nil)
+        SetTrackingEvents(false)
+    end
     Sync()
 end
 
 function Feature:GetStats(target)
-    target.questObjectiveMode = appliedMode
-    target.questObjectiveFocus = focusedID
+    target.questObjectiveMode = world.mode or minimap.mode
+    target.questObjectiveFocus = world.focus or minimap.focus
+    target.questObjectiveMinimapActive = minimap.mode ~= nil
     target.questObjectiveRefreshPending = pending ~= nil
-    target.questObjectiveDrawing = next(drawing) ~= nil
+    target.questObjectiveDrawing = next(world.drawing) ~= nil or next(minimap.drawing) ~= nil
     return target
 end
 
-local function Attach()
+Attach = function()
     map = _G.WorldMapFrame
-    if not map then return end
-    if not boundMaps[map] then
+    if map and not boundMaps[map] then
         boundMaps[map] = true
         map:HookScript("OnShow", OpenMap)
         map:HookScript("OnHide", function(frame)
             if enabled then CloseMap(frame) end
         end)
     end
-    if map:IsShown() then OpenMap(map) end
+    if map and map:IsShown() then OpenMap(map)
+    elseif not InCombatLockdown() and BindSource() then Sync() end
 end
 
 local function OnRegen()
-    if enabled and map and map:IsShown() then OpenMap(map)
+    if enabled then Attach()
     else Sync() end
     if not enabled and not writtenPOI then Event:OffOwner(Feature) end
 end
@@ -835,7 +956,7 @@ function Feature:SetEnabled(value)
     Event:On("PLAYER_REGEN_ENABLED", OnRegen, self)
     Event:On("PLAYER_LOGOUT", RestorePOI, self)
     Event:On("CVAR_UPDATE", function(_, cvar)
-        if appliedMode and cvar == "questPOI" then Queue() end
+        if world.mode and cvar == "questPOI" then Queue() end
     end, self)
     Event:On("QUEST_REMOVED", function(_, id) OnQuestUpdated(id) end, self)
     Attach()

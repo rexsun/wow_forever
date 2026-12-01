@@ -1278,7 +1278,6 @@ local function CreateInteractiveTooltip()
     f.scrollFrame = GUI2:CreateScrollFrame(f, { template = false, child = false })
     f.scrollFrame:SetPoint("TOPLEFT", 10, -30)
     f.scrollFrame:SetPoint("BOTTOMRIGHT", -10, 25) -- Leave space for footer
-    f.scrollFrame:SetClipsChildren(true) -- Force clipping
 
     f.content = GUI2:CreateFrame(f.scrollFrame)
     f.scrollFrame:SetScrollChild(f.content)
@@ -1682,6 +1681,8 @@ local function ShowInteractiveTooltip(owner, type)
 
     tooltip:SetSize(maxWidth + 20, totalHeight)
     tooltip:Show()
+    tooltip.scrollFrame:UpdateScrollChildRect()
+    tooltip.scrollFrame:SetVerticalScroll(0)
 end
 
 -- 按钮创建

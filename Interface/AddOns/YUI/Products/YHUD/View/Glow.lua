@@ -211,6 +211,18 @@ function Glow:HasCondition(config, conditionType)
     return false
 end
 
+function Glow:ScheduleRemainingRefresh(slot, dueAt, refresh)
+    if slot._yhudGlowDueAt == dueAt then return end
+    local monitor = YUI.Monitor
+    if dueAt and monitor and monitor.ScheduleTask
+        and monitor:ScheduleTask(slot, "timer-remaining", dueAt, refresh) then
+        slot._yhudGlowDueAt = dueAt
+        return
+    end
+    if slot._yhudGlowDueAt then monitor:CancelTask(slot, "timer-remaining") end
+    slot._yhudGlowDueAt = nil
+end
+
 function Glow:Compile(profile, monitor)
     local capabilities = YHUD:GetMonitorGlowCapabilities(profile, monitor)
     if not capabilities then return nil end
@@ -239,6 +251,7 @@ function Glow:Compile(profile, monitor)
             local compiledRule = {
                 conditionType = conditionType,
                 stackCondition = conditionType == "aura-stacks" and condition or nil,
+                remainingSeconds = conditionType == "timer-remaining" and condition.value or nil,
                 appearance = rule.appearance,
                 combatOnly = rule.combatOnly == true,
             }
@@ -262,6 +275,7 @@ function Glow:Compile(profile, monitor)
             compiled.rules[#compiled.rules + 1] = compiledRule
             compiled.hasCombatOnly = compiled.hasCombatOnly
                 or rule.combatOnly == true
+            if compiledRule.remainingSeconds then compiled.hasRemainingRule = true end
             if conditionType == "aura-stacks" then compiled.stackRuleCount = compiled.stackRuleCount + 1 end
         end
     end
@@ -381,7 +395,9 @@ function Glow:Resolve(
     auraResolved,
     auraPresent,
     persistentSlot,
-    usableStatus
+    usableStatus,
+    allowRemaining,
+    iconVisible
 )
     if type(compiled) ~= "table" then return nil end
     if nativeSignal == nil then
@@ -398,12 +414,26 @@ function Glow:Resolve(
             nativeConfig.appearance
     end
     local publicAuraStacks = self:GetPublicAuraStacks(state)
+    local remainingDueAt
     for index = 1, #compiled.rules do
         local rule = compiled.rules[index]
         if rule.combatOnly ~= true or inCombat then
             local matches
             if preview then
                 matches = true
+            elseif rule.conditionType == "icon-visible" then
+                matches = iconVisible == true
+            elseif rule.remainingSeconds then
+                if allowRemaining ~= false and state and state.available and state.resolved and not state.secret
+                    and state.startTime and state.duration then
+                    local now = GetTime()
+                    local endAt = state.startTime + state.duration
+                    if now < endAt then
+                        local thresholdAt = endAt - rule.remainingSeconds
+                        matches = now >= thresholdAt
+                        if not matches then remainingDueAt = thresholdAt end
+                    end
+                end
             elseif rule.conditionType == "self-usable" then
                 if usableStatus == "power" and rule.fadedAppearance then
                     return "custom-rule", rule.fadedAppearance, rule
@@ -424,10 +454,10 @@ function Glow:Resolve(
                         persistentSlot
                     )
             end
-            if matches then return "custom-rule", rule.appearance, rule end
+            if matches then return "custom-rule", rule.appearance, rule, remainingDueAt end
         end
     end
-    return nil
+    return nil, nil, nil, remainingDueAt
 end
 
 function Glow:Evaluate(profile, monitor, state, preview, inCombat)

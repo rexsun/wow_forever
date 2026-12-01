@@ -210,7 +210,7 @@ local function GetOptions()
                 tab.placeholderFallback or "该功能将在后续版本开放。") } }
         local details, toggles = YUI.GUI2:SplitFeatureSettingsOptions(options)
         local description = tab.id == "targetDistance" and T("settings.target_distance_shared_note",
-            "字体、字号、描边与距离颜色同时用于目标和焦点；开关和位置分别设置。") or nil
+            "显示模式、字体和颜色由目标与焦点共用，开关和位置分别设置。") or nil
         sections[#sections + 1] = { id = tab.id, label = T(tab.labelKey, tab.fallback),
             toggle = toggles[tab.id], options = details, description = description }
         if toggles.focusDistance then

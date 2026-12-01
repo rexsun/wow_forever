@@ -80,6 +80,8 @@ local defaults = {
         RAID = true,
         RAID_WARNING = true,
         GUILD = true,
+        GENERAL = false,
+        TRADE = false,
         WORLD = true,
         ROLL = true,
         RL = false,
@@ -135,6 +137,8 @@ if not YUI.IsRetail then
     table.insert(CHANNELS, { key = "LFG", name = ChatBarText("chatbar.channel.lfg.short", "LFG"), tooltip = ChatBarText("chatbar.channel.lfg", "Looking For Group"), color = {0.5, 0.5, 1}, command = "LFG", icon = "Interface\\Icons\\INV_Misc_GroupNeedMore" })
 end
 
+table.insert(CHANNELS, { key = "GENERAL", name = ChatBarText("chatbar.channel.general.short", "Ge"), tooltip = ChatBarText("chatbar.channel.general", "General"), color = {1, 0.75, 0.5}, zoneChannelId = 1 })
+table.insert(CHANNELS, { key = "TRADE", name = ChatBarText("chatbar.channel.trade.short", "Tr"), tooltip = ChatBarText("chatbar.channel.trade", "Trade"), color = {0.35, 0.85, 0.75}, zoneChannelId = 2 })
 table.insert(CHANNELS, { key = "WORLD", name = ChatBarText("chatbar.channel.world.short", "W"), tooltip = ChatBarText("chatbar.channel.world", "World Channel"), color = {1, 0.75, 0.75}, command = "WORLD", icon = Assets:Core("images\\icons\\chat\\world") })
 table.insert(CHANNELS, { key = "ROLL", name = ChatBarText("chatbar.channel.roll.short", "D"), tooltip = ChatBarText("chatbar.channel.roll", "Roll"), color = {1, 1, 0}, command = "ROLL", icon = Assets:Core("images\\icons\\chat\\roll") })
 
@@ -500,18 +504,25 @@ local function EnsureChannelSettings(db)
 
     local order = {}
     local seen = {}
+    local worldIndex
     if type(db.channelOrder) == "table" then
         for _, savedKey in ipairs(db.channelOrder) do
             local key = YUI.IsRetail and savedKey == "LOOT" and "ROLL" or savedKey
             if (CHANNELS_BY_KEY[key] or GetCustomButtonByKey(db, key)) and not seen[key] then
                 order[#order + 1] = key
                 seen[key] = true
+                if key == "WORLD" then worldIndex = #order end
             end
         end
     end
     for _, info in ipairs(CHANNELS) do
         if not seen[info.key] then
-            order[#order + 1] = info.key
+            if worldIndex and info.zoneChannelId then
+                table.insert(order, worldIndex, info.key)
+                worldIndex = worldIndex + 1
+            else
+                order[#order + 1] = info.key
+            end
             seen[info.key] = true
         end
     end
@@ -773,6 +784,19 @@ end
 
 local function OnButtonClick(key)
     local channel = CHANNELS_BY_KEY[key]
+    if channel and channel.zoneChannelId then
+        local id = ChatInput and ChatInput.FindJoinedZoneChannel and ChatInput.FindJoinedZoneChannel(channel.zoneChannelId)
+        if not id then return false end
+        local editBox = GetChannelEditBox()
+        if not editBox then return false end
+        if YUI.IsRetail or YUI.IsForever then
+            return ChatInput.SwitchChannel(editBox, "CHANNEL", id, true)
+        end
+        local openChat = _G.ChatFrameUtil and _G.ChatFrameUtil.OpenChat or _G.ChatFrame_OpenChat
+        if not openChat then return false end
+        openChat(("/%d %s"):format(id, editBox:GetText()), editBox.chatFrame or DefaultChatFrame)
+        return true
+    end
     if (YUI.IsRetail or YUI.IsForever) and (key == "WORLD" or key == "LFG"
         or (channel and channel.command and not channel.execute
             and key ~= "ROLL")) then

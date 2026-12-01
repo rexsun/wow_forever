@@ -11,7 +11,7 @@ local Data = { experienceFoodBadgeAtlas = "bonus-objective-star" }
 YAB.ConsumableData = Data
 
 -- ItemConsumableSubclass in Forever 1.60.1.71037 and Mainline 12.1.5.70961.
-local POTION, ELIXIR, FLASK, FOOD_DRINK = 1, 2, 3, 5
+local POTION, ELIXIR, FLASK, FOOD_DRINK, BANDAGE = 1, 2, 3, 5, 7
 local orderedCategories = { "red", "blue", "food", "potion", "elixir", "flask" }
 local directCategories = { [ELIXIR] = "elixir", [FLASK] = "flask" }
 local hideManaPotionsByClass = {
@@ -24,6 +24,7 @@ local hideManaPotionsByClass = {
 local healthstones = { [5512] = true }
 local stoneSpells = { [6262] = true }
 local classicItems, useSpells = {}, {}
+local waterMana, mixedDrinkMana, bandageHealing = {}, {}, {}
 local experienceFoods = {}
 local flaskAuras, foodAuras = {}, {}
 local observedFlaskSpells = {}
@@ -49,6 +50,19 @@ AddIDs(flaskAuras, true, 17624, 17626, 17627, 17628, 17629)
 AddIDs(foodAuras, true, 19705, 24799)
 
 if isForever then
+    directCategories[BANDAGE] = "bandage"
+    -- Forever 1.60.1.71139 DB2: periodic healing for each bandage item.
+    -- Low ranks share the same item level, so item level alone cannot rank them.
+    AddIDs(bandageHealing, 11, 1251)
+    AddIDs(bandageHealing, 19, 2581)
+    AddIDs(bandageHealing, 23, 3530)
+    AddIDs(bandageHealing, 43, 3531)
+    AddIDs(bandageHealing, 50, 6450)
+    AddIDs(bandageHealing, 80, 6451, 19068, 20067, 20235, 20244, 272056)
+    AddIDs(bandageHealing, 100, 8544)
+    AddIDs(bandageHealing, 138, 8545, 19067, 20065, 20232, 20237, 272057)
+    AddIDs(bandageHealing, 170, 14529)
+    AddIDs(bandageHealing, 250, 14530, 19066, 19307, 20066, 20234, 20243, 23684, 272058)
     -- Stock Forever 1.60.1.71037 catalog, including the verified hotfix additions:
     -- food item uses that reference the 5% kill experience effect (1243969).
     AddIDs(experienceFoods, true,
@@ -75,6 +89,21 @@ if isForever then
     AddIDs(useSpells, "red", 1231578, 1244863, 1244864, 1244865, 1244866, 1244867, 1295688, 1312698)
     AddIDs(useSpells, "blue", 21395, 21396, 1312702)
     AddIDs(useSpells, "food", 1248401, 1249522)
+    -- Forever 1.60.1.71139 ItemXItemEffect -> ItemEffect -> SpellEffect / SpellDuration.
+    -- Includes vendor water, conjured ranks and drinks that add a food buff.
+    AddIDs(waterMana, 151, 430, 1249914, 1249920)
+    AddIDs(waterMana, 436, 431, 1249915, 1249921)
+    AddIDs(waterMana, 835, 432, 1249916, 1249922)
+    AddIDs(waterMana, 1344, 1133, 1249906, 1249917, 1249923)
+    AddIDs(waterMana, 1992, 1135, 1249918, 1249924)
+    AddIDs(waterMana, 2934, 1137, 1249919, 1249925, 1330734)
+    AddIDs(waterMana, 4200, 22734)
+    AddIDs(waterMana, 5100, 468767)
+    AddIDs(mixedDrinkMana, 60, 833)
+    AddIDs(mixedDrinkMana, 294, 2639)
+    AddIDs(mixedDrinkMana, 4410, 23692, 24384, 1269354)
+    -- Percentage restoration or a different amount in Naxxramas.
+    AddIDs(mixedDrinkMana, false, 25990, 29055, 1226814, 1312719)
     -- The nutrition spells and the seated eating aura are separate from the actual buff.
     AddIDs(foodAuras, true, 1248406, 1248420, 1248421, 1248422, 1249519, 1249520, 1249521, 1249523)
 else
@@ -202,6 +231,10 @@ local function ChineseRestoration(effect)
     end
 end
 
+local function UseEffect(text)
+    return text:match("^use:%s*(.+)") or text:match("^使用：%s*(.+)") or text:match("^使用:%s*(.+)") or text
+end
+
 local function CategoryFromUseText(text, subclass)
     if not text then return nil end
     text = text:lower()
@@ -213,8 +246,72 @@ local function CategoryFromUseText(text, subclass)
 
     -- Require a direct restoration Use line. An absorb, a max-resource increase,
     -- or a secondary proc mentioning health/mana is insufficient evidence.
-    local effect = text:match("^use:%s*(.+)") or text:match("^使用：%s*(.+)") or text:match("^使用:%s*(.+)") or text
+    local effect = UseEffect(text)
     return EnglishRestoration(effect) or ChineseRestoration(effect)
+end
+
+local function FlatMana(amount)
+    local value = amount and tonumber((amount:gsub(",", "")))
+    if value and value > 0 and value < math.huge then return value end
+end
+
+local function EnglishDrink(effect)
+    if not HasText(effect, "remain seated", "be seated")
+        or not HasText(effect, "while drinking", "while eating") then return end
+    local sentence = effect:match("^(.-)%.%s") or effect
+    local resources = sentence:match("^restores?%s+(.+)%s+over%s+%d[%d.]*%s+sec")
+        or sentence:match("^restores?%s+(.+)%s+for%s+%d[%d.]*%s+sec")
+    if not resources then return end
+    local rate = resources:match("^(.-)%s+per%s+second$")
+    resources = rate or resources
+    local pure = FlatMana(resources:match("^(%d[%d,]*)%s+mana$"))
+    if pure then return true, (not rate) and pure or nil end
+    local mixed = FlatMana(resources:match("^%d[%d,]*%s+health%s+and%s+(%d[%d,]*)%s+mana$")
+        or resources:match("^(%d[%d,]*)%s+mana%s+and%s+%d[%d,]*%s+health$"))
+    if mixed then return false, (not rate) and mixed or nil end
+    local scaled = resources:match("^%d+%%%s+of%s+your%s+(.+)$")
+    if scaled then
+        scaled = scaled:gsub("^maximum%s+", "")
+        if scaled == "mana" then return true end
+        if scaled == "health and mana" or scaled == "mana and health" then return false end
+    end
+end
+
+local function ChineseDrink(effect)
+    if not HasText(effect, "保持坐姿", "坐著", "坐着")
+        or not HasText(effect, "饮水", "飲水", "喝水", "饮用", "飲用", "进食", "進食") then return end
+    local sentence = effect:match("^(.-)。") or effect
+    sentence = (sentence:match("^(.-)，") or sentence)
+        :gsub("秒內", "秒内"):gsub("恢復", "恢复"):gsub("回复", "恢复"):gsub("回復", "恢复")
+        :gsub("總計", "总计"):gsub("点", ""):gsub("點", ""):gsub("％", "%%")
+    local resources = sentence:match("^在%s*%d[%d.]*%s*秒内恢复%s*(.+)$")
+    if resources then
+        resources = resources:gsub("^总计%s*", "")
+        local pure = FlatMana(resources:match("^(%d[%d,]*)%s*法力值$"))
+        if pure then return true, pure end
+        local mixed = FlatMana(resources:match("^%d[%d,]*%s*生命值%s*和%s*(%d[%d,]*)%s*法力值$")
+            or resources:match("^(%d[%d,]*)%s*法力值%s*和%s*%d[%d,]*%s*生命值$"))
+        if mixed then return false, mixed end
+        if resources:match("^%d+%%法力值$") then return true end
+        if resources:match("^%d+%%生命值和%d+%%法力值$") then return false end
+    end
+    if sentence:match("^每秒恢复总生命值和法力值的%d+%%") and HasText(effect, "持续", "持續") then
+        return false
+    end
+end
+
+local function ClassifyDrink(id, spellID, useText)
+    local mana = waterMana[spellID]
+    if mana then return true, mana end
+    mana = mixedDrinkMana[spellID]
+    if mana ~= nil then return false, mana or nil end
+    -- Reuse the legacy classification's typed Use line, including a failed read.
+    if useText == nil then useText = GetUseText(id) end
+    if not useText then return nil, nil, true end
+    local effect = UseEffect(useText:lower())
+    local pure, amount = EnglishDrink(effect)
+    if pure ~= nil then return pure, amount end
+    return ChineseDrink(effect)
 end
 
 local function Classify(id, subclass, spellID, spellName)
@@ -229,9 +326,9 @@ local function Classify(id, subclass, spellID, spellName)
         if category == "food" or classicItems[id] == "food" then return "food" end
         local matches, nameReady = IsFoodUseName(spellName)
         if matches then return "food" end
-        local text = spellID and GetUseText(id)
-        if CategoryFromUseText(text, subclass) then return "food" end
-        return nil, nil, spellID ~= nil and (not text or not nameReady)
+        local text = spellID and (GetUseText(id) or false)
+        if CategoryFromUseText(text, subclass) then return "food", nil, nil, text end
+        return nil, nil, spellID ~= nil and (not text or not nameReady), text
     elseif subclass == POTION then
         if category == "red" or category == "blue" then return category end
         local text = spellID and not category and GetUseText(id)
@@ -245,7 +342,47 @@ local function Classify(id, subclass, spellID, spellName)
     end
 end
 
-local function ReadEntry(id, stack, playerLevel, showManaPotions, checkExperienceFood)
+local function ReadCategories(id, subclass, experienceFood, checkDrink)
+    local category = experienceFood and "food" or nil
+    if category and not checkDrink then
+        requested[id] = nil
+        return category
+    end
+
+    local spellRead, spellName, rawSpellID = pcall(Item.GetSpell, id)
+    if not spellRead or IsSecret(rawSpellID) or IsSecret(spellName) then return category, nil, true end
+    local spellID = Number(rawSpellID)
+    if not spellID and not (healthstones[id] or classicItems[id]) then
+        local cacheRead, cached = pcall(Item.IsDataCachedByID, id)
+        if cacheRead and not IsSecret(cached) and cached == false then Item.RequestDataWithRetry(id, requested) end
+        return category, nil, not cacheRead or IsSecret(cached) or cached ~= true
+    end
+
+    requested[id] = nil
+    local cached = classified[id]
+    if not cached or cached.subclass ~= subclass or cached.spellID ~= spellID then
+        cached = { subclass = subclass, spellID = spellID }
+        classified[id] = cached
+    end
+    local stone, provisional, useText
+    if not experienceFood then
+        if not cached.categoryChecked or cached.provisional then
+            cached.category, cached.stone, cached.provisional, useText = Classify(id, subclass, spellID, Text(spellName))
+            cached.categoryChecked = true
+        end
+        category, stone, provisional = cached.category, cached.stone, cached.provisional
+    end
+    if not (checkDrink and spellID) then return category, stone, provisional, spellID end
+
+    if not cached.drinkChecked then
+        local drinkPending
+        cached.drinkOnly, cached.manaRestored, drinkPending = ClassifyDrink(id, spellID, useText)
+        cached.drinkChecked = not drinkPending
+    end
+    return category, stone, provisional or not cached.drinkChecked, spellID, cached.drinkOnly, cached.manaRestored
+end
+
+local function ReadEntry(id, stack, playerLevel, showManaPotions, checkExperienceFood, enableDrink)
     local ok, _, _, _, _, instantIcon, class, subclass = pcall(Item.GetInfoInstant, id)
     if not ok or IsSecret(class) or IsSecret(subclass) then return nil, nil, true end
     class, subclass = Number(class), Number(subclass)
@@ -282,28 +419,9 @@ local function ReadEntry(id, stack, playerLevel, showManaPotions, checkExperienc
     if required > 0 and not playerLevel then return nil, nil, true end
     if required > (playerLevel or 0) then return end
 
-    local category, stone, spellID, provisional
-    if experienceFood then
-        category = "food"
-    else
-        local spellRead, spellName, rawSpellID = pcall(Item.GetSpell, id)
-        if not spellRead or IsSecret(rawSpellID) or IsSecret(spellName) then return nil, nil, true end
-        spellID = Number(rawSpellID)
-        if not spellID and not (healthstones[id] or classicItems[id]) then
-            local cacheRead, cached = pcall(Item.IsDataCachedByID, id)
-            if cacheRead and not IsSecret(cached) and cached == false then Item.RequestDataWithRetry(id, requested) end
-            return nil, nil, not cacheRead or IsSecret(cached) or cached ~= true
-        end
-        local cached = classified[id]
-        if not cached or cached.provisional or cached.subclass ~= subclass or cached.spellID ~= spellID then
-            cached = cached or {}
-            cached.category, cached.stone, cached.provisional = Classify(id, subclass, spellID, Text(spellName))
-            cached.subclass, cached.spellID = subclass, spellID
-            classified[id] = cached
-        end
-        category, stone, provisional = cached.category, cached.stone, cached.provisional
-    end
-    requested[id] = nil
+    local category, stone, provisional, spellID, drinkOnly, manaRestored =
+        ReadCategories(id, subclass, experienceFood, enableDrink and subclass == FOOD_DRINK)
+    if not category and drinkOnly ~= nil then category = "drink" end
     if not category then return nil, nil, provisional end
     if category == "blue" then
         if showManaPotions == nil then return nil, nil, true end
@@ -319,7 +437,8 @@ local function ReadEntry(id, stack, playerLevel, showManaPotions, checkExperienc
     if not usable and noResource ~= true then return nil, nil, provisional end
 
     return category, { id = id, name = name, icon = texture, count = stack.count, level = level,
-        quality = quality, link = link, stone = stone, experienceFood = experienceFood or nil }, provisional, spellID
+        quality = quality, link = link, stone = stone, experienceFood = experienceFood or nil,
+        drinkOnly = drinkOnly, manaRestored = manaRestored }, provisional, spellID
 end
 
 local function ReadBag(bag, stacks)
@@ -365,6 +484,21 @@ local function BetterEntry(a, b)
     return a.id < b.id
 end
 
+function Data.BetterBandageEntry(a, b)
+    local aHealing, bHealing = bandageHealing[a.id] or 0, bandageHealing[b.id] or 0
+    if aHealing ~= bHealing then return aHealing > bHealing end
+    return BetterEntry(a, b)
+end
+
+-- Apply saved item ranks first, then use this comparator for unranked drinks.
+function Data.BetterDrinkEntry(a, b)
+    local aWater, bWater = a.drinkOnly == true, b.drinkOnly == true
+    if aWater ~= bWater then return aWater end
+    local aMana, bMana = a.manaRestored or 0, b.manaRestored or 0
+    if aMana ~= bMana then return aMana > bMana end
+    return BetterEntry(a, b)
+end
+
 local function IsStockExperienceFood(id)
     return experienceFoods[id] == true
 end
@@ -379,8 +513,10 @@ end
 -- A partial scan can still rule out individual items. Consumers retaining
 -- earlier entries should skip IDs in the optional third return.
 -- The fourth return reports a newly discovered flask aura ID.
-function Data.Collect()
-    local categories = { red = {}, blue = {}, food = {}, potion = {}, elixir = {}, flask = {} }
+-- Drink is opt-in on Forever. Dual-use entries can also appear in their legacy category.
+function Data.Collect(enableDrink)
+    enableDrink = isForever and not IsSecret(enableDrink) and enableDrink == true
+    local categories = { red = {}, blue = {}, food = {}, potion = {}, elixir = {}, flask = {}, drink = {}, bandage = {} }
     if not (C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerItemInfo) then
         return categories, true
     end
@@ -409,11 +545,16 @@ function Data.Collect()
     local checkExperienceFood = ExperienceFoodClassifier()
     local excludedIDs, newFlaskAura
     for id, stack in pairs(stacks) do
-        local category, entry, incomplete, spellID = ReadEntry(id, stack, level, showManaPotions, checkExperienceFood)
+        local category, entry, incomplete, spellID =
+            ReadEntry(id, stack, level, showManaPotions, checkExperienceFood, enableDrink)
         if incomplete then pending = true else requested[id] = nil end
         if entry then
             local entries = categories[category]
             entries[#entries + 1] = entry
+            if category ~= "drink" and entry.drinkOnly ~= nil then
+                local drinks = categories.drink
+                drinks[#drinks + 1] = entry
+            end
             if category == "flask" and spellID and not (flaskAuras[spellID] or observedFlaskSpells[spellID]) then
                 observedFlaskSpells[spellID], newFlaskAura = true, true
             end
@@ -426,6 +567,8 @@ function Data.Collect()
         local entries = categories[category]
         if #entries > 1 then table.sort(entries, BetterEntry) end
     end
+    if #categories.drink > 1 then table.sort(categories.drink, Data.BetterDrinkEntry) end
+    if #categories.bandage > 1 then table.sort(categories.bandage, Data.BetterBandageEntry) end
     return categories, pending, excludedIDs, newFlaskAura
 end
 

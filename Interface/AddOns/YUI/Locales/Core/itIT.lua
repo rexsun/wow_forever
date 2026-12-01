@@ -118,6 +118,7 @@ YUI.Locale:Register("Core", "itIT", {
     ["common.switch.on"] = "S",
     ["common.switch.off"] = "N",
     ["common.enable"] = "Attiva",
+    ["common.owned"] = "Posseduti",
     ["cpu_scene.phase.waiting"] = "Aspettando l'entrata del mondo",
     ["cpu_scene.phase.sampling"] = "Registrazione",
     ["cpu_scene.phase.ADDON_LOADED"] = "Addoni di carico",

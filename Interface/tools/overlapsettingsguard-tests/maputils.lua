@@ -138,7 +138,9 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     local pins = ReadFile(addons .. "MapUtils/pins.lua")
     ok(settings:find('AddPinCategory("WORLDMAPPINS", RefreshPins)', 1, true), "pier category in MapUtils settings")
     ok(settings:find('AddCheckbox(key .. "_ENABLED", true', 1, true), "category switch defaults on")
-    ok(visibility:find('return PinVisibility.GetDB()[key .. "_ENABLED"] ~= false', 1, true), "category switch reads MAUTTAB")
+    -- 1.9.11 reads MAUTTAB directly and caches the key name.
+    ok(visibility:find('ek = key .. "_ENABLED"', 1, true) and visibility:find("local db = MAUTTAB", 1, true)
+      and visibility:find("return db[ek] ~= false", 1, true), "category switch reads MAUTTAB")
     ok(visibility:find("if not MapUtils:IsPinCategoryEnabled(key) then return false end", 1, true),
       "category switch hides pins on every map")
     ok(pins:find('if worldMap then return MapUtils:IsPinShownOnMap("WORLDMAPPINS", true) end', 1, true),

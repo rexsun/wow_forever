@@ -3958,6 +3958,9 @@ function MonitorCatalog:AddCustomBuffTimer(
     if not (info and info.name) then return nil, "spell-not-found" end
 
     local origin = options.origin == "preset" and "preset" or "custom"
+    local coldPower = YUI.IsForever and YHUD.COLD_POWER_PRESET
+    if origin == "preset" and coldPower and options.entryKey == coldPower.entryKey
+        and specKey:match("^([^:]+):") ~= coldPower.classToken then return nil, "unsupported-spec" end
     local applicability = origin == "preset"
         and { kind = "all" }
         or YHUD:NormalizeApplicability(nil, {
@@ -4365,15 +4368,18 @@ function MonitorCatalog:AddExternalBuffBundle(draft, groupId)
 end
 
 function MonitorCatalog:GetExternalBuffOptions(profile)
+    local soulstoneResurrectionID = 20707
     local entry = profile and profile.entries and profile.entries["bundle:external-buffs"]
     local choices = entry and type(entry.bundleChoices) == "table" and entry.bundleChoices or {}
     local order = entry and type(entry.bundleOrder) == "table" and entry.bundleOrder or {}
     local result, byID = {}, {}
     for _, preset in ipairs(YUI.HelpfulBuffs and YUI.HelpfulBuffs.entries or {}) do
         local spell = ResolveSpell(preset.displaySpellID or preset.id)
+        local enabled = choices[tostring(preset.id)]
+        if type(enabled) ~= "boolean" then enabled = preset.id ~= soulstoneResurrectionID end
         byID[preset.id] = { spellID = preset.id, runtimeSpellID = preset.spellIDs[1],
             aliases = preset.spellIDs, name = spell.name, icon = spell.icon,
-            enabled = choices[tostring(preset.id)] ~= false }
+            enabled = enabled }
     end
     for _, id in ipairs(order) do
         if byID[id] then result[#result + 1] = byID[id]; byID[id] = nil end

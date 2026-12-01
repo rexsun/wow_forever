@@ -15,8 +15,9 @@ local UNLEARNED_SPEC_NAME = "未激活天赋"
 local UNLEARNED_SPEC_ICON = 134400
 
 local currentSpecInfoCache
-local configurationSpecInfoCache
-local configurationSpecCacheDirty = true
+local configurationSpecInfoCache = {}
+local appliedTraitRanksCache = {}
+local appliedTraitRevision = 0
 local currentSpecCacheEventsRegistered
 
 Talent.Constants = Talent.Constants or {
@@ -542,7 +543,7 @@ end
 
 function Talent.ClearCurrentSpecializationInfoCache()
     currentSpecInfoCache = nil
-    configurationSpecCacheDirty = true
+    appliedTraitRevision = appliedTraitRevision + 1
 end
 
 -- 配置身份与游戏原生专精身份分离；其他客户端继续使用原生专精。
@@ -793,22 +794,22 @@ function Talent.GetCurrentConfigurationSpecializationInfo()
     local classInfo = GetPlayerClassInfo()
     local group = Talent.GetActiveTalentGroup()
     if not classInfo or not group then return nil end
-    local cached = configurationSpecInfoCache
-    local sameContext = cached and cached.classFile == classInfo.classFile and cached.groupIndex == group
-    if sameContext and not configurationSpecCacheDirty then return CopySpecInfo(cached) end
+    local cached = configurationSpecInfoCache[group]
+    local sameContext = cached and cached.info.classFile == classInfo.classFile
+    if sameContext and cached.revision == appliedTraitRevision then return CopySpecInfo(cached.info) end
     local distribution, configID, staged = Talent.GetTalentGroupDistribution(group)
     if not distribution then
         -- 编辑预览不改变已应用配置，也不替另一个天赋组猜测身份。
-        if staged and sameContext and cached.configID == configID then
-            configurationSpecCacheDirty = false
-            return CopySpecInfo(cached)
+        if staged and sameContext and cached.info.configID == configID then
+            cached.revision = appliedTraitRevision
+            return CopySpecInfo(cached.info)
         end
         return nil
     end
     local entry = Talent.ConfigurationCatalog and Talent.ConfigurationCatalog[classInfo.classFile]
     local tree = entry and entry.trees[distribution.treeIndex]
     if not tree or tree.specID ~= distribution.specID then return nil end
-    configurationSpecInfoCache = {
+    local info = {
         specID = distribution.specID, nativeSpecID = entry.nativeSpecID,
         specIndex = distribution.treeIndex, treeIndex = distribution.treeIndex,
         name = distribution.name, icon = distribution.icon,
@@ -816,8 +817,8 @@ function Talent.GetCurrentConfigurationSpecializationInfo()
         classID = classInfo.classID, classFile = classInfo.classFile,
         groupIndex = group, configID = configID, isInitial = false,
     }
-    configurationSpecCacheDirty = false
-    return CopySpecInfo(configurationSpecInfoCache)
+    configurationSpecInfoCache[group] = { info = info, revision = appliedTraitRevision }
+    return CopySpecInfo(info)
 end
 
 -- Forever 1.60.1.70938 @ bebcb6bf309cf41b41bd74f8ca651e6a105b2676:
@@ -899,6 +900,50 @@ local function ReadTraitValue(func, ...)
     local ok, value = pcall(SecureCallFunction, func, ...)
     if not ok then return nil, false end
     return value, true
+end
+
+local function ReadStagedState(configID)
+    local staged, readable = ReadTraitValue(C_Traits and C_Traits.ConfigHasStagedChanges, configID)
+    if readable and not (issecretvalue and issecretvalue(staged)) and type(staged) == "boolean" then return staged end
+end
+
+-- Unrelated or staged config events need not invalidate a visible player layout.
+function Talent.IsAppliedTraitConfigUpdate(updatedConfigID)
+    local activeConfigID = Talent.GetCurrentConfigID()
+    if not IsPublicGroupNumber(activeConfigID) or activeConfigID <= 0 then return true end
+    if IsPublicGroupNumber(updatedConfigID) and updatedConfigID ~= activeConfigID then return false end
+    return ReadStagedState(activeConfigID) ~= true
+end
+
+-- Returns a read-only array of applied ranks for a fixed list of Forever node IDs.
+-- A staged edit can only reuse a snapshot from the same combat configuration.
+function Talent.GetAppliedTraitNodeRanks(configID, nodeIDs)
+    if not isForever or not IsPublicGroupNumber(configID) or configID <= 0 or configID % 1 ~= 0
+        or not C_Traits or type(nodeIDs) ~= "table" then return nil end
+    local group = Talent.GetActiveTalentGroup()
+    if not group then return nil end
+    local cached = appliedTraitRanksCache[group]
+    local sameConfig = cached and cached.configID == configID and cached.nodeIDs == nodeIDs
+    if sameConfig and cached.revision == appliedTraitRevision then return cached.ranks end
+    local staged = ReadStagedState(configID)
+    if staged == nil then return nil end
+    if staged then
+        if sameConfig then
+            cached.revision = appliedTraitRevision
+            return cached.ranks
+        end
+        return nil
+    end
+    local ranks = {}
+    for index, nodeID in ipairs(nodeIDs) do
+        local node, ok = ReadTraitValue(C_Traits.GetNodeInfo, configID, nodeID)
+        if not ok or (issecretvalue and issecretvalue(node)) or type(node) ~= "table" then return nil end
+        local rank = node.activeRank
+        if not IsPublicGroupNumber(rank) or rank < 0 or rank % 1 ~= 0 then return nil end
+        ranks[index] = rank
+    end
+    appliedTraitRanksCache[group] = { configID = configID, nodeIDs = nodeIDs, ranks = ranks, revision = appliedTraitRevision }
+    return ranks
 end
 
 function Talent.ReadActiveTraitSpellSet(target)

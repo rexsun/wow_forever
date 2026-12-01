@@ -354,7 +354,7 @@ local function MonitorPickerPresetLabel(option)
         bundleKind = "racial"
     end
     if bundleKind == "externalBuff" then
-        return T("designer.bundle.short.external_buffs", "外部增益")
+        return T("designer.picker.bundle.external_buffs_label", "增益")
     end
     if bundleKind == "defensive" then
         return T("designer.bundle.short.defensive", "防御")
@@ -714,17 +714,7 @@ local function PlaceMonitorPickerTile(tile, label, index, y)
     tile:ClearAllPoints()
     tile:SetPoint("TOPLEFT", x, -(y + row * PICKER_TILE_HEIGHT))
 
-    local text = tile.presetLabel
-    I.SetMonitorIconLabel(text, label)
-    local offset = 0
-    if label and (column == 0 or column == PICKER_COLUMNS - 1) then
-        -- Keep labels inside the scroll viewport at the outer columns.
-        local halfWidth = text:GetStringWidth() / 2 + 1
-        local center = x + PICKER_TILE_WIDTH / 2
-        offset = math.max(0, halfWidth - center)
-            - math.max(0, center + halfWidth - PICKER_GRID_WIDTH)
-    end
-    text:SetPoint("BOTTOM", tile.iconSlot, "BOTTOM", offset, 0)
+    I.SetMonitorIconLabel(tile.presetLabel, label, PICKER_TILE_WIDTH)
 end
 
 function DesignerUI:EnsureMonitorPicker()

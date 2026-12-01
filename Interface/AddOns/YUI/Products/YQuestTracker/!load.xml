@@ -1,6 +1,9 @@
 <Ui xmlns="http://www.blizzard.com/wow/ui/">
     <Script file="Bootstrap.lua"/>
     <Script file="Locales.lua"/>
+    <Script file="Recipes.lua"/>
+    <Script file="ExtraObjectives.lua"/>
+    <Script file="ScenarioExtras.lua"/>
     <Script file="Data.lua"/>
     <Script file="Model.lua"/>
     <Script file="Actions.lua"/>

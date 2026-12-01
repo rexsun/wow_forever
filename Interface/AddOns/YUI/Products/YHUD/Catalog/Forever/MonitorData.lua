@@ -25,6 +25,21 @@ local FOOD_DRINK_PRESET = {
     },
 }
 
+local COLD_POWER_PRESET = {
+    presetId = "cold-power",
+    classToken = "MAGE",
+    entryKey = "buff-timer:cold-power",
+    sourceKey = "buff-timer:cold-power",
+    sourceType = YHUD.CAST_BUFF_TIMER_SOURCE_TYPE,
+    displaySpellID = 1326891,
+    triggerSpellIDs = { 11426, 13031, 13032, 13033 },
+    durationSeconds = 60,
+    icon = 132097,
+    presetLabelKey = "designer.preset.label.cold_power",
+    tooltipNoteKey = "designer.preset.cold_power_tooltip",
+}
+YHUD.COLD_POWER_PRESET = COLD_POWER_PRESET
+
 -- Verified spell identities in Forever 1.60.1.70205; spellbook checks still apply.
 YHUD.BLOODLUST_PRESET = nil
 YHUD.BLOOD_BOIL_WINDOW_PRESET = nil
@@ -41,6 +56,7 @@ YHUD.MonitorPresets = {
     },
     timedBuffs = {
         FOOD_DRINK_PRESET,
+        COLD_POWER_PRESET,
         -- Observe actual aura IDs, including both rank-1 Righteousness variants.
         {
             presetId = "forever-seals",

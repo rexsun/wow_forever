@@ -8,6 +8,7 @@ local combatCleanup = {}
 local layoutID = "YQuestTracker"
 local StartView
 local completionOutput = { color = P.TurnInTextColor }
+local EMPTY = {}
 local dataEvents = {
     "PLAYER_ENTERING_WORLD", "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN",
     "QUEST_WATCH_LIST_CHANGED", "QUEST_WATCH_UPDATE", "QUEST_POI_UPDATE", "SUPER_TRACKING_CHANGED",
@@ -16,16 +17,48 @@ local dataEvents = {
     "QUEST_DATA_LOAD_RESULT", "WAYPOINT_UPDATE",
 }
 local dialogEvents = { "QUEST_DETAIL", "QUEST_PROGRESS", "QUEST_COMPLETE", "QUEST_FINISHED" }
-local scenarioEvents = { "SCENARIO_UPDATE", "SCENARIO_CRITERIA_UPDATE", "SCENARIO_CRITERIA_SHOW_STATE_UPDATE", "SCENARIO_COMPLETED" }
+local scenarioEvents = {
+    "SCENARIO_UPDATE", "SCENARIO_CRITERIA_UPDATE", "SCENARIO_CRITERIA_SHOW_STATE_UPDATE", "SCENARIO_COMPLETED",
+    "SCENARIO_BONUS_VISIBILITY_UPDATE", "SCENARIO_BONUS_OBJECTIVE_COMPLETE", "SCENARIO_SPELL_UPDATE",
+    "WORLD_STATE_TIMER_START", "WORLD_STATE_TIMER_STOP", "PROVING_GROUNDS_SCORE_UPDATE",
+    "CHALLENGE_MODE_START", "CHALLENGE_MODE_RESET", "CHALLENGE_MODE_COMPLETED", "CHALLENGE_MODE_DEATH_COUNT_UPDATED",
+}
+
+local function UpdateBattlegroundCollapse()
+    local ok, _, instanceType = Security.SafeCall("YQuestTracker.IsInInstance", _G.IsInInstance)
+    local kind = ok and Security.SafeString(instanceType)
+    if not kind then return end
+    if kind ~= "pvp" then
+        P.battlegroundCollapsed = nil
+    elseif P.battlegroundCollapsed == nil then
+        P.battlegroundCollapsed = true
+    end
+end
 
 local function Cancel(owner, key)
     local timer = owner[key]
     if timer then owner[key] = nil; timer:Cancel() end
 end
 
+local function StopView(self)
+    if not self.viewStarted then return end
+    self.viewStarted, self.viewSuspended = nil, nil
+    Cancel(self, "clock")
+    self.Items:Stop()
+    self.View:Stop()
+    if YUI.Layout then YUI.Layout:UnregisterFrame(layoutID) end
+end
+
+local function SuspendView(self)
+    if not self.viewStarted or self.viewSuspended then return end
+    self.viewSuspended = true
+    Cancel(self, "clock")
+    self.View:SetShown(false)
+end
+
 local function Clock()
     P.clock = nil
-    if not P.active then return end
+    if not P.active or P.viewSuspended then return end
     local stats = P.stats
     if stats then stats.clocks = stats.clocks + 1 end
     if P.View:RefreshClock(GetTime()) then P.clock = C_Timer.NewTimer(1, Clock) end
@@ -79,19 +112,47 @@ end
 local function Flush()
     P.refresh = nil
     if not P.active then return end
-    if not P.NativeTracker:Acquire() then
-        if P.viewStarted then P:OnNativeTrackerReleased() end
+    if not P.NativeTracker:Acquire(P.readData) then
+        SuspendView(P)
         return
     end
-    if not P.viewStarted then StartView(P) end
-    local readData, readScenario = P.readData, P.readScenario
+    local resume = P.viewSuspended
+    if resume then
+        P.viewSuspended = nil
+        P.View:SetShown(true)
+    end
+    if not P.viewStarted then
+        StartView(P)
+    end
+    local readData, readScenario, redraw = P.readData, P.readScenario, P.redraw
+    local readRecipes, readExtraObjectives = P.readRecipes, P.readExtraObjectives
     local stats = P.stats
-    P.readData, P.readScenario = false, nil
+    P.readRecipes, P.readExtraObjectives = nil, nil
+    P.readData, P.readScenario, P.redraw = false, nil, nil
+    if readRecipes then
+        if stats then stats.recipeReads = stats.recipeReads + 1 end
+        local previous = P.recipeRows or EMPTY
+        P.recipeRows = P.Recipes:Read() or EMPTY
+        redraw = redraw or #previous > 0 or #P.recipeRows > 0
+    end
+    if readExtraObjectives then
+        if stats then stats.extraObjectiveReads = stats.extraObjectiveReads + 1 end
+        local previous = P.extraSections or EMPTY
+        P.extraSections = P.ExtraObjectives:Read() or EMPTY
+        redraw = redraw or #previous > 0 or #P.extraSections > 0
+    end
+    if not (redraw or readData or readScenario) then
+        if resume then
+            P.View:SyncItems()
+            P:ResumeClock()
+        end
+        return
+    end
     local freshSnapshot
     if readData then
         P.Actions:ConfirmQuestPopup()
         if stats then stats.reads = stats.reads + 1 end
-        freshSnapshot = P.Data:Read(P.snapshot)
+        freshSnapshot = P.Data:Read(P.snapshot, P.provingScore)
         P.snapshotReadable = freshSnapshot ~= nil
         if freshSnapshot then
             local previousDungeon = P.snapshot and P.snapshot.currentDungeon
@@ -105,21 +166,29 @@ local function Flush()
     end
     local snapshot = P.snapshot
     if not snapshot then return end
-    if readScenario and not freshSnapshot then snapshot.scenario = P.Data:ReadScenario() end
+    if readScenario and not freshSnapshot then snapshot.scenario = P.Data:ReadScenario(P.provingScore) end
+    if not snapshot.scenario or snapshot.scenario.type ~= _G.LE_SCENARIO_TYPE_PROVING_GROUNDS then P.provingScore = nil end
     local config, state = P:GetConfig(), P:GetState()
     local fresh = readData and P.snapshotReadable
     local navigation = P.Actions:ResolveNavigation(snapshot, config.linkNavigation, fresh)
-    local plan = P.Model:Build(snapshot, config, state, P.dungeonLocalOnly, navigation)
+    local plan = P.Model:Build(snapshot, config, state, P.dungeonLocalOnly, navigation, P.battlegroundCollapsed)
     P.View:Render(plan, snapshot, config, state, fresh)
     if stats then stats.renders = stats.renders + 1 end
     Cancel(P, "clock")
     Clock()
 end
 
+local function RequestNativeCheck()
+    if P.active and not P.refresh and not P.NativeTracker:IsRetryBlocked() then
+        P.refresh = C_Timer.NewTimer(0, Flush)
+    end
+end
+
 function P:RequestRefresh(viewOnly)
     if not self.active then return end
+    self.redraw = true
     if viewOnly ~= true then self.readData = true end
-    if not self.refresh then self.refresh = C_Timer.NewTimer(0, Flush) end
+    RequestNativeCheck()
 end
 
 function P:GetQuest(id)
@@ -134,8 +203,12 @@ function P:ToggleGroup(key)
 end
 
 function P:ToggleCollapsed()
-    local state = self:GetState()
-    state.collapsed = not state.collapsed or nil
+    if self.battlegroundCollapsed ~= nil then
+        self.battlegroundCollapsed = not self.battlegroundCollapsed
+    else
+        local state = self:GetState()
+        state.collapsed = not state.collapsed or nil
+    end
     self:RequestRefresh(true)
 end
 
@@ -215,7 +288,17 @@ function P:OnProfileChanged()
 end
 
 local function OnDataChanged(event, arg1, success)
-    if event == "ITEM_DATA_LOAD_RESULT" or event == "QUEST_DATA_LOAD_RESULT" then
+    if event == "ITEM_DATA_LOAD_RESULT" then
+        if Security and (Security.IsSecretValue(arg1) or Security.IsSecretValue(success)) then return end
+        if type(success) ~= "boolean" then return end
+        if P.Recipes and P.Recipes:OnItemDataLoad(arg1, success) then
+            P.readRecipes = true
+            RequestNativeCheck()
+            local items = P.snapshotReadable and P.snapshot.questItemIDs
+            if P.snapshotReadable and not (items and (items[arg1] or items[0])) then return end
+        end
+        if not success then return end
+    elseif event == "QUEST_DATA_LOAD_RESULT" then
         if Security and Security.IsSecretValue(success) then return end
         if success ~= true then return end
     elseif event == "QUEST_ACCEPTED" or event == "QUEST_TURNED_IN" then
@@ -231,8 +314,13 @@ local function OnDataChanged(event, arg1, success)
     elseif event == "QUEST_REMOVED" and type(arg1) == "number" and not (Security and Security.IsSecretValue(arg1)) then
         P:GetState().pinned[arg1] = nil
     elseif event == "PLAYER_ENTERING_WORLD" then
+        UpdateBattlegroundCollapse()
+        P.NativeTracker:AllowRetry()
         P.Actions:ObserveQuestPopupDialog(event)
         P.readScenario = true
+        P.provingScore = nil
+    elseif event == "ZONE_CHANGED_NEW_AREA" then
+        UpdateBattlegroundCollapse()
     end
     P:RequestRefresh()
 end
@@ -242,9 +330,29 @@ local function OnQuestDialog(event)
     P:RequestRefresh()
 end
 
-local function OnScenarioChanged()
+local function OnScenarioChanged(event, score)
+    if event == "PROVING_GROUNDS_SCORE_UPDATE" and (not Security or not Security.IsSecretValue(score))
+        and type(score) == "number" then P.provingScore = score end
     P.readScenario = true
     P:RequestRefresh(true)
+end
+
+local function OnRecipeChanged(event)
+    if event ~= "TRACKED_RECIPE_UPDATE" and event ~= "PLAYER_ENTERING_WORLD" then
+        if event == "TRADE_SKILL_LIST_UPDATE" then
+            if not P.Recipes:NeedsSchematic() then return end
+        elseif not P.Recipes:HasTrackedRecipes() then
+            return
+        end
+    end
+    P.readRecipes = true
+    RequestNativeCheck()
+end
+
+local function OnExtraObjectivesChanged(event, ...)
+    P.ExtraObjectives:ObserveEvent(event, ...)
+    P.readExtraObjectives = true
+    RequestNativeCheck()
 end
 
 local function OnSuperTrackingPathUpdated()
@@ -260,6 +368,8 @@ end
 local function OnCombatEnded()
     P.Items:OnCombatEnded()
     if P.active then
+        P.NativeTracker:AllowRetry()
+        P.readRecipes, P.readExtraObjectives = P.Recipes ~= nil, P.ExtraObjectives ~= nil
         P.View:UpdateMoveHighlight()
         P:RequestRefresh()
     end
@@ -301,7 +411,15 @@ local function GetClampBounds(anchor)
 end
 
 local function OnNativeTrackerLoaded(_, addon)
-    if addon == "Blizzard_ObjectiveTracker" then P:RequestRefresh() end
+    if addon == "Blizzard_ObjectiveTracker" or addon == "Blizzard_QuestTimer" then
+        P.NativeTracker:AllowRetry()
+        P:RequestRefresh()
+    end
+end
+
+local function OnNativeContextChanged()
+    local tracker = P.NativeTracker
+    if not tracker.muting or tracker.root ~= _G.ObjectiveTrackerFrame then RequestNativeCheck() end
 end
 
 function P:OpenSettings()
@@ -324,23 +442,19 @@ function StartView(self)
     end
 end
 
-local function StopView(self)
-    if not self.viewStarted then return end
-    self.viewStarted = nil
-    self.Items:Stop()
-    self.View:Stop()
-    if YUI.Layout then YUI.Layout:UnregisterFrame(layoutID) end
+function P:OnNativeTrackerMuteFailed()
+    SuspendView(self)
 end
 
-function P:OnNativeTrackerReleased()
-    StopView(self)
-    Cancel(self, "clock")
-    self:RequestRefresh(true)
+function P:RequestNativeTrackerCheck()
+    RequestNativeCheck()
 end
 
 function P:OnLifecycleEnable()
     Event:OffOwner(combatCleanup)
+    self.NativeTracker:AllowRetry()
     self.active = true
+    UpdateBattlegroundCollapse()
     self.questReadiness = {}
     for _, event in ipairs(dataEvents) do
         Event:On(event, OnDataChanged, self, { moduleId = self.PRODUCT_ID })
@@ -351,6 +465,19 @@ function P:OnLifecycleEnable()
     for _, event in ipairs(scenarioEvents) do
         Event:On(event, OnScenarioChanged, self, { moduleId = self.PRODUCT_ID })
     end
+    if self.Recipes then
+        for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "TRACKED_RECIPE_UPDATE", "BAG_UPDATE_DELAYED",
+            "CURRENCY_DISPLAY_UPDATE", "TRADE_SKILL_LIST_UPDATE" }) do
+            Event:On(event, OnRecipeChanged, self, { moduleId = self.PRODUCT_ID })
+        end
+        self.readRecipes = true
+    end
+    if self.ExtraObjectives then
+        for _, event in ipairs(self.ExtraObjectives.Events) do
+            Event:On(event, OnExtraObjectivesChanged, self, { moduleId = self.PRODUCT_ID })
+        end
+        self.readExtraObjectives = true
+    end
     Event:On("UNIT_QUEST_LOG_CHANGED", OnDataChanged, self, { moduleId = self.PRODUCT_ID, unit = "player" })
     Event:On("SUPER_TRACKING_PATH_UPDATED", OnSuperTrackingPathUpdated, self, { moduleId = self.PRODUCT_ID })
     Event:On("PLAYER_LEVEL_UP", OnPlayerLevelChanged, self, { moduleId = self.PRODUCT_ID })
@@ -358,6 +485,9 @@ function P:OnLifecycleEnable()
     Event:On("PLAYER_REGEN_DISABLED", OnCombatStarted, self, { moduleId = self.PRODUCT_ID })
     Event:On("MODIFIER_STATE_CHANGED", OnModifierChanged, self, { moduleId = self.PRODUCT_ID })
     Event:On("ADDON_LOADED", OnNativeTrackerLoaded, self, { moduleId = self.PRODUCT_ID })
+    Event:On("GROUP_ROSTER_UPDATE", OnNativeContextChanged, self, { moduleId = self.PRODUCT_ID })
+    Event:On("PARTY_LEADER_CHANGED", OnNativeContextChanged, self, { moduleId = self.PRODUCT_ID })
+    Event:On("EDIT_MODE_LAYOUTS_UPDATED", OnNativeContextChanged, self, { moduleId = self.PRODUCT_ID })
     Event:On("INPUT_DEVICE_INTERFACE_TRANSITION", RefreshPlacement, self, { moduleId = self.PRODUCT_ID })
     Event:On("YUI_LAYOUT_EDIT_MODE_OPENED", OnLayoutEditOpened, self, { moduleId = self.PRODUCT_ID })
     Event:On("YUI_LAYOUT_EDIT_MODE_CLOSED", RefreshPlacement, self, { moduleId = self.PRODUCT_ID })
@@ -377,8 +507,13 @@ end
 
 function P:OnLifecycleDisable()
     self.active, self.snapshot, self.readData = false, nil, false
-    self.readScenario = nil
-    self.snapshotReadable, self.dungeonLocalOnly = nil, nil
+    self.readScenario, self.redraw = nil, nil
+    self.readRecipes, self.readExtraObjectives = nil, nil
+    self.recipeRows, self.extraSections = nil, nil
+    self.provingScore = nil
+    if self.Recipes then self.Recipes:Reset() end
+    if self.ExtraObjectives then self.ExtraObjectives:Reset() end
+    self.snapshotReadable, self.dungeonLocalOnly, self.battlegroundCollapsed = nil, nil, nil
     self.questReadiness = nil
     Event:OffOwner(self)
     Event:OffOwner(combatCleanup)

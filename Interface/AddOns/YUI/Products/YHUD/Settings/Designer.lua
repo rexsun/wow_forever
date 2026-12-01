@@ -1783,6 +1783,14 @@ function Designer:SetMonitorVisibilityMode(monitorId, value)
     )
 end
 
+function Designer:SetMonitorVisibilityCondition(monitorId, value)
+    local session, code = EnsureSession(self)
+    if not session then return nil, code end
+    monitorId = monitorId or session.selectedMonitorId
+    if not monitorId then return nil, "monitor-not-selected" end
+    return ProfileModel:SetMonitorVisibilityCondition(session.draft, monitorId, value)
+end
+
 function Designer:SetSkillAuraDisplay(enabled)
     local session, code = EnsureSession(self)
     if not session then return nil, code end

@@ -299,7 +299,7 @@ local function OnCooldownDone(cooldown)
     if not (slot and slot._yhudCooldownRefreshArmed == true) then return end
     -- Independent designer samples must not stop the live skill timer below.
     if slot._yhudDesignProjection == true
-        or View.designMode and (not View.designProjection or slot._yhudView == "icon") then
+        or View.designMode and not View.designProjection then
         return
     end
     local monitorId = slot._yhudMonitorId
@@ -313,7 +313,7 @@ local function OnCooldownDone(cooldown)
         end
     end
     slot._yhudCooldownRefreshArmed = false
-    if slot._yhudView == "icon" and slot._yhudCompletionFlashEnabled
+    if slot._yhudView == "icon" and not View.designMode and slot._yhudCompletionFlashEnabled
         and slot._yhudCooldownFlashEligible == true then
         GUI2:PlayIconCooldownFlash(slot._yhudCompletionFlash)
     end
@@ -330,9 +330,14 @@ local function OnCooldownDone(cooldown)
         slot:SetCooldown(0, 0)
     end
     local sourceKey = YHUD:GetMonitorRuntimeSourceKey(entry, monitor)
+    if not sourceKey then return end
+    local sources = YHUD.Sources
+    if sources and sources.QueueCooldownCompletion then
+        sources:QueueCooldownCompletion(sourceKey)
+        return
+    end
     local Monitor = YUI.Monitor
-    if not (sourceKey and Monitor and Monitor.QueueSource) then return end
-    Monitor:QueueSource(sourceKey, "cooldown-done")
+    if Monitor and Monitor.QueueSource then Monitor:QueueSource(sourceKey, "cooldown-done") end
 end
 
 local function InstallCooldownDoneHook(slot)
@@ -2257,6 +2262,7 @@ function View:ShouldUseFilteredAuraSingleLineNativeProjection(
     return entry ~= nil
         and entry.origin == "official-cdm"
         and displayCategory == "trackedBuff"
+        and monitor.visibilityMode ~= "missing"
         and monitor.view == "icon"
         and YHUD:IsOfficialNativeView(displayCategory, monitor.view, entry)
 end
@@ -2683,7 +2689,10 @@ function View:ReleaseSlot(monitorId)
     end
     local slot = self.byMonitor[monitorId]
     if not slot then return false end
+    if YHUD.SpellIconFeedback then YHUD.SpellIconFeedback:Bind(slot, nil) end
     Glow:ReleaseUsable(slot)
+    if slot._yhudGlowDueAt then Glow:ScheduleRemainingRefresh(slot) end
+    if self.remainingGlowSlots then self.remainingGlowSlots[slot] = nil end
     if YHUD.QueuedAttack then YHUD.QueuedAttack:Release(slot) end
     if YUI.GUI2.HideBarShadow then YUI.GUI2:HideBarShadow(slot) end
     if self.ClearBarProgress then self:ClearBarProgress(slot) end

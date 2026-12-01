@@ -1,6 +1,64 @@
 -- Generated from Docs/Products/YUI_YHUD/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("yhud", {
+-- YUI-Notes-Record: halo-124|forever|61e2edc45c44160a61d289bd59b3cf34bdc0f57a087d567c400e4ba466271544
+    {
+        version = "halo-124",
+        date = "2026-12-01",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "支持在自身增益缺失时显示监控。",
+                "「缺失显示」可限定在战斗或副本场景。",
+                "技能图标可仅在冷却中或就绪时显示。",
+                "自定义冷却图标以红色提示超出射程，蓝色提示资源不足。",
+                "修复技能冷却结束后图标仍褪色的问题。",
+                "修复冷却结束闪光未按分组设置生效的问题。",
+                "新增法师「极寒之力」预设，施放寒冰护体后开始估算 60 秒倒计时。",
+                "「极寒之力」图标可在到期前显示。",
+                "「极寒之力」可按剩余时间触发发光。",
+                "「极寒之力」新增剩余 10 秒、3 秒和消失时的声音提醒。",
+                "「外部增益」预设默认关闭灵魂石复活监控。",
+            },
+            enUS = {
+                "Supported player buff monitors can now appear when the buff is missing.",
+                "Missing-buff monitors can be limited to combat or instances.",
+                "Spell icons can appear only on cooldown or only when ready.",
+                "Custom cooldown icons show red for out of range and blue for insufficient resources.",
+                "Fixed spell icons staying faded after cooldown.",
+                "Fixed cooldown completion flashes ignoring group settings.",
+                "Added the Mage Cold Power preset, which starts an estimated 60-second countdown after casting Ice Barrier.",
+                "The Cold Power icon can appear before it expires.",
+                "Cold Power can glow at a configurable remaining time.",
+                "Added Cold Power sound alerts at 10 seconds, 3 seconds, and when it expires.",
+                "The External Buffs preset now leaves Soulstone resurrection tracking off by default.",
+            },
+        },
+    },
+-- YUI-Notes-Record: halo-124|mainline|f4770aa1b1a88ec81a1bfc817149e3c740f8276123f15a10033250d98dfc14f6
+    {
+        version = "halo-124",
+        date = "2026-12-01",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "支持在自身增益缺失时显示监控。",
+                "「缺失显示」可限定在战斗或副本场景。",
+                "技能图标可仅在冷却中或就绪时显示。",
+                "自定义冷却图标以红色提示超出射程，蓝色提示资源不足。",
+                "修复技能冷却结束后图标仍褪色的问题。",
+                "修复冷却结束闪光未按分组设置生效的问题。",
+            },
+            enUS = {
+                "Supported player buff monitors can now appear when the buff is missing.",
+                "Missing-buff monitors can be limited to combat or instances.",
+                "Spell icons can appear only on cooldown or only when ready.",
+                "Custom cooldown icons show red for out of range and blue for insufficient resources.",
+                "Fixed spell icons staying faded after cooldown.",
+                "Fixed cooldown completion flashes ignoring group settings.",
+            },
+        },
+    },
 -- YUI-Notes-Record: halo-123|mainline|5987325fe63a4eb92b67fe95bf8e00739b3f3987148969d00a9f3d9b2790e769
 -- YUI-Notes-Record: halo-123|forever|6435cf8d60c98d6533b6e0c9191ea722936259bd84379696762b6d0597900e54
     {
@@ -245,31 +303,6 @@ CL:Register("yhud", {
             enUS = {
                 "Added a stop-moving cue to ranged swing timers.",
                 "Fixed stale combo-point fills when the display reappears.",
-            },
-        },
-    },
--- YUI-Notes-Record: halo-114|mainline|403fc150def430ce34c1279811da0ebcc42ffb77d1ec4b15ec640f019a9f1281
--- YUI-Notes-Record: halo-114|forever|ed19fac47f875daa2a6ecc9265d43f6a046b4943eaa42afca6882a5175117bf6
-    {
-        version = "halo-114",
-        date = "2026-11-04",
-        clients = { "Retail", "Forever" },
-        content = {
-            zhCN = {
-                "原生触发发光新增“不发光”选项，可全局或按监控设置。",
-                "优化监控台与声音提醒性能，减少重复刷新。",
-                "条形监控的原生默认发光仅围绕图标显示，随图标隐藏。",
-                "修复资源设置首次打开报错、资源列表显示不全。",
-                "离开资源分组编辑后，恢复当前角色的资源预览。",
-                "修复字体设置中默认分组名称的语言显示。",
-            },
-            enUS = {
-                "Added a No Glow option for native proc effects, globally or per monitor.",
-                "Improved monitor and sound alert performance by reducing redundant updates.",
-                "Default native proc glow on bar monitors now surrounds only the icon and hides with it.",
-                "Fixed errors when first opening resource settings and incomplete resource lists.",
-                "Resource previews now return to the current character after leaving resource group editing.",
-                "Fixed localization of default group names in font settings.",
             },
         },
     },

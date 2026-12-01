@@ -9,6 +9,7 @@ local Unit = YUI.API.Unit
 local Security = YUI.API.Security
 local Icons = YUI.API.Icons
 local GetStatIcon = Icons and Icons.GetCharacterStatIcon
+local GetTalentTreeIcon = Icons and Icons.GetForeverTalentTreeIcon
 local STAT_ICON_SIZE, STAT_ICON_GAP = 16, 4
 local Summary = { StatIDs = { "forever_1", "forever_2", "forever_3", "forever_4", "forever_5", "forever_6" } }
 YUI.CharacterEquipmentSummaryForever = Summary
@@ -95,12 +96,6 @@ Profile("DRUID", 2, { "agi", "sta", "str", "armor", "hit_melee", "crit_melee" },
 Profile("DRUID", 3, healing, { healing = true })
 Summary.Profiles = profiles
 
--- TalentTab order and textures from wowf 1.60.1.70938, matching the approved preview.
-local icons = {
-    WARRIOR = { 132292, 132347, 134952 }, PALADIN = { 135920, 135893, 135873 }, HUNTER = { 132164, 132222, 132215 },
-    ROGUE = { 132292, 132090, 132320 }, PRIEST = { 135987, 237542, 136207 }, SHAMAN = { 136048, 136051, 136052 },
-    MAGE = { 135932, 135810, 135846 }, WARLOCK = { 136145, 136172, 136186 }, DRUID = { 136096, 132276, 136041 },
-}
 local schoolDetails = {
     PALADIN = { "sp_holy" }, PRIEST = { "sp_holy", "sp_shadow" }, SHAMAN = { "sp_nature", "sp_fire", "sp_frost" },
     MAGE = { "sp_arcane", "sp_fire", "sp_frost" }, WARLOCK = { "sp_shadow", "sp_fire" }, DRUID = { "sp_nature", "sp_arcane" },
@@ -295,12 +290,12 @@ function Summary:Update(card, isInspect, comparisonTotals)
     local classProfiles = profiles[card.classToken] or profiles.WARRIOR
     local index = card.foreverManualTree or card.foreverDetectedTree or 0
     card.foreverProfile = classProfiles[index] or classProfiles[0]
-    local classIcons = icons[card.classToken]
     for tree, button in ipairs(card.foreverSummaryHeader.buttons) do
-        if classIcons then
-            if button.summaryIcon ~= classIcons[tree] then
-                button.summaryIcon = classIcons[tree]
-                button.icon:SetTexture(button.summaryIcon)
+        local texture = GetTalentTreeIcon and GetTalentTreeIcon(card.classToken, tree)
+        if texture then
+            if button.summaryIcon ~= texture then
+                button.summaryIcon = texture
+                button.icon:SetTexture(texture)
             end
             local selected = tree == index
             if button.summarySelected ~= selected then

@@ -1,6 +1,46 @@
 -- Generated from Docs/Products/YUI/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("suite", {
+-- YUI-Notes-Record: v371|forever|27387cc54115f78614dd80ba2cbadbe65f73b0f7ea6e384214be5885a1644b3d
+    {
+        version = "v371",
+        date = "2026-12-01",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "目标距离：现在支持更丝滑的单数字显示模式。",
+                "猎人职业条新增弹药余量和低弹药提醒。",
+                "术士职业条新增灵魂链接按钮和状态提醒。",
+                "任务追踪：修复并补齐未显示的内容。",
+                "任务追踪：进战场自动折叠。",
+                "右键任务可打开对应的 Polestar 指南。",
+                "Halo 支持在自身增益缺失时显示监控。",
+                "Halo 新增法师「极寒之力」预设。",
+                "属性面板：重做右键详情面板，智能检测猫和熊。",
+                "消耗品条新增绷带按钮。",
+                "消耗品条新增可选的饮水按钮，右键可吃喝。",
+                "Questie 的「仅当前详细」模式现在也适用于小地图。",
+                "聊天条新增可选的综合和交易频道按钮。",
+                "购物助手：检测到 Polestar 购物清单时自动隐藏，清单关闭后恢复。",
+            },
+            enUS = {
+                "Target distance now supports a smoother single-number display mode.",
+                "The Hunter class bar now shows remaining ammo and warns when ammo is low.",
+                "The Warlock class bar now has a Soul Link button and status alerts.",
+                "Fixed missing entries in the quest tracker and filled in missing details.",
+                "The quest tracker now collapses automatically when you enter a battleground.",
+                "Right-click a quest to open its Polestar guide.",
+                "Halo can now show a monitor when a buff is missing from your character.",
+                "Halo adds the Mage Cold Power preset.",
+                "Reworked the stats panel’s right-click details and added automatic detection for Cat and Bear builds.",
+                "Added a Bandage button to the Consumables bar.",
+                "The Consumables bar has an optional Drink button. Right-click it to eat and drink.",
+                "Questie’s current-quest-only detail mode now also applies to the minimap.",
+                "The Chat Bar now has optional General and Trade buttons.",
+                "Auction Helper hides when it detects the Polestar shopping list and returns when the list closes.",
+            },
+        },
+    },
 -- YUI-Notes-Record: v370.2|forever|1d4992dd66e3350db7038cbf97158c64aefb1b3e82ca04ac220106255dc4a650
     {
         version = "v370.2",
@@ -208,36 +248,6 @@ CL:Register("suite", {
                 "Fixed missing Halo debuffs linked to passive talents.",
                 "Fixed Halo’s always-visible debuff icons staying dim.",
                 "Fixed an error when hovering over mail contacts.",
-            },
-        },
-    },
--- YUI-Notes-Record: v363|forever|3eff907a7c71a6ddb268dd7444e1c2c735590d1f007f764630a0fff9f21c7fa4
-    {
-        version = "v363",
-        date = "2026-11-21",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "修复背包拖放和物品锁定残留。",
-                "修复 Esc 关包时误开游戏菜单。",
-                "修复个人银行首次打开异常。",
-                "防止双右键误删灰色装备。",
-                "优化背包整理速度。",
-                "整合背包改用原生整理，支持正序和反序。",
-                "修复 Halo 吃喝计时与原生增益的单行混排。",
-                "新增任务物品标记。",
-                "支持恢复符合条件的旧角色数据。",
-            },
-            enUS = {
-                "Fixed bag drag-and-drop and lingering item locks.",
-                "Fixed Esc opening the game menu when closing bags.",
-                "Fixed issues when first opening the personal bank.",
-                "Prevented accidental deletion of poor-quality gear on double right-click.",
-                "Optimized bag sorting speed.",
-                "Combined bags use native sorting in forward or reverse order.",
-                "Fixed Halo's single-row layout for food, drink, and native buffs.",
-                "Added quest item markers.",
-                "Added recovery for eligible older character data.",
             },
         },
     },

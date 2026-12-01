@@ -914,9 +914,13 @@ local function NormalizeMonitorOverride(value)
     if type(value) ~= "table" then return nil end
     local result = {}
     if value.enabled == false then result.enabled = false end
-    if value.visibilityMode == "always" then
-        result.visibilityMode = "always"
+    -- An official entry can be absent until its specialization is loaded.
+    local visibilityMode = value.visibilityMode
+    if visibilityMode == "always" or visibilityMode == "missing"
+        or visibilityMode == "cooldown" or visibilityMode == "ready" then
+        result.visibilityMode = visibilityMode
     end
+    result.visibilityCondition = YHUD:NormalizeMonitorVisibilityCondition(value.visibilityCondition)
     if value.view == "icon" or value.view == "bar"
         or value.view == "ring" then
         result.view = value.view
@@ -1008,13 +1012,19 @@ local function GetDefaultView(profile, groupId)
         and model:GetDefaultView(group.layout) or nil
 end
 
-local function BuildMonitorOverride(profile, monitor)
+local function BuildMonitorOverride(profile, monitor, entry)
     local result = {}
     if monitor.enabled == false then result.enabled = false end
-    if monitor.visibilityMode == "always" then
-        result.visibilityMode = "always"
-    end
     local defaultView = GetDefaultView(profile, monitor.groupId)
+    local visibilityMode = YHUD:NormalizeMonitorVisibilityMode(
+        entry,
+        defaultView or monitor.view,
+        monitor.visibilityMode
+    )
+    if visibilityMode ~= "active" then
+        result.visibilityMode = visibilityMode
+    end
+    result.visibilityCondition = YHUD:NormalizeMonitorVisibilityCondition(monitor.visibilityCondition)
     if monitor.view and monitor.view ~= defaultView then
         result.view = monitor.view
     end
@@ -1072,7 +1082,7 @@ local function BuildSpecOverrides(profile, content, previous)
         if IsOfficialEntry(entry) then
             presentOfficial[monitor.entryKey] = true
             officialByMonitor[monitorId] = monitor.entryKey
-            local override = BuildMonitorOverride(profile, monitor)
+            local override = BuildMonitorOverride(profile, monitor, entry)
             if override then monitorOverrides[monitor.entryKey] = override end
         else
             local presetKey = GetCompactedPresetKey(entry, monitor.entryKey)
@@ -1543,12 +1553,15 @@ local function ApplySpecOverrides(profile, specKey, options)
             local group = profile.groups and profile.groups.items
                 and profile.groups.items[monitor.groupId]
             if override.enabled == false then monitor.enabled = false end
-            if override.visibilityMode == "always" then
-                monitor.visibilityMode = "always"
-            end
             local defaultView = group
                 and GetDefaultView(profile, monitor.groupId) or nil
             if defaultView then monitor.view = defaultView end
+            monitor.visibilityMode = YHUD:NormalizeMonitorVisibilityMode(
+                entry,
+                monitor.view,
+                override.visibilityMode or monitor.visibilityMode
+            )
+            monitor.visibilityCondition = YHUD:NormalizeMonitorVisibilityCondition(override.visibilityCondition)
             override.view = nil
             monitor.appearanceOverride = group
                 and YHUD.ProfileModel:NormalizeMonitorAppearanceForLayout(

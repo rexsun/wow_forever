@@ -16,6 +16,7 @@ local dragReleaseListener
 local suppressSettingsRelease
 local COMBAT_CHOICES = 3
 local POTION_SLOT = 6
+local DRINK_SLOT = 9
 local STATE = "yab-item-combat"
 local STATE_ATTRIBUTE = "state-" .. STATE
 local CONDITIONS = "[combat] combat; peace"
@@ -343,11 +344,11 @@ local function UnregisterMenu(owner)
     end
 end
 
-local function CreatePanel(opener, mode)
+local function CreatePanel(opener, mode, strata)
     local panel = CreateFrame("Frame", nil, opener, "SecureHandlerBaseTemplate")
     panel:Hide()
     panel:EnableMouse(true)
-    panel:SetFrameStrata("LOW")
+    panel:SetFrameStrata(strata)
     -- Clear the bar's cooldown layers without moving above game windows.
     panel:SetFrameLevel(opener:GetFrameLevel() + 10)
     panel:SetClampedToScreen(true)
@@ -451,19 +452,20 @@ function Secure:CreateMenu(record, button, capacity, allowCombat)
         and IsInteger(capacity, 0)) then return nil, "invalid menu" end
     if capacity == 0 and not owner.panel then return nil end
     if not EnsureController() then return nil, "secure menu unavailable" end
+    local isConsumableBar = Factory:GetButtonMeta(button).barId == "consumables"
+    local strata = isConsumableBar and "HIGH" or "LOW"
     if not owner.panel then
-        owner.panel = CreatePanel(button, "peace")
+        owner.panel = CreatePanel(button, "peace", strata)
         controller:SetFrameRef(button:GetName() .. "-menu", owner.panel)
         -- The action host keeps the template's native click entry point.
         WrapPrimaryClick(owner)
         controller:WrapScript(button, "OnEnter", OPEN_ON_HOVER)
     end
     RegisterMenu(owner)
-    local meta = Factory:GetButtonMeta(button)
-    local combatAllowed = meta.barId == "consumables" and allowCombat == true
+    local combatAllowed = isConsumableBar and allowCombat == true
         and (owner.slotID == POTION_SLOT or owner.slotID == "potion")
     if combatAllowed and not owner.combatPanel then
-        owner.combatPanel = CreatePanel(button, "combat")
+        owner.combatPanel = CreatePanel(button, "combat", strata)
         controller:SetFrameRef(button:GetName() .. "-combat-menu", owner.combatPanel)
         FillButtons(owner, owner.combatPanel, owner.combatButtons, COMBAT_CHOICES, true)
     end
@@ -481,10 +483,16 @@ function Secure:BindPrimary(button, action)
     if InCombat() then return false, "combat" end
     local data = controls[button]
     if not data or not data.owner.active or data.owner.button ~= button then return false, "invalid primary" end
-    local item, gear
+    local item, gear, meal
+    local drinkSlot = data.owner.slotID == DRINK_SLOT
     if action then
-        if action.kind == "item" then
+        if action.kind == "item" or action.kind == "drink" and drinkSlot then
             item = ItemAction(action.id or action.itemID)
+            if item and action.kind == "drink" then
+                local food = ItemAction(action.foodID)
+                meal = "/use [nocombat] " .. item
+                if food and food ~= item then meal = meal .. "\n/use [nocombat] " .. food end
+            end
         elseif action.kind == "trinket" then
             local slot = action.id or action.inventorySlot
             if not IsSecret(slot) and (slot == 13 or slot == 14) then item = tostring(slot) end
@@ -498,6 +506,10 @@ function Secure:BindPrimary(button, action)
     SetAttribute(button, "*item-Keybind", item)
     SetAttribute(button, "type1", actionType)
     SetAttribute(button, "*type-Keybind", actionType)
+    if drinkSlot then
+        SetAttribute(button, "macrotext2", meal)
+        SetAttribute(button, "type2", meal and "macro" or nil)
+    end
     return action == nil or actionType ~= nil or gear == true
 end
 

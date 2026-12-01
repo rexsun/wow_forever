@@ -444,7 +444,8 @@ function Center:OpenEditor(index,category,spec)
     local function Choose(entry)
         local rule=dialog.edit.rule
         if rule.object.kind==entry.object.kind and rule.object.id==entry.object.id and rule.object.unit==entry.object.unit
-            and rule.trigger.extension==entry.extension then return end
+            and rule.trigger.extension==entry.extension
+            and (rule.trigger.coldPower==true)==(entry.coldPower==true) then return end
         dialog.objectSearchSelection=dialog.objectSearching and dialog.pickerSpec or nil
         rule.object=sound.EditorModel.Copy(entry.object)
         rule.category=sound.EditorModel:ObjectCategory(entry.object)
@@ -463,6 +464,9 @@ function Center:OpenEditor(index,category,spec)
             end
         end
         rule.trigger={event=(entry.object.kind=='aura' or entry.object.kind=='equipmentAura') and 'auraAdded' or 'ready'}
+        if entry.coldPower then
+            rule.trigger={event='auraRemaining',value=10,coldPower=true}
+        end
         if entry.object.kind=='totem' then rule.trigger={event='totemAdded'} end
         if sound.EditorModel:CastOnly(entry.object) then rule.trigger={event='castAfter',value=0} end
         if entry.extension=='bone-shield' then
@@ -589,12 +593,24 @@ function Center:OpenEditor(index,category,spec)
     local triggerBody=triggerScroll.child; triggerBody:SetHeight(340)
     local function Events()
         local rule=dialog.edit.rule; local events
+        if rule.trigger.coldPower then
+            return {
+                {text=string.format(T('coldPowerRemaining'),10),value=10},
+                {text=string.format(T('coldPowerRemaining'),3),value=3},
+                {text=T('coldPowerMissing'),value=0},
+            }
+        end
         if rule.trigger.extension=='brewmaster-elixir' then events={'ready','cooldownStarted'}
         elseif rule.trigger.extension then events={'castAfter'}
         elseif sound.EditorModel:PotionBuff(rule.object) then events={'timerStarted','timerEnded','timerRemaining'}
         elseif rule.object.kind=='equipmentAura' then events={'auraAdded','auraRemoved'}
         elseif rule.object.kind=='totem' then events={'totemAdded','totemRemoved'}
-        elseif rule.object.kind=='aura' then events={'auraAdded','auraRemoved'}
+        elseif rule.object.kind=='aura' then
+            events={'auraAdded','auraRemoved'}
+            local event=rule.trigger.event
+            if rule.trigger.coldPower==false and event~='auraAdded' and event~='auraRemoved' then
+                events[#events+1]=event
+            end
         elseif sound.EditorModel:CastOnly(rule.object) then events={'castAfter'}
         elseif rule.object.kind=='spell' then events={'ready','charge','cooldownStarted','castAfter'}
             if rule.trigger.duration then events[#events+1]=rule.trigger.event end
@@ -618,10 +634,17 @@ function Center:OpenEditor(index,category,spec)
     Label(triggerBody,'when',84)
     local event=Choices(triggerBody,Events,2,function(value)
             local rule=dialog.edit.rule
+            if rule.trigger.coldPower then
+                if sound.RuleModel:ColdPowerStage(rule.trigger)==value then return end
+                rule.trigger=value==0 and {event='auraRemoved',coldPower=true}
+                    or {event='auraRemaining',value=value,coldPower=true}
+                dialog:RefreshTrigger()
+                return
+            end
             if rule.trigger.event==value then return end
             local timer=value=='timerStarted' or value=='timerEnded' or value=='timerRemaining'
             local extension=rule.trigger.extension
-            rule.trigger={extension=extension,event=value,value=value=='castAfter' and 0 or (value=='auraRemaining' or value=='auraStacks' or value=='timerRemaining') and 3 or nil,
+            rule.trigger={extension=extension,coldPower=rule.trigger.coldPower,event=value,value=value=='castAfter' and 0 or (value=='auraRemaining' or value=='auraStacks' or value=='timerRemaining') and 3 or nil,
                 operator=value=='auraStacks' and 'ge' or nil,duration=timer and (sound.EditorModel:PotionBuff(rule.object) or {}).duration or timer and 20 or nil,policy=timer and 'restart' or nil}
             if value=='auraRemoved' then rule.trigger.lossDelay=sound.EditorModel:DefaultLossDelay(rule.object) end
             dialog:RefreshTrigger()
@@ -974,7 +997,8 @@ function Center:OpenEditor(index,category,spec)
             pickerSummary.tooltipTarget.entry={name=name,object=selected.object,extension=selected.trigger.extension,spec=displaySpec}
             pickerSummary.iconSlot:SetIcon(icon); pickerSummary.label:SetText(Center:ObjectTitle(name,selected.object,selected.trigger.extension)); pickerSummary.label:SetWidth((picker:GetWidth()-18-24)/2-76)
             pickerSummary.label:SetWordWrap(true); pickerSummary.label:SetHeight(math.max(18,pickerSummary.label:GetStringHeight()))
-            local details=sound.EditorModel:ObjectDetails(selected.object,selected.trigger.extension,displaySpec,self.objectCache)
+            local details=selected.trigger.coldPower and T('coldPowerDetails')
+                or sound.EditorModel:ObjectDetails(selected.object,selected.trigger.extension,displaySpec,self.objectCache)
             pickerSummary.detail:SetWidth((picker:GetWidth()-18-24)/2-76)
             pickerSummary.detail:ClearAllPoints(); pickerSummary.detail:SetPoint('TOPLEFT',pickerSummary.label,'BOTTOMLEFT',0,-4)
             GUI:SetTextColorKey(pickerSummary.detail,selected.object.kind=='event' and 'color.state.error' or 'color.text.secondary')
@@ -1063,7 +1087,8 @@ function Center:OpenEditor(index,category,spec)
                 card.icon:SetPoint('LEFT',4,0)
                 card:SetSelected(entry.object.kind==selected.object.kind and entry.object.id==selected.object.id
                     and entry.object.unit==selected.object.unit
-                    and entry.extension==selected.trigger.extension); card:Show()
+                    and entry.extension==selected.trigger.extension
+                    and (entry.coldPower==true)==(selected.trigger.coldPower==true)); card:Show()
             else card:Hide() end
         end
     end
@@ -1071,17 +1096,20 @@ function Center:OpenEditor(index,category,spec)
         self:RefreshStepDetails()
         self.refreshing=true
         local rule=self.edit.rule; local trigger=rule.trigger
-        event:Layout(self:GetWidth()-70); event:RefreshOptions(); event:SetValue(trigger.event=='cast' and 'castAfter' or trigger.event,true); event:SetDisabled(trigger.extension~=nil and trigger.extension~='brewmaster-elixir')
+        local coldPower=rule.trigger.coldPower
+        event:Layout(self:GetWidth()-70); event:RefreshOptions()
+        event:SetValue(coldPower and sound.RuleModel:ColdPowerStage(trigger) or trigger.event=='cast' and 'castAfter' or trigger.event,true)
+        event:SetDisabled(trigger.extension~=nil and trigger.extension~='brewmaster-elixir')
         local y=130+event:GetHeight()
         thresholdLabel:ClearAllPoints(); thresholdLabel:SetPoint('TOPLEFT',0,-y-8)
         threshold:ClearAllPoints(); threshold:SetPoint('TOPLEFT',180,-y)
-        local unitLabelY=y+((trigger.value~=nil or trigger.event=='cast' or trigger.event=='auraRemoved') and 52 or 0)
+        local unitLabelY=y+(not coldPower and (trigger.value~=nil or trigger.event=='cast' or trigger.event=='auraRemoved') and 52 or 0)
         unit:ClearAllPoints(); unit:SetPoint('TOPLEFT',180,-unitLabelY)
         unitLabel:ClearAllPoints(); unitLabel:SetPoint('TOPLEFT',0,-unitLabelY-8)
         loadText:ClearAllPoints(); loadText:SetPoint('TOPLEFT',0,-unitLabelY-52)
         local castDelay=trigger.event=='cast' or trigger.event=='castAfter'
         local lossDelay=trigger.event=='auraRemoved'
-        local hasThreshold=(lossDelay or castDelay or trigger.event=='auraRemaining' or trigger.event=='timerRemaining' or trigger.event=='auraStacks') and (not trigger.extension or trigger.extension=='devourer-transform')
+        local hasThreshold=not coldPower and (lossDelay or castDelay or trigger.event=='auraRemaining' or trigger.event=='timerRemaining' or trigger.event=='auraStacks') and (not trigger.extension or trigger.extension=='devourer-transform')
         thresholdLabel:SetText(T(lossDelay and 'lossDelayMs' or trigger.extension=='devourer-transform' and 'extra.devourer-transform.threshold' or trigger.extension=='bone-shield' and 'boneShieldThreshold' or castDelay and 'delaySeconds' or trigger.event=='auraStacks' and 'stackCount' or 'remainingSeconds'))
         thresholdNote:ClearAllPoints(); thresholdNote:SetPoint('LEFT',threshold,'RIGHT',12,0); thresholdNote:SetShown(hasThreshold and (castDelay or lossDelay) and not trigger.extension)
         thresholdNote:SetText(T(lossDelay and 'lossDelayHint' or 'zeroImmediate'))
@@ -1092,8 +1120,8 @@ function Center:OpenEditor(index,category,spec)
             or rule.object.kind=='aura' and 'cdm' or 'player'
         unit:Hide(); unitLabel:Hide()
         unitLabel:SetText(T((trigger.event=='cast' or trigger.event=='castAfter') and 'castUnit' or 'unit'))
-        unrestricted:SetValue(not rule.specs and not rule.exceptSpecs,true); unrestricted:SetDisabled(rule.object.kind=='event' or trigger.extension~=nil or sound.EditorModel:IsRacial(rule.object))
-        local nativeAura = rule.object.kind=='aura'
+        unrestricted:SetValue(not rule.specs and not rule.exceptSpecs,true); unrestricted:SetDisabled(coldPower or rule.object.kind=='event' or trigger.extension~=nil or sound.EditorModel:IsRacial(rule.object))
+        local nativeAura = not coldPower and rule.object.kind=='aura'
             and (trigger.event=='auraAdded' or trigger.event=='auraRemoved') and (YUI.IsRetail or YUI.IsForever)
         for key in pairs(loadSelection) do loadSelection[key]=nil end
         local chosen={}; for _,key in ipairs(rule.specs or {}) do chosen[key]=true end
@@ -1113,7 +1141,7 @@ function Center:OpenEditor(index,category,spec)
             for key,value in pairs(values) do loadSelection[key]=value end
         end
         loadPicker:Refresh()
-        loadPicker:SetDisabled(rule.object.kind=='event' or trigger.extension~=nil or sound.EditorModel:IsRacial(rule.object) or rule.specs==nil and rule.exceptSpecs==nil)
+        loadPicker:SetDisabled(coldPower or rule.object.kind=='event' or trigger.extension~=nil or sound.EditorModel:IsRacial(rule.object) or rule.specs==nil and rule.exceptSpecs==nil)
         lockedHint:SetShown(trigger.extension~=nil)
         loadText:SetText(T(trigger.event=='charge' and 'chargeDescription' or 'forecastLoad'))
         if trigger.event=='charge' then
@@ -1121,10 +1149,11 @@ function Center:OpenEditor(index,category,spec)
             if charges==nil then loadText:SetText(T('chargeCapabilityUnknown')) end
             if charges==true then loadText:SetText(T('chargeDescription')..' '..T('nativeChargeRequirement')) end
         end
-        if trigger.extension then loadText:SetText(sound.EditorModel:ObjectDetails(self.edit.rule.object,trigger.extension)) end
+        if coldPower then loadText:SetText(T('coldPowerDetails'))
+        elseif trigger.extension then loadText:SetText(sound.EditorModel:ObjectDetails(rule.object,trigger.extension)) end
         if sound.EditorModel:PotionBuff(rule.object) then loadText:SetText(T('potionTiming')) end
         if rule.object.kind=='totem' then loadText:SetText(T('totemRequirement')) end
-        loadText:SetShown(rule.object.kind=='totem' or trigger.extension~=nil or trigger.event=='charge' or sound.EditorModel:PotionBuff(rule.object)~=nil)
+        loadText:SetShown(coldPower or rule.object.kind=='totem' or trigger.extension~=nil or trigger.event=='charge' or sound.EditorModel:PotionBuff(rule.object)~=nil)
         local timer=trigger.duration~=nil and not sound.EditorModel:PotionBuff(rule.object)
         durationLabel:SetShown(timer); duration:SetShown(timer); duration:SetValue(trigger.duration or '',true)
         policyLabel:SetShown(timer); policy:SetShown(timer); policy:SetValue(trigger.policy or 'ignore',true)
@@ -1132,7 +1161,7 @@ function Center:OpenEditor(index,category,spec)
         duration:ClearAllPoints(); duration:SetPoint('TOPLEFT',180,-unitLabelY-108)
         policyLabel:ClearAllPoints(); policyLabel:SetPoint('TOPLEFT',0,-unitLabelY-164)
         policy:ClearAllPoints(); policy:SetPoint('TOPLEFT',180,-unitLabelY-160)
-        GUI:FitScrollContent(triggerScroll,unitLabelY+(timer and 212 or (nativeAura or trigger.extension or trigger.event=='charge') and 100 or 48))
+        GUI:FitScrollContent(triggerScroll,unitLabelY+(timer and 212 or (coldPower or nativeAura or trigger.extension or trigger.event=='charge') and 100 or 48))
         if not self.eventFields and rule.object.kind=='event' then self.eventFields=Center:CreateEventFields(self,triggerBody) end
         if self.eventFields then self.eventFields:SetShown(rule.object.kind=='event') end
         if rule.object.kind=='event' then
