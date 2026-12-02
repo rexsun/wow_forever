@@ -29,6 +29,14 @@
             "value": {
               "$number": "number-0001263"
             }
+          },
+          {
+            "key": {
+              "$text": "text-0004364"
+            },
+            "value": {
+              "$number": "number-0000004"
+            }
           }
         ]
       }
