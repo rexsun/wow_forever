@@ -2,6 +2,32 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-01 - Update EllesmereUI to 10.0.3 (CharacterUIBaseline 0.4.3)
+
+- Update the EllesmereUI suite 9.9.6 to 10.0.3 ([file 9954595](https://www.curseforge.com/wow/addons/ellesmereui/files/9954595), 2026-12-01, stable), which the [day's automatic run](#2026-12-01---update-five-addon-packages) held because only a `QuietLogin.lua` change keeps its 10.0 announcement closed. Only the seven installed folders were replaced. Every TOC still lists Interface 16001 (the list adds 120107); no game-type load condition, dependency or SavedVariables declaration changed. New load entries: the parent adds `EllesmereUI_Motion.lua`, `EllesmereUI_DebugMode.lua`, `EllesmereUI_ClickToEdit.lua`, the setup wizard (`EllesmereUI_SetupWizard.lua` with its Layout, MotionTheme and Windows steps, and `EllesmereUI_LayoutSets.lua`), `EllesmereUI_Release10Popup.lua` and `Bindings.xml`; Nameplates adds `EllesmereUINameplates_MarkerOverlay.lua`; Options adds the Appearance pages and adapters, the Click to Edit engine and its per-module parts, Undo, Shortcuts and Reset/Uninstall pages. New files load only after a full client restart.
+- Login windows, suppressed in CharacterUIBaseline 0.4.3 (`QuietLogin.lua`):
+  - The 10.0 announcement opens once at the next login on every account whose profiles already hold addon data, which includes this one. `release10IntroShown` is now set.
+  - The first-run setup wizard replaces the module and style pickers on a fresh account, is unskippable and ends in a reload. `setupWizardDone` is now set and `setupWizardPending` and `_setupWizardDue` cleared; the wizard otherwise keeps `/eui` shut until it is finished.
+  - Both decide at EllesmereUI's `ADDON_LOADED` but read their stamps again 0.5 s after the loading screen, so the load-time and `PLAYER_LOGIN` passes are in time. `/eui10intro` and `/euiwizard` still open them. A new test covers both.
+- Guard: no new rule, 72 in total, version unchanged (0.29.0). All 108 tests pass unchanged against 10.0.3; every EllesmereUI key and source line they pin is still there.
+- Overlap review, no rule needed:
+  - Setup wizard, layout sets, Appearance themes and window skinning act only inside the wizard or the options panel. The window-skinning step shows only with Blizzard Skins+, which is absent, so Skinner keeps the Blizzard windows.
+  - Relaxed Animations (`relaxedAnimations`, unset, so off): nothing runs until it is switched on. Its level-up toast belongs to the absent Quality of Life module.
+  - Key bindings: `Bindings.xml` declares Toggle Unlock Mode and Toggle Click to Edit, both unbound. Bindings are written only when you set one on the General options page; YUI keeps owning the bindings.
+  - Click to Edit Anything (`/euiedit`) and Debug Mode (turns other addons off for one character) start only by hand.
+  - Nameplates: Markers In Front of Nameplates (`friendlyMarkersInFront`, off). The enemy-pet nameplate console setting is still written from `showEnemyPets`, now remembered between writes.
+  - Forever Essentials: Most Valuable Reward is rewritten under the same setting; Show Solo Player Zones is renamed Show Player Zones in LFG; the loot feed no longer reads a rank-1 class line (Feral Combat) as a skill-up. Fishing Sounds upstream now lowers music and ambience to 30% and raises effects to at least 80%; the local patch still replaces that with its silence-and-full set.
+  - No new chat or addon messages (13 send sites, as before), equips, buys or group actions.
+- Local patches: all 27 reapply. The Fishing Sounds tooltip patch (Options and zhTW) is re-anchored on 10.0's reworded upstream tooltip, "Boosts sound and lowers music while you fish, even in the background."; the patched text is unchanged. The bobber size and sound-set patches apply unchanged.
+- Line endings: every replaced file keeps HEAD's line endings; no conversion was needed.
+- Restore point: the previous commit (9.9.6) and `WoW Addon Backups/_forever_/daily-20261201-130010`.
+- Verification:
+  - 3,225 Lua files under AddOns compile under Lua 5.1; installed files match the release except the three patched files.
+  - 108 guard tests pass; the rule count is 72.
+  - 89 pytest tests and the patch check (27 patches) pass.
+  - The adoption, sync (99), helper (3) and watcher (27) tests pass, as do the CharacterUIBaseline and profile-compatibility scripts. `font-asset-tests.py` still stops at the EllesmereUI damage-font step (`CurrentFontPath` is not stubbed), as before this update.
+  - Nothing was run in game or checked at the three supported resolutions.
+
 ## 2026-12-01 - Update five addon packages
 
 - Update YUI v370.2 to v371 (wclbox Forever download, 2026-12-01, extracted with GBK file names; `!YUI_Error` stays uninstalled), Auctionator 357 to 358 ([file 9950251](https://www.curseforge.com/wow/addons/auctionator/files/9950251), 2026-12-01), GatherLite 8.4.19 to 8.4.21 ([file 9952689](https://www.curseforge.com/wow/addons/gatherlite/files/9952689), 2026-12-01), MapUtils 1.9.8 to 1.9.11 (forever build, [file 9951524](https://www.curseforge.com/wow/addons/maputils/files/9951524), 2026-12-01) and Waypoint UI 1.7.5 to 1.7.6 ([file 9943379](https://www.curseforge.com/wow/addons/waypointui/files/9943379), 2026-12-01). All are stable releases. Every TOC still lists Interface 16001: Auctionator's list swaps 120100 for 120107, Waypoint UI's TOCs add a zhCN title, and the others change only the version line. No game-type load condition, dependency or SavedVariables declaration changed. Load manifests add files: YUI's `Products/YQuestTracker/!load.xml` adds `Recipes.lua`, `ExtraObjectives.lua` and `ScenarioExtras.lua`, and `Products/YHUD/!load_Shared.xml` adds `View\SpellIconFeedback.lua`; Waypoint UI's `SupportedAddons.xml` replaces `MapPinEnhanced.lua` (removed) with `Zygor.lua`. MapUtils adds two airship icons. New files load only after a full client restart. !BugGrabber, Bagnon, Lueur, Skinner and You Don't Need This were already current.

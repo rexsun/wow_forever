@@ -307,6 +307,17 @@ def run_quiet():
     lua = quiet_world()
     lua.execute("assert(EllesmereUIDB.firstInstallPopupShown and not EllesmereUIDB.styleChoicePending and not EllesmereUI._firstInstallPending and _EUI_ConflictCheckRan)")
     print('PASS EllesmereUI first-install, style and conflict popups are held')
+    lua = quiet_world(before='''
+        EllesmereUIDB = {setupWizardPending=true, profiles={Default={addons={x={}}}}}
+        EllesmereUI = {_firstInstallPending=true, _setupWizardDue=true, _styleChoicePending=true}
+    ''')
+    lua.execute('''
+        assert(EllesmereUIDB.setupWizardDone==true and EllesmereUIDB.setupWizardPending==nil)
+        assert(EllesmereUIDB.release10IntroShown==true and EllesmereUI._setupWizardDue==nil)
+        EllesmereUIDB.release10IntroShown=nil; EllesmereUI._setupWizardDue=true; onLogin()
+        assert(EllesmereUIDB.release10IntroShown==true and EllesmereUI._setupWizardDue==nil)
+    ''')
+    print('PASS EllesmereUI 10.0 setup wizard and release announcement are skipped at load and at login')
     lua = quiet_world(loaded=(), addons=False)
     lua.execute("onLogin(); assert(cvars.showTutorials=='0')")
     print('PASS missing add-ons are skipped without errors')

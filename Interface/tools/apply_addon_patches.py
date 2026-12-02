@@ -165,15 +165,15 @@ PATCHES = (
     ),
     Patch(
         "EllesmereUIOptions/EUI_ForeverEssentials_General_Options.lua",
-        'tooltip = "While you fish: sound and effects on and louder, music and ambience down, sound on in the background.",',
+        'tooltip = "Boosts sound and lowers music while you fish, even in the background.",',
         'tooltip = "While you fish: sound and effects on, music, ambience and dialog off, effects and master volume full,'
         ' sound on in the background.",',
     ),
     # The tooltip is the translation key, so the client's locale must move with it.
     Patch(
         "EllesmereUILocales/zhTW.lua",
-        'L["While you fish: sound and effects on and louder, music and ambience down, sound on in the background."] = '
-        '"釣魚時：開啟並提高聲音與音效、降低音樂與環境音，並在遊戲於背景執行時仍播放聲音。"',
+        'L["Boosts sound and lowers music while you fish, even in the background."] = '
+        '"釣魚時提高聲音並降低音樂，即使在背景執行也一樣。"',
         'L["While you fish: sound and effects on, music, ambience and dialog off, effects and master volume full,'
         ' sound on in the background."] = '
         '"釣魚時：開啟聲音與音效，關閉音樂、環境音與對話，音效與主音量調到最大，並在遊戲於背景執行時仍播放聲音。"',

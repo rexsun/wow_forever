@@ -1,6 +1,6 @@
 # CharacterUIBaseline
 
-Version 0.4.2, Interface 16001. Synchronizes the configured source character's supported UI baseline on every other character's login or UI reload, moves characters off Blizzard's preset Edit Mode layouts to the account layout `rex`, and keeps setup, guide and what's-new windows from opening by themselves at login. A session gate prevents repeated application on zone transitions. Upstream addon files are unchanged.
+Version 0.4.3, Interface 16001. Synchronizes the configured source character's supported UI baseline on every other character's login or UI reload, moves characters off Blizzard's preset Edit Mode layouts to the account layout `rex`, and keeps setup, guide and what's-new windows from opening by themselves at login. A session gate prevents repeated application on zone transitions. Upstream addon files are unchanged.
 
 The layout switch and the login quieting need no source configuration, so they also run on installations without `Source.local.lua`, such as GitHub-synced ones.
 
@@ -50,7 +50,7 @@ Targets apply the latest matching source publication, or the generated fallback,
 | YUI | Setup wizard (`Installer:CheckInstall`, every new character) | Replaced; the login task chain continues. The wizard stays available from YUI's game-menu button. |
 | YUI | "Switch to the YUI Edit Mode layout" prompt | Replaced with a no-op; `rex` is selected by `EditModeLayout.lua`. |
 | YUI | Changelog notice after an update | The new version is recorded as seen; the Changelog settings page still lists it. |
-| EllesmereUI | First-install module picker and style picker (fresh account), incompatible-add-on popup | `firstInstallPopupShown` set, pending pickers cleared, `_EUI_ConflictCheckRan` set. Overlaps are covered by OverlapSettingsGuard. |
+| EllesmereUI | Setup wizard (10.0+, fresh account; before 10.0 the module and style pickers), 10.0 release announcement (once, on accounts with profile data), incompatible-add-on popup | `firstInstallPopupShown`, `setupWizardDone` and `release10IntroShown` set, pending wizard and pickers cleared, `_EUI_ConflictCheckRan` set. Both windows read their stamps again after the loading screen, so the load and `PLAYER_LOGIN` passes are in time. `/euiwizard` and `/eui10intro` still open them. Overlaps are covered by OverlapSettingsGuard. |
 | GearInsight | Leveling window (per character below level 60) | Hidden and recorded per character while YUI loads, the condition of guard rule `gi.levelingstats`, so the guard no longer announces it. `/gif lv` reopens it. |
 | GearInsight | What's New after an update | The version is recorded as seen. GearInsight 1.4 publishes it only after its own load, so the `PLAYER_LOGIN` pass catches it before its 4-second timer. |
 | Details | Welcome wizard on an account's first Details run | The first call is skipped; the rest of the first-run setup still runs. |

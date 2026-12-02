@@ -36,18 +36,25 @@ local function QuietYUI()
   end
 end
 
--- On a fresh EllesmereUI account the module and style pickers open (ending in a forced reload);
--- an account restored with profiles is stamped the same way by EllesmereUI itself. Its
--- once-per-session incompatible-add-on popup is held too: OverlapSettingsGuard covers overlaps.
+-- On a fresh EllesmereUI account its setup wizard opens (ending in a forced reload; before 10.0,
+-- the module and style pickers); an account restored with profiles is stamped the same way by
+-- EllesmereUI itself. 10.0's release announcement opens once on every account that already has
+-- profile data. Both decide at EllesmereUI's ADDON_LOADED but read their stamps again when they
+-- would show, after the loading screen. Its once-per-session incompatible-add-on popup is held
+-- too: OverlapSettingsGuard covers overlaps. /euiwizard and /eui10intro still open them.
 local function QuietEllesmereUI()
   local db, eui = _G.EllesmereUIDB, _G.EllesmereUI
   if type(db) == "table" then
     db.firstInstallPopupShown = true
     db.styleChoicePending = nil
+    db.setupWizardPending = nil
+    db.setupWizardDone = true
+    db.release10IntroShown = true
   end
   if type(eui) == "table" then
     eui._firstInstallPending = nil
     eui._styleChoicePending = nil
+    eui._setupWizardDue = nil
   end
   _G._EUI_ConflictCheckRan = true
 end
