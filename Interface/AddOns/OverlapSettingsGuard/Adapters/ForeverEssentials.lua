@@ -13,7 +13,6 @@ local FEATURES = {
   ClassicSpellbook = { api = "_ClassicSpellbook" },
   ClassicTalents = { api = "_ClassicTalents" },
   MapTravel = { api = "_MapTravel" },
-  ThreatMeter = { api = "_ThreatMeter" },
   ZoneLevels = { api = "_ZoneLevels" },
   GatherSkill = { api = "_GatherSkill" },
   GatherSkinning = { api = "_GatherSkill", field = "skinning" },
@@ -23,6 +22,7 @@ local FEATURES = {
 local function Field(key) return FEATURES[key].field or "enabled" end
 
 local function Feature(key)
+  if not FEATURES[key] then return nil, "Forever Essentials " .. tostring(key) .. " is not guarded" end
   local eui = _G.EllesmereUI
   local api = type(eui) == "table" and eui[FEATURES[key].api]
   if not (type(api) == "table" and type(api.Get) == "function"

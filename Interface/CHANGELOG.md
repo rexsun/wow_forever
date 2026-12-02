@@ -8,6 +8,7 @@ Quarterly logs:
 
 ## 2026 Q4
 
+- 2026-12-01 · **OverlapSettingsGuard 0.30.0**: [Allow the EllesmereUI threat meter (OverlapSettingsGuard 0.30.0)](AddOns/updates-2026-Q4.md#2026-12-01---allow-the-ellesmereui-threat-meter-overlapsettingsguard-0300)
 - 2026-12-01 · **EllesmereUI 10.0.3, CharacterUIBaseline 0.4.3**: [Update EllesmereUI to 10.0.3 (CharacterUIBaseline 0.4.3)](AddOns/updates-2026-Q4.md#2026-12-01---update-ellesmereui-to-1003-characteruibaseline-043)
 - 2026-12-01 · **Five addon packages**: [Update five addon packages](AddOns/updates-2026-Q4.md#2026-12-01---update-five-addon-packages)
 - 2026-11-30 · **EllesmereUI 9.9.6, GearInsight 1.6.3**: [Update EllesmereUI and GearInsight Forever](AddOns/updates-2026-Q4.md#2026-11-30---update-ellesmereui-and-gearinsight-forever)

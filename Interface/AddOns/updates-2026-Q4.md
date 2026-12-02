@@ -2,6 +2,15 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-01 - Allow the EllesmereUI threat meter (OverlapSettingsGuard 0.30.0)
+
+- Owner decision: EllesmereUI Forever Essentials' threat meter helps with the nameplates, so it is not an overlap with Details_TinyThreat and is allowed. OverlapSettingsGuard drops rule `euife.threatmeter` and its `ThreatMeter` adapter entry; 71 rules remain. `Details_TinyThreat` leaves the guard's `OptionalDeps`, since no rule uses it now.
+- The threat meter is off by default (`threatMeter.enabled = false`), and the guard leaves the saved value as it is, so it stays off until switched on under EllesmereUI → Forever Essentials.
+- The Forever Essentials adapter now returns a blocked result for a feature it does not guard instead of erroring.
+- Tests: a new test keeps an enabled threat meter on with Details_TinyThreat loaded and checks that no rule or adapter covers it; the missing-API test now uses the travel markers; the rule count is 71. Both failed before the change.
+- Verification: 109 guard tests (rule count 71), 89 pytest tests, the profile-compatibility and CharacterUIBaseline scripts pass; the guard's Lua files compile under Lua 5.1.
+- Nothing was run in game.
+
 ## 2026-12-01 - Update EllesmereUI to 10.0.3 (CharacterUIBaseline 0.4.3)
 
 - Update the EllesmereUI suite 9.9.6 to 10.0.3 ([file 9954595](https://www.curseforge.com/wow/addons/ellesmereui/files/9954595), 2026-12-01, stable), which the [day's automatic run](#2026-12-01---update-five-addon-packages) held because only a `QuietLogin.lua` change keeps its 10.0 announcement closed. Only the seven installed folders were replaced. Every TOC still lists Interface 16001 (the list adds 120107); no game-type load condition, dependency or SavedVariables declaration changed. New load entries: the parent adds `EllesmereUI_Motion.lua`, `EllesmereUI_DebugMode.lua`, `EllesmereUI_ClickToEdit.lua`, the setup wizard (`EllesmereUI_SetupWizard.lua` with its Layout, MotionTheme and Windows steps, and `EllesmereUI_LayoutSets.lua`), `EllesmereUI_Release10Popup.lua` and `Bindings.xml`; Nameplates adds `EllesmereUINameplates_MarkerOverlay.lua`; Options adds the Appearance pages and adapters, the Click to Edit engine and its per-module parts, Undo, Shortcuts and Reset/Uninstall pages. New files load only after a full client restart.

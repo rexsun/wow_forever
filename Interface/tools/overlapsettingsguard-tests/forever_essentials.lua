@@ -7,7 +7,6 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf)
     { id = "euife.classicspellbook", key = "ClassicSpellbook", api = "_ClassicSpellbook" },
     { id = "euife.classictalents", key = "ClassicTalents", api = "_ClassicTalents" },
     { id = "euife.maptravel", key = "MapTravel", api = "_MapTravel" },
-    { id = "euife.threatmeter", key = "ThreatMeter", api = "_ThreatMeter" },
     { id = "euife.zonelevels", key = "ZoneLevels", api = "_ZoneLevels" },
     { id = "euife.gatherskill", key = "GatherSkill", api = "_GatherSkill" },
     { id = "euife.skinningskill", key = "GatherSkinning", api = "_GatherSkill", field = "skinning" },
@@ -65,7 +64,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf)
       ok(ids[f.id], f.id)
       eq(ids[f.id].when[1], "EllesmereUIForeverEssentials", f.id .. " watches the module first")
     end
-    eq(ids["euife.threatmeter"].when[2], "Details_TinyThreat")
+    eq(ids["euife.threatmeter"], nil, "the threat meter is allowed beside Details")
     eq(ids["euife.gatherskill"].when[2], "GatherLite")
     eq(ids["euife.skinningskill"].when[2], "GearInsight_Forever")
     eq(ids["euife.ingamenav"].when[2], "WaypointUI")
@@ -197,11 +196,29 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf)
   test("Forever Essentials reports a missing feature API instead of writing storage", function()
     local w = Stubs.Fresh(ADDON_ROOT, { loaded = Loaded() })
     BuildFE(w)
-    EllesmereUI._ThreatMeter = nil
-    EllesmereUIDB._ThreatMeter = { enabled = true }
+    EllesmereUI._MapTravel = nil
+    EllesmereUIDB._MapTravel = { enabled = true }
     w.Login()
-    eq(StatusOf(w.ns.Check(), "euife.threatmeter"), "blocked")
-    eq(EllesmereUIDB._ThreatMeter.enabled, true, "nothing written")
-    eq(w.ns.adapters.ForeverEssentials.Revert("ThreatMeter"), false)
+    eq(StatusOf(w.ns.Check(), "euife.maptravel"), "blocked")
+    eq(EllesmereUIDB._MapTravel.enabled, true, "nothing written")
+    eq(w.ns.adapters.ForeverEssentials.Revert("MapTravel"), false)
+  end)
+
+  -- Owner decision, 2026-12-01: the threat meter helps with the nameplates, so it is not an
+  -- overlap with Details_TinyThreat; the guard neither writes nor reports it.
+  test("Forever Essentials threat meter stays on beside Details_TinyThreat", function()
+    local w = Stubs.Fresh(ADDON_ROOT, { loaded = Loaded() })
+    local saved = { _ThreatMeter = { enabled = true } }
+    BuildFE(w, saved)
+    EllesmereUI._ThreatMeter = {
+      Get = function(key) return EllesmereUIDB._ThreatMeter[key] end,
+      Cfg = function() return EllesmereUIDB._ThreatMeter end,
+      Apply = function() w.applied.ThreatMeter = EllesmereUIDB._ThreatMeter.enabled end,
+    }
+    w.Login()
+    eq(EllesmereUIDB._ThreatMeter.enabled, true, "threat meter kept on")
+    eq(w.applied.ThreatMeter, nil, "threat meter not re-applied by the guard")
+    eq(StatusOf(w.ns.Check(), "euife.threatmeter"), nil, "no threat meter rule")
+    eq(w.ns.adapters.ForeverEssentials.Revert("ThreatMeter"), false, "no threat meter adapter")
   end)
 end
