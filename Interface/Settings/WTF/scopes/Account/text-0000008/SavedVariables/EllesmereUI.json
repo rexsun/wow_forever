@@ -8593,9 +8593,43 @@
                 },
                 {
                   "key": {
+                    "$text": "text-0001254"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$text": "text-0004482"
+                        },
+                        "value": {
+                          "$table": [
+                            {
+                              "key": {
+                                "$text": "text-0004483"
+                              },
+                              "value": {
+                                "$number": "number-0000072"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
                     "$text": "text-0001524"
                   },
                   "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0001578"
+                  },
+                  "value": {
+                    "$number": "number-0000072"
+                  }
                 },
                 {
                   "key": {
@@ -8755,7 +8789,7 @@
               "$text": "text-0003089"
             },
             "value": {
-              "$text": "text-0003109"
+              "$text": "text-0004484"
             }
           },
           {
@@ -8817,10 +8851,40 @@
                 },
                 {
                   "key": {
+                    "$text": "text-0001290"
+                  },
+                  "value": {
+                    "$number": "number-0000009"
+                  }
+                },
+                {
+                  "key": {
                     "$text": "text-0001556"
                   },
                   "value": {
                     "$text": "text-0004382"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0001995"
+                  },
+                  "value": {
+                    "$number": "number-0000344"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004485"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004486"
+                  },
+                  "value": {
+                    "$text": "text-0000589"
                   }
                 }
               ]
