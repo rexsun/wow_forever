@@ -16,12 +16,21 @@ local FIELDS = {
   FriendPins = "FRIENDMEMBERPINS_ENABLED",
   -- 1.9.x: a D4 shared option kept in MAUTTAB; MapUtils hands it to the sharing code at login.
   InstanceGroupPos = "INSTANCEGROUPPOS",
+  -- 1.10.0: a D4 shared option kept in MAUTTAB, reconciled at login.
+  RareAlertWorld = "RAREALERT_WORLD",
+}
+
+-- The exceptions to "missing counts as on"; leaving them missing keeps first runs quiet.
+local DEFAULT_OFF = {
+  RareAlertWorld = true,
 }
 
 function adapter.Knows(key) return FIELDS[key] ~= nil end
 
 function adapter.Read(key)
-  return type(_G.MAUTTAB) ~= "table" or _G.MAUTTAB[FIELDS[key]] ~= false
+  local db = _G.MAUTTAB
+  if DEFAULT_OFF[key] then return type(db) == "table" and db[FIELDS[key]] == true end
+  return type(db) ~= "table" or db[FIELDS[key]] ~= false
 end
 
 -- Before login MapUtils has not applied anything yet, so no reload is needed.

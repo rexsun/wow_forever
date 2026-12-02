@@ -7,6 +7,8 @@ local PinVisibility = {
 	enabledKeys = {},
 	azerothKeys = {},
 	sizeKeys = {},
+	minimapSizeKeys = {},
+	minimapBaseScale = 0.6,
 	kindKeys = {
 		["dungeon"] = "DUNGEONWORLDMAPPINS",
 		["meetingstone"] = "MEETINGSTONEWORLDMAPPINS",
@@ -40,9 +42,57 @@ local PinVisibility = {
 		["CAPITALPOIS"] = false,
 		["LIBRARYBOOKWORLDMAPPINS"] = false,
 	},
+	parentModules = {
+		["PIERS"] = "MAPICONS",
+		["DUNGEONS"] = "MAPICONS",
+		["MEETINGSTONES"] = "MAPICONS",
+		["SPIRITHEALERS"] = "MAPICONS",
+		["CONVERGENCES"] = "MAPICONS",
+		["GATHERNODES"] = "MAPICONS",
+		["FLIGHTPOINTS"] = "MAPICONS",
+		["ZONECROSSINGS"] = "MAPICONS",
+		["AREAPOIS"] = "MAPICONS",
+		["LIBRARYBOOKS"] = "MAPICONS",
+		["QUESTS"] = "MAPICONS",
+	},
+	moduleKeys = {
+		["WORLDMAPPINS"] = "PIERS",
+		["VESSELWORLDMAPPINS"] = "PIERS",
+		["DUNGEONWORLDMAPPINS"] = "DUNGEONS",
+		["MEETINGSTONEWORLDMAPPINS"] = "MEETINGSTONES",
+		["FLIGHTWORLDMAPPINS"] = "FLIGHTPOINTS",
+		["CROSSINGWORLDMAPPINS"] = "ZONECROSSINGS",
+		["SPIRITHEALERWORLDMAPPINS"] = "SPIRITHEALERS",
+		["CONVERGENCEWORLDMAPPINS"] = "CONVERGENCES",
+		["LIBRARYBOOKWORLDMAPPINS"] = "LIBRARYBOOKS",
+		["TOWNPOIS"] = "AREAPOIS",
+		["CAPITALPOIS"] = "AREAPOIS",
+		["QUESTGIVERWORLDMAPPINS"] = "QUESTS",
+		["QUESTTURNINWORLDMAPPINS"] = "QUESTS",
+		["PARTYMEMBERPINS"] = "SOCIAL",
+		["GUILDMEMBERPINS"] = "SOCIAL",
+		["FRIENDMEMBERPINS"] = "SOCIAL",
+		["CUSTOMMARKERWORLDMAPPINS"] = "SOCIAL",
+	},
 }
 
 MapUtils.PinVisibility = PinVisibility
+function MapUtils:IsModuleEnabled(key)
+	if key == nil then return true end
+	local parent = PinVisibility.parentModules[key]
+	if parent ~= nil and not MapUtils:IsModuleEnabled(parent) then return false end
+	local db = MAUTTAB
+	if type(db) ~= "table" then return true end
+	if key == "INSTANCEMAPS" then
+		if MapUtils.nativeInstanceMaps then return db["DUNGEONMAPS"] ~= false or db["RAIDMAPS"] ~= false end
+		return db["SHOWINSTANCEMAPS"] ~= false
+	end
+
+	if key == "RAREALERTS" then return db["RAREALERT_DUNGEON"] ~= false or db["RAREALERT_WORLD"] == true end
+	if key == "GATHERNODES" then return db["GATHERNODEMINIMAPICONS"] ~= false end
+
+	return db["MOD_" .. key] ~= false
+end
 function PinVisibility.GetDB()
 	MAUTTAB = MAUTTAB or {}
 
@@ -71,6 +121,8 @@ function MapUtils:IsPinScopeAzeroth(mapID)
 end
 
 function MapUtils:IsPinCategoryEnabled(key)
+	local mod = PinVisibility.moduleKeys[key]
+	if mod ~= nil and not MapUtils:IsModuleEnabled(mod) then return false end
 	local db = MAUTTAB
 	if db == nil then
 		db = {}
@@ -173,20 +225,14 @@ function MapUtils:GetPinSizeDefault(key)
 	return PinVisibility.sizeDefaults[key] or 100
 end
 
-function MapUtils:GetPinSizeFactor(key)
-	local db = MAUTTAB
-	if db == nil then
-		db = {}
-		MAUTTAB = db
-	end
-
-	local sk = PinVisibility.sizeKeys[key]
+function PinVisibility.ReadSize(cache, key, suffix, default)
+	local sk = cache[key]
 	if sk == nil then
-		sk = key .. "_SIZE"
-		PinVisibility.sizeKeys[key] = sk
+		sk = key .. suffix
+		cache[key] = sk
 	end
 
-	local value = tonumber(db[sk]) or (PinVisibility.sizeDefaults[key] or 100)
+	local value = tonumber(PinVisibility.GetDB()[sk]) or default
 	if value < PinVisibility.sizeMin then
 		value = PinVisibility.sizeMin
 	elseif value > PinVisibility.sizeMax then
@@ -196,6 +242,18 @@ function MapUtils:GetPinSizeFactor(key)
 	return value / 100
 end
 
+function MapUtils:GetPinSizeFactor(key)
+	return PinVisibility.ReadSize(PinVisibility.sizeKeys, key, "_SIZE", PinVisibility.sizeDefaults[key] or 100)
+end
+
 function MapUtils:GetPinKindSizeFactor(kind)
 	return MapUtils:GetPinSizeFactor(PinVisibility.kindKeys[kind] or PinVisibility.pierKey)
+end
+
+function MapUtils:GetPinMinimapSizeFactor(key)
+	return PinVisibility.ReadSize(PinVisibility.minimapSizeKeys, key, "_MINIMAPSIZE", 100) * PinVisibility.minimapBaseScale
+end
+
+function MapUtils:GetPinKindMinimapSizeFactor(kind)
+	return MapUtils:GetPinMinimapSizeFactor(PinVisibility.kindKeys[kind] or PinVisibility.pierKey)
 end

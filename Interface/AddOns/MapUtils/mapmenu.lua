@@ -340,7 +340,32 @@ function MapMenu.Create()
 	button:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	button:SetScript("OnClick", function(self)
 		GameTooltip:Hide()
+		if MapUtils.HideUIHelpTip ~= nil then MapUtils:HideUIHelpTip("MapUtilsEditMode") end
 		MapMenu.Show(self)
+	end)
+
+	map:HookScript("OnShow", function()
+		if type(MAUTTAB) ~= "table" or MAUTTAB["PRESETSHOWN"] ~= true or MAUTTAB["EDITMODETIPSHOWN"] == true then return end
+		if MapUtils.ShowUIHelpTip == nil then return end
+		C_Timer.After(0.25, function()
+			if not map:IsShown() or not button:IsVisible() then return end
+			if MAUTTAB["EDITMODETIPSHOWN"] == true then return end
+			if MapUtils.IsMapEditMode ~= nil and MapUtils:IsMapEditMode() then return end
+			MapUtils:ShowUIHelpTip({
+				["key"] = "MapUtilsEditMode",
+				["target"] = button,
+				["db"] = MAUTTAB,
+				["dbKey"] = "EDITMODETIPSHOWN",
+				["title"] = "LID_EDITMODETIPTITLE",
+				["text"] = "LID_EDITMODETIPTEXT",
+				["actionLabel"] = "LID_TRYEDITMODE",
+				["point"] = "BOTTOM",
+				["width"] = 270,
+				["onAction"] = function()
+					if MapUtils.SetMapEditMode ~= nil then MapUtils:SetMapEditMode(true) end
+				end,
+			})
+		end)
 	end)
 end
 
@@ -535,6 +560,67 @@ function QuestMenu.FocusZone(targetMapID, zoneName, isViewed, isPlayerZone)
 	end
 
 	for _, questID in ipairs(ordered) do
+		if not QuestMenu.IsWatched(questID) then
+			C_QuestLog.AddQuestWatch(questID)
+		end
+	end
+
+	QuestMenu.ClearUnkeptSuperTrack(keepSet)
+end
+
+function QuestMenu.GetQuestInstanceKind(questID)
+	if MapUtils.GetQuestInstanceKind ~= nil then
+		return MapUtils:GetQuestInstanceKind(questID, nil, true)
+	elseif C_QuestLog.GetQuestTagInfo ~= nil then
+		local tag = C_QuestLog.GetQuestTagInfo(questID)
+		local tagID = tag and tag.tagID
+		if tagID ~= nil and not MapUtils:IsSecret(tagID) then
+			if tagID == 62 or tagID == 88 or tagID == 89 then
+				return 2
+			elseif tagID == 81 or tagID == 85 then
+				return 1
+			end
+		end
+	end
+
+	return nil
+end
+
+function QuestMenu.CollectDungeonQuests(list)
+	local dungeons = {}
+	for _, entry in ipairs(list or QuestMenu.GetLogQuests()) do
+		if QuestMenu.GetQuestInstanceKind(entry.questID) == 1 then
+			tinsert(dungeons, entry)
+		end
+	end
+
+	table.sort(dungeons, function(a, b)
+		if a.level ~= b.level then return a.level < b.level end
+		if a.title ~= b.title then return a.title < b.title end
+
+		return a.questID < b.questID
+	end)
+
+	return dungeons
+end
+
+function QuestMenu.FocusDungeons()
+	local dungeons = QuestMenu.CollectDungeonQuests()
+	local limit = (type(MAX_QUEST_WATCHES) == "number" and MAX_QUEST_WATCHES > 0) and math.min(#dungeons, MAX_QUEST_WATCHES) or #dungeons
+	local keepSet = {}
+	for index = 1, limit do
+		keepSet[dungeons[index].questID] = true
+	end
+
+	local watched = QuestMenu.GetWatchedList()
+	for _, questID in ipairs(watched) do
+		if not keepSet[questID] then
+			C_QuestLog.RemoveQuestWatch(questID)
+		end
+	end
+
+	for index = limit, 1, -1 do
+		local questID = dungeons[index].questID
 		if not QuestMenu.IsWatched(questID) then
 			C_QuestLog.AddQuestWatch(questID)
 		end
@@ -1003,8 +1089,10 @@ function QuestMenu.GetEntries()
 	local watched = QuestMenu.GetWatchedList()
 	local list = QuestMenu.GetLogQuests()
 	local grey = {}
+	local dungeons = {}
 	for _, entry in ipairs(list) do
 		if entry.grey and entry.canAbandon then tinsert(grey, entry) end
+		if QuestMenu.GetQuestInstanceKind(entry.questID) == 1 then tinsert(dungeons, entry) end
 	end
 
 	local playerMapID, playerZoneName = QuestMenu.GetPlayerZone()
@@ -1045,6 +1133,11 @@ function QuestMenu.GetEntries()
 			["func"] = function() QuestMenu.FocusZone(viewedMapID, viewedZoneName, true, viewedMapID ~= nil and viewedMapID == playerMapID) end,
 		},
 		{
+			["text"] = format(MapUtils:Trans("LID_QUESTMENUTRACKDUNGEONS"), #dungeons),
+			["disabled"] = #dungeons == 0,
+			["func"] = QuestMenu.FocusDungeons,
+		},
+		{
 			["text"] = MapUtils:Trans("LID_QUESTMENUTRACKALL"),
 			["disabled"] = not hasQuests,
 			["func"] = QuestMenu.FocusAll,
@@ -1070,21 +1163,7 @@ end
 function QuestMenu.GetInstanceCounts(list)
 	local dungeonCount, raidCount = 0, 0
 	for _, entry in ipairs(list) do
-		local kind = nil
-		if MapUtils.GetQuestInstanceKind ~= nil then
-			kind = MapUtils:GetQuestInstanceKind(entry.questID, nil, true)
-		elseif C_QuestLog.GetQuestTagInfo ~= nil then
-			local tag = C_QuestLog.GetQuestTagInfo(entry.questID)
-			local tagID = tag and tag.tagID
-			if tagID ~= nil and not MapUtils:IsSecret(tagID) then
-				if tagID == 62 or tagID == 88 or tagID == 89 then
-					kind = 2
-				elseif tagID == 81 or tagID == 85 then
-					kind = 1
-				end
-			end
-		end
-
+		local kind = QuestMenu.GetQuestInstanceKind(entry.questID)
 		if kind == 1 then
 			dungeonCount = dungeonCount + 1
 		elseif kind == 2 then

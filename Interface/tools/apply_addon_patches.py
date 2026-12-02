@@ -181,11 +181,14 @@ PATCHES = (
     # 1.5.6 keeps its world map fader on whenever PlayerMovementFrameFader exists, even with
     # WORLDMAPFADE off; it then holds the map at full opacity and its SetAlpha hook undoes YUI's
     # fade while moving. Restoring the 1.4.25 check lets the mu.worldmapfade guard rule work again.
+    # 1.10.0 also gates the fade on its Map window module; that gate is kept.
     Patch(
         "MapUtils/mapframe.lua",
         '["isEnabled"] = function() return PlayerMovementFrameFader ~= nil or '
-        '(type(MAUTTAB) == "table" and MAUTTAB["WORLDMAPFADE"] ~= false) end,',
-        '["isEnabled"] = function() return type(MAUTTAB) == "table" and MAUTTAB["WORLDMAPFADE"] ~= false end,',
+        '((MapUtils.IsModuleEnabled == nil or MapUtils:IsModuleEnabled("MAPWINDOW"))'
+        ' and type(MAUTTAB) == "table" and MAUTTAB["WORLDMAPFADE"] ~= false) end,',
+        '["isEnabled"] = function() return (MapUtils.IsModuleEnabled == nil or MapUtils:IsModuleEnabled("MAPWINDOW"))'
+        ' and type(MAUTTAB) == "table" and MAUTTAB["WORLDMAPFADE"] ~= false end,',
     ),
 )
 

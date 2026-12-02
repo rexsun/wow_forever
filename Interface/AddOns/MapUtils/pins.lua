@@ -255,6 +255,7 @@ local PinCache = {
 	["simpleSpiritHealer"] = "Vehicle-TempleofKotmogu-GreenBall",
 	["halfCoords"] = {},
 	["druidFlights"] = {[62] = true, [63] = true},
+	["hiddenFlights"] = {[84] = true, [85] = true, [86] = true, [87] = true},
 	["zoomLayoutInterval"] = 0.25
 }
 
@@ -2051,7 +2052,7 @@ local function GetFlights(mapID)
 			for _, node in ipairs(nodes) do
 				local faction = TAXI_FACTIONS[node.faction] or "Neutral"
 				local druidFlight = PinCache.druidFlights[node.nodeID] == true
-				if node.position ~= nil and (type(node.name) ~= "string" or strfind(strlower(node.name), "^zzold") == nil) and (faction == "Neutral" or faction == playerFaction) and (not druidFlight or playerClass == "DRUID") then
+				if node.position ~= nil and not PinCache.hiddenFlights[node.nodeID] and (type(node.name) ~= "string" or strfind(strlower(node.name), "^zzold") == nil) and (faction == "Neutral" or faction == playerFaction) and (not druidFlight or playerClass == "DRUID") then
 					local entry = {}
 					entry.kind = "flight"
 					entry.nodeID = node.nodeID
@@ -2810,7 +2811,7 @@ end
 local function PiersEnabled(worldMap)
 	if worldMap then return MapUtils:IsPinShownOnMap("WORLDMAPPINS", true) end
 
-	return MapUtils:GetConfig("MINIMAPPINS", true) == true
+	return (MapUtils.IsModuleEnabled == nil or MapUtils:IsModuleEnabled("PIERS")) and MapUtils:GetConfig("MINIMAPPINS", true) == true
 end
 
 function PinCache.IsOpenMapStitched()
@@ -2820,19 +2821,19 @@ end
 local function DungeonsEnabled(worldMap)
 	if worldMap then return not PinCache.IsOpenMapStitched() and MapUtils:IsPinShownOnMap("DUNGEONWORLDMAPPINS", true) end
 
-	return MapUtils:GetConfig("DUNGEONMINIMAPPINS", true) == true
+	return (MapUtils.IsModuleEnabled == nil or MapUtils:IsModuleEnabled("DUNGEONS")) and MapUtils:GetConfig("DUNGEONMINIMAPPINS", true) == true
 end
 
 local function FlightsEnabled(worldMap)
 	if worldMap then return MapUtils:IsPinShownOnMap("FLIGHTWORLDMAPPINS", true) end
 
-	return MapUtils:GetConfig("FLIGHTMINIMAPPINS", true) == true
+	return (MapUtils.IsModuleEnabled == nil or MapUtils:IsModuleEnabled("FLIGHTPOINTS")) and MapUtils:GetConfig("FLIGHTMINIMAPPINS", true) == true
 end
 
 local function MeetingStonesEnabled(worldMap)
 	if worldMap then return not PinCache.IsOpenMapStitched() and MapUtils:IsPinShownOnMap("MEETINGSTONEWORLDMAPPINS", true) end
 
-	return MapUtils:GetConfig("MEETINGSTONEMINIMAPPINS", true) == true
+	return (MapUtils.IsModuleEnabled == nil or MapUtils:IsModuleEnabled("MEETINGSTONES")) and MapUtils:GetConfig("MEETINGSTONEMINIMAPPINS", true) == true
 end
 
 local function CrossingsEnabled()
@@ -3508,7 +3509,7 @@ local minimapList = nil
 local minimapSpiritHealers = nil
 local minimapConvergences = nil
 local function GetMinimapList(mapID, piersOn, dungeonsOn, flightsOn, meetingStonesOn)
-	local spiritHealersOn = MapUtils:IsForever() and MapUtils:GetConfig("SPIRITHEALERMINIMAPPINS", false) == true
+	local spiritHealersOn = MapUtils:IsForever() and (MapUtils.IsModuleEnabled == nil or MapUtils:IsModuleEnabled("SPIRITHEALERS")) and MapUtils:GetConfig("SPIRITHEALERMINIMAPPINS", false) == true
 	local convergencesOn = MapUtils.ConvergencePinsEnabled ~= nil and MapUtils:ConvergencePinsEnabled(false)
 	local libraryBooksOn = MapUtils.LibraryBookPinsEnabled ~= nil and MapUtils:LibraryBookPinsEnabled(true)
 	if mapID == minimapMapID and piersOn == minimapPiers and dungeonsOn == minimapDungeons and flightsOn == minimapFlights and meetingStonesOn == minimapMeetingStones and spiritHealersOn == minimapSpiritHealers and convergencesOn == minimapConvergences and libraryBooksOn == PinCache.minimapLibraryBooks then return minimapList end
@@ -3538,6 +3539,13 @@ end
 
 local function UpdateMinimapPins()
 	local state = MapUtils.MinimapState
+	if MapUtils.IsModuleEnabled ~= nil and not MapUtils:IsModuleEnabled("MAPICONS") then
+		HideAll(minimapPins)
+		if state.updater ~= nil then state.updater:Hide() end
+
+		return
+	end
+
 	local mapID = C_Map.GetBestMapForUnit("player")
 	local wx, wy = UnitPosition("player")
 	local facing = GetPlayerFacing ~= nil and GetPlayerFacing() or 0
@@ -3583,7 +3591,7 @@ local function UpdateMinimapPins()
 			ApplyIcon(pin, GetEntryIcon(entry))
 			ApplyEntryTint(pin, entry)
 			pin:SetAlpha(PinCache.IsOwnedLibraryBook(entry) and 0.5 or 1)
-			local minimapSize = ICON_SIZE * (pin.icon == TRANSPORT_ICONS["ship"] and SHIP_ICON_SCALE or 1)
+			local minimapSize = ICON_SIZE * (pin.icon == TRANSPORT_ICONS["ship"] and SHIP_ICON_SCALE or 1) * MapUtils:GetPinKindMinimapSizeFactor(entry.kind)
 			pin:SetSize(minimapSize, minimapSize)
 			LayoutPinIcon(pin, minimapSize * GetEntryIconScale(entry), 0, 0)
 		end
@@ -4172,7 +4180,7 @@ function MapUtils:HookWaypointDistance()
 
 	local updating = false
 	local function UpdateDistance()
-		if updating or MapUtils:GetConfig("WAYPOINTDISTANCE", "METERS") == "YARDS" then return end
+		if updating or (MapUtils.IsModuleEnabled ~= nil and not MapUtils:IsModuleEnabled("NAVIGATION")) or MapUtils:GetConfig("WAYPOINTDISTANCE", "METERS") == "YARDS" then return end
 		if MapUtils.IsInstancePositionScanning ~= nil and MapUtils:IsInstancePositionScanning() then return end
 		local original = text:GetText()
 		if issecretvalue and issecretvalue(original) then return end
@@ -4380,7 +4388,7 @@ end
 
 function MapUtils:UpdateWaypointPinBadge()
 	local badge = PinCache.waypointBadge
-	if not MapUtils:GetConfig("WAYPOINTPINICON", true) or (MapUtils.IsInstancePositionScanning ~= nil and MapUtils:IsInstancePositionScanning()) then
+	if (MapUtils.IsModuleEnabled ~= nil and not MapUtils:IsModuleEnabled("NAVIGATION")) or not MapUtils:GetConfig("WAYPOINTPINICON", true) or (MapUtils.IsInstancePositionScanning ~= nil and MapUtils:IsInstancePositionScanning()) then
 		PinCache.SetBlizzardWaypointIconHidden(false)
 		if badge ~= nil then badge:Hide() end
 
@@ -4467,6 +4475,7 @@ local function FixSuperTrackedFrame()
 	if frame.UpdateAlpha == nil then return true end
 
 	local function ComputeForceAlpha()
+		if MapUtils.IsModuleEnabled ~= nil and not MapUtils:IsModuleEnabled("NAVIGATION") then return false end
 		if not MapUtils:IsWaypointTracked() and not MapUtils:GetConfig("ALWAYSSHOWWAYPOINT", false) then return false end
 		if C_Navigation == nil or C_Navigation.GetDistance == nil then return false end
 		local distance = C_Navigation.GetDistance() or 0
@@ -4511,7 +4520,7 @@ local function FixSuperTrackedFrame()
 					forceState.time = -1
 					fadeAlpha = 0
 					if self:GetAlpha() ~= 0 then self:SetAlpha(0) end
-				elseif type(MAUTTAB) ~= "table" or MAUTTAB["WAYPOINTFADE"] ~= false then
+				elseif (MapUtils.IsModuleEnabled == nil or MapUtils:IsModuleEnabled("NAVIGATION")) and (type(MAUTTAB) ~= "table" or MAUTTAB["WAYPOINTFADE"] ~= false) then
 					local hidden = IsBlizzardHidden(self)
 					local target
 					if PinCache.waypointBadgeActive then

@@ -202,6 +202,8 @@ local mapUtilsSettings = {
   { id = "instancegrouppos", key = "InstanceGroupPos", label = "Group positions on dungeon maps", reason = "YUI owns chat and group; MapUtils must not send your dungeon position to the group by hidden addon messages whenever a groupmate opens a dungeon map." },
   -- Not guarded since 0.27.0: 1.8.4's player position on dungeon maps (INSTANCEPLAYERPOS) is a chosen
   -- feature; its flight-point super-tracking moves Waypoint UI's marker only while that map is open.
+  -- 1.10.0: GearInsight never pops its rare window in instances, so MapUtils' dungeon alerts stay.
+  { id = "rarealertworld", key = "RareAlertWorld", owner = "GearInsight_Forever", label = "Rare alerts in the open world", reason = "GearInsight already pops a window for open-world rares; MapUtils keeps its dungeon rare alerts." },
 }
 
 -- Early, because MapUtils applies its map window and fade settings at PLAYER_LOGIN.
@@ -209,7 +211,7 @@ for _, setting in ipairs(mapUtilsSettings) do
   OSG.policy[#OSG.policy + 1] = {
     id = "mu." .. setting.id, adapter = "MapUtils", key = setting.key,
     label = "MapUtils: " .. setting.label, reason = setting.reason,
-    when = { "MapUtils", "YUI" }, early = true, needsReload = true,
+    when = { "MapUtils", setting.owner or "YUI" }, early = true, needsReload = true,
   }
 end
 

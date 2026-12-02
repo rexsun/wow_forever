@@ -306,7 +306,7 @@ function ZoneInfo.GetAreaName(mapID, zoneID, x, y)
 	return ZoneInfo.areaName
 end
 
-function ZoneInfo.GetLines(zoneID, recOn, fishingOn, areaName)
+function ZoneInfo.GetLines(zoneID, recOn, fishingOn, areaName, legacyOn)
 	local lines = ZoneInfo.lines
 	wipe(lines)
 	if areaName ~= nil then tinsert(lines, ZoneInfo.Colorize(areaName, AREA_NAME_FONT_COLOR)) end
@@ -314,8 +314,8 @@ function ZoneInfo.GetLines(zoneID, recOn, fishingOn, areaName)
 	if recOn and rec ~= nil then tinsert(lines, MapUtils:Trans("LID_RECOMMENDEDSTARTLEVEL", nil, rec)) end
 	local fishing = zoneFishing[zoneID]
 	if fishingOn and fishing ~= nil then tinsert(lines, ZoneInfo.fishingIcon .. MapUtils:Trans("LID_FISHINGLEVEL", nil, fishing)) end
-	local legacy = MapUtils.GetLegacyProgressLines ~= nil and MapUtils:GetLegacyProgressLines(zoneID)
-	if legacy ~= nil then
+	local legacy = legacyOn ~= false and MapUtils.GetLegacyProgressLines ~= nil and MapUtils:GetLegacyProgressLines(zoneID) or nil
+	if type(legacy) == "table" then
 		for _, line in ipairs(legacy) do
 			tinsert(lines, line)
 		end
@@ -326,13 +326,14 @@ end
 
 function ZoneInfo.GetZoneContent(mapID, x, y)
 	mapID = mapID or WorldMapFrame:GetMapID()
-	local levelsOn = MapUtils:GetConfig("ZONELEVELS", true) == true
-	local recOn = MapUtils:GetConfig("ZONERECLEVELS", true) == true
-	local fishingOn = MapUtils:GetConfig("FISHINGLEVELS", true) == true
+	local modOn = MapUtils.IsModuleEnabled == nil or MapUtils:IsModuleEnabled("MAPWINDOW")
+	local levelsOn = modOn and MapUtils:GetConfig("ZONELEVELS", true) == true
+	local recOn = modOn and MapUtils:GetConfig("ZONERECLEVELS", true) == true
+	local fishingOn = modOn and MapUtils:GetConfig("FISHINGLEVELS", true) == true
 	local zoneID = mapID and ZoneInfo.GetZoneID(mapID, x, y)
 	local title = ZoneInfo.GetTitle(zoneID, levelsOn)
 	local areaName = zoneID and ZoneInfo.GetAreaName(mapID, zoneID, x, y)
-	local lines = zoneID and ZoneInfo.GetLines(zoneID, recOn, fishingOn, areaName)
+	local lines = zoneID and ZoneInfo.GetLines(zoneID, recOn, fishingOn, areaName, modOn)
 	local body = lines ~= nil and #lines > 0 and table.concat(lines, "\n") or ""
 
 	return title, body, zoneID
@@ -442,7 +443,8 @@ function ZoneInfo.Update()
 	local container = WorldMapFrame.ScrollContainer
 	quick.cursorX, quick.cursorY, quick.mapID, quick.label, quick.name, quick.time = cursorX, cursorY, mapID, labelInfo, labelName, now
 	local x, y = ZoneInfo.CursorPosition()
-	local changed = ZoneInfo.Changed(mapID, container ~= nil and container:IsMouseOver(), x, y, labelInfo or false, labelName or false, MapUtils.IsMapEditMode ~= nil and MapUtils:IsMapEditMode() or false, MapUtils:GetConfig("ZONELEVELS", true), MapUtils:GetConfig("ZONERECLEVELS", true), MapUtils:GetConfig("FISHINGLEVELS", true), MapUtils:GetConfig("LEGACYPROGRESS", true), MapUtils.GetLegacyProgressVersion ~= nil and MapUtils:GetLegacyProgressVersion() or 0)
+	local modOn = MapUtils.IsModuleEnabled == nil or MapUtils:IsModuleEnabled("MAPWINDOW")
+	local changed = ZoneInfo.Changed(mapID, container ~= nil and container:IsMouseOver(), x, y, labelInfo or false, labelName or false, MapUtils.IsMapEditMode ~= nil and MapUtils:IsMapEditMode() or false, modOn and MapUtils:GetConfig("ZONELEVELS", true), modOn and MapUtils:GetConfig("ZONERECLEVELS", true), modOn and MapUtils:GetConfig("FISHINGLEVELS", true), modOn and MapUtils:GetConfig("LEGACYPROGRESS", true), MapUtils.GetLegacyProgressVersion ~= nil and MapUtils:GetLegacyProgressVersion() or 0)
 	if not changed and ZoneInfo.key ~= nil then return end
 	local title, body = ZoneInfo.GetLabelContent()
 	local zoneID = nil

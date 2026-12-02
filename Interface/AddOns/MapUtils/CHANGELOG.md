@@ -1,29 +1,62 @@
 # MapUtils by D4KiR
 
-## [v1.9.11](https://github.com/d4kir92/MapUtils/tree/v1.9.11) (2026-12-01)
-[Full Changelog](https://github.com/d4kir92/MapUtils/compare/v1.9.10...v1.9.11) [Previous Releases](https://github.com/d4kir92/MapUtils/releases)
+## [v1.10.0](https://github.com/d4kir92/MapUtils/tree/v1.10.0) (2026-12-02)
+[Full Changelog](https://github.com/d4kir92/MapUtils/compare/v1.9.14...v1.10.0) [Previous Releases](https://github.com/d4kir92/MapUtils/releases)
 
-- v1.9.11  
-- Cache parsed frame paths in D4:GetFrameByName  
-    - Cache split frame name paths and region indices in D4:GetFrameByName to avoid repeated string parsing  
-- Smooth world map and minimap transport movement  
-    - Interpolate visible world map transport pins every frame between route updates for smooth movement and rotation  
-    - Schedule the next transport update at segment boundaries to keep turns smooth without overshooting  
-    - Double active minimap transport update rate when a vessel is visible on the minimap  
-- Fix pin cache thrashing, throttle pool scans, and enhance profiler diagnostics  
-    - Cache One Map static space pins per visibility key to prevent rebuilds on scope changes  
-    - Skip empty table allocations in HidePinHighlight when pins have no hover textures  
-    - Throttle CombatPins pool scans triggered by MarkCanvasDirty  
-    - Measure Blizzard SetMapID and OnCanvasScaleChanged callbacks separately in SmoothZoom  
-    - Exclude profiler layer-counting frames from Blizzard spike tracking and sample every 3 seconds  
-    - Add per-state p95 frame and Lua times, active canvas pin counts, cache hit/miss stats, and top C\_AddOnProfiler addons to reports  
-    - Fix hardcoded AC mem label in D4Profiler reports to use the active addon title  
-- Optimize world map zooming, culling, pin caches, and login spikes  
-    - Eliminate repeated guild zone pie redraws when overlapping zone pins merge  
-    - Throttle Blizzard canvas scale callbacks and defer global pin sweeps during smooth zoom and map open  
-    - Reduce ZoneDetail culling allocations, throttle hover highlight checks, and cache One Map rect lookups  
-    - Cache canvas pin anchors, pool pin cluster nodes, and lower map-switch pin spread frame budget  
-    - Cache quest giver collection per zone and avoid redundant quest log reads and zoom re-clustering  
-    - Add space-level static pin caching, throttle pin outline and waypoint fade updates, and cache pin visibility keys  
-    - Skip redundant quest watch resets on login when watched quests already match auto-track order  
-    - Reduce transport decoding allocations and idle world map transport and zone tooltip update overhead  
+- v1.10.0  
+- Fade out QuestPOIFrame blobs during smooth world map zoom  
+    - Replace SetBorderScalar rescaling in mapframe.lua with taint-free SmoothZoom.UpdateQuestBlobs / RestoreQuestBlobs that hide QuestPOIFrame objective blobs during active zoom animations and smoothly fade them back in over 0.15s once zooming settles  
+- Polish settings layout, move Design to General, and remove duplicate module toggles  
+    - Support toggle-only cards (hasPage = false) in D4Lib UI AddModuleGrid and make Herbs & ore a direct toggle card under Map Icons without a single-checkbox subpage  
+    - Remove the duplicate SHOWINSTANCEMAPS checkbox on non-native instance maps and disable INSTANCEPINSCALE when both player and group positions are off  
+    - Move the shared Design dropdown from Rare Alert to General and update LID\_MODGENERALDESC across all 11 locales  
+    - Split City Map Style, cave interiors, and building interiors into a dedicated City & terrain view (LID\_TERRAINVIEW) subsection under Map Behavior  
+    - Group Social & Markers into Party, Guild members, Friends, and Custom markers subsections  
+- Highlight dungeon and raid pre-quests in tooltips and on the world map  
+    - Detect follow-up dungeon and raid quests along quest chains via cached QG.GetChainInstanceKind in questgivers.lua  
+    - Show compact colored "(Dungeon pre-quest)" / "(Raid pre-quest)" tags directly on quest lines in tooltips without requiring Shift  
+    - Tint the quest giver pin ring in the dungeon cyan or raid green color on the world map while keeping the normal exclamation icon and tracked waypoint ring intact  
+    - Add LID\_QUESTPREQUESTDUNGEON and LID\_QUESTPREQUESTRAID across all 11 locales  
+- Make Navigation a top-level module, move Quests under Map Icons, and show quest icons in settings  
+    - Promote Navigation to its own toggleable top-level module with its own card on Appearance & Modules and switch all waypoint checks in pins.lua to IsModuleEnabled("NAVIGATION")  
+    - Move Quests into Map Icons as a toggleable submodule subpage (parentModules["QUESTS"] = "MAPICONS") and refresh quest pins when toggling Map Icons  
+    - Render matching map icons inline before quest filter and turn-in checkboxes in settings.lua and remove the redundant "(?)" from LID\_QUESTGIVERTURNIN across all 11 locales  
+    - Add LID\_MODNAVIGATIONDESC and update LID\_MODQUESTSDESC across all 11 locales  
+- Add Map Icons submodules and fix City Map Style card text  
+    - Use city-specific card description (LID\_CITYMAPSTYLEMAPSHORT) for City Map Style's Map only option across all 11 locales  
+    - Add opt-in subpage support (isPage = true) with header back button and parent-module visibility handling to D4Lib UI (D4UICore, D4UICategory, D4UINavigation)  
+    - Reorganize Map Icons into a 2-column Submodules grid with dedicated toggleable subpages for each icon category (piers/vessels, dungeons, meeting stones, flight points, zone crossings, towns/capitals, spirit healers, convergences, herbs/ore, library books)  
+    - Wire per-submodule enable/disable checks under the MAPICONS parent module across pinvisibility, pins, transports, gathernodes, convergences, and librarybooks  
+- Use visual preview cards for City Map Style setting  
+    - Replace the City Map Style dropdown in settings.lua with the 3-card visual preview selector shared with Zone Map Style and keep it synced in Appearance.Sync()  
+- Fix TBC zonelevels error, module toggle re-enable, and duplicate map settings  
+    - Guard legacy progress lines in zonelevels.lua with type(legacy) == "table" and respect the Map Behavior module toggle so TBC/non-Forever clients no longer error on ipairs(false)  
+    - Sync module UI toggles before map refreshes in settings.lua, bind zone terrain fade sliders to the Map Behavior module toggle, and handle truthy GetChecked() values in D4UICards and D4UICategory  
+    - Remove duplicate One Map and Simple Map Frame checkboxes from Map Behavior -> Map window in favor of the visual Map Mode and Map Frame cards, while keeping search keywords and live dependency updates  
+- Add shared Rare Alert module and design selector  
+    - Add standalone Rare Alert module (rarealert.lua) for dungeon and open-world rares with Forever secret-value support, target/skull macros, and combat RaidWarning fallback  
+    - Add 4 popup themes (Modern, Material Dark, Material Light, Forever) synced across MapUtils and AzerothCompendium via D4SharedSettings rawKeys  
+    - Share RAREALERT\_DUNGEON, RAREALERT\_WORLD, and DESIGN with AzerothCompendium and automatically yield ownership whenever AzerothCompendium is active  
+    - Add toggleable Rare Alert module page, module grid entry, Design dropdown, test button, and /maputils raretest command across all 6 TOCs and 11 locales  
+- Add "Track all dungeon quests" action to quest menu  
+    - Add a "Track all dungeon quests (%d)" entry to the quest count right-click menu that tracks only dungeon quests in the quest log  
+    - Add the new translation key across all 11 locales  
+- Add reusable D4Lib UI modules, toggleable MapUtils modules, setup wizard, Edit Mode tip and coords widget visibility fix  
+    - Add opt-in paged sidebar navigation, two-way module toggle sync, aspect-locked visual choice cards, action rows, module grid, multi-step setup wizard and one-time HelpTip callouts to D4Lib UI (with 11-locale strings)  
+    - Reorganize MapUtils settings into modular pages (Appearance & Modules, General, plus 6 toggleable modules including standalone Zone Map) with Edit Mode launch button and 512x256 DXT5 preview cards for map mode, map frame and map style  
+    - Wire non-destructive On/Off master toggles for all 6 feature modules (Map Behavior including Simple Frame, One Map, Map Style and Coords; Map Icons; Quests & Navigation; Instance Maps; Social & Markers; Zone Map) across overview cards, page headers and runtime features  
+    - Replace the text-only preset popup with a 2-step visual quick setup wizard introducing Edit Mode and using the One Map preview for the One Map preset  
+    - Show a one-time HelpTip anchored to the world map menu button so new players discover Edit Mode without auto-enabling it  
+    - Fix the coordinates widget ignoring the Edit Mode Show/Hide toggle  
+    - Add all new translations across all 11 MapUtils locales  
+- Hide Eastern Plaguelands tower flight points  
+    - Plaguewood, Northpass, Eastwall and Crown Guard Tower flight points no longer show on the map  
+- Rebase player/group pin size and lower terrain fade defaults  
+    - Player/group pin size 100% now matches the former 160%; saved sizes are converted once  
+    - Party member dots on the world map follow the new pin size base  
+    - Zone and city terrain fade now default to 100 / 600 px  
+- Update README to current feature set and extend TOC notes  
+    - README describes the current features grouped by area (One Map, dungeon positions, moving boats, quests, player pins, markers, navigation)  
+    - README lists all six supported clients and the current settings categories  
+    - README adds a compatibility section and fixes the minimap button hide shortcut (Shift+right-click)  
+    - Addon list description mentions available quests and party and guild members in all languages  

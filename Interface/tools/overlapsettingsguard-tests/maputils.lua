@@ -7,6 +7,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     { id = "mu.friendshare", field = "FRIENDMEMBERSHARE" },
     { id = "mu.friendpins", field = "FRIENDMEMBERPINS_ENABLED" },
     { id = "mu.instancegrouppos", field = "INSTANCEGROUPPOS" },
+    -- 1.10.0: open-world rare alerts default off, so a missing value is left missing.
+    { id = "mu.rarealertworld", field = "RAREALERT_WORLD", owner = "GearInsight_Forever", defaultOff = true },
   }
   local FLIGHT = "travel.flight"
 
@@ -244,9 +246,47 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
 
   test("MapUtils first run: missing saved variables are created and need no reload", function()
     local w = Stubs.Fresh(ADDON_ROOT, { loaded = Loaded() })
-    for _, setting in ipairs(GUARDED) do eq(MAUTTAB[setting.field], false, setting.field) end
+    for _, setting in ipairs(GUARDED) do
+      if setting.defaultOff then
+        eq(MAUTTAB[setting.field], nil, setting.field .. " left at its off default")
+      else
+        eq(MAUTTAB[setting.field], false, setting.field)
+      end
+    end
     w.Login()
     ok(not ChatContains(w, "/reload"), "no reload before MapUtils applied anything")
+    for _, setting in ipairs(GUARDED) do eq(StatusOf(w.ns.Check(), setting.id), "off", setting.id) end
+  end)
+
+  -- 1.10.0's Rare Alert pops a window for rares; GearInsight already pops one for open-world rares
+  -- (never in instances), so only MapUtils' dungeon alerts stay available beside it.
+  test("MapUtils open-world rare alerts are off beside GearInsight; dungeon alerts are kept", function()
+    local addons = ADDON_ROOT .. "../"
+    local alert = ReadFile(addons .. "MapUtils/rarealert.lua")
+    local settings = ReadFile(addons .. "MapUtils/settings.lua")
+    local stub = ReadFile(addons .. "GearInsight_Forever/RareCallStub.lua")
+    ok(alert:find('return MapUtils:GetConfig("RAREALERT_DUNGEON", true) == true', 1, true), "dungeon alerts read their own switch")
+    ok(alert:find('return MapUtils:GetConfig("RAREALERT_WORLD", false) == true', 1, true), "open-world alerts read MAUTTAB, off by default")
+    ok(settings:find('key ~= "RAREALERT_WORLD"', 1, true), "the shared default is off")
+    ok(settings:find('["getDB"] = function() return MAUTTAB end', 1, true), "shared options live in MAUTTAB")
+    ok(stub:find("call(IsInInstance) then return false end", 1, true), "GearInsight's popup skips instances")
+    ok(stub:find("return RC.DB().on ~= false end", 1, true), "GearInsight's popup is on by default")
+    local saved = { RAREALERT_WORLD = true, RAREALERT_DUNGEON = true }
+    local w = Stubs.Fresh(ADDON_ROOT, { loaded = Loaded(), beforeGuard = Saved(saved) })
+    eq(saved.RAREALERT_WORLD, false, "written before MapUtils reconciles shared options at login")
+    eq(saved.RAREALERT_DUNGEON, true, "dungeon alerts kept")
+    w.Login()
+    eq(StatusOf(w.ns.Check(), "mu.rarealertworld"), "off")
+    saved.RAREALERT_WORLD = true
+    w.Tick()
+    eq(saved.RAREALERT_WORLD, false, "switching it back on is caught")
+    local loaded = Loaded()
+    loaded.GearInsight_Forever = nil
+    local kept = { RAREALERT_WORLD = true }
+    local w2 = Stubs.Fresh(ADDON_ROOT, { loaded = loaded, beforeGuard = Saved(kept) })
+    w2.Login()
+    eq(kept.RAREALERT_WORLD, true, "kept without GearInsight")
+    eq(StatusOf(w2.ns.Check(), "mu.rarealertworld"), "inactive")
   end)
 
   test("MapUtils saved overlaps are off before login and other settings are preserved", function()
@@ -255,12 +295,12 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       WORLDMAPSCALEVALUE = 1.2, ONEMAP = true, MINIMAPPINS = true, VESSELWORLDMAPPINS = true,
       FLIGHTWORLDMAPPINS = true, CROSSINGWORLDMAPPINS = true, FISHINGLEVELS = true, ZONELEVELS = true,
       FRIENDMEMBERSHARE = true, FRIENDMEMBERPINS_ENABLED = true, GUILDMEMBERPINS_ENABLED = true, GUILDMEMBERSHARE = true,
-      INSTANCEPLAYERPOS = true, INSTANCEGROUPPOS = true }
+      INSTANCEPLAYERPOS = true, INSTANCEGROUPPOS = true, RAREALERT_WORLD = true, RAREALERT_DUNGEON = true }
     local w = Stubs.Fresh(ADDON_ROOT, { loaded = Loaded(), beforeGuard = Saved(saved) })
     for _, setting in ipairs(GUARDED) do eq(saved[setting.field], false, setting.field) end
     for _, key in ipairs({ "WORLDMAPPINS", "WORLDMAPPINS_AZEROTH", "ONEMAP", "MINIMAPPINS", "VESSELWORLDMAPPINS", "FLIGHTWORLDMAPPINS",
       "CROSSINGWORLDMAPPINS", "FISHINGLEVELS", "ZONELEVELS", "GUILDMEMBERPINS_ENABLED", "GUILDMEMBERSHARE",
-      "INSTANCEPLAYERPOS" }) do
+      "INSTANCEPLAYERPOS", "RAREALERT_DUNGEON" }) do
       eq(saved[key], true, key .. " kept")
     end
     eq(saved.REVEALMAP, true, "reveal kept")

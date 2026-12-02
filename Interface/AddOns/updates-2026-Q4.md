@@ -2,6 +2,30 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-02 - Update EllesmereUI and MapUtils (OverlapSettingsGuard 0.31.0)
+
+- Update the EllesmereUI suite 10.0.3 to 10.0.5 ([file 9966979](https://www.curseforge.com/wow/addons/ellesmereui/files/9966979), 2026-12-02) and MapUtils 1.9.11 to 1.10.0 (forever build, [file 9972579](https://www.curseforge.com/wow/addons/maputils/files/9972579), 2026-12-02). Both are stable releases. Only the seven installed EllesmereUI folders were replaced. Every TOC still lists Interface 16001: EllesmereUI's TOCs change only the version line, and MapUtils' adds `rarealert.lua` and longer notes. No game-type load condition, dependency or SavedVariables declaration changed. New files: two EllesmereUI border textures; MapUtils' `rarealert.lua`, three D4Lib UI files (cards, help tip, wizard, loaded from `D4UI.xml`) and eight preview images. New files load only after a full client restart. YUI v371, Auctionator 358, !BugGrabber, Bagnon, GatherLite, Lueur, Waypoint UI and You Don't Need This were already current.
+- Held:
+  - GearInsight Forever 1.6.7-1.8.1 ([file 9973377](https://www.curseforge.com/wow/addons/gearinsight-forever/files/9973377) is the newest) are published only on the beta channel; 1.6.3 stays installed.
+  - Details has only alpha builds since 15450.172, and Skinner has nothing newer than beta12.71139.2.
+- Guard 0.31.0, 72 rules:
+  - Added `mu.rarealertworld` (`RAREALERT_WORLD`, while MapUtils and GearInsight load): MapUtils 1.10.0's Rare Alert shows a window and plays the raid-warning sound for a rare seen by nameplate, mouseover or target. GearInsight already pops its own window for the open-world rares it knows (on by default, never in instances), so MapUtils' open-world alerts, off by default, stay off. Its dungeon alerts (`RAREALERT_DUNGEON`, on) have no counterpart and are kept.
+  - The MapUtils adapter reads `RAREALERT_WORLD` as off when it is missing and leaves it missing, so first runs stay quiet; only an explicit `true` is reverted. MapUtils rules now take their owner per setting (YUI unless given).
+  - Tests: a new test pins the alert's switches and defaults, GearInsight's instance check and default, the early write and the revert after login, and the rule's absence without GearInsight; the first-run and saved-overlap tests cover the field; the rule count is 72. Five tests failed before the change.
+- Overlap review, no further rule needed:
+  - EllesmereUI 10.0.5: unit and raid frame portrait and background work with a click-gated 3D-portrait performance confirmation on the options pages; the setup wizard's layout step now also places the Battle.net toast and the world refresh timer above the chat (written only when the wizard runs); new profile keys `roundedButtons` and `questBlizzardStyling` are read only by the absent Blizzard Skins+ pages; border frames skip protected `Show` calls in combat. Forever Essentials changes only its version line. No new chat or addon messages, CVar or key-binding writes, equips or login windows.
+  - MapUtils 1.10.0: settings split into modules with on/off switches (all on; a switched-off module only hides its features, and the guarded switches still apply); the map preset dialog becomes a two-step setup wizard behind the same `PRESETSHOWN` flag; a one-time tip on the world map's menu button about its Edit Mode appears the first time the map is opened (`EDITMODETIPSHOWN`; it changes nothing unless its button is clicked); Rare Alert's Target and Mark buttons are click-only macros (`/target`, `/tm !8`) and nothing is sent; dungeon and raid pre-quests are tagged in tooltips and their quest-giver pins tinted; Track all dungeon quests joins the quest-count menu (click-only); the four Eastern Plaguelands tower flight points are hidden; saved player/group pin sizes are converted once (100% now matches the former 160%, `INSTANCEPINSCALE_V`). `instance_pos.lua` is rewritten, but its send and request sites are unchanged, as the guard tests confirm; addon-message, channel, Battle.net and CVar call counts are identical to 1.9.11.
+  - No new window, dialog or what's-new panel opens by itself at login: MapUtils' wizard and What's New still read `PRESETSHOWN` and `WHATSNEW.enabled`, which `QuietLogin.lua` already sets, so it is unchanged.
+- Local patches: all 27 reapply. The MapUtils fade patch is re-anchored: 1.10.0 adds a Map window module gate (`IsModuleEnabled("MAPWINDOW")`) to the fader's `isEnabled` line, and the patch now drops only the `PlayerMovementFrameFader ~= nil or` shortcut and keeps that gate; its test also checks the gate and the `WORLDMAPFADE` read. The EllesmereUI Forever Essentials patches apply unchanged.
+- Line endings: every replaced file keeps HEAD's line endings; no conversion was needed.
+- Backup: `WoW Addon Backups/_forever_/daily-20261202-130009` (taken by the day's automatic run).
+- Verification:
+  - 3,229 Lua files under AddOns compile under Lua 5.1; installed files match the releases except the four patched files.
+  - 110 guard tests pass; the rule count is 72.
+  - 89 pytest tests and the patch check (27 patches) pass.
+  - The adoption, sync (99), helper (3) and watcher (27) tests pass, as do the CharacterUIBaseline, profile-compatibility and font-asset scripts.
+  - Nothing was run in game or checked at the three supported resolutions.
+
 ## 2026-12-01 - Allow the EllesmereUI threat meter (OverlapSettingsGuard 0.30.0)
 
 - Owner decision: EllesmereUI Forever Essentials' threat meter helps with the nameplates, so it is not an overlap with Details_TinyThreat and is allowed. OverlapSettingsGuard drops rule `euife.threatmeter` and its `ThreatMeter` adapter entry; 71 rules remain. `Details_TinyThreat` leaves the guard's `OptionalDeps`, since no rule uses it now.

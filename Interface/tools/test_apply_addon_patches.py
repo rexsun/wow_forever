@@ -127,6 +127,9 @@ class ApplyAddonPatchesTests(unittest.TestCase):
         text = (ADDONS / "MapUtils/mapframe.lua").read_text(encoding="utf-8")
         line = next(line for line in text.splitlines() if '["isEnabled"]' in line and "WORLDMAPFADE" in line)
         self.assertNotIn("PlayerMovementFrameFader", line)
+        # 1.10.0's Map window module gate stays; only the fader shortcut is dropped.
+        self.assertIn('MapUtils:IsModuleEnabled("MAPWINDOW")', line)
+        self.assertIn('MAUTTAB["WORLDMAPFADE"] ~= false', line)
 
     def test_installed_auctionator_loads_classic_crafting_data_once_on_forever(self) -> None:
         # 349 moves Forever's disenchant, prospect and mill data into camelot-gated TOC lines; the
