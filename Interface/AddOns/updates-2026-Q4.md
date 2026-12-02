@@ -25,7 +25,7 @@ This log records changes made from October to December 2026 in `World of Warcraf
   - 3,225 Lua files under AddOns compile under Lua 5.1; installed files match the release except the three patched files.
   - 108 guard tests pass; the rule count is 72.
   - 89 pytest tests and the patch check (27 patches) pass.
-  - The adoption, sync (99), helper (3) and watcher (27) tests pass, as do the CharacterUIBaseline and profile-compatibility scripts. `font-asset-tests.py` still stops at the EllesmereUI damage-font step (`CurrentFontPath` is not stubbed), as before this update.
+  - The adoption, sync (99), helper (3) and watcher (27) tests pass, as do the CharacterUIBaseline and profile-compatibility scripts. `font-asset-tests.py` now also loads EllesmereUI's real `CurrentFontPath` block (9.9.6 and later map renamed bundled fonts before applying the damage font) instead of failing on its absence, and passes.
   - Nothing was run in game or checked at the three supported resolutions.
 
 ## 2026-12-01 - Update five addon packages

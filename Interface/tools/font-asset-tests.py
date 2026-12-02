@@ -73,14 +73,20 @@ def main() -> None:
     lua.globals().CombatTextFont = lua.table_from({"SetFont": set_font})
     # EUI 9.8 applies the saved damage font only if the client's CJK locale can draw it,
     # which on zhTW means LSM must list the path; load the real gate, not a stub.
+    # EUI 10.0 first maps renamed bundled files to their current names (CurrentFontPath).
     eui = ROOT / "AddOns/EllesmereUI"
+    fonts_source = (eui / "EllesmereUI_Fonts.lua").read_text(encoding="utf-8-sig")
     glyph_font = re.search(r"local function GlyphFont\(locale\).*?\nend\n",
                            (eui / "EllesmereUI_Locale.lua").read_text(encoding="utf-8-sig"), re.S)
     covers_locale = re.search(r"function EllesmereUI\.CombatTextFontCoversLocale\(key\).*?\nend\n",
-                              (eui / "EllesmereUI_Fonts.lua").read_text(encoding="utf-8-sig"), re.S)
-    assert glyph_font and covers_locale, "EllesmereUI damage-font locale gate moved"
-    lua.execute("EllesmereUI={}\n" + glyph_font.group(0) + "EllesmereUI.LocaleGlyphFont=GlyphFont\n"
-                + covers_locale.group(0))
+                              fonts_source, re.S)
+    current_path = re.search(r"\ndo\n    local EARLIER_FILES = .*?\n    function EllesmereUI\.CurrentFontPath\(path\)"
+                             r".*?\n    end\nend\n", fonts_source, re.S)
+    assert glyph_font and covers_locale and current_path, "EllesmereUI damage-font locale gate moved"
+    lua.execute('EllesmereUI={}; local MEDIA_PATH="Interface\\\\AddOns\\\\EllesmereUI\\\\media\\\\"\n'
+                + glyph_font.group(0) + "EllesmereUI.LocaleGlyphFont=GlyphFont\n"
+                + covers_locale.group(0) + current_path.group(0))
+    assert lua.eval('EllesmereUI.CurrentFontPath("Fonts\\\\YUILongZhu.ttf")') == "Fonts\\YUILongZhu.ttf"
     lua.execute((ROOT / "AddOns/EllesmereUI/EllesmereUI_Startup.lua").read_text(encoding="utf-8-sig"), "EllesmereUI")
     accounts = list((ROOT.parent / "WTF/Account").glob("*/SavedVariables/EllesmereUI.lua"))
     assert accounts, "No EllesmereUI settings found"
