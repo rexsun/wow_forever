@@ -78,6 +78,7 @@ local function readChar()
         hc = (hc == 1) and 1 or 0,
         gb = (money >= 500000 and 2) or (money >= 100000 and 1) or 0,   -- 铜：10 金 = 100000
         map = math.floor(map),
+        sx = int(try(UnitSex, "player")),   -- 12-02 用户「按种族+性别生成头像」：UnitSex 2=男 3=女
     }
 end
 
@@ -350,7 +351,11 @@ function R.Build()
     local gu, gname = part(readGuild, ch.lv or 0, realmLower)
     doc.gu = gu
     if gname and realmLower then doc.gh = R.Checksum(realmLower .. "|" .. gname) end
-    local me = try(UnitName, "player")   -- 只有自己的名字；别人的一律不带
+    -- 只有自己的名字；别人的一律不带。12-01 用户「也要带上人物ID信息」：《无限》名字是「名 姓」，UnitName 只回名 →
+    --   用 GetUnitName("player", true) 拿全名（去掉可能带的「-服务器」），报名页按「名 姓-服务器」对角色
+    local me = try(GetUnitName, "player", true)
+    if type(me) == "string" and not secret(me) then me = me:gsub("%-.*$", "") end
+    if type(me) ~= "string" or secret(me) or me == "" then me = try(UnitName, "player") end
     if type(me) == "string" and not secret(me) and me ~= "" then doc.who = me .. "-" .. (realm or "") end
     return doc
 end
@@ -378,6 +383,10 @@ function R.Encode(doc)
     local used = {}
     for _, st in ipairs(TRIM) do
         if #code <= MAX_LEN then break end
+        if st[1] == "ge0" and doc.rc then   -- 12-01 真要二选一：先舍配方、保装备附魔
+            doc.rc = nil; used[#used + 1] = "rc0"; code = encodeRaw(doc)
+            if #code <= MAX_LEN then break end
+        end
         st[2](doc); used[#used + 1] = st[1]
         code = encodeRaw(doc)
     end
@@ -387,6 +396,8 @@ function R.Encode(doc)
         if #doc.lv == 0 then doc.lv = arr() end
         code = encodeRaw(doc)
     end
+    -- 12-01「配方都要带上」：配方 rc（紧凑差分串）改成最后才舍 —— 升级记录 / 死亡 / 心愿单都裁完还超才去掉
+    if #code > MAX_LEN and doc.rc then doc.rc = nil; used[#used + 1] = "rc0"; code = encodeRaw(doc) end
     return code, used
 end
 

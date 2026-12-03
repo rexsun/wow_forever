@@ -30,20 +30,28 @@ XC.NAMES = {
 }
 XC.BAG_ITEM = 211527          -- 舒适的睡袋
 XC.WOOD, XC.FLINT = 4470, 4471 -- 普通木柴 / 燧石和火绒
+-- 12-01 用户「等级没满且有帐篷且学习了烹饪，包里没有[基础营火工具包]且没有木柴的情况下，提醒买木柴」（帐篷要放在营火边）
+--   物品 ID 核对《无限》客户端 DB2（ItemSparse 1.60.1.70532 / db_items 70790）：基础 / 中级 / 高级营火工具包 279981 / 279961 / 279974，
+--   普通木柴 4470（基础营火工具包配方 1229737 的材料）；帐篷 = 营地帐篷 279978（制皮）/ 冒险者帐篷 288185，别的按包里物品名带「帐篷」认
+XC.KITS = { 279981, 279961, 279974 }
+XC.TENTS = { 279978, 288185 }
 XC.BAG_STACKS = 3
 -- 11-09 用户「搞成正式服那种，平时透明，快没了就弹出来提醒（15分钟）帐篷5分钟，睡袋看三层」+「还有5分钟开始高亮，10分钟开始出现」：
 --   show = 剩多少秒浮出来（提醒条出现 + 聊天框提醒一次），hi = 剩多少秒开始高亮闪（再提醒一次）；睡袋不满 3 层直接出来并高亮
 XC.TH = { default = { show = 900, hi = 300 }, tent = { show = 600, hi = 300 }, food = { show = 180, hi = 60 } }   -- 11-09「食物还剩3分钟再提醒」
 local function th(k) return XC.TH[k] or XC.TH.default end
 XC.Th = th
-XC.KEYS = { "tent", "fire", "bag", "food", "boost", "kit", "rest" }
+-- 12-01 用户截图提醒条「磨刀石，平衡石也提醒」：原来药剂和武器油 / 石头合在一个「药剂/武器油」图标里（药剂在就只看到药剂瓶）→ 武器那份拆成单独一项 wpn
+XC.KEYS = { "tent", "fire", "bag", "food", "boost", "kit", "wpn", "rest" }
 XC.TITLE = {
     tent = { "帐篷经验", "Tent XP" }, fire = { "营火", "Campfire" }, bag = { "睡袋", "Sleeping bag" },
-    food = { "经验食物", "XP food" }, boost = { "经验药剂/活动", "XP potion/event" }, kit = { "药剂/武器油", "Elixir/oil" }, rest = { "休息经验", "Rested XP" },
+    food = { "经验食物", "XP food" }, boost = { "经验药剂/活动", "XP potion/event" }, kit = { "药剂", "Elixir" }, wpn = { "磨刀石/武器油", "Stone/oil" }, rest = { "休息经验", "Rested XP" },
+    wood = { "木柴", "Simple Wood" },   -- 12-01 缺木柴提醒：不进 KEYS（经验页不加一行），设置页单独一个勾
 }
 XC.ICON = {
     tent = "Interface\\Icons\\Spell_Nature_Tranquility", fire = "Interface\\Icons\\Spell_Fire_Fire", bag = "Interface\\Icons\\Spell_Nature_Sleep",
-    food = "Interface\\Icons\\INV_Misc_Food_15", boost = 134803, kit = "Interface\\Icons\\INV_Potion_30", rest = "Interface\\Icons\\Spell_Nature_Sleep",
+    food = "Interface\\Icons\\INV_Misc_Food_15", boost = 134803, kit = "Interface\\Icons\\INV_Potion_30", wpn = "Interface\\Icons\\INV_Stone_SharpeningStone_01", rest = "Interface\\Icons\\Spell_Nature_Sleep",
+    wood = "Interface\\Icons\\INV_TradeskillItem_01",
 }
 
 -- ---------- 其他加经验的（boost）+ 合计 ----------
@@ -92,6 +100,7 @@ XC.PctOf = pctOf
 --   10 级前不提（掉级快、不值当）；副本里只显示生效中的，不提缺。
 XC.KIT_MIN_LV = 10
 XC.TH.kit = { show = 180, hi = 60 }
+XC.TH.wpn = XC.TH.kit
 -- 物品表（内存预算：写成一串字、第一次用到才拆成表）。每条「物品:光环:要求等级:类:加多少:中文名:英文名」，光环 0 = 武器临时附魔（读 GetWeaponEnchantInfo）
 --   类：sp 法伤药剂 / str 力量 / agi 敏捷 / oil 巫师之油（法伤）/ sharp 磨刀石（利器）/ blunt 平衡石（钝器）
 XC.KIT_SRC = "247754:1245244:1:sp:5:初级奥法药剂:Minor Arcane Elixir;250342:1250971:25:sp:15:次级奥法药剂:Lesser Arcane Elixir;9155:11390:37:sp:20:奥法药剂:Arcane Elixir;"
@@ -384,6 +393,36 @@ local function bagOnly(id)
     local ok, n = pcall((C_Item and C_Item.GetItemCount) or GetItemCount or none, id)   -- 11-17 新客户端优先 C_Item
     return (ok and num(n)) or 0
 end
+-- 12-01 缺木柴：只认身上背包（银行里的不算），新接口 + 逐格扫取大的
+local function inBags(id) local a, b = bagOnly(id), scanCount(id); return a > b and a or b end
+local tentName = {}   -- 物品 → 名字带不带「帐篷」（读到名字才记，没缓存的下次再读）
+function XC.HasTent()
+    for _, id in ipairs(XC.TENTS) do
+        if inBags(id) > 0 then return true end
+        local ok, h = pcall(PlayerHasToy or none, id)   -- 万一是玩具
+        if ok and h == true then return true end
+    end
+    if bagDirty or bagMapT ~= now0() then rescan() end
+    for id in pairs(bagMap) do
+        local t = tentName[id]
+        if t == nil then
+            local n = str((ns.ItemInfo and ns.ItemInfo(id)))
+            -- 「图样：营地帐篷」这类配方不算；英文只认整词 Tent（克苏恩的触须 Tentacle 不算）
+            if n then t = not (n:find("：", 1, true) or n:find(":", 1, true)) and (n:find("帐篷", 1, true) or n:find("帳篷", 1, true) or n:find("%f[%a]Tent%f[%A]")) and true or false; tentName[id] = t end
+        end
+        if t then return true end
+    end
+    return false
+end
+-- 有烹饪 + 有帐篷 + 包里没营火工具包也没木柴 → true（满级 / 副本由 XC.Check 挡）
+--   便宜的先查（数背包），最后才读专业（P.Skills 会写存档）
+function XC.NeedWood()
+    if inBags(XC.WOOD) > 0 then return false end
+    for _, id in ipairs(XC.KITS) do if inBags(id) > 0 then return false end end
+    if not XC.HasTent() then return false end
+    local ck = cookRank()
+    return (ck and ck >= 1) and true or false
+end
 -- 主手：nil = 没拿武器；"blunt" 锤 / 法杖；"sharp" 其他；"sharp blunt" 拳套 / 读不到类型（两种石头都算）
 local BLUNT = { [4] = true, [5] = true, [10] = true }
 local function mainHand()
@@ -429,6 +468,14 @@ function XC.Kit(got, lv)
         local kinds = role.w:gsub("%a+", function(k) if k ~= "oil" and not mh:find(k, 1, true) then return "" end end)
         out.wp = kitPart(kinds, lv, true)
         out.wp.active = we or nil
+        -- 叫什么：近战按主手写「磨刀石」/「平衡石」，法系「武器油」，混合职业两样都写
+        local st = kinds:find("blunt", 1, true) and not kinds:find("sharp", 1, true) and L("平衡石", "Weightstone") or kinds:find("sharp", 1, true) and L("磨刀石", "Sharpening stone")
+        local oil = kinds:find("oil", 1, true) and L("武器油", "Weapon oil")
+        out.wp.name, out.wp.kinds = st and oil and (st .. "/" .. oil) or st or oil, kinds
+        -- 提醒条图标：包里那份 / 该买的那份的物品图标（平衡石 / 磨刀石 / 巫师之油各不同）；读不到用 XC.ICON.wpn
+        local e = out.wp.bag and out.wp.bag.e or out.wp.best[kinds:match("%a+") or ""]
+        local ok, ic = pcall((C_Item and C_Item.GetItemIconByID) or GetItemIcon or none, e and e.item)
+        out.wp.icon = ok and ic or nil
     end
     return out
 end
@@ -518,6 +565,12 @@ function XC.Check()
         end
         -- 11-17 用户「营火不算buff」：营火只是坐着才有的地点效果，不在边上 ≠ 缺 buff → 灰着（info），不标红「缺」、不闪框、不算进缺几项
         add({ key = "fire", st = "info", text = L("不在营火边", "No campfire"), how = how })
+    end
+
+    -- 12-01 缺木柴（设置页单独开关，默认开）：提醒条挂红框，右键按掉到下次（买到 / 不缺了再缺才再红）
+    if wild and XC.ItemOn("wood") and XC.NeedWood() then
+        add({ key = "wood", st = "miss", text = L("缺木柴：帐篷要配营火，去商人处买木柴", "No wood: your tent needs a campfire - buy Simple Wood from a vendor"),
+            how = { L("基础营火工具包用普通木柴做（还要带燧石和火绒），杂货商都有卖", "The Basic Campfire Kit takes Simple Wood (plus Flint and Tinder) - trade goods vendors sell both") } })
     end
 
     -- 睡袋
@@ -617,46 +670,34 @@ function XC.Check()
     end
 
     -- 药剂 / 武器油（11-17 抖音「6 银币」那套，见文件头 XC.KIT_SRC 注释）
-    if lv >= XC.KIT_MIN_LV and XC.ItemOn("kit") then
+    if lv >= XC.KIT_MIN_LV and (XC.ItemOn("kit") or XC.ItemOn("wpn")) then
         local k = XC.Kit(got, lv)
-        local act, use, how, miss, minLeft = {}, nil, {}, {}, nil
-        for _, x in ipairs({ { p = k.el, name = L("药剂", "Elixir") }, { p = k.wp, name = L("武器油", "Weapon oil"), w = true } }) do
-            local p = x.p
-            if p and p.active then
-                local left = p.active.left
-                act[#act + 1] = x.name .. (left and (" " .. fmt(left)) or "")
-                if left and (not minLeft or left < minLeft) then minLeft = left end
-            elseif p and p.bag then
-                use = use or { item = p.bag.e.item, n = p.bag.n, weapon = x.w, name = kitName(p.bag.e), fx = kitFx(p.bag.e) }
-            elseif p then
-                miss[#miss + 1] = x.name
+        -- 药剂（kit）/ 武器（wpn）各一项：生效中 = 剩余时间（≤3 分钟黄）；包里有没用 = 红 + 「用」；包里没有 = 灰（可选，不算缺）；副本里只显示生效中的
+        for _, x in ipairs({ { key = "kit", p = k.el, name = L("药剂", "Elixir"), kinds = k.role.h and "str sp" or "sp str agi", icon = got.elixir and got.elixir.icon },
+            { key = "wpn", p = k.wp, name = k.wp and k.wp.name, kinds = k.wp and k.wp.kinds, w = true, icon = k.wp and k.wp.icon } }) do
+            local p, how = x.p, {}
+            if not p then
+            elseif p.active then
+                local left, t = p.active.left, th(x.key)
+                add({ key = x.key, st = (left and left <= t.show) and "warn" or "ok", left = left, hi = (left and left <= t.hi) or nil, icon = x.icon,
+                    text = x.name .. (left and (" " .. fmt(left)) or "") })
+            elseif p.bag and wild then
+                local e = p.bag.e
+                local use = { item = e.item, n = p.bag.n, weapon = x.w, name = kitName(e), fx = kitFx(e) }
+                add({ key = x.key, st = "miss", use = use, icon = x.icon, text = string.format(L("包里有%s没用", "%s in your bags, not used"), use.name),
+                    how = { L("包里有：", "In your bags: ") .. use.name .. " ×" .. use.n .. L("（", " (") .. use.fx .. L("）", ")")
+                        .. (x.w and L("，用了以后点一下主手武器", " - use it, then click your main-hand weapon") or L("，喝一瓶", " - drink one")),
+                        L("经验加成页里点「用」一键用上（战斗中不能用），或背包里右键", "Click \"Use\" on the XP page (not in combat), or right-click it in your bags") } })
+            elseif wild then
                 local s = {}
-                for kind in (x.w and "oil sharp blunt" or (k.role.h and "str sp" or "sp str agi")):gmatch("%a+") do
+                for kind in x.kinds:gmatch("%a+") do
                     local e = p.best[kind]
                     if e then s[#s + 1] = kitName(e) .. L("（", " (") .. kitFx(e) .. L("）", ")") end
                 end
-                if s[1] then how[#how + 1] = string.format(L("没%s：拍卖行搜 %s", "No %s: buy %s on the AH"), x.name, table.concat(s, L(" 或 ", " or "))) end
+                if s[1] then how[1] = string.format(L("没%s：拍卖行搜 %s", "No %s: buy %s on the AH"), x.name, table.concat(s, L(" 或 ", " or "))) end
+                how[#how + 1] = L("都是 30 分钟～1 小时的低级消耗品，拍卖行几个银币一份（炼金 / 附魔 / 锻造做的）；打怪前用上", "Cheap 30-60 min consumables (alchemy / enchanting / blacksmithing) - use them before you start pulling")
+                add({ key = x.key, st = "info", how = how, text = string.format(L("没%s（可选）", "No %s (optional)"), x.name) })
             end
-        end
-        if use then
-            table.insert(how, 1, L("包里有：", "In your bags: ") .. use.name .. " ×" .. use.n .. L("（", " (") .. use.fx .. L("）", ")")
-                .. (use.weapon and L("，用了以后点一下主手武器", " - use it, then click your main-hand weapon") or L("，喝一瓶", " - drink one")))
-            table.insert(how, 2, L("经验加成页里点「用」一键用上（战斗中不能用），或背包里右键", "Click \"Use\" on the XP page (not in combat), or right-click it in your bags"))
-        end
-        if miss[1] then how[#how + 1] = L("都是 30 分钟～1 小时的低级消耗品，拍卖行几个银币一份（炼金 / 附魔 / 锻造做的）；打怪前用上", "Cheap 30-60 min consumables (alchemy / enchanting / blacksmithing) - use them before you start pulling") end
-        local txt = table.concat(act, L("、", ", "))
-        local icon = got.elixir and got.elixir.icon
-        if use and wild then
-            add({ key = "kit", st = "miss", text = string.format(L("包里有%s没用", "%s in your bags, not used"), use.name) .. (txt ~= "" and ("  ·  " .. txt) or ""),
-                how = how, left = minLeft, use = use, icon = icon })
-        elseif act[1] then
-            local t = th("kit")
-            if miss[1] and wild then txt = txt .. L("（没", " (no ") .. table.concat(miss, L("、", ", ")) .. L("）", ")") end
-            add({ key = "kit", st = (minLeft and minLeft <= t.show) and "warn" or "ok", left = minLeft, hi = (minLeft and minLeft <= t.hi) or nil, text = txt, how = how[1] and how or nil, icon = icon })
-        elseif wild then
-            -- 包里也没有：可选增益、要花钱 → 灰着（info），不标红、不算「缺」（同 11-17 营火）
-            add({ key = "kit", st = "info", how = how,
-                text = k.wp and L("没喝药剂、没上武器油（可选）", "No elixir / weapon oil (optional)") or L("没喝药剂（可选）", "No elixir (optional)") })
         end
     end
 
@@ -939,6 +980,10 @@ local function barItems(res)
     local always = opt("always", false)
     -- GI-225 移动模式：五项全摆出来给你拖（平时快没了才浮出来，没东西可拖）
     if XC.moving then return res end
+    -- 12-01 缺木柴没有「拿到了 = ok」那一档（不缺就不出这一项）→ 这次没这一项就清掉右键按掉的，下次再缺照样红
+    local woodNow
+    for _, r in ipairs(res) do if r.key == "wood" then woodNow = true end end
+    if not woodNow then snooze.wood = nil end
     for _, r in ipairs(res) do
         -- 补上 / 刷新了 → 下次快没了照样弹。11-15 用户截图「要不到谁咋整」：原来缺（miss）也会立刻清掉 → 右键按不掉红框；
         --   改成拿到了（ok）才清：缺的右键 = 这次先不红（变灰），拿到以后再缺照样红
@@ -949,7 +994,7 @@ local function barItems(res)
             local ending = r.st == "warn" and (r.left or r.key == "bag")
             -- 11-30 掉了的（报过「没了」）也留着，红框写「没了」；用户又说「为什么还是没食物提醒」（reload 时食物刚好到期 → 插件没见过它生效 → 不算「没了」）
             --   → 经验食物只要没生效（没吃 / 掉了）就挂着，写「没吃」；吃上就收，右键按掉到下次吃了再掉
-            if ending or (r.st == "miss" and (gone[r.key] or r.key == "food")) then
+            if ending or (r.st == "miss" and (gone[r.key] or r.key == "food" or r.key == "wood")) then
                 if not snooze[r.key] then t[#t + 1] = r end
             elseif always then   -- 11-09 用户截图「没看见啊」：一直半透明 = 五项都摆出来（缺的灰掉），不是只摆有倒计时的
                 t[#t + 1] = r
@@ -1010,6 +1055,7 @@ function XC.Update()
     if done then if win then win:Hide() end; return end
     XC.Alerts(res)
     XC.Draw(res)
+    if XC._woodIdx and XC.WoodGlow then pcall(XC.WoodGlow, XC._woodIdx) end   -- 12-01 商人窗口开着时买到木柴 → 金圈收掉（_Xp 子插件 XpSupply.lua）
 end
 
 -- 聊天框一行汇总
@@ -1030,7 +1076,7 @@ end
 -- ---------- 事件 ----------
 local ev = CreateFrame("Frame")
 XC._ev = ev
-for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_LEVEL_UP", "PLAYER_REGEN_ENABLED", "BAG_UPDATE_DELAYED", "PLAYER_UPDATE_RESTING", "ZONE_CHANGED_NEW_AREA" }) do
+for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_LEVEL_UP", "PLAYER_REGEN_ENABLED", "BAG_UPDATE_DELAYED", "PLAYER_UPDATE_RESTING", "ZONE_CHANGED_NEW_AREA", "MERCHANT_SHOW", "MERCHANT_CLOSED" }) do
     local valid = not (C_EventUtils and C_EventUtils.IsEventValid) or C_EventUtils.IsEventValid(e)
     if valid then pcall(ev.RegisterEvent, ev, e) end
 end
@@ -1057,6 +1103,18 @@ ev:SetScript("OnEvent", function(_, e, a1)
     if ns.db and e == "PLAYER_ENTERING_WORLD" and XC.DB().thankAlways == true and XC.DB().thank ~= false and not XC.ThankAura
         and C_Timer and C_Timer.After then C_Timer.After(5, function() if not (InCombatLockdown and InCombatLockdown()) then ns.XpLoad() end end) end
     if not ns.db or not XC.Enabled() then return end
+    -- 12-01 缺木柴：开商人窗口先重查一次（包可能刚变），还缺 → 加载 _Xp 子插件（XpSupply.lua）看这个商人卖不卖、提示 + 套金圈；关窗收掉
+    if e == "MERCHANT_CLOSED" then XC._woodIdx = nil; if XC.WoodGlow then pcall(XC.WoodGlow) end; return end
+    if e == "MERCHANT_SHOW" then
+        local function go()
+            pcall(XC.Update)
+            for _, r in ipairs(XC.last or {}) do
+                if r.key == "wood" then if ns.XpLoad() and XC.MerchantWood then pcall(XC.MerchantWood) end; return end
+            end
+        end
+        if C_Timer and C_Timer.After then C_Timer.After(0.3, go) else go() end
+        return
+    end
     if e == "PLAYER_UPDATE_RESTING" or e == "PLAYER_REGEN_ENABLED" or e == "PLAYER_ENTERING_WORLD" then
         if C_Timer and C_Timer.After then C_Timer.After(2, function() pcall(XC.PrepCheck) end) else pcall(XC.PrepCheck) end
     end

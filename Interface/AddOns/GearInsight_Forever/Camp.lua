@@ -202,7 +202,7 @@ function CP.CanOffer(who)
     if not who or isMe(who) then return false end
     if not on("on") then return false, "off" end
     local d = CP.DB()
-    if not d.maxLv and (tonumber(UnitLevel and UnitLevel("player")) or 0) >= CP.MAX_LV then return false end
+    if not d.maxLv and (tonumber(UnitLevel and UnitLevel("player")) or 0) >= CP.MAX_LV then return false, "max" end   -- GI-409：满级不弹也说一句
     if d.ctrl == true and not (CP.ctrlHeld or (IsControlKeyDown and IsControlKeyDown())) then return false, "ctrl" end
     if InCombatLockdown and InCombatLockdown() then return false end
     if IsInInstance then local inst = IsInInstance(); if inst then return false end end
@@ -220,7 +220,7 @@ CP.WHY_CD = 1800
 CP.whyNoted = {}
 function CP.NoteWhy(who, why, extra)
     if not why then return end
-    if why == "off" or why == "ctrl" then
+    if why == "off" or why == "ctrl" or why == "max" then
         if CP.whyNoted[why] then return end
     elseif now() - (CP.whyNoted[why] or -1e9) < CP.WHY_CD then return end
     CP.whyNoted[why] = now()
@@ -232,6 +232,10 @@ function CP.NoteWhy(who, why, extra)
     elseif why == "ctrl" then
         msg = string.format(L("看到 %s 的帐篷：按住 Ctrl 再指帐篷才弹求组窗（设置 → 升级 → 经验加成 可改成路过就弹；本次登录不再说）",
             "Saw %s's tent: hold Ctrl while pointing at a tent to get the prompt (change in Settings; won't repeat this session)"), who)
+    elseif why == "max" then
+        -- GI-409 玩家「1.8.0 鼠标移动到帐篷上没有蹭帐篷提示，设置里已经打开了」：满级默认不弹原来一声不吭，像坏了
+        msg = string.format(L("看到 %s 的帐篷，没弹：满级拿不到帐篷经验，默认不弹（「升级 · 经验加成」页的帐篷设置里勾「满级（60 级）也弹」；本次登录不再说）",
+            "Saw %s's tent, not prompting: no tent XP at max level (Settings: \"Also at max level\"; won't repeat this session)"), who)
     elseif why == "buff" then
         msg = string.format(L("看到 %s 的帐篷，没弹：你身上已有带经验加成的帐篷效果「%s」（不用再蹭）",
             "Saw %s's tent, not prompting: you already have the tent XP bonus \"%s\""), who, extra or "?")

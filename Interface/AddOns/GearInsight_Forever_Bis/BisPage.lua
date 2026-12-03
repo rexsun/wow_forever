@@ -21,7 +21,7 @@ local RIGHT = { { "hands", "HandsSlot" }, { "waist", "WaistSlot" }, { "legs", "L
     { "finger1", "Finger0Slot" }, { "finger2", "Finger1Slot" }, { "trinket1", "Trinket0Slot" }, { "trinket2", "Trinket1Slot" } }
 local RANGED = { "ranged", "RangedSlot" }
 local NO_ENCH = { waist = true, finger1 = true, finger2 = true, trinket1 = true, trinket2 = true }
-local STATE_RGB = { ok = { 0.3, 0.95, 0.3 }, cold = { 1, 0.82, 0 }, miss = { 1, 0.25, 0.2 }, rare = { 0.4, 0.4, 0.4 }, none = { 0.25, 0.25, 0.25 } }
+local STATE_RGB = { ok = { 0.3, 0.95, 0.3 }, cold = { 1, 0.82, 0 }, miss = { 1, 0.25, 0.2 }, rare = { 0.4, 0.4, 0.4 }, none = { 0.25, 0.25, 0.25 }, pick = { 0.85, 0.85, 0.85 } }
 local SPEC_EN = { ["野兽控制"] = "Beast Mastery" }
 
 -- ---------- EnchantData：长字符串按行首前缀找（同 BisData），第一次用到某专精 / 某附魔才拆 ----------
@@ -224,6 +224,19 @@ local function setChosen(cls, ws)
     if ns.BisCorner then pcall(ns.BisCorner.Update) end
 end
 ns._BisChosen, ns._BisSpecList = chosen, specList
+-- 12-02 用户「装备页直接选任何职业任何专精」「整套发到聊天」：查看模式 = 临时看别的职业 / 别人分享的那套（⛔ 不写 ns.db.ui.bisWcl、⛔ 不动角标）
+--   V = { cls, full, by = 分享人, items / ench = { 槽位键 = 物品 ID / 附魔法术 }（分享的才有）}；nil = 看自己（和原来一样）
+--   _Bis 内存满了：菜单 / 汇总行 / 发送 / 编解码在按需加载的 GearInsight_Forever_BisSend（ns.BisSendLoad），这里只留渲染分支 + 「发到聊天」按钮
+local V, SEND = nil, "GearInsight_Forever_BisSend"
+function ns.BisView(v) V = v; if ns.RefreshGearPage then ns.RefreshGearPage() end end
+ns._BisViewState = function() return V end
+function ns.BisSendLoad(peek)   -- 加载 _BisSend；peek = 只看在不在（HOLD 没进包 = MISSING → 不出按钮 / 菜单行）
+    if ns.BisShareMenu then return true end
+    local A = C_AddOns or _G
+    if not peek then pcall(A.LoadAddOn, SEND); return ns.BisShareMenu ~= nil end
+    local ok, n, _, _, _, why = pcall(A.GetAddOnInfo, SEND)
+    return ok and n ~= nil and why ~= "MISSING"
+end
 
 -- ---------- 框体 ----------
 local F, cells
@@ -355,10 +368,15 @@ local function build(gp)
     F.spec:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
         GameTooltip:AddLine(ns.L("按哪个专精看 60 级 BiS", "Which spec's Lv60 BiS"), 1, 0.82, 0)
-        GameTooltip:AddLine(ns.L("「自动」= 点数最多的一系；点开可换本职业任一专精（带人数）", "Auto = your main tree; open to pick any spec (sample size shown)"), 1, 1, 1, true)
+        GameTooltip:AddLine(ns.L("「我自己」= 按你点数最多的一系；点开可换本职业任一专精（带人数），或看其他职业", "Me = your main tree; open to pick any spec (sample size shown) or other classes"), 1, 1, 1, true)
         GameTooltip:Show()
     end)
     F.spec:SetScript("OnLeave", tipHide)
+    -- 12-02 「发到聊天」：⛔ 不用 ns.Button（扁平皮肤一个十几 KB）；点了才加载 _BisSend
+    F.share = CreateFrame("Button", nil, F, "UIPanelButtonTemplate")
+    F.share:SetSize(72, 18); F.share:SetText(ns.L("发到聊天", "To chat"))
+    F.share:SetScript("OnClick", function(self) if ns.BisSendLoad() then ns.BisShareMenu(self) end end)
+    F.share:SetShown(ns.BisSendLoad(1))
     F:Hide()
     return F
 end
@@ -370,12 +388,14 @@ function ns._BisMenu()
     local m = ns._PopMenu
     if m and m:IsShown() and m.t:GetText() == title then m:Hide(); return m end   -- 再点一下 = 收起（只认自己这份菜单）
     local cur, auto = chosen(cls)
-    local function row(ws, on, t) return { text = (on and "|cff33ff99> |r" or "   ") .. t, fn = function() setChosen(cls, ws); if ns.RefreshGearPage then ns.RefreshGearPage() end end } end
-    local items = { row(nil, auto, ns.L("自动（按天赋）", "Auto (by talents)")) }
+    if V then cur, auto = nil, false end   -- 查看模式：自己这几行都不打勾，点哪行都回到自己
+    local function row(ws, on, t) return { text = (on and "|cff33ff99> |r" or "   ") .. t, fn = function() V = nil; setChosen(cls, ws); if ns.RefreshGearPage then ns.RefreshGearPage() end end } end
+    local items = { row(nil, auto, ns.L("我自己（按天赋）", "Me (by talents)")) }
     for _, s in ipairs(specList(cls)) do
         items[#items + 1] = row(s.ws, (not auto) and cur == s.full,
             ns.L(s.zh, SPEC_EN[s.zh] or s.ws) .. " · " .. s.n .. ns.L(" 人", "") .. (s.lo and ns.L("  |cffff8040样本少|r", "  |cffff8040small sample|r") or ""))
     end
+    if ns.BisSendLoad(1) then items[#items + 1] = { text = (V and "|cff33ff99> |r" or "   ") .. ns.L("看其他职业 >", "Other classes >"), fn = function() if ns.BisSendLoad() then ns._BisClassMenu(F.spec) end end } end
     return ns.PopMenu(F.spec, title, items)
 end
 
@@ -397,9 +417,9 @@ local function enchState(c)
 end
 ns._BisEnchState = enchState
 
-local function fillCell(c, it, cur, es)
+local function fillCell(c, it, cur, es, vw)
     local key = CK[c.key]
-    c.it, c.top, c.es, c.w = it, cur and key and cur[key] or {}, es and es[c.key:gsub("%d$", "")] or nil, worn(c.inv)
+    c.it, c.top, c.es, c.w, c.view = it, cur and key and cur[key] or {}, es and es[c.key:gsub("%d$", "")] or nil, (not vw) and worn(c.inv) or nil, vw and true or nil
     c.entry, c.cmp, c.eqRank = nil, nil, nil
     if it then for _, e in ipairs(c.top) do if e.id == it.id then c.entry = e end end end
     -- 物品：图标 + 品质色边框；和身上比
@@ -431,26 +451,35 @@ local function fillCell(c, it, cur, es)
     c.t5:SetShown(#c.top > 0 and it ~= nil)
     gradFx(c, c.cmp == "worn")
     if c.cmp == "worn" then border(c.bis, 1, 0.82, 0) end
-    -- 身上那件
+    -- 身上那件（查看模式不显示）
+    c.worn:SetShown(not vw)
     if c.w then c.worn.icon:SetTexture(GetInventoryItemTexture and GetInventoryItemTexture("player", c.w.slot) or itemIcon(c.w.id)); c.worn:SetAlpha(1)
     else c.worn.icon:SetTexture("Interface\\PaperDoll\\UI-Backpack-EmptySlot"); c.worn:SetAlpha(0.5) end
     border(c.worn, 0.35, 0.35, 0.35)
     -- 附魔
+    -- 12-02 pickSpell = 这格推荐的附魔（发到聊天用）：自己 = 本格第 1 名；查看模式（c.w = nil，不比身上）= 第 1 名 / 分享里附的那个，灰白字
     local st, rank = enchState(c)
-    c.est, c.erank = st, rank
+    local sp = st ~= "none" and c.es and c.es.top[1] and c.es.top[1].spell or nil
+    if vw then
+        if vw.ench and sp then sp, rank = vw.ench[c.key], nil; for i, e in ipairs(c.es.top) do if e.spell == sp then rank = i end end end
+        st = sp and "pick" or vw.ench and "none" or st
+    end
+    c.est, c.erank, c.pickSpell = st, rank, sp
     local top1 = c.es and c.es.top[rank or 1]
-    local inf = top1 and enchInfo(top1.spell)
+    if vw and sp and top1 and top1.spell ~= sp then top1 = nil end
+    local inf = (vw and sp and enchInfo(sp)) or (top1 and enchInfo(top1.spell))
     local rgb = STATE_RGB[st]
     border(c.en, rgb[1], rgb[2], rgb[3])
     c.en.icon:SetTexture(inf and enchIcon(inf) or (st == "rare" and "Interface\\Icons\\INV_Enchant_FormulaGood_01") or "Interface\\Icons\\INV_Misc_QuestionMark"); c.en.icon:SetDesaturated(inf == nil)
     c.en:SetAlpha(st == "none" and 0.35 or 1)
-    local nm = inf and (enchName(inf) .. " " .. pctTxt(top1.pct) .. (inf.func and ns.L(" |cff999999功能性|r", " |cff999999utility|r") or "")) or ""
+    local nm = inf and (enchName(inf) .. (top1 and (" " .. pctTxt(top1.pct)) or "") .. (inf.func and ns.L(" |cff999999功能性|r", " |cff999999utility|r") or "")) or ""
     local t
     if st == "ok" then t = (rank == 1 and "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_1:11:11|t" or "") .. "|cff66ff66" .. ns.L("已附 ", "Enchanted ") .. "|r" .. nm .. ((rank or 1) > 1 and string.format(ns.L("（第 %d）", " (#%d)"), rank) or "")
     elseif st == "cold" then
         local t1 = c.es.top[1] and enchInfo(c.es.top[1].spell)
         t = "|cffffd100" .. ns.L("非热门", "Not popular") .. "|r" .. (t1 and (ns.L("（热门：", " (popular: ") .. enchName(t1) .. " " .. pctTxt(c.es.top[1].pct) .. ns.L("）", ")")) or "")
     elseif st == "miss" then t = "|cffff4040" .. ns.L("缺附魔：", "No enchant: ") .. "|r" .. nm
+    elseif st == "pick" then t = "|cffaaaaaa" .. ns.L("推荐 ", "Pick ") .. "|r|cffffffff" .. nm .. "|r"
     elseif st == "rare" then t = "|cff888888" .. ns.L("本格少有人附魔", "Rarely enchanted") .. ((c.w and (c.w.ench or 0) > 0) and ns.L(" · 你已附魔", " - yours enchanted") or "") .. "|r"
     else t = "|cff666666" .. (c.offTwo and ns.L("（副手不用附魔）", "(no off hand)") or ns.L("（" .. ns.TD(SC[key] or "") .. "无附魔）", "(no enchants here)")) .. "|r" end
     c.l3:SetText(t)
@@ -555,6 +584,7 @@ enchTip = function(self, cc)   -- cc：详情面板某一行（看第 show 个�
         for _, l in ipairs(topLines(c)) do T:AddLine(l, 1, 1, 1) end
     end
     local st, id = c.est, c.w and c.w.ench or 0
+    if c.view then T:Show(); return end   -- 12-02 查看模式：不和你身上比
     local mine = not c.w and ns.L("这格没穿装备", "nothing equipped") or st == "none" and ns.L("这格没有附魔", "no enchants for this slot")
         or id == 0 and ns.L("没附魔", "not enchanted")
         or wornEnch(c, id) .. (st == "ok" and ns.L("（已是推荐）", " (a pick)") or ns.L("（不是推荐）", " (not a pick)"))
@@ -677,7 +707,7 @@ local function detail(c)
         local inf = enchInfo(e.spell)
         if inf then
             rows[#rows + 1] = { ic = enchIcon(inf), t = lines[#rows + 1], s = inf.eff .. " · " .. howShort(inf), data = inf,
-                enter = function(self) enchTip(self, { es = c.es, est = c.est, erank = c.erank, show = i, key = c.key, w = c.w }) end,
+                enter = function(self) enchTip(self, { es = c.es, est = c.est, erank = c.erank, show = i, key = c.key, w = c.w, view = c.view }) end,
                 click = function(self) enchAct(rawget(self, "giData")) end }
         end
     end
@@ -734,6 +764,8 @@ end
 function ns.Bis60Render(gp, tgt)
     local cls = ns.MyClass()
     local full, auto = chosen(cls)
+    local vw = V and ns.BisViewSum and ns.BisSpecRaw(V.full) and V or nil
+    if vw then cls, full, auto = vw.cls, vw.full, false end
     local cur = full and ns.BisSpecRaw(full)
     if not cur or not gp or not gp.page then return false end
     build(gp)
@@ -746,7 +778,10 @@ function ns.Bis60Render(gp, tgt)
     gp.bisCompact = cmp
     for _, o in ipairs(gp.row or {}) do if cmp then o:Hide() else o:Show() end end
     F:ClearAllPoints(); F:SetPoint("TOPLEFT", 4, cmp and -50 or -72); F:SetHeight(cmp and 418 or 396)
-    if cmp then F.sum:SetPoint("RIGHT", F.spec, "LEFT", -6, 0) else F.sum:SetPoint("RIGHT", F, "RIGHT", -8, 0) end
+    -- 12-02 「发到聊天」挂汇总行右边：60 级挂专精下拉左边，不到 60 级挂框右上角；查看模式再加「回到我自己」（_BisSend 的 BisViewSum）
+    F.share:ClearAllPoints()
+    if cmp then F.share:SetPoint("RIGHT", F.spec, "LEFT", -4, 0) else F.share:SetPoint("TOPRIGHT", F, "TOPRIGHT", -4, -1) end
+    F.sum:SetPoint("RIGHT", F.share, "LEFT", -6, 0)   -- 子插件不在时按钮藏着，位置照留
     if gp.hint then gp.hint:SetPoint("RIGHT", F.spec, "LEFT", -8, 0) end   -- 11-26 用户截图：专精下拉（比「天赋」按钮宽）压住了「= 你现在…」
     if F.spec.SetFrameLevel and F.GetFrameLevel then F.spec:SetFrameLevel((F:GetFrameLevel() or 1) + 5) end
     local sub = rawget(gp.page, "_sub")   -- 页面标题旁的说明（ns.PageHeader 建的）：60 视图换成 GearInsight 品牌色标题，回 < 60 级还原
@@ -756,10 +791,14 @@ function ns.Bis60Render(gp, tgt)
     end
     gp.curTop, gp.curLv, gp.curSpec, gp.curAlts = cur, tgt, nil, {}
     local picks = ns.BisPicks(cur, cls)
+    if vw and vw.items then   -- 分享的那套：每格就是发送人页面上的那件
+        picks = {}
+        for k, id in pairs(vw.items) do picks[k] = ns.BisCurItem(cls, { id = id }, CK[k]) end
+    end
     local mainTwo = picks.main and (picks.main.two or (ns.BisItemInfo(picks.main.id) or {}).two)
     for _, c in ipairs(cells) do
         c.offTwo = (c.key == "off" and mainTwo and not picks.off) or nil
-        fillCell(c, picks[c.key], cur, es)
+        fillCell(c, picks[c.key], cur, es, vw)
     end
     local n, done, z, ok, miss, cold = summary(cells)
     F.sum:SetText("|cff33ff99GI|r " .. string.format(ns.L("已毕业 |cffffffff%d/%d|r 格 · 附魔 |cffffffff%d/%d|r", "Done |cffffffff%d/%d|r - enchants |cffffffff%d/%d|r"), done, n, ok, z)
@@ -778,6 +817,7 @@ function ns.Bis60Render(gp, tgt)
     -- 11-26 用户截图「UI」：「专精：野兽控制 · 185 人（自动）▼」比按钮宽，▼ 跑到框外 → 去掉前缀、人数和「自动」写紧凑
     F.spec:SetText(ns.L(cur.zh or "", SPEC_EN[cur.zh] or (full:match("/(.+)$") or "")) .. " " .. (cur.n or 0) .. ns.L("人", "")
         .. ((me and me.lo) and ns.L(" 少", " !") or "") .. (auto and ns.L(" · 自动", " · auto") or "") .. " ▼")
+    if ns.BisViewSum then ns.BisViewSum(F, vw, cls, cur, n) end   -- 查看模式：汇总行「正在看 / XX 分享的」+ 专精按钮 + 「回到我自己」（不是查看模式：收起「回到我自己」）
     if F.model then
         pcall(F.model.SetUnit, F.model, "player")
         if F.model.TryOn then

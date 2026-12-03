@@ -275,7 +275,7 @@ function TN.PaintPanel()
         end
         if #s.done > 0 then
             local r = add(headLine, string.format(showDone and L("本级已学 %d 个 ▼（点一下收起）", "Learned this level: %d (click to hide)")
-                or L("本级已学 %d 个 ▶（点一下展开）", "Learned this level: %d (click to show)"), #s.done), 0.6, 0.6, 0.6)
+                or L("本级已学 %d 个 >（点一下展开）", "Learned this level: %d (click to show)"), #s.done), 0.6, 0.6, 0.6)
             r:SetScript("OnClick", function() showDone = not showDone; TN.PaintPanel() end)
             if showDone then for _, e in ipairs(s.done) do add(spellLine, e, true) end end
         end

@@ -459,7 +459,13 @@ end
 
 -- ---------- 右侧页签：子页签 + 切换 ----------
 local function guildTab() local h = _G.GearInsightForeverMain; return h and rawget(h, "_giGuildTab") end
-local function mode() return (ns.db.ui and ns.db.ui.guildSub) or "home" end
+-- 11-29 第三个子页签「找团」在 GuildRaid.lua（HOLD）：不在包里 = ns.GuildRaid 为空，没有这个子页签，存档里的 raid 当 home
+local function raidShown() local r = ns.GuildRaid; return r and r.Shown() or false end
+local function mode()
+    local m = (ns.db.ui and ns.db.ui.guildSub) or "home"
+    if m == "raid" and not ns.GuildRaid then m = "home" end
+    return m
+end
 local function setMode(m) ns.db.ui = ns.db.ui or {}; ns.db.ui.guildSub = m end
 GH.Mode = mode
 
@@ -478,6 +484,7 @@ end
 
 function GH.Hide()
     if GH.drawer then GH.drawer:Hide() end
+    if ns.GuildRaid then ns.GuildRaid.Hide() end
     local tab = guildTab()
     local rd = tab and rawget(tab, "_drawer")
     if tab and ns.W and ns.W.SelectTab and not (rd and rd:IsShown()) then ns.W.SelectTab(tab, false) end
@@ -489,6 +496,7 @@ function GH.ShowHome()
     if not (host and tab) then return end
     local rd = rawget(tab, "_drawer")
     if rd and rd:IsShown() then rd:Hide() end
+    if ns.GuildRaid then ns.GuildRaid.Hide() end
     local qm = ns.QM
     if qm and qm.drawer and qm.drawer:IsShown() and not (ns.db.qm and ns.db.qm.pinned) then
         qm.drawer:Hide()
@@ -505,19 +513,39 @@ function GH.ShowHome()
     GH.SyncSubTabs()
 end
 
--- 子页签：「公会」下面 [本公会][公会招募]，任一抽屉开着就展开
+-- 11-29 找团：和本公会 / 招募同一个位置，开它就把另外两个收起
+function GH.ShowRaid()
+    local host, tab, GR = _G.GearInsightForeverMain, guildTab(), ns.GuildRaid
+    if not (host and tab and GR) then return end
+    local rd = rawget(tab, "_drawer")
+    if rd and rd:IsShown() then rd:Hide() end
+    if GH.drawer then GH.drawer:Hide() end
+    local qm = ns.QM
+    if qm and qm.drawer and qm.drawer:IsShown() and not (ns.db.qm and ns.db.qm.pinned) then
+        qm.drawer:Hide()
+        local qt = rawget(host, "_giQmTab"); if qt and ns.W then ns.W.SelectTab(qt, false) end
+        if qm.SyncSubTabs then pcall(qm.SyncSubTabs) end
+    end
+    local d = GR.Frame(host)
+    place(d, host, tab)
+    d:Show()
+    if ns.W and ns.W.SelectTab then ns.W.SelectTab(tab, true) end
+    GH.SyncSubTabs()
+end
+
+-- 子页签：「公会」下面 [本公会][公会招募]（[找团]），任一抽屉开着就展开
 function GH.SyncSubTabs()
     local host, tab = _G.GearInsightForeverMain, guildTab()
     if not (host and tab) then return end
     local subs = rawget(tab, "_giSubs")
     if not subs then return end
     local rd = rawget(tab, "_drawer")
-    local open = host:IsShown() and ((GH.drawer and GH.drawer:IsShown()) or (rd and rd:IsShown())) and true or false
+    local open = host:IsShown() and ((GH.drawer and GH.drawer:IsShown()) or (rd and rd:IsShown()) or raidShown()) and true or false
     for i, b in ipairs(subs) do
         b:ClearAllPoints(); b:SetPoint("TOPRIGHT", i == 1 and tab or subs[i - 1], "BOTTOMRIGHT", 0, -SUB_GAP)
         b:SetShown(open and true or false)
     end
-    local m = (GH.drawer and GH.drawer:IsShown()) and "home" or ((rd and rd:IsShown()) and "recruit" or mode())
+    local m = (GH.drawer and GH.drawer:IsShown()) and "home" or (raidShown() and "raid") or ((rd and rd:IsShown()) and "recruit" or mode())
     for k, b in pairs(rawget(tab, "_giSubByMode") or {}) do
         if rawget(b, "_seg") and ns.SegSelect then ns.SegSelect(b, k == m) end
     end
@@ -530,13 +558,19 @@ local function wire()
     if not rawget(tab, "_giLoadWired") then return end   -- 等 GuildTab.lua 先把招募点击接好
     tab._giHomeWired = true
     tab._giSubs, tab._giSubByMode = {}, {}
-    for _, m in ipairs({ { "home", L("本公会", "My guild"), L("公会会员的专业和等级", "Members' professions and skill") },
-        { "recruit", L("公会招募", "Recruitment"), L("正在招人的公会", "Guilds that are recruiting") } }) do
+    local list = { { "home", L("本公会", "My guild"), L("公会会员的专业和等级", "Members' professions and skill") },
+        { "recruit", L("公会招募", "Recruitment"), L("正在招人的公会", "Guilds that are recruiting") } }
+    if ns.GuildRaid then
+        list[3] = { "raid", L("找团报名", "Raids"), L("生成找团名片投递 RAID 团", "Make a raid card to apply to raid teams") }   -- 12-01 用户「都放到公会下面吧」：团本报名的装备链接也放这
+    end
+    for _, m in ipairs(list) do
         local b = (ns.SegButton or ns.Button)(host, m[2], SUB_W, SUB_H, function()
             setMode(m[1])
             if m[1] == "home" then GH.ShowHome()
+            elseif m[1] == "raid" then GH.ShowRaid()
             else
                 if GH.drawer then GH.drawer:Hide() end
+                if ns.GuildRaid then ns.GuildRaid.Hide() end
                 local rd = rawget(tab, "_drawer")
                 if not (rd and rd:IsShown()) then local f = tab:GetScript("OnClick"); if f then GH._inner = true; pcall(f, tab); GH._inner = false end end
                 GH.SyncSubTabs()
@@ -555,7 +589,7 @@ local function wire()
     local wasOpen = false
     tab:HookScript("PreClick", function()
         local rd = rawget(tab, "_drawer")
-        wasOpen = (GH.drawer and GH.drawer:IsShown()) or false
+        wasOpen = (GH.drawer and GH.drawer:IsShown()) or raidShown()
         GH._recruitWas = rd and rd:IsShown() or false
     end)
     tab:HookScript("OnClick", function()
@@ -577,11 +611,16 @@ local function wire()
             GH.ShowHome()
             return
         end
+        if mode() == "raid" and not GH._recruitWas then
+            if rd and rd:IsShown() then rd:Hide() end
+            GH.ShowRaid()
+            return
+        end
         GH.SyncSubTabs()
     end)
     -- 「组队」页签点开 → 本公会收起：在 QuestMates.lua 组队页签自己的点击里收（和收招募抽屉同一处），这里不另挂钩子
     if host.HookScript then
-        host:HookScript("OnHide", function() if GH.drawer then GH.drawer:Hide() end; GH.SyncSubTabs() end)
+        host:HookScript("OnHide", function() if GH.drawer then GH.drawer:Hide() end; if ns.GuildRaid then ns.GuildRaid.Hide() end; GH.SyncSubTabs() end)
         host:HookScript("OnShow", function() GH.SyncSubTabs() end)
     end
 end

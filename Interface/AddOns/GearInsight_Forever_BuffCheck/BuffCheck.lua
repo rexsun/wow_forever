@@ -580,8 +580,11 @@ function B.SetOpt(x, v)
     else d[x[2]] = v or nil end
     B.Update("set")
 end
-local function optItem(x)
-    return { text = (B.Opt(x) and "|cff33ff66√|r " or "    ") .. L(x[3], x[4]), fn = function() B.SetOpt(x, not B.Opt(x)) end }
+-- 12-01 用户截图「UI美化一下」：菜单项带 icon（行首小图标）/ check（真勾选框贴图，不再写「√」）/ sub（第二行浅灰：名单，放不下截断、悬停看全文）/ tip（悬停提示）/ sep（上面一条分隔线）
+local IC = { say = "Interface\\GossipFrame\\GossipGossipIcon", rw = "Interface\\DialogFrame\\UI-Dialog-Icon-AlertNew", wh = "Interface\\Icons\\INV_Letter_15",
+    opt = "Interface\\Icons\\INV_Misc_Gear_01", warn = "Interface\\Icons\\INV_Misc_PocketWatch_01", pos = "Interface\\Icons\\INV_Misc_Map_01", hide = "Interface\\Buttons\\UI-MinusButton-Up" }
+local function optItem(x, sep)
+    return { text = L(x[3], x[4]), check = B.Opt(x), sep = sep, fn = function() B.SetOpt(x, not B.Opt(x)) end }
 end
 function B.MenuItems(row, brief)
     local items, d = {}, B.DB()
@@ -590,47 +593,112 @@ function B.MenuItems(row, brief)
         -- 11-27 用户截图「可以团队说话，支持下」：团队里写明「团队里说」（发 RAID）；团长 / 助理再多一条「团队警告」（屏幕中间大字）
         if mt then
             local raid = groupChan() == "RAID"
-            items[#items + 1] = { text = (raid and L("团队里说缺谁：", "Say in raid: ") or L("队伍里说缺谁：", "Say in group: ")) .. "|cff9a9a9a" .. mt .. "|r", fn = function() B.Send(mt, groupChan()) end }
+            items[#items + 1] = { text = raid and L("团队里说缺谁", "Say in raid") or L("队伍里说缺谁", "Say in group"), sub = mt, icon = IC.say, fn = function() B.Send(mt, groupChan()) end }
             if raid and (ask(UnitIsGroupLeader, "player") or ask(UnitIsGroupAssistant, "player")) then
-                items[#items + 1] = { text = L("团队警告说缺谁", "Raid warning: who's missing"), fn = function() B.Send(mt, "RAID_WARNING") end }
+                items[#items + 1] = { text = L("团队警告说缺谁", "Raid warning: who's missing"), tip = mt, icon = IC.rw, fn = function() B.Send(mt, "RAID_WARNING") end }
             end
         end
         local at = B.AskText(row)
         if at then
             for i = 1, math.min(#row.prov, 3) do
                 local p = row.prov[i]
-                if p ~= ask(UnitName, "player") then items[#items + 1] = { text = string.format(L("密 %s 要", "Whisper %s"), short(p)), fn = function() local to = p; for _, m in ipairs(B.members or {}) do if m.name == p then to = m.full or p end end; B.Send(at, "WHISPER", to) end } end
+                if p ~= ask(UnitName, "player") then items[#items + 1] = { text = string.format(L("密 %s 要", "Whisper %s"), short(p)), tip = at, icon = IC.wh, fn = function() local to = p; for _, m in ipairs(B.members or {}) do if m.name == p then to = m.full or p end end; B.Send(at, "WHISPER", to) end } end
             end
         end
     end
     if row or brief then
-        items[#items + 1] = optItem(B.OPT[1])
-        items[#items + 1] = { text = L("设置…", "Options…"), fn = function() B.Pop() end }
+        items[#items + 1] = optItem(B.OPT[1], #items > 0)
+        items[#items + 1] = { text = L("设置…", "Options…"), icon = IC.opt, fn = function() B.Pop() end }
     else
         for _, x in ipairs(B.OPT) do items[#items + 1] = optItem(x) end
-        items[#items + 1] = { text = string.format(L("提前 %d 分钟提醒（点一下换 3 / 5 / 10）", "Warn %d min early (click: 3 / 5 / 10)"), B.Warn()), fn = function()
+        items[#items + 1] = { text = string.format(L("提前 %d 分钟提醒（点一下换 3 / 5 / 10）", "Warn %d min early (click: 3 / 5 / 10)"), B.Warn()), icon = IC.warn, sep = true, fn = function()
             local w = B.Warn(); d.warn = (w < 5 and 5) or (w < 10 and 10) or 3; if d.warn == 5 then d.warn = nil end; B.Update("set") end }
-        items[#items + 1] = { text = L("复位位置", "Reset position"), fn = function() d.pos = nil; if win and not inCombat() and not B.attached then win:ClearAllPoints(); win:SetPoint("CENTER", UIParent, "CENTER", -220, -60) end end }
-        items[#items + 1] = { text = L("收起面板（/gi bc 再打开）", "Hide (/gi bc to show)"), fn = function() B.manual = false; B.Update("set") end }
+        items[#items + 1] = { text = L("复位位置", "Reset position"), icon = IC.pos, fn = function() d.pos = nil; if win and not inCombat() and not B.attached then win:ClearAllPoints(); win:SetPoint("CENTER", UIParent, "CENTER", -220, -60) end end }
+        items[#items + 1] = { text = L("收起面板（/gi bc 再打开）", "Hide (/gi bc to show)"), icon = IC.hide, fn = function() B.manual = false; B.Update("set") end }
     end
     return items, L("BUFF 检查", "Buff check") .. (row and (" · " .. B.Name(row.t)) or "")
 end
 -- 弹菜单：不盖面板 —— 贴在面板右边，右边放不下换左边；按 Esc / 点菜单和面板以外的地方关掉
+-- 12-01 用户截图「UI美化一下」：不再借内核共用的 ns.PopMenu（黑底细边、文字挤一起），自己画一个 —— 全用 GIWidgets 那一套：
+--   金边深底（W.SkinPanel）/ 金色 X 关闭（W.CloseButton）/ 标题下金色分隔线；行高统一 20（带名单的 34）、左右留边、悬停金色高亮条 + 左侧金条
+--   宽度按内容自适应，限在 B.MENU_W 之间；名单太长截断，悬停看全文。框只在第一次右键时建（不占进队加载的内存）
+B.MENU_W = { 200, 320 }
+-- 量宽度用一个不设宽的隐藏字（行里的字设了宽，量出来会被上次的宽度卡住）
+local function wd(fs, s) fs:SetText(s); return tonumber((fs.GetUnboundedStringWidth or fs.GetStringWidth)(fs)) or 0 end
+local function tipOn(r)
+    local it = rawget(r, "it")
+    if not (it and (it.sub or it.tip) and GameTooltip) then return end
+    GameTooltip:SetOwner(r, "ANCHOR_RIGHT")
+    GameTooltip:SetText(it.text, 1, 1, 1)
+    GameTooltip:AddLine(it.sub or it.tip, 0.8, 0.8, 0.8, true)
+    GameTooltip:Show()
+end
+local function tipOff() if GameTooltip then GameTooltip:Hide() end end
+local function popRow(m, W)
+    local r = CreateFrame("Button", nil, m)
+    r.ic = r:CreateTexture(nil, "ARTWORK"); r.ic:SetSize(16, 16); r.ic:SetPoint("TOPLEFT", 6, -2)
+    r.ck = r:CreateTexture(nil, "OVERLAY"); r.ck:SetAllPoints(r.ic); r.ck:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+    r.t = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); r.t:SetPoint("TOPLEFT", 28, -5); r.t:SetPoint("RIGHT", -8, 0); r.t:SetJustifyH("LEFT")
+    if r.t.SetWordWrap then r.t:SetWordWrap(false) end
+    r.s = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); r.s:SetPoint("TOPLEFT", 28, -19); r.s:SetPoint("RIGHT", -8, 0); r.s:SetJustifyH("LEFT")
+    r.s:SetTextColor(0.68, 0.68, 0.68)
+    if r.s.SetWordWrap then r.s:SetWordWrap(false) end
+    W.Solid(r, "HIGHLIGHT", 1, 0.82, 0, 0.12):SetAllPoints()
+    local a = W.Solid(r, "HIGHLIGHT", 1, 0.82, 0, 0.9); a:SetPoint("TOPLEFT"); a:SetPoint("BOTTOMLEFT"); a:SetWidth(2)
+    r.ln = W.Solid(r, "ARTWORK", 0.85, 0.68, 0.25, 0.3); r.ln:SetPoint("TOPLEFT", 4, 3); r.ln:SetPoint("TOPRIGHT", -4, 3); r.ln:SetHeight(1)
+    r:SetScript("OnEnter", tipOn); r:SetScript("OnLeave", tipOff)
+    r:SetScript("OnClick", function(self) m:Hide(); tipOff(); local it = rawget(self, "it"); if it then pcall(it.fn) end end)
+    return r
+end
+local function popFrame(W)
+    local m = CreateFrame("Frame", "GearInsightForeverBuffMenu", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    W.SkinPanel(m)
+    m:SetFrameStrata("FULLSCREEN_DIALOG"); m:SetClampedToScreen(true); m:EnableMouse(true)
+    m.t = m:CreateFontString(nil, "OVERLAY", "GameFontNormal"); m.t:SetPoint("TOPLEFT", 12, -10); m.t:SetJustifyH("LEFT")
+    local c = W.CloseButton(m, function() m:Hide() end); c:SetSize(18, 18); c:SetPoint("TOPRIGHT", -6, -6)   -- 战斗中也关得掉：直接 Hide
+    local ln = W.Solid(m, "ARTWORK", 0.85, 0.68, 0.25, 0.45); ln:SetPoint("TOPLEFT", 8, -29); ln:SetPoint("TOPRIGHT", -8, -29); ln:SetHeight(1)
+    m.ms = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); m.ms:Hide()
+    m.rows = {}
+    if type(UISpecialFrames) == "table" then table.insert(UISpecialFrames, "GearInsightForeverBuffMenu") end
+    pcall(B.ev.RegisterEvent, B.ev, "GLOBAL_MOUSE_DOWN")
+    return m
+end
 function B.Pop(row, brief)
-    if not ns.PopMenu or not win then return end
+    local W = ns.W or _G.GIWidgets
+    if not W or not win then return end
     local items, title = B.MenuItems(row, brief)
-    local m = ns.PopMenu(win, title, items)
-    if not m then return end
+    local m = B.pop or popFrame(W)
+    B.pop = m
+    local w, y = wd(m.t, title or "") + 44, -33
+    for _, r in ipairs(m.rows) do r:Hide() end
+    for i, it in ipairs(items) do
+        local r = m.rows[i] or popRow(m, W)
+        m.rows[i] = r
+        r.it = it
+        local h = it.sub and 34 or 20
+        if it.sep and i > 1 then y = y - 5 end
+        r.ln:SetShown(it.sep and i > 1 or false)
+        r:ClearAllPoints(); r:SetPoint("TOPLEFT", 4, y); r:SetPoint("RIGHT", m, "RIGHT", -4, 0); r:SetHeight(h)
+        y = y - h
+        r.t:SetText(it.text); r.s:SetText(it.sub or "")
+        w = math.max(w, wd(m.ms, it.text) + 40, it.sub and (wd(m.ms, it.sub) + 40) or 0)
+        r.s:SetShown(it.sub ~= nil)
+        local ck = it.check ~= nil
+        r.ic:SetTexture(ck and "Interface\\Buttons\\UI-CheckBox-Up" or it.icon)
+        r.ic:SetTexCoord(0, 1, 0, 1)
+        if not ck and it.icon and it.icon:find("Icons\\", 1, true) then r.ic:SetTexCoord(0.07, 0.93, 0.07, 0.93) end
+        r.ic:SetShown(ck or it.icon ~= nil)
+        r.ck:SetShown(it.check == true)
+        r:Show()
+    end
+    w = math.min(math.max(w, B.MENU_W[1]), B.MENU_W[2])
+    m.w = w
+    m:SetSize(w, -y + 8)
     local r, sw = win:GetRight(), UIParent and UIParent.GetWidth and UIParent:GetWidth()
-    B.popLeft = type(r) == "number" and type(sw) == "number" and r + 218 > sw or false
+    B.popLeft = type(r) == "number" and type(sw) == "number" and r + w + 2 > sw or false
     m:ClearAllPoints()
     if B.popLeft then m:SetPoint("TOPRIGHT", win, "TOPLEFT", -2, 0) else m:SetPoint("TOPLEFT", win, "TOPRIGHT", 2, 0) end
-    if B.pop ~= m then
-        B.pop = m
-        GearInsightForeverPopMenu = m
-        if type(UISpecialFrames) == "table" then table.insert(UISpecialFrames, "GearInsightForeverPopMenu") end
-        pcall(B.ev.RegisterEvent, B.ev, "GLOBAL_MOUSE_DOWN")
-    end
+    m:Show()
     return m
 end
 local function menu(self, mb)

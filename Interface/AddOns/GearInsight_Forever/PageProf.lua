@@ -36,7 +36,41 @@ local function shown(f) return f and f.IsShown and f:IsShown() and true or false
 function Shop.MerchantOpen() return shown(_G.MerchantFrame) end
 function Shop.AHOpen() return shown(_G.AuctionFrame) or shown(_G.AuctionHouseFrame) end
 local function linkId(l) return type(l) == "string" and tonumber(l:match("item:(%d+)")) or nil end
-function Shop.Have(id) return (P().BagCount and P().BagCount(id)) or scall(_G.GetItemCount, id) or 0 end
+-- 12-01 用户截图商人助手「这里身上多少个没有及时计算吗」：GetItemCount 在《无限》客户端有时读不到（同 GI-302）→ 再逐格数一遍背包，取大的；
+--   同一帧复用一次扫描（一个窗口几十次查询只扫一遍），背包一变（BAG_UPDATE_DELAYED）商人 / 拍卖行快捷窗重算一次，见文件末尾
+local bagN, bagT = {}, nil
+local function bagScan(id)
+    local t = GetTime and GetTime() or 0
+    if bagT ~= t then
+        bagT = t
+        for k in pairs(bagN) do bagN[k] = nil end
+        local C = _G.C_Container
+        local nslots, info = C and C.GetContainerNumSlots or _G.GetContainerNumSlots, C and C.GetContainerItemInfo or _G.GetContainerItemInfo
+        for b = 0, tonumber(_G.NUM_BAG_SLOTS) or 4 do
+            for s = 1, tonumber(scall(nslots, b)) or 0 do
+                local a, c, _, _, _, _, link, _, _, iid = scall(info, b, s)
+                local sid, k
+                if type(a) == "table" then sid, k = tonumber(a.itemID), tonumber(a.stackCount)
+                else sid, k = tonumber(iid) or linkId(link), tonumber(c) end
+                if sid then bagN[sid] = (bagN[sid] or 0) + (k or 1) end
+            end
+        end
+    end
+    return bagN[id] or 0
+end
+-- 12-01 用户截图「（搜配方）没看到啊」：配方库第 18 位「图纸物品」是表（{4597}，有的配方几种图纸），原来 tonumber(r[18]) 永远 nil →
+--   单步「搜图纸」、合计行「搜配方」、快捷窗的图纸从来没出过。goods = 商人货单：挑这个商人卖的那张；否则第一张
+function Shop.RecipeItem(r, goods)
+    local v = type(r) == "table" and r[18]
+    if type(v) ~= "table" then return tonumber(v) end
+    for _, id in ipairs(goods and v or {}) do if goods[id] then return id end end
+    return tonumber(v[1])
+end
+function Shop.Have(id)
+    local a = (P().BagCount and P().BagCount(id)) or scall(_G.GetItemCount, id) or 0
+    local b = bagScan(id)
+    return a > b and a or b
+end
 function Shop.Known(sp)
     if not sp then return false end
     return (scall(_G.IsPlayerSpell, sp) or scall(_G.IsSpellKnown, sp)) and true or false
@@ -51,9 +85,13 @@ function Shop.SearchName(id, hint)
     local a = ns.ProfAssist and ns.ProfAssist.ItemName and ns.ProfAssist.ItemName(id)
     if not isNum(a) then return a end
     local C = _G.C_Item
-    if C and C.RequestLoadItemDataByID then pcall(C.RequestLoadItemDataByID, id) end
+    if C and C.RequestLoadItemDataByID then pcall(C.RequestLoadItemDataByID, id); Shop.waitName[id] = true end
     return nil
 end
+Shop.waitName = {}   -- 12-01 请求加载了名字的物品：GET_ITEM_INFO_RECEIVED 回来时只认这些，快捷窗重画一次
+-- 12-01 用户截图快捷窗「图纸 #17062 ×1」：配方图纸的物品名没缓存 → 先用配方库的配方名（秘银冠鳟），名字到了再换成游戏的（食谱：秘银冠鳟）
+local function qhint(e) return e.book or (type(e.recipe) == "table" and ns.L(e.recipe[2], e.recipe[3])) or nil end
+Shop.QHint = qhint
 function Shop.Name(id, hint) return Shop.SearchName(id, hint) or ("#" .. id) end
 -- 商人这一页卖的：{ [物品] = { i, price, stack, avail } }
 function Shop.MerchantGoods()
@@ -80,11 +118,16 @@ end
 function Shop.MerchantPlan(link, part)
     local goods, plan, cost = Shop.MerchantGoods(), {}, 0
     local r = part ~= "mats" and link.recipe or nil
-    local rid = r and tonumber(r[18])
+    local rid = r and Shop.RecipeItem(r, goods)
     if rid and goods[rid] and not Shop.Known(link.spell or r[1]) and Shop.Have(rid) == 0 then
         local g = goods[rid]
         plan[#plan + 1] = { id = rid, n = g.stack, buys = 1, g = g, recipe = true }
         cost = cost + g.price
+    end
+    for _, rr in ipairs(part ~= "mats" and type(link.recipes) == "table" and link.recipes or {}) do
+        local id = Shop.RecipeItem(rr, goods)
+        local g = id and not Shop.Known(rr[1]) and Shop.Have(id) == 0 and goods[id]
+        if g then plan[#plan + 1] = { id = id, n = g.stack, buys = 1, g = g, recipe = true }; cost = cost + g.price end
     end
     for _, mt in ipairs(part ~= "recipe" and link.mats or {}) do
         local id, need = mt[1], mt[2]
@@ -129,7 +172,14 @@ function Shop.AtMerchant(link, row, part)
     local plan, cost = Shop.MerchantPlan(link, part)
     for _, p in ipairs(plan) do if link.book and p.id == link.item then p.hint = link.book end end
     if #plan == 0 then
-        ns.Print(part == "recipe" and ns.L("这个商人没卖这张图纸（或者你已经学会 / 包里有了）", "This vendor doesn't sell this recipe")
+        -- 12-01 用户「如果不是商人的，直接定位配方在哪里买」：这个商人不卖要的配方 → 直接打出处标记 + 聊天框列全部出处
+        local rr = part == "recipe" and Shop.NeedRecipe(link)
+        if rr and ns.ProfPinRecipeSource then
+            ns.Print(ns.L("这个商人不卖这张配方", "This vendor doesn't sell this recipe"))
+            ns.ProfPinRecipeSource(rr)
+            return false
+        end
+        ns.Print(part == "recipe" and ns.L("这里要的配方你已经学会 / 包里有了", "You already know / have this recipe")
             or ns.L("这个商人没卖这一步要的材料（或者背包里已经够了）", "This vendor sells nothing this step still needs"))
         return false
     end
@@ -147,6 +197,25 @@ function Shop.AtMerchant(link, row, part)
     local done = Shop.Buy(plan)
     ns.Print(ns.L("已买：", "Bought: ") .. table.concat(done, ns.L("、", ", ")) .. ns.L("（", " (") .. money(cost) .. ns.L("）", ")"))
     return true
+end
+-- 12-01 用户截图「这一段还要的材料 … 搜材料」→「加个搜配方」：合计行带 link.recipes（这一段路线上的配方，ProfRecipe 行）→
+--   还没学、包里也没有、有图纸物品的配方物品 ID（训练师学的没有图纸，不算）
+function Shop.SegRecipes(link)
+    local out = {}
+    for _, rr in ipairs(type(link) == "table" and link.recipes or {}) do
+        local id = Shop.RecipeItem(rr)
+        if id and not Shop.Known(rr[1]) and Shop.Have(id) == 0 then out[#out + 1] = id end
+    end
+    return out
+end
+-- 这一行还要买的那张配方（ProfRecipe 行）：单步行的 link.recipe（没学、包里没有）/ 合计行 link.recipes 里第一张
+function Shop.NeedRecipe(link)
+    if type(link) ~= "table" then return nil end
+    local r = link.recipe
+    local id = r and Shop.RecipeItem(r)
+    if id and not Shop.Known(link.spell or r[1]) and Shop.Have(id) == 0 then return r end
+    local want = Shop.SegRecipes(link)[1]
+    for _, rr in ipairs(want and link.recipes or {}) do if Shop.RecipeItem(rr) == want then return rr end end
 end
 -- 拍卖行搜一个名字：旧版拍卖行（BrowseName + QueryAuctionItems）/ 新版（AuctionHouseFrame.SearchBar）
 function Shop.AHSearch(name)
@@ -178,8 +247,9 @@ function Shop.AHList(link, part)
     end
     local list = #lack > 0 and lack or {}
     local r = part ~= "mats" and link.recipe or nil
-    local rid = r and tonumber(r[18])
+    local rid = r and Shop.RecipeItem(r)
     if rid and (part == "recipe" or (not Shop.Known(link.spell or r[1]) and Shop.Have(rid) == 0)) then list[#list + 1] = { id = rid, recipe = true } end
+    for _, id in ipairs(part ~= "mats" and Shop.SegRecipes(link) or {}) do list[#list + 1] = { id = id, recipe = true } end
     if #list == 0 then list = all end
     for _, e in ipairs(list) do if link.book and e.id == link.item then e.hint = link.book end end
     return list
@@ -198,7 +268,7 @@ function Shop.AtAH(link, row, part)
         return true
     end
     Shop.AHSearch(name)
-    ns.Print(ns.L("拍卖行搜：", "AH search: ") .. name .. (e.recipe and ns.L("（图纸）", " (recipe)") or (e.miss and e.miss > 0 and string.format(ns.L("（缺 %d）", " (need %d)"), e.miss) or ""))
+    ns.Print(ns.L("拍卖行搜：", "AH search: ") .. name .. (e.recipe and ns.L("（配方）", " (recipe)") or (e.miss and e.miss > 0 and string.format(ns.L("（缺 %d）", " (need %d)"), e.miss) or ""))
         .. (#list > 1 and string.format(ns.L("  · 再点搜下一样（%d/%d）", "  - click again for the next (%d/%d)"), k, #list) or ""))
     return true
 end
@@ -240,7 +310,7 @@ function Shop.Needs()
                     for _, e in ipairs(seg.steps) do
                         if e.rem then
                             local rr = ns.ProfRecipeBySpell and ns.ProfRecipeBySpell(e.st.sp)
-                            local rid = rr and rr[14] ~= 1 and tonumber(rr[18])
+                            local rid = rr and rr[14] ~= 1 and Shop.RecipeItem(rr)
                             if rid and not Shop.Known(e.st.sp) and Shop.Have(rid) == 0 then add({ id = rid, need = 1, recipe = rr, key = key, f = seg.f or seg[1], t = seg.t or seg[2] }) end
                         end
                     end
@@ -293,13 +363,14 @@ function Shop.RangeTag(e)
 end
 local function qrowLabel(r)
     local e = r.e
-    local kind = e.recipe and ns.L("图纸 ", "Recipe ") or e.book and ns.L("教材 ", "Book ") or ""
+    local kind = e.recipe and ns.L("配方 ", "Recipe ") or e.book and ns.L("教材 ", "Book ") or ""
     local have = Shop.Have(e.id)
     local n = r.n or e.need
-    local q = (e.recipe or e.book) and "" or ("  |cffff7070" .. ns.L("缺 ", "need ") .. e.need .. "|r"
-        .. ((r.n and r.n ~= e.need) and ("|cff999999" .. string.format(ns.L("（买 %d）", " (buy %d)"), r.n) .. "|r") or "")
-        .. (have > 0 and ("|cff999999" .. string.format(ns.L(" · 包里 %d", " - have %d"), have) .. "|r") or ""))
-    return "|cffffd100" .. kind .. "|r" .. Shop.Name(e.id, e.book) .. ((e.recipe or e.book) and (" ×" .. n) or "") .. q
+    -- 12-01 用户截图「包里…」被截掉看不到 →「包里 N」挪到「缺」前面
+    local q = (e.recipe or e.book) and "" or ("  " .. (have > 0 and ("|cff999999" .. string.format(ns.L("包里 %d · ", "have %d - "), have) .. "|r") or "")
+        .. "|cffff7070" .. ns.L("缺 ", "need ") .. e.need .. "|r"
+        .. ((r.n and r.n ~= e.need) and ("|cff999999" .. string.format(ns.L("（买 %d）", " (buy %d)"), r.n) .. "|r") or ""))
+    return "|cffffd100" .. kind .. "|r" .. Shop.Name(e.id, qhint(e)) .. ((e.recipe or e.book) and (" ×" .. n) or "") .. q
 end
 -- 11-15 用户截图「图标」：GetItemIcon 在《无限》客户端拿不到 → 问号；C_Item.GetItemIconByID / GetItemInfoInstant 不用等物品缓存
 function Shop.Icon(id)
@@ -433,7 +504,7 @@ function Shop.QuickShow(kind, force)
                     ns.Print(ns.L("已买：", "Bought: ") .. table.concat(done, ns.L("、", ", ")))
                     if C_Timer and C_Timer.After then C_Timer.After(0.6, function() if Shop.QuickVisible("merchant") then Shop.QuickShow("merchant", true) end end) end
                 else
-                    local nm = Shop.SearchName(d.e.id, d.e.book)
+                    local nm = Shop.SearchName(d.e.id, qhint(d.e))
                     if nm then Shop.AHSearch(nm) else ns.Print(ns.L("这件东西的名字游戏还没读到，过一秒再点一次", "Item info is still loading - click again in a second")) end
                 end
             end)
@@ -505,13 +576,13 @@ function Shop.AHTag(id)
 end
 -- 行右边「买 / 搜」按钮的文字：开着商人 = 买，开着拍卖行 = 搜，都没开 = 出处
 function Shop.BtnText(link, part)
-    local what = part == "recipe" and ns.L("图纸", " recipe") or (link and link.book) and ns.L("书", " book") or (part == "mats" and ns.L("材料", " mats")) or ""
+    local what = part == "recipe" and ns.L("配方", " recipe") or (link and link.book) and ns.L("书", " book") or (part == "mats" and ns.L("材料", " mats")) or ""
     if Shop.MerchantOpen() then return ns.L("买", "Buy") .. what end
     if Shop.AHOpen() then return ns.L("搜", "Find") .. what end
-    return part == "recipe" and ns.L("图纸在哪", "Recipe?") or ns.L("在哪买", "Where")
+    return part == "recipe" and ns.L("配方在哪", "Recipe?") or ns.L("在哪买", "Where")
 end
 -- 这一行有没有能单独买 / 搜的图纸（训练师学的不算）
-function Shop.HasRecipe(link) return type(link) == "table" and link.recipe and tonumber(link.recipe[18]) and true or false end
+function Shop.HasRecipe(link) return type(link) == "table" and (link.recipe and Shop.RecipeItem(link.recipe) or #Shop.SegRecipes(link) > 0) and true or false end
 function Shop.TipLine(link)
     if type(link) ~= "table" or not (link.mats or link.recipe) then return nil end
     return ns.L("开着商人窗口点一下：买图纸和商人卖的材料（只补缺的）· 开着拍卖行点一下：搜缺的材料（再点搜下一样）",
@@ -566,6 +637,8 @@ local function getRow(i)
             local link = rawget(row, "link")
             if Shop.Click(link, row, self.part) then return end
             if self.part == "recipe" and link and link.recipe and ns.ProfPinRecipeSource then ns.ProfPinRecipeSource(link.recipe); return end
+            local need = self.part == "recipe" and link and link.recipes and Shop.NeedRecipe(link)
+            if need and ns.ProfPinRecipeSource then ns.ProfPinRecipeSource(need); return end
             if link and link.book and ns.ProfPinBook then ns.ProfPinBook(link); return end
             ns.Print(ns.L("打开商人窗口点这个按钮就买、打开拍卖行就搜", "Open a vendor to buy, or the auction house to search"))
         end)
@@ -581,10 +654,17 @@ local function getRow(i)
     r.buy2 = mk("recipe", -72)
     -- 配方库：点一下 = 出处打地图标记 + 聊天框列全部出处（10-20 GI-22）
     r:SetScript("OnClick", function(self)
+        local oc = rawget(self, "onClick")
+        if oc then oc(self); return end
         local link = rawget(self, "link")
         -- 11-18 任务档（专业助手「先学 大师级 · 任务：蚌肉大餐」）：点了追踪任务 / 标出接任务的人
         if type(link) == "table" and link.quest and ns.ProfPinQuest then ns.ProfPinQuest(link); return end
+        -- 12-01「去哪学」（ProfTrain.lua，HOLD 时不在包里）：训练师 / 卖书 / 接任务的人那一行 → 地图插旗
+        if type(link) == "table" and link.pin and ns.ProfTrainPin then ns.ProfTrainPin(link); return end
         if Shop.Click(link, self) then return end
+        -- 12-03 训练师教的配方行：点一下标最近的专业训练师（ProfTrain.lua，HOLD 时不在包里就没有 trainPin）；营地设施那一行：蓝图出处插旗 / 开副本导航（ProfFocus.lua）
+        if type(link) == "table" and link.trainPin and ns.ProfTrainPin then ns.ProfTrainPin({ pin = link.trainPin }); return end
+        if type(link) == "table" and link.focus and ns.ProfFocusClick then ns.ProfFocusClick(link); return end
         if link and link.recipe and ns.ProfPinRecipeSource then ns.ProfPinRecipeSource(link.recipe) end
         if link and link.book and not link.recipe and ns.ProfPinBook then ns.ProfPinBook(link) end
     end)
@@ -628,7 +708,7 @@ end
 -- 写行的小工具：head 标题行 / item 普通行 / timeRow 带轴的行
 local y, n
 local function reset(r, h)
-    r.tip, r.link = nil, nil
+    r.tip, r.link, r.onClick = nil, nil, nil
     local bb = rawget(r, "buy")
     if bb then bb:Hide(); r.buy2:Hide() end
     local bar = rawget(r, "bar")
@@ -644,7 +724,8 @@ local function head(text)
     r.head:SetText("|cffffd100" .. text .. "|r")
     y = y - 24
 end
-local function item(icon, title, sub, tip, link)
+-- onClick（可选，12-03 采集点位）：整行点击改走这个回调（不给 = 照旧：任务 / 买 / 搜 / 配方出处）
+local function item(icon, title, sub, tip, link, onClick)
     n = n + 1
     local r = getRow(n)
     reset(r, ROW_H)
@@ -653,6 +734,7 @@ local function item(icon, title, sub, tip, link)
     r.t:SetText(title or ""); r.s:SetText(sub or "")
     r.tip = tip or { title or "", sub or "" }
     r.link = link
+    r.onClick = onClick
     -- 带图纸 / 材料 / 教材的行：右边出「买 / 搜 / 在哪买」，标题让出按钮的位置
     local hasMats = type(link) == "table" and link.mats and #link.mats > 0
     local hasRec = Shop.HasRecipe(link)
@@ -960,6 +1042,7 @@ local function renderRoute()
                 ns.L("材料：", "Mats: ") .. table.concat(mats, ns.L("、", ", ")),
                 ns.L("次数是期望值；材料价值按商人价估算，不是拍卖行价格", "Counts are expected values; mat value uses vendor prices, not the auction house") }
             if rr and rr[14] ~= 1 then ns.ProfSourceTip(tip, rr) end
+            if st.nz then tip[#tip + 1] = "|cffffd100" .. ns.L(st.nz, st.ne or st.nz) .. "|r" end   -- 12-03 路线步骤备注（网站 note 的短版）
             item(nil, (here and "|cff33ff99> |r" or "") .. "|cffffd100" .. st.f .. "-" .. st.t .. "|r  |cff" .. col .. ns.L(st.zh, st.en) .. "|r ×" .. st.c .. "|cff888888" .. where .. "|r",
                 (srcTxt ~= "" and (srcTxt:gsub("^%s+", "") .. "  ") or "") .. ns.L("材料：", "Mats: ") .. table.concat(mats, ns.L("、", ", ")),
                 tip, { spell = st.sp, recipe = rr and rr[14] ~= 1 and rr or nil })
@@ -1156,6 +1239,15 @@ local function matName(id)
     return nm and ns.L(nm[1] ~= "" and nm[1] or nm[2], nm[2] ~= "" and nm[2] or nm[1]) or tostring(id)
 end
 
+-- 12-03「所有的在哪里学，都标记上来」：训练师教的配方，副标题写最近的那位专业训练师（ProfTrain.lua，HOLD 时不在包里 → nil，照旧写「训练师」）
+local function trainerFor(r)
+    local tr = ns.ProfTrain
+    if not (tr and tr.RecipeWhere and r[14] == 1) then return nil end
+    local ok, txt, tip, who = pcall(tr.RecipeWhere, routeKey, r[4] or r[5])
+    if ok and type(txt) == "string" and who then return txt, tip, who end
+    return nil
+end
+
 local function renderRecipes()
     local skills = P().Skills()
     pickRouteKey(skills)
@@ -1172,6 +1264,12 @@ local function renderRecipes()
     for _, r in ipairs(ns.ProfRecipes.profs[routeKey] or {}) do if r[13] then nNew = nNew + 1 end end
     head(string.format(ns.L("%s：%d 个配方，其中《无限》新增 %d 个 · 符合筛选 %d 个", "%s: %d recipes, %d new in Forever - %d match"),
         P().Name(routeKey), all, nNew, total))
+    -- 12-03 这一页里要营地设施（铁炉 / 制革架…）的配方：设施怎么弄各一行，点一下蓝图出处插旗 / 开副本导航（ProfFocus.lua，HOLD 时不在包里）
+    if ns.ProfFocus then
+        local sps = {}
+        for _, r in ipairs(list) do sps[#sps + 1] = r[1] end
+        ns.ProfFocus.Rows({ item = item }, sps)
+    end
     for _, r in ipairs(list) do
         local name = ns.L(r[2], r[3])
         local col = QHEX[r[12]] or "ffffff"
@@ -1190,14 +1288,19 @@ local function renderRecipes()
         local use = r[8] > 0 and ((r[8] <= lv and "|cff33ff99" or "|cffc8c8c8") .. string.format(ns.L("使用 %d 级", "use Lv %d"), r[8]) .. "|r") or ""
         local src = SRC_NAME[r[14]]
         if src and r[14] ~= 1 then tags[#tags + 1] = "|cff" .. (SRC_TAG[r[14]] or "c8c8c8") .. ns.L(src[1], src[2]) .. "|r" end
+        local ftag = ns.ProfFocus and ns.ProfFocus.Tag(r[1]) or ""   -- 12-03 要营地设施 / 特殊制作台
+        if ftag ~= "" then tags[#tags + 1] = (ftag:gsub("^%s+", "")) end
         local title = "|cff" .. here .. "[" .. learn .. "]|r |cff" .. col .. name .. "|r  " .. table.concat(tags, " ")
         local matTxt = ns.L("材料：", "Mats: ") .. table.concat(mats, ns.L("、", ", "))
         local colors = string.format(ns.L("黄 %d · 灰 %d", "yellow %d, grey %d"), r[5], r[6]) .. (use ~= "" and ("  " .. use) or "")
         -- 10-20 GI-22：副标题先写出处（玩家最想知道去哪儿弄图纸），材料放后面，全文在鼠标提示里
-        local sub = shortSource(r) .. "  " .. matTxt
+        local ttxt, ttip, twho = trainerFor(r)
+        local sub = (ttxt and ("|cffc8c8c8" .. ns.L("训练师 ", "Trainer ") .. ttxt .. "|r") or shortSource(r)) .. "  " .. matTxt
         local tip = { name, learn .. (src and ("（" .. ns.L(src[1], src[2]) .. "）") or ""), colors, matTxt,
             r[13] and ns.L("《无限》新增：经典旧世没有这个配方", "New in Forever: not in Classic") or nil }
         ns.ProfSourceTip(tip, r)
+        if ttip then for i = 2, #ttip do tip[#tip + 1] = ttip[i] end end
+        if ns.ProfFocus then ns.ProfFocus.Tip(tip, r[1]) end
         -- 11-10 GI-218：每种材料写一句从哪来（ReagentSrc.lua，HOLD 期间没有就跳过）
         if ns.ReagentSrcTip and ns.ReagentSrcTip.Enabled() then
             local head
@@ -1214,7 +1317,7 @@ local function renderRecipes()
             local ok, v = pcall(C_Item.GetItemIconByID, r[7])
             if ok then ic = v end
         end
-        item(ic or icon(routeKey), title, sub, tip, { item = r[7], spell = r[1], recipe = r })
+        item(ic or icon(routeKey), title, sub, tip, { item = r[7], spell = r[1], recipe = r, trainPin = twho })
     end
     if total > #list then
         item(nil, string.format(ns.L("还有 %d 个没列出来：用上面的技能段 / 部位 / 搜索缩小范围", "%d more: narrow down with the filters above"), total - #list), "")
@@ -1286,7 +1389,7 @@ local function renderCamp()
 end
 
 -- ---------- 页面 ----------
-local TOP = { pick = -98, time = -74, route = -124, recipes = -124, camp = -74 }   -- 11-09 GI-204 冲级路线多一排采集按钮
+local TOP = { pick = -98, time = -74, route = -124, recipes = -124, camp = -74, train = -124 }   -- 12-01 train =「去哪学」（ProfTrain.lua）   -- 11-09 GI-204 冲级路线多一排采集按钮
 local function refresh()
     if not page or not D() then return end
     -- ⛔ P().Skills() 返回两个值，直接塞进 next() 会把第二个当成 key 报错（10-18 整页空白、按钮全叠在一起）
@@ -1300,9 +1403,10 @@ local function refresh()
     end
     for k, b in pairs(page.tabBtns) do markSel(b, k == tab) end
     page.pickBtn:SetShown(tab == "pick"); page.unpickBtn:SetShown(tab == "pick" and P().Planned() ~= nil)
-    local rk = tab == "route" or tab == "recipes"
-    if rk then pickRouteKey(P().Skills(), tab == "route") end
-    for k, b in pairs(page.routeBtns) do b:SetShown(rk and not (IS_GATHER[k] and tab ~= "route")); markSel(b, k == routeKey) end
+    -- 12-01「去哪学」子页（ProfTrain.lua）和冲级路线一样两排专业按钮（采集 / 钓鱼也要）
+    local rk = tab == "route" or tab == "recipes" or tab == "train"
+    if rk then pickRouteKey(P().Skills(), tab == "route" or tab == "train") end
+    for k, b in pairs(page.routeBtns) do b:SetShown(rk and not (IS_GATHER[k] and tab ~= "route" and tab ~= "train")); markSel(b, k == routeKey) end
     if tab == "recipes" and IS_GATHER[routeKey] then routeKey = nil; pickRouteKey(P().Skills(), false); for k, b in pairs(page.routeBtns) do markSel(b, k == routeKey) end end
     for i, b in ipairs(page.rangeBtns) do b:SetShown(tab == "recipes"); markSel(b, i - 1 == flt.range) end
     page.slotBtn:SetShown(tab == "recipes"); page.slotBtn:SetText(SLOTS[flt.slot][1])
@@ -1326,7 +1430,9 @@ local function refresh()
     for _, r in ipairs(page.rows) do r:Hide() end
     y, n = -2, 0
     if tab == "pick" then renderPick() elseif tab == "time" then renderTime() elseif tab == "route" then renderRoute()
-    elseif tab == "recipes" then renderRecipes() else renderCamp() end
+    elseif tab == "recipes" then renderRecipes()
+    elseif tab == "train" and ns.ProfTrainRender and ns.ProfTrainRender(routeKey) then -- 12-01「去哪学」
+    else renderCamp() end
     page.child:SetHeight(-y + 4)
     if page.sf.UpdateScrollChildRect then page.sf:UpdateScrollChildRect() end
     if page.sf.SetVerticalScroll then page.sf:SetVerticalScroll(math.max(0, math.min(keep, (-y + 4) - sfH))) end
@@ -1351,10 +1457,13 @@ local function build(p)
     -- 11-14 用户「专业快速冲级整理的更加容易找到」：「冲级路线 / 专业助手」挪到第一个、按钮加宽，左边多一个路线地图小图标 + 悬停说明
     --   （不管选没选中都比别的显眼；按钮文字本身不加颜色码，别处 / 测试按 text 认这个按钮）；
     --   其余四个照原顺序排在后面、各窄 6（5 个总宽 132 + 4 × 106 + 间距 = 572，仍在 616 内容区里）。子页一个没删
-    for _, t in ipairs({ { "route", ns.ProfAssist and ns.L("专业助手", "Assistant") or ns.L("冲级路线", "Route"), 132, true },
+    -- 12-01「去哪学」（ProfTrain.lua，HOLD 时不在包里）：在的话多一个子页，其余四个各窄到 88（132 + 5 × 88 + 间距 = 592，仍在 616 内）
+    local tabs = { { "route", ns.ProfAssist and ns.L("专业助手", "Assistant") or ns.L("冲级路线", "Route"), 132, true },
         { "pick", ns.L("选专业", "Choose") }, { "time", ns.L("我的时刻表", "Timeline") },
-        { "recipes", ns.L("配方库", "Recipes") }, { "camp", ns.L("营地与传承", "Camp & Legacy") } }) do
-        local w = t[3] or 106
+        { "recipes", ns.L("配方库", "Recipes") }, { "camp", ns.L("营地与传承", "Camp & Legacy") } }
+    if ns.ProfTrain then table.insert(tabs, 2, { "train", ns.L("去哪学", "Trainers") }) end
+    for _, t in ipairs(tabs) do
+        local w = t[3] or (ns.ProfTrain and 88 or 106)
         local b = pbtn(p, t[2], w, 22, function() tab = t[1]; refresh() end)
         b:SetPoint("TOPLEFT", x, -42); x = x + w + 4
         if t[4] then
@@ -1474,6 +1583,44 @@ do
         if page and page.IsVisible and page:IsVisible() and C_Timer and C_Timer.After then
             C_Timer.After(0.2, function() if page:IsVisible() then pcall(refresh) end end)
         end
+    end)
+end
+-- 12-01「身上多少个没有及时计算」：原来只在开商人 / 拍卖行那一下算一次（自己点「买」0.6 秒后再算一次）→ 暴雪窗口右键买、邮箱 / 银行拿出来都不更新。
+--   背包一变（BAG_UPDATE_DELAYED，0.3 秒合并一次）且快捷窗开着 → 重算；买齐了自己收起
+-- 12-01 用户截图「我都75了为啥还没跟进这里的购物清单？」（拍卖行小窗还列急救 1-75）：《无限》客户端读不到技能列表，技能只在开专业窗口时记一次缓存
+--   → 冲到 75 没开专业窗口 = 小窗一直按旧技能算。系统消息「你的急救技能提高到了75。」（ERR_SKILL_UP_SI）直接写进同一份缓存，再重算小窗
+local function skillUp(msg)
+    local fmt, P = _G.ERR_SKILL_UP_SI, ns.Prof
+    if type(msg) ~= "string" or type(fmt) ~= "string" or (ns.Secret and ns.Secret(msg)) or not (P and P.KeyOf and ns._CharKey and ns.db) then return end
+    local pat = "^" .. fmt:gsub("[%(%)%.%+%-%*%?%[%]%^%$]", "%%%0"):gsub("%%s", "(.-)"):gsub("%%d", "(%%d+)") .. "$"
+    local name, r = msg:match(pat)
+    local key = name and P.KeyOf(name)
+    r = tonumber(r)
+    if not (key and r) then return end
+    local s = ns.db.prof; if not (s and s.chars) then return end
+    local c = s.chars[ns._CharKey()]; if not c then return end
+    c.window = c.window or {}
+    local old = c.window[key] or (c.skills and c.skills[key]) or {}
+    c.window[key] = { r = r, m = old.m or 0, at = time and time() or 0 }
+    if c.skills and c.skills[key] then c.skills[key].r = r end
+end
+Shop._SkillUp = skillUp
+do
+    local bev, pend = CreateFrame("Frame"), false
+    for _, e in ipairs({ "BAG_UPDATE_DELAYED", "CHAT_MSG_SKILL", "SKILL_LINES_CHANGED", "TRADE_SKILL_LIST_UPDATE", "GET_ITEM_INFO_RECEIVED" }) do pcall(bev.RegisterEvent, bev, e) end
+    bev:SetScript("OnEvent", function(_, e, msg)
+        if e == "CHAT_MSG_SKILL" then pcall(skillUp, msg) end
+        if e == "GET_ITEM_INFO_RECEIVED" then   -- 拍卖行翻页也会一直来：只认快捷窗在等名字的
+            if not Shop.waitName[msg] then return end
+            Shop.waitName[msg] = nil
+        end
+        if pend or not (C_Timer and C_Timer.After) then return end
+        pend = true
+        C_Timer.After(0.3, function()
+            pend = false
+            local kind = Shop.MerchantOpen() and "merchant" or Shop.AHOpen() and "ah" or nil
+            if kind and Shop.QuickVisible(kind) then pcall(Shop.QuickShow, kind) end
+        end)
     end)
 end
 function ns.ProfOpenTab(t)

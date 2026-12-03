@@ -129,7 +129,6 @@ if addonThere() and ns.RegisterPage then
         { key = "gear", order = 1.95, title = ns.L("推荐装备", "Gear picks"), tabTitle = ns.L("推荐装备", "Gear picks"), icon = "Interface\\Icons\\INV_Chest_Plate03" },
         { key = "loot", order = 2, title = ns.L("掉落 · 心愿单", "Loot"), tabTitle = ns.L("掉落", "Loot") },
         { key = "tier", order = 3, title = ns.L("T1 套装", "Tier 1") },
-        { key = "ach", order = 3.2, title = ns.L("成就 · 传承", "Achievements"), tabTitle = ns.L("成就", "Achieve"), icon = "Interface\\Icons\\Achievement_Zone_Ashenvale_01" },
     }
     for _, p in ipairs(list) do
         p.lazy = "plan"

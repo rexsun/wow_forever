@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever rogue-only tools (poison reminder: main / off-hand poison missing or running out, low poison stock). Loads only on rogues
 ## Notes-zhCN: GearInsight 无限版的盗贼专属功能（毒药提醒：主手 / 副手没上毒、快没了、背包毒药不够）：只有盗贼角色才加载
 ## Author: GearInsight
-## Version: 1.6.3
+## Version: 1.9.0
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\Ability_Rogue_DualWeild

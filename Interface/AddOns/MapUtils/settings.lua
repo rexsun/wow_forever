@@ -936,9 +936,9 @@ local function AddPinEnabled(key, refresh, label, added, icon)
 	end, label or "LID_WORLDMAPPINS", added, icon)
 end
 
-local function AddPinSize(key, refresh)
+local function AddPinSize(key, refresh, added)
 	local pv = MapUtils.PinVisibility
-	local slider = AddSlider(key .. "_SIZE", MapUtils:GetPinSizeDefault(key), pv.sizeMin, pv.sizeMax, pv.sizeStep, refresh, "LID_PINSIZE", "2026-11-13", true)
+	local slider = AddSlider(key .. "_SIZE", MapUtils:GetPinSizeDefault(key), pv.sizeMin, pv.sizeMax, pv.sizeStep, refresh, "LID_PINSIZE", added or "2026-11-13", true)
 	Requires(slider, key .. "_ENABLED")
 
 	return slider
@@ -1546,6 +1546,40 @@ function MapUtils:InitSetting()
 
 		if MapUtils.RefreshQuestTurnIns then AddPinCategory("QUESTTURNINWORLDMAPPINS", function() MapUtils:RefreshQuestTurnIns() end, "LID_QUESTTURNINWORLDMAPPINS", "2026-10-07", "Interface\\GossipFrame\\ActiveQuestIcon") end
 		if MapUtils.HasQuestItemTooltip then AddTooltip(AddCheckbox("QUESTITEMTOOLTIP", true, nil, nil, "2026-11-24"), "LID_QUESTITEMTOOLTIP", "LID_QUESTITEMTOOLTIPDESC") end
+		if MapUtils.RefreshQuestNameplates then
+			local function RefreshNameplates()
+				MapUtils:RefreshQuestNameplates()
+			end
+
+			local owner = MapUtils:GetQuestNameplatesOwner()
+			local function RequiresNameplates(control)
+				return maset:AddDependency(control, function() return owner == nil and type(MAUTTAB) == "table" and MAUTTAB["QUESTNAMEPLATES"] == true end)
+			end
+
+			local nameplateLabel = nil
+			if owner then nameplateLabel = MapUtils:Trans("LID_QUESTNAMEPLATES") .. " |cffff8000(" .. MapUtils:Trans("LID_HANDLEDBYADDON", nil, owner) .. ")|r" end
+			local nameplates = AddCheckbox("QUESTNAMEPLATES", true, RefreshNameplates, nameplateLabel, "2026-12-03", "Interface\\Cursor\\Attack")
+			AddTooltip(nameplates, "LID_QUESTNAMEPLATES", "LID_QUESTNAMEPLATESDESC")
+			if owner then maset:AddDependency(nameplates, function() return false end, 0) end
+			RequiresNameplates(
+				AddDropdown(
+					"QUESTNAMEPLATEANCHOR",
+					"LEFT",
+					{
+						{["value"] = "LEFT", ["label"] = MapUtils:Trans("LID_QUESTNAMEPLATELEFT")},
+						{["value"] = "RIGHT", ["label"] = MapUtils:Trans("LID_QUESTNAMEPLATERIGHT")},
+						{["value"] = "TOP", ["label"] = MapUtils:Trans("LID_QUESTNAMEPLATETOP")}
+					},
+					RefreshNameplates,
+					nil,
+					"2026-12-03"
+				)
+			)
+
+			RequiresNameplates(AddSlider("QUESTNAMEPLATEX", -25, -60, 60, 1, RefreshNameplates, nil, "2026-12-03"))
+			RequiresNameplates(AddSlider("QUESTNAMEPLATEY", 0, -40, 40, 1, RefreshNameplates, nil, "2026-12-03"))
+			RequiresNameplates(AddSlider("QUESTNAMEPLATESIZE", 18, 8, 40, 1, RefreshNameplates, nil, "2026-12-03"))
+		end
 	end
 
 	AddCategory("NAVIGATION", 1, nil, ADDED_0928, "LID_MODNAVIGATIONDESC", MakeModuleToggle("NAVIGATION"))
@@ -1611,12 +1645,16 @@ function MapUtils:InitSetting()
 	AddCategory("SOCIAL", 1, nil, ADDED_1202, "LID_MODSOCIALDESC", MakeModuleToggle("SOCIAL"))
 	if MapUtils.RefreshPartyMembers then
 		AddCategory("SOCIALPARTY", 2, "LID_PARTYWIDGET", "2026-11-28")
-		AddTooltip(AddPinEnabled("PARTYMEMBERPINS", function() MapUtils:RefreshPartyMembers() end, "LID_PARTYMEMBERPINS", "2026-11-28"), "LID_PARTYMEMBERPINS", "LID_PARTYMEMBERPINSDESC")
+		local refreshParty = function() MapUtils:RefreshPartyMembers() end
+		AddTooltip(AddPinEnabled("PARTYMEMBERPINS", refreshParty, "LID_PARTYMEMBERPINS", "2026-11-28"), "LID_PARTYMEMBERPINS", "LID_PARTYMEMBERPINSDESC")
+		AddPinSize("PARTYMEMBERPINS", refreshParty, ADDED_1202)
 	end
 	if MapUtils.RefreshGuildMembers then
 		AddCategory("SOCIALGUILD", 2, "LID_GUILDMEMBERS", "2026-10-29")
-		local guildPins = AddPinEnabled("GUILDMEMBERPINS", function() MapUtils:RefreshGuildMembers() end, "LID_GUILDMEMBERPINS", "2026-10-29")
+		local refreshGuild = function() MapUtils:RefreshGuildMembers() end
+		local guildPins = AddPinEnabled("GUILDMEMBERPINS", refreshGuild, "LID_GUILDMEMBERPINS", "2026-10-29")
 		AddTooltip(guildPins, "LID_GUILDMEMBERPINS", "LID_GUILDMEMBERPINSDESC")
+		AddPinSize("GUILDMEMBERPINS", refreshGuild, ADDED_1202)
 		for _, key in ipairs({"GUILDMEMBERLEVEL", "GUILDMEMBERNAME", "GUILDMEMBERSHARE", "GUILDMEMBERZONES"}) do
 			local default = key == "GUILDMEMBERSHARE" or key == "GUILDMEMBERZONES"
 			local control = AddCheckbox(key, default, function()
@@ -1632,6 +1670,7 @@ function MapUtils:InitSetting()
 		AddCategory("SOCIALFRIENDS", 2, "LID_FRIENDMEMBERS", "2026-11-18")
 		local refreshFriends = function() MapUtils:RefreshFriendMembers() end
 		AddTooltip(AddPinEnabled("FRIENDMEMBERPINS", refreshFriends, "LID_FRIENDMEMBERPINS", "2026-11-18"), "LID_FRIENDMEMBERPINS", "LID_FRIENDMEMBERPINSDESC")
+		AddPinSize("FRIENDMEMBERPINS", refreshFriends, ADDED_1202)
 		AddTooltip(AddCheckbox("FRIENDMEMBERSHARE", true, refreshFriends, nil, "2026-11-18"), "LID_FRIENDMEMBERSHARE", "LID_FRIENDMEMBERSHAREDESC")
 	end
 	if MapUtils.RefreshCustomMarkers then

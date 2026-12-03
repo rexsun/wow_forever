@@ -1,0 +1,18 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Gathering nodes
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 采集点位
+## Notes: GearInsight Forever: marks the recommended ore / herb spawn points (Classic data) on the world map from the profession assistant. Loads only when you click a zone row and confirm
+## Notes-zhCN: GearInsight 无限版专业助手的采集点位：在世界地图上标出推荐地图里矿 / 草的经典刷新点；点推荐地图行并确认后才加载
+## Author: GearInsight
+## Version: 1.9.0
+## Dependencies: GearInsight_Forever
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\trade_mining
+
+# 12-03 采集点位（用户「采矿 / 草药学每一段推荐地图点击后在世界地图上标出点位」「单独模块，按需加载，点了弹窗问一下再加载，超过2天不用就先不加载了」）：
+#   入口在 _Prof 的 PageProfAssist.lua（推荐地图行可点：2 天内用过直接 LoadAddOn，否则先弹框问「加载并标出 / 取消」）；⛔ 登录不加载
+#   数据 GatherPinsData.lua 由 scripts/gi_forever_gather_pins.py 生成（vmangos 经典刷新点 ×《无限》DB2 外框换算）
+#   不在 MERGED / LAZY / MANIFEST_KEYS（合并包里也是独立文件夹，按需加载）；整个子插件 HOLD（_hold.txt）：发版不出这个文件夹（gi_forever_pack.WHOLE_HOLD_OK）
+#   ⛔ 这里的文件都晚于主插件 / _Prof 加载：文件头一律 ns = _G.GearInsightForever or ns
+GatherPinsData.lua
+GatherPins.lua

@@ -246,8 +246,7 @@ F({ key = "lvltalent", cat = "up", zh = "升级天赋提示", en = "Level-up tal
         if v then d.ui.lvlTalent = nil else d.ui.lvlTalent = false end
     end,
     dzh = "升级时弹框提示这一级点什么天赋，点「去点」打开天赋面板", den = "On level-up, shows which talent to take and opens the talent panel" })
-F({ key = "ach", cat = "up", zh = "成就 · 传承", en = "Achievements", pageFeat = true, page = "ach", def = true,
-    dzh = "传承进度和还差哪些成就", den = "Heritage progress and the achievements you still need" })
+-- 12-03 用户截图「这个好像没用了，删了吧」：升级 →「成就 · 传承」页删掉（PageAch.lua 去掉；ns.Data.achievements 数据留着，网站 / 小程序同一份）
 
 -- ---------- 副本 ----------
 F({ key = "loot", cat = "dungeon", zh = "掉落 · 心愿单", en = "Loot & wishlist", pageFeat = true, page = "loot", def = true,

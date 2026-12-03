@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever: adds Group Finder dungeon groups to the Find group list (loaded when you open Find group)
 ## Notes-zhCN: GearInsight 无限版：副本组队「求组」列表并进集合石里的地下城队伍；点开求组页才加载
 ## Author: GearInsight
-## Version: 1.6.3
+## Version: 1.9.0
 ## Dependencies: GearInsight_Forever, GearInsight_Forever_GroupUI
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\INV_Misc_GroupNeedMore

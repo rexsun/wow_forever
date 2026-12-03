@@ -387,7 +387,7 @@ local GROUPS = ns.LateL({   -- 11-09 GI-202：手动切语言后跟着换
     -- 11-14 用户「专业专门拿出来」「专业快速冲级整理的更加容易找到」：prof 移出 grp_up，成了左栏独立一级（页 order = 1.15，
     --   排在「升级」1.1 之后、「装备」1.2 之前；不属于任何大类的页按自己的 order 和大类混排，见 navEntries）。页 key 没改，
     --   ns.ToggleMain("prof") / /gi prof / 存档 ui.page = "prof" 照旧能开；老存档 ui.grpLast.grp_up = "prof" 时点「升级」落回组内第一页（见下面 OnClick）
-    { key = "grp_up", order = 1.1, title = ns.L("升级", "Leveling"), icon = "Interface\\Icons\\Ability_Hunter_Pathfinding", members = { "plan", "xp", "ach" } },
+    { key = "grp_up", order = 1.1, title = ns.L("升级", "Leveling"), icon = "Interface\\Icons\\Ability_Hunter_Pathfinding", members = { "plan", "xp" } },   -- 12-03 「成就 · 传承」页删了
     -- 11-17 界面重构第 6 期（docs/forever-ui-refactor-p6-design.md 第 3 节「按我要干什么分类」）：左栏一级改成 升级 · 副本 · 装备 · 职业 · 专业 · 背包 · 资讯 · 设置。
     --   页 key / 页面本身一个没改，只改分组：掉落·心愿单 → 副本；清背包 → 背包（原来在装备里）；专业 → 专业（原来是不进大类的独立一格）；社交（公会 / 组队 / 位面）仍是右侧页签，不在左栏。
     --   只有一页的组（副本 / 专业 / 背包）就是单独一格（见 navEntries：点了直接开那一页，不展开小按钮）；icon 不写 = 用那一页自己的图标

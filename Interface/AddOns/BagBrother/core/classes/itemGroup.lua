@@ -43,9 +43,9 @@ function Items:RegisterEvents()
 	self:RegisterFrameSignal('OWNER_CHANGED', 'OnShow')
 	self:RegisterFrameSignal('FILTERS_CHANGED', 'Layout')
 	self:RegisterFrameSignal('FOCUS_BAG', 'ForAll', 'UpdateFocus')
-	self:RegisterSignal('SEARCH_CHANGED', 'ForAll', 'UpdateSearch')
+	self:RegisterFrameSignal('EDIT_TOGGLED', 'ForAll', 'UpdateEdit')
 	self:RegisterSignal('SEARCH_TOGGLED', 'ForAll', 'UpdateSearch')
-	self:RegisterSignal('LOCKING_TOGGLED', 'ForAll', 'UpdateIgnored')
+	self:RegisterSignal('SEARCH_CHANGED', 'ForAll', 'UpdateSearch')
 	self:RegisterEvent('GET_ITEM_INFO_RECEIVED')
 	self:RegisterSignal('FLASH_ITEM')
 
@@ -95,8 +95,9 @@ function Items:Layout()
 
 	-- Group slots
 	local profile = self:GetProfile()
-	local reverseBags, reverseSlots, bagBreak = profile.reverseBags, profile.reverseSlots, profile.bagBreak
-	local breaks, group = {0}, 0
+	local reverseBags, reverseSlots = profile.reverseBags, profile.reverseSlots
+	local breaks = Mixin({}, profile.breaks)
+	local group = 0
 
 	for k = reverseBags and #self.bags or 1, reverseBags and 1 or #self.bags, reverseBags and -1 or 1 do
 		local proxy = self.bags[k]
@@ -107,7 +108,7 @@ function Items:Layout()
 			local family = self:GetBagFamily(bag)
 			local slots = self.byBag[bag]
 
-			if (bagBreak > 1 or bagBreak > 0 and family ~= group and family * group <= 0) and #self.buttons > breaks[#breaks] then
+			if self:ShouldBagBreak(family, group) and #self.buttons > breaks[#breaks] then
 				tinsert(breaks, #self.buttons)
 			end
 
@@ -144,6 +145,7 @@ function Items:Layout()
 
 		button:SetPoint('TOPLEFT', self, 'TOPLEFT', size * (transposed and y or x), -size * (transposed and x or y))
 		button:SetScale(scale)
+		button.index = i
 
 		x = x + 1
 	end
@@ -174,3 +176,5 @@ function Items:IsDynamic()
 		end
 	end
 end
+
+function Items:ShouldBagBreak() end

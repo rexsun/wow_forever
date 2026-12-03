@@ -113,11 +113,13 @@ end
 QF.ItemName = itemName
 
 local GREY, GOLD, WARN, GREEN = "|cff9d9d9d", "|cffffd100", "|cffff8040", "|cff33ff99"
+-- 12-01 共建看板 GI-394「繁體客戶端『去哪刷』顯示簡體」：数据里的中文（怪 / 采集物 / 地区 / 商人名、条件）不经过 ns.L → 显示前过 ns.TD（繁体模式才转）
+local function TD(s) return (ns.TD and type(s) == "string") and ns.TD(s) or s end
 
 -- 提示行：{ 文字, … }（不含标题）
 function QF.Lines(r)
     local t = {}
-    if r.cond then t[#t + 1] = WARN .. "! " .. r.cond .. "|r" end
+    if r.cond then t[#t + 1] = WARN .. "! " .. TD(r.cond) .. "|r" end
     if #r.npc > 0 then
         local names = {}
         for _, id in ipairs(r.npc) do
@@ -126,7 +128,7 @@ function QF.Lines(r)
                 local p, x = r.rate[id], {}
                 if n.lvl then x[#x + 1] = n.lvl .. L(" 级", "") end
                 if p then x[#x + 1] = (p > 0 and p .. "%") or "<1%" end
-                names[#names + 1] = n.name .. (#x > 0 and (GREY .. "（" .. table.concat(x, "，") .. "）|r") or "")
+                names[#names + 1] = TD(n.name) .. (#x > 0 and (GREY .. "（" .. table.concat(x, "，") .. "）|r") or "")
             end
         end
         local more = r.nTot > #names and fmt(L(" 等共 %d 种", " (%d kinds)"), r.nTot) or ""
@@ -134,14 +136,14 @@ function QF.Lines(r)
     end
     if #r.obj > 0 then
         local names = {}
-        for _, id in ipairs(r.obj) do names[#names + 1] = QF.ObjName(id) or ("#" .. id) end
+        for _, id in ipairs(r.obj) do names[#names + 1] = TD(QF.ObjName(id)) or ("#" .. id) end
         local more = r.oTot > #names and fmt(L(" 等共 %d 种", " (%d kinds)"), r.oTot) or ""
         t[#t + 1] = GOLD .. L("采集 / 拾取：", "Gather: ") .. "|r" .. table.concat(names, "、") .. more
     end
     if #r.maps > 0 then
         local z = {}
         for _, m in ipairs(r.maps) do
-            local nm = QF.MapName(m.key) or m.key
+            local nm = TD(QF.MapName(m.key) or m.key)
             if m.ui then z[#z + 1] = nm .. GREY .. fmt(L("（%d 处）", " (%d)"), #m.pts) .. "|r"
             else z[#z + 1] = nm .. GREY .. L("（地下城，没有坐标）", " (dungeon)") .. "|r" end
         end
@@ -150,8 +152,8 @@ function QF.Lines(r)
     local vs = vendors(r)
     for i = 1, math.min(2, #vs) do
         local v = vs[i]
-        local where = v.ui and fmt("%s %.0f, %.0f", QF.MapName(v.ui) or "", v.x, v.y) or (v.akey and QF.MapName(v.akey)) or ""
-        t[#t + 1] = GOLD .. L("商人：", "Vendor: ") .. "|r" .. v.name .. (where ~= "" and (GREY .. "（" .. where .. "）|r") or "")
+        local where = TD(v.ui and fmt("%s %.0f, %.0f", QF.MapName(v.ui) or "", v.x, v.y) or (v.akey and QF.MapName(v.akey)) or "")
+        t[#t + 1] = GOLD .. L("商人：", "Vendor: ") .. "|r" .. TD(v.name) .. (where ~= "" and (GREY .. "（" .. where .. "）|r") or "")
     end
     if QF.Target(r) then
         t[#t + 1] = GREY .. L("点击：在地图上标出刷新最密的几处（装了 TomTom 每处都打点）", "Click: mark the densest spots on the map") .. "|r"
@@ -235,7 +237,7 @@ local function btnEnter(b)
     GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
     GameTooltip:SetText(GREEN .. L("GearInsight · 去哪刷", "GearInsight · Where to farm") .. "|r")
     for i, iid in ipairs(BI[b]) do
-        GameTooltip:AddLine((i == (BX[b] or 0) % #BI[b] + 1 and "▶ " or "") .. itemName(iid), 1, 0.82, 0)
+        GameTooltip:AddLine((i == (BX[b] or 0) % #BI[b] + 1 and "> " or "") .. itemName(iid), 1, 0.82, 0)   -- 12-01 GI-394 截图：原来的实心三角符号（U+25B6）繁体客户端字体里没有，显示成方框
         for _, s in ipairs(QF.Lines(QF.Get(iid))) do GameTooltip:AddLine("  " .. s, 1, 1, 1, true) end
     end
     if #BI[b] > 1 then GameTooltip:AddLine(GREY .. L("点一下标下一件", "Click again for the next item") .. "|r") end

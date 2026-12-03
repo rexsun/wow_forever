@@ -22,14 +22,18 @@ local BULLET = { { 2516, 1, 10, 200 }, { 2519, 10, 50, 200 }, { 3033, 25, 300, 2
 local BANDAGE = { 1251, 2581, 3530, 3531, 6450, 6451, 8544, 8545, 14529 }
 local HPOT = { { 118, 1 }, { 858, 3 }, { 929, 12 }, { 1710, 21 }, { 3928, 35 } }
 local MPOT = { { 2455, 5 }, { 3385, 14 }, { 3827, 22 }, { 6149, 31 } }
--- 施法材料：{ 物品, 至少带几个, 商人价, { 用到它的技能（学会任意一个才查）} }；灵魂碎片买不到（吸取灵魂杀怪）
+-- 施法材料：{ 物品, 至少带几个, 商人价, { 用到它的技能（学会任意一个才查）}, 组? }；灵魂碎片买不到（吸取灵魂杀怪）
+-- 12-02 用户「小德的施法材料跟等级不匹配，升到下一个材料的等级了还提示上一个等级的」：同一技能各级用不同材料（复生 5 级 5 种种子、
+--   野性赐福 1 级野生浆果 / 2 级野生棘根草、耐力祷言 1 级圣洁蜡烛 / 2 级神圣蜡烛）→ 同组从低到高排，学会了更高一级的就只查那一级的材料
 local REAGENT = {
-    MAGE = { { 17031, 5, 1000, { 3561, 3562, 3563, 3565, 3566, 3567 } }, { 17056, 5, 30, { 130 } }, { 17032, 2, 2000, { 10059, 11416, 11417, 11418, 11419, 11420 } }, { 17020, 10, 1000, { 23028 } } },
-    PRIEST = { { 17028, 10, 700, { 21562 } }, { 17029, 10, 1000, { 21564 } } },
-    ROGUE = { { 5140, 5, 25, { 1856, 1857 } }, { 5530, 5, 500, { 2094 } } },
-    SHAMAN = { { 17030, 1, 2000, { 20608 } } },
-    PALADIN = { { 17033, 1, 2000, { 19752 } }, { 21177, 20, 3000, { 25782, 25894, 25898, 25890, 25895, 25899 } } },
-    DRUID = { { 17034, 1, 200, { 20484 } }, { 17026, 5, 1000, { 21849, 21850 } } },
+    MAGE = { { 17031, 5, 1000, { 3561, 3562, 3563, 3565, 3566, 3567 } }, { 17056, 5, 30, 130 }, { 17032, 2, 2000, { 10059, 11416, 11417, 11418, 11419, 11420 } }, { 17020, 10, 1000, 23028 } },
+    PRIEST = { { 17028, 10, 700, 21562, "pof" }, { 17029, 10, 1000, 21564, "pof" } },
+    ROGUE = { { 5140, 5, 25, { 1856, 1857 } }, { 5530, 5, 500, 2094 } },
+    SHAMAN = { { 17030, 1, 2000, 20608 } },
+    PALADIN = { { 17033, 1, 2000, 19752 }, { 21177, 20, 3000, { 25782, 25894, 25898, 25890, 25895, 25899 } } },
+    DRUID = { { 17034, 1, 200, 20484, "reb" }, { 17035, 1, 400, 20739, "reb" }, { 17036, 1, 800, 20742, "reb" },
+        { 17037, 1, 1400, 20747, "reb" }, { 17038, 1, 2000, 20748, "reb" },
+        { 17021, 5, 700, 21849, "gotw" }, { 17026, 5, 1000, 21850, "gotw" } },
     WARLOCK = { { 6265, 3, 0, { 697, 6201, 693, 712 } } },
 }
 local NAMES = {
@@ -45,7 +49,8 @@ local NAMES = {
     [17031] = { "传送符文", "Rune of Teleportation" }, [17032] = { "传送门符文", "Rune of Portals" }, [17056] = { "轻羽毛", "Light Feather" }, [17020] = { "魔粉", "Arcane Powder" },
     [17028] = { "圣洁蜡烛", "Holy Candle" }, [17029] = { "神圣蜡烛", "Sacred Candle" }, [5140] = { "闪光粉", "Flash Powder" }, [5530] = { "致盲粉", "Blinding Powder" },
     [17030] = { "十字章", "Ankh" }, [17033] = { "神圣符印", "Symbol of Divinity" }, [21177] = { "王者印记", "Symbol of Kings" }, [17034] = { "枫树种子", "Maple Seed" },
-    [17026] = { "野生棘根草", "Wild Thornroot" }, [6265] = { "灵魂碎片", "Soul Shard" }, [4470] = { "普通木柴", "Simple Wood" }, [4471] = { "燧石和火绒", "Flint and Tinder" },
+    [17026] = { "野生棘根草", "Wild Thornroot" }, [17021] = { "野生浆果", "Wild Berries" }, [17035] = { "荆棘种子", "Stranglethorn Seed" },
+    [17036] = { "灰木种子", "Ashwood Seed" }, [17037] = { "角树种子", "Hornbeam Seed" }, [17038] = { "铁木种子", "Ironwood Seed" }, [6265] = { "灵魂碎片", "Soul Shard" }, [4470] = { "普通木柴", "Simple Wood" }, [4471] = { "燧石和火绒", "Flint and Tinder" },
     [211527] = { "舒适的睡袋", "Cozy Sleeping Bag" },
 }
 local NO_MANA = { WARRIOR = true, ROGUE = true }
@@ -101,7 +106,11 @@ local function iicon(id)
     local ok, ic = pcall(f or none, id)
     return (ok and ic and not secret(ic)) and ic or "Interface\\Icons\\INV_Misc_QuestionMark"
 end
-local function known(ids)
+local function known(ids)   -- 一个技能直接写数字（12-02 发 1.8.0 省 _Xp 内存：少建一层表）
+    if type(ids) == "number" then
+        local ok, k = pcall(IsPlayerSpell or IsSpellKnown or none, ids)
+        return ok and k and not secret(k) and true or false
+    end
     for _, id in ipairs(ids) do
         local ok, k = pcall(IsPlayerSpell or IsSpellKnown or none, id)
         if ok and k and not secret(k) then return true end
@@ -530,8 +539,11 @@ function XC.Supplies()
     end
     -- 施法材料（学会了用它的技能才查）
     if on("reagent") then
-        for _, e in ipairs(REAGENT[cls or ""] or {}) do
-            if known(e[4]) then
+        local list = REAGENT[cls or ""] or {}
+        for i, e in ipairs(list) do
+            local newer = false   -- 同组更高一级已经学会 → 这一级的材料不用带了
+            for j = i + 1, #list do if e[5] and list[j][5] == e[5] and known(list[j][4]) then newer = true; break end end
+            if not newer and known(e[4]) then
                 local n = count(e[1])
                 local sl = {}
                 bagSrcs(sl, { e[1] })
@@ -1065,15 +1077,15 @@ function XC.Sources(r)
         for i = 1, math.min(2, #have) do bagSrc(sl, have[i].item, have[i].n, L("包里有：吃一个", "In your bags - eat one")) end
         if make[1] then src(sl, ICON.cook, L("能做：", "Cook: ") .. iname(make[1].item), #make[1].short == 0, nil, #make[1].short == 0 and L("材料齐了，营火边做", "Mats ready - cook at a fire") or L("还缺材料", "Missing mats"), nil, L("能做", "Cook")) end
         ahSrc(sl, L("经验食物", "XP food"), make[1] and make[1].item or nil)
-    elseif k == "boost" or k == "kit" then
+    elseif k == "boost" or k == "kit" or k == "wpn" then
         if ok then src(sl, r.icon or XC.ICON[k], r.text, true, nil, nil, nil, L("生效", "On")) end
         if r.use and not r.use.trinket then
             local e = bagSrc(sl, r.use.item, r.use.n or 1, r.use.fx)
             e.text = r.use.name .. " ×" .. (r.use.n or 1)
         elseif r.use then src(sl, iicon(r.use.item), r.use.name, true, nil, r.use.fx, nil, L("坠饰", "Neck")) end
-        if k == "kit" and not ok then
+        if (k == "kit" or k == "wpn") and not ok then
             local okK, kit = pcall(XC.Kit, nil, level())
-            for _, part in ipairs(okK and { kit.el, kit.wp } or {}) do
+            for _, part in ipairs(okK and { k == "kit" and kit.el or kit.wp } or {}) do
                 for _, e in pairs(part and part.best or {}) do ahSrc(sl, iname(e.item) .. " " .. XC.KitFx(e), e.item); break end
             end
         end
@@ -1117,4 +1129,61 @@ if ns.RegisterSettings then
     ns.RegisterSettings({ key = "xpmore", order = 70.5, page = "xp", avail = function() return ns.XpCheck ~= nil end,
         title = function() return L("练级补全器（合计 / 出发前清单 / 职业 BUFF / 物资）", "Leveling helper (total / checklist / class buffs / supplies)") end,
         short = function() return L("补全器", "Helper") end, items = items })
+end
+
+-- ---------- 12-01 缺木柴：打开商人窗口、这个商人卖木柴 → 说一次 + 那一格套金圈 ----------
+--   主插件 XpCheck.lua 管检查和提醒条；这段只在「缺木柴 + 开了商人窗口」时用到 → 放按需加载的这里（内核登录内存不涨），主插件 MERCHANT_SHOW 时 ns.XpLoad() 再调
+local woodGlow, woodHooked
+local function woodMissing()
+    for _, r in ipairs(XC.last or {}) do if r.key == "wood" then return true end end
+    return false
+end
+function XC.WoodGlow(idx)
+    XC._woodIdx = idx
+    if woodGlow then woodGlow:Hide() end
+    local MF = rawget(_G, "MerchantFrame")
+    if not (idx and MF and MF:IsShown() and woodMissing()) or (tonumber(MF.selectedTab) or 1) ~= 1 then return end
+    local per = tonumber(rawget(_G, "MERCHANT_ITEMS_PER_PAGE")) or 10
+    local slot = idx - ((tonumber(MF.page) or 1) - 1) * per
+    local b = slot >= 1 and slot <= per and rawget(_G, "MerchantItem" .. slot .. "ItemButton")
+    if not b then return end
+    if not woodGlow then
+        woodGlow = CreateFrame("Frame", nil, MF)
+        woodGlow:SetFrameStrata("DIALOG")
+        local t = woodGlow:CreateTexture(nil, "OVERLAY")
+        t:SetTexture("Interface\\Buttons\\UI-ActionButton-Border"); t:SetAllPoints()
+        if t.SetBlendMode then t:SetBlendMode("ADD") end
+        if t.SetVertexColor then t:SetVertexColor(1, 0.82, 0.1) end
+        XC._woodGlow = woodGlow
+    end
+    woodGlow:ClearAllPoints(); woodGlow:SetPoint("CENTER", b, "CENTER")
+    local w = tonumber(b:GetWidth()) or 37
+    woodGlow:SetSize(w * 1.9, w * 1.9)
+    woodGlow:Show()
+end
+function XC.MerchantWood()
+    XC._woodIdx = nil
+    if woodGlow then woodGlow:Hide() end
+    if not (ns.db and XC.Enabled() and XC.ItemOn("wood") and woodMissing() and GetMerchantNumItems) then return end
+    local ok, n = pcall(GetMerchantNumItems)
+    for i = 1, (ok and num(n)) or 0 do
+        local ok2, id = pcall(GetMerchantItemID or none, i)
+        id = ok2 and num(id)
+        if not id and GetMerchantItemLink then
+            local ok3, link = pcall(GetMerchantItemLink, i)
+            link = ok3 and type(link) == "string" and not secret(link) and link or nil
+            id = link and tonumber(link:match("item:(%d+)"))
+        end
+        if id == XC.WOOD then
+            local msg = string.format(L("GearInsight：这个商人卖%s（第 %d 格），帐篷要配营火，买几个带着", "GearInsight: this vendor sells %s (slot %d) - your tent needs a campfire, grab a few"), iname(XC.WOOD), i)
+            if UIErrorsFrame and UIErrorsFrame.AddMessage then UIErrorsFrame:AddMessage(msg, 1, 0.82, 0) end
+            ns.Print(msg)
+            if not woodHooked and hooksecurefunc and rawget(_G, "MerchantFrame_Update") then
+                woodHooked = true
+                hooksecurefunc("MerchantFrame_Update", function() if XC._woodIdx then pcall(XC.WoodGlow, XC._woodIdx) end end)   -- 翻页 / 切回购页跟着挪
+            end
+            XC.WoodGlow(i)
+            return i
+        end
+    end
 end

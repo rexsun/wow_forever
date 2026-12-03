@@ -64,14 +64,16 @@ function LY.DB()
     if d.on == nil then d.on = true end                -- 读层 + 公会 / 集合频道心跳
     -- autoAccept（会长 / 官员的邀请自动接受）：10-28 起默认 true 写进存档；11-13 起不再给默认值（nil = 第一次碰到时问）
     if d.officerMax == nil then d.officerMax = 1 end    -- 会阶序号 ≤ 这个算「官员」（0 = 会长）
-    if d.pub == nil then d.pub = true end              -- B：在公共频道报层（只报地图 / 层 / 任务 ID / 怪的数量）
+    -- B：在公共频道报层（只报地图 / 层 / 任务 ID / 怪的数量）。12-01 起默认不进：nil = 还没问过（= 关），第一次求换层时问一次（LayerHop LH.Request）
     if d.helper == nil then d.helper = true end        -- B：愿意帮别人换到我这层（收到请求弹提示，点了才邀）
     -- 11-06 用户「我的目的是给练级过程中的会员用的，互相互助切位面」+「设置都可以关闭，默认打开」：
     --   帮手默认开；旧存档里自动写进去的 false 一次性改成 true（helperV=2 记已迁，之后玩家自己关的不再动）
     if d.helperV ~= 2 then d.helper = true; d.helperV = 2 end
     -- 11-28 用户截图冬泉谷「同图插件用户 0 人」（同图 2 个会员也不在公共频道）+「三条都先改了」：1.6.1 及以前频道被动退掉（YOU_LEFT）就把 pub 永久写成 false、
     --   没提示 → 很多人公共频道早被悄悄关了。存档里的 false 分不出是自己关的还是被误关的 → 一次性改回 true（pubV=2 记已迁），之后 /gi layer pub off / 设置里关的不再动
-    if d.pubV ~= 2 then d.pub = true; d.pubV = 2 end
+    -- 12-01 GI-397「GIFM 频道退不掉」（服务器停用的旧频道 /leave 退不掉、越攒越多）+ 用户「默认关吧」：老存档一次性改成关（pubV=3），
+    --   + 「需要的时候提示他们，点击确认再开始」→ 改成 nil（还没问过），第一次求换层时弹框问，点「打开」才进；之后自己开关的不再动
+    if (d.pubV or 0) < 3 then d.pub = nil; d.pubV = 3 end
     -- 11-06 照 Guild Master Forever（无限外服公会插件，MIT）的真机做法：会员求助自动拉、到了新层自动退队（都能关，默认开）
     --   autoHelp（公会会员求助：我没在队伍里就直接邀请，不弹框；路人求助照旧弹框）/ autoLeave（求助换层：进队、看到层变了就自动退队）同上，不给默认值
     -- 11-13 老存档迁移（askV=1 记已迁，只跑一次）：1.1.1 及以前 DB() 一打开就把默认值 true 写进存档，没有「玩家改过」的记号，
@@ -663,9 +665,18 @@ end
 function LY.SyncPub()
     local d = LY.DB()
     local want = (d.on and d.pub and not pubPaused and not inInstance()) and LY.PubChannel() or nil
-    local g = LY.GatherChannel()
+    local g, stuck = LY.GatherChannel(), 0
     for _, nm in ipairs(chanList()) do
-        if nm ~= want and nm ~= g and LY.IsOurChannel(nm) then leave(nm, true) end
+        if nm ~= want and nm ~= g and LY.IsOurChannel(nm) then
+            if leftAt[nm] and now() - leftAt[nm] > 30 then stuck = stuck + 1 end   -- 上回退过、30 秒后还在
+            leave(nm, true)
+        end
+    end
+    -- 12-01 GI-397「GIFM 频道退出不了」「一直报最多加入20个频道」：服务器停用的旧频道（disabled）/leave 也退不掉、跨登录一直挂着，
+    --   换图 / 换备用名 x1..x3 每次都是新名字 → 越攒越多。退过 30 秒还在的 ≥ 2 个 = 退不掉 → 这次登录不再加新的（位面照样走公会）
+    if stuck >= 2 and want then
+        pubPaused, want = true, nil
+        ns.Print(string.format(L("GI 位面：%d 个旧位面频道（GIFM）服务器不让退，这次登录不再加新的；位面照样走公会", "GI layer: %d stale GIFM channels, public channel paused"), stuck))
     end
     leave(PUB)   -- 旧的全服频道
     if LY.pubJoined and LY.pubJoined ~= want then LY.pubAlt[LY.pubJoined] = nil; leave(LY.pubJoined); LY.pubJoined = nil end   -- 11-29 顺手清回声计时：回到这个频道时别拿旧时间立刻判 NOECHO
@@ -1329,6 +1340,8 @@ function LY.SetAuto(key, on)
     if key ~= "autoHelp" and key ~= "autoAccept" and key ~= "autoLeave" then return false end
     LY.DB()[key] = on and true or false
     LY.DB().giAuto[key] = nil   -- 玩家自己定的：不再算「公会自动开的」
+    -- 12-01 群友「关了都不顶用，照样进我队伍」：关自动帮人时「这次登录全自动」（LH.autoAll）没跟着关 → 照样谁求都拉。关 = 两个一起关
+    if key == "autoHelp" and not on and ns.LayerHop then ns.LayerHop.autoAll = nil end
     if askFrame and askFrame.key == key then askFrame.key, askFrame.opts = nil, nil; askFrame:Hide(); LY.AskNext() end
     for i = #LY.askQ, 1, -1 do if LY.askQ[i].key == key then table.remove(LY.askQ, i) end end
     if ns.RefreshSettings then pcall(ns.RefreshSettings) end

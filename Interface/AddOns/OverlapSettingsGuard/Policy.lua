@@ -136,6 +136,9 @@ local gearInsightGroup = {
     reason = "YUI's class-tools bar owns Hunter aspects and auras; GearInsight must not add click-to-cast icons of its own." },
   { id = "slotdurability", key = "SlotDurability", label = "Durability on character equipment slots",
     reason = "YUI already shows durability on the character equipment slots." },
+  -- 1.9.x: both post to visible group chat without a click after a quest-mate invite.
+  { id = "groupwelcome", key = "GroupWelcome", label = "Party/raid welcome for quest-mate invitees and the \"time saved\" post",
+    reason = "YUI owns chat; GearInsight must not post to party or raid chat on its own." },
 }
 
 -- Early, because each is read when its window, tooltip or button first appears after login.
@@ -204,6 +207,8 @@ local mapUtilsSettings = {
   -- feature; its flight-point super-tracking moves Waypoint UI's marker only while that map is open.
   -- 1.10.0: GearInsight never pops its rare window in instances, so MapUtils' dungeon alerts stay.
   { id = "rarealertworld", key = "RareAlertWorld", owner = "GearInsight_Forever", label = "Rare alerts in the open world", reason = "GearInsight already pops a window for open-world rares; MapUtils keeps its dungeon rare alerts." },
+  -- 1.10.1: it yields only to DaylightUI nameplates, so it would draw beside EllesmereUI's quest indicator.
+  { id = "questnameplates", key = "QuestNameplates", owner = "EllesmereUINameplates", label = "Quest icons and progress on enemy nameplates", reason = "EllesmereUI owns nameplates and already shows quest objectives on them." },
 }
 
 -- Early, because MapUtils applies its map window and fade settings at PLAYER_LOGIN.

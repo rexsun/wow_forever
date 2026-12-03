@@ -1069,7 +1069,7 @@ if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then pcall(C_ChatInfo.Re
 elseif RegisterAddonMessagePrefix then pcall(RegisterAddonMessagePrefix, PREFIX) end
 -- 11-13 第 5 期：CHAT_MSG_SYSTEM（邀请结果）/ GROUP_ROSTER_UPDATE（进队记结果、重画）/ GUILD_ROSTER_UPDATE（同公会标注）只有抽屉界面用得上，
 --   界面加载时（QuestMatesUI.lua 末尾）再挂到这个框上；处理函数还是下面这一个。共享 / 回包 / 身边说话的人照旧登录就注册
-for _, e in ipairs({ "CHAT_MSG_ADDON", "PLAYER_ENTERING_WORLD", "QUEST_LOG_UPDATE", "ZONE_CHANGED_NEW_AREA", "PLAYER_LEVEL_UP",
+for _, e in ipairs({ "CHAT_MSG_ADDON", "PLAYER_ENTERING_WORLD", "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "ZONE_CHANGED_NEW_AREA", "PLAYER_LEVEL_UP",
     "CHAT_MSG_SAY", "CHAT_MSG_YELL", "CHAT_MSG_EMOTE", "CHAT_MSG_TEXT_EMOTE" }) do
     local valid = not (C_EventUtils and C_EventUtils.IsEventValid) or C_EventUtils.IsEventValid(e)
     if valid then pcall(ev.RegisterEvent, ev, e) end
@@ -1088,7 +1088,10 @@ ev:SetScript("OnEvent", function(_, e, a1, a2, _, a4, ...)
         QM.dirty = true   -- 有人进队 / 退队：列表和一键组人的人数跟着变
         -- 10 分钟内邀请过、现在在队里的 → 记录结果「进队了」
         for sn, t in pairs(QM.invited) do
-            if now() - t <= 600 and UnitInParty and UnitInParty(sn) and QM.SetResult then pcall(QM.SetResult, sn, "joined") end
+            if now() - t <= 600 and UnitInParty and UnitInParty(sn) and QM.SetResult then
+                pcall(QM.SetResult, sn, "joined")
+                if QM.OnJoined then pcall(QM.OnJoined, sn) end   -- 12-01 进队欢迎（每次邀请只发一次）
+            end
         end
     elseif e == "CHAT_MSG_SAY" or e == "CHAT_MSG_YELL" or e == "CHAT_MSG_EMOTE" or e == "CHAT_MSG_TEXT_EMOTE" then
         if not QM.CityPaused() then pcall(QM.Heard, a2, e, (select(8, ...))) end   -- 聊天事件第 12 个参数 = 说话人 GUID
@@ -1106,6 +1109,12 @@ ev:SetScript("OnEvent", function(_, e, a1, a2, _, a4, ...)
             if (ns.DungeonChat and ns.GroupSync) or not (C_Timer and C_Timer.After) then restore() else C_Timer.After(0, restore) end
         end
     else
+        if e == "QUEST_ACCEPTED" then   -- 12-01 记接任务时间（组队做完报节约时间用；参数可能是 任务ID 或 日志序号, 任务ID → 两个都记，清理 / 计算在 QuestMatesUI.lua）
+            local q, k = dbq(), UnitName("player") .. ":"
+            q.qAccept = q.qAccept or {}
+            q.qAccept[k .. tostring(a1)] = time()
+            if a2 then q.qAccept[k .. tostring(a2)] = time() end
+        elseif e == "QUEST_LOG_UPDATE" and QM.gq and next(QM.gq) and QM.CheckGroupDone then pcall(QM.CheckGroupDone) end   -- 12-01 组队任务做完报节约时间
         dirtyAt = dirtyAt or (now() + 3)   -- 任务进度 / 区域 / 等级变了：3 秒后（且距上次 ≥10 秒）发一轮
         QM.dirty = true
     end

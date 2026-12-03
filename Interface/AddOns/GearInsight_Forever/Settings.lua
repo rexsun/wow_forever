@@ -1078,14 +1078,18 @@ local xpItems = {
     { type = "label", id = "xp.checkLabel", w = 60, text = function() return L("查哪些：", "Check:") end },
 }
 -- 11-17 加第 6 项「药剂/武器油」：一行 6 个放不下 640 宽 → 第 5 个起换一行（缩进对齐「查哪些：」后面）；同日第 7 项「经验药剂/活动」
-for i = 1, 7 do
+for i = 1, 8 do
     xpItems[#xpItems + 1] = { type = "check", inline = i ~= 5 or nil, indent = (i == 5) and 60 or nil, id = "xp.item" .. i, step = function() return ns.zh and 104 or 112 end,
         avail = function() return XC().KEYS and XC().KEYS[i] ~= nil end,
         text = function() local t = XC().TITLE[XC().KEYS[i]]; return ns.L(t[1], t[2]) end,
         get = function() return XC().ItemOn(XC().KEYS[i]) end, set = function(v) XC().SetItem(XC().KEYS[i], v) end }
 end
+-- 12-01 缺木柴提醒（不在 KEYS 里，单独一行；默认开）
+xpItems[#xpItems + 1] = { type = "check", id = "xp.wood", avail = function() return XC().NeedWood ~= nil end,
+    text = function() return L("缺木柴提醒（有帐篷、学了烹饪，包里没营火工具包也没木柴）", "No-wood reminder (tent + Cooking, no campfire kit or wood)") end,
+    get = function() return XC().ItemOn("wood") end, set = function(v) XC().SetItem("wood", v) end }
 ns.RegisterSettings({ key = "xp", order = 70, page = "xp", avail = function() return ns.XpCheck ~= nil end,
-    title = function() return L("经验加成检查（帐篷 / 营火 / 睡袋 / 经验食物 / 经验药剂·活动 / 药剂武器油 / 休息经验）", "XP bonus check (tent / fire / bag / food / XP potion & events / elixir & oil / rested)") end, short = function() return L("经验加成", "XP check") end,
+    title = function() return L("经验加成检查（帐篷 / 营火 / 睡袋 / 经验食物 / 经验药剂·活动 / 药剂 / 磨刀石武器油 / 休息经验）", "XP bonus check (tent / fire / bag / food / XP potion & events / elixir / stone & oil / rested)") end, short = function() return L("经验加成", "XP check") end,
     items = xpItems })
 
 -- ---------- 升级 → 升级规划：两扇小窗 ----------

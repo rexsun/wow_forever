@@ -1,62 +1,54 @@
 # MapUtils by D4KiR
 
-## [v1.10.0](https://github.com/d4kir92/MapUtils/tree/v1.10.0) (2026-12-02)
-[Full Changelog](https://github.com/d4kir92/MapUtils/compare/v1.9.14...v1.10.0) [Previous Releases](https://github.com/d4kir92/MapUtils/releases)
+## [v1.10.1](https://github.com/d4kir92/MapUtils/tree/v1.10.1) (2026-12-03)
+[Full Changelog](https://github.com/d4kir92/MapUtils/compare/v1.10.0...v1.10.1) [Previous Releases](https://github.com/d4kir92/MapUtils/releases)
 
-- v1.10.0  
-- Fade out QuestPOIFrame blobs during smooth world map zoom  
-    - Replace SetBorderScalar rescaling in mapframe.lua with taint-free SmoothZoom.UpdateQuestBlobs / RestoreQuestBlobs that hide QuestPOIFrame objective blobs during active zoom animations and smoothly fade them back in over 0.15s once zooming settles  
-- Polish settings layout, move Design to General, and remove duplicate module toggles  
-    - Support toggle-only cards (hasPage = false) in D4Lib UI AddModuleGrid and make Herbs & ore a direct toggle card under Map Icons without a single-checkbox subpage  
-    - Remove the duplicate SHOWINSTANCEMAPS checkbox on non-native instance maps and disable INSTANCEPINSCALE when both player and group positions are off  
-    - Move the shared Design dropdown from Rare Alert to General and update LID\_MODGENERALDESC across all 11 locales  
-    - Split City Map Style, cave interiors, and building interiors into a dedicated City & terrain view (LID\_TERRAINVIEW) subsection under Map Behavior  
-    - Group Social & Markers into Party, Guild members, Friends, and Custom markers subsections  
-- Highlight dungeon and raid pre-quests in tooltips and on the world map  
-    - Detect follow-up dungeon and raid quests along quest chains via cached QG.GetChainInstanceKind in questgivers.lua  
-    - Show compact colored "(Dungeon pre-quest)" / "(Raid pre-quest)" tags directly on quest lines in tooltips without requiring Shift  
-    - Tint the quest giver pin ring in the dungeon cyan or raid green color on the world map while keeping the normal exclamation icon and tracked waypoint ring intact  
-    - Add LID\_QUESTPREQUESTDUNGEON and LID\_QUESTPREQUESTRAID across all 11 locales  
-- Make Navigation a top-level module, move Quests under Map Icons, and show quest icons in settings  
-    - Promote Navigation to its own toggleable top-level module with its own card on Appearance & Modules and switch all waypoint checks in pins.lua to IsModuleEnabled("NAVIGATION")  
-    - Move Quests into Map Icons as a toggleable submodule subpage (parentModules["QUESTS"] = "MAPICONS") and refresh quest pins when toggling Map Icons  
-    - Render matching map icons inline before quest filter and turn-in checkboxes in settings.lua and remove the redundant "(?)" from LID\_QUESTGIVERTURNIN across all 11 locales  
-    - Add LID\_MODNAVIGATIONDESC and update LID\_MODQUESTSDESC across all 11 locales  
-- Add Map Icons submodules and fix City Map Style card text  
-    - Use city-specific card description (LID\_CITYMAPSTYLEMAPSHORT) for City Map Style's Map only option across all 11 locales  
-    - Add opt-in subpage support (isPage = true) with header back button and parent-module visibility handling to D4Lib UI (D4UICore, D4UICategory, D4UINavigation)  
-    - Reorganize Map Icons into a 2-column Submodules grid with dedicated toggleable subpages for each icon category (piers/vessels, dungeons, meeting stones, flight points, zone crossings, towns/capitals, spirit healers, convergences, herbs/ore, library books)  
-    - Wire per-submodule enable/disable checks under the MAPICONS parent module across pinvisibility, pins, transports, gathernodes, convergences, and librarybooks  
-- Use visual preview cards for City Map Style setting  
-    - Replace the City Map Style dropdown in settings.lua with the 3-card visual preview selector shared with Zone Map Style and keep it synced in Appearance.Sync()  
-- Fix TBC zonelevels error, module toggle re-enable, and duplicate map settings  
-    - Guard legacy progress lines in zonelevels.lua with type(legacy) == "table" and respect the Map Behavior module toggle so TBC/non-Forever clients no longer error on ipairs(false)  
-    - Sync module UI toggles before map refreshes in settings.lua, bind zone terrain fade sliders to the Map Behavior module toggle, and handle truthy GetChecked() values in D4UICards and D4UICategory  
-    - Remove duplicate One Map and Simple Map Frame checkboxes from Map Behavior -> Map window in favor of the visual Map Mode and Map Frame cards, while keeping search keywords and live dependency updates  
-- Add shared Rare Alert module and design selector  
-    - Add standalone Rare Alert module (rarealert.lua) for dungeon and open-world rares with Forever secret-value support, target/skull macros, and combat RaidWarning fallback  
-    - Add 4 popup themes (Modern, Material Dark, Material Light, Forever) synced across MapUtils and AzerothCompendium via D4SharedSettings rawKeys  
-    - Share RAREALERT\_DUNGEON, RAREALERT\_WORLD, and DESIGN with AzerothCompendium and automatically yield ownership whenever AzerothCompendium is active  
-    - Add toggleable Rare Alert module page, module grid entry, Design dropdown, test button, and /maputils raretest command across all 6 TOCs and 11 locales  
-- Add "Track all dungeon quests" action to quest menu  
-    - Add a "Track all dungeon quests (%d)" entry to the quest count right-click menu that tracks only dungeon quests in the quest log  
-    - Add the new translation key across all 11 locales  
-- Add reusable D4Lib UI modules, toggleable MapUtils modules, setup wizard, Edit Mode tip and coords widget visibility fix  
-    - Add opt-in paged sidebar navigation, two-way module toggle sync, aspect-locked visual choice cards, action rows, module grid, multi-step setup wizard and one-time HelpTip callouts to D4Lib UI (with 11-locale strings)  
-    - Reorganize MapUtils settings into modular pages (Appearance & Modules, General, plus 6 toggleable modules including standalone Zone Map) with Edit Mode launch button and 512x256 DXT5 preview cards for map mode, map frame and map style  
-    - Wire non-destructive On/Off master toggles for all 6 feature modules (Map Behavior including Simple Frame, One Map, Map Style and Coords; Map Icons; Quests & Navigation; Instance Maps; Social & Markers; Zone Map) across overview cards, page headers and runtime features  
-    - Replace the text-only preset popup with a 2-step visual quick setup wizard introducing Edit Mode and using the One Map preview for the One Map preset  
-    - Show a one-time HelpTip anchored to the world map menu button so new players discover Edit Mode without auto-enabling it  
-    - Fix the coordinates widget ignoring the Edit Mode Show/Hide toggle  
-    - Add all new translations across all 11 MapUtils locales  
-- Hide Eastern Plaguelands tower flight points  
-    - Plaguewood, Northpass, Eastwall and Crown Guard Tower flight points no longer show on the map  
-- Rebase player/group pin size and lower terrain fade defaults  
-    - Player/group pin size 100% now matches the former 160%; saved sizes are converted once  
-    - Party member dots on the world map follow the new pin size base  
-    - Zone and city terrain fade now default to 100 / 600 px  
-- Update README to current feature set and extend TOC notes  
-    - README describes the current features grouped by area (One Map, dungeon positions, moving boats, quests, player pins, markers, navigation)  
-    - README lists all six supported clients and the current settings categories  
-    - README adds a compatibility section and fixes the minimap button hide shortcut (Shift+right-click)  
-    - Addon list description mentions available quests and party and guild members in all languages  
+- v1.10.1  
+- Keep DaylightUI world map look and add own quest progress on nameplates  
+    - With DaylightUI's world map skin, MapUtils keeps DaylightUI's frame, drag bar and scale grip and no longer draws its own border or resizes the map  
+    - Fullscreen and settings buttons sit in DaylightUI's top row and use the same box art as the map's maximize button  
+    - Simple Map Frame stays off while DaylightUI skins the world map  
+    - Nameplate sword and bag icons show your own objective progress above them (e.g. 1/7, 45%)  
+    - Nameplate quest icons are off while DaylightUI\_Nameplates is loaded; the setting shows "handled by DaylightUI" and its options are disabled  
+- Add WoW Forever Maraudon orange, purple and cave entrance pins  
+    - WoW Forever: Maraudon entrance pin moves to the Purple Entrance and is named "Maraudon (Purple Entrance)"  
+    - WoW Forever: new "Maraudon (Orange Entrance)" dungeon entrance pin  
+    - WoW Forever: new "Maraudon Cave Entrance" path pin  
+    - Dungeon entrances can use a different name on WoW Forever  
+- Hide Forever party nameplate icons once party members finish the objective  
+    - On WoW Forever, the half-transparent nameplate icon only shows while a party member still has the objective open  
+- Tidy nameplate quest icon setup  
+    - Split two merged statements in the nameplate icon setup back onto separate lines  
+- Show party need on nameplate quest icons and use a cleaner loot bag  
+    - Nameplate quest icons are fully visible when you need the mob, half transparent when only a party member still needs it, and hidden otherwise  
+    - The nameplate loot bag icon is now a smaller, centered bag without the cursor arrow  
+- Default nameplate quest icon offset X to -25  
+    - Nameplate quest icons sit 25 px further left by default  
+- Add quest icons to enemy nameplates  
+    - Enemies you still need to kill for a quest show a sword next to their nameplate  
+    - Enemies that drop an item you still need show a bag next to their nameplate  
+    - Icons disappear once the matching quest objective is done  
+    - On WoW Forever, quest objectives from the unit tooltip are used as well  
+    - New settings: show/hide, position (left, right, above), offset X/Y and icon size  
+    - Quest data for all game versions now includes which creatures to kill or loot  
+- Add map pins for quests started by items and objects  
+    - Quests started by a dropped item show a loot bag "!" pin in the middle of the drop area, with the dropping creatures in the tooltip  
+    - Items that drop inside a dungeon get a pin next to the dungeon entrance, naming the dungeon  
+    - World-drop quest items show a pin in the middle of the Azeroth map  
+    - Quest items sold by a vendor show a pin at the vendor  
+    - Quests started by world objects show a chest "!" pin  
+    - Bag and chest icons come in normal, repeatable, dungeon, raid and PvP colors  
+    - New tooltip texts in all 11 languages  
+    - Quest data regenerated for all game versions from the latest QuestieDB  
+- Add WoW Forever path pins for Gnomeregan, The Deadmines and Excavation Site: Wetlands  
+    - Add WoW Forever path entrance pins for Gnomeregan, The Deadmines and Excavation Site: Wetlands  
+- Update WoW Forever dungeon entrance pins and allow path entrances in pin debug  
+    - Move WoW Forever entrance pins for Gnomeregan, The Deadmines, Blackfathom Deeps, Maraudon, Ahn'Qiraj and Ragefire Chasm  
+    - Move The Drowned City entrance and meeting stone and the Excavation Site: Wetlands entrance  
+    - Pin debug entrance button cycles dungeon, raid, both and path  
+- Update WoW Forever Stratholme and Naxxramas entrance pins  
+    - Add WoW Forever coordinate overrides on Eastern Plaguelands (1423) for both Stratholme entrances and Naxxramas  
+- Add world map pin size sliders for party, guild, and friends  
+    - Added individual world map icon size sliders under Social for party, guild, and friend pins  
+    - Decoupled world map party member pins from the instance player/group pin size slider while keeping the same default size  
+    - Scaled guild, friend, zone, and merged overlap pins by their configured pin size factors  

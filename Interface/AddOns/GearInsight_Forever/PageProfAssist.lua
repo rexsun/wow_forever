@@ -35,7 +35,7 @@ local function matList(mats)
 end
 
 -- 合计材料：一行放不下，每行 6 种（上 3 下 3），悬停看全部
-local function totalRows(title, total, note)
+local function totalRows(title, total, note, recipes)
     local ui = UI()
     if #total == 0 then return end
     local all, lack = {}, 0
@@ -47,7 +47,7 @@ local function totalRows(title, total, note)
     for _, s in ipairs(all) do tip[#tip + 1] = s end
     if note then tip[#tip + 1] = note end
     -- 11-15「点击就能买材料」：合计行也能点（开着商人买 / 开着拍卖行搜）
-    local mlink = { mats = {} }
+    local mlink = { mats = {}, recipes = recipes }   -- 12-01 recipes = 这一段路线上要买图纸的配方（「搜配方 / 买配方」按钮）
     for _, e in ipairs(total) do mlink.mats[#mlink.mats + 1] = { e.item, e.need } end
     local i, first = 1, true
     while i <= #all do
@@ -207,6 +207,28 @@ local function tierVia(t)
     return ns.L("找训练师", "Trainer")
 end
 
+-- 12-03 用户截图（锻造 225-300「先学 大师级 · 找训练师」没写去哪找）「所有的在哪里学，都标记上来」：
+--   训练师档 / 训练师教的配方 → 具体的人 + 地点（本阵营、离你最近），悬停列几位可选的，点一下插旗
+--   数据和选人在 ProfTrain.lua（HOLD 时不在包里）→ 拿不到就返回 nil，调用方照旧写「找训练师」/「训练师」
+local curKey   -- 正在画哪个专业（ns.ProfAssistRender 里设）
+local function trainWhere(idx, learn)
+    local tr = ns.ProfTrain
+    if not (tr and curKey) then return nil end
+    local fn = learn and tr.RecipeWhere or tr.TierWhere
+    if not fn then return nil end
+    local ok, txt, tip, r = pcall(fn, curKey, learn or idx)
+    if ok and type(txt) == "string" and txt ~= "" and r then return txt, tip, r end
+    return nil
+end
+local function addTip(tip, lines)
+    for i, l in ipairs(lines or {}) do if i > 1 then tip[#tip + 1] = l end end
+    return tip
+end
+-- 12-03 要营地设施 / 特殊制作台的配方（ProfFocus.lua，HOLD 时不在包里 → 不标）
+local function focusTag(sp) local F = ns.ProfFocus; return F and F.Tag(sp) or "" end
+local function focusTip(tip, sp) local F = ns.ProfFocus; if F then F.Tip(tip, sp) end; return tip end
+local function focusRows(spells) local F = ns.ProfFocus; if F and #spells > 0 then F.Rows(UI(), spells) end end
+
 local function tierNeed(t)
     local s = ns.L("技能 ", "skill ") .. (t.sk or "?")
     if (t.lv or 0) > 0 then s = s .. ns.L("、角色 ", ", Lv ") .. t.lv .. ns.L(" 级", "") end
@@ -237,6 +259,20 @@ local function nextTierRow(key, s)
         state = ns.L("下一档 ", "Next: ") .. ns.L(t.zh, t.en) .. RED .. string.format(ns.L("（要角色 %d 级）", " (needs Lv %d)"), t.lv or 0) .. "|r"
     end
     local sub = (s and (tierNeed(t) .. ns.L(" 可学 · ", " to train - ")) or "") .. tierVia(t) .. ns.L(" · 上限 ", " - cap ") .. (t.cap or "?")
+    -- 12-01「去哪学」（ProfTrain.lua，HOLD 时不在包里）：副标题换成「下一档去 XX 学」，快到上限（≤ 10 点）标题前标橙；训练师档点一下插旗
+    local tr = ns.ProfTrain
+    if tr and tr.NextText then
+        local txt, who, nx = tr.NextText(key, s)
+        if txt then
+            sub = txt
+            if nx and nx.near then state = "|cffff8040" .. string.format(ns.L("快到上限 %d/%d · ", "Almost capped %d/%d - "), s.r, s.m or 0) .. "|r" .. state end
+            if who and not bookOf(t) and not A.QuestLink(t) then
+                ui.item("Interface\\Icons\\INV_Misc_Book_11", BLUE .. state .. "|r", sub,
+                    { BLUE .. state .. "|r", sub, ns.L("点一下：地图上插旗；专业页「去哪学」看每一档全部训练师", "Click: pin it; see the Trainers tab for every rank") }, { pin = who })
+                return
+            end
+        end
+    end
     ui.item("Interface\\Icons\\INV_Misc_Book_11", BLUE .. state .. "|r", sub, A.QuestWhereTip(t, BLUE .. state .. "|r", sub), bookOf(t) or A.QuestLink(t))
 end
 
@@ -253,7 +289,15 @@ local function segTierRow(seg, rank)
     if not t or seg.idx == 1 then return end
     local title = BLUE .. ns.L("先学 ", "Train ") .. ns.L(t.zh, t.en) .. "|r  " .. tierNeed(t) .. A.QuestGate(t, rank)
     local sub = tierVia(t) .. ns.L(" · 学了上限到 ", " - raises the cap to ") .. (t.cap or seg.t)
-    UI().item("Interface\\Icons\\INV_Misc_Book_11", title, sub, A.QuestWhereTip(t, title, sub), bookOf(t) or A.QuestLink(t))
+    -- 12-03 训练师档：写具体的人和地点，点一下插旗（ProfTrain 不在 = 照旧「找训练师」）
+    local txt, ttip, r
+    if t.via ~= "book" and t.via ~= "quest" then txt, ttip, r = trainWhere(seg.idx) end
+    if txt then sub = ns.L("找训练师 ", "Trainer: ") .. txt .. ns.L(" · 学了上限到 ", " - raises the cap to ") .. (t.cap or seg.t) end
+    local function pick(tip, link)
+        if link or not txt then return tip, link end
+        return addTip({ title, sub }, ttip), { pin = r }
+    end
+    UI().item("Interface\\Icons\\INV_Misc_Book_11", title, sub, pick(A.QuestWhereTip(t, title, sub), bookOf(t) or A.QuestLink(t)))
 end
 
 local function doneRow(seg)
@@ -297,23 +341,29 @@ local function foodRows(cookRank)
         elseif e.nocook then state = RED .. string.format(ns.L("要烹饪 %d（你还没学烹饪）", "Cooking %d (not learned)"), f.learn) .. "|r"
         else state = RED .. string.format(ns.L("烹饪还差 %d 点（要 %d）", "%d more Cooking (needs %d)"), e.lack, f.learn) .. "|r" end
         local mats = matList(f.m)
+        -- 12-03 训练师教的食物：写最近的烹饪训练师（ProfTrain 不在 = 照旧「训练师」）
+        local ttxt, ttip, tr
+        if f.src == "trainer" then ttxt, ttip, tr = trainWhere(nil, f.learn or 1) end
+        local fsrc = A.FoodSource(f) .. (ttxt and (" " .. ttxt) or "")
         local sub = string.format(ns.L("使用 %d 级 · ", "Use Lv %d - "), f.use or 1)
         if e.now then
             sub = sub .. ns.L("现在能做：", "Now: ") .. ns.L(e.now.f.zh, e.now.f.en) .. " +" .. e.now.amt .. ns.L(" · ", " - ")
         end
-        sub = sub .. ns.L("材料：", "Mats: ") .. table.concat(mats, SEP()) .. ns.L(" · 配方：", " - Recipe: ") .. A.FoodSource(f)
+        sub = sub .. ns.L("材料：", "Mats: ") .. table.concat(mats, SEP()) .. ns.L(" · 配方：", " - Recipe: ") .. fsrc
         local tip = { ns.L(f.zh, f.en), A.FoodBuff(f) }
         if f.xp then tip[#tip + 1] = ns.L("自制食物：击杀经验 +", "Crafted food: kill XP +") .. ((ns.ProfData and ns.ProfData.xpPct) or 5) .. "%" end
         tip[#tip + 1] = string.format(ns.L("使用等级 %d · 学习要烹饪 %s · 黄 %d · 灰 %d", "Use Lv %d, learn at Cooking %s, yellow %d, grey %d"),
             f.use or 1, f.learn and tostring(f.learn) or "?", f.y, f.gr)
         tip[#tip + 1] = ns.L("材料：", "Mats: ") .. table.concat(mats, SEP())
-        tip[#tip + 1] = ns.L("配方：", "Recipe: ") .. A.FoodSource(f) .. ((f.fz or f.fe) and (ns.L(" · ", " - ") .. ns.L(f.fz or f.fe, f.fe or f.fz)) or "")
+        tip[#tip + 1] = ns.L("配方：", "Recipe: ") .. fsrc .. ((f.fz or f.fe) and (ns.L(" · ", " - ") .. ns.L(f.fz or f.fe, f.fe or f.fz)) or "")
+        addTip(tip, ttip)
+        focusTip(tip, f.sp)
         if e.now then
             tip[#tip + 1] = ns.L("现在能做的同类：", "What you can cook now: ") .. ns.L(e.now.f.zh, e.now.f.en) .. " · " .. A.FoodBuff(e.now.f)
         end
         local rr = ns.ProfRecipeBySpell and ns.ProfRecipeBySpell(f.sp)
-        ui.item(ui.icon("cooking"), GOLD .. ns.L(kn[1], kn[2]) .. " +" .. e.amt .. "|r  " .. ns.L(f.zh, f.en) .. "  " .. state, sub, tip,
-            { item = f.item, spell = f.sp, mats = f.m, recipe = rr and rr[14] ~= 1 and rr or nil })
+        ui.item(ui.icon("cooking"), GOLD .. ns.L(kn[1], kn[2]) .. " +" .. e.amt .. "|r  " .. ns.L(f.zh, f.en) .. "  " .. state .. focusTag(f.sp), sub, tip,
+            { item = f.item, spell = f.sp, mats = f.m, recipe = rr and rr[14] ~= 1 and rr or nil, trainPin = tr })
     end
 end
 
@@ -326,6 +376,7 @@ local function stepRow(key, e)
     local mats = matList(rem and rem.mats or st.m)
     local rr = ns.ProfRecipeBySpell and ns.ProfRecipeBySpell(st.sp)
     local src
+    local ttxt, ttip, tr   -- 12-03 训练师教的：最近的那位训练师（ProfTrain 不在 = nil）
     if rr and rr[14] ~= 1 and (rr[16] or 0) > 0 and ui.shortSource then
         src = ui.shortSource(rr)
     elseif st.src == "vendor" then
@@ -333,11 +384,15 @@ local function stepRow(key, e)
     elseif st.src == "auto" then
         src = ns.L("学专业就会", "known from the start")
     else
-        src = ns.L("训练师", "trainer") .. ((rr and rr[4]) and string.format(ns.L("（技能 %d 可学）", " (at %d)"), rr[4]) or "")
+        ttxt, ttip, tr = trainWhere(nil, (rr and rr[4]) or st.f)
+        src = ns.L("训练师", "trainer") .. (ttxt and (" " .. ttxt) or "") .. ((rr and rr[4]) and string.format(ns.L("（技能 %d 可学）", " (at %d)"), rr[4]) or "")
     end
-    local where = st.fo == 1 and ns.L("  要铁砧", "  needs anvil") or st.fo == 3 and ns.L("  要熔炉", "  needs forge") or ""
+    local where = (st.fo == 1 and ns.L("  要铁砧", "  needs anvil") or st.fo == 3 and ns.L("  要熔炉", "  needs forge") or "") .. focusTag(st.sp)
     local tip = { ns.L(st.zh, st.en), string.format(ns.L("黄 %d · 绿 %d · 灰 %d", "Yellow %d, green %d, grey %d"), st.y, st.g, st.gr),
         ns.L("材料：", "Mats: ") .. table.concat(mats, SEP()), ns.L("配方：", "Recipe: ") .. src }
+    if st.nz then tip[#tip + 1] = "|cffffd100" .. ns.L(st.nz, st.ne or st.nz) .. "|r" end   -- 12-03 路线步骤备注（网站 note 的短版）
+    addTip(tip, ttip)
+    focusTip(tip, st.sp)
     local info = A.StepInfo(key, st)
     for _, al in ipairs(info and info.alt or {}) do
         local am = {}
@@ -356,7 +411,7 @@ local function stepRow(key, e)
             .. GREY .. where .. "|r"
     end
     ui.item(nil, title, ns.L("材料：", "Mats: ") .. table.concat(mats, SEP()) .. GREY .. ns.L("  配方：", "  Recipe: ") .. src .. "|r", tip,
-        { spell = st.sp, mats = rem and rem.mats or st.m, recipe = rr and rr[14] ~= 1 and rr or nil })
+        { spell = st.sp, mats = rem and rem.mats or st.m, recipe = rr and rr[14] ~= 1 and rr or nil, trainPin = tr })
 end
 
 local function DEDUCT_NOTE()
@@ -405,15 +460,19 @@ local function renderCraft(key, s)
         else
             ui.head(segTitle(seg))
             if seg.state ~= "done" then segTierRow(seg, rank) end
+            local recs, fsp = {}, {}
             for _, e in ipairs(seg.steps) do
                 e.rank = rank
-                if e.rem or showAll then stepRow(key, e) end
+                if e.rem or showAll then stepRow(key, e); fsp[#fsp + 1] = e.st.sp end
+                local rr = e.rem and ns.ProfRecipeBySpell and ns.ProfRecipeBySpell(e.st.sp)
+                if rr and rr[14] ~= 1 then recs[#recs + 1] = rr end
             end
             if #seg.steps == 0 then
                 ui.item(nil, GREY .. ns.L("这一段路线上没有步骤", "No steps in this bracket") .. "|r", "")
             end
+            focusRows(fsp)   -- 12-03 这一段要营地设施（铁炉 / 制革架…）的配方：设施怎么弄一行，点一下蓝图出处插旗
             totalRows(rank and seg.state == "here" and ns.L("这一段还要的材料", "Mats left for this bracket") or ns.L("这一段材料合计", "Mats for this bracket"),
-                seg.total, seg.deducted and DEDUCT_NOTE() or nil)
+                seg.total, seg.deducted and DEDUCT_NOTE() or nil, seg.state ~= "done" and recs or nil)
         end
     end
     if #plan.total > 0 then
@@ -435,6 +494,142 @@ end
 local function mapName(mp)
     return ns.L(mp.zh or "", mp.en or mp.zh or "")
 end
+
+-- ---------- 12-03 采集点位：点推荐地图行 → 世界地图上标出这张图推荐矿 / 草的刷新点 ----------
+--   点位数据 + 画点代码在按需加载的子插件 GearInsight_Forever_GatherPins（HOLD），这里只留入口：
+--   用户「单独模块，按需加载，点了弹窗问一下再加载，超过2天不用就先不加载了」→
+--   还没加载：2 天内用过（ns.db.ui.pinsUsedAt）直接加载；否则先弹小框问「加载并标出 / 取消」，点了才 LoadAddOn。
+--   ⛔ 任何情况下都不在登录时加载；⛔ 战斗中不打开地图；子插件不在包里（HOLD / 没装）→ 不出提示、不能点
+local PINS_ADDON = "GearInsight_Forever_GatherPins"
+local PINS_KEEP = 2 * 24 * 3600      -- 2 天内用过就不再问
+local PINS_KB = 90                   -- 子插件加载后多占的内存（12-03 加常驻小窗 + 图标后离线实测约 88，scripts/gi_forever_gather_pins_test.py 核对，差太多会红）
+local pinAsk
+
+local function pinsDB()
+    if not ns.db then return nil end
+    ns.db.ui = ns.db.ui or {}
+    return ns.db.ui
+end
+
+local function pinsInstalled()
+    if ns.GatherPins then return true end
+    local info = (C_AddOns and C_AddOns.GetAddOnInfo) or GetAddOnInfo
+    if not info then return false end
+    local ok, _, _, _, _, reason = pcall(info, PINS_ADDON)
+    return ok and reason ~= "MISSING" and reason ~= nil
+end
+
+local function pinsRecent()
+    local d = pinsDB()
+    local t = d and tonumber(d.pinsUsedAt)
+    local now = time and time()
+    return t ~= nil and now ~= nil and now >= t and now - t < PINS_KEEP
+end
+
+-- 12-03 用户「如果发现内存占用过高，自动取消加载这个模块」：加载前把已加载的 GearInsight 各模块内存加一遍，
+--   超过 PINS_GI_MAX（KB）就这次不加载（加载了卸不掉）；画完以后子插件自己再量一次（GatherPins.lua GP.MemKB）
+local PINS_GI_MAX = 102400   -- 12-03 用户批：100 MB
+function ns.PinsGiKB()
+    if not (UpdateAddOnMemoryUsage and GetAddOnMemoryUsage) then return nil end
+    pcall(UpdateAddOnMemoryUsage)
+    local num = (C_AddOns and C_AddOns.GetNumAddOns) or GetNumAddOns
+    local info = (C_AddOns and C_AddOns.GetAddOnInfo) or GetAddOnInfo
+    if not (num and info) then return nil end
+    local okn, n = pcall(num)
+    local sum = 0
+    for i = 1, (okn and tonumber(n)) or 0 do
+        local ok, name = pcall(info, i)
+        if ok and type(name) == "string" and name:find("^GearInsight_Forever") then
+            local okk, kb = pcall(GetAddOnMemoryUsage, name)
+            sum = sum + ((okk and tonumber(kb)) or 0)
+        end
+    end
+    return sum
+end
+
+local function pinsLoad()
+    if ns.GatherPins then return true end
+    local gi = ns.PinsGiKB()
+    if gi and gi > PINS_GI_MAX then
+        ns.Print(string.format(ns.L("GearInsight 现在已占 %.1f MB 内存（超过 %.0f MB），这次先不加载采集点位；/reload 后再点",
+            "GearInsight already uses %.1f MB (over %.0f MB) - not loading gathering nodes now; /reload and try again"), gi / 1024, PINS_GI_MAX / 1024))
+        return false, "mem"
+    end
+    local load = (C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn   -- 《无限》客户端只有 C_AddOns.LoadAddOn
+    if load then pcall(load, PINS_ADDON) end
+    return ns.GatherPins ~= nil
+end
+
+local function pinsGo(key, mp, rank)
+    local okl, why = pinsLoad()
+    if not okl then
+        if why == "mem" then return false end
+        ns.Print(ns.L("采集点位模块没加载上，先看列表里的地图", "Couldn't load the gathering-node module; use the zone list for now"))
+        return false
+    end
+    local d = pinsDB()
+    if d and time then d.pinsUsedAt = time() end
+    local G = P().GatherColor
+    local nodes = {}
+    for _, nd in ipairs(mp.nodes or {}) do
+        local c = rank and G and G(nd[3], rank)
+        nodes[#nodes + 1] = { en = nd[2], zh = ns.L(nd[1], nd[2]), need = nd[3], hex = c and P().HEX[c] or "ffffff" }
+    end
+    local name = mapName(mp)
+    local n = ns.GatherPins.Show(mp.m, nodes, name) or 0
+    if ns.GatherPins.off then return false end   -- 内存超了刚收起 / 本次登录已收起：子插件自己说过原因
+    local ore = key == "mining"
+    ns.Print(ns.L(string.format("已在地图上标出 %s 的 %d 个%s点位（经典数据，仅供参考）", name, n, ore and "矿" or "草"),
+        string.format("Marked %d %s nodes in %s on the map (Classic data, for reference)", n, ore and "ore" or "herb", name)))
+    return true
+end
+
+local function pinsAskShow(text, onYes)
+    if not pinAsk then
+        local f = CreateFrame("Frame", nil, UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+        f:SetSize(400, 96); f:SetPoint("TOP", UIParent, "TOP", 0, -170); f:SetFrameStrata("DIALOG")
+        f:EnableMouse(true)
+        if f.SetBackdrop then
+            f:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
+            f:SetBackdropColor(0.04, 0.06, 0.1, 0.95); f:SetBackdropBorderColor(1, 0.82, 0.2, 0.9)
+        end
+        f.text = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        f.text:SetPoint("TOPLEFT", 12, -12); f.text:SetWidth(376); f.text:SetJustifyH("LEFT")
+        f.yes = ns.Button(f, ns.L("加载并标出", "Load and mark"), 110, 22, function()
+            local cb = f.onYes
+            f.onYes = nil
+            f:Hide()
+            if cb then cb() end
+        end)
+        f.yes:SetPoint("BOTTOMLEFT", 12, 10)
+        f.no = ns.Button(f, ns.L("取消", "Cancel"), 80, 22, function() f.onYes = nil; f:Hide() end)
+        f.no:SetPoint("LEFT", f.yes, "RIGHT", 8, 0)
+        pinAsk = f
+    end
+    pinAsk.onYes = onYes
+    pinAsk.text:SetText(text)
+    pinAsk:Show()
+end
+
+-- 推荐地图行的点击：返回 "combat" / "go"（直接加载并标出）/ "ask"（弹框问了）
+local function pinsClick(key, mp, rank)
+    if InCombatLockdown and InCombatLockdown() then
+        ns.Print(ns.L("战斗中不打开地图，脱战后再点", "Not opening the map in combat; click again after combat"))
+        return "combat"
+    end
+    if ns.GatherPins or pinsRecent() then
+        pinsGo(key, mp, rank)
+        return "go"
+    end
+    pinsAskShow(string.format(ns.L("要加载采集点位模块（约 %d KB）在地图上标出 %s 的%s点位。\n加载后本次登录一直占内存，下次登录不会自动加载；2 天内再点不再问。",
+        "Load the gathering-node module (~%d KB) to mark %s %s nodes on the map?\nIt stays in memory this session and won't load at next login; no asking again within 2 days."),
+        PINS_KB, mapName(mp), ns.L(key == "mining" and "矿" or "草", key == "mining" and "ore" or "herb")),
+        function() pinsGo(key, mp, rank) end)
+    return "ask"
+end
+ns._GatherPinsClick = pinsClick                       -- 测试用
+ns._GatherPinsAsk = function() return pinAsk end      -- 测试用
+ns._GatherPinsKB = PINS_KB                            -- 测试用
 
 local function renderGather(key, s)
     local ui = UI()
@@ -468,7 +663,16 @@ local function renderGather(key, s)
                 end
                 tip = { mapName(mp) .. lvText(mp.lv), sub,
                     ns.L("颜色按你现在的技能：红 = 采不了，橙 / 黄 / 绿 = 会涨，灰 = 不涨", "Colors use your skill: red = can't, orange/yellow/green = skill-ups, grey = none") }
-                ui.item(i == 1 and ui.icon(key) or nil, GOLD .. i .. ".|r " .. mapName(mp) .. GREY .. lvText(mp.lv) .. "|r", sub, tip)
+                -- 12-03 采集点位：采矿 / 草药的推荐地图行可点（子插件在包里才出提示、才能点）
+                local onClick
+                if key ~= "skinning" and mp.nodes and #mp.nodes > 0 and pinsInstalled() then
+                    local total = 0
+                    for _, nd in ipairs(mp.nodes) do total = total + (nd[4] or 0) end
+                    tip[#tip + 1] = GREY .. string.format(ns.L("点击在地图上看约 %d 个点位（经典数据，仅供参考）", "Click to see ~%d nodes on the map (Classic data, for reference)"), total) .. "|r"
+                    local m = mp
+                    onClick = function() pinsClick(key, m, rank) end
+                end
+                ui.item(i == 1 and ui.icon(key) or nil, GOLD .. i .. ".|r " .. mapName(mp) .. GREY .. lvText(mp.lv) .. "|r", sub, tip, nil, onClick)
             end
             if #seg.maps == 0 then
                 ui.item(nil, RED .. ns.L("数据待补", "Data pending") .. "|r", ns.L("这一段没有合适地图的资料", "No zone data for this bracket"))
@@ -494,7 +698,12 @@ local function renderFish(s)
         ui.head(ns.L("档位", "Ranks"))
         for i, t in ipairs(p.tiers) do
             if i > 1 then
-                ui.item("Interface\\Icons\\INV_Misc_Book_11", BLUE .. ns.L(t.zh, t.en) .. "|r  " .. tierNeed(t), tierVia(t) .. ns.L(" · 上限 ", " - cap ") .. (t.cap or "?"))
+                -- 12-03 训练师档写具体的人和地点、点一下插旗（ProfTrain 不在 = 照旧「找训练师」）
+                local title, sub = BLUE .. ns.L(t.zh, t.en) .. "|r  " .. tierNeed(t), tierVia(t) .. ns.L(" · 上限 ", " - cap ") .. (t.cap or "?")
+                local txt, ttip, r
+                if t.via ~= "book" and t.via ~= "quest" then txt, ttip, r = trainWhere(i) end
+                if txt then sub = ns.L("找训练师 ", "Trainer: ") .. txt .. ns.L(" · 上限 ", " - cap ") .. (t.cap or "?") end
+                ui.item("Interface\\Icons\\INV_Misc_Book_11", title, sub, txt and addTip({ title, sub }, ttip) or nil, r and { pin = r } or nil)
             end
         end
     end
@@ -519,6 +728,7 @@ end
 -- PageProf 的冲级路线先问这里；返回 true = 已经画了
 function ns.ProfAssistRender(key, skills)
     if not (A.Ready() and UI()) then return false end
+    curKey = key
     local kind = A.KIND[key]
     local s = skills and skills[key]
     if kind == "craft" then renderCraft(key, s)

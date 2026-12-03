@@ -17,6 +17,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     { id = "gi.commissiontrinket", values = { [""] = { mtComm = false } }, owner = "YUI" },
     { id = "gi.hunterremind", values = { tsRemind = { on = false }, aspRemind = { on = false } }, owner = "YUI" },
     { id = "gi.slotdurability", values = { ui = { dura = false } }, owner = "YUI" },
+    -- 1.9.x: posts to party/raid chat when a quest-mate invitee joins and when the shared quest is done.
+    { id = "gi.groupwelcome", values = { qm = { welcomeOff = true } }, owner = "YUI" },
   }
   local BUFFASK = { buffAsk = { auto = false, field = false, dmode = "off", ss = false } }
 
@@ -177,6 +179,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     ok((calls.sync or 0) > before.sync, "buff request events are resynced at once")
     db.xpcheck.prep, db.prof.quick, db.prof.btn, db.buffAsk.ss = nil, nil, nil, nil
     db.aspTr.on, db.tsRemind.on, db.aspRemind.on, db.mtComm, db.ui.dura = true, nil, nil, nil, nil
+    db.qm.welcomeOff = nil
     w.Tick()
     for _, rule in ipairs(RULES) do AssertValues(db, rule.values, rule.id .. " after settings-page edits") end
     AssertValues(db, BUFFASK, "gi.buffask after settings-page edits")
@@ -249,5 +252,14 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     ok(tools:find("aspects = { aspect1=", 1, true), "YUI's class tools carry Hunter aspects")
     local slots = ReadFile(root .. "../YUI/Components/CharacterEquipmentInfo/CharacterEquipmentInfo.lua")
     ok(slots:find("slotDurability = true,", 1, true), "YUI shows durability on character slots by default")
+    -- 1.9.x: both group-chat posts run without a click and read welcomeOff each time; nil reads as on.
+    has("../GearInsight_Forever_GroupUI/QuestMatesUI.lua", {
+      "function QM.WelcomeOn() return not dbq().welcomeOff end",
+      "function QM.SetWelcome(on) dbq().welcomeOff = (not on) or nil end",
+      "if not QM.WelcomeOn() then return end",
+      "if pct and inGroup and not dbq().welcomeOff then" })
+    has("../GearInsight_Forever_Group/QuestMates.lua", { "ns.db.qm = ns.db.qm or {}",
+      "if QM.OnJoined then pcall(QM.OnJoined, sn) end",
+      'e == "QUEST_LOG_UPDATE" and QM.gq and next(QM.gq) and QM.CheckGroupDone then pcall(QM.CheckGroupDone) end' })
   end)
 end

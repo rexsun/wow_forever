@@ -21,6 +21,19 @@ local L = function(cn, en) return ns.L(cn, en) end
 
 local LH = {}
 ns.LayerHop = LH
+-- 12-01 群友「排个副本组队，两分钟就进来一个切位面的，每次都要重新排」：排着队（集合石挂了队伍 / 申请了别人的队 / 地下城排队）= 当成在队伍里，
+--   群发求助不理、不自动拉、心跳不报可帮忙；点名请我的照旧只弹框（由我自己点）
+function LH.Queued()
+    local G = C_LFGList
+    if G and G.HasActiveEntryInfo and G.HasActiveEntryInfo() then return true end
+    local a = G and G.GetApplications and G.GetApplications()
+    for _, id in ipairs(type(a) == "table" and a or {}) do
+        local _, st, ps = G.GetApplicationInfo(id)
+        if st == "applied" or st == "invited" or ps then return true end
+    end
+    return GetLFGMode and LE_LFG_CATEGORY_LFD and GetLFGMode(LE_LFG_CATEGORY_LFD) and true or false
+end
+local function queued() local ok, q = pcall(LH.Queued); return ok and q end
 LH.COOLDOWN = 15          -- 秒：发起换层请求的冷却（11-07 用户「3分钟是不是时间太长了？」：180 → 60；11-19 用户「这个锁定多久，时间简短」「剪短」：60 → 15；帮手那边有 10 分钟 5 次 / 弹框 3 次 / 同人 2 分钟的保护）
 LH.AFTER_INST = 600       -- 秒：出副本后多久内不推荐
 LH.FRESH = 300            -- 秒：报告多新算满分
@@ -201,7 +214,7 @@ LY.AddFields(function(t, scope)
     -- 11-06 用户截图「（没开帮忙）」：帮手标记原来只在公共频道心跳里带，公会心跳没带 → 会员个个显示没开帮忙。现在所有心跳都带
     -- 11-22 点过「不再弹」/「这次上线别弹」（又没开会员求助自动拉）的人求他也不会弹框 → 不报可帮忙，别被优先点名白等 30 秒
     local d = LY.DB()
-    if d.helper and (LH.PopOn() and not (ns.QuietToday and ns.QuietToday()) or d.autoHelp == true or LH.autoAll) then t.hp = 1 end
+    if d.helper and not queued() and (LH.PopOn() and not (ns.QuietToday and ns.QuietToday()) or d.autoHelp == true or LH.autoAll) then t.hp = 1 end
     t.hc = LH.HelpCount()   -- 最近 30 分钟帮过几次（大家都去找帮得少的；带 0 也带，好和 0.7.0 区分）
     if scope ~= "pub" then return end
     local qs = LH.MyQuests()
@@ -353,7 +366,13 @@ function LH.Request(z)
     local msg = LY.Encode("R", { m = m, z = z, f = myZ, q = firstQuest(), n = n, x = (#xn > 0) and table.concat(xn, ",") or nil, xz = xz })
     LY.Log("我求换层 z=" .. tostring(z or "任意") .. " from=" .. tostring(myZ))
     if IsInGuild and IsInGuild() then LY.Queue("GUILD", msg) end
-    if not LH.gOnly then LY.Queue("PUB", msg) end   -- 11-21 gOnly = 只找公会（公会外额度用完，_LayerUI 的 LayerCredit.lua 设）
+    if not LH.gOnly then LY.Queue("PUB", msg) end   -- 11-21 gOnly = 只找公会（公会外额度用完，_LayerUI 的 LayerCredit.lua 设）；公共频道关着 rawSend 直接丢
+    -- 12-01 GI-397 公共频道默认不进 + 用户「需要的时候提示他们，点击确认再开始」：还没问过（nil）→ 这时问一次，点「打开」才进频道、这条请求补发
+    if not LH.gOnly and LY.DB().pub == nil then
+        LY.AskOnce("pub", { text = L("只在公会里找人帮你换层。要不要也找别的公会的插件用户？\n需要进一个位面公共频道（聊天频道里多一个 GIFM 编号，消息不显示）", "Also ask other guilds' addon users? This joins a hidden public channel (GIFM)"),
+            yes = L("打开公共频道", "Join channel"), no = L("只找公会", "Guild only"),
+            onYes = function() LY.SetPub(true); LY.Queue("PUB", msg) end })
+    end
     return true
 end
 -- 11-22 内存：RequestFrom / RequestAny 合成一个（any = 别的图的会员：只发给他，他那边不比地图 / 层）
@@ -893,7 +912,7 @@ end)
 
 -- ---------- 帮手侧 ----------
 function LH.CanHelp(any)
-    if not LY.DB().on or not LY.DB().helper or LY.InInstance() or LY.InCombat() then return false end
+    if not LY.DB().on or not LY.DB().helper or LY.InInstance() or LY.InCombat() or queued() then return false end
     if not any and not LY.Confirmed() then return false end   -- 别的图来的求助（any）不用先认出我的层
     local t, n = now(), 0
     for i = #LH.helped, 1, -1 do
@@ -982,8 +1001,8 @@ LY.handlers.R = function(t, s, via, sender)
     end
     -- 11-10 用户截图公会频道「老大，我在FB队伍里」：「我想换一层」是群发的，在队伍里的会员也弹框 → 他邀请了只会把人拉进自己的副本队，
     --   帮不上还被打扰。群发的求助：我在队伍里就不理（点名请我的照旧弹框问，由我自己决定）
-    if t.to == nil and IsInGroup and IsInGroup() then
-        LY.Log("收到群发求助 from=" .. tostring(s) .. "：我在队伍里，不打扰")
+    if t.to == nil and (IsInGroup and IsInGroup() or queued()) then
+        LY.Log("收到群发求助 from=" .. tostring(s) .. "：我在队伍里 / 排队中，不打扰")
         return
     end
     -- 11-24 用户「同意」：我自己正在换层（求助中 / 进了帮手的队等确认）→ 群发、点名都不帮（我一邀请就把他拉进别人的队）
@@ -1109,7 +1128,7 @@ function LH.ShowPopup(n)
     if ns.QuietToday and ns.QuietToday() then LH.popups[n] = nil; return end   -- GI-371 今天不弹（组队信标 GroupParts.lua；不补弹）
     -- 11-21 互助额度：正弹着的那位帮过别人更多（hn）→ 不被后来的顶掉（帮得多的人求助优先被看到；被挡下的那位 30 秒后会自动换人）
     local cur = pop and pop:IsShown() and pop.n and pop.n ~= n and LH.popups[pop.n]
-    if cur and (cur.hn or 0) > (p.hn or 0) then return end
+    if cur and (cur.pr or cur.hn or 0) > (p.pr or p.hn or 0) then return end   -- 12-01 pr：_LayerUI/LayerLx.lua 核对过名单的排前面
     if not pop then
         pop = CreateFrame("Frame", nil, UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
         pop:SetSize(530, 34); pop:SetPoint("TOP", UIParent, "TOP", 0, -120); pop:SetFrameStrata("HIGH")

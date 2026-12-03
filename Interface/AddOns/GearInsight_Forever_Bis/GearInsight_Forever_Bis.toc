@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever Lv60 BiS in the retail style: gear + enchants per slot (WCL, high item level), loads the first time you look at Lv60 gear picks
 ## Notes-zhCN: GearInsight 无限版 60 级 BiS（正式服样式）：每格装备 + 附魔（WCL 高装等实测），第一次看 60 级推荐装备时才加载
 ## Author: GearInsight
-## Version: 1.6.3
+## Version: 1.9.0
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\INV_Enchant_FormulaGood_01

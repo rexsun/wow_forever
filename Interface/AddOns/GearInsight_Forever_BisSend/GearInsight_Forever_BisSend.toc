@@ -1,0 +1,17 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Lv60 BiS share / other classes
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 60 级 BiS 发到聊天 / 看其他职业
+## Notes: GearInsight Forever: send the Lv60 BiS set to chat, view any class / spec, open sets others shared; loads the first time you use one of these
+## Notes-zhCN: GearInsight 无限版 60 级 BiS：整套发到聊天、看任何职业任何专精、点开别人分享的那套；第一次用到时才加载
+## Author: GearInsight
+## Version: 1.9.0
+## Dependencies: GearInsight_Forever
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\INV_Letter_15
+
+# 12-02 用户「装备页直接选任何职业任何专精」「整套发到聊天」：_Bis 内存 161.9 / 170 KB 放不下（实测整块进 _Bis +37 KB）→ 同 _BisChain 单拆，
+#   _Bis 的 BisPage.lua 点「发到聊天」/ 下拉「看其他职业」、_Group 的 BisLinkFilter.lua 点聊天链接时 LoadAddOn（ns.BisSendLoad）。
+#   不在 MERGED / LAZY / MANIFEST_KEYS（合并包里也是独立文件夹，按需加载）；网易DD 包并进主文件夹（gi_forever_pack.DD_FOLD，排 _BisChain 后、_Gate 前）
+#   整个文件夹 HOLD（游戏内实测前不进包，gi_forever_pack.WHOLE_HOLD_OK）
+#   ⛔ 这里的文件都晚于主插件 / _Plan / _Bis 加载：文件头一律 ns = _G.GearInsightForever or ns
+BisSend.lua

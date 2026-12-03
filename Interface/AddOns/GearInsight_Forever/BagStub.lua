@@ -194,7 +194,7 @@ end
 function A.TipLine(id)
     local c = A.Compare(id)
     if not c then return nil end
-    if c.bop then return "|cff33ff99GI|r " .. L("拾取绑定上不了拍卖：值得卖商店", "Soulbound - sell it to a vendor") end
+    if c.bop then return nil end   -- 11-29 用户「这个不需要了」：拾取绑定不再出这行提示
     local sign = c.pct >= 0 and "+" or ""
     local head = "|cff33ff99GI|r " .. string.format(L("拍卖比商店 %s%d%%", "AH vs vendor %s%d%%"), sign, c.pct)
     if c.shop then return head .. L("（扣掉拍卖手续费不划算：值得卖商店）", " (not worth the AH cut - vendor it)") end

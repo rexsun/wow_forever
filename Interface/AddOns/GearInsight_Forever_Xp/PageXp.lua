@@ -335,7 +335,7 @@ function XC.Rows(prep)
         keys[#keys + 1] = k
         if k == "boost" then keys[#keys + 1] = "cbuff" end
     end
-    local PREP = { bag = true, food = true, boost = true, kit = true, cbuff = true }
+    local PREP = { bag = true, food = true, boost = true, kit = true, wpn = true, cbuff = true }
     for _, k in ipairs(keys) do
         local it = (k == "cbuff") and cb or by[k]
         if not prep or (it and PREP[k]) then

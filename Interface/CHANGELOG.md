@@ -8,6 +8,7 @@ Quarterly logs:
 
 ## 2026 Q4
 
+- 2026-12-03 · **EllesmereUI 10.0.7, GearInsight 1.9.0, Bagnon 12.1.15, MapUtils 1.10.1, OverlapSettingsGuard 0.32.0**: [Update four addon packages (OverlapSettingsGuard 0.32.0)](AddOns/updates-2026-Q4.md#2026-12-03---update-four-addon-packages-overlapsettingsguard-0320)
 - 2026-12-02 · **EllesmereUI 10.0.5, MapUtils 1.10.0, OverlapSettingsGuard 0.31.0**: [Update EllesmereUI and MapUtils (OverlapSettingsGuard 0.31.0)](AddOns/updates-2026-Q4.md#2026-12-02---update-ellesmereui-and-maputils-overlapsettingsguard-0310)
 - 2026-12-01 · **OverlapSettingsGuard 0.30.0**: [Allow the EllesmereUI threat meter (OverlapSettingsGuard 0.30.0)](AddOns/updates-2026-Q4.md#2026-12-01---allow-the-ellesmereui-threat-meter-overlapsettingsguard-0300)
 - 2026-12-01 · **EllesmereUI 10.0.3, CharacterUIBaseline 0.4.3**: [Update EllesmereUI to 10.0.3 (CharacterUIBaseline 0.4.3)](AddOns/updates-2026-Q4.md#2026-12-01---update-ellesmereui-to-1003-characteruibaseline-043)

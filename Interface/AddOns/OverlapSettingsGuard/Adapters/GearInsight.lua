@@ -47,6 +47,8 @@ local SETTINGS = {
   CommissionTrinket = { values = { [""] = { mtComm = false } } },
   HunterRemind = { values = { tsRemind = { on = false }, aspRemind = { on = false } } },
   SlotDurability = { values = { ui = { dura = false } } },
+  -- 1.9.x: QM.OnJoined and QM.CheckGroupDone read welcomeOff each time they would post.
+  GroupWelcome = { values = { qm = { welcomeOff = true } } },
   -- Prep lives in the load-on-demand Xp module.
   XpPrep = { values = { xpcheck = { prep = false } },
     apply = function(gi) Call(type(gi.XpCheck) == "table" and gi.XpCheck.Prep, "Hide") end },

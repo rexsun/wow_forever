@@ -581,7 +581,13 @@ function O.Tip(self)
     local LC = ns.LayerCredit
     if LC then
         if LC.Unlimited() then
-            tt:AddLine(L("公会外换层额度：不限（Gearinsight 公会）", "Out-of-guild credits: unlimited (Gearinsight guild)"), 0.2, 1, 0.4)
+            -- 12-02 用户「要」：在位面名单里（不在 Gearinsight 公会）写成和位面页卡片一样的「不限次数 · 求助优先（到 日期）」，别写成公会
+            local lx = ns.LayerLx and ns.LayerLx.Self and ns.LayerLx.Self()
+            if lx and not (LY.InGIGuild and LY.InGIGuild() == true) then
+                tt:AddLine(string.format(L("公会外换层：不限次数 · 求助优先（到 %s）", "Out-of-guild moves: unlimited - priority (until %s)"), date("%Y-%m-%d", lx)), 0.2, 1, 0.4)
+            else
+                tt:AddLine(L("公会外换层额度：不限（Gearinsight 公会）", "Out-of-guild credits: unlimited (Gearinsight guild)"), 0.2, 1, 0.4)
+            end
         else
             local lf, _, bank = LC.Left()
             tt:AddLine(string.format(L("公会外换层额度：还剩 %d 次（每天送 %d · 攒下 %d）", "Out-of-guild credits: %d left (%d free daily - %d saved)"), lf, LC.FREE, bank),

@@ -744,7 +744,10 @@ local function AddDungeon(info, positions)
 
 		entry.x = pos[1]
 		entry.y = pos[2]
-		if pos.forever ~= nil and MapUtils:IsForever() then entry.x, entry.y = pos.forever[1], pos.forever[2] end
+		if pos.forever ~= nil and MapUtils:IsForever() then
+			entry.x, entry.y = pos.forever[1], pos.forever[2]
+			if pos.forever.name ~= nil then entry.name = MapUtils:TransName(pos.forever.name) end
+		end
 		dungeons[mapID] = dungeons[mapID] or {}
 		tinsert(dungeons[mapID], entry)
 	end
@@ -801,7 +804,11 @@ AddDungeon(
 		["maxLevel"] = 18,
 	},
 	{
-		[1454] = {0.526, 0.49},
+		[1454] = {
+			0.526,
+			0.49,
+			["forever"] = {0.531, 0.487},
+		},
 	}
 )
 
@@ -814,7 +821,25 @@ AddDungeon(
 		["maxLevel"] = 26,
 	},
 	{
-		[1436] = {0.425, 0.717},
+		[1436] = {
+			0.425,
+			0.717,
+			["forever"] = {0.389, 0.776},
+		},
+	}
+)
+
+AddDungeon(
+	{
+		["name"] = "The Deadmines",
+		["foreverOnly"] = true,
+		["entrance"] = "path",
+		["instanceMap"] = 36,
+		["minLevel"] = 17,
+		["maxLevel"] = 26,
+	},
+	{
+		[1436] = {0.426, 0.72},
 	}
 )
 
@@ -867,7 +892,21 @@ AddDungeon(
 		["maxLevel"] = 33,
 	},
 	{
-		[1437] = {0.47705, 0.56244},
+		[1437] = {0.45205, 0.57044},
+	}
+)
+
+AddDungeon(
+	{
+		["name"] = "Excavation Site: Wetlands",
+		["foreverOnly"] = true,
+		["entrance"] = "path",
+		["instance"] = 2998,
+		["minLevel"] = 26,
+		["maxLevel"] = 33,
+	},
+	{
+		[1437] = {0.528, 0.66},
 	}
 )
 
@@ -897,7 +936,11 @@ AddDungeon(
 		["maxLevel"] = 32,
 	},
 	{
-		[1440] = {0.145, 0.142},
+		[1440] = {
+			0.145,
+			0.142,
+			["forever"] = {0.164, 0.11},
+		},
 	}
 )
 
@@ -909,7 +952,25 @@ AddDungeon(
 		["maxLevel"] = 38,
 	},
 	{
-		[1426] = {0.243, 0.398},
+		[1426] = {
+			0.243,
+			0.398,
+			["forever"] = {0.193, 0.388},
+		},
+	}
+)
+
+AddDungeon(
+	{
+		["name"] = "Gnomeregan",
+		["foreverOnly"] = true,
+		["entrance"] = "path",
+		["instanceMap"] = 90,
+		["minLevel"] = 29,
+		["maxLevel"] = 38,
+	},
+	{
+		[1426] = {0.24, 0.397},
 	}
 )
 
@@ -971,7 +1032,7 @@ AddDungeon(
 		["maxLevel"] = 42,
 	},
 	{
-		[1434] = {0.21317, 0.27817},
+		[1434] = {0.21417, 0.27817},
 	}
 )
 
@@ -1049,7 +1110,43 @@ AddDungeon(
 		["maxLevel"] = 55,
 	},
 	{
-		[1443] = {0.291, 0.625},
+		[1443] = {
+			0.291,
+			0.625,
+			["forever"] = {
+				0.31,
+				0.555,
+				["name"] = "Maraudon (Purple Entrance)",
+			},
+		},
+	}
+)
+
+AddDungeon(
+	{
+		["name"] = "Maraudon (Orange Entrance)",
+		["foreverOnly"] = true,
+		["entrance"] = "dungeon",
+		["instanceMap"] = 349,
+		["minLevel"] = 46,
+		["maxLevel"] = 55,
+	},
+	{
+		[1443] = {0.36, 0.643},
+	}
+)
+
+AddDungeon(
+	{
+		["name"] = "Maraudon Cave Entrance",
+		["foreverOnly"] = true,
+		["entrance"] = "path",
+		["instanceMap"] = 349,
+		["minLevel"] = 46,
+		["maxLevel"] = 55,
+	},
+	{
+		[1443] = {0.296, 0.625},
 	}
 )
 
@@ -1142,7 +1239,11 @@ AddDungeon(
 		["maxLevel"] = 60,
 	},
 	{
-		[1423] = {0.313, 0.157},
+		[1423] = {
+			0.313,
+			0.157,
+			["forever"] = {0.261, 0.103},
+		},
 	}
 )
 
@@ -1155,7 +1256,11 @@ AddDungeon(
 		["maxLevel"] = 60,
 	},
 	{
-		[1423] = {0.479, 0.239},
+		[1423] = {
+			0.479,
+			0.239,
+			["forever"] = {0.417, 0.16},
+		},
 	}
 )
 
@@ -1195,7 +1300,11 @@ AddDungeon(
 		["maxLevel"] = 60,
 	},
 	{
-		[1451] = {0.286, 0.924},
+		[1451] = {
+			0.286,
+			0.924,
+			["forever"] = {0.29, 0.929},
+		},
 	}
 )
 
@@ -1208,7 +1317,11 @@ AddDungeon(
 		["maxLevel"] = 60,
 	},
 	{
-		[1423] = {0.399, 0.259},
+		[1423] = {
+			0.399,
+			0.259,
+			["forever"] = {0.261, 0.059},
+		},
 	}
 )
 
@@ -1477,7 +1590,7 @@ meetingStones[1434] = {
 		["name"] = "The Drowned City",
 		["foreverOnly"] = true,
 		["instance"] = 2970,
-		["x"] = 0.21756,
+		["x"] = 0.21956,
 		["y"] = 0.27748,
 	},
 }

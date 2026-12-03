@@ -57,7 +57,15 @@ end
 
 -- 弹窗本体（内核 Camp.lua 的 CP.Offer 判断过要弹、记了「问过」才调这里）
 function CP.Show(who)
-    if not CP.click and ns.QuietToday and ns.QuietToday() then return false end   -- GI-371 今天不弹（经验页点「附近 XX 的帐篷」= 玩家自己点的照弹）
+    if not CP.click and ns.QuietToday and ns.QuietToday() then   -- GI-371 今天不弹（经验页点「附近 XX 的帐篷」= 玩家自己点的照弹）
+        -- GI-409：原来一声不吭 → 本次登录说一次为什么没弹
+        if not CP.quietSaid then
+            CP.quietSaid = true
+            ns.Print(string.format(L("看到 %s 的帐篷，没弹：今天点过「今天不弹」，今天所有自动弹框都不弹（明天恢复；本次登录不再说）",
+                "Saw %s's tent, not prompting: you chose \"quiet today\" - all auto pop-ups are off until tomorrow"), who))
+        end
+        return false
+    end
     pop = pop or buildPop()
     CP.pop = pop
     pop.owner = who

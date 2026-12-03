@@ -18,6 +18,8 @@ local FIELDS = {
   InstanceGroupPos = "INSTANCEGROUPPOS",
   -- 1.10.0: a D4 shared option kept in MAUTTAB, reconciled at login.
   RareAlertWorld = "RAREALERT_WORLD",
+  -- 1.10.1: read on every nameplate update, so a pre-login write needs no reload.
+  QuestNameplates = "QUESTNAMEPLATES",
 }
 
 -- The exceptions to "missing counts as on"; leaving them missing keeps first runs quiet.

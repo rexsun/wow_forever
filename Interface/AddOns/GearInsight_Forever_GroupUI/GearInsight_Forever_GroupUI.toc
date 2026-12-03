@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever group window (loads when you open the Group tab)
 ## Notes-zhCN: GearInsight 无限版的组队窗口（任务组队列表 / 副本组队）：点右侧「组队」页签时才加载
 ## Author: GearInsight
-## Version: 1.6.3
+## Version: 1.9.0
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\inv_misc_map_01

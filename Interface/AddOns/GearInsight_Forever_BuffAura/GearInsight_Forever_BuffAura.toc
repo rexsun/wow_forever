@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever buff check: paladin auras / Trueshot Aura rows (loaded when the group has a paladin or hunter)
 ## Notes-zhCN: GearInsight 无限版 BUFF 检查的「光环」两行：圣骑士光环谁开了什么 / 重复 / 你没开，猎人强击光环；队里有圣骑士 / 猎人时才加载（_BuffCheck 触发）
 ## Author: GearInsight
-## Version: 1.6.3
+## Version: 1.9.0
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\Spell_Holy_DevotionAura

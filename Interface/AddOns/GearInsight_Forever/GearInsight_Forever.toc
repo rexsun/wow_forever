@@ -4,7 +4,7 @@
 ## Notes: WoW: Forever helper - talent planner, leveling plan, loot table and wishlist, Tier 1 sets, macros, news, change tooltips, beta data
 ## Notes-zhCN: 《无限》助手：天赋模拟 · 升级规划 · 掉落表与心愿单 · T1 套装 · 宏库 · 资讯 · 改动提示 · 公测数据
 ## Author: GearInsight
-## Version: 1.6.3
+## Version: 1.9.0
 ## SavedVariables: GearInsightForeverDB
 ## IconTexture: Interface\Icons\inv_misc_map_01
 ## AddonCompartmentFunc: GearInsightForever_OnAddonCompartmentClick
@@ -128,7 +128,6 @@ DungeonQuests.lua
 PagePlan.lua
 PageLoot.lua
 PageTier.lua
-PageAch.lua
 DuraHook.lua
 InspBisHook.lua
 PlanInit.lua
@@ -141,6 +140,10 @@ ProfAssistData.lua
 ProfAssist.lua
 ProfCandData.lua
 ProfSolve.lua
+ProfTrainData.lua
+ProfTrain.lua
+ProfFocusData.lua
+ProfFocus.lua
 PageProf.lua
 PageProfAssist.lua
 ProfInit.lua
