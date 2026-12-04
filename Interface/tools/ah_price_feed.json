@@ -1,0 +1,10 @@
+{
+  "region": "us",
+  "namespace": "dynamic-forever-us",
+  "locale": "en_US",
+  "ruleset": 2,
+  "house": 114,
+  "faction": "Horde",
+  "rulesetName": "PvE",
+  "minListings": 1000
+}

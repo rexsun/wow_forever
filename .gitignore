@@ -26,3 +26,6 @@ __pycache__/
 
 /Interface/.env*
 !/Interface/.env.example
+
+# Generated hourly by Interface/tools/ah_price_feed.py; Battle.net data for personal use only.
+/Interface/AddOns/AuctionPriceFeed_Data/

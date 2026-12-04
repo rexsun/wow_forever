@@ -18,7 +18,7 @@ SPEC.loader.exec_module(MODULE)
 INSTALLED = (
     "YUI", "EllesmereUI", "EllesmereUINameplates", "EllesmereUIRaidFrames", "EllesmereUIUnitFrames",
     "GearInsight_Forever", "MapUtils", "Auctionator", "Details", "GatherLite", "Lueur",
-    "WaypointUI", "Skinner", "!BugGrabber", "CharacterUIBaseline",
+    "WaypointUI", "Skinner", "!BugGrabber", "CharacterUIBaseline", "AuctionPriceFeed",
 )
 
 
@@ -49,7 +49,7 @@ class SettingsTests(unittest.TestCase):
 
     def test_exports_every_installed_addon_except_data_files_and_retired_addons(self):
         (self.saved / "GearInsight_Forever.lua").write_text('GearInsightForeverDB = {keysHud=false, qm={autoPlates=false}}')
-        for name in ("Skinner", "WaypointUI", "Bagnon", "!BugGrabber", "BagBrother", "CharacterUIBaseline", "RXPGuides", "LootRollMover", "Blizzard_CombatLog"):
+        for name in ("Skinner", "WaypointUI", "Bagnon", "!BugGrabber", "BagBrother", "CharacterUIBaseline", "AuctionPriceFeed", "RXPGuides", "LootRollMover", "Blizzard_CombatLog"):
             (self.saved / (name + ".lua")).write_text('SomeDB = {enabled=true}')
         character = self.saved.parent / "Realm/Hero/SavedVariables"
         character.mkdir(parents=True)

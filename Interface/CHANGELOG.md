@@ -8,6 +8,7 @@ Quarterly logs:
 
 ## 2026 Q4
 
+- 2026-12-04 · **Auction price feed, AuctionPriceFeed 0.1.0**: [Auction price feed from the Battle.net API (AuctionPriceFeed 0.1.0)](AddOns/updates-2026-Q4.md#2026-12-04---auction-price-feed-from-the-battlenet-api-auctionpricefeed-010)
 - 2026-12-03 · **Alias map served from an always-on host**: [Serve the alias map from an always-on host](AddOns/updates-2026-Q4.md#2026-12-03---serve-the-alias-map-from-an-always-on-host)
 - 2026-12-03 · **sync_from_github fix**: [sync_from_github reaches a main machine with several addresses](AddOns/updates-2026-Q4.md#2026-12-03---sync_from_github-reaches-a-main-machine-with-several-addresses)
 - 2026-12-03 · **YUI Bags local patch**: [Check the fixes in game and patch YUI Bags' combat input](AddOns/updates-2026-Q4.md#2026-12-03---check-the-fixes-in-game-and-patch-yui-bags-combat-input)

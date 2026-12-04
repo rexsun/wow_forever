@@ -340,6 +340,64 @@ try {
     Assert ($result.PrivateMap -like 'Failed*drops or changes 2*' -and (Read-File $global:envPath) -eq $before) 'A map losing aliases must be refused'
     $checks += 1
 
+    function New-FeedText([long]$Snapshot, $Body = $null, $DataHeader = $null) {
+        $header = "AHFEED 1 $Snapshot 114 dynamic-forever-us"
+        if ($null -ne $Body) { return $header + "`n" + $Body + "`n" }
+        $first = if ($DataHeader) { $DataHeader } else { $header }
+        $data = [Text.UTF8Encoding]::new($false).GetBytes("-- $first`nAuctionPriceFeedData = {v=1}`n")
+        $buffer = New-Object IO.MemoryStream
+        $gzip = New-Object IO.Compression.GZipStream ($buffer, [IO.Compression.CompressionMode]::Compress)
+        $gzip.Write($data, 0, $data.Length)
+        $gzip.Dispose()
+        return $header + "`n" + [Convert]::ToBase64String($buffer.ToArray()) + "`n"
+    }
+    $feedData = Join-Path $syncGame 'Interface\AddOns\AuctionPriceFeed_Data\Data.lua'
+    $global:feedText = New-FeedText 1796411081
+    $global:feedFails = $null
+    $feedSync = @{ PriceFeedFetch = { if ($global:feedFails) { throw $global:feedFails }; $global:feedText } }
+
+    $result = Sync
+    Assert ($null -eq $result.PriceFeed -and -not (Test-Path -LiteralPath $feedData)) 'Without a source no price feed may be fetched'
+    $result = Sync $feedSync
+    Assert ($result.PriceFeed -eq 'Installed house 114 snapshot 2026-12-04 19:04 UTC.') "A new feed must be installed: $($result.PriceFeed)"
+    Assert ((Read-File $feedData).StartsWith("-- AHFEED 1 1796411081 114 dynamic-forever-us`n")) 'The installed data must be the decompressed Data.lua'
+    Assert ((Read-File (Join-Path (Split-Path $feedData -Parent) 'AuctionPriceFeed_Data.toc')) -ceq $script:PriceFeedToc) 'The data addon needs its TOC'
+    Assert ((Sync $feedSync).PriceFeed -eq 'Current.') 'The same snapshot must not be reinstalled'
+    $global:feedText = New-FeedText 1796407481
+    Assert ((Sync $feedSync).PriceFeed -eq 'Current.') 'An older snapshot must not replace a newer one'
+    $checks += 5
+
+    $before = Read-File $feedData
+    $global:feedText = New-FeedText 1796414681 'not base64!'
+    Assert ((Sync $feedSync).PriceFeed -like 'Failed*not base64*') 'A corrupt feed must be refused'
+    $global:feedText = New-FeedText 1796414681 ([Convert]::ToBase64String([byte[]](1, 2, 3)))
+    Assert ((Sync $feedSync).PriceFeed -like 'Failed*not gzip*') 'Data that is not gzip must be refused'
+    $global:feedText = New-FeedText 1796414681 $null 'AHFEED 1 1 114 dynamic-forever-us'
+    Assert ((Sync $feedSync).PriceFeed -like 'Failed*does not match its header*') 'Data from another snapshot must be refused'
+    $global:feedText = New-FeedText 1796414681 ''
+    Assert ((Sync $feedSync).PriceFeed -like 'Failed*has no data*') 'A feed without data must be refused'
+    $global:feedText = 'no price feed is stored.'
+    Assert ((Sync $feedSync).PriceFeed -like 'Failed*did not send a price feed*') 'Command output must not pass as a feed'
+    $global:feedFails = 'ssh to source failed: no price feed is stored.'
+    $result = Sync $feedSync
+    Assert ($result.PriceFeed -like 'Failed*no price feed*' -and $result.Resolution) 'A missing feed must not stop the sync'
+    Assert ((Read-File $feedData) -ceq $before) 'Refused feeds must leave the installed data alone'
+    $global:feedFails = $null
+    $global:feedText = New-FeedText 1796414681
+    Assert ((Sync $feedSync).PriceFeed -like 'Installed*2026-12-04 20:04 UTC.') 'A newer snapshot must replace the installed one'
+    $checks += 8
+
+    $feedArguments = & {
+        function Find-ReachableAddress { [Net.IPAddress]::Parse('192.0.2.7') }
+        function Find-Tool { 'ssh.exe' }
+        function Invoke-Native([string]$Executable, [string[]]$Arguments) { throw ($Arguments -join "`n") }
+        try { $null = Get-PriceFeedFromSource 'user@source.invalid' 'C:\keys\wowsync' } catch { $_.Exception.Message }
+    }
+    $feedArguments = @($feedArguments -split "`n")
+    Assert ($feedArguments[-1] -ceq 'price-feed' -and $feedArguments[-2] -ceq 'user@source.invalid') 'The feed must be requested from the source by its label'
+    Assert ($feedArguments -ccontains 'C:\keys\wowsync') 'The feed request must use the reading key'
+    $checks += 2
+
     Assert-ConsumerCheckout $git $syncGame
     Write-File (Join-Path $syncGame 'Interface\AddOns\A\a.lua') 'a = "authoring"'
     Invoke-TestGit $syncGame @('commit', '-q', '-am', 'local work')

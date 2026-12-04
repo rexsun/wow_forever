@@ -62,6 +62,15 @@ Keep Git data and backups outside the install. Battle.net checks every file unde
 
 [auto-update.md](auto-update.md) has the full setup, the SSH alias-map fetch and the maintenance commands.
 
+## Auction price feed
+
+Auctionator's prices for the PvE Horde market come from Blizzard's hourly auction snapshot, so they are current at every login without scanning in game.
+
+- **Main machine only:** [`Interface/ah_price_feed.ps1`](Interface/ah_price_feed.ps1) `-Mode Install` registers the hidden task `WoWAhFeed-<installation-hash>`. It runs 2 minutes after sign-in and then hourly (`-IntervalHours`), and needs `Interface\.env.blz-credentials` with `BNET_CLIENT_ID` and `BNET_CLIENT_SECRET` from a develop.battle.net client. [`tools/ah_price_feed.py`](Interface/tools/ah_price_feed.py) downloads house 114's items and commodities only when the snapshot changed ([config](Interface/tools/ah_price_feed.json)), writes the Git-ignored addon `AuctionPriceFeed_Data` and publishes it to the same always-on host as the alias map.
+- **Synced machines:** `sync_from_github.ps1` installs the newest published feed at each sign-in, or on demand with `-Mode FeedOnly`. They never contact the main machine and need no credentials.
+- **In game:** the local addon AuctionPriceFeed merges the snapshot into Auctionator's database at login or `/reload`, once per snapshot, only for Horde characters on PvE realms, and only when your last in-game full scan is older. `/apf` shows the house, snapshot age and result.
+- `-Mode Status` shows the task and log (`%LOCALAPPDATA%\WowAhFeed\<hash>\feed.log`); `-Mode Run -Force` downloads now; `-Mode Uninstall` removes the task. The data is for personal use: it is never committed or published anywhere else.
+
 ## Release migration
 
 The active project is now in `_forever_` for the installed `wowf` release build 1.60.1.70532 (Interface 16001). The beta copy is retained only as a migration source; use the release folder for subsequent edits and Git operations.

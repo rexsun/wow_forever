@@ -41,8 +41,9 @@ If the game lives under `C:\Program Files`, grant your account Modify permission
    - Edits to tracked files are first saved as `local-changes-<timestamp>.patch` in the private state directory.
    - Local commits are kept on a `sync-backup-<timestamp>` branch.
    - Addons removed upstream disappear along with their tracked files. Untracked and ignored files stay.
-4. Restores `Interface/Settings/WTF` through `watch_wtf_settings.ps1 -Mode Restore`, but only when that folder changed since its last successful restore. The bundle holds the account-wide settings of every installed addon (see [what is covered](Interface/Settings/readme.md#privacy-and-coverage)). Settings you change in game therefore survive until the bundle changes again. With `-EnvSource` set, the restore first fetches `Interface\.env` from the main machine. If `.env`, uv or the account folder is missing, the restore is skipped or fails with a hint, and the next sign-in retries it.
-5. Fits the window to this machine. Like `adopt_addons.ps1 -Resolution`, it sets `gxWindowedResolution` and the EllesmereUI options-panel scale, and keeps the restored gameplay UI scale. The resolution comes from the first of these that applies:
+4. With `-EnvSource` set, installs the newest auction price feed from the always-on host (see [Auction price feed](readme.md#auction-price-feed)) as the Git-ignored addon `AuctionPriceFeed_Data`, when its snapshot is newer than the installed one. A missing or malformed feed is logged as `Price feed not refreshed` and never stops the sync. `-Mode FeedOnly` runs only this step, without waiting for WoW to close.
+5. Restores `Interface/Settings/WTF` through `watch_wtf_settings.ps1 -Mode Restore`, but only when that folder changed since its last successful restore. The bundle holds the account-wide settings of every installed addon (see [what is covered](Interface/Settings/readme.md#privacy-and-coverage)). Settings you change in game therefore survive until the bundle changes again. With `-EnvSource` set, the restore first fetches `Interface\.env` from the main machine. If `.env`, uv or the account folder is missing, the restore is skipped or fails with a hint, and the next sign-in retries it.
+6. Fits the window to this machine. Like `adopt_addons.ps1 -Resolution`, it sets `gxWindowedResolution` and the EllesmereUI options-panel scale, and keeps the restored gameplay UI scale. The resolution comes from the first of these that applies:
    1. a fixed `-Resolution` given to Install (`Auto` clears it);
    2. the game's own setting, whenever it differs from what the script last wrote. This covers the first run and later in-game changes;
    3. the value last applied;
@@ -56,11 +57,11 @@ The synced machine pulls the map itself when a restore is pending. It pulls from
 
 The always-on host needs an OpenSSH server and `sh`, `base64`, `grep` and `sed`; macOS and Linux have them. Run [`Interface/tools/env-map-store-tests.sh`](Interface/tools/env-map-store-tests.sh) there once to check them.
 
-1. On the always-on host, make a private folder and copy [`Interface/tools/env_map_store.sh`](Interface/tools/env_map_store.sh) into it:
+1. On the always-on host, make a private folder and copy [`Interface/tools/env_map_store.sh`](Interface/tools/env_map_store.sh), [`feed_store.sh`](Interface/tools/feed_store.sh) and [`wowsync_read.sh`](Interface/tools/wowsync_read.sh) into it:
 
    ```sh
    mkdir -m 700 ~/.wowsync
-   cp env_map_store.sh ~/.wowsync/
+   cp env_map_store.sh feed_store.sh wowsync_read.sh ~/.wowsync/
    ```
 
 2. On the main machine and on each synced machine, create a key without a passphrase. The hidden tasks cannot answer a prompt.
@@ -74,10 +75,18 @@ The always-on host needs an OpenSSH server and `sh`, `base64`, `grep` and `sed`;
 
    ```text
    restrict,command="/bin/sh /Users/me/.wowsync/env_map_store.sh /Users/me/.wowsync" ssh-ed25519 AAAA... wowsync-publish
-   restrict,command="/usr/bin/base64 -i /Users/me/.wowsync/forever.env" ssh-ed25519 AAAA... wowsync
+   restrict,command="/bin/sh /Users/me/.wowsync/wowsync_read.sh /Users/me/.wowsync" ssh-ed25519 AAAA... wowsync
    ```
 
-   `restrict` turns off forwarding and terminals, and `command=` replaces whatever the client asks to run. The publishing key can only store a map, and the store keeps the new map only when it keeps every alias the stored copy has. The reading key can only print the map as base64, which is plain ASCII and reaches the synced machine unchanged.4. On the main machine, record the host and publish once:
+   `restrict` turns off forwarding and terminals, and `command=` replaces whatever the client asks to run. The publishing key can only store a map or a price feed: the store keeps a new map only when it keeps every alias the stored copy has, and a feed only when its snapshot is newer. The reading key can only print the map as base64 or the stored price feed, both plain ASCII, so they reach the synced machine unchanged. A reading line from before the price feed (`command="/usr/bin/base64 -i .../forever.env"`) still serves the map; switch it to `wowsync_read.sh` so synced machines also get prices:
+
+   ```sh
+   sed -i.bak 's#command="/usr/bin/base64 -i \([^"]*\)/forever.env"#command="/bin/sh \1/wowsync_read.sh \1"#' ~/.ssh/authorized_keys
+   ```
+
+   Run [`Interface/tools/feed-store-tests.sh`](Interface/tools/feed-store-tests.sh) beside the copied scripts to check the host's tools.
+
+4. On the main machine, record the host and publish once:
 
    ```powershell
    .\Interface\watch_wtf_settings.ps1 -Mode Publish -EnvTarget user@always-on-host -EnvTargetKey $HOME\.ssh\wowsync_publish_ed25519

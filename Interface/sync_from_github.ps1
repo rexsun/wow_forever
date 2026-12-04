@@ -27,6 +27,11 @@ when it keeps every alias the local copy has; the old copy is kept in the privat
 is off or unreachable the local copy is used and the restore is retried at the next sign-in. -EnvSource off clears
 the setting.
 
+Price feed: with -EnvSource set, every sync also fetches the auction price feed that the main machine's feed task
+(ah_price_feed.ps1) publishes to the same host, and installs it as the Git-ignored addon AuctionPriceFeed_Data when
+its snapshot is newer than the installed one. The feed is never fetched from the main machine itself. FeedOnly runs
+just this step, without waiting for WoW to close, to refresh prices before playing.
+
 Uninstall removes the task only. Status prints configuration, state and the recent log.
 .EXAMPLE
 .\Interface\sync_from_github.ps1 -Mode Install
@@ -35,7 +40,7 @@ Uninstall removes the task only. Status prints configuration, state and the rece
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Sync', 'Install', 'Uninstall', 'Status')]
+    [ValidateSet('Sync', 'Install', 'Uninstall', 'Status', 'FeedOnly')]
     [string]$Mode = 'Sync',
     [string]$GameRoot,
     [string]$Repository = 'https://github.com/rexsun/wow_forever.git',
@@ -398,11 +403,11 @@ function Find-ReachableAddress([Net.IPAddress[]]$Addresses, [int]$Port = 22, [in
 
 <#
 .SYNOPSIS
-Reads the main machine's Interface\.env over SSH. The source authorizes this machine's key with a forced command
-that prints the file as base64, so the requested command is only a label and no shell between can re-encode the
-UTF-8 text. -n closes stdin, which a PowerShell default shell would otherwise wait on.
+Runs the source's forced command for this machine's key and returns its output. The requested command is only a
+label (tools/wowsync_read.sh picks the private map or the price feed by it), and the forced command prints ASCII, so
+no shell between can re-encode the data. -n closes stdin, which a PowerShell default shell would otherwise wait on.
 #>
-function Get-PrivateMapFromSource([string]$Source, [string]$Key) {
+function Invoke-SourceCommand([string]$Source, [string]$Key, [string]$Label) {
     # Windows ssh.exe started without a console can ignore ConnectTimeout and hang on a host that is switched off,
     # so reachability is checked first and the call itself has a hard limit.
     $hostName = $Source.Substring($Source.IndexOf('@') + 1)
@@ -416,13 +421,95 @@ function Get-PrivateMapFromSource([string]$Source, [string]$Key) {
         '-o', 'ServerAliveCountMax=2', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'LogLevel=ERROR',
         '-o', ('HostName=' + $address.ToString().Replace('%', '%%')), '-o', "HostKeyAlias=$hostName")
     if ($Key) { $arguments += @('-i', $Key, '-o', 'IdentitiesOnly=yes') }
-    $result = Invoke-Native $ssh ($arguments + @($Source, 'private-map')) -TimeoutSeconds 60
+    $result = Invoke-Native $ssh ($arguments + @($Source, $Label)) -TimeoutSeconds 60
     if ($result.Code -ne 0) {
         $reason = Get-LastLine $result.Error
         if (-not $reason) { $reason = "exit code $($result.Code)" }
         throw "ssh to $Source failed: $($reason.TrimEnd('.'))."
     }
-    return , (ConvertFrom-PrivateMapOutput $result.Output)
+    return $result.Output
+}
+
+function Get-PrivateMapFromSource([string]$Source, [string]$Key) {
+    return , (ConvertFrom-PrivateMapOutput (Invoke-SourceCommand $Source $Key 'private-map'))
+}
+
+function Get-PriceFeedFromSource([string]$Source, [string]$Key) {
+    return Invoke-SourceCommand $Source $Key 'price-feed'
+}
+
+# Must match render_toc in tools\ah_price_feed.py, which writes the same addon on the main machine.
+$script:PriceFeedToc = "## Interface: 16001`n## Title: AuctionPriceFeed Data`n" +
+    "## Notes: Generated auction prices for AuctionPriceFeed. Do not edit or share.`n## Version: 1`n## Author: local`n`nData.lua`n"
+
+function Get-PriceFeedHeader([string]$Line) {
+    if ($Line -cnotmatch '^AHFEED 1 (\d{1,12}) (\d{1,9}) ([a-z0-9-]{1,64})$') { return $null }
+    return @{ Snapshot = [long]$Matches[1]; House = [int]$Matches[2]; Namespace = $Matches[3] }
+}
+
+function Get-InstalledFeedSnapshot([string]$DataPath) {
+    if (-not (Test-Path -LiteralPath $DataPath -PathType Leaf)) { return 0 }
+    $reader = New-Object IO.StreamReader($DataPath)
+    try { $first = $reader.ReadLine() } finally { $reader.Dispose() }
+    if (-not $first -or -not $first.StartsWith('-- ')) { return 0 }
+    $header = Get-PriceFeedHeader $first.Substring(3)
+    if ($header) { return $header.Snapshot }
+    return 0
+}
+
+function Expand-Gzip([byte[]]$Bytes) {
+    $source = New-Object IO.MemoryStream (, $Bytes)
+    $gzip = New-Object IO.Compression.GZipStream ($source, [IO.Compression.CompressionMode]::Decompress)
+    $target = New-Object IO.MemoryStream
+    try { $gzip.CopyTo($target); return , $target.ToArray() }
+    finally { $gzip.Dispose(); $source.Dispose(); $target.Dispose() }
+}
+
+<#
+.SYNOPSIS
+Installs a fetched price feed (header line, then base64 of the gzipped Data.lua) as AuctionPriceFeed_Data when its
+snapshot is newer than the installed one. Returns a log line; throws on a malformed feed, leaving the addon alone.
+#>
+function Update-PriceFeed([string]$Root, [string]$Text) {
+    $parts = $Text -split '\r?\n', 2
+    $headerLine = $parts[0].Trim()
+    $header = Get-PriceFeedHeader $headerLine
+    if (-not $header -or $parts.Count -lt 2) { throw 'the source did not send a price feed.' }
+    $folder = Join-Path $Root 'Interface\AddOns\AuctionPriceFeed_Data'
+    $dataPath = Join-Path $folder 'Data.lua'
+    if ($header.Snapshot -le (Get-InstalledFeedSnapshot $dataPath)) { return 'Current.' }
+    try { $compressed = [Convert]::FromBase64String(($parts[1] -replace '\s', '')) }
+    catch { throw 'the price feed is not base64.' }
+    if ($compressed.Length -eq 0) { throw 'the price feed has no data.' }
+    try { $data = Expand-Gzip $compressed }
+    catch { throw 'the price feed is not gzip.' }
+    $text = [Text.Encoding]::UTF8.GetString($data)
+    if (-not $text.StartsWith('-- ' + $headerLine + "`n")) { throw 'the price feed data does not match its header.' }
+    [IO.Directory]::CreateDirectory($folder) | Out-Null
+    $toc = Join-Path $folder 'AuctionPriceFeed_Data.toc'
+    if (-not (Test-Path -LiteralPath $toc -PathType Leaf) -or [IO.File]::ReadAllText($toc) -cne $script:PriceFeedToc) {
+        [IO.File]::WriteAllText($toc, $script:PriceFeedToc, [Text.UTF8Encoding]::new($false))
+    }
+    $temporary = $dataPath + '.sync-tmp'
+    [IO.File]::WriteAllBytes($temporary, $data)
+    Move-Item -LiteralPath $temporary -Destination $dataPath -Force
+    $when = [DateTimeOffset]::FromUnixTimeSeconds($header.Snapshot).UtcDateTime.ToString('yyyy-MM-dd HH:mm')
+    return "Installed house $($header.House) snapshot $when UTC."
+}
+
+<#
+.SYNOPSIS
+Fetches and installs the price feed; never throws, so a missing or unreachable feed cannot fail a sync.
+#>
+function Invoke-PriceFeedStep([string]$Root, [scriptblock]$Fetch) {
+    try {
+        $message = Update-PriceFeed $Root ([string](& $Fetch))
+        Write-SyncLog ('Price feed: ' + $message)
+        return $message
+    } catch {
+        Write-SyncLog ('Price feed not refreshed: ' + $_.Exception.Message)
+        return 'Failed: ' + $_.Exception.Message
+    }
 }
 
 function Update-PrivateMap([string]$Root, [string]$StateDirectory, [byte[]]$Fetched) {
@@ -485,13 +572,16 @@ function Invoke-WowSync {
         [int]$FetchAttempts = 3,
         [string]$EnvSource,
         [string]$EnvSourceKey,
-        [scriptblock]$PrivateMapFetch = { Get-PrivateMapFromSource $EnvSource $EnvSourceKey }
+        [scriptblock]$PrivateMapFetch = { Get-PrivateMapFromSource $EnvSource $EnvSourceKey },
+        [scriptblock]$PriceFeedFetch = { Get-PriceFeedFromSource $EnvSource $EnvSourceKey }
     )
     $state = Read-SyncState $StateDirectory
     $summary = [ordered]@{
-        Fetched = $false; Updated = $null; Restored = $false; Resolution = $null; PrivateMap = $null; Problems = @()
+        Fetched = $false; Updated = $null; Restored = $false; Resolution = $null; PrivateMap = $null; PriceFeed = $null
+        Problems = @()
     }
     $refreshMap = $EnvSource -or $PSBoundParameters.ContainsKey('PrivateMapFetch')
+    $refreshFeed = $EnvSource -or $PSBoundParameters.ContainsKey('PriceFeedFetch')
     $target = "refs/remotes/origin/$Branch"
 
     for ($attempt = 1; $attempt -le $FetchAttempts; $attempt++) {
@@ -554,6 +644,8 @@ function Invoke-WowSync {
             }
         }
     }
+
+    if ($refreshFeed) { $summary.PriceFeed = Invoke-PriceFeedStep $Root $PriceFeedFetch }
 
     if ($hasConfig) {
         try {
@@ -894,12 +986,24 @@ function Invoke-ScheduledSync([string]$Root) {
     }
 }
 
+function Invoke-FeedOnlySync([string]$Root) {
+    $stateDirectory = Get-StateDirectory $Root
+    [IO.Directory]::CreateDirectory($stateDirectory) | Out-Null
+    $script:LogPath = Join-Path $stateDirectory 'sync.log'
+    $state = Read-SyncState $stateDirectory
+    $source = Get-StateValue $state 'envSource'
+    if (-not $source) { return 'No source is set; run Install with -EnvSource user@host first.' }
+    $key = Get-StateValue $state 'envSourceKey'
+    return 'Price feed: ' + (Invoke-PriceFeedStep $Root { Get-PriceFeedFromSource $source $key })
+}
+
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 $root = Resolve-GameRoot $GameRoot
 switch ($Mode) {
     'Install' { Install-Sync $root }
     'Sync' { Invoke-ScheduledSync $root }
+    'FeedOnly' { Write-Output (Invoke-FeedOnlySync $root) }
     'Uninstall' {
         Unregister-ScheduledTask -TaskName (Get-TaskName $root) -Confirm:$false -ErrorAction SilentlyContinue
         Write-Output 'Sign-in sync task removed. The checkout, settings and private state are unchanged.'

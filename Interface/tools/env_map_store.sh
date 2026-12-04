@@ -4,12 +4,16 @@
 # the new map keeps every alias the stored one has, because the main machine only ever adds aliases.
 #
 # authorized_keys line: restrict,command="/bin/sh <dir>/env_map_store.sh <dir>" ssh-ed25519 AAAA... wowsync-publish
-# Readers get:          restrict,command="/usr/bin/base64 -i <dir>/forever.env" ssh-ed25519 AAAA... wowsync
+# Readers get:          restrict,command="/bin/sh <dir>/wowsync_read.sh <dir>" ssh-ed25519 AAAA... wowsync
 set -eu
 umask 077
 bom=$(printf '\357\273\277')
 
 dir=${1:?usage: env_map_store.sh <directory>}
+# The same publishing key also stores the auction price feed; the client's command picks which.
+case "${SSH_ORIGINAL_COMMAND:-}" in
+    store-price-feed) exec /bin/sh "$(dirname "$0")/feed_store.sh" "$dir" ;;
+esac
 map="$dir/forever.env"
 max_bytes=16777216
 mkdir -p "$dir"
