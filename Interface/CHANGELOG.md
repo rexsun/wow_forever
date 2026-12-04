@@ -8,6 +8,9 @@ Quarterly logs:
 
 ## 2026 Q4
 
+- 2026-12-03 · **YUI Bags local patch**: [Check the fixes in game and patch YUI Bags' combat input](AddOns/updates-2026-Q4.md#2026-12-03---check-the-fixes-in-game-and-patch-yui-bags-combat-input)
+- 2026-12-03 · **OverlapSettingsGuard 0.34.0, local patches for You Don't Need This and GearInsight**: [Fix errors from the first session after Bagnon's removal (OverlapSettingsGuard 0.34.0)](AddOns/updates-2026-Q4.md#2026-12-03---fix-errors-from-the-first-session-after-bagnons-removal-overlapsettingsguard-0340)
+- 2026-12-03 · **Bagnon removed, CharacterUIBaseline 0.4.4, OverlapSettingsGuard 0.33.0**: [Remove Bagnon (OverlapSettingsGuard 0.33.0)](AddOns/updates-2026-Q4.md#2026-12-03---remove-bagnon-overlapsettingsguard-0330)
 - 2026-12-03 · **EllesmereUI 10.0.7, GearInsight 1.9.0, Bagnon 12.1.15, MapUtils 1.10.1, OverlapSettingsGuard 0.32.0**: [Update four addon packages (OverlapSettingsGuard 0.32.0)](AddOns/updates-2026-Q4.md#2026-12-03---update-four-addon-packages-overlapsettingsguard-0320)
 - 2026-12-02 · **EllesmereUI 10.0.5, MapUtils 1.10.0, OverlapSettingsGuard 0.31.0**: [Update EllesmereUI and MapUtils (OverlapSettingsGuard 0.31.0)](AddOns/updates-2026-Q4.md#2026-12-02---update-ellesmereui-and-maputils-overlapsettingsguard-0310)
 - 2026-12-01 · **OverlapSettingsGuard 0.30.0**: [Allow the EllesmereUI threat meter (OverlapSettingsGuard 0.30.0)](AddOns/updates-2026-Q4.md#2026-12-01---allow-the-ellesmereui-threat-meter-overlapsettingsguard-0300)

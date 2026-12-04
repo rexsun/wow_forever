@@ -558,7 +558,7 @@ local function wornEnch(c, id)
 end
 -- 11-26 用户「附魔提示说清楚」：推荐附魔全名 + 效果 · 第几名 / 使用率 · 你这件现在附的什么、是不是推荐 · 怎么获得 · 操作
 enchTip = function(self, cc)   -- cc：详情面板某一行（看第 show 个附魔）；不给 = 这一格
-    local c = cc or self.cell
+    local c = type(cc) == "table" and cc or self.cell
     local T = GameTooltip
     T:SetOwner(self, "ANCHOR_RIGHT")
     local inf, e = curEnch(c)

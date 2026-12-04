@@ -10,7 +10,8 @@ return function(test, eq, ok, Stubs, _, StatusOf)
       Minimap = { skin = false, gloss = false }, MinimapButtons = { skin = false, style = false },
       WorldMap = { skin = true }, ChatBubbles = { skin = true }, ChatButtons = true, ChatConfig = true,
       ChatEditBox = { skin = true, style = 3 }, ChatFrames = false, ChatTabs = false, ChatTabsFade = true,
-      CombatLogQBF = false, Tooltips = { skin = true, glazesb = true }, DisabledSkins = {} }
+      CombatLogQBF = false, Tooltips = { skin = true, glazesb = true }, CooldownViewer = { settings = true, buttons = true },
+      DisabledSkins = {} }
     local active = { MerchantFrame = true, QuestFrame = true, WorldMap = { skin = true, size = 1.2 },
       Minimap = { skin = true, gloss = true }, MinimapButtons = { skin = true, style = true },
       DisabledSkins = { Auctionator = false }, ChatEditBox = { skin = true, style = 3 } }
@@ -53,6 +54,8 @@ return function(test, eq, ok, Stubs, _, StatusOf)
     eq(p.MinimapButtons.style, false)
     eq(p.Tooltips.skin, false)
     eq(p.Tooltips.glazesb, false)
+    eq(p.CooldownViewer.buttons, false)
+    eq(p.CooldownViewer.settings, false)
     eq(p.DisabledSkins.Details, true)
     eq(p.DisabledSkins["DetailsFramework-1.0 (Lib)"], true)
     eq(p.DisabledSkins.Auctionator, false)
@@ -73,6 +76,7 @@ return function(test, eq, ok, Stubs, _, StatusOf)
     eq(p.WorldMap.skin, true)
     eq(p.ChatEditBox.skin, true)
     eq(p.CastingBar, nil)
+    eq(p.CooldownViewer, nil)
     eq(p.DisabledSkins.Details, nil)
     eq(w.skinnerNamespace.profile.pet, true)
     eq(StatusOf(w.ns.Check(), "skinner.actionbars"), "inactive")

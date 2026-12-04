@@ -149,8 +149,8 @@ local gearInsightOwned = {
     reason = "Auctionator owns auction prices in tooltips." },
   { id = "profshopping", key = "ProfShopping", owner = "Auctionator", label = "Profession shopping list and button at merchants and the auction house",
     reason = "Auctionator owns auction shopping lists and searches; GearInsight's profession pages stay available." },
-  { id = "bagbuttons", key = "BagButtons", owner = "Bagnon", label = "Clean-up and sell-junk buttons on bag windows",
-    reason = "Bagnon owns the bag windows and YUI owns junk selling; GearInsight's Bag page stays available." },
+  { id = "bagbuttons", key = "BagButtons", owner = "YUI", label = "Clean-up and sell-junk buttons on bag windows",
+    reason = "YUI Bags owns the bag windows and YUI owns junk selling; GearInsight's Bag page stays available." },
 }
 
 for _, setting in ipairs(gearInsightOwned) do
@@ -231,6 +231,7 @@ local skinnerSettings = {
   { key = "worldmap", root = "WorldMap", fields = { "skin" }, owner = "YUI", label = "World map skin", reason = "YUI owns the world map appearance and layout." },
   { key = "chat", fields = { "ChatBubbles.skin", "ChatButtons", "ChatConfig", "ChatEditBox.skin", "ChatFrames", "ChatTabs", "ChatTabsFade", "CombatLogQBF" }, owner = "YUI", label = "Chat window, input, tab and bubble skins", reason = "YUI owns chat appearance and behavior." },
   { key = "tooltips", root = "Tooltips", fields = { "skin", "glazesb" }, owner = "YUI", label = "Tooltip skin and health-bar texture", reason = "YUI retains tooltip appearance and behavior." },
+  { key = "cooldownviewer", root = "CooldownViewer", fields = { "buttons", "settings" }, owner = "YUI", label = "Cooldown Manager and its settings window", reason = "YUI's HUD takes over the Cooldown Manager viewers. Skinner's borders and bar textures on Blizzard's cooldown frames taint them, so Blizzard's cooldown and aura code fails on secret combat values." },
   { key = "details", root = "DisabledSkins", fields = { "Details" }, value = true, owner = "Details", label = "Details skin", reason = "Details retains its own meter appearance." },
   { key = "detailsframework", root = "DisabledSkins", fields = { "DetailsFramework-1.0 (Lib)" }, value = true, owner = "Details", label = "Details framework skin", reason = "Details retains its own framework widget appearance." },
 }

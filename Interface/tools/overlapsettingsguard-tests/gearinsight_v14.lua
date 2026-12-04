@@ -11,7 +11,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     { id = "gi.dungeonnav", values = { dnav = { on = false } }, owner = "MapUtils" },
     { id = "gi.auctionpricetip", values = { sellJunk = { ahTip = false } }, owner = "Auctionator" },
     { id = "gi.profshopping", values = { prof = { quick = false, btn = false } }, owner = "Auctionator" },
-    { id = "gi.bagbuttons", values = { bagButtons = { show = false } }, owner = "Bagnon" },
+    { id = "gi.bagbuttons", values = { bagButtons = { show = false } }, owner = "YUI" },
     -- 1.6.x
     { id = "gi.aspecttrinket", values = { aspTr = { on = false } }, owner = "YUI" },
     { id = "gi.commissiontrinket", values = { [""] = { mtComm = false } }, owner = "YUI" },
@@ -24,7 +24,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
 
   local function Loaded()
     local loaded = CurrentLoaded()
-    loaded.MapUtils, loaded.Auctionator, loaded.Bagnon = true, true, true
+    loaded.MapUtils, loaded.Auctionator = true, true
     return loaded
   end
 
@@ -188,7 +188,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
 
   test("GearInsight 1.4 rules are inactive without their owners", function()
     local loaded = Loaded()
-    loaded.YUI, loaded.MapUtils, loaded.Auctionator, loaded.Bagnon = nil, nil, nil, nil
+    loaded.YUI, loaded.MapUtils, loaded.Auctionator = nil, nil, nil
     local db = UserData()
     local w = Stubs.Fresh(ADDON_ROOT, { loaded = loaded, beforeGuard = Saved(db) })
     BuildGI(db)

@@ -92,6 +92,36 @@ local function SetupArkInventory()
 end
 
 ------------------------------------------------------------------------
+-- YUI Bags (local patch of this pack): mark its item buttons after each View:Bind redraw.
+------------------------------------------------------------------------
+local yuiDone = false
+
+local function SetupYUIBags()
+    local bags = not yuiDone and type(YUI) == "table" and type(YUI.YBags) == "table" and YUI.YBags
+    local view = bags and bags.View
+    if not (view and type(view.Bind) == "function" and type(view.buttonData) == "table") then return end
+    yuiDone = true
+
+    local function Mark(button)
+        local data = view.buttonData[button]
+        local item, w = data and data.item, data and data.window
+        local own = w and (not w.owner or (bags.Cache and w.owner == bags.Cache.playerKey))
+        local show = ns.loggedIn and MarksOn() and own and item and not item.empty
+            and w.kind ~= "guild" and w.liveBank ~= "guild" and Unneeded(item.itemID) or false
+        ns.SetMark(button, show)
+    end
+
+    hooksecurefunc(view, "Bind", function(_, button) Mark(button) end)
+
+    ns.refreshHooks[#ns.refreshHooks + 1] = function(changed)
+        if not changed then return end
+        for button in pairs(view.buttonData) do
+            if button:IsVisible() then Mark(button) end
+        end
+    end
+end
+
+------------------------------------------------------------------------
 -- AdiBags plugins register while loading (AdiBags is an OptionalDep, so it's loaded before us);
 -- the ADDON_LOADED fallback covers anything loaded later.
 ------------------------------------------------------------------------
@@ -103,4 +133,5 @@ events:RegisterEvent("PLAYER_LOGIN")
 events:SetScript("OnEvent", function(_, event, name)
     if event == "PLAYER_LOGIN" or name == "AdiBags" then SetupAdiBags() end
     if event == "PLAYER_LOGIN" or name == "ArkInventory" then SetupArkInventory() end
+    if event == "PLAYER_LOGIN" or name == "YUI" then SetupYUIBags() end
 end)

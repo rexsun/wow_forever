@@ -66,7 +66,7 @@ local f = CreateFrame("Frame")
 f:RegisterEvent("PLAYER_LOGIN")
 f:RegisterEvent("CHAT_MSG_ADDON")
 f:RegisterEvent("GROUP_ROSTER_UPDATE")
-f:RegisterEvent("PARTY_MEMBERS_CHANGED") -- older clients
+pcall(f.RegisterEvent, f, "PARTY_MEMBERS_CHANGED") -- older clients; unknown on Forever
 f:SetScript("OnEvent", function(_, event, prefix, text, channel, sender)
     if event == "PLAYER_LOGIN" then
         local g = ns.Global()

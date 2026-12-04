@@ -1291,6 +1291,7 @@ function V:UpdateItemInput(button,cursor,merchantCursor)
     data.deleteRoute=delete
     local route=(left and 1 or 0)+(right and 2 or 0)
     if data.inputRoute==route then return end
+    if inCombat and input:IsProtected() then return end
     if left and right then input:SetPassThroughButtons("MiddleButton","Button4","Button5")
     elseif left then input:SetPassThroughButtons("RightButton","MiddleButton","Button4","Button5")
     elseif right then input:SetPassThroughButtons("LeftButton","MiddleButton","Button4","Button5") end

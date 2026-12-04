@@ -9,8 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from apply_addon_patches import ADDONS, PATCHES, apply_patches
 
-BAGBROTHER_OVERRIDES = "BagBrother/core/features/uiOverrides.lua"
-BAGBROTHER_REGISTER = "\tself:RegisterEvent('CVAR_UPDATE', self.Delay, 'OnCVar')"
+FISHING = "EllesmereUIForeverEssentials/EllesmereUIForeverEssentials_Fishing.lua"
+FISHING_SFX = "    Sound_SFXVolume = SOUND_CVARS.Sound_SFXVolume,"
 
 
 def write_upstream(root: Path, newline: str = "\n") -> None:
@@ -67,15 +67,15 @@ class ApplyAddonPatchesTests(unittest.TestCase):
         write_upstream(self.root, "\r\n")
         self.assertEqual(apply_patches(self.root), [])
         self.assertEqual(apply_patches(self.root), [])
-        overrides = (self.root / BAGBROTHER_OVERRIDES).read_bytes()
-        self.assertEqual(overrides.count(BAGBROTHER_REGISTER.encode() + b"\r\n"), 1)
-        self.assertEqual(overrides.count(b"\tif Addon.Frames:IsEnabled('inventory') then\r\n"), 1)
+        fishing = (self.root / FISHING).read_bytes()
+        self.assertEqual(fishing.count(FISHING_SFX.encode() + b"\r\n"), 1)
+        self.assertEqual(fishing.count(b"    Sound_MasterVolume = SOUND_CVARS.Sound_MasterVolume,\r\n"), 1)
 
     def test_stray_upstream_line_beside_additive_patch_fails(self) -> None:
         write_upstream(self.root)
         self.assertEqual(apply_patches(self.root), [])
-        with (self.root / BAGBROTHER_OVERRIDES).open("a", encoding="utf-8", newline="") as stream:
-            stream.write(BAGBROTHER_REGISTER + "\n")
+        with (self.root / FISHING).open("a", encoding="utf-8", newline="") as stream:
+            stream.write(FISHING_SFX + "\n")
         self.assertTrue(any("both patched" in problem for problem in apply_patches(self.root, check=True)))
 
     def test_installed_skinner_loads_forever_support_once_on_forever(self) -> None:
@@ -100,14 +100,8 @@ class ApplyAddonPatchesTests(unittest.TestCase):
     def test_multiline_upstream_matches_crlf_files(self) -> None:
         write_upstream(self.root, "\r\n")
         self.assertEqual(apply_patches(self.root), [])
-        overrides = (self.root / "BagBrother/core/features/uiOverrides.lua").read_bytes()
-        self.assertNotIn(b"'combinedBags', nil", overrides)
-
-    def test_installed_bagnon_forces_individual_bags_outside_tutorial_guard(self) -> None:
-        text = (ADDONS / "BagBrother/core/features/uiOverrides.lua").read_text(encoding="utf-8")
-        self.assertNotIn("'combinedBags', nil", text)
-        self.assertEqual(text.count("C_CVar.SetCVar('combinedBags', '0')"), 3)
-        self.assertLess(text.index("C_CVar.SetCVar('combinedBags', '0')"), text.index("LE_FRAME_TUTORIAL_EQUIP_REAGENT_BAG"))
+        fishing = (self.root / FISHING).read_bytes()
+        self.assertNotIn(b"return before * 0.3", fishing)
 
     def test_installed_fishing_sounds_silence_other_channels_at_full_effects(self) -> None:
         relative = "EllesmereUIForeverEssentials/EllesmereUIForeverEssentials_Fishing.lua"
@@ -160,6 +154,59 @@ class ApplyAddonPatchesTests(unittest.TestCase):
         self.assertGreater(toc.index(line), toc.index("Source\\Manifest.xml"))
         suffixes = (auctionator / "Data_Forever/Suffixes.lua").read_text(encoding="utf-8")
         self.assertIn("Auctionator.Utilities.SuffixesToLabel = {}", suffixes)
+
+    def test_installed_ydnt_marks_own_yui_bags_items_only(self) -> None:
+        try:
+            from lupa import LuaRuntime
+        except ImportError:
+            self.skipTest("needs lupa: uv run --with lupa")
+        lua = LuaRuntime()
+        lua.execute(
+            """
+            marks, onEvent = {}, nil
+            function hooksecurefunc(t, name, hook)
+              local original = t[name]
+              t[name] = function(...) local r = original(...); hook(...); return r end
+            end
+            function CreateFrame()
+              return { RegisterEvent = function() end, SetScript = function(_, _, f) onEvent = f end }
+            end
+            function LibStub() return nil end
+            local view = { buttonData = {} }
+            function view:Bind(button, w, item) self.buttonData[button] = { item = item, window = w } end
+            YUI = { YBags = { View = view, Cache = { playerKey = "me" } } }
+            ns = { refreshHooks = {}, loggedIn = true, unneeded = { [5] = true } }
+            function ns.SetMark(button, show) marks[button] = show end
+            function ns.ItemStatus(id) return ns.unneeded[id] == true end
+            function ns.DB() return { settings = { marks = true } } end
+            """
+        )
+        source = (ADDONS / "YouDontNeedThis/Integrations.lua").read_text(encoding="utf-8")
+        lua.execute(source, "YouDontNeedThis", lua.globals().ns)
+        lua.execute(
+            """
+            onEvent(nil, "PLAYER_LOGIN")
+            local function button() return { IsVisible = function() return true end } end
+            bag, other, alt, guild, empty, ownBank = button(), button(), button(), button(), button(), button()
+            local view = YUI.YBags.View
+            view:Bind(bag, { kind = "bags" }, { itemID = 5 })
+            view:Bind(other, { kind = "bags" }, { itemID = 6 })
+            view:Bind(alt, { kind = "bags", owner = "alt" }, { itemID = 5 })
+            view:Bind(guild, { kind = "guild", liveBank = "guild" }, { itemID = 5 })
+            view:Bind(empty, { kind = "bags" }, { itemID = 5, empty = true })
+            view:Bind(ownBank, { kind = "bank", owner = "me" }, { itemID = 5 })
+            """
+        )
+        marks = lua.globals().marks
+        bag, other, alt, guild, empty, own_bank = (
+            lua.globals()[name] for name in ("bag", "other", "alt", "guild", "empty", "ownBank")
+        )
+        self.assertEqual(
+            [marks[bag], marks[other], marks[alt], marks[guild], marks[empty], marks[own_bank]],
+            [True, False, False, False, False, True],
+        )
+        lua.execute("ns.unneeded = { [6] = true }; for _, hook in ipairs(ns.refreshHooks) do hook(true) end")
+        self.assertEqual([marks[bag], marks[other]], [False, True])
 
     def test_installed_pack_is_patched(self) -> None:
         self.assertEqual(apply_patches(ADDONS, check=True), [])

@@ -16,6 +16,44 @@ from pathlib import Path
 
 ADDONS = Path(__file__).resolve().parents[1] / "AddOns"
 LSM_PREFIX = 'LSM:Register("font", " |cFFFF00FFY|r|cFFFF6666U|r|cFFFF9900I|r |CFFBA55D3'
+YDNT_ADIBAGS_SECTION = (
+    "------------------------------------------------------------------------\n"
+    "-- AdiBags plugins register while loading"
+)
+# View:Bind finishes every YUI Bags redraw and leaves the slot's item and window in buttonData.
+# Other characters' cached views and the guild bank are skipped: quest completion is only known
+# for this character.
+YDNT_YUI_BAGS = """------------------------------------------------------------------------
+-- YUI Bags (local patch of this pack): mark its item buttons after each View:Bind redraw.
+------------------------------------------------------------------------
+local yuiDone = false
+
+local function SetupYUIBags()
+    local bags = not yuiDone and type(YUI) == "table" and type(YUI.YBags) == "table" and YUI.YBags
+    local view = bags and bags.View
+    if not (view and type(view.Bind) == "function" and type(view.buttonData) == "table") then return end
+    yuiDone = true
+
+    local function Mark(button)
+        local data = view.buttonData[button]
+        local item, w = data and data.item, data and data.window
+        local own = w and (not w.owner or (bags.Cache and w.owner == bags.Cache.playerKey))
+        local show = ns.loggedIn and MarksOn() and own and item and not item.empty
+            and w.kind ~= "guild" and w.liveBank ~= "guild" and Unneeded(item.itemID) or false
+        ns.SetMark(button, show)
+    end
+
+    hooksecurefunc(view, "Bind", function(_, button) Mark(button) end)
+
+    ns.refreshHooks[#ns.refreshHooks + 1] = function(changed)
+        if not changed then return end
+        for button in pairs(view.buttonData) do
+            if button:IsVisible() then Mark(button) end
+        end
+    end
+end
+
+"""
 
 
 @dataclass(frozen=True)
@@ -61,27 +99,6 @@ PATCHES = (
         "Skinner/Skinner.toc",
         "[Game]\\_Support.xml [AllowLoadGameType forever] [ExcludeLoadGameType standard, classic]",
         "Forever\\_Support.xml [AllowLoadGameType camelot] [ExcludeLoadGameType standard, classic]",
-    ),
-    # Bagnon hides only ContainerFrame1..N and relies on combined bags being off, but its nil
-    # write leaves combinedBags unsaved on this client, so ContainerFrameCombinedBags still
-    # opens beside it. Write an explicit 0, also outside the tutorial-constant guard.
-    Patch(
-        "BagBrother/core/features/uiOverrides.lua",
-        "\tself:RegisterEvent('CVAR_UPDATE', self.Delay, 'OnCVar')",
-        "\tself:RegisterEvent('CVAR_UPDATE', self.Delay, 'OnCVar')\n"
-        "\tif Addon.Frames:IsEnabled('inventory') then\n"
-        "\t\tC_CVar.SetCVar('combinedBags', '0')\n"
-        "\tend",
-    ),
-    Patch(
-        "BagBrother/core/features/uiOverrides.lua",
-        "IsEnabled('inventory') then\n\t\t\tC_CVar.SetCVar('combinedBags', nil)",
-        "IsEnabled('inventory') then\n\t\t\tC_CVar.SetCVar('combinedBags', '0')",
-    ),
-    Patch(
-        "BagBrother/core/features/uiOverrides.lua",
-        "InCombatLockdown() and Addon.Frames:IsEnabled('inventory') then\n\t\tC_CVar.SetCVar('combinedBags', nil)",
-        "InCombatLockdown() and Addon.Frames:IsEnabled('inventory') then\n\t\tC_CVar.SetCVar('combinedBags', '0')",
     ),
     # Details 15400 ships commit 803d6220 and the parser guard, so four of these six now match
     # upstream and are reported as already applied. The util.lua death-log and Midnight breakdown
@@ -189,6 +206,47 @@ PATCHES = (
         ' and type(MAUTTAB) == "table" and MAUTTAB["WORLDMAPFADE"] ~= false) end,',
         '["isEnabled"] = function() return (MapUtils.IsModuleEnabled == nil or MapUtils:IsModuleEnabled("MAPWINDOW"))'
         ' and type(MAUTTAB) == "table" and MAUTTAB["WORLDMAPFADE"] ~= false end,',
+    ),
+    # 0.6.0 marks Blizzard's, Bagnon's, Baganator's, AdiBags' and ArkInventory's bag buttons only;
+    # YUI Bags replaced Bagnon here, so its red X would vanish from the bags.
+    Patch(
+        "YouDontNeedThis/Integrations.lua",
+        YDNT_ADIBAGS_SECTION,
+        YDNT_YUI_BAGS + YDNT_ADIBAGS_SECTION,
+    ),
+    Patch(
+        "YouDontNeedThis/Integrations.lua",
+        '    if event == "PLAYER_LOGIN" or name == "ArkInventory" then SetupArkInventory() end\n',
+        '    if event == "PLAYER_LOGIN" or name == "ArkInventory" then SetupArkInventory() end\n'
+        '    if event == "PLAYER_LOGIN" or name == "YUI" then SetupYUIBags() end\n',
+    ),
+    # v371 YUI Bags handles PLAYER_REGEN_DISABLED through its queued dispatcher, so the lockdown is
+    # already on when a protected item input changes route: the call is blocked, yet the route is
+    # recorded and never retried. Leaving it unrecorded lets the post-combat repaint apply it.
+    Patch(
+        "YUI/Products/YBags/View.lua",
+        "    if data.inputRoute==route then return end\n",
+        "    if data.inputRoute==route then return end\n"
+        "    if inCombat and input:IsProtected() then return end\n",
+    ),
+    # Registering an event this client lacks throws once per login; MapUtils already wraps
+    # the same event in pcall.
+    Patch(
+        "YouDontNeedThis/Version.lua",
+        'f:RegisterEvent("PARTY_MEMBERS_CHANGED") -- older clients',
+        'pcall(f.RegisterEvent, f, "PARTY_MEMBERS_CHANGED") -- older clients; unknown on Forever',
+    ),
+    # 1.9.0 sets enchTip as an OnEnter script, whose second argument is the motion boolean, so
+    # hovering an enchant cell indexed `true` instead of falling back to the cell.
+    Patch(
+        "GearInsight_Forever_Bis/BisPage.lua",
+        "    local c = cc or self.cell\n",
+        '    local c = type(cc) == "table" and cc or self.cell\n',
+    ),
+    Patch(
+        "YouDontNeedThis/YouDontNeedThis.toc",
+        "## OptionalDeps: QuestieDB, Questie, AdiBags, ArkInventory, Bagnon, Baganator",
+        "## OptionalDeps: QuestieDB, Questie, AdiBags, ArkInventory, Bagnon, Baganator, YUI",
     ),
 )
 

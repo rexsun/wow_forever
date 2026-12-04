@@ -17,8 +17,8 @@ SPEC.loader.exec_module(MODULE)
 
 INSTALLED = (
     "YUI", "EllesmereUI", "EllesmereUINameplates", "EllesmereUIRaidFrames", "EllesmereUIUnitFrames",
-    "GearInsight_Forever", "MapUtils", "Auctionator", "Details", "GatherLite", "Lueur", "Bagnon",
-    "WaypointUI", "Skinner", "!BugGrabber", "BagBrother", "CharacterUIBaseline",
+    "GearInsight_Forever", "MapUtils", "Auctionator", "Details", "GatherLite", "Lueur",
+    "WaypointUI", "Skinner", "!BugGrabber", "CharacterUIBaseline",
 )
 
 
@@ -56,7 +56,7 @@ class SettingsTests(unittest.TestCase):
         (character / "Skinner.lua").write_text('SkinnerCharDB = {enabled=true}')
         self.export()
         files = {p.name for p in self.output.rglob("*.json")}
-        self.assertEqual(files, {"YUI.json", "GearInsight_Forever.json", "Skinner.json", "WaypointUI.json", "Bagnon.json"})
+        self.assertEqual(files, {"YUI.json", "GearInsight_Forever.json", "Skinner.json", "WaypointUI.json"})
 
     def test_data_caches_excluded_and_kept_live_by_restore(self):
         auctionator = self.saved / "Auctionator.lua"
@@ -244,7 +244,7 @@ class SettingsTests(unittest.TestCase):
         character.mkdir(parents=True)
         (character / "YUI.lua").write_text('YUI_CHAR = {}')
         MODULE.check_fresh(self.game, self.state)
-        (self.saved / "Bagnon.lua").write_text('Bagnon_Sets = {}')
+        (self.saved / "WaypointUI.lua").write_text('WaypointDB_Global = {}')
         with self.assertRaises(MODULE.SettingsError):
             MODULE.check_fresh(self.game, self.state)
 

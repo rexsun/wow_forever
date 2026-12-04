@@ -6,7 +6,7 @@
 ## Version: 0.6.0
 ## X-License: GPL-3.0-or-later
 ## X-Credits: Quest data from QuestieDB (GPLv3) by the Questie team
-## OptionalDeps: QuestieDB, Questie, AdiBags, ArkInventory, Bagnon, Baganator
+## OptionalDeps: QuestieDB, Questie, AdiBags, ArkInventory, Bagnon, Baganator, YUI
 ## SavedVariablesPerCharacter: YDNT_DB
 ## SavedVariables: YDNT_Global
 ## AddonCompartmentFunc: YouDontNeedThis_OnAddonCompartmentClick

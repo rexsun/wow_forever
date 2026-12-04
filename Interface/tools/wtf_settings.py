@@ -18,9 +18,9 @@ import uuid
 
 
 # Every installed addon's account-level file is exported except these, which hold no
-# settings: BugGrabber's error log, BagBrother's cached bags of every character, and
-# CharacterUIBaseline's captured source baseline (published through its generated files).
-EXCLUDED_LUA = frozenset({"!BugGrabber.lua", "BagBrother.lua", "CharacterUIBaseline.lua"})
+# settings: BugGrabber's error log and CharacterUIBaseline's captured source baseline
+# (published through its generated files).
+EXCLUDED_LUA = frozenset({"!BugGrabber.lua", "CharacterUIBaseline.lua"})
 DETAILS_RUNTIME = frozenset({
     '__char_profiles', 'class_time_played', 'exit_log', 'exit_errors', 'data_wipes_exp',
     'exp90temp', 'trinket_data', 'spell_school_cache', 'spell_pool', 'spell_category_savedtable',
@@ -45,7 +45,6 @@ EXCLUDED_PATHS = {
     'GatherLite.lua': frozenset({('GatherLiteSettings', 'global', 'nodes')}),
     # savedCVars is Lueur's backup of this machine's own CVars, returned when it is disabled.
     'Lueur.lua': frozenset(('LueurDB', key) for key in ('questObjects', 'containers', 'savedCVars', 'cvarsReturned')),
-    'Bagnon.lua': frozenset({('Bagnon_Sets', 'latest')}),
     'WaypointUI.lua': frozenset({('WaypointDB_Global', 'lastLoadedVersion')}),
 }
 APPROVED_CVARS = frozenset({

@@ -6,8 +6,6 @@ local _, baseline = ...
 -- stay available, e.g. YUI's game-menu installer button, /gif lv for GearInsight's leveling
 -- window and YUI's Changelog settings page.
 
-local NEVER = 2147483647
-
 local function Loaded(name)
   return C_AddOns and type(C_AddOns.IsAddOnLoaded) == "function" and C_AddOns.IsAddOnLoaded(name) and true or false
 end
@@ -108,15 +106,6 @@ local function QuietMapUtils()
   db.WHATSNEW.enabled = false
 end
 
--- Bagnon's outdated-version popup waits for this time; another player's newer version
--- updates the version but leaves the time alone.
-local function QuietBagnon()
-  local sets = _G.Bagnon_Sets
-  if type(sets) ~= "table" then return end
-  if type(sets.latest) ~= "table" then sets.latest = {} end
-  sets.latest.cooldown = NEVER
-end
-
 -- Blizzard help tips are remembered per character (closedInfoFrames) and per account.
 local function QuietBlizzard()
   local cvar = C_CVar
@@ -130,7 +119,7 @@ local function QuietBlizzard()
   if type(cvar.GetCVar) == "function" and cvar.GetCVar("showTutorials") == "1" then cvar.SetCVar("showTutorials", "0") end
 end
 
-local steps = { QuietYUI, QuietEllesmereUI, QuietGearInsight, QuietDetails, QuietGatherLite, QuietMapUtils, QuietBagnon, QuietBlizzard }
+local steps = { QuietYUI, QuietEllesmereUI, QuietGearInsight, QuietDetails, QuietGatherLite, QuietMapUtils, QuietBlizzard }
 
 function baseline.QuietLogin()
   for _, step in ipairs(steps) do pcall(step) end

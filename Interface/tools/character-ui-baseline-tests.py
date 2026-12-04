@@ -243,7 +243,6 @@ def quiet_world(loaded=('YUI',), addons=True, before=''):
             YUI.Changelog={GetData=function() return {{version='v363'}} end,
                 CheckVersion=function() yuiNews=true end}
             MAUTTAB={WHATSNEW={seen={a=true}}}
-            Bagnon_Sets={latest={id='99.0.0', cooldown=0}}
             Details = {is_first_run=true, OpenWelcomeWindow=function() welcome=welcome+1 end}
             GatherLite = {db={global={}}}
             EllesmereUIDB = {styleChoicePending=true}; EllesmereUI = {_firstInstallPending=true}
@@ -287,9 +286,8 @@ def run_quiet():
         YUI.Changelog:CheckVersion(); assert(not yuiNews and YUI.global.lastChangelogVersion=='v363')
         assert(GearInsightForever.WhatsNew.Check()==false and not giNews and GearInsightForever.db.whatsNewSeen=='1.2.4')
         assert(MAUTTAB.WHATSNEW.enabled==false and MAUTTAB.WHATSNEW.seen.a)
-        assert(Bagnon_Sets.latest.id=='99.0.0' and Bagnon_Sets.latest.cooldown==2147483647)
     ''')
-    print('PASS update notices (YUI changelog, GearInsight and MapUtils what\'s new, Bagnon outdated) are marked seen or held')
+    print('PASS update notices (YUI changelog, GearInsight and MapUtils what\'s new) are marked seen')
     lua = quiet_world(before='giWhatsNew=GearInsightForever.WhatsNew; GearInsightForever.WhatsNew=nil')
     lua.execute('''
         GearInsightForever.WhatsNew=giWhatsNew; onLogin()
