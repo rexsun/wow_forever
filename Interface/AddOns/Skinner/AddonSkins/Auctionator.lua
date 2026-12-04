@@ -525,7 +525,7 @@ aObj.addonsToSkin.Auctionator = function(self) -- v 354
 			this:DisableDrawLayer("BACKGROUND")
 			aObj:skinObject("editbox", {obj=this.ContributeLink.InputBox})
 			aObj:skinObject("editbox", {obj=this.DiscordLink.InputBox})
-			aObj:skinObject("editbox", {obj=this.BugReportLink.InputBox})
+			if this.BugReportLink then aObj:skinObject("editbox", {obj=this.BugReportLink.InputBox}) end
 			if aObj.modBtns then
 				aObj:skinStdButton{obj=this.ScanButton}
 				aObj:skinStdButton{obj=this.OptionsButton}

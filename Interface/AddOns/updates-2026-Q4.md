@@ -2,6 +2,13 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-04 - Skinner's Auctionator skin error fixed (local patch)
+
+- Error (BugGrabber, 12 times in the first login after the autoscan change): `Skinner/AddonSkins/Auctionator.lua:528: attempt to index field 'BugReportLink' (a nil value)`, raised when Auctionator's Info tab is shown. Auctionator 358's Info tab has only the contribute and Discord links. The error also skipped the rest of the skin, including its one-time unhook, so it repeated at every visit to the tab.
+- Fix: a local patch in `tools/apply_addon_patches.py` (31 patches) skins the bug-report link only when it exists. The other fields that skin uses (`ContributeLink`, `DiscordLink`, `ScanButton`, `OptionsButton`) still exist in Auctionator 358.
+- In game after that login: Auctionator's account config has `autoscan_2 = false`, and AuctionPriceFeed applied the 20:04 UTC snapshot to `PvE Horde`. No other error was recorded in that session.
+- Verification: the patch check (31 patches) and 110 pytest tests pass. Not yet checked in game.
+
 ## 2026-12-04 - Auctionator autoscan off where the price feed applies (OverlapSettingsGuard 0.36.0, AuctionPriceFeed 0.2.0)
 
 - Reason: AuctionPriceFeed now loads the hourly Battle.net price snapshot at each login, so Auctionator's own background scan is redundant for the PvE Horde market, and it caused the scan bugs reported in game:

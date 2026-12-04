@@ -100,6 +100,13 @@ PATCHES = (
         "[Game]\\_Support.xml [AllowLoadGameType forever] [ExcludeLoadGameType standard, classic]",
         "Forever\\_Support.xml [AllowLoadGameType camelot] [ExcludeLoadGameType standard, classic]",
     ),
+    # Auctionator 358's Info tab has no bug-report link; indexing it threw on every visit to the
+    # tab and skipped the rest of the skin (BugGrabber, 2026-12-04).
+    Patch(
+        "Skinner/AddonSkins/Auctionator.lua",
+        'aObj:skinObject("editbox", {obj=this.BugReportLink.InputBox})',
+        'if this.BugReportLink then aObj:skinObject("editbox", {obj=this.BugReportLink.InputBox}) end',
+    ),
     # Details 15400 ships commit 803d6220 and the parser guard, so four of these six now match
     # upstream and are reported as already applied. The util.lua death-log and Midnight breakdown
     # lookups are still unguarded upstream. Guarding callers rather

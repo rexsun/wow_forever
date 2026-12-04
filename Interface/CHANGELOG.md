@@ -8,6 +8,7 @@ Quarterly logs:
 
 ## 2026 Q4
 
+- 2026-12-04 · **Skinner local patch**: [Skinner's Auctionator skin error fixed](AddOns/updates-2026-Q4.md#2026-12-04---skinners-auctionator-skin-error-fixed-local-patch)
 - 2026-12-04 · **OverlapSettingsGuard 0.36.0, AuctionPriceFeed 0.2.0**: [Auctionator autoscan off where the price feed applies](AddOns/updates-2026-Q4.md#2026-12-04---auctionator-autoscan-off-where-the-price-feed-applies-overlapsettingsguard-0360-auctionpricefeed-020)
 - 2026-12-04 · **YUI v372, GearInsight 1.10.2, MapUtils 1.10.2, GatherLite 8.5.0, !BugGrabber v12.1.3, OverlapSettingsGuard 0.35.0**: [Update five addon packages (OverlapSettingsGuard 0.35.0)](AddOns/updates-2026-Q4.md#2026-12-04---update-five-addon-packages-overlapsettingsguard-0350)
 - 2026-12-04 · **Auction price feed, AuctionPriceFeed 0.1.0**: [Auction price feed from the Battle.net API (AuctionPriceFeed 0.1.0)](AddOns/updates-2026-Q4.md#2026-12-04---auction-price-feed-from-the-battlenet-api-auctionpricefeed-010)
