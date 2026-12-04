@@ -92,6 +92,21 @@ OSG.policy = {
     label = "YUI: Auction house shopping panel", when = { "YUI", "Auctionator" },
     reason = "Auctionator owns auction shopping lists and searches; YUI must not dock a second shopping panel.",
   },
+  -- Only where the feed prices this character's market: other markets keep Auctionator's own
+  -- scan. The setting is account-wide unless Auctionator's per-character config is on.
+  {
+    id = "auctionator.autoscan", adapter = "Auctionator", key = "Autoscan",
+    label = "Auctionator: Automatic full scan when the auction house opens", when = { "Auctionator", "AuctionPriceFeed" },
+    applies = function()
+      local api = _G.AuctionPriceFeedAPI
+      if type(api) ~= "table" or type(api.CoverageGap) ~= "function" then
+        return nil, "AuctionPriceFeed publishes no coverage check"
+      end
+      local gap = api.CoverageGap()
+      return gap == nil, gap
+    end,
+    reason = "AuctionPriceFeed loads the hourly Battle.net price snapshot at each login. The background scan kept the Post button disabled until it finished, lost every price it had gathered when the auction house closed first, and could drop the price of an item searched meanwhile. The Full Scan button and item searches still update prices.",
+  },
   {
     id = "yui.questcleanup", adapter = "YUI", key = "QuestCleanup",
     label = "YUI Bags: Quest item cleanup, red borders and quest-use tooltip lines", when = { "YUI", "YouDontNeedThis" },

@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: AuctionPriceFeed
 ## Notes: Merges the hourly Battle.net auction snapshot (AuctionPriceFeed_Data) into Auctionator's prices at login. /apf shows its status.
-## Version: 0.1.0
+## Version: 0.2.0
 ## Author: local
 ## OptionalDeps: Auctionator, AuctionPriceFeed_Data
 ## SavedVariables: AuctionPriceFeedDB

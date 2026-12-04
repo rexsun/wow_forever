@@ -23,6 +23,18 @@ function OSG.EvaluateRule(rule, adapters, isLoaded)
       return { rule = rule, status = OSG.STATUS.INACTIVE, detail = name .. " is not loaded" }
     end
   end
+  -- A rule's optional applies() narrows `when` to some characters: true, false plus why not,
+  -- or nil plus a reason when it cannot tell.
+  if rule.applies then
+    local called, applies, detail = pcall(rule.applies)
+    if not called or applies == nil then
+      return { rule = rule, status = OSG.STATUS.BLOCKED,
+        detail = tostring(called and (detail or "cannot tell whether the rule applies") or applies) }
+    end
+    if not applies then
+      return { rule = rule, status = OSG.STATUS.INACTIVE, detail = detail }
+    end
+  end
   local adapter = adapters[rule.adapter]
   if not adapter then
     return { rule = rule, status = OSG.STATUS.BLOCKED, detail = "no adapter named " .. tostring(rule.adapter) }
@@ -71,6 +83,9 @@ function OSG.ValidatePolicy(policy, adapters)
     end
     if not (rule.label and rule.reason) then
       problems[#problems + 1] = name .. ": needs a label and a reason"
+    end
+    if rule.applies ~= nil and type(rule.applies) ~= "function" then
+      problems[#problems + 1] = name .. ": `applies` must be a function"
     end
     local adapter = adapters[rule.adapter]
     if not adapter then

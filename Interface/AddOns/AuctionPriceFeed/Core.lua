@@ -26,13 +26,20 @@ local function LastInGameScan(A)
   return math.max(tonumber(state.TimeOfLastBrowseScan) or 0, tonumber(state.TimeOfLastReplicateScan) or 0)
 end
 
---- Returns nil when the snapshot should be applied, else the reason it is skipped.
-function ns.SkipReason(data, context)
+--- Returns nil when the feed prices this character's market, else the reason it does not.
+function ns.CoverageGap(data, context)
   if type(data) ~= "table" or type(data.items) ~= "table" then return "no feed data installed" end
   if data.v ~= FORMAT_VERSION then return "unsupported feed format " .. tostring(data.v) end
   if not context.auctionator then return "Auctionator is not loaded or its internals changed" end
   if context.faction ~= data.faction then return "the feed is for " .. tostring(data.faction) .. " characters" end
   if context.ruleset ~= data.ruleset then return "the feed is for " .. tostring(data.ruleset) .. " realms" end
+  return nil
+end
+
+--- Returns nil when the snapshot should be applied, else the reason it is skipped.
+function ns.SkipReason(data, context)
+  local gap = ns.CoverageGap(data, context)
+  if gap then return gap end
   if (context.applied or 0) >= data.snapshot then return "this snapshot is already applied" end
   if (context.lastScan or 0) >= data.snapshot then return "your last in-game scan is newer than the snapshot" end
   return nil
@@ -64,13 +71,20 @@ function ns.BuildScan(items, suffixIndexOf)
   return info, count
 end
 
-local function Context(A)
-  local db = _G.AuctionPriceFeedDB
+local function CoverageContext(A)
   local context = { auctionator = A ~= nil, faction = UnitFactionGroup("player") }
   if A then
     local okRuleset, ruleset = pcall(A.Variables.GetRegionalRulesetName)
-    local okRoot, root = pcall(A.Variables.GetConnectedRealmRoot)
     context.ruleset = okRuleset and ruleset or nil
+  end
+  return context
+end
+
+local function Context(A)
+  local db = _G.AuctionPriceFeedDB
+  local context = CoverageContext(A)
+  if A then
+    local okRoot, root = pcall(A.Variables.GetConnectedRealmRoot)
     context.root = okRoot and root or nil
     context.lastScan = LastInGameScan(A)
     context.applied = context.root and db.applied[context.root] or 0
@@ -122,6 +136,12 @@ function ns.StatusLine(now)
   end
   return table.concat(parts, " ")
 end
+
+--- OverlapSettingsGuard keeps Auctionator's autoscan off only where this returns nil: other
+--- markets still need Auctionator's own scan.
+AuctionPriceFeedAPI = {
+  CoverageGap = function() return ns.CoverageGap(_G.AuctionPriceFeedData, CoverageContext(Auctionator())) end,
+}
 
 local frame = CreateFrame("Frame")
 frame:RegisterEvent("PLAYER_LOGIN")
