@@ -29,7 +29,7 @@ local AUTO = { red = true, blue = true }
 local AURAS = { "food", "flask" }
 local GCD_SPELL_ID = 61304
 local MAX_AMBIGUOUS_GCD_SECONDS = 3
-local MENU_LINE_LIMIT, MENU_MAX_LINES = 5, 2
+local MENU_COLUMN_LIMIT, MENU_MAX_COLUMNS = 8, 2
 local MENU_SPACING, MENU_GAP, MENU_INSET = 3, 5, 3
 local MENU_TAG_INSET_Y, MENU_TAG_JOIN = 2, 3
 local TOOLTIP_GAP = 10
@@ -47,6 +47,11 @@ local DIRECTIONS = {
 
 local function Combat()
     return YAB.Adapter:InCombat()
+end
+
+local function PlayerIsDeadOrGhost()
+    local ok, dead = pcall(_G.UnitIsDeadOrGhost, "player")
+    return ok and not Security.IsSecretValue(dead) and dead == true
 end
 
 local function PublicNumber(value)
@@ -362,27 +367,67 @@ local function IconText(text, icon)
     return formatter and formatter:IconText(text, icon, 18) or text
 end
 
+local function AddTrinketDetails(tip, entry)
+    local lines, nativeLevel, unique
+    if Item.GetPublicEquipmentTooltipLines then
+        lines, nativeLevel, unique = Item.GetPublicEquipmentTooltipLines(entry.id, entry.link, entry.guid)
+    end
+
+    local level = PublicNumber(entry.level)
+    if not level and Item.GetLevel then
+        local ok, value = pcall(Item.GetLevel, entry.link or entry.id)
+        if ok then level = PublicNumber(value) end
+    end
+    local levelText, r, g, b = nil, 1, .82, 0
+    if level and level > 0 then
+        local ok, _, _, _, hex = pcall(Item.GetQualityColor, PublicNumber(entry.quality))
+        if not ok or Security.IsSecretValue(hex) or type(hex) ~= "string" or #hex ~= 8 or not hex:match("^%x+$") then
+            hex = "ffffffff"
+        end
+        levelText = string.format("|cffffd200%s|r |c%s%d|r", Text("item_bars.tooltip.item_level", "Item Level"),
+            hex, math.floor(level))
+    elseif nativeLevel then
+        levelText, r, g, b = nativeLevel.text, nativeLevel.r, nativeLevel.g, nativeLevel.b
+    end
+    if unique then
+        tip:AddDoubleLine(levelText or " ", unique.text, r, g, b, unique.r, unique.g, unique.b)
+    elseif levelText then
+        tip:AddLine(levelText, r, g, b)
+    end
+
+    if not lines then return end
+    tip:AddLine(" ")
+    for _, line in ipairs(lines) do
+        if line.rightText then
+            tip:AddDoubleLine(line.text, line.rightText, line.r, line.g, line.b,
+                line.rightR, line.rightG, line.rightB, true)
+        else
+            tip:AddLine(line.text, line.r, line.g, line.b, true)
+        end
+    end
+    return true
+end
+
 local function AddItemDetails(tip, entry, consumable)
     local effects, restrictions, levelText, levelBlocked
-    if Item.GetPublicTooltipDetails then
-        effects, restrictions, levelText, levelBlocked = Item.GetPublicTooltipDetails(entry.id, entry.link)
-    elseif Item.GetPublicUseText then
-        local useText = Item.GetPublicUseText(entry.id)
-        if useText then effects = { useText } end
+    if consumable then
+        if Item.GetPublicTooltipDetails then
+            effects, restrictions, levelText, levelBlocked = Item.GetPublicTooltipDetails(entry.id, entry.link)
+        elseif Item.GetPublicUseText then
+            local useText = Item.GetPublicUseText(entry.id)
+            if useText then effects = { useText } end
+        end
+    elseif AddTrinketDetails(tip, entry) then
+        return
     end
     if effects and #effects > 0 then
-        local r, g, b = .5, 1, .5
-        if consumable then
-            tip:AddLine(" ")
-            r, g, b = YUI.GUI2:GetColor("color.tooltip.success")
-        end
+        tip:AddLine(" ")
+        local r, g, b = YUI.GUI2:GetColor("color.tooltip.success")
         for _, line in ipairs(effects) do
-            if consumable then
-                line = line:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[%w_]+:", ""):gsub("|r", "")
-            end
+            line = line:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[%w_]+:", ""):gsub("|r", "")
             tip:AddLine(line, r, g, b, true)
         end
-        if consumable then tip:AddLine(" ") end
+        tip:AddLine(" ")
     end
     if not levelText then
         local info = Item.GetInfo(entry.link or entry.id)
@@ -400,6 +445,7 @@ local function AddItemDetails(tip, entry, consumable)
         end
     end
     if levelText then
+        if not consumable then tip:AddLine(" ") end
         tip:AddLine(levelText, 1, levelBlocked and .42 or 1, levelBlocked and .42 or 1, true)
     end
     for _, line in ipairs(restrictions or EMPTY) do tip:AddLine(line, 1, .42, .42, true) end
@@ -499,10 +545,15 @@ function Bars:Tooltip(button, desc, option)
         tip:AddLine(Text("item_bars.tooltip.healing_category"), .78, .78, .78, true)
     end
     local view = record and record.views[button]
+    local remaining
     if view and view.cooldownActive and not aura then
-        local remaining = view.cooldownStart + view.cooldownDuration - GetTime()
-        if remaining > 0 then tip:AddLine(DurationText(remaining), 1, .56, .45) end
+        remaining = view.cooldownStart + view.cooldownDuration - GetTime()
     end
+    local hasRemaining = remaining and remaining > 0
+    if category == "trinket" and (hasRemaining or combat) then
+        tip:AddLine(" ")
+    end
+    if hasRemaining then tip:AddLine(DurationText(remaining), 1, .56, .45) end
     if gear and combat then
         tip:AddLine(Text("item_bars.tooltip.combat_gear", "Equipment changes are locked in combat."), 1, .48, .45)
     end
@@ -556,7 +607,7 @@ function Bars:Tooltip(button, desc, option)
         Hint(string.format(Text("item_bars.tooltip.pages", "Scroll: Page %d / %d"), menu.page, menu.pages))
     end
     if not combat then
-        if actionsStarted then tip:AddLine(" ") end
+        if actionsStarted or category == "trinket" then tip:AddLine(" ") end
         tip:AddLine(formatter:FormatAction({ button = "LeftButton", modifiers = { "ALT" } }, true), 1, 1, 1, true)
     end
     tip:Show()
@@ -1124,21 +1175,16 @@ local function MenuTitle(panel, title)
     return label
 end
 
-local function MenuSize(layout, vertical)
-    local span = math.min(layout.perLine, layout.slots)
-    local lines = math.ceil(layout.slots / layout.perLine)
-    local columns, rows = vertical and lines or span, vertical and span or lines
-    local gridWidth = columns * layout.buttonWidth + (columns - 1) * MENU_SPACING
-    local gridHeight = rows * layout.buttonHeight + (rows - 1) * MENU_SPACING
+local function MenuSize(layout, sideways)
+    local gridWidth = layout.columns * layout.buttonWidth + (layout.columns - 1) * MENU_SPACING
+    local gridHeight = layout.rows * layout.buttonHeight + (layout.rows - 1) * MENU_SPACING
     local trayWidth, trayHeight = gridWidth + 2 * MENU_INSET, gridHeight + 2 * MENU_INSET
-    if vertical then
+    if sideways then
         trayHeight = math.max(trayHeight, layout.titleHeight + 2 * MENU_INSET)
-        return trayWidth + layout.titleWidth - MENU_TAG_JOIN, trayHeight, trayWidth, trayHeight, lines,
-            MENU_INSET, (trayHeight - gridHeight) * .5
+        return trayWidth + layout.titleWidth - MENU_TAG_JOIN, trayHeight, trayWidth, trayHeight
     end
-    trayWidth = math.max(trayWidth, layout.titleWidth + 2 * MENU_INSET)
-    return trayWidth, trayHeight + layout.titleHeight - MENU_TAG_JOIN, trayWidth, trayHeight, lines,
-        (trayWidth - gridWidth) * .5, MENU_INSET
+    local panelWidth = math.max(trayWidth, layout.titleWidth)
+    return panelWidth, trayHeight + layout.titleHeight - MENU_TAG_JOIN, trayWidth, trayHeight
 end
 
 local function PickMenuDirection(records, record, button, layout)
@@ -1150,17 +1196,15 @@ local function PickMenuDirection(records, record, button, layout)
     local cx, cy = (x + r) * .5, (y + t) * .5
     local manual = DIRECTIONS[configured] ~= nil
     local primary = manual and configured or (cy <= height * .5 and "up" or "down")
-    -- Keep vertical bars near the screen edges opening into the screen by default.
-    if not manual and hT - b > hR - l then primary = cx <= width * .5 and "right" or "left" end
     local best, bestOffset, bestOverflow, bestCoverage
     for _, direction in ipairs(DIRECTIONS[primary]) do
-        local vertical = direction == "left" or direction == "right"
+        local sideways = direction == "left" or direction == "right"
         local gap = PopupGap(record, button, direction) * scale
-        local w, h = MenuSize(layout, vertical)
+        local w, h = MenuSize(layout, sideways)
         w, h = w * scale, h * scale
         local menuX, menuY, offset
         -- Slide along the bar edge before considering a different direction.
-        if vertical then
+        if sideways then
             menuX = direction == "right" and hR + gap or l - gap - w
             menuY = math.max(0, math.min(cy - h * .5, height - h))
             offset = (menuY + h * .5 - cy) / scale
@@ -1196,46 +1240,65 @@ local function LabelCenter(center, extent, labelExtent)
     return math.max(half, math.min(center, extent - half))
 end
 
-local function AnchorMenu(records, record, button, panel, children, count, slots, perLine, title)
+local function AnchorMenu(records, record, button, panel, children, count, slots, rowsPerColumn, title)
     if not panel or count == 0 then return end
     local label = MenuTitle(panel, title)
     local w, h = button:GetWidth(), button:GetHeight()
+    local columns = slots > rowsPerColumn and MENU_MAX_COLUMNS or 1
     local layout = {
-        slots = slots, perLine = perLine, buttonWidth = w, buttonHeight = h,
+        columns = columns, rows = math.ceil(slots / columns), buttonWidth = w, buttonHeight = h,
         titleWidth = math.ceil(label:GetStringWidth()) + 2 * MENU_INSET,
         titleHeight = math.ceil(label:GetStringHeight()) + 2 * MENU_TAG_INSET_Y,
     }
     local direction, offset = PickMenuDirection(records, record, button, layout)
-    local vertical = direction == "left" or direction == "right"
-    local width, height, trayWidth, trayHeight, lines, insetX, insetY = MenuSize(layout, vertical)
+    local sideways = direction == "left" or direction == "right"
+    local width, height, trayWidth, trayHeight = MenuSize(layout, sideways)
     panel:SetSize(width, height)
     local bx, by = button:GetCenter()
     local gap = PopupGap(record, button, direction)
-    panel:ClearAllPoints()
+    local point, openerPoint, distance
     if direction == "up" then
         local edge = record.holder:GetTop()
-        panel:SetPoint("BOTTOM", button, "TOP", offset, gap + (edge and by and edge - by - h * .5 or 0))
+        point, openerPoint, distance = "BOTTOM", "TOP", gap + (edge and by and edge - by - h * .5 or 0)
     elseif direction == "down" then
         local edge = record.holder:GetBottom()
-        panel:SetPoint("TOP", button, "BOTTOM", offset, -gap + (edge and by and edge - by + h * .5 or 0))
+        point, openerPoint, distance = "TOP", "BOTTOM", gap + (edge and by and by - h * .5 - edge or 0)
     elseif direction == "right" then
         local edge = record.holder:GetRight()
-        panel:SetPoint("LEFT", button, "RIGHT", gap + (edge and bx and edge - bx - w * .5 or 0), offset)
+        point, openerPoint, distance = "LEFT", "RIGHT", gap + (edge and bx and edge - bx - w * .5 or 0)
     else
         local edge = record.holder:GetLeft()
-        panel:SetPoint("RIGHT", button, "LEFT", -gap + (edge and bx and edge - bx + w * .5 or 0), offset)
+        point, openerPoint, distance = "RIGHT", "LEFT", gap + (edge and bx and bx - w * .5 - edge or 0)
+    end
+    distance = math.max(gap, distance)
+    local travel = (direction == "up" or direction == "right") and distance or -distance
+    panel:ClearAllPoints()
+    panel:SetPoint(point, button, openerPoint, sideways and travel or offset, sideways and offset or travel)
+    local bridge = panel.itemBarHoverBridge
+    bridge:ClearAllPoints()
+    bridge:SetPoint(point, button, openerPoint, 0, 0)
+    bridge:SetSize(sideways and distance or w, sideways and h or distance)
+    local visibleColumns = count > rowsPerColumn and MENU_MAX_COLUMNS or 1
+    -- Keep the secure hover rectangle stable when paging, with the tray fitted to visible choices.
+    if count ~= slots then
+        layout.columns, layout.rows = visibleColumns, math.ceil(count / visibleColumns)
+        local _, _, visibleWidth, visibleHeight = MenuSize(layout, sideways)
+        trayWidth, trayHeight = visibleWidth, visibleHeight
     end
     local trayX, trayY, tagX, tagY
-    if vertical then
-        trayX, trayY = direction == "left" and width - trayWidth or 0, 0
-        local y = LabelCenter(height * .5 + offset, height, layout.titleHeight + 2 * MENU_INSET)
-        tagX = direction == "left" and 0 or trayWidth - MENU_TAG_JOIN
-        tagY = y - layout.titleHeight * .5
+    if sideways then
+        trayX = direction == "left" and width - trayWidth or 0
+        trayY = (height - trayHeight) * .5
+        local y = LabelCenter(height * .5 + offset - trayY, trayHeight, layout.titleHeight + 2 * MENU_INSET)
+        tagX = trayX + (direction == "left" and MENU_TAG_JOIN - layout.titleWidth or trayWidth - MENU_TAG_JOIN)
+        tagY = trayY + y - layout.titleHeight * .5
     else
-        trayX, trayY = 0, direction == "up" and height - trayHeight or 0
-        local x = LabelCenter(width * .5 - offset, width, layout.titleWidth + 2 * MENU_INSET)
-        tagX = x - layout.titleWidth * .5
-        tagY = direction == "up" and 0 or trayHeight - MENU_TAG_JOIN
+        trayX = (width - trayWidth) * .5
+        trayY = direction == "up" and height - trayHeight or 0
+        local labelExtent = math.min(trayWidth, layout.titleWidth + 2 * MENU_INSET)
+        local x = LabelCenter(width * .5 - offset - trayX, trayWidth, labelExtent)
+        tagX = trayX + x - layout.titleWidth * .5
+        tagY = trayY + (direction == "up" and MENU_TAG_JOIN - layout.titleHeight or trayHeight - MENU_TAG_JOIN)
     end
     local backdrop = panel.itemBarBackdrop
     backdrop:ClearAllPoints()
@@ -1245,17 +1308,20 @@ local function AnchorMenu(records, record, button, panel, children, count, slots
     tag:ClearAllPoints()
     tag:SetSize(layout.titleWidth, layout.titleHeight)
     tag:SetPoint("TOPLEFT", panel, "TOPLEFT", tagX, -tagY)
-    local left, top = trayX + insetX, trayY + insetY
+    local leftCount = math.floor(count / visibleColumns)
+    local gridWidth = visibleColumns * w + (visibleColumns - 1) * MENU_SPACING
+    local left = trayX + (trayWidth - gridWidth) * .5
+    local bottomUp = direction == "up"
+    local top = trayY + MENU_INSET
+    if bottomUp then top = trayY + trayHeight - MENU_INSET - h end
     for index = 1, count do
-        local lane, along = math.floor((index - 1) / perLine), (index - 1) % perLine
-        -- Keep the first row or column nearest the button in every direction.
-        if direction == "up" or direction == "left" then lane = lines - 1 - lane end
-        local column, row = vertical and lane or along, vertical and along or lane
+        local column, row = 0, index - 1
+        if index > leftCount then column, row = 1, row - leftCount end
         local child = children[index]
         child:SetSize(w, h)
         child:ClearAllPoints()
         child:SetPoint("TOPLEFT", panel, "TOPLEFT",
-            left + column * (w + MENU_SPACING), -top - row * (h + MENU_SPACING))
+            left + column * (w + MENU_SPACING), -top + row * (bottomUp and 1 or -1) * (h + MENU_SPACING))
     end
     return direction
 end
@@ -1333,13 +1399,13 @@ function Bars:PrepareMenu(record, button, desc, now, page, suppressCombat)
         end
         return
     end
-    -- Use the shorter screen dimension so the page stays usable when its direction changes.
     local scale = button:GetEffectiveScale() / UIParent:GetEffectiveScale()
-    local screen = math.min(UIParent:GetWidth(), UIParent:GetHeight()) / scale
-    local size = math.max(button:GetWidth(), button:GetHeight())
-    local room = screen - 2 * (MENU_INSET + MENU_TAG_INSET_Y) - YUI.GUI2:GetMetric("font.size.sm", 11)
-    local perLine = math.max(1, math.min(MENU_LINE_LIMIT, math.floor(room / (size + MENU_SPACING))))
-    local capacity = math.min(total, perLine * math.min(perLine, MENU_MAX_LINES))
+    local room = UIParent:GetHeight() / scale - MENU_GAP - 2 * (MENU_INSET + MENU_TAG_INSET_Y)
+        - YUI.GUI2:GetMetric("font.size.sm", 11) + MENU_TAG_JOIN + MENU_SPACING
+    local rowsPerColumn = math.max(1, math.min(MENU_COLUMN_LIMIT, math.floor(room / (button:GetHeight() + MENU_SPACING))))
+    local width = UIParent:GetWidth() / scale - 2 * MENU_INSET
+    local maxColumns = width >= MENU_MAX_COLUMNS * button:GetWidth() + MENU_SPACING and MENU_MAX_COLUMNS or 1
+    local capacity = math.min(total, rowsPerColumn * maxColumns)
     local pages = math.ceil(total / capacity)
     page = math.min(pages, math.max(1, page or 1))
     local allowCombat = not suppressCombat and desc.category == "potion" and CanPrepareCombatMenu()
@@ -1352,12 +1418,12 @@ function Bars:PrepareMenu(record, button, desc, now, page, suppressCombat)
     if not ok then return end
     local key = desc.category == "trinket" and EQUIPMENT_SLOTS[desc.rank] or desc.category
     local title = Text("item_bars.button." .. key)
-    local direction = AnchorMenu(self.records, record, button, panel, choices, count, capacity, perLine, title)
+    local direction = AnchorMenu(self.records, record, button, panel, choices, count, capacity, rowsPerColumn, title)
     local combatDirection
     if combatCount > 0 then
         desc.combatChoices = true
         combatDirection = AnchorMenu(self.records, record, button, combatPanel, combatChoices,
-            combatCount, combatCount, perLine, title)
+            combatCount, combatCount, rowsPerColumn, title)
     end
     PaintChoices(self, record, choices, now, count)
     PaintChoices(self, record, combatChoices, now, combatCount)
@@ -1736,7 +1802,8 @@ function Bars:Flush()
             equipmentChanged = true
             Increment("equipmentScans")
         end
-        if self.itemsDirty and Enabled(self.db, CONSUMABLES) then
+        -- Items can be temporarily unusable while dead. Keep the last scan until revival.
+        if self.itemsDirty and Enabled(self.db, CONSUMABLES) and not PlayerIsDeadOrGhost() then
             self.itemsDirty = false
             local snapshot, pending, excluded, newFlaskAura = Data.Collect(collectDrink)
             if snapshot then
@@ -1834,6 +1901,7 @@ local BAG_EVENTS = { BAG_UPDATE_DELAYED = true, PLAYER_LEVEL_UP = true, PLAYER_S
 local GEAR_EVENTS = { PLAYER_EQUIPMENT_CHANGED = true, EQUIPMENT_SETS_CHANGED = true, EQUIPMENT_SWAP_FINISHED = true }
 local EVENTS = {
     "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA",
+    "PLAYER_ALIVE", "PLAYER_UNGHOST",
     "ADDON_RESTRICTION_STATE_CHANGED",
     "BAG_UPDATE_DELAYED", "BAG_UPDATE_COOLDOWN", "SPELL_UPDATE_COOLDOWN", "PLAYER_LEVEL_UP", "PLAYER_SPECIALIZATION_CHANGED",
     "PLAYER_EQUIPMENT_CHANGED", "EQUIPMENT_SETS_CHANGED", "EQUIPMENT_SWAP_FINISHED", "ITEM_LOCK_CHANGED",
@@ -1851,6 +1919,10 @@ function Bars:OnEvent(event, arg, loaded)
     elseif event == "PLAYER_REGEN_DISABLED" then
         if self.drag then Secure:CancelDrag(self.drag.button) end
         self:HideTooltip()
+    elseif event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
+        if not Enabled(self.db, CONSUMABLES) then return end
+        self.itemsDirty, self.countDirty, self.auraDirty = true, true, true
+        self:Request("cooldown")
     elseif event == "PLAYER_ENTERING_WORLD" then
         self:RefreshInstance()
         self.auraDirty, self.layoutDirty = true, true
@@ -2058,7 +2130,7 @@ Bars.callbacks = {
         local menu = record.menus[record.primary[index]]
         if not desc or #desc.options <= 1 or not menu then return false end
         if not YAB.ReorderDrag:Begin(Bars, button, menu.choices, {
-            texture = choice.entry.icon, vertical = menu.direction == "left" or menu.direction == "right",
+            texture = choice.entry.icon, vertical = true, reverse = menu.direction == "up",
             onCancel = CancelOptionDrag,
         }) then return false end
         Bars:HideTooltip()

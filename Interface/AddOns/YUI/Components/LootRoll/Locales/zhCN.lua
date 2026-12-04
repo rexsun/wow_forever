@@ -7,6 +7,10 @@ YUI.Locale:Register("LootRoll", "zhCN", {
     ["description"] = "紧凑显示 Roll 点选择、玩家名单、结算和掉落历史。原生换肤可保留；其他独立 Roll 点控制界面请关闭。",
     ["preview.start"] = "预览", ["preview.stop"] = "退出预览", ["preview.label"] = "预览 · 只读样例",
     ["preview.name"] = "霜雪长风破晓 银月苍穹%s%s", ["preview.name.digits"] = "零,一,二,三,四,五,六,七,八,九", ["preview.source"] = "预览遭遇",
+    ["preview.instance.older"] = "黑石塔上层", ["preview.instance.newer"] = "黑翼之巢",
+    ["preview.longType.1"] = "单手近战武器", ["preview.longSlot.1"] = "仅限主手",
+    ["preview.longType.2"] = "重型强化锁甲", ["preview.longSlot.2"] = "手部护甲",
+    ["preview.longType.3"] = "附魔专业制作材料",
     ["preview.recipe"] = "配方",
     ["preview.weapon"] = "武器", ["preview.armor"] = "板甲", ["preview.material"] = "材料",
     ["preview.item.17103"] = "碧空之歌", ["preview.item.14551"] = "剑师护手", ["preview.item.12363"] = "奥术水晶",
@@ -56,4 +60,6 @@ YUI.Locale:Register("LootRoll", "zhCN", {
     ["history.filter.equipment"] = "装备", ["history.filter.recipe"] = "图纸", ["history.filter.material"] = "材料",
     ["history.filter.other"] = "其他", ["history.filter.qualityID"] = "品质 %d",
     ["history.noMatches"] = "没有符合筛选条件的掉落。",
+    ["history.ungrouped"] = "未记录副本",
+    ["history.you"] = "你",
 })

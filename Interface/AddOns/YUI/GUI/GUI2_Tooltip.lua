@@ -87,6 +87,12 @@ function Tooltip:Show(owner, spec)
     self.owner, self.spec = owner, spec
     local title = type(spec.title) == "table" and spec.title or {text=spec.title or ""}
     local heading = self:IconText(title.text or "", title.icon)
+    if spec.singleLine then
+        local r,g,b = Color("heading")
+        tip:SetText(heading,r,g,b,1,false)
+        tip:Show()
+        return
+    end
     if spec.subtitle then
         tip:ClearLines()
         local subtitle = type(spec.subtitle) == "table" and spec.subtitle or {text=spec.subtitle}

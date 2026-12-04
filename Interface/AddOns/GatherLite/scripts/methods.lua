@@ -67,6 +67,112 @@ local spellIDs = {
     [1804] = "containers", -- Pick Lock: record outdoor training chests on success.
 };
 
+local objectTypeCategories = {
+    ore = "mining",
+    herb = "herbalism",
+    container = "containers",
+}
+
+local HOVER_NODE_WINDOW = 2.0
+local hoveredWorldNode = {}
+
+function _GatherLite.StripTooltipText(text)
+    local plain = text:gsub("|A.-|a", ""):gsub("|T.-|t", "")
+        :gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[%w_]+:", ""):gsub("|r", "")
+    return plain:match("^%s*(.-)%s*$")
+end
+
+function GatherLite:RememberHoveredWorldNode(nodeID, object)
+    if not nodeID or not object then return end
+    hoveredWorldNode.nodeID = nodeID
+    hoveredWorldNode.object = object
+    hoveredWorldNode.time = GetTime and GetTime() or 0
+end
+
+local formatPatternCache = {}
+
+-- Convert a client GlobalString (including positional %1$s / %2$d forms) into a Lua pattern.
+local function compileSkillErrorPattern(fmt)
+    local cached = formatPatternCache[fmt]
+    if cached then return cached end
+    local captures = {}
+    local tokenized = fmt:gsub("%%(%d*%$?)([sd])", function(_, kind)
+        captures[#captures + 1] = kind
+        return kind == "s" and "\1S\1" or "\1D\1"
+    end)
+    local escaped = tokenized:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1")
+    local pattern = "^" .. escaped:gsub("\1S\1", "(.+)"):gsub("\1D\1", "(%%d+)") .. "$"
+    local profIdx, levelIdx
+    for i = 1, #captures do
+        if captures[i] == "s" and not profIdx then
+            profIdx = i
+        elseif captures[i] == "d" and not levelIdx then
+            levelIdx = i
+        end
+    end
+    cached = { pattern = pattern, profIdx = profIdx, levelIdx = levelIdx }
+    formatPatternCache[fmt] = cached
+    return cached
+end
+
+local function matchSkillError(message, fmt)
+    if type(fmt) ~= "string" or fmt == "" then return nil end
+    local spec = compileSkillErrorPattern(fmt)
+    if not spec.profIdx then return nil end
+    local c1, c2 = message:match(spec.pattern)
+    if not c1 then return nil end
+    local values = { c1, c2 }
+    local profession = values[spec.profIdx]
+    local level = spec.levelIdx and tonumber(values[spec.levelIdx]) or nil
+    return profession, level
+end
+
+local function parseSkillLockError(message)
+    local profession, level = matchSkillError(message, ERR_USE_LOCKED_WITH_SPELL_KNOWN_SI or "Requires %s (%d)")
+    if profession then return profession, level end
+    return matchSkillError(message, ERR_USE_LOCKED_WITH_SPELL_S or "Requires %s")
+end
+
+local function expectedProfessionNames(objectType)
+    if objectType == "ore" then
+        return GatherLite:translate("mining"), API.GetSpellName(2575)
+    elseif objectType == "herb" then
+        return GatherLite:translate("herbalism"), API.GetSpellName(2366)
+    elseif objectType == "container" then
+        return GatherLite:translate("window.resource.lockpicking"), API.GetSpellName(1804)
+    end
+end
+
+local function resolveHoveredWorldNode(mapID)
+    if GameTooltip and (not GameTooltip.IsForbidden or not GameTooltip:IsForbidden())
+        and (not GameTooltip.IsShown or GameTooltip:IsShown()) then
+        local owner = GameTooltip.GetOwner and GameTooltip:GetOwner()
+        if not API.IsSecret(owner) and (owner == WorldFrame or owner == UIParent) then
+            local title = (GameTooltip.GetLeftLine and GameTooltip:GetLeftLine(1)) or _G["GameTooltipTextLeft1"]
+            local raw = title and title:GetText()
+            if not API.IsSecret(raw) and type(raw) == "string" then
+                local id = GatherLite:findNodeType(_GatherLite.StripTooltipText(raw), mapID)
+                local obj = id and GatherLite:GetNodeObject(id)
+                if obj then return id, obj end
+            end
+        end
+    end
+    if UnitName then
+        local soft = UnitName("softinteract")
+        if not API.IsSecret(soft) and type(soft) == "string" then
+            local id = GatherLite:findNodeType(_GatherLite.StripTooltipText(soft), mapID)
+            local obj = id and GatherLite:GetNodeObject(id)
+            if obj then return id, obj end
+        end
+    end
+    if hoveredWorldNode.nodeID and hoveredWorldNode.object then
+        local now = GetTime and GetTime() or 0
+        if now - (hoveredWorldNode.time or 0) <= HOVER_NODE_WINDOW then
+            return hoveredWorldNode.nodeID, hoveredWorldNode.object
+        end
+    end
+end
+
 
 local function ucfirst(str)
     return (str:gsub("^%l", string.upper))
@@ -265,21 +371,6 @@ function GatherLite:findSpellType(spell)
         if API.GetSpellName(id) == spellName then
             return spellType
         end
-    end
-end
-
-function dump(o)
-    if type(o) == 'table' then
-        local s = '{ '
-        for k, v in pairs(o) do
-            if type(k) ~= 'number' then
-                k = '"' .. k .. '"'
-            end
-            s = s .. '[' .. k .. '] = ' .. dump(v) .. ','
-        end
-        return s .. '} '
-    else
-        return tostring(o)
     end
 end
 
@@ -799,6 +890,36 @@ function GatherLite:EventHandler(event, ...)
             C_Timer.After(3, function() _GatherLite.Window:ShowFirstLogin() end)
         end
 
+    elseif event == "UI_ERROR_MESSAGE" then
+        if IsInInstance() then return end
+        local a, b = ...
+        local message
+        if b ~= nil then
+            if API.IsSecret(b) then return end
+            message = b
+        else
+            if API.IsSecret(a) then return end
+            message = a
+        end
+        if type(message) ~= "string" then return end
+        local profession, requiredSkill = parseSkillLockError(message)
+        if not profession then return end
+        local x, y, mapID = HBD:GetPlayerZonePosition()
+        if not x or not y or not mapID then return end
+        local nodeID, object = resolveHoveredWorldNode(mapID)
+        if not nodeID or not object then return end
+        local category = objectTypeCategories[object.type]
+        if not category then return end
+        local expected1, expected2 = expectedProfessionNames(object.type)
+        local normalized = normalizeNodeName(profession)
+        local profMatches = (expected1 and normalized == normalizeNodeName(expected1))
+            or (expected2 and normalized == normalizeNodeName(expected2))
+        if not profMatches then return end
+        if requiredSkill and object.levels and object.levels[1] and requiredSkill ~= object.levels[1] then
+            return
+        end
+        GatherLite:RegisterNode(category, nodeID, mapID, x, y)
+        hoveredWorldNode.nodeID, hoveredWorldNode.object, hoveredWorldNode.time = nil, nil, nil
     elseif event == "LOOT_OPENED" then
         if (tracker.spellID and tracker.ended and GetTime() - tracker.ended < 1) then
             if not IsInInstance() then
@@ -1090,7 +1211,7 @@ function GatherLite:GetNodeTracking(target, nodeType)
 end
 
 function GatherLite:SetNodeTracking(target, nodeType, value)
-    if target ~= "hud" and self.db and self.db.char then
+    if target ~= "hud" and target ~= "circularHUD" and self.db and self.db.char then
         self.db.char.professionTrackingManual = true
     end
     local tracking = ensureMapTracking(target)
@@ -1143,6 +1264,56 @@ function GatherLite:IsIgnored(objectID)
     return GatherLite.db.char.ignore[objectID] or false
 end
 
+function GatherLite:IsNodeVisible(target, node)
+    local settings = self.db and self.db.profile and self.db.profile[target]
+    if not settings or not settings.enabled then
+        return false
+    end
+    if not self:GetNodeTracking(target, node.type) then
+        return false
+    end
+    if node.predefined and not self.db.global.usePredefined then
+        return false
+    end
+    if self:IsIgnored(node.object) or self:IsFilteredBySkill(node.object) then
+        return false
+    end
+    return true
+end
+
+local skillFilterProfessions = { ore = "mining", herb = "herbalism" }
+local skillFilterSkillLines = { ore = 186, herb = 182 }
+
+function GatherLite:IsFilteredBySkill(objectID)
+    local char = self.db and self.db.char
+    local filter = char and char.skillFilter
+    if not filter or (not filter.hideAboveSkill and not filter.hideGreyNodes) then
+        return false
+    end
+    local object = self:GetNodeObject(objectID)
+    local levels = object and object.levels
+    if not levels or not levels[1] then
+        return false
+    end
+    local skillLine = skillFilterSkillLines[object.type]
+    local rank
+    if skillLine and C_SkillInfo and C_SkillInfo.GetSkillLineInfoByID then
+        local info = C_SkillInfo.GetSkillLineInfoByID(skillLine)
+        rank = info and ((info.rank or 0) + (info.modifier or 0)) or 0
+    else
+        local profKey = skillFilterProfessions[object.type]
+        if not profKey then return false end
+        rank = self:GetProfessionLevel(self:translate(profKey))
+    end
+    if filter.hideAboveSkill and rank < levels[1] then
+        return true
+    end
+    if filter.hideGreyNodes and levels[4] and rank >= levels[4] then
+        return true
+    end
+    return false
+end
+
 function GatherLite:SetIgnored(object, value)
     for i, id in pairs(object.id) do
         GatherLite.db.char.ignore[id] = value
@@ -1170,7 +1341,7 @@ local function loadDatabase(type)
         if existingNode then
             existingNode.loot = node.loot;
             existingNode.coins = node.coins;
-            existingNode.lastvisit = node.lastvisit;
+            existingNode.date = node.date;
         else
             local x, y, instance = HBD:GetWorldCoordinatesFromZone(node.posX, node.posY, node.mapID);
             node.predefined = false;
@@ -1239,23 +1410,24 @@ function GatherLite:Load()
 end
 
 function GatherLite:SendVersionCheck()
-    if IsInGuild() then
-        GatherLite:SendCommMessage(_GatherLite.name .. "Ver", GatherLite:Serialize(_GatherLite.version), "GUILD")
+    if GatherLite.NewVersionExists or not Semver or not Semver.Parse or not Semver:Parse(_GatherLite.version) then
+        return
     end
 
-    local inInstance, instanceType = IsInInstance()
+    local payload = GatherLite:Serialize(_GatherLite.version)
+    local prefix = _GatherLite.name .. "Ver"
 
-    if instanceType == "pvp" then
-        GatherLite:SendCommMessage(_GatherLite.name .. "Ver", GatherLite:Serialize(_GatherLite.version), "BATTLEGROUND")
-    else
-        if IsInRaid() then
-            GatherLite:SendCommMessage(_GatherLite.name .. "Ver", GatherLite:Serialize(_GatherLite.version), "RAID")
-        elseif IsInGroup(LE_PARTY_CATEGORY_HOME) then
-            GatherLite:SendCommMessage(_GatherLite.name .. "Ver", GatherLite:Serialize(_GatherLite.version), "PARTY")
-        end
+    if IsInGuild and IsInGuild() then
+        GatherLite:SendCommMessage(prefix, payload, "GUILD")
     end
 
-    GatherLite:SendCommMessage(_GatherLite.name .. "Ver", GatherLite:Serialize(_GatherLite.version), "YELL")
+    if IsInGroup and LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then
+        GatherLite:SendCommMessage(prefix, payload, "INSTANCE_CHAT")
+    elseif IsInRaid and IsInRaid() then
+        GatherLite:SendCommMessage(prefix, payload, "RAID")
+    elseif IsInGroup and LE_PARTY_CATEGORY_HOME and IsInGroup(LE_PARTY_CATEGORY_HOME) then
+        GatherLite:SendCommMessage(prefix, payload, "PARTY")
+    end
 end
 
 function GatherLite:VersionCheck(event, msg, channel, sender)
@@ -1266,8 +1438,8 @@ function GatherLite:VersionCheck(event, msg, channel, sender)
 
     GatherLite:debug(_GatherLite.DEBUG_P2P, "Version check from", channel, sender, message)
 
-    local removeVersion = Semver:Parse(message);
-    if not removeVersion then
+    local remoteVersion = Semver:Parse(message);
+    if not remoteVersion then
         return
     end
 
@@ -1276,12 +1448,10 @@ function GatherLite:VersionCheck(event, msg, channel, sender)
         return
     end
 
-    if localVersion < removeVersion and not GatherLite.NewVersionExists then
+    if localVersion < remoteVersion and not GatherLite.NewVersionExists then
         GatherLite.NewVersionExists = true;
-        GatherLite:print("A new version of", _GatherLite.name, "has been detected, please visit curseforge.com to download the latest version, or use the twitch app to keep you addons updated")
+        GatherLite:print("A new version of", _GatherLite.name, "has been detected. Please visit curseforge.com to download the latest version.")
     end
-
-
 end
 
 function GatherLite:ShowSettings()

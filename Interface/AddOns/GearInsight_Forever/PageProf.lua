@@ -471,6 +471,7 @@ local function qhide(f)
 end
 -- kind = "merchant" / "ah"；force = 手动打开（/gi 专业购买），没东西也弹出来说一声
 function Shop.QuickShow(kind, force)
+    if kind == "trade" then return ns.ProfAnchorShow ~= nil and ns.ProfAnchorShow() or false end   -- 12-03 内核桩开专业窗口时走这里（ProfAnchor.lua，HOLD 不在 = 无事发生）
     if not force and not Shop.QuickOn() then return false end
     local rows, total
     if kind == "merchant" then rows, total = Shop.QuickMerchantRows() else rows = Shop.QuickAHRows() end
@@ -1623,6 +1624,8 @@ do
         end)
     end)
 end
+-- 12-03 专业窗口旁的冲级提示（ProfAnchor.lua）点「完整路线」：冲级路线先切到开着的那个专业
+function ns.ProfSetRouteKey(k) routeKey = k end
 function ns.ProfOpenTab(t)
     tab = t
     if page and page.IsVisible and page:IsVisible() then refresh(); return end

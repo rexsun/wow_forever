@@ -517,24 +517,26 @@ end
 -- 随身工具在无限服被归为制造材料（wowf 1.60.1.71037 Item/ItemSparse）。
 local materialTools={
     [4471]=true, [10498]=true, [260811]=true, -- 燧石和火绒、侏儒微调器、侏儒军刀
-    [6218]=true, [6339]=true, [11130]=true, [11145]=true, [16207]=true, -- 附魔棒
 }
-local function KeepOnBatchDeposit(item)
-    return YUI.IsForever and (item.itemID==4470 or B.Classification.IsCampingItem(item)) -- 普通木柴
+local function KeepOnQuickTransfer(item,depositing)
+    return YUI.IsForever and (B.Classification.IsEnchantingRod(item)
+        or depositing and (item.itemID==4470 or B.Classification.IsCampingItem(item)))
 end
 
 local presets={
     materials=function(item)
         local class=item.classID
         if class~=5 and class~=7 and class~=19 then return false end
-        if materialTools[item.itemID] or B.Classification:IsClassSpellReagent(item.itemID) then return false end
+        if materialTools[item.itemID] or B.Classification.IsEnchantingRod(item) or B.Classification.IsWeaponEnhancement(item)
+            or B.Classification:IsClassSpellReagent(item.itemID) then return false end
         -- The generic reagent class also contains class spell reagents.
         if class==5 then return item.subClassID==0 and item.isCraftingReagent==true end
         return not item.equipLoc or item.equipLoc=="" or item.equipLoc=="INVTYPE_NON_EQUIP_IGNORE"
     end,
     recipes=function(item) return item.classID==9 end,
     consumables=function(item)
-        return (item.classID==0 and item.subClassID~=nil or item.classID==3 or item.classID==8)
+        return (B.Classification.IsWeaponEnhancement(item) or item.classID==0 and item.subClassID~=nil
+            or item.classID==3 or item.classID==8)
             and not B.Classification.IsMageScroll(item) and not B.Classification.IsConjured(item)
     end,
     boe=function(item) return B.Classification:IsUnboundEquipment(item) end,
@@ -565,7 +567,7 @@ local function ValidateTransfer(operation,destination)
     local source=A.Slot(operation.source.bag,operation.source.slot)
     if not source or source.itemID~=operation.itemID or source.link~=operation.link or source.count~=operation.sourceCount
         or source.bound~=operation.bound or operation.guid and source.guid~=operation.guid
-        or B.Actions:Protected(source) or not A.Fits(source,bag,true)
+        or B.Actions:Protected(source) or KeepOnQuickTransfer(source,depositing) or not A.Fits(source,bag,true)
         or depositing and not A.CanDeposit(source,"bank") then return false end
     if not StillMatchesPreset(operation.preset,source) then return false end
     local quantity=operation.count or source.count
@@ -581,6 +583,7 @@ function D:Validate(operation,destination)
     if not self:Available(kind,true) then return false end
     local source=A.Slot(operation.source.bag,operation.source.slot)
     if not A.CanDeposit(source,kind) then return false end
+    if not operation.target.choiceSession and KeepOnQuickTransfer(source,true) then return false end
     if kind=="guild" then
         if S.SafeNumber(GetCurrentGuildBankTab())~=operation.target.bag or operation.guildOwner~=self.guildOwner
             or operation.guid and source.guid~=operation.guid or operation.quality~=source.quality
@@ -963,7 +966,7 @@ function D:Plan(kind,rule,query,page,preset,readLiveSources)
     local useRule=not preset
     local keepPerItem=useRule and rule.keep or 0
     for _,item in ipairs(items) do
-        local protected=KeepOnBatchDeposit(item) or B.Actions:Protected(item)
+        local protected=KeepOnQuickTransfer(item,true) or B.Actions:Protected(item)
         local excluded=rule.exclude and rule.exclude~="" and (item.name or ""):find(rule.exclude,1,true)
         if kind=="guild" and (readLiveSources or preset) and not protected and not excluded
             and (not item.loaded or item.classID==nil or not item.link or item.link=="" or not item.maxStack
@@ -975,6 +978,7 @@ function D:Plan(kind,rule,query,page,preset,readLiveSources)
         elseif query then matches=query~="" and B.Classification:Matches(item,query)
         else
             matches=rule.mode=="materials" and (item.classID==5 or item.classID==7 or item.classID==19)
+                    and not B.Classification.IsWeaponEnhancement(item)
                 or rule.mode=="existing" and existing[item.itemID] or rule.mode=="custom" and (not rule.classID or item.classID==rule.classID)
         end
         if matches and (kind~="guild" or item.link and item.link~="")
@@ -1054,7 +1058,7 @@ end
 
 local function TransferQuantity(item,targetKind,quantityFor)
     if item.empty or item.held or not item.link or B.Actions:Protected(item)
-        or targetKind=="bank" and KeepOnBatchDeposit(item) then return end
+        or KeepOnQuickTransfer(item,targetKind=="bank") then return end
     local quantity=quantityFor(item)
     if quantity and quantity>0 and (targetKind~="bank" or A.CanDeposit(item,"bank")) then return quantity end
 end
@@ -1112,7 +1116,7 @@ end
 
 local function WithdrawSource(page,slot,key)
     local item,err=D:GuildSlot(page,slot,key=="boe")
-    if not item or err or B.Actions:Protected(item) then return nil,err end
+    if not item or err or KeepOnQuickTransfer(item,false) or B.Actions:Protected(item) then return nil,err end
     if not item.classID then return nil,"pending" end
     if not presets[key](item) then return end
     local family=C_Item and C_Item.GetItemFamily or GetItemFamily
@@ -1290,8 +1294,14 @@ function D:ConfirmGuildWithdraw(waiting)
         if not targets or CarriedVariantCount(waiting.source,targets)~=waiting.variantBefore+moved then return end
     else
         local dest=A.Slot(op.target.bag,op.target.slot)
-        if not dest or dest.locked or not WithdrawStackMatches(waiting.source,dest) or dest.count~=op.targetCount+moved
+        if not dest or dest.locked or dest.count~=op.targetCount+moved
             or waiting.targetGUID and dest.guid~=waiting.targetGUID then return end
+        local source=waiting.source
+        -- Guild slots do not report remaining uses. A full, unstackable
+        -- item placed into a verified empty slot can gain that field here.
+        if not WithdrawStackMatches(source,dest) and not (op.targetCount==0 and not op.count and source.maxStack==1
+            and dest.maxStack==1 and dest.maxCharges and source.charges==nil and source.itemID==dest.itemID
+            and self:SameGuildLink(source.link,dest.link)) then return end
     end
     return true
 end

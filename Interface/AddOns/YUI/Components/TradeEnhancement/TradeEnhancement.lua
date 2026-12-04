@@ -227,7 +227,15 @@ function MerchantSkinCompat:GetMode()
     end
 
     local styleOK, style = pcall(getStyle, "merchant")
-    if not styleOK or (style ~= "eui" and style ~= "modern") then
+    if not styleOK or (style ~= "eui" and style ~= "modern" and style ~= "blizzard") then
+        return nil
+    end
+
+    -- This version of the skin positions the native tiles even with both custom views off.
+    if type(rawget(provider, "_Merchant_CustomGridPerPage")) == "function" then
+        return "redesigned", provider
+    end
+    if style == "blizzard" then
         return nil
     end
 
@@ -238,9 +246,30 @@ function MerchantSkinCompat:GetMode()
     return "grid", provider
 end
 
+function MerchantSkinCompat:OwnsLayout()
+    local mode, provider = self:GetMode()
+    if mode == "list" or mode == "redesigned" then
+        return true
+    end
+
+    local db = _G.EllesmereUIDB
+    local expandActive = provider and rawget(provider, "_Merchant_ExpandActive")
+    if type(expandActive) ~= "function" or type(db) ~= "table" or rawget(db, "merchantExpand") ~= true then
+        self.expandedPurchasePage = nil
+        return false
+    end
+
+    -- The provider's expansion probe only describes the purchase tab.
+    if MerchantFrame and MerchantFrame.selectedTab == 2 then
+        return self.expandedPurchasePage ~= false
+    end
+    local ok, active = pcall(expandActive)
+    self.expandedPurchasePage = ok and active == true
+    return self.expandedPurchasePage
+end
+
 local function IsExternalMerchantExpansionActive()
-    local ellesmereMode = MerchantSkinCompat:GetMode()
-    if ellesmereMode == "list" then
+    if MerchantSkinCompat:OwnsLayout() then
         return true
     end
 
@@ -1348,6 +1377,9 @@ local function RefreshBatchBuyContext(context)
 
     local merchantIndex = context.merchantIndex
     if type(merchantIndex) ~= "number" or merchantIndex < 1 then
+        return false
+    end
+    if context.owner and context.owner.GetID and context.owner:GetID() ~= merchantIndex then
         return false
     end
 
@@ -3211,6 +3243,31 @@ function KnownItems:ColorMerchantItem(button, itemLink, isPurchasable, isUsable,
     end
 end
 
+function KnownItems.OnExternalMerchantItem(button, index, _tile, _icon, isBuyback)
+    if not button or not IsMerchantFrameVisible() or not KnownItems:IsEnabled() then return end
+    if type(button.GetID) == "function" then index = button:GetID() end
+    if type(index) ~= "number" or index < 1 then return end
+
+    if isBuyback then
+        if type(GetBuybackItemInfo) ~= "function" or type(GetBuybackItemLink) ~= "function" then return end
+        local _, _, _, _, numAvailable, isUsable = GetBuybackItemInfo(index)
+        KnownItems:ColorMerchantItem(button, GetBuybackItemLink(index), true, isUsable, numAvailable)
+    else
+        local _, _, _, _, numAvailable, _, _, isPurchasable, isUsable = GetMerchantInfoForIndex(index)
+        KnownItems:ColorMerchantItem(button, GetMerchantItemLinkSafe(index), isPurchasable, isUsable, numAvailable)
+    end
+end
+
+function KnownItems:ConnectExternalMerchantItems()
+    if self.externalMerchantHookRegistered or not self:IsEnabled() then return end
+    local _, provider = MerchantSkinCompat:GetMode()
+    local register = provider and rawget(provider, "RegisterMerchantItemCallback")
+    if type(register) == "function" then
+        local ok, registered = pcall(register, ADDON_NAME or "YUI", KnownItems.OnExternalMerchantItem)
+        self.externalMerchantHookRegistered = ok and registered == true
+    end
+end
+
 function KnownItems:Refresh()
     if not self:IsEnabled() or not MerchantFrame
         or (MerchantFrame.IsShown and not MerchantFrame:IsShown())
@@ -3310,6 +3367,14 @@ local function ScheduleMerchantRefresh()
         C_Timer.After(0, Run)
     else
         Run()
+    end
+end
+
+function MerchantSkinCompat:ShowReloadForLayoutChange()
+    if merchantFrameApplied and isFeatureEnabled and GetDB().merchantFrame == true and self:OwnsLayout()
+        and YUI.Settings and YUI.Settings.ShowReload
+    then
+        YUI.Settings:ShowReload()
     end
 end
 
@@ -3931,6 +3996,8 @@ local function OnMerchantEvent(event)
         KnownItems:InvalidateCache()
     end
     if event == "MERCHANT_SHOW" then
+        MerchantSkinCompat:ShowReloadForLayoutChange()
+        KnownItems:ConnectExternalMerchantItems()
         if not Components.MerchantRestock or not Components.MerchantRestock:IsSameMerchant() then
             if Components.MerchantRestock then Components.MerchantRestock:Open(true) end
             JunkSeller:Start()
@@ -3994,6 +4061,7 @@ end
 
 function KnownItems:RefreshFromSettings()
     self:InvalidateCache()
+    self:ConnectExternalMerchantItems()
     if MerchantFrame and MerchantFrame.IsShown and MerchantFrame:IsShown()
         and type(MerchantFrame_Update) == "function"
     then
@@ -4246,6 +4314,7 @@ local function OnEnable(enable)
         InstallMerchantHooks()
         if IsMerchantFrameVisible() then
             ApplyMerchantFrameFeature()
+            KnownItems:ConnectExternalMerchantItems()
         end
         ApplyBatchBuyFeature()
         KnownItems:Refresh()
@@ -4298,6 +4367,7 @@ local Feature = {
         },
     } or nil,
     GetOptions = function()
+        MerchantSkinCompat:ShowReloadForLayoutChange()
         local db = GetDB()
         local sectionWidth = 620
         local optionWidth = 220

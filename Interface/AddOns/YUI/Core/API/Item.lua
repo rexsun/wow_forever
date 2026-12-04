@@ -425,11 +425,17 @@ local function CanReadTooltipTable(value)
     return not canaccesstable
 end
 
-local function IsRedTooltipColor(color)
+local function PublicTooltipRGB(color)
     if not CanReadTooltipTable(color) then return nil end
     local r, g, b = color.r, color.g, color.b
     if IsSecretValue(r) or IsSecretValue(g) or IsSecretValue(b)
         or type(r) ~= "number" or type(g) ~= "number" or type(b) ~= "number" then return nil end
+    return r, g, b
+end
+
+local function IsRedTooltipColor(color)
+    local r, g, b = PublicTooltipRGB(color)
+    if not r then return nil end
     return r > 0.9 and g < 0.2 and b < 0.2
 end
 
@@ -579,10 +585,12 @@ local DURATION_PATTERNS = {
     { "([%d%.]+)%s*mins?", 60 },
 }
 
-local function ReadPublicTooltipLines(reader, value)
+local function ReadPublicTooltipLines(reader, value, minLines)
     if not (value and type(reader) == "function") then return end
     local ok, data = pcall(reader, value)
-    if ok and CanReadTooltipTable(data) and CanReadTooltipTable(data.lines) then return data.lines end
+    if not (ok and CanReadTooltipTable(data)) then return end
+    local lines = data.lines
+    if CanReadTooltipTable(lines) and (not minLines or #lines >= minLines) then return lines end
 end
 
 local function PublicItemLineType(line, index, types, security)
@@ -650,6 +658,60 @@ function Item.GetPublicTooltipDetails(itemID, link)
         end
     end
     return effects, restrictions, levelText, levelBlocked
+end
+
+-- Read the body, item level and unique-equipped line without running item-tooltip hooks.
+function Item.GetPublicEquipmentTooltipLines(itemID, link, guid)
+    local api = C_TooltipInfo
+    local types = Enum and Enum.TooltipDataLineType
+    local security = YUI.API.Security
+    if not (api and types and security) then return end
+
+    local lines = ReadPublicTooltipLines(api.GetItemByGUID, security.SafeString(guid), 2)
+        or ReadPublicTooltipLines(api.GetHyperlink, security.SafeString(link), 2)
+        or ReadPublicTooltipLines(api.GetItemByID, security.SafeNumber(itemID), 2)
+    if not lines then return end
+
+    local details, itemLevel, uniqueEquipped
+    local uniqueLabel = security.SafeString(_G.ITEM_UNIQUE_EQUIPPABLE)
+    for index = 2, math.min(#lines, 64) do
+        local line = lines[index]
+        local kind, boundary = PublicItemLineType(line, index, types, security)
+        if boundary then break end
+        -- Plain, untyped lines carry base stats and some effect text.
+        if kind == nil and CanReadTooltipTable(line) and not IsSecretValue(line.type) and line.type == nil then
+            kind = types.None
+        end
+        local isEffect = kind == types.ItemSpellTriggerOnUse or kind == types.ItemSpellTriggerOnEquip
+            or kind == types.ItemSpellTriggerOnProc
+        if kind ~= nil and (isEffect or kind == types.None or kind == types.ItemLevel or kind == types.ItemUpgradeLevel
+            or kind == types.ItemEnchantmentPermanent or kind == types.GemSocketEnchantment or kind == types.UsageRequirement
+            or kind == types.ErrorLine or kind == types.DisabledLine) then
+            local text = security.SafeString(line.leftText)
+            if text and text:find("%S") then
+                local r, g, b = PublicTooltipRGB(line.leftColor)
+                if not r then r, g, b = PublicTooltipRGB(NORMAL_FONT_COLOR) end
+                local detail = { text = text, r = r, g = g, b = b }
+                local rightText = security.SafeString(line.rightText)
+                if rightText and rightText ~= "" then
+                    detail.rightText = rightText
+                    local rr, rg, rb = PublicTooltipRGB(line.rightColor)
+                    if not rr then rr, rg, rb = PublicTooltipRGB(NORMAL_FONT_COLOR) end
+                    detail.rightR, detail.rightG, detail.rightB = rr, rg, rb
+                end
+                if kind == types.ItemLevel then
+                    itemLevel = itemLevel or detail
+                elseif not uniqueEquipped and (kind == types.None or kind == types.UsageRequirement)
+                    and uniqueLabel and uniqueLabel ~= "" and text:find(uniqueLabel, 1, true) == 1 then
+                    uniqueEquipped = detail
+                else
+                    details = details or {}
+                    details[#details + 1] = detail
+                end
+            end
+        end
+    end
+    return details, itemLevel, uniqueEquipped
 end
 
 local function ParseUseEffectDuration(text)

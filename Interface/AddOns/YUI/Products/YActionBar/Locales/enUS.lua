@@ -612,6 +612,7 @@ YUI.Locale:Register("YActionBar", "enUS", {
     ["item_bars.tooltip.healing_category"] = "Healing includes healing potions and Healthstones.",
     ["item_bars.tooltip.use_once"] = "Use once",
     ["item_bars.tooltip.required_level"] = "Requires level %d",
+    ["item_bars.tooltip.item_level"] = "Item Level",
     ["item_bars.tooltip.auto"] = "Restore automatic choice",
     ["item_bars.tooltip.set_default"] = "Set as default",
     ["item_bars.tooltip.drag"] = "Drag: Change priority",

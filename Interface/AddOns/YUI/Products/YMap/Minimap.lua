@@ -2241,7 +2241,7 @@ local function OnCalendarShow(frame)
 end
 
 local function OnExternalEventShow(frame)
-    if not YUI.IsForever or MinimapModule.active ~= true
+    if MinimapModule.active ~= true
         or MinimapModule.applying == true or MinimapModule.editModeActive == true then return end
     MinimapModule.applying = true
     EnsureShown(frame, false)
@@ -2323,10 +2323,8 @@ local function InstallHooks()
     HookFrameMethod(gameTime, "SetScale", OnStructureMutation)
     HookFrameMethod(gameTime, "EnableMouse", OnStructureMutation)
     HookFrameMethod(gameTime, "Show", OnCalendarShow)
-    if YUI.IsForever then
-        local backdrop = _G.MinimapBackdrop
-        HookFrameScript(backdrop and backdrop.ExternalEventURLButton, "OnShow", OnExternalEventShow)
-    end
+    local backdrop = _G.MinimapBackdrop
+    HookFrameScript(backdrop and backdrop.ExternalEventURLButton, "OnShow", OnExternalEventShow)
     HookFrameMethod(mail, "SetPoint", OnStructureMutation)
     HookFrameMethod(mail, "SetScale", OnStructureMutation)
     HookFrameMethod(mail, "EnableMouse", OnStructureMutation)
@@ -3118,10 +3116,8 @@ local function ApplyCurrent(config, style)
     end
     MinimapModule.appliedStyle = style
     InstallHooks()
-    if YUI.IsForever then
-        local backdrop = _G.MinimapBackdrop
-        EnsureShown(backdrop and backdrop.ExternalEventURLButton, false)
-    end
+    local backdrop = _G.MinimapBackdrop
+    EnsureShown(backdrop and backdrop.ExternalEventURLButton, false)
     local size = Clamp(config.size, 120, 400, 175)
     if YMap.ProgressBars and type(YMap.ProgressBars.Apply) == "function" then
         YMap.ProgressBars:Apply(

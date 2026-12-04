@@ -92,6 +92,11 @@ OSG.policy = {
     label = "YUI: Auction house shopping panel", when = { "YUI", "Auctionator" },
     reason = "Auctionator owns auction shopping lists and searches; YUI must not dock a second shopping panel.",
   },
+  {
+    id = "yui.questcleanup", adapter = "YUI", key = "QuestCleanup",
+    label = "YUI Bags: Quest item cleanup, red borders and quest-use tooltip lines", when = { "YUI", "YouDontNeedThis" },
+    reason = "You Don't Need This owns marking finished quest items in YUI Bags and naming their quests in item tooltips.",
+  },
 }
 
 -- These follow the guard's chat, group and class-tools owner, YUI. Early, because GearInsight reads

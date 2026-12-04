@@ -4,6 +4,7 @@ if not P then return end
 
 local GUI = YUI.GUI2
 local Security = YUI.API.Security
+local Quest, System = YUI.API.Quest, YUI.API.System
 local Event = YUI.Event
 
 local Actions = {}
@@ -578,15 +579,47 @@ local function GetLinkedAPI()
         and type(api.Cancel) == "function" and type(api.Active) == "function" then return api end
 end
 
-local function GetGuideSearch()
+local function GetGuideActions()
     local addon = _G.Polestar
-    local ui = type(addon) == "table" and addon.UI
-    local picker = type(ui) == "table" and ui.Picker
-    local showQuest = type(picker) == "table" and picker.ShowQuest
-    if type(showQuest) ~= "function" or type(addon.Hidden) ~= "function" or type(addon.GamepadUI) ~= "function" then return end
-    if Read("GuideSearchHidden", addon.Hidden) == false and Read("GuideSearchGamepad", addon.GamepadUI) == false then
-        return showQuest
+    if type(addon) ~= "table" then return end
+    local start = type(addon.Lookup) == "table" and addon.Lookup.Guide
+    if type(start) ~= "function" or type(addon.Hidden) ~= "function" or type(addon.GamepadUI) ~= "function"
+        or type(addon.Get) ~= "function" then return end
+    if Read("GuideHidden", addon.Hidden) ~= false or Read("GuideGamepad", addon.GamepadUI) ~= false
+        or Read("GuideEnabled", addon.Get, "lookup.enabled") ~= true then return end
+    local picker = type(addon.UI) == "table" and addon.UI.Picker
+    local search = type(picker) == "table" and picker.ShowQuest
+    return start, type(search) == "function" and search or nil
+end
+
+local function GuideMenuLabel()
+    local label = P:T("menu.useGuide")
+    local texture = System and Read("GuideIcon", System.GetAddOnMetadata, "Polestar", "IconTexture")
+    if type(texture) == "string" and texture ~= "" then
+        return ("%s |T%s:16:16|t"):format(label, texture)
     end
+    return label
+end
+
+local function StartQuestGuide(id)
+    local start, search = GetGuideActions()
+    if not start then
+        P:Notify("fallback.guideUnavailable")
+        return
+    end
+    if not GetQuest(id) then return end
+
+    local ok, guide, reason = Call("StartQuestGuide", start, "quest", id)
+    if not ok or Security.IsSecretValue(guide) or Security.IsSecretValue(reason) then
+        P:Notify("fallback.guideUnavailable")
+        return
+    end
+    if guide then return end
+
+    local tabsFull = reason == "tabs"
+    if tabsFull then P:Notify("fallback.guideTabsFull") end
+    local found = search and Read("ShowQuestInGuides", search, id) == true
+    if not found and not tabsFull then P:Notify("fallback.guideUnavailable") end
 end
 
 local function ReadLinkedOwner(api)
@@ -858,12 +891,12 @@ local function OnMenuAction(session, action)
         OpenQuest(id, session.owner, true)
     elseif action == "abandon" then
         OpenAbandon(id)
-    elseif action == "showInGuides" then
-        local showQuest = GetGuideSearch()
-        if not showQuest then
-            P:Notify("fallback.guideSearchUnavailable")
-        elseif GetQuest(id) and Read("ShowQuestInGuides", showQuest, id) ~= true then
-            P:Notify("fallback.actionFailed")
+    elseif action == "useGuide" then
+        StartQuestGuide(id)
+    elseif action == "share" and Quest and GetQuest(id) then
+        local ok, reason = Quest.Share(id)
+        if not ok then
+            P:Notify(reason == "group-required" and "fallback.shareRequiresGroup" or "fallback.actionFailed")
         end
     end
 end
@@ -902,9 +935,11 @@ function Actions:OpenMenu(owner, id)
         root:CreateButton(P:T(pinned[id] and "menu.unpin" or "menu.pin"), function() OnMenuAction(session, "pin") end)
         root:CreateButton(P:T(watched and "menu.unwatch" or "menu.watch"), function() OnMenuAction(session, "watch") end)
         root:CreateButton(P:T("menu.openDetails"), function() OnMenuAction(session, "details") end)
-        if GetGuideSearch() then
-            root:CreateButton(P:T("menu.showInGuides"), function() OnMenuAction(session, "showInGuides") end)
+        if GetGuideActions() then
+            root:CreateButton(GuideMenuLabel(), function() OnMenuAction(session, "useGuide") end)
         end
+        root:CreateButton(P:T("menu.share"), function() OnMenuAction(session, "share") end)
+            :SetEnabled(Quest ~= nil and Quest.IsShareable(id))
         root:CreateDivider()
         local abandonLabel = P:T("menu.abandon")
         if canAbandon and RED_FONT_COLOR then abandonLabel = RED_FONT_COLOR:WrapTextInColorCode(abandonLabel) end

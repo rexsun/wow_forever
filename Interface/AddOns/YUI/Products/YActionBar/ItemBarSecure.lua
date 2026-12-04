@@ -31,6 +31,7 @@ local CLOSE_ON_TRANSITION = [[
 local START_HOVER = [[
     panel:RegisterAutoHide(0.45)
     panel:AddToAutoHide(panel:GetFrameRef("opener"))
+    panel:AddToAutoHide(panel:GetFrameRef("hoverBridge"))
 ]]
 
 local OPEN_PANEL = [[
@@ -354,6 +355,10 @@ local function CreatePanel(opener, mode, strata)
     panel:SetClampedToScreen(true)
     panel:SetAttribute("item-menu-mode", mode)
     panel:SetFrameRef("opener", opener)
+    local bridge = CreateFrame("Frame", nil, panel, "SecureFrameTemplate")
+    bridge:EnableMouse(false)
+    panel.itemBarHoverBridge = bridge
+    panel:SetFrameRef("hoverBridge", bridge)
     controller:WrapScript(panel, "OnHide", PANEL_HIDE)
     panel:HookScript("OnShow", function()
         local owner = controls[opener].owner

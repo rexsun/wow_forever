@@ -1,6 +1,34 @@
 -- Generated from Docs/Products/YUI/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("suite", {
+-- YUI-Notes-Record: v372|forever|704f6b640d973598e6cdd60d0f9518197f93a8421f39c0d3c314486175efdef0
+    {
+        version = "v372",
+        date = "2026-12-04",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "新增「寻求组队+」测试版，支持筛选队伍与玩家、发布招募。",
+                "任务追踪新增极简模式和平滑滚动，修正跨区和副本任务归组。",
+                "右键可共享任务、启动 Polestar 指南。战斗中可用外侧栏已绑定的普通任务道具。",
+                "背包新增任务物品清理，修正物品次数与分类，板条箱选材时显示实际堆叠。",
+                "掉落历史按副本场次分组，结算名单和点数更清晰。",
+                "优化物品候选和饰品提示，修复复活后消耗品条不显示。",
+                "聊天条可右键加入或退出综合、交易频道。",
+                "点击传送菜单外即可关闭，达拉然传送仅在学会后显示。",
+            },
+            enUS = {
+                "Added the Group Finder+ beta with filters for groups and players, and tools to post listings.",
+                "Added Minimal mode and smooth scrolling to the quest tracker. Fixed cross-zone and dungeon quest grouping.",
+                "Right-click to share quests or start Polestar guides. Regular quest items already bound to the side bar remain usable in combat.",
+                "Added Quest Item Cleanup, fixed item charges and categories, and showed actual stacks when filling crates.",
+                "Loot history now groups drops by instance run, with clearer names and rolls.",
+                "Improved item flyouts and trinket tooltips. Fixed the consumables bar after resurrection.",
+                "Right-click General or Trade on the Chat Bar to join or leave.",
+                "Click outside to close the teleport menu. Dalaran appears once learned.",
+            },
+        },
+    },
 -- YUI-Notes-Record: v371|forever|27387cc54115f78614dd80ba2cbadbe65f73b0f7ea6e384214be5885a1644b3d
     {
         version = "v371",
@@ -216,38 +244,6 @@ CL:Register("suite", {
                 "Full-bag sorting is smoother and can be restarted after an interruption. In same-layout tests, the longest frame was about 39% shorter.",
                 "Added bag help, improved Recent Items and bag interactions in combat, and fixed unlocking the personal bank for the first time.",
                 "Restored movement speed in the stats panel and fixed the equipment panel’s bottom tabs disappearing in combat.",
-            },
-        },
-    },
--- YUI-Notes-Record: v364|forever|ae65d3b690a383ebe83c56c7b8d25f6f9f7ba4934e46d083ce3400d45bd52789
-    {
-        version = "v364",
-        date = "2026-11-22",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "优化背包整理速度，减少正反序整理时的搬动。",
-                "任务物品使用原生感叹号，设置中可预览。",
-                "无缝地图可显示视野内的地点标记。",
-                "修复战斗拾取后背包物品格刷新异常。",
-                "个人银行就绪后立即显示。",
-                "修复战斗中地图标记消失。",
-                "修复 Halo 光环混排偏移。",
-                "修复 Halo 被动天赋关联减益漏显。",
-                "修复 Halo 常驻减益图标不亮。",
-                "修复邮箱助手联系人悬停报错。",
-            },
-            enUS = {
-                "Optimized bag sorting speed by reducing moves in both directions.",
-                "Quest items use the default exclamation mark, with a preview in settings.",
-                "Nearby landmarks now appear on seamless maps.",
-                "Fixed bag slots failing to refresh after looting in combat.",
-                "The personal bank opens as soon as it is ready.",
-                "Fixed map markers disappearing in combat.",
-                "Fixed misaligned auras in mixed Halo layouts.",
-                "Fixed missing Halo debuffs linked to passive talents.",
-                "Fixed Halo’s always-visible debuff icons staying dim.",
-                "Fixed an error when hovering over mail contacts.",
             },
         },
     },

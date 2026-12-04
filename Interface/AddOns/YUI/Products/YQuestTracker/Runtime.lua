@@ -377,6 +377,8 @@ end
 
 local function OnCombatStarted()
     P.View:FinishPanelDrag(false)
+    P.Items:OnCombatStarted()
+    P.View:FreezeItemRail()
     P.View:InvalidateProgressXP()
 end
 
@@ -399,6 +401,7 @@ local function OnLayoutEditOpened()
 end
 
 local function RefreshPlacement()
+    if InCombatLockdown() then P.Items:Stop() end
     P:RequestRefresh(true)
 end
 

@@ -359,6 +359,7 @@ function Cache:AppendTooltip(item,tooltip,processed)
     if item.members and item.charges~=nil and (item.displayCount or 0)>1 then
         tooltip:AddLine(string.format(B:T("item.group_charges"),item.displayCount,item.charges,item.displayCount*item.charges))
     end
+    if B:GetConfig().showInventoryTooltip==false then return end
     if not self.tooltipOrder then self.tooltipOrder=self:List() end
     local displayLimit=4
     local rows,stores,total={},{shared={},guild={}},0

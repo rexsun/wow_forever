@@ -342,6 +342,23 @@ function Data:ReadQuestNPCs(questID)
         ReadEndpointNPCs(questID, Public(quest.finishedBy), npc, context)
 end
 
+local function RecordObjectiveLocation(context, point, location, poi)
+    local previous = point.objectiveLocation
+    if previous == false or previous == location
+        or Public(poi.inProgress) ~= true or Public(poi.isMapIndicatorQuest) ~= false then return end
+    local count = Number(Public(poi.numObjectives))
+    if not count or count == 0 then return end
+    if not previous then
+        point.objectiveLocation = location
+        return
+    end
+    local first, firstInstance = GetRegion(context, previous)
+    local second, secondInstance = GetRegion(context, location)
+    if not first or first ~= second or firstInstance ~= secondInstance then
+        point.objectiveLocation = false
+    end
+end
+
 local function GetMapPOIs(context, map)
     if not map then return end
     local cached = context.pois[map.id]
@@ -358,11 +375,15 @@ local function GetMapPOIs(context, map)
             local id = HasPoint(x, y) and ID(Public(poi.questID))
             local location = id and GetMap(context, Public(poi.mapID))
             if location then
-                local old = cached[id]
-                if not old or (old.location.kind <= ZONE and location.kind > old.location.kind) then
+                local point = cached[id]
+                if not point then
                     -- POI coordinates belong to the queried map. The location map can be a child.
-                    cached[id] = { location = location, mapID = map.id, x = x, y = y }
+                    point = { location = location, mapID = map.id, x = x, y = y }
+                    cached[id] = point
+                elseif point.location.kind <= ZONE and location.kind > point.location.kind then
+                    point.location, point.x, point.y = location, x, y
                 end
+                RecordObjectiveLocation(context, point, location, poi)
             end
         end
     end
@@ -372,6 +393,21 @@ end
 local function GetQuestPOI(context, map, id)
     local pois = GetMapPOIs(context, map)
     return pois and pois[id]
+end
+
+local function GetWaypointObjectiveRegion(context, id, waypointRegion)
+    -- Look for an objective on the destination map, independently of the travel waypoint.
+    local destination = GetMap(context, Read(_G.GetQuestUiMapID, id, true))
+    local region, instance = GetRegion(context, destination)
+    if not region or instance or region == waypointRegion then return end
+    local poi = GetQuestPOI(context, region, id)
+    if (not poi or poi.objectiveLocation == nil) and destination ~= region then
+        poi = GetQuestPOI(context, destination, id)
+    end
+    if poi and poi.objectiveLocation then
+        local objectiveRegion, objectiveInstance = GetRegion(context, poi.objectiveLocation)
+        if objectiveRegion == region and not objectiveInstance then return region end
+    end
 end
 
 local function QuestLocation(context, id, ready, failed)
@@ -386,7 +422,7 @@ local function QuestLocation(context, id, ready, failed)
     if not ready then
         local mapID, x, y = Read(context.log.GetNextWaypoint, id)
         local waypoint = HasPoint(x, y) and GetMap(context, mapID)
-        if waypoint then return waypoint, { mapID = waypoint.id, x = x, y = y } end
+        if waypoint then return waypoint, { mapID = waypoint.id, x = x, y = y }, true end
     end
 
     -- The native quest details use ignoreWaypoints to show the destination.
@@ -476,7 +512,20 @@ local function ReadQuestTimers(log, now)
     return timers
 end
 
-local function ReadItem(index, ready)
+local function ReadItem(context, questID, index, ready)
+    if questID == 3528 and not ready then
+        -- The looted Essence fills the Egg of Hakkar, which can still occupy the native item slot.
+        local essenceID = 10663
+        local api = YUI.API and YUI.API.Item
+        if ID(Read(api and api.GetCount, essenceID, false, false, false, false)) then
+            local icon = Read(api.GetIcon, essenceID)
+            icon = ID(icon) or Text(icon)
+            if icon then return { id = essenceID, icon = icon, fromBags = true }, essenceID end
+            context.questItemIDs = context.questItemIDs or {}
+            context.questItemIDs[essenceID] = true
+        end
+    end
+
     local read = _G.GetQuestLogSpecialItemInfo
     if type(read) ~= "function" then return end
     local ok, link, icon, charges, showWhenComplete = pcall(read, index)
@@ -503,6 +552,19 @@ end
 -- QuestTag includes separate dungeon, heroic and raid values on this build.
 local dungeonTags = { [62] = true, [81] = true, [85] = true, [88] = true, [89] = true }
 
+-- These class quest finales have objectives in the Sunken Temple and turn-ins outside it.
+local sunkenTempleClassQuests = {
+    [8232] = true, -- The Green Drake
+    [8236] = true, -- The Azure Key
+    [8253] = true, -- Destroy Morphaz
+    [8257] = true, -- Blood of Morphaz
+    [8413] = true, -- Da Voodoo
+    [8418] = true, -- Forging the Mightstone
+    [8422] = true, -- Trolls of a Feather
+    [8425] = true, -- Voodoo Feathers
+    [9053] = true, -- A Better Ingredient
+}
+
 local function ReadRow(context, info, id, index, header)
     local log = context.log
     local title = Text(Public(info.title)) or Text(Read(log.GetTitleForQuestID, id))
@@ -515,13 +577,22 @@ local function ReadRow(context, info, id, index, header)
 
     local tag = Read(log.GetQuestTagInfo, id)
     local tagID = IsTable(tag) and Integer(Public(tag.tagID))
-    local dungeon = dungeonTags[tagID] == true
+    local templeClassQuest = sunkenTempleClassQuests[id] == true
+    local dungeon = templeClassQuest or dungeonTags[tagID] == true
     local elite = Boolean(Read(log.IsEliteQuest, id))
     if elite == nil then elite = tagID == 1 or (IsTable(tag) and Public(tag.isElite) == true) end
 
-    local map, waypoint = QuestLocation(context, id, ready, failed)
+    local map, waypoint, nativeWaypoint = QuestLocation(context, id, ready, failed)
     if failed then waypoint = nil end
     local area, instance = GetRegion(context, map)
+    local instanceName = instance and instance.name
+    if dungeon and not instance and (templeClassQuest or id == 4143) then
+        instanceName = Text(Read(_G.GetRealZoneText, 109)) or P:T("dungeon.sunkenTemple")
+        if templeClassQuest then area = GetMap(context, 1435) or area end
+    end
+    if nativeWaypoint and not failed and not dungeon and area and not instance then
+        area = GetWaypointObjectiveRegion(context, id, area) or area
+    end
     local fromLog = not area and header and header == context.regionName
     local objectiveAreaId, objectiveAreaName
     local previous = ready and not dungeon and context.previousQuests and context.previousQuests[id]
@@ -550,22 +621,28 @@ local function ReadRow(context, info, id, index, header)
     end
 
     local item, itemID
-    if not failed then item, itemID = ReadItem(index, ready) end
+    if not failed then item, itemID = ReadItem(context, id, index, ready) end
     if item or itemID then
         context.questItemIDs = context.questItemIDs or {}
         context.questItemIDs[itemID or 0] = true
+    end
+    local objectives = ReadObjectives(log, id)
+    -- The Ancient Egg is collected in Jintha'Alor even when the map supplies only a travel waypoint.
+    if id == 4787 and not (ready or failed or dungeon) and #objectives == 1 and not objectives[1].finished then
+        local hinterlands = GetMap(context, 1425)
+        if hinterlands and hinterlands.kind == ZONE and hinterlands.name == header then area = hinterlands end
     end
     return {
         id = id, title = title, level = Integer(Public(info.difficultyLevel)) or Integer(Public(info.level)),
         r = r, g = g, b = b,
         elite = elite == true,
-        dungeon = dungeon, instance = dungeon and (instance and instance.name or header) or nil,
+        dungeon = dungeon, instance = dungeon and (instanceName or header) or nil,
         instanceMapID = dungeon and instance and instance.id or nil,
         areaId = area and area.id or (fromLog and context.region and context.region.id) or nil,
         areaName = area and area.name or header, logAreaName = header,
         objectiveAreaId = objectiveAreaId, objectiveAreaName = objectiveAreaName,
         ready = ready, failed = failed, watched = watch ~= nil, navigable = waypoint ~= nil, waypoint = waypoint,
-        objectives = ReadObjectives(log, id),
+        objectives = objectives,
         item = item, campaign = ID(Public(info.campaignID)) ~= nil,
         expiresAt = expiresAt, mapID = map and map.id or (fromLog and context.region and context.region.id) or nil,
         canAbandon = Boolean(Read(log.CanAbandonQuest, id)),

@@ -46,6 +46,11 @@ local function GetModuleName()
     return T("meetingstone.tooltip.title", MODULE_NAME_CN)
 end
 
+local function GetYUIGroupFinder()
+    local finder = YUI.IsForever and YUI.GroupFinder
+    if finder and finder.enabled and type(finder.ToggleFromClick) == "function" then return finder end
+end
+
 local function IsMeetingStoneFrameReady(frame)
     return not Module._hasError and frame and not frame.ybarErrorPlaceholder and
         not frame.errorText and frame.text
@@ -112,12 +117,13 @@ function Module:CreateBarItem(parent)
                     YUI:OpenYBarModuleSettings("MeetingStone")
                 end
             else
+                local finder = GetYUIGroupFinder()
+                if finder and finder:ToggleFromClick() then return end
                 if not (YBar and YBar.OpenMeetingHorn and YBar:OpenMeetingHorn()) then
                     FrameAPI.TogglePVEFrame()
                 end
             end
         elseif button == "RightButton" then
-            -- 右键打开原生 PVE 面板 (队伍查找器)
             FrameAPI.TogglePVEFrame()
         end
     end
@@ -191,14 +197,22 @@ function Module:CreateBarItem(parent)
         
         local white = "|cffffffff"
         local gold = "|cffFFD100"
+        local openNative = T("meetingstone.action.open_group_finder", "打开队伍查找器")
+        if YUI.IsForever then
+            openNative = T("meetingstone.action.open_blizzard_group_finder", "打开寻找组队（%s暴雪%s）", "|cff00AEFF", "|r" .. gold)
+        end
         local openAction
-        if YBar and YBar.GetMeetingHornLabels then
+        if GetYUIGroupFinder() then
+            openAction = T("meetingstone.action.open_yui_group_finder", "打开寻求组队+（%s）", (YUI.F.BrandText or "YUI") .. gold)
+        elseif YBar and YBar.GetMeetingHornLabels then
             local _, action = YBar:GetMeetingHornLabels()
             openAction = action
         end
-        
-        GameTooltip:AddLine(format("%s%s: |r%s%s|r", white, LC["common.left_click"], gold, openAction or T("meetingstone.action.open_meeting_stone", "打开集合石")))
-        GameTooltip:AddLine(format("%s%s: |r%s%s|r", white, LC["common.right_click"], gold, T("meetingstone.action.open_group_finder", "打开队伍查找器")))
+
+        local clickAction = T("meetingstone.tooltip.click_action", "%s: %s")
+        openAction = openAction or T("meetingstone.action.open_meeting_stone", "打开集合石")
+        GameTooltip:AddLine(format(clickAction, white .. LC["common.left_click"], "|r" .. gold .. openAction .. "|r"))
+        GameTooltip:AddLine(format(clickAction, white .. LC["common.right_click"], "|r" .. gold .. openNative .. "|r"))
         if YUI.IsRetail and Module.db and Module.db.showKeystone and IsInGroup() then
             GameTooltip:AddLine(format("%sShift + %s: |r%s%s|r", white, LC["common.left_click"], gold, T("meetingstone.action.report_party_keystones", "通报队伍钥石")))
         end

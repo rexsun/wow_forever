@@ -34,6 +34,9 @@ local ITEM_GAP = 3
 local ITEM_TOOLTIP_SIDE_SPACE = 220
 local NAV_ATLAS_SIZE, MIN_TITLE_HEIGHT, NAV_WIDTH, NAV_GAP = 30, 24, 32, 2
 local ROW_MORE_WIDTH = 17
+local TITLE_PAD_X, TITLE_PAD_Y = 3, 2
+local WHEEL_STEP = 40
+local WHEEL_DURATION, WHEEL_TOOLTIP_DELAY = 0.12, 0.5
 local SUBGROUP_INDENT = 14
 local SUBGROUP_FONT_OFFSET = -2
 local QUEST_BADGE_SIZE, QUEST_BADGE_SPACING = 13, 15
@@ -234,9 +237,49 @@ local function GroupTooltip(button, update)
     GameTooltip:Show()
 end
 
-local function Tooltip(button, anchorType)
+function View:DeferScrollTooltip(owner, show)
+    self.scrollHover, self.scrollHoverTooltip = owner, show
+    return self.wheelTarget ~= nil or self.scrollTooltipAt ~= nil
+end
+
+local questIDFontHooked, questIDFontSize, originalQuestIDFontSize
+
+local function RestoreQuestIDFontSize(tooltip)
+    if not originalQuestIDFontSize then return end
+    local line = tooltip.TextRight1
+    local font, size, flags = line:GetFont()
+    if size == questIDFontSize then line:SetFont(font, originalQuestIDFontSize, flags) end
+    questIDFontSize, originalQuestIDFontSize = nil, nil
+end
+
+local function MatchQuestIDToBodySize(tooltip)
+    local line, body = tooltip.TextRight1, tooltip.TextLeft2
+    if not line or not body then return end
+    local _, bodySize = body:GetFont()
+    local font, size, flags = line:GetFont()
+    if not font or not bodySize or size == bodySize then return end
+    if not questIDFontHooked then
+        tooltip:HookScript("OnTooltipCleared", RestoreQuestIDFontSize)
+        tooltip:HookScript("OnHide", RestoreQuestIDFontSize)
+        questIDFontHooked = true
+    end
+    questIDFontSize, originalQuestIDFontSize = bodySize, size
+    line:SetFont(font, bodySize, flags)
+end
+
+local function AddQuestTooltipTitle(tooltip, text, r, g, b, idText)
+    if idText then
+        tooltip:AddDoubleLine(text, idText, r, g, b, 0.7, 0.72, 0.74, true)
+        MatchQuestIDToBodySize(tooltip)
+    else
+        tooltip:AddLine(text, r, g, b, true)
+    end
+end
+
+local function Tooltip(button)
+    if button.scrollTooltip and View:DeferScrollTooltip(button, Tooltip) then return end
     if not GameTooltip then return end
-    anchorType = anchorType or "ANCHOR_LEFT"
+    local anchorType = button.itemSize and View:GetItemTooltipAnchor(button) or "ANCHOR_LEFT"
     if button == View.header then
         if View.dragPoint then return end
         GameTooltip:SetOwner(button, anchorType)
@@ -261,25 +304,32 @@ local function Tooltip(button, anchorType)
     GameTooltip:SetOwner(button, anchorType)
     local questID = button.questTitle and button.questRow.questID
     local expanded = questID and IsShiftKeyDown() == true or false
+    local showQuestID = questID and View.config.showQuestTooltipID
+    local idText = expanded and showQuestID and tostring(questID)
     local r, g, b = 1, 0.88, 0.63
     if questID then r, g, b = button.questRow.label:GetTextColor() end
     local nativeProgress = false
-    if questID and IsInGroup and Security.SafeBoolean(IsInGroup()) == true and GameTooltip.SetQuestPartyProgress then
-        GameTooltip:ClearLines()
-        local ok, shown = Security.SafeCall("YQuestTracker.QuestPartyProgress", GameTooltip.SetQuestPartyProgress,
-            GameTooltip, questID, false, expanded)
+    if questID and IsInGroup and Security.SafeBoolean(IsInGroup()) == true and GameTooltip.ProcessInfo then
+        local ok, shown = Security.SafeCall("YQuestTracker.QuestPartyProgress", GameTooltip.ProcessInfo, GameTooltip, {
+            getterName = "GetQuestPartyProgress",
+            getterArgs = { questID, false, expanded },
+            linePreCall = function(tooltip)
+                if tooltip:NumLines() == 0 then
+                    AddQuestTooltipTitle(tooltip, text, r, g, b, idText)
+                    return true
+                end
+            end,
+        })
         nativeProgress = ok and Security.SafeBoolean(shown) == true
     end
-    if nativeProgress then
-        -- The native accessor was asked to include the quest title on its first line.
-        local titleLine = GameTooltip.GetLeftLine and GameTooltip:GetLeftLine(1) or _G.GameTooltipTextLeft1
-        if titleLine then
-            titleLine:SetText(text)
-            titleLine:SetTextColor(r, g, b)
-        end
-    else
+    if not nativeProgress then
         if not GameTooltip:IsOwned(button) then GameTooltip:SetOwner(button, anchorType) end
-        GameTooltip:SetText(text, r, g, b, 1, true)
+        if idText then
+            GameTooltip:ClearLines()
+            AddQuestTooltipTitle(GameTooltip, text, r, g, b, idText)
+        else
+            GameTooltip:SetText(text, r, g, b, 1, true)
+        end
     end
     if button.tipDetail then GameTooltip:AddLine(button.tipDetail, 0.93, 0.94, 0.91, true) end
     if questID then
@@ -290,6 +340,7 @@ local function Tooltip(button, anchorType)
         end
         local hasRewards = P.Data:AddRewardTooltip(GameTooltip, questID)
         View.questTooltipActions = View.config.showQuestTooltipActions
+        View.questTooltipID = showQuestID
         if View.questTooltipActions then
             AddQuestTooltipActions(GameTooltip)
         elseif hasNPCs and not hasRewards then
@@ -304,16 +355,20 @@ local function IsTooltipOpen(owner)
     return GameTooltip and GameTooltip:IsOwned(owner) and GameTooltip:IsShown()
 end
 
-local function SetTooltipText(button, text, detail, item)
+local function SetTooltipText(button, text, detail)
     if button.tip == text and button.tipDetail == detail then return end
     button.tip, button.tipDetail = text, detail
-    if IsTooltipOpen(button) then Tooltip(button, item and View:GetItemTooltipAnchor(button)) end
+    if IsTooltipOpen(button) then Tooltip(button) end
 end
 
 local function EndTooltip(owner)
     if View.questTooltipOwner == owner then View.questTooltipOwner = nil end
     if View.groupTooltipOwner == owner then View.groupTooltipOwner = nil end
     if GameTooltip and GameTooltip:IsOwned(owner) then GameTooltip:Hide() end
+end
+
+function View:ClearScrollHover(owner)
+    if self.scrollHover == owner then self.scrollHover, self.scrollHoverTooltip = nil, nil end
 end
 
 local function ProgressTooltip(meter)
@@ -368,6 +423,7 @@ function View:UpdateQuestTooltipModifier()
 end
 
 local function SetRowActionsOwner(button)
+    if button and (View.wheelTarget or not (button.questRow and button.questRow.more)) then button = nil end
     local previous = View.rowActionsOwner
     if previous == button then return end
     View.rowActionsOwner = button
@@ -377,7 +433,41 @@ local function SetRowActionsOwner(button)
     if row then row.more:SetAlpha(1) end
 end
 
+local function RestoreScrollFeedback()
+    local owner, show, bar = View.scrollHover, View.scrollHoverTooltip, View.bar
+    if View.wheelTarget or not owner or not owner:IsVisible() or not owner:IsMouseOver()
+        or not View.scroll:IsMouseOver() or (bar:IsShown() and bar:IsMouseOver()) then return end
+    SetRowActionsOwner(owner)
+    if not View.scrollTooltipAt and GameTooltip and not GameTooltip:IsShown() then show(owner) end
+end
+
+local function RestoreAfterWheelPause()
+    View.scrollTooltipTimer = nil
+    local remaining = View.scrollTooltipAt - GetTime()
+    if remaining > 0 then
+        View.scrollTooltipTimer = C_Timer.NewTimer(remaining, RestoreAfterWheelPause)
+        return
+    end
+    View.scrollTooltipAt = nil
+    RestoreScrollFeedback()
+end
+
+local function DelayScrollTooltip()
+    View.scrollTooltipAt = GetTime() + WHEEL_TOOLTIP_DELAY
+    if View.scrollTooltipTimer then return end
+    View.scrollTooltipTimer = C_Timer.NewTimer(WHEEL_TOOLTIP_DELAY, RestoreAfterWheelPause)
+    local owner = View.scrollHover
+    if owner and IsTooltipOpen(owner) then EndTooltip(owner) end
+end
+
+local function CancelScrollTooltipDelay()
+    local timer = View.scrollTooltipTimer
+    View.scrollTooltipAt, View.scrollTooltipTimer = nil, nil
+    if timer then timer:Cancel() end
+end
+
 local function ClearButtonFeedback(button)
+    View:ClearScrollHover(button)
     if button.titleHighlight then button.titleHighlight:Hide() end
     if View.rowActionsOwner == button then SetRowActionsOwner(nil) end
     EndTooltip(button)
@@ -392,8 +482,7 @@ function View:UpdateScrollbar()
 end
 
 local function Enter(button)
-    local row = button.questRow
-    SetRowActionsOwner(row and row.more and button or nil)
+    SetRowActionsOwner(button)
     if button.titleHighlight and not (button == View.header and View.dragPoint) then
         button.titleHighlight:Show()
     end
@@ -408,6 +497,8 @@ end
 
 local function Button(parent, handler)
     local button = CreateFrame("Button", nil, parent)
+    local content = View.content
+    button.scrollTooltip = content and (parent == content or parent:GetParent() == content)
     button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     button:SetScript("OnClick", handler)
     button:SetScript("OnEnter", Enter)
@@ -416,12 +507,17 @@ local function Button(parent, handler)
     return button
 end
 
-local function AddTitleHighlight(button)
+local function AddTitleHighlight(button, label)
     local highlight = GUI:CreateTexture(button, { layer = "BACKGROUND", paint = "color.text.primary" })
+    if label then highlight:SetPoint("LEFT", label, "LEFT", -TITLE_PAD_X, 0) end
     highlight:SetAlpha(0.14)
     highlight:Hide()
     button.titleHighlight = highlight
     return highlight
+end
+
+local function SizeTitleHighlight(highlight, textWidth, textHeight)
+    highlight:SetSize(textWidth + 2 * TITLE_PAD_X, textHeight + 2 * TITLE_PAD_Y)
 end
 
 local function Icon(button, size)
@@ -482,7 +578,23 @@ function View:SyncItems()
         P.Items:Stop()
         return
     end
-    P.Items:Sync(self.slots, self.scroll)
+    P.Items:Sync(self.slots, self.scroll, self.rail)
+end
+
+function View:FreezeItemRail()
+    if not P.Items:HasCombatRail() then return false end
+    if self.itemRailFrozen then return true end
+    local rail = self.rail
+    local x, y = P.Items:GetCombatRailPoint(rail)
+    if not x then
+        P.Items:Stop()
+        return false
+    end
+    if self.itemHoverOwner then self:ClearItemHover(self.itemHoverOwner) end
+    rail:ClearAllPoints()
+    rail:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x, y)
+    self.itemRailFrozen = true
+    return true
 end
 
 function View:ScrollTo(value, preview)
@@ -506,48 +618,79 @@ end
 
 function View:StopScrollAnimation()
     local motion = self.scrollAnimation
-    self.scrollAnimation = nil
+    self.scrollAnimation, self.wheelTarget = nil, nil
     if motion then motion:Stop() end
     return motion
 end
 
 function View:ManualScrollTo(value)
+    local wheel = self.wheelTarget
     local motion = self:StopScrollAnimation()
     local moved = self:ScrollTo(value)
     if motion and not moved then
         if self.config.itemLayout == "row" then self:SyncItems() end
         P:ResumeClock()
     end
+    if wheel then RestoreScrollFeedback() end
 end
 
 local function ApplyAnimatedScroll(value) View:ScrollTo(value, true) end
 
 local function FinishAnimatedScroll(_, _, finished)
     if not finished then return end
-    View.scrollAnimation = nil
+    local wheel = View.wheelTarget
+    View.scrollAnimation, View.wheelTarget = nil, nil
     if View.config.itemLayout == "row" then View:SyncItems() end
     View:UpdateScrollbar()
+    if wheel then RestoreScrollFeedback() end
     P:ResumeClock()
 end
 
-function View:AnimateScrollTo(target)
-    self:StopScrollAnimation()
+function View:AnimateScrollTo(target, wheel)
+    local previousWheel = self.wheelTarget
+    local previous = self:StopScrollAnimation()
     local from = self.scroll:GetVerticalScroll()
     target = min(max(0, target), self.range or 0)
     if from ~= target then
         P.Actions:CloseMenu()
         local motion = GUI:PlayControlMotion(self.scroll, "quest-scroll", {
-            owner = self, from = from, to = target, duration = 0.16, easing = "sineOut",
+            owner = self, from = from, to = target, duration = wheel and WHEEL_DURATION or 0.16, easing = "sineOut",
             onUpdate = ApplyAnimatedScroll, onFinished = FinishAnimatedScroll,
         })
         if motion and motion:IsPlaying() then
             self.scrollAnimation = motion
-            if self.config.itemLayout == "row" then self:SyncItems() end
+            self.wheelTarget = wheel and target or nil
+            if wheel then
+                if not previousWheel then SetRowActionsOwner(nil) end
+                DelayScrollTooltip()
+            end
+            if not previous and self.config.itemLayout == "row" then self:SyncItems() end
             return
         end
         ApplyAnimatedScroll(target)
     end
     FinishAnimatedScroll(nil, nil, true)
+    if previousWheel then RestoreScrollFeedback() end
+end
+
+function View:ScrollWheel(delta)
+    if delta == 0 then return end
+    local offset = self.scroll:GetVerticalScroll()
+    local config = self.config
+    if not config or not config.smoothScroll then
+        self:ManualScrollTo(offset - delta * WHEEL_STEP)
+        return
+    end
+    local step = -delta * config.smoothScrollStep
+    local pending = self.wheelTarget
+    -- Add to the destination in the same direction. Reverse from the visible position.
+    local base = pending and (pending - offset) * step > 0 and pending or offset
+    local target = min(max(0, base + step), self.range or 0)
+    if target == pending or (target == offset and not self.scrollAnimation) then
+        if self.scrollTooltipAt then DelayScrollTooltip() end
+        return
+    end
+    self:AnimateScrollTo(target, true)
 end
 
 local function CanDragPanel(view)
@@ -666,6 +809,7 @@ function View:Start(layoutID)
         owner.skipDragClick = true
         self.dragPoint = { point, relative, relativePoint, x, y }
         P.Actions:CloseMenu()
+        CancelScrollTooltipDelay()
         self:ClearItemHover()
         ClearButtonFeedback(owner)
         P.Items:Stop()
@@ -753,7 +897,7 @@ function View:Start(layoutID)
     scroll:SetClipsChildren(true)
     scroll:EnableMouse(true)
     scroll:EnableMouseWheel(true)
-    scroll:SetScript("OnMouseWheel", function(_, delta) View:ManualScrollTo(scroll:GetVerticalScroll() - delta * 40) end)
+    scroll:SetScript("OnMouseWheel", function(_, delta) View:ScrollWheel(delta) end)
     scroll:SetScript("OnEnter", function() View:UpdateScrollbar() end)
     scroll:SetScript("OnLeave", function() View:UpdateScrollbar() end)
     local content = CreateFrame("Frame", nil, scroll)
@@ -764,6 +908,7 @@ function View:Start(layoutID)
     rail:SetClipsChildren(true)
     rail:EnableMouseWheel(true)
     rail:SetScript("OnMouseWheel", function(_, delta)
+        if InCombatLockdown() and View:FreezeItemRail() then return end
         local offset = min(View.railRange, max(0, rail:GetVerticalScroll() - delta * 40))
         rail:SetVerticalScroll(offset)
         View:SyncItems()
@@ -788,12 +933,17 @@ function View:Start(layoutID)
     bar:SetScript("OnValueChanged", function(_, value)
         if not View.settingScrollBar and not View.rendering then View:ManualScrollTo(value) end
     end)
+    bar:HookScript("OnMouseDown", function()
+        if View.wheelTarget then View:ManualScrollTo(scroll:GetVerticalScroll()) end
+    end)
     bar:SetScript("OnEnter", function() View:UpdateScrollbar() end)
     bar:SetScript("OnLeave", function() View:UpdateScrollbar() end)
     bar:Hide()
     self.bar = bar
     frame:SetScript("OnHide", function()
         self.headerHovered, header.skipDragClick = nil, nil
+        self:ClearScrollHover(self.scrollHover)
+        CancelScrollTooltipDelay()
         SetRowActionsOwner(nil)
         self:FinishPanelDrag(false)
         self:ClearItemHover()
@@ -818,10 +968,9 @@ local function GroupButton(content)
         if click == "LeftButton" then P:ToggleGroup(owner.groupKey) end
     end)
     button.label = Text(button)
-    button.label:SetPoint("LEFT", 2, 0)
-    button.label:SetPoint("RIGHT", -2, 0)
-    button.label:SetWordWrap(false)
-    AddTitleHighlight(button):SetPoint("LEFT", button, "LEFT")
+    button.label:SetPoint("LEFT", TITLE_PAD_X, 0)
+    button.label:SetJustifyV("MIDDLE")
+    AddTitleHighlight(button, button.label)
     return button
 end
 
@@ -842,7 +991,7 @@ function View:ClearItemHover(owner, keepScrolling)
     local anchor = self.itemHoverAnchor
     if owner and owner ~= anchor and owner ~= self.itemHoverOwner then return end
     ResetItemHighlight(self)
-    if not owner or (not keepScrolling and anchor and anchor.previewScroll) then
+    if not owner or (not self.wheelTarget and not keepScrolling and anchor and anchor.previewScroll) then
         self:StopScrollAnimation()
     end
 end
@@ -851,14 +1000,15 @@ function View:HighlightItem(anchor, owner)
     if not anchor or not anchor.questID or not anchor:IsVisible() then return end
     if self.itemHoverAnchor == anchor and self.itemHoverOwner == owner then return end
     ResetItemHighlight(self)
-    if anchor.previewScroll then self:StopScrollAnimation() end
+    local previewScroll = anchor.previewScroll and not self.wheelTarget
+    if previewScroll then self:StopScrollAnimation() end
     self.itemHoverAnchor, self.itemHoverOwner, self.itemHoverQuestID = anchor, owner, anchor.questID
     anchor:SetIconBorderColor(GOLD)
     local row = self.rowsByQuestID[anchor.questID]
     if row then
         row.itemHighlight:Show()
         -- Inline items move with the list. Preview only from a stationary dock.
-        if anchor.previewScroll and self.range > 0 then
+        if previewScroll and self.range > 0 then
             local offset, height = self.scroll:GetVerticalScroll(), self.scroll:GetHeight()
             if row.titleTop < offset or row.titleBottom > offset + height then
                 self:AnimateScrollTo(row.titleTop - min(20, height / 4))
@@ -890,16 +1040,18 @@ end
 
 local function OnItemEnter(anchor)
     View:HighlightItem(anchor, anchor)
-    Tooltip(anchor, View:GetItemTooltipAnchor(anchor))
+    Tooltip(anchor)
 end
 
 local function OnItemLeave(anchor)
+    View:ClearScrollHover(anchor)
     View:ClearItemHover(anchor, true)
     EndTooltip(anchor)
     View:UpdateScrollbar()
 end
 
 local function OnItemHide(anchor)
+    View:ClearScrollHover(anchor)
     View:ClearItemHover(anchor)
     EndTooltip(anchor)
 end
@@ -929,8 +1081,9 @@ end
 local function AppendSlot(view, frame, row, viewport)
     if frame.questID ~= row.id or frame.itemID ~= row.item.id then OnItemHide(frame) end
     frame.questID, frame.itemID = row.id, row.item.id
+    frame.scrollTooltip = viewport == view.scroll
     frame.previewScroll = viewport ~= view.scroll
-    SetTooltipText(frame, row.title, T("item.unavailable", "This item is currently unavailable."), true)
+    SetTooltipText(frame, row.title, T("item.unavailable", "This item is currently unavailable."))
     if frame.itemIcon ~= row.item.icon then
         frame.itemIcon = row.item.icon
         frame:SetIcon(row.item.icon)
@@ -989,9 +1142,8 @@ local function NewRow(parent)
     row.itemHighlight:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.19)
     row.itemHighlight:Hide()
     row.label = Text(row.title)
-    row.label:SetPoint("TOPLEFT")
-    row.itemHighlight:SetPoint("TOPLEFT", row.label, "TOPLEFT", -4, 2)
-    AddTitleHighlight(row.title):SetPoint("TOPLEFT", row.label, "TOPLEFT", -4, 2)
+    row.label:SetJustifyV("MIDDLE")
+    row.itemHighlight:SetAllPoints(AddTitleHighlight(row.title, row.label))
     row.more = Button(row, function(owner)
         EndTooltip(owner)
         P.Actions:OpenMenu(owner, owner.questRow.questID)
@@ -1018,7 +1170,7 @@ local function NewRow(parent)
     return row
 end
 
-local function SetLabel(text, value, width, wrap, size)
+local function SetLabel(text, value, width, wrap, size, measureHeight)
     width = max(1, width)
     local layout = text.questLabelLayout
     if layout and layout.value == value and layout.width == width and layout.wrap == wrap
@@ -1030,7 +1182,7 @@ local function SetLabel(text, value, width, wrap, size)
     text:SetWordWrap(wrap)
     if text.SetMaxLines then text:SetMaxLines(wrap and 0 or 1) end
     text:SetText(value)
-    layout.height = wrap and max(size, ceil(text:GetStringHeight())) or size
+    layout.height = (wrap or measureHeight) and max(size, ceil(text:GetStringHeight())) or size
     layout.natural = min(width, max(1, ceil(text:GetStringWidth())))
     return layout.height, layout.natural, true
 end
@@ -1223,7 +1375,7 @@ end
 
 local function ApplyQuestColor(text, quest)
     if quest.ready then SetColor(text, READY); return end
-    if quest.failed then SetColor(text, RED); return end
+    if quest.failed then SetColor(text, WHITE); return end
     local r, g, b = quest.r, quest.g, quest.b
     if not r and quest.level and quest.level > 0 and GetQuestDifficultyColor then
         local color = GetQuestDifficultyColor(quest.level)
@@ -1233,8 +1385,9 @@ local function ApplyQuestColor(text, quest)
 end
 
 local function SetNavigation(button, quest, current)
-    if button.questReady ~= quest.ready or button.currentNavigation ~= current then
-        button.questReady, button.currentNavigation = quest.ready, current
+    local failed = quest.failed == true
+    if button.questReady ~= quest.ready or button.questFailed ~= failed or button.currentNavigation ~= current then
+        button.questReady, button.questFailed, button.currentNavigation = quest.ready, failed, current
         if not TryAtlas(button.circle, current and "ui-questpoi-questnumber-supertracked" or "ui-questpoi-questnumber") then
             local mask = GUI:GetIconAppearancePreset("circle").mask
             button.circle:SetSize(MIN_TITLE_HEIGHT, MIN_TITLE_HEIGHT)
@@ -1245,21 +1398,26 @@ local function SetNavigation(button, quest, current)
             button.circle:SetSize(NAV_ATLAS_SIZE, NAV_ATLAS_SIZE)
             button.circle:SetVertexColor(1, 1, 1)
         end
-        if quest.ready then
+        if failed then
+            TryAtlas(button.icon, "common-icon-redx")
+            button.icon:SetVertexColor(1, 1, 1)
+            button.glyph:Hide()
+        elseif quest.ready then
             Symbol(button, "?", "questlog-questtypeicon-quest", GOLD)
         else
             button.icon:Hide()
             button.glyph:Hide()
         end
+        local showDots = not (quest.ready or failed)
         for _, dot in ipairs(button.dots) do
-            if not quest.ready then
+            if showDots then
                 if current then dot:SetColorTexture(0.25, 0.13, 0.04, 1)
                 else dot:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 1) end
             end
-            dot:SetShown(not quest.ready)
+            dot:SetShown(showDots)
         end
     end
-    button:SetAlpha((current or quest.ready) and 1 or quest.watched and 0.96 or 0.90)
+    button:SetAlpha((current or quest.ready or failed) and 1 or quest.watched and 0.96 or 0.90)
     local tip = current and T("tooltip.navigating", "Stop navigating to this quest")
         or quest.navigable and T("tooltip.navigation", "Navigate to this quest")
         or T("tooltip.navigationUnavailable", "Select this quest for navigation. No waypoint is available.")
@@ -1308,29 +1466,33 @@ function View:RenderRow(quest, y, width, indent)
 
     local title = P.Model.QuestTitle(quest)
     local titleSize = SetFont(row.label, config, "title")
-    local titleBandHeight = max(MIN_TITLE_HEIGHT, titleSize + 4)
-    row.nav:SetSize(NAV_WIDTH, titleBandHeight)
+    -- The visible glyphs sit slightly above the center of the font's layout box.
+    local titleVisualOffset = titleSize / 8
+    if row.titleVisualOffset ~= titleVisualOffset then
+        row.titleVisualOffset = titleVisualOffset
+        row.label:SetPoint("LEFT", row.nav, "RIGHT", NAV_GAP, -titleVisualOffset)
+    end
     local showEliteBadge = config.showQuestTypeIcons and quest.elite == true and HasAtlas(P.QuestTypeAtlas.elite)
     local showDungeonBadge = config.showQuestTypeIcons and quest.dungeon == true and HasAtlas(P.QuestTypeAtlas.dungeon)
     local showCheck = quest.ready and config.completionMark
-    local showClock = row.expiresAt ~= nil or quest.failed
+    local showClock = row.expiresAt ~= nil
     local eliteSpace = showEliteBadge and QUEST_BADGE_SPACING or 0
     local badgeSpace = eliteSpace + (showDungeonBadge and QUEST_BADGE_SPACING or 0)
     local metadata = badgeSpace + (showCheck and 13 or 0)
-    local inlineClock = showClock and not quest.failed and width - left - right - metadata >= 180
+    local inlineClock = showClock and width - left - right - metadata >= 180
     local titleButtonWidth = width - left - right - TEXT_INSET - ROW_MORE_WIDTH
     local avail = titleButtonWidth - metadata - (inlineClock and 62 or 0)
-    row.label:ClearAllPoints()
-    row.label:SetPoint("TOPLEFT")
-    local titleHeight, titleWidth = SetLabel(row.label, title, avail, config.wrapTitles, titleSize)
-    row.itemHighlight:SetSize(titleWidth + 8, titleHeight + 4)
-    row.title.titleHighlight:SetSize(titleWidth + 8, titleHeight + 4)
+    local titleHeight, titleWidth = SetLabel(row.label, title, avail, config.wrapTitles, titleSize, true)
+    local titleBandHeight = max(MIN_TITLE_HEIGHT, titleHeight + 4)
+    local titleOffset = (titleBandHeight - titleHeight) / 2 + titleVisualOffset
+    local height = max(titleBandHeight, titleOffset + titleHeight + 1)
+    row.nav:SetSize(NAV_WIDTH, titleBandHeight)
+    SizeTitleHighlight(row.title.titleHighlight, titleWidth, titleHeight)
     ApplyQuestColor(row.label, quest)
     row.title:ClearAllPoints()
-    local titleOffset = floor((titleBandHeight - titleSize) / 2)
     row.titleTop, row.titleBottom = y + titleOffset, y + titleOffset + titleHeight
     row.title:SetPoint("TOPLEFT", left + TEXT_INSET, -titleOffset)
-    row.title:SetSize(max(1, titleButtonWidth), max(titleBandHeight - titleOffset, titleHeight + 1))
+    row.title:SetSize(max(1, titleButtonWidth), height - titleOffset)
     row.title.tip = title
     local elite = quest.elite and T("type.elite", "Elite quest")
     local dungeon = quest.dungeon and T("type.dungeon", "Dungeon quest")
@@ -1346,7 +1508,6 @@ function View:RenderRow(quest, y, width, indent)
     row.check:SetPoint("TOPLEFT", row.title, "TOPLEFT", badgeX + badgeSpace, -2)
     row.check:SetShown(showCheck == true)
 
-    local height = max(titleBandHeight, titleOffset + titleHeight + 1)
     row.clock:ClearAllPoints()
     row.clockIcon:ClearAllPoints()
     if showClock then
@@ -1358,16 +1519,24 @@ function View:RenderRow(quest, y, width, indent)
         row.clock:SetWidth(inlineClock and 50 or max(25, width - clockX - 14))
         row.clock:SetWordWrap(false)
         row.clock:Show()
-        if quest.failed then SetClockLabel(row.clock, T("state.failed", "Failed"), RED) end
-        if row.expiresAt then self.timers[#self.timers + 1] = row end
+        self.timers[#self.timers + 1] = row
         if not inlineClock then height = height + 13 end
+    elseif quest.failed then
+        local statusX = left + TEXT_INSET
+        row.clockIcon:Hide()
+        row.clock:SetPoint("TOPLEFT", statusX, -height - 1)
+        row.clock:SetWidth(max(1, width - statusX - right))
+        row.clock:SetWordWrap(false)
+        SetClockLabel(row.clock, T("state.failed", "Failed"), RED)
+        row.clock:Show()
+        height = height + max(13, ceil(row.clock:GetStringHeight()) + 2)
     else
         row.clock:Hide()
         row.clockIcon:Hide()
     end
 
     if inline then height = max(height, config.itemSize) end
-    height = RenderObjectives(row, not quest.ready and quest.objectives, height, width, TEXT_INSET, config)
+    height = RenderObjectives(row, not (quest.ready or quest.failed) and quest.objectives, height, width, TEXT_INSET, config)
     row:SetHeight(height)
     row:Show()
     return y + height + config.questGap
@@ -1382,13 +1551,15 @@ function View:RenderGroup(group, y, indent, width, closed, color)
     local size = SetFont(button.label, self.config, "section", current and 2 or indent > 0 and SUBGROUP_FONT_OFFSET or 0, color)
     local title = group.label or ""
     if closed then title = ("%s (%d)"):format(title, group.count) end
-    button.label:SetText(title)
+    local groupWidth = width - indent
+    local textHeight, textWidth = SetLabel(button.label, title, groupWidth - 2 * TITLE_PAD_X, false, size, true)
+    local height = textHeight + 2 * TITLE_PAD_Y
     button.groupKey = group.key
     button.xpGroup = group.isLocation and group or nil
     button:ClearAllPoints()
     button:SetPoint("TOPLEFT", indent, -y)
-    button:SetSize(width - indent, size + 4)
-    button.titleHighlight:SetSize(min(width - indent, ceil(button.label:GetUnboundedStringWidth()) + 6), size + 4)
+    button:SetSize(groupWidth, height)
+    SizeTitleHighlight(button.titleHighlight, textWidth, textHeight)
     button:Show()
     local detail = closed and T("tooltip.expand") or T("tooltip.collapse")
     if button.tip == group.label and button.tipDetail == detail and button.xpGroup
@@ -1397,7 +1568,7 @@ function View:RenderGroup(group, y, indent, width, closed, color)
     else
         SetTooltipText(button, group.label, detail)
     end
-    return y + size + 4
+    return y + height
 end
 
 local function OpenExtraRow(button, click)
@@ -1419,19 +1590,23 @@ end
 
 function View:RenderExtraSection(key, title, entries, y, width, state)
     if not entries or #entries == 0 then return y end
-    if y > 0 then y = y + 5 end
+    local config = self.config
     local groupKey = "extra:" .. key
     local closed = state.closed[groupKey] == true
-    y = self:RenderGroup({ key = groupKey, label = title, count = #entries },
-        y, 0, width, closed, P:GetSectionColor("current", self.config))
+    if config.displayMode ~= "minimal" then
+        if y > 0 then y = y + 5 end
+        y = self:RenderGroup({ key = groupKey, label = title, count = #entries },
+            y, 0, width, closed, P:GetSectionColor("current", config))
+    end
     if closed then return y end
 
-    local config = self.config
+    local recipeSection = key == "recipes"
     local rowIndent, fontRole, fontOffset = 0, "title", 0
-    if key == "recipes" then
+    if recipeSection then
         rowIndent, fontRole, fontOffset = SUBGROUP_INDENT, "section", SUBGROUP_FONT_OFFSET
     end
     local rowWidth = width - rowIndent
+    local titleWidth = rowWidth - 2 - (recipeSection and TITLE_PAD_X or 2)
     for _, entry in ipairs(entries) do
         self.extraCount = self.extraCount + 1
         local row = self.extraRows[self.extraCount]
@@ -1447,13 +1622,21 @@ function View:RenderExtraSection(key, title, entries, y, width, state)
         if row.sectionKey ~= groupKey or row.entryKey ~= entry.key then
             ReleaseExtraRow(row)
         end
+        local button = row.title
+        if row.sectionKey ~= groupKey then
+            if recipeSection and not button.recipeHighlight then
+                button.recipeHighlight = AddTitleHighlight(button, button.label)
+            end
+            button.titleHighlight = recipeSection and button.recipeHighlight or nil
+        end
         row.sectionKey, row.entryKey = groupKey, entry.key
-        row.title.entry, row.title.questRow = entry, row
-        row.title:SetMouseClickEnabled(entry.recipeID ~= nil)
-        SetTooltipText(row.title, entry.title)
-        local size = SetFont(row.title.label, config, fontRole, fontOffset, GOLD)
-        local height = SetLabel(row.title.label, entry.title, rowWidth - 4, config.wrapTitles, size)
-        row.title:SetSize(rowWidth - 4, height + 1)
+        button.entry, button.questRow = entry, row
+        button:SetMouseClickEnabled(entry.recipeID ~= nil)
+        SetTooltipText(button, entry.title)
+        local size = SetFont(button.label, config, fontRole, fontOffset, GOLD)
+        local height, textWidth = SetLabel(button.label, entry.title, titleWidth, config.wrapTitles, size, recipeSection)
+        if button.titleHighlight then SizeTitleHighlight(button.titleHighlight, textWidth, height) end
+        button:SetSize(rowWidth - 4, height + 1)
         height = RenderObjectives(row, entry.objectives, height + 1, rowWidth, SUBGROUP_INDENT, config, self.timers)
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", self.content, "TOPLEFT", rowIndent, -y)
@@ -1711,7 +1894,19 @@ end
 
 function View:Render(plan, snapshot, config, state, fresh)
     local collapsed = plan.collapsed
-    if collapsed then self:ClearItemHover() end
+    local mode, side = config.itemLayout, config.itemSide
+    local fighting = InCombatLockdown()
+    local canKeepRail = not collapsed and mode == "side" and self.frame:GetWidth() == config.width
+    local keepRail = fighting and canKeepRail and self:FreezeItemRail()
+    if not keepRail then
+        if fighting and not canKeepRail then P.Items:Stop() end
+        self.itemRailFrozen = nil
+    end
+    if collapsed then
+        self:ClearScrollHover(self.scrollHover)
+        CancelScrollTooltipDelay()
+        self:ClearItemHover()
+    end
     if fresh or self.snapshot ~= snapshot then self.groupXP = nil end
     self.config, self.snapshot = config, snapshot
     self.navigation = plan.navigation
@@ -1731,10 +1926,10 @@ function View:Render(plan, snapshot, config, state, fresh)
     for i = #self.timers, 1, -1 do self.timers[i] = nil end
     self.rendering = true
     local width = config.width
-    local mode, side = config.itemLayout, config.itemSide
     local sideSpace = mode == "side" and config.itemSize + ITEM_GAP + min(ITEM_GAP, ceil(config.itemSize / 6)) or 0
     local anchorWidth = width + sideSpace
     local bodyInset = side == "left" and sideSpace or 0
+    if keepRail then anchorWidth, bodyInset = self.anchor:GetWidth(), self.bodyInset end
     if self.anchor:GetWidth() ~= anchorWidth then self.anchor:SetWidth(anchorWidth) end
     if self.frame:GetWidth() ~= width then self.frame:SetWidth(width) end
     if self.bodyInset ~= bodyInset then
@@ -1751,9 +1946,12 @@ function View:Render(plan, snapshot, config, state, fresh)
     local showPopups = not collapsed and P.snapshotReadable
     local y = self:RenderPopups(showPopups and snapshot.pendingPopups or EMPTY, 0, bodyWidth)
     y = self:RenderScenario(not collapsed and snapshot.scenario, y, bodyWidth)
+    local showGroupTitles = config.displayMode ~= "minimal"
     local function LayoutGroup(group, indent, rowIndent, color)
         local closed = state.closed[group.key] == true
-        y = self:RenderGroup(group, y, indent, bodyWidth, closed, color)
+        if showGroupTitles then
+            y = self:RenderGroup(group, y, indent, bodyWidth, closed, color)
+        end
         if not closed then
             local rowWidth = bodyWidth - rowIndent
             for _, quest in ipairs(group.rows or EMPTY) do
@@ -1761,16 +1959,20 @@ function View:Render(plan, snapshot, config, state, fresh)
             end
             local childRowIndent = group.key == "current" and SUBGROUP_INDENT or 0
             for _, child in ipairs(group.subgroups or EMPTY) do
-                y = y + 2
+                if showGroupTitles then y = y + 2 end
                 LayoutGroup(child, SUBGROUP_INDENT, childRowIndent, color)
             end
         end
     end
     if not collapsed then
         for _, group in ipairs(plan.groups) do
-            if y > 0 then y = y + 5 end
-            local colorKey = group.isCurrentDungeon and "current" or group.colorKey or group.key
-            LayoutGroup(group, 0, 0, P:GetSectionColor(colorKey, config))
+            local color
+            if showGroupTitles then
+                if y > 0 then y = y + 5 end
+                local colorKey = group.isCurrentDungeon and "current" or group.colorKey or group.key
+                color = P:GetSectionColor(colorKey, config)
+            end
+            LayoutGroup(group, 0, 0, color)
         end
         y = self:RenderExtraSection("recipes", _G.PROFESSIONS_TRACKER_HEADER_PROFESSION or T("section.professions"),
             P.recipeRows, y, bodyWidth, state)
@@ -1788,8 +1990,11 @@ function View:Render(plan, snapshot, config, state, fresh)
     end
     for i = self.groupCount + 1, #self.groups do
         local button = self.groups[i]
-        button.xpGroup = nil
-        button:Hide()
+        if button:IsShown() then
+            ClearButtonFeedback(button)
+            button.xpGroup = nil
+            button:Hide()
+        end
     end
 
     if not collapsed and #plan.groups == 0 and P.snapshotReadable and (plan.localOnly or watchedOnly) then
@@ -1825,7 +2030,11 @@ function View:Render(plan, snapshot, config, state, fresh)
     self.scroll:SetShown(bodyHeight > 0)
     self.content:SetSize(width, max(1, y))
     local listHeight = contentTop + bodyHeight
-    local docks, railBottom = self:RenderDocks(collapsed and EMPTY or plan.items, config.itemSize, width, mode, side, listHeight, railLimit)
+    local docks, railBottom = 0, self.itemRailBottom
+    if not keepRail then
+        docks, railBottom = self:RenderDocks(collapsed and EMPTY or plan.items, config.itemSize, width, mode, side, listHeight, railLimit)
+        self.itemRailBottom = railBottom
+    end
     local top = mode == "above" and docks or 0
     local bottom = max(listHeight + (mode == "below" and docks or 0), contentTop + railBottom)
     if self.frame:GetHeight() ~= bottom then self.frame:SetHeight(bottom) end
@@ -1834,22 +2043,30 @@ function View:Render(plan, snapshot, config, state, fresh)
     if self.moveHighlight:IsShown() then PositionMoveHighlight(self) end
     self.range = max(0, y - bodyHeight)
     self.bar:SetMinMaxValues(0, self.range)
+    local interruptedWheel = self.wheelTarget and (not config.smoothScroll or self.wheelTarget > self.range)
+    if interruptedWheel then
+        self:StopScrollAnimation()
+    end
+    local cancelledTooltipDelay = not config.smoothScroll and self.scrollTooltipAt ~= nil
+    if cancelledTooltipDelay then CancelScrollTooltipDelay() end
     self:ScrollTo(self.scroll:GetVerticalScroll())
     self.rendering = false
     local actionsOwner = self.rowActionsOwner
     if actionsOwner and (not actionsOwner:IsVisible() or not actionsOwner:IsMouseOver() or not self.scroll:IsMouseOver()) then
         SetRowActionsOwner(nil)
     end
-    if self.itemHoverAnchor and not self.itemHoverAnchor:IsVisible() then self:ClearItemHover() end
+    if self.itemHoverAnchor and not self.itemHoverAnchor:IsVisible() then self:ClearItemHover(self.itemHoverAnchor) end
     self:SyncItems()
     local tooltipOwner = self.questTooltipOwner
     if tooltipOwner and not tooltipOwner:IsVisible() then
         EndTooltip(tooltipOwner)
-    elseif tooltipOwner and (fresh or self.questTooltipActions ~= config.showQuestTooltipActions)
+    elseif tooltipOwner and (fresh or self.questTooltipActions ~= config.showQuestTooltipActions
+        or self.questTooltipID ~= config.showQuestTooltipID)
         and IsTooltipOpen(tooltipOwner) then
         Tooltip(tooltipOwner)
     end
     if fresh then P.Items:RefreshTooltip() end
+    if interruptedWheel or cancelledTooltipDelay then RestoreScrollFeedback() end
     local layout = YUI.Layout
     if changedBounds and layout and layout.editing and layout.RefreshOverlays then layout:RefreshOverlays() end
 end
@@ -1887,6 +2104,7 @@ end
 
 function View:Stop()
     self:FinishPanelDrag(false)
+    CancelScrollTooltipDelay()
     self:ClearItemHover()
     if self.frame then
         self.anchor:Hide()
@@ -1896,6 +2114,7 @@ function View:Stop()
         self.rail:Hide()
     end
     self.snapshot, self.config = nil, nil
+    self.itemRailFrozen, self.itemRailBottom = nil, nil
     for _, button in ipairs(self.popupRows) do
         button.popup = nil
         button:Hide()

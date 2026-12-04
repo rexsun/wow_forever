@@ -10,7 +10,7 @@ local TELEPORT_RUNE, PORTAL_RUNE = 17031, 17032
 local MAGE_ICON_SIZE, MAGE_PADDING = 32, 4
 
 -- Forever 1.60.1.70450：法师技能线、等级和材料独立于其他客户端。
--- 达拉然只有联盟传送；学习地点尚未确认，不推断训练师。
+-- 达拉然的学习来源未确认，法术书已学会时才显示。
 local MAGE_DESTINATIONS = {
     {city = "stormwind", faction = "Alliance", teleport = 3561, portal = 10059, teleportLevel = 20, portalLevel = 40},
     {city = "ironforge", faction = "Alliance", teleport = 3562, portal = 11416, teleportLevel = 20, portalLevel = 40},
@@ -18,7 +18,7 @@ local MAGE_DESTINATIONS = {
     {city = "orgrimmar", faction = "Horde", teleport = 3567, portal = 11417, teleportLevel = 20, portalLevel = 40},
     {city = "undercity", faction = "Horde", teleport = 3563, portal = 11418, teleportLevel = 20, portalLevel = 40},
     {city = "thunder_bluff", faction = "Horde", teleport = 3566, portal = 11420, teleportLevel = 30, portalLevel = 50},
-    {city = "dalaran", faction = "Alliance", teleport = 1297659, teleportLevel = 50},
+    {city = "dalaran", faction = "Alliance", teleport = 1297659, knownOnly = true},
 }
 local CLASS_SPELLS = {
     DRUID = {18960},
@@ -103,16 +103,36 @@ end
 
 function Module:EnsureMenu()
     if not self.menu then
-        self.menu = GUI:CreateFrame(self.frame, {template = "SecureHandlerStateTemplate"})
-        self.menu:SetFrameStrata("FULLSCREEN_DIALOG")
-        self.menu:SetClampedToScreen(true)
-        GUI:CreateBackdrop(self.menu, {surface = "color.surface.popup", border = "color.popup.border",
+        local menu = GUI:CreateFrame(self.frame, {template = "SecureHandlerStateTemplate"})
+        self.menu = menu
+        menu:SetFrameStrata("FULLSCREEN_DIALOG")
+        menu:SetClampedToScreen(true)
+        menu:EnableMouse(true)
+        GUI:CreateBackdrop(menu, {surface = "color.surface.popup", border = "color.popup.border",
             nativeFrameBorder = true, nativeFrameBorderStyle = "tooltip"})
-        self.menu.buttons = {}
-        self.menu.mageButtons = {}
-        self.menu.reagents = {}
-        self.menu:SetAttribute("_onstate-visibility", [[if newstate == "hide" then self:Hide() end]])
-        self.menu:SetScript("OnHide", function() self.menuTooltipButton = nil; YUI.HideGameTooltip() end)
+        menu.buttons = {}
+        menu.mageButtons = {}
+        menu.reagents = {}
+        menu:SetAttribute("_onstate-visibility", [[if newstate == "hide" then self:Hide() end]])
+
+        local closer = self.menuCloser
+        if not closer then
+            closer = GUI:CreateButtonFrame(UIParent, {onClick = function() self:HideMenu() end})
+            closer:SetFrameStrata("FULLSCREEN_DIALOG")
+            closer:SetAllPoints(UIParent)
+            closer:Hide()
+            self.menuCloser = closer
+        end
+        menu:Hide()
+        menu:SetScript("OnShow", function()
+            closer:SetFrameLevel(math.max(0, menu:GetFrameLevel() - 1))
+            closer:Show()
+        end)
+        menu:SetScript("OnHide", function()
+            closer:Hide()
+            self.menuTooltipButton = nil
+            YUI.HideGameTooltip()
+        end)
     end
     if not self.menuDriver then
         RegisterStateDriver(self.menu, "visibility", "[combat] hide; 0")
@@ -183,14 +203,13 @@ function Module:OnMageSpellEnter(host, button)
         GameTooltip:SetSpellByID(button.spellID)
     else
         local city = button.destination.city
-        local key = city == "dalaran" and "teleports.forever.trainer_unknown" or ("teleports.forever.trainer_" .. city)
         local r, g, b = GUI:GetColor("color.tooltip.body")
         GameTooltip:SetText(Spell.GetName(button.spellID) or L["teleports.menu.city_" .. city], r, g, b)
         local sr, sg, sb = GUI:GetColor("color.tooltip.secondary")
         local wr, wg, wb = GUI:GetColor("color.tooltip.warning")
         GameTooltip:AddDoubleLine(L["teleports.tooltip.unlearned"],
             string.format(L["teleports.forever.learn_level"], button.requiredLevel), sr, sg, sb, wr, wg, wb)
-        GameTooltip:AddLine(L[key], sr, sg, sb, true)
+        GameTooltip:AddLine(L["teleports.forever.trainer_" .. city], sr, sg, sb, true)
     end
     GameTooltip:Show()
 end
@@ -217,8 +236,11 @@ function Module:EnsureMageSpellButton(menu, destination, id, level)
     return button
 end
 
-function Module:ApplyMageSpellButton(button, row, column)
-    local known = Spell.IsKnown(button.spellID) and Spell.GetName(button.spellID) ~= nil or false
+local function IsMageSpellKnown(spellID)
+    return Spell.IsKnown(spellID) and Spell.GetName(spellID) ~= nil or false
+end
+
+function Module:ApplyMageSpellButton(button, row, column, known)
     if button.isKnown ~= known then
         button.isKnown = known
         button.actionHost:SetActions({left = known and {
@@ -284,11 +306,18 @@ function Module:PopulateMageMenu(menu)
     local row = 0
     for _, destination in ipairs(MAGE_DESTINATIONS) do
         if destination.faction == faction then
-            if destination.portal then
-                self:ApplyMageSpellButton(self:EnsureMageSpellButton(menu, destination, destination.portal, destination.portalLevel), row, 0)
+            local teleport = destination.teleport
+            local known = IsMageSpellKnown(teleport)
+            if known or not destination.knownOnly then
+                local portal = destination.portal
+                if portal then
+                    local button = self:EnsureMageSpellButton(menu, destination, portal, destination.portalLevel)
+                    self:ApplyMageSpellButton(button, row, 0, IsMageSpellKnown(portal))
+                end
+                local button = self:EnsureMageSpellButton(menu, destination, teleport, destination.teleportLevel)
+                self:ApplyMageSpellButton(button, row, 1, known)
+                row = row + 1
             end
-            self:ApplyMageSpellButton(self:EnsureMageSpellButton(menu, destination, destination.teleport, destination.teleportLevel), row, 1)
-            row = row + 1
         end
     end
     if row == 0 then self:HideMenu(); return false end
@@ -296,8 +325,13 @@ function Module:PopulateMageMenu(menu)
     self:EnsureReagentButton(menu, TELEPORT_RUNE, 1, row)
     self:UpdateMageReagents()
     menu:SetSize(MAGE_ICON_SIZE * 2 + MAGE_PADDING * 3, (row + 1) * (MAGE_ICON_SIZE + MAGE_PADDING) + MAGE_PADDING)
-    if self.menuTooltipButton and self.menuTooltipButton:IsShown() then
-        self:OnMageSpellEnter(self.menuTooltipButton.actionHost, self.menuTooltipButton)
+    local hovered = self.menuTooltipButton
+    if hovered then
+        if hovered:IsShown() then
+            self:OnMageSpellEnter(hovered.actionHost, hovered)
+        else
+            self:OnMageSpellLeave(hovered)
+        end
     end
     return true
 end

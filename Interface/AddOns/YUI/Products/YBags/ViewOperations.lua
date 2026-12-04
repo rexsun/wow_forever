@@ -1120,11 +1120,415 @@ function V:DepositMenu(owner,selectedKind,page)
     end
     self:Menu(owner,rows)
 end
+local cleanupStatuses={"clear","keep","unknown"}
+local cleanupToggleWidth=28
+local cleanupHeadingHeight=30
+local cleanupGroupHeight=28
+local cleanupColors=B.Appearance.questCleanupColors
+
+local function ShowCleanupRequest(dialog,request)
+    local listInset,rowTextInset=3,2
+    local scale=dialog.GetEffectiveScale and UIParent.GetEffectiveScale
+        and UIParent:GetEffectiveScale()/dialog:GetEffectiveScale() or 1
+    local width=math.min(435,math.floor(UIParent:GetWidth()*scale)-36)
+    local inner=width-36
+    local listWidth=inner-20
+    local stacks=#request.items-request.index+1
+    local child=dialog.scroll.child
+    local quantity,content=0,listInset
+    for index=request.index,#request.items do
+        local item=request.items[index]
+        local n=index-request.index+1
+        local row=dialog.rows[n]
+        if not row then
+            row=G:CreateFrame(child)
+            row.icon=B.Appearance:Item(row,false)
+            row.icon:SetSize(32,32);row.icon:SetPoint("TOPLEFT");row.icon:EnableMouse(false);row.icon:Show()
+            row.name=G:CreateText(row,"","font.size.md","color.text.primary","LEFT")
+            row.name:SetPoint("TOPLEFT",42,-rowTextInset)
+            row.reason=G:CreateText(row,"","font.size.sm","color.text.secondary","LEFT")
+            row.reason:SetPoint("TOPLEFT",row.name,"BOTTOMLEFT",0,-3)
+            dialog.rows[n]=row
+        end
+        SetItemButtonTexture(row.icon,item.icon)
+        if SetItemButtonQuality then SetItemButtonQuality(row.icon,item.quality) end
+        B.Appearance:CellAppearance(row.icon,false,item)
+        local name=string.format(B:T("quest_cleanup.confirm_row"),item.name,item.count)
+        local textHeight=WrapConfirmationText(row.name,name,listWidth-42)
+            +3+WrapConfirmationText(row.reason,item.reason,listWidth-42)
+        local height=math.max(32,textHeight+2*rowTextInset)
+        row:ClearAllPoints();row:SetPoint("TOPLEFT",0,-content)
+        row:SetSize(listWidth,height);row:Show()
+        quantity=quantity+item.count
+        content=content+height+7
+    end
+    for n=stacks+1,#dialog.rows do dialog.rows[n]:Hide() end
+    content=content-7+listInset
+    dialog:SetWidth(width)
+    dialog.title:SetWidth(inner)
+    dialog.summary:SetText(string.format(B:T("quest_cleanup.confirm_summary"),stacks,quantity))
+    local top=56
+    if request.status~="clear" then
+        top=top+WrapConfirmationText(dialog.notice,B:T("quest_cleanup.confirm_"..request.status),inner)+8
+    end
+    dialog.notice:SetShown(request.status~="clear")
+    local visible=math.max(1,math.min(content,224,math.floor(UIParent:GetHeight()*scale)-top-82))
+    child:SetSize(listWidth,content)
+    dialog.scroll:ClearAllPoints();dialog.scroll:SetPoint("TOPLEFT",18,-top)
+    dialog.scroll:SetSize(listWidth,visible)
+    if dialog.scroll.UpdateScrollChildRect then dialog.scroll:UpdateScrollChildRect() end
+    dialog.scroll:SetVerticalScroll(0)
+    dialog:SetHeight(top+visible+56)
+    B.Appearance:SetButtonText(dialog.ok,B:T(stacks>1 and "quest_cleanup.confirm_next" or "quest_cleanup.confirm_discard"))
+    dialog.ok:SetEnabled(true)
+    G.WindowAppearance:Refresh(dialog)
+    if not dialog:IsShown() then
+        G.Overlay:ShowModalScrim(dialog)
+        dialog:Show()
+    end
+end
+
+function V:CreateQuestCleanupConfirmation(w,accept)
+    local dialog=G:CreateFrame(w.root,{width=435,height=154,hidden=true,mouse=true})
+    dialog:SetPoint("CENTER",w.root,"CENTER")
+    dialog:SetFrameStrata("FULLSCREEN_DIALOG");dialog:SetClampedToScreen(true)
+    dialog.header=G:CreateFrame(dialog)
+    dialog.title=G:CreateText(dialog.header,B:T("quest_cleanup.confirm_title"),"font.size.lg","color.text.heading","CENTER")
+    dialog.title:SetJustifyV("MIDDLE")
+    dialog.summary=G:CreateText(dialog,"","font.size.md","color.text.primary","LEFT")
+    dialog.summary:SetPoint("TOPLEFT",18,-34)
+    dialog.notice=G:CreateText(dialog,"","font.size.sm","color.state.warning","LEFT")
+    dialog.notice:SetPoint("TOPLEFT",18,-55)
+    dialog.scroll=G:CreateScrollFrame(dialog,{mouseWheel=true,autoHide=true})
+    dialog.rows={}
+    dialog.ok=B.Appearance:Button(dialog,{height=26,fontSizeKey="font.size.md",tone="danger",onClick=accept})
+    dialog.ok:SetPoint("BOTTOMRIGHT",-18,14)
+    dialog.cancel=B.Appearance:Button(dialog,{text=B:T("action.cancel"),height=26,fontSizeKey="font.size.md",tone="neutral",
+        onClick=function() dialog:Hide() end})
+    dialog.cancel:SetPoint("RIGHT",dialog.ok,"LEFT",-8,0)
+    dialog.ok:RegisterForClicks("LeftButtonUp");dialog.cancel:RegisterForClicks("LeftButtonUp")
+    if G.EnableEscapeClose then G:EnableEscapeClose(dialog,function() dialog:Hide() end) end
+    G.WindowAppearance:Register(dialog,{themeProvider=function() return B:GetConfig().skin=="native" and "native" or "dark" end,
+        heading=dialog.title,role="helper",nativeBorderOverflow=true,noTopBar=true,
+        onRefresh=function(frame) B.Appearance:LayoutHeader(frame,frame:GetWidth()) end})
+    dialog.ShowRequest=ShowCleanupRequest
+    return dialog
+end
+
+local function CurrentCleanupItem(item)
+    local bag=B.Model.bags[item.bag]
+    return bag and bag.slots[item.slot]
+end
+
+function V:UpdateQuestCleanupCell(button,data,qualityChanged)
+    local backend=B.QuestCleanup
+    local item=data.item
+    local result
+    if backend and backend.enabled and not data.window.questCleanup and not item.empty and not item.held then
+        local current=CurrentCleanupItem(item)
+        if current and current.itemID==item.itemID and current.link==item.link and (item.members or current.uid==item.uid) then
+            result=backend:Get(current)
+        end
+    end
+    data.questCleanupResult=result
+    B.Appearance:CellQuestCleanup(button,result~=nil and result.status=="clear",qualityChanged)
+end
+
+function V:AppendQuestCleanupTooltip(result,inCleanup)
+    local color=result and cleanupColors[result.status]
+    if not color and not (result and result.materialQuestID) then return end
+    if not inCleanup and B:GetConfig().showQuestCleanupTooltip==false then return end
+    GameTooltip:AddLine(" ")
+    if color then
+        local r,g,b=G:GetColor(color)
+        GameTooltip:AddLine(B:T("quest_cleanup."..result.status),r,g,b,true)
+    end
+    if result.reason then GameTooltip:AddLine(result.reason,1,1,1,true) end
+    if result.materialQuestID then
+        GameTooltip:AddLine(B.QuestCleanup:MaterialHint(result),1,1,1,true)
+    end
+    if color and inCleanup and not result.discardBlocked then
+        local r,g,b=G:GetColor("color.state.warning")
+        GameTooltip:AddLine(B:T("quest_cleanup.discard_stack"),r,g,b,true)
+    end
+end
+
+local function RequestQuestCleanup(w,items,status)
+    local backend=B.QuestCleanup
+    if not backend or not backend.enabled or not w.open or not w.questCleanup or A.InCombat() or A.CursorBusy()
+        or B.BankView.bagDrag or B.Actions:BlocksItemInput() or #items==0 then return end
+    for _,item in ipairs(items) do
+        if CurrentCleanupItem(item)~=item then V:RefreshQuestCleanup();return end
+    end
+    GameTooltip:Hide()
+    backend:Request(items,status)
+end
+
+local function ShowCleanupItemTooltip(button)
+    local item=button.cleanupItem
+    if not item or CurrentCleanupItem(item)~=item then GameTooltip:Hide();return end
+    GameTooltip:SetOwner(button,"ANCHOR_RIGHT")
+    GameTooltip:SetBagItem(item.bag,item.slot)
+    B.Cache:AppendTooltip(item)
+    V:AppendQuestCleanupTooltip(button.cleanupResult,true)
+    GameTooltip:Show()
+end
+
+local function CleanupItemButton(w,parent)
+    local button=B.Appearance:Item(parent,false)
+    button:EnableMouse(true)
+    button:RegisterForClicks("RightButtonUp")
+    button:SetScript("OnClick",function(owner,mouse)
+        if mouse=="RightButton" and owner.cleanupItem and not owner.cleanupResult.discardBlocked then
+            RequestQuestCleanup(w,{owner.cleanupItem},owner.cleanupResult.status)
+        end
+    end)
+    button:SetScript("OnEnter",ShowCleanupItemTooltip)
+    button:SetScript("OnLeave",function() GameTooltip:Hide() end)
+    B.Stats.pool=B.Stats.pool+1
+    return button
+end
+
+local function PaintQuestCleanup(w)
+    local page=w.questCleanupPage
+    local top=page.scroll:GetVerticalScroll()
+    local bottom=top+page.scroll:GetHeight()
+    local step=page.slotSize+3
+    local count=0
+    local owner=GameTooltip:GetOwner()
+    for _,status in ipairs(cleanupStatuses) do
+        local group=page.groups[status]
+        if #group.items>0 then
+            local y=group.slotTop
+            local first=math.max(0,math.floor((top-y)/step))*page.cols+1
+            local last=math.min(#group.items,(math.floor((bottom-y)/step)+1)*page.cols)
+            for index=first,last do
+                local item=group.items[index]
+                local offset=y+math.floor((index-1)/page.cols)*step
+                count=count+1
+                local button=page.cells[count]
+                if not button then button=CleanupItemButton(w,page.content);page.cells[count]=button end
+                local result=group.results[index]
+                local rebound=button.cleanupItem~=item
+                local changed=rebound or button.cleanupResult~=result
+                local resized=button.cleanupSize~=page.slotSize
+                if resized then button:SetSize(page.slotSize,page.slotSize);button.cleanupSize=page.slotSize end
+                if rebound then
+                    SetItemButtonTexture(button,item.icon)
+                    SetItemButtonCount(button,item.count)
+                    if SetItemButtonQuality then SetItemButtonQuality(button,item.quality) end
+                end
+                if rebound or resized then B.Appearance:CellAppearance(button,false,item) end
+                if changed or resized then
+                    B.Appearance:CellQuest(button,status=="keep" and (item.questVisual or "item") or nil)
+                    B.Appearance:CellQuestCleanup(button,status=="clear",rebound)
+                end
+                local x=(index-1)%page.cols*step
+                if button.cleanupX~=x or button.cleanupY~=offset then
+                    button:ClearAllPoints();button:SetPoint("TOPLEFT",x,-offset)
+                    button.cleanupX,button.cleanupY=x,offset
+                end
+                button.cleanupItem,button.cleanupResult=item,result
+                button:Show()
+                if owner==button and changed then
+                    if button:IsMouseOver() then ShowCleanupItemTooltip(button) else GameTooltip:Hide() end
+                end
+            end
+        end
+    end
+    for index=count+1,#page.cells do
+        local button=page.cells[index]
+        if owner==button then GameTooltip:Hide() end
+        button:Hide();button.cleanupItem,button.cleanupResult=nil,nil
+    end
+end
+
+local function CreateQuestCleanupPage(w)
+    local page=G:CreateFrame(w.root,{hidden=true})
+    page:SetPoint("TOPLEFT",w.scroll,"TOPLEFT")
+    page.header=G:CreateFrame(page,{height=cleanupHeadingHeight})
+    page.header:SetPoint("TOPLEFT");page.header:SetPoint("TOPRIGHT")
+    page.title=G:CreateText(page.header,B:T("quest_cleanup.title"),17,"color.text.heading","CENTER")
+    page.title:SetPoint("CENTER");page.title:SetJustifyV("MIDDLE")
+    page.back=B.Appearance:Button(page.header,{text=B:T("quest_cleanup.back_button"),height=26,fontSizeKey="font.size.md",
+        onClick=function() V:SetQuestCleanup(w,false) end})
+    page.back:RegisterForClicks("LeftButtonUp")
+    page.back:SetPoint("LEFT")
+    page.scroll=G:CreateFrame(page,{type="ScrollFrame",mouseWheel=true})
+    page.scroll:SetPoint("TOPLEFT",page.header,"BOTTOMLEFT")
+    page.content=G:CreateFrame(page.scroll);page.scroll:SetScrollChild(page.content)
+    page.cells,page.groups={},{}
+    page.empty=G:CreateText(page.content,"",12,"color.text.secondary","CENTER")
+    page.empty:SetPoint("TOP",0,-15)
+    for _,status in ipairs(cleanupStatuses) do
+        local group={}
+        group.header=G:CreateFrame(page.content,{height=cleanupGroupHeight})
+        group.title=G:CreateText(group.header,"",12,cleanupColors[status],"LEFT")
+        B.Appearance:Text(group.title,"heading")
+        group.title:SetPoint("LEFT")
+        if status=="clear" then
+            group.discard=B.Appearance:Button(group.header,{text=B:T("quest_cleanup.discard_group"),height=26,fontSizeKey="font.size.md",
+                onClick=function() RequestQuestCleanup(w,group.items,"clear") end})
+            group.discard:RegisterForClicks("LeftButtonUp")
+            group.discard:SetPoint("RIGHT")
+        end
+        page.groups[status]=group
+    end
+    page.scroll:SetScript("OnMouseWheel",function(scroll,delta)
+        if not w.questCleanup or A.InCombat() then return end
+        scroll:SetVerticalScroll(math.max(0,math.min(scroll:GetVerticalScroll()-delta*82,page.maxScroll)))
+        PaintQuestCleanup(w)
+    end)
+    return page
+end
+
+function V:RefreshQuestCleanup()
+    local w=self.windows.player
+    if not w or not w.open or not w.root:IsShown() or not w.questCleanupToggle then return end
+    if not w.questCleanup then
+        local owner=GameTooltip:GetOwner()
+        local function RefreshPool(pool,top,bottom)
+            for _,button in ipairs(pool) do
+                local data=self.buttonData[button]
+                if data and button:IsShown() and (not top or data.y+(data.size or 0)>top and data.y<bottom) then
+                    local old=data.questCleanupResult
+                    self:UpdateQuestCleanupCell(button,data)
+                    if owner==button and (old or data.questCleanupResult) and not data.item.empty and not data.item.held then
+                        local update=button.UpdateTooltip or button:GetScript("OnEnter")
+                        if update then update(button) end
+                    end
+                end
+            end
+        end
+        local top=w.scroll:GetVerticalScroll()
+        RefreshPool(w.pool,top,top+w.scroll:GetHeight())
+        if w.combatLoot and w.combatLoot.frame:IsShown() then RefreshPool(w.combatLoot.prepared) end
+        return
+    end
+    if A.InCombat() then return end
+    local page=w.questCleanupPage
+    local backend=B.QuestCleanup
+    for _,group in pairs(page.groups) do group.items,group.results={},{} end
+    local items=self:Items(w)
+    for _,item in ipairs(items) do
+        if backend and B.Classification:Matches(item,page.query) then
+            local result=backend:Get(item)
+            local group=result and page.groups[result.status]
+            if group then
+                group.items[#group.items+1]=item
+                group.results[#group.results+1]=result
+            end
+        end
+    end
+    local m=B.Appearance:Metrics()
+    local width=w.root:GetWidth()-m.left-m.right
+    local height=w.scroll:GetHeight()
+    local scrollHeight=height-cleanupHeadingHeight
+    page.slotSize=B:GetConfig().slotSize
+    local step=page.slotSize+3
+    page.cols=math.max(1,math.floor((width+3)/step))
+    page:SetSize(width,height);page.scroll:SetSize(width,scrollHeight)
+    local y=0
+    for _,status in ipairs(cleanupStatuses) do
+        local group=page.groups[status]
+        local count=#group.items
+        if count>0 then
+            group.header:SetWidth(width)
+            group.header:ClearAllPoints();group.header:SetPoint("TOPLEFT",0,-y)
+            local title=string.format(B:T("quest_cleanup.group_count"),B:T("quest_cleanup."..status),count)
+            local titleWidth=math.max(1,width-(group.discard and group.discard:GetWidth()+6 or 0))
+            if group.titleText~=title or group.titleWidth~=titleWidth then
+                local height=WrapConfirmationText(group.title,title,titleWidth)
+                group.header:SetHeight(math.max(cleanupGroupHeight,height+4))
+                group.titleText,group.titleWidth=title,titleWidth
+            end
+            group.slotTop=y+group.header:GetHeight()
+            y=group.slotTop+math.ceil(count/page.cols)*step+10
+        end
+        group.header:SetShown(count>0)
+    end
+    page.empty:SetText(B:T(page.query:find("%S") and "quest_cleanup.no_match" or "quest_cleanup.empty"))
+    page.empty:SetShown(y==0)
+    page.content:SetSize(width,math.max(scrollHeight,y))
+    page.maxScroll=math.max(0,y-scrollHeight)
+    page.scroll:SetVerticalScroll(math.min(page.scroll:GetVerticalScroll(),page.maxScroll))
+    PaintQuestCleanup(w)
+end
+
+function V:SetQuestCleanup(w,enabled)
+    if enabled==(w.questCleanup==true) then return end
+    if enabled then
+        local backend=B.QuestCleanup
+        if not backend or not backend.enabled or not w.open or not w.root:IsShown() or not w.questCleanupToggle
+            or A.InCombat() then return end
+        if not w.questCleanupPage then w.questCleanupPage=CreateQuestCleanupPage(w) end
+        B.Actions:CancelDelete()
+        B.Appearance:SetTradeSweep(w)
+        B.Appearance:SetRecentSweep(w)
+        self:CloseItemSplitDialogs()
+        if self.menu then self.menu:Hide() end
+        w.questCleanup=true
+        w.questCleanupPage.query=""
+        w.questCleanupPage.scroll:SetVerticalScroll(0)
+        w.search:SetText("")
+        w.scroll:Hide()
+        w.questCleanupPage:Show()
+        self:RefreshQuestCleanup()
+    else
+        w.questCleanup=nil
+        local backend=B.QuestCleanup
+        if backend and backend.Cancel then backend:Cancel() end
+        local page=w.questCleanupPage
+        page:Hide()
+        for _,button in ipairs(page.cells) do button:Hide();button.cleanupItem,button.cleanupResult=nil,nil end
+        for _,group in pairs(page.groups) do group.items,group.results=nil,nil end
+        w.search:SetText(w.query)
+        w.scroll:Show()
+        self:RefreshQuestCleanup()
+    end
+    w.search:ClearFocus()
+    w.questCleanupToggle.selected:SetShown(enabled)
+    GameTooltip:Hide()
+end
+
+function V:RefreshQuestCleanupSetting()
+    local w=self.windows.player
+    if not w then return end
+    local enabled=B.QuestCleanup.enabled
+    if not enabled and w.questCleanupToggle then
+        if GameTooltip:GetOwner()==w.questCleanupToggle then GameTooltip:Hide() end
+        w.questCleanupToggle:Hide()
+    end
+    if not w.open or not w.root:IsShown() then return end
+    self:Toolbar(w)
+    if not enabled and w.questCleanup then self:SetQuestCleanup(w,false)
+    else self:RefreshQuestCleanup() end
+end
+
+local function EnsureQuestCleanupToggle(w)
+    local backend=B.QuestCleanup
+    if not (YUI.IsForever and backend and backend.enabled) then return end
+    if w.questCleanupToggle then return w.questCleanupToggle end
+    local button=B.Appearance:Icon(w.root,{asset=132281,iconSize=20,command="toolbar"})
+    button:RegisterForClicks("LeftButtonUp")
+    button:SetScript("OnClick",function() V:SetQuestCleanup(w,not w.questCleanup) end)
+    button:SetScript("OnEnter",function(owner)
+        GameTooltip:SetOwner(owner,"ANCHOR_RIGHT")
+        GameTooltip:SetText(B:T(w.questCleanup and "quest_cleanup.back" or "quest_cleanup.title"))
+        GameTooltip:Show()
+    end)
+    button:SetScript("OnLeave",function() GameTooltip:Hide() end)
+    w.questCleanupToggle=button
+    return button
+end
+
 function V:Toolbar(w,width)
     if A.InCombat() then return end
     width=width or w.root:GetWidth()
     local m=B.Appearance:Metrics()
-    local inner=width-m.left-m.right
+    local toggle=EnsureQuestCleanupToggle(w)
+    if w.questCleanupToggle then w.questCleanupToggle:SetShown(toggle~=nil) end
+    local inner=width-m.left-m.right-(toggle and cleanupToggleWidth or 0)
     local capacityWidth=width>=440 and 115 or 72
     local step=B.Appearance.toolbarStep
     local headerStep=18
@@ -1201,9 +1605,10 @@ function V:Toolbar(w,width)
     if YUI.IsForever then
         w.search:SetWidth(math.min(150,math.max(78,inner-45-capacityWidth-#shown*step)))
         w.capacity:SetWidth(inner-45-w.search:GetWidth()-#shown*step);w.capacity:SetWordWrap(false)
+        if toggle then toggle:SetPoint("RIGHT",w.search,"LEFT",-4,0) end
         for n,button in ipairs(shown) do
             button:SetWidth(step)
-            button:ClearAllPoints();button:SetPoint("RIGHT",w.search,"LEFT",-6-(#shown-n)*step,0);button:Show()
+            button:ClearAllPoints();button:SetPoint("RIGHT",toggle or w.search,"LEFT",-6-(#shown-n)*step,0);button:Show()
         end
         local titleWidth=width-2*math.max(w.helpButton and 80 or 54,m.left+#headerButtons*headerStep+4)
         w.title:SetWidth(titleWidth)

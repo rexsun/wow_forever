@@ -1,6 +1,44 @@
 -- Generated from Docs/Products/YUI_NovaToolbox/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("toolbox", {
+-- YUI-Notes-Record: nova-145|forever|4952726593afd202ca4fbf333620cb351fe1945f6039c1da7c04991dba1b86c8
+    {
+        version = "nova-145",
+        date = "2026-12-04",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "新增「寻求组队+」测试版，支持筛选队伍与玩家、发布招募。",
+                "掉落历史按副本场次分组，结算名单和点数更清晰。",
+                "聊天条可右键加入或退出综合、交易频道。",
+                "商人界面扩展自动避让 EUI 布局，并保留已学物品染色。",
+            },
+            enUS = {
+                "Added the Group Finder+ beta with filters for groups and players, and tools to post listings.",
+                "Loot history now groups drops by instance run, with clearer names and rolls.",
+                "Right-click General or Trade on the Chat Bar to join or leave.",
+                "Merchant enhancements defer to EUI’s layout while retaining coloring for known items.",
+            },
+        },
+    },
+-- YUI-Notes-Record: nova-145|mainline|0a419a04ae4004f65761621ed51a1b3dcf3a4cf8ecdbcc94039540242294e98f
+    {
+        version = "nova-145",
+        date = "2026-12-04",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "聊天条可右键加入或退出综合、交易频道。",
+                "商人界面扩展自动避让 EUI 布局，并保留已学物品染色。",
+                "接管小地图时自动隐藏「活动」按钮。",
+            },
+            enUS = {
+                "Right-click General or Trade on the Chat Bar to join or leave.",
+                "Merchant enhancements defer to EUI’s layout while retaining coloring for known items.",
+                "Hide the Activity button when Nova manages the minimap.",
+            },
+        },
+    },
 -- YUI-Notes-Record: nova-144|forever|974520cb13a5ae92a080afbf928810cb11cf52e404f30776d3df1b62c7862e8c
     {
         version = "nova-144",
@@ -297,20 +335,6 @@ CL:Register("toolbox", {
             },
         },
     },
--- YUI-Notes-Record: nova-135|forever|18fb75131d33c7c1a5359d002fc2262a2458361ab65639ef1c9c1a6fa895b0c9
-    {
-        version = "nova-135",
-        date = "2026-11-06",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "修复任务分组折叠及 EllesmereUI 解锁模式下的任务追踪滚动异常。",
-            },
-            enUS = {
-                "Fixed quest tracker scrolling when quest groups are collapsed or EllesmereUI unlock mode is active.",
-            },
-        },
-    },
 -- YUI-Notes-Record: nova-134|mainline|e85e3fb9312ca93bf0b294f010ee341a91b86aafcd5451d2605c6a6974355ebf
     {
         version = "nova-134",
@@ -324,26 +348,6 @@ CL:Register("toolbox", {
             enUS = {
                 "Improved compatibility for quest guide collapsing.",
                 "Updated the shared core for compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: nova-133|mainline|5128f2381bcbc1731da35f3c78f1e79bfba13e164cc86f121224b65ec73b94ed
-    {
-        version = "nova-133",
-        date = "2026-11-04",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "插件助手支持分别勾选插件，并提示依赖异常。",
-                "插件性能监控窗口不再随 Esc 关闭。",
-                "修复延迟容限后台刷新干扰配置导入。",
-                "修复过场动画后小地图偏移、遮挡鼠标操作。",
-            },
-            enUS = {
-                "Addon Assistant now toggles each addon separately and warns about dependency issues.",
-                "The addon performance monitor now stays open when pressing Escape.",
-                "Fixed background latency-tolerance updates interfering with configuration imports.",
-                "Fixed minimap displacement and blocked mouse interactions after cinematics.",
             },
         },
     },

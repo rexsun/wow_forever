@@ -1,54 +1,16 @@
 # MapUtils by D4KiR
 
-## [v1.10.1](https://github.com/d4kir92/MapUtils/tree/v1.10.1) (2026-12-03)
-[Full Changelog](https://github.com/d4kir92/MapUtils/compare/v1.10.0...v1.10.1) [Previous Releases](https://github.com/d4kir92/MapUtils/releases)
+## [v1.10.2](https://github.com/d4kir92/MapUtils/tree/v1.10.2) (2026-12-04)
+[Full Changelog](https://github.com/d4kir92/MapUtils/compare/v1.10.1...v1.10.2) [Previous Releases](https://github.com/d4kir92/MapUtils/releases)
 
-- v1.10.1  
-- Keep DaylightUI world map look and add own quest progress on nameplates  
-    - With DaylightUI's world map skin, MapUtils keeps DaylightUI's frame, drag bar and scale grip and no longer draws its own border or resizes the map  
-    - Fullscreen and settings buttons sit in DaylightUI's top row and use the same box art as the map's maximize button  
-    - Simple Map Frame stays off while DaylightUI skins the world map  
-    - Nameplate sword and bag icons show your own objective progress above them (e.g. 1/7, 45%)  
-    - Nameplate quest icons are off while DaylightUI\_Nameplates is loaded; the setting shows "handled by DaylightUI" and its options are disabled  
-- Add WoW Forever Maraudon orange, purple and cave entrance pins  
-    - WoW Forever: Maraudon entrance pin moves to the Purple Entrance and is named "Maraudon (Purple Entrance)"  
-    - WoW Forever: new "Maraudon (Orange Entrance)" dungeon entrance pin  
-    - WoW Forever: new "Maraudon Cave Entrance" path pin  
-    - Dungeon entrances can use a different name on WoW Forever  
-- Hide Forever party nameplate icons once party members finish the objective  
-    - On WoW Forever, the half-transparent nameplate icon only shows while a party member still has the objective open  
-- Tidy nameplate quest icon setup  
-    - Split two merged statements in the nameplate icon setup back onto separate lines  
-- Show party need on nameplate quest icons and use a cleaner loot bag  
-    - Nameplate quest icons are fully visible when you need the mob, half transparent when only a party member still needs it, and hidden otherwise  
-    - The nameplate loot bag icon is now a smaller, centered bag without the cursor arrow  
-- Default nameplate quest icon offset X to -25  
-    - Nameplate quest icons sit 25 px further left by default  
-- Add quest icons to enemy nameplates  
-    - Enemies you still need to kill for a quest show a sword next to their nameplate  
-    - Enemies that drop an item you still need show a bag next to their nameplate  
-    - Icons disappear once the matching quest objective is done  
-    - On WoW Forever, quest objectives from the unit tooltip are used as well  
-    - New settings: show/hide, position (left, right, above), offset X/Y and icon size  
-    - Quest data for all game versions now includes which creatures to kill or loot  
-- Add map pins for quests started by items and objects  
-    - Quests started by a dropped item show a loot bag "!" pin in the middle of the drop area, with the dropping creatures in the tooltip  
-    - Items that drop inside a dungeon get a pin next to the dungeon entrance, naming the dungeon  
-    - World-drop quest items show a pin in the middle of the Azeroth map  
-    - Quest items sold by a vendor show a pin at the vendor  
-    - Quests started by world objects show a chest "!" pin  
-    - Bag and chest icons come in normal, repeatable, dungeon, raid and PvP colors  
-    - New tooltip texts in all 11 languages  
-    - Quest data regenerated for all game versions from the latest QuestieDB  
-- Add WoW Forever path pins for Gnomeregan, The Deadmines and Excavation Site: Wetlands  
-    - Add WoW Forever path entrance pins for Gnomeregan, The Deadmines and Excavation Site: Wetlands  
-- Update WoW Forever dungeon entrance pins and allow path entrances in pin debug  
-    - Move WoW Forever entrance pins for Gnomeregan, The Deadmines, Blackfathom Deeps, Maraudon, Ahn'Qiraj and Ragefire Chasm  
-    - Move The Drowned City entrance and meeting stone and the Excavation Site: Wetlands entrance  
-    - Pin debug entrance button cycles dungeon, raid, both and path  
-- Update WoW Forever Stratholme and Naxxramas entrance pins  
-    - Add WoW Forever coordinate overrides on Eastern Plaguelands (1423) for both Stratholme entrances and Naxxramas  
-- Add world map pin size sliders for party, guild, and friends  
-    - Added individual world map icon size sliders under Social for party, guild, and friend pins  
-    - Decoupled world map party member pins from the instance player/group pin size slider while keeping the same default size  
-    - Scaled guild, friend, zone, and merged overlap pins by their configured pin size factors  
+- v1.10.2  
+- d4  
+- Share guild map position less often  
+- Add Forever dungeon entrance and path pins and exclusive hunter pet quests  
+    - WoW Forever: entrance pins moved for Wailing Caverns, Scholomance, Sunken Temple and Blackmaw Hold  
+    - WoW Forever: new path pins for Wailing Caverns, Sunken Temple, Blackfathom Deeps and Blackmaw Hold  
+    - WoW Forever: Scarlet Monastery has separate Graveyard, Library, Armory and Cathedral entrance pins  
+    - WoW Forever: Ahn'Qiraj is split into Ruins of Ahn'Qiraj and Temple of Ahn'Qiraj raid pins  
+    - Path pins no longer disappear because a dungeon entrance pin with the same name is nearby  
+    - Hunter "Taming the Beast" quest chains of other races are hidden once one chain is taken or done  
+    - WoW Forever: Dwarf shaman breadcrumbs for Call of Earth and Call of Fire hide once the chain has started  

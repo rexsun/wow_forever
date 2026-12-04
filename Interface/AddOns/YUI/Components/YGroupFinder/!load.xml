@@ -1,0 +1,8 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+    <Include file="Locales\!load.xml"/>
+    <Script file="Model.lua"/>
+    <Script file="Dungeons.lua"/>
+    <Script file="Runtime.lua"/>
+    <Script file="View.lua"/>
+    <Script file="YGroupFinder.lua"/>
+</Ui>

@@ -2,7 +2,7 @@ local YUI = _G.YUI
 local P = YUI and YUI.YQuestTracker
 if not P then return end
 
-local Items = { pool = {}, activeCount = 0 }
+local Items = { pool = {}, activeCount = 0, combatRail = { pool = {}, activeCount = 0 } }
 P.Items = Items
 
 local Security = YUI.API and YUI.API.Security
@@ -29,7 +29,11 @@ end
 
 local function HideTooltip(host, keepScrolling)
     if Items.tooltipHost == host then Items.tooltipHost, Items.tooltipTitle, Items.tooltipCharges = nil, nil, nil end
-    if P.View then P.View:ClearItemHover(host, keepScrolling) end
+    local view = P.View
+    if view then
+        view:ClearScrollHover(host)
+        view:ClearItemHover(host, keepScrolling)
+    end
     local tooltip = _G.GameTooltip
     if tooltip and tooltip:IsOwned(host) then tooltip:Hide() end
 end
@@ -53,6 +57,7 @@ local function ShowTooltip(host)
     if not anchor or anchor.questID ~= host.questID then return end
     local view = P.View
     if view then view:HighlightItem(anchor, host) end
+    if view and anchor.scrollTooltip and view:DeferScrollTooltip(host, ShowTooltip) then return end
     if not tooltip then return end
     tooltip:SetOwner(host, view and view:GetItemTooltipAnchor(anchor) or "ANCHOR_LEFT")
     local title = QuestTooltipTitle(host.questID)
@@ -88,7 +93,23 @@ local function Rect(frame, uiScale)
     local scale = frame:GetEffectiveScale()
     if not IsNumber(scale) or scale <= 0 then return end
     scale = scale / uiScale
-    return left * scale, bottom * scale, width * scale, height * scale
+    return left * scale, bottom * scale, width * scale, height * scale, scale
+end
+
+function Items:HasCombatRail()
+    local group = self.combatRail
+    return group.activeCount > 0 and not group.clipped
+end
+
+function Items:GetCombatRailPoint(rail)
+    local root = _G.UIParent
+    local scale = root:GetEffectiveScale()
+    if not IsNumber(scale) or scale <= 0 then return end
+    local rootLeft, rootBottom = Rect(root, scale)
+    local left, bottom, _, height, ratio = Rect(rail, scale)
+    if rootLeft and left then
+        return (left - rootLeft) / ratio, (bottom + height - rootBottom) / ratio
+    end
 end
 
 local function ClearBinding(host)
@@ -129,9 +150,9 @@ local function ItemMode(questID, item)
 
     if IsID(item.id) then
         local ok, carried = pcall(IsCarriedUseItem, item.id)
-        if ok and carried == true then return "item" end
+        if ok and carried == true then return item.fromBags and "bag" or "item" end
     end
-    if type(NativeItemClick()) == "function" and IsID(item.index) then return "quest" end
+    if not item.fromBags and type(NativeItemClick()) == "function" and IsID(item.index) then return "quest" end
 end
 
 function ReadClickIndex(host)
@@ -147,6 +168,10 @@ function ReadClickIndex(host)
         if not IsID(index) then return end
         local currentID = questLog.GetQuestIDForLogIndex(index)
         if IsSecret(currentID) or currentID ~= id then return end
+        if host.itemMode == "bag" then
+            if not ready and IsCarriedUseItem(host.itemID) then return index end
+            return
+        end
         local link, icon, _, showWhenComplete = _G.GetQuestLogSpecialItemInfo(index)
         if IsSecret(link) then return end
         if ready and (IsSecret(showWhenComplete) or showWhenComplete ~= true) then return end
@@ -218,21 +243,30 @@ end
 function Items:RefreshCooldowns()
     if InCombat() then return end
     for index = 1, self.activeCount do RefreshCooldown(self.pool[index]) end
+    local group = self.combatRail
+    for index = 1, group.activeCount do RefreshCooldown(group.pool[index]) end
 end
 
-function Items:EnsureLayer(gui)
-    if self.layer then return self.layer end
+local function EnsureLayer(group, gui, keepInCombat)
+    if group.layer then return group.layer end
     if not (_G.RegisterStateDriver and _G.UnregisterStateDriver and _G.SecureHandlerWrapScript
         and gui and gui.Secure and gui.Secure.CreateActionHost) then return end
     local layer = CreateFrame("Frame", nil, _G.UIParent, "SecureHandlerStateTemplate")
-    layer:SetAllPoints(_G.UIParent)
+    if keepInCombat then
+        -- Clip the whole rail offscreen when the view is withdrawn in combat.
+        -- Clipping changes neither the protected geometry nor the bindings.
+        layer:SetPoint("TOPRIGHT", _G.UIParent, "BOTTOMLEFT", -1, -1)
+        layer:SetSize(1, 1)
+    else
+        layer:SetAllPoints(_G.UIParent)
+    end
     layer:Hide()
-    self.layer = layer
+    group.layer = layer
     return layer
 end
 
-function Items:EnsureHost(index, gui, layer)
-    local host = self.pool[index]
+local function EnsureHost(group, index, gui, layer, keepInCombat)
+    local host = group.pool[index]
     if host then return host end
     host = gui.Secure:CreateActionHost(layer, {
         useOnKeyDown = false, clicks = "LeftButtonUp", compatActionClicks = false,
@@ -243,11 +277,12 @@ function Items:EnsureHost(index, gui, layer)
     host:Hide()
     host:ClearAllPoints()
     host:SetScript("OnHide", HideTooltip)
-    -- The visibility driver runs on the next state update. Refuse hardware
-    -- clicks in the interval before it hides the layer.
-    _G.SecureHandlerWrapScript(host, "OnClick", layer, [[
-        if SecureCmdOptionParse("[combat] combat") then return false end
-    ]])
+    if not keepInCombat then
+        -- Refuse clicks before the visibility driver has hidden this layer.
+        _G.SecureHandlerWrapScript(host, "OnClick", layer, [[
+            if SecureCmdOptionParse("[combat] combat") then return false end
+        ]])
+    end
     if type(_G.GetQuestLogSpecialItemCooldown) == "function" or (YUI.API and YUI.API.Item and YUI.API.Item.GetCooldown) then
         host.cooldown = CreateFrame("Cooldown", nil, host, "CooldownFrameTemplate")
         host.cooldown:SetAllPoints(host)
@@ -257,7 +292,7 @@ function Items:EnsureHost(index, gui, layer)
     end
     host.charges = gui:CreateText(host, "", "font.size.sm")
     host.charges:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT", -3, 2)
-    self.pool[index] = host
+    group.pool[index] = host
     return host
 end
 
@@ -265,8 +300,8 @@ local function Bind(host, questID, item, mode)
     if questID ~= host.questID or item.id ~= host.itemID or item.link ~= host.itemLink
         or item.icon ~= host.itemIcon or mode ~= host.itemMode then
         if not ClearBinding(host) then return false end
-        local action = mode == "item" and { kind = "item", item = "item:" .. item.id, beforeClick = ValidateClick }
-            or { kind = "custom", onClick = ClickQuestItem }
+        local action = mode == "quest" and { kind = "custom", onClick = ClickQuestItem }
+            or { kind = "item", item = "item:" .. item.id, beforeClick = ValidateClick }
         if not host:SetActions({ left = action }) then return false end
         host.questID, host.itemID, host.itemLink = questID, item.id, item.link
         host.itemIcon, host.itemMode = item.icon, mode
@@ -280,7 +315,7 @@ local function Bind(host, questID, item, mode)
     return true
 end
 
-local function Place(host, anchor, layer, left, bottom, width, height)
+local function Place(host, anchor, layer, left, bottom, width, height, keepInCombat)
     local moved = host.left ~= left or host.bottom ~= bottom or host.width ~= width or host.height ~= height
     if moved or host.visualAnchor ~= anchor then
         HideTooltip(host)
@@ -288,7 +323,11 @@ local function Place(host, anchor, layer, left, bottom, width, height)
     end
     if moved then
         host:ClearAllPoints()
-        host:SetPoint("BOTTOMLEFT", layer, "BOTTOMLEFT", left, bottom)
+        if keepInCombat then
+            host:SetPoint("BOTTOMLEFT", layer, "TOPRIGHT", left + 1, bottom + 1)
+        else
+            host:SetPoint("BOTTOMLEFT", layer, "BOTTOMLEFT", left, bottom)
+        end
         host:SetSize(width, height)
         host.left, host.bottom, host.width, host.height = left, bottom, width, height
     end
@@ -304,29 +343,42 @@ local function Place(host, anchor, layer, left, bottom, width, height)
     if not host:IsShown() then host:Show() end
 end
 
-function Items:ClearUnused(count)
-    for index = count + 1, self.activeCount do ClearBinding(self.pool[index]) end
-    self.activeCount = count
-    if count == 0 and self.layer and self.layer:IsShown() then self.layer:Hide() end
+local function FinishGroup(group, count)
+    for index = count + 1, group.activeCount do ClearBinding(group.pool[index]) end
+    group.activeCount = count
+    local layer = group.layer
+    if not layer then return end
+    if count == 0 then
+        if layer:IsShown() then layer:Hide() end
+    else
+        if group.clipped then
+            layer:SetClipsChildren(false)
+            group.clipped = nil
+        end
+        if not layer:IsShown() then layer:Show() end
+    end
 end
 
 -- The view supplies fresh geometry after scroll/layout.
-function Items:Sync(slots, viewport)
+function Items:Sync(slots, viewport, rail)
     if InCombat() then return false, "combat" end
+    local combatRail = self.combatRail
     if not slots or #slots == 0 then
-        self:ClearUnused(0)
+        FinishGroup(self, 0)
+        FinishGroup(combatRail, 0)
         return true
     end
 
     local gui, root = YUI.GUI2, _G.UIParent
     local uiScale = root:GetEffectiveScale()
     if not IsNumber(uiScale) or uiScale <= 0 then
-        self:ClearUnused(0)
+        FinishGroup(self, 0)
+        FinishGroup(combatRail, 0)
         return false, "unavailable"
     end
     local rootLeft, rootBottom = Rect(root, uiScale)
     local currentViewport, viewLeft, viewBottom, viewWidth, viewHeight
-    local count, unavailable = 0, false
+    local count, railCount, unavailable = 0, 0, false
     for _, slot in ipairs(slots) do
         local anchor = slot.anchor
         local targetViewport = slot.viewport or viewport
@@ -339,37 +391,52 @@ function Items:Sync(slots, viewport)
             and left + width <= viewLeft + viewWidth and bottom + height <= viewBottom + viewHeight)) then
             local item = slot.item
             local mode = ItemMode(slot.questID, item)
-            local layer = rootLeft and mode and self:EnsureLayer(gui)
-            local host = layer and self:EnsureHost(count + 1, gui, layer)
+            local keepInCombat = rail ~= nil and targetViewport == rail and mode ~= "quest"
+            local group = keepInCombat and combatRail or self
+            local index = (keepInCombat and railCount or count) + 1
+            local layer = rootLeft and mode and EnsureLayer(group, gui, keepInCombat)
+            local host = layer and EnsureHost(group, index, gui, layer, keepInCombat)
             if host and Bind(host, slot.questID, item, mode) then
-                Place(host, anchor, layer, left - rootLeft, bottom - rootBottom, width, height)
-                count = count + 1
+                Place(host, anchor, layer, left - rootLeft, bottom - rootBottom, width, height, keepInCombat)
+                if keepInCombat then railCount = index else count = index end
             else
                 unavailable = true
             end
         end
     end
-    self:ClearUnused(count)
-    if count > 0 then
-        if not self.driverRegistered then
-            -- A missing noncombat branch keeps the layer hidden until Sync.
-            _G.RegisterStateDriver(self.layer, "visibility", "[combat] hide")
-            self.driverRegistered = true
-        end
-        if not self.layer:IsShown() then self.layer:Show() end
+    if count > 0 and not self.driverRegistered then
+        -- A missing noncombat branch keeps the layer hidden until Sync.
+        _G.RegisterStateDriver(self.layer, "visibility", "[combat] hide")
+        self.driverRegistered = true
     end
+    FinishGroup(self, count)
+    FinishGroup(combatRail, railCount)
     if unavailable then return false, "unavailable" end
     return true
 end
 
 function Items:Stop()
-    if InCombat() then return false, "combat" end
-    self:ClearUnused(0)
+    local group = self.combatRail
+    if InCombat() then
+        if group.activeCount > 0 and not group.clipped then
+            group.layer:SetClipsChildren(true)
+            group.clipped = true
+            for index = 1, group.activeCount do HideTooltip(group.pool[index]) end
+        end
+        return false, "combat"
+    end
+    FinishGroup(self, 0)
+    FinishGroup(group, 0)
     if self.driverRegistered then
         _G.UnregisterStateDriver(self.layer, "visibility")
         self.driverRegistered = nil
     end
     return true
+end
+
+function Items:OnCombatStarted()
+    local host = self.tooltipHost
+    if host then HideTooltip(host) end
 end
 
 function Items:OnCombatEnded()

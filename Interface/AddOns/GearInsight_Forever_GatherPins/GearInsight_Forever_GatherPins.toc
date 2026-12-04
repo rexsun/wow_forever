@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever: marks the recommended ore / herb spawn points (Classic data) on the world map from the profession assistant. Loads only when you click a zone row and confirm
 ## Notes-zhCN: GearInsight 无限版专业助手的采集点位：在世界地图上标出推荐地图里矿 / 草的经典刷新点；点推荐地图行并确认后才加载
 ## Author: GearInsight
-## Version: 1.9.0
+## Version: 1.10.2
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\trade_mining

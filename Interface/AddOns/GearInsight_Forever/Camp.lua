@@ -195,6 +195,29 @@ function CP.OnAura()
         for k in pairs(lastBuffs) do if not cur[k] then probeAdd("buff- " .. k) end end
     end
     lastBuffs = cur
+    CP.LockWatch()
+end
+
+-- 12-03 GI-413「帐篷经验冷却好了，最好能提示，有的时候可能打怪的时候就给忘了」：
+--   看得见强化休息时记下到期时间，定时到点再看一眼 —— 没了就屏幕中间 + 聊天框 + 提示音一次（ns.LootNotice）
+--   ⛔ 不按「这次 UNIT_AURA 看不见」判结束：战斗中增益可能是保密值读不到，会误报；满级 / 设置「强化休息冷却好了提醒我」关掉不提示
+local function isLock(n, s, _, _, exp)
+    if (s and CP.LOCK_IDS[s]) or (n and anyMatch(n, CP.LOCK)) then CP.lockExp = exp; return true end
+    return false
+end
+function CP.LockWatch()
+    CP.lockExp = nil
+    if not (eachBuff(isLock) or eachBuff(isLock, "HARMFUL")) then return end
+    local e = CP.lockExp
+    if e and e > now() and e ~= CP.lockAt and C_Timer then
+        CP.lockAt = e   -- 强化休息被刷新（又蹭了一次）：换新的到期时间，旧定时到点对不上就不管
+        C_Timer.After(e - now() + 1, function() if CP.lockAt == e then CP.lockAt = nil; pcall(CP.LockDone) end end)
+    end
+end
+function CP.LockDone()
+    if CP.DB().ready == false or (tonumber(UnitLevel and UnitLevel("player")) or 0) >= CP.MAX_LV then return end
+    if eachBuff(isLock) or eachBuff(isLock, "HARMFUL") then return end
+    if ns.LootNotice then ns.LootNotice(L("帐篷经验冷却好了（强化休息结束）：现在放帐篷 / 蹭帐篷又有经验加成了", "Empowered Rest is over: tents give bonus XP again")) end
 end
 
 -- 11-09 用户截图「为啥不弹了？」：不弹时第二个返回值说原因（ReadTooltip 在聊天框提示一次，免得以为坏了）
@@ -206,7 +229,9 @@ function CP.CanOffer(who)
     if d.ctrl == true and not (CP.ctrlHeld or (IsControlKeyDown and IsControlKeyDown())) then return false, "ctrl" end
     if InCombatLockdown and InCombatLockdown() then return false end
     if IsInInstance then local inst = IsInInstance(); if inst then return false end end
-    if now() - (CP.asked[who] or -1e9) < CP.ASK_CD then return false, "asked" end
+    -- GI-384 / GI-407：求组窗正开着（提示框会连着刷好几次）不再说「问过」；经验页自己点「附近 XX 的帐篷」不受 30 分钟限制
+    if CP.pop and CP.pop.owner == who and CP.pop:IsShown() then return false end
+    if not CP.click and now() - (CP.asked[who] or -1e9) < CP.ASK_CD then return false, "asked" end
     if CP.InGroupWith(who) then return false end
     local has, buff, kind, nonxp = CP.HasCampBuff()
     if has then return false, (kind == "lockout") and "lockout" or "buff", buff end
@@ -244,8 +269,8 @@ function CP.NoteWhy(who, why, extra)
             "Saw %s's tent, not prompting: you have \"%s\" (no tent XP for 1 hour)"), who, extra or "?")
     elseif why == "asked" then
         local left = math.ceil((CP.ASK_CD - (now() - (CP.asked[who] or 0))) / 60)
-        msg = string.format(L("看到 %s 的帐篷，没弹：30 分钟内已经问过这个主人（还有 %d 分钟）",
-            "Saw %s's tent, not prompting: already asked this owner (%d min left)"), who, left)
+        msg = string.format(L("看到 %s 的帐篷，没弹：30 分钟内弹过这个主人的求组窗（还有 %d 分钟）",
+            "Saw %s's tent, not prompting: already prompted for this owner (%d min left)"), who, left)
     end
     if msg then ns.Print(msg) end
 end
@@ -260,8 +285,11 @@ function CP.Offer(who)
     local can, why, extra = CP.CanOffer(who)
     if not can then CP.NoteWhy(who, why, extra); return false end
     if not CP.Load() then return false end
+    -- GI-384 / GI-407 玩家「所有新发现的帐篷都报 30 分钟内已经问过这个主人」「显示 30 分钟问过，但是并没有」：
+    --   原来先记「问过」再弹，窗没弹出来（今天点过「今天不弹」）也记上了 → 之后每顶新帐篷都说问过。真弹出来才记
+    if not CP.Show(who) then return false end
     CP.asked[who] = now()
-    return CP.Show(who)
+    return true
 end
 
 

@@ -1,7 +1,10 @@
 <Ui xmlns="http://www.blizzard.com/wow/ui/">
     <Script file="Locales.lua"/>
     <Script file="GuildServicesLocale.lua"/>
+    <Script file="QuestCleanupLocale.lua"/>
     <Script file="Bootstrap.lua"/>
+    <Script file="QuestCleanupData.lua"/>
+    <Script file="QuestItemRelations_Forever.lua"/>
     <Script file="Badges.lua"/>
     <Script file="Config.lua"/>
     <Script file="Classification.lua"/>
@@ -22,6 +25,8 @@
     <Script file="BankView.lua"/>
     <Script file="GuildInventory.lua"/>
     <Script file="GuildServices.lua"/>
+    <Script file="QuestCleanupGuide.lua"/>
+    <Script file="QuestCleanup.lua"/>
     <Script file="Sync.lua"/>
     <Script file="Runtime.lua"/>
     <Script file="BadgeSettings.lua"/>

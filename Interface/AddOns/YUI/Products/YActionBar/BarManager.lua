@@ -55,6 +55,7 @@ BarManager.specialGroupLayouts = BarManager.specialGroupLayouts or 0
 BarManager.specialGroupAnchorFallbacks = BarManager.specialGroupAnchorFallbacks or 0
 BarManager.specialGroupingRefreshPending = BarManager.specialGroupingRefreshPending or false
 BarManager.specialGroupingPlacementPending = BarManager.specialGroupingPlacementPending or false
+BarManager.vehicleExitHolderHooks = BarManager.vehicleExitHolderHooks or setmetatable({}, { __mode = "k" })
 BarManager.dirtyReasons = BarManager.dirtyReasons or {}
 BarManager.slotButtons = BarManager.slotButtons or {}
 BarManager.buttonSlots = BarManager.buttonSlots or setmetatable({}, { __mode = "k" })
@@ -4591,6 +4592,7 @@ function BarManager:ClearDirtyRefresh()
     ClearTable(self.processingDirtySpecialBars)
     ClearTable(self.processingDirtySettingBars)
     ClearTable(self.pendingExternalSpecialBars)
+    self.vehicleExitGroupRefreshPending = nil
     self.dirtyActionMode = nil
     self.dirtyMainPageIdentity = false
     self.dirtyGlobalIcon = false
@@ -4674,6 +4676,22 @@ local function OwnedActionHolderOnShow()
     BarManager:QueueActionRefresh("action holder shown", "full")
 end
 
+local function VehicleExitHolderVisibilityChanged(holder)
+    local record = BarManager.bars.vehicleExit
+    if BarManager.runtimeActive ~= true or not record or record.holder ~= holder
+        or record.vehicleExitHolderVisible == nil then
+        return
+    end
+    local visible = holder:IsVisible()
+    if record.vehicleExitHolderVisible == visible then return end
+    record.vehicleExitHolderVisible = visible
+    if not BarManager:IsSpecialGroupedKind("vehicleExit") or BarManager.vehicleExitGroupRefreshPending then return end
+
+    -- The secure visibility driver may show the holder after the native button refresh.
+    BarManager.vehicleExitGroupRefreshPending = true
+    if not InCombat() then BarManager:ScheduleRefresh() end
+end
+
 function BarManager:PrepareFrames(record, id, config, secure)
     local mover, moverReason = YAB.SecureFactory:CreateMover(id, config)
     if not mover then return nil, moverReason end
@@ -4691,6 +4709,13 @@ function BarManager:PrepareFrames(record, id, config, secure)
     record.controller = controller
     if record.kind == "action" and holder.SetScript then
         holder:SetScript("OnShow", OwnedActionHolderOnShow)
+    elseif record.kind == "vehicleExit" and holder.HookScript and holder.IsVisible then
+        record.vehicleExitHolderVisible = holder:IsVisible()
+        if not self.vehicleExitHolderHooks[holder] then
+            holder:HookScript("OnShow", VehicleExitHolderVisibilityChanged)
+            holder:HookScript("OnHide", VehicleExitHolderVisibilityChanged)
+            self.vehicleExitHolderHooks[holder] = true
+        end
     end
     return holder
 end
@@ -5042,6 +5067,10 @@ end
 function BarManager:DeactivateBar(barId, options)
     local record = self.bars and self.bars[barId]
     if not record then return false end
+    if barId == "vehicleExit" then
+        record.vehicleExitHolderVisible = nil
+        self.vehicleExitGroupRefreshPending = nil
+    end
     local externalSpecial = EXTERNAL_SPECIAL_BARS and EXTERNAL_SPECIAL_BARS[barId] == true
     if record.kind == "action" then
         self:InvalidateProcIndex("action bar deactivate", "full")
@@ -5554,7 +5583,9 @@ function BarManager:IsExternalSpecialRecordActive(record)
         local config = GetSpecialConfig(GetDB(), record.kind)
         return config and config.enabled ~= false or false
     end
-    if record.holder and record.holder.IsShown and not record.holder:IsShown() then
+    local holder = record.holder
+    local isHolderVisible = holder and (record.kind == "vehicleExit" and holder.IsVisible or holder.IsShown)
+    if isHolderVisible and not isHolderVisible(holder) then
         return false
     end
     local primary = record.externalPrimary
@@ -5593,6 +5624,7 @@ function BarManager:ApplySpecialActionGrouping(reason, db)
         end
         return false, "combat deferred"
     end
+    self.vehicleExitGroupRefreshPending = nil
     if not self:IsSpecialGroupingActive() then
         groupRecord.layoutWidth = 24
         groupRecord.layoutHeight = 24
@@ -7955,6 +7987,8 @@ function BarManager:OnEvent(event, ...)
         local fullRefreshQueued = secureApplied > 0 or structuralApplied > 0
         if fullRefreshQueued then
             self:QueueFullRefresh("combat-deferred-structure")
+        elseif self.vehicleExitGroupRefreshPending then
+            self:ScheduleRefresh()
         end
         if combatDiagnostic then
             HotDiagnostics:RecordCombatFlush(
@@ -9464,6 +9498,13 @@ function BarManager:RefreshVisuals(reason, diagnostic)
         end
         self:RefreshDirtySlots(db, pageState, dirtySlots, diagnostic)
         self:RefreshDirtySpecialBars(db, dirtySpecialBars)
+    end
+
+    if self.vehicleExitGroupRefreshPending and not InCombat() then
+        self.vehicleExitGroupRefreshPending = nil
+        if self:IsSpecialGroupedKind("vehicleExit") then
+            self:ApplySpecialActionGrouping("vehicle exit holder visibility", db)
+        end
     end
 
     if self.rangeMapDirty == true then

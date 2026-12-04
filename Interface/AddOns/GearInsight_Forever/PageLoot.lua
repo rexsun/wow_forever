@@ -514,9 +514,7 @@ local function refresh()
         bn.sub:SetText(ns.EnSafe(table.concat(sub, ns.L(" · ", " - "))))
         -- 10-10「主要是副本任务」：横幅右侧「副本任务 N」→ 弹框列出这个副本该提前接的任务
         local dq = ns.DQForDungeon and ns.DQForDungeon(d.n, d.nEn)
-        local nq = 0
-        if dq then for _, e in ipairs(ns.DQList(dq)) do if e.s ~= "done" then nq = nq + 1 end end end
-        bn.dq:SetText(ns.L("副本任务 ", "Quests ") .. nq)
+        bn.dq:SetText(dq and ns.DQBadge(dq) or "")   -- 12-03：全做完写「已清」、接不了写「无」，不再显示成 0
         bn.dq:SetShown(dq ~= nil)
         bn.dq.d = dq
         local ent = dq and dq.ent
@@ -673,6 +671,11 @@ local function build(p)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
         GameTooltip:AddLine(ns.L("这个副本的任务", "Quests for this dungeon"), 1, 0.82, 0)
         GameTooltip:AddLine(ns.L("数字 = 你还没做的（能接 / 已接 / 先做前置 / 等级不够）。进本前先接好，经验和装备多拿一截", "Number = not yet done. Pick them up before you go in"), 1, 1, 1, true)
+        if self.d and ns.DQBadge then   -- 12-03 「副本任务 0」看着像没任务 → 写明做完几个
+            local _, left, done = ns.DQBadge(self.d)
+            GameTooltip:AddLine(string.format(ns.L("这个角色：还没做 %d 个 · 已完成 %d 个", "This character: %d left - %d done"), left, done), 0.6, 0.9, 0.6, true)
+            if left == 0 and done == 0 then GameTooltip:AddLine(ns.L("这里的任务都是另一阵营 / 别的职业的，点开可以「显示全部」", "All quests here are for the other faction or other classes - open and Show all"), 0.7, 0.7, 0.7, true) end
+        end
         GameTooltip:Show()
     end)
     bn.dq:SetScript("OnLeave", function() GameTooltip:Hide() end)

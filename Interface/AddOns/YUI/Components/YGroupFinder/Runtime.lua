@@ -1,0 +1,1349 @@
+local ADDON_NAME, YUI = ...
+YUI = _G.YUI or YUI
+local Finder = YUI.GroupFinder
+local Model = Finder.Model
+local API = YUI.API.GroupFinder
+local Event = YUI.Event
+local PRODUCT_ID = YUI:GetAddonProductId(ADDON_NAME, "suite")
+
+local state = {
+    categories = {}, activities = {}, offered = {}, selected = {}, styles = {}, teams = {}, players = {}, withdrawnIDs = {},
+    dungeons = {}, scope = "all", query = "", skin = "native", searchStatus = "idle",
+    resultFilters = { team = {}, player = {} }, playerSort = "native",
+}
+local rosterUpdates = {}
+local activityCache = {}
+local availableCategories, snapshots = {}, {}
+local levelColors, effectiveLevel = {}, nil
+local rows, rowIDs, batchIDs = {}, {}, {}
+local refreshTimer, searchTimer, dispatchingSearch
+local catalogDirty, ownDirty, batchDirty, renderQueued, levelColorsDirty
+local levelRangeDirty, dungeonProgressDirty
+local pendingCategory, readyCategory, failedCategory, coverage, earlyOutcome, terminalBeforeRefresh, localBatch
+local lastSearchAt, requestUntil, overlappingSearch
+local deferredCategory, statusText
+local publishSearchCategory
+local SubmitSearch, SearchAfterPublish
+local WatchSearchWait
+local DisplayChanged
+local restricted, unreadableBatch, actionable, canInvite = false, false, false, false
+local SEARCH_TIMEOUT = 12
+local SEARCH_INTERVAL = 2
+local CACHE_TTL = 10
+local DUNGEON_CATEGORY_ID = 2
+local RAID_CATEGORY_ID = 114
+
+local function SearchAvailableAt()
+    return math.max(requestUntil or 0, lastSearchAt and lastSearchAt + SEARCH_INTERVAL or 0)
+end
+
+local function CancelSearchTimeout()
+    if not searchTimer then return end
+    searchTimer:Cancel()
+    searchTimer = nil
+end
+
+local function CancelPublishSearch()
+    if not publishSearchCategory then return end
+    publishSearchCategory = nil
+    if not pendingCategory then CancelSearchTimeout() end
+end
+
+local function ClearResults()
+    CancelSearchTimeout()
+    rows, rowIDs, batchIDs = {}, {}, {}
+    -- The view can compare this table's identity to detect a batch reset.
+    state.withdrawnIDs = {}
+    pendingCategory, readyCategory, failedCategory = nil, nil, nil
+    earlyOutcome, terminalBeforeRefresh, localBatch = nil, nil, nil
+    coverage, unreadableBatch = nil, false
+    state.partialResults = nil
+    batchDirty = false
+    for id in pairs(rosterUpdates) do rosterUpdates[id] = nil end
+end
+
+local function Activity(id)
+    if activityCache[id] == nil then activityCache[id] = API.GetActivity(id) or false end
+    return activityCache[id] or nil
+end
+
+local function LevelColor(level)
+    if not level or not effectiveLevel then return end
+    local color = levelColors[level]
+    if color == nil then
+        color = API.GetLevelColor(level, effectiveLevel) or false
+        levelColors[level] = color
+    end
+    return color or nil
+end
+
+function Finder:GetMemberLevelColor(level)
+    return LevelColor(level)
+end
+
+local function RefreshLevelColors()
+    local current = API.GetEffectiveLevel()
+    if current == effectiveLevel and not levelColorsDirty then return false end
+    levelColors, effectiveLevel = {}, current
+    for _, snapshot in pairs(snapshots) do snapshot.displayRows = {} end
+    for _, row in pairs(rows) do row.levelColor = LevelColor(row.level) end
+    if state.own and not ownDirty then state.own.levelColor = LevelColor(state.own.level) end
+    return true
+end
+
+local function BuildRow(entry, category)
+    local first, names = nil, {}
+    local dungeons = Finder.Dungeons
+    local representativeArt, fallbackArt
+    local hasDungeon, hasOtherCategory = false, false
+    local full = #entry.activityIDs > 0
+    local fivePlayerDungeon = full
+    for _, id in ipairs(entry.activityIDs) do
+        local activity = Activity(id)
+        if activity then
+            names[#names + 1] = activity.name
+            local inCategory = not category or activity.category == category
+            if inCategory then
+                first = first or activity
+                if dungeons and not representativeArt and entry.members > 1 then
+                    local art, fallback = dungeons:GetArt(activity)
+                    fallbackArt = fallbackArt or fallback
+                    if art ~= fallback then representativeArt = art end
+                end
+            end
+            if activity.category == DUNGEON_CATEGORY_ID then
+                hasDungeon = true
+            elseif activity.category then
+                hasOtherCategory = true
+            end
+        end
+        full = full and activity ~= nil and activity.members == entry.members
+        fivePlayerDungeon = fivePlayerDungeon and activity ~= nil
+            and activity.category == DUNGEON_CATEGORY_ID and activity.members == 5
+    end
+    if category and not first then return end
+    entry.activity = table.concat(names, ", ")
+    if #entry.activityIDs > 1 then entry.activityNames = names end
+    entry.levelColor = LevelColor(entry.level)
+    entry.kind = entry.members > 1 and "team" or "player"
+    entry.isFull = full or nil
+    entry.isFivePlayerDungeon = fivePlayerDungeon or nil
+    if entry.kind == "team" then
+        if hasDungeon and not hasOtherCategory then
+            entry.lineup = Model.GetLineup(entry)
+        end
+        entry.art, entry.artFallback = representativeArt or fallbackArt, fallbackArt
+        if not entry.art and hasDungeon and not hasOtherCategory and #entry.activityIDs > 1 then
+            entry.art = "groupfinder-background-dungeons"
+        end
+        if not entry.lineup and entry.id then entry.roleCounts = API.GetRoleCounts(entry.id) end
+    end
+    return entry
+end
+
+local function SameRow(old, fresh)
+    if not old or not fresh then return old == fresh end
+    if old.name ~= fresh.name or old.activity ~= fresh.activity or old.level ~= fresh.level
+        or old.levelColor ~= fresh.levelColor
+        or old.class ~= fresh.class or old.specName ~= fresh.specName or old.style ~= fresh.style or old.comment ~= fresh.comment
+        or old.commentMarkup ~= fresh.commentMarkup
+        or old.members ~= fresh.members or old.isFull ~= fresh.isFull or old.friendly ~= fresh.friendly
+        or old.isFivePlayerDungeon ~= fresh.isFivePlayerDungeon
+        or old.art ~= fresh.art or old.artFallback ~= fresh.artFallback
+        or old.hasFriend ~= fresh.hasFriend or old.hasGuildMate ~= fresh.hasGuildMate
+        or #old.activityIDs ~= #fresh.activityIDs then return false end
+    for index, id in ipairs(old.activityIDs) do
+        if fresh.activityIDs[index] ~= id then return false end
+    end
+    local oldRoles, newRoles = old.roles or old.roleCounts, fresh.roles or fresh.roleCounts
+    if oldRoles ~= newRoles and (not oldRoles or not newRoles or oldRoles.tank ~= newRoles.tank
+        or oldRoles.healer ~= newRoles.healer or oldRoles.damage ~= newRoles.damage) then
+        return false
+    end
+    if (old.lineup == nil) ~= (fresh.lineup == nil) then return false end
+    local oldRoster, newRoster = old.roster, fresh.roster
+    if oldRoster == newRoster then return true end
+    if not oldRoster or not newRoster or #oldRoster ~= #newRoster then return false end
+    for index = 1, #oldRoster do
+        local left, right = oldRoster[index], newRoster[index]
+        if left ~= right and (not left or not right or left.name ~= right.name or left.level ~= right.level
+            or left.specName ~= right.specName or left.class ~= right.class or left.role ~= right.role
+            or left.isLeader ~= right.isLeader) then return false end
+    end
+    return true
+end
+
+local function UpdateCatalog()
+    state.categories = API.GetCategories()
+    availableCategories = {}
+    for _, category in ipairs(state.categories) do availableCategories[category.id] = true end
+    for id in pairs(snapshots) do
+        if not availableCategories[id] then snapshots[id] = nil end
+    end
+    if not availableCategories[state.categoryID] then
+        local first = state.categories[1]
+        state.categoryID = first and first.id
+        Model.SetActivity(state.selected)
+    end
+end
+
+local function UpdateActivities()
+    local list, offered = {}, {}
+    local ownIDs = {}
+    if state.own then
+        for _, id in ipairs(state.own.activityIDs) do ownIDs[id] = true end
+    end
+    local player = API.GetPlayer()
+    state.player = player
+    for _, id in ipairs(API.GetActivityIDs(state.categoryID)) do
+        local activity = Activity(id)
+        if activity and not offered[id] and (state.showAll or ownIDs[id] or not player.level
+            or ((not activity.low or player.level >= activity.low) and (not activity.high or player.level <= activity.high)))
+        then
+            list[#list + 1] = activity
+            offered[id] = true
+        end
+    end
+    for id in pairs(state.selected) do
+        if not offered[id] then state.selected[id] = nil end
+    end
+    state.activities, state.offered = list, offered
+end
+
+local function UpdateDungeonCards()
+    if Finder.Dungeons and state.showDungeons then
+        state.dungeons = Finder.Dungeons:GetCards(state.categories, state.showAll, Activity, state.categoryID)
+    end
+end
+
+local function RequestedActivities()
+    return next(state.selected) and state.selected or state.offered
+end
+
+local function CoversActivities(known, requested)
+    if not known then return true end
+    if not next(requested) then return false end
+    for id in pairs(requested) do
+        if not known[id] then return false end
+    end
+    return true
+end
+
+local function Status()
+    if restricted or unreadableBatch then return "restricted" end
+    if state.categoryID and state.categoryID == pendingCategory then return "loading" end
+    if state.categoryID and state.categoryID == readyCategory then
+        return CoversActivities(coverage, RequestedActivities()) and "ready" or "idle"
+    end
+    if state.categoryID and state.categoryID == deferredCategory then return "idle" end
+    if state.categoryID and state.categoryID == failedCategory then return "failed" end
+    return "idle"
+end
+
+local function TrimSnapshots(now)
+    for id, snapshot in pairs(snapshots) do
+        if now >= snapshot.expires then snapshots[id] = nil end
+    end
+end
+
+local function FindSnapshot()
+    local id = state.categoryID
+    local snapshot = snapshots[id]
+    if not snapshot then return end
+    if GetTime() >= snapshot.expires then snapshots[id] = nil; return end
+    local requested = RequestedActivities()
+    if CoversActivities(snapshot.coverage, requested) then return snapshot, requested end
+end
+
+local function MakeReadOnly(cache, list)
+    for index, row in ipairs(list) do
+        local display = cache.displayRows[row.id]
+        if not display then
+            display = {}
+            for key, value in pairs(row) do display[key] = value end
+            display.id, display.canWhisper, display.canInvite = nil, false, false
+            display.commentMarkup = nil
+            display.levelColor = LevelColor(row.level)
+            cache.displayRows[row.id] = display
+        end
+        list[index] = display
+    end
+end
+
+local function ReleasePublisher()
+    if not state.publishing then return end
+    state.publishing, state.publishDraft = nil, nil
+    API.CloseNativePublisher()
+end
+
+local function MarkCompactPublisherUnavailable(draft)
+    API.CloseNativePublisher()
+    draft.unavailable = true
+end
+
+local function Render()
+    state.searchStatus = Status()
+    if publishSearchCategory and publishSearchCategory == state.categoryID
+        and state.searchStatus ~= "ready" and state.searchStatus ~= "restricted"
+    then
+        state.searchStatus = "loading"
+    end
+    state.searchDeferred = state.searchStatus == "idle" and state.categoryID ~= nil and state.categoryID == deferredCategory
+    local cache, selection
+    if state.searchDeferred or state.searchStatus == "loading" then cache, selection = FindSnapshot() end
+    if cache and state.searchStatus == "loading" and not next(cache.rows) then cache = nil end
+    state.waitingForSearch = state.searchStatus == "loading"
+        or (state.searchDeferred and not cache and WatchSearchWait()) or false
+    state.resultsCached = cache ~= nil
+    state.statusText = statusText
+    state.searchEnabled = state.browseSupported and not restricted and not YUI.API.Security.InCombatLockdown()
+    local filters = YUI.IsForever and state.resultFilters
+    local composition = YUI.IsForever and state.categoryID == DUNGEON_CATEGORY_ID
+    local sort = YUI.IsForever and state.playerSort
+    local team, solo = filters and filters.team, filters and filters.player
+    local teamCount = team and team.hideFull and 1 or 0
+    local playerCount = solo and (solo.minLevel or solo.maxLevel) and 1 or 0
+    if solo and solo.tank then playerCount = playerCount + 1 end
+    if solo and solo.healer then playerCount = playerCount + 1 end
+    if composition then
+        if team.differentClass then teamCount = teamCount + 1 end
+        if team.differentArmor then teamCount = teamCount + 1 end
+        if team.tank then teamCount = teamCount + 1 end
+        if team.healer then teamCount = teamCount + 1 end
+        if solo.differentClass then playerCount = playerCount + 1 end
+        if solo.differentArmor then playerCount = playerCount + 1 end
+    end
+    state.canFilterComposition, state.teamFilterCount, state.playerFilterCount = composition, teamCount, playerCount
+    local limitedTeams, limitedPlayers
+    if cache then
+        state.searchStatus = "ready"
+        state.teams, state.players, limitedTeams, limitedPlayers = Model.Filter(cache.rows, cache.ids, selection, state.style, state.query,
+            filters, composition, state.player, sort)
+        MakeReadOnly(cache, state.teams)
+        MakeReadOnly(cache, state.players)
+    else
+        local subset = state.searchStatus == "ready" and rowIDs or {}
+        state.teams, state.players, limitedTeams, limitedPlayers = Model.Filter(rows, subset, RequestedActivities(), state.style, state.query,
+            filters, composition, state.player, sort)
+    end
+    state.queryMayMissNotes = (state.scope ~= "player" and limitedTeams) or (state.scope ~= "team" and limitedPlayers)
+    state.hasLocalFilters = next(state.selected) ~= nil or state.style ~= nil or state.query:find("%S") ~= nil
+        or (state.scope ~= "player" and teamCount > 0) or (state.scope ~= "team" and playerCount > 0)
+    state.coverageMissing = state.searchStatus == "idle" and readyCategory ~= nil
+        and readyCategory == state.categoryID
+    Finder.View:Render(state)
+    if YUI.IsForever then
+        local view = Finder.View
+        local slot = state.own and state.canPublish and not state.publishing and view:GetOwnRemoveSlot()
+        view:SetOwnRemoveAvailable(API.LayoutOwnListingRemove(slot, state.skin == "dark", DisplayChanged))
+    end
+    local draft = state.publishDraft
+    if state.publishing and not (draft and draft.unavailable) then
+        local view = Finder.View
+        local slots = draft and view:GetPublisherSlots()
+        if API.LayoutNativePublisher(view:GetPublisherHost(), slots) == false and draft then
+            MarkCompactPublisherUnavailable(draft)
+            view:Render(state)
+        end
+    end
+end
+
+local function CheckRestrictions()
+    local current = API.IsRestricted()
+    if current ~= restricted then
+        restricted = current
+        CancelPublishSearch()
+        ClearResults()
+        snapshots, deferredCategory = {}, nil
+        state.own = nil
+        statusText = nil
+        if restricted then
+            ReleasePublisher()
+            state.canPublish = false
+            state.publishBlock = "restricted"
+            levelColors, effectiveLevel = {}, nil
+        end
+        ownDirty, catalogDirty = true, true
+    end
+    return restricted
+end
+
+local function UpdatePublishAccess(inCombat)
+    local grouped, canPublish, block = API.GetPublishFlags()
+    state.inGroup = grouped
+    state.canPublish = not restricted and not inCombat and canPublish
+    state.publishBlock = restricted and "restricted" or inCombat and "combat" or block
+end
+
+local function SetRowActions(row)
+    row.canWhisper = actionable and row.name ~= nil
+    row.canInvite = canInvite and row.canWhisper and row.members == 1 or false
+end
+
+local function RebuildBatch()
+    local ids, reason = API.GetResultIDs()
+    if not ids then
+        local previous = readyCategory
+        ClearResults()
+        if reason == "restricted" then
+            snapshots = {}
+            unreadableBatch = true
+            state.own = nil
+        else
+            failedCategory = previous
+        end
+        return
+    end
+    -- Keep native batch order even when an ID has no readable row.
+    local unsafe, categoryMismatch = false, false
+    for _, id in ipairs(ids) do
+        if not batchIDs[id] then
+            batchIDs[id] = true
+            rowIDs[#rowIDs + 1] = id
+            local raw, reason = API.GetResult(id, true)
+            local row = raw and BuildRow(raw, readyCategory)
+            if row then
+                SetRowActions(row)
+                rows[id] = row
+            elseif raw then
+                categoryMismatch = true
+            elseif reason == "gone" then
+                state.withdrawnIDs[id] = true
+            elseif reason == "restricted" then
+                unsafe = true
+            end
+        end
+    end
+    local empty = not next(rows)
+    if unsafe and empty then
+        ClearResults()
+        snapshots = {}
+        unreadableBatch = true
+        state.own = nil
+    elseif categoryMismatch and empty then
+        local previous = readyCategory
+        ClearResults()
+        failedCategory = previous
+    else
+        state.partialResults = unsafe
+        if unsafe then
+            snapshots = {}
+        elseif localBatch and availableCategories[readyCategory] then
+            local now = GetTime()
+            TrimSnapshots(now)
+            snapshots[readyCategory] = { coverage = coverage, rows = rows, ids = rowIDs,
+                expires = now + CACHE_TTL, displayRows = {} }
+        end
+    end
+end
+
+local function Update()
+    if not Finder.open then return end
+    earlyOutcome, terminalBeforeRefresh = nil, nil
+    local wasRestricted = restricted
+    CheckRestrictions()
+    local needsRender = renderQueued or catalogDirty or ownDirty or batchDirty or levelRangeDirty
+        or dungeonProgressDirty or wasRestricted ~= restricted
+    local actionsChanged
+    if catalogDirty then
+        UpdateCatalog()
+        state.browseSupported = API.CanBrowse() and state.categoryID ~= nil
+    end
+    if not restricted and (levelColorsDirty or ownDirty or batchDirty or next(rosterUpdates)) then
+        if RefreshLevelColors() then needsRender = true end
+    end
+    if ownDirty then
+        local _, _, canGroupInvite = API.GetGroupFlags()
+        local inCombat = YUI.API.Security.InCombatLockdown()
+        local canAct = not restricted and not inCombat
+        local canSendInvite = canAct and YUI.IsForever and canGroupInvite
+        actionsChanged = actionable ~= canAct or canInvite ~= canSendInvite
+        actionable, canInvite = canAct, canSendInvite
+        UpdatePublishAccess(inCombat)
+        local active = not restricted and API.GetOwn()
+        state.own = active and BuildRow(active) or nil
+    end
+    local draft = state.publishDraft
+    if state.publishing and (not state.canPublish or (not (draft and draft.unavailable) and not API.IsNativePublisherVisible())
+        or draft and (draft.editing ~= (state.own ~= nil) or draft.canChooseRoles == state.inGroup))
+    then
+        ReleasePublisher()
+        needsRender = true
+    end
+    if catalogDirty or ownDirty or levelRangeDirty then UpdateActivities() end
+    if catalogDirty or levelRangeDirty or dungeonProgressDirty then UpdateDungeonCards() end
+    if not restricted and readyCategory then
+        if batchDirty then
+            RebuildBatch()
+        else
+            local snapshot = snapshots[readyCategory]
+            local withdrawnIDs = state.withdrawnIDs
+            for id in pairs(rosterUpdates) do
+                local entry, reason = API.GetResult(id, true)
+                local fresh = entry and BuildRow(entry, readyCategory)
+                if not SameRow(rows[id], fresh) then
+                    if fresh then SetRowActions(fresh) end
+                    rows[id] = fresh
+                    if snapshot and snapshot.rows == rows then snapshot.displayRows[id] = nil end
+                    needsRender = true
+                end
+                local withdrawn = reason == "gone" and true or nil
+                if withdrawnIDs[id] ~= withdrawn then
+                    withdrawnIDs[id] = withdrawn
+                    needsRender = true
+                end
+                if reason == "restricted" then
+                    snapshots = {}
+                    if not state.partialResults then needsRender = true end
+                    state.partialResults = true
+                end
+            end
+        end
+    end
+    if actionsChanged and not batchDirty then
+        for _, row in pairs(rows) do SetRowActions(row) end
+    end
+    for id in pairs(rosterUpdates) do rosterUpdates[id] = nil end
+    catalogDirty, ownDirty, batchDirty, renderQueued, levelColorsDirty = false, false, false, false, false
+    levelRangeDirty, dungeonProgressDirty = false, false
+    if needsRender then Render() end
+end
+
+local function RunRefresh()
+    refreshTimer = nil
+    Update()
+    if publishSearchCategory then SearchAfterPublish() end
+end
+
+local function Queue()
+    if Finder.open and not refreshTimer then refreshTimer = C_Timer.NewTimer(0, RunRefresh) end
+end
+
+WatchSearchWait = function()
+    if pendingCategory then return true end
+    local delay = SearchAvailableAt() - GetTime()
+    if delay <= 0 then return false end
+    if not searchTimer then
+        searchTimer = C_Timer.NewTimer(delay, function()
+            searchTimer = nil
+            renderQueued = true
+            Queue()
+        end)
+    end
+    return true
+end
+
+local function CancelRefresh()
+    if refreshTimer then
+        refreshTimer:Cancel()
+        refreshTimer = nil
+    end
+end
+
+local function SearchFinished(event)
+    CancelSearchTimeout()
+    if event == "LFG_LIST_SEARCH_RESULTS_RECEIVED" and not overlappingSearch then
+        readyCategory, failedCategory = pendingCategory, nil
+        if coverage and not next(coverage) then renderQueued = true
+        else batchDirty = true end
+    else
+        failedCategory, readyCategory = pendingCategory, nil
+        renderQueued = true
+    end
+    pendingCategory = nil
+    if not overlappingSearch or event == "timeout" then
+        requestUntil, overlappingSearch = nil, nil
+    end
+end
+
+local function StartBatch(id, activities, now, fromClick)
+    overlappingSearch = pendingCategory ~= nil or (requestUntil and now < requestUntil)
+        or (not fromClick and terminalBeforeRefresh)
+    ClearResults()
+    pendingCategory = id
+    lastSearchAt, requestUntil = now, now + SEARCH_TIMEOUT
+    localBatch = fromClick
+    if deferredCategory == id then deferredCategory = nil end
+    if activities and #activities > 0 then
+        coverage = {}
+        for _, activity in ipairs(activities) do coverage[activity] = true end
+    end
+    statusText = nil
+    renderQueued = true
+end
+
+local function SearchTimedOut()
+    searchTimer = nil
+    if not Finder.open or not pendingCategory then return end
+    SearchFinished("timeout")
+    if failedCategory == state.categoryID then statusText = Finder.L.searchTimeout end
+    Queue()
+end
+
+local function WatchSearch()
+    if pendingCategory and not searchTimer then searchTimer = C_Timer.NewTimer(SEARCH_TIMEOUT, SearchTimedOut) end
+end
+
+local function TrackUnobservedSearch(now)
+    overlappingSearch = requestUntil and now < requestUntil
+    lastSearchAt, requestUntil = now, now + SEARCH_TIMEOUT
+end
+
+local function NativeSearch(id, activities, coverageUnreadable)
+    if dispatchingSearch then return end
+    local now = GetTime()
+    local wasRestricted = restricted
+    if CheckRestrictions() then
+        TrackUnobservedSearch(now)
+        if not wasRestricted then
+            Render()
+            Queue()
+        end
+        return
+    end
+    if not id then
+        TrackUnobservedSearch(now)
+        ClearResults()
+        deferredCategory, statusText = state.categoryID, nil
+        Render()
+        Queue()
+        return
+    end
+    local receivedBeforeHook = earlyOutcome
+    StartBatch(id, activities, now)
+    if coverageUnreadable then coverage = {} end
+    if receivedBeforeHook then SearchFinished(receivedBeforeHook) end
+    WatchSearch()
+    Queue()
+end
+
+local function OnSearchEvent(event, id)
+    local terminal = event == "LFG_LIST_SEARCH_RESULTS_RECEIVED" or event == "LFG_LIST_SEARCH_FAILED"
+    local previous = restricted
+    if CheckRestrictions() then
+        if terminal and not overlappingSearch then requestUntil = nil end
+        if not previous then Update() end
+        return
+    end
+    if terminal then
+        if pendingCategory then
+            SearchFinished(event)
+            terminalBeforeRefresh = true
+        elseif requestUntil and GetTime() < requestUntil then
+            -- A search abandoned on close or lockdown can still complete after reopening.
+            if not overlappingSearch then
+                requestUntil = nil
+                if deferredCategory then
+                    CancelSearchTimeout()
+                    renderQueued = true
+                end
+            end
+            terminalBeforeRefresh = true
+        elseif event == "LFG_LIST_SEARCH_FAILED" then
+            -- Native validation can fail before the secure post-hook runs in the same turn.
+            earlyOutcome = event
+        elseif not previous then
+            return
+        end
+    elseif event == "LFG_LIST_SEARCH_RESULT_UPDATED" and readyCategory
+        and not YUI.API.Security.IsSecretValue(id) and type(id) == "number" and batchIDs[id]
+    then
+        rosterUpdates[id] = true
+    elseif not previous then
+        return
+    end
+    Queue()
+end
+
+local function OnSearchBlocked(_, addon, operation)
+    if not pendingCategory or YUI.API.Security.IsSecretValue(addon) or YUI.API.Security.IsSecretValue(operation)
+        or addon ~= ADDON_NAME or type(operation) ~= "string"
+    then
+        return
+    end
+    if operation ~= "C_LFGList.Search" and operation ~= "C_LFGList.Search()" then return end
+    SearchFinished("blocked")
+    if failedCategory == state.categoryID then statusText = Finder.L.searchUnavailable end
+    Queue()
+end
+
+local function GroupChanged(event, createdNew)
+    local draft = state.publishDraft
+    if YUI.IsForever and event == "LFG_LIST_ACTIVE_ENTRY_UPDATE" and draft and not draft.editing
+        and not draft.unavailable and draft.category == state.categoryID
+        and not YUI.API.Security.IsSecretValue(createdNew) and createdNew == true
+    then
+        publishSearchCategory = state.categoryID
+    end
+    ownDirty = true
+    Queue()
+end
+
+local function ProgressChanged()
+    if not YUI.IsForever or not state.showDungeons then return end
+    if Finder.Dungeons and Finder.Dungeons.InvalidateProgress then Finder.Dungeons:InvalidateProgress() end
+    dungeonProgressDirty = true
+    Queue()
+end
+
+local function CatalogChanged()
+    activityCache = {}
+    catalogDirty = true
+    Queue()
+end
+
+local function LevelChanged()
+    levelColorsDirty, ownDirty = true, true
+    CatalogChanged()
+end
+
+function DisplayChanged()
+    renderQueued = true
+    Queue()
+end
+
+local function StatusChanged()
+    local previous = restricted
+    CheckRestrictions()
+    if previous ~= restricted then
+        CancelRefresh()
+        Update()
+    else
+        ownDirty = true
+        Queue()
+    end
+end
+
+local function ObserveWhileOpen()
+    if Finder.open then return true end
+    -- Keep only timing for the actual call. The adapter skips argument and result reads.
+    TrackUnobservedSearch(GetTime())
+    return false
+end
+
+function Finder:ObserveNativeSearch()
+    if not self.observing then self.observing = API.ObserveSearch(NativeSearch, ObserveWhileOpen) end
+end
+
+local function Subscribe()
+    for _, event in ipairs({ "LFG_LIST_SEARCH_RESULTS_RECEIVED", "LFG_LIST_SEARCH_FAILED", "LFG_LIST_SEARCH_RESULT_UPDATED" }) do
+        Event:On(event, OnSearchEvent, Finder)
+    end
+    Event:On("ADDON_ACTION_BLOCKED", OnSearchBlocked, Finder)
+    Event:On("ADDON_ACTION_FORBIDDEN", OnSearchBlocked, Finder)
+    for _, event in ipairs({ "GROUP_ROSTER_UPDATE", "PARTY_LEADER_CHANGED", "PLAYER_ROLES_ASSIGNED", "LFG_LIST_ACTIVE_ENTRY_UPDATE",
+        "LFG_LIST_CENSORED_ACTIVE_ENTRY_UPDATE", "LFG_LIST_REVEALED_CENSORED_ACTIVE_ENTRY", "LFG_LIST_ROLE_UPDATE" }) do
+        Event:On(event, GroupChanged, Finder)
+    end
+    for _, event in ipairs({ "QUEST_TURNED_IN", "LFG_COMPLETION_REWARD", "CRITERIA_UPDATE" }) do
+        Event:On(event, ProgressChanged, Finder)
+    end
+    Event:On("LFG_LIST_AVAILABILITY_UPDATE", CatalogChanged, Finder)
+    Event:On("PLAYER_LEVEL_UP", LevelChanged, Finder)
+    Event:On("UNIT_LEVEL", LevelChanged, Finder, { unit = "player" })
+    if YUI.IsForever then
+        local function RefreshOwnPortrait() Finder.View:RefreshOwnPortrait() end
+        Event:On("UNIT_MODEL_CHANGED", RefreshOwnPortrait, Finder, { unit = "player" })
+        Event:On("PLAYER_EQUIPMENT_CHANGED", RefreshOwnPortrait, Finder)
+        Event:On("PORTRAITS_UPDATED", function() Finder.View:RefreshOwnPortrait(true) end, Finder)
+    end
+    Event:On("UI_SCALE_CHANGED", DisplayChanged, Finder)
+    Event:On("DISPLAY_SIZE_CHANGED", DisplayChanged, Finder)
+    Event:On("PLAYER_ENTERING_WORLD", function()
+        StatusChanged()
+        if YUI.IsForever then Finder.View:RefreshOwnPortrait() end
+    end, Finder)
+    for _, event in ipairs({ "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
+        "ENCOUNTER_START", "ENCOUNTER_END", "CHAT_MSG_RESTRICTED", "PVP_MATCH_ACTIVE", "PVP_MATCH_COMPLETE" }) do
+        Event:On(event, StatusChanged, Finder)
+    end
+end
+
+local function BuildStyles()
+    local enum = Enum and Enum.LFGEntryGeneralPlaystyle or {}
+    local styles = {}
+    for _, item in ipairs({ {"FunSerious", "styleSerious"}, {"FunRelaxed", "styleRelaxed"}, {"Learning", "styleLearning"}, {"Expert", "styleExpert"} }) do
+        local id = enum[item[1]]
+        if id then styles[#styles + 1] = { id = id, name = Finder.L[item[2]], tone = item[1] } end
+    end
+    return styles
+end
+
+function Finder:Open()
+    if not self.enabled or self.open then return end
+    self.open = true
+    statusText = nil
+    state.browseSupported = API.CanBrowse()
+    state.playerLevelCap = YUI.IsForever and API.GetPlayerLevelCap() or nil
+    state.showDungeons = true
+    state.styles = BuildStyles()
+    state.dungeons = {}
+    state.skin = self:GetSkin()
+    state.displayOptions = self:GetDisplayOptions()
+    if Finder.Dungeons and Finder.Dungeons.InvalidateProgress then Finder.Dungeons:InvalidateProgress() end
+    self:ObserveNativeSearch()
+    self.View:Show()
+    Subscribe()
+    catalogDirty, ownDirty = true, true
+    Update()
+    local db = YUI.DB
+    local global = YUI.IsForever and db and db.GetGlobal and db:GetGlobal(PRODUCT_ID)
+    if type(global) == "table" and global.groupFinderBetaNoticeSeen ~= true and self.View:ShowBetaNotice() then
+        global.groupFinderBetaNoticeSeen = true
+    end
+    return true
+end
+
+function Finder:Close(forgetSnapshots)
+    if forgetSnapshots then snapshots = {} end
+    if not self.open then return end
+    self.open = nil
+    ReleasePublisher()
+    if YUI.IsForever then API.LayoutOwnListingRemove() end
+    Event:OffOwner(self)
+    CancelRefresh()
+    CancelPublishSearch()
+    ClearResults()
+    deferredCategory, statusText = nil, nil
+    activityCache = {}
+    levelColors, effectiveLevel, levelColorsDirty = {}, nil, false
+    state.own, state.teams, state.players, state.dungeons = nil, {}, {}, {}
+    state.queryMayMissNotes = nil
+    renderQueued = false
+    levelRangeDirty, dungeonProgressDirty = false, false
+    state.statusText, state.searchDeferred, state.resultsCached, state.waitingForSearch = nil, false, false, false
+    self.View:Hide()
+end
+
+local function ChangeCategory(id)
+    if state.categoryID == id then return end
+    CancelPublishSearch()
+    if not pendingCategory then CancelSearchTimeout() end
+    local changedRaidCards = YUI.IsForever and (state.categoryID == RAID_CATEGORY_ID or id == RAID_CATEGORY_ID)
+    state.categoryID = id
+    statusText, deferredCategory = nil, nil
+    Model.SetActivity(state.selected)
+    UpdateActivities()
+    if changedRaidCards then UpdateDungeonCards() end
+    return true
+end
+
+function Finder:SetCategory(id)
+    if ChangeCategory(id) then Render() end
+end
+
+function Finder:SetActivity(id, single)
+    if not self.open or YUI.API.Security.IsSecretValue(id) or (id ~= nil and (type(id) ~= "number" or id % 1 ~= 0)) then return end
+    if single and id then
+        local info = Activity(id)
+        if info and info.category then self:SetCategory(info.category) end
+    end
+    if id and not state.offered[id] then return end
+    Model.SetActivity(state.selected, id, single)
+    Render()
+end
+
+function Finder:SetScope(scope)
+    if scope == state.scope then return end
+    state.scope = scope
+    Render()
+end
+
+function Finder:SetStyle(style)
+    if style == state.style then return end
+    state.style = style
+    Render()
+end
+
+function Finder:ToggleResultFilter(scope, key, condition)
+    if not self.open or not YUI.IsForever then return end
+    local secret = YUI.API.Security.IsSecretValue
+    if secret(scope) or secret(key) or secret(condition) then return end
+    if scope ~= "team" and scope ~= "player" then return end
+    if state.scope ~= "all" and scope ~= state.scope then return end
+    local filters = state.resultFilters[scope]
+    local updated = {
+        hideFull = filters.hideFull, differentClass = filters.differentClass,
+        differentArmor = filters.differentArmor, tank = filters.tank, healer = filters.healer,
+        minLevel = filters.minLevel, maxLevel = filters.maxLevel,
+    }
+    if key == "clear" then
+        updated = {}
+    elseif key == "hideFull" and scope == "team" then
+        updated.hideFull = not filters.hideFull or nil
+    elseif scope == "player" and (key == "tank" or key == "healer") and condition == nil then
+        updated[key] = not filters[key] or nil
+    elseif state.canFilterComposition then
+        if key == "differentClass" or key == "differentArmor" then
+            updated[key] = not filters[key] or nil
+        elseif scope == "team" and (key == "tank" or key == "healer")
+            and (condition == "present" or condition == "absent")
+        then
+            updated[key] = filters[key] ~= condition and condition or nil
+        else
+            return
+        end
+    else
+        return
+    end
+    local previous = state.resultFilters
+    state.resultFilters = { team = previous.team, player = previous.player }
+    state.resultFilters[scope] = updated
+    Render()
+end
+
+function Finder:SetPlayerLevelRange(lowText, highText)
+    if not self.open or not YUI.IsForever or state.scope == "team" then return false end
+    local cap = state.playerLevelCap
+    local function Parse(text)
+        if YUI.API.Security.IsSecretValue(text) or type(text) ~= "string" or not text:match("^%d+$") then return end
+        return math.min(cap, math.max(1, tonumber(text)))
+    end
+    local low, high = Parse(lowText), Parse(highText)
+    if low and high and low > high then low, high = high, low end
+    local previous = state.resultFilters
+    local player = previous.player
+    if player.minLevel == low and player.maxLevel == high then return false end
+    state.resultFilters = { team = previous.team, player = {
+        differentClass = player.differentClass, differentArmor = player.differentArmor,
+        tank = player.tank, healer = player.healer, minLevel = low, maxLevel = high,
+    } }
+    Render()
+    return true
+end
+
+function Finder:SetPlayerSort(sort)
+    if not self.open or not YUI.IsForever or state.scope ~= "player" or state.playerSort == sort then return end
+    if sort ~= "native" and sort ~= "levelDesc" and sort ~= "levelAsc" then return end
+    state.playerSort = sort
+    Render()
+end
+
+function Finder:SetQuery(text)
+    if text == state.query then return end
+    state.query = text
+    renderQueued = true
+    Queue()
+end
+
+function Finder:SetAllLevels(value)
+    if value == state.showAll then return end
+    state.showAll = value
+    levelRangeDirty = true
+    Queue()
+end
+
+function Finder:GetSkin()
+    local profile = YUI.DB and YUI.DB:GetProfile(PRODUCT_ID)
+    return profile and profile.groupFinderSkin == "dark" and "dark" or "native"
+end
+
+function Finder:SetSkin(skin)
+    if skin ~= "native" and skin ~= "dark" then return end
+    local profile = YUI.DB and YUI.DB:GetProfile(PRODUCT_ID)
+    if profile and profile.groupFinderSkin ~= skin then profile.groupFinderSkin = skin end
+    if state.skin == skin then return end
+    state.skin = skin
+    if self.open then Render() end
+end
+
+local function NormalizeDisplayOption(key, value)
+    if YUI.API.Security.IsSecretValue(value) then value = nil end
+    if key == "portrait" then
+        return (value == "2d" or value == "off") and value or "3d"
+    elseif key == "smoothScroll" then
+        return value ~= false
+    end
+    local minimum, maximum, default
+    if key == "scrollStep" then
+        minimum, maximum, default = 20, 140, 100
+    elseif key == "portraitSize" then
+        minimum, maximum, default = 80, 160, 120
+    elseif key == "portraitY" then
+        minimum, maximum, default = -20, 20, 7
+    end
+    if not default then return end
+    if type(value) ~= "number" or value ~= value then return default end
+    return math.max(minimum, math.min(maximum, math.floor(value + .5)))
+end
+
+function Finder:GetDisplayOptions()
+    local profile = YUI.DB and YUI.DB:GetProfile(PRODUCT_ID)
+    local saved = profile and type(profile.groupFinderDisplay) == "table" and profile.groupFinderDisplay or {}
+    return {
+        portrait = NormalizeDisplayOption("portrait", saved.portrait),
+        portraitSize = NormalizeDisplayOption("portraitSize", saved.portraitSize),
+        portraitY = NormalizeDisplayOption("portraitY", saved.portraitY),
+        smoothScroll = NormalizeDisplayOption("smoothScroll", saved.smoothScroll),
+        scrollStep = NormalizeDisplayOption("scrollStep", saved.scrollStep),
+    }
+end
+
+function Finder:SetDisplayOption(key, value)
+    local profile = YUI.DB and YUI.DB:GetProfile(PRODUCT_ID)
+    value = NormalizeDisplayOption(key, value)
+    if not profile or value == nil then return end
+    if type(profile.groupFinderDisplay) ~= "table" then profile.groupFinderDisplay = {} end
+    if profile.groupFinderDisplay[key] == value then return end
+    profile.groupFinderDisplay[key] = value
+    if self.open then
+        state.displayOptions = self:GetDisplayOptions()
+        if key == "portrait" then
+            self.View:Render(state)
+        elseif key == "portraitSize" or key == "portraitY" then
+            self.View:SetPortraitFraming()
+        else
+            self.View:SetScrollOptions(state.displayOptions)
+        end
+    end
+end
+
+local DEFAULT_WHISPER_TEMPLATE = "{level} {class} "
+
+function Finder:IsWhisperTemplateEnabled()
+    local profile = YUI.DB and YUI.DB:GetProfile(PRODUCT_ID)
+    local enabled = profile and profile.groupFinderWhisperEnabled
+    return YUI.API.Security.IsSecretValue(enabled) or enabled ~= false
+end
+
+function Finder:SetWhisperTemplateEnabled(enabled)
+    if YUI.API.Security.IsSecretValue(enabled) or type(enabled) ~= "boolean" then return end
+    local profile = YUI.DB and YUI.DB:GetProfile(PRODUCT_ID)
+    if profile then profile.groupFinderWhisperEnabled = enabled end
+end
+
+function Finder:GetWhisperTemplate()
+    local profile = YUI.DB and YUI.DB:GetProfile(PRODUCT_ID)
+    local template = profile and profile.groupFinderWhisperTemplate
+    if not YUI.API.Security.IsSecretValue(template) and type(template) == "string" then return template end
+    return DEFAULT_WHISPER_TEMPLATE
+end
+
+function Finder:SetWhisperTemplate(template)
+    if YUI.API.Security.IsSecretValue(template) or (template ~= nil and type(template) ~= "string") then return end
+    local profile = YUI.DB and YUI.DB:GetProfile(PRODUCT_ID)
+    if profile then profile.groupFinderWhisperTemplate = template end
+end
+
+function Finder:DismissDungeons()
+    state.showDungeons = false
+    Render()
+end
+
+function SubmitSearch(id, activity, afterPublish)
+    if not Finder.open or not availableCategories[id] then return end
+    if CheckRestrictions() then Render(); return end
+    if dispatchingSearch or not state.browseSupported then return end
+    if YUI.API.Security.InCombatLockdown() then
+        statusText = Finder.L.searchUnavailable
+        Render()
+        return
+    end
+    local categoryChanged = ChangeCategory(id)
+    if not categoryChanged and (catalogDirty or ownDirty or levelRangeDirty) then UpdateActivities() end
+    if activity and state.offered[activity] then Model.SetActivity(state.selected, activity, true) end
+    local now = GetTime()
+    TrimSnapshots(now)
+    if pendingCategory or now < SearchAvailableAt() then
+        if id == pendingCategory and not categoryChanged then return end
+        deferredCategory = id ~= pendingCategory and id or nil
+        Render()
+        return
+    end
+    local hasSelection = next(state.selected) ~= nil
+    local activities = {}
+    for _, activity in ipairs(state.activities) do
+        if not hasSelection or state.selected[activity.id] then activities[#activities + 1] = activity.id end
+    end
+    local sentActivities = #activities > 0 and activities or nil
+    CancelPublishSearch()
+    StartBatch(id, sentActivities, now, true)
+    dispatchingSearch = true
+    local search = afterPublish and API.SearchAfterPublish or API.SearchFromClick
+    local accepted = search(id, sentActivities)
+    dispatchingSearch = nil
+    if not accepted and pendingCategory == id then
+        SearchFinished("dispatch-failed")
+        statusText = Finder.L.searchUnavailable
+    end
+    WatchSearch()
+    if categoryChanged then
+        CancelRefresh()
+        Update()
+    else
+        Queue()
+    end
+end
+
+function SearchAfterPublish()
+    local id = publishSearchCategory
+    if not id then return end
+    local status = Status()
+    if not Finder.open or not state.own or id ~= state.categoryID or not state.browseSupported
+        or status == "ready" or status == "restricted" or YUI.API.Security.InCombatLockdown()
+    then
+        CancelPublishSearch()
+        if Finder.open and status ~= "ready" then Render() end
+        return
+    end
+    -- Wait for Blizzard's search to finish and share the manual refresh interval.
+    if pendingCategory or searchTimer then return end
+    local now = GetTime()
+    local wait = SearchAvailableAt() - now
+    if wait > 0 then
+        searchTimer = C_Timer.NewTimer(wait, function()
+            searchTimer = nil
+            Queue()
+        end)
+        return
+    end
+    SubmitSearch(id, nil, true)
+end
+
+function Finder:Search()
+    SubmitSearch(state.categoryID)
+end
+
+function Finder:SelectCategoryAndSearch(id)
+    if self.open and not YUI.API.Security.IsSecretValue(id) then SubmitSearch(id) end
+end
+
+function Finder:ToggleDungeonActivity(id)
+    if not self.open or YUI.API.Security.IsSecretValue(id) or type(id) ~= "number" or id % 1 ~= 0 then return end
+    local activity = Activity(id)
+    if not activity or not availableCategories[activity.category] then return end
+    if activity.category == state.categoryID then self:SetActivity(id)
+    else SubmitSearch(activity.category, id) end
+end
+
+function Finder:ClosePublisher()
+    if not self.open or not state.publishing then return end
+    ReleasePublisher()
+    Render()
+end
+
+function Finder:FocusPublisherComment()
+    if state.publishDraft then API.FocusNativePublisherComment() end
+end
+
+local function OpenFullPublisher()
+    local docked, opened = API.OpenNativePublisher(Finder.View:GetPublisherHost(), DisplayChanged)
+    if docked then return end
+    state.publishing = nil
+    opened = opened or API.OpenNativeListing()
+    statusText = Finder.L[opened and "nativeListingHint" or "nativeUnavailable"]
+    Render()
+end
+
+function Finder:UseFullPublisher()
+    local draft = state.publishDraft
+    if not draft or CheckRestrictions() or YUI.API.Security.InCombatLockdown() then return end
+    state.publishDraft = nil
+    Render()
+    if draft.unavailable then OpenFullPublisher() end
+end
+
+local publisherRoles = { "tank", "healer", "damage" }
+
+local function PublisherPreferences(create)
+    local db = YUI.DB and YUI.DB:GetAceDB(PRODUCT_ID)
+    local char = db and db.char
+    if not char then return end
+    if type(char.groupFinderPublisher) ~= "table" then
+        if not create then return end
+        char.groupFinderPublisher = {}
+    end
+    return char.groupFinderPublisher
+end
+
+local function DefaultPublisherStyle(preferences)
+    local default
+    for _, style in ipairs(state.styles) do
+        if preferences and style.id == preferences.style then return style.id end
+        if style.tone == "FunSerious" then default = style.id end
+    end
+    return default
+end
+
+local function BuildPublisherDraft(inGroup)
+    if not YUI.IsForever then return end
+    local own = state.own
+    local first = own and Activity(own.activityIDs[1])
+    local category = first and first.category or not own and state.categoryID
+    if not category then return end
+
+    local preferences = PublisherPreferences()
+    local draft = {
+        category = category, activities = {}, selected = {}, roles = {},
+        style = own and own.style or not own and DefaultPublisherStyle(preferences) or nil,
+        editing = own ~= nil, canChooseRoles = not inGroup,
+    }
+    local catalog = {}
+    for _, id in ipairs(API.GetActivityIDs(category)) do
+        local entry = Activity(id)
+        if entry and entry.category == category and not catalog[id] then
+            catalog[id] = true
+            draft.activities[#draft.activities + 1] = entry
+        end
+    end
+    if #draft.activities == 0 then return end
+    if own then
+        for _, id in ipairs(own.activityIDs) do
+            if not catalog[id] then return end
+            draft.selected[id] = true
+        end
+    else
+        for id in pairs(state.selected) do
+            if catalog[id] then draft.selected[id] = true end
+        end
+    end
+    if draft.canChooseRoles then
+        local saved = not draft.editing and preferences and preferences.roles
+        local recommended = not draft.editing and type(saved) ~= "table" and API.GetSinglePublisherRole()
+        for _, role in ipairs(publisherRoles) do
+            if recommended then
+                draft.roles[role] = recommended == role
+            elseif type(saved) == "table" and type(saved[role]) == "boolean" then
+                draft.roles[role] = saved[role]
+            end
+        end
+    end
+    return draft
+end
+
+local function ApplyPublisherSelection(draft)
+    local synced = API.SyncNativePublisher(draft)
+    if not synced then MarkCompactPublisherUnavailable(draft) end
+    Render()
+    return synced and not draft.unavailable
+end
+
+function Finder:SetPublisherActivity(id)
+    local draft = state.publishDraft
+    if not draft or draft.unavailable or YUI.API.Security.IsSecretValue(id) then return end
+    for _, activity in ipairs(draft.activities) do
+        if activity.id == id then
+            Model.SetActivity(draft.selected, id)
+            ApplyPublisherSelection(draft)
+            return
+        end
+    end
+end
+
+function Finder:SetPublisherStyle(id)
+    local draft = state.publishDraft
+    if not draft or draft.unavailable or draft.editing or draft.hasStyle == false
+        or YUI.API.Security.IsSecretValue(id) or id == draft.style then return end
+    for _, style in ipairs(state.styles) do
+        if style.id == id then
+            draft.style = id
+            if ApplyPublisherSelection(draft) then
+                local preferences = PublisherPreferences(true)
+                if preferences then preferences.style = id end
+            end
+            return
+        end
+    end
+end
+
+function Finder:SetPublisherRole(role)
+    local draft = state.publishDraft
+    if not draft or draft.unavailable or not draft.canChooseRoles
+        or YUI.API.Security.IsSecretValue(role) or draft.roles[role] == nil then return end
+    draft.roles[role] = not draft.roles[role]
+    if ApplyPublisherSelection(draft) then
+        local preferences = PublisherPreferences(true)
+        if preferences then
+            preferences.roles = { tank = draft.roles.tank, healer = draft.roles.healer, damage = draft.roles.damage }
+        end
+    end
+end
+
+function Finder:Publish()
+    if not self.open or state.publishing then return end
+    if CheckRestrictions() then Render(); return end
+    UpdatePublishAccess(YUI.API.Security.InCombatLockdown())
+    if not state.canPublish then Render(); return end
+    local inGroup = state.inGroup
+    state.publishing, statusText = true, nil
+    if not YUI.IsForever then
+        Render()
+        OpenFullPublisher()
+        return
+    end
+    local draft = BuildPublisherDraft(inGroup) or {
+        category = state.categoryID, editing = state.own ~= nil, activities = {}, selected = {}, roles = {},
+        canChooseRoles = not inGroup, unavailable = true,
+    }
+    state.publishDraft = draft
+    Render()
+    if not draft.unavailable then
+        local view = self.View
+        local _, _, compact = API.OpenNativePublisher(view:GetPublisherHost(), DisplayChanged, draft, view:GetPublisherSlots())
+        if not compact then MarkCompactPublisherUnavailable(draft) end
+        Render()
+    end
+end
+
+local function ResultActionFailed(id, reason)
+    if reason == "changed" then
+        statusText = Finder.L.actionResultChanged
+        rosterUpdates[id], renderQueued = true, true
+        Queue()
+    else
+        statusText = Finder.L.actionUnavailable
+        Render()
+    end
+end
+
+local function BuildWhisperDraft()
+    if not Finder:IsWhisperTemplateEnabled() then return end
+    local player = API.GetPlayer()
+    local missing
+    local template = Finder:GetWhisperTemplate():gsub("[\r\n]+", " ")
+    local draft = template:gsub("{([%a]+)}", function(tag)
+        local value
+        if tag == "level" then
+            value = player.level
+        elseif tag == "class" then
+            value = player.className
+        else
+            return
+        end
+        if not value or value == "" then missing = true end
+        return value
+    end)
+    if not missing then return draft end
+end
+
+function Finder:Whisper(id, displayedName)
+    if not self.open or YUI.API.Security.IsSecretValue(id) then return end
+    if CheckRestrictions() then Render(); return end
+    local row = rows[id]
+    if Status() ~= "ready" or not row or not row.name then return end
+    if YUI.API.Security.IsSecretValue(displayedName) then return end
+    local draft = row.members > 1 and BuildWhisperDraft() or nil
+    local accepted, reason = API.Whisper(id, draft, displayedName or row.name)
+    if not accepted then ResultActionFailed(id, reason) end
+end
+
+function Finder:Invite(id, displayedName)
+    if not self.open or YUI.API.Security.IsSecretValue(id) then return end
+    if CheckRestrictions() then Render(); return end
+    local row = rows[id]
+    if Status() ~= "ready" or not row or not row.name then return end
+    if YUI.API.Security.IsSecretValue(displayedName) then return end
+    local accepted, reason = API.Invite(id, displayedName or row.name)
+    if not accepted then ResultActionFailed(id, reason) end
+end
+
+function Finder:ClearFilters()
+    state.query, state.style = "", nil
+    local filters = state.resultFilters
+    state.resultFilters = {
+        team = state.scope == "player" and filters.team or {},
+        player = state.scope == "team" and filters.player or {},
+    }
+    Model.SetActivity(state.selected)
+    Render()
+end

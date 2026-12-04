@@ -151,6 +151,9 @@ local function General(parent,options,c)
         button:RefreshTheme()
         return button
     end
+    local inventoryTooltip=Check(T("settings.show_inventory_tooltip"),function() return c.showInventoryTooltip~=false end,
+        function(v) c.showInventoryTooltip=v==true end)
+    inventoryTooltip.searchKey="settings.show_inventory_tooltip"
     Group(options,"settings.group.items",{
         {type="font",label=T("settings.item_font"),searchKey="settings.item_font",
             get=function() return c.itemFont=="default" and defaultFont or c.itemFont end,
@@ -163,6 +166,7 @@ local function General(parent,options,c)
         badges,
         Check(T("settings.tint_unusable_recipes"),function() return c.tintUnusableRecipes end,function(v) SetRecipeTint("tintUnusableRecipes",v) end),
         Check(T("settings.tint_known_recipes"),function() return c.tintKnownRecipes end,function(v) SetRecipeTint("tintKnownRecipes",v) end),
+        inventoryTooltip,
     })
     local autoOpenTrade=Check(T("settings.auto_open_trade"),function() return c.autoOpenTrade==true end,
         function(v) c.autoOpenTrade=v==true end)
@@ -210,6 +214,15 @@ local function BagLayout(parent,options,c)
         ShortSelect(T("settings.empty"),Options({"all","one"},"empty."),function() return c.emptyMode end,function(v) Set("emptyMode",v) end),
     }
     if forever then
+        local cleanup=Check(T("quest_cleanup.title"),function() return c.questCleanupEnabled end,
+            function(value) B:SetQuestCleanupEnabled(value) end)
+        cleanup.tooltip,cleanup.searchKey=T("settings.quest_cleanup_hint"),"quest_cleanup.title"
+        fields[#fields+1]=cleanup
+        local cleanupTooltip=Check(T("settings.show_quest_cleanup_tooltip"),function() return c.showQuestCleanupTooltip end,
+            function(value) c.showQuestCleanupTooltip=value==true end)
+        cleanupTooltip.tooltip=T("settings.show_quest_cleanup_tooltip_hint")
+        cleanupTooltip.searchKey="settings.show_quest_cleanup_tooltip"
+        fields[#fields+1]=cleanupTooltip
         local function RefreshCombinedLayout()
             local w=B.View.windows.player
             if B.active and w then
@@ -517,8 +530,10 @@ S:RegisterModule("YBags",133633,Render,{id=B.SETTINGS_ENTRY,product=B.PRODUCT_ID
 if S.Search then
     local function Catalog(route,keys) S.Search:RegisterCatalog(B.SETTINGS_ENTRY,"YBags",route,keys) end
     local bagKeys="settings.layout settings.auto_size settings.subnames settings.aggregate settings.show_recent_items settings.collect_recent_on_sort settings.empty settings.columns settings.slot_size action.clear_recent"
-    if forever then bagKeys=bagKeys.." settings.combined_sort_direction settings.combined_wrap_special_bags settings.combined_wrap_junk" end
-    Catalog(forever and "general" or "appearance","action.open settings.skin settings.icon_skin settings.opacity settings.item_font settings.item_text_scale badges.title settings.tint_known_recipes settings.tint_unusable_recipes settings.auto_open_trade")
+    if forever then
+        bagKeys=bagKeys.." quest_cleanup.title settings.show_quest_cleanup_tooltip settings.combined_sort_direction settings.combined_wrap_special_bags settings.combined_wrap_junk"
+    end
+    Catalog(forever and "general" or "appearance","action.open settings.skin settings.icon_skin settings.opacity settings.item_font settings.item_text_scale badges.title settings.tint_known_recipes settings.tint_unusable_recipes settings.show_inventory_tooltip settings.auto_open_trade")
     Catalog(forever and "layout" or "appearance",bagKeys)
     if forever then
         Catalog("personal","settings.bank_layout settings.bank_auto_size settings.bank_slot_size settings.bank_columns settings.bank_subnames settings.bank_empty")

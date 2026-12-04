@@ -9,6 +9,7 @@ local L, Components = YUI.Locale:Get("LootRoll"), YUI.Components
 local PRODUCT = YUI:GetAddonProductId(ADDON_NAME, "suite") or "suite"
 local KEY, MODULE, LAYOUT = "LootRoll", "component.lootroll", "yui.component.lootroll"
 local CLEAR_BOUNDARY_LIMIT = 16
+local INSTANCE_CONTEXT_LIMIT, DUNGEON_RETURN_LIMIT, BOSS_DUPLICATE_SECONDS = 64, 3600, 5
 local MIN_WIDTH, MAX_WIDTH = 280, 440
 local MIN_TEXT_SIZE, MAX_TEXT_SIZE = 10, 18
 local function DefaultFonts()
@@ -67,7 +68,143 @@ local function Config()
     return config
 end
 local function Store() return YUI.DB:GetGlobal(PRODUCT) end
-local function Save() Store().lootRollHistory = M.Snapshot(C.model, 200, GetTime(), GetServerTime(), API.ActiveRollSet()) end
+local function Save()
+    local calendar, entry = GetServerTime(), C.instanceEntry
+    if entry then C.instanceContexts[entry.contextKey].seenAt = calendar end
+    local snapshot = M.Snapshot(C.model, 200, GetTime(), calendar, API.ActiveRollSet(), entry)
+    snapshot.instanceContexts, snapshot.instanceEntry = C.instanceContexts, entry
+    Store().lootRollHistory = snapshot
+end
+local function InstanceContextKey(ownerGUID, id, difficulty)
+    return ("%s:%d:%d"):format(ownerGUID, id, difficulty)
+end
+local function NewInstanceGroup(entry)
+    return { key = entry.key, name = entry.name, entered = entry.entered, bosses = {} }
+end
+local function AssignInstanceGroup(entry, group)
+    if entry.group == group then return false end
+    local old = entry.group
+    -- 移动这一段进本记录，并保留上一趟已确认的击杀。
+    for id, kill in pairs(old.bosses) do
+        if kill.entryKey == entry.key then
+            group.bosses[id] = group.bosses[id] or kill
+            old.bosses[id] = nil
+        end
+    end
+    entry.group = group
+    C.instanceContexts[entry.contextKey].group = group
+    M.InvalidateHistory(C.model)
+    return true
+end
+local function RefreshInstanceLockout(entry)
+    local context = entry and C.instanceContexts[entry.contextKey]
+    if not context or context.kind ~= "raid" then return false end
+    local lockout, remaining = API.HistoryRaidLockout(context.name, context.id, context.difficulty)
+    if not lockout then return false end
+    local changed, previous = false, entry.previous
+    if previous and previous.lockout == lockout then
+        entry.sameLockout = true
+        changed = AssignInstanceGroup(entry, previous)
+    elseif entry.group.lockout and entry.group.lockout ~= lockout then
+        entry.previous, entry.sameLockout = nil, nil
+        changed = AssignInstanceGroup(entry, NewInstanceGroup(entry))
+    end
+    entry.group.lockout, entry.group.lockoutExpiresAt = lockout, GetServerTime() + remaining
+    return changed
+end
+local function RestoreInstanceTracking(snapshot)
+    snapshot = type(snapshot) == "table" and snapshot or {}
+    C.instanceContexts = type(snapshot.instanceContexts) == "table" and snapshot.instanceContexts or {}
+    C.savedInstanceEntry = snapshot.instanceEntry
+    local legacy = snapshot and snapshot.instanceVisit
+    if not C.savedInstanceEntry and type(legacy) == "table" and type(legacy.owner) == "string"
+        and type(legacy.id) == "number" and type(legacy.difficulty) == "number" then
+        local key = InstanceContextKey(legacy.owner, legacy.id, legacy.difficulty)
+        local entry = { contextKey = key, key = legacy.key, name = legacy.name, entered = legacy.entered, since = legacy.since }
+        entry.group = NewInstanceGroup(entry)
+        C.savedInstanceEntry = entry
+    end
+end
+local function InstanceContext(key, ownerGUID, name, id, difficulty, kind, calendar)
+    local context = C.instanceContexts[key]
+    if context then context.name = name; return context end
+    local count, oldestKey, oldest = 0, nil, calendar
+    for existingKey, existing in pairs(C.instanceContexts) do
+        count = count + 1
+        if not oldestKey or existing.seenAt < oldest then oldestKey, oldest = existingKey, existing.seenAt end
+    end
+    if count >= INSTANCE_CONTEXT_LIMIT then C.instanceContexts[oldestKey] = nil end
+    context = { owner = ownerGUID, name = name, id = id, difficulty = difficulty, kind = kind, seenAt = calendar }
+    C.instanceContexts[key] = context
+    return context
+end
+local function RefreshInstanceEntry(reloading)
+    local name, id, difficulty, kind = API.HistoryInstance()
+    local ownerGUID = name and API.HistoryOwner()
+    local key = ownerGUID and InstanceContextKey(ownerGUID, id, difficulty)
+    local current, calendar = C.instanceEntry, GetServerTime()
+    if current and current.contextKey ~= key then
+        local context = C.instanceContexts[current.contextKey]
+        context.seenAt = calendar
+        if context.kind == "raid" then C.pendingRaidEntry = current end
+        C.instanceEntry, current = nil, nil
+    end
+    if not key then return end
+    local context = InstanceContext(key, ownerGUID, name, id, difficulty, kind, calendar)
+    if not current and C.pendingRaidEntry and C.pendingRaidEntry.contextKey == key then C.pendingRaidEntry = nil end
+    local saved = C.savedInstanceEntry
+    if reloading and saved and saved.contextKey == key then
+        local clock = API.HistoryTime()
+        if not saved.since or clock and saved.since > clock then saved.since = clock end
+        if saved.previous and saved.previous.key == saved.group.key then saved.previous = saved.group end
+        C.instanceEntry, context.group = saved, saved.group
+    elseif not current then
+        local entry = { key = ("%s:%s:%s"):format(key, calendar, GetTime()), contextKey = key,
+            name = name, entered = calendar, since = API.HistoryTime() }
+        local previous = not context.reset and context.group or nil
+        local expired = kind == "party" and calendar - context.seenAt >= DUNGEON_RETURN_LIMIT
+            or kind == "raid" and previous and previous.lockoutExpiresAt and calendar >= previous.lockoutExpiresAt
+        entry.previous = previous
+        entry.group = not expired and previous or NewInstanceGroup(entry)
+        C.instanceEntry, context.group, context.reset = entry, entry.group, nil
+    else
+        if not current.since then current.since = API.HistoryTime() end
+        RefreshInstanceLockout(current)
+        return
+    end
+    context.seenAt = calendar
+    RefreshInstanceLockout(C.instanceEntry)
+    if kind == "raid" then API.RequestHistoryRaidInfo() end
+end
+local function ObserveInstanceReset(text)
+    local name = API.HistoryResetName(text)
+    local ownerGUID = name and API.HistoryOwner()
+    if not ownerGUID then return end
+    local affected
+    for key, context in pairs(C.instanceContexts) do
+        if context.owner == ownerGUID and context.kind == "party" and context.name == name then
+            if affected then return end
+            affected = key
+        end
+    end
+    if affected and (not C.instanceEntry or C.instanceEntry.contextKey ~= affected) then
+        C.instanceContexts[affected].reset = true
+    end
+end
+local function ObserveBossKill(id)
+    local entry = C.instanceEntry
+    if not id or not entry or C.instanceContexts[entry.contextKey].kind == "scenario" then return false end
+    local group, calendar = entry.group, GetServerTime()
+    local last = group.bosses[id]
+    if last and (last.entryKey == entry.key or calendar - last.at < BOSS_DUPLICATE_SECONDS) then return false end
+    local changed = false
+    if last and entry.previous == group and not entry.sameLockout then
+        changed = AssignInstanceGroup(entry, NewInstanceGroup(entry))
+        entry.previous = nil
+    end
+    if not entry.group.bosses[id] then entry.group.bosses[id] = { entryKey = entry.key, at = calendar } end
+    return changed
+end
 local function SaveClearBoundary(store, boundaries, player, boundary)
     boundaries[player] = boundary
     local others = {}
@@ -148,6 +285,10 @@ local function PreviewModel()
     }
     local pending = C.config.visibleItems + 2
     local seenAt = GetServerTime()
+    local visits = {
+        { key = "preview-1", name = L["preview.instance.older"], entered = seenAt - 600 },
+        { key = "preview-2", name = L["preview.instance.newer"], entered = seenAt - 300 },
+    }
     local classes = { "MAGE", "WARRIOR", "PRIEST", "HUNTER", "ROGUE" }
     local states = { 4, 0, 3, 5, 4 }
     local digits = {}
@@ -162,6 +303,10 @@ local function PreviewModel()
         details.classID = item.class
         details.type = details.type or L["preview." .. item.kind]
         details.slot = details.slot or _G[item.slot or ""] or ""
+        if index <= 3 then
+            details.type = L["preview.longType." .. index]
+            details.slot = index == 3 and "" or L["preview.longSlot." .. index]
+        end
         details.equip = item.slot and (item.kind == "armor" and "unusable" or "usable") or "none"
         details.bindType = details.bindType or item.bindType
         local players = {}
@@ -174,7 +319,9 @@ local function PreviewModel()
         end
         local record = { preview = true, serial = -index, rollID = -index, active = index <= pending,
             status = index <= pending and "pending" or index == pending + 1 and "settling" or "complete", selfState = index <= pending and 4 or 0,
-            firstSeenAt = seenAt - (pending + 2 - index) * 30, duration = 45, remaining = index == 1 and 6 or 34, details = details,
+            firstSeenAt = seenAt - (pending + 2 - index) * 30, duration = index == 2 and 180 or 45,
+            remaining = index == 1 and 6 or index == 2 and 125 or 34, details = details,
+            instanceVisit = visits[index <= pending - 2 and 1 or 2],
             data = { link = not finished and link or nil, name = finished and L["preview.output.item"] or details.name,
                 texture = details.texture or (YUI.API.Item and YUI.API.Item.GetIcon and YUI.API.Item.GetIcon(link)) or 134400,
                 quality = item.quality, quantity = item.quantity or 1, canNeed = true, canGreed = true, canTransmog = index == 1 },
@@ -307,6 +454,8 @@ local function Details(record)
             C.itemDetails[link] = details; C.itemDetailCount = (C.itemDetailCount or 0) + 1
         end
     end
+    local old = record.details
+    if not old or old.classID ~= details.classID or old.quality ~= details.quality then M.InvalidateHistory(C.model) end
     record.details = details
 end
 Render = function()
@@ -422,7 +571,7 @@ local function Start(id, milliseconds, resumed, defer)
     if remaining and (remaining > duration or remaining == 0 and not resumed) then remaining = nil end
     local historyNow = remaining and remaining > 0 and API.HistoryTime()
     local r = M.Start(C.model, id, data, GetTime(), GetServerTime(), duration, remaining, resumed,
-        historyNow and historyNow + remaining * 1000 or nil)
+        historyNow and historyNow + remaining * 1000 or nil, not resumed and C.instanceEntry or nil)
     r.groupSize = r.groupSize or API.GroupSize()
     Details(r)
     if not data or not data.name or not data.link then C.retries[r] = { count = 0, nextAt = GetTime() + 1 } end
@@ -511,7 +660,10 @@ Drop = function(encounter, key, hydrated, defer, raw)
     local record, changed
     if not (stamp and C.clearedBefore and drop.startTime <= C.clearedBefore)
         or M.KeepResultDuringClear(C.model, encounter, key, drop, now) then
-        record, changed = M.Drop(C.model, encounter, key, drop, source, now, GetServerTime(), hydrated, defer)
+        local visit = C.instanceEntry
+        -- 迟到的原生记录需要有本次进本之后的起始时间。
+        if hydrated or not (visit and visit.since and drop.startTime and drop.startTime >= visit.since) then visit = nil end
+        record, changed = M.Drop(C.model, encounter, key, drop, source, now, GetServerTime(), hydrated, defer, visit)
     end
     if not changed and not withdrew then return end
     if withdrew and not defer then M.Reconcile(C.model, now) end
@@ -574,7 +726,7 @@ function C:Choose(record, choice)
     QueueRender(); ScheduleClock()
     return callOK and accepted
 end
-local function EventBody(event, a, b, c)
+local function EventBody(event, a, b, c, d, e)
     if not C.active then return end
     C.events = C.events + 1
     if event == "START_LOOT_ROLL" then UpdateTakeover(true); Start(a, b)
@@ -607,16 +759,34 @@ local function EventBody(event, a, b, c)
     elseif event == "PLAYER_LOGOUT" then Save()
     elseif event == "PLAYER_ENTERING_WORLD" then
         local store = Store()
+        RefreshInstanceEntry(b == true)
+        C.savedInstanceEntry = nil
         if store.lootRollClearedBefore then UpdateClearedStamps(store, C.clearedHistory) end
         UpdateTakeover(true); RecoverActive(); QueueRender()
+    elseif event == "BOSS_KILL" or event == "ENCOUNTER_END" then
+        local entry = C.instanceEntry
+        local context = entry and C.instanceContexts[entry.contextKey]
+        local boss = context and API.HistoryBoss(context.id, a, event == "BOSS_KILL" and 1 or e)
+        if ObserveBossKill(boss) then QueueRender() end
+    elseif event == "CHAT_MSG_SYSTEM" then
+        ObserveInstanceReset(a)
+    elseif event == "UPDATE_INSTANCE_INFO" then
+        local changed = RefreshInstanceLockout(C.instanceEntry)
+        local pending = C.pendingRaidEntry
+        local context = pending and C.instanceContexts[pending.contextKey]
+        if context and context.owner == API.HistoryOwner() and RefreshInstanceLockout(pending) then
+            C.pendingRaidEntry, changed = nil, true
+        end
+        if changed then QueueRender() end
     elseif event == "INPUT_DEVICE_INTERFACE_TRANSITION" then
         if UpdateTakeover(false) then RecoverActive(); QueueRender() end
     end
 end
-local function OnEvent(event, a, b, c) RuntimeCall(EventBody, event, a, b, c) end
+local function OnEvent(event, a, b, c, d, e) RuntimeCall(EventBody, event, a, b, c, d, e) end
 local events = { "START_LOOT_ROLL", "CANCEL_LOOT_ROLL", "CANCEL_ALL_LOOT_ROLLS", "MAIN_SPEC_NEED_ROLL", "CONFIRM_LOOT_ROLL",
     "LOOT_HISTORY_UPDATE_DROP", "LOOT_HISTORY_UPDATE_ENCOUNTER", "LOOT_HISTORY_CLEAR_HISTORY", "GET_ITEM_INFO_RECEIVED",
-    "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED", "INPUT_DEVICE_INTERFACE_TRANSITION" }
+    "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED", "INPUT_DEVICE_INTERFACE_TRANSITION",
+    "BOSS_KILL", "ENCOUNTER_END", "CHAT_MSG_SYSTEM", "UPDATE_INSTANCE_INFO" }
 local function Toggle(enabled)
     YUI.Event:OffOwner(owner); C.listeners = 0
     CancelTimer("pending"); CancelTimer("clock")
@@ -624,6 +794,7 @@ local function Toggle(enabled)
     C.model.results = {}
     ClearOutput()
     if C.active then Save() end
+    C.instanceEntry, C.pendingRaidEntry = nil, nil
     C.active, C.nativeTakeover = false, false; API.Release()
     C.settingsPreview, C.editPreview = false, false
     if C.view then C.view:Hide() end
@@ -633,8 +804,13 @@ local function Toggle(enabled)
     EnsureView()
     local store = Store()
     UpdateClearedStamps(store, type(store.lootRollClearedStamps) == "table" and store.lootRollClearedStamps or nil)
-    if not C.restored then M.Restore(C.model, store.lootRollHistory, GetTime(), GetServerTime()); C.restored = true end
+    if not C.restored then
+        RestoreInstanceTracking(store.lootRollHistory)
+        M.Restore(C.model, store.lootRollHistory, GetTime(), GetServerTime(), C.savedInstanceEntry)
+        C.restored = true
+    end
     C.active = true
+    RefreshInstanceEntry()
     UpdateTakeover(true)
     if YUI.Layout and YUI.Layout.RefreshFrame then YUI.Layout:RefreshFrame(LAYOUT) end
     -- 先读原生历史，再批量恢复活动 ID，最后检查是否能唯一关联。
@@ -773,6 +949,7 @@ function Feature:GetOptions()
                     view:ApplyHistoryRowFonts()
                     view:RenderHistory()
                 end
+                if view and view.hoverKind == "summary" and view.popup:IsShown() then view:RenderPopup() end
                 return
             end
             if key == "visibleItems" then C.previewModel = nil end

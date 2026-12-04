@@ -219,11 +219,16 @@ end
 -- 喊话里的「缺法师1 术士1 治疗1」（有数量才用；职业带出来的职责不重复写）；没设数量 = nil（走老的「缺坦克、治疗」）
 function DC.NeedShout(set, g)
     if not (next(set.class) or next(set.role)) then return nil end
-    local it = {}
-    for _, c in ipairs(DC.CLS_ORDER) do local k = g.class[c]; if k and k > 0 then it[#it + 1] = DC.ClsShout(c) .. k end end
+    local it, cl, kk, sum, by = {}, {}, {}, 0, {}
+    for _, c in ipairs(DC.CLS_ORDER) do local k = g.class[c]; if k and k > 0 then cl[#cl + 1] = DC.ClsShout(c); kk[#cl] = k; sum = sum + k; by[mainRole(c) or 0] = true end end
+    -- 12-04 用户截图（4=1 还喊「缺FS1 SS1 DPS」）「bug了」：空位比还缺的职业少 → 「缺FS/SS1」（哪个来都行）；
+    --   只缺一个职业也不超过空位；还缺的职业本来就只能打输出（法 / 术 / 猎 / 贼）就不再跟一个「DPS」
+    local open = math.max(0, DC.GroupMax() - DC.PartyCount())
+    if #cl > 1 and open > 0 and sum > open then it[1] = table.concat(cl, "/") .. open
+    else for i, n in ipairs(cl) do it[i] = n .. (open > 0 and math.min(kk[i], open) or kk[i]) end end
     for _, R in ipairs(ROLES3) do
         local v = g.role[R]
-        if v == true and not g.derived[R] then it[#it + 1] = DC.RoleShout(R) elseif type(v) == "number" and v > 0 then it[#it + 1] = DC.RoleShout(R) .. v end
+        if v == true and not g.derived[R] and not by[R] then it[#it + 1] = DC.RoleShout(R) elseif type(v) == "number" and v > 0 then it[#it + 1] = DC.RoleShout(R) .. v end
     end
     return #it > 0 and (CL("缺", "LF ") .. table.concat(it, " ")) or CL("缺人", "LF more")
 end
@@ -240,7 +245,11 @@ function DC.AddClsNeed(c, d)
     local s = DC.NeedSet()
     local cl = {}
     for k, v in pairs(s.class) do cl[k] = v end
-    cl[c] = math.max(0, math.min(5, (cl[c] or 0) + d))
+    -- 12-04 用户截图（法师角上 1，喊话里却没有 FS）「这里有FS，为啥不算下面」：角上数字改成「还缺几个」（= 设定 − 队里已有，和喊话一致），
+    --   点一下按还缺的 ±1：左键 = 再多要一个；右键 = 少要一个，还缺 0 时再点 = 不设
+    local have, cur = 0, cl[c] or 0
+    for _, m in ipairs(DC.PartyList()) do if m.cls == c then have = have + 1 end end
+    cl[c] = d > 0 and math.min(DC.GroupMax(), math.max(cur, have) + 1) or cur > have and cur - 1 or 0
     DC.DB().rec.cls = nil   -- 老的「要 / 不要」换成数量后不再用
     return DC.SetNeeds(nil, { class = cl, role = s.role })
 end

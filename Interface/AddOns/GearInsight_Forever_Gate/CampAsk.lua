@@ -55,7 +55,7 @@ local function buildPop()
     return f
 end
 
--- 弹窗本体（内核 Camp.lua 的 CP.Offer 判断过要弹、记了「问过」才调这里）
+-- 弹窗本体（内核 Camp.lua 的 CP.Offer 判断过要弹才调这里；返回 true = 真弹出来了，内核才记「问过」）
 function CP.Show(who)
     if not CP.click and ns.QuietToday and ns.QuietToday() then   -- GI-371 今天不弹（经验页点「附近 XX 的帐篷」= 玩家自己点的照弹）
         -- GI-409：原来一声不吭 → 本次登录说一次为什么没弹

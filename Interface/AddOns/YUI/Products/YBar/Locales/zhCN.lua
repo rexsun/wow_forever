@@ -811,6 +811,9 @@ YUI.Locale:Register("YBar", "zhCN", {
     ["meetingstone.provider.lychee_group"] = "荔枝组队",
     ["meetingstone.action.open_lychee_group"] = "打开荔枝组队",
     ["meetingstone.action.open_group_finder"] = "打开队伍查找器",
+    ["meetingstone.action.open_yui_group_finder"] = "打开寻求组队+（%s）",
+    ["meetingstone.action.open_blizzard_group_finder"] = "打开寻找组队（%s暴雪%s）",
+    ["meetingstone.tooltip.click_action"] = "%s：%s",
     ["meetingstone.action.report_party_keystones"] = "通报队伍钥石",
     ["meetingstone.unknown_dungeon"] = "未知副本",
 

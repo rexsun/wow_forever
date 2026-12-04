@@ -11,16 +11,21 @@ local QUEUE_ITEM_X, QUEUE_VOTE_INSET, ITEM_NAME_SIZE = ROW_HEIGHT + 5, 106, 14
 local VOTE_BUTTON_WIDTH, VOTE_BUTTON_GAP = 24, 12
 local QUEUE_ITEM_INSET = QUEUE_ITEM_X + QUEUE_VOTE_INSET
 local MAX_VISIBLE, ROW_POOL_SIZE = 12, 24
-local HISTORY_PAGE_SIZE, HISTORY_WIDTH = 10, 592
-local HISTORY_ROW_HEIGHT, HISTORY_RESULT_WIDTH, HISTORY_DATE_WIDTH = 44, 212, 116
-local HISTORY_TABLE_TOP = 70
-local HISTORY_HEIGHT = HISTORY_TABLE_TOP + 42 + HISTORY_PAGE_SIZE * HISTORY_ROW_HEIGHT
+local HISTORY_PAGE_SIZE, HISTORY_WIDTH = 10, 520
+local HISTORY_ROW_HEIGHT, HISTORY_RESULT_LIMIT = 44, 5
+local HISTORY_TABLE_TOP, HISTORY_ROW_PAD, HISTORY_GROUP_GAP = 70, 8, 10
+local HISTORY_LIST_WIDTH, HISTORY_LIST_HEIGHT = HISTORY_WIDTH - 38, 2 + HISTORY_PAGE_SIZE * HISTORY_ROW_HEIGHT
+local HISTORY_RESULTS_X = 214
+local ROLL_PICK_WIDTH, ROLL_PICK_GAP, ROLL_NAME_GAP = 40, 4, 8
+local ROLL_SCORE_MIN_WIDTH, ROLL_SCORE_MAX_WIDTH, ROLL_NAME_MIN_SCALE = 24, 42, 0.9
+local HISTORY_HEIGHT = HISTORY_TABLE_TOP + 40 + HISTORY_LIST_HEIGHT
+local QUEUE_TIMER_GAP = 5
 local POPUP_MIN_WIDTH, POPUP_MAX_WIDTH, ROSTER_ROW_HEIGHT = 232, 376, 21
-local SUMMARY_MAX_WIDTH, SUMMARY_RESULT_WIDTH = 448, 212
+local SUMMARY_MAX_WIDTH, SUMMARY_ITEM_MIN_WIDTH, SUMMARY_ITEM_MAX_WIDTH = 468, 84, 116
 local SUMMARY_FOOTER_HEIGHT, SUMMARY_HINT_LINE_HEIGHT, SUMMARY_SECTION_HEIGHT = 24, 16, 18
-local RESULT_ICON_SIZE, SUMMARY_GAP = 32, 10
+local RESULT_ICON_SIZE, SUMMARY_GAP = 32, 6
 local RESULT_ITEM_X = 8 + RESULT_ICON_SIZE + 6
-local ROSTER_ICON_SIZE, ROSTER_ICON_GAP, ROSTER_SCORE_WIDTH = 14, 4, 24
+local ROSTER_ICON_SIZE, ROSTER_ICON_GAP, ROSTER_SCORE_WIDTH = 14, 4, 32
 local COMPLETION_SECONDS = 10
 local URGENCY_SECONDS, PULSE_SECONDS = 8, 3
 local URGENCY_TINT, PULSE_TINT = 0.60, 0.20
@@ -36,6 +41,13 @@ local rollStates = Enum and Enum.EncounterLootDropRollState
 if rollStates and rollStates.Disenchant then stateKeys[rollStates.Disenchant] = "disenchant" end
 local choiceColors = { need = "color.text.rewardHeading", greed = "color.state.success",
     transmog = "color.state.success", disenchant = "color.state.success" }
+GUI:RegisterTokenProvider("LootRoll", function(tokens)
+    tokens["color.lootRoll.score.dim"] = GUI:CreateSolidPaint(0x8E / 255, 0x97 / 255, 0xA5 / 255, 1)
+    tokens["color.lootRoll.score.low"] = GUI:CreateSolidPaint(0xBA / 255, 0xC4 / 255, 0xD0 / 255, 1)
+    tokens["color.lootRoll.score.middle"] = GUI:CreateSolidPaint(0xE3 / 255, 0xE9 / 255, 0xF1 / 255, 1)
+    tokens["color.lootRoll.score.high"] = GUI:CreateSolidPaint(0x91 / 255, 0xC8 / 255, 0xFF / 255, 1)
+    tokens["color.lootRoll.score.top"] = GUI:CreateSolidPaint(0xFF / 255, 0xD0 / 255, 0x75 / 255, 1)
+end)
 function V.ChoicePresentation(state)
     local choice = (state == 0 or state == 1) and "need" or stateKeys[state]
     return choice, choiceColors[choice]
@@ -62,7 +74,7 @@ end
 local function NaturalWidth(region)
     return math.ceil((region.GetUnboundedStringWidth or region.GetStringWidth)(region)) + 2
 end
-local function FitQueueName(text, name, width)
+local function FitSingleLine(text, name, width, minimumScale)
     local nameChanged = text:GetText() ~= name
     if not nameChanged and text:GetWidth() == width and not text.lootFontChanged then return end
     text.lootFontChanged = nil
@@ -70,16 +82,18 @@ local function FitQueueName(text, name, width)
     text:SetWidth(width)
     local currentScale = text:GetTextScale()
     local fullWidth = text:GetUnboundedStringWidth() / currentScale
-    local scale = math.min(1, (width - 2) / math.max(1, fullWidth))
-    if scale ~= currentScale then text:SetTextScale(scale) end
+    text.lootNaturalWidth = math.ceil(fullWidth) + 2
     local scaleStep = 1 / (text.lootFontSize or ITEM_NAME_SIZE)
-    while scale > scaleStep and text:IsTruncated() do
-        scale = math.max(scaleStep, scale - scaleStep)
+    local floor = math.max(minimumScale or 0, scaleStep)
+    local scale = math.min(1, math.max(floor, (width - 2) / math.max(1, fullWidth)))
+    if scale ~= currentScale then text:SetTextScale(scale) end
+    while scale > floor and text:IsTruncated() do
+        scale = math.max(floor, scale - scaleStep)
         text:SetTextScale(scale)
     end
 end
-local function FitMetadata(row, timerSpace)
-    row.meta:SetWidth(math.max(1, math.min(NaturalWidth(row.meta), row.metaMaxWidth - timerSpace)))
+local function FitResultMetadata(row)
+    row.meta:SetWidth(math.max(1, math.min(NaturalWidth(row.meta), row.metaMaxWidth)))
 end
 local function TextHeight(region, minimum)
     region:SetHeight(0)
@@ -94,29 +108,62 @@ local function FlowText(region, value, top, gap)
     region:Show()
     return top + TextHeight(region) + (gap or 2)
 end
-local function ResultLayout(row)
-    if row.stamp then
-        local first = math.max(TextHeight(row.name, 18), TextHeight(row.stamp, 18), TextHeight(row.score, 18))
-        local second = math.max(TextHeight(row.meta, 16), TextHeight(row.source, 16), TextHeight(row.leader, 16))
-        local resultX = -16 - HISTORY_DATE_WIDTH
-        row.item:SetHeight(first + second)
-        row.meta:ClearAllPoints(); row.meta:SetPoint("TOPLEFT", 0, -first)
-        row.score:ClearAllPoints(); row.score:SetPoint("TOPRIGHT", resultX, -5)
-        row.leader:ClearAllPoints(); row.leader:SetPoint("TOPRIGHT", resultX, -5 - first)
-        row.stamp:ClearAllPoints(); row.stamp:SetPoint("TOPRIGHT", -8, -5)
-        row.source:ClearAllPoints(); row.source:SetPoint("TOPRIGHT", -8, -5 - first)
-        row:SetHeight(first + second + 10)
-        return
+local function RollScoreColor(score)
+    if not score then return "color.text.secondary" end
+    if score >= 90 then return "color.lootRoll.score.top" end
+    if score >= 70 then return "color.lootRoll.score.high" end
+    if score >= 40 then return "color.lootRoll.score.middle" end
+    if score >= 11 then return "color.lootRoll.score.low" end
+    return "color.lootRoll.score.dim"
+end
+local function FitRosterName(entry, width)
+    local region = entry.name
+    local name, mark = entry.playerLabel or "", entry.winnerMark or ""
+    if entry.fittedLabel == name and entry.fittedMark == mark and region:GetWidth() == width and not region.lootFontChanged then return end
+    entry.fittedLabel, entry.fittedMark = name, mark
+    FitSingleLine(region, name .. mark, width, ROLL_NAME_MIN_SCALE)
+    if mark == "" or not region:IsTruncated() then return end
+
+    -- 保持绿勾随名字显示，只截短昵称，在 UTF-8 字符边界留下省略号。
+    local ends = {}
+    for nextByte in name:gmatch("[^\128-\191][\128-\191]*()") do ends[#ends + 1] = nextByte - 1 end
+    local first, last = 1, #ends
+    local fitted = "…" .. mark
+    while first <= last do
+        local middle = math.floor((first + last) / 2)
+        local candidate = name:sub(1, ends[middle]) .. "…" .. mark
+        Text(region, candidate)
+        if region:IsTruncated() then last = middle - 1
+        else fitted, first = candidate, middle + 1 end
     end
-    local top = 8
-    local nameHeight, metaHeight = TextHeight(row.name, 20), TextHeight(row.meta, 18)
-    local scoreHeight, leaderHeight = TextHeight(row.score, 18), TextHeight(row.leader, 18)
-    row.item:SetHeight(nameHeight + metaHeight)
-    row.meta:ClearAllPoints(); row.meta:SetPoint("TOPLEFT", 0, -nameHeight)
-    row.icon:ClearAllPoints(); row.icon:SetPoint("TOPLEFT", 8, -top)
-    row.score:ClearAllPoints(); row.score:SetPoint("TOPRIGHT", -8, -top)
-    row.leader:ClearAllPoints(); row.leader:SetPoint("TOPRIGHT", -8, -top - scoreHeight)
-    row:SetHeight(top + math.max(32, nameHeight + metaHeight, scoreHeight + leaderHeight) + 6)
+    Text(region, fitted)
+end
+local function LayoutResultRoster(row, x, width)
+    local nameWidth = math.max(3, width - x - row.rosterNameX - HISTORY_ROW_PAD)
+    local moved = row.rosterX ~= x or row.rosterLineHeight ~= row.lineHeight
+    for index, entry in ipairs(row.roster) do
+        if moved then
+            entry.pick:ClearAllPoints()
+            entry.pick:SetPoint("TOPLEFT", x, -HISTORY_ROW_PAD - (index - 1) * row.lineHeight)
+        end
+        if entry.name:GetWidth() ~= nameWidth then FitRosterName(entry, nameWidth) end
+    end
+    row.rosterX, row.rosterLineHeight = x, row.lineHeight
+end
+local function CreateResultRoster(row, x, width)
+    row.roster, row.lineHeight = {}, 15
+    row.scoreWidth = ROLL_SCORE_MAX_WIDTH
+    row.rosterNameX = ROLL_PICK_WIDTH + ROLL_PICK_GAP + row.scoreWidth + ROLL_NAME_GAP
+    for index = 1, HISTORY_RESULT_LIMIT do
+        local entry = { pick = Font(row, 12, true), score = Font(row, 13, true), name = Font(row, 13, true) }
+        entry.pick:SetHeight(row.lineHeight); entry.pick:SetWidth(ROLL_PICK_WIDTH); entry.pick:SetJustifyH("RIGHT")
+        entry.score:SetHeight(row.lineHeight); entry.score:SetWidth(row.scoreWidth); entry.score:SetJustifyH("RIGHT")
+        entry.score:SetPoint("TOPLEFT", entry.pick, "TOPRIGHT", ROLL_PICK_GAP, 0)
+        entry.name:SetHeight(row.lineHeight); entry.name:SetJustifyH("LEFT")
+        entry.name:SetPoint("TOPLEFT", entry.score, "TOPRIGHT", ROLL_NAME_GAP, 0)
+        row.roster[index] = entry
+    end
+    LayoutResultRoster(row, x, width)
 end
 local function BindMotion(view, row)
     row.motionSpec = { owner = view, target = row, key = "loot-row-motion", from = 0, to = 1, easing = "out" }
@@ -166,12 +213,43 @@ local function SetUrgency(row, amount)
     color.r, color.g, color.b = red * amount, green * amount, blue * amount
     row.background:SetGradient("HORIZONTAL", color, row.backgroundEnd)
 end
-local TIMER_TEXT_WIDTH = 52
 local function TimerText(remaining)
     local seconds = math.ceil(remaining)
     if seconds == 0 then return "—" end
     if seconds >= 60 then return ("%d:%02d"):format(math.floor(seconds / 60), seconds % 60) end
     return seconds .. "s"
+end
+function V:FitQueueMetadata(row, record, meta)
+    local font = row.meta
+    local timer = row.timerText
+    local duration = record.duration
+    if duration ~= row.timerDuration or not row.timerWidth then
+        local format = TimerText(duration):gsub("%d", "0")
+        local width = self.timerWidths[format]
+        if not width then
+            width = timer:GetUnboundedStringWidthForText("—")
+            for digit = 0, 9 do
+                local number = tostring(digit)
+                local sample = format:gsub("0", number)
+                width = math.max(width, timer:GetUnboundedStringWidthForText(sample))
+                if #format > 3 then
+                    width = math.max(width, timer:GetUnboundedStringWidthForText(number .. number .. "s"))
+                end
+            end
+            width = math.ceil(width) + 4
+            self.timerWidths[format] = width
+        end
+        row.timerDuration, row.timerWidth = duration, width
+        timer:SetWidth(width)
+    end
+    if row.metaWidthLimit == row.metaMaxWidth and row.metaTimerWidth == row.timerWidth
+        and font:GetText() == meta and not font.lootFontChanged then return end
+    row.metaWidthLimit, row.metaTimerWidth = row.metaMaxWidth, row.timerWidth
+    font:SetTextScale(1)
+    font.lootFontChanged = true
+    local natural = math.ceil(font:GetUnboundedStringWidthForText(meta)) + 2
+    local available = row.metaMaxWidth - row.timerWidth - QUEUE_TIMER_GAP
+    FitSingleLine(font, meta, math.max(1, math.min(natural, available)))
 end
 local function CloseItemTooltip(row)
     if GameTooltip and (GameTooltip:IsOwned(row.icon) or GameTooltip:IsOwned(row.item)) then GameTooltip:Hide() end
@@ -252,6 +330,14 @@ local function Result(record, compact)
     return L[key]:format(Label(p.state), p.roll or "—", own), name, p
 end
 V.Result = Result
+local function HistoryPick(state, closed, size)
+    local choice, color = V.ChoicePresentation(state)
+    if not choice or choice == "waiting" then
+        return L[closed and "choice.unconfirmed" or "choice.waiting"]
+    end
+    return choice == "disenchant" and Label(state)
+        or ("|A:lootroll-toast-icon-%s-up:%d:%d|a"):format(choice, size, size), color
+end
 function V.New(controller, placement)
     local self = { controller = controller, rows = {}, rowPool = {}, rowByRecord = {}, desired = {}, exitingCount = 0,
         summaryRows = {}, historyRows = {}, people = {}, page = 1, offset = 0, builds = 1, writes = 0,
@@ -306,6 +392,7 @@ function V.New(controller, placement)
     Text(self.popupSummarySettled, L["status.complete"]); self.popupSummarySettled:Hide()
     self.rosterNameMeasure, self.rosterPickMeasure = Font(popup, 14), Font(popup, 13, true)
     self.rosterNameMeasure:Hide(); self.rosterPickMeasure:Hide()
+    self.rollScoreMeasure = Font(popup, 13, true); self.rollScoreMeasure:Hide()
     self.rosterText = { self.popupAction, self.popupTitle, self.popupInfo }
     for _, region in ipairs(self.rosterText) do
         region:SetJustifyH("LEFT"); region:SetJustifyV("TOP")
@@ -379,25 +466,28 @@ function V.New(controller, placement)
         row.binding:SetTextColor(GUI:GetColor("color.text.secondary"))
         row.binding:Hide()
         local itemX = RESULT_ITEM_X
-        local resultWidth = stripe and HISTORY_RESULT_WIDTH or SUMMARY_RESULT_WIDTH
-        row.metaMaxWidth = stripe and (width - itemX - 24 - HISTORY_RESULT_WIDTH - HISTORY_DATE_WIDTH)
-            or result and (width - itemX - 16 - resultWidth) or controller.config.width - QUEUE_ITEM_INSET
+        row.metaMaxWidth = stripe and (HISTORY_RESULTS_X - itemX - HISTORY_ROW_PAD)
+            or result and SUMMARY_ITEM_MAX_WIDTH or controller.config.width - QUEUE_ITEM_INSET
         row.item = GUI:CreateButtonFrame(row, { width = row.metaMaxWidth, height = result and 38 or 30, clicks = "LeftButtonUp" })
-        if stripe then row.item:SetPoint("TOPLEFT", itemX, -5)
+        if stripe then row.item:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 6, 0)
         elseif result then row.item:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 6, 0)
         else row.item:SetPoint("LEFT", row, "LEFT", QUEUE_ITEM_X, 0) end
         row.name = Font(row.item, stripe and V.DEFAULT_HISTORY_FONT_SIZE or ITEM_NAME_SIZE)
         row.meta = Font(row.item, 12)
-        row.timerText = Font(row.item, 12); row.timerText:SetWidth(TIMER_TEXT_WIDTH); row.timerText:SetJustifyH("LEFT")
-        row.timerText:SetPoint("LEFT", row.meta, "RIGHT", 5, 0)
-        row.timerText:SetTextColor(GUI:GetColor("color.text.secondary"))
+        if not result then
+            row.timerText = Font(row.item, 12); row.timerText:SetJustifyH("LEFT")
+            row.timerText:SetPoint("LEFT", row.meta, "RIGHT", QUEUE_TIMER_GAP, 0)
+            row.timerText:SetTextColor(GUI:GetColor("color.text.secondary"))
+        end
         row.name:SetPoint("TOPLEFT", 0, 0); row.name:SetWidth(row.metaMaxWidth); row.name:SetHeight(result and 20 or 16); row.name:SetJustifyH("LEFT")
         row.meta:SetPoint("BOTTOMLEFT", 0, 0); row.meta:SetWidth(row.metaMaxWidth); row.meta:SetHeight(result and 18 or 14); row.meta:SetJustifyH("LEFT")
         if result then
-            row.score, row.leader = Font(row, 13, true), Font(row, 13, true)
-            row.score:SetWidth(resultWidth); row.score:SetJustifyH("RIGHT")
-            row.leader:SetWidth(resultWidth); row.leader:SetJustifyH("RIGHT")
-            row.timerText:Hide()
+            if not stripe then
+                row.icon:ClearAllPoints(); row.icon:SetPoint("TOPLEFT", HISTORY_ROW_PAD, -HISTORY_ROW_PAD)
+                row.status = Font(row, 13, true)
+                row.status:SetSize(SUMMARY_ITEM_MAX_WIDTH, 15); row.status:SetJustifyH("LEFT")
+                CreateResultRoster(row, itemX + row.metaMaxWidth + SUMMARY_GAP, width)
+            end
             -- 摘要没有二级交互，只有整个历史行可以悬停名单。
             row.icon:EnableMouse(false); row.item:EnableMouse(false)
         else
@@ -646,6 +736,7 @@ function V:ApplyQueueAppearance()
         self.queueCountPath = ResolveFont(config.countFont, DAMAGE_TEXT_FONT or STANDARD_TEXT_FONT or GUI:GetFont("font.family.body"))
     end
     local path, countPath = self.queueFontPath, self.queueCountPath
+    if textChanged then self.timerWidths = {} end
     for _, row in ipairs(self.rowPool) do
         if textChanged then
             row.name:SetFont(path, size, "OUTLINE")
@@ -654,7 +745,9 @@ function V:ApplyQueueAppearance()
             row.name:SetHeight(size + 2)
             row.meta:SetFont(path, size - 2, "OUTLINE"); row.meta:SetHeight(size)
             row.timerText:SetFont(path, size - 2, "OUTLINE")
-            row.timerText:SetWidth(math.ceil(TIMER_TEXT_WIDTH * (size - 2) / 12))
+            row.meta.lootFontSize, row.meta.lootFontChanged = size - 2, true
+            row.meta:SetTextScale(1)
+            row.timerWidth = nil
             row.item:SetHeight(size * 2 + 2)
             row.quantity:SetFont(path, size - 2, "OUTLINE")
             row.voted:SetFont(path, size - 2, "OUTLINE")
@@ -680,8 +773,7 @@ function V:Paint(row, r, result)
     local d, details = r.data, r.details or {}
     row.icon:SetIcon(d.texture or details.texture or 134400)
     local name = d.name or details.name or L["item.loading"]
-    if result then Text(row.name, name)
-    else FitQueueName(row.name, name, row.metaMaxWidth) end
+    FitSingleLine(row.name, name, row.metaMaxWidth, result and 1 or nil)
     local quality = d.quality or details.quality or 1
     local color = ITEM_QUALITY_COLORS[quality] or ITEM_QUALITY_COLORS[1]
     if color then
@@ -703,7 +795,14 @@ function V:Paint(row, r, result)
     end
     Text(row.quantity, (d.quantity or 1) > 1 and ("×" .. d.quantity) or "")
     local meta = (details.type or "") .. (details.slot and details.slot ~= "" and " · " .. details.slot or "")
-    Text(row.meta, meta)
+    if row.stamp then
+        FitSingleLine(row.meta, meta, row.metaMaxWidth)
+    elseif result then
+        Text(row.meta, meta)
+        FitResultMetadata(row)
+    else
+        self:FitQueueMetadata(row, r, meta)
+    end
     local bindOnEquip = details.bindType == 2
     Text(row.binding, bindOnEquip and L["binding.equip"] or "")
     if row.binding:IsShown() ~= bindOnEquip then
@@ -715,17 +814,13 @@ function V:Paint(row, r, result)
             row.quantity:SetPoint("TOPRIGHT", 0, bindOnEquip and -7 or 2)
         end
     end
-    FitMetadata(row, result and 0 or row.timerText:GetWidth() + 5)
     if details.equip == "usable" then row.meta:SetTextColor(0.12, 1, 0.18)
     elseif details.equip == "unusable" then row.meta:SetTextColor(1, 0.2, 0.2)
     else row.meta:SetTextColor(GUI:GetColor("color.text.secondary")) end
-    if result then
-        local score, name, player = Result(r, true)
-        Text(row.score, score); Text(row.leader, name); ColorPlayer(row.leader, player)
-        local resultColor = player and (M.Terminal(r) and "color.text.rewardHeading" or "color.state.success") or "color.text.secondary"
-        local _, choiceColor = V.ChoicePresentation(player and player.state)
-        row.score:SetTextColor(GUI:GetColor(choiceColor or resultColor))
-        ResultLayout(row)
+    if row.stamp then
+        self:PaintHistoryResult(row, r)
+    elseif result then
+        self:PaintSummaryResult(row, r)
     else
         if row.itemLink ~= d.link then
             row.itemLink = d.link
@@ -924,16 +1019,20 @@ function V:Render()
     end
     self.writes = self.writes + 1
     if self.history and self.history:IsShown() and API.IsConfirming() then self:YieldToConfirmation() end
-    if self.popup:IsShown() then self:RenderPopup() end
-    if self.history and self.history:IsShown() then self:RenderHistory() end
+    if self.popup:IsShown() and not self.hoverHistory then self:RenderPopup() end
+    if self.history and self.history:IsShown() then
+        self:UpdateHistory(false, records, model, preview)
+    end
 end
 function V:Hover(record, kind, anchor)
     if self.editing then return end
+    local history = self.historyList and anchor:GetParent() == self.historyList or false
+    if history and not anchor.hasHistoryDetails then self:CloseHover(); return end
     if record ~= self.hoverRecord or kind ~= self.hoverKind then self.offset = 0 end
     if kind ~= "summary" and not record then self:CloseHover(); return end
     self.cancelClose()
     self.hoverRecord, self.hoverKind = record, kind
-    self.hoverHistory = self.historyList and anchor:GetParent() == self.historyList or false
+    self.hoverHistory = history
     self.hoverAnchor = (kind == "summary" or self.hoverHistory) and anchor or anchor:GetParent()
     self:RenderPopup()
     if not self.hoverKind then return end
@@ -953,24 +1052,62 @@ function V:Wheel(delta)
     if self.hoverKind == "summary" then
         if delta < 0 and not self.summaryCanScrollDown or delta > 0 and self.offset == 0 then return end
         self.offset = self.offset + (delta < 0 and 1 or -1)
+    elseif self.hoverHistory then
+        local list = self.hoverAnchor.historyResult.detailPlayers
+        local offset = math.max(0, math.min(#list - 8, self.offset - delta * 3))
+        if offset == self.offset then return end
+        self.offset = offset
     else
         self.offset = math.max(0, self.offset - delta * 3)
     end
     self:RenderPopup()
 end
-local function RosterName(player)
-    return (player.isWinner and "★ " or "") .. (player.playerName or "—") .. (player.isSelf and L["roster.you"] or "")
+local function RosterName(player, compact)
+    if compact and player.isSelf and (not player.playerName or player.playerName == "") then return L["history.you"] end
+    return (player.isWinner and not compact and "★ " or "") .. (player.playerName or "—") .. (player.isSelf and L["roster.you"] or "")
+end
+local function RosterOrder(a, b)
+    local aState, bState = a.state or 4, b.state or 4
+    if aState ~= bState then return aState < bState end
+    if a.roll ~= b.roll then return (a.roll or -1) > (b.roll or -1) end
+    return (a.playerName or "") < (b.playerName or "")
+end
+local function HistoryWinner(player, winner)
+    if not winner then return player.isWinner == true end
+    if player == winner then return true end
+    if player.playerGUID and winner.playerGUID then return player.playerGUID == winner.playerGUID end
+    if player.isSelf and winner.isSelf then return true end
+    return type(player.playerName) == "string" and player.playerName ~= "" and player.playerName == winner.playerName
+        and (player.roll == winner.roll or player.roll == nil or winner.roll == nil)
+        and (player.state == winner.state or player.state == nil or winner.state == nil)
+end
+local function IsHistoryResultWinner(player, winner)
+    if winner then return player == winner end
+    return player.isWinner == true
+end
+local function HistoryRanksBefore(a, b, winner)
+    if a.roll ~= b.roll then return (a.roll or -math.huge) > (b.roll or -math.huge) end
+    return IsHistoryResultWinner(a, winner) and not IsHistoryResultWinner(b, winner)
+end
+local function HistoryWinnerMark(player, result, iconSize)
+    if result and not result.unavailable and IsHistoryResultWinner(player, result.winner) then
+        return (" |A:AlliedRace-UnlockingFrame-Checkmark:%d:%d|a"):format(iconSize, iconSize)
+    end
+    return ""
+end
+local function HistoryRosterName(player, result, iconSize)
+    return RosterName(player, result ~= nil) .. HistoryWinnerMark(player, result, iconSize)
 end
 local function RosterChoice(player, closed)
     return closed and player.state == 4 and L["choice.unconfirmed"] or Label(player.state)
 end
-function V:LayoutRoster(drop, kind, list, closed)
-    if self.rosterWidth and self.rosterLayoutSource == drop and self.rosterLayoutKind == kind
+function V:LayoutRoster(source, kind, list, closed, historyResult)
+    if self.rosterWidth and self.rosterLayoutSource == source and self.rosterLayoutKind == kind
         and self.rosterLayoutClosed == closed then return self.rosterWidth end
-    self.rosterLayoutSource, self.rosterLayoutKind, self.rosterLayoutClosed = drop, kind, closed
+    self.rosterLayoutSource, self.rosterLayoutKind, self.rosterLayoutClosed = source, kind, closed
     local nameWidth, pickWidth = 0, 0
     for _, player in ipairs(list) do
-        Text(self.rosterNameMeasure, RosterName(player))
+        Text(self.rosterNameMeasure, HistoryRosterName(player, historyResult, ROSTER_ICON_SIZE))
         Text(self.rosterPickMeasure, RosterChoice(player, closed))
         nameWidth = math.max(nameWidth, NaturalWidth(self.rosterNameMeasure))
         pickWidth = math.max(pickWidth, NaturalWidth(self.rosterPickMeasure))
@@ -986,6 +1123,83 @@ function V:LayoutRoster(drop, kind, list, closed)
         row.pick:SetWidth(pickWidth)
     end
     return width
+end
+local HISTORY_COUNT_KEYS = { "need", "transmog", "greed", "disenchant", "pass", "waiting" }
+local function HistoryDetails(result)
+    if result.detailPlayers then return result.detailPlayers, result.detailSummary end
+    local players, order, counts = {}, {}, {}
+    for index, player in ipairs(result.players) do
+        players[index], order[player] = player, index
+    end
+    if result.missingWinner then
+        players[#players + 1] = result.winner
+        order[result.winner] = #players
+    end
+    table.sort(players, function(a, b)
+        if HistoryRanksBefore(a, b, result.winner) then return true end
+        if HistoryRanksBefore(b, a, result.winner) then return false end
+        return order[a] < order[b]
+    end)
+    for _, player in ipairs(players) do
+        local choice = V.ChoicePresentation(player.state) or "waiting"
+        counts[choice] = (counts[choice] or 0) + 1
+    end
+    local summary = {}
+    for _, choice in ipairs(HISTORY_COUNT_KEYS) do
+        if counts[choice] then
+            local label = L[result.closed and choice == "waiting" and "choice.unconfirmed" or "choice." .. choice]
+            summary[#summary + 1] = ("%s %d"):format(label, counts[choice])
+        end
+    end
+    local info = table.concat(summary, " · ")
+    if result.winner and not result.winnerInline and not result.unavailable then
+        local recipient = RosterName(result.winner, true)
+        if result.winner.roll then recipient = recipient .. " · " .. result.winner.roll end
+        info = L["result.winner"]:format(recipient) .. "\n" .. info
+    end
+    if result.unavailable then info = L["status.unavailable"] .. "\n" .. info end
+    result.detailPlayers, result.detailSummary = players, info
+    return players, info
+end
+function V:GetResultStyle(refreshFallback)
+    local config = self.controller.config
+    local style = self.resultStyle
+    local font, size = config.historyFont, config.historyFontSize
+    local sameFont = style and style.font == font
+    local fallback = sameFont and not refreshFallback and style.fallback or GUI:GetFont("font.family.body")
+    local samePath = sameFont and style.fallback == fallback
+    if samePath and style.size == size then return style end
+    local path = samePath and style.path or ResolveFont(font, fallback)
+    self.rollScoreMeasure:SetFont(path, size - 1, "")
+    Text(self.rollScoreMeasure, "100")
+    local scoreWidth = math.max(ROLL_SCORE_MIN_WIDTH, math.min(ROLL_SCORE_MAX_WIDTH, NaturalWidth(self.rollScoreMeasure) + 2))
+    style = { font = font, fallback = fallback, path = path, size = size, detailSize = size - 2, scoreWidth = scoreWidth }
+    self.resultStyle = style
+    return style
+end
+local function ApplyResultFont(region, path, size, height, flags)
+    region:SetFont(path, size, flags)
+    region:SetHeight(height)
+    region.lootFontSize, region.lootFontChanged = size, true
+end
+local function ApplyResultRowFonts(row, style)
+    local path, size, detailSize = style.path, style.size, style.detailSize
+    local nameHeight, detailHeight = size + 4, detailSize + 4
+    local lineHeight = size + 1
+    row.resultStyle, row.lineHeight, row.scoreWidth = style, lineHeight, style.scoreWidth
+    row.rosterNameX = ROLL_PICK_WIDTH + ROLL_PICK_GAP + row.scoreWidth + ROLL_NAME_GAP
+    ApplyResultFont(row.name, path, size, nameHeight, "OUTLINE")
+    ApplyResultFont(row.meta, path, detailSize, detailHeight, "OUTLINE")
+    ApplyResultFont(row.status, path, size - 1, size + 4, "")
+    row.binding:SetFont(path, math.max(8, size - 4), "OUTLINE")
+    row.quantity:SetFont(path, detailSize, "OUTLINE")
+    row.item:SetHeight(nameHeight + detailHeight)
+    for _, entry in ipairs(row.roster) do
+        ApplyResultFont(entry.pick, path, detailSize, lineHeight, "")
+        ApplyResultFont(entry.score, path, size - 1, lineHeight, "")
+        ApplyResultFont(entry.name, path, size - 1, lineHeight, "")
+        entry.score:SetWidth(row.scoreWidth)
+    end
 end
 function V:RenderSummary()
     local tracked, settled, unavailable = self.tracked, nil, 0
@@ -1030,6 +1244,7 @@ function V:RenderSummary()
     end
     local baseFooterHeight = SUMMARY_FOOTER_HEIGHT + noteHeight
     local maxHeight = UIParent:GetHeight() * UIParent:GetEffectiveScale() / self.popup:GetEffectiveScale() - 24
+    local style = self:GetResultStyle()
     local top, itemWidth, resultWidth, count = 8, 0, 0, 0
     for i = 1, math.min(self.capacity, total - self.offset) do
         local row = self.summaryRows[i]
@@ -1043,6 +1258,7 @@ function V:RenderSummary()
         local heading = grouped and (i == 1 or index == pendingCount + 1)
             and (isPending and self.popupSummarySettling or self.popupSummarySettled)
         local rowTop = top + (heading and SUMMARY_SECTION_HEIGHT or 0)
+        if row.resultStyle ~= style then ApplyResultRowFonts(row, style) end
         self:Paint(row, isPending and tracked[index] or settled[index - pendingCount], true)
         local nextTop = rowTop + row:GetHeight() + 2
         local hasMore = self.offset > 0 or index < total
@@ -1054,8 +1270,17 @@ function V:RenderSummary()
         if heading then
             heading:ClearAllPoints(); heading:SetPoint("TOPLEFT", 10, -top); heading:Show()
         end
-        itemWidth = math.max(itemWidth, NaturalWidth(row.name), NaturalWidth(row.meta))
-        resultWidth = math.max(resultWidth, NaturalWidth(row.score), NaturalWidth(row.leader))
+        itemWidth = math.max(itemWidth, row.name.lootNaturalWidth or 0, NaturalWidth(row.meta))
+        if row.summaryStatus and row.summaryHasPlayers then itemWidth = math.max(itemWidth, row.status.lootNaturalWidth or 0) end
+        if row.summaryHasPlayers then
+            for _, entry in ipairs(row.roster) do
+                if entry.name:IsShown() then
+                    resultWidth = math.max(resultWidth, row.rosterNameX + (entry.name.lootNaturalWidth or 0))
+                end
+            end
+        elseif row.summaryStatus then
+            resultWidth = math.max(resultWidth, row.status.lootNaturalWidth or 0)
+        end
         row:ClearAllPoints(); row:SetPoint("TOPLEFT", 8, -rowTop)
         top, count = nextTop, i
     end
@@ -1066,18 +1291,30 @@ function V:RenderSummary()
     if showRange then Text(self.popupSummaryRange, L["roster.scroll"]:format(self.offset + 1, last, total)) end
     local hintWidth = math.max(NaturalWidth(self.popupSummaryHint), showRange and NaturalWidth(self.popupSummaryRange) or 0)
     if note then hintWidth = math.max(hintWidth, NaturalWidth(note)) end
-    resultWidth = math.min(resultWidth, SUMMARY_RESULT_WIDTH)
     local nonTextWidth = 16 + RESULT_ITEM_X + SUMMARY_GAP + 8
+    local itemBudget = math.max(SUMMARY_ITEM_MIN_WIDTH, SUMMARY_MAX_WIDTH - nonTextWidth - resultWidth)
+    local nameWidth = math.min(itemWidth, SUMMARY_ITEM_MAX_WIDTH, itemBudget)
     local width = math.min(SUMMARY_MAX_WIDTH, math.max(POPUP_MIN_WIDTH, hintWidth + 20,
-        nonTextWidth + itemWidth + resultWidth))
-    local nameWidth = width - nonTextWidth - resultWidth
+        nonTextWidth + nameWidth + resultWidth))
+    local resultX = RESULT_ITEM_X + nameWidth + SUMMARY_GAP
     for i = 1, count do
         local row = self.summaryRows[i]
         row:SetWidth(width - 16)
         row.metaMaxWidth = nameWidth
-        row.item:SetWidth(nameWidth); row.name:SetWidth(nameWidth)
-        row.score:SetWidth(resultWidth); row.leader:SetWidth(resultWidth)
-        FitMetadata(row, 0)
+        row.item:SetWidth(nameWidth)
+        FitSingleLine(row.name, row.name:GetText(), nameWidth, 1)
+        FitResultMetadata(row)
+        LayoutResultRoster(row, resultX, width - 16)
+        if row.summaryStatus then
+            local statusAnchor = row.summaryHasPlayers and row.item or resultX
+            if row.statusAnchor ~= statusAnchor then
+                row.statusAnchor = statusAnchor
+                row.status:ClearAllPoints()
+                if row.summaryHasPlayers then row.status:SetPoint("TOPLEFT", row.item, "BOTTOMLEFT", 0, -2)
+                else row.status:SetPoint("TOPLEFT", resultX, -HISTORY_ROW_PAD) end
+            end
+            FitSingleLine(row.status, row.summaryStatus, row.summaryHasPlayers and nameWidth or width - 24 - resultX)
+        end
     end
     self.popupSummaryHint:SetWidth(width - 20); self.popupSummaryHint:Show()
     self.popupSummaryRange:SetWidth(width - 20); self.popupSummaryRange:SetShown(showRange)
@@ -1119,13 +1356,23 @@ function V:RenderPopup()
     Text(self.popupTitle, (record.data.name or (record.details or {}).name or L["item.loading"]) .. ((record.data.quantity or 1) > 1 and (" ×" .. record.data.quantity) or ""))
     local color = ITEM_QUALITY_COLORS[record.data.quality or (record.details or {}).quality or 1]
     if color then self.popupTitle:SetTextColor(color.r, color.g, color.b) end
-    local list, drop = {}, M.DisplayDrop(record)
-    for _, p in ipairs(drop and drop.rollInfos or {}) do
-        if kind == "all" or kind == "need" and (p.state == 0 or p.state == 1) or stateKeys[p.state] == kind then list[#list + 1] = p end
-    end
-    table.sort(list, function(a, b) if a.state ~= b.state then return a.state < b.state end; if a.roll ~= b.roll then return (a.roll or -1) > (b.roll or -1) end; return (a.playerName or "") < (b.playerName or "") end)
+    local list, historyInfo
+    local drop = M.DisplayDrop(record)
+    local historyResult = self.hoverHistory and self.hoverAnchor.historyResult
     local closed = M.Terminal(record) or record.choiceEndedAt ~= nil
-    local width = self:LayoutRoster(drop, kind, list, closed)
+    if historyResult then
+        if not self.hoverAnchor.hasHistoryDetails then self:CloseHover(); return end
+        list, historyInfo = HistoryDetails(historyResult)
+    else
+        list = {}
+        for _, p in ipairs(drop and drop.rollInfos or {}) do
+            if kind == "all" or kind == "need" and (p.state == 0 or p.state == 1) or stateKeys[p.state] == kind then
+                list[#list + 1] = p
+            end
+        end
+        table.sort(list, RosterOrder)
+    end
+    local width = self:LayoutRoster(historyResult and list or drop, kind, list, closed, historyResult)
     self.offset = math.min(self.offset, math.max(0, #list - 8))
     local reason = action and not API.Allowed(record.data, kind) and (API.Reason(record.data, kind) or L["choice.unavailable"])
     local info = reason or (not drop and L[record.ambiguous and "status.ambiguous" or "status.sync"] or L["roster.count"]:format(#list))
@@ -1137,16 +1384,7 @@ function V:RenderPopup()
         info = reason or (not drop and info or "")
     end
     top = FlowText(self.popupTitle, self.popupTitle:GetText(), top)
-    if self.hoverHistory then
-        local count = M.Count(record)
-        if record.status == "unavailable" then
-            info = L["status.unavailable"]
-        elseif count then
-            local transmog = record.data.canTransmog
-            local key = closed and "history.choicesClosed" or "history.choices"
-            info = L[key]:format(count.need, Label(transmog and 2 or 3), transmog and count.transmog or count.greed, count.pass, count.waiting)
-        end
-    end
+    if historyInfo then info = historyInfo end
     if #list > 8 then
         info = info .. (info ~= "" and "\n" or "") .. L["roster.scroll"]:format(self.offset + 1, math.min(self.offset + 8, #list), #list)
     end
@@ -1155,13 +1393,14 @@ function V:RenderPopup()
     for i = 1, 8 do
         local p, row = list[self.offset + i], self.people[i]
         if p then
-            Text(row.name, RosterName(p))
+            Text(row.name, HistoryRosterName(p, historyResult, ROSTER_ICON_SIZE))
             row:ClearAllPoints(); row:SetPoint("TOPLEFT", 10, -top)
             top = top + row:GetHeight()
-            ColorPlayer(row.name, p); Text(row.pick, RosterChoice(p, closed)); Text(row.score, p.roll or "—")
+            ColorPlayer(row.name, p); Text(row.pick, RosterChoice(p, closed))
+            FitSingleLine(row.score, p.roll and tostring(p.roll) or "—", ROSTER_SCORE_WIDTH)
             local choice, choiceColor = V.ChoicePresentation(p.state)
             row.pick:SetTextColor(GUI:GetColor(choiceColor or "color.text.secondary"))
-            row.score:SetTextColor(GUI:GetColor(p.isWinner and (choiceColor or "color.text.rewardHeading") or p.roll and "color.text.primary" or "color.text.secondary"))
+            row.score:SetTextColor(GUI:GetColor(RollScoreColor(p.roll)))
             choice = choice ~= "waiting" and choice ~= "disenchant" and choice
             row.icon:SetShown(not not choice)
             if choice then row.icon:SetAtlas("lootroll-toast-icon-" .. choice .. "-up") end
@@ -1210,43 +1449,194 @@ local function HistoryFilterOptions(key)
     end
     return entries
 end
-function V:TurnHistoryPage(direction)
+function V:TurnHistoryPage(direction, fromWheel)
     local page = math.max(1, math.min(self.historyPages, self.page + direction))
     if page == self.page then return end
     self.page = page
     self:CloseHover()
-    self:RenderHistory()
+    self.historyScroll:SetVerticalScroll(0)
+    self:UpdateHistory(false)
+    if fromWheel and direction < 0 then
+        local scroll = self.historyScroll
+        scroll:SetVerticalScroll(math.max(0, self.historyContentHeight - scroll:GetHeight()))
+    end
 end
 function V:ApplyHistoryRowFonts()
-    local config = self.controller.config
-    local path = ResolveFont(config.historyFont, GUI:GetFont("font.family.body"))
-    local size = config.historyFontSize
-    local detailSize, resultSize, bindingSize = size - 2, size - 1, math.max(8, size - 4)
+    local style = self:GetResultStyle(true)
+    local detailHeight = style.detailSize + 4
+    self.historyStyleRevision = (self.historyStyleRevision or 0) + 1
+    if self.hoverHistory then self.rosterWidth = nil end
     for _, row in ipairs(self.historyRows) do
-        row.name:SetFont(path, size, "OUTLINE")
-        row.meta:SetFont(path, detailSize, "OUTLINE")
-        row.binding:SetFont(path, bindingSize, "OUTLINE")
-        row.quantity:SetFont(path, detailSize, "OUTLINE")
-        row.score:SetFont(path, resultSize, "")
-        row.leader:SetFont(path, resultSize, "")
-        row.stamp:SetFont(path, detailSize, "")
-        row.source:SetFont(path, detailSize, "")
+        ApplyResultRowFonts(row, style)
+        ApplyResultFont(row.stamp, style.path, style.detailSize, detailHeight, "")
+        ApplyResultFont(row.source, style.path, style.detailSize, detailHeight, "")
+        row.status:SetTextColor(GUI:GetColor("color.text.muted"))
+        LayoutResultRoster(row, HISTORY_RESULTS_X, HISTORY_LIST_WIDTH)
     end
+    for _, header in ipairs(self.historyHeaders) do
+        ApplyResultFont(header.title, style.path, style.size - 1, style.size + 4, "OUTLINE")
+        header.title:SetTextColor(GUI:GetColor("color.text.rewardHeading"))
+    end
+end
+local function RankHistoryPlayers(players, winner)
+    local top = {}
+    local own
+    for _, player in ipairs(players) do
+        if player.isSelf then own = player end
+        local index = math.min(#top + 1, HISTORY_RESULT_LIMIT + 1)
+        while index > 1 and HistoryRanksBefore(player, top[index - 1], winner) do
+            if index <= HISTORY_RESULT_LIMIT then top[index] = top[index - 1] end
+            index = index - 1
+        end
+        if index <= HISTORY_RESULT_LIMIT then top[index] = player end
+    end
+    if own and #players > HISTORY_RESULT_LIMIT then
+        for _, player in ipairs(top) do if player == own then return top end end
+        top[HISTORY_RESULT_LIMIT] = own
+    end
+    return top
+end
+
+local function HistoryPlayer(player, own, ownState, ownRoll, winner)
+    if player and player.isSelf == own and player.roll ~= nil then return player end
+    local state, roll = player and player.state, player and player.roll
+    if own and roll == nil then
+        if ownState and (ownState ~= 4 or not state) then state = ownState end
+        roll = ownRoll
+    end
+    if winner then state, roll = state or winner.state, roll or winner.roll end
+    if player and player.isSelf == own and state == player.state and roll == player.roll then return player end
+    return {
+        isSelf = own, isWinner = player and player.isWinner,
+        playerName = player and player.playerName, playerClass = player and player.playerClass,
+        playerGUID = player and player.playerGUID,
+        state = state, roll = roll,
+    }
+end
+local function BuildHistoryResult(record, drop, closed)
+    local players, selfSeen, matchedWinner = {}, false, nil
+    local winner = drop and drop.winner
+    local native = drop and drop.rollInfos
+    local leader
+    if not native or #native == 0 then
+        leader = drop and not winner and drop.currentLeader or nil
+        local fallback = winner or leader
+        native = fallback and { fallback } or nil
+    end
+    for _, raw in ipairs(native or {}) do
+        local won = winner and HistoryWinner(raw, winner)
+        local own = raw.isSelf or won and winner.isSelf
+        local player = raw
+        if own or won and raw.roll == nil and winner.roll ~= nil then
+            player = HistoryPlayer(raw, own, record.selfState, record.selfRoll, won and winner)
+        end
+        players[#players + 1] = player
+        selfSeen = selfSeen or own
+        if won and not matchedWinner then matchedWinner = player end
+        if raw == leader then leader = player end
+    end
+    local missingWinner = winner and not matchedWinner
+    if not selfSeen and missingWinner and winner.isSelf then
+        matchedWinner = HistoryPlayer(winner, true, record.selfState, record.selfRoll)
+        players[#players + 1], missingWinner = matchedWinner, false
+    elseif not selfSeen and (record.selfRoll ~= nil or record.selfState and record.selfState ~= 4) then
+        players[#players + 1] = HistoryPlayer(nil, true, record.selfState, record.selfRoll)
+    end
+    local top = RankHistoryPlayers(players, matchedWinner or winner)
+    local winnerInline = false
+    for _, player in ipairs(top) do
+        if player == matchedWinner then winnerInline = true; break end
+    end
+    return { record = record, drop = drop, selfState = record.selfState, selfRoll = record.selfRoll, closed = closed,
+        players = players, top = top, winner = matchedWinner or winner, leader = leader,
+        missingWinner = missingWinner, winnerInline = winnerInline, unavailable = record.status == "unavailable" }
+end
+local function ResultForRow(row, record)
+    local drop = M.DisplayDrop(record)
+    local closed = M.Terminal(record) or record.choiceEndedAt ~= nil
+    local result = row.historyResult
+    local unavailable = record.status == "unavailable"
+    if not result or result.record ~= record or result.drop ~= drop or result.selfState ~= record.selfState
+        or result.selfRoll ~= record.selfRoll or result.closed ~= closed or result.unavailable ~= unavailable then
+        result = BuildHistoryResult(record, drop, closed)
+        row.historyResult = result
+    end
+    return result
+end
+local function PaintResultRoster(row, result)
+    local iconSize = row.resultStyle and row.resultStyle.detailSize or 12
+    for index, entry in ipairs(row.roster) do
+        local player = result.top[index]
+        if player then
+            local pick, color = HistoryPick(player.state, result.closed, iconSize)
+            local name = RosterName(player, true)
+            if player == result.leader then name = L[result.drop.isTied and "result.tied" or "result.leader"]:format(name) end
+            local score = player.roll and tostring(player.roll) or ""
+            FitSingleLine(entry.pick, pick, ROLL_PICK_WIDTH)
+            FitSingleLine(entry.score, score, row.scoreWidth)
+            entry.playerLabel, entry.winnerMark = name, HistoryWinnerMark(player, result, iconSize)
+            FitRosterName(entry, entry.name:GetWidth())
+            ColorPlayer(entry.name, player)
+            entry.pick:SetTextColor(GUI:GetColor(color or "color.text.muted"))
+            entry.score:SetTextColor(GUI:GetColor(RollScoreColor(player.roll)))
+        end
+        entry.pick:SetShown(not not player); entry.score:SetShown(not not player); entry.name:SetShown(not not player)
+    end
+end
+function V:PaintSummaryResult(row, record)
+    local result = ResultForRow(row, record)
+    PaintResultRoster(row, result)
+    local count, status = #result.top
+    if count == 0 or result.drop and result.drop.allPassed then
+        status = Result(record, true)
+    elseif result.winner and not result.winnerInline then
+        status = L["result.winner"]:format(RosterName(result.winner, true))
+    end
+    row.summaryStatus, row.summaryHasPlayers = status, count > 0
+    row.status:SetShown(status ~= nil)
+    if status then
+        FitSingleLine(row.status, status, row.status:GetWidth())
+        row.status:SetTextColor(GUI:GetColor("color.text.secondary"))
+    end
+    local height = 2 * HISTORY_ROW_PAD + math.max(row.item:GetHeight() + (status and count > 0 and row.status:GetHeight() + 2 or 0),
+        count * row.lineHeight)
+    if row:GetHeight() ~= height then row:SetHeight(height) end
+end
+function V:PaintHistoryResult(row, record)
+    local result = ResultForRow(row, record)
+    local count, unavailable = #result.top, result.unavailable
+    row.hasMorePlayers = #result.players > HISTORY_RESULT_LIMIT
+    row.hasHistoryDetails = row.hasMorePlayers or (result.missingWinner and not unavailable)
+    if not row.hasHistoryDetails and self.hoverHistory and self.hoverAnchor == row then self:CloseHover() end
+    PaintResultRoster(row, result)
+    local leftHeight = row.item:GetHeight() + 4 + row.stamp:GetHeight()
+        + (row.source:IsShown() and row.source:GetHeight() or 0)
+    local statusAfter = unavailable and (row.source:IsShown() and row.source or row.stamp) or nil
+    if row.statusAfter ~= statusAfter then
+        row.statusAfter = statusAfter
+        row.status:ClearAllPoints()
+        if statusAfter then row.status:SetPoint("TOPLEFT", statusAfter, "BOTTOMLEFT", 0, 0)
+        else row.status:SetPoint("TOPLEFT", HISTORY_RESULTS_X, -HISTORY_ROW_PAD) end
+    end
+    row.status:SetShown(unavailable or count == 0)
+    if unavailable then
+        FitSingleLine(row.status, L["status.unavailable"], row.metaMaxWidth)
+        leftHeight = leftHeight + row.status:GetHeight()
+    elseif count == 0 then
+        local status = Result(record, true)
+        FitSingleLine(row.status, status, HISTORY_LIST_WIDTH - HISTORY_RESULTS_X - HISTORY_ROW_PAD)
+    end
+    local height = 2 * HISTORY_ROW_PAD + math.max(leftHeight, math.max(count, 1) * row.lineHeight)
+    if row:GetHeight() ~= height then row:SetHeight(height) end
 end
 function V:OpenHistory()
     if API.IsConfirming() then self:YieldToConfirmation(); return false end
+    local appearanceOptions
     if not self.history then
         local history = GUI:CreateFrame(UIParent, { name = "YUILootRollHistory", template = "BackdropTemplate", width = HISTORY_WIDTH, height = HISTORY_HEIGHT,
             mouse = true, toplevel = true, movable = true, clamped = true })
+        history:Hide()
         history:SetPoint("CENTER")
-        local function PageOnWheel(_, delta)
-            if delta ~= 0 then self:TurnHistoryPage(delta > 0 and -1 or 1) end
-        end
-        local function EnablePagingWheel(frame)
-            frame:EnableMouseWheel(true)
-            frame:SetScript("OnMouseWheel", PageOnWheel)
-        end
-        EnablePagingWheel(history)
         if GUI.EnableEscapeClose then GUI:EnableEscapeClose(history)
         elseif UISpecialFrames then table.insert(UISpecialFrames, "YUILootRollHistory") end
         self.history = history
@@ -1260,6 +1650,7 @@ function V:OpenHistory()
         history:SetScript("OnMouseDown", function() history:Raise() end)
         history:SetScript("OnHide", function()
             self:CloseHover()
+            self.historyIndex = nil
             history:StopMovingOrSizing()
             for _, row in ipairs(self.historyRows) do CloseItemTooltip(row) end
             local anchor = GUI.DropdownFrame and GUI.DropdownFrame.anchor
@@ -1268,7 +1659,11 @@ function V:OpenHistory()
         local function Filter(key, width, x)
             local control = GUI.Form:CreateDropdown(history, { width = width, height = 25, value = "all",
                 options = HistoryFilterOptions(key),
-                set = function() self.page = 1; self:CloseHover(); self:RenderHistory() end })
+                set = function()
+                    self.page = 1; self:CloseHover()
+                    self.historyScroll:SetVerticalScroll(0)
+                    self:UpdateHistory(false)
+                end })
             control:SetPoint("TOPLEFT", x, -36)
             return control
         end
@@ -1278,17 +1673,52 @@ function V:OpenHistory()
         clear:SetPoint("TOPRIGHT", -8, -36)
         self.historyEmpty = Font(history, 13, nil, true); self.historyEmpty:SetPoint("CENTER", 0, 0)
         self.historyEmpty:SetWidth(HISTORY_WIDTH - 36); self.historyEmpty:SetHeight(54)
-        self.historyList = Surface(history, HISTORY_WIDTH - 16, 2)
-        self.historyList:SetPoint("TOPLEFT", 8, -HISTORY_TABLE_TOP)
-        EnablePagingWheel(self.historyList)
+        self.historyHeaders = {}
+        local tableFrame = Surface(history, HISTORY_WIDTH - 16, HISTORY_LIST_HEIGHT)
+        self.historyTable = tableFrame
+        tableFrame:SetPoint("TOPLEFT", 8, -HISTORY_TABLE_TOP)
+        local scroll = GUI:CreateScrollFrame(tableFrame, { width = HISTORY_LIST_WIDTH, height = HISTORY_LIST_HEIGHT - 2 })
+        self.historyScroll, self.historyList = scroll, scroll.child
+        scroll:SetPoint("TOPLEFT", 1, -1)
+        scroll:HookScript("OnVerticalScroll", function()
+            if self.hoverHistory then self:CloseHover() end
+        end)
+        local function HistoryWheel(_, delta)
+            if delta == 0 then return end
+            local range = scroll:GetVerticalScrollRange()
+            local current = scroll:GetVerticalScroll()
+            local nextOffset = math.max(0, math.min(range, current - delta * 60))
+            if current ~= nextOffset then
+                scroll:SetVerticalScroll(nextOffset)
+            else
+                self:TurnHistoryPage(delta > 0 and -1 or 1, true)
+            end
+        end
+        local function EnableHistoryWheel(frame)
+            frame:EnableMouseWheel(true)
+            frame:SetScript("OnMouseWheel", HistoryWheel)
+        end
+        EnableHistoryWheel(history); EnableHistoryWheel(scroll); EnableHistoryWheel(self.historyList)
         for i = 1, HISTORY_PAGE_SIZE do
             local stripe = i % 2 == 1 and "color.surface.panel" or "color.surface.raised"
-            local row = self.createItem(self.historyList, true, HISTORY_WIDTH - 18, stripe)
+            local header = GUI:CreateFrame(self.historyList, { template = "BackdropTemplate", width = HISTORY_LIST_WIDTH,
+                surface = "color.surface.raised", border = "color.border.accent", mouse = false })
+            header.title = Font(header, 13)
+            header.title:SetPoint("LEFT", HISTORY_ROW_PAD, 0)
+            header.title:SetWidth(HISTORY_LIST_WIDTH - 2 * HISTORY_ROW_PAD); header.title:SetJustifyH("LEFT")
+            self.historyHeaders[i] = header
+            local row = self.createItem(self.historyList, true, HISTORY_LIST_WIDTH, stripe)
+            row.icon:ClearAllPoints(); row.icon:SetPoint("TOPLEFT", HISTORY_ROW_PAD, -HISTORY_ROW_PAD)
             row.stamp, row.source = Font(row, 12, true), Font(row, 12, true)
-            for _, region in ipairs({ row.stamp, row.source }) do
-                region:SetWidth(HISTORY_DATE_WIDTH); region:SetJustifyH("RIGHT")
-                region:SetTextColor(GUI:GetColor("color.text.secondary"))
-            end
+            row.stamp:SetPoint("TOPLEFT", row.item, "BOTTOMLEFT", 0, -4)
+            row.source:SetPoint("TOPLEFT", row.stamp, "BOTTOMLEFT", 0, 0)
+            row.stamp:SetWidth(row.metaMaxWidth); row.stamp:SetJustifyH("LEFT")
+            row.source:SetWidth(row.metaMaxWidth); row.source:SetJustifyH("LEFT")
+            row.status = Font(row, 13, true)
+            row.status:SetPoint("TOPLEFT", HISTORY_RESULTS_X, -HISTORY_ROW_PAD)
+            row.status:SetWidth(HISTORY_LIST_WIDTH - HISTORY_RESULTS_X - HISTORY_ROW_PAD)
+            row.status:SetJustifyH("LEFT")
+            CreateResultRoster(row, HISTORY_RESULTS_X, HISTORY_LIST_WIDTH)
             row.icon:EnableMouse(true)
             row.icon:SetScript("OnEnter", function(icon)
                 if self.editing or not row.record then return end
@@ -1296,9 +1726,9 @@ function V:OpenHistory()
                 API.ShowItemTooltip(icon, nil, row.record.data.link)
             end)
             row.icon:SetScript("OnLeave", function() CloseItemTooltip(row) end)
-            EnablePagingWheel(row)
-            EnablePagingWheel(row.icon)
-            row:SetScript("OnEnter", function() self.cancelClose(); self:Hover(row.record, "all", row) end)
+            EnableHistoryWheel(row)
+            EnableHistoryWheel(row.icon)
+            row:SetScript("OnEnter", function() self:Hover(row.record, "all", row) end)
             row:SetScript("OnLeave", self.leave)
             self.historyRows[i] = row
         end
@@ -1313,71 +1743,176 @@ function V:OpenHistory()
             else button:SetPoint("LEFT", self.historyPage, "RIGHT", 10, 0) end
             self.historyButtons[i] = button
         end
-        Appearance:Register(history, { heading = self.historyTitle, role = "loot-history", shellHeaderHeight = 32,
+        appearanceOptions = { heading = self.historyTitle, role = "loot-history", shellHeaderHeight = 32,
             onRefresh = function(_, context)
+                if not history:IsShown() then return end
                 Appearance:ApplyFont(self.historyPage, context); Appearance:ApplyFont(self.historyEmpty, context)
                 Appearance:ApplyFont(clear.text, context)
                 for _, button in ipairs(self.historyButtons) do Appearance:ApplyFont(button.text, context) end
                 self:ApplyHistoryRowFonts()
-                if history:IsShown() then self:RenderHistory() end
-            end })
+                self:RenderHistory()
+            end }
     end
     for _, filter in pairs(self.historyFilters) do filter:SetValue("all", true) end
-    self.page = 1; self:CloseHover(); Appearance:Refresh(self.history)
-    if not self.history:IsShown() then self:RenderHistory() end
-    self.history:Show(); BringToFront(self.history)
+    self.page = 1; self:CloseHover(); self.historyScroll:SetVerticalScroll(0)
+    local styleRevision = self.historyStyleRevision
+    self.history:Show()
+    if appearanceOptions then Appearance:Register(self.history, appearanceOptions)
+    elseif self.historyStyleRevision == styleRevision then Appearance:Refresh(self.history) end
+    BringToFront(self.history)
     return true
 end
 function V:RenderHistory()
-    local model, preview = self.controller:GetDisplayModel()
-    local list = M.List(model)
-    local class, quality = self.historyFilters.class:GetValue(), self.historyFilters.quality:GetValue()
-    local filtering = class ~= "all" or quality ~= "all"
-    if filtering then
-        local kept = 0
-        local filtered = {}
-        for _, record in ipairs(list) do
-            if (class == "all" or HistoryFilterValue(record, "class") == class)
-                and (quality == "all" or HistoryFilterValue(record, "quality") == quality) then
-                kept = kept + 1
-                filtered[kept] = record
+    self:UpdateHistory(true)
+end
+
+local function IndexHistory(list, class, quality)
+    local groups, byVisit = {}, {}
+    for index = #list, 1, -1 do
+        local record = list[index]
+        if (class == "all" or HistoryFilterValue(record, "class") == class)
+            and (quality == "all" or HistoryFilterValue(record, "quality") == quality) then
+            local visit = M.InstanceVisit(record)
+            local group = visit and byVisit[visit.key] or nil
+            local previous = groups[#groups]
+            if not visit and previous and not previous.visit then group = previous end
+            if not group then
+                group = { visit = visit }
+                groups[#groups + 1] = group
+                if visit then byVisit[visit.key] = group end
             end
+            group[#group + 1] = record
         end
-        list = filtered
     end
-    local pages = math.max(1, math.ceil(#list / HISTORY_PAGE_SIZE))
-    self.historyPages = pages
-    self.page = math.min(self.page, pages)
+    local entries, entryGroups = {}, {}
+    for _, group in ipairs(groups) do
+        local visit = group.visit
+        group.title = visit and (visit.name .. " · " .. date("%m-%d %H:%M:%S", visit.entered))
+            or L["history.ungrouped"]
+        for _, record in ipairs(group) do
+            local index = #entries + 1
+            entries[index], entryGroups[index] = record, group
+        end
+    end
+    return entries, entryGroups
+end
+local function ShowHistoryFrame(frame, shown)
+    if frame:IsShown() ~= shown then frame:SetShown(shown) end
+end
+local function MoveHistoryFrame(frame, top)
+    if frame.historyTop == top then return false end
+    frame.historyTop = top
+    frame:ClearAllPoints(); frame:SetPoint("TOPLEFT", 0, -top)
+    return true
+end
+function V:PaintHistoryRow(row, record, today, force)
+    local timestamp = record.firstSeenAt
+    local sameRecord = row.record == record
+    local restyle = row.historyStyleRevision ~= self.historyStyleRevision
+    if force or restyle or not sameRecord or row.historyTimestamp ~= timestamp then
+        row.historyTimestamp = timestamp
+        row.historyDate = date("%Y-%m-%d", timestamp)
+        FitSingleLine(row.stamp, date("%m-%d %H:%M:%S", timestamp), row.metaMaxWidth)
+    end
+    local recordedToday = row.historyDate == today
+    if restyle or row.historyRecordedToday ~= recordedToday then
+        row.historyRecordedToday = recordedToday
+        row.stamp:SetTextColor(GUI:GetColor(recordedToday and "color.text.secondary" or "color.text.muted"))
+    end
+    local sourceChanged = row.historySource ~= record.source
+    if force or restyle or not sameRecord or sourceChanged then
+        row.historySource = record.source
+        local source = API.SourceName(record.source)
+        ShowHistoryFrame(row.source, source ~= nil)
+        row.source:SetTextColor(GUI:GetColor("color.text.muted"))
+        FitSingleLine(row.source, source or "", row.metaMaxWidth)
+    end
+    local result = row.historyResult
+    if not force and not restyle and not sourceChanged and sameRecord and result
+        and row.historyData == record.data and row.historyItemDetails == record.details and row.historyStatus == record.status
+        and row.historyAmbiguous == record.ambiguous and row.historyActive == record.active and row.historyRequest == record.request
+        and result.drop == M.DisplayDrop(record) and result.selfState == record.selfState and result.selfRoll == record.selfRoll
+        and result.closed == (M.Terminal(record) or record.choiceEndedAt ~= nil) then return false end
+    row.historyData, row.historyItemDetails, row.historyStatus = record.data, record.details, record.status
+    row.historyAmbiguous, row.historyActive = record.ambiguous, record.active
+    row.historyRequest = record.request
+    row.historyStyleRevision = self.historyStyleRevision
+    if force then row.historyResult = nil end
+    self:Paint(row, record, true)
+    return true
+end
+function V:UpdateHistory(force, records, model, preview)
+    if not model then model, preview = self.controller:GetDisplayModel() end
+    local class, quality = self.historyFilters.class:GetValue(), self.historyFilters.quality:GetValue()
+    local revision = model.historyRevision or model.revision
+    local index = self.historyIndex
+    if force or not index or index.model ~= model or index.revision ~= revision or index.class ~= class or index.quality ~= quality then
+        local entries, groups = IndexHistory(records or M.List(model), class, quality)
+        index = { model = model, revision = revision, class = class, quality = quality, entries = entries, groups = groups }
+        self.historyIndex = index
+    end
+    local entries, entryGroups = index.entries, index.groups
+    local pages = math.max(1, math.ceil(#entries / HISTORY_PAGE_SIZE))
+    local page = math.min(self.page, pages)
+    if page ~= self.page then self.historyScroll:SetVerticalScroll(0) end
+    self.page = page
     Text(self.historyTitle, L[preview and "history.previewTitle" or "history.title"])
-    if #list == 0 then Text(self.historyEmpty, L[filtering and "history.noMatches" or "history.empty"]) end
-    self.historyEmpty:SetShown(#list == 0)
-    Text(self.historyPage, L["history.page"]:format(self.page, pages))
-    self.historyButtons[1]:SetDisabled(self.page == 1)
-    self.historyButtons[2]:SetDisabled(self.page == pages)
-    local top = 1
+    if #entries == 0 then
+        Text(self.historyEmpty, L[(class ~= "all" or quality ~= "all") and "history.noMatches" or "history.empty"])
+    end
+    ShowHistoryFrame(self.historyEmpty, #entries == 0)
+    if self.historyDrawnPage ~= page or self.historyPages ~= pages then
+        self.historyDrawnPage, self.historyPages = page, pages
+        Text(self.historyPage, L["history.page"]:format(page, pages))
+        self.historyButtons[1]:SetDisabled(page == 1)
+        self.historyButtons[2]:SetDisabled(page == pages)
+    end
+    local top, previousGroup = 0, nil
     local today = date("%Y-%m-%d", GetServerTime())
+    local refreshPopup, movePopup
     for i, row in ipairs(self.historyRows) do
-        local record = list[#list - (self.page - 1) * HISTORY_PAGE_SIZE - i + 1]
+        local entry = (page - 1) * HISTORY_PAGE_SIZE + i
+        local header = self.historyHeaders[i]
+        local record = entries[entry]
         if record then
-            Text(row.stamp, date("%m-%d %H:%M:%S", record.firstSeenAt))
-            local recordedToday = date("%Y-%m-%d", record.firstSeenAt) == today
-            row.stamp:SetTextColor(GUI:GetColor(recordedToday and "color.text.primary" or "color.text.muted"))
-            Text(row.source, API.SourceName(record.source) or L["history.noSource"])
-            self:Paint(row, record, true)
-            row:ClearAllPoints(); row:SetPoint("TOPLEFT", 1, -top)
+            local group = entryGroups[entry]
+            if group ~= previousGroup then
+                if previousGroup then top = top + HISTORY_GROUP_GAP end
+                FitSingleLine(header.title, group.title, header.title:GetWidth())
+                local height = header.title:GetHeight() + HISTORY_ROW_PAD
+                if header:GetHeight() ~= height then header:SetHeight(height) end
+                MoveHistoryFrame(header, top)
+                top = top + height
+                previousGroup = group
+                ShowHistoryFrame(header, true)
+            else ShowHistoryFrame(header, false) end
+            local changed = self:PaintHistoryRow(row, record, today, force)
+            local moved = MoveHistoryFrame(row, top)
+            if self.hoverHistory and self.hoverAnchor == row then refreshPopup, movePopup = changed, moved end
             top = top + row:GetHeight()
         else
-            if row.record and self.hoverRecord == row.record and self.hoverHistory then self:CloseHover() end
-            if row.record then CloseItemTooltip(row) end
-            row.record = nil; row:Hide()
+            ShowHistoryFrame(header, false)
+            if row.record then
+                if self.hoverHistory and self.hoverAnchor == row then self:CloseHover() end
+                CloseItemTooltip(row)
+                row.record, row.historyResult, row.hasMorePlayers, row.hasHistoryDetails = nil, nil, nil, nil
+            end
+            ShowHistoryFrame(row, false)
         end
     end
-    self.historyList:SetHeight(top + 1)
-    self.historyList:SetShown(#list > 0)
-    local height = math.max(HISTORY_HEIGHT, HISTORY_TABLE_TOP + 40 + self.historyList:GetHeight())
-    self.history:SetHeight(height)
-    self.history:SetScale(math.min(1, (UIParent:GetHeight() - 24) / height, (UIParent:GetWidth() - 24) / HISTORY_WIDTH))
-    if self.hoverHistory and self.popup:IsShown() then self:PositionPopup() end
+    if self.historyContentHeight ~= top then
+        self.historyContentHeight = top
+        GUI:FitScrollContent(self.historyScroll, top)
+        self.historyScroll:EnableMouseWheel(true)
+    end
+    ShowHistoryFrame(self.historyTable, #entries > 0)
+    local scale = math.min(1, (UIParent:GetHeight() - 24) / HISTORY_HEIGHT, (UIParent:GetWidth() - 24) / HISTORY_WIDTH)
+    local scaleChanged = self.historyScale ~= scale
+    if scaleChanged then self.historyScale = scale; self.history:SetScale(scale) end
+    if self.hoverHistory and self.popup:IsShown() then
+        if refreshPopup then self:RenderPopup() end
+        if self.hoverHistory and (movePopup or scaleChanged) then self:PositionPopup() end
+    end
 end
 local function ClaimPulse(view, record, now)
     view.pulsed[record] = true
@@ -1433,7 +1968,7 @@ end
 function V:CloseHover()
     if self.hoverKind == "summary" then
         self.summaryCanScrollDown = nil
-        for _, row in ipairs(self.summaryRows) do row.record = nil end
+        for _, row in ipairs(self.summaryRows) do row.record, row.historyResult = nil, nil end
     end
     self.cancelClose(); self.popup:Hide()
     self.hoverRecord, self.hoverKind, self.hoverAction, self.hoverHistory, self.hoverAnchor = nil, nil, nil, nil, nil

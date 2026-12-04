@@ -22,7 +22,10 @@ local classSpellReagents = {
 }
 local playerClass
 local hearthstoneID = 6948
+local nightWatchTorchID = 280612
 local cozySleepingBagID = 211527
+-- 符文附魔工具（wowf 1.60.1.71139 Item/ItemSparse，TotemCategoryID 373–377）。
+local enchantingRods = { [6218]=true, [6339]=true, [11130]=true, [11145]=true, [16207]=true }
 local conjuredItems = {
     -- 法师造水
     [2136]=true, [2288]=true, [3772]=true, [5350]=true, [8077]=true, [8078]=true, [8079]=true, [231778]=true,
@@ -51,6 +54,31 @@ end
 
 function C.IsCampingItem(item)
     return item.system == "camp" or item.itemID == cozySleepingBagID
+end
+
+function C.IsEnchantingRod(item)
+    return enchantingRods[item.itemID] == true
+end
+
+-- wowf 1.60.1.71139：按物品的主动使用效果筛选，再核对作用目标。
+local weaponEnhancements = {
+    -- 武器油，含同名的次级巫师之油。
+    [3824]=true, [3829]=true, [20744]=true, [20745]=true, [20746]=true, [20747]=true,
+    [20748]=true, [20749]=true, [20750]=true, [23123]=true, [287979]=true,
+    -- 磨刀石和平衡石。
+    [2862]=true, [2863]=true, [2871]=true, [3239]=true, [3240]=true, [3241]=true,
+    [7964]=true, [7965]=true, [12404]=true, [12643]=true, [18262]=true, [23122]=true,
+    [211845]=true, [287978]=true, [287980]=true,
+    -- 可涂在武器上的毒药。
+    [2892]=true, [2893]=true, [3775]=true, [3776]=true, [5237]=true, [5654]=true,
+    [6947]=true, [6949]=true, [6950]=true, [6951]=true, [8926]=true, [8927]=true,
+    [8928]=true, [8984]=true, [8985]=true, [9186]=true, [10918]=true, [10920]=true,
+    [10921]=true, [10922]=true, [20844]=true, [217345]=true, [217346]=true,
+    [217347]=true, [226374]=true, [234444]=true,
+}
+
+function C.IsWeaponEnhancement(item)
+    return YUI.IsForever and weaponEnhancements[item.itemID] == true
 end
 
 -- wowf 1.60.1.71037：引用击杀经验法术 1243969 的饮食，含本机热修复补充。
@@ -93,6 +121,10 @@ local supplyCrates = {[248549]=true}
 for id=248682,248699 do supplyCrates[id]=true end
 for id=248702,248713 do supplyCrates[id]=true end
 for id=248765,248779 do supplyCrates[id]=true end
+
+function C:IsSupplyCrate(itemID)
+    return supplyCrates[itemID]==true
+end
 
 function C.HasEquipSlot(slot)
     return slot ~= nil and slot ~= "" and slot ~= "INVTYPE_NON_EQUIP" and slot ~= "INVTYPE_NON_EQUIP_IGNORE"
@@ -298,7 +330,8 @@ function C:Classify(item, config, compiled, ignoreRecent)
             if MatchRule(rule, item) then return rule.section, rule.name or rule.id, rule.order, rule.id, "rule" end
         end
     end
-    if config.favorites[itemKey] or YUI.IsForever and (item.itemID == hearthstoneID or C.IsConjured(item)) then
+    if config.favorites[itemKey] or YUI.IsForever
+        and (item.itemID == hearthstoneID or item.itemID == nightWatchTorchID or C.IsConjured(item)) then
         return "general", "favorites", 0
     end
     if YUI.IsForever then
@@ -309,18 +342,22 @@ function C:Classify(item, config, compiled, ignoreRecent)
             return "other", "spell_reagents", -1
         end
         if C.IsCampingItem(item) then return "system", "camp", item.itemID == cozySleepingBagID and -2 or 0 end
+        if C.IsEnchantingRod(item) then return "material", "enchanting_rods", 11.5 end -- 原生附魔材料的子类顺序为 12。
     end
     if item.system then return "system", item.system, 0 end
     local class = item.classID
     if YUI.IsForever and supplyCrates[item.itemID] then return "other", "supply_crates", -2 end
-    -- 塔贝萨的指令在无限服的原生类别是消耗品。
-    if item.quest or class == 12 or YUI.IsForever and item.itemID == 7516 then
+    local relation=B:GetQuestItemRelation(item.itemID)
+    local taskOnly=relation and relation.questOnly and class==(relation.classID or 12)
+    if class==12 or taskOnly or item.quest and not (relation and relation.ordinary) then
         if YUI.IsForever then return "other", "quest", -3 end
         return "general", "quest", 1
     end
     if YUI.IsForever and (C.IsMageScroll(item) or class == 0 and item.subClassID == 4) then
         return "consumable", "scrolls", 4
     end
+    if C.IsWeaponEnhancement(item) then return "consumable", "enhancement", 7 end
+    if YUI.IsForever and (class == 1 or class == 11) then return "other", "bags", -.5 end
     if class == 2 or class == 4 then
         if YUI.IsForever then
             if item.equipLoc ~= nil and not C.HasEquipSlot(item.equipLoc) then return "other", "", 0 end
@@ -380,7 +417,8 @@ function C:SameStack(a,b,ignoreDisplayBinding)
 end
 function C:QuickAccessOrder(itemID)
     if itemID == hearthstoneID then return 1 end
-    return classSpellReagents[itemID] and 3 or 2
+    if itemID == nightWatchTorchID then return 2 end
+    return classSpellReagents[itemID] and 4 or 3
 end
 function C:Compare(a,b)
     if a.section == "junk" and b.section == "junk" then

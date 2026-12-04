@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever warlock-only tools (soulstone tracker: who has your soulstone, time left, highlight near expiry). Loads only on warlocks
 ## Notes-zhCN: GearInsight 无限版的术士专属功能（灵魂石追踪：绑在谁身上、还剩多久、快到期高亮提醒）：只有术士角色才加载
 ## Author: GearInsight
-## Version: 1.9.0
+## Version: 1.10.2
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\INV_Misc_Orb_04

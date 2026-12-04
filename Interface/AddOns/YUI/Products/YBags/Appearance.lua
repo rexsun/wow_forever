@@ -6,6 +6,7 @@ local unpack = unpack or table.unpack
 local P={controls=setmetatable({}, {__mode="k"}),cooldowns=setmetatable({}, {__mode="k"}),headingInset=0,
     artwork=setmetatable({}, {__mode="k"}),expandedSuffix="",collapsedSuffix=""}
 B.Appearance=P
+P.questCleanupColors={clear="color.state.danger",keep="color.state.warning",unknown="color.text.secondary"}
 local fixedIconRecipe=G.IconSkins:Resolve({skinId="minimal-rounded",skinOptions={
     ["minimal-rounded"]={border="thin",shadow=true,zoom=.03},
 }},B.PRODUCT_ID)
@@ -18,6 +19,7 @@ local qualityBorderColors={
     [0]={0x62/255,0x6A/255,0x74/255,1},
     [1]={0xB4/255,0xBC/255,0xC6/255,1},
 }
+local nativeQualityBorder="Interface\\Common\\WhiteIconFrame"
 local metrics={
     -- The native panel's TitleContainer starts one unit below TOP and is 20 high.
     native={left=14,right=14,headerTop=1,headerHeight=20,toolsTop=26,toolsHeight=32,contentTop=62,bottom=10,headerInset=8,surfaceInset=8,footerRow=20},
@@ -123,7 +125,9 @@ function P:LayoutHeader(window,width)
             window.settings:ClearAllPoints();window.settings:SetPoint("RIGHT",close,"LEFT",-1,0)
         end
     end
-    window.close:ClearAllPoints();window.close:SetPoint("RIGHT",window.header,"RIGHT",-m.headerInset,0)
+    if window.close then
+        window.close:ClearAllPoints();window.close:SetPoint("RIGHT",window.header,"RIGHT",-m.headerInset,0)
+    end
 end
 function P:Hover(button)
     local highlight=G:CreateTexture(button,"color.control.hover","HIGHLIGHT");highlight:SetAllPoints()
@@ -357,7 +361,8 @@ local shortGroups={
 function P:GroupText(group)
     local setName=B.Classification:SetGroupName(group)
     if setName then return (setName:gsub("|","||")) end
-    if shortGroups[group] then return B:T("group."..shortGroups[group]) end
+    local shortGroup=shortGroups[group]
+    if shortGroup and (shortGroup~="enhancement" or not YUI.IsForever) then return B:T("group."..shortGroup) end
     local text=_G[group] or B:T("group."..group)
     return text=="group."..group and group or text
 end
@@ -490,11 +495,26 @@ function P:Apply(control)
     if data.flat then data.flat:SetShown(not native) end
     if data.highlight then
         data.highlight:SetAlpha(data.toolbar and 1 or data.kind=="icon" and .58 or native and 1 or .15)
-        data.highlight:SetDesaturated(not native)
+        data.highlight:SetDesaturated(not native or data.tone=="neutral")
     end
     if data.kind=="button" then
-        control:SetNormalFontObject(native and "GameFontNormalSmall" or "GameFontHighlightSmall")
-        control:SetDisabledFontObject("GameFontDisableSmall")
+        if data.label then
+            local enabled=control:IsEnabled()
+            local color=native and data.tone~="neutral" and "color.text.heading" or "color.text.primary"
+            if data.tone=="danger" then
+                if not native then color="color.state.danger" end
+                G:SetBorderColor(data.flat,enabled and "color.state.danger" or "color.border.subtle")
+            end
+            if not enabled then color="color.text.disabled" end
+            G:SetTextColorKey(data.label,color)
+            if data.fitLabel then
+                local width=math.ceil(data.label:GetStringWidth())+20
+                if control:GetWidth()~=width then control:SetWidth(width) end
+            end
+        else
+            control:SetNormalFontObject(native and "GameFontNormalSmall" or "GameFontHighlightSmall")
+            control:SetDisabledFontObject("GameFontDisableSmall")
+        end
     elseif data.kind=="edit" then control:SetFontObject("GameFontHighlightSmall") end
 end
 function P:Refresh()
@@ -530,12 +550,38 @@ function P:Edit(parent,opts)
 end
 function P:Button(parent,opts)
     opts=opts or {}
-    local button=G:CreateButtonFrame(parent,{template="UIPanelButtonTemplate",width=opts.width or 96,height=24})
-    button:SetText(opts.text or "")
-    self.controls[button]={kind="button",native={button.Left,button.Middle,button.Right},flat=Flat(button),highlight=button:GetHighlightTexture()}
+    local button=G:CreateButtonFrame(parent,{template="UIPanelButtonTemplate",width=opts.width or 96,height=opts.height or 24})
+    local data={kind="button",native={button.Left,button.Middle,button.Right},flat=Flat(button),highlight=button:GetHighlightTexture()}
+    data.tone=opts.tone
+    if data.tone=="neutral" then
+        for _,texture in ipairs(data.native) do texture:SetDesaturated(true) end
+    end
+    self.controls[button]=data
+    if opts.fontSizeKey then
+        -- Use the template for the button states and a GUI2 label for both skins.
+        local stock=button:GetFontString()
+        if stock then stock:Hide() end
+        local label=G:CreateText(button,opts.text or "",opts.fontSizeKey,"color.text.heading","CENTER")
+        label:SetPoint("CENTER",button,"CENTER")
+        label:SetJustifyV("MIDDLE")
+        label:SetWordWrap(false)
+        data.label,data.fitLabel=label,not opts.width
+        local function ApplyButton(owner) self:Apply(owner) end
+        button:HookScript("OnEnable",ApplyButton)
+        button:HookScript("OnDisable",ApplyButton)
+    else
+        button:SetText(opts.text or "")
+    end
     if opts.onClick then button:SetScript("OnClick",opts.onClick) end
     self:Apply(button)
     return button
+end
+function P:SetButtonText(button,text)
+    local data=self.controls[button]
+    if data and data.label then
+        data.label:SetText(text)
+        self:Apply(button)
+    else button:SetText(text) end
 end
 function P:SettingsButton(parent,onClick)
     local atlas="Warfronts-BaseMapIcons-Empty-Workshop-Minimap"
@@ -779,12 +825,40 @@ local function ApplyPressedShape(owner,state,shape)
     overlay:SetAlpha((state.alpha or 1)*(overlay.yabNativeVisualAlpha or 1))
 end
 
+local function PaintNativeCleanupBorder(owner)
+    local border=owner.IconBorder
+    if not border then return end
+    border:SetTexture(nativeQualityBorder)
+    border:SetVertexColor(G:GetColor(P.questCleanupColors.clear))
+    border:Show()
+end
+
+local function PaintArtworkBorder(state,recipe,border,geometry)
+    local quality=not state.empty and state.quality or nil
+    local cleanup=not state.empty and state.cleanup or nil
+    local qualityBorder=state.role~=nil and (border=="contour" or not state.material and border~="none")
+    if not geometry and state.drawnQuality==quality and state.drawnQualityBorder==qualityBorder
+        and state.drawnCleanup==cleanup then return end
+    local color=state.material and neutralMaterialColor or recipe.borderColor
+    if cleanup then
+        color=P.questCleanupColors.clear
+    elseif quality and quality>1 then
+        local r,g,b=YUI.API.Item.GetQualityColor(quality)
+        color={S.SafeNumber(r) or 1,S.SafeNumber(g) or 1,S.SafeNumber(b) or 1,color[4]}
+    elseif qualityBorder then
+        color=qualityBorderColors[quality] or (quality==nil and border=="contour" and contourEmptyColor) or color
+    end
+    state.slot:SetIconBorderColor(color)
+    state.drawnQuality,state.drawnQualityBorder,state.drawnCleanup=quality,qualityBorder,cleanup
+end
+
 function P:ApplyArtwork(owner,state)
     local recipe=fixedIconRecipe
     if state.role then recipe=self.iconRecipe end
     if not recipe or not state.source then
         if not state.styled or state.pressedOverlay and state.pushed==state.pressedOverlay and A.InCombat() then return end
         state.styled=false
+        state.cleanupBorderPending=nil
         state.slot:Hide()
         ApplyStateMask(state,nil)
         if state.pressedOverlay and state.pushed==state.pressedOverlay then
@@ -802,14 +876,24 @@ function P:ApplyArtwork(owner,state)
                 owner:GetNormalTexture():SetAlpha(alpha)
                 if owner.IconBorder then owner.IconBorder:SetAlpha(alpha) end
                 NativeCell(owner,state.empty)
+                if state.cleanup and not state.empty then PaintNativeCleanupBorder(owner) end
                 self:ItemCooldown(owner)
             end
         end
         return
     end
     local size=state.size
-    local geometry=state.recipe~=recipe or state.drawnSize~=size
-    if (not state.slot or geometry) and A.InCombat() then return end
+    local border=state.cleanup and not state.empty and recipe.border=="none" and "thin" or recipe.border
+    local borderChanged=state.drawnBorder~=border
+    local geometry=state.recipe~=recipe or state.drawnSize~=size or borderChanged
+    if (not state.slot or geometry) and A.InCombat() then
+        if state.styled and borderChanged then
+            state.cleanupBorderPending=true
+            PaintArtworkBorder(state,state.recipe,state.drawnBorder,false)
+        end
+        return
+    end
+    state.cleanupBorderPending=nil
     if not state.slot then
         local slot=G:CreateIconSlot(owner,{size=size,variant="bare",border="none",animate=false})
         -- Keep the native count, cooldown and click state above the visual layer.
@@ -830,31 +914,19 @@ function P:ApplyArtwork(owner,state)
     end
     local slot=state.slot
     if geometry then
-        slot:SetIconAppearance({size=size,shape=recipe.shape,border=recipe.border,zoom=recipe.zoom,materialTint=state.role~=nil})
+        slot:SetIconAppearance({size=size,shape=recipe.shape,border=border,zoom=recipe.zoom,materialTint=state.role~=nil})
         if recipe.shadow and not state.shadow then state.shadow=G:CreateShapeShadow(slot) end
         local width,height=G:GetIconAppearanceSize(size,recipe.shape)
         G:ApplyShapeShadow(state.shadow,{enabled=recipe.shadow,shape=recipe.shape,color=recipe.shadowColor},
             {anchor=slot,width=width,height=height,allowLayout=true})
         state.recipe,state.drawnSize,state.aspect=recipe,size,G:GetIconAppearancePreset(recipe.shape).aspect
-        state.material=G:IsIconBorderMaterial(recipe.border)
+        state.drawnBorder,state.material=border,G:IsIconBorderMaterial(border)
     end
     if state.role=="cell" and (geometry or not state.styled) then ApplyPressedShape(owner,state,recipe.shape) end
     self:IdentityIcon(slot,state.source,recipe.zoom,nil,nil,state.aspect)
-    local mask=G:GetIconAppearanceMask(recipe.shape,recipe.border) and slot.gui2IconAppearanceMask
+    local mask=G:GetIconAppearanceMask(recipe.shape,border) and slot.gui2IconAppearanceMask
     if state.mask~=mask then ApplyStateMask(state,mask) end
-    local quality=not state.empty and state.quality or nil
-    local qualityBorder=state.role~=nil and (recipe.border=="contour" or not state.material and recipe.border~="none")
-    if geometry or state.drawnQuality~=quality or state.drawnQualityBorder~=qualityBorder then
-        local color=state.material and neutralMaterialColor or recipe.borderColor
-        if quality and quality>1 then
-            local r,g,b=YUI.API.Item.GetQualityColor(quality)
-            color={S.SafeNumber(r) or 1,S.SafeNumber(g) or 1,S.SafeNumber(b) or 1,color[4]}
-        elseif qualityBorder then
-            color=qualityBorderColors[quality] or (quality==nil and recipe.border=="contour" and contourEmptyColor) or color
-        end
-        slot:SetIconBorderColor(color)
-        state.drawnQuality,state.drawnQualityBorder=quality,qualityBorder
-    end
+    PaintArtworkBorder(state,recipe,border,geometry)
     if geometry or state.drawnTint~=state.tint or state.drawnRecipeTint~=state.recipeTint then
         local color=recipeColors[state.recipeTint]
         if color then slot.icon:SetVertexColor(color[1],color[2],color[3])
@@ -901,7 +973,7 @@ local questBadgeArtwork
 local function PaintCellQuest(button,state)
     local mode=state.questVisual
     local style=state.questStyle
-    if mode=="starter" and style and style.enabled==false then mode=nil end
+    if mode=="item" and state.cleanup or mode=="starter" and style and style.enabled==false then mode=nil end
     local badge,glow=state.questBadge,state.questGlow
     if mode=="starter" and not badge and not A.InCombat() then
         if not questBadgeArtwork then
@@ -960,6 +1032,27 @@ function P:CellQuest(button,mode,style)
     if not state or not (mode or state.questVisual) then return end
     state.questVisual,state.questStyle=mode,style
     PaintCellQuest(button,state)
+end
+
+function P:CellQuestCleanup(button,clear,qualityChanged)
+    local state=self.artwork[button]
+    if not state then return end
+    clear=clear and not state.empty or nil
+    if clear==state.cleanup and (not state.cleanupBorderPending or A.InCombat()) then
+        if clear and qualityChanged and not state.styled then PaintNativeCleanupBorder(button) end
+        return
+    end
+    state.cleanup=clear
+    if state.styled then
+        self:ApplyArtwork(button,state)
+    elseif clear then
+        PaintNativeCleanupBorder(button)
+    elseif SetItemButtonQuality then
+        SetItemButtonQuality(button,not state.empty and state.quality or nil)
+    elseif button.IconBorder then
+        button.IconBorder:Hide()
+    end
+    if state.questVisual then PaintCellQuest(button,state) end
 end
 
 function P:RefreshIconStyle()

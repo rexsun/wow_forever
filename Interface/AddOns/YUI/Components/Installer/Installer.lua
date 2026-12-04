@@ -2177,8 +2177,9 @@ local function CreateInstallerFrame()
     btnExecute:SetPoint("BOTTOMRIGHT", -20, 20)
     ApplyInstallerButtonStyle(btnExecute, "green")
     btnExecute:SetScript("OnClick", function(self)
-        -- Forever 重载时保持被点击按钮可见且启用；普通步骤仍防止连点。
-        local reloadOnComplete = YUI.IsForever and currentStep == #steps and HasExecutedSteps()
+        -- 在重载调用返回前保持被点击按钮可见且启用。
+        local reloadOnComplete = (YUI.IsRetail or YUI.IsForever)
+            and currentStep == #steps and HasExecutedSteps()
         if not reloadOnComplete then
             self:Disable()
             Frame.executeTimer = C_Timer.NewTimer(1, function()

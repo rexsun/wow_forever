@@ -29,6 +29,9 @@ local buttons = {}
 local isCollapsed = false
 local chatBarActive = false
 local channelRequestSerial = 0
+local channelToggleTooltipButton, channelToggleTooltipAction, channelToggleTooltipRefresh
+local ChannelToggleTooltipEventOwner = {}
+local NAMED_CHAT_CHANNELS = { WORLD = "大脚世界频道", LFG = "寻求组队" }
 local WhisperNotifyEventOwner = {}
 local ChatFadeEventOwner = {}
 local ChatFadeAnimationOwner = {}
@@ -755,29 +758,30 @@ local function GetChannelEditBox()
     end
 end
 
+local function ReadNamedChannelId(name)
+    local ok, id = pcall(GetChannelName, name)
+    if not ok or (_G.issecretvalue and _G.issecretvalue(id))
+        or type(id) ~= "number" or id < 0 then return nil end
+    return id
+end
+
 local function SwitchChatBarChannel(key)
     if not ChatInput or type(ChatInput.SwitchChannel) ~= "function" then return false end
     local editBox = GetChannelEditBox()
     if not editBox then return false end
-    if key ~= "WORLD" and key ~= "LFG" then
+    local name = NAMED_CHAT_CHANNELS[key]
+    if not name then
         return ChatInput.SwitchChannel(editBox, key, nil, true)
     end
-    local name = key == "WORLD" and "大脚世界频道" or "寻求组队"
-    local function GetJoinedChannel()
-        local ok, id = pcall(GetChannelName, name)
-        if not ok or (_G.issecretvalue and _G.issecretvalue(id))
-            or type(id) ~= "number" or id <= 0 then return nil end
-        return id
-    end
-    local id = GetJoinedChannel()
-    if id then return ChatInput.SwitchChannel(editBox, "CHANNEL", id, true) end
+    local id = ReadNamedChannelId(name)
+    if id and id > 0 then return ChatInput.SwitchChannel(editBox, "CHANNEL", id, true) end
     local serial = channelRequestSerial
     JoinPermanentChannel(name)
     AddChatChannel(DefaultChatFrame, name)
     C_Timer.After(0.5, function()
         if not chatBarActive or serial ~= channelRequestSerial or GetChannelEditBox() ~= editBox then return end
-        local joinedId = GetJoinedChannel()
-        if joinedId then ChatInput.SwitchChannel(editBox, "CHANNEL", joinedId, true) end
+        local joinedId = ReadNamedChannelId(name)
+        if joinedId and joinedId > 0 then ChatInput.SwitchChannel(editBox, "CHANNEL", joinedId, true) end
     end)
     return false
 end
@@ -823,12 +827,13 @@ local function OnButtonClick(key)
             PrintChatBarMessage(ChatBarText("chatbar.dungeons_forever.unavailable", "Please install and enable DungeonsForever."))
         end
     elseif key == "WORLD" then
-        local channelID = GetChannelName("大脚世界频道")
+        local name = NAMED_CHAT_CHANNELS.WORLD
+        local channelID = GetChannelName(name)
         local autoJoined = false
         if channelID == 0 then
-            JoinPermanentChannel("大脚世界频道")
-            AddChatChannel(DefaultChatFrame, "大脚世界频道")
-            channelID = GetChannelName("大脚世界频道")
+            JoinPermanentChannel(name)
+            AddChatChannel(DefaultChatFrame, name)
+            channelID = GetChannelName(name)
             autoJoined = true
         end
         
@@ -839,7 +844,7 @@ local function OnButtonClick(key)
         if autoJoined then
             -- 延迟执行以等待频道加入完成
             C_Timer.After(0.5, function()
-                local id = GetChannelName("大脚世界频道")
+                local id = GetChannelName(name)
                 if id > 0 then
                     ChatFrame_OpenChat(string.format(command, id) .. currentText, DEFAULT_CHAT_FRAME)
                 end
@@ -848,12 +853,13 @@ local function OnButtonClick(key)
             ChatFrame_OpenChat(string.format(command, channelID) .. currentText, DEFAULT_CHAT_FRAME)
         end
     elseif key == "LFG" then
-        local channelID = GetChannelName("寻求组队")
+        local name = NAMED_CHAT_CHANNELS.LFG
+        local channelID = GetChannelName(name)
         local autoJoined = false
         if channelID == 0 then
-            JoinPermanentChannel("寻求组队")
-            AddChatChannel(DefaultChatFrame, "寻求组队")
-            channelID = GetChannelName("寻求组队")
+            JoinPermanentChannel(name)
+            AddChatChannel(DefaultChatFrame, name)
+            channelID = GetChannelName(name)
             autoJoined = true
         end
         
@@ -864,7 +870,7 @@ local function OnButtonClick(key)
         if autoJoined then
             -- 延迟执行以等待频道加入完成
             C_Timer.After(0.5, function()
-                local id = GetChannelName("寻求组队")
+                local id = GetChannelName(name)
                 if id > 0 then
                     ChatFrame_OpenChat(string.format(command, id) .. currentText, DEFAULT_CHAT_FRAME)
                 end
@@ -991,41 +997,55 @@ local function DetachChatFadeRuntime()
     ChatBar:SetLinkedFadeHidden(false)
 end
 
--- 按钮右键点击处理 (World Channel)
+-- 按钮右键点击处理
 OnButtonRightClick = function(key)
-    if key == "ROLL" and YUI.IsForever then
+    local channel = CHANNELS_BY_KEY[key]
+    if channel and channel.zoneChannelId then
+        local chatFrame = DefaultChatFrame or _G.DEFAULT_CHAT_FRAME
+        if not chatFrame or not ChatInput or not ChatInput.ToggleZoneChannel then return end
+        local ok, result = ChatInput.ToggleZoneChannel(channel.zoneChannelId)
+        if ok then
+            if result then AddChatChannel(chatFrame, result) end
+        elseif result == "unavailable" then
+            PrintChatBarMessage(ChatBarText("chatbar.zone_channel.unavailable", "Channel unavailable in this area"))
+        else
+            PrintChatBarMessage(ChatBarText("chatbar.zone_channel.failed", "Unable to change channel membership"))
+        end
+    elseif key == "ROLL" and YUI.IsForever then
         RandomRoll(1, 100)
     elseif key == "ROLL" and YUI.IsRetail then
         ExecuteCustomCommand("/loot")
     elseif key == "KEYSTONELOOT" then
         OpenGreatVault()
     elseif key == "WORLD" then
-        local channelID = GetChannelName("大脚世界频道")
+        local name = NAMED_CHAT_CHANNELS.WORLD
+        local channelID = GetChannelName(name)
         if channelID > 0 then
-            LeaveChannelByName("大脚世界频道")
+            LeaveChannelByName(name)
             YUI:Print("|cffff0000已离开|r |cffffc0c0大脚世界频道")
         else
-            JoinPermanentChannel("大脚世界频道")
-            AddChatChannel(DefaultChatFrame, "大脚世界频道")
+            JoinPermanentChannel(name)
+            AddChatChannel(DefaultChatFrame, name)
 
             C_Timer.After(0.5, function()
-                local id = GetChannelName("大脚世界频道")
+                local id = GetChannelName(name)
                 if id > 0 then
                     YUI:Print("|cff00ff00已加入|r |cffffc0c0大脚世界频道")
                 end
             end)
         end
     elseif key == "LFG" then
-        local channelID = GetChannelName("寻求组队")
+        local name = NAMED_CHAT_CHANNELS.LFG
+        local channelID = GetChannelName(name)
         if channelID > 0 then
-            LeaveChannelByName("寻求组队")
+            LeaveChannelByName(name)
             YUI:Print("|cffff0000已离开|r |cffffc0c0寻求组队")
         else
-            JoinPermanentChannel("寻求组队")
-            AddChatChannel(DefaultChatFrame, "寻求组队")
+            JoinPermanentChannel(name)
+            AddChatChannel(DefaultChatFrame, name)
 
             C_Timer.After(0.5, function()
-                local id = GetChannelName("寻求组队")
+                local id = GetChannelName(name)
                 if id > 0 then
                     YUI:Print("|cff00ff00已加入|r |cffffc0c0寻求组队")
                 end
@@ -1765,7 +1785,22 @@ local function AddCustomActionTooltipLine(mouseButton, command)
     )
 end
 
-local function ShowRuntimeButtonTooltip(btn)
+local function HasChannelToggleTooltip(info)
+    return info and (info.zoneChannelId or NAMED_CHAT_CHANNELS[info.key])
+end
+
+local function GetChannelToggleTooltipAction(info)
+    local name = NAMED_CHAT_CHANNELS[info.key]
+    if name then
+        local id = ReadNamedChannelId(name)
+        if not id then return "unavailable" end
+        return id > 0 and "leave" or "join"
+    end
+    return ChatInput and ChatInput.GetZoneChannelAction and ChatInput.GetZoneChannelAction(info.zoneChannelId)
+        or "unavailable"
+end
+
+local function ShowRuntimeButtonTooltip(btn, channelAction)
     local info = btn and btn.info
     if not info then return end
     SetTooltipAnchor(btn)
@@ -1803,14 +1838,19 @@ local function ShowRuntimeButtonTooltip(btn)
                 GameTooltip:AddLine(ChatBarText("chatbar.tooltip.roll_right", "|cffffffffRight Click:|r Loot rolls"))
             end
         end
-    elseif info.key == "WORLD" then
-        GameTooltip:AddLine(ChatBarText("chatbar.channel.world", "World Channel"), 1, 0.82, 0)
-        GameTooltip:AddLine(" ")
-        GameTooltip:AddLine(ChatBarText("chatbar.tooltip.world_toggle", "|cffffffffRight Click:|r Join/leave World Channel"))
-    elseif info.key == "LFG" then
-        GameTooltip:AddLine(ChatBarText("chatbar.channel.lfg", "Looking For Group"), 0.5, 0.5, 1)
-        GameTooltip:AddLine(" ")
-        GameTooltip:AddLine(ChatBarText("chatbar.tooltip.lfg_toggle", "|cffffffffRight Click:|r Join/leave Looking For Group"))
+    elseif HasChannelToggleTooltip(info) then
+        local action = channelAction or GetChannelToggleTooltipAction(info)
+        if btn == channelToggleTooltipButton then channelToggleTooltipAction = action end
+        GameTooltip:SetText(info.tooltip)
+        if action == "join" then
+            GameTooltip:AddLine(ChatBarText("chatbar.zone_channel.join", "|cffffffffRight Click:|r Join"))
+        elseif action == "leave" then
+            GameTooltip:AddLine(ChatBarText("chatbar.zone_channel.leave", "|cffffffffRight Click:|r Leave"))
+        elseif info.zoneChannelId then
+            GameTooltip:AddLine(ChatBarText("chatbar.zone_channel.unavailable", "Channel unavailable in this area"))
+        else
+            GameTooltip:AddLine(ChatBarText("chatbar.zone_channel.failed", "Unable to change channel membership"))
+        end
     elseif info.key == "DUNGEONSFOREVER" then
         GameTooltip:AddLine(ChatBarText("chatbar.dungeons_forever.title", "DungeonsForever"), 1, 0.82, 0)
         GameTooltip:AddLine(" ")
@@ -1827,6 +1867,55 @@ local function ShowRuntimeButtonTooltip(btn)
     end
     GameTooltip:Show()
     btn:SetAlpha(1)
+end
+
+local function RefreshChannelToggleTooltip()
+    channelToggleTooltipRefresh = nil
+    local button = channelToggleTooltipButton
+    if not button or not GameTooltip:IsOwned(button) or not GameTooltip:IsShown() then return end
+    local action = GetChannelToggleTooltipAction(button.info)
+    if action ~= channelToggleTooltipAction then ShowRuntimeButtonTooltip(button, action) end
+end
+
+local function QueueChannelToggleTooltipRefresh()
+    if channelToggleTooltipButton and not channelToggleTooltipRefresh then
+        -- The leave event can fire before the client updates its channel list.
+        channelToggleTooltipRefresh = C_Timer.NewTimer(0, RefreshChannelToggleTooltip)
+    end
+end
+
+local function StopChannelToggleTooltip(button)
+    local owner = channelToggleTooltipButton
+    if not owner or (button and button ~= owner) then return end
+    channelToggleTooltipButton, channelToggleTooltipAction = nil, nil
+    if channelToggleTooltipRefresh then
+        channelToggleTooltipRefresh:Cancel()
+        channelToggleTooltipRefresh = nil
+    end
+    if YUI.Event then YUI.Event:OffOwner(ChannelToggleTooltipEventOwner) end
+    if GameTooltip:IsOwned(owner) then YUI.HideGameTooltip() end
+end
+
+local function OnRuntimeButtonEnter(button)
+    if channelToggleTooltipButton ~= button then
+        StopChannelToggleTooltip()
+        if HasChannelToggleTooltip(button.info) then
+            channelToggleTooltipButton = button
+            if YUI.Event then
+                local options = { moduleId = "component:ChatBar" }
+                YUI.Event:On("CHANNEL_UI_UPDATE", QueueChannelToggleTooltipRefresh, ChannelToggleTooltipEventOwner, options)
+                YUI.Event:On("CHANNEL_LEFT", QueueChannelToggleTooltipRefresh, ChannelToggleTooltipEventOwner, options)
+            end
+        end
+    end
+    ShowRuntimeButtonTooltip(button)
+end
+
+local function OnRuntimeButtonMouseClick(button, mouseButton)
+    OnRuntimeButtonClick(button.info, mouseButton)
+    if mouseButton == "RightButton" and button == channelToggleTooltipButton then
+        QueueChannelToggleTooltipRefresh()
+    end
 end
 
 -- 更新布局
@@ -1907,18 +1996,19 @@ local function UpdateLayout(skipAnim)
                 btn.shadow = btn.gui2Shadow
                 if btn.shadow then btn.shadow:Hide() end
                 
-                btn:SetScript("OnClick", function(self, button)
-                    OnRuntimeButtonClick(self.info, button)
-                end)
+                btn:SetScript("OnClick", OnRuntimeButtonMouseClick)
                 
-                btn:SetScript("OnEnter", function(self)
-                    ShowRuntimeButtonTooltip(self)
-                end)
+                btn:SetScript("OnEnter", OnRuntimeButtonEnter)
                 
                 btn:SetScript("OnLeave", function(self)
-                    YUI.HideGameTooltip()
+                    if self == channelToggleTooltipButton then
+                        StopChannelToggleTooltip(self)
+                    else
+                        YUI.HideGameTooltip()
+                    end
                     if db.autoHide then self:SetAlpha(0) end
                 end)
+                if HasChannelToggleTooltip(info) then btn:SetScript("OnHide", StopChannelToggleTooltip) end
                 
                 CreateButtonAnimation(btn)
                 
@@ -3482,6 +3572,7 @@ YUI.Components:RegisterFeature("ChatBar", {
                 end
             end
         else
+            StopChannelToggleTooltip()
             if frame then
                 if frame.collapseBtn then
                     DetachWhisperNotifyRuntime(frame.collapseBtn)

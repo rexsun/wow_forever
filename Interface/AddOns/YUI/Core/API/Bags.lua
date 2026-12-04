@@ -93,6 +93,12 @@ end
 function A.ItemUseCombatState()
     return S.SafeBoolean(Call(UnitAffectingCombat,"player")),S.SafeBoolean(Call(S.InCombatLockdown))
 end
+function A.ItemUseIsTargeting()
+    return S.SafeBoolean(Call(SpellIsTargeting))==true
+end
+function A.ItemUseCanTargetItem()
+    return S.SafeBoolean(Call(SpellCanTargetItem))==true or S.SafeBoolean(Call(SpellCanTargetItemID))==true
+end
 function A.CursorBusy()
     if type(GetCursorInfo)=="function" then
         local ok,kind=pcall(GetCursorInfo)
@@ -976,14 +982,91 @@ end
 function A.SlotQuestState(bag,slot)
     local quest=Call(C_Container.GetContainerItemQuestInfo,bag,slot)
     if not S.CanAccessTable(quest) then return false end
-    if Number(quest.questID) then
+    local questID=Number(quest.questID)
+    if questID then
         local active=S.SafeBoolean(quest.isActive)
-        if active==false then return true,"starter" end
-        if active==true then return true,"item" end
-        return true
+        if active==false then return true,"starter",questID end
+        if active==true then return true,"item",questID end
+        return true,nil,questID
     end
     if S.SafeBoolean(quest.isQuestItem)==true then return true,"item" end
     return false
+end
+
+function A.QuestCleanupBuild()
+    if type(GetBuildInfo)~="function" then return end
+    local version,build=GetBuildInfo()
+    version,build=String(version),String(build)
+    if version and build then return version.."."..build end
+end
+
+local function ReadQuestItemObjectives(read,questID,needed)
+    local objectives=Call(read,questID)
+    if not ReadableTable(objectives) then return false end
+    local ready=true
+    for _,objective in ipairs(objectives) do
+        local kind=ReadableTable(objective) and String(objective.type)
+        if not kind then ready=false
+        elseif kind=="item" then
+            local text=String(objective.text)
+            if not text or text=="" then ready=false
+            else
+                local itemID=tonumber(text:match("|Hitem:(%d+)[:|]"))
+                if itemID then
+                    needed[itemID]=needed[itemID] or questID
+                else
+                    local name=text:match("^%s*%d+%s*/%s*%d+%s+(.+)$")
+                        or text:match("^%s*(.-)%s*:%s*%d+%s*/%s*%d+%s*$")
+                        or text:match("^%s*(.-)%s*：%s*%d+%s*/%s*%d+%s*$")
+                        or text:match("^%s*(.-)%s*%(%s*%d+%s*/%s*%d+%s*%)%s*$")
+                        or text:match("^%s*(.-)%s+%d+%s*/%s*%d+%s*$") or text
+                    name=name:match("^%s*(.-)%s*$")
+                    if name~="" then needed[name]=needed[name] or questID end
+                end
+            end
+        end
+    end
+    return ready
+end
+
+-- Read the entire character log, regardless of the watch list or objective progress.
+function A.QuestCleanupLog()
+    local log=C_QuestLog
+    local count=log and Number(Call(log.GetNumQuestLogEntries))
+    if not count then return nil end
+    local active,needed={},{}
+    local complete,pending=true,false
+    local readObjectives=log.GetQuestObjectives
+    for index=1,count do
+        local info=Call(log.GetInfo,index)
+        if not ReadableTable(info) then
+            complete=false
+        elseif S.SafeBoolean(info.isHeader)~=true then
+            local questID=Number(info.questID)
+            if questID and questID>0 then
+                active[questID]=true
+                local link=String(Call(GetQuestLogSpecialItemInfo,index))
+                local itemID=link and tonumber(link:match("item:(%d+)"))
+                if itemID then needed[itemID]=questID end
+                if type(readObjectives)=="function" and not ReadQuestItemObjectives(readObjectives,questID,needed) then pending=true end
+            else
+                complete=false
+            end
+        end
+    end
+    return active,needed,complete,pending
+end
+
+function A.QuestCleanupState(questID)
+    local log=C_QuestLog
+    if not log then return end
+    local active=S.SafeBoolean(Call(log.IsOnQuest,questID))
+    if active~=false then return active end
+    return false,S.SafeBoolean(Call(log.IsQuestFlaggedCompleted,questID)),S.SafeBoolean(Call(log.IsRepeatableQuest,questID))
+end
+
+function A.QuestCleanupTitle(questID)
+    return C_QuestLog and String(Call(C_QuestLog.GetTitleForQuestID,questID))
 end
 
 function A.Slot(bag,slot)
@@ -1033,7 +1116,7 @@ function A.Slot(bag,slot)
     result.locked=S.SafeBoolean(info.isLocked)~=false
     result.bound=S.SafeBoolean(info.isBound)
     if result.quality==0 then result.isReadable=S.SafeBoolean(info.isReadable) end
-    result.quest,result.questVisual=A.SlotQuestState(bag,slot)
+    result.quest,result.questVisual,result.questID=A.SlotQuestState(bag,slot)
     result.new=C_NewItems and S.SafeBoolean(Call(C_NewItems.IsNewItem,bag,slot))==true or false
     result.family=ItemFamily(id,link)
     if C_Item and type(C_Item.GetItemGUID)=="function" then
@@ -1369,6 +1452,61 @@ function A.Delete(bag,slot)
     if CursorHasItem() then C_Container.PickupContainerItem(bag,slot);return false end
     return true
 end
+
+local questDeleteDialogs={"DELETE_ITEM","DELETE_QUEST_ITEM","DELETE_GOOD_ITEM","DELETE_GOOD_QUEST_ITEM",
+    "DELETE_GOOD_ITEM_GAMEPAD","DELETE_GOOD_QUEST_ITEM_GAMEPAD"}
+function A.QuestCleanupPopup()
+    for _,key in ipairs(questDeleteDialogs) do
+        local popup=Call(StaticPopup_FindVisible,key)
+        if popup then return popup end
+    end
+end
+
+function A.MatchesQuestCleanupStack(expected,current)
+    return current and expected.guid and expected.guid~="" and current.guid==expected.guid
+        and current.locked==false and current.itemID==expected.itemID
+        and current.link==expected.link and current.count==expected.count
+end
+
+local function QuestCleanupCursor(expected)
+    if A.ItemOnCursorFromSlot(expected.bag,expected.slot,expected.itemID,true)~=true or type(GetCursorInfo)~="function" then return false end
+    local ok,kind,id,link=pcall(GetCursorInfo)
+    return ok and String(kind)=="item" and Number(id)==expected.itemID and String(link)==expected.link
+end
+
+-- Call from one real click. If Blizzard opens its dialog, it owns the cursor and confirmation.
+function A.DeleteQuestCleanupStack(expected)
+    if not YUI.IsForever or A.InCombat() or A.CursorBusy() or A.Context()~="travel" or A.QuestCleanupPopup()
+        or type(DeleteCursorItem)~="function" or not (C_Item and type(C_Item.GetItemLocation)=="function") then return end
+    if not A.MatchesQuestCleanupStack(expected,A.Slot(expected.bag,expected.slot)) then return end
+    if not A.Pickup(expected.bag,expected.slot) then return end
+    if not QuestCleanupCursor(expected) then
+        A.ClearItemCursorFromSlot(expected.bag,expected.slot,expected.itemID)
+        return
+    end
+    local ok=pcall(DeleteCursorItem)
+    if A.QuestCleanupPopup() then return "confirmation" end
+    if A.CursorBusy() then
+        if QuestCleanupCursor(expected) then A.ClearItemCursorFromSlot(expected.bag,expected.slot,expected.itemID) end
+        return
+    end
+    if ok then return "submitted" end
+end
+
+function A.QuestCleanupDiscarded(expected)
+    if not expected.guid or expected.guid=="" or A.CursorBusy() or A.QuestCleanupPopup()
+        or not (C_Item and type(C_Item.GetItemLocation)=="function") then return end
+    local current,err=A.Slot(expected.bag,expected.slot)
+    if err then return end
+    if current then
+        if not current.guid or current.guid=="" then return end
+        if current.guid==expected.guid then return false end
+    end
+    local ok,location=pcall(C_Item.GetItemLocation,expected.guid)
+    if not ok or S.IsSecretValue(location) then return end
+    return location==nil
+end
+
 function A.EquipBag(sourceBag,sourceSlot,targetBag)
     if A.InCombat() or A.CursorBusy() then return false end
     local inventoryID=Call(C_Container.ContainerIDToInventoryID,targetBag)

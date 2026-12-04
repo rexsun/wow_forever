@@ -120,14 +120,14 @@ function Model:ApplyBag(id, incoming, capacity, family, isInitial, kind, recentC
             local loadedChanged=old.loaded~=value.loaded
             for _, key in ipairs(metadata) do if old[key] ~= value[key] then identityChanged = true; break end end
             if old.count ~= value.count or old.locked ~= value.locked or old.bound ~= value.bound
-                or old.questVisual ~= value.questVisual or old.isReadable ~= value.isReadable
+                or old.questVisual ~= value.questVisual or old.questID ~= value.questID or old.isReadable ~= value.isReadable
                 or identityChanged or groupingChanged or loadedChanged then
                 if trackSort and not sortChanged then
                     sortChanged=old.count~=value.count or old.locked~=value.locked or groupingChanged or loadedChanged
                         or old.quest~=value.quest or old.family~=value.family or old.isCraftingReagent~=value.isCraftingReagent
                         or old.classID~=value.classID or old.equipLoc~=value.equipLoc or old.quality~=value.quality
                 end
-                if old.chargeSpellID~=value.chargeSpellID then chargeSlotsChanged=true end
+                if old.chargeSpellID~=value.chargeSpellID or old.maxCharges~=value.maxCharges then chargeSlotsChanged=true end
                 local boeChanged=bindingChanged and (YUI.IsForever or self.compiled and self.compiled.usesBinding)
                     and B.Classification:IsUnboundEquipment(old)~=B.Classification:IsUnboundEquipment(value)
                 Total(old, -1)
@@ -168,7 +168,8 @@ function Model:ApplyBag(id, incoming, capacity, family, isInitial, kind, recentC
                     end
                 end
             end
-            if (old and old.chargeSpellID)~=(value and value.chargeSpellID) then chargeSlotsChanged=true end
+            if (old and old.chargeSpellID)~=(value and value.chargeSpellID)
+                or (old and old.maxCharges)~=(value and value.maxCharges) then chargeSlotsChanged=true end
             if not old then occupiedDelta=occupiedDelta+1
             elseif not value then occupiedDelta=occupiedDelta-1 end
             if old then Total(old, -1); self.byUID[old.uid] = nil end

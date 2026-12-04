@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever quest line route window (sleeping bag) and gate quests (dungeon / raid keys and attunements); loads the first time you open a route
 ## Notes-zhCN: GearInsight 无限版的任务线路线弹框（睡袋）和门任务（副本钥匙 / 调和）：第一次打开路线时才加载
 ## Author: GearInsight
-## Version: 1.9.0
+## Version: 1.10.2
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\INV_Misc_Key_14

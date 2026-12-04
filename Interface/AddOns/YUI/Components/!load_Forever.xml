@@ -1,6 +1,7 @@
 <Ui xmlns="http://www.blizzard.com/wow/ui/">
     <Include file="ErrorRecorder\!load.xml"/>
     <Include file="AddonAssistant\!load.xml"/>
+    <Include file="YGroupFinder\!load.xml"/>
     <Include file="AuctionHelper\Locales\!load.xml"/>
     <Script file="AuctionHelper\DataProfiles.lua"/>
     <Script file="AuctionHelper\Appearance.lua"/>

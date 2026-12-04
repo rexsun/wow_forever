@@ -63,6 +63,23 @@ function Quest.GetSingleWatchedQuestID()
     return ReadQuestID(api.GetQuestIDForQuestWatchIndex, 1)
 end
 
+function Quest.IsShareable(questID)
+    if not Number(questID) or questID == 0 then return false end
+    local log = _G.C_QuestLog
+    return log ~= nil and Read(log.IsPushableQuest, questID) == true
+end
+
+function Quest.Share(questID)
+    if not Quest.IsShareable(questID) then return false end
+    local grouped = Read(_G.IsInGroup)
+    if grouped == false then return false, "group-required" end
+    if grouped ~= true then return false end
+    local share = _G.QuestUtil and _G.QuestUtil.ShareQuest
+    if type(share) ~= "function" then return false end
+    if Security and Security.SafeCall then return (Security.SafeCall("Quest.Share", share, questID)) end
+    return (pcall(share, questID))
+end
+
 function Quest.GetNPCGUID()
     local value = Read(_G.UnitGUID, "npc")
     return type(value) == "string" and value or nil

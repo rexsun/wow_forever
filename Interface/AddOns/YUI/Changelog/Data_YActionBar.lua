@@ -1,6 +1,36 @@
 -- Generated from Docs/Products/YUI_YActionBar/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("yactionbar", {
+-- YUI-Notes-Record: yactionbar-122|forever|c1a5e497e7c7f6ce0fb725134c70b8694bfb7afd0fac0dea9af1707b8ee14a09
+    {
+        version = "yactionbar-122",
+        date = "2026-12-04",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "优化物品候选和饰品提示，修复复活后消耗品条不显示。",
+                "修复载具退出按钮显隐时，同组按钮未重新排列的问题。",
+            },
+            enUS = {
+                "Improved item flyouts and trinket tooltips. Fixed the consumables bar after resurrection.",
+                "Fixed grouped buttons failing to rearrange when the vehicle exit button appears or disappears.",
+            },
+        },
+    },
+-- YUI-Notes-Record: yactionbar-122|mainline|fb852dee84bf16fad4cd1ce2900b74a950c51f2f4ee9121b05646fbd34a173b3
+    {
+        version = "yactionbar-122",
+        date = "2026-12-04",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "修复载具退出按钮显隐时，同组按钮未重新排列的问题。",
+            },
+            enUS = {
+                "Fixed grouped buttons failing to rearrange when the vehicle exit button appears or disappears.",
+            },
+        },
+    },
 -- YUI-Notes-Record: yactionbar-121|forever|efb8572fca44e454697377a24b55e322d37ccfc4066b098770ae9e0e2bb889f2
     {
         version = "yactionbar-121",
@@ -271,23 +301,6 @@ CL:Register("yactionbar", {
             },
             enUS = {
                 "Updated the shared core for compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: yactionbar-112|mainline|4f46172439532efc3d19b4bdc9dcdbd8a28c3ce2f120255a565a0566bb3fa00e
--- YUI-Notes-Record: yactionbar-112|forever|07ce526f99485677549a3009f8fde7eabc814088c2e91ad1f7332b0d605f7d9f
-    {
-        version = "yactionbar-112",
-        date = "2026-11-04",
-        clients = { "Retail", "Forever" },
-        content = {
-            zhCN = {
-                "优化动作条性能，减少形态切换时的重复处理。",
-                "修复首次导入动作条配置可能失败的问题。",
-            },
-            enUS = {
-                "Improved action bar performance by reducing redundant work when switching forms.",
-                "Fixed action bar configuration imports potentially failing on the first attempt.",
             },
         },
     },

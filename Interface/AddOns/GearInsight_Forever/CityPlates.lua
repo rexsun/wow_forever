@@ -55,6 +55,7 @@ function CP.DB()
     d.off = d.off or {}   -- [设置名] = true：插件关掉的、出城要开回来的
     d.qm = d.qm or {}     -- [设置名] = true：插件关的时候，那份「开着」是组队窗口替他开的（不是玩家的原值）
     d.keep = d.keep or {} -- [设置名] = true：这趟进城玩家自己又打开了 → 出城前不再替他关（11-14 公会截图「开了，一会自己又关了」）
+    d.seen = d.seen or {} -- [设置名] = true：这趟进城已经判过一次（12-03 GI-406：之后再变成开 = 玩家自己开的，不靠 CVAR_UPDATE）
     if d.turnedOff then   -- 11-10 旧存档：只记了一项
         if d.key then d.off[d.key] = true end
         d.turnedOff, d.key = nil, nil
@@ -66,6 +67,7 @@ function CP.AnyOff() return next(CP.DB().off) ~= nil end
 function CP.Enabled() return CP.DB().on ~= false end
 function CP.SetOn(v)
     CP.DB().on = v and true or false
+    CP.DB().seen = nil   -- 重新打开：城里当场重判
     if not v then CP.Restore() else CP.Update() end
 end
 
@@ -156,7 +158,7 @@ function CP.Update()
     CP.pending = nil
     if not CP.Enabled() then return end
     CP.touched = CP.touched or {}
-    if not CP.InCity() then d.keep = {}; CP.touched = {}; CP.Restore(); return end
+    if not CP.InCity() then d.keep, d.seen = {}, nil; CP.touched = {}; CP.Restore(); return end
     local changed = false
     local q = qmDB()
     for _, k in ipairs(CP.Managed()) do
@@ -177,8 +179,9 @@ function CP.Update()
                     d.keep[k] = true               -- 11-14 ⛔ 以前只清了记账没记「他开过」：城里换个小区域（ZONE_CHANGED）下一轮又关了
                 end
             end
-        elseif v == "1" and CP.touched[k] and not byQM then
+        elseif v == "1" and (CP.touched[k] or d.seen[k]) and not byQM then
             d.keep[k] = true   -- 11-14 进城时本来就关着、玩家在城里自己打开（不是组队窗口开的）：这趟不再替他关
+            -- 12-03 GI-406「切换区域就会自动取消友方玩家姓名板」：Shift+V 不一定触发 CVAR_UPDATE（touched 记不上）→ 城里换小区域又被关；seen = 一趟进城只关一次
         elseif v == "1" and not d.keep[k] and not (byQM and not qmCityPause()) then
             if setCV(k, "0") then
                 d.off[k] = true
@@ -187,6 +190,7 @@ function CP.Update()
             end
         end
     end
+    for _, k in ipairs(CP.Managed()) do if d.keep[k] or cvar(k) ~= "1" then d.seen[k] = true end end   -- 没关成（受保护）的不算：下次换区域再试
     CP.touched = {}
     if changed and d.noteV ~= 2 then
         d.noteV, d.noted = 2, true

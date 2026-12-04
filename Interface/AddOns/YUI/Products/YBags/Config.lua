@@ -47,7 +47,7 @@ B.Defaults = {
     autoSize = true, showSubnames = true, aggregateItems = true, showRecentItems = true, collectRecentOnSort = true,
     emptyMode = "all", opacity = 1,
     autoOpenTrade = true,
-    itemFont = "default", itemTextScale = 100, tintUnusableRecipes = true, tintKnownRecipes = true,
+    itemFont = "default", itemTextScale = 100, tintUnusableRecipes = true, tintKnownRecipes = true, showInventoryTooltip = true,
     favorites = {}, locks = {}, manual = {}, tracked = {}, position = {}, collapsed = {}, rules = {}, iconSkins = {}, badges = {},
     deposit = {
         bank = { mode = "materials", keep = 0, exclude = "" },
@@ -56,6 +56,8 @@ B.Defaults = {
     },
 }
 if B.client == "forever" then
+    B.Defaults.questCleanupEnabled = true
+    B.Defaults.showQuestCleanupTooltip = true
     B.Defaults.combinedSortDirection = "forward"
     B.Defaults.combinedWrapSpecialBags = true
     B.Defaults.combinedWrapJunk = true
@@ -106,6 +108,8 @@ local function NormalizeConfig(self, config)
     config.collectRecentOnSort = config.collectRecentOnSort ~= false
     config.emptyMode = config.emptyMode == "one" and "one" or "all"
     if self.client == "forever" then
+        config.questCleanupEnabled = config.questCleanupEnabled ~= false
+        config.showQuestCleanupTooltip = config.showQuestCleanupTooltip ~= false
         config.combinedSortDirection = config.combinedSortDirection == "reverse" and "reverse" or "forward"
         if type(config.combinedWrapSpecialBags) ~= "boolean" then
             config.combinedWrapSpecialBags = self.Defaults.combinedWrapSpecialBags
@@ -195,8 +199,27 @@ function B:SetEnabled(enabled, lifecycle)
     if not lifecycle then return YUI.Module:SetEnabled(self.PRODUCT_ID, enabled == true) end
     return true
 end
+function B:ApplyQuestCleanupSetting()
+    local cleanup = self.QuestCleanup
+    if not self.active or not cleanup then return end
+    local enabled = self:GetConfig().questCleanupEnabled ~= false
+    if enabled == (cleanup.enabled == true) then return end
+    if enabled then cleanup:Enable() else cleanup:Disable() end
+    self.View:RefreshQuestCleanupSetting()
+end
+
+function B:SetQuestCleanupEnabled(enabled)
+    local config = self:GetConfig()
+    enabled = enabled == true
+    if not config or self.client ~= "forever" or config.questCleanupEnabled == enabled then return false end
+    config.questCleanupEnabled = enabled
+    self:ApplyQuestCleanupSetting()
+    return true
+end
+
 function B:ConfigChanged(layout)
     if not self.active then return end
+    self:ApplyQuestCleanupSetting()
     self.Actions:CancelSortForConfigChange()
     self:InvalidateSortSpace()
     self.Model:Reclassify()
@@ -303,7 +326,10 @@ function B:ValidateConfig(source)
     end
     if source.itemFont ~= nil and (type(source.itemFont) ~= "string" or #source.itemFont > 128) then return false end
     if source.badges ~= nil and not self.Badges:ValidateSettings(source.badges) then return false end
+    if source.showInventoryTooltip ~= nil and type(source.showInventoryTooltip) ~= "boolean" then return false end
     if source.showRecentItems ~= nil and type(source.showRecentItems) ~= "boolean" then return false end
+    if source.questCleanupEnabled ~= nil and type(source.questCleanupEnabled) ~= "boolean" then return false end
+    if source.showQuestCleanupTooltip ~= nil and type(source.showQuestCleanupTooltip) ~= "boolean" then return false end
     if source.collectRecentOnSort ~= nil and type(source.collectRecentOnSort) ~= "boolean" then return false end
     for _,key in ipairs({"favorites","locks","manual"}) do
         if source[key]~=nil then
@@ -359,9 +385,9 @@ local MODULE_ID = "product.ybags"
 local transferFields = {
     "enabled", "layout", "skin", "slotSize", "columns", "autoSize", "showSubnames", "showRecentItems", "collectRecentOnSort",
     "aggregateItems", "emptyMode", "opacity", "autoOpenTrade", "itemFont", "itemTextScale",
-    "tintUnusableRecipes", "tintKnownRecipes", "favorites", "locks", "manual", "tracked",
+    "tintUnusableRecipes", "tintKnownRecipes", "showInventoryTooltip", "favorites", "locks", "manual", "tracked",
     "collapsed", "rules", "iconSkins", "deposit", "combinedSortDirection", "combinedWrapSpecialBags", "combinedWrapJunk",
-    "bankView", "guildView", "badges",
+    "bankView", "guildView", "badges", "questCleanupEnabled", "showQuestCleanupTooltip",
 }
 
 local function SavedConfig()

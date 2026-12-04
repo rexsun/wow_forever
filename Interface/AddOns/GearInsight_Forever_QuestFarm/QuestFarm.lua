@@ -1,6 +1,6 @@
 -- 任务要的物品「去哪刷」（11-28 用户截图：NPC 任务对话框「狩猎换药膏 → 需要物品：被污染的灵魂碎片 ×6」「这个界面帮忙定位下去哪里刷」）
 --   ① 交物品页（QUEST_PROGRESS）每个「需要物品」格：鼠标悬停在物品提示后面接「去哪刷」（掉落的怪 / 物件 / 商人、地区、等级、特殊条件），
---      直接左键点物品格 = 在世界地图上插旗（ns.ShowOnMap：游戏标记 + 超级追踪；装了 TomTom 每个点都打）。Shift / Ctrl 点照旧走暴雪的链接 / 试穿
+--      直接左键点物品格 = 在世界地图上打标（12-03 起自己画星标 QF.Pin，见下；不再走 ns.ShowOnMap / TomTom）。Shift / Ctrl 点照旧走暴雪的链接 / 试穿
 --   ② 任务对话框（接任务页 / 交物品页）和任务日志右上角放一个「去哪刷」小按钮：悬停列出这个任务所有要的物品，点一下标第 1 个，再点换下一个
 --   数据在 QuestFarmData.lua（scripts/gi_forever_quest_farm_build.py 从 QuestieDB Forever 生成，一行一条，用到才拆）
 --   内核桩 QuestFarmStub.lua：第一次打开任务对话框 / 任务日志才 LoadAddOn 这里（关着也加载）；
@@ -156,7 +156,7 @@ function QF.Lines(r)
         t[#t + 1] = GOLD .. L("商人：", "Vendor: ") .. "|r" .. TD(v.name) .. (where ~= "" and (GREY .. "（" .. where .. "）|r") or "")
     end
     if QF.Target(r) then
-        t[#t + 1] = GREY .. L("点击：在地图上标出刷新最密的几处（装了 TomTom 每处都打点）", "Click: mark the densest spots on the map") .. "|r"
+        t[#t + 1] = GREY .. L("点击：在世界地图上用星标出刷新最密的几处", "Click: star the densest spots on the world map") .. "|r"
     end
     return t
 end
@@ -180,6 +180,112 @@ function QF.Target(r, mi)
     return nil
 end
 
+-- ---------- 自己在世界地图上打标（12-03 用户截图「点了咋没反应」「不要说 TomTom」「用无限服自己的打标」）----------
+--   原来走 ns.ShowOnMap（游戏自带标记 + TomTom）：《无限》客户端经典地图上游戏标记放不上去时什么都看不到。
+--   现在：世界地图画布上自己画金色星标（每处一个，不吃鼠标）+ 打开世界地图切到那张图 + 聊天框本地一行写地区和坐标。
+--   只在地图开着且当前图 = 目标图时显示；关地图再开还在；点别的物品换成新的；右键点「去哪刷」按钮清掉。
+local PIN = { tex = {}, shown = 0 }
+QF.Pin = PIN
+local STAR = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_1"
+local function canvas()
+    local W = _G.WorldMapFrame
+    if not W then return nil end
+    local c = W.ScrollContainer and W.ScrollContainer.Child
+    if type(c) ~= "table" and W.GetCanvas then
+        local ok, v = pcall(W.GetCanvas, W)
+        c = ok and v or nil
+    end
+    return type(c) == "table" and c or nil
+end
+local function curMap()
+    local W = _G.WorldMapFrame
+    if not (W and W.GetMapID) then return nil end
+    local ok, id = pcall(W.GetMapID, W)
+    return ok and id or nil
+end
+function PIN.Sync()
+    local W, cur = _G.WorldMapFrame, PIN.cur
+    local c = cur and W and W.IsShown and W:IsShown() and curMap() == cur.ui and canvas() or nil
+    local n = 0
+    if c and PIN.h then
+        local w = (c.GetWidth and c:GetWidth()) or 0
+        local ht = (c.GetHeight and c:GetHeight()) or 0
+        if w <= 0 then w = 1002 end
+        if ht <= 0 then ht = 668 end
+        local sz = math.max(18, w * 0.024)
+        for i, pt in ipairs(cur.pts) do
+            local t = PIN.tex[i]
+            if not t then
+                t = PIN.h:CreateTexture(nil, "OVERLAY")
+                t:SetTexture(STAR)
+                PIN.tex[i] = t
+            end
+            t:ClearAllPoints(); t:SetSize(sz, sz)
+            t:SetPoint("CENTER", c, "TOPLEFT", pt[1] / 100 * w, -pt[2] / 100 * ht)
+            t:Show()
+        end
+        n = #cur.pts
+    end
+    for i = n + 1, #PIN.tex do PIN.tex[i]:Hide() end
+    PIN.shown = n
+    return n
+end
+local function holder()
+    if PIN.h then return PIN.h end
+    local c = canvas()
+    if not (c and CreateFrame) then return nil end
+    local h = CreateFrame("Frame", nil, c)
+    h:SetAllPoints(c)
+    if h.EnableMouse then h:EnableMouse(false) end
+    -- 已探索区域的地图贴片层级比画布高（12-03 采集点位踩过）：抬到探索层之上
+    local W, lv = _G.WorldMapFrame, nil
+    local m = W.GetPinFrameLevelsManager and select(2, pcall(W.GetPinFrameLevelsManager, W))
+    if type(m) == "table" and m.GetValidFrameLevel then
+        local ok, v = pcall(m.GetValidFrameLevel, m, "PIN_FRAME_LEVEL_MAP_EXPLORATION")
+        if ok and tonumber(v) then lv = tonumber(v) + 1 end
+    end
+    pcall(h.SetFrameLevel, h, math.min(lv or (((c.GetFrameLevel and c:GetFrameLevel()) or 1) + 2000), 9000))
+    h.t = 0
+    h:SetScript("OnUpdate", function(self, el)   -- 画布的子框：地图开着才跑；跟着换图 / 缩放
+        self.t = (self.t or 0) + (el or 0)
+        if self.t < 0.25 then return end
+        self.t = 0
+        if PIN.cur or PIN.shown > 0 then PIN.Sync() end
+    end)
+    PIN.h = h
+    return h
+end
+-- 打开世界地图切到 ui；战斗中不弹。返回：地图开着且就是这张图
+local function openMap(ui)
+    local W = _G.WorldMapFrame
+    if not W or (InCombatLockdown and InCombatLockdown()) then return false end
+    if OpenWorldMap then pcall(OpenWorldMap, ui) end
+    if not W:IsShown() and ToggleWorldMap then pcall(ToggleWorldMap) end
+    if not W:IsShown() and W.Show then pcall(W.Show, W) end
+    if curMap() ~= ui and W.SetMapID then pcall(W.SetMapID, W, ui) end
+    return W:IsShown() and curMap() == ui
+end
+function PIN.Clear()
+    PIN.cur = nil
+    PIN.Sync()
+end
+-- 返回：这张图上画出了几个星（地图没开成 = 0，标记留着，玩家自己开地图切过去就有）
+function PIN.Set(ui, pts, name)
+    PIN.cur = { ui = ui, pts = pts }
+    local open = openMap(ui)
+    holder()
+    local n = PIN.Sync()
+    if ns.Print then
+        local zone = TD(QF.MapName(ui) or "")
+        local how = (open and n > 0 and L("已打开世界地图，看金色星标", "world map opened, look for the gold stars"))
+            or ((InCombatLockdown and InCombatLockdown()) and L("战斗中不弹地图，脱战后打开世界地图看金色星标", "in combat: open the world map afterwards for the gold stars"))
+            or fmt(L("打开世界地图切到%s看金色星标", "open the world map on %s for the gold stars"), zone)
+        ns.Print(fmt(L("%s 去哪刷：%s %.0f, %.0f%s —— %s", "%s: %s %.0f, %.0f%s - %s"), name, zone, pts[1][1], pts[1][2],
+            #pts > 1 and fmt(L(" 等 %d 处", " +%d more"), #pts) or "", how))
+    end
+    return n
+end
+
 local lastId, lastMap = nil, 0
 function QF.Show(iid)
     local r = QF.Get(iid)
@@ -191,8 +297,8 @@ function QF.Show(iid)
         if ns.Print then ns.Print(L("这件物品没有野外坐标（只在地下城里掉 / 只有对面阵营的商人卖）：", "No map coordinates (dungeon drop / other faction's vendor): ") .. itemName(r.id)) end
         return false
     end
-    local ok = ns.ShowOnMap and ns.ShowOnMap(ui, pts, itemName(r.id) .. L(" · 去哪刷", " · farm"))
-    return ok and true or false, ui, pts
+    PIN.Set(ui, pts, itemName(r.id))
+    return true, ui, pts
 end
 
 function QF.AddTooltip(tt, iid, head)
@@ -241,9 +347,11 @@ local function btnEnter(b)
         for _, s in ipairs(QF.Lines(QF.Get(iid))) do GameTooltip:AddLine("  " .. s, 1, 1, 1, true) end
     end
     if #BI[b] > 1 then GameTooltip:AddLine(GREY .. L("点一下标下一件", "Click again for the next item") .. "|r") end
+    if PIN.cur then GameTooltip:AddLine(GREY .. L("右键：清掉地图上的星标", "Right-click: clear the stars") .. "|r") end
     GameTooltip:Show()
 end
-local function btnClick(b)
+local function btnClick(b, mb)
+    if mb == "RightButton" then PIN.Clear(); if GameTooltip.IsOwned and GameTooltip:IsOwned(b) then btnEnter(b) end; return end
     if not BI[b] or not BI[b][1] then return end
     BX[b] = (BX[b] or 0) % #BI[b] + 1
     QF.Show(BI[b][BX[b]])
@@ -257,6 +365,7 @@ local function mkBtn(parent)
     b:SetScript("OnEnter", btnEnter)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
     b:SetScript("OnClick", btnClick)
+    if b.RegisterForClicks then b:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
     b:Hide()
     return b
 end

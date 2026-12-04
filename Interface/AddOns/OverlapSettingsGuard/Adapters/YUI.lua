@@ -382,14 +382,65 @@ local function RevertFeature(key)
   return true, false, names
 end
 
+local function CleanupState()
+  local live, problem = LiveProfile()
+  if not live then return nil, problem end
+  local bags = _G.YUI.YBags
+  if not (type(bags) == "table" and type(bags.SetQuestCleanupEnabled) == "function"
+    and type(bags.GetConfig) == "function") then
+    return nil, "YUI Bags quest cleanup API is unavailable"
+  end
+  local active = bags:GetConfig()
+  if type(active) ~= "table" then return nil, "YUI Bags has not finished loading" end
+  local stored = {}
+  for _, profile in ipairs(Profiles(live)) do
+    local db = profile.store.YBags
+    if type(db) == "table" and db ~= active then stored[#stored + 1] = { name = profile.name, db = db } end
+  end
+  return { bags = bags, active = active, stored = stored }
+end
+
+-- YUI Bags normalizes a missing value to on (Forever only, where the cleanup exists).
+local function CleanupOn(db)
+  return db.questCleanupEnabled ~= false
+end
+
+local function ReadCleanup()
+  local state, problem = CleanupState()
+  if not state then return nil, problem end
+  local running = type(state.bags.QuestCleanup) == "table" and state.bags.QuestCleanup.enabled == true
+  if running or CleanupOn(state.active) then return true end
+  for _, profile in ipairs(state.stored) do
+    if CleanupOn(profile.db) then return true end
+  end
+  return false
+end
+
+-- SetQuestCleanupEnabled stops the cleanup and refreshes the open bag window at once.
+local function RevertCleanup()
+  local state, problem = CleanupState()
+  if not state then return false, problem end
+  local names = {}
+  for _, profile in ipairs(state.stored) do
+    if CleanupOn(profile.db) then
+      profile.db.questCleanupEnabled = false
+      if profile.name ~= "active profile" then names[#names + 1] = profile.name end
+    end
+  end
+  if CleanupOn(state.active) then state.bags:SetQuestCleanupEnabled(false) end
+  table.sort(names)
+  return true, false, names
+end
+
 function adapter.Knows(key)
   return UTILITY[key] ~= nil or PLAYER_RESOURCES[key] ~= nil
     or key == "ChatKeywordFilter" or key == "FlightMarkers" or key == "MapReveal"
-    or FEATURES[key] ~= nil
+    or key == "QuestCleanup" or FEATURES[key] ~= nil
 end
 
 function adapter.Read(key)
   if FEATURES[key] then return ReadFeature(key) end
+  if key == "QuestCleanup" then return ReadCleanup() end
   if key == "ChatKeywordFilter" then return ReadChatFilter() end
   if key == "FlightMarkers" then return ReadFlightMarkers() end
   if key == "MapReveal" then return ReadMapReveal() end
@@ -415,6 +466,7 @@ end
 
 function adapter.Revert(key)
   if FEATURES[key] then return RevertFeature(key) end
+  if key == "QuestCleanup" then return RevertCleanup() end
   if key == "ChatKeywordFilter" then return RevertChatFilter() end
   if key == "FlightMarkers" then return RevertFlightMarkers() end
   if key == "MapReveal" then return RevertMapReveal() end
@@ -481,5 +533,9 @@ function adapter.Watch(onChange)
   local components = _G.YUI and _G.YUI.Components
   if components and type(components.SetFeatureEnabled) == "function" then
     hooksecurefunc(components, "SetFeatureEnabled", onChange)
+  end
+  local bags = _G.YUI and _G.YUI.YBags
+  if bags and type(bags.SetQuestCleanupEnabled) == "function" then
+    hooksecurefunc(bags, "SetQuestCleanupEnabled", onChange)
   end
 end

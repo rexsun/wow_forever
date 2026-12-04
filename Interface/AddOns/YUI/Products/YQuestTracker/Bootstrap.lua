@@ -22,9 +22,12 @@ local P = {
         1,
     },
     Defaults = {
-        enabled = false, width = 260, height = 375, scrollbarMode = "hover", collapsedHeaderSide = "right",
+        enabled = false, width = 260, height = 375, scrollbarMode = "hover", smoothScroll = true,
+        smoothScrollStep = 50, collapsedHeaderSide = "right",
+        displayMode = "standard",
         itemLayout = "side", itemSide = "left", itemSize = 25,
         focusFirst = false, completionMark = false, linkNavigation = true, showQuestTooltipActions = true,
+        showQuestTooltipID = true,
         showQuestTypeIcons = true, showQuestCompletionOutput = true,
         showProgressBar = true, progressBarEnabled = true, progressMode = "capacity", progressShowCompleted = true,
         progressBarHeight = 3, progressBarOffset = 2, progressBarTexture = "solid", progressBarShadow = true,
@@ -60,12 +63,14 @@ function P:T(key, fallback)
 end
 
 local ranges = { width = {150, 600}, height = {100, 1200}, itemSize = {16, 40},
+    smoothScrollStep = {20, 100},
     questGap = {0, 20}, objectiveGap = {0, 10}, progressBarHeight = {1, 12}, progressBarOffset = {0, 20} }
 local choices = {
     itemLayout = { side = true, row = true, above = true, below = true },
     itemSide = { left = true, right = true },
     scrollbarMode = { hover = true, always = true, never = true },
     collapsedHeaderSide = { left = true, right = true },
+    displayMode = { standard = true, minimal = true },
     progressMode = { capacity = true, area = true },
 }
 for _, style in pairs(P.Defaults.fonts) do

@@ -84,6 +84,7 @@ local function SetTarget(self, target, before)
     if not target then return end
     local dx, dy, x, y = 0, 0, target.x, target.y
     local sign = before and 1 or -1
+    if self.reverse then sign = -sign end
     local line = YUI.GUI2:GetPixelSize(self.ghost, 2, 2)
     if self.vertical then
         dy, y = -sign * SHIFT, y + sign * target.h * .5
@@ -131,7 +132,12 @@ local function FindTarget(self, x, y)
     if not best or best == self.sourceIndex then return end
     local target = self.slots[best]
     if not target.button:IsVisible() then return end
-    local before = self.vertical and y > target.y or not self.vertical and x < target.x
+    local before
+    if self.vertical then
+        before = (self.reverse and target.y - y or y - target.y) > 0
+    else
+        before = x < target.x
+    end
     local to = best - (self.sourceIndex < best and 1 or 0) + (before and 0 or 1)
     if to ~= self.sourceIndex then return target, before end
 end
@@ -192,6 +198,7 @@ function Drag:Begin(owner, source, orderedButtons, options)
         or not CopyIcon(self.ghost, slots[sourceIndex], options.texture) then return false end
     self.owner, self.source, self.slots, self.sourceIndex = owner, source, slots, sourceIndex
     self.vertical, self.onCancel, self.rootScale = options.vertical, options.onCancel, rootScale
+    self.reverse = options.reverse == true
     self.sourceAlpha = YUI.API.Security.SafeNumber(source:GetAlpha()) or 1
     source:SetAlpha(self.sourceAlpha * DIM)
     self.ghost:SetScript("OnUpdate", Update)

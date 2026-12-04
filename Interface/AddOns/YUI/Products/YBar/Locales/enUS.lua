@@ -811,6 +811,9 @@ YUI.Locale:Register("YBar", "enUS", {
     ["meetingstone.provider.lychee_group"] = "Lychee LFG",
     ["meetingstone.action.open_lychee_group"] = "Open Lychee LFG",
     ["meetingstone.action.open_group_finder"] = "Open Group Finder",
+    ["meetingstone.action.open_yui_group_finder"] = "Open Group Finder+ (%s)",
+    ["meetingstone.action.open_blizzard_group_finder"] = "Open Group Finder (%sBlizzard%s)",
+    ["meetingstone.tooltip.click_action"] = "%s: %s",
     ["meetingstone.action.report_party_keystones"] = "Report party keystones",
     ["meetingstone.unknown_dungeon"] = "Unknown dungeon",
 

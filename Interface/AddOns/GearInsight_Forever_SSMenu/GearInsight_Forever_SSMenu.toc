@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever party soulstones right-click menu / announce (loaded the first time you right-click the panel)
 ## Notes-zhCN: GearInsight 无限版的「全队灵魂石」右键菜单：队伍 / 团队里说灵魂石情况、密术士要；第一次在框上点右键时才加载
 ## Author: GearInsight
-## Version: 1.9.0
+## Version: 1.10.2
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\INV_Misc_Orb_04

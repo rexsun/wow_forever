@@ -18,13 +18,17 @@ end
 M.Terminal = Terminal
 function M.New()
     return { generation = 1, serial = 0, rolls = {}, drops = {}, dropSlots = {}, records = {},
-        finished = {}, finishedOrder = {}, finishedHead = 0, results = {}, revision = 0 }
+        finished = {}, finishedOrder = {}, finishedHead = 0, results = {}, revision = 0, historyRevision = 0 }
 end
 local function Touch(model) model.revision = model.revision + 1 end
+function M.InvalidateHistory(model)
+    model.historyRevision = model.historyRevision + 1
+end
 local function Insert(model, record)
     model.serial = model.serial + 1
     record.serial, record.generation = model.serial, model.generation
     model.records[#model.records + 1] = record
+    M.InvalidateHistory(model)
     Touch(model)
     return record
 end
@@ -35,11 +39,11 @@ local function TimingMatches(record, drop)
         and math.abs(drop.startTime + drop.duration - record.historyDeadline) <= 2000
 end
 local Detach
-local function MarkOverlap(record)
+local function MarkOverlap(model, record)
     record.overlapping = true
     if not record.history or TimingMatches(record, record.history.drop) ~= true then
         record.ambiguous = true
-        Detach(record)
+        Detach(model, record)
     end
 end
 local function CheckDuplicates(model, record)
@@ -50,12 +54,12 @@ local function CheckDuplicates(model, record)
             and (other.active or record.started <= (other.nativeClosedAt or other.deadline) + ASSOCIATION_WINDOW)
             and (record.active or other.started <= (record.nativeClosedAt or record.deadline) + ASSOCIATION_WINDOW)
             and Identity(other.data.link) == identity then
-            MarkOverlap(other)
-            MarkOverlap(record)
+            MarkOverlap(model, other)
+            MarkOverlap(model, record)
         end
     end
 end
-function M.Start(model, id, data, now, calendar, duration, remaining, resumed, historyDeadline)
+function M.Start(model, id, data, now, calendar, duration, remaining, resumed, historyDeadline, instanceVisit)
     local old = model.rolls[id]
     local sameItem = not old or not data or not data.link or not old.data.link or Identity(data.link) == Identity(old.data.link)
     local newWindow = old and not resumed and remaining and now + remaining > old.deadline + 2
@@ -71,7 +75,8 @@ function M.Start(model, id, data, now, calendar, duration, remaining, resumed, h
     local record = Insert(model, { rollID = id, active = true, status = "pending",
         started = now, firstSeenAt = calendar, duration = duration or 60,
         deadline = now + (remaining or duration or 60), data = data or {}, selfState = 4,
-        resumed = resumed, historyDeadline = historyDeadline, resumedAtZero = resumed and remaining == 0 })
+        resumed = resumed, historyDeadline = historyDeadline, resumedAtZero = resumed and remaining == 0,
+        instanceVisit = instanceVisit })
     model.rolls[id] = record
     -- 同款 Roll 重叠后，继续等待能区分实例的时序证据。
     CheckDuplicates(model, record)
@@ -79,6 +84,7 @@ function M.Start(model, id, data, now, calendar, duration, remaining, resumed, h
 end
 function M.RefreshRoll(model, record, data)
     if not record or model.rolls[record.rollID] ~= record then return end
+    if data and (record.data.classID ~= data.classID or record.data.quality ~= data.quality) then M.InvalidateHistory(model) end
     record.data = data or record.data
     CheckDuplicates(model, record)
     Touch(model)
@@ -132,10 +138,11 @@ function M.SyncActive(model, activeRolls, now)
     end
     return changed
 end
-Detach = function(record)
+Detach = function(model, record)
     local history = record.history
     if not history then return end
     history.bound = nil
+    M.InvalidateHistory(model)
     record.history, record.historyKey, record.drop, record.source = nil, nil, nil, nil
     record.nativeIdentity, record.historySeenAt = nil, nil
     record.selfState, record.selfRoll = record.nativeSelfState or 4, record.nativeSelfRoll
@@ -182,10 +189,11 @@ local function ApplyOwnChoice(record, state, roll)
     record.selfState = state
     record.selfRoll = roll or (state == record.nativeSelfState and record.nativeSelfRoll) or nil
 end
-local function UnlinkRoster(record)
+local function UnlinkRoster(model, record)
     if record and record.rosterHistory then
         record.rosterHistory.rosterRoll = nil
         record.rosterHistory = nil
+        M.InvalidateHistory(model)
     end
 end
 local function ApplyDrop(model, target, history, now, silent)
@@ -214,8 +222,9 @@ local function ApplyDrop(model, target, history, now, silent)
     elseif target.active then target.status = "pending"
     else target.status = "settling" end
     if history ~= target then
-        UnlinkRoster(target)
-        UnlinkRoster(history.rosterRoll)
+        UnlinkRoster(model, target)
+        UnlinkRoster(model, history.rosterRoll)
+        if history.bound ~= target then M.InvalidateHistory(model) end
         history.bound, target.history = target, history
     end
     Touch(model)
@@ -274,6 +283,7 @@ local function PairRosters(model, byItem)
             end
             if first then
                 first.rosterHistory, history.rosterRoll = history, first
+                M.InvalidateHistory(model)
                 changed = true
             end
         end
@@ -328,7 +338,7 @@ function M.Reconcile(model, now, silent)
     for _, candidates in pairs(byItem) do
         for _, candidate in ipairs(candidates) do
             if candidate.history and candidate.history ~= matches[candidate] then
-                Detach(candidate)
+                Detach(model, candidate)
                 Touch(model)
                 changed = true
             end
@@ -409,7 +419,7 @@ local function SameDrop(a, b)
     for i, p in ipairs(a.rollInfos or {}) do if not SamePlayer(p, b.rollInfos[i]) then return false end end
     return true
 end
-function M.Drop(model, encounter, key, drop, source, now, calendar, hydrated, defer)
+function M.Drop(model, encounter, key, drop, source, now, calendar, hydrated, defer, instanceVisit)
     local slot = SlotKey(model, encounter, key)
     local current = model.dropSlots[slot]
     local item = Identity(drop.itemHyperlink)
@@ -430,7 +440,7 @@ function M.Drop(model, encounter, key, drop, source, now, calendar, hydrated, de
         model.drops[history.key] = nil
         if history.bound then history.bound.historyKey = identity end
     elseif history and Identity(history.data.link) ~= item then
-        if history.bound and not Terminal(history.bound) then Detach(history.bound) end
+        if history.bound and not Terminal(history.bound) then Detach(model, history.bound) end
         if not Terminal(history) then history.status = "unavailable" end
         history = nil
     end
@@ -446,6 +456,7 @@ function M.Drop(model, encounter, key, drop, source, now, calendar, hydrated, de
             end
         end
     end
+    local visitChanged = false
     if not history then
         -- 超出结算索引的旧原生记录通常来自重扫。允许仍有待结算依据的晚到结果。
         -- 同批时间相同，尚未观察到更新一批时保留首次出现的记录。
@@ -454,7 +465,12 @@ function M.Drop(model, encounter, key, drop, source, now, calendar, hydrated, de
             or drop.startTime == before and model.lastFinishedStart > before)
         if old
             and not M.KeepResultDuringClear(model, encounter, key, drop, now) then return nil, false end
-        history = Insert(model, { status = "settling", seen = now, firstSeenAt = calendar, data = { link = drop.itemHyperlink } })
+        history = Insert(model, { status = "settling", seen = now, firstSeenAt = calendar,
+            data = { link = drop.itemHyperlink }, instanceVisit = instanceVisit })
+    elseif instanceVisit and not history.instanceVisit then
+        -- 原生起始时间可能晚于首份历史记录才补齐。
+        history.instanceVisit, visitChanged = instanceVisit, true
+        M.InvalidateHistory(model)
     end
     history.key, history.slot, history.encounterID, history.lootListKey = identity, slot, encounter, key
     model.drops[identity] = history
@@ -484,13 +500,14 @@ function M.Drop(model, encounter, key, drop, source, now, calendar, hydrated, de
             if not history.publishable or history.restored then MarkFinal(model, history, true) end
             if not hydrated and history.outputFailed then MarkFinal(model, history); return history.bound or history, true end
         end
-        return history.bound or history, false
+        if visitChanged then Touch(model) end
+        return history.bound or history, visitChanged
     end
     history.drop, history.source, history.nativeIdentity = drop, source, drop.nativeIdentity
     local target = history.bound or history
     if target ~= history and target.status ~= "complete" then
         if TimingMatches(target, drop) == false then
-            Detach(target)
+            Detach(model, target)
             target = history
         elseif defer and not hydrated then
             model.deferredUpdates = model.deferredUpdates or {}
@@ -562,7 +579,7 @@ function M.Clear(model, now, activeRolls)
         if nativeRoll then rolls[r.rollID] = r end
         if nativeRoll and not r.choiceEndedAt then
             local history = r.history
-            Detach(r)
+            Detach(model, r)
             if history then history.discarded = true end
             if r.rosterHistory and not Terminal(r.rosterHistory) then r.rosterHistory.discarded = true end
             r.active, r.status, r.expired, r.nativeClosedAt = true, "pending", nil, nil
@@ -571,7 +588,7 @@ function M.Clear(model, now, activeRolls)
         elseif not r.bound and not Terminal(r) then
             r.active, r.status, r.expired = false, "unavailable", true
         end
-        UnlinkRoster(r)
+        UnlinkRoster(model, r)
         r.nativeIdentity = nil
     end
     local write = 1
@@ -583,11 +600,12 @@ function M.Clear(model, now, activeRolls)
     model.finished, model.finishedOrder, model.finishedHead, model.finishedBefore = {}, {}, 0, nil
     model.lastFinishedStart = nil
     model.results, model.nextActiveCheck = {}, now
+    M.InvalidateHistory(model)
     Touch(model)
 end
 local function RemoveIndexes(model, record)
-    UnlinkRoster(record)
-    UnlinkRoster(record.rosterRoll)
+    UnlinkRoster(model, record)
+    UnlinkRoster(model, record.rosterRoll)
     if record.key and model.drops[record.key] == record then model.drops[record.key] = nil end
     if record.slot and model.dropSlots[record.slot] == record then model.dropSlots[record.slot] = nil end
     if record.rollID and model.rolls[record.rollID] == record then model.rolls[record.rollID] = nil end
@@ -609,7 +627,7 @@ function M.RemoveFinished(model, onRemove)
     end
     local length = #model.records
     for index = write + 1, length do model.records[index] = nil end
-    if length > write then Touch(model) end
+    if length > write then M.InvalidateHistory(model); Touch(model) end
     return length - write
 end
 function M.Pending(model)
@@ -624,6 +642,13 @@ function M.List(model)
 end
 function M.DisplayDrop(record)
     return record.drop or (record.active and record.rosterHistory and record.rosterHistory.drop)
+end
+local function InstanceEntry(record)
+    return record.history and record.history.instanceVisit or record.instanceVisit
+end
+function M.InstanceVisit(record)
+    local entry = InstanceEntry(record)
+    return entry and (entry.group or entry)
 end
 function M.Count(record)
     local drop = M.DisplayDrop(record)
@@ -642,7 +667,8 @@ function M.Count(record)
 end
 function M.Trim(model, limit)
     local ended = 0
-    for index = #model.records, 1, -1 do
+    local count = #model.records
+    for index = count, 1, -1 do
         local r = model.records[index]
         if not r.bound and not r.rosterHistory and Terminal(r) then
             ended = ended + 1
@@ -659,6 +685,7 @@ function M.Trim(model, limit)
             table.remove(model.records, index)
         end
     end
+    if #model.records ~= count then M.InvalidateHistory(model) end
 end
 local function CopyPlayer(p)
     if not p then return nil end
@@ -675,7 +702,7 @@ local function CopyDrop(drop)
     end
     return copy
 end
-function M.Snapshot(model, limit, now, calendar, activeRolls)
+function M.Snapshot(model, limit, now, calendar, activeRolls, currentEntry)
     local out = { version = 1, records = {} }
     for index = #model.records, 1, -1 do
         local r = model.records[index]
@@ -689,6 +716,11 @@ function M.Snapshot(model, limit, now, calendar, activeRolls)
                     classID = details.classID or r.data.classID },
                 selfState = r.selfState, selfRoll = r.selfRoll, ambiguous = r.ambiguous,
                 unresolved = unresolved }
+            local visit = M.InstanceVisit(r)
+            if visit then
+                item.instanceVisit = { key = visit.key, name = visit.name, entered = visit.entered }
+                if currentEntry and InstanceEntry(r) == currentEntry then item.instanceEntryKey = currentEntry.key end
+            end
             if now and calendar and unresolved and not r.active and (r.settlementDeadline or r.seen or r.deadline) then
                 item.settleUntil = calendar + math.ceil(SettlementDeadline(r) - now)
             end
@@ -705,7 +737,7 @@ function M.Snapshot(model, limit, now, calendar, activeRolls)
     end
     return out
 end
-function M.Restore(model, snapshot, now, calendar)
+function M.Restore(model, snapshot, now, calendar, currentEntry)
     if type(snapshot) ~= "table" or snapshot.version ~= 1 or type(snapshot.records) ~= "table" then return end
     for index = math.min(#snapshot.records, 200), 1, -1 do
         local saved = snapshot.records[index]
@@ -719,6 +751,13 @@ function M.Restore(model, snapshot, now, calendar)
                 data = { link = data.link, name = data.name, texture = data.texture, quality = data.quality,
                     quantity = data.quantity, classID = data.classID },
             }
+            local visit = saved.instanceVisit
+            if type(visit) == "table" and type(visit.key) == "string" and type(visit.name) == "string"
+                and type(visit.entered) == "number" then
+                local matchesEntry = currentEntry and currentEntry.key == saved.instanceEntryKey
+                    and currentEntry.group.key == visit.key
+                r.instanceVisit = matchesEntry and currentEntry or visit
+            end
             if type(saved.drop) == "table" then r.drop = CopyDrop(saved.drop) end
             if now and calendar and type(saved.settleUntil) == "number" then
                 r.settlementDeadline = now + (saved.settleUntil - calendar)

@@ -7,6 +7,10 @@ YUI.Locale:Register("LootRoll", "enUS", {
     ["description"] = "Compact loot rolls, player choices, results and loot history. Native skins can stay enabled; disable other independent loot roll controllers.",
     ["preview.start"] = "Preview", ["preview.stop"] = "Stop preview", ["preview.label"] = "Preview · Read-only samples",
     ["preview.name"] = "WWWWWW WWWW%s%s", ["preview.name.digits"] = "0,1,2,3,4,5,6,7,8,9", ["preview.source"] = "Sample encounter",
+    ["preview.instance.older"] = "Upper Blackrock Spire", ["preview.instance.newer"] = "Blackwing Lair",
+    ["preview.longType.1"] = "One-Handed Swords", ["preview.longSlot.1"] = "Main Hand",
+    ["preview.longType.2"] = "Reinforced Mail Armor", ["preview.longSlot.2"] = "Hands",
+    ["preview.longType.3"] = "Enchanting Materials",
     ["preview.recipe"] = "Recipe",
     ["preview.weapon"] = "Weapon", ["preview.armor"] = "Plate", ["preview.material"] = "Material",
     ["preview.item.17103"] = "Azuresong Mageblade", ["preview.item.14551"] = "Edgemaster's Handguards", ["preview.item.12363"] = "Arcane Crystal",
@@ -56,4 +60,6 @@ YUI.Locale:Register("LootRoll", "enUS", {
     ["history.filter.equipment"] = "Equipment", ["history.filter.recipe"] = "Recipes", ["history.filter.material"] = "Materials",
     ["history.filter.other"] = "Other", ["history.filter.qualityID"] = "Quality %d",
     ["history.noMatches"] = "No records match the filters.",
+    ["history.ungrouped"] = "No instance recorded",
+    ["history.you"] = "You",
 })

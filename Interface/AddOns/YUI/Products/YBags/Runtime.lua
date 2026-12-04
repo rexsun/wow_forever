@@ -249,6 +249,195 @@ local function DirtySlot(id,slot)
     Runtime.dirty[id]=pending
     pending[slot]=true
 end
+
+local chargeChecks,chargeClick,chargeReads,chargeTimer,chargeDue
+local chargeRetryDelay=.5
+local chargeTargetOwner={}
+local chargeTargetListening=false
+local function ChargeWindowOpen()
+    local window=B.View.windows.player
+    return B.active and window and window.open
+end
+local function ChargeItem(bag,slot)
+    local container=B.Model.bags[bag]
+    return Runtime.kind[bag]=="bags" and container and container.slots[slot] or nil
+end
+local function ChargeSnapshot(item)
+    return {bag=item.bag,slot=item.slot,key=item.key,uid=item.uid,guid=item.guid,charges=item.charges}
+end
+local function SameChargeSlot(before,item)
+    return item and item.uid==before.uid and (not before.guid or item.guid==before.guid)
+end
+local function ChargeProgress(slots)
+    local stillPresent=false
+    for _,before in ipairs(slots) do
+        local item=ChargeItem(before.bag,before.slot)
+        if SameChargeSlot(before,item) then
+            stillPresent=true
+            -- Loading the tooltip of another copy is not a use receipt.
+            if before.charges~=nil and item.charges~=nil and item.charges<before.charges then return true,true end
+        end
+    end
+    return false,stillPresent
+end
+local function StopChargeTimer()
+    if chargeTimer then
+        chargeTimer:Cancel()
+        chargeTimer,chargeDue=nil,nil
+        B.Stats.timers=B.Stats.timers-1
+    end
+end
+local function StopChargeTarget()
+    if chargeTargetListening then
+        YUI.Event:OffOwner(chargeTargetOwner)
+        chargeTargetListening=false
+        B.Stats.listeners=B.Stats.listeners-1
+    end
+end
+function B:CancelChargeChecks()
+    chargeChecks,chargeClick,chargeReads=nil,nil,nil
+    StopChargeTarget()
+    StopChargeTimer()
+end
+local function QueueChargeRead(bag,slot)
+    chargeReads=chargeReads or {}
+    local slots=chargeReads[bag] or {}
+    chargeReads[bag]=slots
+    slots[slot]=true
+end
+local function MarkChargeSlots(slots)
+    local marked=false
+    for _,before in ipairs(slots) do
+        if SameChargeSlot(before,ChargeItem(before.bag,before.slot)) then
+            QueueChargeRead(before.bag,before.slot)
+            marked=true
+        end
+    end
+    if marked then B:QueueFlush() end
+end
+local RetryChargeChecks
+local function ScheduleChargeRetry()
+    local due
+    if chargeChecks then
+        for _,check in pairs(chargeChecks) do
+            if check.due and (not due or check.due<due) then due=check.due end
+        end
+    end
+    if due==chargeDue then return end
+    StopChargeTimer()
+    if not due then return end
+    chargeTimer=C_Timer.NewTimer(math.max(0,due-A.Now()),RetryChargeChecks)
+    chargeDue=due
+    B.Stats.timers=B.Stats.timers+1
+end
+RetryChargeChecks=function()
+    local due=chargeDue
+    chargeTimer,chargeDue=nil,nil
+    B.Stats.timers=B.Stats.timers-1
+    if not ChargeWindowOpen() then B:CancelChargeChecks();return end
+    for key,check in pairs(chargeChecks) do
+        if check.due and check.due<=due then
+            check.due,check.latestDue=check.latestDue,nil
+            MarkChargeSlots(check.slots)
+            if not check.due then
+                if check.spellID then B:QueueFlush()
+                else chargeChecks[key]=nil end
+            end
+        end
+    end
+    ScheduleChargeRetry()
+end
+local function QueueChargeCheck(key,slots,castGUID,overlap)
+    chargeChecks=chargeChecks or {}
+    local check=chargeChecks[key]
+    local due=A.Now()+chargeRetryDelay
+    if check and check.due then
+        if castGUID and check.castGUID==castGUID then return end
+        -- An earlier debit cannot acknowledge two overlapping uses.
+        check.overlap=true
+        if due>check.due then check.latestDue=due end
+    else
+        check={due=due,overlap=overlap}
+        chargeChecks[key]=check
+    end
+    check.slots,check.castGUID=slots,castGUID
+    MarkChargeSlots(slots)
+    ScheduleChargeRetry()
+end
+local function QueueChargeSpell(spellID,castGUID,overlap)
+    local candidates
+    for bag,spells in pairs(Runtime.chargeSlots) do
+        local slots=spells[spellID]
+        if slots and Runtime.kind[bag]=="bags" then
+            for _,slot in ipairs(slots) do
+                local item=ChargeItem(bag,slot)
+                if item then
+                    candidates=candidates or {}
+                    candidates[#candidates+1]=ChargeSnapshot(item)
+                end
+            end
+        end
+    end
+    if candidates then QueueChargeCheck(spellID,candidates,YUI.API.Security.SafeString(castGUID),overlap) end
+end
+local function ReconcileChargeChecks(changed)
+    local fallback
+    for key,check in pairs(chargeChecks) do
+        if not check.due or changed and not check.overlap then
+            local declined,present=ChargeProgress(check.slots)
+            if not check.due or declined or not present then
+                chargeChecks[key]=nil
+                if check.spellID and (not declined or check.overlap) then
+                    fallback=fallback or {}
+                    fallback[check.spellID]=check.deferredCastGUID or false
+                end
+            end
+        end
+    end
+    if chargeClick and not chargeClick.targeting and not chargeChecks[chargeClick.slot.key] then chargeClick=nil end
+    if not next(chargeChecks) then chargeChecks=nil end
+    ScheduleChargeRetry()
+    if fallback then
+        for spellID,castGUID in pairs(fallback) do QueueChargeSpell(spellID,castGUID or nil) end
+    end
+end
+local function FinishChargeTarget()
+    local click=chargeClick
+    if not click or not click.targeting or A.ItemUseIsTargeting() then return end
+    click.targeting=nil
+    StopChargeTarget()
+    QueueChargeCheck(click.slot.key,{click.slot})
+end
+function B:WatchChargeClick(item)
+    if not YUI.IsForever or not ChargeWindowOpen() or self.bankOpen or self.guildOpen or Runtime.merchantOpen
+        or Runtime.tradeOpen or Runtime.mailOpen or Runtime.auctionOpen or Runtime.socketOpen or A.Context()~="travel" then return end
+    local current=ChargeItem(item.bag,item.slot)
+    if not current or not current.maxCharges or current.itemID~=item.itemID then return end
+    local slot=ChargeSnapshot(current)
+    chargeClick={slot=slot,spellID=current.chargeSpellID,targeting=A.ItemUseIsTargeting()}
+    if chargeClick.targeting then
+        if not chargeTargetListening then
+            YUI.Event:On("CURRENT_SPELL_CAST_CHANGED",FinishChargeTarget,chargeTargetOwner)
+            chargeTargetListening=true
+            B.Stats.listeners=B.Stats.listeners+1
+        end
+    else
+        StopChargeTarget()
+        QueueChargeCheck(slot.key,{slot})
+    end
+end
+function B:RefreshOpenedCharges()
+    if not YUI.IsForever or not next(Runtime.chargeSlots) then return end
+    for bag,bySpell in pairs(Runtime.chargeSlots) do
+        if Runtime.kind[bag]=="bags" then
+            for _,slots in pairs(bySpell) do
+                for _,slot in ipairs(slots) do QueueChargeRead(bag,slot) end
+            end
+        end
+    end
+    self:QueueFlush()
+end
+
 function B:MarkMoveReceipt(op)
     DirtySlot(op.source.bag,op.source.slot)
     DirtySlot(op.target.bag,op.target.slot)
@@ -338,15 +527,18 @@ local function ReviewTimedSlots()
     end
     if #gearReview>0 then B:QueueFlush() end
 end
-local function ReadDirtyBag(id,kind,pending)
+local function ReadDirtyBag(id,kind,pending,chargeOnly)
     if pending==true or not Runtime.readable[id] then return A.ReadBag(id,false,kind) end
     local bag=B.Model.bags[id]
     local items,selected={},{}
     for slot in pairs(pending) do
         local item,err=A.Slot(id,slot)
-        if err then return nil,err end
-        items[slot]=item
-        selected[#selected+1]=slot
+        if err then
+            if not chargeOnly or not chargeOnly[slot] then return nil,err end
+        else
+            items[slot]=item
+            selected[#selected+1]=slot
+        end
     end
     return items,bag.capacity,bag.family,bag.space,selected
 end
@@ -448,8 +640,8 @@ function B:Flush(initial,canPresentBank)
             if Runtime.readable[id] and pending~=true and (kind=="bags" or kind=="bank") then
                 for slot,item in pairs(self.Model.bags[id].slots) do
                     if not pending or not pending[slot] then
-                        local quest,visual=A.SlotQuestState(id,slot)
-                        if quest~=item.quest or visual~=item.questVisual then DirtySlot(id,slot) end
+                        local quest,visual,questID=A.SlotQuestState(id,slot)
+                        if quest~=item.quest or visual~=item.questVisual or questID~=item.questID then DirtySlot(id,slot) end
                     end
                 end
             end
@@ -478,6 +670,18 @@ function B:Flush(initial,canPresentBank)
     local player=self.View.windows.player
     local loot=player and player.effectiveLayout=="category" and player.combatLootItems and player.combatLoot
     local trackCombatLoot=recentChanges and loot and #loot.prepared>0 and A.InCombat()
+    local chargeOnly=chargeReads and ChargeWindowOpen() and chargeReads
+    chargeReads=nil
+    if chargeOnly then
+        for id,slots in pairs(chargeOnly) do
+            if Runtime.readable[id] and Runtime.kind[id]=="bags" and Runtime.dirty[id]~=true then
+                for slot in pairs(slots) do
+                    if IsDirtySlot(id,slot) then slots[slot]=nil
+                    else DirtySlot(id,slot) end
+                end
+            else chargeOnly[id]=nil end
+        end
+    end
     for id,read in pairs(Runtime.dirty) do
         Runtime.dirty[id]=nil
         local kind=Runtime.kind[id]
@@ -486,7 +690,7 @@ function B:Flush(initial,canPresentBank)
         -- The bank snapshot is incomplete until the final read. While sorting,
         -- individual move receipts only need their selected slots.
         if kind=="bank" and carryBatch and carryBatch.bags[id] and finalCarryBatch~=carryBatch then retry=nil end
-        local slots,capacity,family,space,selected=ReadDirtyBag(id,kind,retry and true or read)
+        local slots,capacity,family,space,selected=ReadDirtyBag(id,kind,retry and true or read,chargeOnly and chargeOnly[id])
         local wasReadable=Runtime.readable[id]
         if slots and (kind=="bags" or capacity>0) then
             local baseline=recentBaseline and recentBaseline[id]
@@ -520,8 +724,8 @@ function B:Flush(initial,canPresentBank)
             if YUI.IsForever and kind=="bags" and (not wasReadable or chargeSlotsChanged) then
                 local charged
                 for slot,item in pairs(self.Model.bags[id].slots) do
-                    local spellID=item.chargeSpellID
-                    if spellID then
+                    if item.maxCharges then
+                        local spellID=item.chargeSpellID or false
                         charged=charged or {}
                         local list=charged[spellID] or {}
                         charged[spellID]=list
@@ -609,6 +813,7 @@ function B:Flush(initial,canPresentBank)
         if actions:ConfirmPlacementLayout(sortRound) then finalCarryBatch=nil end
         sortRound=nil
     end
+    if chargeChecks then ReconcileChargeChecks(changed) end
     if finalCarryBatch then
         local finished=finalCarryBatch.sortRound
         if finished then
@@ -631,6 +836,10 @@ function B:Flush(initial,canPresentBank)
         if splitDisplay and not sortRound and player and player.open then self.View:Layout(player,false) end
     elseif not sortRound and not (transferWindows and personalBatch) and (changed or structural or splitDisplay) then
         self:RefreshVisible(structural,splitDisplay)
+    end
+    if self.QuestCleanup and self.QuestCleanup.enabled and not sortRound and not carryBatch and not personalBatch then
+        self.QuestCleanup:Refresh()
+        self.QuestCleanup:Observe(false)
     end
     if recipeRefresh then self.View:RefreshRecipeTints() end
     if bankChanged then
@@ -1007,6 +1216,8 @@ local function OnBankSlots()
     Runtime.bankSockets=true;B:QueueFlush();MarkWaitingTransfer()
 end
 local function OnBagsSettled()
+    if chargeClick and chargeClick.targeting then FinishChargeTarget() end
+    if B.QuestCleanup and B.QuestCleanup.enabled then B.QuestCleanup:Observe(true) end
     if B.active then B.Actions:FinishNativeSort();MarkWaitingTransfer() end
     local carryBatch=B.Actions.carryBatch
     local round=B.Actions.sortRound
@@ -1020,17 +1231,24 @@ local function OnCooldown()
     B.View:RefreshCooldowns()
 end
 local function OnChargeSpell(_,unit,castGUID,spellID)
+    if not ChargeWindowOpen() then return end
+    if not next(Runtime.chargeSlots) then return end
+    if chargeClick and chargeClick.targeting then FinishChargeTarget() end
     spellID=YUI.API.Security.SafeNumber(spellID)
     if not spellID then return end
-    for id,spells in pairs(Runtime.chargeSlots) do
-        local slots=spells[spellID]
-        if slots and Runtime.kind[id]=="bags" and Runtime.dirty[id]~=true then
-            local pending=Runtime.dirty[id] or {}
-            Runtime.dirty[id]=pending
-            for _,slot in ipairs(slots) do pending[slot]=true end
-            B:QueueFlush()
-        end
+    local check=chargeClick and not chargeClick.targeting and chargeClick.spellID==spellID
+        and chargeChecks and chargeChecks[chargeClick.slot.key]
+    if check then
+        local id=YUI.API.Security.SafeString(castGUID)
+        -- A cancelled item target and a macro can share a spell. Defer the
+        -- match until the clicked slot itself confirms a debit.
+        if not check.spellID then
+            check.spellID,check.deferredCastGUID=spellID,id
+            return
+        elseif id and check.deferredCastGUID==id then return end
+        check.spellID,check.deferredCastGUID=nil,nil
     end
+    QueueChargeSpell(spellID,castGUID,check~=nil)
 end
 local function OnUnlocked(event,bag,slot)
     OnBag(event,bag,slot)
@@ -1065,6 +1283,8 @@ local function OnRegen()
 end
 local function OnInputChanged(event)
     if B.active then
+        if B.QuestCleanup and B.QuestCleanup.enabled then B.QuestCleanup:OnInput(event) end
+        if chargeClick and chargeClick.targeting and event=="CURSOR_CHANGED" then FinishChargeTarget() end
         if B.Actions.carryBatch and event=="CURSOR_CHANGED" then
             local round=B.Actions.sortRound
             if not B.Actions.sendingRound and not (round and round.sending) and A.CursorBusy() then B:QueueFlush() end
@@ -1095,6 +1315,10 @@ local function OnInputChanged(event)
         B.BankView:RefreshBagDrag()
         B.View:UpdateGrouping();B.View:RefreshItemInputs(event=="CURSOR_CHANGED");B.BankView:UpdateBankControls()
     end
+end
+local function OnSupplyCrateTargetChanged()
+    local w=B.View.windows.player
+    if B.active and w and w.supplyCrateTargeting then B.View:UpdateGrouping() end
 end
 local function TryView(method,opener)
     local ok,result=xpcall(method,OnViewError,B.View,opener)
@@ -1173,6 +1397,7 @@ local function OnLogout()
 end
 local function OnQuestChanged()
     Runtime.questRefresh=true
+    if B.QuestCleanup then B.QuestCleanup:Invalidate() end
     B:QueueFlush()
 end
 local events={BAG_UPDATE=OnBag,BAG_UPDATE_DELAYED=OnBagsSettled,BAG_UPDATE_COOLDOWN=OnCooldown,ITEM_LOCK_CHANGED=OnBag,ITEM_LOCKED=OnBag,ITEM_UNLOCKED=OnUnlocked,GET_ITEM_INFO_RECEIVED=OnInfo,
@@ -1362,6 +1587,7 @@ function B:OnLifecycleEnable()
     self.Model:Reset()
     self.View:InvalidateEquipmentBadges()
     self.Holdings:Enable()
+    self:ApplyQuestCleanupSetting()
     self:ReadAll(true)
     for event,handler in pairs(events) do YUI.Event:On(event,handler,self);self.Stats.listeners=self.Stats.listeners+1 end
     if YUI.IsForever then
@@ -1370,6 +1596,8 @@ function B:OnLifecycleEnable()
         YUI.Event:On("PLAYER_LOGOUT",OnLogout,self)
         self.Stats.listeners=self.Stats.listeners+1
         YUI.Event:On("UNIT_SPELLCAST_SUCCEEDED",OnChargeSpell,self,{unit="player"})
+        self.Stats.listeners=self.Stats.listeners+1
+        YUI.Event:On("CURRENT_SPELL_CAST_CHANGED",OnSupplyCrateTargetChanged,self)
         self.Stats.listeners=self.Stats.listeners+1
         YUI.Event:On("GUILD_ROSTER_UPDATE",OnGuildSlots,self)
         YUI.Event:On("GUILD_RANKS_UPDATE",OnGuildSlots,self)
@@ -1390,6 +1618,7 @@ function B:OnLifecycleEnable()
     return true
 end
 function B:OnLifecycleDisable()
+    self:CancelChargeChecks()
     if self.CloseBadgeSettings then self:CloseBadgeSettings() end
     self.deferredBadgeStyles=nil
     self.pendingNativeBags=nil
@@ -1404,6 +1633,7 @@ function B:OnLifecycleDisable()
     self:SortSpaceVisibility(false)
     sortSpace.dirty,sortSpace.due,sortSpace.count=true,nil,nil
     self.active=false;self.Stats.enabled=false
+    if self.QuestCleanup then self.QuestCleanup:Disable() end
     self.View:RefreshGuildBagRoute()
     YUI.Event:OffOwner(self);self.Stats.listeners=0
     self.Holdings:Disable()

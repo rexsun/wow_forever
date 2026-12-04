@@ -1,6 +1,54 @@
 -- Generated from Docs/Products/YUI/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("suite", {
+-- YUI-Notes-Record: v372|mainline|91f98e50b8631e788fc09e909ebfcc221835ecf3c45a174dac545cf51a89cfd9
+    {
+        version = "v372",
+        date = "2026-12-04",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "聊天条可右键加入或退出综合、交易频道。",
+                "修复载具退出按钮显隐时，同组按钮未重新排列的问题。",
+            },
+            enUS = {
+                "Right-click General or Trade on the Chat Bar to join or leave.",
+                "Fixed grouped buttons failing to rearrange when the vehicle exit button appears or disappears.",
+            },
+        },
+    },
+-- YUI-Notes-Record: v371.2|mainline|5e721ca8513a25bdd9f492f0edcd51848eaa8ded04e32380289ca2230582d102
+    {
+        version = "v371.2",
+        date = "2026-12-03",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "YUI 接管正式服小地图时，自动隐藏「活动」按钮。",
+            },
+            enUS = {
+                "Hide the Activity button when YUI manages the Retail minimap.",
+            },
+        },
+    },
+-- YUI-Notes-Record: v371.1|mainline|d22e4506f9bd5bc3698bfff5b7a3720132a9a8880a909be0883eccedfa85be8e
+    {
+        version = "v371.1",
+        date = "2026-12-03",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "启用 EllesmereUI 商人皮肤时，YUI 商人扩展自动退位，避免商品重叠。",
+                "修复正式服快速安装完成后无法重载界面的问题。",
+                "适配正式服 12.1.7。",
+            },
+            enUS = {
+                "Fixed overlapping merchant items when the EllesmereUI merchant skin is enabled.",
+                "Fixed the interface reload after completing Quick Install on Retail.",
+                "Updated compatibility for Retail 12.1.7.",
+            },
+        },
+    },
 -- YUI-Notes-Record: v371|mainline|13f3da9283bcd76754323cd34288ae2e5026de9b3b757e213841ee71e7275c7b
     {
         version = "v371",
@@ -138,60 +186,6 @@ CL:Register("suite", {
                 "Fixed upgrade arrows appearing on gear your character cannot currently equip.",
                 "Fixed recipe colors sometimes failing to refresh in the category layout.",
                 "Fixed an error when refreshing some Halo buff timers.",
-            },
-        },
-    },
--- YUI-Notes-Record: v361|mainline|4babaa83f56ea54d7a5748c833824c7b127261fbf7f9e92c5b05f007356c680c
-    {
-        version = "v361",
-        date = "2026-11-20",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "新增 YUI 背包（分类整理、跨角色离线库存）。",
-                "Halo 新增吃喝倒计时。",
-                "修复宠物条键位裁切、换角色方案漏应用和长报错复制。",
-                "减少地图标记重复刷新。",
-            },
-            enUS = {
-                "Added YUI Bags with item categories and offline inventory across characters.",
-                "Halo now tracks eating and drinking timers.",
-                "Fixed clipped pet bar keybinds, profiles failing to apply after switching characters, and copying long error reports.",
-                "Reduced duplicate map marker refreshes.",
-            },
-        },
-    },
--- YUI-Notes-Record: v360|mainline|802709cb8ab85bcf325574067aee959393ddc5b01954d12e41fb453b12e76258
-    {
-        version = "v360",
-        date = "2026-11-14",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "插件助手支持清理未安装记录，并修复“新”标记和分组状态显示。",
-                "优化信息条专业等级配色，未满级不再显示为错误色。",
-                "修复隐藏地图标记后，筛选按钮未同步灰显的问题。",
-            },
-            enUS = {
-                "Addon Assistant can now remove uninstalled addon records, with fixes to “New” markers and group-status displays.",
-                "Improved profession-rank colors so ranks below the cap no longer use an error color.",
-                "Fixed the filter button not turning gray when map markers are hidden.",
-            },
-        },
-    },
--- YUI-Notes-Record: v359|mainline|bc7a896bfc5bf783e7db2d6841830e314bda051d3b63c2c3955529060eb1abe3
-    {
-        version = "v359",
-        date = "2026-11-13",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "修复动作条图标偶尔消失或残留旧图标的问题。",
-                "修复技能变化后宏名称和冷却显示未及时同步的问题。",
-            },
-            enUS = {
-                "Fixed action bar icons occasionally disappearing or displaying an outdated image.",
-                "Fixed macro names and cooldown displays failing to update when actions change.",
             },
         },
     },

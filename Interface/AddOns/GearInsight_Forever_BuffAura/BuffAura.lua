@@ -11,6 +11,10 @@
 --    _ClassHunter 的 TrueshotRemind.lua（1299348 等级 2 · 20905 等级 4 · 20906 等级 5；19506 = 天赋等级 1）；无限没有十字军光环 / 圣洁光环
 -- ④ 提醒：「你自己没开」照旧交给职业插件（圣骑士 AuraRemind 小条 / 猎人 TrueshotRemind 浮标），这里只把行标红；光环行的 prov 不含我 →
 --    检查器的「补 BUFF」不会因为光环行叫我（别的圣骑士没开也不叫我）。右键「队伍里说缺谁」（⛔ 玩家点了才发）= 「没开光环：张三」，「密 XX」= 请他开光环
+-- ⑤ 12-04 用户「BUFF检查，如果是QS T的话，帮忙检查 正义之怒开没开」：正义之怒行（无限里是防护天赋 25780，开服技能书）
+--    谁算坦克 QS：队伍职责分配了坦克 / 没分配职责时：我自己点了这个天赋、别人这次组队里被看见开过正义之怒；分配了治疗 / 输出的不算
+--    每个坦克 QS 开没开：「坦克QS 1/1 都开了」/「坦克QS 0/1 · 张三没开」/ 读不到「张三?」不算没开；
+--    我是坦克 QS 没开 = 进 miss + prov 有我 → 检查器「补 BUFF」照常提醒我自己（屏幕上方，不发言）；右键「密 XX」=「能开一下正义之怒吗？」
 -- ⛔ 不建框体、不注册事件；每个接口 pcall、保密值不碰
 local _, ns = ...; ns = _G.GearInsightForever or ns
 local B = ns and ns.BuffCheck
@@ -40,7 +44,8 @@ local P = { k = "aura", cls = "PALADIN", lv = 1, aura = true, party = true, cn =
     } }
 local H = { k = "ts", cls = "HUNTER", lv = 20, dur = 1800, aura = true, talent = true, only = "HUNTER", cn = "强击光环", en = "Trueshot",
     ids = { 19506, 1299346, 1299348, 20905, 20906 } }   -- 11-29 加 1299346（等级 1）
-B.AURA = { P, H }
+local F = { k = "rf", cls = "PALADIN", lv = 10, aura = true, cn = "正义之怒", en = "Righteous Fury", ids = { 25780 } }
+B.AURA = { P, H, F }
 for _, t in ipairs(B.AURA) do
     for _, s in ipairs(t.sub or { t }) do
         local v = { t, t.sub and s or nil }
@@ -145,6 +150,30 @@ function B.AuraRow(t, members, knows)
     if row.need > 0 then return row end
     return nil
 end
+-- 正义之怒行（规则见文件头 ⑤）→ row | nil
+B.rfSeen = {}
+function B.RfRow(members, knows)
+    local row, rest, txt = { t = F, prov = {}, miss = {}, soon = {}, far = 0, need = 0, qs = {}, cover = {} }, {}, {}
+    for _, m in ipairs(members) do
+        if m.cls == "PALADIN" and m.online ~= false and not m.dead and (m.lv or 0) >= F.lv then
+            local on
+            if m.auras then on = false; for _, a in ipairs(m.auras) do if match(a) == F then on = true end end end
+            if on then B.rfSeen[m.name] = true end
+            local r = m.role or ask(UnitGroupRolesAssigned, m.unit)
+            if r == "TANK" or ((r == nil or r == "NONE") and (B.rfSeen[m.name] or (m.me and knows and knows(F)))) then
+                local st = on == nil and "?" or on and "on" or "off"
+                row.need = row.need + 1
+                row.qs[#row.qs + 1] = { n = m.name, st = st }
+                if st == "off" then row.miss[#row.miss + 1], row.prov[#row.prov + 1], row.meOff = m.name, m.name, m.me or row.meOff
+                else rest[#rest + 1] = m.name; if st == "?" then row.far = row.far + 1 end end
+                txt[#txt + 1] = short(m.name) .. ":" .. (st == "on" and L("开了", "on") or st == "off" and L("没开", "off") or "?")
+            end
+        end
+    end
+    for _, n in ipairs(rest) do row.prov[#row.prov + 1] = n end
+    row.run = table.concat(txt, " ")
+    return row.need > 0 and row or nil
+end
 -- 光环两行插在祝福后面（神圣之灵 / 暗影防护 / 战斗怒吼前面）；面板行建好后补挂一次悬停
 local tip
 function B.Compute(members, now, knows, own)
@@ -158,6 +187,8 @@ function B.Compute(members, now, knows, own)
         local r = B.AuraRow(t, members, knows)
         if r then table.insert(rows, at, r) end
     end
+    local rf = B.RfRow(members, knows)
+    if rf then table.insert(rows, at, rf) end
     local ui = B.ui
     if ui and ui.rows and ui.rows[1] and not ui.auraTip and not ask(InCombatLockdown) then   -- 检查器建的安全按钮：HookScript 不顶掉原来的脚本
         ui.auraTip = true
@@ -187,7 +218,7 @@ function B.RowText(row)
             elseif q.st == "off" then off[#off + 1] = QS .. short(q.n) .. "|r" .. col
             else unk[#unk + 1] = short(q.n) .. "?" end
         end
-        b = col .. "QS " .. on .. "/" .. #row.qs .. (off[1] and (" · " .. table.concat(off, L("、", ", ")) .. L("没开", " off")) or unk[1] and "" or L(" 都开了", " all on"))
+        b = col .. (row.t == F and L("坦克QS ", "Tank ") or "QS ") .. on .. "/" .. #row.qs .. (off[1] and (" · " .. table.concat(off, L("、", ", ")) .. L("没开", " off")) or unk[1] and "" or L(" 都开了", " all on"))
             .. (unk[1] and (" · " .. GRY .. table.concat(unk, " ") .. "|r" .. col) or "")
             .. (row.dup and ("|r" .. YEL .. L(" · 重复 ", " · dup ") .. L(row.dup.cn, row.dup.en)) or "") .. "|r"
     elseif row.meOff then b = b:sub(1, 10) .. L("你没开 · ", "yours off · ") .. b:sub(11) end   -- b 开头是「|cffRRGGBB」10 个字
@@ -208,7 +239,7 @@ function U.tip(b)
  GameTooltip:SetOwner(b,"ANCHOR_RIGHT")
  GameTooltip:AddLine("|cff33ff99GI|r "..B.Name(row.t))
  for _,q in ipairs(row.qs or {}) do
-  local right=q.s and L(q.s.cn.."光环",q.s.en.." Aura") or q.st=="off" and ("|cffff4d40"..L("没开","off").."|r") or L("读不到","unknown")
+  local right=q.s and L(q.s.cn.."光环",q.s.en.." Aura") or q.st=="on" and L("开了","on") or q.st=="off" and ("|cffff4d40"..L("没开","off").."|r") or L("读不到","unknown")
   GameTooltip:AddDoubleLine(QS..q.n.."|r"..(q.g and string.format(L("（%d 队）"," (group %d)"),q.g) or ""),right,1,1,1,1,1,1)
  end
  local cover=row.cover or row.miss
@@ -221,11 +252,11 @@ function U.miss(row)
  if not row.miss[1] then return nil end
  local n={}
  for i=1,math.min(#row.miss,8) do n[i]=short(row.miss[i]) end
- return CL("没开光环：","Aura off: ")..table.concat(n,CL("、",", "))
+ return (row.t.k=="rf" and CL("没开正义之怒：","Righteous Fury off: ") or CL("没开光环：","Aura off: "))..table.concat(n,CL("、",", "))
 end
 function U.ask(row)
  if not row.qs then return AT(row) end
- return row.miss[1] and CL("能开一下光环吗？","Could you turn your aura on?") or nil
+ return row.miss[1] and (row.t.k=="rf" and CL("能开一下正义之怒吗？","Could you turn Righteous Fury on?") or CL("能开一下光环吗？","Could you turn your aura on?")) or nil
 end
 return U
 ]=]

@@ -1,6 +1,21 @@
 -- Generated from Docs/Products/YUI_AuctionHelper/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("auction_helper", {
+-- YUI-Notes-Record: yah-137|mainline|092e720e9c44e49b1993bc8d6dd31a644859c98e93b190f81c54645076d71f70
+-- YUI-Notes-Record: yah-137|forever|6116def875197734b7563f549dfc6d7d306673f21a57156b80f149dbcb928487
+    {
+        version = "yah-137",
+        date = "2026-12-04",
+        clients = { "Retail", "Forever" },
+        content = {
+            zhCN = {
+                "更新共享组件，改善与新版 YUI 和 Flare 的共存兼容性。",
+            },
+            enUS = {
+                "Updated shared components for compatibility with the new YUI and Flare releases.",
+            },
+        },
+    },
 -- YUI-Notes-Record: yah-136|forever|3e620adf3efb8336d379bd6710f058ba511e54502c310142cf60e161cbbb4998
     {
         version = "yah-136",
@@ -191,20 +206,6 @@ CL:Register("auction_helper", {
         content = {
             zhCN = {
                 "同步共享核心，兼容新版 YUI 系列插件。",
-            },
-            enUS = {
-                "Updated the shared core for compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: yah-127|mainline|fc995aa61f0beff17c6038dee80acd70f0ae7af98ca6915dc40568a785d40de1
-    {
-        version = "yah-127",
-        date = "2026-10-31",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "同步共享核心，保持与新版 YUI 系列插件的兼容。",
             },
             enUS = {
                 "Updated the shared core for compatibility with newer YUI addons.",

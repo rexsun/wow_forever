@@ -134,6 +134,7 @@ end
 function Sidebar:RefreshList()
     local query = (self.search:GetText() or ""):lower()
     self.searchHint:SetShown(query == "")
+    if self.searchClear then self.searchClear:SetShown(query ~= "") end
     local objects = UI.ResourceList(query, self.resourceCategory)
     for i, object in ipairs(objects) do
         local row = self.rows[i]
@@ -288,6 +289,13 @@ function Sidebar:FillMapArt(viewport)
     end
 end
 
+function Sidebar:SetExpanded(expanded)
+    if expanded == self.expanded then return end
+    self.expanded = expanded
+    self.panel:SetShown(expanded)
+    if not expanded then self.search:ClearFocus() end
+end
+
 function Sidebar:UpdateDock()
     local viewport = self.map.ScrollContainer
     local width = math.min(WIDTH, math.floor(viewport:GetWidth() + self.inset - MIN_VIEW_WIDTH - LEFT_PADDING))
@@ -298,8 +306,6 @@ function Sidebar:UpdateDock()
         self.anchors = leftAnchors(viewport)
         if not self.anchors then expanded, inset = false, 0 end
     end
-    local toggled = expanded ~= self.expanded
-    self.expanded = expanded
     if inset ~= self.inset then
         self.inset = inset
         for _, anchor in ipairs(self.anchors) do
@@ -315,10 +321,7 @@ function Sidebar:UpdateDock()
         viewport:OnCanvasSizeChanged()
         self.chromeDirty = true
     end
-    if toggled then
-        self.panel:SetShown(expanded)
-        if not expanded then self.search:ClearFocus() end
-    end
+    self:SetExpanded(expanded)
 end
 
 function Sidebar:Update()
@@ -345,9 +348,14 @@ function Sidebar:Update()
 end
 
 function Sidebar:Toggle()
-    if InCombatLockdown() then return end
-    GatherLite.db.char.worldMapSidebarCollapsed = self.expanded
+    local settings = GatherLite.db.char
+    local collapse = settings.worldMapSidebarCollapsed == false
+    settings.worldMapSidebarCollapsed = collapse
     self.layoutDirty = true
+    if InCombatLockdown() then
+        -- Reuse the current dock until the protected viewport can be resized.
+        self:SetExpanded(not collapse and self.inset > 0)
+    end
     self:Update()
 end
 
@@ -388,7 +396,8 @@ function Sidebar.setup()
     panel:SetPoint("TOPRIGHT", viewport, "TOPLEFT", 0, 0)
     panel:SetPoint("BOTTOMRIGHT", viewport, "BOTTOMLEFT", 0, 0)
     panel:SetWidth(WIDTH)
-    panel:SetFrameLevel(math.min(viewport:GetFrameLevel() + 9480, 9780))
+    -- The map button must remain clickable if its anchor falls over the pane.
+    panel:SetFrameLevel(math.min(viewport:GetFrameLevel() + 8500, 8700))
     panel:EnableMouse(true)
     panel:EnableMouseWheel(true)
     panel:Hide()
@@ -397,7 +406,7 @@ function Sidebar.setup()
     self.search = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
     self.search:SetHeight(22)
     self.search:SetPoint("TOPLEFT", 15, -10)
-    self.search:SetPoint("TOPRIGHT", -13, -10)
+    self.search:SetPoint("TOPRIGHT", -34, -10)
     self.search:SetAutoFocus(false)
     self.search:SetMaxLetters(80)
     self.search:SetScript("OnEscapePressed", function(edit) edit:ClearFocus() end)
@@ -409,6 +418,14 @@ function Sidebar.setup()
         self:RefreshList()
         self:RefreshActions()
     end
+    self.searchClear = UI.Button(panel, "x", 22, function()
+        self.search:SetText("")
+        self.search:ClearFocus()
+        refreshFilters()
+    end)
+    self.searchClear:SetHeight(22)
+    self.searchClear:SetPoint("TOPRIGHT", -8, -10)
+    self.searchClear:Hide()
     self.resourceCategory = "all"
     self.categoryBar, self.categoryButtons = UI.ResourceCategories(panel, WIDTH - 2 * CATEGORY_PADDING, 32, 6, function(key)
         self.resourceCategory = key

@@ -1,6 +1,21 @@
 -- Generated from Docs/Products/YUI_YHUD/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("yhud", {
+-- YUI-Notes-Record: halo-125|mainline|00363750cdf960553254e8e6029feb77d1188e4ccbb77f970cf2150443f92c4f
+-- YUI-Notes-Record: halo-125|forever|765543e86813d73470abf69a7477cb925dd5492a48dab60868eb5217d1be7762
+    {
+        version = "halo-125",
+        date = "2026-12-04",
+        clients = { "Retail", "Forever" },
+        content = {
+            zhCN = {
+                "更新共享组件，改善与新版 YUI 和 Nova 的共存兼容性。",
+            },
+            enUS = {
+                "Updated shared components for compatibility with the new YUI and Nova releases.",
+            },
+        },
+    },
 -- YUI-Notes-Record: halo-124|forever|61e2edc45c44160a61d289bd59b3cf34bdc0f57a087d567c400e4ba466271544
     {
         version = "halo-124",
@@ -273,36 +288,6 @@ CL:Register("yhud", {
             enUS = {
                 "Added complete rank 1–8 Seal of Righteousness monitoring on Forever while preserving existing custom icons and entries.",
                 "Fixed possible monitor errors when a target aura expires.",
-            },
-        },
-    },
--- YUI-Notes-Record: halo-115|mainline|e35d071b93b9d1f81f9839b8cb87ec1f87929b61041a2c2d0562c02341efeb41
-    {
-        version = "halo-115",
-        date = "2026-11-05",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "修复连击点重新显示时残留旧填充。",
-            },
-            enUS = {
-                "Fixed stale combo-point fills when the display reappears.",
-            },
-        },
-    },
--- YUI-Notes-Record: halo-115|forever|2e2c6ed14579e8526d4abbbcc6fb278980d427e3d962400252cdb64642e299c0
-    {
-        version = "halo-115",
-        date = "2026-11-05",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "远程计时器新增射击停步提示。",
-                "修复连击点重新显示时残留旧填充。",
-            },
-            enUS = {
-                "Added a stop-moving cue to ranged swing timers.",
-                "Fixed stale combo-point fills when the display reappears.",
             },
         },
     },

@@ -16,7 +16,7 @@ local AC = {}
 MT.AC = AC
 -- 只导出 MountTrinket.lua / 测试要用的；其余是文件内局部（AC 表小 = 省内存）
 local Worn, On, Opt, Where, Find, Pick, Once, Guide, Click, State
-local skip, told, guided, clickAt, nag   -- nag = 出区没别的饰品可换、已提示过 · skip = 玩家摘了徽章的区域键（这次进区不再戴）· told = 这次进区已提示过的 · guided = 这次登录已在聊天框说过去哪拿
+local skip, told, guided, clickAt, nag, took   -- took = 这次出区摘黎明饰品：1 = 换着（失败 / 飞行点可再试）、true = 摘成了（玩家又戴回去 = 尊重，不再摘）· nag = 出区没别的饰品可换、已提示过 · skip = 玩家摘了徽章的区域键（这次进区不再戴）· told = 这次进区已提示过的 · guided = 这次登录已在聊天框说过去哪拿
 local AD = { [13209] = 1, [19812] = 1, [12846] = 2 }   -- 值小的优先：黎明之印 / 黎明符文有属性，其次委任徽章
 local ZL = { 1422, 1423, "西瘟疫之地", "东瘟疫之地", "Western Plaguelands", "Eastern Plaguelands" }   -- 和 MountTrinket 的 Z_PL 同一套（MT.Zone 往上找父地图）
 local INST = { [329] = { "斯坦索姆", "Stratholme" }, [289] = { "通灵学院", "Scholomance" } }   -- GetInstanceInfo 第 8 个返回值（Map.db2）
@@ -34,11 +34,11 @@ function Worn()
 end
 
 -- 总开关 ns.db.mtComm（false = 关，nil = 默认开；内核 MountCommStub.lua 同一个键）
--- 选项 ns.db.mtCommOpt = { inst = false（副本里不戴）, guide = false（不提示去哪拿）, slot = 13 / 14（固定哪格） }
+-- 选项 ns.db.mtCommOpt = { inst = false（副本里不戴）, guide = false（不提示去哪拿）, slot = 13 / 14（固定哪格）, take = true（出区摘自己戴的，默认关） }
 function On() return ns.db ~= nil and ns.db.mtComm ~= false end
 function Opt(k)
     local v = ns.db and ns.db.mtCommOpt and ns.db.mtCommOpt[k]
-    if k == "slot" then return v end
+    if k == "slot" or k == "take" then return v end
     return v ~= false
 end
 function AC.SetOpt(k, v)   -- k = "on" 是总开关
@@ -47,7 +47,7 @@ function AC.SetOpt(k, v)   -- k = "on" 是总开关
         if v then ns.db.mtComm = nil end
     else
         local o = ns.db.mtCommOpt or {}
-        if v == true then v = nil end   -- 默认开的项：开 = 不存
+        if k == "take" then v = v or nil elseif v == true then v = nil end   -- 默认开的项：开 = 不存；take 默认关：关 = 不存
         o[k] = v
         ns.db.mtCommOpt = next(o) and o or nil
     end
@@ -81,7 +81,7 @@ function Find(o)
             local v = AD[id or 0]
             if o and id then
                 local t = { MT.itemInfo(id) }   -- ok, 名字, 链接, 品质, 物品等级, …, 装备位置（第 10 个）
-                v = not v and not MT.ITEMS[id] and t[10] == "INVTYPE_TRINKET" and -(tonumber(t[5]) or 0)
+                v = not v and not MT.ITEMS[id] and id ~= 19979 and t[10] == "INVTYPE_TRINKET" and -(tonumber(t[5]) or 0)
             end
             if v and (not best or v < best.v) then
                 local e = { b = bag, s = s, id = id, v = v, link = MT.slotLink(bag, s) }
@@ -137,6 +137,8 @@ end
 --     ② 没记录（玩家自己戴的 / 记录丢了）且总开关开、不在四张图（不看「副本里也戴」）→ 换背包里物品等级最高的非黎明饰品
 --        （z = false：MT.Do 不记录，下马不会「换回」成黎明饰品）；背包没别的饰品 = 不动，提示一次（进区重置）
 --     坐飞行点不换（2 秒后再看）；战斗中 MT.Step 自己排队到脱战
+--   12-03 GI-400 / GI-403（符文 / 黎明之印被换成钓鱼大师的鱼钩，每次上下马又换一遍，关了上马换饰品也照换）：
+--     ② 改成选项「出区摘下自己戴的黎明饰品」默认关；上马换饰品关着不摘；一次出区只摘一次（玩家又戴回去 = 不动）；不换鱼钩 19979
 function AC.Acts()
     local out = {}
     local key, where
@@ -144,17 +146,18 @@ function AC.Acts()
     if not key then
         skip, told = nil, nil
         local sl = Worn()
+        if took and not sl then took = true end
         local r = sl and (MT.Rec() or {})[sl]
         local a = r and r.z and { slot = sl, back = true }   -- 弹「已换回 原装」/「已摘下 徽章」
-        if sl and not a and On() and not Where(1) then
+        if sl and not a and On() and Opt("take") and not MT.Off() and took ~= true and not Where(1) then
             local e = Find(1)
-            if e then a = { slot = sl, e = e, z = false }   -- 弹「已换上 X」
+            if e then a = { slot = sl, e = e, z = false }; took = 1   -- 弹「已换上 X」
             elseif not nag then nag = true; MT.Say(L("不在区域：背包里没有别的饰品，黎明饰品没摘", "Not in zone: no other trinket to replace the Dawn one")) end
         end
         if UnitOnTaxi and UnitOnTaxi("player") and a then MT.Later(); a = nil end
         return { a }
     end
-    nag = nil
+    nag, took = nil, nil
     if skip ~= key then skip = nil end
     if Worn() or skip then return out end
     local e = Find()
@@ -245,6 +248,7 @@ do
         local list = { false,
             { "inst", L("副本里也戴（斯坦索姆 / 通灵学院）", "Also in Stratholme / Scholomance") },
             { "guide", L("没有徽章时提示去哪拿", "Tell me where to get it") },
+            { "take", L("出区摘下自己戴的黎明饰品", "Remove my own Dawn trinket outside the zone") },
             { type = "button", id = "mounttrinket.ad.slot", w = 240, dyn = true,
               text = function() local v = Opt("slot"); return L("换哪一格：", "Slot: ") .. ((v == 13 and L("固定上格", "top")) or (v == 14 and L("固定下格", "bottom")) or L("自动（不换主动饰品）", "auto")) end,
               click = function() local v = Opt("slot"); AC.SetOpt("slot", (not v and 13) or (v == 13 and 14) or nil) end } }

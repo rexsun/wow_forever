@@ -74,6 +74,31 @@ local function str(v)
 end
 local function truthy(v) v = clean(v); return v == true or v == 1 end
 local function say(msg) if msg and ns.Print then ns.Print(msg) end end
+-- 12-04 用户截图（沉没之城招人，已挂「集合石 · 已挂」，下面一个集合石散人都没有）「集合石没读取？」：
+--   新副本（沉没之城 / 克罗多克要塞 / 奥卡兹监狱 / 塑造者之台 / 黑喉要塞）不在上面的表里 → 读到的挂单全当「不是地下城」丢了。
+--   表里没有的编号：按游戏里的活动名开头对副本名（和挂单 LfgListAuto.ActsFor 同一个办法），对上了记住；对不上记 false；活动名读不到不记、下次再试
+function S.ActName(id)
+    local a = tcall("GetActivityInfoTable", id)
+    local n = a and (str(a.fullName) or str(a.shortName))
+    if n then return n end
+    local f = fn("GetActivityFullName")
+    if not f then return nil end
+    local ok, v = pcall(f, id)
+    return ok and str(v) or nil
+end
+setmetatable(ACT2DG, { __index = function(t, id)
+    if type(id) ~= "number" then return nil end
+    local nm = S.ActName(id)
+    if not nm then return nil end
+    local low, hit, best = nm:lower(), false, 0
+    for _, d in ipairs(DC.Dungeons and DC.Dungeons() or {}) do
+        if type(d.n) == "string" and #d.n > best and nm:sub(1, #d.n) == d.n then hit, best = d.n, #d.n end
+        local en = type(d.en) == "string" and d.en:lower() or nil
+        if en and en ~= "" and #en > best and low:sub(1, #en) == en then hit, best = d.n, #en end
+    end
+    rawset(t, id, hit)
+    return hit
+end })
 -- 11-28 求组页集合石（LfgListScan.lua，HOLD）共用这几个小工具和活动表，不另抄一份
 S._api = { fn = fn, tcall = tcall, num = num, str = str, ACT2DG = ACT2DG }
 

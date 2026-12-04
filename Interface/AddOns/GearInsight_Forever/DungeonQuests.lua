@@ -245,6 +245,68 @@ local function offWaypoint(o)
     ns.Print(ns.L("已在地图上标出：", "Map pin set: ") .. TD(o.g or "") .. " " .. zoneName(o.ui, o.z or "") .. string.format(" (%.0f, %.0f)", o.x, o.y))
 end
 
+-- ---------- 任务线（12-03 用户「任务链追踪好好从用户交互和界面美观角度设计下」）----------
+-- 这条任务之前要先做的环（不含自己），按该做的先后排：顺着 pre / preAny 往回找 —— 比 q.chain 准（chain 里混着「几选一」的分身和后面的环）。
+--   preAny = 几条里做过任意一条就行（职业 / 副本分身）→ 并成一环；两头都没写前置、但 chain 里排在它前面的 → 退回用 chain 的前半截
+local RANK = { done = 4, log = 3, ok = 2, pre = 1, low = 0 }
+function ns.DQTrack(id)
+    local Q = ns.DQ.quests
+    local q = Q[id]
+    local out, seen = {}, { [id] = true }
+    if not q then return out end
+    local function add(ids)
+        local st = { ids = ids }
+        for _, x in ipairs(ids) do
+            local sx = ns.DQState(x)
+            if not st.id or (RANK[sx] or 0) > (RANK[st.s] or 0) then st.id, st.s = x, sx end
+        end
+        st.q = Q[st.id]
+        out[#out + 1] = st
+    end
+    local function visit(x, depth)
+        local xq = Q[x]
+        if not xq or depth > 30 then return end
+        for _, p in ipairs(xq.pre or {}) do
+            if not seen[p] then seen[p] = true; visit(p, depth + 1); add({ p }) end
+        end
+        local any = {}
+        for _, p in ipairs(xq.preAny or {}) do
+            if not seen[p] then
+                seen[p] = true
+                if not Q[p] or ns.DQFits(Q[p]) then any[#any + 1] = p end
+            end
+        end
+        if #any > 0 then visit(any[1], depth + 1); add(any) end
+    end
+    visit(id, 0)
+    if #out == 0 then
+        local at
+        for i, c in ipairs(q.chain or {}) do if c == id then at = i end end
+        for i = 1, (at or 1) - 1 do
+            local c = q.chain[i]
+            if Q[c] and ns.DQFits(Q[c]) then add({ c }) end
+        end
+    end
+    return out
+end
+-- 现在该做哪一环：前置里第一条没做完的；前置都做了 / 没有前置 → nil（= 做它自己）
+function ns.DQNext(id)
+    for _, st in ipairs(ns.DQTrack(id)) do
+        if st.s ~= "done" then return st end
+    end
+end
+-- 掉落页横幅上的「副本任务 N」（12-03 用户截图「怎么是 0 了」：7 个全做完显示 0，看着像没有任务）：
+--   还有没做的 → 数字（= 没做的条数）；这个角色能接的全做完了 → 「已清」；一条都接不了（另一阵营的副本）→ 「无」
+--   ⛔ 这里不带颜色码（测试 / 别处会从文字里抠数字）
+function ns.DQBadge(d)
+    local left, done = 0, 0
+    for _, e in ipairs(ns.DQList(d)) do
+        if e.s == "done" then done = done + 1 else left = left + 1 end
+    end
+    local tail = (left > 0) and tostring(left) or (done > 0) and ns.L("已清", "done") or ns.L("无", "none")
+    return ns.L("副本任务 ", "Quests ") .. tail, left, done
+end
+
 -- ---------- 弹框 ----------
 local pop
 local function build(parent)
@@ -296,11 +358,15 @@ local function build(parent)
         GameTooltip:Show()
     end)
     f.entBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    local sf, c = ns.Scroll(f, 10, -76, 610, 338)
+    -- 12-03 进度条（做完几条 / 这个角色一共几条），贴在列表上沿
+    f.barBg = f:CreateTexture(nil, "ARTWORK"); f.barBg:SetPoint("TOPLEFT", 14, -72); f.barBg:SetSize(596, 3); f.barBg:SetColorTexture(1, 1, 1, 0.08)
+    f.barFill = f:CreateTexture(nil, "OVERLAY"); f.barFill:SetPoint("TOPLEFT", f.barBg, "TOPLEFT", 0, 0); f.barFill:SetSize(1, 3); f.barFill:SetColorTexture(0.25, 0.75, 0.25, 0.9)
+    f.heads, f.steps = {}, {}
+    local sf, c = ns.Scroll(f, 10, -78, 610, 336)
     f.sf, f.child, f.rows = sf, c, {}
     f.foot = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     f.foot:SetPoint("BOTTOMLEFT", 14, 8); f.foot:SetPoint("RIGHT", -14, 0); f.foot:SetJustifyH("LEFT"); f.foot:SetWordWrap(false)
-    f.foot:SetText(ns.L("点一行：在地图上标出接任务的人 · 数据：Dungeon Assistant（Wowhead《无限》1.60.1）+ Dungeon Quests Forever", "Click a row to pin the quest giver on the map - Data: Dungeon Assistant (Wowhead Forever 1.60.1) + Dungeon Quests Forever"))
+    f.foot:SetText(ns.L("点一行：地图上标出现在该找的人 · 图标悬停看装备 · 数据：Dungeon Assistant（Wowhead《无限》1.60.1）+ Dungeon Quests Forever", "Click a row to pin where to go now - hover icons for items - Data: Dungeon Assistant (Wowhead Forever 1.60.1) + Dungeon Quests Forever"))
     f:Hide()
     return f
 end
@@ -388,8 +454,92 @@ local function rowTooltip(r)
         GameTooltip:AddLine(ns.L("这条来自 Beta 实测整理（Dungeon Quests Forever）：任务等级是按副本等级估的，NPC 位置可能还要核对",
             "From beta play-testing notes (Dungeon Quests Forever): level estimated from the dungeon, NPC positions may need checking"), 0.7, 0.7, 0.7, true)
     end
-    GameTooltip:AddLine(ns.L("点击：在地图上标出接任务的人", "Click: pin the quest giver on the map"), 0.5, 0.5, 0.5)
+    local nx = (not r.step) and ns.DQNext(id)
+    if nx then
+        GameTooltip:AddLine(ns.L("点击：在地图上标出要先做的「", "Click: pin the step to do first - ") .. ns.DQTitle(nx.id) .. ns.L("」", ""), 0.5, 0.5, 0.5, true)
+    else
+        GameTooltip:AddLine(ns.L("点击：在地图上标出接任务的人", "Click: pin the quest giver on the map"), 0.5, 0.5, 0.5)
+    end
     GameTooltip:Show()
+end
+
+-- 12-03 奖励图标：悬停 = 装备提示，Shift 点 = 贴到聊天框，直接点 = 同点这一行
+local function itemIcon(id)
+    if C_Item and C_Item.GetItemIconByID then
+        local ok, t = pcall(C_Item.GetItemIconByID, id)
+        if ok and t then return t end
+    end
+    if GetItemIcon then return GetItemIcon(id) end
+end
+local function getIcon(r, k)
+    local b = r.icons[k]
+    if b then return b end
+    b = CreateFrame("Button", nil, r)
+    b:SetSize(16, 16)
+    b.tex = b:CreateTexture(nil, "ARTWORK"); b.tex:SetAllPoints(); b.tex:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    b:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        if GameTooltip.SetItemByID then GameTooltip:SetItemByID(self.id) end
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    b:SetScript("OnClick", function(self)
+        if IsModifiedClick and IsModifiedClick("CHATLINK") and ChatEdit_InsertLink then
+            local _, link = ns.ItemInfo(self.id)
+            if link then ChatEdit_InsertLink(link) end
+            return
+        end
+        local f = r:GetScript("OnClick")
+        if f then f(r) end
+    end)
+    r.icons[k] = b
+    return b
+end
+
+-- 12-03 分组标题（现在能做 / 要先做前置 / 等级还不够 / 已完成）：只有「已完成」能点（展开 / 收起）
+local function getHead(i)
+    local h = pop.heads[i]
+    if h then return h end
+    h = CreateFrame("Button", nil, pop.child)
+    h:SetHeight(22)
+    local hl = h:CreateTexture(nil, "HIGHLIGHT"); hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.05)
+    h.t = h:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    h.t:SetPoint("LEFT", 6, 0); h.t:SetJustifyH("LEFT"); h.t:SetWordWrap(false)
+    h.r = h:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    h.r:SetPoint("RIGHT", -8, 0); h.r:SetJustifyH("RIGHT")
+    h.line = h:CreateTexture(nil, "ARTWORK"); h.line:SetHeight(1); h.line:SetColorTexture(1, 1, 1, 0.10)
+    h.line:SetPoint("LEFT", h.t, "RIGHT", 8, 0); h.line:SetPoint("RIGHT", h.r, "LEFT", -8, 0)
+    h:SetScript("OnClick", function(self) if self.fn then self.fn() end end)
+    pop.heads[i] = h
+    return h
+end
+
+-- 12-03 任务线的一环（挂在任务卡片下面）：左边一条竖线串起来；点 = 地图标这一环接任务的人，悬停 = 这一环的详情
+--   小结行「前置任务线 2/4」也用它（fn = 展开 / 收起）
+local function getStep(i)
+    local st = pop.steps[i]
+    if st then return st end
+    st = CreateFrame("Button", nil, pop.child)
+    st:SetHeight(18)
+    if st.SetFrameLevel and pop.child.GetFrameLevel then st:SetFrameLevel((pop.child:GetFrameLevel() or 1) + 4) end
+    local hl = st:CreateTexture(nil, "HIGHLIGHT"); hl:SetPoint("TOPLEFT", 26, 0); hl:SetPoint("BOTTOMRIGHT", -4, 0); hl:SetColorTexture(1, 0.82, 0, 0.08)
+    st.line = st:CreateTexture(nil, "BACKGROUND"); st.line:SetWidth(1); st.line:SetColorTexture(1, 1, 1, 0.18)
+    st.line:SetPoint("TOP", st, "TOPLEFT", 38, 0); st.line:SetPoint("BOTTOM", st, "BOTTOMLEFT", 38, 0)
+    st.ic = st:CreateTexture(nil, "ARTWORK"); st.ic:SetSize(12, 12); st.ic:SetPoint("CENTER", st, "LEFT", 38, 0)
+    st.t = st:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    st.t:SetPoint("LEFT", 50, 0); st.t:SetJustifyH("LEFT"); st.t:SetWordWrap(false)
+    st.s = st:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    st.s:SetPoint("RIGHT", -8, 0); st.s:SetWidth(96); st.s:SetJustifyH("RIGHT"); st.s:SetWordWrap(false)
+    st.w = st:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    st.w:SetPoint("LEFT", 256, 0); st.w:SetPoint("RIGHT", st.s, "LEFT", -6, 0); st.w:SetJustifyH("LEFT"); st.w:SetWordWrap(false)
+    st.step, st.off, st.offOnly = true, false, false
+    st:SetScript("OnEnter", function(self) if self.q then rowTooltip(self) end end)
+    st:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    st:SetScript("OnClick", function(self)
+        if self.fn then self.fn() elseif self.q then ns.DQWaypoint(self.q) end
+    end)
+    pop.steps[i] = st
+    return st
 end
 
 local function getRow(i)
@@ -409,8 +559,20 @@ local function getRow(i)
     r.b:SetPoint("TOPLEFT", 30, -41); r.b:SetPoint("RIGHT", -8, 0); r.b:SetJustifyH("LEFT"); r.b:SetWordWrap(false)
     r:SetScript("OnEnter", rowTooltip)
     r:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    r:SetScript("OnClick", function(self) if self.offOnly then offWaypoint(self.offOnly) else ns.DQWaypoint(self.q) end end)
-    r.off, r.offOnly = false, false
+    r:SetScript("OnClick", function(self)
+        if self.offOnly then offWaypoint(self.offOnly) return end
+        -- 12-03 前置没做完 → 标要先做的那一环（以前标的是这条自己，去了也接不了）
+        local nx = self.id and ns.DQNext(self.id)
+        if nx and nx.q then
+            ns.Print(ns.L("要先做前置：", "Do this first: ") .. ns.DQTitle(nx.id))
+            ns.DQWaypoint(nx.q)
+        else
+            ns.DQWaypoint(self.q)
+        end
+    end)
+    r.bar = r:CreateTexture(nil, "BORDER"); r.bar:SetWidth(3); r.bar:SetPoint("TOPLEFT", 0, 0); r.bar:SetPoint("BOTTOMLEFT", 0, 0)
+    r.icons = {}
+    r.off, r.offOnly, r.step = false, false, false
     pop.rows[i] = r
     return r
 end
@@ -430,6 +592,14 @@ function ns.DQList(d, all)
     return list
 end
 
+-- 12-03 分组标题 / 卡片左侧色条 / 展开状态（openQ[任务] = true 全展开 · false 收起 · nil 自动；showDone[副本] 同理，只在本次登录内记着）
+local SECTION = {
+    now = { "现在能做", "Ready now", "|cff40ff40" }, pre = { "要先做前置", "Lead-in needed", "|cffff9966" },
+    low = { "等级还不够", "Level too low", "|cff9a9a9a" }, done = { "已完成", "Done", "|cff7f7f7f" },
+}
+local SEC_OF = { ok = "now", log = "now", pre = "pre", low = "low", done = "done" }
+local BAR = { ok = { 0.25, 0.9, 0.25, 0.9 }, log = { 1, 0.82, 0, 0.9 }, pre = { 1, 0.6, 0.4, 0.8 }, low = { 0.5, 0.5, 0.5, 0.6 }, done = { 0.4, 0.4, 0.4, 0.4 } }
+local openQ, showDone = {}, setmetatable({}, { __mode = "k" })
 local focusId, focusD   -- 11-23 定位的任务 + 它所在的副本（换副本就清掉）
 function ns._DQPop() return pop end   -- 测试用
 function ns._DQFocus() return focusId end
@@ -464,7 +634,16 @@ function ns.ShowDungeonQuests(d, parent, focus)
     pop.title:SetText("|cffffd100" .. dn .. "|r " .. ns.L("副本任务", "dungeon quests") .. "  |cff888888" .. #list .. "|r")
     pop.sub:SetText(ns.EnSafe(string.format(ns.L("等级 %d-%d · 现在能接 %d 个 · 已完成 %d 个", "Level %d-%d - %d available - %d done"), d.min, d.max, nOk, nDone)))
     pop.all:SetText(all and ns.L("只看我能接的", "Mine only") or ns.L("显示全部", "Show all"))
-    for _, r in ipairs(pop.rows) do r:Hide(); r.offOnly = false; r.off = false; r.bg:SetColorTexture(1, 1, 1, 0.03) end
+    for _, r in ipairs(pop.rows) do
+        r:Hide(); r.offOnly = false; r.off = false; r.bg:SetColorTexture(1, 1, 1, 0.03)
+        r.bar:Hide()
+        for _, b in ipairs(r.icons) do b:Hide() end
+        r.b:ClearAllPoints(); r.b:SetPoint("TOPLEFT", 30, -41); r.b:SetPoint("RIGHT", -8, 0)
+    end
+    for _, h in ipairs(pop.heads) do h:Hide() end
+    for _, st in ipairs(pop.steps) do st:Hide() end
+    pop.barFill:SetWidth(math.max(1, 596 * ((#list > 0) and (nDone / #list) or 0)))
+    pop.barFill:SetShown(nDone > 0)
     local ent, _, warn = ns.DQEntrance(d)
     if ent then
         local at = (ent.x and ent.x > 0) and string.format(" (%.0f, %.0f)", ent.x, ent.y) or ""
@@ -495,44 +674,156 @@ function ns.ShowDungeonQuests(d, parent, focus)
         r:ClearAllPoints(); r:SetPoint("TOPLEFT", 0, y); r:SetPoint("RIGHT", pop.child, "RIGHT", -4, 0); r:SetHeight(30); r:Show()
         y = y - 32
     end
+    -- 12-03 分组：现在能做（能接 / 已接）→ 要先做前置 → 等级还不够 → 已完成（默认收起；全做完了 / 定位的任务在里面 → 展开）
+    local nPre, nLow, focusDone = 0, 0, false
+    for _, e in ipairs(list) do
+        if e.s == "pre" then nPre = nPre + 1 elseif e.s == "low" then nLow = nLow + 1 end
+        if e.s == "done" and e.id == focusId then focusDone = true end
+    end
+    local doneOpen = showDone[d]
+    if doneOpen == nil then doneOpen = (nDone == #list) end
+    if focusDone then doneOpen = true end
+    local nHead, nStep, sec = 0, 0, nil
+    local function head(key)
+        nHead = nHead + 1
+        local h = getHead(nHead)
+        local S = SECTION[key]
+        local n = (key == "now") and nOk or (key == "pre") and nPre or (key == "low") and nLow or nDone
+        h.t:SetText(S[3] .. ns.L(S[1], S[2]) .. "|r  |cff888888" .. n .. "|r"
+            .. ((key == "done" and nDone == #list) and ("  |cff40c040" .. ns.L("这个副本你能接的任务都做完了", "Every quest you can take here is done") .. "|r") or ""))
+        if key == "done" then
+            h.r:SetText(doneOpen and ns.L("收起", "Hide") or ns.L("展开", "Show"))
+            h.fn = function() showDone[d] = not doneOpen; ns.ShowDungeonQuests(d, pop:GetParent()) end
+        else
+            h.r:SetText(""); h.fn = false
+        end
+        h:EnableMouse(key == "done")
+        h:ClearAllPoints(); h:SetPoint("TOPLEFT", 0, y); h:SetPoint("RIGHT", pop.child, "RIGHT", -4, 0); h:Show()
+        y = y - 24
+    end
+    local function place(st, yy)
+        st:ClearAllPoints(); st:SetPoint("TOPLEFT", pop.child, "TOPLEFT", 0, yy); st:SetPoint("RIGHT", pop.child, "RIGHT", -4, 0); st:Show()
+    end
     for i, e in ipairs(list) do
         local q, r = e.q, getRow(i)
         r.q, r.id = q, e.id
-        if e.id == focusId then fy = -y; r.bg:SetColorTexture(1, 0.82, 0, 0.22) end
-        r.off = offMap[e.id] or false
-        r.ic:SetTexture(STATE_TEX[e.s]); r.ic:Show()
-        r.ic:SetDesaturated(e.s == "low" or e.s == "pre")
-        local tc = (e.s == "done") and "|cff7f7f7f" or (e.s == "low") and "|cff9a9a9a" or "|cffffd100"
-        r.t:SetText(tc .. ns.DQTitle(e.id) .. "|r  |cff888888Lv." .. (q.lv or 0) .. "|r")
-        local tags = {}
-        local st = STATE_TXT[e.s]
-        tags[#tags + 1] = (e.s == "ok" and "|cff40ff40" or e.s == "log" and "|cffffd100" or "|cff9a9a9a") .. ns.L(st[1], st[2]) .. "|r"
-        if q.solo then tags[#tags + 1] = "|cffff6666" .. ns.L("单人", "Solo") .. "|r" end
-        if q.new then tags[#tags + 1] = "|cff33ff99" .. ns.L("新", "New") .. "|r" end
-        if (q.changed or "") ~= "" then tags[#tags + 1] = "|cff33ff99" .. ns.L("有改动", "Changed") .. "|r" end
-        if q.beta and not r.off then tags[#tags + 1] = "|cffaaaaaaBeta|r" end
-        if r.off then tags[#tags + 1] = "|cff33ff99" .. ns.L("官方", "Official") .. "|r" end
-        if r.off and r.off.t then tags[#tags + 1] = "|cffffd100" .. ns.L("触发", "Trigger") .. "|r" end
-        r.tag:SetText(table.concat(tags, " "))
-        local stx = (q.stText ~= "") and ns.L(q.stTextC ~= "" and q.stTextC or q.stText, q.stText) or ""
-        local where = q.st and whoText(q.st, stx) or (stx ~= "" and (TAG_OUT .. ns.L("副本外", "Outside") .. "|r " .. stx)) or "?"
-        local pre = ""
-        if #(q.pre or {}) > 0 and e.s == "pre" then pre = "　|cffff9966" .. ns.L("前置：", "Needs: ") .. ns.DQTitle(q.pre[1]) .. (#q.pre > 1 and ns.L(" 等", " ...") or "") .. "|r" end
-        r.a:SetText("|cffaaaaaa" .. ns.L("接：", "Start: ") .. "|r" .. where .. pre)
-        local rw = {}
-        for _, it in ipairs(q.r or {}) do rw[#rw + 1] = itemText(it) end
-        if #(q.ch or {}) > 0 then
-            local ch = {}
-            for _, it in ipairs(q.ch) do ch[#ch + 1] = itemText(it) end
-            rw[#rw + 1] = ns.L("任选：", "choose: ") .. table.concat(ch, ns.L(" / ", " / "))
+        local key = SEC_OF[e.s]
+        if key ~= sec then sec = key; head(key) end
+        if key ~= "done" or doneOpen then
+            if e.id == focusId then fy = -y; r.bg:SetColorTexture(1, 0.82, 0, 0.22) end
+            r.off = offMap[e.id] or false
+            r.ic:SetTexture(STATE_TEX[e.s]); r.ic:Show()
+            r.ic:SetDesaturated(e.s == "low" or e.s == "pre")
+            local tc = (e.s == "done") and "|cff7f7f7f" or (e.s == "low") and "|cff9a9a9a" or "|cffffd100"
+            r.t:SetText(tc .. ns.DQTitle(e.id) .. "|r  |cff888888Lv." .. (q.lv or 0) .. "|r")
+            local tags = {}
+            local st = STATE_TXT[e.s]
+            tags[#tags + 1] = (e.s == "ok" and "|cff40ff40" or e.s == "log" and "|cffffd100" or "|cff9a9a9a") .. ns.L(st[1], st[2]) .. "|r"
+            if q.solo then tags[#tags + 1] = "|cffff6666" .. ns.L("单人", "Solo") .. "|r" end
+            if q.new then tags[#tags + 1] = "|cff33ff99" .. ns.L("新", "New") .. "|r" end
+            if (q.changed or "") ~= "" then tags[#tags + 1] = "|cff33ff99" .. ns.L("有改动", "Changed") .. "|r" end
+            if q.beta and not r.off then tags[#tags + 1] = "|cffaaaaaaBeta|r" end
+            if r.off then tags[#tags + 1] = "|cff33ff99" .. ns.L("官方", "Official") .. "|r" end
+            if r.off and r.off.t then tags[#tags + 1] = "|cffffd100" .. ns.L("触发", "Trigger") .. "|r" end
+            r.tag:SetText(table.concat(tags, " "))
+            local stx = (q.stText ~= "") and ns.L(q.stTextC ~= "" and q.stTextC or q.stText, q.stText) or ""
+            local where = q.st and whoText(q.st, stx) or (stx ~= "" and (TAG_OUT .. ns.L("副本外", "Outside") .. "|r " .. stx))
+                or (TAG_UNK .. ns.L("位置未知", "location unknown") .. "|r" .. (q.fi and (ns.L("　交：", "  Turn in: ") .. whoText(q.fi)) or ns.L("（以游戏内为准）", " (see in game)")))
+            local pre = ""
+            if #(q.pre or {}) > 0 and e.s == "pre" then pre = "　|cffff9966" .. ns.L("前置：", "Needs: ") .. ns.DQTitle(q.pre[1]) .. (#q.pre > 1 and ns.L(" 等", " ...") or "") .. "|r" end
+            r.a:SetText("|cffaaaaaa" .. ns.L("接：", "Start: ") .. "|r" .. where .. pre)
+            local rw = {}
+            for _, it in ipairs(q.r or {}) do rw[#rw + 1] = itemText(it) end
+            if #(q.ch or {}) > 0 then
+                local ch = {}
+                for _, it in ipairs(q.ch) do ch[#ch + 1] = itemText(it) end
+                rw[#rw + 1] = ns.L("任选：", "choose: ") .. table.concat(ch, ns.L(" / ", " / "))
+            end
+            if (q.xp or 0) > 0 then rw[#rw + 1] = "|cffaaaaaa" .. ns.L("经验 ", "XP ") .. q.xp .. "|r" end
+            -- GI-243：有「物品怎么拿」步骤的放最前（这行不换行，放后面会被奖励挤掉）
+            local howHint = (q.how and #q.how > 0) and ("|cffffd100" .. ns.L("悬停看任务物品怎么拿", "Hover: how to get the items") .. "|r　") or ""
+            r.b:SetText(howHint .. (#rw > 0 and (ns.L("奖励：", "Rewards: ") .. table.concat(rw, ns.L("、", ", "))) or ("|cff777777" .. ns.L("没有物品奖励", "No item reward") .. "|r")))
+            local bc = BAR[e.s]
+            r.bar:SetColorTexture(bc[1], bc[2], bc[3], bc[4]); r.bar:Show()
+            -- 奖励图标（最多 6 个）：排在第三行最前，名字跟在后面
+            local nIc = 0
+            for _, t in ipairs({ q.r or {}, q.ch or {} }) do
+                for _, it in ipairs(t) do
+                    local tex = (nIc < 6) and itemIcon(it)
+                    if tex then
+                        nIc = nIc + 1
+                        local ib = getIcon(r, nIc)
+                        ib.id = it; ib.tex:SetTexture(tex)
+                        ib:ClearAllPoints(); ib:SetPoint("TOPLEFT", 30 + (nIc - 1) * 18, -39); ib:Show()
+                    end
+                end
+            end
+            if nIc > 0 then r.b:ClearAllPoints(); r.b:SetPoint("TOPLEFT", 34 + nIc * 18, -41); r.b:SetPoint("RIGHT", -8, 0) end
+            -- 前置任务线：小结行「前置任务线 2/4」+ 一环一行。默认只列还没做的环（做完的收着）；都做完了 / 整条已完成 → 只留小结行
+            local h = 58
+            local track = ns.DQTrack(e.id)
+            if #track > 0 then
+                local nd = 0
+                for _, st in ipairs(track) do if st.s == "done" then nd = nd + 1 end end
+                local mode = openQ[e.id]
+                local full = (mode == true)
+                local show = full or (mode == nil and nd < #track and e.s ~= "done")
+                nStep = nStep + 1
+                local sm = getStep(nStep)
+                sm.q, sm.id = false, false
+                sm.ic:Hide(); sm.line:Hide(); sm.w:SetText(""); sm.t:SetWidth(440)
+                -- 没做的环太多（最长的线 15 环）→ 先列 4 环，剩下的写「后面还有 N 环」，点「看全部」再展开
+                local tail = (show and not full) and math.max(0, (#track - nd) - 4) or 0
+                local more = show and not full and (nd > 0 or tail > 0)
+                sm.t:SetText("|cffaaaaaa" .. ns.L("前置任务线", "Lead-in chain") .. "|r  " .. ((nd == #track) and "|cff40c040" or "|cffffd100") .. nd .. "/" .. #track .. "|r"
+                    .. ((nd == #track) and ("  |cff40c040" .. ns.L("前置都做完了", "all done") .. "|r")
+                        or (more and nd > 0) and ("  |cff777777" .. string.format(ns.L("做完的 %d 环收着", "%d done steps folded"), nd) .. "|r") or "")
+                    .. ((tail > 0) and ("  |cff777777" .. string.format(ns.L("先列 4 环，后面还有 %d 环", "next 4 shown, %d more after"), tail) .. "|r") or ""))
+                sm.s:SetText("|cff888888" .. ((more and ns.L("看全部", "Show all")) or (show and ns.L("收起", "Hide")) or ns.L("展开", "Show")) .. "|r")
+                local qid = e.id
+                sm.fn = function()
+                    openQ[qid] = (more or not show) and true or false
+                    ns.ShowDungeonQuests(d, pop:GetParent())
+                end
+                place(sm, y - h); h = h + 18
+                if show then
+                    local nextUsed, nShown = false, 0
+                    for k, st in ipairs(track) do
+                        local isNext = (st.s ~= "done") and not nextUsed
+                        if isNext then nextUsed = true end
+                        if full or (st.s ~= "done" and nShown < 4) then
+                            nShown = nShown + 1
+                            nStep = nStep + 1
+                            local sr = getStep(nStep)
+                            sr.q, sr.id, sr.fn = st.q, st.id, false
+                            sr.line:Show(); sr.ic:Show(); sr.t:SetWidth(200)
+                            sr.ic:SetTexture((st.s == "done") and STATE_TEX.done or (st.s == "log") and STATE_TEX.log or STATE_TEX.ok)
+                            sr.ic:SetDesaturated(st.s ~= "done" and not isNext)
+                            sr.ic:SetAlpha((st.s == "done" or isNext) and 1 or 0.6)
+                            local col = (st.s == "done") and "|cff7f7f7f" or isNext and "|cffffd100" or "|cffbbbbbb"
+                            sr.t:SetText(col .. k .. ". " .. ns.DQTitle(st.id) .. ((#st.ids > 1) and ns.L("（几选一）", " (any one)") or "") .. "|r")
+                            local sq = st.q
+                            local sx = sq and (sq.stText ~= "") and ns.L(sq.stTextC ~= "" and sq.stTextC or sq.stText, sq.stText) or ""
+                            sr.w:SetText((sq and sq.st and whoText(sq.st, sx)) or sx)
+                            local tag
+                            if st.s == "done" then tag = "|cff40c040" .. ns.L("已完成", "Done") .. "|r"
+                            elseif not isNext then tag = "|cff777777" .. ns.L("之后做", "Later") .. "|r"
+                            elseif st.s == "log" then tag = "|cffffd100" .. ns.L("已接 · 去完成", "In log") .. "|r"
+                            elseif st.s == "low" then tag = "|cff9a9a9a" .. ((sq and sq.req) or "?") .. ns.L(" 级可接", "+ to accept") .. "|r"
+                            else tag = "|cff40ff40" .. ns.L("现在去接", "Go now") .. "|r" end
+                            sr.s:SetText(tag)
+                            place(sr, y - h); h = h + 18
+                        end
+                    end
+                end
+                h = h + 6
+            end
+            r:ClearAllPoints(); r:SetPoint("TOPLEFT", 0, y); r:SetPoint("RIGHT", pop.child, "RIGHT", -4, 0); r:SetHeight(h)
+            r:Show()
+            y = y - h - 2
+        else
+            r:Hide()   -- 新建的框体默认是显示的
         end
-        if (q.xp or 0) > 0 then rw[#rw + 1] = "|cffaaaaaa" .. ns.L("经验 ", "XP ") .. q.xp .. "|r" end
-        -- GI-243：有「物品怎么拿」步骤的放最前（这行不换行，放后面会被奖励挤掉）
-        local howHint = (q.how and #q.how > 0) and ("|cffffd100" .. ns.L("悬停看任务物品怎么拿", "Hover: how to get the items") .. "|r　") or ""
-        r.b:SetText(howHint .. (#rw > 0 and (ns.L("奖励：", "Rewards: ") .. table.concat(rw, ns.L("、", ", "))) or ("|cff777777" .. ns.L("没有物品奖励", "No item reward") .. "|r")))
-        r:ClearAllPoints(); r:SetPoint("TOPLEFT", 0, y); r:SetPoint("RIGHT", pop.child, "RIGHT", -4, 0); r:SetHeight(58)
-        r:Show()
-        y = y - 60
     end
     -- 官方指南里有、本地任务数据对不上的任务（多是《无限》新任务）：单独列，名字以官方文章为准
     local extra = offList(d, all)

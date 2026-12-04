@@ -201,6 +201,7 @@ function Dev:CleanSavedCharacterData()
     global.Gold = {}
     global.ignoreYUISwitchPrompt = false
     global.ignoredForeverAddonConflicts = nil
+    if YUI.IsForever then global.groupFinderBetaNoticeSeen = nil end
     global.lastChangelogVersion = nil
     global.devCpuProfile = nil
 

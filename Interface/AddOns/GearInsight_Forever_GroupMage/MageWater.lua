@@ -127,12 +127,21 @@ function MW.Opts()
     d.mw = d.mw or {}
     return d.mw
 end
+-- 12-03 GI-385「找法师要水要面包可以分开么？很多人用不上面包……关了的话要水也关掉了」：设置面板两个勾「要水」「要面包」，
+--   读写弹框记住的同一个键 mwKind（只勾水 = "water"、只勾面包 = "food"、都勾 = nil 缺什么要什么）；不许两个都不勾（要关用总开关）
 function MW.Opt(k)
+    if k == "wantW" then return MW.LastKind() ~= "food" end
+    if k == "wantF" then return MW.LastKind() ~= "water" end
     local v = MW.Opts()[k]
     if v == nil then return MW.DEFAULTS[k] end
     return v
 end
 function MW.SetOpt(k, v)
+    if k == "wantW" or k == "wantF" then
+        local other = MW.Opt(k == "wantW" and "wantF" or "wantW")
+        if v then DC.DB().mwKind = nil elseif other then DC.DB().mwKind = (k == "wantW") and "food" or "water" end
+        return
+    end
     if (v and true or false) == MW.DEFAULTS[k] then MW.Opts()[k] = nil else MW.Opts()[k] = v and true or false end
     if MW.SyncEvents then pcall(MW.SyncEvents) end   -- 11-13 第 5 期：按开关重注册事件
 end
@@ -1485,6 +1494,10 @@ end
 -- ---------- 设置面板（招人页「法师吃喝」右键 / /gi 吃喝）----------
 local OPT_ROWS = {
     { head = true, zh = "不是法师：帮你要", en = "Not a mage: ask for it", mage = false },
+    { k = "wantW", zh = "要水", en = "Ask for water",
+      tipZh = "取消勾 = 只要面包。交易、进本 / 满员自动要都按这两个勾；野外弹框里点「要水 / 要面包 / 都要」也会改这里", tipEn = "Untick = food only. Used by trade, auto and prompt asks" },
+    { k = "wantF", zh = "要面包（用不上面包就取消这个勾）", en = "Ask for food (untick if you don't need it)",
+      tipZh = "取消勾 = 只要水，背包没面包也不找法师要面包。两个不能都取消：都不要请关上面的总开关", tipEn = "Untick = water only. To ask for neither, use the master switch" },
     { k = "askTrade", zh = "副本里跟法师开交易时，私聊他要", en = "Whisper the mage when you open a trade (in dungeons)" },
     { k = "askAuto", zh = "进副本 / 队伍满 5 人时自动要（队里有法师、背包不到一组才要）", en = "Ask automatically on entering a dungeon / full party (only if you're short)" },
     { k = "askParty", zh = "自动要改发队伍频道（默认私聊法师）", en = "Ask in party chat instead of whispering" },

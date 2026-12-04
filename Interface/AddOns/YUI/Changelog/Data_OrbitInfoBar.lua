@@ -1,6 +1,36 @@
 -- Generated from Docs/Products/YUI_OrbitInfoBar/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("ybar", {
+-- YUI-Notes-Record: orbit-139|forever|65ada4a0b29b2a23d81a5e0eadc1291e877d010f97f2aba026f0136a1013eb1f
+    {
+        version = "orbit-139",
+        date = "2026-12-04",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "启用「寻求组队+」后，左键集合石打开组队+，右键打开暴雪组队窗口。",
+                "点击传送菜单外即可关闭，达拉然传送仅在学会后显示。",
+            },
+            enUS = {
+                "With Group Finder+ enabled, left-click the group finder button to open Group Finder+ or right-click it to open Blizzard’s group finder.",
+                "Click outside to close the teleport menu. Dalaran appears once learned.",
+            },
+        },
+    },
+-- YUI-Notes-Record: orbit-139|mainline|3298377669532e05ffa105df6c000a0bcda47c3e45ba33c60f2d950b90a09ceb
+    {
+        version = "orbit-139",
+        date = "2026-12-04",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "更新共享组件，改善与新版 YUI 和 Nova 的共存兼容性。",
+            },
+            enUS = {
+                "Updated shared components for compatibility with the new YUI and Nova releases.",
+            },
+        },
+    },
 -- YUI-Notes-Record: orbit-138|forever|3fc0fba3414e46d654577c4cafff031167a887c8a1e653044ba65d02eab8a25e
     {
         version = "orbit-138",
@@ -241,22 +271,6 @@ CL:Register("ybar", {
             },
         },
     },
--- YUI-Notes-Record: orbit-129|forever|0b4944e4edd8de7c543ad860f84b7eede53c645541513fb490048ef4e3ff0c98
-    {
-        version = "orbit-129",
-        date = "2026-11-09",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "自动修理新增等级限制，默认从 10 级开始，支持调整或关闭。",
-                "修复新版中文技能学习提示的识别异常。",
-            },
-            enUS = {
-                "Added an automatic repair level limit, starting at level 10 by default, with options to adjust or disable it.",
-                "Fixed recognition of updated Chinese skill-training tooltip headings.",
-            },
-        },
-    },
 -- YUI-Notes-Record: orbit-127|mainline|d013ec6fabbdf5204e19bf7bb6e0ef78604472c960f0cfa8e631040c2566df2c
     {
         version = "orbit-127",
@@ -265,20 +279,6 @@ CL:Register("ybar", {
         content = {
             zhCN = {
                 "同步共享核心，兼容新版 YUI 系列插件。",
-            },
-            enUS = {
-                "Updated the shared core for compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: orbit-126|mainline|21b85b633425c76b4852ae8fa148ecc8c289ebb4a729bdb148e9d11e5249b40b
-    {
-        version = "orbit-126",
-        date = "2026-10-31",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "同步共享核心，保持与新版 YUI 系列插件的兼容。",
             },
             enUS = {
                 "Updated the shared core for compatibility with newer YUI addons.",

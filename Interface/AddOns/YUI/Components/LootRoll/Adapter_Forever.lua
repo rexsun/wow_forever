@@ -11,6 +11,10 @@ local ItemAPI = YUI.API.Item
 local actions = { pass = 0, need = 1, greed = 2, transmog = 4 }
 local historyPass = Enum and Enum.EncounterLootDropRollState and Enum.EncounterLootDropRollState.Pass or 5
 local nativeNames = { "GroupLootFrame1", "GroupLootFrame2", "GroupLootFrame3", "GroupLootFrame4" }
+-- 副本地图与固定首领遭遇。普通遭遇 ID 本身无法证明该首领每份副本只会出现一次。
+local singleKillEncounters = {
+    [109] = { [3584] = true }, -- 阿塔哈卡神庙，伊兰尼库斯的阴影。
+}
 local nativeState = setmetatable({}, { __mode = "k" })
 local nativeMouse = setmetatable({}, { __mode = "k" })
 local nativeHooks = setmetatable({}, { __mode = "k" })
@@ -96,6 +100,54 @@ end
 function API.HistoryOwner()
     local guid = UnitGUID and UnitGUID("player")
     if Public(guid) and type(guid) == "string" and guid ~= "" then return guid end
+end
+function API.HistoryInstance()
+    if not GetInstanceInfo then return end
+    local name, kind, difficulty, _, _, _, _, id = GetInstanceInfo()
+    if not Public(kind) or kind ~= "party" and kind ~= "raid" and kind ~= "scenario" then return end
+    if not IsID(id) or id <= 0 or not IsID(difficulty) then return end
+    name = API.SourceName(name)
+    if name then return name, id, difficulty, kind end
+end
+function API.RequestHistoryRaidInfo()
+    if RequestRaidInfo then RequestRaidInfo() end
+end
+function API.HistoryRaidLockout(name, mapID, difficulty)
+    if not (GetNumSavedInstances and GetSavedInstanceInfo) then return end
+    -- 原生锁定确认期间，列表里的个人存档还不能证明当前实例。
+    if StaticPopup_Visible and StaticPopup_Visible("INSTANCE_LOCK") then return end
+    local count = GetNumSavedInstances()
+    if not IsID(count) then return end
+    local lockout, remaining
+    for index = 1, count do
+        local savedName, low, reset, savedDifficulty, locked, _, high, raid, _, _, _, _, _, savedMap = GetSavedInstanceInfo(index)
+        if Public(locked) and locked == true and Public(raid) and raid == true and IsID(reset) and reset > 0
+            and IsID(savedDifficulty) and savedDifficulty == difficulty and IsID(low) and IsID(high)
+            and low >= 0 and high >= 0 and (low > 0 or high > 0) then
+            local hasMap = IsID(savedMap) and savedMap > 0
+            if hasMap and savedMap == mapID or not hasMap and API.SourceName(savedName) == name then
+                local key = ("%d:%d"):format(high, low)
+                if lockout and lockout ~= key then return end
+                lockout, remaining = key, math.max(remaining or 0, reset)
+            end
+        end
+    end
+    return lockout, remaining
+end
+function API.HistoryResetName(text)
+    local template = INSTANCE_RESET_SUCCESS
+    if not Public(text) or type(text) ~= "string" or type(template) ~= "string" then return end
+    local first, last = template:find("%%s")
+    if not first then first, last = template:find("%%1%$s") end
+    if not first then return end
+    local prefix, suffix = template:sub(1, first - 1), template:sub(last + 1)
+    if text:sub(1, #prefix) == prefix and text:sub(#text - #suffix + 1) == suffix then
+        return API.SourceName(text:sub(#prefix + 1, #text - #suffix))
+    end
+end
+function API.HistoryBoss(mapID, id, success)
+    local encounters = singleKillEncounters[mapID]
+    if encounters and IsID(id) and encounters[id] and Public(success) and success == 1 then return id end
 end
 function API.ActiveIDs()
     local ids = GetActiveLootRollIDs and GetActiveLootRollIDs()

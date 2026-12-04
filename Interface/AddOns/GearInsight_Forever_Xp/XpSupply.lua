@@ -653,9 +653,22 @@ local function cbTip(BA, t, g, n, cur)
 end
 function XC.ClassBuffs()
     local BA = ns.BuffAsk
+    -- 12-04 用户截图（清单里没有职业 BUFF 行）「BUFF呢？」：组队模块没加载（卡顿保护自动关过 / 设置里改成点了才加载）时要 BUFF 也跟着没了，
+    --   原来这一行直接不显示。现在留一行说明，点右边图标就加载（= 他自己要用，卡顿保护不再自动关）
+    if not BA and XC.ItemOn("cbuff") and ns.ModuleAvailable and ns.ModuleAvailable("group") then
+        local sl = {}
+        src(sl, ICON.player, L("点这里加载", "Click to load"), true, function()
+            if ns.LoadModule("group") and ns.PerfGuard and ns.PerfGuard.UserOpened then pcall(ns.PerfGuard.UserOpened) end
+            if XC.prepFrame then rawset(XC.prepFrame, "dirty", true) end
+        end, L("组队模块没加载（卡顿保护自动关过，或设置里改成了点了才加载），要 BUFF 的弹框和这一行都跟着停了。点一下加载", "The Group module is not loaded, so buff prompts are paused. Click to load it"), nil, L("加载", "Load"))
+        return row("cbuff", "warn", L("职业 BUFF 没在查：组队模块没加载", "Class buffs not checked: Group module not loaded"), sl, { title = L("职业 BUFF", "Class buffs") })
+    end
     if not (BA and BA.Missing and BA.TYPES) or not XC.ItemOn("cbuff") then return nil end
     local ok, miss = pcall(BA.Missing)
-    if not ok or type(miss) ~= "table" then return nil end
+    -- 12-04「BUFF呢？」：读不到身上的 BUFF（有一个是秘密值 / 报错）时原来整行消失 → 留一行说明，下一轮刷新读到了就恢复
+    if not ok or type(miss) ~= "table" then
+        return row("cbuff", "info", L("职业 BUFF 暂时读不到身上的 BUFF，过一会再看", "Class buffs: can't read your buffs right now"), {}, { title = L("职业 BUFF", "Class buffs") })
+    end
     local sl, names, have, missK = {}, {}, false, {}
     -- 11-17 用户截图「职业BUFF 缺N」：右边改成 BUFF 自己的图标 —— 缺的亮、身上已经有的变暗（cbDim，默认开）
     local dimOn = opt2("cbDim")

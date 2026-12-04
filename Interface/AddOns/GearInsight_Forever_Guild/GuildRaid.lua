@@ -16,6 +16,8 @@ ns.GuildRaid = GR
 GR.BASE = (ns.zh and "https://gearinsight.cn" or "https://gearinsight.app") .. "/wow/forever/raid/seek#"
 -- 12-02 用户「把报名链接放到插件内，直接带信息」：报名链接走中转页 —— 公会开了「团本活动排团调研」就直接打开调研页并自动读这条链接，没开就去找团页
 GR.JOIN = (ns.zh and "https://gearinsight.cn" or "https://gearinsight.app") .. "/wow/forever/join#"
+-- 12-03 用户「第二个按钮改成刷新快照」：同一条串走 /wow/forever/refresh，网站登录后逐部位对比、确认后刷新装备快照
+GR.REFRESH = (ns.zh and "https://gearinsight.cn" or "https://gearinsight.app") .. "/wow/forever/refresh#"
 local DW = 430
 GR.ROLES = { { "tank", L("坦克", "Tank") }, { "heal", L("治疗", "Healer") }, { "dps", L("输出", "DPS") } }
 -- 经典三系天赋的顺序：点数最多的那一系 → 职责（没列的职业只能输出）
@@ -346,8 +348,11 @@ end
 -- 12-02 用户「公会那里可以上传信息的地方，只有指定公会的人可以看到，当前只有 gearinsight」：
 --   「公会报名 / 团本活动排团调研」这一块（复制报名链接 / 扫码同步角色 / 配方清单）只给名单里的公会显示；上面的找团名片照旧人人能用
 --   名单按公会名比，只把 ASCII 字母转小写（同 Layer.lua InGIGuild；lower() 在部分区域设置下会碰中文 UTF-8 字节）；公会名还没读到 = 不显示
+-- 12-03 用户「没有的公会，提示让会长申请开通团本组织功能」「根据游戏内公会信息判断」：这一块人人都显示，
+--   公会开没开通由网站按链接里的游戏内公会名判断（没开通 → 提示会长申请；没公会 → 提示先进公会）；名单只留着给 InSignupGuild 用
 GR.SIGNUP_GUILDS = { gearinsight = true }
-function GR.SignupOK()
+function GR.SignupOK() return true end
+function GR.InSignupGuild()
     if not (IsInGuild and IsInGuild()) or not GetGuildInfo then return false end
     local ok, name = pcall(GetGuildInfo, "player")
     if not ok or type(name) ~= "string" or name == "" or (ns.Secret and ns.Secret(name)) then return false end
@@ -375,6 +380,25 @@ function GR.Gear()
             hint = hint .. "\n" .. L("打开一次专业窗口后再复制，配方才会带上", "Open your profession window once, then copy again to include your recipes")
         end
         ns.ShowBox(L("报名链接（装备 + 专业 + 配方）", "Signup link (gear + professions + recipes)"), hint, url)
+    else
+        ns.Print(url)
+    end
+    return url
+end
+
+-- 12-03 用户「第二个按钮改成刷新快照，然后给个链接，放到浏览器」：同一条串（装备 + 专业 + 配方）换成 /wow/forever/refresh#
+function GR.Refresh()
+    local url, why = GR.URL({})
+    if not url then
+        ns.Print(L("生成刷新链接出错：", "Couldn't build the refresh link: ") .. tostring(why))
+        return nil
+    end
+    local cut = url:find("#", 1, true)
+    if cut then url = GR.REFRESH .. url:sub(cut + 1) end
+    if ns.ShowBox then
+        ns.ShowBox(L("刷新装备快照", "Refresh gear snapshot"),
+            L("已选中，Ctrl+C 复制，到浏览器打开（登录状态）：会逐部位对比网站上的旧快照，确认后刷新",
+                "Already selected - Ctrl+C to copy and open it in a browser (signed in): compare slot by slot with the snapshot on the site, then confirm to refresh"), url)
     else
         ns.Print(url)
     end
@@ -446,16 +470,14 @@ local function build(host)
     d.gear = ns.Button(d, L("复制报名链接", "Copy signup link"), 180, 28, function() GR.Gear() end)
     d.gear:SetPoint("TOPLEFT", 14, -390)
     d.sv[#d.sv + 1] = d.gear
-    -- 12-01 用户「扫码直接把人物装备同步过去」：GuildQRSync.lua（HOLD）在才有这个按钮；不在 = 和原来一样只有复制链接
-    if ns.GuildQRSync then
-        d.qr = ns.Button(d, L("扫码同步角色", "Scan to sync character"), 180, 28, function() ns.GuildQRSync.Show() end)
-        d.qr:SetPoint("TOPLEFT", 204, -390)
-        d.qrHint = text("GameFontHighlightSmall", -426, L("微信扫一扫，角色和装备同步到你的 GearInsight，排团调研 / 报名页直接用",
-            "Scan with WeChat to sync your character and gear to GearInsight - ready on the raid survey / signup pages"), 0.55, 0.85, 0.55)
-        d.sv[#d.sv + 1] = d.qr; d.sv[#d.sv + 1] = d.qrHint
-    end
-    d.rcHead = text("GameFontNormal", ns.GuildQRSync and -456 or -430, "")
-    d.rcList = text("GameFontHighlightSmall", ns.GuildQRSync and -476 or -450, "")
+    -- 12-03 用户「第二个按钮改成刷新快照」：原「扫码同步角色」（GuildQRSync，HOLD）的位置换成「刷新快照」，人人都有
+    d.refresh = ns.Button(d, L("刷新快照", "Refresh snapshot"), 180, 28, function() GR.Refresh() end)
+    d.refresh:SetPoint("TOPLEFT", 204, -390)
+    d.rfHint = text("GameFontHighlightSmall", -426, L("换了装备：点「刷新快照」，浏览器打开后逐部位对比，确认就更新网站上的装备",
+        "Changed gear? Click \"Refresh snapshot\", open it in a browser, compare slot by slot and confirm to update the site"), 0.55, 0.85, 0.55)
+    d.sv[#d.sv + 1] = d.refresh; d.sv[#d.sv + 1] = d.rfHint
+    d.rcHead = text("GameFontNormal", -456, "")
+    d.rcList = text("GameFontHighlightSmall", -476, "")
     d.rcList:SetSpacing(3)
     d.sv[#d.sv + 1] = d.rcHead; d.sv[#d.sv + 1] = d.rcList
     for _, ev in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE", "CRAFT_SHOW", "CRAFT_CLOSE", "SKILL_LINES_CHANGED", "PLAYER_GUILD_UPDATE", "GUILD_ROSTER_UPDATE" }) do pcall(d.RegisterEvent, d, ev) end

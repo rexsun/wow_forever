@@ -81,7 +81,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf)
     end
     local addons = ADDON_ROOT .. "../"
     local gl = ReadFile(addons .. "GatherLite/scripts/main.lua")
-    ok(gl:find("TooltipDataProcessor.AddTooltipPostCall(types.Object, onNativeTooltip)", 1, true),
+    ok(gl:find("TooltipDataProcessor.AddTooltipPostCall(types.Object, function(tooltip, data)\n"
+      .. "            if tooltip == GameTooltip then GatherLite.ModifyTooltip(tooltip, data, false, true) end", 1, true),
       "GatherLite hooks world-object tooltips")
     ok(gl:find("tooltip:AddLine(requirement, GatherLite:GetNodeSkillRequirementColor(object, profession))", 1, true),
       "GatherLite adds the skill requirement line")

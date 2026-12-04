@@ -1438,10 +1438,13 @@ local function renderRecruit(P)
     end
     if P.abbrBtn then sel(P.abbrBtn, r.abbr and true or false) end
     if P.avgBtn then sel(P.avgBtn, r.avg and true or false) end
+    -- 12-04 角上数字 = 还缺几个（和喊话一致）；设了但队里已经够了 = 绿勾
+    local gp = next(need.class) and DC.CurGaps and DC.CurGaps() or nil
     for c, b in pairs(P.clsBtns or {}) do
         local n = need.class[c]
+        local k = gp and gp.class[c] or n
         paintCls(b, c, (n and n > 0) and "want" or DC.ClsPick(c))
-        if rawget(b, "_n") then b._n:SetText(n and n > 0 and n or "") end
+        if rawget(b, "_n") then b._n:SetText(n and n > 0 and ((k and k > 0) and k or "|TInterface\\RaidFrame\\ReadyCheck-Ready:12|t") or "") end
     end
     for _, w in ipairs({ P.sLo, P.sHi, P.loTxt, P.hiTxt }) do w:SetAlpha(r.noLv and 0.35 or 1) end
     -- 频道按钮：按当前加入的频道重排
@@ -2142,7 +2145,7 @@ function ns.BuildDungeonPanel(host, w, h)
         b:SetScript("OnClick", function(_, btn) DC.AddClsNeed(c, btn == "RightButton" and -1 or 1); DC.Render() end)
         local n = b:CreateFontString(nil, "OVERLAY", "NumberFontNormal"); n:SetPoint("BOTTOMRIGHT", -2, 2); rawset(b, "_n", n)
         b:SetPoint("TOPLEFT", x, -82); x = x + 38
-        tip(b, DC.ClsName(c), L("左键 +1、右键 -1：要几个这个职业（角上数字，0 = 不设）。设了数量就只要这些职业，喊话写「缺法师1」，队里有了自动减；自动回复按缺口判已满", "Left +1 / right -1: how many of this class (0 = unset). Counts drive the shout and auto-replies"))
+        tip(b, DC.ClsName(c), L("左键 +1、右键 -1：还缺几个这个职业（角上数字 = 还缺几个，队里已经有的不算；绿勾 = 要的已经齐了，再右键 = 不设）。设了就只要这些职业，喊话写「缺法师1」；自动回复按缺口判已满", "Left +1 / right -1: how many more of this class you need (corner = still missing; green check = filled, right-click again to clear). Counts drive the shout and auto-replies"))
         R.clsBtns[c] = b
     end
     if DC.BuildRecExtras then DC.BuildRecExtras(R, innerW) end   -- 11-28 G团开关 + 开门 / 地板 / 起拍 / 流拍一排（_GroupRec）

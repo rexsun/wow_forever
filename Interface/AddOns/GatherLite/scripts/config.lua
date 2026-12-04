@@ -20,9 +20,10 @@ function GatherLite:On(event, callback, runFirst)
 end
 
 function GatherLite:Trigger(event, ...)
-    if events[event] then
-        for key = 1, GatherLite:tablelength(events[event]) do
-            events[event][key](...);
+    local listeners = events[event]
+    if listeners then
+        for i = 1, #listeners do
+            listeners[i](...);
         end
     end
 end
@@ -66,6 +67,10 @@ _GatherLite.configsDefaults = {
         debugging = false,
         p2p = { guild = true },
         ignore = {},
+        skillFilter = {
+            hideAboveSkill = false,
+            hideGreyNodes = false,
+        },
         tracking = {
             mining = true,
             herbalism = true,
@@ -111,6 +116,7 @@ _GatherLite.configsDefaults = {
             tooltips = true,
             nearbyCircles = false,
             ringMarkers = false,
+            nearbyRings = false,
             ringSize = 18,
             ringOpacity = 1,
             ringCustomColor = false,

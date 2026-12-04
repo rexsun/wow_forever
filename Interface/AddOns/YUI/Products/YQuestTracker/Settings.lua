@@ -168,12 +168,12 @@ local function Slider(key, min, max)
     }, key)
 end
 
-local function Dropdown(key, values)
+local function Dropdown(key, values, span)
     local options = {}
     for _, value in ipairs(values) do
         options[#options + 1] = { value = value, text = T("settings." .. key .. "." .. value) }
     end
-    return Bind({ type = "dropdown", layoutPreset = "inlineSelector", options = options }, key)
+    return Bind({ type = "dropdown", layoutPreset = "inlineSelector", options = options, span = span }, key)
 end
 
 local function SectionColor(key)
@@ -229,6 +229,8 @@ local function Render(parent)
         Slider("width", 150, 600), Slider("height", 100, 1200),
         Dropdown("scrollbarMode", { "hover", "always", "never" }),
         Dropdown("collapsedHeaderSide", { "right", "left" }),
+        Bind({ type = "checkbox" }, "smoothScroll"),
+        Slider("smoothScrollStep", 20, 100),
     })
     AddSection(options, "settings.progressBar", {
         Bind({ type = "checkbox" }, "showProgressBar"),
@@ -245,11 +247,12 @@ local function Render(parent)
         Dropdown("itemSide", { "left", "right" }), Slider("itemSize", 16, 40),
     })
     AddSection(options, "settings.taskDisplay", {
+        Dropdown("displayMode", { "standard", "minimal" }, "full"),
         Slider("questGap", 0, 20), Slider("objectiveGap", 0, 10),
         Bind({ type = "checkbox" }, "wrapTitles"), Bind({ type = "checkbox" }, "wrapObjectives"),
         Bind({ type = "checkbox" }, "focusFirst"), Bind({ type = "checkbox" }, "completionMark"),
         Bind({ type = "checkbox" }, "linkNavigation"), Bind({ type = "checkbox" }, "showQuestTooltipActions"),
-        Bind({ type = "checkbox" }, "showQuestTypeIcons"),
+        Bind({ type = "checkbox" }, "showQuestTooltipID"), Bind({ type = "checkbox" }, "showQuestTypeIcons"),
         Bind({ type = "checkbox", set = function(value) P:SetQuestCompletionOutput(value) end }, "showQuestCompletionOutput"),
     })
     if hasFontStyle then
@@ -316,13 +319,14 @@ S:RegisterModule(T("product.title"), settingsIcon, Render, {
 
 if S.Search then
     S.Search:RegisterCatalog(P.SETTINGS_ENTRY, namespace, nil, table.concat({
-        "settings.width settings.height settings.scrollbarMode settings.collapsedHeaderSide",
+        "settings.width settings.height settings.scrollbarMode settings.collapsedHeaderSide settings.smoothScroll",
+        "settings.smoothScrollStep",
         "settings.progressBar settings.showProgressBar settings.progressBarEnabled settings.progressMode settings.progressShowCompleted",
         "settings.progressBarHeight settings.progressBarOffset settings.progressBarTexture settings.progressBarShadow",
         "settings.progressColor.line settings.progressColor.track settings.progressColor.fill settings.progressColor.done",
         "settings.itemLayout settings.itemSide settings.itemSize",
-        "settings.questGap settings.objectiveGap settings.wrapTitles settings.wrapObjectives settings.focusFirst settings.completionMark",
-        "settings.linkNavigation settings.showQuestTooltipActions settings.showQuestTypeIcons settings.showQuestCompletionOutput",
+        "settings.displayMode settings.questGap settings.objectiveGap settings.wrapTitles settings.wrapObjectives settings.focusFirst settings.completionMark",
+        "settings.linkNavigation settings.showQuestTooltipActions settings.showQuestTooltipID settings.showQuestTypeIcons settings.showQuestCompletionOutput",
         hasFontStyle and "font.heading font.section font.title font.objective" or "",
         "settings.sectionColors settings.sectionColor.current settings.sectionColor.remote settings.sectionColor.dungeon settings.sectionColor.pinned",
     }, " "))

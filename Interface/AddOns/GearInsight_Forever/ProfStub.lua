@@ -62,14 +62,15 @@ local function quickWanted()
 end
 ns.ProfQuickWanted = quickWanted
 local qev = CreateFrame("Frame")
-for _, e in ipairs({ "MERCHANT_SHOW", "MERCHANT_CLOSED", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED" }) do pcall(qev.RegisterEvent, qev, e) end
+-- 12-03 开专业窗口也走这里：加载专业子插件后 QuickShow("trade") 转给专业窗口旁的冲级提示（ProfAnchor.lua）；它不在包里（HOLD）= 不听这个事件、开专业窗口不加载
+for _, e in ipairs({ "MERCHANT_SHOW", "MERCHANT_CLOSED", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", ns._ModFiles and ns._ModFiles.prof["ProfAnchor.lua"] and "TRADE_SKILL_SHOW" or nil }) do pcall(qev.RegisterEvent, qev, e) end
 qev:SetScript("OnEvent", function(_, e)
     if e == "MERCHANT_CLOSED" or e == "AUCTION_HOUSE_CLOSED" then
         if ns.ProfShop and ns.ProfShop.QuickHide then pcall(ns.ProfShop.QuickHide) end
         return
     end
     if not quickWanted() then return end
-    local kind = (e == "MERCHANT_SHOW") and "merchant" or "ah"
+    local kind = (e == "MERCHANT_SHOW") and "merchant" or e == "TRADE_SKILL_SHOW" and "trade" or "ah"
     -- 商人列表要等一帧才齐
     local function go()
         if not ns.ProfShop then pcall(ns.ProfLoad) end

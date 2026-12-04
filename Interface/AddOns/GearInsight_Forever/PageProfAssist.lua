@@ -442,6 +442,19 @@ local function costRow(key, plan)
         .. M.Money(res.base - res.total.cost), ns.L("悬停看重算后的步骤", "Hover for the re-solved steps"), tip)
 end
 
+-- 12-03 专业窗口旁的冲级提示（ProfAnchor.lua，HOLD 不在 = 不出这一行）：关掉以后从这里再打开
+local function anchorRow()
+    local X = ns.ProfAnchor
+    if not X then return end
+    local on = X.On()
+    local t = ns.L("专业窗口旁的冲级提示：", "Profession window helper: ") .. (on and (GREEN .. ns.L("开", "on")) or (GREY .. ns.L("关", "off"))) .. "|r"
+    local sub = ns.L("开暴雪专业窗口时在旁边显示现在做什么、还差几个，一键选中 / 制造。点这一行", "Shows what to craft next beside the profession window. Click to turn ") .. (on and ns.L("关掉", "off") or ns.L("打开", "on"))
+    UI().item("Interface\\Icons\\INV_Misc_Gear_08", t, sub, { t, sub, ns.L("命令：/gi 专业提示", "Command: /gi profhint") }, nil, function()
+        X.Set(not on)
+        if ns.RefreshProfPage then ns.RefreshProfPage() end
+    end)
+end
+
 local function renderCraft(key, s)
     local ui = UI()
     local rank = s and s.r
@@ -452,6 +465,7 @@ local function renderCraft(key, s)
             or ("   " .. GREY .. ns.L("还没学，先看看", "not learned - browsing") .. "|r")))
     coverageRow(key)
     if not plan then return end
+    anchorRow()
     nextTierRow(key, s)
     if key == "cooking" then foodRows(rank) end
     for _, seg in ipairs(plan.segs) do

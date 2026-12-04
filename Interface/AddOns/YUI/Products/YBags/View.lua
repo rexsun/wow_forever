@@ -129,6 +129,7 @@ local function RestoreCombinedPool(w)
 end
 
 function V:ClearWindow(w)
+    if w.questCleanup then self:SetQuestCleanup(w,false) end
     B.Appearance:SetTradeSweep(w)
     B.Appearance:SetRecentSweep(w)
     RestoreCombinedPool(w)
@@ -147,7 +148,10 @@ function V:ClearWindow(w)
     end
     w.combatLootItems,w.combatLootNodes=nil,nil
     w.nodes={};w.items=nil;w.projectedLive=nil;w.cols=0;w.prepared=false;w.pendingGrouping=nil
-    if not B.active then w.splitPlacements,w.splitAnchors,w.splitSequence={},{},0 end
+    if not B.active then
+        w.splitPlacements,w.splitAnchors,w.splitSequence={},{},0
+        w.supplyCrateTargeting=nil
+    end
     for _,pool in ipairs({w.pool,w.cachePool,w.labels,w.alternates}) do
         for _,button in ipairs(pool) do
             button:Hide();self.buttonData[button]=nil
@@ -273,11 +277,18 @@ function V:NewWindow(id,title)
     w.search=B.Appearance:Edit(root,{width=150,placeholder=B:T("action.search")});w.search:SetPoint("RIGHT",w.sort,"LEFT",-7,0)
     w.search:SetScript("OnTextChanged",function(edit,user)
         if edit.placeholder then edit.placeholder:SetShown(edit:GetText()=="") end
-        if user then w.query=edit:GetText();if w.liveBank then self:Layout(w,true) else self:Paint(w) end end
+        if not user then return end
+        if w.questCleanup then
+            w.questCleanupPage.query=edit:GetText();self:RefreshQuestCleanup()
+        else
+            w.query=edit:GetText();if w.liveBank then self:Layout(w,true) else self:Paint(w) end
+        end
     end)
     w.search:SetScript("OnEscapePressed",function(edit)
         if B.Actions:InterruptGuildTransfer() then edit:ClearFocus();return end
-        edit:SetText("");w.query="";edit:ClearFocus()
+        edit:SetText("");edit:ClearFocus()
+        if w.questCleanup then w.questCleanupPage.query="";self:RefreshQuestCleanup();return end
+        w.query=""
         if w.liveBank then self:Layout(w,true) else self:Paint(w) end
     end)
     w.scroll=G:CreateFrame(root,{type="ScrollFrame",width=510,height=380,mouseWheel=true})
@@ -309,6 +320,7 @@ function V:NewWindow(id,title)
     root:SetScript("OnHide",function()
         if w.id=="player" or w.liveBank then B.BankView:ClearPresetPreview() end
         if w.id=="player" then
+            B:CancelChargeChecks()
             if B.active and SOUNDKIT then YUI.API.Sound.PlayKit(SOUNDKIT.IG_BACKPACK_CLOSE) end
             self:HideHelp(w)
         end
@@ -323,6 +335,7 @@ function V:NewWindow(id,title)
         self:ForgetWindow(w)
         CancelTransferLayout(w)
         w.open,w.autoOpenedBy=false,nil
+        if w.questCleanup then self:SetQuestCleanup(w,false) end
         if w.sortSpaceLabel and B.SortSpaceVisibility then B:SortSpaceVisibility(false) end
         if w.liveBank=="bank" and B.Actions:IsPersonalBatch() then
             B.Actions:Stop()
@@ -422,6 +435,8 @@ function V:ApplySkin(skipLayout)
     if self.menu then G.WindowAppearance:Refresh(self.menu) end
     if self.directoryPanel then self:RenderDirectory();G.WindowAppearance:Refresh(self.directoryPanel) end
     if self.dialog then G.WindowAppearance:Refresh(self.dialog) end
+    local cleanupDialog=B.QuestCleanup and B.QuestCleanup.dialog
+    if cleanupDialog and cleanupDialog:IsShown() then G.WindowAppearance:Refresh(cleanupDialog) end
     if self.split then G.WindowAppearance:Refresh(self.split);if self.split.identity then self:PreviewSplit() end end
 end
 function V:LoadProfile()
@@ -535,7 +550,7 @@ end
 function V:InteractionStacks(w)
     if w.id~="player" or (w.layout or B:GetConfig().layout)~="category" then return false end
     local runtime=B.Runtime
-    if B.bankOpen or B.guildOpen or runtime.socketOpen or runtime.merchantOpen or runtime.tradeOpen
+    if w.supplyCrateTargeting or B.bankOpen or B.guildOpen or runtime.socketOpen or runtime.merchantOpen or runtime.tradeOpen
         or runtime.mailOpen or runtime.auctionOpen then return true end
     local context=A.Context()
     return context=="bank" and B.bankOpen==nil and B.guildOpen==nil or context=="merchant" and runtime.merchantOpen==nil
@@ -633,12 +648,24 @@ function V:ReconcileSelections(w)
     w.splitPlacements=result
     return next(changed) and changed or nil
 end
+local function GroupingCursorBusy(w)
+    return A.CursorBusy() and (not w.supplyCrateTargeting or A.CursorKind()~="spell")
+end
+function V:BeginSupplyCrateTargeting(w)
+    if w.grouping and A.ItemUseCanTargetItem() then
+        w.supplyCrateTargeting=true
+        self:UpdateGrouping()
+        if w.pendingGrouping then self:RefreshItemInputs() end
+    end
+end
 function V:UpdateGrouping()
     local w=self.windows.player
-    if not w or not w.open then return end
+    if not w then return end
+    if w.supplyCrateTargeting and not A.ItemUseCanTargetItem() then w.supplyCrateTargeting=nil end
+    if not w.open then return end
     local physicalStacks=self:InteractionStacks(w)
     if w.physicalStacks==physicalStacks and w.grouping==self:Grouping(w,physicalStacks) then w.pendingGrouping=nil;return end
-    if A.InCombat() or A.CursorBusy() or B.Actions.queue then w.pendingGrouping=true;return end
+    if A.InCombat() or B.Actions.queue or GroupingCursorBusy(w) then w.pendingGrouping=true;return end
     w.pendingGrouping=nil;self:Layout(w,false)
 end
 function V:DropEmpty(button)
@@ -1030,7 +1057,7 @@ function V:Layout(w,force,transferLayout)
     config.splitPlacements=w.splitPlacements
     local physicalStacks=self:InteractionStacks(w)
     local grouping=self:Grouping(w,physicalStacks)
-    if (A.CursorBusy() or B.Actions.queue) and w.grouping~=nil then
+    if (B.Actions.queue or GroupingCursorBusy(w)) and w.grouping~=nil then
         grouping,physicalStacks=w.grouping,w.physicalStacks
     end
     if w.grouping~=grouping or w.physicalStacks~=physicalStacks then force=true end
@@ -1072,6 +1099,7 @@ function V:Layout(w,force,transferLayout)
             self:RenderCapacity(w)
             B.Stats.layouts=B.Stats.layouts+1
             self:Paint(w,true)
+            if w.questCleanup then self:RefreshQuestCleanup() end
             return
         end
     end
@@ -1151,6 +1179,7 @@ function V:Layout(w,force,transferLayout)
     end
     B.Stats.layouts=B.Stats.layouts+1
     self:Paint(w,transferLayout and not force)
+    if w.questCleanup then self:RefreshQuestCleanup() end
     if w.id=="player" then w.prepared=true end
 end
 local function NeedsPhysicalStack(view,data)
@@ -1389,10 +1418,11 @@ local function AppendDragQuantity(view,data)
         GameTooltip:AddLine(string.format(B:T("stack.drag_quantity"),item.displayCount,item.count),1,.82,0)
     end
 end
-local function AppendLiveItemTooltip(view,button,data)
+local function AppendLiveItemTooltip(view,button,data,nativeEnter)
     B.Cache:AppendTooltip(data.item)
     AppendDragQuantity(view,data)
     if data.deleteRoute then GameTooltip:AddLine(B.Actions:DeleteHint(data.item,button),1,.4,.3) end
+    if not nativeEnter and data.questCleanupResult then view:AppendQuestCleanupTooltip(data.questCleanupResult) end
     GameTooltip:Show()
 end
 function V:CreateItem(w,live,parent)
@@ -1412,17 +1442,29 @@ function V:CreateItem(w,live,parent)
         self:InstallItemInput(button)
         button:HookScript("OnClick",function(owner,mouse)
             B.Actions:CancelDelete()
-            if mouse=="LeftButton" then self:RememberCursor(owner) end
+            if mouse=="LeftButton" then self:RememberCursor(owner)
+            elseif mouse=="RightButton" and YUI.IsForever then
+                local data=self.buttonData[owner]
+                local item=data and data.item
+                if item and not item.empty and not item.held and data.window.id=="player"
+                    and not IsShiftKeyDown() and not IsAltKeyDown() and not (IsControlKeyDown and IsControlKeyDown()) then
+                    if item.maxCharges then B:WatchChargeClick(item) end
+                    if B.Classification:IsSupplyCrate(item.itemID) then self:BeginSupplyCrateTargeting(data.window) end
+                end
+            end
         end)
         button:HookScript("OnDragStart",function(owner) self:RememberCursor(owner) end)
         local enter,leave=button:GetScript("OnEnter"),button:GetScript("OnLeave")
+        local entering
         button:SetScript("OnEnter",function(owner)
             if B.guildOpen and IsCarriedWindow(w) then self:RefreshGuildBagRoute() end
             self:UpdateItemInput(owner)
             if self:ItemTooltipBlocked() then GameTooltip:Hide();return end
             local data=self.buttonData[owner]
             if not data or self:EmptyTooltip(owner,data.item) then return end
+            entering=true
             if enter then enter(owner) else GameTooltip:SetOwner(owner,"ANCHOR_RIGHT");GameTooltip:SetBagItem(data.item.bag,data.item.slot) end
+            entering=nil
             AppendLiveItemTooltip(self,owner,data)
         end)
         local update=button.UpdateTooltip
@@ -1432,7 +1474,7 @@ function V:CreateItem(w,live,parent)
                 update(owner,...)
                 local data=self.buttonData[owner]
                 if data and not data.item.empty then
-                    AppendLiveItemTooltip(self,owner,data)
+                    AppendLiveItemTooltip(self,owner,data,entering)
                 end
             end
         end
@@ -1887,7 +1929,8 @@ function V:Bind(button,w,node,item,hidden)
         WriteItemCount(button,data,count,showOne)
         data.count,data.showOne=count,showOne;changed=true
     end
-    if binding or data.quality~=item.quality then if SetItemButtonQuality then SetItemButtonQuality(button,item.quality) end;data.quality=item.quality;changed=true end
+    local qualityChanged=binding or data.quality~=item.quality
+    if qualityChanged then if SetItemButtonQuality then SetItemButtonQuality(button,item.quality) end;data.quality=item.quality;changed=true end
     local desaturated=item.held==true or item.locked==true
     if binding or data.held~=desaturated then if SetItemButtonDesaturated then SetItemButtonDesaturated(button,desaturated) end;data.held=desaturated;changed=true end
     if binding or data.hasItem~=(not item.empty) then
@@ -1925,6 +1968,7 @@ function V:Bind(button,w,node,item,hidden)
     local questVisual=item.questVisual and self.itemInputs[button] and not item.empty and not item.held and item.questVisual or nil
     data.questVisual=questVisual
     B.Appearance:CellQuest(button,questVisual,data.textStyle.badges.quest)
+    if w.questCleanupToggle and not hidden and w.root:IsShown() then self:UpdateQuestCleanupCell(button,data,qualityChanged) end
     data.space,data.recipeTint=space,tint
     local match=item.empty or B.Classification:Matches(item,w.query)
     local dimmed=otherBag
@@ -2380,7 +2424,7 @@ function V:Paint(w,transferLayout)
                     button.fold:SetLabel(recent and frames and frames[0] or caption or "")
                     data.text,data.captionFrames=caption,frames
                 end
-                if frames and node.y<bottom and node.y+node.h>top then
+                if frames and not w.questCleanup and node.y<bottom and node.y+node.h>top then
                     if trade then tradeLabel,tradeFrames=button.text,frames
                     else recentLabel,recentFrames=button.fold.gui2DividerText,frames end
                 end
@@ -2572,6 +2616,7 @@ function V:PatchTransferWindows(updates)
                     end
                 end
             end
+            if w.questCleanup then self:RefreshQuestCleanup() end
         end
     end
 end
@@ -2668,6 +2713,7 @@ function V:Patch(w,structural)
         end
     end
     if inCombat and w.id=="player" and w.effectiveLayout=="category" then PatchCombatLoot(self,w) end
+    if w.questCleanup and not inCombat then self:RefreshQuestCleanup() end
 end
 function V:Refresh(structural,splitDisplay)
     for _,w in pairs(self.windows) do
@@ -2752,7 +2798,7 @@ function V:ShowPlayer(opener)
     if A.InCombat() then
         local w=self.windows.player
         if not w or not w.prepared then return false end
-        if not w.open then w.autoOpenedBy=opener end
+        if not w.open then w.autoOpenedBy=opener;B:RefreshOpenedCharges() end
         w.open=true;w.root:Show();self:Patch(w,true);return true
     end
     local w=self:EnsurePlayer();local wasOpen=w.open
@@ -2760,6 +2806,7 @@ function V:ShowPlayer(opener)
         w.autoOpenedBy=opener
         w.cols=0;self:ResetRecipeStates()
         B:RefreshTimedGear()
+        B:RefreshOpenedCharges()
     end
     w.open=true;w.root:Show();self:ApplySkin(true);self:RenderBagBar(w);self:Layout(w,not wasOpen)
     if not wasOpen then self:QueueNativeSlotLockReads() end

@@ -30,22 +30,6 @@ local minimapIcon = LibStub("LibDataBroker-1.1"):NewDataObject("GatherLiteMinima
             tooltip:AddDoubleLine(GatherLite:Colorize("Unused frames", "white"), GatherLite:tablelength(GFrame.unusedFrames));
             tooltip:AddDoubleLine(GatherLite:Colorize("All frames", "white"), GatherLite:tablelength(GFrame.allFrames));
 
-            local function minimapFilter(node)
-                if not GatherLite.db.profile.minimap.enabled then
-                    return false
-                end
-                if not GatherLite:GetNodeTracking("minimap", node.type) then
-                    return false
-                end
-                if node.predefined and not GatherLite.db.global.usePredefined then
-                    return false
-                end
-                if GatherLite:IsIgnored(node.object) then
-                    return false
-                end
-                return true
-            end
-
             local worldX, worldY, instanceID = HBD:GetPlayerWorldPosition()
             local zoneX, zoneY, mapID = HBD:GetPlayerZonePosition()
             local range = GatherLite.db.profile.minimap.range
@@ -59,7 +43,7 @@ local minimapIcon = LibStub("LibDataBroker-1.1"):NewDataObject("GatherLiteMinima
                     local count = 0
                     for j = 1, #nodes do
                         local node = nodes[j]
-                        if node.instance == instanceID and minimapFilter(node) then
+                        if node.instance == instanceID and GatherLite:IsNodeVisible("minimap", node) then
                             if not node.worldX or not node.worldY then
                                 GatherLite:EnsureNodeWorld(node)
                             end
@@ -133,20 +117,35 @@ local function RefreshLauncherTooltip()
 end
 
 function GatherLite:GatherSlash(input)
-    input = string.trim(input, " ");
-    if input == "" or not input then
-        GatherLite:ShowSettings();
-        return ;
+    input = type(input) == "string" and string.trim(input, " ") or ""
+    if input == "" then
+        GatherLite:ShowSettings()
+        return
     end
 
-    if input == "debugging" then
-        if GatherLite.db.char.debugging then
-            GatherLite.db.char.debugging = false;
-            GatherLite:print("debugging", GatherLite:Colorize("disabled", "red"));
-        else
-            GatherLite.db.char.debugging = true;
-            GatherLite:print("debugging", GatherLite:Colorize("enabled", "green"));
+    if input == "mapdebug" then
+        local map, openMap = WorldMapFrame, _GatherLite.OpenMap
+        local stitched = openMap and openMap:IsStitched()
+        local zoom = stitched and select(3, OpenMapAPI.GetView())
+        local geometry = stitched and openMap:GetGeometry()
+        local worldPins = 0
+        for _, frame in pairs(GFrame.usedFrames) do
+            if frame.type == "worldmap" and frame:IsVisible() then worldPins = worldPins + 1 end
         end
+        local layer = stitched and openMap.layer
+        GatherLite:print(("Map %s | combat %s | visible %s | stitched %s | combat canvas %s | zoom %s / %s | native pins %d | stitched pins %d | layer %s"):format(
+            tostring(map:GetMapID()), tostring(not not InCombatLockdown()), tostring(map:IsVisible()),
+            tostring(not not stitched), tostring(not not (geometry and geometry.combatView)),
+            type(zoom) == "number" and ("%.2f"):format(zoom) or "-",
+            stitched and tostring(openMap:GetMinPinZoom()) or "-", worldPins,
+            stitched and GatherLite:tablelength(openMap.pins) or 0,
+            layer and (layer:IsVisible() and ("level %d, alpha %.2f"):format(layer:GetFrameLevel(), layer:GetEffectiveAlpha())
+                or "hidden") or "-"))
+    elseif input == "debugging" then
+        local debug = GatherLite.db and GatherLite.db.global and GatherLite.db.global.debug
+        if not debug then return end
+        debug.enabled = not debug.enabled
+        GatherLite:print("debugging", GatherLite:Colorize(debug.enabled and "enabled" or "disabled", debug.enabled and "green" or "red"))
     end
 end
 
@@ -301,7 +300,7 @@ function _GatherLite.MigrateProfileSettings(db)
         splitHUDSettings(profile)
         local minimap = profile.minimap
         if minimap then
-            if minimap.nearbyCircles or minimap.ringMarkers then
+            if minimap.nearbyCircles or minimap.ringMarkers or minimap.nearbyRings then
                 -- AceDB omitted the old false default for these alternate marker modes.
                 if minimap.hideNearbyNodes == nil then minimap.hideNearbyNodes = false end
             elseif migrateNearbyHiding and minimap.hideNearbyNodes == false then
@@ -382,6 +381,7 @@ function GatherLite:OnInitialize()
     GatherLite:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED", "EventHandler")
     GatherLite:RegisterEvent("UNIT_SPELLCAST_FAILED", "EventHandler")
     GatherLite:RegisterEvent("UNIT_SPELLCAST_INTERRUPTED", "EventHandler")
+    GatherLite:RegisterEvent("UI_ERROR_MESSAGE", "EventHandler")
     GatherLite:RegisterEvent("LOOT_OPENED", "EventHandler")
     GatherLite:RegisterEvent("PLAYER_LOGIN", "EventHandler")
     GatherLite:RegisterEvent("ZONE_CHANGED", "EventHandler")
@@ -394,7 +394,7 @@ function GatherLite:OnInitialize()
     GatherLite:RegisterChatCommand("gathergps", "ToggleGPS")
 
     GatherLite:RegisterComm(_GatherLite.name .. "Ver", "VersionCheck")
-    GatherLite:ScheduleRepeatingTimer("SendVersionCheck", 300)
+    GatherLite:ScheduleRepeatingTimer("SendVersionCheck", 3600)
 end
 
 local function tooltipLeftLine(tooltip, index)
@@ -409,17 +409,18 @@ function GatherLite:RegisterGatheringTooltipHooks()
     local types = Enum and Enum.TooltipDataType
     if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall
         and types and types.MinimapMouseover and types.Object then
-        local function onNativeTooltip(tooltip, data)
-            if tooltip == GameTooltip then GatherLite.ModifyTooltip(tooltip, data) end
-        end
         -- The client rebuilds tracking tooltips on minimap updates.
-        TooltipDataProcessor.AddTooltipPostCall(types.MinimapMouseover, onNativeTooltip)
-        TooltipDataProcessor.AddTooltipPostCall(types.Object, onNativeTooltip)
+        TooltipDataProcessor.AddTooltipPostCall(types.MinimapMouseover, function(tooltip, data)
+            if tooltip == GameTooltip then GatherLite.ModifyTooltip(tooltip, data, false, false) end
+        end)
+        TooltipDataProcessor.AddTooltipPostCall(types.Object, function(tooltip, data)
+            if tooltip == GameTooltip then GatherLite.ModifyTooltip(tooltip, data, false, true) end
+        end)
         if hooksecurefunc and GameTooltip.SetMinimapMouseover then
             -- Use the finished tooltip as well when the native setter does not
             -- deliver a matching data callback or its title is only rendered.
             hooksecurefunc(GameTooltip, "SetMinimapMouseover", function(tooltip)
-                if tooltip:IsShown() and GatherLite.ModifyTooltip(tooltip, nil, true) then
+                if tooltip:IsShown() and GatherLite.ModifyTooltip(tooltip, nil, true, false) then
                     tooltip:Show()
                 end
             end)
@@ -430,9 +431,9 @@ function GatherLite:RegisterGatheringTooltipHooks()
     end
 end
 
-local lastTooltipName, lastTooltipObject
+local lastTooltipName, lastTooltipID, lastTooltipObject
 
-function GatherLite.ModifyTooltip(tooltip, data, nativeHover)
+function GatherLite.ModifyTooltip(tooltip, data, nativeHover, isWorldObject)
     tooltip = tooltip or GameTooltip
     local API = _GatherLite.API
     if tooltip.IsForbidden and tooltip:IsForbidden() then return end
@@ -453,22 +454,32 @@ function GatherLite.ModifyTooltip(tooltip, data, nativeHover)
     if name ~= lastTooltipName then
         lastTooltipName = name
         -- Tracking names can include an above/below indicator as an inline atlas.
-        local plainName = name:gsub("|A.-|a", ""):gsub("|T.-|t", "")
-            :gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[%w_]+:", ""):gsub("|r", "")
-        local id = GatherLite:findNodeType(plainName:match("^%s*(.-)%s*$"))
-        lastTooltipObject = id and GatherLite:GetNodeObject(id)
+        local plainName = _GatherLite.StripTooltipText(name)
+        lastTooltipID = GatherLite:findNodeType(plainName)
+        lastTooltipObject = lastTooltipID and GatherLite:GetNodeObject(lastTooltipID)
     end
     local object = lastTooltipObject
     if not object then return end
+
+    local deferLayout = data ~= nil or nativeHover
+    local owner
+    if isWorldObject == nil or not deferLayout then
+        owner = tooltip.GetOwner and tooltip:GetOwner()
+        if API.IsSecret(owner) then owner = nil end
+    end
+    if isWorldObject == nil then
+        isWorldObject = owner ~= nil and (owner == WorldFrame or owner == UIParent)
+    end
+    if isWorldObject and lastTooltipID then
+        GatherLite:RememberHoveredWorldNode(lastTooltipID, object)
+    end
+
     local requirement, profession = GatherLite:GetNodeSkillRequirement(object)
     if not requirement then return end
 
-    local deferLayout = data ~= nil or nativeHover
     nativeHover = deferLayout
     if not nativeHover then
-        local owner = tooltip.GetOwner and tooltip:GetOwner()
-        nativeHover = not API.IsSecret(owner) and owner
-            and (owner == Minimap or owner == WorldFrame or owner == UIParent)
+        nativeHover = owner ~= nil and (owner == Minimap or owner == WorldFrame or owner == UIParent)
     end
     local hasProfessionLine, hasRestrictedLine = false, false
     for i = 2, tooltip:NumLines() do

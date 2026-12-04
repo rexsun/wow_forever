@@ -1044,6 +1044,9 @@ ns.RegisterSettings({ key = "camp", order = 60, page = "xp", avail = function() 
         -- 11-10 用户「主动发私聊就行，申请加入功能放到设置，默认关闭」
         { type = "check", id = "camp.reqJoin", indent = 18, text = function() return L("求组时同时发系统入队申请（对方会弹「申请加入」框）", "Also send a system join request") end,
           get = function() return CP().DB().reqJoin == true end, set = function(v) CP().DB().reqJoin = v or nil end },
+        -- 12-03 GI-413：强化休息（1 小时拿不到帐篷经验）结束时提醒；默认开，跟上面「弹窗」开关无关
+        { type = "check", id = "camp.ready", text = function() return L("强化休息冷却好了提醒我（屏幕中间 + 提示音）", "Tell me when Empowered Rest is over (tents give XP again)") end,
+          get = function() return CP().DB().ready ~= false end, set = function(v) if v then CP().DB().ready = nil else CP().DB().ready = false end end },
         { type = "label", id = "camp.reqLabel", h = 26, text = function() return L("别人申请加入我的队伍时：", "When others ask to join my group:") end },
         { type = "check", id = "camp.acceptSolo", indent = 18, text = function() return L("单人（没组队）时自动同意", "Auto-accept when solo") end,
           get = function() return CP().DB().reqAcceptSolo == true end, set = function(v) CP().DB().reqAcceptSolo = v or nil end },
