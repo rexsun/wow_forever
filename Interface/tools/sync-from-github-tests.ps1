@@ -259,13 +259,31 @@ try {
     $listener = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Loopback, 0)
     $listener.Start()
     $openPort = $listener.LocalEndpoint.Port
-    Assert (Test-SourceReachable '127.0.0.1' $openPort 3000) 'A listening port must count as reachable'
+    $loopback = Resolve-SourceAddress '127.0.0.1'
+    Assert ("$(Find-ReachableAddress $loopback $openPort 3000)" -eq '127.0.0.1') 'A listening port must count as reachable'
+    # 192.0.2.1 (TEST-NET-1) is never routed, so a connection to it hangs until its timeout.
+    $deadFirst = [Net.IPAddress[]]@([Net.IPAddress]::Parse('192.0.2.1'), [Net.IPAddress]::Loopback)
+    $started = Get-Date
+    Assert ("$(Find-ReachableAddress $deadFirst $openPort 3000)" -eq '127.0.0.1') 'An address that answers must win over an earlier dead one'
+    Assert (((Get-Date) - $started).TotalSeconds -lt 3) 'A dead address must not hold up one that answers'
     $listener.Stop()
     $started = Get-Date
-    Assert (-not (Test-SourceReachable '127.0.0.1' $openPort 3000)) 'A closed port must count as unreachable'
-    Assert (-not (Test-SourceReachable 'no-such-host.invalid' 22 3000)) 'An unknown host must count as unreachable'
+    Assert ($null -eq (Find-ReachableAddress $loopback $openPort 3000)) 'A closed port must count as unreachable'
+    Assert ($null -eq (Find-ReachableAddress (Resolve-SourceAddress 'no-such-host.invalid') 22 3000)) 'An unknown host must count as unreachable'
     Assert (((Get-Date) - $started).TotalSeconds -lt 10) 'Reachability checks must respect their timeout'
-    $checks += 4
+    $checks += 6
+
+    $sshArguments = & {
+        function Find-ReachableAddress { [Net.IPAddress]::Parse('fe80::1%3') }
+        function Find-Tool { 'ssh.exe' }
+        function Invoke-Native([string]$Executable, [string[]]$Arguments) { throw ($Arguments -join "`n") }
+        try { $null = Get-PrivateMapFromSource 'user@main-host.invalid' $null } catch { $_.Exception.Message }
+    }
+    $sshArguments = @($sshArguments -split "`n")
+    Assert ($sshArguments -ccontains 'HostName=fe80::1%%3') 'ssh must get the answering address with its zone escaped'
+    Assert ($sshArguments -ccontains 'HostKeyAlias=main-host.invalid') 'ssh must check the host key under the source name'
+    Assert ($sshArguments[-2] -ceq 'user@main-host.invalid') 'ssh must still connect as the configured source'
+    $checks += 3
 
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $started = Get-Date

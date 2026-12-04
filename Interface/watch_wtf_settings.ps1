@@ -1,12 +1,14 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Watch', 'Export', 'Review', 'Restore', 'Install', 'Uninstall')]
+    [ValidateSet('Watch', 'Export', 'Review', 'Restore', 'Publish', 'Install', 'Uninstall')]
     [string]$Mode = 'Watch',
     [ValidateRange(1, 60)]
     [int]$PollSeconds = 2,
     [ValidateRange(2, 120)]
     [int]$StableSeconds = 6,
     [string]$UvPath,
+    [string]$EnvTarget,
+    [string]$EnvTargetKey,
     [switch]$DryRun
 )
 
@@ -14,6 +16,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $script:GameRoot = [IO.Path]::GetFullPath((Split-Path $PSScriptRoot -Parent)).TrimEnd('\')
 $script:Helper = Join-Path $PSScriptRoot 'tools\wtf_settings.py'
+$script:MapPath = Join-Path $PSScriptRoot '.env'
+$script:PublishRetrySeconds = 300
 
 function Get-InstallationId([string]$Root) {
     $sha = [Security.Cryptography.SHA256]::Create()
@@ -165,24 +169,143 @@ function Invoke-WatchedExport([scriptblock]$ProcessProbe) {
     return $true
 }
 
+function Get-PublishConfigPath { return Join-Path (Get-PrivateStateDirectory) 'env-publish.json' }
+
+function Get-PublishConfig {
+    $path = Get-PublishConfigPath
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+    $config = [IO.File]::ReadAllText($path) | ConvertFrom-Json
+    if (-not $config.target) { return $null }
+    return $config
+}
+
+<#
+.SYNOPSIS
+Records where the private alias map is published, or turns publishing off with -Target off.
+.DESCRIPTION
+The target is an SSH destination on an always-on host. Its authorized_keys line for this key runs
+tools/env_map_store.sh as a forced command, so the key can only store a map that keeps every stored alias.
+Synced machines then fetch the map from that host instead of from this machine, which may be switched off.
+#>
+function Set-PublishConfig([string]$Target, [string]$Key) {
+    $path = Get-PublishConfigPath
+    $marker = Join-Path (Get-PrivateStateDirectory) 'env-published'
+    if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker }
+    if ($Target -eq 'off') {
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
+        return 'Alias map publishing turned off.'
+    }
+    # A leading dash would reach ssh as an option.
+    if ($Target -notmatch '^([A-Za-z0-9._-]+@)?[A-Za-z0-9][A-Za-z0-9._:-]*$') { throw 'EnvTarget must look like user@host.' }
+    $keyPath = $null
+    if ($Key) {
+        if (-not (Test-Path -LiteralPath $Key -PathType Leaf)) { throw 'EnvTargetKey must name an existing private key file.' }
+        $keyPath = (Resolve-Path -LiteralPath $Key).ProviderPath
+    }
+    [IO.Directory]::CreateDirectory((Split-Path $path -Parent)) | Out-Null
+    [IO.File]::WriteAllText($path, (ConvertTo-Json @{ target = $Target; key = $keyPath }))
+    return 'Alias map publishing set.'
+}
+
+function Get-Sha256Hex([byte[]]$Bytes) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return ([BitConverter]::ToString($sha.ComputeHash($Bytes))).Replace('-', '').ToLowerInvariant() }
+    finally { $sha.Dispose() }
+}
+
+<#
+.SYNOPSIS
+Sends the map as base64 on stdin to the publish host and returns the store script's reply.
+.DESCRIPTION
+Base64 keeps the bytes intact through any shell on the way. Windows ssh.exe started without a console can ignore
+ConnectTimeout and hang, so the call has a hard limit.
+#>
+function Invoke-MapTransfer($Config, [string]$Payload, [int]$TimeoutSeconds = 60) {
+    $ssh = Get-Command ssh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $ssh) { throw 'The OpenSSH client (ssh.exe) is not installed.' }
+    $arguments = @('-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=5',
+        '-o', 'ServerAliveCountMax=2', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'LogLevel=ERROR')
+    if ($Config.key) { $arguments += @('-i', $Config.key, '-o', 'IdentitiesOnly=yes') }
+    $arguments += @($Config.target, 'store-map')
+    $start = New-Object Diagnostics.ProcessStartInfo
+    $start.FileName = $ssh.Source
+    $start.Arguments = ($arguments | ForEach-Object {
+        '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
+    }) -join ' '
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $process = New-Object Diagnostics.Process
+    $process.StartInfo = $start
+    try {
+        $null = $process.Start()
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        $process.StandardInput.Write($Payload)
+        $process.StandardInput.Close()
+        if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+            try { $process.Kill() } catch { }
+            throw "ssh did not finish within $TimeoutSeconds seconds."
+        }
+        $process.WaitForExit()
+        $lastLine = { param($Text) @($Text -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -Last 1) -join '' }
+        if ($process.ExitCode -ne 0) {
+            $reason = & $lastLine $stderr.GetAwaiter().GetResult()
+            if (-not $reason) { $reason = "exit code $($process.ExitCode)" }
+            throw ('ssh to the publish host failed: ' + $reason.Trim())
+        }
+        return (& $lastLine $stdout.GetAwaiter().GetResult()).Trim()
+    } finally { $process.Dispose() }
+}
+
+<#
+.SYNOPSIS
+Publishes Interface\.env when it changed since its last publish to the same target. Returns a log line, or $null
+when publishing is off or the host already has this map.
+#>
+function Publish-PrivateMap {
+    param(
+        [scriptblock]$Transfer = { param($Config, $Payload) Invoke-MapTransfer $Config $Payload },
+        [switch]$Force
+    )
+    $config = Get-PublishConfig
+    if (-not $config) { return $null }
+    if (-not (Test-Path -LiteralPath $script:MapPath -PathType Leaf)) { throw 'Interface\.env is missing; nothing to publish.' }
+    $bytes = [IO.File]::ReadAllBytes($script:MapPath)
+    $stamp = $config.target + ' ' + (Get-Sha256Hex $bytes)
+    $marker = Join-Path (Get-PrivateStateDirectory) 'env-published'
+    if (-not $Force -and (Test-Path -LiteralPath $marker) -and ([IO.File]::ReadAllText($marker) -ceq $stamp)) { return $null }
+    $reply = & $Transfer $config ([Convert]::ToBase64String($bytes))
+    [IO.File]::WriteAllText($marker, $stamp)
+    return ('Alias map published: ' + $reply)
+}
+
 function Watch-Installation {
     param(
         [scriptblock]$ProcessProbe,
         [scriptblock]$ExportAction,
+        [scriptblock]$PublishAction = { $null },
         [scriptblock]$SleepAction = { param($Milliseconds) Start-Sleep -Milliseconds $Milliseconds },
+        [scriptblock]$Clock = { [DateTime]::UtcNow },
         [int]$Interval = 2,
         [int]$IterationLimit = 0,
         [switch]$SkipInitialExport
     )
     $pending = -not $SkipInitialExport
     $lastFailure = $null
+    # Publishing runs at start and after each export, and a failure retries on its own timer, so a host that was
+    # unreachable at export time still gets the map without waiting for the next game session.
+    $publishDue = & $Clock
+    $lastPublishFailure = $null
     $iteration = 0
     while ($IterationLimit -eq 0 -or $iteration -lt $IterationLimit) {
         try {
             if (& $ProcessProbe) {
                 $pending = $true
             } elseif ($pending) {
-                if (& $ExportAction) { $pending = $false; $lastFailure = $null }
+                if (& $ExportAction) { $pending = $false; $lastFailure = $null; $publishDue = & $Clock }
             }
         } catch {
             # A failing probe may hide a whole session (e.g. an elevated WoW has no readable path),
@@ -194,6 +317,21 @@ function Watch-Installation {
                 $lastFailure = $reason
             }
             & $SleepAction 30000
+        }
+        if ($null -ne $publishDue -and (& $Clock) -ge $publishDue) {
+            try {
+                $message = & $PublishAction
+                if ($message) { Write-WatcherLog $message }
+                $publishDue = $null
+                $lastPublishFailure = $null
+            } catch {
+                $reason = Get-SafeFailureReason $_
+                if ($reason -cne $lastPublishFailure) {
+                    Write-WatcherLog ('Alias map not published: ' + $reason + " Retrying every $([int]($script:PublishRetrySeconds / 60)) minutes.")
+                    $lastPublishFailure = $reason
+                }
+                $publishDue = (& $Clock).AddSeconds($script:PublishRetrySeconds)
+            }
         }
         $iteration++
         & $SleepAction ($Interval * 1000)
@@ -286,11 +424,27 @@ switch ($Mode) {
     }
     'Review' { Invoke-SettingsHelper 'review' }
     'Restore' { Invoke-SettingsRestore }
+    'Publish' {
+        if ($EnvTarget) {
+            Set-PublishConfig $EnvTarget $EnvTargetKey
+            if ($EnvTarget -eq 'off') { return }
+        }
+        if (-not (Get-PublishConfig)) { throw 'No publish target is set; run -Mode Publish -EnvTarget user@host -EnvTargetKey <key>.' }
+        $message = Publish-PrivateMap -Force
+        Write-Output $message
+        Write-WatcherLog $message
+    }
     'Export' {
         if (& $probe) { throw 'Close this installation before exporting settings.' }
         if (Wait-WtfStable -Root $script:GameRoot -Seconds $StableSeconds -ProcessProbe $probe) {
             Invoke-SettingsHelper 'export' -ValidateOnly:$DryRun
         } else { throw 'WoW restarted; export deferred.' }
+        if (-not $DryRun) {
+            try {
+                $message = Publish-PrivateMap
+                if ($message) { Write-Output $message; Write-WatcherLog $message }
+            } catch { Write-Warning ('Alias map not published: ' + (Get-SafeFailureReason $_) + ' The settings watcher retries it.') }
+        }
     }
     'Watch' {
         $mutex = New-Object Threading.Mutex($false, ('Local\WoWSettings-' + (Get-InstallationId $script:GameRoot)))
@@ -305,7 +459,7 @@ switch ($Mode) {
             $skipPath = Join-Path (Get-PrivateStateDirectory) 'skip-initial-export'
             $skipInitial = Test-Path -LiteralPath $skipPath
             if ($skipInitial) { Remove-Item -LiteralPath $skipPath }
-            Watch-Installation -ProcessProbe $probe -Interval $PollSeconds -SkipInitialExport:$skipInitial -ExportAction { Invoke-WatchedExport $probe }
+            Watch-Installation -ProcessProbe $probe -Interval $PollSeconds -SkipInitialExport:$skipInitial -ExportAction { Invoke-WatchedExport $probe } -PublishAction { if (-not $DryRun) { Publish-PrivateMap } }
         } finally {
             if ($owned) { $mutex.ReleaseMutex() }
             $mutex.Dispose()

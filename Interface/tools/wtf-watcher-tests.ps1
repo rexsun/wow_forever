@@ -40,6 +40,76 @@ Watch-Installation -ProcessProbe {
 Assert ($script:exports -eq 1) 'A session seen only through a failing probe must export after exit.'
 Assert (($script:logged -join '|') -ceq 'Export deferred: unreadable Retrying every 30 seconds.') 'A repeated failure must be logged once, with its reason.'
 
+$script:now = [DateTime]'2026-01-01T00:00:00Z'
+$fakeClock = { $script:now }
+$fakeSleep = { param($Milliseconds) $script:now = $script:now.AddMilliseconds($Milliseconds) }
+$script:logged.Clear()
+$script:publishes = 0
+$script:states = @($false, $true, $false, $false)
+$script:position = 0
+Watch-Installation -ProcessProbe { $value = $script:states[$script:position]; $script:position++; return $value } -ExportAction { $true } -PublishAction { $script:publishes++; 'Alias map published: stored 1 alias(es)' } -SleepAction $fakeSleep -Clock $fakeClock -IterationLimit 4 -SkipInitialExport
+Assert ($script:publishes -eq 2) 'The map must be published at start and again after each export.'
+Assert (($script:logged -join '|') -ceq 'Alias map published: stored 1 alias(es)|Alias map published: stored 1 alias(es)') 'Each publish must be logged.'
+
+$script:logged.Clear()
+$script:publishes = 0
+$originalRetry = $script:PublishRetrySeconds
+$script:PublishRetrySeconds = 60
+try {
+    Watch-Installation -ProcessProbe { $false } -ExportAction { $true } -PublishAction {
+        $script:publishes++
+        if ($script:publishes -le 2) { throw 'host down.' }
+        'Alias map published: unchanged'
+    } -SleepAction $fakeSleep -Clock $fakeClock -IterationLimit 70 -SkipInitialExport
+} finally { $script:PublishRetrySeconds = $originalRetry }
+Assert ($script:publishes -eq 3) 'A failed publish must retry on its timer until it succeeds, then stop.'
+Assert (($script:logged -join '|') -ceq 'Alias map not published: host down. Retrying every 1 minutes.|Alias map published: unchanged') 'A repeated publish failure must be logged once.'
+
+$publishRoot = Join-Path ([IO.Path]::GetTempPath()) ('wtf-publish-' + [guid]::NewGuid().ToString('N'))
+$originalState = $env:WTF_SETTINGS_STATE_DIR
+$originalMap = $script:MapPath
+try {
+    $env:WTF_SETTINGS_STATE_DIR = Join-Path $publishRoot 'state'
+    $script:MapPath = Join-Path $publishRoot '.env'
+    [IO.Directory]::CreateDirectory($publishRoot) | Out-Null
+    [IO.File]::WriteAllText($script:MapPath, "WTF_MAP_VERSION=`"1`"`nWTF_TEXT_0000001=`"A`"`n")
+    $script:sent = New-Object 'Collections.Generic.List[string]'
+    $transfer = { param($Config, $Payload) $script:sent.Add($Config.target + ' ' + $Payload); 'stored 1 alias(es)' }
+    Assert ($null -eq (Publish-PrivateMap -Transfer $transfer) -and $script:sent.Count -eq 0) 'Without a target nothing may be sent.'
+    $key = Join-Path $publishRoot 'key'
+    [IO.File]::WriteAllText($key, 'private')
+    $null = Set-PublishConfig 'user@always-on.invalid' $key
+    $expected = 'user@always-on.invalid ' + [Convert]::ToBase64String([IO.File]::ReadAllBytes($script:MapPath))
+    Assert ((Publish-PrivateMap -Transfer $transfer) -ceq 'Alias map published: stored 1 alias(es)' -and $script:sent[0] -ceq $expected) 'The map must be sent as base64 to the target.'
+    Assert ($null -eq (Publish-PrivateMap -Transfer $transfer) -and $script:sent.Count -eq 1) 'An unchanged map must not be sent again.'
+    Assert ($null -ne (Publish-PrivateMap -Transfer $transfer -Force) -and $script:sent.Count -eq 2) 'Force must send an unchanged map.'
+    [IO.File]::AppendAllText($script:MapPath, "WTF_TEXT_0000002=`"B`"`n")
+    $null = Publish-PrivateMap -Transfer $transfer
+    Assert ($script:sent.Count -eq 3) 'A changed map must be sent.'
+    $failing = { param($Config, $Payload) throw 'rejected.' }
+    [IO.File]::AppendAllText($script:MapPath, "WTF_TEXT_0000003=`"C`"`n")
+    $blocked = $false
+    try { $null = Publish-PrivateMap -Transfer $failing } catch { $blocked = $true }
+    $null = Publish-PrivateMap -Transfer $transfer
+    Assert ($blocked -and $script:sent.Count -eq 4) 'A failed publish must not mark the map as published.'
+    Assert ((Get-PublishConfig).key -ceq $key) 'The key path must be recorded.'
+    $refused = 0
+    foreach ($bad in @('-oProxyCommand=calc', 'user@host name', 'user@')) {
+        try { $null = Set-PublishConfig $bad $null } catch { $refused++ }
+    }
+    try { $null = Set-PublishConfig 'user@host' (Join-Path $publishRoot 'missing-key') } catch { $refused++ }
+    Assert ($refused -eq 4) 'Targets that are not user@host and missing keys must be refused.'
+    $null = Set-PublishConfig 'off' $null
+    Assert ($null -eq (Get-PublishConfig)) 'Publishing must turn off.'
+} finally {
+    $env:WTF_SETTINGS_STATE_DIR = $originalState
+    $script:MapPath = $originalMap
+    $resolvedPublish = [IO.Path]::GetFullPath($publishRoot)
+    $tempPrefix = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
+    if (-not $resolvedPublish.StartsWith($tempPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw 'Publish-test cleanup escaped the temporary directory.' }
+    if (Test-Path -LiteralPath $resolvedPublish) { Remove-Item -LiteralPath $resolvedPublish -Recurse -Force }
+}
+
 $script:logged.Clear()
 try { throw [IO.FileNotFoundException]::new('C:\PrivateAccount\SavedVariables\YUI.lua') } catch { $reason = Get-SafeFailureReason $_ }
 Assert ($reason -ceq 'unexpected FileNotFoundException.') 'Errors that can carry private paths must be logged by type only.'
@@ -183,4 +253,4 @@ try {
     if (-not $resolvedRestore.StartsWith($tempPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw 'Restore-test cleanup escaped the temporary directory.' }
     if (Test-Path -LiteralPath $resolvedRestore) { Remove-Item -LiteralPath $resolvedRestore -Recurse -Force }
 }
-Write-Output '27 watcher/restore lifecycle, .env, stability, process and syntax checks passed.'
+Write-Output '40 watcher/restore lifecycle, publish, .env, stability, process and syntax checks passed.'

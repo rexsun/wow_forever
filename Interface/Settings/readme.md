@@ -33,6 +33,8 @@ Manual export or validation, with the game closed:
 .\watch_wtf_settings.ps1 -Mode Export -DryRun
 ```
 
+Synced machines fetch the private alias map from an always-on host. With a host recorded by `-Mode Publish -EnvTarget user@host -EnvTargetKey <key>`, the watcher and `-Mode Export` publish the map there whenever it changes, and the watcher retries every 5 minutes while the host is unreachable. Setup is in [auto-update.md](../../auto-update.md#fetch-the-alias-map-over-ssh).
+
 Review readable changes against HEAD locally:
 
 ```powershell

@@ -49,7 +49,7 @@ Install turns the game root into a checkout if it isn't one yet, with its Git da
 
 1. fetches `main` and waits for that installation's WoW to close;
 2. force-resets the checkout to `origin/main`, saving tracked edits as a patch and local commits on a `sync-backup-<timestamp>` branch;
-3. restores the `Interface/Settings/WTF` bundle when it changed (this needs `Interface\.env` from the main machine, copied by hand or fetched over SSH with `-EnvSource`);
+3. restores the `Interface/Settings/WTF` bundle when it changed (this needs `Interface\.env` from the main machine, copied by hand, or fetched over SSH with `-EnvSource` from an always-on host that the main machine's settings watcher publishes it to);
 4. fits the windowed resolution and EllesmereUI options scale to the display.
 
 Use it only on machines that consume the repository: Install refuses a checkout with uncommitted or unpushed work, or one running the settings export watcher. `-Mode Status`, `-Mode Sync` and `-Mode Uninstall` show the state and log, run a sync now, and remove the task. The private state and log are in `%LOCALAPPDATA%\WowSettings\<installation-hash>\`.

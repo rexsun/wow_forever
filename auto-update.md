@@ -52,30 +52,45 @@ If the game lives under `C:\Program Files`, grant your account Modify permission
 
 ## Fetch the alias map over SSH
 
-The synced machine pulls the map itself, so it doesn't matter whether it was on when the map changed. It fetches only when a restore is pending.
+The synced machine pulls the map itself when a restore is pending. It pulls from an always-on host, such as a home server, and not from the main machine. The main machine may be switched off or asleep when a synced machine signs in, and a restore that needs new aliases cannot run without them. The main machine's settings watcher publishes the map to that host after every export, so the host has every alias before the bundle that uses them is committed.
 
-1. On the synced machine, create a key without a passphrase. The hidden task cannot answer a prompt.
+The always-on host needs an OpenSSH server and `sh`, `base64`, `grep` and `sed`; macOS and Linux have them. Run [`Interface/tools/env-map-store-tests.sh`](Interface/tools/env-map-store-tests.sh) there once to check them.
 
-   ```powershell
-   ssh-keygen -t ed25519 -N '""' -C wowsync -f $HOME\.ssh\wowsync_ed25519
+1. On the always-on host, make a private folder and copy [`Interface/tools/env_map_store.sh`](Interface/tools/env_map_store.sh) into it:
+
+   ```sh
+   mkdir -m 700 ~/.wowsync
+   cp env_map_store.sh ~/.wowsync/
    ```
 
-2. On the main machine, run an OpenSSH server and authorize that public key with a forced command that prints the map as base64. Base64 is plain ASCII, so a PowerShell or cmd default shell cannot re-encode the UTF-8 file on its way out. Build the line like this:
+2. On the main machine and on each synced machine, create a key without a passphrase. The hidden tasks cannot answer a prompt.
 
    ```powershell
-   $read = "`$ProgressPreference = 'SilentlyContinue'; [Convert]::ToBase64String([IO.File]::ReadAllBytes('D:\...\World of Warcraft\_forever_\Interface\.env'))"
-   $command = 'powershell -NoProfile -NonInteractive -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($read))
-   'restrict,command="' + $command + '" ' + (Get-Content .\wowsync_ed25519.pub)
+   ssh-keygen -t ed25519 -N '""' -C wowsync-publish -f $HOME\.ssh\wowsync_publish_ed25519   # main machine
+   ssh-keygen -t ed25519 -N '""' -C wowsync -f $HOME\.ssh\wowsync_ed25519                   # synced machine
    ```
 
-   For an administrator account, this line goes in `%ProgramData%\ssh\administrators_authorized_keys`. Otherwise it goes in `~\.ssh\authorized_keys`. `restrict` turns off forwarding and terminals, and `command=` replaces whatever the client asks to run, so the key can do nothing but read the map.
-3. On the synced machine, record the source once:
+3. On the always-on host, authorize both keys in `~/.ssh/authorized_keys`, each with a forced command. Use the folder's full path:
+
+   ```text
+   restrict,command="/bin/sh /Users/me/.wowsync/env_map_store.sh /Users/me/.wowsync" ssh-ed25519 AAAA... wowsync-publish
+   restrict,command="/usr/bin/base64 -i /Users/me/.wowsync/forever.env" ssh-ed25519 AAAA... wowsync
+   ```
+
+   `restrict` turns off forwarding and terminals, and `command=` replaces whatever the client asks to run. The publishing key can only store a map, and the store keeps the new map only when it keeps every alias the stored copy has. The reading key can only print the map as base64, which is plain ASCII and reaches the synced machine unchanged.4. On the main machine, record the host and publish once:
 
    ```powershell
-   .\Interface\sync_from_github.ps1 -Mode Install -EnvSource user@main-host -EnvSourceKey $HOME\.ssh\wowsync_ed25519
+   .\Interface\watch_wtf_settings.ps1 -Mode Publish -EnvTarget user@always-on-host -EnvTargetKey $HOME\.ssh\wowsync_publish_ed25519
    ```
 
-Each fetch first checks that port 22 answers within 5 seconds, and `ssh` is stopped after 60 seconds, so a switched-off main machine costs the sync a few seconds. The fetched map replaces the local one only when it keeps every alias the local copy has, because the main machine only ever adds aliases. The replaced copy is saved as `env-<timestamp>.bak` in the private state directory, and the two newest are kept. A refused map, an unreachable source or a missing key is logged as `Interface\.env not refreshed`. The restore then runs with the local copy, and if that fails, the next sign-in tries again. The first connection records the source's host key. `-EnvSource off` turns fetching off.
+   After this, the settings watcher publishes whenever an export changes the map, and at each start. If the host can't be reached, `watcher.log` gets `Alias map not published: <reason>` and the watcher tries again every 5 minutes. `-Mode Export` publishes too. `-Mode Publish` sends the map now, and `-EnvTarget off` turns publishing off. The record and the last published map's fingerprint are in the watcher's private state directory (`env-publish.json`, `env-published`).
+5. On each synced machine, record the host once:
+
+   ```powershell
+   .\Interface\sync_from_github.ps1 -Mode Install -EnvSource user@always-on-host -EnvSourceKey $HOME\.ssh\wowsync_ed25519
+   ```
+
+Each fetch first checks that port 22 answers within 5 seconds, and `ssh` is stopped after 60 seconds, so an unreachable host costs the sync a few seconds. The check tries every address the host name resolves to at once, since an mDNS name also lists adapters this machine cannot reach, and `ssh` then connects to the address that answered. The fetched map replaces the local one only when it keeps every alias the local copy has, because the main machine only ever adds aliases. The replaced copy is saved as `env-<timestamp>.bak` in the private state directory, and the two newest are kept. A refused map, an unreachable source or a missing key is logged as `Interface\.env not refreshed`. The restore then runs with the local copy, and if that fails, the next sign-in tries again. The first connection records the source's host key. `-EnvSource off` turns fetching off.
 
 ## Maintenance
 

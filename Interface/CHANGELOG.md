@@ -8,6 +8,8 @@ Quarterly logs:
 
 ## 2026 Q4
 
+- 2026-12-03 · **Alias map served from an always-on host**: [Serve the alias map from an always-on host](AddOns/updates-2026-Q4.md#2026-12-03---serve-the-alias-map-from-an-always-on-host)
+- 2026-12-03 · **sync_from_github fix**: [sync_from_github reaches a main machine with several addresses](AddOns/updates-2026-Q4.md#2026-12-03---sync_from_github-reaches-a-main-machine-with-several-addresses)
 - 2026-12-03 · **YUI Bags local patch**: [Check the fixes in game and patch YUI Bags' combat input](AddOns/updates-2026-Q4.md#2026-12-03---check-the-fixes-in-game-and-patch-yui-bags-combat-input)
 - 2026-12-03 · **OverlapSettingsGuard 0.34.0, local patches for You Don't Need This and GearInsight**: [Fix errors from the first session after Bagnon's removal (OverlapSettingsGuard 0.34.0)](AddOns/updates-2026-Q4.md#2026-12-03---fix-errors-from-the-first-session-after-bagnons-removal-overlapsettingsguard-0340)
 - 2026-12-03 · **Bagnon removed, CharacterUIBaseline 0.4.4, OverlapSettingsGuard 0.33.0**: [Remove Bagnon (OverlapSettingsGuard 0.33.0)](AddOns/updates-2026-Q4.md#2026-12-03---remove-bagnon-overlapsettingsguard-0330)

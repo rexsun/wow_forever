@@ -353,11 +353,47 @@ function ConvertFrom-PrivateMapOutput([string]$Text) {
     catch { throw 'the source did not send an alias map.' }
 }
 
-function Test-SourceReachable([string]$HostName, [int]$Port = 22, [int]$TimeoutMilliseconds = 5000) {
-    $client = New-Object Net.Sockets.TcpClient
-    try { return ($client.ConnectAsync($HostName, $Port).Wait($TimeoutMilliseconds) -and $client.Connected) }
-    catch { return $false }
-    finally { $client.Dispose() }
+function Resolve-SourceAddress([string]$HostName) {
+    $literal = $null
+    if ([Net.IPAddress]::TryParse($HostName.Trim('[', ']'), [ref]$literal)) { return , [Net.IPAddress[]]@($literal) }
+    try { return , [Net.IPAddress[]]@([Net.Dns]::GetHostAddresses($HostName)) }
+    catch { return , [Net.IPAddress[]]@() }
+}
+
+<#
+.SYNOPSIS
+Returns the first address that accepts a TCP connection on the port, or $null when none does within the timeout.
+.DESCRIPTION
+A multihomed source lists addresses this machine cannot reach: mDNS answers with every adapter, including a second
+subnet and Hyper-V's virtual switch, in no fixed order. Connecting to them in turn spends the whole timeout on the
+first dead one, so every address is tried at once.
+#>
+function Find-ReachableAddress([Net.IPAddress[]]$Addresses, [int]$Port = 22, [int]$TimeoutMilliseconds = 5000) {
+    $clients = New-Object 'Collections.Generic.List[Net.Sockets.TcpClient]'
+    $pending = New-Object 'Collections.Generic.List[Threading.Tasks.Task]'
+    $addressOf = @{}
+    try {
+        foreach ($address in $Addresses) {
+            $client = New-Object Net.Sockets.TcpClient ($address.AddressFamily)
+            $clients.Add($client)
+            $task = $client.ConnectAsync($address, $Port)
+            $pending.Add($task)
+            $addressOf[$task] = $address
+        }
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        while ($pending.Count -gt 0) {
+            $remaining = $TimeoutMilliseconds - [int]$clock.ElapsedMilliseconds
+            if ($remaining -le 0) { break }
+            $index = [Threading.Tasks.Task]::WaitAny($pending.ToArray(), $remaining)
+            if ($index -lt 0) { break }
+            $done = $pending[$index]
+            $pending.RemoveAt($index)
+            if ($done.Status -eq [Threading.Tasks.TaskStatus]::RanToCompletion) { return $addressOf[$done] }
+        }
+        return $null
+    }
+    catch { return $null }
+    finally { foreach ($client in $clients) { $client.Dispose() } }
 }
 
 <#
@@ -370,10 +406,15 @@ function Get-PrivateMapFromSource([string]$Source, [string]$Key) {
     # Windows ssh.exe started without a console can ignore ConnectTimeout and hang on a host that is switched off,
     # so reachability is checked first and the call itself has a hard limit.
     $hostName = $Source.Substring($Source.IndexOf('@') + 1)
-    if (-not (Test-SourceReachable $hostName)) { throw "$Source does not answer on port 22 (switched off or offline)." }
+    $address = Find-ReachableAddress (Resolve-SourceAddress $hostName)
+    if (-not $address) { throw "$Source does not answer on port 22 (switched off or offline)." }
     $ssh = Find-Tool 'ssh' 'The OpenSSH client (ssh.exe) is not installed.'
+    # ssh would try the source's addresses in turn again, so it is sent to the one that answered. HostKeyAlias keeps
+    # the host key recorded under the name, as earlier fetches recorded it. ssh expands % tokens in HostName, and a
+    # link-local IPv6 address carries its zone as %<index>, which ssh rejects and then hangs on unless it is doubled.
     $arguments = @('-n', '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=5',
-        '-o', 'ServerAliveCountMax=2', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'LogLevel=ERROR')
+        '-o', 'ServerAliveCountMax=2', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'LogLevel=ERROR',
+        '-o', ('HostName=' + $address.ToString().Replace('%', '%%')), '-o', "HostKeyAlias=$hostName")
     if ($Key) { $arguments += @('-i', $Key, '-o', 'IdentitiesOnly=yes') }
     $result = Invoke-Native $ssh ($arguments + @($Source, 'private-map')) -TimeoutSeconds 60
     if ($result.Code -ne 0) {
