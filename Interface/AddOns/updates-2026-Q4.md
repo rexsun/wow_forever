@@ -2,6 +2,13 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-05 - Sync falls back to a second alias-map source
+
+- Synced machines on the TP-Link network (192.168.68.0/22) cannot reach the always-on host on the NetGear network (192.168.1.0/24): both routers sit behind the ISP gateway, so neither LAN routes to the other. Since the source moved to that host on 2026-12-04, every sign-in sync on such a machine logged "does not answer on port 22", kept a stale `Interface\.env` and failed the settings restore with "Snapshot alias is missing or invalid".
+- `sync_from_github.ps1`: `-EnvSource` takes a comma-separated list tried in order until one sends a valid map or price feed, so a main machine on both networks can follow the always-on host. When every source fails, the log names each one's reason.
+- Docs: `auto-update.md` covers the list and the main machine's forced command.
+- Verification: sync tests (123) pass.
+
 ## 2026-12-05 - Update MapUtils and Lueur
 
 - Update MapUtils 1.10.2 to 1.10.6 (forever build, [file 10066789](https://www.curseforge.com/wow/addons/maputils/files/10066789), 2026-12-05) and Lueur 2.0.0 to 2.2.0 ([file 10064031](https://www.curseforge.com/wow/addons/lueur/files/10064031), 2026-12-05). Both are stable releases. Each TOC changes only its version line and still lists Interface 16001; no game-type load condition, dependency, SavedVariables declaration or file list changed. New files: six dungeon-map textures in MapUtils' `media` and Lueur's `Bindings.xml`, which loads only after a full client restart. No file was removed. YUI, GearInsight, Auctionator, !BugGrabber, Details, EllesmereUI, GatherLite, Waypoint UI and You Don't Need This were already current.

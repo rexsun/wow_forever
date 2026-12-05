@@ -99,6 +99,15 @@ The always-on host needs an OpenSSH server and `sh`, `base64`, `grep` and `sed`;
    .\Interface\sync_from_github.ps1 -Mode Install -EnvSource user@always-on-host -EnvSourceKey $HOME\.ssh\wowsync_ed25519
    ```
 
+   A synced machine behind a different router than the always-on host cannot reach it. Give such a machine a comma-separated list, tried in order until one sends a valid map, and add a machine it can reach, such as a main machine connected to both networks: `-EnvSource user@always-on-host,user@main-host`. The same key must be authorized on each. On a Windows main machine, authorize it with a forced command that prints `Interface\.env` as base64:
+
+   ```powershell
+   $read = "`$ProgressPreference = 'SilentlyContinue'; [Convert]::ToBase64String([IO.File]::ReadAllBytes('D:\...\World of Warcraft\_forever_\Interface\.env'))"
+   'restrict,command="powershell -NoProfile -NonInteractive -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($read)) + '" ' + (Get-Content .\wowsync_ed25519.pub)
+   ```
+
+   That line goes in `%ProgramData%\ssh\administrators_authorized_keys` for an administrator account, otherwise in `~\.ssh\authorized_keys`. Such a source serves only the map, so the price feed still comes from the always-on host. When it is unreachable, the price feed is skipped.
+
 Each fetch first checks that port 22 answers within 5 seconds, and `ssh` is stopped after 60 seconds, so an unreachable host costs the sync a few seconds. The check tries every address the host name resolves to at once, since an mDNS name also lists adapters this machine cannot reach, and `ssh` then connects to the address that answered. The fetched map replaces the local one only when it keeps every alias the local copy has, because the main machine only ever adds aliases. The replaced copy is saved as `env-<timestamp>.bak` in the private state directory, and the two newest are kept. A refused map, an unreachable source or a missing key is logged as `Interface\.env not refreshed`. The restore then runs with the local copy, and if that fails, the next sign-in tries again. The first connection records the source's host key. `-EnvSource off` turns fetching off.
 
 ## Maintenance

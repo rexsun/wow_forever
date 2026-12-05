@@ -22,7 +22,8 @@ differs from what this script last wrote (first run, or a change made in game), 
 Values snap to the largest supported size that fits: 1920x1080, 2560x1440 or 3840x2160.
 
 Private map: with -EnvSource user@host (and -EnvSourceKey for a dedicated key) given at Install, every sync with a
-pending restore first fetches Interface\.env from that machine over SSH. The fetched map replaces the local one only
+pending restore first fetches Interface\.env from that machine over SSH. A comma-separated list of sources is tried in
+order until one answers with a valid map, for a machine that cannot always reach the first one. The fetched map replaces the local one only
 when it keeps every alias the local copy has; the old copy is kept in the private state directory. When the source
 is off or unreachable the local copy is used and the restore is retried at the next sign-in. -EnvSource off clears
 the setting.
@@ -48,7 +49,7 @@ param(
     [string]$Branch = 'main',
     [ValidateSet('Auto', '1920x1080', '2560x1440', '3840x2160')]
     [string]$Resolution,
-    [ValidatePattern('^(off|[A-Za-z0-9._-]+@[A-Za-z0-9._-]+)$')]
+    [ValidatePattern('^(off|[A-Za-z0-9._-]+@[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+@[A-Za-z0-9._-]+)*)$')]
     [string]$EnvSource,
     [string]$EnvSourceKey
 )
@@ -430,12 +431,40 @@ function Invoke-SourceCommand([string]$Source, [string]$Key, [string]$Label) {
     return $result.Output
 }
 
+function Get-SourceList([string]$Sources) {
+    return @($Sources -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+}
+
+<#
+.SYNOPSIS
+Returns the first output that $Parse accepts, trying each comma-separated source in order; throws every reason when
+none does.
+.DESCRIPTION
+A synced machine on another router's subnet cannot reach the always-on host, but it can reach a main machine that is
+on both networks while that machine is switched on, so a later source covers the first one.
+#>
+function Invoke-FirstSource([string]$Sources, [string]$Key, [string]$Label, [scriptblock]$Parse) {
+    $failures = @()
+    foreach ($source in (Get-SourceList $Sources)) {
+        try { $output = Invoke-SourceCommand $source $Key $Label }
+        catch { $failures += $_.Exception.Message; continue }
+        try { return , (& $Parse $output) }
+        catch { $failures += "${source}: $($_.Exception.Message)" }
+    }
+    if ($failures.Count -eq 0) { throw 'no source is set.' }
+    throw ($failures -join ' ')
+}
+
 function Get-PrivateMapFromSource([string]$Source, [string]$Key) {
-    return , (ConvertFrom-PrivateMapOutput (Invoke-SourceCommand $Source $Key 'private-map'))
+    return , (Invoke-FirstSource $Source $Key 'private-map' { param($Text) ConvertFrom-PrivateMapOutput $Text })
 }
 
 function Get-PriceFeedFromSource([string]$Source, [string]$Key) {
-    return Invoke-SourceCommand $Source $Key 'price-feed'
+    return Invoke-FirstSource $Source $Key 'price-feed' {
+        param($Text)
+        if (-not (Get-PriceFeedHeader ($Text -split '\r?\n', 2)[0].Trim())) { throw 'the source did not send a price feed.' }
+        $Text
+    }
 }
 
 # Must match render_toc in tools\ah_price_feed.py, which writes the same addon on the main machine.

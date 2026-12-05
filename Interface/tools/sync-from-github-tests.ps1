@@ -285,6 +285,26 @@ try {
     Assert ($sshArguments[-2] -ceq 'user@main-host.invalid') 'ssh must still connect as the configured source'
     $checks += 3
 
+    $fallback = & {
+        function Invoke-SourceCommand([string]$Source, [string]$Key, [string]$Label) {
+            if ($Source -eq 'a@always-on') { throw 'a@always-on does not answer on port 22 (switched off or offline).' }
+            return 'TWFw'
+        }
+        $map = Get-PrivateMapFromSource 'a@always-on, b@main' $null
+        $feed = try { Get-PriceFeedFromSource 'a@always-on,b@main' $null } catch { $_.Exception.Message }
+        $none = try { Get-PrivateMapFromSource 'a@always-on' $null } catch { $_.Exception.Message }
+        @{ Map = $map; Feed = $feed; None = $none }
+    }
+    Assert ($fallback.Map -is [byte[]] -and [Text.Encoding]::ASCII.GetString($fallback.Map) -ceq 'Map') 'An unreachable source must fall through to the next one'
+    Assert ($fallback.Feed -ceq 'a@always-on does not answer on port 22 (switched off or offline). b@main: the source did not send a price feed.') "Every source's reason must be reported: $($fallback.Feed)"
+    Assert ($fallback.None -ceq 'a@always-on does not answer on port 22 (switched off or offline).') "A single source must keep its own reason: $($fallback.None)"
+    $feedFirst = & {
+        function Invoke-SourceCommand([string]$Source, [string]$Key, [string]$Label) { "AHFEED 1 1700000000 114 forever`nH4sI" }
+        Get-PriceFeedFromSource 'a@always-on,b@main' $null
+    }
+    Assert ($feedFirst -ceq "AHFEED 1 1700000000 114 forever`nH4sI") 'A valid feed from the first source must be returned unchanged'
+    $checks += 4
+
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $started = Get-Date
     $timedOut = $false
