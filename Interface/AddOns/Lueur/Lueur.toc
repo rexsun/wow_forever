@@ -12,7 +12,7 @@
 ## Notes-zhCN: 靠近矿脉、草药、任务物体和箱子时让它们发光，有多种光效可选（使用暴雪的软目标功能）。
 ## Notes-zhTW: 靠近礦脈、草藥、任務物件和箱子時讓它們發光，有多種光效可選（使用暴雪的軟目標功能）。
 ## Notes-ptPT: Faz brilhar veios de minério, ervas, objetos de missão e baús quando você se aproxima, com vários efeitos de luz à escolha (usa o soft targeting da Blizzard).
-## Version: 2.0.0
+## Version: 2.2.0
 ## IconTexture: Interface\AddOns\Lueur\Media\icon.tga
 ## AddonCompartmentFunc: Lueur_OnAddonCompartmentClick
 ## SavedVariables: LueurDB

@@ -2441,6 +2441,7 @@ end
 
 function SmoothZoom.OnCanvasClick(map, button, x, y)
 	if SmoothZoom.IsGamepad() then return false end
+	if button == "LeftButton" and IsControlKeyDown() then return false end
 	if button == "RightButton" and MapUtils:IsOneMap() and not (MapUtils.IsInstanceMapShown ~= nil and MapUtils:IsInstanceMapShown()) then return SmoothZoom.GlideOut(WheelZoom.container) end
 	if button ~= "LeftButton" or not MapUtils:IsOneMap() or MapUtils.GetZoneDetailContinents == nil then return false end
 	if MapUtils.IsInstanceMapShown ~= nil and MapUtils:IsInstanceMapShown() then return false end
@@ -2592,7 +2593,7 @@ function SmoothZoom.Step(container, elapsed)
 	end
 
 	local scale = anim.scale or SmoothZoom.GetScale(container)
-	local panning = SmoothZoom.IsTaintFree() and SmoothZoom.drag ~= nil or container.mouseButtonInfo and container.mouseButtonInfo.LeftButton and container.mouseButtonInfo.LeftButton.down or false
+	local panning = SmoothZoom.IsTaintFree() and SmoothZoom.drag ~= nil or (SmoothZoom.minDrag ~= nil and SmoothZoom.minDrag.dragged) or (container.mouseButtonInfo and container.mouseButtonInfo.LeftButton and container.mouseButtonInfo.LeftButton.down and container.CanPan ~= nil and container:CanPan()) or false
 	if panning then
 		local offsetX, offsetY = SmoothZoom.CursorOffset(container)
 		if offsetX ~= nil then
@@ -2643,23 +2644,6 @@ function SmoothZoom.SyncWheelMode(container)
 	end
 end
 
-function SmoothZoom.CanPan(container)
-	return container.mapID ~= nil
-end
-
-function SmoothZoom.SyncCanPan(container)
-	if SmoothZoom.IsTaintFree() then return end
-	if MapUtils:IsOneMap() then
-		if container.CanPan ~= SmoothZoom.CanPan then
-			SmoothZoom.blizzardCanPan = container.CanPan
-			container.CanPan = SmoothZoom.CanPan
-		end
-	elseif SmoothZoom.blizzardCanPan ~= nil then
-		container.CanPan = SmoothZoom.blizzardCanPan
-		SmoothZoom.blizzardCanPan = nil
-	end
-end
-
 function SmoothZoom.IsGamepad()
 	return MapUtils:IsGamepadUI()
 end
@@ -2669,7 +2653,65 @@ function SmoothZoom.InstallClickHandler()
 	if SmoothZoom.clickHandlerInstalled or frame == nil or frame.AddCanvasClickHandler == nil then return end
 	if not MapUtils:IsOneMap() or SmoothZoom.IsGamepad() then return end
 	SmoothZoom.clickHandlerInstalled = true
-	frame:AddCanvasClickHandler(SmoothZoom.OnCanvasClick, 100)
+	frame:AddCanvasClickHandler(SmoothZoom.OnCanvasClick, 85)
+end
+
+function SmoothZoom.InstallMinDrag(container)
+	if SmoothZoom.minDragInstalled or container == nil then return end
+	SmoothZoom.minDragInstalled = true
+	container:HookScript("OnMouseDown", function(_, button)
+		if SmoothZoom.taintFree or SmoothZoom.IsGamepad() or button ~= "LeftButton" or not MapUtils:IsOneMap() then return end
+		if IsControlKeyDown() then return end
+		local provider = SmoothZoom.GetWaypointProvider()
+		if provider ~= nil and provider.toggleActive == true then return end
+		if container.CanPan ~= nil and container:CanPan() then return end
+		if container.mapID == nil then return end
+		local cx, cy = SmoothZoom.ScaledCursorPosition(container)
+		SmoothZoom.minDrag = {
+			["startX"] = cx,
+			["startY"] = cy,
+			["lastX"] = cx,
+			["lastY"] = cy,
+			["dragged"] = false,
+			["mapID"] = container.mapID,
+		}
+	end)
+	container:HookScript("OnMouseUp", function(_, button)
+		if button == "LeftButton" then SmoothZoom.minDrag = nil end
+	end)
+	container:HookScript("OnHide", function() SmoothZoom.minDrag = nil end)
+end
+
+function SmoothZoom.StepMinDrag(container)
+	local drag = SmoothZoom.minDrag
+	if drag == nil then return false end
+	if not IsMouseButtonDown("LeftButton") or drag.mapID ~= container.mapID or not MapUtils:IsOneMap() or SmoothZoom.IsGamepad() then
+		SmoothZoom.minDrag = nil
+
+		return false
+	end
+
+	local cx, cy = SmoothZoom.ScaledCursorPosition(container)
+	if not drag.dragged then
+		local dx, dy = cx - drag.startX, cy - drag.startY
+		if dx * dx + dy * dy > 20 then drag.dragged = true end
+	end
+
+	if drag.dragged and (cx ~= drag.lastX or cy ~= drag.lastY) then
+		local scale = SmoothZoom.GetScale(container)
+		local childW, childH = container.Child:GetSize()
+		local sx, sy = SmoothZoom.GetScroll(container)
+		if scale ~= nil and scale > 0 and childW ~= nil and childW > 0 and childH ~= nil and childH > 0 and sx ~= nil and sy ~= nil then
+			local nx = sx + (drag.lastX - cx) / (childW * scale)
+			local ny = sy + (cy - drag.lastY) / (childH * scale)
+			local city = MapUtils.GetZoneDetailCityZone ~= nil and MapUtils:GetZoneDetailCityZone(container.mapID) ~= nil
+			SmoothZoom.SetView(container, scale, nx, ny, scale, nx, ny, city)
+		end
+	end
+
+	drag.lastX, drag.lastY = cx, cy
+
+	return drag.dragged
 end
 
 function SmoothZoom.OnCatcherMouseUp(container, button)
@@ -2708,6 +2750,40 @@ function SmoothZoom.OnCatcherMouseUp(container, button)
 	if button == "MiddleButton" and MapUtils.OnCustomMarkerMouseUp ~= nil then MapUtils:OnCustomMarkerMouseUp(container, button) end
 end
 
+function SmoothZoom.GetWaypointProvider()
+	if SmoothZoom.waypointProviderChecked then return SmoothZoom.waypointProvider end
+	if frame == nil or frame.dataProviders == nil then return nil end
+	SmoothZoom.waypointProviderChecked = true
+	for provider in pairs(frame.dataProviders) do
+		if provider.OnWayPointLocationToggleUpdate ~= nil then
+			SmoothZoom.waypointProvider = provider
+			break
+		end
+
+		if type(provider.GetPinTemplate) == "function" then
+			local ok, template = pcall(provider.GetPinTemplate, provider)
+			if ok and template == "WaypointLocationPinTemplate" then
+				SmoothZoom.waypointProvider = provider
+				break
+			end
+		end
+	end
+
+	return SmoothZoom.waypointProvider
+end
+
+function SmoothZoom.ShouldPassThroughWaypoint(container)
+	if SmoothZoom.drag ~= nil or SmoothZoom.rightDown ~= nil then return false end
+	local provider = SmoothZoom.GetWaypointProvider()
+	if not IsControlKeyDown() and not (provider ~= nil and provider.toggleActive == true) then return false end
+	if container == nil or container.Child == nil or container.GetCanvasScale == nil then return false end
+	local childScale = container.Child:GetScale()
+	local blizzScale = container:GetCanvasScale()
+	if childScale == nil or blizzScale == nil or blizzScale <= 0 then return false end
+
+	return math.abs(childScale - blizzScale) <= 0.001
+end
+
 function SmoothZoom.SyncCatcher(container)
 	if not SmoothZoom.IsTaintFree() then return end
 	local want = MapUtils:IsOneMap() and not SmoothZoom.IsGamepad()
@@ -2726,6 +2802,7 @@ function SmoothZoom.SyncCatcher(container)
 		catcher:SetPoint("TOPLEFT", parent, "TOPLEFT", -4000, 4000)
 		catcher:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", 4000, -4000)
 		catcher:EnableMouse(true)
+		SmoothZoom.catcherMouse = true
 		catcher:EnableMouseWheel(true)
 		catcher:SetScript("OnMouseWheel", function(_, delta)
 			MapLevelZoom.OnMouseWheel(container, delta)
@@ -2761,6 +2838,12 @@ function SmoothZoom.SyncCatcher(container)
 	local childLevel = container.Child and container.Child:GetFrameLevel() or container:GetFrameLevel()
 	local targetLevel = childLevel + 1
 	if catcher:GetFrameLevel() ~= targetLevel then catcher:SetFrameLevel(targetLevel) end
+	local wantMouse = not SmoothZoom.ShouldPassThroughWaypoint(container)
+	if SmoothZoom.catcherMouse ~= wantMouse then
+		SmoothZoom.catcherMouse = wantMouse
+		catcher:EnableMouse(wantMouse)
+	end
+
 	if not catcher:IsShown() then catcher:Show() end
 end
 
@@ -2796,14 +2879,171 @@ function SmoothZoom.StepDrag(container)
 	return drag.dragged
 end
 
-function SmoothZoom.OnUpdate(container, elapsed)
-	local taintFree = SmoothZoom.taintFree
-	if C_InputInterfaceStyle ~= nil and SmoothZoom.IsGamepad() then
-		if taintFree then SmoothZoom.SyncCatcher(container) end
+local WaypointOverlay = {}
+
+function WaypointOverlay.GetBlizzardPin()
+	if frame == nil or frame.pinPools == nil then return nil end
+	local pool = frame.pinPools["WaypointLocationPinTemplate"]
+	if pool == nil or pool.EnumerateActive == nil then return nil end
+	for pin in pool:EnumerateActive() do
+		return pin
+	end
+
+	return nil
+end
+
+function WaypointOverlay.Hide()
+	local pin = WaypointOverlay.blizzPin
+	if pin ~= nil and pin.Icon ~= nil then pin.Icon:SetPoint("CENTER", 0, 0) end
+	local overlay = WaypointOverlay.frame
+	if overlay ~= nil and overlay:IsShown() then overlay:Hide() end
+end
+
+function WaypointOverlay.ShareWaypoint()
+	local link = C_Map ~= nil and C_Map.GetUserWaypointHyperlink ~= nil and C_Map.GetUserWaypointHyperlink() or nil
+	if link ~= nil and link ~= "" then
+		local inserted = false
+		if ChatFrameUtil ~= nil and ChatFrameUtil.InsertLink ~= nil then
+			inserted = ChatFrameUtil.InsertLink(link) == true
+			if not inserted and ChatFrameUtil.OpenChat ~= nil then ChatFrameUtil.OpenChat(link) end
+		elseif ChatEdit_InsertLink ~= nil then
+			inserted = ChatEdit_InsertLink(link) == true
+			if not inserted and ChatFrame_OpenChat ~= nil then ChatFrame_OpenChat(link) end
+		end
+	end
+
+	if SOUNDKIT ~= nil and SOUNDKIT.UI_MAP_WAYPOINT_CHAT_SHARE ~= nil then PlaySound(SOUNDKIT.UI_MAP_WAYPOINT_CHAT_SHARE) end
+end
+
+function WaypointOverlay.EnsureFrame(container)
+	local overlay = WaypointOverlay.frame
+	if overlay ~= nil then return overlay end
+	local parent = container and (container.Child or container)
+	if parent == nil then return nil end
+	overlay = CreateFrame("Frame", nil, parent)
+	overlay:EnableMouse(true)
+	if overlay.SetMouseClickEnabled ~= nil then overlay:SetMouseClickEnabled(true) end
+	local highlight = overlay:CreateTexture(nil, "HIGHLIGHT")
+	highlight:SetAllPoints(overlay)
+	if MapUtils.SetAtlasOrFallback ~= nil then
+		MapUtils:SetAtlasOrFallback(highlight, "Waypoint-MapPin-Highlight")
+	elseif highlight.SetAtlas ~= nil then
+		highlight:SetAtlas("Waypoint-MapPin-Highlight")
+	end
+
+	overlay.Highlight = highlight
+	overlay:SetScript("OnEnter", function(sel)
+		if GameTooltip == nil then return end
+		GameTooltip:SetOwner(sel, "ANCHOR_RIGHT", -16, -4)
+		if GameTooltip_SetTitle ~= nil and MAP_PIN_SHARING ~= nil then GameTooltip_SetTitle(GameTooltip, MAP_PIN_SHARING) end
+		if GameTooltip_AddNormalLine ~= nil and MAP_PIN_SHARING_TOOLTIP ~= nil then GameTooltip_AddNormalLine(GameTooltip, MAP_PIN_SHARING_TOOLTIP) end
+		if GameTooltip_AddColoredLine ~= nil and MAP_PIN_REMOVE ~= nil and GREEN_FONT_COLOR ~= nil then GameTooltip_AddColoredLine(GameTooltip, MAP_PIN_REMOVE, GREEN_FONT_COLOR) end
+		GameTooltip:Show()
+	end)
+	overlay:SetScript("OnLeave", function()
+		if GameTooltip ~= nil then GameTooltip:Hide() end
+	end)
+	overlay:SetScript("OnMouseDown", function(_, button)
+		if button ~= "LeftButton" then return end
+		local pin = WaypointOverlay.blizzPin
+		if pin ~= nil and pin.Icon ~= nil then pin.Icon:SetPoint("CENTER", 2, -2) end
+	end)
+	overlay:SetScript("OnMouseUp", function(_, button, upInside)
+		local pin = WaypointOverlay.blizzPin
+		if pin ~= nil and pin.Icon ~= nil then pin.Icon:SetPoint("CENTER", 0, 0) end
+		if not upInside or button ~= "LeftButton" then return end
+		local provider = SmoothZoom.GetWaypointProvider()
+		if IsControlKeyDown() or (provider ~= nil and provider.toggleActive == true) then
+			if C_Map ~= nil and C_Map.ClearUserWaypoint ~= nil then C_Map.ClearUserWaypoint() end
+			if C_SuperTrack ~= nil and C_SuperTrack.SetSuperTrackedUserWaypoint ~= nil then C_SuperTrack.SetSuperTrackedUserWaypoint(false) end
+			if SOUNDKIT ~= nil and SOUNDKIT.UI_MAP_WAYPOINT_REMOVE ~= nil then PlaySound(SOUNDKIT.UI_MAP_WAYPOINT_REMOVE) end
+
+			return
+		end
+
+		if IsModifiedClick("CHATLINK") then
+			WaypointOverlay.ShareWaypoint()
+
+			return
+		end
+
+		if C_SuperTrack ~= nil and C_SuperTrack.IsSuperTrackingUserWaypoint ~= nil and C_SuperTrack.SetSuperTrackedUserWaypoint ~= nil then
+			local shouldSuperTrack = not C_SuperTrack.IsSuperTrackingUserWaypoint()
+			C_SuperTrack.SetSuperTrackedUserWaypoint(shouldSuperTrack)
+			if shouldSuperTrack then
+				if SOUNDKIT ~= nil and SOUNDKIT.UI_MAP_WAYPOINT_SUPER_TRACK_ON ~= nil then PlaySound(SOUNDKIT.UI_MAP_WAYPOINT_SUPER_TRACK_ON) end
+			else
+				if SOUNDKIT ~= nil and SOUNDKIT.UI_MAP_WAYPOINT_SUPER_TRACK_OFF ~= nil then PlaySound(SOUNDKIT.UI_MAP_WAYPOINT_SUPER_TRACK_OFF) end
+			end
+		end
+	end)
+	overlay:SetScript("OnHide", function(sel)
+		local pin = WaypointOverlay.blizzPin
+		if pin ~= nil and pin.Icon ~= nil then pin.Icon:SetPoint("CENTER", 0, 0) end
+		if GameTooltip ~= nil and GameTooltip:IsOwned(sel) then GameTooltip:Hide() end
+	end)
+	overlay:Hide()
+	WaypointOverlay.frame = overlay
+
+	return overlay
+end
+
+function WaypointOverlay.Sync()
+	if C_Map == nil or C_Map.GetUserWaypointHyperlink == nil or frame == nil or WheelZoom.container == nil then return end
+	if not frame:IsShown() or SmoothZoom.IsGamepad() then
+		WaypointOverlay.Hide()
 
 		return
 	end
 
+	local blizzPin = WaypointOverlay.GetBlizzardPin()
+	if blizzPin == nil or not blizzPin:IsShown() or (blizzPin:GetAlpha() or 0) <= 0.05 then
+		WaypointOverlay.Hide()
+
+		return
+	end
+
+	local overlay = WaypointOverlay.EnsureFrame(WheelZoom.container)
+	if overlay == nil then return end
+	if not WaypointOverlay.passthroughSet and not InCombatLockdown() and overlay.SetPassThroughButtons ~= nil then
+		overlay:SetPassThroughButtons("RightButton")
+		WaypointOverlay.passthroughSet = true
+	end
+
+	if WaypointOverlay.blizzPin ~= blizzPin then
+		WaypointOverlay.blizzPin = blizzPin
+		overlay:ClearAllPoints()
+		overlay:SetAllPoints(blizzPin)
+	end
+
+	local level = blizzPin:GetFrameLevel() + 1
+	if overlay:GetFrameLevel() ~= level then overlay:SetFrameLevel(level) end
+	if not overlay:IsShown() then overlay:Show() end
+end
+
+function WaypointOverlay.Install()
+	if WaypointOverlay.installed or C_Map == nil or C_Map.GetUserWaypointHyperlink == nil or frame == nil or WheelZoom.container == nil then return end
+	WaypointOverlay.installed = true
+	local events = CreateFrame("Frame")
+	pcall(events.RegisterEvent, events, "USER_WAYPOINT_UPDATED")
+	pcall(events.RegisterEvent, events, "SUPER_TRACKING_CHANGED")
+	pcall(events.RegisterEvent, events, "PLAYER_REGEN_ENABLED")
+	pcall(events.RegisterEvent, events, "INPUT_INTERFACE_STYLE_CHANGED")
+	events:SetScript("OnEvent", function() WaypointOverlay.Sync() end)
+	WaypointOverlay.events = events
+	if frame.OnMapChanged ~= nil then hooksecurefunc(frame, "OnMapChanged", WaypointOverlay.Sync) end
+end
+
+function SmoothZoom.OnUpdate(container, elapsed)
+	local taintFree = SmoothZoom.taintFree
+	if C_InputInterfaceStyle ~= nil and SmoothZoom.IsGamepad() then
+		if taintFree then SmoothZoom.SyncCatcher(container) end
+		WaypointOverlay.Hide()
+
+		return
+	end
+
+	WaypointOverlay.Sync()
 	if not MapUtils.combatPinsInstalled then MapUtils:InstallCombatPins() end
 	if not taintFree and not SmoothZoom.clickHandlerInstalled then SmoothZoom.InstallClickHandler() end
 	if taintFree then
@@ -2815,7 +3055,7 @@ function SmoothZoom.OnUpdate(container, elapsed)
 	if taintFree then
 		panning = SmoothZoom.StepDrag(container)
 	else
-		panning = container.mouseButtonInfo and container.mouseButtonInfo.LeftButton and container.mouseButtonInfo.LeftButton.down
+		panning = SmoothZoom.StepMinDrag(container) or (container.mouseButtonInfo ~= nil and container.mouseButtonInfo.LeftButton ~= nil and container.mouseButtonInfo.LeftButton.down == true and container.CanPan ~= nil and container:CanPan())
 	end
 
 	local finishedDrag = not panning and SmoothZoom.dragMapID ~= nil and SmoothZoom.dragMapID == container.mapID
@@ -2831,13 +3071,11 @@ function SmoothZoom.OnUpdate(container, elapsed)
 		local oneMap = MapUtils:IsOneMap()
 		if oneMap then
 			if container.mouseWheelZoomMode ~= MAP_CANVAS_MOUSE_WHEEL_ZOOM_BEHAVIOR_NONE then SmoothZoom.SyncWheelMode(container) end
-			if container.CanPan ~= SmoothZoom.CanPan then SmoothZoom.SyncCanPan(container) end
-		elseif SmoothZoom.blizzardWheelMode ~= nil or SmoothZoom.blizzardCanPan ~= nil then
+		elseif SmoothZoom.blizzardWheelMode ~= nil then
 			SmoothZoom.SyncWheelMode(container)
-			SmoothZoom.SyncCanPan(container)
 		end
 
-		if oneMap and container.mapID ~= nil then
+		if oneMap and container.mapID ~= nil and container.CanPan ~= nil and container:CanPan() then
 			local cache = SmoothZoom.extents
 			local scale = container:GetCanvasScale()
 			if cache.mapID ~= container.mapID or cache.scale ~= scale or GetTime() - cache.time >= SmoothZoom.extentsInterval then SmoothZoom.WidenExtents(container) end
@@ -3063,7 +3301,9 @@ function CombatPins.Propagation(pin, ...)
 end
 
 function CombatPins.Point(value)
-	if type(value) ~= "table" then return end
+	if type(value) ~= "table" or value == _G.WaypointLocationPinMixin then return end
+	local okTemplate, template = pcall(rawget, value, "pinTemplate")
+	if okTemplate and template == "WaypointLocationPinTemplate" then return end
 	local ok, method = pcall(rawget, value, "CheckMouseButtonPassthrough")
 	if ok and method == CombatPins.passthrough then value.CheckMouseButtonPassthrough = CombatPins.Passthrough end
 	if CombatPins.propagation ~= nil then
@@ -3091,8 +3331,8 @@ function CombatPins.ScanPools(force)
 	local now = GetTime()
 	if not force and CombatPins.lastScan ~= nil and now - CombatPins.lastScan < 0.25 then return end
 	CombatPins.lastScan = now
-	for _, pool in pairs(frame.pinPools or {}) do
-		if not CombatPins.seen[pool] then
+	for template, pool in pairs(frame.pinPools or {}) do
+		if template ~= "WaypointLocationPinTemplate" and not CombatPins.seen[pool] then
 			CombatPins.seen[pool] = true
 			CombatPins.PointPool(pool)
 		end
@@ -3104,11 +3344,11 @@ function CombatPins.Sweep()
 	if CombatPins.IsGamepad() then return end
 	local queue = {}
 	for _, value in pairs(_G) do
-		if type(value) == "table" then queue[#queue + 1] = value end
+		if type(value) == "table" and value ~= _G.WaypointLocationPinMixin then queue[#queue + 1] = value end
 	end
 
-	for _, pool in pairs(frame.pinPools or {}) do
-		CombatPins.PointPool(pool)
+	for template, pool in pairs(frame.pinPools or {}) do
+		if template ~= "WaypointLocationPinTemplate" then CombatPins.PointPool(pool) end
 	end
 
 	CombatPins.queue, CombatPins.queueIndex = queue, 1
@@ -3124,14 +3364,17 @@ function CombatPins.Step()
 	local propagation = CombatPins.propagation
 	local passthroughFn = CombatPins.Passthrough
 	local propagationFn = CombatPins.Propagation
+	local waypointMixin = _G.WaypointLocationPinMixin
 	local start = debugprofilestop()
 	local index = first
 	while index <= total do
 		local batchEnd = math.min(total, index + 127)
 		for i = index, batchEnd do
 			local value = queue[i]
-			if rawget(value, "CheckMouseButtonPassthrough") == passthrough then value.CheckMouseButtonPassthrough = passthroughFn end
-			if propagation ~= nil and rawget(value, "UpdateMousePropagation") == propagation then value.UpdateMousePropagation = propagationFn end
+			if value ~= waypointMixin then
+				if rawget(value, "CheckMouseButtonPassthrough") == passthrough then value.CheckMouseButtonPassthrough = passthroughFn end
+				if propagation ~= nil and rawget(value, "UpdateMousePropagation") == propagation then value.UpdateMousePropagation = propagationFn end
+			end
 		end
 
 		index = batchEnd + 1
@@ -3171,8 +3414,8 @@ function MapUtils:InstallCombatPins()
 	CombatPins.ScanPools(true)
 	frame:HookScript("OnShow", function()
 		CombatPins.lastScan = GetTime()
-		for _, pool in pairs(frame.pinPools or {}) do
-			CombatPins.PointPool(pool)
+		for template, pool in pairs(frame.pinPools or {}) do
+			if template ~= "WaypointLocationPinTemplate" then CombatPins.PointPool(pool) end
 		end
 	end)
 	if frame.ScrollContainer ~= nil and frame.ScrollContainer.MarkCanvasDirty ~= nil then
@@ -3393,6 +3636,7 @@ function MapLevelZoom.Install()
 	container:HookScript("OnMouseWheel", MapLevelZoom.OnMouseWheel)
 	container:HookScript("OnUpdate", MapUtils.Profile("mapframe SmoothZoom OnUpdate", SmoothZoom.OnUpdate))
 	container:HookScript("OnMouseWheel", SmoothZoom.OnMouseWheel)
+	SmoothZoom.InstallMinDrag(container)
 end
 
 local MapView = {}
@@ -3523,14 +3767,21 @@ function MapView.Restore()
 end
 
 if frame ~= nil and WheelZoom.container ~= nil then
+	WaypointOverlay.Install()
 	frame:HookScript("OnHide", function()
 		MapView.pending = nil
 		MapView.Save()
 		SmoothZoom.view = nil
+		SmoothZoom.minDrag = nil
+		SmoothZoom.scaleAppliedMapID = nil
 		SmoothZoom.RestoreQuestBlobs(WheelZoom.container)
+		WaypointOverlay.Hide()
 	end)
 
-	frame:HookScript("OnShow", MapView.Restore)
+	frame:HookScript("OnShow", function()
+		MapView.Restore()
+		WaypointOverlay.Sync()
+	end)
 	if WheelZoom.container.ResetZoom ~= nil then hooksecurefunc(WheelZoom.container, "ResetZoom", MapView.OnResetZoom) end
 end
 
@@ -3548,3 +3799,4 @@ MapUtils.ProfileTable("MapLevelZoom", MapLevelZoom)
 MapUtils.ProfileTable("WheelZoom", WheelZoom)
 MapUtils.ProfileTable("CombatPins", CombatPins)
 MapUtils.ProfileTable("MapView", MapView)
+MapUtils.ProfileTable("WaypointOverlay", WaypointOverlay)

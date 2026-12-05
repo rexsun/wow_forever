@@ -12,10 +12,57 @@ Addon.INSTANCEMAPPINS = {
         {"entrance", 0.354, 0.163},
         {"level", 0.250, 0.522, 900003002, true},
     },
+    [900004] = {
+        {"boss", 0.424, 0.701, 247206}, -- Impaan the Imprisoner
+        {"boss", 0.589, 0.843, 269104}, -- Moontouched Wanderer
+        {"boss", 0.712, 0.774, 247198}, -- Bonesnout the Unbroken
+        {"entrance", 0.184, 0.741},
+        {"level", 0.711, 0.328, 900004002},
+        {"level", 0.493, 0.335, 900004002, true},
+        {"level", 0.787, 0.513, 900004003},
+    },
+    [900004002] = {
+        {"boss", 0.715, 0.269, 247195}, -- Withermaw
+        {"level", 0.792, 0.614, 900004, true},
+        {"level", 0.579, 0.792, 900004, true},
+    },
+    [900004003] = {
+        {"boss", 0.586, 0.351, 247231}, -- Unbound Spirit
+        {"level", 0.321, 0.906, 900004, true},
+        {"level", 0.313, 0.299, 900004004},
+    },
+    [900004004] = {
+        {"boss", 0.448, 0.363, 247209}, -- Elder Shaman Bloodmane
+        {"level", 0.850, 0.302, 900004003, true},
+        {"level", 0.655, 0.675, 900004005},
+        {"questend", 0.440, 0.430, 92066}, -- The Twin Bears
+    },
+    [900004005] = {
+        {"boss", 0.559, 0.348, 247207}, -- Blackmaw Behemoth
+        {"level", 0.363, 0.765, 900004004, true},
+        {"level", 0.652, 0.330, 900004006},
+        {"questend", 0.480, 0.500, 92066}, -- The Twin Bears
+    },
+    [900004006] = {
+        {"boss", 0.638, 0.587, 247234}, -- Varrox Bleakhoof
+    },
     [900001002] = {
         {"level", 0.300, 0.770, 900001, true},
         {"level", 0.680, 0.130, 900001, true},
         {"boss", 0.669, 0.553, 263886}, -- Primeval Elemental
+    },
+    [900005] = {
+        {"boss", 0.084, 0.405, 253201}, -- Titanosaur
+        {"boss", 0.139, 0.630, 261974}, -- Cinder
+        {"boss", 0.511, 0.301, 272561}, -- Vitrix
+        {"boss", 0.646, 0.387, 253218}, -- Izha'Rel / Tor'Rel
+        {"boss", 0.846, 0.603, 262127}, -- Direhorn Matriarch
+        {"boss", 0.629, 0.736, 261812}, -- Thunderhoof
+        {"boss", 0.426, 0.703, 262081}, -- Bolt
+        {"boss", 0.374, 0.625, 261813}, -- Venomridge
+        {"boss", 0.108, 0.141, 262297}, -- Snowtalon
+        {"boss", 0.734, 0.591, 261809}, -- Nanaya
+        {"entrance", 0.239, 0.694},
     },
     [220005] = {
         {"marker", 0.400, 0.500, "Interface\\AddOns\\AzerothCompendium\\media\\serpentstatue", label = "3", tip = "Southwest"},
@@ -343,6 +390,7 @@ Addon.INSTANCEMAPPINS = {
         {"boss", 0.271, 0.751, 10811},
         {"boss", 0.188, 0.837, 10813},
         {"boss", 0.558, 0.684, 11143}, -- Postmaster Malown
+        {"boss", 0.127, 0.483, 11120}, -- Crimson Hammersmith
     },
     [220] = { -- The Temple of Atal'Hakkar
         {"entrance", 0.499, 0.107},
@@ -356,6 +404,7 @@ Addon.INSTANCEMAPPINS = {
         {"boss", 0.240, 0.457, 8443},
     },
     [242] = { -- Blackrock Depths - Detention Block
+        {"boss", 0.489, 0.582, 16059}, -- Theldren
         {"entrance", 0.333, 0.791},
         {"level", 0.655, 0.294, 243, true},
         {"boss", 0.494, 0.567, 9025},
@@ -372,10 +421,7 @@ Addon.INSTANCEMAPPINS = {
         {"entrance", 0.050, 0.080},
         {"level", 0.125, 0.080, 251},
         {"boss", 0.275, 0.190, 9219}, -- Spirestone Butcher
-        {"boss", 0.350, 0.190, 9218}, -- Spirestone Battle Lord
-        {"boss", 0.425, 0.190, 9217}, -- Spirestone Lord Magus
         {"boss", 0.500, 0.190, 9596}, -- Bannok Grimaxe
-        {"boss", 0.575, 0.190, 10376}, -- Crystal Fang
         {"boss", 0.050, 0.300, 9718}, -- Ghok Bashguud
         {"boss", 0.125, 0.300, 9816}, -- Pyroguard Emberseer
         {"boss", 0.200, 0.300, 10264}, -- Solakar Flamewreath
@@ -391,7 +437,6 @@ Addon.INSTANCEMAPPINS = {
         {"entrance", 0.390, 0.652},
         {"level", 0.125, 0.080, 307},
         {"boss", 0.200, 0.080, 14861}, -- Blood Steward of Kirtonos
-        {"boss", 0.350, 0.080, 10503}, -- Jandice Barov
         {"boss", 0.500, 0.080, 14516}, -- Death Knight Darkreaver
     },
     [232] = { -- Molten Core
@@ -503,6 +548,8 @@ Addon.INSTANCEMAPPINS = {
         {"boss", 0.242, 0.784, 12201},
     },
     [243] = { -- Blackrock Depths - Shadowforge City
+        {"boss", 0.537, 0.684, 9443}, -- Dark Keeper Pelver
+        {"boss", 0.594, 0.659, 9476}, -- Watchman Doomgrip
         {"level", 0.595, 0.547, 242},
         {"boss", 0.607, 0.673, 9041},
         {"boss", 0.369, 0.650, 8983},
@@ -518,11 +565,14 @@ Addon.INSTANCEMAPPINS = {
         {"boss", 0.505, 0.354, 8923},
     },
     [251] = { -- Blackrock Spire - Skitterweb Tunnels
+        {"boss", 0.544, 0.750, 10376}, -- Crystal Fang
         {"level", 0.125, 0.080, 252},
         {"boss", 0.553, 0.693, 9236}, -- Shadow Hunter Vosh'gajin
         {"boss", 0.621, 0.741, 10596}, -- Mother Smolderweb
     },
     [252] = { -- Blackrock Spire - Hordemar City
+        {"boss", 0.392, 0.610, 9218}, -- Spirestone Battle Lord
+        {"boss", 0.398, 0.618, 9217}, -- Spirestone Lord Magus
         {"level", 0.125, 0.080, 253},
         {"boss", 0.387, 0.590, 9196}, -- Highlord Omokk
     },
@@ -567,6 +617,7 @@ Addon.INSTANCEMAPPINS = {
         {"boss", 0.319, 0.259, 11501},
     },
     [236] = { -- Dire Maul - Capital Gardens
+        {"boss", 0.389, 0.809, 14308}, -- Ferra
         {"entrance", 0.935, 0.721},
         {"entrance", 0.936, 0.510},
         {"level", 0.270, 0.190, 237},
@@ -593,6 +644,7 @@ Addon.INSTANCEMAPPINS = {
         {"boss", 0.437, 0.477, 11490},
     },
     [240] = { -- Dire Maul - The Shrine of Eldretharr
+        {"boss", 0.576, 0.699, 14349}, -- Pimgib
         {"entrance", 0.281, 0.555},
         {"level", 0.633, 0.844, 239, true},
         {"boss", 0.554, 0.269, 11492},
@@ -608,6 +660,7 @@ Addon.INSTANCEMAPPINS = {
     [308] = { -- Scholomance - The Upper Study
         {"level", 0.125, 0.080, 309},
         {"boss", 0.315, 0.650, 11622}, -- Rattlegore
+        {"boss", 0.543, 0.146, 10503}, -- Jandice Barov
         {"boss", 0.722, 0.220, 10901}, -- Lorekeeper Polkelt
         {"boss", 0.727, 0.700, 10505}, -- Instructor Malicia
         {"boss", 0.885, 0.460, 11261}, -- Doctor Theolen Krastinov <The Butcher>

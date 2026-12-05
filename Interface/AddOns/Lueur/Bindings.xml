@@ -1,0 +1,5 @@
+<Bindings>
+	<Binding name="LUEUR_TOGGLE" header="LUEUR" category="ADDONS">Lueur_Binding("toggle")</Binding>
+	<Binding name="LUEUR_SWITCH" category="ADDONS">Lueur_Binding("switch")</Binding>
+	<Binding name="LUEUR_IGNORE" category="ADDONS">Lueur_Binding("ignore")</Binding>
+</Bindings>

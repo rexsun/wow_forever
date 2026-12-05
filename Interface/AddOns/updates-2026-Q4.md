@@ -2,6 +2,31 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-05 - Update MapUtils and Lueur
+
+- Update MapUtils 1.10.2 to 1.10.6 (forever build, [file 10066789](https://www.curseforge.com/wow/addons/maputils/files/10066789), 2026-12-05) and Lueur 2.0.0 to 2.2.0 ([file 10064031](https://www.curseforge.com/wow/addons/lueur/files/10064031), 2026-12-05). Both are stable releases. Each TOC changes only its version line and still lists Interface 16001; no game-type load condition, dependency, SavedVariables declaration or file list changed. New files: six dungeon-map textures in MapUtils' `media` and Lueur's `Bindings.xml`, which loads only after a full client restart. No file was removed. YUI, GearInsight, Auctionator, !BugGrabber, Details, EllesmereUI, GatherLite, Waypoint UI and You Don't Need This were already current.
+- Held: Skinner beta12.71263.1 (2026-12-04) is still a GitHub prerelease, so beta12.71139.2 stays installed. Auctionator and Details have only alpha builds newer than the installed releases.
+- MapUtils 1.10.6 review, no guard rule needed:
+  - The player position on dungeon maps (`INSTANCEPLAYERPOS`, kept on by choice) is rewritten. It now reads where the game's navigation marker lands on screen, with the camera's field of view and zoom, and cycles the super-tracked target through 71 flight points and 200 map points of interest (was 44 flight points). When it starts it calls `C_SuperTrack.ClearAllSuperTracked` after saving the current targets, and restores them when the dungeon map closes. So while a dungeon map or its minimap view is open, a tracked quest or map pin is not shown, Waypoint UI's pinpoint and arrow jump between those points, and a target picked meanwhile is replaced on close. Expect more CPU use while a dungeon map is open.
+  - Group positions (`D4InstPos`, `INSTANCEGROUPPOS`): default and gate unchanged, still off under `mu.instancegrouppos`; positions older than 5 seconds are no longer sent.
+  - New, click-only: an overlay on the game's map pin on the world map (click toggles tracking, Ctrl-click clears it, Shift-click puts its link in the chat box without sending), left-drag panning on One Map zone maps, and the diagnostics `/maputils insttest` and `/maputils instmon`. Also parent-zone dungeon entrances on sub-zone maps and the minimap, AFK/DND icons on guild pins, and Forever dungeon pin data (Ruins and Temple of Ahn'Qiraj, Scarlet Monastery and Uldaman paths).
+  - Call sites unchanged: `SendAddonMessage` 11, `BNSendGameData` 2, `JoinTemporaryChannel` 2, `SetCVar` 2; no `SendChatMessage`, binding, equip, buy or sell calls. No new settings keys. `QuietLogin.lua`'s `PRESETSHOWN` and `WHATSNEW` keys still gate the setup wizard and What's New.
+- Lueur 2.2.0 review, no guard rule needed:
+  - It writes six CVars instead of nine: the interact nameplate, interact icon and hard-range CVars go back to the player's values once. All six are still restored at logout. It now re-applies its values about a second after another addon changes them, at most three times a minute.
+  - EUI Fishing Key's 30-yard `SoftTargetInteractRange`: with the bobber among Lueur's glow categories (default), Lueur holds 60 yards while a line is out, so Fishing Key still reaches the bobber; between casts Lueur puts 15 back.
+  - New `npcPause` (on): when the soft target picks a friendly NPC, the interact key goes back to the player's own setting for 3-10 seconds. Turning soft-target interact off in the game options switches Lueur off.
+  - The game's display is now hidden only on the object Lueur glows (exclusive mode and its saved key are gone, schema 11 to 12). Three key bindings in `Bindings.xml`, none bound by default. `nodeSwitch` stays off; the new `nodeSwitchRest` only blocks switching in rest areas. No sends, no login windows; the menu grows to 698 px tall, which fits 1080p.
+- Guard: no rule added or changed, OverlapSettingsGuard stays 0.36.0 with 77 rules. Every MapUtils and Lueur source pin in the guard tests still matches.
+- Local patches: all 31 reapply; the MapUtils `mapframe.lua` fader anchor is unchanged.
+- Line endings: every replaced file keeps HEAD's line endings.
+- Backup: `WoW Addon Backups/_forever_/daily-20261205-130010` (taken by the day's automatic run).
+- Verification:
+  - 3,116 Lua files under AddOns compile under Lua 5.1.
+  - 125 guard tests pass.
+  - 110 pytest tests and the patch check (31 patches) pass.
+  - The adoption, price feed (19), sync (119), helper (3) and watcher (40) tests pass.
+  - Nothing was run in game or checked at the three supported resolutions.
+
 ## 2026-12-04 - Skinner's Auctionator skin error fixed (local patch)
 
 - Error (BugGrabber, 12 times in the first login after the autoscan change): `Skinner/AddonSkins/Auctionator.lua:528: attempt to index field 'BugReportLink' (a nil value)`, raised when Auctionator's Info tab is shown. Auctionator 358's Info tab has only the contribute and Discord links. The error also skipped the rest of the skin, including its one-time unhook, so it repeated at every visit to the tab.
