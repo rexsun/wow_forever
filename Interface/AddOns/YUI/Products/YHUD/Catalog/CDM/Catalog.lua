@@ -39,7 +39,8 @@ local function RestoreSavedOfficialOverrides(profile, specKey, options)
         and profile.officialOverridesBySpec or nil
     local overrides = type(allOverrides) == "table" and allOverrides[specKey]
         or nil
-    if type(overrides) ~= "table" or next(overrides) == nil then
+    if (type(overrides) ~= "table" or next(overrides) == nil)
+        and not (YHUD.HasNativeOrderDrift and YHUD:HasNativeOrderDrift(profile, specKey)) then
         return profile, { changed = false }
     end
 

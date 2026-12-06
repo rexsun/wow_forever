@@ -1049,6 +1049,47 @@ local function BuildMonitorOverride(profile, monitor, entry)
     return next(result) and result or nil
 end
 
+-- Local patch of this pack: Blizzard's Cooldown Manager order wins for its own icons.
+local function SortOfficialMembersByNative(content, members)
+    local entries = type(content) == "table" and content.entries or {}
+    local monitors = type(content) == "table" and content.monitors or {}
+    local slotsByCategory, rowsByCategory = {}, {}
+    for index = 1, #members do
+        local monitor = monitors[members[index]]
+        local entry = type(monitor) == "table" and entries[monitor.entryKey] or nil
+        local category = IsOfficialEntry(entry) and entry.officialCategory or nil
+        if category then
+            local slots = slotsByCategory[category]
+            if not slots then
+                slots = {}
+                slotsByCategory[category] = slots
+                rowsByCategory[category] = {}
+            end
+            slots[#slots + 1] = index
+            local rows = rowsByCategory[category]
+            rows[#rows + 1] = {
+                id = members[index],
+                order = tonumber(entry.order) or math.huge,
+                index = index,
+            }
+        end
+    end
+    local sorted, changed = {}, false
+    for index = 1, #members do sorted[index] = members[index] end
+    for category, rows in pairs(rowsByCategory) do
+        table.sort(rows, function(left, right)
+            if left.order ~= right.order then return left.order < right.order end
+            return left.index < right.index
+        end)
+        local slots = slotsByCategory[category]
+        for index = 1, #rows do
+            if sorted[slots[index]] ~= rows[index].id then changed = true end
+            sorted[slots[index]] = rows[index].id
+        end
+    end
+    return sorted, changed
+end
+
 local function BuildSpecOverrides(profile, content, previous)
     if type(content) ~= "table" then return nil end
     local result = {}
@@ -1133,8 +1174,10 @@ local function BuildSpecOverrides(profile, content, previous)
     local groups = {}
     for groupId in pairs(groupItems) do
         local actual = {}
-        local members = content.groupMembers
-            and content.groupMembers[groupId] or {}
+        local members = SortOfficialMembersByNative(
+            content,
+            content.groupMembers and content.groupMembers[groupId] or {}
+        )
         for index = 1, #members do
             local monitorId = members[index]
             local entryKey = officialByMonitor[monitorId]
@@ -1444,7 +1487,7 @@ local function PromoteLegacyPresetIndexes(profile, specKey, content, overrides)
     return changed
 end
 
-local function ApplySpecOverrides(profile, specKey, options)
+local function ApplySpecOverridesUpstream(profile, specKey, options)
     options = type(options) == "table" and options or {}
     local skipPlacementEntryKeys = type(options.skipPlacementEntryKeys) == "table"
         and options.skipPlacementEntryKeys or nil
@@ -1585,6 +1628,42 @@ local function ApplySpecOverrides(profile, specKey, options)
         end
     end
     return profile
+end
+
+-- Local patch of this pack: saved overrides from before the patch, and a sync that keeps
+-- retained icons in place, must not hold Blizzard's icons in an older order.
+local function ApplySpecOverrides(target, specKey, options)
+    target = ApplySpecOverridesUpstream(target, specKey, options)
+    local content = type(target) == "table" and target.contentBySpec
+        and target.contentBySpec[specKey]
+    if type(content) ~= "table" or type(content.groupMembers) ~= "table" then
+        return target
+    end
+    for groupId, members in pairs(content.groupMembers) do
+        local sorted, changed = SortOfficialMembersByNative(content, members)
+        if changed then
+            content.groupMembers[groupId] = sorted
+            for index = 1, #sorted do
+                local monitor = content.monitors[sorted[index]]
+                if monitor then monitor.order = index end
+            end
+        end
+    end
+    return target
+end
+
+function YHUD:HasNativeOrderDrift(profile, specKey)
+    local root = self:GetCanonicalProfile(profile)
+    local content = type(root) == "table" and root.contentBySpec
+        and root.contentBySpec[specKey]
+    if type(content) ~= "table" or type(content.groupMembers) ~= "table" then
+        return false
+    end
+    for _, members in pairs(content.groupMembers) do
+        local _, changed = SortOfficialMembersByNative(content, members)
+        if changed then return true end
+    end
+    return false
 end
 
 local function CollectCompactedPresetOrderSpecs(profile)

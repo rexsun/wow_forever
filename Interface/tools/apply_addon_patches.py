@@ -55,6 +55,92 @@ end
 
 """
 
+# YHUD stores a group's icon order as a per-spec override whenever it differs from Blizzard's
+# Cooldown Manager, and reapplies it after every sync, so a reorder in Blizzard's settings never
+# reached the HUD. Blizzard icons of one category keep the slots they hold in a group (other
+# icons stay put) and are re-sorted into Blizzard's order there, both when the order is saved
+# and whenever it is restored.
+YHUD_NATIVE_ORDER_HELPER = """-- Local patch of this pack: Blizzard's Cooldown Manager order wins for its own icons.
+local function SortOfficialMembersByNative(content, members)
+    local entries = type(content) == "table" and content.entries or {}
+    local monitors = type(content) == "table" and content.monitors or {}
+    local slotsByCategory, rowsByCategory = {}, {}
+    for index = 1, #members do
+        local monitor = monitors[members[index]]
+        local entry = type(monitor) == "table" and entries[monitor.entryKey] or nil
+        local category = IsOfficialEntry(entry) and entry.officialCategory or nil
+        if category then
+            local slots = slotsByCategory[category]
+            if not slots then
+                slots = {}
+                slotsByCategory[category] = slots
+                rowsByCategory[category] = {}
+            end
+            slots[#slots + 1] = index
+            local rows = rowsByCategory[category]
+            rows[#rows + 1] = {
+                id = members[index],
+                order = tonumber(entry.order) or math.huge,
+                index = index,
+            }
+        end
+    end
+    local sorted, changed = {}, false
+    for index = 1, #members do sorted[index] = members[index] end
+    for category, rows in pairs(rowsByCategory) do
+        table.sort(rows, function(left, right)
+            if left.order ~= right.order then return left.order < right.order end
+            return left.index < right.index
+        end)
+        local slots = slotsByCategory[category]
+        for index = 1, #rows do
+            if sorted[slots[index]] ~= rows[index].id then changed = true end
+            sorted[slots[index]] = rows[index].id
+        end
+    end
+    return sorted, changed
+end
+
+"""
+
+YHUD_NATIVE_ORDER_WRAPPER = """-- Local patch of this pack: saved overrides from before the patch, and a sync that keeps
+-- retained icons in place, must not hold Blizzard's icons in an older order.
+local function ApplySpecOverrides(target, specKey, options)
+    target = ApplySpecOverridesUpstream(target, specKey, options)
+    local content = type(target) == "table" and target.contentBySpec
+        and target.contentBySpec[specKey]
+    if type(content) ~= "table" or type(content.groupMembers) ~= "table" then
+        return target
+    end
+    for groupId, members in pairs(content.groupMembers) do
+        local sorted, changed = SortOfficialMembersByNative(content, members)
+        if changed then
+            content.groupMembers[groupId] = sorted
+            for index = 1, #sorted do
+                local monitor = content.monitors[sorted[index]]
+                if monitor then monitor.order = index end
+            end
+        end
+    end
+    return target
+end
+
+function YHUD:HasNativeOrderDrift(profile, specKey)
+    local root = self:GetCanonicalProfile(profile)
+    local content = type(root) == "table" and root.contentBySpec
+        and root.contentBySpec[specKey]
+    if type(content) ~= "table" or type(content.groupMembers) ~= "table" then
+        return false
+    end
+    for _, members in pairs(content.groupMembers) do
+        local _, changed = SortOfficialMembersByNative(content, members)
+        if changed then return true end
+    end
+    return false
+end
+
+"""
+
 
 @dataclass(frozen=True)
 class Patch:
@@ -249,6 +335,42 @@ PATCHES = (
         "GearInsight_Forever_Bis/BisPage.lua",
         "    local c = cc or self.cell\n",
         '    local c = type(cc) == "table" and cc or self.cell\n',
+    ),
+    Patch(
+        "YUI/Products/YHUD/Settings/ConfigSets.lua",
+        "local function BuildSpecOverrides(profile, content, previous)\n",
+        YHUD_NATIVE_ORDER_HELPER + "local function BuildSpecOverrides(profile, content, previous)\n",
+    ),
+    Patch(
+        "YUI/Products/YHUD/Settings/ConfigSets.lua",
+        "        local members = content.groupMembers\n"
+        "            and content.groupMembers[groupId] or {}\n"
+        "        for index = 1, #members do\n",
+        "        local members = SortOfficialMembersByNative(\n"
+        "            content,\n"
+        "            content.groupMembers and content.groupMembers[groupId] or {}\n"
+        "        )\n"
+        "        for index = 1, #members do\n",
+    ),
+    Patch(
+        "YUI/Products/YHUD/Settings/ConfigSets.lua",
+        "local function ApplySpecOverrides(profile, specKey, options)\n",
+        "local function ApplySpecOverridesUpstream(profile, specKey, options)\n",
+    ),
+    Patch(
+        "YUI/Products/YHUD/Settings/ConfigSets.lua",
+        "local function CollectCompactedPresetOrderSpecs(profile)\n",
+        YHUD_NATIVE_ORDER_WRAPPER + "local function CollectCompactedPresetOrderSpecs(profile)\n",
+    ),
+    # Upstream skips the restore when the spec has no saved override at all, which would leave
+    # Blizzard's icons in their previous order until a reload.
+    Patch(
+        "YUI/Products/YHUD/Catalog/CDM/Catalog.lua",
+        '    if type(overrides) ~= "table" or next(overrides) == nil then\n'
+        "        return profile, { changed = false }\n",
+        '    if (type(overrides) ~= "table" or next(overrides) == nil)\n'
+        "        and not (YHUD.HasNativeOrderDrift and YHUD:HasNativeOrderDrift(profile, specKey)) then\n"
+        "        return profile, { changed = false }\n",
     ),
     Patch(
         "YouDontNeedThis/YouDontNeedThis.toc",

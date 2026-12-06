@@ -7,7 +7,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from apply_addon_patches import ADDONS, PATCHES, apply_patches
+from apply_addon_patches import (
+    ADDONS,
+    PATCHES,
+    YHUD_NATIVE_ORDER_HELPER,
+    YHUD_NATIVE_ORDER_WRAPPER,
+    apply_patches,
+)
 
 FISHING = "EllesmereUIForeverEssentials/EllesmereUIForeverEssentials_Fishing.lua"
 FISHING_SFX = "    Sound_SFXVolume = SOUND_CVARS.Sound_SFXVolume,"
@@ -207,6 +213,76 @@ class ApplyAddonPatchesTests(unittest.TestCase):
         )
         lua.execute("ns.unneeded = { [6] = true }; for _, hook in ipairs(ns.refreshHooks) do hook(true) end")
         self.assertEqual([marks[bag], marks[other]], [False, True])
+
+    def _lua(self):
+        try:
+            from lupa import LuaRuntime
+        except ImportError:
+            self.skipTest("needs lupa: uv run --with lupa")
+        return LuaRuntime()
+
+    def test_yhud_blizzard_icons_follow_native_order_in_their_own_slots(self) -> None:
+        lua = self._lua()
+        prelude = (
+            "YHUD = { GetCanonicalProfile = function(_, profile) return profile end }\n"
+            'local function IsOfficialEntry(entry) return type(entry) == "table" and entry.origin == "official-cdm" end\n'
+        )
+        upstream_stub = "local function ApplySpecOverridesUpstream(profile) return profile end\n"
+        sort, apply = lua.execute(
+            prelude + YHUD_NATIVE_ORDER_HELPER + upstream_stub + YHUD_NATIVE_ORDER_WRAPPER
+            + "return SortOfficialMembersByNative, ApplySpecOverrides"
+        )
+        lua.execute(
+            """
+            local function official(category, order)
+              return { origin = "official-cdm", officialCategory = category, order = order }
+            end
+            content = {
+              entries = {
+                e1 = official("essential", 1), e2 = official("essential", 2), e3 = official("essential", 3),
+                b1 = official("trackedBuff", 1), b2 = official("trackedBuff", 2),
+                n1 = official("essential", nil), n2 = official("essential", nil),
+                c = { origin = "custom" },
+              },
+              monitors = {},
+              groupMembers = { main = { "m:e3", "m:c", "m:e1", "m:b2", "m:e2", "m:b1" } },
+            }
+            for _, key in ipairs({ "e1", "e2", "e3", "b1", "b2", "n1", "n2", "c" }) do
+              content.monitors["m:" .. key] = { entryKey = key }
+            end
+            profile = { contentBySpec = { ["MAGE:1"] = content } }
+            """
+        )
+        g = lua.globals()
+        original = g.content.groupMembers.main
+        sorted_members, changed = sort(g.content, original)
+        self.assertTrue(changed)
+        self.assertEqual(list(sorted_members.values()), ["m:e1", "m:c", "m:e2", "m:b1", "m:e3", "m:b2"])
+        self.assertEqual(original[1], "m:e3", "the caller's list must not change")
+
+        unchanged, changed = sort(g.content, sorted_members)
+        self.assertFalse(changed)
+        self.assertEqual(list(unchanged.values()), list(sorted_members.values()))
+
+        unordered = lua.table_from(["m:n2", "m:e2", "m:n1", "m:e1"])
+        result, _ = sort(g.content, unordered)
+        self.assertEqual(list(result.values()), ["m:e1", "m:e2", "m:n2", "m:n1"])
+
+        self.assertTrue(g.YHUD.HasNativeOrderDrift(g.YHUD, g.profile, "MAGE:1"))
+        apply(g.profile, "MAGE:1")
+        self.assertEqual(
+            list(g.content.groupMembers.main.values()), ["m:e1", "m:c", "m:e2", "m:b1", "m:e3", "m:b2"]
+        )
+        self.assertEqual(g.content.monitors["m:e3"].order, 5)
+        self.assertEqual(g.content.monitors["m:c"].order, 2)
+        self.assertFalse(g.YHUD.HasNativeOrderDrift(g.YHUD, g.profile, "MAGE:1"))
+        self.assertFalse(g.YHUD.HasNativeOrderDrift(g.YHUD, g.profile, "MAGE:2"))
+
+    def test_installed_yhud_patched_files_parse(self) -> None:
+        lua = self._lua()
+        parse_error = lua.eval('function(source, name) local _, error = load(source, name); return error or "" end')
+        for relative in ("YUI/Products/YHUD/Settings/ConfigSets.lua", "YUI/Products/YHUD/Catalog/CDM/Catalog.lua"):
+            self.assertEqual(parse_error((ADDONS / relative).read_text(encoding="utf-8"), relative), "", relative)
 
     def test_installed_pack_is_patched(self) -> None:
         self.assertEqual(apply_patches(ADDONS, check=True), [])

@@ -8,6 +8,7 @@ Quarterly logs:
 
 ## 2026 Q4
 
+- 2026-12-06 · **YUI local patch**: [YUI's HUD follows Blizzard's cooldown order](AddOns/updates-2026-Q4.md#2026-12-06---yuis-hud-follows-blizzards-cooldown-order-local-patch)
 - 2026-12-05 · **Sync source fallback**: [Sync falls back to a second alias-map source](AddOns/updates-2026-Q4.md#2026-12-05---sync-falls-back-to-a-second-alias-map-source)
 - 2026-12-05 · **MapUtils 1.10.6, Lueur 2.2.0**: [Update MapUtils and Lueur](AddOns/updates-2026-Q4.md#2026-12-05---update-maputils-and-lueur)
 - 2026-12-04 · **Skinner local patch**: [Skinner's Auctionator skin error fixed](AddOns/updates-2026-Q4.md#2026-12-04---skinners-auctionator-skin-error-fixed-local-patch)
