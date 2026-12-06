@@ -108,6 +108,15 @@ The always-on host needs an OpenSSH server and `sh`, `base64`, `grep` and `sed`;
 
    That line goes in `%ProgramData%\ssh\administrators_authorized_keys` for an administrator account, otherwise in `~\.ssh\authorized_keys`. Such a source serves only the map, so the price feed still comes from the always-on host. When it is unreachable, the price feed is skipped.
 
+   An always-on host can also join the synced machine's network over Wi-Fi as a second link, keeping its wired link as the default route. Use its Wi-Fi address in the list, such as `-EnvSource user@192.168.68.83,user@main-host`: its `.local` name does not resolve from that network. Some mesh routers do not pass broadcasts to a Wi-Fi client, and the TP-Link network here is one. Other machines then cannot look up the host's hardware address (ARP), so ping and port 22 fail, although the host itself can reach them. Pin the address once in an elevated PowerShell on the synced machine; the entry survives restarts:
+
+   ```powershell
+   $if = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -like '192.168.68.*').InterfaceIndex
+   New-NetNeighbor -InterfaceIndex $if -IPAddress 192.168.68.83 -LinkLayerAddress 'd0-11-e5-39-fe-5b' -State Permanent
+   ```
+
+   Use the host's Wi-Fi hardware address (`ifconfig en1 | grep ether` on a Mac), and turn off its private Wi-Fi address for that network so the address stays fixed. The pin works only while the host keeps the same IP address on that network, so reserve that address for it in the router's DHCP settings. If the address changes, the log shows `<source> does not answer on port 22`. Map fetches then fall through to the next source and the price feed is skipped. To recover, find the host's new address (`ipconfig getifaddr en1` on a Mac). Replace the pinned entry (`Remove-NetNeighbor -IPAddress <old>`, then the command above), and change the address in the list (`-Mode Install -EnvSource ...`).
+
 Each fetch first checks that port 22 answers within 5 seconds, and `ssh` is stopped after 60 seconds, so an unreachable host costs the sync a few seconds. The check tries every address the host name resolves to at once, since an mDNS name also lists adapters this machine cannot reach, and `ssh` then connects to the address that answered. The fetched map replaces the local one only when it keeps every alias the local copy has, because the main machine only ever adds aliases. The replaced copy is saved as `env-<timestamp>.bak` in the private state directory, and the two newest are kept. A refused map, an unreachable source or a missing key is logged as `Interface\.env not refreshed`. The restore then runs with the local copy, and if that fails, the next sign-in tries again. The first connection records the source's host key. `-EnvSource off` turns fetching off.
 
 ## Maintenance

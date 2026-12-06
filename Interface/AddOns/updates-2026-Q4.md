@@ -6,7 +6,8 @@ This log records changes made from October to December 2026 in `World of Warcraf
 
 - Synced machines on the TP-Link network (192.168.68.0/22) cannot reach the always-on host on the NetGear network (192.168.1.0/24): both routers sit behind the ISP gateway, so neither LAN routes to the other. Since the source moved to that host on 2026-12-04, every sign-in sync on such a machine logged "does not answer on port 22", kept a stale `Interface\.env` and failed the settings restore with "Snapshot alias is missing or invalid".
 - `sync_from_github.ps1`: `-EnvSource` takes a comma-separated list tried in order until one sends a valid map or price feed, so a main machine on both networks can follow the always-on host. When every source fails, the log names each one's reason.
-- Docs: `auto-update.md` covers the list and the main machine's forced command.
+- Price feed on the TP-Link network: the always-on host also has a TP-Link Wi-Fi address (192.168.68.83), but the TP-Link mesh does not pass ARP broadcasts to that Wi-Fi client. Other machines on that network could not reach the host until it contacted them first. A permanent ARP entry on the synced machine fixes this. With the host's Wi-Fi address first in its `-EnvSource` list, REX-ASUS installed the 2026-12-05 23:04 UTC feed.
+- Docs: `auto-update.md` covers the list, the main machine's forced command and the ARP entry, including how to recover when the host's address changes.
 - Verification: sync tests (123) pass.
 
 ## 2026-12-05 - Update MapUtils and Lueur
