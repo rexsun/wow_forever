@@ -47,7 +47,15 @@ EXCLUDED_PATHS = {
     # savedCVars is Lueur's backup of this machine's own CVars, returned when it is disabled.
     'Lueur.lua': frozenset(('LueurDB', key) for key in ('questObjects', 'containers', 'savedCVars', 'cvarsReturned')),
     'WaypointUI.lua': frozenset({('WaypointDB_Global', 'lastLoadedVersion')}),
+    # Groupmates' keystones and the times install reminders were dismissed on this machine.
+    'DBM-Core.lua': frozenset({('DBM_Keystones',), ('DBM_AnnoyingPopupDisables',)}),
 }
+# DBM writes these into each profile of DBM_AllSavedOptions: its last-run revision and the
+# sound and break-timer state it restores after a fight or a crash.
+DBM_PROFILE_RUNTIME = frozenset({
+    'CoreSavedRevision', 'musicPlaying', 'RestoreSettingSFX', 'RestoreSettingAmbiance',
+    'RestoreSettingMusic', 'RestoreSettingCustomMusic', 'RestoreSettingBreakTimer', 'RestoreBrewSoundVolume',
+})
 APPROVED_CVARS = frozenset({
     "gxWindowedResolution", "gxMaximize", "gxWindow", "useUiScale", "uiScale",
     "cameraDistanceMaxZoomFactor", "nameplateMaxDistance", "targetNearestDistanceRadius",
@@ -482,6 +490,8 @@ def settings_path_allowed(filename, path):
         return len(path) == 2 and path[1] not in MAPUTILS_EXCLUDED
     elif filename == 'EllesmereUI.lua' and len(path) == 2:
         return path[1] not in {'lastSpecByChar', 'lastLoginVersion', 'patchDotPending', 'restoreOnUninstall'}
+    elif filename == 'DBM-Core.lua' and len(path) == 3 and path[0] == 'DBM_AllSavedOptions':
+        return path[2] not in DBM_PROFILE_RUNTIME
     return True
 
 

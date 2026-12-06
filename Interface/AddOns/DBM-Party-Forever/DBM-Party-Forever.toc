@@ -1,0 +1,112 @@
+## Interface: 16001
+## ExcludeLoadGameType: standard, classic
+## Category: DBM
+## Title:|cffffe00a<|r|cffff7d0aDBM Mod|r|cffffe00a>|r |cffc030c0Dungeons (Forever)|r
+## Title-deDE:|cffffe00a<|r|cffff7d0aDBM Mod|r|cffffe00a>|r |cffc030c0Dungeons (Forever)|r
+## Title-esES:|cffffe00a<|r|cffff7d0aDBM Mod|r|cffffe00a>|r |cffc030c0Mazmorras (Forever)|r
+## Title-esMX:|cffffe00a<|r|cffff7d0aDBM Mod|r|cffffe00a>|r |cffc030c0Calabozos (Forever)|r
+## Title-frFR:|cffffe00a<|r|cffff7d0aDBM Mod|r|cffffe00a>|r |cffc030c0Donjons (Forever)|r
+## Title-itIT:|cffffe00a<|r|cffff7d0aDBM Mod|r|cffffe00a>|r |cffc030c0Spedizione (Forever)|r
+## Title-koKR:|cffffe00a<|r|cffff7d0aDBM Mod|r|cffffe00a>|r |cffc030c0던전 (포에버)|r
+## Title-ptBR:|cffffe00a<|r|cffff7d0aDBM Mod|r|cffffe00a>|r |cffc030c0Masmorras (Forever)|r
+## Title-ruRU:|cffffe00a<|r|cffff7d0aDBM Мод|r|cffffe00a>|r |cffc030c0Подземелья (Forever)|r
+## Title-zhCN:|cffffe00a<|r|cffff7d0aDBM Mod|r|cffffe00a>|r |cffc030c0地下城 (无限)|r
+## Title-zhTW:|cffffe00a<|r|cffff7d0aDBM Mod|r|cffffe00a>|r |cffc030c0地下城 (永恆)|r
+## Author: MysticalOS
+## LoadOnDemand: 1
+## RequiredDeps: DBM-Core
+## SavedVariables: DBMPartyForever_AllSavedVars
+## SavedVariablesPerCharacter: DBMPartyForever_SavedStats
+## IconTexture: Interface\AddOns\DBM-Core\textures\dbm_airhorn
+## X-DBM-Mod: 1
+## X-DBM-Mod-Type: PARTY
+## X-DBM-Mod-Category: Forever
+## X-DBM-StatTypes: normal
+## X-DBM-Mod-SubCategoriesID: 3065,2999,2998,2959,2970,3039,2994,2974,3001
+## X-DBM-Mod-Name: Dungeons (Forever)
+## X-DBM-Mod-Name-deDE: Dungeons (Forever)
+## X-DBM-Mod-Name-esES: Mazmorras (Forever)
+## X-DBM-Mod-Name-esMX: Calabozos (Forever)
+## X-DBM-Mod-Name-frFR: Donjons (Forever)
+## X-DBM-Mod-Name-itIT: Spedizione (Forever)
+## X-DBM-Mod-Name-koKR: 던전 (포에버)
+## X-DBM-Mod-Name-ptBR: Masmorras (Forever)
+## X-DBM-Mod-Name-ruRU: Подземелья (Forever)
+## X-DBM-Mod-Name-zhCN: 地下城 (无限)
+## X-DBM-Mod-Name-zhTW: 地下城 (永恆)
+## X-DBM-Mod-Sort: 1102
+## X-DBM-Mod-MapID: 3065,2999,2998,2959,2970,3039,2994,2974,3001
+## X-DBM-Mod-MinCoreRevision: 20260522000000
+## X-DBM-Mod-MinExpansion: 0
+## X-Curse-Project-ID: 314994
+## X-Wago-ID: xZKxZENk
+## Version: r273
+
+localization.en.lua
+localization.de.lua [AllowLoadTextLocale deDE]
+localization.es.lua [AllowLoadTextLocale esES]
+localization.mx.lua [AllowLoadTextLocale esMX]
+localization.br.lua [AllowLoadTextLocale ptBR]
+localization.fr.lua [AllowLoadTextLocale frFR]
+localization.ru.lua [AllowLoadTextLocale ruRU]
+localization.kr.lua [AllowLoadTextLocale koKR]
+localization.tw.lua [AllowLoadTextLocale zhTW]
+localization.cn.lua [AllowLoadTextLocale zhCN]
+HallofThanes\FaldrimAnvilmar.lua
+HallofThanes\Infurnus.lua
+HallofThanes\Plunder.lua
+HallofThanes\DurgenDirgehammer.lua
+RuinsofLordaeron\Witherfang.lua
+RuinsofLordaeron\TheAbandoned.lua
+RuinsofLordaeron\TheButcher.lua
+RuinsofLordaeron\Rathmael.lua
+RuinsofLordaeron\LordaeronCaptain.lua
+RuinsofLordaeron\ViktortheVile.lua
+RuinsofLordaeron\Bjork.lua
+ExcavationSite\Saltspine.lua
+ExcavationSite\Shadetooth.lua
+ExcavationSite\HighlandHorror.lua
+ExcavationSite\RelicGuardian.lua
+CityofDalaran\ArcaneAnomaly.lua
+CityofDalaran\FelAncient.lua
+CityofDalaran\ManaDevourer.lua
+CityofDalaran\ManaElemental.lua
+CityofDalaran\UnstableSentinel.lua
+CityofDalaran\ShadeoftheArchmage.lua
+CityofDalaran\LyntheIgnored.lua
+CityofDalaran\AtrexistheGraveKnight.lua
+CityofDalaran\ManaWraith.lua
+TheDrownedCity\ZulAlai.lua
+TheDrownedCity\VarTaka.lua
+TheDrownedCity\CaptainDreadrise.lua
+TheDrownedCity\DeathlessGuardians.lua
+TheDrownedCity\PrimevalElemental.lua
+TheDrownedCity\MinloththeSerpent.lua
+KroldokStronghold\SlavecrusherGrox.lua
+KroldokStronghold\TwilightCommanderZarmok.lua
+KroldokStronghold\HandlerAshka.lua
+KroldokStronghold\Nargurk.lua
+KroldokStronghold\OverseerMugg.lua
+AlcazPrison\OverseerWrex.lua
+AlcazPrison\TidemistressCazass.lua
+AlcazPrison\KaterinatheCleaner.lua
+AlcazPrison\TheQuestioner.lua
+AlcazPrison\Blazeroar.lua
+BlackmawHold\Withermaw.lua
+BlackmawHold\ImpaantheImprisoner.lua
+BlackmawHold\ElderShamanBloodmane.lua
+BlackmawHold\BonesnouttheUnbroken.lua
+BlackmawHold\VarroxBleakhoof.lua
+BlackmawHold\BlackmawBehemoth.lua
+BlackmawHold\UnboundSpirit.lua
+TheShapersTerrace\Titanosaur.lua
+TheShapersTerrace\RavasaurHunters.lua
+TheShapersTerrace\Thunderhoof.lua
+TheShapersTerrace\Venomridge.lua
+TheShapersTerrace\DirehornMatriarch.lua
+TheShapersTerrace\Cinder.lua
+TheShapersTerrace\KingOp.lua
+TheShapersTerrace\Snowtalon.lua
+TheShapersTerrace\Bolt.lua
+TheShapersTerrace\Vitrix.lua
+TheShapersTerrace\Nanaya.lua

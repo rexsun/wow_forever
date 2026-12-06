@@ -316,6 +316,17 @@ def run_quiet():
         assert(EllesmereUIDB.release10IntroShown==true and EllesmereUI._setupWizardDue==nil)
     ''')
     print('PASS EllesmereUI 10.0 setup wizard and release announcement are skipped at load and at login')
+    lua = quiet_world(before='''
+        now = 100; function GetTime() return now end
+        popups = 0; DBM = {ShowAnnoyingPopup=function(self, info) assert(self == DBM) popups = popups + 1 end}
+    ''')
+    lua.execute('''
+        onLogin(); DBM:ShowAnnoyingPopup({}); assert(popups == 0)
+        now = 140; onLogin(nil, 'LOADING_SCREEN_DISABLED'); now = 145; DBM:ShowAnnoyingPopup({}); assert(popups == 0)
+        now = 150; DBM:ShowAnnoyingPopup({}); assert(popups == 1)
+        onLogin(nil, 'LOADING_SCREEN_DISABLED'); onLogin(); now = 151; DBM:ShowAnnoyingPopup({}); assert(popups == 2)
+    ''')
+    print('PASS DBM install reminder is held until 10 seconds after the login loading screen, then shows on zone-in')
     lua = quiet_world(loaded=(), addons=False)
     lua.execute("onLogin(); assert(cvars.showTutorials=='0')")
     print('PASS missing add-ons are skipped without errors')

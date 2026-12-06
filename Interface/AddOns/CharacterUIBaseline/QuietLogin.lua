@@ -106,6 +106,24 @@ local function QuietMapUtils()
   db.WHATSNEW.enabled = false
 end
 
+-- DBM's "install this module" window opens 1 and 5 seconds after a loading screen in a raid or
+-- hard dungeon whose DBM package is absent, so a login or reload inside one would open it.
+-- It is held until 10 seconds after the login loading screen ends; zoning in later still shows it.
+local DBM_HOLD_SECONDS = 10
+local dbmHeldUntil = math.huge
+local dbmWrapped = false
+
+local function QuietDBM()
+  local dbm = _G.DBM
+  if dbmWrapped or type(dbm) ~= "table" or type(dbm.ShowAnnoyingPopup) ~= "function" then return end
+  dbmWrapped = true
+  local show = dbm.ShowAnnoyingPopup
+  dbm.ShowAnnoyingPopup = function(...)
+    if GetTime() < dbmHeldUntil then return end
+    return show(...)
+  end
+end
+
 -- Blizzard help tips are remembered per character (closedInfoFrames) and per account.
 local function QuietBlizzard()
   local cvar = C_CVar
@@ -119,7 +137,7 @@ local function QuietBlizzard()
   if type(cvar.GetCVar) == "function" and cvar.GetCVar("showTutorials") == "1" then cvar.SetCVar("showTutorials", "0") end
 end
 
-local steps = { QuietYUI, QuietEllesmereUI, QuietGearInsight, QuietDetails, QuietGatherLite, QuietMapUtils, QuietBlizzard }
+local steps = { QuietYUI, QuietEllesmereUI, QuietGearInsight, QuietDetails, QuietGatherLite, QuietMapUtils, QuietDBM, QuietBlizzard }
 
 function baseline.QuietLogin()
   for _, step in ipairs(steps) do pcall(step) end
@@ -129,4 +147,11 @@ baseline.QuietLogin()
 local events = CreateFrame("Frame")
 -- The realm name, which GearInsight's per-character key needs, is complete only from login.
 events:RegisterEvent("PLAYER_LOGIN")
-events:SetScript("OnEvent", function() baseline.QuietLogin() end)
+events:RegisterEvent("LOADING_SCREEN_DISABLED")
+events:SetScript("OnEvent", function(_, event)
+  if event == "LOADING_SCREEN_DISABLED" then
+    if dbmHeldUntil == math.huge then dbmHeldUntil = GetTime() + DBM_HOLD_SECONDS end
+    return
+  end
+  baseline.QuietLogin()
+end)

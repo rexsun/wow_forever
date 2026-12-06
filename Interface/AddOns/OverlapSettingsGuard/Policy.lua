@@ -112,6 +112,11 @@ OSG.policy = {
     label = "YUI Bags: Quest item cleanup, red borders and quest-use tooltip lines", when = { "YUI", "YouDontNeedThis" },
     reason = "You Don't Need This owns marking finished quest items in YUI Bags and naming their quests in item tooltips.",
   },
+  {
+    id = "dbm.autorespond", adapter = "DBM", key = "AutoRespond",
+    label = "DBM: Automatic whisper replies during boss fights and kill/wipe stats", when = { "DBM-Core", "YUI" },
+    reason = "YUI owns chat; DBM must not whisper on its own. On by default, DBM answers every whisper from a friend, guildmate or groupmate during a boss fight with the boss, its health and how many are alive, and answers \"status\" whispers the same way.",
+  },
 }
 
 -- These follow the guard's chat, group and class-tools owner, YUI. Early, because GearInsight reads

@@ -18,7 +18,7 @@ SPEC.loader.exec_module(MODULE)
 INSTALLED = (
     "YUI", "EllesmereUI", "EllesmereUINameplates", "EllesmereUIRaidFrames", "EllesmereUIUnitFrames",
     "GearInsight_Forever", "MapUtils", "Auctionator", "Details", "GatherLite", "Lueur",
-    "WaypointUI", "Skinner", "!BugGrabber", "CharacterUIBaseline", "AuctionPriceFeed",
+    "WaypointUI", "Skinner", "!BugGrabber", "CharacterUIBaseline", "AuctionPriceFeed", "DBM-Core",
 )
 
 
@@ -606,6 +606,17 @@ class SettingsTests(unittest.TestCase):
         MODULE.restore_settings(self.game, self.state)
         actual = MODULE.parse_lua(gear.read_text())
         self.assertEqual(actual, {'GearInsightForeverDB': {'keysHud': False, 'chars': {'Hero': {'level': 26}}, 'qm': {'autoPlates': False, 'declined': {'New': True}}, 'futureRecords': {'Hero': 900}}})
+
+    def test_dbm_runtime_state_excluded_but_profile_options_kept(self):
+        (self.saved / 'DBM-Core.lua').write_text('DBM_AllSavedOptions={Default={AutoRespond=false,CountdownVoice="Hao",CoreSavedRevision=20261127,RestoreSettingBreakTimer="300/1795894779",musicPlaying=true}}\nDBM_MinimapIcon={hide=true}\nDBM_Keystones={keys={["Groupmate-Realm"]={level=5}}}\nDBM_AnnoyingPopupDisables={Vanilla=1795894780}\n')
+        self.export()
+        snapshot = next(self.output.rglob('DBM-Core.json'))
+        aliases = MODULE.load_aliases(self.game)
+        reverse = {k: {v: a for a, v in aliases[k].items()} for k in ('strings', 'numbers')}
+        actual = MODULE.restore_decode(json.loads(snapshot.read_bytes()), reverse)
+        self.assertEqual(actual, {'DBM_AllSavedOptions': {'Default': {'AutoRespond': False, 'CountdownVoice': 'Hao'}}, 'DBM_MinimapIcon': {'hide': True}})
+        for secret in ('Groupmate-Realm', '1795894779', '1795894780', '20261127'):
+            self.assertNotIn(secret, MODULE.readable_snapshot(self.output, self.state))
 
     def test_maputils_exports_top_level_preferences_only(self):
         (self.saved / 'MapUtils.lua').write_text('MAUTTAB={INSTANCEPLAYERPOS=true,MAPSTYLE="MIXED",WORLDMAPPINS_ENABLED=false,minimapPos=0,flightKnowledgeVersion=4,WINDOWHEIGHT=683,TRANSPORTSYNC={forever={{s="Friend Name",b="71139"}}},flightKnowledge={["Player-1-0001"]={[58]=true}},SHAREDSETTINGS={INSTANCEPLAYERPOS=1795894779},WHATSNEW={enabled=false},FutureTable={secret="Hidden#1"}}')

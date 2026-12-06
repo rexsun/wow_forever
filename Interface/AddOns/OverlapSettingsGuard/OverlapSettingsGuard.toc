@@ -2,8 +2,8 @@
 ## Title: OverlapSettingsGuard
 ## Notes: Keeps settings that overlap another installed add-on switched off, and explains why when one is switched on. Type /osg.
 ## Author: Rex Sun
-## Version: 0.36.1
-## OptionalDeps: GearInsight_Forever, YUI, EllesmereUI, EllesmereUIUnitFrames, EllesmereUIRaidFrames, EllesmereUINameplates, EllesmereUIForeverEssentials, Skinner, Details, MapUtils, Auctionator, AuctionPriceFeed, GatherLite
+## Version: 0.37.0
+## OptionalDeps: GearInsight_Forever, YUI, EllesmereUI, EllesmereUIUnitFrames, EllesmereUIRaidFrames, EllesmereUINameplates, EllesmereUIForeverEssentials, Skinner, Details, MapUtils, Auctionator, AuctionPriceFeed, GatherLite, DBM-Core
 
 Core.lua
 Policy.lua
@@ -14,4 +14,5 @@ Adapters/ForeverEssentials.lua
 Adapters/Skinner.lua
 Adapters/MapUtils.lua
 Adapters/Auctionator.lua
+Adapters/DBM.lua
 Guard.lua

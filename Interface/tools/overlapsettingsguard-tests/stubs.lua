@@ -41,6 +41,7 @@ function Stubs.Fresh(root, options)
   _G.YUI, _G.YUI_DB = nil, nil
   _G.Skinner, _G.SkinnerDB = nil, nil
   _G.MAUTTAB = nil
+  _G.DBM, _G.DBM_AllSavedOptions = nil, nil
   _G.Auctionator, _G.AUCTIONATOR_CONFIG, _G.AUCTIONATOR_CHARACTER_CONFIG, _G.AuctionPriceFeedAPI = nil, nil, nil, nil
   _G.IsLoggedIn = function() return world.loggedIn == true end
   _G.EllesmereUIDB, _G._ENP_RefreshAllSettings, _G.EllesmereUI = nil, nil, nil

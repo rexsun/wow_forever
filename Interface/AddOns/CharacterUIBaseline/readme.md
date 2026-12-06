@@ -1,6 +1,6 @@
 # CharacterUIBaseline
 
-Version 0.4.4, Interface 16001. Synchronizes the configured source character's supported UI baseline on every other character's login or UI reload, moves characters off Blizzard's preset Edit Mode layouts to the account layout `rex`, and keeps setup, guide and what's-new windows from opening by themselves at login. A session gate prevents repeated application on zone transitions. Upstream addon files are unchanged.
+Version 0.4.5, Interface 16001. Synchronizes the configured source character's supported UI baseline on every other character's login or UI reload, moves characters off Blizzard's preset Edit Mode layouts to the account layout `rex`, and keeps setup, guide and what's-new windows from opening by themselves at login. A session gate prevents repeated application on zone transitions. Upstream addon files are unchanged.
 
 The layout switch and the login quieting need no source configuration, so they also run on installations without `Source.local.lua`, such as GitHub-synced ones.
 
@@ -57,9 +57,10 @@ Targets apply the latest matching source publication, or the generated fallback,
 | GatherLite | Controls guide on an account's first run | `controlsGuideSeen` is set. |
 | MapUtils | What's New after an update | `MAUTTAB.WHATSNEW.enabled = false` ("Show what's new" off). |
 | MapUtils | Map preset dialog (1.7.35+, an account without MapUtils settings) | `MAUTTAB.PRESETSHOWN = true`, creating `MAUTTAB` when MapUtils loads without saved settings; set again at `PLAYER_LOGIN` after MapUtils marks first use. `/maputils preset` and the settings button still open it. |
+| DBM | "Install this module" reminder (`DBM:ShowAnnoyingPopup`), shown 1 and 5 seconds after a loading screen inside a raid or hard dungeon whose DBM package is absent, such as Onyxia's Lair without DBM-Raids-Vanilla | Held until 10 seconds after the first loading screen ends (`LOADING_SCREEN_DISABLED`), so a login or reload inside such an instance opens nothing; entering one later still shows it, and its "don't show again" box still works. DBM's chat line about available modules is not covered. |
 | Blizzard | Help tips (`closedInfoFrames`, per character) and account tips (`closedInfoFramesAccountWide`) | Every `LE_FRAME_TUTORIAL_*` bit is marked closed; `showTutorials` is set to `0` when the client has it at `1`. |
 
-The Details profile picker, Auctionator, WaypointUI, Lueur, You Don't Need This and Skinner open nothing at login with this pack. GearInsight 1.4's departure checklist (rested in a city or inn), dungeon guide (inside a dungeon), Paladin aura bar and Hunter ammo alerts can appear right after login; OverlapSettingsGuard writes their switches off before login (`gi.xpprep`, `gi.dungeonnav`, `gi.auraremind`, `gi.ammoremind`), so they are not repeated here. Left unchanged: GatherLite's login chat line, You Don't Need This's login chat lines and BugGrabber's chat reminder (chat text, not windows).
+The Details profile picker, Auctionator, WaypointUI, Lueur, You Don't Need This and Skinner open nothing at login with this pack. DBM's other windows (options, update reminder, range and info frames) open only from a command, a chat link or a boss module during a fight; its Midnight timeline popup is retail-only. GearInsight 1.4's departure checklist (rested in a city or inn), dungeon guide (inside a dungeon), Paladin aura bar and Hunter ammo alerts can appear right after login; OverlapSettingsGuard writes their switches off before login (`gi.xpprep`, `gi.dungeonnav`, `gi.auraremind`, `gi.ammoremind`), so they are not repeated here. Left unchanged: GatherLite's login chat line, You Don't Need This's login chat lines and BugGrabber's chat reminder (chat text, not windows).
 
 ## Exact scope and exclusions
 
