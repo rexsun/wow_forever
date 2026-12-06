@@ -56,14 +56,17 @@ local NATIVE = {
 local ART_TEXT = { 1, .96, .85, 1 }
 local CLEAR = { 0, 0, 0, 0 }
 local FONT_SIZE = 14
+local PANEL_BUTTON_LABEL_INSET = 7
 local TEAM_HEIGHT, PLAYER_HEIGHT, DUNGEON_HEIGHT = 46, 94, 75
 local SECTION_HEIGHT, TEAM_HEADER_HEIGHT, GAP = 32, 22, 6
+local ACTIVITY_HEIGHT, ACTIVITY_STEP = 24, 27
 local FILTER_HEIGHT = 21
 local COMPOSITION_FILTERS = {
     { key = "differentClass", label = "different_class" },
     { key = "differentArmor", label = "different_armor" },
 }
 local WINDOW_MARGIN = 16
+local DUNGEON_DOCK_MIN_WIDTH, DUNGEON_PANE_MIN_WIDTH, DUNGEON_PANE_MAX_WIDTH = 1008, 190, 206
 local SCROLL_STEP, SCROLL_DURATION, TOP_LINK_SPACE = 100, .12, 26
 local PUBLISHER_WIDTH, PUBLISHER_HEIGHT = 620, 384
 local PUBLISHER_ACTIVITY_COLUMNS, PUBLISHER_ACTIVITY_STEP = 3, 30
@@ -260,6 +263,17 @@ local function ShowTooltip(owner, title, content, singleLine)
     tooltip:Show(owner, { title = title, content = content, singleLine = singleLine })
 end
 
+local function RecommendedLevelText(low, high)
+    if low and high then return Format("dungeons.level_range", low, high) end
+    if low then return Format("dungeons.level_min", low) end
+    if high then return Format("dungeons.level_max", high) end
+end
+
+local function ShowButtonTooltip(button)
+    local level = RecommendedLevelText(button.finderTooltipLow, button.finderTooltipHigh)
+    ShowTooltip(button, button.finderTooltip, level and function(body) body:AddLine(level, "secondary") end)
+end
+
 local function ActivityText(entry)
     if entry.activityNames then return Format("activity.count", #entry.activityIDs) end
     return Display(entry.activity)
@@ -296,6 +310,19 @@ local function LeaveListing(owner)
     end
 end
 
+local function PaintCheckMark(button, selected, hover)
+    if View.native then
+        Atlas(button.markBG, "Interface\\Buttons\\UI-CheckBox-Up")
+        Atlas(button.mark, "Interface\\Buttons\\UI-CheckBox-Check")
+    else
+        button.markBG.finderArt = nil
+        Paint(button.markBG, hover and "border" or "rule")
+        Atlas(button.mark, "uitools-icon-checkmark")
+    end
+    button.mark:SetVertexColor(Color(View.native and "text" or "accent"))
+    button.mark:SetShown(selected == true)
+end
+
 local function PaintButton(button)
     local selected, pressed, hover = button.finderSelected, button.finderDown, button.finderHover
     local kind = button.finderKind
@@ -330,18 +357,7 @@ local function PaintButton(button)
             end
         end
     end
-    if button.mark then
-        if View.native then
-            Atlas(button.markBG, "Interface\\Buttons\\UI-CheckBox-Up")
-            Atlas(button.mark, "Interface\\Buttons\\UI-CheckBox-Check")
-        else
-            button.markBG.finderArt = nil
-            Paint(button.markBG, hover and "border" or "rule")
-            Atlas(button.mark, "uitools-icon-checkmark")
-        end
-        button.mark:SetVertexColor(Color(View.native and "text" or "accent"))
-        button.mark:SetShown(selected == true)
-    end
+    if button.mark then PaintCheckMark(button, selected, hover) end
     if button.icon then
         button.icon:SetShown(button.icon.finderArt ~= nil and not (useNative and kind == "close"))
     end
@@ -352,8 +368,8 @@ local function PaintButton(button)
         if button.finderLabelOffset ~= offset then
             button.finderLabelOffset = offset
             button.text:ClearAllPoints()
-            button.text:SetPoint("TOPLEFT", 7, offset)
-            button.text:SetPoint("BOTTOMRIGHT", -7, offset)
+            button.text:SetPoint("TOPLEFT", PANEL_BUTTON_LABEL_INSET, offset)
+            button.text:SetPoint("BOTTOMRIGHT", -(button.finderLabelRightInset or PANEL_BUTTON_LABEL_INSET), offset)
         end
     end
     if button.finderRoleTint then
@@ -422,7 +438,7 @@ local function MakeButton(parent, kind, callback, icon)
     button:SetScript("OnEnter", function(owner)
         owner.finderHover = not owner.finderDisabled
         PaintButton(owner)
-        if owner.finderRow then ListingTooltip(owner) else ShowTooltip(owner, owner.finderTooltip) end
+        if owner.finderRow then ListingTooltip(owner) else ShowButtonTooltip(owner) end
     end)
     button:SetScript("OnLeave", function(owner)
         owner.finderHover, owner.finderDown = nil, nil
@@ -505,13 +521,16 @@ local function SetPublishButton(button, label, state)
     end
 end
 
-local function CheckMark(button)
+local function CreateCheckMark(button)
     button.markBG = Texture(button, "ARTWORK")
     button.markBG:SetSize(17, 17)
-    button.markBG:SetPoint("LEFT", 5, 0)
     button.mark = Texture(button, "OVERLAY")
     button.mark:SetAllPoints(button.markBG)
-    Atlas(button.mark, "uitools-icon-checkmark")
+end
+
+local function CheckMark(button)
+    CreateCheckMark(button)
+    button.markBG:SetPoint("LEFT", 5, 0)
     button.text:ClearAllPoints()
     button.text:SetPoint("LEFT", 23, 0)
     button.text:SetPoint("RIGHT", -6, 0)
@@ -533,7 +552,10 @@ end
 
 local function HandleEscape(window)
     if not CloseDropdown(window) then
-        if View.state and View.state.publishing then Finder:ClosePublisher()
+        local state = View.state
+        if state and state.publishing then Finder:ClosePublisher()
+        elseif window.activitiesExpanded then window.setActivityPicker(false)
+        elseif state and state.showDungeons and state.dungeonsFloating then Finder:DismissDungeons()
         else Finder:Close(); return end
     end
     -- GUI2 disables the keyboard handler on Escape. This window owns another step underneath.
@@ -592,7 +614,7 @@ local function SetStyleFont(style)
     if style.text then SingleLine(style.text); SetFieldFont(style.text) end
 end
 
-local function StyleQueryField(query)
+local function StyleQueryField(query, placeholderKey)
     local g = GUI()
     query.searchIcon = Texture(query, "ARTWORK")
     query.searchIcon:SetPoint("LEFT", 8, 0)
@@ -601,7 +623,7 @@ local function StyleQueryField(query)
     SetFieldFont(query)
     if query.SetTextInsets then query:SetTextInsets(28, 8, 0, 0) end
     if query.placeholder then
-        query.placeholder:SetText(L("filter.query"))
+        query.placeholder:SetText(L(placeholderKey))
         query.placeholder:ClearAllPoints()
         query.placeholder:SetPoint("LEFT", 28, 0)
         query.placeholder:SetPoint("RIGHT", -8, 0)
@@ -610,12 +632,6 @@ local function StyleQueryField(query)
     end
     query:HookScript("OnEditFocusGained", PaintQueryField)
     query:HookScript("OnEditFocusLost", PaintQueryField)
-    query:HookScript("OnEnter", function(owner)
-        ShowTooltip(owner, L("filter.query_hint"), function(tooltip)
-            tooltip:AddLine(L("filter.query_limited"), "secondary")
-        end)
-    end)
-    query:HookScript("OnLeave", HideTooltip)
 end
 
 local function StopViewportScroll(clip)
@@ -702,23 +718,37 @@ local function SetScroll(clip, total, extent, reset)
 end
 
 local function CreateRail(parent, category, select)
-    local rail = GUI():CreateFrame(parent, { mouseWheel = true })
+    local rail = GUI():CreateFrame(parent, { mouseWheel = category })
     rail.index, rail.buttons, rail.category = 1, {}, category
     rail.select = select
     return rail
 end
 
+local function MakeActivityFilter(parent, select)
+    local button = MakeButton(parent, "activity", function(owner) select(owner.finderID) end)
+    CheckMark(button)
+    return button
+end
+
+local function SetRailButton(button, item, enabled, selected)
+    local changed = button.finderID ~= item.id or button.finderTooltip ~= item.name
+        or button.finderTooltipLow ~= item.low or button.finderTooltipHigh ~= item.high
+    button.finderID = item.id
+    button.finderTooltipLow, button.finderTooltipHigh = item.low, item.high
+    SetButton(button, item.name, enabled, selected, item.name)
+    button:Show()
+    if changed and View.tooltipOwner == button then
+        if button:IsMouseOver() then ShowButtonTooltip(button) else HideTooltip(button) end
+    end
+end
+
 local function DrawRail(rail)
     local visible, x = 0, 0
-    local items, selected = rail.items, rail.selected or View.state.selected or EMPTY
-    local avail = rail.width
-    local arrows = false
-    for _, item in ipairs(items) do
-        avail = avail - item.width - 4
-        if avail < 0 then arrows = true; break end
-    end
-    local viewport = rail.width - (arrows and 48 or 0)
-    if not arrows then rail.index = 1 end
+    local items = rail.items
+    local overflow = rail.contentWidth > rail.width
+    local viewport = rail.width - (overflow and 48 or 0)
+    rail.index = overflow and min(rail.index, max(1, #items)) or 1
+    local enabled = View.state.searchEnabled == true
     for i = rail.index, #items do
         local item = items[i]
         local width = min(item.width, viewport)
@@ -726,34 +756,18 @@ local function DrawRail(rail)
         visible = visible + 1
         local button = rail.buttons[visible]
         if not button then
-            button = MakeButton(rail, rail.category and "tab" or "activity", function(owner)
-                rail.select(owner.finderID)
-            end)
-            if rail.category then
-                button.icon = Texture(button, "OVERLAY")
-                button.icon:SetPoint("LEFT", 7, 0)
-                button.icon:SetSize(17, 17)
-            else
-                CheckMark(button)
-            end
+            button = MakeButton(rail, "tab", function(owner) rail.select(owner.finderID) end)
+            button.icon = Texture(button, "OVERLAY")
+            button.icon:SetPoint("LEFT", 7, 0)
+            button.icon:SetSize(17, 17)
             rail.buttons[visible] = button
         end
-        local changed = button.finderID ~= item.id or button.finderTooltip ~= item.name
-        button.finderID = item.id
-        if rail.category then
-            Atlas(button.icon, item.atlas)
-            button.text:ClearAllPoints()
-            button.text:SetPoint("LEFT", item.atlas and 28 or 7, 0)
-            button.text:SetPoint("RIGHT", -7, 0)
-        end
+        Atlas(button.icon, item.atlas)
+        button.text:ClearAllPoints()
+        button.text:SetPoint("LEFT", item.atlas and 28 or 7, 0)
+        button.text:SetPoint("RIGHT", -7, 0)
         Place(button, rail, x, 0, width, rail.height)
-        local enabled = not rail.disabled and (not rail.category or View.state.searchEnabled == true)
-        SetButton(button, item.name, enabled, rail.category and item.id == View.state.categoryID
-            or not rail.category and selected[item.id] == true, item.name)
-        button:Show()
-        if changed and View.tooltipOwner == button then
-            if button:IsMouseOver() then ShowTooltip(button, item.name) else HideTooltip(button) end
-        end
+        SetRailButton(button, item, enabled, item.id == View.state.categoryID)
         x = x + width + 4
     end
     for i = visible + 1, #rail.buttons do
@@ -762,17 +776,17 @@ local function DrawRail(rail)
         button.finderID = nil
         button:Hide()
     end
-    rail.prev:SetShown(arrows)
-    rail.next:SetShown(arrows)
+    rail.canMoveNext = rail.index + visible <= #items
+    rail.prev:SetShown(overflow)
+    rail.next:SetShown(overflow)
     Place(rail.prev, rail, viewport + 3, 0, 21, rail.height)
     Place(rail.next, rail, viewport + 26, 0, 21, rail.height)
     SetButton(rail.prev, "", rail.index > 1)
-    SetButton(rail.next, "", rail.index + visible <= #items)
+    SetButton(rail.next, "", rail.canMoveNext)
 end
 
 local function MoveRail(rail, amount)
-    local arrow = amount < 0 and rail.prev or rail.next
-    if arrow.finderDisabled then return end
+    if amount < 0 and rail.index == 1 or amount > 0 and not rail.canMoveNext then return end
     rail.index = rail.index + amount
     DrawRail(rail)
 end
@@ -783,19 +797,29 @@ local function AddRailControls(rail)
     rail:SetScript("OnMouseWheel", function(owner, delta) MoveRail(owner, delta > 0 and -1 or 1) end)
 end
 
-local function UpdateRail(window, rail, source, reset)
+local Lower = strlower or string.lower
+
+local function MeasureRail(window, rail, source)
+    if rail.source == source then return end
     -- A rail only retains buttons that have fit in a viewport. This list holds measured data, not widgets.
-    if rail.source ~= source or reset then
-        rail.source, rail.items = source, {}
-        for i, entry in ipairs(source) do
-            local name = Display(entry.name)
-            window.measure:SetText(name)
-            rail.items[i] = { id = entry.id, name = name, atlas = entry.atlas,
-                width = max(48, ceil(window.measure:GetStringWidth()) + ((entry.atlas or not rail.category) and 34 or 16)) }
+    rail.source, rail.items, rail.contentWidth, rail.maxItemWidth = source, {}, 0, 0
+    if not rail.category then rail.byID = {} end
+    local dungeons = not rail.category and View.state.canShowDungeons and Finder.Dungeons
+    for i, entry in ipairs(source) do
+        local name = Display(entry.name)
+        window.measure:SetText(name)
+        local width = max(48, ceil(window.measure:GetStringWidth()) + ((entry.atlas or not rail.category) and 34 or 16))
+        local item = { id = entry.id, name = name, atlas = entry.atlas, width = width }
+        if dungeons then item.low, item.high = dungeons:GetRecommendedLevels(entry) end
+        rail.items[i] = item
+        if rail.byID then
+            item.searchName = Lower(tostring(entry.name or ""))
+            rail.byID[item.id] = item
         end
+        rail.contentWidth = rail.contentWidth + width + 4
+        rail.maxItemWidth = max(rail.maxItemWidth, width)
     end
-    rail.index = reset and 1 or min(rail.index, max(1, #source))
-    DrawRail(rail)
+    rail.contentWidth = max(0, rail.contentWidth - 4)
 end
 
 local function GetClassToken(value)
@@ -1320,6 +1344,100 @@ local function VisibleRange(top, height, count, offset, extent)
     return max(1, floor((offset - top) / height) + 1), min(count, ceil((offset + extent - top) / height))
 end
 
+local function DrawActivityGrid(grid)
+    local items, columns = grid.items, grid.columns
+    if not items then return end
+    local selected = grid.selected
+    local firstRow, lastRow = VisibleRange(0, ACTIVITY_STEP, ceil(#items / columns), grid.offset, grid.extent)
+    local first, last = (firstRow - 1) * columns + 1, min(lastRow * columns, #items)
+    for index = first, last do
+        local item, button = items[index], grid.buttons[index - first + 1]
+        local column, row = (index - 1) % columns, floor((index - 1) / columns)
+        Place(button, grid, column * (grid.cellWidth + GAP), row * ACTIVITY_STEP - grid.offset, grid.cellWidth, ACTIVITY_HEIGHT)
+        SetRailButton(button, item, true, selected[item.id] == true)
+    end
+    for index = last - first + 2, #grid.buttons do
+        local button = grid.buttons[index]
+        if View.tooltipOwner == button then HideTooltip(button) end
+        button.finderID = nil
+        button:Hide()
+    end
+end
+
+local function HideActivityGrid(grid)
+    if not grid or not grid.items then return end
+    grid.source, grid.items, grid.selected, grid.query, grid.offset = nil, nil, nil, nil, 0
+    grid.orderedItems = nil
+    grid:Hide()
+    grid.scrollbar:Hide()
+    Release(grid.buttons)
+end
+
+local function UpdateActivityGrid(window, x, y, width, maxHeight, reset, selectionChanged)
+    local rail, grid = window.activities, window.activityGrid
+    if not grid then
+        grid = CreateViewport(window.main, ACTIVITY_STEP, DrawActivityGrid)
+        grid.buttons = {}
+        window.activityGrid = grid
+    end
+    local sourceChanged = grid.source ~= rail.items
+    if sourceChanged then
+        grid.source, grid.orderedItems = rail.items, rail.items
+        local state = View.state
+        if state.canShowDungeons and Finder.Dungeons then
+            local ids = Finder.Dungeons:GetOrderedActivityIDs(rail.source, state.player and state.player.level)
+            local orderedItems = {}
+            for index, id in ipairs(ids) do orderedItems[index] = rail.byID[id] end
+            grid.orderedItems = orderedItems
+        end
+    end
+    local query = Lower(window.activityQuery:GetText():match("^%s*(.-)%s*$"))
+    local itemsChanged = sourceChanged or grid.query ~= query
+    if itemsChanged then
+        local items = grid.orderedItems
+        if query ~= "" then
+            items = {}
+            for _, item in ipairs(grid.orderedItems) do
+                if item.searchName:find(query, 1, true) then items[#items + 1] = item end
+            end
+        end
+        grid.items, grid.query = items, query
+    end
+    local items = grid.items
+    window.activityEmpty:SetShown(#items == 0)
+    if #items == 0 then
+        Place(window.activityEmpty, window.main, x, y, width, ACTIVITY_HEIGHT)
+        SetText(window.activityEmpty, L("filter.activities_empty"), "muted")
+        grid:Hide()
+        grid.scrollbar:Hide()
+        Release(grid.buttons)
+        return ACTIVITY_STEP
+    end
+    local targetWidth = max(176, min(236, rail.maxItemWidth))
+    local columns = max(1, floor((width + GAP) / (targetWidth + GAP)))
+    local total = ceil(#items / columns) * ACTIVITY_STEP
+    if total > maxHeight then
+        width = width - 14
+        columns = max(1, floor((width + GAP) / (targetWidth + GAP)))
+        total = ceil(#items / columns) * ACTIVITY_STEP
+    end
+    local extent = min(total, maxHeight)
+    local cellWidth = floor((width - (columns - 1) * GAP) / columns)
+    Place(grid, window.main, x, y, width, extent)
+    Place(grid.scrollbar, window.main, x + width + 4, y, 10, extent)
+    if reset or selectionChanged or itemsChanged or grid.skin ~= View.skin or grid.extent ~= extent
+        or grid.columns ~= columns or grid.cellWidth ~= cellWidth
+    then
+        grid.selected, grid.columns, grid.cellWidth, grid.skin = rail.selected, columns, cellWidth, View.skin
+        SetScroll(grid, total, extent, reset or itemsChanged)
+        -- A scrollbar drag can leave a partial row visible at either edge.
+        Reserve(grid.buttons, min(#items, columns * (ceil(extent / ACTIVITY_STEP) + 1)), grid, MakeActivityFilter, window.selectGridActivity)
+        DrawActivityGrid(grid)
+    end
+    grid:Show()
+    return extent
+end
+
 local function DrawResults(clip)
     local layout, window = clip.layout, View.window
     if not layout then return end
@@ -1413,12 +1531,14 @@ local function MakeDungeon(parent)
     row.quests = Label(row, FONT_SIZE - 2)
     row.track = Texture(row, "ARTWORK")
     row.progress = Texture(row, "OVERLAY")
+    CreateCheckMark(row)
+    row.markBG:SetPoint("TOPRIGHT", -6, -6)
     row:SetScript("OnMouseDown", function(owner) owner.finderPressedID = owner.finderID end)
     row:SetScript("OnClick", function(owner)
         local pressed = owner.finderPressedID
         owner.finderPressedID = nil
         if owner.finderID ~= nil and (pressed == nil or pressed == owner.finderID) then
-            Finder:ToggleDungeonActivity(owner.finderID)
+            Finder:ToggleDungeonActivity(owner.finderID, not View.window.activitiesExpanded)
         end
     end)
     row:SetScript("OnEnter", function(owner)
@@ -1439,12 +1559,13 @@ local function BindDungeon(row, data, width, selected)
     GUI():SetBorderColor(row, Color("rule"))
     Paint(row.marker, "indicator")
     row.marker:SetShown(row.selected)
+    PaintCheckMark(row, row.selected)
     local height = DUNGEON_HEIGHT - GAP
     local source = ResolveDungeonArt(row.art, data.art, data.artFallback)
     DungeonArt(row.art, source, width, height, DungeonAspect(source))
     Shade(row.shade, "well", .96, .18)
     SetText(row.name, Display(data.name), ART_TEXT)
-    local level = data.low and data.high and Format("dungeons.level_range", data.low, data.high) or ""
+    local level = RecommendedLevelText(data.low, data.high) or ""
     SetText(row.level, level, "secondary")
     local progress = data.bossKills ~= nil and Format("dungeons.boss_kills", data.bossKills)
         or data.clears ~= nil and Format("dungeons.clears", data.clears) or ""
@@ -1460,16 +1581,25 @@ local function BindDungeon(row, data, width, selected)
         Paint(row.track, "border")
         Paint(row.progress, "color.state.success")
     end
-    Place(row.name, row, 9, 5, width - 18, 19)
+    Place(row.name, row, 9, 5, width - 36, 19)
     Place(row.level, row, 9, 24, width - 18, 15)
     Place(row.clears, row, 9, 39, width - 18, 14)
     Place(row.quests, row, 9, progress ~= "" and 53 or 39, width - 18, 14)
 end
 
+local function HideDungeonTooltip(window)
+    local owner = View.tooltipOwner
+    if owner and (owner == window.sideHeader.close or owner:GetParent() == window.dungeonList) then
+        HideTooltip(owner)
+    end
+end
+
 local function DrawDungeons(clip)
     local window, layout = View.window, clip.layout
     if not layout then return end
-    if View.tooltipOwner and View.tooltipOwner:GetParent() == clip then HideTooltip(View.tooltipOwner) end
+    local owner = View.tooltipOwner
+    if owner and owner:GetParent() == clip and clip.paintedOffset ~= clip.offset then HideTooltip(owner) end
+    clip.paintedOffset = clip.offset
     local first, last = VisibleRange(0, DUNGEON_HEIGHT, #layout.cards, clip.offset, clip.extent)
     local draw = (clip.draw or 0) + 1
     clip.draw = draw
@@ -1477,7 +1607,12 @@ local function DrawDungeons(clip)
         local row = window.dungeons[(index - 1) % #window.dungeons + 1]
         row.draw = draw
         if row.boundIndex ~= index or row.revision ~= layout.revision then
-            BindDungeon(row, layout.cards[index], layout.width, layout.selected)
+            local card = layout.cards[index]
+            if View.tooltipOwner == row and (row.boundIndex ~= index or row.finderID ~= card.id
+                or row.name:GetText() ~= Display(card.name)) then
+                HideTooltip(row)
+            end
+            BindDungeon(row, card, layout.width, layout.selected)
             row.boundIndex, row.revision = index, layout.revision
         end
         Place(row, clip, 0, (index - 1) * DUNGEON_HEIGHT - clip.offset, layout.width, DUNGEON_HEIGHT - GAP)
@@ -1496,12 +1631,16 @@ local function CreateHeader(parent, close)
     return header
 end
 
-local function DrawHeader(header, width, height, label, tooltip, rightInset)
+local function DrawHeader(header, width, height, label, tooltip, rightInset, leftInset)
     Paint(header.fill, "header")
     Paint(header.rule, "rule")
     rightInset = rightInset or 34
-    local inset = View.native and rightInset or 8
-    Place(header.title, header, inset, 0, width - inset - rightInset, height)
+    leftInset = leftInset or 8
+    if View.native then
+        rightInset = max(leftInset, rightInset)
+        leftInset = rightInset
+    end
+    Place(header.title, header, leftInset, 0, width - leftInset - rightInset, height)
     header.title:SetJustifyH(View.native and "CENTER" or "LEFT")
     SetText(header.title, label)
     Place(header.close, header, width - 27, floor((height - 22) / 2), 22, 22)
@@ -1781,12 +1920,16 @@ local function Build()
     g:EnableEscapeClose(root, function() HandleEscape(window) end)
     window.main = g:CreateFrame(root, { mouse = true })
     window.side = g:CreateFrame(root, { mouse = true })
+    -- The floating sidebar covers results while the publisher remains above it.
+    window.side:SetFrameLevel(window.main:GetFrameLevel() + 8)
     window.toolbar = Texture(window.main, "BACKGROUND")
     window.categoryRule = Texture(window.main, "ARTWORK")
     window.toolbarRule = Texture(window.main, "ARTWORK")
     window.resultSurface = Texture(window.main, "BACKGROUND")
+    window.sideBackdrop = Fill(window.side, "BACKGROUND", -3)
     window.sideSurface = Texture(window.side, "BACKGROUND")
     window.header = CreateHeader(window.main, function() Finder:Close() end)
+    window.dungeonOpener = MakeButton(window.header, "control", function() Finder:ShowDungeons() end)
     local beta = g:CreateFrame(window.header)
     beta.fill = Fill(beta)
     beta.text = Label(beta, FONT_SIZE - 2, "CENTER")
@@ -1828,14 +1971,65 @@ local function Build()
     window.publisherBack = MakeButton(window.publisherSurface, "secondary", function() Finder:ClosePublisher() end)
     window.publisherHost = g:CreateFrame(window.publisherSurface)
     window.categories = CreateRail(window.main, true, function(id) Finder:SelectCategoryAndSearch(id) end)
-    window.activities = CreateRail(window.main, false, function(id) Finder:SetActivity(id, false) end)
+    window.activities = CreateRail(window.main, false, function(id) Finder:ToggleSearchActivity(id, not window.activitiesExpanded) end)
+    window.activities.recommended = {}
+    window.selectGridActivity = function(id) Finder:ToggleSearchActivity(id, false) end
     AddRailControls(window.categories)
-    AddRailControls(window.activities)
     window.measure = Label(root)
     window.measure:Hide()
-    window.allActivities = MakeButton(window.main, "activity", function() Finder:SetActivity(nil, false) end)
-    window.allLevels = MakeButton(window.main, "activity", function() Finder:SetAllLevels(not View.state.showAll) end)
+    local function ClearActivityDraft() Finder:ToggleSearchActivity(nil, false) end
+    window.allActivities = MakeButton(window.main, "activity", ClearActivityDraft)
+    window.activityClear = MakeButton(window.main, "secondary", ClearActivityDraft)
+    window.allLevels = MakeButton(window.main, "activity", function() Finder:SetSearchAllLevels(not View.state.showAll) end)
     CheckMark(window.allLevels)
+    window.activityQuery = g.Form:CreateEditBox(window.main, {
+        height = ACTIVITY_HEIGHT, autoFocus = false, animate = false,
+        placeholder = L("filter.activities_query"), searchPlaceholder = true,
+    })
+    StyleQueryField(window.activityQuery, "filter.activities_query")
+    window.activityQuery:HookScript("OnTextChanged", function(edit, userInput)
+        if userInput and not edit.gui2SettingText and window.activitiesExpanded then View:Render(View.state) end
+    end)
+    window.activityQuery:SetScript("OnEnterPressed", function(edit) edit:ClearFocus() end)
+    window.activityQuery:SetScript("OnEscapePressed", function() HandleEscape(window) end)
+    window.activityEmpty = Label(window.main)
+    window.setActivityPicker = function(open)
+        if open == window.activitiesExpanded then return end
+        CloseDropdown(window)
+        window.activitiesExpanded = open
+        local revision = window.revision
+        if open then
+            Finder:CancelActivityAutoSearch()
+        else
+            local start = window.activityPickerStart
+            window.activityQuery:ClearFocus()
+            if start and (start.selection ~= window.activities.selected or start.showAll ~= View.state.showAll) then
+                Finder:QueueActivityPickerSearch(start.selection, start.showAll)
+            end
+        end
+        if View.state and window.revision == revision then View:Render(View.state) end
+    end
+    local activityToggle = MakeButton(window.main, "secondary", function()
+        window.setActivityPicker(not window.activitiesExpanded)
+    end)
+    activityToggle.finderLabelRightInset = 22
+    activityToggle.arrow = Texture(activityToggle, "OVERLAY")
+    activityToggle.arrow:SetSize(10, 10)
+    activityToggle.arrow:SetPoint("RIGHT", -8, 0)
+    Atlas(activityToggle.arrow, "uitools-icon-chevron-down")
+    window.activityToggle = activityToggle
+    window.activityOverflow = MakeButton(window.activities, "control", function() window.setActivityPicker(true) end)
+    window.activitySearch = MakeButton(window.main, "primary", function()
+        local wasExpanded = window.activitiesExpanded
+        window.activitiesExpanded = false
+        window.activityQuery:ClearFocus()
+        local revision = window.revision
+        Finder:Search()
+        if wasExpanded and View.state and window.revision == revision then View:Render(View.state) end
+    end)
+    window.activitySearch.badge = Texture(window.activitySearch, "OVERLAY")
+    window.activitySearch.badge:SetPoint("LEFT", 8, 0)
+    if window.activitySearch.SetMotionScriptsWhileDisabled then window.activitySearch:SetMotionScriptsWhileDisabled(true) end
     window.scopeSurface = g:CreateFrame(window.main)
     window.scopeSurface.fill = Fill(window.scopeSurface)
     g:CreateBorder(window.scopeSurface, "color.border.subtle")
@@ -1857,13 +2051,18 @@ local function Build()
         width = 220, height = 26, autoFocus = false, animate = false, placeholder = L("filter.query"), searchPlaceholder = true,
     })
     SetStyleFont(window.style)
-    StyleQueryField(window.query)
+    StyleQueryField(window.query, "filter.query")
+    window.query:HookScript("OnEnter", function(owner)
+        ShowTooltip(owner, L("filter.query_hint"), function(tooltip)
+            tooltip:AddLine(L("filter.query_limited"), "secondary")
+        end)
+    end)
+    window.query:HookScript("OnLeave", HideTooltip)
     window.query:HookScript("OnTextChanged", function(edit, userInput)
         if userInput and not edit.gui2SettingText then Finder:SetQuery(edit:GetText()) end
     end)
     window.query:SetScript("OnEnterPressed", function(edit) edit:ClearFocus() end)
     window.query:SetScript("OnEscapePressed", function() HandleEscape(window) end)
-    window.refresh = MakeButton(window.main, "primary", function() Finder:Search() end)
     window.pin = g:CreateFrame(window.main, { mouse = true })
     window.pin.fill = Fill(window.pin)
     window.pin.shade = Fill(window.pin, "BACKGROUND", 1)
@@ -2022,6 +2221,7 @@ local function Build()
             ClampWindow(window, true)
         end
         window.query:ClearFocus()
+        window.activityQuery:ClearFocus()
         CloseDropdown(window)
         if View.tooltipOwner then HideTooltip(View.tooltipOwner) end
         -- Blizzard hides UISpecialFrames directly when handling Escape.
@@ -2428,6 +2628,210 @@ local function KeepPositions(ids, entries, hold)
     return visible
 end
 
+local function ActivityControlWidth(window, label, minimum, padding)
+    window.measure:SetText(label)
+    return max(minimum, ceil(window.measure:GetStringWidth()) + padding)
+end
+
+local function PaintActivitySearchBadge(button, searchState)
+    local badge = button.badge
+    if searchState ~= "searching" and searchState ~= "queued" then searchState = nil end
+    if badge.searchState ~= searchState then
+        badge.searchState = searchState
+        if searchState == "searching" then
+            Atlas(badge, "uitools-icon-refresh")
+            badge:SetSize(12, 12)
+        elseif searchState == "queued" then
+            Atlas(badge, CIRCLE_FILL)
+            badge:SetSize(6, 6)
+        end
+    end
+    badge:SetShown(searchState ~= nil)
+    if searchState then badge:SetVertexColor(Color("gold")) end
+    if searchState == "searching" and GUI():ShouldAnimateControl(button) then
+        -- GUI2 control motions are one-shot. Reuse a client-side loop without a Lua frame callback.
+        if not badge.spin then
+            badge.spin = badge:CreateAnimationGroup()
+            badge.spin:SetLooping("REPEAT")
+            local rotation = badge.spin:CreateAnimation("Rotation")
+            rotation:SetDegrees(-360)
+            rotation:SetDuration(.7)
+        end
+        if not badge.spin:IsPlaying() then badge.spin:Play() end
+    elseif badge.spin and badge.spin:IsPlaying() then
+        badge.spin:Stop()
+    end
+end
+
+local function DrawActivityRail(window, rail, recommended, width)
+    local selected = rail.selected
+    local items = recommended.items
+    for id in pairs(selected) do
+        if not recommended.byID[id] then items = rail.items; break end
+    end
+    local count, selectedWidth = 0, 0
+    for _, item in ipairs(items) do
+        if selected[item.id] then
+            count = count + 1
+            selectedWidth = selectedWidth + min(item.width, width) + 4
+        end
+    end
+    local room, hidden = width + 4, 0
+    local fits = {}
+    if selectedWidth > room then
+        room = room - ActivityControlWidth(window, "+" .. count, 35, 12) - 4
+    end
+    for i, item in ipairs(items) do
+        if selected[item.id] then
+            local occupied = min(item.width, width) + 4
+            if occupied <= room then
+                fits[i], room = true, room - occupied
+            else
+                hidden = hidden + 1
+            end
+        end
+    end
+    local visible, x = 0, 0
+    for i, item in ipairs(items) do
+        local checked = selected[item.id] == true
+        local itemWidth = min(item.width, width)
+        if fits[i] or (not checked and items == recommended.items and hidden == 0 and itemWidth + 4 <= room) then
+            if not checked then room = room - itemWidth - 4 end
+            visible = visible + 1
+            Reserve(rail.buttons, visible, rail, MakeActivityFilter, rail.select)
+            local button = rail.buttons[visible]
+            Place(button, rail, x, 0, itemWidth, ACTIVITY_HEIGHT)
+            SetRailButton(button, item, true, checked)
+            x = x + itemWidth + 4
+        end
+    end
+    for i = visible + 1, #rail.buttons do
+        local button = rail.buttons[i]
+        if View.tooltipOwner == button then HideTooltip(button) end
+        button.finderID = nil
+        button:Hide()
+    end
+    local overflow = window.activityOverflow
+    overflow:SetShown(hidden > 0)
+    if hidden > 0 then
+        local label = "+" .. hidden
+        Place(overflow, rail, x, 0, ActivityControlWidth(window, label, 35, 12), ACTIVITY_HEIGHT)
+        SetButton(overflow, label, true, false, Format("filter.activities_overflow", hidden))
+    elseif View.tooltipOwner == overflow then
+        HideTooltip(overflow)
+    end
+end
+
+local function DrawActivityFilters(window, state, inset, y, width, maxHeight, reset)
+    local rail = window.activities
+    local activities, draft = state.activities or EMPTY, state.activityDraft or state.selected or EMPTY
+    local selectionChanged = not rail.selected or not SameSelection(rail.selected, draft)
+    if selectionChanged then
+        rail.selected = {}
+        for id in pairs(draft) do rail.selected[id] = true end
+    end
+    MeasureRail(window, rail, activities)
+    local recommended = rail.recommended
+    MeasureRail(window, recommended, state.recommendedActivities or activities)
+
+    local showPicker = #activities > 0 or (state.categoryID ~= nil and state.browseSupported ~= false)
+    local hasSelection = next(draft) ~= nil
+    local expanded = showPicker and window.activitiesExpanded == true
+    window.activitiesExpanded = expanded
+    if expanded then
+        if reset or not window.activityPickerStart then
+            window.activityPickerStart = { selection = rail.selected, showAll = state.showAll }
+        end
+    else
+        window.activityPickerStart = nil
+    end
+    local search = window.activitySearch
+    local searchState, searchEnabled = state.activitySearchState, state.activitySearchEnabled
+    if searchEnabled == nil then
+        if state.searchStatus == "loading" then searchState = "searching"
+        elseif state.waitingForSearch then searchState = "waiting" end
+        searchEnabled = state.searchEnabled == true and searchState == nil
+    end
+    local showSearch = state.browseSupported ~= false and (state.searchStatus ~= "restricted" or searchEnabled)
+    local right = inset + width
+    if showSearch then
+        local label = L(state.searchFailed and "action.retry" or "action.search_label")
+        local searchWidth = ActivityControlWidth(window, label, 76, 44)
+        right = right - searchWidth
+        Place(search, window.main, right, y, searchWidth, ACTIVITY_HEIGHT)
+        local tooltip = searchState == "queued" and L("action.search_queued")
+            or searchState == "manual" and L("action.search_apply")
+            or searchState == "waiting" and L("action.wait_search")
+            or searchState == "searching" and L("empty.loading") or nil
+        SetButton(search, label, searchEnabled, false, tooltip)
+        right = right - 8
+    end
+    search:SetShown(showSearch)
+    PaintActivitySearchBadge(search, showSearch and searchState or nil)
+
+    local toggle = window.activityToggle
+    toggle:SetShown(showPicker)
+    window.allActivities:SetShown(showPicker)
+    window.activityClear:SetShown(showPicker and hasSelection)
+    rail:SetShown(showPicker)
+    if showPicker then
+        local more, collapse = L("filter.activities_more"), L("filter.activities_collapse")
+        local padding = PANEL_BUTTON_LABEL_INSET + toggle.finderLabelRightInset + 2
+        local toggleWidth = max(ActivityControlWidth(window, more, 56, padding), ActivityControlWidth(window, collapse, 56, padding))
+        right = right - toggleWidth
+        Place(toggle, window.main, right, y, toggleWidth, ACTIVITY_HEIGHT)
+        if toggle.finderSelected ~= expanded then toggle.arrow:SetRotation(expanded and math.pi or 0) end
+        toggle.arrow:SetVertexColor(Color(expanded and "accent" or "text"))
+        SetButton(toggle, expanded and collapse or more, true, expanded)
+        right = right - 4
+        if hasSelection then
+            local clear = L("filter.activities_clear")
+            local clearWidth = ActivityControlWidth(window, clear, 52, 16)
+            right = right - clearWidth
+            Place(window.activityClear, window.main, right, y, clearWidth, ACTIVITY_HEIGHT)
+            SetButton(window.activityClear, clear, true)
+            right = right - 4
+        end
+        local all = L("filter.all_activities")
+        local allWidth = ActivityControlWidth(window, all, 52, 16)
+        Place(window.allActivities, window.main, inset, y, allWidth, ACTIVITY_HEIGHT)
+        SetButton(window.allActivities, all, true, not hasSelection)
+        local railX = inset + allWidth + 4
+        local railWidth = max(0, right - railX)
+        local railChanged = rail.paintedItems ~= rail.items or rail.paintedRecommended ~= recommended.items or rail.skin ~= View.skin
+            or rail.finderWidth ~= railWidth or selectionChanged
+        Place(rail, window.main, railX, y, railWidth, ACTIVITY_HEIGHT)
+        if railChanged then
+            rail.paintedItems, rail.paintedRecommended, rail.skin = rail.items, recommended.items, View.skin
+            DrawActivityRail(window, rail, recommended, railWidth)
+        end
+    end
+
+    window.activityQuery:SetShown(expanded)
+    window.allLevels:SetShown(expanded)
+    if not expanded then
+        if window.activityQuery:HasFocus() then window.activityQuery:ClearFocus() end
+        if window.activityQuery:GetText() ~= "" then window.activityQuery:SetValue("", true) end
+        window.activityEmpty:Hide()
+        HideActivityGrid(window.activityGrid)
+        return 0
+    end
+    local pickerY = y + ACTIVITY_STEP - 1
+    local levelsLabel = L("filter.all_levels")
+    local levelsWidth = ActivityControlWidth(window, levelsLabel, 0, 34)
+    Place(window.allLevels, window.main, inset + width - levelsWidth, pickerY, levelsWidth, ACTIVITY_HEIGHT)
+    SetButton(window.allLevels, levelsLabel, true, state.showAll == true)
+    Place(window.activityQuery, window.main, inset, pickerY, width - levelsWidth - GAP, ACTIVITY_HEIGHT)
+    window.activityQuery.placeholder:SetText(L("filter.activities_query"))
+    PaintQueryField(window.activityQuery)
+    if reset then window.activityQuery:SetValue("", true) end
+    return ACTIVITY_STEP + UpdateActivityGrid(window, inset, pickerY + ACTIVITY_STEP, width, maxHeight, reset, selectionChanged)
+end
+
+function View:CanDockDungeons()
+    return UIParent:GetWidth() - 2 * WINDOW_MARGIN >= DUNGEON_DOCK_MIN_WIDTH
+end
+
 local function Apply(window, state)
     local g = GUI()
     View:SetScrollOptions(state.displayOptions)
@@ -2445,17 +2849,21 @@ local function Apply(window, state)
     PaintQueryField(window.query)
     window.revision = window.revision + 1
     local showDungeons = state.showDungeons == true
+    local floatingDungeons = showDungeons and state.dungeonsFloating == true
+    local dockedDungeons = showDungeons and not floatingDungeons
     local screenWidth, screenHeight = UIParent:GetWidth(), UIParent:GetHeight()
-    local minWidth = showDungeons and 1008 or 802
+    local minWidth = dockedDungeons and DUNGEON_DOCK_MIN_WIDTH or 802
     local availableWidth, availableHeight = max(1, screenWidth - 2 * WINDOW_MARGIN), max(1, screenHeight - 2 * WINDOW_MARGIN)
     local scale = min(1, availableWidth / minWidth, availableHeight / (460 + TOP_LINK_SPACE))
-    local total = floor(min(showDungeons and 1200 or 1040, max(minWidth, availableWidth / scale)))
-    local sideWidth = showDungeons and min(206, max(190, floor(total * .172))) or 0
-    local mainWidth = total - (showDungeons and sideWidth + 8 or 0)
+    local total = floor(min(dockedDungeons and 1200 or 1040, max(minWidth, availableWidth / scale)))
+    local sideWidth = floatingDungeons and DUNGEON_PANE_MAX_WIDTH
+        or min(DUNGEON_PANE_MAX_WIDTH, max(DUNGEON_PANE_MIN_WIDTH, floor(total * .172)))
+    local mainWidth = total - (dockedDungeons and sideWidth + 8 or 0)
     local height = floor(min(620, max(460, availableHeight / scale - TOP_LINK_SPACE)))
     if window.layoutScale ~= scale or window.screenWidth ~= screenWidth or window.screenHeight ~= screenHeight
         or window.layoutWidth ~= total or window.layoutHeight ~= height
     then
+        if showDungeons then HideDungeonTooltip(window) end
         window.layoutScale, window.screenWidth, window.screenHeight = scale, screenWidth, screenHeight
         window.layoutWidth, window.layoutHeight = total, height
         if window.root.SetScale then window.root:SetScale(scale) end
@@ -2481,7 +2889,17 @@ local function Apply(window, state)
     Paint(beta.fill, "selected")
     g:SetBorderColor(beta, Color("border"))
     local brand = YUI.F and YUI.F.BrandText or "YUI"
-    DrawHeader(window.header, bodyWidth, head, brand .. " " .. L("title"), L("action.close"), bodyWidth - betaX + 8)
+    local dungeonTitle = L("dungeons.title")
+    local showOpener = state.canShowDungeons == true and not showDungeons
+    local titleInset = 8
+    if showOpener then
+        local width = ActivityControlWidth(window, dungeonTitle, 0, 16)
+        Place(window.dungeonOpener, window.header, 4, floor((head - 22) / 2), width, 22)
+        SetButton(window.dungeonOpener, dungeonTitle, true)
+        titleInset = 4 + width + 8
+    end
+    window.dungeonOpener:SetShown(showOpener)
+    DrawHeader(window.header, bodyWidth, head, brand .. " " .. L("title"), L("action.close"), bodyWidth - betaX + 8, titleInset)
     Place(window.settings, window.header, settingsX, floor((head - 22) / 2), 22, 22)
 
     local resetCategory = window.categoryID ~= state.categoryID
@@ -2507,47 +2925,32 @@ local function Apply(window, state)
     if resetCategory and #categories > 0 then
         for i, item in ipairs(categories) do if item.id == state.categoryID then window.categories.index = i; break end end
     end
-    UpdateRail(window, window.categories, categories, false)
+    MeasureRail(window, window.categories, categories)
+    DrawRail(window.categories)
     Place(window.publish, window.main, mainWidth - inset - publishWidth, rowY, publishWidth, 28)
     SetPublishButton(window.publish, L(state.own and "action.manage" or state.inGroup and "action.list_team" or "action.list_self"), state)
     Place(window.categoryRule, window.main, inset, rowY + 29, toolbarWidth, 1)
     Paint(window.categoryRule, "border")
 
     rowY = rowY + 30
-    local activities = state.activities or EMPTY
     local selected = state.selected or EMPTY
-    if not SameSelection(window.scrollSelection or EMPTY, selected) then
+    local selectionChanged = not SameSelection(window.scrollSelection or EMPTY, selected)
+    if selectionChanged then
         window.scrollSelection = {}
         for id in pairs(selected) do window.scrollSelection[id] = true end
         reset = true
     end
-    local firstSelected = next(selected)
-    local hasActivity = firstSelected ~= nil
-    local levelsLabel = L("filter.all_levels")
-    window.measure:SetText(levelsLabel)
-    local levelsWidth = min(230, ceil(window.measure:GetStringWidth()) + 30)
-    Place(window.allLevels, window.main, mainWidth - inset - levelsWidth, rowY, levelsWidth, 24)
-    SetButton(window.allLevels, levelsLabel, true, state.showAll == true)
-    window.allActivities:SetShown(#activities > 0)
-    window.activities:SetShown(#activities > 0)
-    if #activities > 0 then
-        window.measure:SetText(L("filter.all_activities"))
-        local allWidth = min(155, max(86, ceil(window.measure:GetStringWidth()) + 16))
-        Place(window.allActivities, window.main, inset, rowY, allWidth, 24)
-        SetButton(window.allActivities, L("filter.all_activities"), true, not hasActivity)
-        window.activities.width, window.activities.height = toolbarWidth - allWidth - levelsWidth - 12, 24
-        Place(window.activities, window.main, inset + allWidth + 4, rowY, window.activities.width, 24)
-        UpdateRail(window, window.activities, activities, resetCategory)
-    else
-        window.activities.source, window.activities.items, window.activities.index = nil, nil, 1
-        Release(window.activities.buttons)
-    end
+    local hasActivity = next(selected) ~= nil
+    -- Reserve room for wrapped search controls, the footer, and the empty-results card with section headings.
+    local resultsSpace = 61 + 30 + 118 + SECTION_HEIGHT * (scope == "all" and 2 or 1) + (state.own and 80 or 0)
+    local maxGridHeight = max(1, floor((height - rowY - (2 * ACTIVITY_STEP - 1) - resultsSpace) / ACTIVITY_STEP)) * ACTIVITY_STEP
+    local activityHeight = DrawActivityFilters(window, state, inset, rowY, toolbarWidth, maxGridHeight, resetCategory)
 
     local status = state.searchStatus or "idle"
     local ready = status == "ready"
     local teams, players = state.teams or EMPTY, state.players or EMPTY
     local allCounts = { #teams + #players, #teams, #players }
-    rowY = rowY + 26
+    rowY = rowY + ACTIVITY_STEP - 1 + activityHeight
     local scopeWidth = 0
     for i, token in ipairs(SCOPES) do
         local label = L("scope." .. token) .. (ready and " (" .. allCounts[i] .. ")" or "")
@@ -2572,23 +2975,18 @@ local function Apply(window, state)
     Place(window.scopeSurface, window.main, inset, rowY, scopeWidth - 1, 26)
     Paint(window.scopeSurface.fill, "well")
     g:SetBorderColor(window.scopeSurface, Color("rule"))
-    local showSearch = state.browseSupported ~= false and (status ~= "restricted" or state.searchEnabled)
     local right = mainWidth - inset
-    local waiting = status == "loading" or state.waitingForSearch
-    local refreshLabel = L("action.refresh_label")
-    window.measure:SetText(refreshLabel)
-    local searchWidth = showSearch and max(106, ceil(window.measure:GetStringWidth()) + 28) or 0
     local styleWidth = 104
     SetText(window.styleLabel, L("filter.style"), "secondary")
     local styleLabelWidth = ceil(window.styleLabel:GetStringWidth()) + 8
     local styleGroupWidth = styleWidth + styleLabelWidth
-    local queryRoom = right - inset - scopeWidth - searchWidth - 22 - styleGroupWidth
+    local queryRoom = right - inset - scopeWidth - 22 - styleGroupWidth
     if queryRoom < 180 then
         rowY = rowY + 30
-        queryRoom = right - inset - searchWidth - 14 - styleGroupWidth
+        queryRoom = right - inset - 14 - styleGroupWidth
     end
     local queryWidth = min(430, queryRoom)
-    local queryX = right - queryWidth - searchWidth - (showSearch and 6 or 0)
+    local queryX = right - queryWidth
     local styleRight = queryX - 8
     Place(window.style, window.main, styleRight - styleWidth, rowY, styleWidth, 26)
     Place(window.styleLabel, window.main, styleRight - styleGroupWidth, rowY, styleLabelWidth - 4, 26)
@@ -2596,10 +2994,6 @@ local function Apply(window, state)
     Place(window.query, window.main, queryX, rowY, queryWidth, 26)
     local query = state.query or ""
     if window.query:GetText() ~= query then window.query:SetValue(query, true) end
-    Place(window.refresh, window.main, right - searchWidth, rowY, searchWidth, 26)
-    SetButton(window.refresh, waiting and L(state.searchDeferred and "action.wait_search" or "empty.loading") or refreshLabel,
-        state.searchEnabled == true and not waiting, false, L("action.refresh"))
-    window.refresh:SetShown(showSearch)
     Place(window.toolbar, window.main, gutter, head + 4, bodyWidth, rowY + 30 - (head + 4))
     Paint(window.toolbar, "panel")
     Place(window.toolbarRule, window.main, inset, rowY + 29, toolbarWidth, 1)
@@ -2609,6 +3003,9 @@ local function Apply(window, state)
     players = ready and scope ~= "team" and players or EMPTY
     local statusText = status ~= "failed" and state.statusText or nil
     local footer = state.resultsCached and L("results.cached") or (not state.searchDeferred and statusText) or ""
+    if state.searchFailed and state.resultsCached then
+        footer = Format("results.cached_after_failure", statusText or L("empty.failed"))
+    end
     local partial = ready and state.partialResults and L("results.partial") or ""
     local hasQuery = query:find("%S") ~= nil
     if ready and hasQuery and state.queryMayMissNotes and (#teams > 0 or #players > 0) then
@@ -2682,6 +3079,16 @@ local function Apply(window, state)
         list.offset = playerTop + list.offset - oldLayout.playerTop
     elseif previousFilters ~= state.resultFilters then
         reset = true
+    elseif not reset and oldLayout and oldLayout.columns ~= columns then
+        local oldPlayerStart = oldLayout.playerTop + oldLayout.playerHeadingHeight
+        if list.offset >= oldPlayerStart and #oldLayout.players > 0 and #players > 0 then
+            -- Keep the previous top player row in view when docking changes the column count.
+            local playerOffset = list.offset - oldPlayerStart
+            local firstIndex = floor(playerOffset / PLAYER_HEIGHT) * oldLayout.columns
+            StopViewportScroll(list)
+            list.offset = playerTop + playerHeadingHeight
+                + floor(firstIndex / columns) * PLAYER_HEIGHT + playerOffset % PLAYER_HEIGHT
+        end
     end
     SetScroll(list, contentHeight, extent, reset)
     local topLink = window.backToTop
@@ -2718,28 +3125,43 @@ local function Apply(window, state)
     window.side:SetShown(showDungeons)
     if showDungeons then
         local cards = state.dungeons or EMPTY
-        local sideHeight = min(height, head + 16 + max(42, #cards * DUNGEON_HEIGHT - GAP))
+        local sideX = floatingDungeons and (mainWidth - gutter - sideWidth) or mainWidth + 8
+        local sideY = floatingDungeons and resultsTop or 0
+        local availableSideHeight = floatingDungeons and height - sideY - gutter or height
+        local sideHeight = min(availableSideHeight, head + 16 + max(42, #cards * DUNGEON_HEIGHT - GAP))
         local sideExtent = sideHeight - head - 16
         local cardWidth = sideWidth - 2 * (gutter + 6)
-        Place(window.side, window.root, mainWidth + 8, 0, sideWidth, sideHeight)
+        local side = window.side
+        local resetDungeonScroll = resetCategory or window.dungeonAllLevels ~= state.showAll
+        if resetDungeonScroll or side.finderX ~= sideX or side.finderY ~= sideY
+            or side.finderWidth ~= sideWidth or side.finderHeight ~= sideHeight then
+            HideDungeonTooltip(window)
+        end
+        Place(side, window.root, sideX, sideY, sideWidth, sideHeight)
+        window.sideBackdrop:SetShown(floatingDungeons)
+        if floatingDungeons then
+            local r, g, b = Color("panel")
+            window.sideBackdrop:SetColorTexture(r, g, b, 1)
+        end
         Place(window.sideHeader, window.side, gutter, 4, sideWidth - 2 * gutter, head)
-        DrawHeader(window.sideHeader, sideWidth - 2 * gutter, head, L("dungeons.title"), L("action.close"))
+        DrawHeader(window.sideHeader, sideWidth - 2 * gutter, head, dungeonTitle, L("action.close"))
         Place(window.sideSurface, window.side, gutter, head + 5, sideWidth - 2 * gutter, sideExtent + 4)
         Paint(window.sideSurface, "content")
         Place(window.dungeonList, window.side, gutter + 6, head + 7, cardWidth, sideExtent)
         Place(window.dungeonList.scrollbar, window.side, sideWidth - gutter - 4, head + 7, 8, sideExtent)
-        window.dungeonList.layout = { cards = cards, width = cardWidth, revision = window.revision, selected = selected }
-        SetScroll(window.dungeonList, max(0, #cards * DUNGEON_HEIGHT - GAP), sideExtent,
-            resetCategory or window.dungeonAllLevels ~= state.showAll)
+        window.dungeonList.layout = { cards = cards, width = cardWidth, revision = window.revision,
+            selected = state.activityDraft or selected }
+        SetScroll(window.dungeonList, max(0, #cards * DUNGEON_HEIGHT - GAP), sideExtent, resetDungeonScroll)
         window.dungeonAllLevels = state.showAll
         Reserve(window.dungeons, min(#cards, ceil(sideExtent / DUNGEON_HEIGHT) + 1), window.dungeonList, MakeDungeon)
         DrawDungeons(window.dungeonList)
         Place(window.dungeonEmpty, window.dungeonList, 0, 3, cardWidth, 30)
         SetText(window.dungeonEmpty, L("dungeons.empty"), "muted")
         window.dungeonEmpty:SetShown(#cards == 0)
-    else
+    elseif window.dungeonList.layout then
+        HideDungeonTooltip(window)
         StopViewportScroll(window.dungeonList)
-        window.dungeonList.layout, window.dungeonList.offset = nil, 0
+        window.dungeonList.layout, window.dungeonList.offset, window.dungeonList.paintedOffset = nil, 0, nil
         Release(window.dungeons)
     end
 
@@ -2788,9 +3210,18 @@ function View:Hide()
     window.results.layout, window.results.offset, window.results.paintedOffset = nil, 0, nil
     window.scrollBatch, window.scrollStyle, window.scrollQuery, window.scrollSelection = nil, nil, nil, nil
     window.resultHold = nil
-    window.dungeonList.layout, window.dungeonList.offset = nil, 0
+    window.dungeonList.layout, window.dungeonList.offset, window.dungeonList.paintedOffset = nil, 0, nil
     window.categories.source, window.categories.items, window.categories.index = nil, nil, 1
-    window.activities.source, window.activities.items, window.activities.index = nil, nil, 1
+    local rail = window.activities
+    rail.source, rail.items, rail.byID, rail.selected = nil, nil, nil, nil
+    rail.paintedItems, rail.paintedRecommended = nil, nil
+    rail.recommended.source, rail.recommended.items, rail.recommended.byID = nil, nil, nil
+    window.activitiesExpanded = nil
+    window.activityPickerStart = nil
+    window.activityQuery:SetValue("", true)
+    window.activityOverflow:Hide()
+    PaintActivitySearchBadge(window.activitySearch, nil)
+    HideActivityGrid(window.activityGrid)
     window.styleSource, window.stylesByID, window.styleOptions = nil, {}, {}
     Release(window.teams)
     Release(window.players)

@@ -2,6 +2,8 @@ local _, YUI = ...
 if not YUI then return end
 
 local Icons = YUI.API and YUI.API.Icons
+local Security = YUI.API and YUI.API.Security
+local IsSecretValue = Security and Security.IsSecretValue or issecretvalue
 local ICON_SCOPE_ID = "ellesmere_damage_meters"
 local ADDON_NAME = "EllesmereUIDamageMeters"
 local ELEMENT_PREFIX = "EDM_Win"
@@ -118,7 +120,8 @@ local function IsCandidateTexture(region)
     if SafeMethod(region, "IsObjectType", "Texture") ~= true then
         return false
     end
-    if SafeMethod(region, "GetDrawLayer") ~= "OVERLAY" then
+    local layer = SafeMethod(region, "GetDrawLayer")
+    if (IsSecretValue and IsSecretValue(layer)) or layer ~= "OVERLAY" then
         return false
     end
     local parent = SafeMethod(region, "GetParent")
@@ -209,6 +212,13 @@ local function GetElementFrame(element, key)
 end
 
 local function RescanAndRefresh()
+    if not IsScopeEnabled() then
+        for region, overlay in pairs(managedIcons) do
+            ShowOriginal(region, overlay)
+        end
+        return
+    end
+
     local provider = _G.EllesmereUI
     local registry = type(provider) == "table" and provider._unlockRegisteredElements or nil
     if type(registry) ~= "table" then

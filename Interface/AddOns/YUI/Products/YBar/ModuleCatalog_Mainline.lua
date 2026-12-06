@@ -4,11 +4,11 @@ local types={"MicroMenu","Stats","Clock","Professions","Talents","Teleports","Cu
     "CurrencyTracker","SeasonCrests","DurabilityMount","System","MeetingStone","RaidMarkers",
     "BugSack","Shard","EquipmentSets"}
 if _G.YUI and _G.YUI.IsForever then
-    types = {"MicroMenu", "Stats", "Clock", "Currency", "System", "BugSack", "Talents", "Professions", "Teleports", "DurabilityMount", "MeetingStone", "RaidMarkers", "Shard"}
+    types = {"MicroMenu", "Stats", "Clock", "Currency", "System", "BugSack", "Talents", "Professions", "Teleports", "DurabilityMount", "MeetingStone", "RaidMarkers", "Shard", "DungeonLockout"}
 end
 local multi={Clock=true,Stats=true,CurrencyTracker=true}
 local info={CurrencyTracker=true,SeasonCrests=true,Shard=true,EquipmentSets=true}
-if _G.YUI and _G.YUI.IsForever then info.Talents = true; info.Teleports = true; info.DurabilityMount = true end
+if _G.YUI and _G.YUI.IsForever then info.Talents = true; info.Teleports = true; info.DurabilityMount = true; info.DungeonLockout = true end
 local currencyStyle={key="display",
     fromCommon=function(value)return (value=="both" or value=="icon") and "icons" or "numbers"end,
     toCommon=function(value)return value=="icons" and "both" or "text"end}

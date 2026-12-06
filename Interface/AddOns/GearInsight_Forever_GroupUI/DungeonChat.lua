@@ -399,7 +399,10 @@ function DC.ClsName(c, shortOne, chat)
 end
 function DC.ClsPick(c)
     local n = DC.NeedSet().class   -- 11-28 设了职业数量：要几个 > 0 = 要，其余 = 不要（集合石散人 / 名字着色也跟着）
-    if next(n) then return (n[c] or 0) > 0 and "want" or "no" end
+    local pos = false   -- 12-06 -1 = 右键设的「不要」：只设了不要时其余职业仍是不限
+    for _, v in pairs(n) do if v > 0 then pos = true end end
+    if pos then return (n[c] or 0) > 0 and "want" or "no" end
+    if (n[c] or 0) < 0 then return "no" end
     local r = DC.DB().rec
     return r.cls and r.cls[c] or nil
 end
@@ -2145,7 +2148,7 @@ function ns.BuildDungeonPanel(host, w, h)
         b:SetScript("OnClick", function(_, btn) DC.AddClsNeed(c, btn == "RightButton" and -1 or 1); DC.Render() end)
         local n = b:CreateFontString(nil, "OVERLAY", "NumberFontNormal"); n:SetPoint("BOTTOMRIGHT", -2, 2); rawset(b, "_n", n)
         b:SetPoint("TOPLEFT", x, -82); x = x + 38
-        tip(b, DC.ClsName(c), L("左键 +1、右键 -1：还缺几个这个职业（角上数字 = 还缺几个，队里已经有的不算；绿勾 = 要的已经齐了，再右键 = 不设）。设了就只要这些职业，喊话写「缺法师1」；自动回复按缺口判已满", "Left +1 / right -1: how many more of this class you need (corner = still missing; green check = filled, right-click again to clear). Counts drive the shout and auto-replies"))
+        tip(b, DC.ClsName(c), L("左键 +1、右键 -1：还缺几个这个职业（角上数字 = 还缺几个，队里已经有的不算；绿勾 = 要的已经齐了，再右键 = 不设；不设时再右键 = 不要，叠红 ×）。设了数量就只要这些职业，喊话写「缺法师1」；自动回复按缺口判已满，不要的职业回「这次不要」", "Left +1 / right -1: how many more of this class you need (corner = still missing; green check = filled, right-click again to clear; right-click once more = not wanted, red X). Counts drive the shout and auto-replies"))
         R.clsBtns[c] = b
     end
     if DC.BuildRecExtras then DC.BuildRecExtras(R, innerW) end   -- 11-28 G团开关 + 开门 / 地板 / 起拍 / 流拍一排（_GroupRec）

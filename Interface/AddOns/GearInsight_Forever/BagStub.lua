@@ -40,7 +40,8 @@ end
 -- ---------- 占位：页 / 命令 / 外壳 ----------
 if M then
     -- ⛔ 页名 / 顺序 / 图标要和 Trash.lua 里真页的 ns.RegisterPage 一模一样
-    M:Page({ key = "trash", order = 3.1, title = L("清背包", "Bag cleanup"), tabTitle = L("清背包", "Cleanup"),
+    -- 12-06 用户「这个不需要了放到设置就行，入口放背包上」：hiddenTab = 左栏不出（页还在：背包上的「清背包」按钮 / /gi 摧毁 / 设置 → 功能「打开 ›」照旧打开）
+    M:Page({ key = "trash", order = 3.1, title = L("清背包", "Bag cleanup"), tabTitle = L("清背包", "Cleanup"), hiddenTab = true,
         icon = "Interface\\Icons\\INV_Misc_Bag_07", file = "Trash.lua" })
     M:Slash({ "摧毁", "trash" }, "Trash.lua")
     M:Slash({ "卖", "sell", "卖垃圾" }, "SellJunk.lua")
@@ -263,9 +264,11 @@ end)
 ns._BagStubEvent = ev:GetScript("OnEvent")   -- 测试用
 
 -- ---------- 设置描述（索引 / 搜索 / 清背包页「本页设置」都画这一份；改了立刻生效，不用加载子插件）----------
+-- 12-06 用户「放到设置就行，入口放背包上」：清背包 / 卖垃圾两组从「清背包页」挪到「设置 → 通用」（data = general），
+--   alsoPage = 清背包页右上角「本页设置」照旧画这两组（Settings.lua PageSettingsGroups）；全部设置 / 搜索照旧
 if ns.RegisterSettings then
     local T = ns.TrashCfg
-    ns.RegisterSettings({ key = "trash", order = 47, page = "trash", avail = function() return ns.BagHas("Trash.lua") end,
+    ns.RegisterSettings({ key = "trash", order = 47, data = "general", alsoPage = "trash", avail = function() return ns.BagHas("Trash.lua") end,
         title = function() return L("清背包（物品摧毁助手）", "Bag cleanup") end, short = function() return L("清背包", "Cleanup") end,
         items = {
             { type = "check", id = "trash.full", text = function() return L("背包满时在聊天框提示一次可以用「清背包」（每次登录最多一次）", "When bags are full, mention Bag cleanup in chat (once per login)") end,
@@ -284,7 +287,7 @@ if ns.RegisterSettings then
                 "Right-click a row on the Bag cleanup page to keep that item. Quest items, hearthstone, tools, soul shards, reagents and ammo are never listed") end },
         } })
     local S = ns.SellCfg
-    ns.RegisterSettings({ key = "selljunk", order = 47.5, page = "trash", avail = function() return ns.BagHas("SellJunk.lua") end,
+    ns.RegisterSettings({ key = "selljunk", order = 47.5, data = "general", alsoPage = "trash", avail = function() return ns.BagHas("SellJunk.lua") end,
         title = function() return L("卖垃圾（商人处）", "Sell junk (merchant)") end, short = function() return L("卖垃圾", "Sell junk") end,
         items = {
             { type = "check", id = "sell.panel", text = function() return L("打开商人时在商人窗口旁显示「卖垃圾」面板", "Show the Sell junk panel next to merchants") end,

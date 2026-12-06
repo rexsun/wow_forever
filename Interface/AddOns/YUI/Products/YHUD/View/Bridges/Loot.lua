@@ -13,7 +13,6 @@ local obstacles = {}
 local obstacleCount = 0
 local Watch
 local categories = { "essential", "utility", "trackedBuff" }
-local Unpack = unpack or table.unpack
 local EPSILON = 0.01
 -- The container is narrower than the artwork of its roll windows.
 local ROLL_ART_WIDTH = 286
@@ -69,15 +68,17 @@ local function OwnPoint(point, relative, relativePoint, x, y)
         and relativePoint == "TOP" and Near(x, 0) and Near(y, Loot.offset)
 end
 
-local function Write(point, relative, relativePoint, x, y)
+local function WriteAnchor(label, method, ...)
     Loot.writing = true
-    local cleared = Security.SafeMethod("YHUD.Loot.Clear", Loot.frame, "ClearAllPoints")
-    local placed = cleared and Security.SafeMethod(
-        "YHUD.Loot.Anchor", Loot.frame, "SetPoint", point, relative, relativePoint, x, y
-    )
+    local ok = Security.SafeMethod(label, Loot.frame, method, ...)
     Loot.writing = false
-    if not placed then Count("lootWriteFailures") end
-    return placed == true
+    if not ok then Count("lootWriteFailures") end
+    return ok
+end
+
+local function SetTopAnchor(offset)
+    -- Replace TOP in place so a rejected write preserves the current position.
+    return WriteAnchor("YHUD.Loot.Anchor", "SetPoint", "TOP", Loot.column, "TOP", 0, offset)
 end
 
 function Loot:Cancel()
@@ -134,19 +135,9 @@ local function Release()
     if not anchors then Retry(); return false end
     if foundOwn then
         if #anchors == 0 then
-            if not Write("TOP", Loot.column, "TOP", 0, 0) then return false end
-        else
-            Loot.writing = true
-            local ok = Security.SafeMethod("YHUD.Loot.Release", Loot.frame, "ClearAllPoints")
-            if ok then
-                for i = 1, #anchors do
-                    ok = Security.SafeMethod(
-                        "YHUD.Loot.Release", Loot.frame, "SetPoint", Unpack(anchors[i])
-                    ) and ok
-                end
-            end
-            Loot.writing = false
-            if not ok then Count("lootWriteFailures"); return false end
+            if not SetTopAnchor(0) then return false end
+        elseif not WriteAnchor("YHUD.Loot.Release", "ClearPoint", "TOP") then
+            return false
         end
         Count("lootRestores")
     end
@@ -287,7 +278,7 @@ function Loot:Repair()
     local offset = CalculateOffset()
     if not offset then Retry(); return end
     if foundOwn and Near(offset, self.offset) or not foundOwn and Near(offset, 0) then return end
-    if Write("TOP", self.column, "TOP", 0, offset) then
+    if SetTopAnchor(offset) then
         self.owned, self.offset = not Near(offset, 0), offset
         Count("lootPlacements")
     end

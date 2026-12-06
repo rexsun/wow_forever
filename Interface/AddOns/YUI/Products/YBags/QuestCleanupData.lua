@@ -38,6 +38,8 @@ B.QuestCleanupData={
     [19003]={7781,starter=true},
     [19802]={8183,starter=true},
     [20085]={8253,activeOnly=true},                -- 奥术碎片，目标 384062
+    [21377]={8466,8467,keep=true},                 -- 死木头饰羽毛，两项循环交付
+    [263439]={93925,keep=true},                    -- 死木部落珠串，循环交付与军需官兑换
     [268520]={95124,questOnly=true},               -- 拉莫拉的钥匙，开锁 4347 取交付物 268506，后续开锁用途待核实
     [274077]={96337,questOnly=true,verified=true}, -- 石匠的便条，96337 发放
     [274981]={95066,questOnly=true,verified=true}, -- 洛格玛报告，95066 发放
@@ -49,6 +51,6 @@ function B:GetQuestItemRelation(itemID,includeGenerated)
     if not YUI.IsForever then return end
     local reviewed=self.QuestCleanupData[itemID]
     local generated=includeGenerated and self.QuestItemRelations
-    if generated then return reviewed,generated.items[itemID],generated.materials[itemID] end
+    if generated then return reviewed,generated.items[itemID],generated.materials[itemID],generated.uses and generated.uses[itemID] end
     return reviewed
 end

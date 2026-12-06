@@ -1,6 +1,34 @@
 -- Generated from Docs/Products/YUI_OrbitInfoBar/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("ybar", {
+-- YUI-Notes-Record: orbit-140|forever|78086dde7dfca8a258abb380ad78193b2162c02e4b7a702e678cb9491c052eff
+    {
+        version = "orbit-140",
+        date = "2026-12-06",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "信息条新增「爆本统计」，显示五人副本的预计剩余次数。",
+            },
+            enUS = {
+                "Added Dungeon Lockout to the info bar to show estimated remaining entries for five-player dungeons.",
+            },
+        },
+    },
+-- YUI-Notes-Record: orbit-140|mainline|f2973693753df4bbe2b332c467949487967f4bfedd6ca2b1f55e75df3a8dfe8a
+    {
+        version = "orbit-140",
+        date = "2026-12-06",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "更新共用组件，改善与新版 YUI 和 Nova 同时启用时的兼容性。",
+            },
+            enUS = {
+                "Updated shared components for compatibility when used with newer versions of YUI and Nova.",
+            },
+        },
+    },
 -- YUI-Notes-Record: orbit-139|forever|65ada4a0b29b2a23d81a5e0eadc1291e877d010f97f2aba026f0136a1013eb1f
     {
         version = "orbit-139",
@@ -235,28 +263,6 @@ CL:Register("ybar", {
             },
         },
     },
--- YUI-Notes-Record: orbit-130|forever|6ec95a7b751c6bc974c315b8ece40b6388fece4c2ad8e1045c0f40ca7ccb09a7
-    {
-        version = "orbit-130",
-        date = "2026-11-11",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "标记条支持按住 Shift 放置、清除光柱，以及清除全部光柱。",
-                "位面编号可调整间距，并按编号显示不同颜色。",
-                "修复切换小区域时，位面编号反复变为“待识别”。",
-                "修复时钟隐藏后，鼠标移入仍不显示。",
-                "适配新版 YUI 系列插件。",
-            },
-            enUS = {
-                "The marker bar supports Shift actions to place, clear, or clear all world markers.",
-                "Shard IDs now support label spacing and ID-based colors.",
-                "Fixed shard IDs repeatedly becoming unknown when moving between subzones.",
-                "Fixed hidden clocks not reappearing on hover.",
-                "Updated compatibility with newer YUI addons.",
-            },
-        },
-    },
 -- YUI-Notes-Record: orbit-129|mainline|f4846098c2d1843945b887d1930cfe5f921329e3997a6ff0884025f89010b11a
     {
         version = "orbit-129",
@@ -268,20 +274,6 @@ CL:Register("ybar", {
             },
             enUS = {
                 "Added an automatic repair level limit, starting at level 10 by default, with options to adjust or disable it.",
-            },
-        },
-    },
--- YUI-Notes-Record: orbit-127|mainline|d013ec6fabbdf5204e19bf7bb6e0ef78604472c960f0cfa8e631040c2566df2c
-    {
-        version = "orbit-127",
-        date = "2026-11-05",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "同步共享核心，兼容新版 YUI 系列插件。",
-            },
-            enUS = {
-                "Updated the shared core for compatibility with newer YUI addons.",
             },
         },
     },

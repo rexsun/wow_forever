@@ -4,7 +4,7 @@ Designer.__index=Designer
 local labels={Clock="clock",Stats="stats",System="system",MicroMenu="micro_menu",Professions="professions",
     Talents="talents",Teleports="teleports",Currency="gold_bags",CurrencyTracker="currency_tracker",
     SeasonCrests="season_crests",DurabilityMount="durability_mount",MeetingStone="meeting_stone",
-    RaidMarkers="raid_markers",BugSack="bugsack",Shard="shard",EquipmentSets="equipment"}
+    RaidMarkers="raid_markers",BugSack="bugsack",Shard="shard",EquipmentSets="equipment",DungeonLockout="dungeon_lockout"}
 local icons={Clock=134376,Stats=135884,System=132320,MicroMenu=133742,Professions=136243,Talents=237538,
     Teleports=346292,Currency=133784,CurrencyTracker=133784,SeasonCrests=135884,DurabilityMount=136241,
     MeetingStone=134419,RaidMarkers=134420,BugSack=134063,Shard=135759,EquipmentSets=135026}

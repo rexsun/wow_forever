@@ -17,7 +17,7 @@ function Appearance.New(bridge,view)
         textState=setmetatable({},{__mode="k"}),classColor={1,1,1,1},depth=0},Appearance)
 end
 function Appearance:Text(text,color)
-    if not text or not text.GetText or not text.SetTextColor then return end
+    if not text or text.ybarOwnsValueColor or not text.GetText or not text.SetTextColor then return end
     local state=self.textState[text]
     if color then
         local raw=text:GetText()
@@ -65,7 +65,7 @@ function Appearance:ModuleColor()
     local function Read(frame)
         for _,key in ipairs(textKeys) do
             local text=frame and frame[key]
-            if text and text.GetText and text.GetTextColor then
+            if text and not text.ybarOwnsValueColor and text.GetText and text.GetTextColor then
                 local state=self.textState[text]
                 local raw=state and state.original or text:GetText()
                 if not Public(raw) then unknown=true;return end

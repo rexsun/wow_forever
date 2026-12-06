@@ -16,6 +16,7 @@ local OBJECTIVE_DONE = { 42/255, 221/255, 42/255 }
 local GREEN = { 0.31, 1, 0.53 }
 local GOLD = { 1, 0.82, 0.26 }
 local WHITE = { 0.93, 0.94, 0.91 }
+local QUEST_CLOCK_COLOR = { 1, 159/255, 85/255 }
 local XP_COMPLETED = { 244/255, 139/255, 52/255 }
 local XP_TOTAL = { 217/255, 178/255, 1 }
 local RED = { 1, 0.50, 0.41 }
@@ -35,6 +36,7 @@ local ITEM_TOOLTIP_SIDE_SPACE = 220
 local NAV_ATLAS_SIZE, MIN_TITLE_HEIGHT, NAV_WIDTH, NAV_GAP = 30, 24, 32, 2
 local ROW_MORE_WIDTH = 17
 local TITLE_PAD_X, TITLE_PAD_Y = 3, 2
+local CLOCK_GAP, CLOCK_TEXT_PAD, MIN_CLOCK_ICON_SIZE = 4, 3, 16
 local WHEEL_STEP = 40
 local WHEEL_DURATION, WHEEL_TOOLTIP_DELAY = 0.12, 0.5
 local SUBGROUP_INDENT = 14
@@ -49,8 +51,25 @@ local function SetColor(region, color)
     region:SetTextColor(color[1], color[2], color[3], color[4] or 1)
 end
 
-local function SetClockLabel(clock, text, color)
-    if clock.questClockText ~= text then
+local function ResetClockScale(clock)
+    if clock.questClockScaled then
+        clock:SetTextScale(1)
+        clock.questClockScaled = nil
+    end
+end
+
+local function SetClockLabel(clock, text, color, naturalWidth)
+    local changed = clock.questClockText ~= text
+    local available = clock.questClockWidth
+    if available and (changed or naturalWidth) then
+        ResetClockScale(clock)
+        local width = naturalWidth or clock:GetUnboundedStringWidthForText(text)
+        if width > available then
+            clock:SetTextScale(available / width)
+            clock.questClockScaled = true
+        end
+    end
+    if changed then
         clock.questClockText = text
         clock:SetText(text)
     end
@@ -58,6 +77,13 @@ local function SetClockLabel(clock, text, color)
         clock.questClockColor = color
         SetColor(clock, color)
     end
+end
+
+local function ClockLabel(row, remaining)
+    if remaining <= 0 then
+        return row.questID and T("state.expired", "Time expired") or T("state.timerExpired", "Expired"), RED
+    end
+    return ("%d:%02d"):format(floor(remaining / 60), remaining % 60), row.questID and QUEST_CLOCK_COLOR or GOLD
 end
 
 local function HasAtlas(atlas)
@@ -626,6 +652,7 @@ end
 function View:ManualScrollTo(value)
     local wheel = self.wheelTarget
     local motion = self:StopScrollAnimation()
+    self.itemHoverOrigin = nil
     local moved = self:ScrollTo(value)
     if motion and not moved then
         if self.config.itemLayout == "row" then self:SyncItems() end
@@ -640,6 +667,7 @@ local function FinishAnimatedScroll(_, _, finished)
     if not finished then return end
     local wheel = View.wheelTarget
     View.scrollAnimation, View.wheelTarget = nil, nil
+    if not View.itemHoverAnchor then View.itemHoverOrigin = nil end
     if View.config.itemLayout == "row" then View:SyncItems() end
     View:UpdateScrollbar()
     if wheel then RestoreScrollFeedback() end
@@ -681,6 +709,7 @@ function View:ScrollWheel(delta)
         self:ManualScrollTo(offset - delta * WHEEL_STEP)
         return
     end
+    self.itemHoverOrigin = nil
     local step = -delta * config.smoothScrollStep
     local pending = self.wheelTarget
     -- Add to the destination in the same direction. Reverse from the visible position.
@@ -934,7 +963,7 @@ function View:Start(layoutID)
         if not View.settingScrollBar and not View.rendering then View:ManualScrollTo(value) end
     end)
     bar:HookScript("OnMouseDown", function()
-        if View.wheelTarget then View:ManualScrollTo(scroll:GetVerticalScroll()) end
+        if View.wheelTarget or View.itemHoverOrigin then View:ManualScrollTo(scroll:GetVerticalScroll()) end
     end)
     bar:SetScript("OnEnter", function() View:UpdateScrollbar() end)
     bar:SetScript("OnLeave", function() View:UpdateScrollbar() end)
@@ -984,15 +1013,20 @@ end
 
 function View:ScrollToTop()
     ResetItemHighlight(self)
+    self.itemHoverOrigin = nil
     if self.scrollAnimation or self.scroll:GetVerticalScroll() ~= 0 then self:AnimateScrollTo(0) end
 end
 
-function View:ClearItemHover(owner, keepScrolling)
-    local anchor = self.itemHoverAnchor
-    if owner and owner ~= anchor and owner ~= self.itemHoverOwner then return end
+function View:ClearItemHover(owner, animateReturn)
+    if owner and owner ~= self.itemHoverAnchor and owner ~= self.itemHoverOwner then return end
     ResetItemHighlight(self)
-    if not owner or (not self.wheelTarget and not keepScrolling and anchor and anchor.previewScroll) then
+    local origin = self.itemHoverOrigin
+    if origin and animateReturn and not self.rendering and self.frame:IsVisible() then
+        self:AnimateScrollTo(origin)
+    elseif origin or not owner then
+        self.itemHoverOrigin = nil
         self:StopScrollAnimation()
+        if origin then self:ScrollTo(origin, true) end
     end
 end
 
@@ -1011,6 +1045,8 @@ function View:HighlightItem(anchor, owner)
         if previewScroll and self.range > 0 then
             local offset, height = self.scroll:GetVerticalScroll(), self.scroll:GetHeight()
             if row.titleTop < offset or row.titleBottom > offset + height then
+                -- Preserve the starting offset when re-entering during the return.
+                self.itemHoverOrigin = self.itemHoverOrigin or offset
                 self:AnimateScrollTo(row.titleTop - min(20, height / 4))
             end
         end
@@ -1162,9 +1198,9 @@ local function NewRow(parent)
     row.eliteBadge:SetSize(QUEST_BADGE_SIZE, QUEST_BADGE_SIZE)
     TryAtlas(row.eliteBadge, P.QuestTypeAtlas.elite)
     row.eliteBadge:Hide()
-    row.clock = Text(row, "GameFontHighlightSmall")
+    row.clock = Text(row)
+    row.clock:SetWordWrap(false)
     row.clockIcon = row:CreateTexture(nil, "ARTWORK")
-    row.clockIcon:SetSize(10, 10)
     row.check = CompletionCheck(row, 12, "OVERLAY")
     row.objectives = {}
     return row
@@ -1479,9 +1515,32 @@ function View:RenderRow(quest, y, width, indent)
     local eliteSpace = showEliteBadge and QUEST_BADGE_SPACING or 0
     local badgeSpace = eliteSpace + (showDungeonBadge and QUEST_BADGE_SPACING or 0)
     local metadata = badgeSpace + (showCheck and 13 or 0)
-    local inlineClock = showClock and width - left - right - metadata >= 180
     local titleButtonWidth = width - left - right - TEXT_INSET - ROW_MORE_WIDTH
-    local avail = titleButtonWidth - metadata - (inlineClock and 62 or 0)
+    local clock, clockIcon = row.clock, row.clockIcon
+    local clockText, clockColor, clockTextWidth, clockSpan, iconSpace = nil, nil, nil, 0, 0
+    local iconSize = 0
+    local inlineClock = false
+    if showClock or quest.failed then
+        SetFont(clock, config, "title")
+        ResetClockScale(clock)
+        if showClock then
+            clockText, clockColor = ClockLabel(row, ceil(row.expiresAt - GetTime()))
+            if TryAtlas(clockIcon, "questlog-questtypeicon-clockyellow") then
+                iconSize = max(MIN_CLOCK_ICON_SIZE, titleSize)
+                clockIcon:SetSize(iconSize, iconSize)
+                iconSpace = iconSize + CLOCK_GAP
+            end
+        else
+            clockText, clockColor = T("state.failed", "Failed"), RED
+        end
+        clockTextWidth = clock:GetUnboundedStringWidthForText(clockText)
+        clockSpan = iconSpace + ceil(clockTextWidth) + CLOCK_TEXT_PAD
+        if showClock then
+            local titleNatural = ceil(row.label:GetUnboundedStringWidthForText(title))
+            inlineClock = titleNatural + metadata + CLOCK_GAP + clockSpan <= titleButtonWidth
+        end
+    end
+    local avail = titleButtonWidth - metadata - (inlineClock and (clockSpan + CLOCK_GAP) or 0)
     local titleHeight, titleWidth = SetLabel(row.label, title, avail, config.wrapTitles, titleSize, true)
     local titleBandHeight = max(MIN_TITLE_HEIGHT, titleHeight + 4)
     local titleOffset = (titleBandHeight - titleHeight) / 2 + titleVisualOffset
@@ -1508,31 +1567,35 @@ function View:RenderRow(quest, y, width, indent)
     row.check:SetPoint("TOPLEFT", row.title, "TOPLEFT", badgeX + badgeSpace, -2)
     row.check:SetShown(showCheck == true)
 
-    row.clock:ClearAllPoints()
-    row.clockIcon:ClearAllPoints()
-    if showClock then
-        local clockX = inlineClock and left + TEXT_INSET + titleWidth + metadata + 2 or left + TEXT_INSET
-        local clockY = inlineClock and titleOffset + 2 or height
-        row.clockIcon:SetPoint("TOPLEFT", clockX, -clockY)
-        local icon = TryAtlas(row.clockIcon, "questlog-questtypeicon-clockyellow")
-        row.clock:SetPoint("TOPLEFT", clockX + (icon and 12 or 0), -clockY)
-        row.clock:SetWidth(inlineClock and 50 or max(25, width - clockX - 14))
-        row.clock:SetWordWrap(false)
-        row.clock:Show()
-        self.timers[#self.timers + 1] = row
-        if not inlineClock then height = height + 13 end
-    elseif quest.failed then
-        local statusX = left + TEXT_INSET
-        row.clockIcon:Hide()
-        row.clock:SetPoint("TOPLEFT", statusX, -height - 1)
-        row.clock:SetWidth(max(1, width - statusX - right))
-        row.clock:SetWordWrap(false)
-        SetClockLabel(row.clock, T("state.failed", "Failed"), RED)
-        row.clock:Show()
-        height = height + max(13, ceil(row.clock:GetStringHeight()) + 2)
+    clock:ClearAllPoints()
+    clockIcon:ClearAllPoints()
+    if clockText then
+        local clockX, clockY, limit = left + TEXT_INSET, height, width - right
+        if inlineClock then
+            clockX, clockY, limit = clockX + titleWidth + metadata + CLOCK_GAP, titleOffset, limit - ROW_MORE_WIDTH
+        elseif showClock and limit - clockX < clockSpan then
+            -- Use the full row under the title and any inline item before reducing the font.
+            clockX, clockY, limit = TITLE_PAD_X, max(height, inline and config.itemSize or 0), width
+        end
+        local textWidth = max(1, limit - clockX - iconSpace)
+        clock:SetWidth(textWidth)
+        clock.questClockWidth = max(1, textWidth - CLOCK_TEXT_PAD)
+        SetClockLabel(clock, clockText, clockColor, clockTextWidth)
+        local textHeight = max(titleSize, ceil(clock:GetStringHeight()))
+        local lineHeight = max(textHeight, iconSize)
+        local textY = inlineClock and clockY or clockY + (lineHeight - textHeight) / 2
+        clock:SetPoint("TOPLEFT", clockX + iconSpace, -textY)
+        clock:Show()
+        if iconSize > 0 then
+            clockIcon:SetPoint("LEFT", clock, "LEFT", -iconSpace, 0)
+        else
+            clockIcon:Hide()
+        end
+        if showClock then self.timers[#self.timers + 1] = row end
+        if not inlineClock then height = clockY + lineHeight + TITLE_PAD_Y end
     else
-        row.clock:Hide()
-        row.clockIcon:Hide()
+        clock:Hide()
+        clockIcon:Hide()
     end
 
     if inline then height = max(height, config.itemSize) end
@@ -2078,11 +2141,9 @@ function View:RefreshClock(now)
     for _, row in ipairs(self.timers) do
         if row:IsVisible() then
             local remaining = ceil(row.expiresAt - now)
-            if remaining <= 0 then
-                local label = row.questID and T("state.expired", "Time expired") or T("state.timerExpired", "Expired")
-                SetClockLabel(row.clock, label, RED)
-            else
-                SetClockLabel(row.clock, ("%d:%02d"):format(floor(remaining / 60), remaining % 60), GOLD)
+            local label, color = ClockLabel(row, remaining)
+            SetClockLabel(row.clock, label, color)
+            if remaining > 0 then
                 if bottom and top and row:GetTop() and row:GetBottom() and row:GetTop() >= bottom and row:GetBottom() <= top then
                     active = true
                 end

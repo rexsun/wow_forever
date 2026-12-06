@@ -230,3 +230,22 @@ ns.TALENT_EVENTS = { "CHARACTER_POINTS_CHANGED", "TRAIT_CONFIG_UPDATED", "PLAYER
 function ns.IsTalentEvent(e)
     return e == "CHARACTER_POINTS_CHANGED" or e == "TRAIT_CONFIG_UPDATED" or e == "PLAYER_TALENT_UPDATE"
 end
+
+-- 12-04 天赋页同款（docs/forever/gear-plan-design.md §10）：配点计划按角色存 ns.db.talentPlans["名-服务器"]（键同 DefaultBuilds 的 buildPick）。
+--   旧版整个账号一份的 ns.db.talentPlan：一读到就搬给当前角色（别的角色就没有了）；开服前（v ~= 2）的作废。→ 计划, 表, 键
+--   「天赋参考」ns.TalentRef()（我的计划 | 默认推荐）在 _Class 的 Talents.lua（内核卡上限，这里只放存取）
+function ns.TalentPlanGet()
+    local db, k = ns.db, UnitName and UnitName("player")
+    if not (db and k) then return nil end
+    k = k .. "-" .. ((GetRealmName and GetRealmName()) or "")
+    local t = db.talentPlans
+    if type(t) ~= "table" then t = {}; db.talentPlans = t end
+    if db.talentPlan ~= nil then t[k] = db.talentPlan; db.talentPlan = nil end
+    local p = t[k]
+    if type(p) ~= "table" or p.v ~= 2 then t[k] = nil; p = nil end
+    return p, t, k
+end
+function ns.TalentPlanSet(p)
+    local _, t, k = ns.TalentPlanGet()
+    if t then t[k] = p end
+end

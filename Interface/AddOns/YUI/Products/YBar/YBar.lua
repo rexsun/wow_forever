@@ -1817,6 +1817,7 @@ function YBar:UpdateDisplayModes()
                  -- Fallback
                  frame:SetAlpha(0)
             end
+            if module.OnBarDisplayChanged then module:OnBarDisplayChanged(frame:GetAlpha() > 0) end
             
             -- Hook Scripts
             if not frame.displayModeHooked then
@@ -1849,6 +1850,7 @@ function YBar:OnModuleEnter(frame)
         end
         -- Fade In
         UIFrameFadeIn(frame, 0.2, frame:GetAlpha(), 1)
+        if frame.module.OnBarDisplayChanged then frame.module:OnBarDisplayChanged(true) end
     elseif string.find(mode, "GROUP") then
         -- Group Mode
         local groupName = mode
@@ -1863,6 +1865,7 @@ function YBar:OnModuleEnter(frame)
             local mMode = self:GetModuleDisplayMode(mName)
             if mMode == groupName and module.frame then
                 UIFrameFadeIn(module.frame, 0.2, module.frame:GetAlpha(), 1)
+                if module.OnBarDisplayChanged then module:OnBarDisplayChanged(true) end
             end
         end
     end

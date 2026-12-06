@@ -62,7 +62,7 @@ local wideArt = {
     [7963775] = true, [7963777] = true, [7963781] = true, [7963782] = true,
 }
 
--- 1.60.1.71139 原生「消灭首领」统计，按副本地图关联明确的尾王。
+-- 原生「消灭首领」统计，按副本地图关联明确的尾王。
 local bossStatByMap = {
     [70] = 6142, -- 阿扎达斯
     [209] = 1094, -- 乌克兹·沙顶
@@ -72,11 +72,7 @@ local bossStatByMap = {
 
 local function ReadBossKills()
     local values = {}
-    if type(GetBuildInfo) ~= "function" or type(GetCategoryNumAchievements) ~= "function"
-        or type(GetStatistic) ~= "function" then return values end
-
-    local ok, _, build = pcall(GetBuildInfo)
-    if not ok or Security.IsSecretValue(build) or build ~= "71139" then return values end
+    if type(GetCategoryNumAchievements) ~= "function" or type(GetStatistic) ~= "function" then return values end
 
     local countOK, count = pcall(GetCategoryNumAchievements, BOSS_STAT_CATEGORY_ID)
     if not countOK or Security.IsSecretValue(count) or type(count) ~= "number" or count < 1
@@ -105,6 +101,41 @@ local function GetForeverData(activity)
     if not activity.category or activity.category == DUNGEON_CATEGORY_ID then return forever[activity.mapID] end
 end
 
+function Dungeons:GetRecommendedLevels(activity)
+    local data = GetForeverData(activity)
+    local low, high = activity.low, activity.high
+    if data then
+        if not low and (not high or data[1] <= high) then low = data[1] end
+        if not high and (not low or data[2] >= low) then high = data[2] end
+    end
+    return low, high
+end
+
+local function IsRecommended(low, high, playerLevel)
+    return not playerLevel or ((not low or playerLevel >= low) and (not high or playerLevel <= high))
+end
+
+local function ByRecommendation(left, right)
+    if left.recommended ~= right.recommended then return left.recommended end
+    local leftLow, rightLow = left.low or -math.huge, right.low or -math.huge
+    if leftLow ~= rightLow then return leftLow > rightLow end
+    local leftHigh, rightHigh = left.high or -math.huge, right.high or -math.huge
+    if leftHigh ~= rightHigh then return leftHigh > rightHigh end
+    return left.id < right.id
+end
+
+function Dungeons:GetOrderedActivityIDs(activities, playerLevel)
+    local entries = {}
+    for index, activity in ipairs(activities) do
+        local low, high = self:GetRecommendedLevels(activity)
+        entries[index] = { id = activity.id, low = low, high = high, recommended = IsRecommended(low, high, playerLevel) }
+    end
+    table.sort(entries, ByRecommendation)
+    local ids = {}
+    for index, entry in ipairs(entries) do ids[index] = entry.id end
+    return ids
+end
+
 function Dungeons:GetCategoryArt(category)
     if YUI.IsForever and (category == RAID_CATEGORY_ID or category == DUNGEON_CATEGORY_ID) then return INSTANCE_ART end
 end
@@ -127,54 +158,51 @@ function Dungeons:GetArtRegion(source)
     if source == ONYXIA_ART then return ONYXIA_REGION end
 end
 
-function Dungeons:GetCards(categories, showAll, getActivity, activeCategory)
+function Dungeons:GetCards(categories, showAll, getActivity, activeCategory, offeredActivities, playerLevel)
     local categoryID = YUI.IsForever and activeCategory == RAID_CATEGORY_ID and RAID_CATEGORY_ID or DUNGEON_CATEGORY_ID
-    local ids
-    for _, category in ipairs(categories) do
-        if category.id == categoryID then
-            ids = API.GetActivityIDs(category.id)
-            break
+    local source = offeredActivities
+    if not source then
+        for _, category in ipairs(categories) do
+            if category.id == categoryID then
+                source = API.GetActivityIDs(category.id)
+                break
+            end
         end
+        if source and #source > 0 then playerLevel = API.GetPlayer().level end
     end
 
     local cards = {}
-    if not ids or #ids == 0 then return cards end
+    if not source or #source == 0 then return cards end
 
-    local level = not showAll and API.GetPlayer().level
     local categoryArt = self:GetCategoryArt(categoryID)
     local restricted = YUI.IsForever and API.IsRestricted()
     local canReadBossKills = YUI.IsForever and not restricted and categoryID == DUNGEON_CATEGORY_ID
     if restricted then bossKills = nil end
     local seen = {}
-    for _, id in ipairs(ids) do
-        local activity = not seen[id] and getActivity(id)
-        seen[id] = true
+    for _, item in ipairs(source) do
+        local id = item
+        if offeredActivities then id = item.id end
+        local activity
+        if id and not seen[id] then
+            activity = offeredActivities and item or getActivity(id)
+            seen[id] = true
+        end
         if activity and (not activity.category or activity.category == categoryID) then
-            local data = GetForeverData(activity)
-            local low, high = activity.low, activity.high
-            if data then
-                if not low and (not high or data[1] <= high) then low = data[1] end
-                if not high and (not low or data[2] >= low) then high = data[2] end
-            end
-            if not level or ((not low or level >= low) and (not high or level <= high)) then
+            local low, high = self:GetRecommendedLevels(activity)
+            local recommended = IsRecommended(low, high, playerLevel)
+            if offeredActivities or showAll or recommended then
                 local statID = canReadBossKills and bossStatByMap[activity.mapID]
                 if statID and not bossKills then bossKills = ReadBossKills() end
                 -- 保留活动 ID，同一地图的各个分翼可分别筛选。
                 local art, artFallback = self:GetArt(activity)
                 cards[#cards + 1] = {
                     id = id, name = activity.name, art = art or categoryArt,
-                    artFallback = artFallback or categoryArt, low = low, high = high,
+                    artFallback = artFallback or categoryArt, low = low, high = high, recommended = recommended,
                     bossKills = statID and bossKills[statID] or nil,
                 }
             end
         end
     end
-    table.sort(cards, function(left, right)
-        local leftLow, rightLow = left.low or -math.huge, right.low or -math.huge
-        if leftLow ~= rightLow then return leftLow > rightLow end
-        local leftHigh, rightHigh = left.high or -math.huge, right.high or -math.huge
-        if leftHigh ~= rightHigh then return leftHigh > rightHigh end
-        return left.id < right.id
-    end)
+    table.sort(cards, ByRecommendation)
     return cards
 end

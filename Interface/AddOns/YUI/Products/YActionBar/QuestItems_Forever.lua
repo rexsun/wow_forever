@@ -61,6 +61,44 @@ local function CancelTimer(key)
     if Items[key] then Items[key]:Cancel(); Items[key] = nil end
 end
 
+local function CanSamplePosition()
+    return Items.positionQuest and Items.active and not Items.testData and not Items.editing
+        and not InCombat() and Config().showQuestItems ~= false
+end
+
+local function SamplePosition()
+    if not CanSamplePosition() then CancelTimer("positionTicker"); return end
+    local inside, needsPosition = API.IsInside(Items.positionQuest)
+    if not needsPosition then CancelTimer("positionTicker") end
+    if inside ~= Items.positionInside or not needsPosition then
+        Items.positionInside = inside
+        Items:Request()
+    end
+end
+
+local function StartPositionSampling()
+    if CanSamplePosition() and not Items.positionTicker then
+        Items.positionTicker = C_Timer.NewTicker(1, SamplePosition)
+    end
+end
+
+function Items:SyncPositionWatch(quest, inside)
+    if quest and not self.positionQuest then
+        self.frame:RegisterEvent("PLAYER_STARTED_MOVING")
+        self.frame:RegisterEvent("PLAYER_STOPPED_MOVING")
+    elseif not quest and self.positionQuest then
+        self.frame:UnregisterEvent("PLAYER_STARTED_MOVING")
+        self.frame:UnregisterEvent("PLAYER_STOPPED_MOVING")
+    end
+    self.positionQuest, self.positionInside = quest, inside
+    if not CanSamplePosition() then
+        CancelTimer("positionTicker")
+    elseif not self.positionTicker and _G.GetUnitSpeed then
+        local speed = YUI.API.Security.SafeNumber(_G.GetUnitSpeed("player"))
+        if speed and speed > 0 then StartPositionSampling() end
+    end
+end
+
 function Items:CloseMenu()
     if self.menu then self.menu:Hide() end
     if self.dismiss then self.dismiss:Hide() end
@@ -431,12 +469,15 @@ end
 -- One item can belong to several quests. Aggregate native area information
 -- before starting a leave deadline, so one source cannot remove another source.
 function Items:Collect(now)
-    local rows, pending, incomplete
+    local rows, pending, incomplete, positionQuest, positionInside
     if self.testData then
         rows = self.testData.rows
     else
-        rows, pending, incomplete = API.ReadLog(self.questRows)
-        if not rows then return nil end
+        rows, pending, incomplete, positionQuest, positionInside = API.ReadLog(self.questRows)
+    end
+    self:SyncPositionWatch(not self.editing and positionQuest or nil, positionInside)
+    if not rows then return nil end
+    if not self.testData then
         self.questRows = rows
         self:UpdatePendingItemData(pending)
     end
@@ -711,6 +752,7 @@ function Items:Refresh()
         visible, ids, deadline = EMPTY, EMPTY, nil
         self.questDirty = true
         self.pendingItemData = nil
+        self:SyncPositionWatch(nil)
     elseif self.questDirty ~= false or not self.visibleCache then
         self.questDirty = false
         visible, ids, deadline = self:Collect(now)
@@ -788,11 +830,13 @@ function Items:Stop()
     self.active, self.pending, self.editing = false, false, false
     self.visibleCache, self.idsCache, self.deadlineCache, self.questDirty = nil, nil, nil, true
     self.questRows, self.pendingItemData = nil, nil
+    self.positionQuest, self.positionInside = nil, nil
     self.appliedCampSignature = nil
     self.deadlineAt = nil
     self:StopFades()
     CancelTimer("refreshTimer")
     CancelTimer("leaveTimer")
+    CancelTimer("positionTicker")
     self:CloseMenu()
     if self.tooltipDivider then self.tooltipDivider:Hide() end
     if self.hovered and GameTooltip:IsOwned(self.hovered) then GameTooltip:Hide() end
@@ -814,6 +858,7 @@ local function OnEvent(_, event, itemID, success)
         return
     end
     if event == "PLAYER_REGEN_DISABLED" then
+        CancelTimer("positionTicker")
         Items:StopFades()
         if YAB:GetDB().interaction.tooltipMode == "outOfCombat" and Items.hovered and GameTooltip:IsOwned(Items.hovered) then
             GameTooltip:Hide()
@@ -822,6 +867,8 @@ local function OnEvent(_, event, itemID, success)
     end
     if event == "PLAYER_REGEN_ENABLED" and Items.pendingStop then Items:Stop(); return end
     if Config().showQuestItems == false and event ~= "PLAYER_REGEN_ENABLED" and event ~= "PLAYER_ENTERING_WORLD" then return end
+    if event == "PLAYER_STARTED_MOVING" then StartPositionSampling(); return end
+    if event == "PLAYER_STOPPED_MOVING" then CancelTimer("positionTicker"); SamplePosition(); return end
     if event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_DATA_LOAD_RESULT" then
         local security = YUI.API.Security
         if security.SafeBoolean(success) ~= true then return end
@@ -868,6 +915,6 @@ function Items:GetStats()
         testItems = self:GetTestCount(),
         visibleItems = #self.order, pooledButtons = #self.pool, passes = self.passes,
         activeFades = activeFades, recoveryVisible = self.recoveryVisible == true,
-        timers = (self.refreshTimer and 1 or 0) + (self.leaveTimer and 1 or 0),
-        listeners = self.active and #EVENTS or self.pendingStop and 1 or 0 }
+        timers = (self.refreshTimer and 1 or 0) + (self.leaveTimer and 1 or 0) + (self.positionTicker and 1 or 0),
+        listeners = self.active and (#EVENTS + (self.positionQuest and 2 or 0)) or self.pendingStop and 1 or 0 }
 end

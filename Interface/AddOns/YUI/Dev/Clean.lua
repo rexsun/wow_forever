@@ -124,6 +124,24 @@ local function ClearLootRollHistory()
     return ok and cleared == true
 end
 
+local function ClearDungeonLockoutHistory()
+    if not YUI.IsForever then return nil end
+    local bar = YUI.YBar
+    local module = bar and bar.GetModule and bar:GetModule("DungeonLockout")
+    if module and type(module.ClearHistory) == "function" then
+        local ok, cleared = pcall(module.ClearHistory, module)
+        return ok and cleared == true
+    end
+
+    local db = YUI.DB
+    if not db or not db.GetGlobal then return nil end
+    local ok, global = pcall(db.GetGlobal, db, "ybar")
+    if not ok then return false end
+    if type(global) ~= "table" or global.dungeonLockout == nil then return nil end
+    global.dungeonLockout = nil
+    return true
+end
+
 local function ClearYBagsPersonalData(global)
     local cache = YUI.YBags and YUI.YBags.Cache
     if cache and type(cache.ClearPersonalData) == "function" then
@@ -236,6 +254,9 @@ function Dev:CleanSavedCharacterData()
     local lootRollCleared = ClearLootRollHistory()
     if lootRollCleared == true then Print("掉落历史已清理。")
     elseif lootRollCleared == false then Print("掉落历史清理失败。") end
+    local dungeonLockoutCleared = ClearDungeonLockoutHistory()
+    if dungeonLockoutCleared == true then Print("爆本记录已清理。")
+    elseif dungeonLockoutCleared == false then Print("爆本记录清理失败。") end
     local bagsCleared = ClearYBagsPersonalData(global)
     if bagsCleared == true then Print("背包个人数据和库存缓存已清理。")
     elseif bagsCleared == false then Print("背包个人数据清理失败。") end
@@ -255,6 +276,6 @@ function Dev:CleanSavedCharacterData()
     end
     local mailLogCleared = ClearMailAssistantLog(global)
     if not mailLogCleared then Print("邮箱收发记录清理失败。") end
-    return lootRollCleared ~= false and bagsCleared ~= false and merchantRestockCleared ~= false
+    return lootRollCleared ~= false and dungeonLockoutCleared ~= false and bagsCleared ~= false and merchantRestockCleared ~= false
         and itemPrioritiesCleared ~= false and ychatHistoryCleared ~= false and mailAssistantCleared ~= false and mailLogCleared
 end

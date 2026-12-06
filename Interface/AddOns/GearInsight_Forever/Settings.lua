@@ -446,7 +446,7 @@ end
 local PANEL_W = 646
 function ns.PageSettingsGroups(key)
     local out = {}
-    for _, g in ipairs(GROUPS) do if g.page == key and not g.jumpOnly then out[#out + 1] = g.key end end
+    for _, g in ipairs(GROUPS) do if (g.page or g.alsoPage) == key and not g.jumpOnly then out[#out + 1] = g.key end end   -- 12-06 alsoPage：组住在设置页，功能页的「本页设置」也画（清背包）
     return out
 end
 

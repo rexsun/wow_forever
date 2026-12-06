@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever party gear: who in your group needs the same BIS (loaded when you join a group or open Party gear)
 ## Notes-zhCN: GearInsight 无限版「队伍装备」：队友之间交换还缺哪些 BIS、和谁撞装；进队或点开「队伍装备」页才加载
 ## Author: GearInsight
-## Version: 1.10.2
+## Version: 1.11.1
 ## Dependencies: GearInsight_Forever, GearInsight_Forever_Group
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\INV_Chest_Plate16

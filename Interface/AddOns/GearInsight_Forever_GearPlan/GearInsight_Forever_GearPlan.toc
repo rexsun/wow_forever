@@ -1,0 +1,18 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Gear plan
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 装备提升规划
+## Notes: GearInsight Forever level-60 gear plan + talent reference bar: copy a link to the website, import a plan code (gear + enchants) as your BiS reference. Loads when you click the character panel bar, or at login if this character has an active plan
+## Notes-zhCN: GearInsight 无限版满级装备提升规划 + 天赋面板参考配点底条：复制链接到网站看提升单、导入计划码（装备 + 附魔）成为 BiS 参考；点角色面板底条按钮才加载，这个角色有生效中的计划时登录后加载
+## Author: GearInsight
+## Version: 1.11.1
+## Dependencies: GearInsight_Forever
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\INV_Misc_Note_01
+
+# 12-04 满级装备提升规划（设计稿 docs/forever/gear-plan-design.md §2 / §3 / §5，用户「固定到角色面板下方，然后可以导出，可以导入成BIS参考」「导入时也带上附魔」）：
+#   入口在内核桩 GearInsight_Forever/GearPlanStub.lua（角色面板底条三个按钮 → GP.Load()）；这个角色有生效中的计划 → 登录 2 秒后加载（物品提示 / BiS 页 / 商人这些消费点）
+#   不在 MERGED / LAZY / MANIFEST_KEYS（合并包里也是独立文件夹，按需加载）；整个子插件 HOLD（_hold.txt）：发版不出这个文件夹（gi_forever_pack.WHOLE_HOLD_OK）
+#   ⛔ 这里的文件都晚于主插件加载：文件头一律 ns = _G.GearInsightForever or ns
+# 12-04 天赋页同款（设计稿 §10）：_Class 的 Talents.lua 认出天赋面板显示（10 级）时也经内核桩 GP.Load() 加载这里 → TalentBar.lua 底条
+GearPlan.lua
+TalentBar.lua

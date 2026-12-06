@@ -345,12 +345,12 @@ local function UnregisterMenu(owner)
     end
 end
 
-local function CreatePanel(opener, mode, strata)
+local function CreatePanel(opener, mode)
     local panel = CreateFrame("Frame", nil, opener, "SecureHandlerBaseTemplate")
     panel:Hide()
     panel:EnableMouse(true)
-    panel:SetFrameStrata(strata)
-    -- Clear the bar's cooldown layers without moving above game windows.
+    -- Keep menu choices clickable when they overlap the HUD.
+    panel:SetFrameStrata("HIGH")
     panel:SetFrameLevel(opener:GetFrameLevel() + 10)
     panel:SetClampedToScreen(true)
     panel:SetAttribute("item-menu-mode", mode)
@@ -458,9 +458,8 @@ function Secure:CreateMenu(record, button, capacity, allowCombat)
     if capacity == 0 and not owner.panel then return nil end
     if not EnsureController() then return nil, "secure menu unavailable" end
     local isConsumableBar = Factory:GetButtonMeta(button).barId == "consumables"
-    local strata = isConsumableBar and "HIGH" or "LOW"
     if not owner.panel then
-        owner.panel = CreatePanel(button, "peace", strata)
+        owner.panel = CreatePanel(button, "peace")
         controller:SetFrameRef(button:GetName() .. "-menu", owner.panel)
         -- The action host keeps the template's native click entry point.
         WrapPrimaryClick(owner)
@@ -470,7 +469,7 @@ function Secure:CreateMenu(record, button, capacity, allowCombat)
     local combatAllowed = isConsumableBar and allowCombat == true
         and (owner.slotID == POTION_SLOT or owner.slotID == "potion")
     if combatAllowed and not owner.combatPanel then
-        owner.combatPanel = CreatePanel(button, "combat", strata)
+        owner.combatPanel = CreatePanel(button, "combat")
         controller:SetFrameRef(button:GetName() .. "-combat-menu", owner.combatPanel)
         FillButtons(owner, owner.combatPanel, owner.combatButtons, COMBAT_CHOICES, true)
     end

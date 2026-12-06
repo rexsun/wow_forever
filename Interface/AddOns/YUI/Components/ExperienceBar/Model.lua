@@ -18,6 +18,16 @@ function Model.ReadNumber(func, ...)
     if ok then return Model.Number(value) end
 end
 
+function Model.ReadRestedXP()
+    if type(GetXPExhaustion) ~= "function" then return nil end
+    local ok, value = pcall(GetXPExhaustion)
+    if not ok then return nil end
+    -- A public nil means no rested XP. Failed and restricted reads are unknown.
+    if type(value) == "nil" and not (issecretvalue and issecretvalue(value)) then return 0 end
+    local amount = Model.Number(value)
+    return amount and amount >= 0 and amount or nil
+end
+
 function Model.Reset(state, now)
     state.started = now
     state.gained = 0

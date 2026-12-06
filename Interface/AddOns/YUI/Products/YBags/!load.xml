@@ -3,6 +3,7 @@
     <Script file="GuildServicesLocale.lua"/>
     <Script file="QuestCleanupLocale.lua"/>
     <Script file="Bootstrap.lua"/>
+    <Script file="..\..\Core\QuestItemData.lua"/>
     <Script file="QuestCleanupData.lua"/>
     <Script file="QuestItemRelations_Forever.lua"/>
     <Script file="Badges.lua"/>

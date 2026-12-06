@@ -426,6 +426,10 @@ end
 
 API.SearchFromClick = Search
 
+function API.SearchFromActivityFilter(category, activities)
+    return YUI.IsForever and Search(category, activities) or false
+end
+
 function API.SearchAfterPublish(category, activities)
     return YUI.IsForever and Search(category, activities) or false
 end

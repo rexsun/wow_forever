@@ -1,6 +1,34 @@
 -- Generated from Docs/Products/YUI/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("suite", {
+-- YUI-Notes-Record: v373|forever|de8938fa22f0785a7fcdb4e56d878fea472daf920271cf5e4546b5251f29497a
+    {
+        version = "v373",
+        date = "2026-12-06",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "「寻求组队+」可按名称查找活动并多选，推荐副本与筛选同步。",
+                "小地图新增「寻求组队+」入口。",
+                "信息条新增「爆本统计」，显示五人副本的预计剩余次数。",
+                "新增双倍经验用完提醒。",
+                "优化任务完成提示、限时倒计时和悬停任务道具后的滚动恢复。",
+                "任务物品清理显示声望交付和军需官兑换用途，专业物品提示显示库存。",
+                "补齐四处飞行点及航线，小地图声望条显示当前值和目标值。",
+                "修复部分任务道具到达指定地点后仍未出现在动作条的问题。",
+            },
+            enUS = {
+                "Group Finder+ lets you find and select multiple activities by name, with dungeon recommendations synced to your filters.",
+                "Added a minimap button for Group Finder+.",
+                "Added Dungeon Lockout to the info bar to show estimated remaining entries for five-player dungeons.",
+                "Added a notification when rested XP runs out.",
+                "Improved quest completion notices, timers, and hover scroll restoration.",
+                "Quest cleanup shows reputation turn-ins and vendor uses, and profession tooltips show stock.",
+                "Added four flight points and routes, and reputation bars now show current and target values.",
+                "Fixed quest items missing from the action bar in some areas.",
+            },
+        },
+    },
 -- YUI-Notes-Record: v372|forever|704f6b640d973598e6cdd60d0f9518197f93a8421f39c0d3c314486175efdef0
     {
         version = "v372",
@@ -218,32 +246,6 @@ CL:Register("suite", {
                 "Added missing boat stops and improved marker placement when zooming the seamless map.",
                 "Halo improves mixed layouts for food, drink, totems, and buffs, and fixes totem timers.",
                 "Flare improves quest item display and adds Summon Incubus to Warlock tools.",
-            },
-        },
-    },
--- YUI-Notes-Record: v365|forever|876b26695ff742fc52f7600ba1983e47ff887706f6b06ddabc2d0a25ae5b17de
-    {
-        version = "v365",
-        date = "2026-11-22",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "Halo 默认为压制、复仇、乘胜追击、斩杀、猫鼬撕咬、反击、还击和愤怒之锤启用「技能可施放」发光。",
-                "英勇打击、顺劈斩、重殴和猛禽一击排队时高亮。",
-                "Halo 支持设置倒计时小数阈值，恢复圣印预设，并修复屠戮监控与光环发光残留。",
-                "Flare 职业工具加入磨刀石、平衡石、火焰石和法术石，并显示这些效果与毒药的剩余时间。",
-                "满包整理更流畅，同布局实测最长一帧耗时降低约 39%。中断后可再次整理。",
-                "背包设置新增使用帮助，优化最近物品与战斗交互，并修复首次开通个人银行的问题。",
-                "恢复属性面板的移动速度显示，修复装备面板底部页签在战斗中消失的问题。",
-            },
-            enUS = {
-                "Halo enables Spell Usable glow by default for Overpower, Revenge, Victory Rush, Execute, Mongoose Bite, Counterattack, Riposte and Hammer of Wrath.",
-                "Heroic Strike, Cleave, Maul and Raptor Strike glow while queued.",
-                "Halo lets you choose when countdowns show decimals, restores Seal presets and fixes Decimation tracking and lingering aura glows.",
-                "Flare adds sharpening stones, weightstones, Firestones and Spellstones to class tools and shows their active durations alongside poisons.",
-                "Full-bag sorting is smoother and can be restarted after an interruption. In same-layout tests, the longest frame was about 39% shorter.",
-                "Added bag help, improved Recent Items and bag interactions in combat, and fixed unlocking the personal bank for the first time.",
-                "Restored movement speed in the stats panel and fixed the equipment panel’s bottom tabs disappearing in combat.",
             },
         },
     },

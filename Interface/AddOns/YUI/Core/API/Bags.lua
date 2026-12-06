@@ -1383,6 +1383,27 @@ function A.RegisterItemTooltip(callback)
     processor.AddTooltipPostCall(itemType,callback)
     return true
 end
+function A.GetProfessionTooltipItemID(tooltip,owner,info,data)
+    if not ReadableTable(info) or info.append then return end
+    -- The native quality picker filters the price and quality lines on a real item tooltip.
+    if info.excludeLines and info.getterName~="GetItemByID" then return end
+    local professions=ProfessionsFrame
+    if not owner or not Visible(professions) then return end
+    while owner and owner~=professions do
+        if S.SafeBoolean(Call(owner.IsForbidden,owner))~=false then return end
+        owner=Call(owner.GetParent,owner)
+    end
+    if not owner or not ReadableTable(data) then return end
+    local itemID=Number(data.id)
+    if itemID and itemID>0 and itemID%1==0 then return itemID end
+    local link=String(data.hyperlink)
+    if not link then
+        local ok,_,itemLink=pcall(tooltip.GetItem,tooltip)
+        if ok then link=String(itemLink) end
+    end
+    itemID=link and tonumber(link:match("|Hitem:(%d+)[:|]") or link:match("^item:(%d+):") or link:match("^item:(%d+)$"))
+    if itemID and itemID>0 then return itemID end
+end
 function A.UpdateCooldown(button,item)
     if button.UpdateCooldown and not item.empty and not item.held then button:UpdateCooldown(true)
     elseif button.Cooldown then button.Cooldown:Hide() end

@@ -635,7 +635,7 @@ end)
 T._event = ev:GetScript("OnEvent")   -- 测试用
 
 -- ---------- 页 / 设置 / 命令 ----------
-ns.RegisterPage({ key = "trash", order = 3.1, title = L("清背包", "Bag cleanup"), tabTitle = L("清背包", "Cleanup"),
+ns.RegisterPage({ key = "trash", order = 3.1, title = L("清背包", "Bag cleanup"), tabTitle = L("清背包", "Cleanup"), hiddenTab = true,   -- 12-06 左栏「背包」去掉（DD 包没有占位页，这里也要写）
     icon = "Interface\\Icons\\INV_Misc_Bag_07",
     build = function(p) T.BuildPage(p) end,
     refresh = function() T.Refresh() end })

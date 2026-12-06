@@ -99,8 +99,7 @@ M:DataKeys({ "talents", "keys" })
 -- 天赋计划小窗在不在（小地图菜单 / 窗口与提醒要问）：没加载 = 小窗没建（开着的话登录时就条件加载了）
 if M:Active("Talents.lua") and rawget(ns, "TalentPlanState") == nil then
     function ns.TalentPlanState()
-        local p = ns.db and ns.db.talentPlan
-        if p and p.v ~= 2 then ns.db.talentPlan = nil; p = nil end   -- 开服前（旧树）导入的计划作废，同 Talents.lua
+        local p = ns.TalentPlanGet()   -- 12-04 按角色存（TraitTalents.lua）；开服前（旧树）导入的计划在那里作废
         if not p then return "none" end
         if p.cls ~= classKey() then return "other" end
         return "hidden"
@@ -195,8 +194,8 @@ local VIEWERS = { "EssentialCooldownViewer", "UtilityCooldownViewer", "BuffIconC
 function ns.ClassLoginWhy()
     local db = ns.db
     if not db or ns._modReady.class or not M.installed then return nil end
-    local tp = db.talentPlan
-    if M:Has("Talents.lua") and type(tp) == "table" and tp.v == 2 and tp.cls == classKey() and not tp.hidden then return "talentPlan" end
+    local tp = ns.TalentPlanGet()   -- 12-04 按角色存；底条切回默认推荐（off）= 小窗不出
+    if M:Has("Talents.lua") and tp and tp.cls == classKey() and not tp.hidden and not tp.off then return "talentPlan" end
     if M:Has("KeysRot.lua") and db.keysBoard then return "keysBoard" end
     if M:Has("KeysHud.lua") and db.keysHud then return "keysHud" end
     if M:Has("KeysCast.lua") and db.castCollect == true then return "castCollect" end
@@ -263,7 +262,7 @@ do
             pcall(hookShow)
             if C_Timer and C_Timer.After then C_Timer.After(2, loginCheck) else loginCheck() end
         elseif e == "ADDON_LOADED" then
-            if type(name) == "string" and name:find("Talent", 1, true) then pcall(hookShow) end
+            if type(name) == "string" and (name:find("Talent", 1, true) or name:find("PlayerSpells", 1, true)) then pcall(hookShow) end   -- 12-04 同 Talents.lua：《无限》面板在 Blizzard_PlayerSpells
             if name == "Blizzard_CooldownViewer" and ns.db and not ns._modReady.class then loginCheck() end
         elseif e == "GROUP_ROSTER_UPDATE" then
             local w = ns.db and not ns._modReady.class and ns.ClassLoginWhy()

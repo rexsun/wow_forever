@@ -137,8 +137,7 @@ function Options:Appearance(scope,id)
     end
     local function inherited(key)
         local db=bridge:GetModel()
-        local bar=scope=="instance" and M.FindBar(db,id)
-        if bar and bar.appearance[key]~=nil then return bar.appearance[key] end
+        if scope=="instance" then return M.Resolve(db,id,key,true) end
         return db.defaults[key]
     end
     local function effective(key,v)

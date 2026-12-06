@@ -1,6 +1,34 @@
 -- Generated from Docs/Products/YUI_YHUD/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("yhud", {
+-- YUI-Notes-Record: halo-126|forever|0ed8c2d2ffb174c65774fddcb435fcd08a66003a1e0b6b3cf9dcffd0ec968971
+    {
+        version = "halo-126",
+        date = "2026-12-06",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "更新共用组件，改善与新版 YUI 和 Nova 同时启用时的兼容性。",
+            },
+            enUS = {
+                "Updated shared components for compatibility when used with newer versions of YUI and Nova.",
+            },
+        },
+    },
+-- YUI-Notes-Record: halo-126|mainline|d73f14d01dd86c8ccb31c04744703629756d470609559f133a5fbe881a22d9aa
+    {
+        version = "halo-126",
+        date = "2026-12-06",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "修复掷骰框调整位置失败后可能消失的问题。",
+            },
+            enUS = {
+                "Fixed the roll window disappearing when a position update failed.",
+            },
+        },
+    },
 -- YUI-Notes-Record: halo-125|mainline|00363750cdf960553254e8e6029feb77d1188e4ccbb77f970cf2150443f92c4f
 -- YUI-Notes-Record: halo-125|forever|765543e86813d73470abf69a7477cb925dd5492a48dab60868eb5217d1be7762
     {
@@ -258,36 +286,6 @@ CL:Register("yhud", {
             enUS = {
                 "Expanded the Seals preset to all ranks of seven seal types, with icons and remaining time following the active seal.",
                 "Updated the shared core for compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: halo-116|mainline|ddfaef78487e08a1539efc7e90b747a2fc083b5b4e5313285aa13c91487237ab
-    {
-        version = "halo-116",
-        date = "2026-11-06",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "修复目标光环结束时监控可能报错的问题。",
-            },
-            enUS = {
-                "Fixed possible monitor errors when a target aura expires.",
-            },
-        },
-    },
--- YUI-Notes-Record: halo-116|forever|d923388196b3fecfc780a8cc6cb957c44a1825ba5ef65f65e022398177ea6d1e
-    {
-        version = "halo-116",
-        date = "2026-11-06",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "补全无限服正义圣印 1–8 级监控，并保留已有的自定义图标和条目。",
-                "修复目标光环结束时监控可能报错的问题。",
-            },
-            enUS = {
-                "Added complete rank 1–8 Seal of Righteousness monitoring on Forever while preserving existing custom icons and entries.",
-                "Fixed possible monitor errors when a target aura expires.",
             },
         },
     },

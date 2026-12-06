@@ -276,6 +276,7 @@ local function ReadReputation(data, config)
     local reaction = SafeNumber(SafeField(watched, "reaction"))
     local current
     local maximum
+    local isCapped = false
     local rank = ""
     local color = REPUTATION_COLORS[reaction] or SPECIAL_REPUTATION_COLOR
     local isParagon = CallBoolean(
@@ -303,12 +304,11 @@ local function ReadReputation(data, config)
         maximum = SafeNumber(SafeField(majorData, "renownLevelThreshold"))
         local renownLevel = SafeNumber(SafeField(majorData, "renownLevel"))
         if not renownLevel then return false end
-        if maximum == nil then
-            local capped = CallBoolean(_G.C_MajorFactions.HasMaximumRenown, factionID)
-            if capped ~= true then return false end
-            current, maximum = 1, 1
-        elseif maximum <= 0 then
-            current, maximum = 1, 1
+        if maximum == nil or maximum <= 0 then
+            if maximum == nil and CallBoolean(_G.C_MajorFactions.HasMaximumRenown, factionID) ~= true then
+                return false
+            end
+            current, maximum, isCapped = 1, 1, true
         else
             current = SafeNumber(SafeField(majorData, "renownReputationEarned"))
             if current == nil then return false end
@@ -340,15 +340,14 @@ local function ReadReputation(data, config)
                 local currentLevel = ranks and SafeNumber(SafeField(ranks, "currentLevel"))
                 local maxLevel = ranks and SafeNumber(SafeField(ranks, "maxLevel"))
                 if not currentLevel or not maxLevel or currentLevel < maxLevel then return false end
-                current, maximum = 1, 1
+                current, maximum, isCapped = 1, 1, true
             elseif not reactionThreshold or not standing then
                 return false
             elseif nextThreshold > reactionThreshold then
                 current = standing - reactionThreshold
                 maximum = nextThreshold - reactionThreshold
             else
-                current = 1
-                maximum = 1
+                current, maximum, isCapped = 1, 1, true
             end
             color = FRIENDSHIP_COLOR
         else
@@ -356,15 +355,13 @@ local function ReadReputation(data, config)
             local currentThreshold = SafeNumber(SafeField(watched, "currentReactionThreshold"))
             local nextThreshold = SafeNumber(SafeField(watched, "nextReactionThreshold"))
             if reaction and reaction >= 8 and (not currentThreshold or not nextThreshold) then
-                current = 1
-                maximum = 1
+                current, maximum, isCapped = 1, 1, true
             else
                 if not currentStanding or not currentThreshold or not nextThreshold then return false end
                 current = currentStanding - currentThreshold
                 maximum = nextThreshold - currentThreshold
                 if maximum <= 0 then
-                    current = 1
-                    maximum = 1
+                    current, maximum, isCapped = 1, 1, true
                 end
             end
             rank = ReadReactionLabel(reaction)
@@ -382,18 +379,23 @@ local function ReadReputation(data, config)
     data.rank = rank
     data.reaction = reaction
     data.color = CopyColor(data.color, color, SPECIAL_REPUTATION_COLOR)
-    if rank ~= "" then
+    if isCapped then
+        data.text = rank ~= "" and string_format(T("status_bars.reputation_text_capped", "%s · %s"), name, rank)
+            or name
+    elseif rank ~= "" then
         data.text = string_format(
-            T("status_bars.reputation_text", "%s · %s · %.1f%%"),
+            T("status_bars.reputation_text", "%s · %s · %d/%d"),
             name,
             rank,
-            data.percent
+            current,
+            maximum
         )
     else
         data.text = string_format(
-            T("status_bars.reputation_text_no_rank", "%s · %.1f%%"),
+            T("status_bars.reputation_text_no_rank", "%s · %d/%d"),
             name,
-            data.percent
+            current,
+            maximum
         )
     end
     return true

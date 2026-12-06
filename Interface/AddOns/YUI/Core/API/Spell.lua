@@ -2540,6 +2540,13 @@ local function IsGCDOnly(spellID)
     return false
 end
 
+local function ReadCooldownProbeShown(cooldown)
+    if type(cooldown.IsShown) ~= "function" then return nil end
+    local ok, shown = pcall(cooldown.IsShown, cooldown)
+    if ok then return SafeBooleanValue(shown, nil) end
+    return nil
+end
+
 function Spell.GetCooldownProbeState(spellID)
     spellID = SafeNumberValue(spellID)
     if not spellID then
@@ -2677,7 +2684,19 @@ function Spell.GetCooldownProbeState(spellID)
         }
     end
 
-    local shown = cooldown.IsShown and cooldown:IsShown() == true
+    local shown = ReadCooldownProbeShown(cooldown)
+    if shown == nil then
+        probe.lastState = "unknown"
+        return {
+            ready = nil,
+            state = "unknown",
+            reason = "unreadable",
+            source = "native-cooldown-probe",
+            spellID = spellID,
+            durationObject = durationObject,
+        }
+    end
+
     local state = shown and "cooldown" or "ready"
     probe.lastState = state
     return {
@@ -2760,12 +2779,7 @@ function Spell.ArmCooldownCompletion(handle, durationObject)
     end
 
     probe.armed = true
-    local shownOK, shownRaw = false, nil
-    if type(cooldown.IsShown) == "function" then
-        shownOK, shownRaw = pcall(cooldown.IsShown, cooldown)
-    end
-    local shown
-    if shownOK then shown = SafeBooleanValue(shownRaw, nil) end
+    local shown = ReadCooldownProbeShown(cooldown)
     if shown == nil then
         return nil, false, "unreadable"
     end

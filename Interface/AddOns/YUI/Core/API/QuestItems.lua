@@ -5,14 +5,28 @@ if YUI.API.QuestItems then return end
 local QuestItems = {}
 YUI.API.QuestItems = QuestItems
 local Security = YUI.API.Security
--- Quest 1920 and both use items verified on Forever 1.60.1.70862.
 -- Only explicit missing identities are supplemented; no bag discovery.
-local COMPATIBILITY = { [1920] = { 7308, 7247 } }
-local COMPATIBILITY_ITEMS = {}
-local EMPTY = {}
-for _, ids in pairs(COMPATIBILITY) do
-    for _, itemID in ipairs(ids) do COMPATIBILITY_ITEMS[itemID] = true end
+local COMPATIBILITY, COMPATIBILITY_ITEMS = {}, {}
+local Data = YUI.QuestItemData
+if Data and Data.ActionBar then
+    local clientBuild = Data.ClientBuild()
+    for questID, entry in pairs(Data.ActionBar) do
+        if Data.IsCompatible(entry.build, clientBuild) then
+            COMPATIBILITY[questID] = entry.items
+            for _, itemID in ipairs(entry.items) do COMPATIBILITY_ITEMS[itemID] = true end
+        end
+    end
 end
+local AREA_FALLBACK = {
+    -- Gorishi hatchery approach around the verified sampling point at 48.6, 85.0 (Forever 1.60.1.71139).
+    [3883] = { mapID = 1449, areaID = 540, bounds = { minX = 0.475, maxX = 0.50, minY = 0.84, maxY = 0.865 } },
+    -- Eastern Crystal Pylon approach and the bait stone at 79.84, 49.88 (Forever 1.60.1.71139).
+    [4292] = { mapID = 1449, areaID = 1942, bounds = { minX = 0.765, maxX = 0.81, minY = 0.48, maxY = 0.52 } },
+    [5561] = { mapID = 1443, areaID = 596 }, -- Kodo Graveyard in Forever 1.60.1.71037.
+    -- Elderwild overlook around 8.8, 46.5 (Forever 1.60.1.71309).
+    [96550] = { mapID = 2482, bounds = { minX = 0.085, maxX = 0.092, minY = 0.462, maxY = 0.470 } },
+}
+local EMPTY = {}
 
 -- Forever 1.60.1.70245, 15666a6e67938a1ab5caf041406464251db111ca.
 -- Cold, event-coalesced reads. Missing/restricted native data returns nil.
@@ -35,9 +49,10 @@ local function Integer(value)
     if value and value >= 0 and value <= 9007199254740991 and value == math.floor(value) then return value end
 end
 
+local function Index(record, key) return record[key] end
 local function Field(record, key)
     if not (Security and Security.CanAccessTable(record)) then return nil end
-    local ok, value = pcall(function() return record[key] end)
+    local ok, value = pcall(Index, record, key)
     if ok and not Security.IsSecretValue(value) then return value end
 end
 
@@ -181,15 +196,25 @@ end
 
 function QuestItems.IsInside(questID)
     local value = Read(_G.C_Minimap and _G.C_Minimap.IsInsideQuestBlob, questID)
-    -- Forever 1.60.1.71037: quest 5561 reports false in Kodo Graveyard.
-    -- AreaTable 596 and player map 1443 are verified; names stay localized.
     -- Only supplement a readable false, never missing/restricted native data.
-    if questID == 5561 and value == false then
+    local fallback = value == false and AREA_FALLBACK[questID]
+    if fallback then
         local map = _G.C_Map
-        if Integer(Read(map and map.GetBestMapForUnit, "player")) == 1443 then
-            local area = Read(map and map.GetAreaInfo, 596)
-            local subzone = Read(_G.GetSubZoneText)
-            if type(area) == "string" and area ~= "" and type(subzone) == "string" and subzone == area then
+        if Integer(Read(map and map.GetBestMapForUnit, "player")) == fallback.mapID then
+            local areaMatches = fallback.areaID == nil
+            if fallback.areaID then
+                local area = Read(map.GetAreaInfo, fallback.areaID)
+                local subzone = Read(_G.GetSubZoneText)
+                areaMatches = type(area) == "string" and area ~= "" and subzone == area
+            end
+            if areaMatches then
+                local bounds = fallback.bounds
+                if bounds then
+                    local position = Read(map.GetPlayerMapPosition, fallback.mapID, "player")
+                    local x, y = Number(Field(position, "x")), Number(Field(position, "y"))
+                    if not x or not y or (x == 0 and y == 0) then return nil, true end
+                    return x >= bounds.minX and x <= bounds.maxX and y >= bounds.minY and y <= bounds.maxY, true
+                end
                 return true
             end
         end
@@ -200,6 +225,7 @@ end
 -- Global read failures return nil. Individual failures preserve the last
 -- confirmed items for that quest and allow other quests to refresh.
 -- pending[itemID] is true for missing item data and false for an unreadable count.
+-- Results four and five identify the tracked quest needing position samples and its current area state.
 function QuestItems.ReadLog(previous)
     local api = _G.C_QuestLog
     if not api then return nil end
@@ -215,6 +241,15 @@ function QuestItems.ReadLog(previous)
     tracked = CustomWatches(tracked)
     local result, pending = {}, nil
     local incomplete, previousByQuest
+    local positionQuest, positionInside
+    local function ResolveArea(questID)
+        if questID == positionQuest then return positionInside end
+        local inside, needsPosition = QuestItems.IsInside(questID)
+        if needsPosition and tracked[questID] == true then
+            positionQuest, positionInside = questID, inside
+        end
+        return inside
+    end
     local function Retain(questID, index, itemID, compatibility)
         if not previous or #previous == 0 then return end
         if not previousByQuest then
@@ -229,7 +264,7 @@ function QuestItems.ReadLog(previous)
             if not itemID or (row.itemID == itemID and (row.compatibility == true) == compatibility) then
                 result[#result + 1] = { questID = questID, index = index, itemID = row.itemID,
                     link = row.link, texture = row.texture, charges = row.charges, compatibility = row.compatibility,
-                    title = row.title, tracked = tracked[questID] == true, inside = QuestItems.IsInside(questID) }
+                    title = row.title, tracked = tracked[questID] == true, inside = ResolveArea(questID) }
                 if itemID then return true end
             end
         end
@@ -262,7 +297,7 @@ function QuestItems.ReadLog(previous)
                         result[#result + 1] = { questID = questID, index = index, itemID = itemID,
                             link = link, texture = texture, charges = Integer(charges),
                             title = type(title) == "string" and title or "", tracked = tracked[questID] == true,
-                            inside = QuestItems.IsInside(questID) }
+                            inside = ResolveArea(questID) }
                     else
                         pending = pending or {}
                         pending[itemID] = true
@@ -278,7 +313,7 @@ function QuestItems.ReadLog(previous)
                                 result[#result + 1] = { questID = questID, index = index, itemID = compatibilityID,
                                     link = itemLink, texture = icon, charges = uses, compatibility = true,
                                     title = type(title) == "string" and title or "", tracked = tracked[questID] == true,
-                                    inside = QuestItems.IsInside(questID) }
+                                    inside = ResolveArea(questID) }
                             elseif uses ~= 0 then
                                 pending = pending or {}
                                 pending[compatibilityID] = pending[compatibilityID] or uses ~= nil
@@ -290,7 +325,7 @@ function QuestItems.ReadLog(previous)
             end
         end
     end
-    return result, pending, incomplete
+    return result, pending, incomplete, positionQuest, positionInside
 end
 
 -- Native cooldowns resolve the current quest index without allocating a table.

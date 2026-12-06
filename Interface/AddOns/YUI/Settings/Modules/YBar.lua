@@ -62,6 +62,7 @@ local MODULE_LABEL_KEYS = {
     ["RaidMarkers"] = "ybar.module.raid_markers",
     ["BugSack"] = "ybar.module.bugsack",
     ["Shard"] = "ybar.module.shard",
+    ["DungeonLockout"] = "ybar.module.dungeon_lockout",
     ["EquipmentSets"] = "ybar.module.equipment",
     ["DataBroker"] = "ybar.module.broker",
 }
@@ -70,8 +71,10 @@ local function GetModuleDisplayName(name)
     local module = YUI.YBar and YUI.YBar:GetModule(name)
     local icon = L_Icons[name] or L_Icons.None
     if module and module.GetSettingsIcon then icon = module:GetSettingsIcon() end
+    local atlas = type(icon) == "string" and icon:match("^atlas:(.+)$")
+    local atlasText = atlas and YUI.F:GetAtlasString(atlas, 14)
     if module and module.displayName then
-        return "|T" .. icon .. ":14:14|t " .. module.displayName
+        return (atlasText or ("|T" .. icon .. ":14:14|t")) .. " " .. module.displayName
     end
     local labelKey = MODULE_LABEL_KEYS[name]
     local label = name == "None" and LC["common.none"] or (labelKey and L[labelKey])
@@ -81,7 +84,7 @@ local function GetModuleDisplayName(name)
     if name == "None" then
         label = "|cff808080" .. label .. "|r"
     end
-    return "|T" .. icon .. ":14:14:0:0:64:64:4:60:4:60|t " .. label
+    return (atlasText or ("|T" .. icon .. ":14:14:0:0:64:64:4:60:4:60|t")) .. " " .. label
 end
 
 local function GetModulePlainName(name)

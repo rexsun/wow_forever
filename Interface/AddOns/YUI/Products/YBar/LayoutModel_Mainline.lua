@@ -237,10 +237,11 @@ function Model.Ordinal(db, id)
         if candidate == id then return ordinal end
     end
 end
-function Model.Resolve(db, id, key)
+function Model.Resolve(db, id, key, skipInstance)
     local instance = db.instances[id]
     if not instance then return nil, "missing-instance" end
-    if instance.appearance[key] ~= nil then return instance.appearance[key], "instance" end
+    if not skipInstance and instance.appearance[key] ~= nil then return instance.appearance[key], "instance" end
+    if key=="display" and instance.moduleType=="DungeonLockout" then return "text", "module" end
     local bar = Model.FindBar(db, id)
     if bar and bar.appearance[key] ~= nil then return bar.appearance[key], "bar" end
     return db.defaults[key], "global"

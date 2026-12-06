@@ -213,7 +213,12 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       "if MT then MT.wait = true; pcall(MT.Sync); pcall(MT.BtnUpdate) end" })
     -- 1.6.x moved the mount swap into the Mount module.
     has("../GearInsight_Forever_Mount/MountTrinket.lua", { "ns.MountTrinket = MT",
-      "function MT.BtnDB() ns.db.mtBtn = ns.db.mtBtn or {}; return ns.db.mtBtn end" })
+      "function MT.BtnDB() ns.db.mtBtn = ns.db.mtBtn or {}; return ns.db.mtBtn end",
+      "function MT.Off() return ns.db ~= nil and ns.db.mountTrinket == false end" })
+    -- 1.11.x: the swim swap (Hyjal Postal Buckle, on by default) runs only while mountTrinket is not false.
+    has("MountSwimStub.lua", { "and ns.db.mountTrinket ~= false and f() and n and (n(260308) or 0) > 0 then" })
+    has("../GearInsight_Forever_Mount/MountSwim.lua", { 'local function on() return MT.Opt("sw") and not MT.Off() end',
+      "local want = S.on and on()" })
     has("AuraRemind.lua", { "ns.AuraRemind = AR",
       "function AR.On() return not (ns.db and type(ns.db.auraRemind) == \"table\" and ns.db.auraRemind.on == false) end" })
     has("AmmoRemind.lua", { "ns.AmmoRemind = R", "function R.On() return ns.db ~= nil and R.DB().on ~= false end",
@@ -256,10 +261,12 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     has("../GearInsight_Forever_GroupUI/QuestMatesUI.lua", {
       "function QM.WelcomeOn() return not dbq().welcomeOff end",
       "function QM.SetWelcome(on) dbq().welcomeOff = (not on) or nil end",
-      "if not QM.WelcomeOn() then return end",
-      "if pct and inGroup and not dbq().welcomeOff then" })
+      "if not QM.WelcomeOn() then return end" })
+    -- 1.11.x moved the "time saved" post into the Group module, for a group joined any way.
     has("../GearInsight_Forever_Group/QuestMates.lua", { "ns.db.qm = ns.db.qm or {}",
       "if QM.OnJoined then pcall(QM.OnJoined, sn) end",
-      'e == "QUEST_LOG_UPDATE" and QM.gq and next(QM.gq) and QM.CheckGroupDone then pcall(QM.CheckGroupDone) end' })
+      "if pct and inGroup and not dbq().welcomeOff then",
+      "pcall(QM.TryAutoFFA); pcall(QM.SnapGroup)",
+      'e == "QUEST_LOG_UPDATE" and next(QM.gq) then pcall(QM.CheckGroupDone) end' })
   end)
 end

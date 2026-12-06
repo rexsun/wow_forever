@@ -68,13 +68,15 @@ function P:ResumeClock()
     if self.active and not self.clock then Clock() end
 end
 
-local function MarkQuestReady(quest)
+local function MarkQuestReady(quest, awardedXP)
     local observed = P.questReadiness[quest.id]
     P.questReadiness[quest.id] = true
     if observed ~= false or not P:GetConfig().showQuestCompletionOutput then return end
     local output = YUI.InfoOutput
     if output and type(output.Push) == "function" then
+        local _, percent = P.Data:ReadQuestRewardXP(quest.id, awardedXP)
         local message = P:T("output.questCompleted"):format(P.Model.QuestTitle(quest))
+            .. P.Data:FormatRewardXPPercent(percent)
         Security.SafeCall("YQuestTracker.QuestCompletionOutput", output.Push, output, P, message, completionOutput)
     end
 end
@@ -287,8 +289,9 @@ function P:OnProfileChanged()
     self:RequestRefresh()
 end
 
-local function OnDataChanged(event, arg1, success)
+local function OnDataChanged(event, arg1, arg2)
     if event == "ITEM_DATA_LOAD_RESULT" then
+        local success = arg2
         if Security and (Security.IsSecretValue(arg1) or Security.IsSecretValue(success)) then return end
         if type(success) ~= "boolean" then return end
         if P.Recipes and P.Recipes:OnItemDataLoad(arg1, success) then
@@ -299,8 +302,8 @@ local function OnDataChanged(event, arg1, success)
         end
         if not success then return end
     elseif event == "QUEST_DATA_LOAD_RESULT" then
-        if Security and Security.IsSecretValue(success) then return end
-        if success ~= true then return end
+        if Security and Security.IsSecretValue(arg2) then return end
+        if arg2 ~= true then return end
     elseif event == "QUEST_ACCEPTED" or event == "QUEST_TURNED_IN" then
         if type(arg1) == "number" and not Security.IsSecretValue(arg1) then
             if event == "QUEST_ACCEPTED" then
@@ -308,7 +311,7 @@ local function OnDataChanged(event, arg1, success)
             elseif P.questReadiness[arg1] == false then
                 -- A quest can turn in before the coalesced log read sees it ready.
                 local quest = P:GetQuest(arg1)
-                if quest then MarkQuestReady(quest) end
+                if quest then MarkQuestReady(quest, arg2) end
             end
         end
     elseif event == "QUEST_REMOVED" and type(arg1) == "number" and not (Security and Security.IsSecretValue(arg1)) then

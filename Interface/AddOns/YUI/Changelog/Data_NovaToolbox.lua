@@ -1,6 +1,46 @@
 -- Generated from Docs/Products/YUI_NovaToolbox/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("toolbox", {
+-- YUI-Notes-Record: nova-146|forever|245d51f2e1b256ec07f2e97f6140237e46492184d68a85913f5159152e78bfd8
+    {
+        version = "nova-146",
+        date = "2026-12-06",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "「寻求组队+」可按名称查找活动并多选，推荐副本与筛选同步。",
+                "小地图新增「寻求组队+」入口。",
+                "新增双倍经验用完提醒。",
+                "补齐四处飞行点及航线，小地图声望条显示当前值和目标值。",
+                "修复焦点助手在冷却状态不可读时误报打断就绪的问题。",
+            },
+            enUS = {
+                "Group Finder+ lets you find and select multiple activities by name, with dungeon recommendations synced to your filters.",
+                "Added a minimap button for Group Finder+.",
+                "Added a notification when rested XP runs out.",
+                "Added four flight points and routes, and updated reputation bars to show current and target values.",
+                "Fixed Focus Helper reporting interrupts as ready when their cooldown status could not be read.",
+            },
+        },
+    },
+-- YUI-Notes-Record: nova-146|mainline|543c6f51797a0cd2621057b11357ea7e466c0ef1db3817d83959341445c1dec0
+    {
+        version = "nova-146",
+        date = "2026-12-06",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "新增双倍经验用完提醒。",
+                "小地图声望条显示当前值和目标值。",
+                "修复焦点助手在冷却状态不可读时误报打断就绪的问题。",
+            },
+            enUS = {
+                "Added a notification when rested XP runs out.",
+                "The minimap reputation bar now shows current progress and the target amount.",
+                "Fixed Focus Helper reporting interrupts as ready when their cooldown status could not be read.",
+            },
+        },
+    },
 -- YUI-Notes-Record: nova-145|forever|4952726593afd202ca4fbf333620cb351fe1945f6039c1da7c04991dba1b86c8
     {
         version = "nova-145",
@@ -318,36 +358,6 @@ CL:Register("toolbox", {
             enUS = {
                 "Added an automatic repair level limit, starting at level 10 by default, with options to adjust or disable it.",
                 "Improved the add-friend flow and disabled enhanced guild invitations.",
-            },
-        },
-    },
--- YUI-Notes-Record: nova-136|forever|eb54dd7e602aeb87b7b38fae9a3adf0f885643dc2f72e65008cc0a15a394706e
-    {
-        version = "nova-136",
-        date = "2026-11-06",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "优化新版 EllesmereUI 自定义任务追踪器和自动交接入口的兼容性。",
-            },
-            enUS = {
-                "Improved compatibility with the newer EllesmereUI custom quest tracker and auto-handoff controls.",
-            },
-        },
-    },
--- YUI-Notes-Record: nova-134|mainline|e85e3fb9312ca93bf0b294f010ee341a91b86aafcd5451d2605c6a6974355ebf
-    {
-        version = "nova-134",
-        date = "2026-11-05",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "优化任务路线收起兼容性。",
-                "同步共享核心，兼容新版 YUI 系列插件。",
-            },
-            enUS = {
-                "Improved compatibility for quest guide collapsing.",
-                "Updated the shared core for compatibility with newer YUI addons.",
             },
         },
     },

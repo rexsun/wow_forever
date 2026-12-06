@@ -89,17 +89,17 @@ end
 -- （和 avail 标『现在就能点』用同一把尺子，锁定后不会因为你中途升级而改口）
 -- 现在用哪套计划：自己导入的（且是本职业）优先，否则本职业的默认升级加点（DefaultBuilds.lua）
 -- 存档里开服前（旧树）导入的计划：作废（同一组点数在新树上是另一套配点）
-local function dropOldPlan()
-    local p = ns.db and ns.db.talentPlan
-    if p and p.v ~= 2 then ns.db.talentPlan = nil end
+-- 12-04 天赋页同款（gear-plan-design.md §10）：计划按角色存（ns.TalentPlanGet / Set，TraitTalents.lua，旧的账号级 ns.db.talentPlan 自动搬给当前角色）；
+--   「天赋参考」统一走 ns.TalentRef()：天赋面板底条「参考」切回默认推荐（plan.off）时这里也按默认，计划不删
+--   （全加载内存 FULL_SAVE_MIN_KB 卡线：底条怎么跟着导入 / 放弃计划刷新，放在 _GearPlan 里包 ApplyTalentCode、挂计划小窗 OnHide）
+-- → plan, "plan" | "default"：我的计划（本职业、没切回默认）> 默认推荐（DefaultBuilds.lua）。天赋面板底条（_GearPlan）也读它
+function ns.TalentRef()
+    local p, cls = ns.TalentPlanGet(), classKey()
+    if p and not p.off and p.cls == cls then return p, "plan" end
+    p = ns.DefaultPlan and ns.DefaultPlan(cls)
+    if p then return p, "default" end
 end
-ns.DropOldTalentPlan = dropOldPlan
-function ns.ActivePlan()
-    dropOldPlan()
-    local plan = ns.db.talentPlan
-    if plan and plan.cls == classKey() then return plan end
-    return ns.DefaultPlan and ns.DefaultPlan(classKey()) or nil
-end
+function ns.ActivePlan() return (ns.TalentRef()) end
 
 function ns.PlanTalentSteps(targetLevel, baseLevel)
     local plan = ns.ActivePlan()
@@ -198,9 +198,8 @@ end
 
 local panel
 local function updatePanel()
-    dropOldPlan()
-    if not panel or not panel:IsShown() or not ns.db.talentPlan then return end
-    local plan = ns.db.talentPlan
+    local plan = ns.TalentPlanGet()
+    if not panel or not panel:IsShown() or not plan then return end
     local unspent = ns.UnspentTalentPoints and ns.UnspentTalentPoints() or 0
     local step = ns.NextTalentStep(plan)
     local lines = {}
@@ -248,7 +247,8 @@ local function buildPanel()
     -- ⛔ 10-07 国服 Beta：插件调 LearnTalent 弹「GearInsight_Forever 已被禁用，该功能只对暴雪的 UI 开放」——
     --    学天赋是受保护操作，只能玩家自己点。这里只在天赋面板上给下一个要点的格子套绿框（我们自己的框，不改暴雪面板）
     f.learn:SetScript("OnClick", function()
-        local step = ns.NextTalentStep(ns.db.talentPlan)
+        local p = ns.TalentPlanGet()
+        local step = p and ns.NextTalentStep(p)
         if step then
             ns.Print(ns.EnSafe(ns.L("按 N 打开天赋面板，在「", "Open talents (N): ") .. step.tree .. ns.L("」第 ", " row ") .. step.row
                 .. ns.L(" 行第 ", ", col ") .. step.col .. ns.L(" 列点「", ": ") .. step.name .. ns.L("」（已套绿框）", " (highlighted)")))
@@ -265,13 +265,14 @@ local function buildPanel()
     qr:SetText(ns.L("发到手机", "To phone"))
     qr:SetScript("OnClick", function() ns.ShowTalentQR() end)
     clear:SetText(ns.L("放弃计划", "Drop plan"))
-    clear:SetScript("OnClick", function() ns.db.talentPlan = nil; f:Hide() end)
+    clear:SetScript("OnClick", function() ns.TalentPlanSet(nil); f:Hide() end)
     -- 11-12 重构第 1 期：关了以后以前没有任何入口再开（只能重新导入）→ 聊天框说一声（最多 3 次），天赋页按钮 / 小地图菜单 / 设置页 / 命令都能再开
     local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", 0, 0); close:SetScale(0.8); f.closeBtn = close
     -- 11-09 用户截图「点了x，为啥重载后又出来了」：× 只藏了框，登录 / 重载又按「有计划就出」弹回来 → 记进存档，重新导入 / 点「按这套逐点学」才再出
     close:SetScript("OnClick", function()
-        if ns.db.talentPlan then ns.db.talentPlan.hidden = true end
+        local p = ns.TalentPlanGet()
+        if p then p.hidden = true end
         f:Hide()
         local C = ns.SlashHint or "/gif"
         ns.CloseHint("talentPlan", ns.L("天赋计划小窗已关闭（计划还在）：输入 " .. C .. " talent plan，或右键小地图按钮 →「打开天赋计划小窗」、天赋页「计划小窗」按钮重新打开",
@@ -304,7 +305,7 @@ function ns.ApplyTalentCode(code)
         ns.Print(ns.L("注意：这几个天赋和游戏里的位置对不上（Beta 可能改树了）：", "Warning, talents not matching the game: ")
             .. table.concat(bad, "、"))
     end
-    ns.db.talentPlan = plan   -- 新计划（hidden 不带过来）→ 小窗重新出
+    ns.TalentPlanSet(plan)   -- 新计划（hidden / off 不带过来）→ 小窗重新出、天赋参考换成它
     panel = panel or buildPanel()
     panel:Show(); updatePanel()
     ns.Print(ns.L("已导入配点码，共 ", "Build imported, ") .. plan.total .. ns.L(" 点", " points"))
@@ -314,8 +315,7 @@ end
 -- 11-12 重构第 1 期：天赋计划小窗的再开入口（天赋页按钮 / 小地图菜单 / 设置页「窗口与提醒」/ /gi talent plan 都走这里）
 --   状态："none" 没导入计划 · "other" 计划是别的职业的 · "hidden" 有计划但小窗关着 · "shown" 显示中
 function ns.TalentPlanState()
-    dropOldPlan()
-    local plan = ns.db and ns.db.talentPlan
+    local plan = ns.TalentPlanGet()
     if not plan then return "none" end
     if plan.cls ~= classKey() then return "other" end
     if panel and panel:IsShown() then return "shown" end
@@ -333,12 +333,13 @@ function ns.ShowTalentPlan(on, say)
         end
         return false
     end
+    local p = ns.TalentPlanGet()
     if on then
-        ns.db.talentPlan.hidden = nil
+        p.hidden = nil
         panel = panel or buildPanel()
         panel:Show(); updatePanel()
     else
-        ns.db.talentPlan.hidden = true
+        p.hidden = true
         if panel then panel:Hide() end
     end
     return true
@@ -374,9 +375,10 @@ end
 
 -- 11-13 第 4 期：这个文件在按需加载的 _Class 里 → ns.AddInit（_Class 晚于登录才加载时当场跑；合并打包照旧排进 ns.modules）
 ns.AddInit(function()
-    if ns.db.talentPlan then
+    if ns.TalentPlanGet() then
         C_Timer.After(2, function()
-            if ns.db.talentPlan and ns.db.talentPlan.cls == classKey() and not ns.db.talentPlan.hidden then
+            local p = ns.TalentPlanGet()
+            if p and p.cls == classKey() and not p.hidden and not p.off then
                 panel = panel or buildPanel(); panel:Show()
             end
         end)
@@ -684,9 +686,23 @@ function ns.TalentGoFallback(st)
         .. (st.name or "") .. ns.L("」（会套绿框）", " (highlighted)")))
 end
 
+-- 12-04 天赋页同款（gear-plan-design.md §10）：天赋面板参考配点底条在按需子插件 _GearPlan（TalentBar.lua）。
+--   这里挂（不在内核：内核卡上限；开天赋面板本来就会经 ClassStub 加载 _Class）：面板显示 + 10 级 → GP.Load()（内核桩 GearPlanStub.lua）→ TB.Attach。
+--   内核桩 HOLD 没进包 = 没有 ns.GearPlan = 什么都不做。挂过的记自己的表（⛔ 不往暴雪框体上写字段）；bar 同时是面板的 OnShow 钩子
+local barHooked = {}
+local function bar(tf)
+    if not barHooked[tf] then barHooked[tf] = true; tf:HookScript("OnShow", bar) end
+    local GP = ns.GearPlan
+    if GP and GP.Load and tf:IsShown() and UnitLevel("player") >= 10 then
+        GP.tf = tf   -- 12-06 底条关着也记下面板：设置里重新打开时 TB.Changed 能当场挂上
+        if not (ns.db.ui and ns.db.ui.talentBar == false) and GP.Load() and GP.TB then GP.TB.Attach(tf) end   -- 12-06 用户「加个永久关闭」：关着不为底条加载 _GearPlan
+    end
+end
+
 -- 10-16：《无限》天赋面板名字不在老两个里 → 候选名都挂；「去点」认出真实面板后也会挂上（ns.HookTalentFrame）
 local function hookOne(tf)
     if tf and ns.AttachWclTalentBtn then pcall(ns.AttachWclTalentBtn, tf) end   -- 11-23 天赋窗顶上「天赋模拟」旁挂「GI WCL 天赋」（PageTalent.lua，重复调不重复建）
+    if type(tf) == "table" then pcall(bar, tf) end   -- 12-04 参考配点底条（EllesmereUI 延迟建的窗也是认出来时走到这）
     if not tf or tf.__gifGlowHook or type(tf.HookScript) ~= "function" then return end
     tf.__gifGlowHook = true
     tf:HookScript("OnShow", function() C_Timer.After(0.1, ns.HighlightTalentStep) end)

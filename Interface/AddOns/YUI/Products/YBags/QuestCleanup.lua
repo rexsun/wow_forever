@@ -4,6 +4,7 @@ local B=YUI and YUI.YBags
 if not B then return end
 
 local A,S=YUI.API.Bags,YUI.API.Security
+local QuestItemData=YUI.QuestItemData
 local Guide=B.QuestCleanupGuide
 local Cleanup={items={},quests={}}
 B.QuestCleanup=Cleanup
@@ -54,8 +55,9 @@ function Cleanup:Enable()
     self.enabled=true
     local data=B.QuestCleanupData
     local build=A.QuestCleanupBuild()
-    self.buildMatches=data and data.build==build
-    if B.LoadQuestItemRelations and B.QuestItemRelationsBuild==build then
+    self.clientBuild=build
+    self.reviewedCompatible=data and QuestItemData and QuestItemData.IsCompatible(data.build,build)
+    if B.LoadQuestItemRelations and QuestItemData and QuestItemData.IsCompatible(B.QuestItemRelationsBuild,build) then
         B.QuestItemRelations=B.QuestItemRelations or B.LoadQuestItemRelations()
     else
         B.QuestItemRelations=nil
@@ -78,7 +80,8 @@ function Cleanup:Disable()
     B.QuestItemRelations=nil
     self.active,self.needed,self.logComplete,self.objectivesPending,self.dirty=nil,nil,nil,nil,nil
     self.userProtected=nil
-    self.buildMatches=nil
+    self.clientBuild=nil
+    self.reviewedCompatible=nil
 end
 
 function Cleanup:Refresh()
@@ -90,6 +93,22 @@ end
 
 local function QuestTitle(questID)
     return A.QuestCleanupTitle(questID) or Text("quest_id",questID)
+end
+
+local function ReputationReason(use,clientBuild)
+    local quests={}
+    for i,questID in ipairs(use.quests) do
+        local key="quest_name_"..questID
+        local name=Text(key)
+        if name=="quest_cleanup."..key then name=QuestTitle(questID) end
+        quests[i]=Text("reputation_quest",name)
+    end
+    local message=Text("reason_reputation",table.concat(quests,Text("reputation_or")),
+        use.amount,Text("faction_"..use.faction),use.reputation)
+    if use.vendor and QuestItemData.IsCompatible(use.vendorBuild,clientBuild) then
+        message=message..Text("reason_vendor_reward")
+    end
+    return message
 end
 
 function Cleanup:QuestState(questID)
@@ -113,7 +132,7 @@ local function UserProtected(item)
     return config.favorites[tostring(item.itemID)] or config.locks[item.key]
 end
 
-function Cleanup:Classify(item,record,neededBy,generated)
+function Cleanup:Classify(item,record,neededBy,generated,use)
     if neededBy then return Result("keep","reason_active",neededBy) end
     if item.questID then
         if item.questVisual=="starter" then return Result("keep","reason_starter",item.questID) end
@@ -122,6 +141,7 @@ function Cleanup:Classify(item,record,neededBy,generated)
         end
     end
     if generated and generated[1]~=0 then return Result("keep","reason_starter",generated[1]) end
+    if use and self.logComplete then return Result("keep","reason_reuse") end
     local associationKnown=false
     if record then
         local unfinished,repeatable,unreadable
@@ -133,11 +153,12 @@ function Cleanup:Classify(item,record,neededBy,generated)
             if state.active==false and state.complete==false then unfinished=unfinished or questID end
             if state.active~=false or state.complete~=true or state.repeatable~=false then unreadable=true end
         end
+        if use then return Result("keep","reason_reuse") end
         if repeatable then return Result("keep","reason_repeatable",repeatable) end
         if unfinished then return Result("keep",record.starter and "reason_starter" or "reason_unfinished",unfinished) end
         if record.keep then return Result("keep","reason_reuse") end
         if not unreadable and #record>0 and record.questOnly and record.verified and item.classID==(record.classID or 12)
-            and self.buildMatches and self.logComplete and not self.objectivesPending
+            and self.reviewedCompatible and self.logComplete and not self.objectivesPending
             and (item.questID==nil or associationKnown) then
             if generated then
                 for index=2,#generated do
@@ -161,6 +182,7 @@ function Cleanup:Classify(item,record,neededBy,generated)
         end
         if #record==1 then return Result("unknown","reason_link_unknown",record[1]) end
     end
+    if use then return Result("keep","reason_reuse") end
     if generated and generated[2] then return Result("unknown","reason_link_unknown",generated[2]) end
     return Result("unknown","reason_unknown")
 end
@@ -172,8 +194,8 @@ local function ActiveQuest(active,quests)
     end
 end
 
-function Cleanup:Resolve(item,record,generated,neededBy)
-    neededBy=neededBy or ActiveQuest(self.active,generated)
+function Cleanup:Resolve(item,record,generated,neededBy,use)
+    neededBy=neededBy or ActiveQuest(self.active,generated) or use and ActiveQuest(self.active,use.quests)
     -- 普通消耗品和只核实了交付用途的记录，依靠角色当前日志确认任务关系。
     if record and (record.ordinary or record.activeOnly) and not neededBy then
         local questID=item.questID
@@ -191,8 +213,8 @@ function Cleanup:Resolve(item,record,generated,neededBy)
             record=nil
         end
     end
-    if item.quest or item.questID or item.classID==12 or record or neededBy or generated and generated[1]~=0 then
-        return self:Classify(item,record,neededBy,generated)
+    if item.quest or item.questID or item.classID==12 or record or neededBy or use or generated and generated[1]~=0 then
+        return self:Classify(item,record,neededBy,generated,use)
     end
 end
 
@@ -214,9 +236,11 @@ function Cleanup:Get(item)
         and cache.quest==item.quest and cache.neededBy==neededBy then
         result=cache.result
     else
-        local record,generated,materials=B:GetQuestItemRelation(id,true)
-        if not (record or generated or materials or neededBy or item.quest or item.questID or item.classID==12) then return end
-        result=self:Resolve(item,record,generated,neededBy)
+        local record,generated,materials,use=B:GetQuestItemRelation(id,true)
+        if use and not QuestItemData.IsCompatible(use.sourceBuild,self.clientBuild) then use=nil end
+        if not (record or generated or materials or use or neededBy or item.quest or item.questID or item.classID==12) then return end
+        result=self:Resolve(item,record,generated,neededBy,use)
+        if result and use then result.reason=ReputationReason(use,self.clientBuild) end
         local materialQuestID=(not result or result.status~="clear") and ActiveQuest(self.active,materials)
         if materialQuestID then
             result=result or {discardBlocked=true}

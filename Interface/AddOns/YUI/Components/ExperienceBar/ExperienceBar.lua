@@ -7,6 +7,8 @@ local PRODUCT = YUI:GetAddonProductId(ADDON_NAME, "suite") or "suite"
 local KEY, LAYOUT, MODULE = "ExperienceBar", "yui.component.experiencebar", "component.experiencebar"
 local LSM = LibStub and LibStub("LibSharedMedia-3.0", true)
 local Native = YUI.API and YUI.API.BlizzardUI
+local System = YUI.API and YUI.API.System
+local RESTED_NOTICE_INTERVAL = 600
 local defaults = {
     layout = "left", ring = "fineSilver", width = 400, diameter = 48, height = 20,
     font = "默认", outline = "OUTLINE", shadow = true,
@@ -21,7 +23,8 @@ local defaults = {
     borderColor = { 0.32, 0.34, 0.38, 1 },
     hideMax = true, hideNative = true, showPercent = true, showETA = true,
     hoverEnabled = true, pinEnabled = true, showCompleted = true,
-    showRested = true, restedColor = { 44/255, 146/255, 235/255, 1 }, questColor = { 244/255, 139/255, 52/255, 1 },
+    showRested = true, notifyRestedDepleted = true,
+    restedColor = { 44/255, 146/255, 235/255, 1 }, questColor = { 244/255, 139/255, 52/255, 1 },
     restedGradient = false, restedVertical = false, restedEndColor = { 44/255, 146/255, 235/255, 1 },
     questGradient = false, questVertical = false, questEndColor = { 244/255, 139/255, 52/255, 1 },
     details = { xp = true, remaining = true, rate = true, rested = true,
@@ -68,6 +71,7 @@ local detailGroups = { { "xp", "remaining", "rested" }, { "completed", "incomple
 local separators = {}
 local joins = {}
 local db, pending, leaveTimer, timeTimer
+local restedNoticeEnabled, restedCheckPending, hadRestedXP = false, false, nil
 local enteredWorld = false
 local etaRefreshNeeded = false
 local questsDirty, completed, incomplete = true, nil, nil
@@ -187,6 +191,28 @@ end
 local function SessionStore()
     local database = YUI.DB and YUI.DB:GetAceDB(PRODUCT)
     return database and database.char
+end
+
+local function ResetRestedNotice(enabled)
+    if restedNoticeEnabled and YUI.InfoOutput then YUI.InfoOutput:ClearOwner(owner) end
+    restedNoticeEnabled, restedCheckPending, hadRestedXP = enabled, enabled, nil
+end
+
+local function ObserveRestedXP(amount)
+    local depleted = hadRestedXP and amount == 0
+    hadRestedXP = amount > 0
+    if not depleted then return end
+
+    local output, store = YUI.InfoOutput, SessionStore()
+    if not output or not store then return end
+    local now = System and System.GetServerTime() or time()
+    local last = Model.Number(store.experienceBarRestedNoticeAt)
+    if last and now - last < RESTED_NOTICE_INTERVAL then return end
+
+    local color = db.restedColor
+    if output:Push(owner, L["notice.restedDepleted"], { color = { color[1], color[2], color[3], 1 } }) then
+        store.experienceBarRestedNoticeAt = now
+    end
 end
 
 local function FinishLeave()
@@ -628,17 +654,28 @@ Render = function()
     local maxLevel = Model.ReadNumber(GameRulesUtil and GameRulesUtil.GetEffectiveMaxLevelForPlayer) or Model.ReadNumber(GetMaxPlayerLevel)
     local atMax = level and maxLevel and level >= maxLevel
     local locked = IsXPUserDisabled and IsXPUserDisabled()
-    if issecretvalue and issecretvalue(locked) then locked = false end
+    local lockRestricted = issecretvalue and issecretvalue(locked)
+    if lockRestricted then locked = false end
     etaRefreshNeeded = valid and not locked and not atMax
     local shown = preview or colorPreview or not (db.hideMax and atMax)
     frame:SetShown(shown)
+    local canObserveRested = valid and not atMax and not locked and not lockRestricted
+    local checkRested = restedCheckPending and canObserveRested
+    restedCheckPending = false
+    if not canObserveRested then hadRestedXP = nil end
     if not shown then panel:Hide(); pinned = false; hovering = false; SyncTimeRefresh(); return end
     local rate, eta = Model.Estimate(state, now, locked)
     local fraction = valid and state.xp / state.maximum or 0
     if preview and (not valid or atMax) then fraction = 0.482 end
     if colorPreview then fraction = 0.35 end
     Text(levelText, Number(colorPreview and (level or 88) or level))
-    local rested = Model.ReadNumber(GetXPExhaustion) or 0
+    local rested = Model.ReadRestedXP()
+    if rested == nil then
+        hadRestedXP = nil
+    elseif checkRested then
+        ObserveRestedXP(rested)
+    end
+    rested = rested or 0
     local percent = (colorPreview or valid or preview) and string.format("%.1f%%", fraction * 100) or "—"
     if colorPreview or (db.showRested and valid and rested > 0) then
         local r = db.restedColor
@@ -726,6 +763,14 @@ local function OnEvent(event, arg1, arg2)
         if arg2 == true and store then Model.Restore(state, store.experienceBarSession, Now()) end
         if store then store.experienceBarSession = nil end
     end
+    if restedNoticeEnabled then
+        if event == "PLAYER_ENTERING_WORLD" or event == "ENABLE_XP_GAIN" or event == "DISABLE_XP_GAIN" then
+            hadRestedXP = nil
+            restedCheckPending = true
+        elseif event == "UPDATE_EXHAUSTION" or event == "PLAYER_XP_UPDATE" or event == "PLAYER_LEVEL_UP" then
+            restedCheckPending = true
+        end
+    end
     if event == "TIME_PLAYED_MSG" then
         local seconds = Model.Number(arg2)
         if seconds then state.levelSeconds, state.levelTimeAt = seconds, Now() end
@@ -751,6 +796,7 @@ local function Toggle(enabled)
     active, preview, pinned, hovering = enabled == true, false, false, false
     colorPreview = false
     db = Config()
+    ResetRestedNotice(active and db.notifyRestedDepleted == true)
     if active then
         if not wasActive then Model.Reset(state, Now()) end
         questsDirty = true
@@ -768,6 +814,8 @@ end
 local function Change()
     StopPreviewDrag(true)
     CancelTimers()
+    local notify = active and db.notifyRestedDepleted == true
+    if notify ~= restedNoticeEnabled then ResetRestedNotice(notify) end
     ApplyAppearance()
     ApplyNative()
     Render()
@@ -776,7 +824,7 @@ end
 
 local Feature = {
     id = KEY, name = L["name"], description = L["description"], default = true,
-    settingsMode = "inline", product = PRODUCT, storageKey = KEY, toolboxManaged = true,
+    settingsMode = "inline", product = PRODUCT, storageKey = KEY, toolboxManaged = true, usesInfoOutput = true,
     sourceRoot = "Components\\ExperienceBar", versions = { "forever", "mainline" },
     assetFolders = { "Components\\ExperienceBar\\Media" },
     modSwitchImage = "modswitch\\experiencebar-bg.png", modSwitchImageCrop = false,
@@ -802,7 +850,17 @@ function Feature:GetOptions()
         local field = extra or {}
         field.type, field.label, field.fontStyleSource = kind, L["setting." .. key], key
         field.get = function() return Config()[key] end
-        field.set = function(value) Config()[key] = value; Change() end
+        if key == "notifyRestedDepleted" then
+            field.set = function(value)
+                Config()[key] = value
+                local notify = active and value == true
+                if notify == restedNoticeEnabled then return end
+                ResetRestedNotice(notify)
+                if notify then Render() end
+            end
+        else
+            field.set = function(value) Config()[key] = value; Change() end
+        end
         if key == "layout" or key == "gradient" or key == "restedGradient" or key == "questGradient" then
             field.onChange = function() if Feature.RefreshCurrentModule then Feature.RefreshCurrentModule() end end
         end
@@ -847,7 +905,8 @@ function Feature:GetOptions()
         Row(Field("checkbox", "gradient"), Field("checkbox", "vertical", { disabled = not db.gradient })),
         Row(Field("color", "startColor", { hasAlpha = true }), Field("color", "endColor", { hasAlpha = true, disabled = not db.gradient })),
         Section("restedFill"),
-        Row(Field("checkbox", "showRested")),
+        Row(Field("checkbox", "showRested"),
+            Field("checkbox", "notifyRestedDepleted", { tooltip = L["setting.notifyRestedDepleted.tooltip"] })),
         Row(Field("checkbox", "restedGradient"), Field("checkbox", "restedVertical", { disabled = not db.restedGradient })),
         Row(Field("color", "restedColor", { hasAlpha = true }), Field("color", "restedEndColor", { hasAlpha = true, disabled = not db.restedGradient })),
         Section("questFill"),

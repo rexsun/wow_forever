@@ -4,7 +4,7 @@
 ## IconTexture: Interface\Icons\inv_misc_spyglass_02
 ## Author: Wuild
 ## X-License: GPL-3.0-or-later distribution; includes MIT-licensed original code
-## Version: 8.5.0
+## Version: 8.5.1
 ## X-Curse-Project-ID: 334918
 ## X-Wago-ID: O67jQPN3
 ## OptionalDeps: Ace3, LibStub, LibDataBroker-1.1, LibDBIcon-1.0, HereBeDragons, MBB, OpenMap, Leatrix_Maps
@@ -30,6 +30,7 @@ scripts\ui.lua
 scripts\maps\reveal-data.lua
 scripts\maps\reveal.lua
 scripts\maps\zoom.lua
+scripts\maps\settings-preview.lua
 scripts\map.xml
 scripts\maps\controller-input.lua
 scripts\maps\controller.lua

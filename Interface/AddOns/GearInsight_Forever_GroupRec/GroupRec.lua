@@ -116,7 +116,7 @@ function DC.SetNeeds(key, t)
     key = recKey(key)
     if not key or type(t) ~= "table" then return false end
     local c, ro = {}, {}
-    for k, v in pairs(type(t.class) == "table" and t.class or {}) do v = tonumber(v); if CLS_CN[k] and v and v > 0 then c[k] = math.min(9, math.floor(v)) end end
+    for k, v in pairs(type(t.class) == "table" and t.class or {}) do v = tonumber(v); if CLS_CN[k] and v and v ~= 0 then c[k] = v < 0 and -1 or math.min(9, math.floor(v)) end end   -- 12-06 -1 = 不要
     for k, v in pairs(type(t.role) == "table" and t.role or {}) do
         if k == "tank" or k == "heal" or k == "dps" then
             if type(v) == "boolean" then ro[k] = v else v = tonumber(v); if v then ro[k] = v > 0 and math.min(9, math.floor(v)) or false end end
@@ -159,8 +159,8 @@ function DC.Gaps(set, party, legacy)
         local rr = m.role or mainRole(m.cls)
         if rr then hr[rr] = (hr[rr] or 0) + 1 end
     end
-    local g = { class = {}, role = {}, classOn = false, derived = {}, explicit = set.x and true or false }
-    for c, n in pairs(set.class or {}) do n = tonumber(n) or 0; if n > 0 then g.classOn = true; g.class[c] = math.max(0, n - (have[c] or 0)) end end
+    local g = { class = {}, role = {}, classOn = false, derived = {}, explicit = set.x and true or false, ban = {} }
+    for c, n in pairs(set.class or {}) do n = tonumber(n) or 0; if n > 0 then g.classOn = true; g.class[c] = math.max(0, n - (have[c] or 0)) elseif n < 0 then g.ban[c] = true end end
     for _, R in ipairs(ROLES3) do
         local v = (set.role or {})[RK[R]]
         if v == nil and legacy and not g.classOn then v = legacy[R] and true or false end
@@ -176,6 +176,7 @@ local function needOn(v) return v == true or (tonumber(v) or 0) > 0 end
 --   能打多个职责的职业没说职责：只要还缺任一他能打的就不算满（回话里问职责）
 function DC.Verdict(g, cls, stated, n, pick)
     if (n or 0) >= DC.GroupMax() then return "full" end
+    if cls and g.ban and g.ban[cls] then return "no", DC.ClsName(cls, nil, true), nil, true end   -- 12-06 右键设了「不要」
     -- 11-28 用户「会把人赶走」：团长没在这个副本明确设过数量 = 只问缺的信息，不说谁满了、不标灰
     if not g.explicit then return "ask" end
     if g.classOn then
@@ -218,7 +219,9 @@ function DC.NeedLine(g)
 end
 -- 喊话里的「缺法师1 术士1 治疗1」（有数量才用；职业带出来的职责不重复写）；没设数量 = nil（走老的「缺坦克、治疗」）
 function DC.NeedShout(set, g)
-    if not (next(set.class) or next(set.role)) then return nil end
+    local pos = next(set.role) ~= nil
+    for _, v in pairs(set.class) do if (tonumber(v) or 0) > 0 then pos = true end end
+    if not pos then return nil end   -- 12-06 只设了「不要」：老喊话 DC.ClsText 写「不要盗贼」
     local it, cl, kk, sum, by = {}, {}, {}, 0, {}
     for _, c in ipairs(DC.CLS_ORDER) do local k = g.class[c]; if k and k > 0 then cl[#cl + 1] = DC.ClsShout(c); kk[#cl] = k; sum = sum + k; by[mainRole(c) or 0] = true end end
     -- 12-04 用户截图（4=1 还喊「缺FS1 SS1 DPS」）「bug了」：空位比还缺的职业少 → 「缺FS/SS1」（哪个来都行）；
@@ -240,7 +243,7 @@ function DC.Needs(key)
     for R, k in pairs(RK) do local v = g.role[R]; o.role[k] = v == true and 1 or (tonumber(v) or 0) end
     return o
 end
--- 界面：职业图标 左键 +1 / 右键 -1（0 = 不设）；「需要」按钮 左键往后 / 右键往前：不要 → 要 → 1 → 2 → 3
+-- 界面：职业图标 左键 +1 / 右键 -1（0 = 不设，再右键 = 不要 -1）；「需要」按钮 左键往后 / 右键往前：不要 → 要 → 1 → 2 → 3
 function DC.AddClsNeed(c, d)
     local s = DC.NeedSet()
     local cl = {}
@@ -249,7 +252,9 @@ function DC.AddClsNeed(c, d)
     --   点一下按还缺的 ±1：左键 = 再多要一个；右键 = 少要一个，还缺 0 时再点 = 不设
     local have, cur = 0, cl[c] or 0
     for _, m in ipairs(DC.PartyList()) do if m.cls == c then have = have + 1 end end
-    cl[c] = d > 0 and math.min(DC.GroupMax(), math.max(cur, have) + 1) or cur > have and cur - 1 or 0
+    --   12-06 用户「点右键不能设置不要？」：不设（0）再右键 = 不要（-1，叠红 ×、自动回复「这次不要盗贼」）；不要时左键 = 回到不设
+    if d > 0 then cl[c] = cur < 0 and 0 or math.min(DC.GroupMax(), math.max(cur, have) + 1)
+    else cl[c] = (cur > have and cur - 1) or (cur > 0 and 0) or -1 end
     DC.DB().rec.cls = nil   -- 老的「要 / 不要」换成数量后不再用
     return DC.SetNeeds(nil, { class = cl, role = s.role })
 end
@@ -379,9 +384,10 @@ end
 function DC.AskText(p, g)
     local r = DC.DB().rec
     g = g or DC.CurGaps()
-    local kind, why, fit = DC.Verdict(g, p.cls, p.roles, DC.PartyCount(), r.cls)
+    local kind, why, fit, ban = DC.Verdict(g, p.cls, p.roles, DC.PartyCount(), r.cls)
     local lfgRow = rawget(p, "lfg")
     if kind == "full" and not lfgRow then return CL("老哥抱歉，已满员，谢谢~", "Sorry, we're full - thanks!"), kind end
+    if kind == "no" and ban and not lfgRow then return string.format(CL("抱歉老哥，这次不要%s，下次一起~", "Sorry, no %s this time - next time!"), why or ""), kind end
     if kind == "no" and not lfgRow then return string.format(CL("抱歉老哥，%s已满，下次一起~", "Sorry, %s full - next time!"), why or ""), kind end
     local max = DC.MaxLv()
     local noLv = not (max and DC.IlvlOf(p) or (not max and DC.LevelOf(p)))

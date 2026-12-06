@@ -26,6 +26,42 @@ function Finder:OpenSettings()
     if YUI.Components.OpenFeatureSettings then YUI.Components:OpenFeatureSettings(FEATURE_KEY) end
 end
 
+local function ApplyFeatureEnabled(enabled)
+    Finder.enabled = enabled
+    if enabled then
+        Finder:ObserveNativeSearch()
+        API.SetQueueToggleRoute(function()
+            return API.CanBrowse() and Finder:ToggleFromClick()
+        end)
+        if not hasQueueViewRoute then
+            hasQueueViewRoute = API.RouteQueueView(function() return Finder.enabled and API.CanBrowse() end,
+                function() return Finder.open == true or OpenAndSearch() end)
+        end
+    else
+        API.SetQueueToggleRoute()
+        Finder:Close(true)
+    end
+end
+
+local minimap = YUI.IsForever and YUI.MinimapIcon
+local hasMinimapLauncher = minimap and minimap.RegisterLauncher and minimap:RegisterLauncher({
+    id = FEATURE_KEY,
+    productId = PRODUCT_ID,
+    title = Finder.L.title,
+    logo = "Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend",
+    clickHint = Finder.L["minimap.toggle"],
+    isEnabled = function() return Finder.enabled == true end,
+    onClick = function() Finder:ToggleFromClick() end,
+    onProfileChanged = function()
+        local configured = YUI.Components:GetConfiguredEnableState(FEATURE_KEY)
+        if configured == "enabled" and not Finder.enabled then
+            ApplyFeatureEnabled(true)
+        elseif configured == "disabled" and Finder.enabled then
+            ApplyFeatureEnabled(false)
+        end
+    end,
+})
+
 local function RenderWhisperTemplate(parent, x, y, width)
     local field = {
         type = "editbox", label = Finder.L["settings.whisper_template"],
@@ -62,7 +98,7 @@ YUI.Components:RegisterFeature(FEATURE_KEY, {
     modSwitchImageCrop = false,
     versions = { forever = true },
     GetOptions = function()
-        return {
+        local options = {
             {
                 type = "dropdown", label = Finder.L["settings.skin"], layoutPreset = "inlineSelector",
                 options = {
@@ -106,22 +142,18 @@ YUI.Components:RegisterFeature(FEATURE_KEY, {
                 type = "text", label = Finder.L["settings.whisper_tags"], colorKey = "color.text.secondary",
             },
         }
+        if hasMinimapLauncher then
+            options[#options + 1] = {
+                type = "checkbox", label = Finder.L["settings.minimap_button"],
+                get = function() return minimap:IsShown(FEATURE_KEY) end,
+                set = function(value) minimap:SetShown(FEATURE_KEY, value) end,
+            }
+        end
+        return options
     end,
     callback = function(enabled)
-        Finder.enabled = enabled
-        if enabled then
-            Finder:ObserveNativeSearch()
-            API.SetQueueToggleRoute(function()
-                return API.CanBrowse() and Finder:ToggleFromClick()
-            end)
-            if not hasQueueViewRoute then
-                hasQueueViewRoute = API.RouteQueueView(function() return Finder.enabled and API.CanBrowse() end,
-                    function() return Finder.open == true or OpenAndSearch() end)
-            end
-        else
-            API.SetQueueToggleRoute()
-            Finder:Close(true)
-        end
+        ApplyFeatureEnabled(enabled)
+        if hasMinimapLauncher then minimap:Refresh(FEATURE_KEY) end
     end,
 })
 

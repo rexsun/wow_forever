@@ -3,15 +3,21 @@ local B = YUI and YUI.YBags
 if not B then return end
 local Cache = {}
 B.Cache = Cache
+local unpack=unpack or table.unpack
 Cache.tooltipBags=setmetatable({},{__mode="k"})
-local function OnItemTooltip(tooltip)
+local function OnItemTooltip(tooltip,tooltipData)
     if not B.active or tooltip~=GameTooltip or B.View:ItemTooltipBlocked() then return end
     local info=tooltip.processingInfo
-    if not info or info.excludeLines then return end
+    if not info then return end
     local owner=tooltip:GetOwner()
     local data=owner and B.View.buttonData[owner]
     local item=data and data.item or Cache.tooltipBags[owner] and owner
-    if item and not item.empty then Cache:AppendTooltip(item,tooltip,true) end
+    if item then
+        if not info.excludeLines and not item.empty then Cache:AppendTooltip(item,tooltip,true) end
+    elseif Cache.db then
+        local itemID=YUI.API.Bags.GetProfessionTooltipItemID(tooltip,owner,info,tooltipData)
+        if itemID and B:GetConfig().showInventoryTooltip~=false then Cache:AppendProfessionTooltip(tooltip,itemID) end
+    end
 end
 function Cache:InstallTooltip()
     local api=YUI.API.Bags
@@ -46,6 +52,7 @@ function Cache:WriteLocation(kind,entries,complete)
     local snapshot={items=entries,updated=time(),revision=(previous and previous.revision or 0)+1,complete=complete~=false}
     LocationTotals(snapshot)
     self.player.locations=self.player.locations or {};self.player.locations[kind]=snapshot
+    self.professionTooltip=nil
 end
 function Cache:AddMail(key,entries)
     local character=self.db and self.db.characters[key]
@@ -57,6 +64,7 @@ function Cache:AddMail(key,entries)
         local copy=B:Copy(item);copy.expires=copy.expires or time()+30*86400;snapshot.items[#snapshot.items+1]=copy
     end
     LocationTotals(snapshot);character.locations.mail=snapshot
+    self.professionTooltip=nil
 end
 local function AccountKey(character) return character.client..":account:"..character.source end
 local function RebuildTotals(container)
@@ -145,6 +153,7 @@ function Cache:Directory(kind)
     return result
 end
 function Cache:Initialize()
+    self.professionTooltip=nil
     self.db=B:GetCacheDB()
     self:Migrate()
     -- Saved slot records are authoritative; persisted summary indexes may be stale.
@@ -222,6 +231,7 @@ function Cache:WriteBag(kind,id,bag,complete)
         end
     end
     container.complete=complete==true and not pending
+    self.professionTooltip=nil
     B.Stats.snapshots=B.Stats.snapshots+1
 end
 local function SnapshotOwnerMatches(cache,batch)
@@ -352,25 +362,18 @@ local function VisibleGuildCount(container,itemID)
     end
     return total
 end
-function Cache:AppendTooltip(item,tooltip,processed)
-    if self.tooltipHook and not processed then return end
-    if not self.db or not item then return end
-    tooltip=tooltip or GameTooltip
-    if item.members and item.charges~=nil and (item.displayCount or 0)>1 then
-        tooltip:AddLine(string.format(B:T("item.group_charges"),item.displayCount,item.charges,item.displayCount*item.charges))
-    end
-    if B:GetConfig().showInventoryTooltip==false then return end
+local function AppendInventoryTooltip(self,itemID,tooltip)
     if not self.tooltipOrder then self.tooltipOrder=self:List() end
     local displayLimit=4
     local rows,stores,total={},{shared={},guild={}},0
     for _,entry in ipairs(self.tooltipOrder) do
         local containers=entry.data.containers
         local bags,bank=containers and containers.bags,containers and containers.bank
-        local carried,stored=bags and bags.totals and bags.totals[item.itemID] or 0,bank and bank.totals and bank.totals[item.itemID] or 0
-        local equipped=self:LocationCount(entry.data,"equipped",item.itemID)+self:LocationCount(entry.data,"bankBags",item.itemID)
-        local mail=self:LocationCount(entry.data,"mail",item.itemID)
-        local auctions=self:LocationCount(entry.data,"auctions",item.itemID)
-        local void=self:LocationCount(entry.data,"void",item.itemID)
+        local carried,stored=bags and bags.totals and bags.totals[itemID] or 0,bank and bank.totals and bank.totals[itemID] or 0
+        local equipped=self:LocationCount(entry.data,"equipped",itemID)+self:LocationCount(entry.data,"bankBags",itemID)
+        local mail=self:LocationCount(entry.data,"mail",itemID)
+        local auctions=self:LocationCount(entry.data,"auctions",itemID)
+        local void=self:LocationCount(entry.data,"void",itemID)
         local count=carried+stored+equipped+mail+auctions+void
         if count>0 then
             rows[#rows+1]={key=entry.key,character=entry.data,bags=carried,bank=stored,equipped=equipped,mail=mail,auctions=auctions,void=void,count=count};total=total+count
@@ -378,8 +381,8 @@ function Cache:AppendTooltip(item,tooltip,processed)
     end
     for _,kind in ipairs({"shared","guild"}) do for key,owner in pairs(kind=="shared" and self.db.shared or self.db.guilds) do
         local container=owner.container
-        local count=owner.client==B.client and container and container.totals and container.totals[item.itemID] or 0
-        if count>0 and kind=="guild" and B.guildOpen and key==self.guildKey then count=VisibleGuildCount(container,item.itemID) end
+        local count=owner.client==B.client and container and container.totals and container.totals[itemID] or 0
+        if count>0 and kind=="guild" and B.guildOpen and key==self.guildKey then count=VisibleGuildCount(container,itemID) end
         if count>0 then
             local group=stores[kind]
             group[#group+1]={key=key,name=owner.name,count=count}
@@ -433,10 +436,45 @@ function Cache:AppendTooltip(item,tooltip,processed)
         tooltip:AddDoubleLine("  "..B:T("window.shared"),Detail("inventory.bank",store.count),sr,sg,sb,1,1,1)
     end
 end
+function Cache:AppendTooltip(item,tooltip,processed)
+    if self.tooltipHook and not processed then return end
+    if not self.db or not item then return end
+    tooltip=tooltip or GameTooltip
+    if item.members and item.charges~=nil and (item.displayCount or 0)>1 then
+        tooltip:AddLine(string.format(B:T("item.group_charges"),item.displayCount,item.charges,item.displayCount*item.charges))
+    end
+    if B:GetConfig().showInventoryTooltip~=false then AppendInventoryTooltip(self,item.itemID,tooltip) end
+end
+
+local professionTooltipLineBuffer={}
+professionTooltipLineBuffer.__index=professionTooltipLineBuffer
+function professionTooltipLineBuffer:AddLine(...)
+    self[#self+1]={false,...}
+end
+function professionTooltipLineBuffer:AddDoubleLine(...)
+    self[#self+1]={true,...}
+end
+
+function Cache:AppendProfessionTooltip(tooltip,itemID)
+    -- The native result tooltip can rebuild every frame while hovered.
+    -- Recheck clock-based mail and auction expiry on the next second.
+    if B.guildOpen then return AppendInventoryTooltip(self,itemID,tooltip) end
+    local now=time()
+    local lines=self.professionTooltip
+    if not lines or lines.itemID~=itemID or lines.second~=now then
+        lines=setmetatable({itemID=itemID,second=now},professionTooltipLineBuffer)
+        AppendInventoryTooltip(self,itemID,lines)
+        self.professionTooltip=lines
+    end
+    for _,line in ipairs(lines) do
+        if line[1] then tooltip:AddDoubleLine(unpack(line,2)) else tooltip:AddLine(unpack(line,2)) end
+    end
+end
 function Cache:Forget(key)
     if not self.db then return end
     if key then self.db.characters[key]=nil else self.db.characters={} end
     self.tooltipOrder=nil
+    self.professionTooltip=nil
     if B.View then B.View:CloseCaches(key) end
     if key==nil or key==self.playerKey then
         self.suppressed=true
@@ -469,6 +507,7 @@ end
 function Cache:ResumeLocal()
     if self.db and self.player and not self.suppressed and not self.db.characters[self.playerKey] then
         self.db.characters[self.playerKey]=self.player;self.tooltipOrder=nil
+        self.professionTooltip=nil
     end
 end
 function Cache:Merge(payload)
@@ -568,6 +607,7 @@ function Cache:Merge(payload)
         end
     end
     self.tooltipOrder=nil
+    self.professionTooltip=nil
     return true
 end
 function Cache:Payload()

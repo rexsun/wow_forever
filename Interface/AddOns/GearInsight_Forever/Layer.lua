@@ -674,9 +674,11 @@ function LY.SyncPub()
     end
     -- 12-01 GI-397「GIFM 频道退出不了」「一直报最多加入20个频道」：服务器停用的旧频道（disabled）/leave 也退不掉、跨登录一直挂着，
     --   换图 / 换备用名 x1..x3 每次都是新名字 → 越攒越多。退过 30 秒还在的 ≥ 2 个 = 退不掉 → 这次登录不再加新的（位面照样走公会）
-    if stuck >= 2 and want then
+    -- 12-05 用户「为啥又0了」探针（河林 GIFM2548：50 秒收到 152 个插件用户）：身上挂 3 个以前去过的图的停用旧频道（暴风城 1453 等）、总共才 12 个频道，
+    --   照上面「≥ 2 个退不掉就停」把正常的本图频道也退了 → 整次登录 0 人。退不掉的旧频道只是占格子：离客户端 20 格上限还远就照常加本图的，真快满了（≥ 19）才停
+    if stuck >= 2 and want and LY.ChanCount() >= 19 then
         pubPaused, want = true, nil
-        ns.Print(string.format(L("GI 位面：%d 个旧位面频道（GIFM）服务器不让退，这次登录不再加新的；位面照样走公会", "GI layer: %d stale GIFM channels, public channel paused"), stuck))
+        ns.Print(string.format(L("GI 位面：%d 个旧位面频道（GIFM）服务器不让退，聊天频道快满了，这次登录不再加新的；位面照样走公会", "GI layer: %d stale GIFM channels and channel list nearly full, public channel paused"), stuck))
     end
     leave(PUB)   -- 旧的全服频道
     if LY.pubJoined and LY.pubJoined ~= want then LY.pubAlt[LY.pubJoined] = nil; leave(LY.pubJoined); LY.pubJoined = nil end   -- 11-29 顺手清回声计时：回到这个频道时别拿旧时间立刻判 NOECHO
@@ -725,7 +727,9 @@ function LY.OnNotice(kind, chan)
         local a, base = LY.pubAlt, chan:gsub("^%d+%.%s*", "")
         if base ~= LY.PubChannel() then return true end
         local k = base .. "!"
-        if not a[k] then
+        -- 12-05 探针：刚进 / 重进频道时服务器常先回一次 NOT_ALLOWED（随后照样收发：河林 GIFM2548 50 秒 152 人），原来第二次 NOT_ALLOWED 就换 x1 → 和主频道的人分开、又是 0。
+        --   NOT_ALLOWED 过了 30 秒再来也只重进；发送真的返回 7（INVALID）才换备用名，发得出去却没回声的交给回声看门狗（150 秒）
+        if not a[k] or kind == "NOT_ALLOWED_IN_CHANNEL" and now() - a[k] >= 30 then
             a[k] = now(); leave(base); LY.pubJoined = nil
             LY.Log("频道 " .. kind .. " 重进 " .. base)
             if C_Timer and C_Timer.After then C_Timer.After(5, LY.SyncPub) end

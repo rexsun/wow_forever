@@ -13,6 +13,9 @@
 	<Script file="Modules\Professions.lua"/>
 	<Script file="Modules\Teleports_Forever.lua"/>
 	<Script file="Modules\DurabilityMount_Forever.lua"/>
+	<Script file="DungeonLockoutModel_Forever.lua"/>
+	<Script file="Modules\DungeonLockout_Forever.lua"/>
+	<Script file="DungeonLockoutView_Forever.lua"/>
 	<Script file="Modules\Stats.lua"/>
 	<Script file="ClockRest.lua"/>
 	<Script file="Modules\Clock.lua"/>

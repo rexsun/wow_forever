@@ -1,6 +1,36 @@
 -- Generated from Docs/Products/YUI_YActionBar/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("yactionbar", {
+-- YUI-Notes-Record: yactionbar-123|forever|671da73e774703f18902302c5d966dd77448775e8714c2abad82c67b162d03fd
+    {
+        version = "yactionbar-123",
+        date = "2026-12-06",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "修复部分任务道具到达指定地点后仍未出现在动作条的问题。",
+                "修复物品展开列表被监控台挡住、无法点击的问题。",
+            },
+            enUS = {
+                "Fixed some quest items failing to appear on the action bar upon reaching the required location.",
+                "Fixed item flyouts becoming unclickable when covered by the monitor.",
+            },
+        },
+    },
+-- YUI-Notes-Record: yactionbar-123|mainline|10c92226d7652b73363b179708206ec31ac360d24bc662e23732c5a77c7e0cd7
+    {
+        version = "yactionbar-123",
+        date = "2026-12-06",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "修复物品展开列表被监控台挡住、无法点击的问题。",
+            },
+            enUS = {
+                "Fixed item flyouts becoming unclickable when covered by the monitor.",
+            },
+        },
+    },
 -- YUI-Notes-Record: yactionbar-122|forever|c1a5e497e7c7f6ce0fb725134c70b8694bfb7afd0fac0dea9af1707b8ee14a09
     {
         version = "yactionbar-122",
@@ -285,21 +315,6 @@ CL:Register("yactionbar", {
             },
             enUS = {
                 "Fixed dark blocks on the active-action indicator and brief dark flashes on key presses.",
-                "Updated the shared core for compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: yactionbar-113|mainline|d6d44746206c8a2c2a1890906363148ca1dc4a5a258a978d0108ac8c9e6506e2
--- YUI-Notes-Record: yactionbar-113|forever|11c4aadc0e4c6661ea69bbfecdc42f8c89ac4e08ac14ee79ea8adf1185346f58
-    {
-        version = "yactionbar-113",
-        date = "2026-11-05",
-        clients = { "Retail", "Forever" },
-        content = {
-            zhCN = {
-                "同步共享核心，兼容新版 YUI 系列插件。",
-            },
-            enUS = {
                 "Updated the shared core for compatibility with newer YUI addons.",
             },
         },

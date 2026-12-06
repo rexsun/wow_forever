@@ -108,6 +108,13 @@ function Data:ReadQuestText(questID)
     return Text(description), Text(summary)
 end
 
+function Data:ReadQuestRewardXP(questID, awardedXP)
+    local xp = Integer(Public(awardedXP)) or ReadQuestXP(questID)
+    if not xp or xp == 0 then return end
+    local levelXP = ReadLevelXP()
+    return xp, levelXP and xp / levelXP * 100 or nil
+end
+
 local function AddItemRewards(rewards, questID, countFunction, itemFunction, choice)
     if type(itemFunction) ~= "function" then return end
     local count = Integer(Read(countFunction, questID)) or 0
@@ -132,11 +139,10 @@ function Data:ReadQuestRewards(questID)
     if not log or not ID(Public(questID)) or Read(log.IsOnQuest, questID) ~= true then return end
 
     local rewards = {}
-    local xp = ReadQuestXP(questID)
-    if xp and xp > 0 then
-        local maxXP = ReadLevelXP()
+    local xp, percent = self:ReadQuestRewardXP(questID)
+    if xp then
         rewards[1] = {
-            xp = xp, percent = maxXP and xp / maxXP * 100 or nil, icon = "Interface\\Icons\\XP_Icon",
+            xp = xp, percent = percent, icon = "Interface\\Icons\\XP_Icon",
         }
     end
     local money = Integer(Read(GetQuestLogRewardMoney, questID))

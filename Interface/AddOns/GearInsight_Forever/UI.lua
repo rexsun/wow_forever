@@ -397,7 +397,8 @@ local GROUPS = ns.LateL({   -- 11-09 GI-202：手动切语言后跟着换
     --   11-14 法师「造水」conj（MageConjure.lua，HOLD：文件不加载 = 没登记这页 → 成员里的 conj 不出，其余照旧）
     { key = "grp_rot", order = 1.3, title = ns.L("职业", "Class"), icon = "Interface\\Icons\\INV_Misc_Book_11", members = { "talent", "cguide", "rot", "keys", "macro", "pet", "ammo", "conj", "pally", "liminal" } },   -- 11-16 liminal = 法师阈限传送（Liminal.lua，HOLD）；11-14 pally = 圣骑士一键祝福（PallyBless.lua，HOLD）；11-15 cguide = 职业攻略（PageClassGuide.lua，HOLD）
     { key = "grp_prof", order = 1.32, title = ns.L("专业", "Professions"), members = { "prof" } },
-    { key = "grp_bag", order = 1.34, title = ns.L("背包", "Bags"), members = { "trash" } },
+    -- 12-06 用户截图「这个不需要了放到设置就行，入口放背包上」：左栏「背包」一格去掉。清背包页 key "trash" 不变、改 hiddenTab（BagStub.lua / Trash.lua），
+    --   入口 = 背包上的「清背包」带字按钮（BagButtons.lua）· /gi 摧毁 · 设置 → 功能「清背包 打开 ›」；清背包 / 卖垃圾的开关搬到 设置 → 通用（页上「本页设置」照旧有）
     -- 社交（公会 / 组队 / 位面）不进左栏：三个都是右侧页签（位面 11-06 用户「放到右边」），左栏再放一格只是重复入口；
     --   功能中心「社交」分类照常列全部社交功能（Features.lua cat = "social"）
     { key = "grp_info", order = 1.4, title = ns.L("资讯", "News"), icon = "Interface\\Icons\\INV_Letter_15", members = { "news", "guide", "board", "adv" } },

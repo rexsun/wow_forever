@@ -39,10 +39,6 @@ end
 -- ---------- 列表数据：按当前选的任务 / 全部共同任务 ----------
 -- 返回 rows = { { key, e, shared = {{q, mine, his}}, behind, dist, sameZone }, … } 已排序
 QM._rank = {}   -- 上一次显示的先后（Render 写），排序同档时照旧
-local function distBucket(d)
-    if not d then return 1e6 end
-    return math.floor(d / 100)
-end
 -- 显示用距离：100 码内取 5 码整，往外取 10 码整（数字不跟着每一步跳）
 function QM.RoundYd(d)
     if not d then return nil end
@@ -81,23 +77,25 @@ function QM.Rows(selQid)
         local inRange = (rg < 0) or (rg == 0 and same) or (rg > 0 and dist ~= nil and dist <= rg)
         -- 11-11 用户截图「任务组队怎么很多人扫描不进来了」：原来只留进度比我低的，我 3/20 时几乎人人都比我快 → 64 人全被筛掉。
         --   杀怪任务只要他还没做完，组上就一起算 → 这个开关改成「只看没做完」（做完的才筛掉），进度比我低的照旧排前面
-        local keep = #shared > 0 and inRange and (open > 0 or not cfg.onlyBehind) and not QM.IsDeclined(key) and not QM.IsBusy(key)
+        -- 12-05 用户截图「加入队伍的不要展示在这里」：已经在我队伍 / 团队里的人不列
+        local inGrp = UnitInParty and (UnitInParty(short) or UnitInParty(e.name or key)) or UnitInRaid and (UnitInRaid(short) or UnitInRaid(e.name or key))
+        local keep = #shared > 0 and inRange and (open > 0 or not cfg.onlyBehind) and not QM.IsDeclined(key) and not QM.IsBusy(key) and not inGrp
         if keep then
             table.sort(shared, function(a, b) return a.q.id < b.q.id end)
             rows[#rows + 1] = { key = key, e = e, shared = shared, behind = behind, ahead = ahead, same = same, dist = dist, approx = approx,
                 guild = QM.IsGuildmate(e.name or key) }
         end
     end
-    -- 同公会的置顶（10-18）→ 进度比我低的在前（用户「优先筛选完成进度低于自己的」）→ 比我低的任务多的在前 → 共同任务多 → 近的在前
+    -- 12-05 用户截图（970 / 1090 / 1070 码）「这里排序一定是从近到远」：距离第一（按显示出来的码数比，和那一列对得上）；距离不知道的（别的区域）排最后
+    --   距离一样再看：同公会（10-18 置顶）→ 进度比我低的在前 → 比我低的任务多 → 共同任务多 → 上一次的先后（10-17 防闪）
     table.sort(rows, function(a, b)
+        if a.same ~= b.same then return a.same end   -- 同区域的在别的区域前（没有世界坐标时距离都是空的）
+        local da, db = QM.RoundYd(a.dist) or 1e6, QM.RoundYd(b.dist) or 1e6
+        if da ~= db then return da < db end
         if a.guild ~= b.guild then return a.guild end
         if (a.behind > 0) ~= (b.behind > 0) then return a.behind > 0 end
         if a.behind ~= b.behind then return a.behind > b.behind end
         if #a.shared ~= #b.shared then return #a.shared > #b.shared end
-        if a.same ~= b.same then return a.same end   -- 同区域的在别的区域前（没有世界坐标时距离都是空的）
-        -- 10-17 用户「频繁刷新闪烁…可以稳定点不」：距离按 100 码一档比，同档保持上一次的先后（走两步不换位置）
-        local da, db = distBucket(a.dist), distBucket(b.dist)
-        if da ~= db then return da < db end
         local ra, rb = QM._rank[a.key] or 1e6, QM._rank[b.key] or 1e6
         if ra ~= rb then return ra < rb end
         return a.key < b.key
@@ -317,62 +315,7 @@ local function unitOf(sn)
     end
     for i = 1, 4 do local u = "party" .. i; if UnitName(u) == sn then return u end end
 end
--- 12-01 组队做完任务报「节约时间 X%」（用户「完成任务后再发一个，使用GI插件节约时间百分之X，根据实际情况计算」）
--- 按真实进度算，不按人数估：组队前 接任务→进队 用时 Ts、做到 p0%（单刷速度）；进队→目标完成 用时 Tg。
---   单刷全程估计 = Ts × 100 / p0；节约 = 1 − (Ts + Tg) / 单刷全程。
--- 算不出来就不发：接任务时间不知道（本次登录前接的 / 超过 1 天）、p0 不在 10~95%、Ts < 60 秒、节约 < 5%。上限按 90% 封顶。
--- 接任务时间由内核 QuestMates.lua 的 QUEST_ACCEPTED 记；目标完成由内核 QUEST_LOG_UPDATE 调 QM.CheckGroupDone。
-QM.gq = {}   -- [任务ID] = { title, joinAt, p0, acceptAt }
-local function wall() return (time and time()) or 0 end
-function QM.AcceptAt(qid)
-    local a, t = dbq().qAccept, wall()
-    for k, v in pairs(a or {}) do if t - (tonumber(v) or 0) > 86400 then a[k] = nil end end   -- 超 1 天的清掉
-    return a and tonumber(a[(UnitName and UnitName("player") or "?") .. ":" .. tostring(qid)]) or nil
-end
--- 进队那一刻：记下这个任务的进度快照（同一任务只记第一次进队）
-function QM.SnapGroupQuest(qid)
-    if not qid or QM.gq[qid] then return end
-    for _, mq in ipairs(QM.MyQuests()) do
-        if mq.id == qid and not mq.done then
-            QM.gq[qid] = { title = mq.title, joinAt = wall(), p0 = mq.p or 0, acceptAt = QM.AcceptAt(qid) }
-            return
-        end
-    end
-end
-function QM.SavedPct(g, doneAt)
-    local ts, p0 = (g.joinAt or 0) - (g.acceptAt or 0), tonumber(g.p0) or 0
-    if not g.acceptAt or ts < 60 or ts > 86400 or p0 < 10 or p0 > 95 then return nil end
-    local solo = ts * 100 / p0
-    local tg = math.max(0, doneAt - g.joinAt)
-    local saved = 1 - (ts + tg) / solo
-    if saved < 0.05 then return nil end
-    return math.floor(math.min(saved, 0.9) * 100 + 0.5), tg, solo - ts
-end
-function QM.DoneText(title, pct, tg, rest)
-    local m = function(sec) return math.max(1, math.floor(sec / 60 + 0.5)) end
-    return string.format(ns.ChatL("<Gearinsight插件组队提示>「%s」完成！组队后 %d 分钟做完，按组队前的速度单刷还要约 %d 分钟 —— 用 GI 插件组队节约时间约 %d%%",
-        "<GearInsight Group> \"%s\" done! Finished in %d min as a group; solo at my earlier pace would take ~%d more min - GearInsight grouping saved ~%d%% time"),
-        title, m(tg), m(rest), pct)
-end
-function QM.CheckGroupDone()
-    local t = wall()
-    local live = {}
-    for _, mq in ipairs(QM.MyQuests()) do live[mq.id] = mq end
-    for qid, g in pairs(QM.gq) do
-        local mq = live[qid]
-        if not mq or t - g.joinAt > 10800 then
-            QM.gq[qid] = nil                       -- 交掉 / 放弃 / 3 小时没做完：不发
-        elseif mq.done then
-            QM.gq[qid] = nil
-            local pct, tg, rest = QM.SavedPct(g, t)
-            local inGroup = (GetNumGroupMembers and (GetNumGroupMembers() or 0) > 1)
-            if pct and inGroup and not dbq().welcomeOff then
-                local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
-                if send then pcall(send, QM.DoneText(g.title, pct, tg, rest), (IsInRaid and IsInRaid()) and "RAID" or "PARTY") end
-            end
-        end
-    end
-end
+-- 12-01 组队做完报节约时间：12-05 挪到 _Group 的 QuestMates.lua（界面没打开过也要报）
 
 function QM.OnJoined(sn)
     local rec = QM.invQuest[sn]

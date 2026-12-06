@@ -1,6 +1,28 @@
 -- Generated from Docs/Products/YUI/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("suite", {
+-- YUI-Notes-Record: v373|mainline|19e1e8d2a35019307b7bd41b9bd084ab47374d2856b7c0d528b7ace59a38fc26
+    {
+        version = "v373",
+        date = "2026-12-06",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "新增双倍经验用完提醒。",
+                "小地图声望条显示当前值和目标值。",
+                "修复焦点助手在冷却状态不可读时误报打断就绪的问题。",
+                "修复伤害统计职业图标换肤在受限状态下可能报错的问题。",
+                "修复掷骰框调整位置失败后可能消失的问题。",
+            },
+            enUS = {
+                "Added a notification when rested XP runs out.",
+                "The minimap reputation bar now shows current progress and the target amount.",
+                "Fixed Focus Helper reporting interrupts as ready when their cooldown status could not be read.",
+                "Fixed a possible error when applying class icon skins to damage meters in restricted states.",
+                "Fixed the roll window disappearing when a position update failed.",
+            },
+        },
+    },
 -- YUI-Notes-Record: v372|mainline|91f98e50b8631e788fc09e909ebfcc221835ecf3c45a174dac545cf51a89cfd9
     {
         version = "v372",
@@ -166,26 +188,6 @@ CL:Register("suite", {
             },
             enUS = {
                 "Temporarily restored the default bag interface.",
-            },
-        },
-    },
--- YUI-Notes-Record: v362|mainline|ec50b3b1da1f9a700e8dae768f090dc293c975696e1aea8b0bb0e1e0bb22b59a
-    {
-        version = "v362",
-        date = "2026-11-21",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "修复物品补入已有堆叠后，背包满时无法拖动该堆物品的问题。",
-                "修复背包装备升级箭头误提示角色当前无法穿戴的装备。",
-                "修复分类布局下配方染色偶尔未更新的问题。",
-                "修复 Halo 部分增益计时条刷新时的报错。",
-            },
-            enUS = {
-                "Fixed stacks becoming undraggable after receiving more items when bags are full.",
-                "Fixed upgrade arrows appearing on gear your character cannot currently equip.",
-                "Fixed recipe colors sometimes failing to refresh in the category layout.",
-                "Fixed an error when refreshing some Halo buff timers.",
             },
         },
     },

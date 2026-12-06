@@ -23,7 +23,8 @@ function Info.Create(self, parent)
     frame.text:ClearAllPoints()
     frame.text:SetPoint("LEFT", frame.iconSlot, "RIGHT", 4, 0)
     frame.text:SetWordWrap(false)
-    YBar:RegisterBarItemHoverText(frame, frame.text)
+    if self.preserveValueColor then frame.text.ybarOwnsValueColor = true end
+    if not self.preserveTextColorOnHover then YBar:RegisterBarItemHoverText(frame, frame.text) end
     frame:RegisterForClicks("AnyUp")
     frame:SetScript("OnClick", function(f, button)
         if button=="LeftButton" and IsAltKeyDown and IsAltKeyDown() then
@@ -58,7 +59,7 @@ function Info.Display(self, text, icon, label, labelGap)
     local iconGap = tonumber(db.iconGap) or 4
     if label and not f.label then
         f.label = YBar:CreateThemedText(f, {text="", colorKey="color.ybar.text", wordWrap=false})
-        YBar:RegisterBarItemHoverText(f, f.label)
+        if not self.preserveTextColorOnHover then YBar:RegisterBarItemHoverText(f, f.label) end
         self.font, self.shadow, self.colorR = nil, nil, nil
     end
     labelGap = label and (labelGap or 4) or 0
@@ -75,12 +76,14 @@ function Info.Display(self, text, icon, label, labelGap)
     if color then
         if self.colorR~=color[1] or self.colorG~=color[2] or self.colorB~=color[3] or self.colorA~=(color[4] or 1) then
             self.colorR,self.colorG,self.colorB,self.colorA=color[1],color[2],color[3],color[4] or 1
-            YBar:SetThemedTextRawColor(f.text,self.colorR,self.colorG,self.colorB,self.colorA)
+            if not f.text.ybarOwnsValueColor then
+                YBar:SetThemedTextRawColor(f.text,self.colorR,self.colorG,self.colorB,self.colorA)
+            end
             if f.label then YBar:SetThemedTextRawColor(f.label,self.colorR,self.colorG,self.colorB,self.colorA) end
         end
     elseif self.colorR then
         self.colorR,self.colorG,self.colorB,self.colorA=nil,nil,nil,nil
-        YBar:SetThemedTextColor(f.text,"color.ybar.text")
+        if not f.text.ybarOwnsValueColor then YBar:SetThemedTextColor(f.text,"color.ybar.text") end
         if f.label then YBar:SetThemedTextColor(f.label,"color.ybar.text") end
     end
     local shadow = root.fontShadow == true
@@ -117,7 +120,9 @@ function Info.Display(self, text, icon, label, labelGap)
     f.iconSlot:SetShown(showIcon)
     f.text:SetShown(showText)
     if f.label then f.label:SetShown(showText and label ~= nil) end
-    YBar:SetIconSlotTexture(f.iconSlot, icon or self.defaultIcon or 134400)
+    local iconSource = icon or self.defaultIcon or 134400
+    local atlas = type(iconSource) == "string" and iconSource:match("^atlas:(.+)$")
+    YBar:SetIconSlotTexture(f.iconSlot, iconSource, atlas)
     YBar:SetIconSlotChromeVisible(f.iconSlot, self.chrome)
     f.text:ClearAllPoints()
     f.text:SetWidth(0)

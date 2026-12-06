@@ -4,7 +4,7 @@
 ## Notes: WoW: Forever helper - talent planner, leveling plan, loot table and wishlist, Tier 1 sets, macros, news, change tooltips, beta data
 ## Notes-zhCN: 《无限》助手：天赋模拟 · 升级规划 · 掉落表与心愿单 · T1 套装 · 宏库 · 资讯 · 改动提示 · 公测数据
 ## Author: GearInsight
-## Version: 1.10.2
+## Version: 1.11.1
 ## SavedVariables: GearInsightForeverDB
 ## IconTexture: Interface\Icons\inv_misc_map_01
 ## AddonCompartmentFunc: GearInsightForever_OnAddonCompartmentClick
@@ -82,6 +82,7 @@ InviteMenu.lua
 MageAskMenu.lua
 # 11-18 右键能给 BUFF 的人「找他要BUFF（耐力）」（HOLD）：排在 MageAskMenu.lua 后面（用它的 TargetClass / TargetLevel、InviteMenu 的 IM.Target、ns.MenuTitle）
 BisCorner.lua
+GearPlanStub.lua
 ItemLevel.lua
 # 10-28 位面（HOLD）：A 公会位面 + B 换到最优层 + 开服探针 /gi layerprobe（设计稿 docs/forever-layering-addon-design-1028.md）
 Layer.lua
@@ -105,6 +106,8 @@ BagButtons.lua
 MountStub.lua
 # 11-24 瘟疫之地自动戴银色黎明委任徽章（HOLD，和 _Mount 的 MountCommission.lua 一起解除）：设置总开关 + 进区加载 _Mount；排在 MountStub.lua 后面（往它的设置组里加一项）
 MountCommStub.lua
+# 12-06 GI-425 游泳自动戴海加尔邮政扣环（HOLD，和 _Mount 的 MountSwim.lua 一起解除）：设置勾选 + 背包有扣环就加载 _Mount；排在 MountCommStub.lua 后面（同一个设置组）
+MountSwimStub.lua
 # 11-15 交易成功后私聊对方交易回执（HOLD）
 TradeReceipt.lua
 # 11-15 副本导航样品（HOLD）：进黑暗深渊弹「副本导航」小面板（首领顺序 / 怎么走 / 注意事项，击杀自动推进），/gi 导航
