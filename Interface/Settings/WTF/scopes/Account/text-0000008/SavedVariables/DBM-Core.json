@@ -1,0 +1,3535 @@
+{
+  "$table": [
+    {
+      "key": {
+        "$text": "text-0004568"
+      },
+      "value": {
+        "$table": [
+          {
+            "key": {
+              "$text": "text-0000465"
+            },
+            "value": {
+              "$table": [
+                {
+                  "key": {
+                    "$text": "text-0004569"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004570"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004571"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$text": "text-0000610"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$number": "number-0000009"
+                        },
+                        "value": {
+                          "$number": "number-0000002"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$number": "number-0000025"
+                        },
+                        "value": {
+                          "$number": "number-0000921"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004572"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004573"
+                  },
+                  "value": {
+                    "$number": "number-0000531"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004574"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004575"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004576"
+                  },
+                  "value": {
+                    "$number": "number-0000048"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004577"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004578"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004579"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004580"
+                  },
+                  "value": {
+                    "$text": "text-0004581"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004582"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004583"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004584"
+                  },
+                  "value": {
+                    "$text": "text-0004585"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004586"
+                  },
+                  "value": {
+                    "$text": "text-0001585"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004587"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004588"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004589"
+                  },
+                  "value": {
+                    "$number": "number-0000004"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004590"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004591"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004592"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004593"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004594"
+                  },
+                  "value": {
+                    "$number": "number-0000004"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004595"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004596"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$text": "text-0001924"
+                        },
+                        "value": {
+                          "$number": "number-0000004"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$text": "text-0001925"
+                        },
+                        "value": {
+                          "$number": "number-0000004"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$text": "text-0001926"
+                        },
+                        "value": {
+                          "$number": "number-0000004"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004597"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004598"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004599"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004600"
+                  },
+                  "value": {
+                    "$text": "text-0004601"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004602"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004603"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004604"
+                  },
+                  "value": {
+                    "$number": "number-0000626"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004605"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$text": "text-0001924"
+                        },
+                        "value": {
+                          "$number": "number-0000004"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$text": "text-0001925"
+                        },
+                        "value": {
+                          "$number": "number-0000004"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$text": "text-0001926"
+                        },
+                        "value": {
+                          "$number": "number-0000004"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004606"
+                  },
+                  "value": {
+                    "$text": "text-0001328"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004607"
+                  },
+                  "value": {
+                    "$text": "text-0004581"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004608"
+                  },
+                  "value": {
+                    "$text": "text-0004609"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004610"
+                  },
+                  "value": {
+                    "$number": "number-0000004"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004611"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004612"
+                  },
+                  "value": {
+                    "$number": "number-0000708"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004613"
+                  },
+                  "value": {
+                    "$text": "text-0000450"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004614"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004615"
+                  },
+                  "value": {
+                    "$number": "number-0000004"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004616"
+                  },
+                  "value": {
+                    "$number": "number-0000121"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004617"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004618"
+                  },
+                  "value": {
+                    "$number": "number-0000458"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004619"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004620"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004621"
+                  },
+                  "value": {
+                    "$text": "text-0000610"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004622"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004623"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004624"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004625"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004626"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004627"
+                  },
+                  "value": {
+                    "$number": "number-0000025"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004628"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004629"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004630"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004631"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004632"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004633"
+                  },
+                  "value": {
+                    "$number": "number-0000132"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004634"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$number": "number-0000519"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$number": "number-0000009"
+                        },
+                        "value": {
+                          "$number": "number-0000004"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$number": "number-0000025"
+                        },
+                        "value": {
+                          "$number": "number-0000004"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004635"
+                  },
+                  "value": {
+                    "$number": "number-0000075"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004636"
+                  },
+                  "value": {
+                    "$text": "text-0000450"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004637"
+                  },
+                  "value": {
+                    "$text": "text-0001328"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004638"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004639"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004640"
+                  },
+                  "value": {
+                    "$text": "text-0001328"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004641"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004642"
+                  },
+                  "value": {
+                    "$number": "number-0000004"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004643"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004644"
+                  },
+                  "value": {
+                    "$text": "text-0001328"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004645"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004646"
+                  },
+                  "value": {
+                    "$text": "text-0004647"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004648"
+                  },
+                  "value": {
+                    "$text": "text-0001244"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004649"
+                  },
+                  "value": {
+                    "$number": "number-0000004"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004650"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004651"
+                  },
+                  "value": {
+                    "$number": "number-0000004"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004652"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004653"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004654"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004655"
+                  },
+                  "value": {
+                    "$number": "number-0000739"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004656"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$number": "number-0000004"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$number": "number-0000009"
+                        },
+                        "value": {
+                          "$number": "number-0000002"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$number": "number-0000025"
+                        },
+                        "value": {
+                          "$number": "number-0000002"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004657"
+                  },
+                  "value": {
+                    "$number": "number-0000173"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004658"
+                  },
+                  "value": {
+                    "$text": "text-0004659"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004660"
+                  },
+                  "value": {
+                    "$number": "number-0000531"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004661"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004662"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004663"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004664"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$text": "text-0001924"
+                        },
+                        "value": {
+                          "$number": "number-0000004"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$text": "text-0001925"
+                        },
+                        "value": {
+                          "$number": "number-0000004"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$text": "text-0001926"
+                        },
+                        "value": {
+                          "$number": "number-0000004"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004665"
+                  },
+                  "value": {
+                    "$number": "number-0000002"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004666"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004667"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004668"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004669"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004670"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004671"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004672"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004673"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004674"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004675"
+                  },
+                  "value": {
+                    "$text": "text-0000143"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004676"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004677"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004678"
+                  },
+                  "value": {
+                    "$number": "number-0000025"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004679"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004680"
+                  },
+                  "value": {
+                    "$number": "number-0000173"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004681"
+                  },
+                  "value": {
+                    "$number": "number-0000634"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004682"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004683"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004684"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004685"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004686"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004687"
+                  },
+                  "value": {
+                    "$number": "number-0000002"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004688"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004689"
+                  },
+                  "value": {
+                    "$number": "number-0000075"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004690"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004691"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004692"
+                  },
+                  "value": {
+                    "$number": "number-0001414"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004693"
+                  },
+                  "value": {
+                    "$number": "number-0000074"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004694"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004695"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004696"
+                  },
+                  "value": {
+                    "$text": "text-0000450"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004697"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004698"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004699"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004700"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004701"
+                  },
+                  "value": {
+                    "$number": "number-0000004"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004702"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004703"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004704"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004705"
+                  },
+                  "value": {
+                    "$text": "text-0001328"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004706"
+                  },
+                  "value": {
+                    "$number": "number-0000701"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004707"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004708"
+                  },
+                  "value": {
+                    "$text": "text-0000541"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004709"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004710"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004711"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004712"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004713"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004714"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004715"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004716"
+                  },
+                  "value": {
+                    "$text": "text-0004717"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004718"
+                  },
+                  "value": {
+                    "$number": "number-0000074"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004719"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004720"
+                  },
+                  "value": {
+                    "$text": "text-0000450"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004721"
+                  },
+                  "value": {
+                    "$text": "text-0001328"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004722"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004723"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004724"
+                  },
+                  "value": {
+                    "$text": "text-0000610"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004725"
+                  },
+                  "value": {
+                    "$text": "text-0001585"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004726"
+                  },
+                  "value": {
+                    "$number": "number-0000002"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004727"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004728"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004729"
+                  },
+                  "value": {
+                    "$text": "text-0000610"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004730"
+                  },
+                  "value": {
+                    "$text": "text-0000450"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004731"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004732"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004733"
+                  },
+                  "value": {
+                    "$number": "number-0001415"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004734"
+                  },
+                  "value": {
+                    "$text": "text-0000450"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004735"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004736"
+                  },
+                  "value": {
+                    "$text": "text-0004581"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004737"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004738"
+                  },
+                  "value": {
+                    "$number": "number-0000419"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004739"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004740"
+                  },
+                  "value": {
+                    "$number": "number-0000342"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004741"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004742"
+                  },
+                  "value": {
+                    "$number": "number-0000025"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004743"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004744"
+                  },
+                  "value": {
+                    "$text": "text-0000615"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004745"
+                  },
+                  "value": {
+                    "$number": "number-0000002"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004746"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004747"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004748"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004749"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004750"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004751"
+                  },
+                  "value": {
+                    "$number": "number-0000025"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004752"
+                  },
+                  "value": {
+                    "$number": "number-0000025"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004753"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$text": "text-0001505"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$number": "number-0000009"
+                        },
+                        "value": {
+                          "$number": "number-0001416"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$number": "number-0000025"
+                        },
+                        "value": {
+                          "$number": "number-0001417"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004754"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$text": "text-0001924"
+                        },
+                        "value": {
+                          "$number": "number-0000004"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$text": "text-0001925"
+                        },
+                        "value": {
+                          "$number": "number-0000004"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$text": "text-0001926"
+                        },
+                        "value": {
+                          "$number": "number-0000004"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004755"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$number": "number-0000004"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$number": "number-0000009"
+                        },
+                        "value": {
+                          "$number": "number-0000676"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$number": "number-0000025"
+                        },
+                        "value": {
+                          "$number": "number-0000002"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004756"
+                  },
+                  "value": {
+                    "$number": "number-0000701"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004757"
+                  },
+                  "value": {
+                    "$number": "number-0000004"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004758"
+                  },
+                  "value": {
+                    "$text": "text-0000610"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004759"
+                  },
+                  "value": {
+                    "$text": "text-0000463"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004760"
+                  },
+                  "value": {
+                    "$number": "number-0000009"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004761"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004762"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004763"
+                  },
+                  "value": {
+                    "$number": "number-0001418"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004764"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004765"
+                  },
+                  "value": {
+                    "$number": "number-0000002"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004766"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004767"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004768"
+                  },
+                  "value": {
+                    "$number": "number-0000074"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004769"
+                  },
+                  "value": {
+                    "$text": "text-0000450"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004770"
+                  },
+                  "value": {
+                    "$number": "number-0000368"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004771"
+                  },
+                  "value": {
+                    "$text": "text-0000610"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004772"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004773"
+                  },
+                  "value": {
+                    "$number": "number-0000004"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004774"
+                  },
+                  "value": {
+                    "$number": "number-0000646"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004775"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004776"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004777"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$text": "text-0001924"
+                        },
+                        "value": {
+                          "$number": "number-0000691"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$text": "text-0001925"
+                        },
+                        "value": {
+                          "$number": "number-0000691"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$text": "text-0001926"
+                        },
+                        "value": {
+                          "$number": "number-0000004"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004778"
+                  },
+                  "value": {
+                    "$number": "number-0000634"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004779"
+                  },
+                  "value": {
+                    "$text": "text-0004581"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004780"
+                  },
+                  "value": {
+                    "$text": "text-0004781"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004782"
+                  },
+                  "value": {
+                    "$text": "text-0000615"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004783"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004784"
+                  },
+                  "value": {
+                    "$number": "number-0000511"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004785"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004786"
+                  },
+                  "value": {
+                    "$number": "number-0000002"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004787"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004788"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004789"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004790"
+                  },
+                  "value": {
+                    "$text": "text-0004581"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004791"
+                  },
+                  "value": {
+                    "$number": "number-0000004"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004792"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004793"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004794"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004795"
+                  },
+                  "value": {
+                    "$text": "text-0000610"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004796"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004797"
+                  },
+                  "value": {
+                    "$text": "text-0000541"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004798"
+                  },
+                  "value": {
+                    "$text": "text-0001244"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004799"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$text": "text-0000615"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$number": "number-0000009"
+                        },
+                        "value": {
+                          "$number": "number-0000350"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$number": "number-0000025"
+                        },
+                        "value": {
+                          "$number": "number-0000002"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004800"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004801"
+                  },
+                  "value": {
+                    "$text": "text-0001328"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004802"
+                  },
+                  "value": {
+                    "$text": "text-0000610"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004803"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004804"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004805"
+                  },
+                  "value": {
+                    "$number": "number-0000002"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004806"
+                  },
+                  "value": {
+                    "$text": "text-0001961"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004807"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004808"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004809"
+                  },
+                  "value": {
+                    "$number": "number-0000025"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004810"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$number": "number-0000004"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$number": "number-0000009"
+                        },
+                        "value": {
+                          "$number": "number-0000739"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$number": "number-0000025"
+                        },
+                        "value": {
+                          "$number": "number-0000002"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004811"
+                  },
+                  "value": {
+                    "$table": []
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004812"
+                  },
+                  "value": {
+                    "$text": "text-0000143"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004813"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004814"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$number": "number-0000004"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$number": "number-0000009"
+                        },
+                        "value": {
+                          "$number": "number-0000002"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$number": "number-0000025"
+                        },
+                        "value": {
+                          "$number": "number-0000004"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004815"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004816"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004817"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004818"
+                  },
+                  "value": {
+                    "$text": "text-0000465"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004819"
+                  },
+                  "value": {
+                    "$number": "number-0000121"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004820"
+                  },
+                  "value": {
+                    "$text": "text-0001328"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004821"
+                  },
+                  "value": {
+                    "$text": "text-0004581"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004822"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004823"
+                  },
+                  "value": {
+                    "$number": "number-0000002"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004824"
+                  },
+                  "value": {
+                    "$number": "number-0000002"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004825"
+                  },
+                  "value": {
+                    "$number": "number-0001419"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004826"
+                  },
+                  "value": {
+                    "$number": "number-0001420"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004827"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004828"
+                  },
+                  "value": {
+                    "$text": "text-0000918"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004829"
+                  },
+                  "value": {
+                    "$table": []
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004830"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004831"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004832"
+                  },
+                  "value": {
+                    "$number": "number-0000004"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004833"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004834"
+                  },
+                  "value": {
+                    "$number": "number-0000691"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004835"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004836"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004837"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004838"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004839"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004840"
+                  },
+                  "value": {
+                    "$text": "text-0000610"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004841"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004842"
+                  },
+                  "value": {
+                    "$number": "number-0000075"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004843"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004844"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004845"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004846"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004847"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004848"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$text": "text-0001924"
+                        },
+                        "value": {
+                          "$number": "number-0000691"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$text": "text-0001925"
+                        },
+                        "value": {
+                          "$number": "number-0000691"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$text": "text-0001926"
+                        },
+                        "value": {
+                          "$number": "number-0000004"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004849"
+                  },
+                  "value": {
+                    "$number": "number-0000634"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004850"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004851"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004852"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004853"
+                  },
+                  "value": {
+                    "$text": "text-0000610"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004854"
+                  },
+                  "value": {
+                    "$number": "number-0000004"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004855"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004856"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004857"
+                  },
+                  "value": {
+                    "$text": "text-0001244"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004858"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004859"
+                  },
+                  "value": {
+                    "$number": "number-0000004"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004860"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004861"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$number": "number-0000004"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$number": "number-0000009"
+                        },
+                        "value": {
+                          "$number": "number-0000004"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$number": "number-0000025"
+                        },
+                        "value": {
+                          "$number": "number-0000002"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004862"
+                  },
+                  "value": {
+                    "$number": "number-0000048"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004863"
+                  },
+                  "value": {
+                    "$number": "number-0000025"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004864"
+                  },
+                  "value": {
+                    "$text": "text-0001244"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004865"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004866"
+                  },
+                  "value": {
+                    "$number": "number-0000626"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004867"
+                  },
+                  "value": {
+                    "$number": "number-0000132"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004868"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004869"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004870"
+                  },
+                  "value": {
+                    "$text": "text-0000460"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004871"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004872"
+                  },
+                  "value": {
+                    "$number": "number-0000734"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004873"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004874"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004875"
+                  },
+                  "value": {
+                    "$text": "text-0001244"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004876"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004877"
+                  },
+                  "value": {
+                    "$number": "number-0000074"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004878"
+                  },
+                  "value": {
+                    "$number": "number-0000002"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004879"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004880"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004881"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004882"
+                  },
+                  "value": {
+                    "$text": "text-0004883"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004884"
+                  },
+                  "value": {
+                    "$number": "number-0000701"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004885"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004886"
+                  },
+                  "value": {
+                    "$number": "number-0000002"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004887"
+                  },
+                  "value": {
+                    "$number": "number-0000350"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004888"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004889"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004890"
+                  },
+                  "value": {
+                    "$text": "text-0001961"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004891"
+                  },
+                  "value": {
+                    "$number": "number-0001421"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004892"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004893"
+                  },
+                  "value": {
+                    "$number": "number-0001422"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004894"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$table": [
+                            {
+                              "key": {
+                                "$text": "text-0001924"
+                              },
+                              "value": {
+                                "$number": "number-0000971"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0001925"
+                              },
+                              "value": {
+                                "$number": "number-0000514"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0001926"
+                              },
+                              "value": {
+                                "$number": "number-0001183"
+                              }
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "key": {
+                          "$number": "number-0000009"
+                        },
+                        "value": {
+                          "$table": [
+                            {
+                              "key": {
+                                "$text": "text-0001924"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0001925"
+                              },
+                              "value": {
+                                "$number": "number-0000673"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0001926"
+                              },
+                              "value": {
+                                "$number": "number-0000673"
+                              }
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "key": {
+                          "$number": "number-0000025"
+                        },
+                        "value": {
+                          "$table": [
+                            {
+                              "key": {
+                                "$text": "text-0001924"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0001925"
+                              },
+                              "value": {
+                                "$number": "number-0000676"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0001926"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "key": {
+                          "$number": "number-0000075"
+                        },
+                        "value": {
+                          "$table": [
+                            {
+                              "key": {
+                                "$text": "text-0001924"
+                              },
+                              "value": {
+                                "$number": "number-0000691"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0001925"
+                              },
+                              "value": {
+                                "$number": "number-0000691"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0001926"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004895"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004896"
+                  },
+                  "value": {
+                    "$number": "number-0000004"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004897"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004898"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004899"
+                  },
+                  "value": {
+                    "$text": "text-0004581"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004900"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004901"
+                  },
+                  "value": {
+                    "$number": "number-0000002"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004902"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004903"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004904"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004905"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004906"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004907"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004908"
+                  },
+                  "value": {
+                    "$text": "text-0004909"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004910"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004911"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004912"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004913"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004914"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004915"
+                  },
+                  "value": {
+                    "$text": "text-0000610"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004916"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004917"
+                  },
+                  "value": {
+                    "$number": "number-0000352"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004918"
+                  },
+                  "value": {
+                    "$text": "text-0000460"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004919"
+                  },
+                  "value": {
+                    "$number": "number-0000048"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004920"
+                  },
+                  "value": {
+                    "$number": "number-0000352"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004921"
+                  },
+                  "value": {
+                    "$number": "number-0000025"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004922"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004923"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004924"
+                  },
+                  "value": {
+                    "$number": "number-0000346"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004925"
+                  },
+                  "value": {
+                    "$number": "number-0000025"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004926"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004927"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004928"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004929"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004930"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004931"
+                  },
+                  "value": {
+                    "$number": "number-0000676"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004932"
+                  },
+                  "value": {
+                    "$number": "number-0000511"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004933"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004934"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004935"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004936"
+                  },
+                  "value": {
+                    "$text": "text-0000589"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004937"
+                  },
+                  "value": {
+                    "$text": "text-0004581"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004938"
+                  },
+                  "value": {
+                    "$number": "number-0000012"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004939"
+                  },
+                  "value": {
+                    "$text": "text-0004940"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004941"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004942"
+                  },
+                  "value": {
+                    "$number": "number-0000002"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004943"
+                  },
+                  "value": {
+                    "$number": "number-0001321"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004944"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004945"
+                  },
+                  "value": {
+                    "$number": "number-0000025"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004946"
+                  },
+                  "value": {
+                    "$number": "number-0000691"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004947"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004948"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004949"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004950"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004951"
+                  },
+                  "value": {
+                    "$text": "text-0001328"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004952"
+                  },
+                  "value": {
+                    "$text": "text-0004953"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004954"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004955"
+                  },
+                  "value": {
+                    "$number": "number-0000048"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004956"
+                  },
+                  "value": {
+                    "$text": "text-0004883"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004957"
+                  },
+                  "value": {
+                    "$number": "number-0001107"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004958"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004959"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004960"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004961"
+                  },
+                  "value": {
+                    "$number": "number-0000002"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004962"
+                  },
+                  "value": {
+                    "$text": "text-0004963"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004964"
+                  },
+                  "value": {
+                    "$number": "number-0000072"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004965"
+                  },
+                  "value": {
+                    "$number": "number-0000001"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004966"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004967"
+                  },
+                  "value": {
+                    "$text": "text-0004581"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004968"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004969"
+                  },
+                  "value": {
+                    "$number": "number-0000025"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004970"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004971"
+                  },
+                  "value": {
+                    "$number": "number-0000002"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004972"
+                  },
+                  "value": {
+                    "$text": "text-0000465"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004973"
+                  },
+                  "value": {
+                    "$number": "number-0001423"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004974"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004975"
+                  },
+                  "value": {
+                    "$text": "text-0000589"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004976"
+                  },
+                  "value": {
+                    "$text": "text-0004977"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004978"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004979"
+                  },
+                  "value": {
+                    "$text": "text-0004601"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004980"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004981"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004982"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004983"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004984"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004985"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004986"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004987"
+                  },
+                  "value": {
+                    "$number": "number-0000132"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004988"
+                  },
+                  "value": {
+                    "$number": "number-0000012"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004989"
+                  },
+                  "value": {
+                    "$number": "number-0000004"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004990"
+                  },
+                  "value": {
+                    "$text": "text-0004953"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004991"
+                  },
+                  "value": {
+                    "$number": "number-0001424"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004992"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004993"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004994"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004995"
+                  },
+                  "value": {
+                    "$text": "text-0001328"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0004996"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004997"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0004998"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0004999"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0005000"
+                  },
+                  "value": {
+                    "$number": "number-0000074"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0005001"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0005002"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0005003"
+                  },
+                  "value": {
+                    "$number": "number-0000354"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0005004"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0005005"
+                  },
+                  "value": {
+                    "$number": "number-0000040"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0005006"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0005007"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0005008"
+                  },
+                  "value": false
+                },
+                {
+                  "key": {
+                    "$text": "text-0005009"
+                  },
+                  "value": {
+                    "$number": "number-0000074"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0005010"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0005011"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0005012"
+                  },
+                  "value": {
+                    "$text": "text-0002222"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0005013"
+                  },
+                  "value": {
+                    "$text": "text-0000450"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": {
+        "$text": "text-0005014"
+      },
+      "value": {
+        "$table": [
+          {
+            "key": {
+              "$text": "text-0005015"
+            },
+            "value": true
+          }
+        ]
+      }
+    }
+  ]
+}
