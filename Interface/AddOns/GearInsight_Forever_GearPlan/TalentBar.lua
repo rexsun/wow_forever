@@ -75,24 +75,26 @@ end
 function TB.Copy()
     local url = TB.URL()
     if not url then ns.Print(L("还没点天赋，点了再复制", "No talent points spent yet")); return end
-    ns.ShowBox(L("天赋参考 · 复制链接", "Talent reference · copy link"),
+    ns.ShowBox(L("天赋参考 · 复制链接", "Copy link"),
         L("Ctrl+C 复制，到浏览器打开：逐个天赋看已点 / 推荐 / 差几点，可以改成你要的再「复制配点码」，回来点「导入方案」粘贴。",
-            "Ctrl+C, then open it in a browser: per-talent spent / recommended / missing. Edit it there, copy the build code and use \"Import\" here."), url)
+            "Ctrl+C, open in a browser."), url)
     return url
 end
 function TB.Shared()
     local _, code = TB.Cur()
     local url = TB.SITE .. "square?cls=" .. myCls() .. (code and ("&me=" .. code) or "")
     ns.ShowBox(L("看他人分享配点", "Shared builds"), L("Ctrl+C 复制，到浏览器打开天赋广场（和小程序天赋广场同一份）：挑一套「复制配点码」，回来点「导入方案」粘贴。",
-        "Ctrl+C, open it in a browser: builds other players shared for your class. Copy a build code and use \"Import\" here."), url)
+        "Ctrl+C, open in a browser."), url)
     return url
 end
 function TB.Publish()
     local cur, code = TB.Cur()
     if not cur or (cur.total or 0) == 0 then ns.Print(L("还没点天赋，点了再发布", "No talent points spent yet")); return end
-    local url = TB.SITE .. "square?c=" .. code .. "&lv=" .. (UnitLevel("player") or 60)
+    -- 12-06 用户「看不出来是联盟部落还是啥服务器 / 种族男女头像 / 等级」：f=阵营 rm=服务器 r=种族（ns.RouteRace：经典八族原样，其余=Skyborne）g=UnitSex 2男3女；网站白名单校验
+    local url = TB.SITE .. "square?c=" .. code .. "&lv=" .. (UnitLevel("player") or 60) .. "&n=" .. GetUnitName("player", true):gsub(" ", "+")
+        .. "&f=" .. (UnitFactionGroup("player") or "") .. "&rm=" .. GetRealmName():gsub(" ", "+") .. "&r=" .. (ns.RouteRace and ns.RouteRace() or "") .. "&g=" .. UnitSex("player")
     ns.ShowBox(L("发布我的配点", "Share my build"), L("Ctrl+C 复制，到浏览器打开，扫码登录、选用途后「发布到天赋广场」：网站和小程序天赋广场都能看到这套。",
-        "Ctrl+C, open it in a browser and press \"Share\": others will see this build (build only, no name)."), url)
+        "Ctrl+C, open in a browser."), url)
     return url
 end
 function TB.Import()
@@ -120,10 +122,10 @@ function TB.Menu(b)
             local pn = _G.GearInsightForeverTalentPlan
             if pn then pn:Hide() end
             TB.Changed()
-            ns.Print(L("已清除这个角色的配点计划，天赋参考回到默认推荐", "Talent plan deleted, back to the default build"))
+            ns.Print(L("已清除这个角色的配点计划，天赋参考回到默认推荐", "Plan deleted"))
         end }
     end
-    items[#items + 1] = { text = L("导入方案…", "Import build..."), fn = TB.Import }
+    items[#items + 1] = { text = L("导入方案…", "Import build"), fn = TB.Import }
     return GP.Pop(b, L("天赋参考", "Talent reference"), items)   -- 12-06 再点下拉 = 收起
 end
 function TB.Build(tf)
@@ -131,10 +133,10 @@ function TB.Build(tf)
     host = type(host) == "table" and host.HookScript and host or tf
     -- 12-05 用户截图「这里也要好好设计」：和装备底条同一张卡片（GP.Card）：字不再被按钮压住，四个按钮一排等宽
     local b = ns.GearPlan.Card(host, 520, function(s) TB.Menu(s) end, {
-        { "copy", L("导出配点", "Export"), function() TB.Copy() end, L("把现在的配点导出成链接：网站上和参考配点逐点对比。", "Export your current build as a link.") },
-        { "imp", L("导入方案", "Import build"), function() TB.Import() end, L("粘贴配点码。导入后作为这个角色的天赋参考，一点一点照着点。", "Paste a build code; it becomes your talent reference.") },
-        { "shared", L("看他人分享配点", "Shared builds"), function() TB.Shared() end, L("到天赋广场看本职业大家分享的配点，挑一套复制配点码回来导入。", "Browse builds shared by other players.") },
-        { "pub", L("发布我的配点", "Share my build"), function() TB.Publish() end, L("把现在这套配点发到天赋广场（只发配点，不带名字）。", "Share your current build.") },
+        { "copy", L("导出配点", "Export"), function() TB.Copy() end, L("把现在的配点导出成链接：网站上和参考配点逐点对比。", "Export a link.") },
+        { "imp", L("导入方案", "Import build"), function() TB.Import() end, L("粘贴配点码。导入后作为这个角色的天赋参考，一点一点照着点。", "Paste a build code.") },
+        { "shared", L("看他人分享配点", "Shared builds"), function() TB.Shared() end, L("到天赋广场看本职业大家分享的配点，挑一套复制配点码回来导入。", "Browse shared builds.") },
+        { "pub", L("发布我的配点", "Share my build"), function() TB.Publish() end, L("把现在这套配点发到天赋广场（带角色名、阵营、服务器、种族）。", "Share my build") },
     }, "talentBar")
     b:SetPoint("TOPLEFT", tf, "BOTTOMLEFT", 0, -2)
     if host ~= tf and host.HookScript then host:HookScript("OnShow", function() pcall(TB.Refresh, tf) end) end
@@ -143,16 +145,16 @@ function TB.Build(tf)
 end
 function TB.Refresh(tf)
     local b = bars[tf]
-    if not (on() and (UnitLevel("player") or 0) >= 10) then if b then b:Hide() end; return end
+    if not (GP.Shown("talentBar") and (UnitLevel("player") or 0) >= 10) then if b then b:Hide() end; return end   -- 12-06 × 左键「这次先关」也算
     b = b or TB.Build(tf)
     local ref, src = TB.Ref()
     local cur = TB.Cur()
     local line
     if not ref then
-        line = L("这个职业还没有推荐配点", "No reference build for this class yet")
+        line = L("这个职业还没有推荐配点", "No reference")
     else
         local need, extra = TB.Diff(cur, ref)
-        line = (need == 0 and extra == 0) and L("和参考配点一样", "Matches the reference build")
+        line = (need == 0 and extra == 0) and L("和参考配点一样", "Matches the reference")
             or (string.format(L("离参考配点差 |cffffffff%d|r 点", "|cffffffff%d|r points to the reference"), need)
                 .. (extra > 0 and string.format(L("（多点了 |cffffffff%d|r 点）", " (|cffffffff%d|r extra)"), extra) or ""))
     end

@@ -44,5 +44,5 @@ ns._LateSettings[#ns._LateSettings + 1] = GP.Load
 table.insert(ns.modules, function()
     if ns.GearPlanGet() then C_Timer.After(2, GP.Load) end
     local f = PaperDollFrame
-    if f then f:HookScript("OnShow", function() if GP.Lv() >= 10 and not (ns.db.ui and ns.db.ui.gearPlanBar == false) then GP.Load() end end) end   -- 12-05 用户「练级的角色…开始都可以看」：60 → 10 级；12-06 底条关了不加载
+    if f then f:HookScript("OnShow", function() if GP.Lv() >= 10 and ns.db.ui and ns.db.ui.gearPlanBar then GP.Load() end end) end   -- 12-05 用户「练级的角色…开始都可以看」：60 → 10 级；12-06 底条关了不加载
 end)

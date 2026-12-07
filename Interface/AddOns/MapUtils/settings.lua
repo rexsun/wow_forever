@@ -62,6 +62,7 @@ Preset.LIST = {
 			["QUESTTURNINWORLDMAPPINS"] = false,
 			["GUILDMEMBERPINS"] = true,
 			["FRIENDMEMBERPINS"] = false,
+			["COMMUNITYMEMBERPINS"] = false,
 			["LIBRARYBOOKWORLDMAPPINS"] = false,
 			["CONVERGENCEWORLDMAPPINS"] = false
 		},
@@ -101,6 +102,7 @@ Preset.LIST = {
 			["QUESTTURNINWORLDMAPPINS"] = true,
 			["GUILDMEMBERPINS"] = true,
 			["FRIENDMEMBERPINS"] = true,
+			["COMMUNITYMEMBERPINS"] = true,
 			["LIBRARYBOOKWORLDMAPPINS"] = true,
 			["CONVERGENCEWORLDMAPPINS"] = true,
 			["VESSELWORLDMAPPINS"] = false,
@@ -147,6 +149,7 @@ Preset.LIST = {
 			["QUESTTURNINWORLDMAPPINS"] = true,
 			["GUILDMEMBERPINS"] = true,
 			["FRIENDMEMBERPINS"] = true,
+			["COMMUNITYMEMBERPINS"] = true,
 			["LIBRARYBOOKWORLDMAPPINS"] = true,
 			["CONVERGENCEWORLDMAPPINS"] = true
 		},
@@ -248,6 +251,7 @@ function MapUtils:SetModuleEnabled(key, enabled)
 			if MapUtils.RefreshPartyMembers then MapUtils:RefreshPartyMembers() end
 			if MapUtils.RefreshGuildMembers then MapUtils:RefreshGuildMembers() end
 			if MapUtils.RefreshFriendMembers then MapUtils:RefreshFriendMembers() end
+			if MapUtils.RefreshCommunityMembers then MapUtils:RefreshCommunityMembers() end
 			if MapUtils.RefreshCustomMarkers then MapUtils:RefreshCustomMarkers() end
 			if MapUtils.RefreshPinToggles then MapUtils:RefreshPinToggles() end
 		elseif key == "BATTLEFIELDMAP" then
@@ -376,6 +380,7 @@ function Preset.Apply(entry, overrides)
 	if MapUtils.RefreshQuestTurnIns ~= nil then MapUtils:RefreshQuestTurnIns() end
 	if MapUtils.RefreshGuildMembers ~= nil then MapUtils:RefreshGuildMembers() end
 	if MapUtils.RefreshFriendMembers ~= nil then MapUtils:RefreshFriendMembers() end
+	if MapUtils.RefreshCommunityMembers ~= nil then MapUtils:RefreshCommunityMembers() end
 	if MapUtils.RefreshLibraryBooks ~= nil then MapUtils:RefreshLibraryBooks() end
 	if MapUtils.RefreshPinToggles ~= nil then MapUtils:RefreshPinToggles() end
 	Appearance.Sync()
@@ -1016,6 +1021,8 @@ local function HandleSlash(args)
 		MapUtils:PrintInstancePositionStatus()
 	elseif (sub == "insttest" or sub == "instprobe") and MapUtils.ShowInstancePosProbe ~= nil then
 		MapUtils:ShowInstancePosProbe()
+	elseif sub == "instrec" and MapUtils.ToggleInstancePosRecord ~= nil then
+		MapUtils:ToggleInstancePosRecord()
 	elseif (sub == "instmon" or sub == "instdebug") and MapUtils.ToggleInstancePosMonitor ~= nil then
 		MapUtils:ToggleInstancePosMonitor()
 	elseif sub == "instcal" and MapUtils.ToggleInstanceCalibration ~= nil then
@@ -1545,6 +1552,9 @@ function MapUtils:InitSetting()
 				Requires(AddCheckbox(key, false, function() MapUtils:RefreshQuestGivers() end, nil, added, questIcons[key]), "QUESTGIVERWORLDMAPPINS_ENABLED")
 			end
 
+			local unexplored = AddCheckbox("QUESTGIVERSHOWUNEXPLORED", true, function() MapUtils:RefreshQuestGivers() end, "LID_SHOWUNEXPLORED", "2026-12-07")
+			Requires(unexplored, "QUESTGIVERWORLDMAPPINS_ENABLED")
+			AddTooltip(unexplored, "LID_SHOWUNEXPLORED", "LID_QUESTGIVERSHOWUNEXPLOREDDESC")
 			if MapUtils:GetQuestTurnInDefault() then AddTooltip(AddCheckbox("QUESTGIVERTURNIN", true, function() MapUtils:RefreshQuestGivers() end, nil, ADDED_1104, "Interface\\GossipFrame\\ActiveQuestIcon"), "LID_QUESTGIVERTURNIN", "LID_QUESTGIVERTURNINDESC") end
 		end
 
@@ -1565,6 +1575,13 @@ function MapUtils:InitSetting()
 			local nameplates = AddCheckbox("QUESTNAMEPLATES", true, RefreshNameplates, nameplateLabel, "2026-12-03", "Interface\\Cursor\\Attack")
 			AddTooltip(nameplates, "LID_QUESTNAMEPLATES", "LID_QUESTNAMEPLATESDESC")
 			if owner then maset:AddDependency(nameplates, function() return false end, 0) end
+			AddTooltip(RequiresNameplates(AddCheckbox("QUESTNAMEPLATETEXT", true, RefreshNameplates, nil, "2026-12-07")), "LID_QUESTNAMEPLATETEXT", "LID_QUESTNAMEPLATETEXTDESC")
+			AddTooltip(RequiresNameplates(AddCheckbox("QUESTNAMEPLATEBAR", false, RefreshNameplates, nil, "2026-12-07")), "LID_QUESTNAMEPLATEBAR", "LID_QUESTNAMEPLATEBARDESC")
+			maset:AddDependency(
+				AddSlider("QUESTNAMEPLATEBARGAP", 4, 0, 20, 1, RefreshNameplates, nil, "2026-12-07"),
+				function() return owner == nil and type(MAUTTAB) == "table" and MAUTTAB["QUESTNAMEPLATES"] == true and MAUTTAB["QUESTNAMEPLATEBAR"] == true end,
+				2
+			)
 			RequiresNameplates(
 				AddDropdown(
 					"QUESTNAMEPLATEANCHOR",
@@ -1676,6 +1693,14 @@ function MapUtils:InitSetting()
 		AddTooltip(AddPinEnabled("FRIENDMEMBERPINS", refreshFriends, "LID_FRIENDMEMBERPINS", "2026-11-18"), "LID_FRIENDMEMBERPINS", "LID_FRIENDMEMBERPINSDESC")
 		AddPinSize("FRIENDMEMBERPINS", refreshFriends, ADDED_1202)
 		AddTooltip(AddCheckbox("FRIENDMEMBERSHARE", true, refreshFriends, nil, "2026-11-18"), "LID_FRIENDMEMBERSHARE", "LID_FRIENDMEMBERSHAREDESC")
+	end
+	if MapUtils.RefreshCommunityMembers then
+		AddCategory("SOCIALCOMMUNITY", 2, "LID_COMMUNITYMEMBERS", "2026-12-07")
+		local refreshCommunity = function() MapUtils:RefreshCommunityMembers() end
+		AddTooltip(AddPinEnabled("COMMUNITYMEMBERPINS", refreshCommunity, "LID_COMMUNITYMEMBERPINS", "2026-12-07"), "LID_COMMUNITYMEMBERPINS", "LID_COMMUNITYMEMBERPINSDESC")
+		AddPinSize("COMMUNITYMEMBERPINS", refreshCommunity, "2026-12-07")
+		AddTooltip(Requires(AddCheckbox("COMMUNITYMEMBERZONES", true, refreshCommunity, nil, "2026-12-07"), "COMMUNITYMEMBERPINS_ENABLED"), "LID_COMMUNITYMEMBERZONES", "LID_COMMUNITYMEMBERZONESDESC")
+		AddTooltip(AddCheckbox("COMMUNITYMEMBERSHARE", true, refreshCommunity, nil, "2026-12-07"), "LID_COMMUNITYMEMBERSHARE", "LID_COMMUNITYMEMBERSHAREDESC")
 	end
 	if MapUtils.RefreshCustomMarkers then
 		AddCategory("SOCIALMARKERS", 2, "LID_CUSTOMMARKERS", "2026-11-13")

@@ -695,7 +695,7 @@ local function bar(tf)
     local GP = ns.GearPlan
     if GP and GP.Load and tf:IsShown() and UnitLevel("player") >= 10 then
         GP.tf = tf   -- 12-06 底条关着也记下面板：设置里重新打开时 TB.Changed 能当场挂上
-        if not (ns.db.ui and ns.db.ui.talentBar == false) and GP.Load() and GP.TB then GP.TB.Attach(tf) end   -- 12-06 用户「加个永久关闭」：关着不为底条加载 _GearPlan
+        if ns.db.ui and ns.db.ui.talentBar and GP.Load() and GP.TB then GP.TB.Attach(tf) end   -- 12-06 用户「加个永久关闭」：关着不为底条加载 _GearPlan
     end
 end
 

@@ -8,6 +8,7 @@ Quarterly logs:
 
 ## 2026 Q4
 
+- 2026-12-07 · **Auctionator 359, Details 15465.172, GearInsight 1.12.5, Lueur 2.2.1, MapUtils 1.10.14, You Don't Need This 0.6.1, OverlapSettingsGuard 0.38.0**: [Update six addon packages (OverlapSettingsGuard 0.38.0)](AddOns/updates-2026-Q4.md#2026-12-07---update-six-addon-packages-overlapsettingsguard-0380)
 - 2026-12-06 · **DBM-Core 12.1.26, DBM-Dungeons r273, OverlapSettingsGuard 0.37.0, CharacterUIBaseline 0.4.5**: [Install Deadly Boss Mods 12.1.26 (OverlapSettingsGuard 0.37.0)](AddOns/updates-2026-Q4.md#2026-12-06---install-deadly-boss-mods-12126-overlapsettingsguard-0370)
 - 2026-12-06 · **YUI v373, GearInsight 1.11.1, GatherLite 8.5.1, OverlapSettingsGuard 0.36.1**: [Update three addon packages (OverlapSettingsGuard 0.36.1)](AddOns/updates-2026-Q4.md#2026-12-06---update-three-addon-packages-overlapsettingsguard-0361)
 - 2026-12-06 · **YUI local patch**: [YUI's HUD follows Blizzard's cooldown order](AddOns/updates-2026-Q4.md#2026-12-06---yuis-hud-follows-blizzards-cooldown-order-local-patch)

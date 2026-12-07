@@ -29,8 +29,8 @@ end
 local S, glow = ns.state, ns.glow
 local Print, SafeCall, IsSecret, CategoryName, StateName = ns.Print, ns.SafeCall, ns.IsSecret, ns.CategoryName, ns.StateName
 local GetCVarValue, WantedRange = ns.GetCVarValue, ns.WantedRange
-local ApplyCVars, ApplyRange, RestoreCVars, ReturnCVars = ns.ApplyCVars, ns.ApplyRange, ns.RestoreCVars, ns.ReturnCVars
-local GuardCVars, CVarWriter, PauseInteract, ResumeInteract = ns.GuardCVars, ns.CVarWriter, ns.PauseInteract, ns.ResumeInteract
+local ApplyCVars, RestoreCVars, ReturnCVars = ns.ApplyCVars, ns.RestoreCVars, ns.ReturnCVars
+local GuardCVars, CVarWriter = ns.GuardCVars, ns.CVarWriter
 local NameKey, questTexts, MatchQuestObjective, LearnFromTooltip = ns.NameKey, ns.questTexts, ns.MatchQuestObjective, ns.LearnFromTooltip
 local ReadLine, ReadCursor, ObjectID, MatchContainer, LearnContainers = ns.ReadLine, ns.ReadCursor, ns.ObjectID, ns.MatchContainer, ns.LearnContainers
 local Classify, Trained, ReadState, gathered = ns.Classify, ns.Trained, ns.ReadState, ns.gathered
@@ -43,11 +43,6 @@ ns.OnSettings(function(account, character) db, cdb = account, character end)
 
 local POLL_INTERVAL = 0.12   -- réévaluation de la cible et de son état (secondes)
 local GUARD_INTERVAL = 1     -- entre deux regards sur les CVars que Lueur tient (secondes)
--- Près d'un PNJ ami, la touche d'interaction rendue au joueur (CVars.lua, PauseInteract) lui revient
--- au moins NPC_QUIET secondes, puis dès qu'il s'est éloigné de NPC_AWAY mètres, au plus NPC_LONGEST
--- secondes ; NPC_BLIND secondes quand le jeu ne dit pas où il est (en instance). Valeurs de Companion
--- (0.63l : trois secondes de mouvement, huit au plus), arrondies.
-local NPC_QUIET, NPC_AWAY, NPC_LONGEST, NPC_BLIND = 3, 5, 10, 6
 
 local inCombat = false       -- entre PLAYER_REGEN_DISABLED et PLAYER_REGEN_ENABLED
 local leaving = false        -- déconnexion en cours : les CVars sont rendues, plus rien ne doit y toucher
@@ -103,12 +98,6 @@ local function Leave(plate)
 	if plate and PlayerHidesObjectIcons() then ns.HideNative(plate) end
 end
 
--- Une unité que le jeu désigne pour l'interaction est-elle un PNJ (ou un joueur) ami et vivant ?
-local function FriendlyUnit(unit)
-	if SafeCall(UnitExists, unit) ~= true or SafeCall(UnitIsDead, unit) == true then return false end
-	return SafeCall(UnitIsFriend, "player", unit) == true
-end
-
 -- La lueur est-elle suspendue par le contexte : en combat, ou en instance, si le joueur l'a demandé
 local function Paused()
 	if db.hideInCombat and (inCombat or InCombatLockdown()) then return true end
@@ -136,16 +125,9 @@ local function Decide()
 	end
 	local name = SafeCall(UnitName, unit)
 	local label = name or "?"
-	-- seuls les objets du décor sont mis en lumière : ni PNJ, ni cadavres. Un PNJ ami désigné rend au
-	-- joueur sa propre touche d'interaction le temps qu'il s'éloigne (npcPause)
+	-- seuls les objets du décor sont mis en lumière : ni PNJ, ni cadavres
 	if SafeCall(UnitIsGameObject, unit) ~= true then
-		if db.npcPause and FriendlyUnit(unit) and PauseInteract() then
-			local map, x, y = ns.MapPosition()
-			S.npcPause.map, S.npcPause.x, S.npcPause.y = map, x, y
-			Report(L.DEBUG_NPC_PAUSE:format(label))
-		else
-			Report(L.DEBUG_IGNORED:format(label))
-		end
+		Report(L.DEBUG_IGNORED:format(label))
 		Release()
 		return
 	end
@@ -213,12 +195,13 @@ local function Evaluate()
 end
 Evaluate = ns.Timed("evaluate", Evaluate) -- (son coût, pour /lueur status)
 
--- Tant que la ligne de pêche est à l'eau, le jeu cherche le flotteur plus loin que la portée du réglage
+-- La ligne de pêche à l'eau ou relevée : avec debug, la portée que le client garde (un addon de pêche
+-- la relève le temps d'un lancer)
 local function WatchLine()
 	local out = db.enabled and cdb.categories.bobber and ReadLine() or false
 	if out == S.lineOut then return end
 	S.lineOut = out
-	if ApplyRange() and db.debug then
+	if db.debug then
 		Print((out and L.DEBUG_LINE_OUT or L.DEBUG_LINE_IN):format(WantedRange(), tostring(GetCVarValue("SoftTargetInteractRange"))))
 	end
 end
@@ -304,18 +287,6 @@ local function Recheck()
 	end
 end
 
--- La touche d'interaction rendue au joueur près d'un PNJ lui revient-elle ?
-local function CheckPause()
-	local pause = S.npcPause
-	if not pause then return end
-	if not (db.enabled and db.npcPause) then ResumeInteract() return end
-	local held = GetTime() - pause.at
-	if held < NPC_QUIET then return end
-	local map, x, y, wide, tall = ns.MapPosition()
-	local moved = ns.MapDistance(pause.map, pause.x, pause.y, map, x, y, wide, tall)
-	if held >= NPC_LONGEST or (moved and moved >= NPC_AWAY) or (not moved and held >= NPC_BLIND) then ResumeInteract() end
-end
-
 events:SetScript("OnUpdate", function(_, elapsed)
 	if not db or leaving then return end
 	sinceGuard = sinceGuard + elapsed
@@ -323,7 +294,6 @@ events:SetScript("OnUpdate", function(_, elapsed)
 		if rechecks[1] and GetTime() >= rechecks[1] then table.remove(rechecks, 1) end
 		sinceGuard = 0
 		Recheck()
-		CheckPause()
 	end
 	if glow.preview then
 		UpdatePreview(elapsed)

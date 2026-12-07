@@ -48,10 +48,6 @@ local DEFAULTS = {
 	hideInInstance = false,  -- ni en donjon, en raid ou en champ de bataille
 	hideLocked     = false,  -- ni sur un objet que le jeu refuse pour l'instant
 	hideUntrained  = true,   -- ni sur une plante ou un filon quand le personnage n'a pas le métier qui les récolte
-	-- près d'un PNJ ami, le jeu lui donne la cible d'interaction, et un sort de soutien lancé sans cible
-	-- part sur lui (signalé de novembre à décembre 2026) : Lueur rend alors au joueur sa propre touche
-	-- d'interaction le temps de s'en éloigner (CVars.lua, PauseInteract)
-	npcPause    = true,
 	sound       = "none",   -- son joué quand un nouvel objet s'allume (SOUNDS) ; "none" : aucun
 	debug       = false,
 	language    = "auto",   -- langue des textes : "auto" (celle du client) ou le code d'une langue du dossier Locales
@@ -82,7 +78,7 @@ local LOOK = { effect = true, size = true, intensity = true, offsetY = true, fol
 -- bouton de la minimap, ce que Lueur a appris et ce que le joueur a écarté. (Settings.lua : profils.)
 local PROFILE = { range = true, arc = true, offsetY = true, size = true, effect = true, categorySettings = true, colors = true,
 	colors2 = true, intensity = true, followAlpha = true, showName = true, showIcon = true, textSize = true, textFont = true, silhouette = true,
-	glowOnly = true, hideInCombat = true, hideInInstance = true, hideLocked = true, hideUntrained = true, npcPause = true, sound = true }
+	glowOnly = true, hideInCombat = true, hideInInstance = true, hideLocked = true, hideUntrained = true, sound = true }
 
 -- Bornes des réglages numériques, communes aux commandes et aux curseurs du menu
 local LIMITS = {
@@ -140,7 +136,6 @@ ns.state = {
 	directWorks = false,  -- GetNamePlateForUnit("softinteract") a déjà abouti pour un objet
 	lastReport = nil,     -- dernière ligne de debug affichée (évite les répétitions)
 	cvarsWaiting = nil,   -- les CVars attendent que le jeu ait fini de charger les siennes (CVars.lua)
-	npcPause = nil,       -- { at, map, x, y } : la touche d'interaction rendue au joueur près d'un PNJ (CVars.lua, Lueur.lua)
 }
 
 ns.glow = { layers = {} }  -- cadre unique de la lueur, état de son animation, couches de tous ses effets

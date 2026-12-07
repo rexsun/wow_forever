@@ -171,7 +171,7 @@ local function buildCapture(p)
     local dim = c:CreateTexture(nil, "BACKGROUND"); dim:SetAllPoints(); dim:SetColorTexture(0, 0, 0, 0.6)
     local box = CreateFrame("Frame", nil, c, BackdropTemplateMixin and "BackdropTemplate" or nil)
     box:SetFrameStrata("DIALOG"); box:SetFrameLevel(200)
-    box:SetPoint("CENTER", c, "CENTER", 0, 40); box:SetSize(460, 150)
+    box:SetPoint("CENTER", c, "CENTER", 0, 40); box:SetSize(460, 182)
     if box.SetBackdrop then
         box:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 14, insets = { left = 4, right = 4, top = 4, bottom = 4 } })
         box:SetBackdropColor(0.06, 0.06, 0.08, 1); box:SetBackdropBorderColor(GOLD[1], GOLD[2], GOLD[3], 1)
@@ -179,6 +179,16 @@ local function buildCapture(p)
     local hint = box:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge"); hint:SetPoint("TOP", 0, -22); hint:SetWidth(430); hint:SetWordWrap(false)
     local hint2 = box:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); hint2:SetPoint("TOP", hint, "BOTTOM", 0, -14); hint2:SetWidth(420); hint2:SetJustifyH("CENTER")
     c.hint, c.hint2 = hint, hint2
+    -- 12-06 用户截图录键框「这里搞一下按钮」+「（鼠标中键）无效，有bug」：鼠标键 / 滚轮直接点按钮选（按住 Shift / Ctrl / Alt 再点 = 组合键）
+    local MB = { { "BUTTON3", "鼠标中键", "Middle" }, { "BUTTON4", "鼠标4", "Mouse 4" }, { "BUTTON5", "鼠标5", "Mouse 5" },
+        { "MOUSEWHEELUP", "滚轮上", "Wheel up" }, { "MOUSEWHEELDOWN", "滚轮下", "Wheel down" }, { false, "取消", "Cancel" } }
+    c.mb = {}
+    for i, m in ipairs(MB) do
+        local b = CreateFrame("Button", nil, box, "UIPanelButtonTemplate"); b:SetSize(68, 22); b:SetText(L(m[2], m[3]))
+        b:SetPoint("BOTTOMLEFT", 14 + (i - 1) * 73, 14)
+        b:SetScript("OnClick", function() if m[1] then finishCapture(withMods(m[1])) else finishCapture(nil) end end)
+        c.mb[i] = b
+    end
     c:HookScript("OnShow", function()
         if CS.spell then
             hint:SetText(string.format(L("给「%s」按一个快捷键...", "Press a key for %s..."), CS.spell.name or "?"))

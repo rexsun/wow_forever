@@ -12,7 +12,7 @@
 --   排除服务器没有的（ItemMissing）、只用确认掉过的（ItemRecommendIds）、40 级前不推锁甲 / 板甲；
 --   按当前天赋（SpecGear.Current：手动选的 > 点数最多的那系）的属性权重打分，同分按装等 / 物品 ID 定死；
 --   戒指 / 饰品两格不重复；双手 vs 单手 + 副手比总分（双持副手秒伤算一半）。网站 / 小程序 gear.json 同一份结果。
--- 悬停：推荐件原生提示（SetItemByID，没缓存用掉落页简版）+ 状态 + 获取方式 + 这件对当前天赋最值钱的属性 + 点击说明
+-- 悬停：推荐件原生提示（SetItemByID，没缓存用掉落页简版）+ 状态 + 获取方式 + 这件按当前天赋算的属性（负属性红字扣分）+ 点击说明
 -- 点击：11-26 起一律打开「推荐装备」页（60 级 = 60 级 BiS 视图并高亮这一格；不到 60 级目标等级回到当前等级），不再跳掉落 / 任务 / 专业页；Shift 发聊天 / Ctrl 试穿
 -- ⛔ 不碰暴雪全局、只 HookScript；按钮是我们自己建的子框（不是安全框），战斗中不新建（脱战补）
 -- ⛔ 只在角色面板开着时算：事件来了面板没开直接返回
@@ -267,7 +267,7 @@ function BC.OnEnter(m)
     end
     if si then
         local top = SG.TopStats(it.id, it.slot, cls, BC.spec, BC.lv, 3)
-        if #top > 0 then GameTooltip:AddLine(ns.L("对这个天赋最值钱：", "Best stats for this spec: ") .. table.concat(top, " · "), 0.8, 0.8, 0.8, true) end
+        if #top > 0 then GameTooltip:AddLine(ns.L("按这个天赋算：", "For this spec: ") .. table.concat(top, " · "), 0.8, 0.8, 0.8, true) end
     end
     GameTooltip:AddLine(ns.L("点击：打开推荐装备页", "Click: open Gear picks"), 0.55, 0.55, 0.55)
     GameTooltip:AddLine(ns.L("Shift + 点击：发到聊天框 · Ctrl + 点击：试穿", "Shift-click: link in chat - Ctrl-click: try on"), 0.55, 0.55, 0.55)

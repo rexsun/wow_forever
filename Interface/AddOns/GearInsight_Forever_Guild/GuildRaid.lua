@@ -295,9 +295,26 @@ local function drawChecklist(d)
 end
 GR.DrawChecklist = drawChecklist
 
+-- 12-07 网友截图「生成刷新链接出错：noreport」：发行包是合并包，Report.lua 在主插件里，但正文挂在功能开关「我的升级报告」上 ——
+--   玩家把它关了，正文就没跑、ns.Report 不存在 → 刷新快照 / 复制报名链接 / 找团名片 / 扫码同步全报 noreport。
+--   正文只定义函数和 /gi report（不注册事件、不在后台跑）→ 要用时临时当它开着、补跑一次正文，开关原样放回（玩家的设置不动）
+function GR.Report()
+    local R = ns.Report
+    if type(R and R.Build) == "function" then return R end
+    local db = ns.db
+    if ns.FeatureRunLate and type(db) == "table" then
+        db.feat = type(db.feat) == "table" and db.feat or {}
+        local was = db.feat.report
+        db.feat.report = true
+        pcall(ns.FeatureRunLate, "report")
+        db.feat.report = was
+    end
+    return ns.Report
+end
+
 -- 返回 完整链接 或 nil, 原因；这次的配方情况记在 GR.last = { pr = 专业数, rc = 带上配方没有, rcCut = 有配方但超长被裁 }
 function GR.URL(sel)
-    local R = ns.Report
+    local R = GR.Report()
     local build, enc = R and R.Build, R and R.Encode   -- 占位表：读字段时才加载资讯子插件
     if type(build) ~= "function" or type(enc) ~= "function" then return nil, "noreport" end
     local ok, doc = pcall(build)

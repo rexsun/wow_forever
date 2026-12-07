@@ -117,7 +117,7 @@ function SG.TopStats(id, slot, cls, key, lv, n)
     local sp = SG.SpecInfo(cls, key)
     if not (st and sp) then return {} end
     local f = SG.RatingFactor(lv)
-    local l = {}
+    local l, neg = {}, {}
     for k, v in pairs(st) do
         local r = d.rating[k]
         local c
@@ -125,14 +125,17 @@ function SG.TopStats(id, slot, cls, key, lv, n)
         elseif k:sub(-1) == "P" and PCT[k:sub(1, -2)] then c = (sp.w[k:sub(1, -2)] or 0) * v
         elseif k == "dps" then c = (sp.w[slot == "远程" and "dps_r" or "dps_m"] or 0) * v
         else c = (sp.w[k] or 0) * v end
-        if c > 0 then
-            local nm = STAT_NAME[k]
-            l[#l + 1] = { c = c, t = (nm and ns.L(nm[1], nm[2]) or k) .. " " .. v }
-        end
+        local nm = STAT_NAME[k]
+        nm = (nm and ns.L(nm[1], nm[2]) or k) .. " " .. v
+        if c > 0 then l[#l + 1] = { c = c, t = nm }
+        elseif c < 0 then neg[#neg + 1] = { c = -c, t = "|cffff6060" .. nm .. ns.L("（扣分）", " (penalty)") .. "|r" } end
     end
-    table.sort(l, function(a, b) if a.c ~= b.c then return a.c > b.c end return a.t < b.t end)
+    -- 12-06 用户截图（干枯的心脏只写「耐力 13」）：负属性（-5 力量…）按权重扣分的全列在后面（红字），不只看正的那几条
+    local function cmp(a, b) if a.c ~= b.c then return a.c > b.c end return a.t < b.t end
+    table.sort(l, cmp); table.sort(neg, cmp)
     local out = {}
     for i = 1, math.min(n or 3, #l) do out[i] = l[i].t end
+    for _, e in ipairs(neg) do out[#out + 1] = e.t end
     return out
 end
 

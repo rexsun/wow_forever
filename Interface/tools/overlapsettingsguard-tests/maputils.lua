@@ -6,6 +6,9 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     { id = "mu.pierpins", field = "WORLDMAPPINS_ENABLED" },
     { id = "mu.friendshare", field = "FRIENDMEMBERSHARE" },
     { id = "mu.friendpins", field = "FRIENDMEMBERPINS_ENABLED" },
+    -- 1.10.14: the same traffic to the online members of your character communities.
+    { id = "mu.communityshare", field = "COMMUNITYMEMBERSHARE" },
+    { id = "mu.communitypins", field = "COMMUNITYMEMBERPINS_ENABLED" },
     { id = "mu.instancegrouppos", field = "INSTANCEGROUPPOS" },
     -- 1.10.0: open-world rare alerts default off, so a missing value is left missing.
     { id = "mu.rarealertworld", field = "RAREALERT_WORLD", owner = "GearInsight_Forever", defaultOff = true },
@@ -133,7 +136,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     local settings = ReadFile(addons .. "MapUtils/settings.lua")
     local mapframe = ReadFile(addons .. "MapUtils/mapframe.lua")
     for _, setting in ipairs(GUARDED) do
-      if setting.id ~= "mu.pierpins" and setting.id ~= "mu.friendpins" then
+      if setting.id ~= "mu.pierpins" and setting.id ~= "mu.friendpins" and setting.id ~= "mu.communitypins" then
         ok(settings:find('"' .. setting.field .. '"', 1, true), setting.field .. " in MapUtils settings")
       end
     end
@@ -185,6 +188,49 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       "OpenMap replies need the pins")
     local _, sends = friends:gsub("Friends%.Queue%(", "")
     eq(sends, 6, "no unreviewed send site (5 sends and the definition)")
+  end)
+
+  -- 1.10.14 greets up to 50 online members of your character communities with hidden addon
+  -- whispers at login and on every community event while either switch is on, and then sends
+  -- your map position to those who answer while sharing is on.
+  test("MapUtils community traffic stops with both guarded community switches off", function()
+    local community = ReadFile(ADDON_ROOT .. "../MapUtils/communitymembers.lua")
+    local settings = ReadFile(ADDON_ROOT .. "../MapUtils/settings.lua")
+    ok(settings:find('AddPinEnabled("COMMUNITYMEMBERPINS"', 1, true), "community pins are a pin category")
+    ok(settings:find('AddCheckbox("COMMUNITYMEMBERSHARE", true', 1, true), "community sharing defaults on")
+    ok(community:find('if not MapUtils:IsPinCategoryEnabled("COMMUNITYMEMBERPINS") then return false end', 1, true),
+      "community pins read the category switch")
+    ok(community:find('return MapUtils:GetConfig("COMMUNITYMEMBERSHARE", true) == true', 1, true),
+      "sharing reads MAUTTAB")
+    ok(community:find("return Community.IsShown() or Community.IsSharing()", 1, true), "active needs one switch")
+    ok(community:find("function Community%.GreetAll%(%)\r?\n\tif not Community%.IsActive%(%) then return end"),
+      "greetings need a switch")
+    ok(community:find("if not Community.IsSharing() or next(Community.known) == nil then return end", 1, true),
+      "positions need sharing")
+    ok(community:find("if name == nil or Community.online[name] == nil or not Community.IsActive() then return end", 1, true),
+      "replies need a switch")
+    local _, sends = community:gsub("Community%.Queue%(", "")
+    eq(sends, 4, "no unreviewed send site (3 sends and the definition)")
+  end)
+
+  test("MapUtils community switches are written off before login and kept with YUI absent", function()
+    local w = Stubs.Fresh(ADDON_ROOT, {
+      loaded = Loaded(),
+      beforeGuard = Saved({ COMMUNITYMEMBERSHARE = true, COMMUNITYMEMBERPINS_ENABLED = true }),
+    })
+    eq(MAUTTAB.COMMUNITYMEMBERSHARE, false, "sharing off before login")
+    eq(MAUTTAB.COMMUNITYMEMBERPINS_ENABLED, false, "pins off before login")
+    w.Login()
+    eq(StatusOf(w.ns.Check(), "mu.communityshare"), "off")
+    eq(StatusOf(w.ns.Check(), "mu.communitypins"), "off")
+
+    local loaded = Loaded()
+    loaded.YUI = nil
+    local saved = { COMMUNITYMEMBERSHARE = true }
+    local other = Stubs.Fresh(ADDON_ROOT, { loaded = loaded, beforeGuard = Saved(saved) })
+    other.Login()
+    eq(saved.COMMUNITYMEMBERSHARE, true, "left on without YUI")
+    eq(saved.COMMUNITYMEMBERPINS_ENABLED, nil, "nothing written without YUI")
   end)
 
   -- 1.9.x shares dungeon positions with the group: a groupmate's open dungeon map sends "W:", which

@@ -15,8 +15,10 @@ function ns.QuietToday(set)
     local d, t = ns.db, (date or os.date)("%Y-%m-%d")
     if set == nil then return d ~= nil and d.quietDay == t end
     if d then d.quietDay = set and t or nil end
-    if set then ns.Print(ns.L("今天所有弹框都不再弹，明天自动恢复；想现在恢复：设置→窗口与提醒", "All pop-ups muted for today (back tomorrow). Undo: Settings > Windows & alerts")) end
+    if set ~= nil then ns.Print(set and ns.L("今天弹框都不弹了，明天恢复；现在恢复：/gi 弹框", "Pop-ups muted today. Undo: /gi 弹框") or ns.L("弹框已恢复", "Pop-ups back")) end
 end
+-- 12-06 群友「帐篷弹窗不小心关了，怎么能打开，非要等到明天才能开吗」：/gi 弹框 = 马上恢复（Core.lua 斜杠链里直接认，不占 ExtraSlash 表项：
+--   多一个键会让那张表扩容，+5 KB 记到 _BuffCheck 头上）
 -- 弹框上的「今天不弹」按钮（只建一次）：hide = 怎么收（不给 = f:Hide()）；... = SetPoint 参数
 function ns.QuietBtn(f, hide, ...)
     local b = rawget(f, "quiet") or ns.Button(f, ns.L("今天不弹", "Not today"), 70, 22, function() ns.QuietToday(true); if hide then hide() else f:Hide() end end)

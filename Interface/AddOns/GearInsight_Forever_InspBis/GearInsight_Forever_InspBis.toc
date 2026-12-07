@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever: BiS corner icons on the inspect window (their spec's BiS, rank in top 5). Loads the first time you inspect someone
 ## Notes-zhCN: GearInsight 无限版的观察窗 BiS 视角：按对方天赋的 BiS，每格是不是 BiS / 前 5 第几；第一次观察别人时才加载
 ## Author: GearInsight
-## Version: 1.11.1
+## Version: 1.12.5
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\INV_Misc_Spyglass_02

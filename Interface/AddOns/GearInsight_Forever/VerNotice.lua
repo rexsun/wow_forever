@@ -13,7 +13,7 @@
 -- ⛔ 11-24 实测：解除 HOLD 后内核离线 5,824.6 → 5,832.3 KB（+7.7），超 KERNEL_KB 5,830 约 2.3 KB → 解除前要先在内核别处腾出 ≥ 2.3 KB，或用户批阈值
 -- ⛔ 内核登录内存只剩几 KB（离线 lupa 约 15-17 字节 / 条指令）：别再拆小函数、别建框体（离线一个约 3 KB）、别另登记设置组（约 2.4 KB）
 local _, ns = ...
-if ns.Feature then ns.Feature({ key = "vernote", cat = "set", zh = "插件更新提醒", en = "Update reminder", def = true, get = function() return not (ns.db and ns.db.feat and ns.db.feat.vernote == false) end, set = function(v) ns.db.feat = ns.db.feat or {}; ns.db.feat.vernote = v end, dzh = "插件过期提醒：有新版本时登录后在聊天框提示（每个版本每天最多一次）", den = "Says in chat when a newer version is out (once a day)" }) end
+if ns.Feature then ns.Feature({ key = "vernote", cat = "set", zh = "插件更新提醒", en = "Update reminder", def = true, get = function() return not (ns.db and ns.db.feat and ns.db.feat.vernote == false) end, set = function(v) ns.db.feat = ns.db.feat or {}; ns.db.feat.vernote = v end, dzh = "插件过期提醒：有新版本时登录后在聊天框提示（7 天最多一次）", den = "Says in chat when a newer version is out (once a week)" }) end
 local VN = { MIN = 2, WAIT = 10, TICK = 20 }
 ns.VerNotice = VN
 local LY, PAT, MY = ns.Layer, "^%d+%.%d+[%.%d]*$", ns.AddonVersion()
@@ -35,9 +35,9 @@ function VN.Check()
             if n[x] >= VN.MIN and (not v or VN.Key(x) > VN.Key(v)) then v = x end
         end
     end
-    local d, day = ns.db.verNote or {}, date and date("%Y-%m-%d") or ""
-    if not v or (d.v == v and d.d == day) then return end
-    ns.db.verNote = { v = v, d = day }
+    local d, now = ns.db.verNote or {}, time and time() or 0   -- 12-06 群友「天天更新都有提醒」→ 用户「三天提醒一次」；12-07 GI-433 → 用户「改7天一次」
+    if not v or now - (tonumber(d.t) or 0) < 604800 then return end
+    ns.db.verNote = { v = v, t = now }
     local L, o, ch = ns.L, pcall((C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata, "GearInsight_Forever", "X-GIF-Channel")
     ns.Print("|cffff5555" .. string.format(L("GearInsight 无限版有新版本 %s（你现在 %s）", "GearInsight Forever %s is out (you have %s)"), v, MY))
     ns.Print("|cffff5555" .. ((o and ch == "dd") and L("请在网易 DD 里更新插件", "Please update it in NetEase DD")

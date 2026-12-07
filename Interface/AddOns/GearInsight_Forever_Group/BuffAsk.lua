@@ -1124,7 +1124,7 @@ function BA.WantedEvents()
     local want = {}
     if not ns.db then return want end
     local function add(list) for _, e in ipairs(list) do want[e] = true end end
-    if BA.FieldOn() or (BA.frame and BA.frame:IsShown()) then add(BA.EVENTS.field) end
+    if BA.Opt("on") then add(BA.EVENTS.field) end   -- 12-07「野外弹框」关着也记附近能给的人（出发前清单用），弹不弹框在 onUnit 里分
     if BA.AutoOn() or (not ns.SoulstoneAsk and ssWant()) then add(BA.EVENTS.auto) end
     if ssPartyChk then for e in pairs(SS_EV) do want[e] = true end; if ns.SoulstoneParty then want.UNIT_AURA = true end end
     return want
@@ -1253,7 +1253,8 @@ function BA.SwapGiver()
 end
 -- 附近能给谁 / 点了怎么要（BA.Nearby / BA.AskNear）在按需加载的 GearInsight_Forever_Xp（XpSupply.lua）里，省主插件登录内存
 local function onUnit(u)
-    if BA.FieldOn() then pcall(BA.Note, u); pcall(BA.FieldCheck, u) end
+    if BA.Opt("on") then pcall(BA.Note, u) end
+    if BA.FieldOn() then pcall(BA.FieldCheck, u) end
 end
 ev:SetScript("OnEvent", function(_, e, a1)
     if SS_EV[e] or e == "UNIT_AURA" then

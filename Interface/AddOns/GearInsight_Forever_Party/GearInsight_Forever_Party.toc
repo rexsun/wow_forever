@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever leader assignments (loaded when a plan arrives or you lead a raid / dungeon group)
 ## Notes-zhCN: GearInsight 无限版的队长分配：分配表、同步、我的任务；收到队友的分配 / 自己带队时才加载（_BuffCheck 末尾的桩触发）
 ## Author: GearInsight
-## Version: 1.11.1
+## Version: 1.12.5
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\Spell_Holy_GreaterBlessingofKings

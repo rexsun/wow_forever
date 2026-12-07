@@ -756,7 +756,18 @@ function DC.InviteAskText()
     local a = s:find("缺", 1, true)
     if a then local rest = s:sub(a); local e = rest:find("，", 1, true) or rest:find(",", 1, true); need = e and rest:sub(1, e - 1) or rest end
     local st = #mem > 1 and (string.format(CL("现在%d/%d：", "now %d/%d: "), #mem, DC.GroupMax and DC.GroupMax(d) or 5) .. table.concat(mem, CL("、", ", "))) or CL("刚开组", "just started")
+    -- 12-07 用户截图「邀请的时候集成设定的信息啊」：喊话里自己写的「9元帅+钥匙路线」、有SS可拉、语音、G团规矩也带上
+    --   喊话按逗号分段：第一段是【副本】人数 等级 缺…（上面已经换成队伍情况），「缺…」段和「M我带职责…」段不要，其余照抄
+    local extra, gk = {}, DC.GdkpText and DC.recReady and DC.GdkpText() or ""
+    if gk ~= "" then extra[1] = gk end
+    local i = 0
+    for seg in (s:gsub(",", "，") .. "，"):gmatch("(.-)，") do
+        i = i + 1
+        seg = seg:gsub("^%s+", ""):gsub("%s+$", "")
+        if i > 1 and seg ~= "" and seg ~= gk and not (need ~= "" and seg:find(need, 1, true)) and not seg:find("^M我") and not seg:find("^whisper me") then extra[#extra + 1] = seg end
+    end
     return CL("老哥来不？", "Want to join? ") .. CL("【", "[") .. DC.ChatDungeon(d) .. CL("】", "] ") .. st .. (need ~= "" and (CL("，", ", ") .. need) or "")
+        .. (#extra > 0 and (CL("，", ", ") .. table.concat(extra, CL("，", ", "))) or "")
 end
 DC.asked = DC.asked or {}
 function DC.AskJoin(p)

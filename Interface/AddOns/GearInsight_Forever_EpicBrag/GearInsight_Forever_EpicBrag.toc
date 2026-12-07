@@ -1,0 +1,17 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Epic loot shout
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 紫装炫耀
+## Notes: GearInsight Forever: offers to show off an epic weapon / armor piece in guild chat (asks first, up to 3 a day). Loads the first time you get one
+## Notes-zhCN: GearInsight 无限版的拿到紫装发公会炫耀：默认弹框问、点了才发，每天最多 3 次；第一次拿到紫装 / 打开设置时才加载
+## Author: GearInsight
+## Version: 1.12.5
+## Dependencies: GearInsight_Forever
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\INV_Sword_39
+
+# 12-06 用户截图公会频道的升级播报「这里增加一个拿到紫装可以发公会炫耀的选项」「一天最多3次」：
+#   内核卡上限（6,130 / 6,132 KB）放不下 → 内核只有桩 EpicBragStub.lua（聊天里出现紫色物品 / 打开设置才 LoadAddOn 这里）；不在 MERGED / LAZY / MANIFEST_KEYS
+#   三档设置（关 / 每次弹框问 / 直接发，默认弹框问）在 EpicBrag.lua 里画进「公会设置」，排在升级播报后面
+#   整个子插件 HOLD（_hold.txt）：发版脚本整个文件夹不进包（gi_forever_pack.WHOLE_HOLD_OK），网易DD 包也不并；游戏里实测过、用户说「发版」才解除
+#   ⛔ 这里的文件都晚于主插件加载：文件头一律 ns = _G.GearInsightForever or ns
+EpicBrag.lua

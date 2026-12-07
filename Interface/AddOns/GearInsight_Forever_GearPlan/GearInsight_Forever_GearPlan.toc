@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever level-60 gear plan + talent reference bar: copy a link to the website, import a plan code (gear + enchants) as your BiS reference. Loads when you click the character panel bar, or at login if this character has an active plan
 ## Notes-zhCN: GearInsight 无限版满级装备提升规划 + 天赋面板参考配点底条：复制链接到网站看提升单、导入计划码（装备 + 附魔）成为 BiS 参考；点角色面板底条按钮才加载，这个角色有生效中的计划时登录后加载
 ## Author: GearInsight
-## Version: 1.11.1
+## Version: 1.12.5
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\INV_Misc_Note_01

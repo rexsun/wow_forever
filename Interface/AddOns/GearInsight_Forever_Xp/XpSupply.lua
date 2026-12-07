@@ -651,6 +651,62 @@ local function cbTip(BA, t, g, n, cur)
     if ns.CallTip then lines[#lines + 1] = ns.CallTip() end
     return table.concat(lines, "\n")
 end
+-- 12-07 用户截图（主城满街牧师，清单一直「附近没有牧师」）「怎么一直没有」：附近的人只在选中 / 鼠标指到 / 姓名板出现时记，
+--   《无限》友方姓名板默认关、进主城插件还会关（CityPlates）→ 城里几乎记不到人。点「无牧师」= 本区 /who 一次这个职业（点击 = 硬件事件），
+--   结果记进 BA.near（同 BA.Note，2 分钟有效），有人就走原来的「要 BUFF」小框（点「密他要」才发）。搜的时候不弹好友窗口（同 WhisperInfo）
+local function whoUi(on)
+    local f = FriendsFrame
+    if f and f.UnregisterEvent then pcall(on and f.UnregisterEvent or f.RegisterEvent, f, "WHO_LIST_UPDATE") end
+    if C_FriendList and C_FriendList.SetWhoToUi then pcall(C_FriendList.SetWhoToUi, on) elseif SetWhoToUI then pcall(SetWhoToUI, on and 1 or 0) end
+end
+function XC.WhoGiver(k)
+    local BA = ns.BuffAsk
+    local ty, send = BA and BA.BY_K and BA.BY_K[k], (C_FriendList and C_FriendList.SendWho) or SendWho
+    if not (ty and send and BA.near) then return false end
+    if XC.whoK and now() - XC.whoAt < 6 then ns.Print(L("还在查，稍等几秒再点", "Still searching, try again in a few seconds")); return false end
+    local cn = (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[ty.cls]) or (BA.CLS_CN[ty.cls] or {})[1] or ty.cls
+    local zone = GetRealZoneText and GetRealZoneText() or ""
+    if not XC.whoEv then
+        XC.whoEv = CreateFrame("Frame")
+        pcall(XC.whoEv.RegisterEvent, XC.whoEv, "WHO_LIST_UPDATE")
+        XC.whoEv:SetScript("OnEvent", function() if XC.whoK then pcall(XC.OnWho) end end)
+    end
+    XC.whoK, XC.whoAt, XC.whoCn = k, now(), cn
+    whoUi(true)
+    local q = 'c-"' .. cn .. '"' .. (zone ~= "" and (' z-"' .. zone .. '"') or "") .. " " .. math.max(ty.lv or 1, 1) .. "-60"
+    if not pcall(send, q) then XC.whoK = nil; whoUi(false); return false end
+    ns.Print(string.format(L("正在查本区的%s…", "Looking for a %s in this zone..."), cn))
+    if C_Timer and C_Timer.After then C_Timer.After(6, function() if XC.whoK == k then XC.whoK = nil; whoUi(false); ns.Print(L("没查到（查询太频繁时暴雪会不回，过几秒再点）", "No answer (/who throttled - try again shortly)")) end end) end
+    return true
+end
+function XC.OnWho()
+    local BA, k, cn = ns.BuffAsk, XC.whoK, XC.whoCn
+    XC.whoK = nil; whoUi(false)
+    local ty = BA and BA.BY_K and BA.BY_K[k]
+    if not ty then return end
+    local n = (C_FriendList and C_FriendList.GetNumWhoResults) or GetNumWhoResults
+    n = n and tonumber((select(2, pcall(n)))) or 0
+    local got, t, me = 0, now(), UnitName and UnitName("player")
+    for i = 1, math.min(n, 20) do
+        local name, lv, file
+        if C_FriendList and C_FriendList.GetWhoInfo then
+            local ok, w = pcall(C_FriendList.GetWhoInfo, i)
+            if ok and type(w) == "table" then name, lv, file = w.fullName, w.level, w.filename end
+        elseif GetWhoInfo then
+            local ok, a, _, c, _, _, _, f = pcall(GetWhoInfo, i)
+            if ok then name, lv, file = a, c, f end
+        end
+        lv = tonumber(lv)
+        if type(name) == "string" and name ~= "" and name ~= me and (file == nil or file == ty.cls) and lv and lv >= (ty.lv or 1) then
+            BA.near[name] = { who = name, cls = ty.cls, lv = lv, t = t }
+            got = got + 1
+        end
+    end
+    if got == 0 then ns.Print(string.format(L("本区现在没查到能给的%s", "No %s in this zone right now"), cn or "")); return end
+    ns.Print(string.format(L("本区查到 %d 个%s，弹框问第一个（点「密他要」才发）", "Found %d %s in this zone; asking the first (whispers only if you click)"), got, cn or ""))
+    if BA.AskNext then pcall(BA.AskNext, { [k] = true }) end
+    if XC.Prep and XC.Prep.Refresh then pcall(XC.Prep.Refresh) end
+end
 function XC.ClassBuffs()
     local BA = ns.BuffAsk
     -- 12-04 用户截图（清单里没有职业 BUFF 行）「BUFF呢？」：组队模块没加载（卡顿保护自动关过 / 设置里改成点了才加载）时要 BUFF 也跟着没了，
@@ -722,8 +778,10 @@ function XC.ClassBuffs()
                     tip = L("一个圣骑士只能给你挂一种祝福：不同的祝福要找不同的圣骑士", "One Paladin keeps only one blessing on you") .. "\n" .. tip
                 end
                 if ns.CallTip then tip = tip .. "\n" .. ns.CallTip() end
-                e = src(sl, ICON.player, string.format(L("附近没有%s（%s）", "No %s nearby (%s)"), cname, L(t.cn, t.en)), false, nil, tip, tc, L("无", "No ") .. cname)
-                e.callMenu = true
+                local k = t.k
+                e = src(sl, ICON.player, string.format(L("没看到%s（%s）", "No %s seen (%s)"), cname, L(t.cn, t.en)), false, function() XC.WhoGiver(k) end,
+                    L("主城里友方姓名板关着，插件只认得你选中 / 鼠标指过的人", "In cities friendly nameplates are off; only players you target / mouse over are seen") .. "\n" .. tip, tc, L("无", "No ") .. cname)
+                e.callMenu, e.clickTip = true, string.format(L("点击：查本区的%s（/who）", "Click: look for a %s in this zone (/who)"), cname)
             end
             if dimOn then e.icon, e.tc, e.lit, e.bk = XC.BuffIcon(t), nil, true, t.k end
         end

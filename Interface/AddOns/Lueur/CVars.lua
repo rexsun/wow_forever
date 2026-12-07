@@ -20,23 +20,28 @@ local db
 ns.OnSettings(function(account) db = account end)
 
 
--- Pêche : le flotteur tombe souvent au-delà des 15 m où s'arrête le réglage de portée. Tant que
--- la ligne est à l'eau, Lueur demande donc au jeu de chercher jusqu'à LINE_RANGE.
-local LINE_RANGE    = 60      -- mètres ; ni 25 ni 40 ne suffisaient toujours
+-- Pêche : le flotteur tombe souvent au-delà des 15 m où s'arrête le réglage de portée. Jusqu'à la 2.2.0,
+-- Lueur demandait au jeu de chercher jusqu'à 60 m tant que la ligne était à l'eau ; ce n'a jamais été vu
+-- servir, et les addons de pêche (FishFry, Forever Fishing) demandent eux-mêmes 40 et 30 m le temps d'un
+-- lancer : Lueur s'en tient à la portée du réglage depuis le 2026-12-06. La nameplate des objets reste
+-- montrée jusqu'à PLATE_RANGE, pour un flotteur que le jeu désigne plus loin.
+local PLATE_RANGE = 60 -- mètres
 
 -- CVars que Lueur modifie (valeurs d'origine sauvegardées puis restaurées par /lueur off). Chacune
 -- a été retirée une à une en jeu le 2026-11-30 (Forever 1.60.1, sur une herbe) : sans elle, plus de
 -- lueur, ou plus au-delà de la portée de cueillette (SoftTargetInteractOnlyInRange), ou plus au-delà
 -- de 10 m quand le joueur la règle à 10 (nameplateGameObjectMaxDistance).
+-- Les trois dernières, retirées le 2026-11-30 (la lueur s'en passe), sont reprises le 2026-12-06 : avec
+-- SoftTargetInteract à 3, le jeu désigne aussi les PNJ amis, et ce sont elles qui décident s'il pose
+-- dessus son icône et sa nameplate. Lueur les tient à 0 (demandé par le joueur user_d7d5c94cmvx0oxfm
+-- sur CurseForge et par l'auteur).
 local MANAGED_CVARS = {
 	"SoftTargetInteract", "SoftTargetInteractRange", "SoftTargetInteractArc", "SoftTargetInteractOnlyInRange",
 	"SoftTargetIconGameObject", "nameplateGameObjectMaxDistance",
+	"SoftTargetNameplateInteract", "SoftTargetIconInteract", "SoftTargetInteractRangeIsHard",
 }
--- Celles que Lueur écrivait jusqu'au 2026-11-30 et dont la même épreuve a montré qu'elles ne servent
--- pas : la nameplate d'un objet vient de SoftTargetIconGameObject seule, en combat aussi, et
--- SoftTargetNameplateInteract ne faisait que la donner en plus aux PNJ et aux cadavres (la « gate » du
--- mode exclusif, parti avec elles). Ce que Lueur en gardait est rendu une fois au joueur (ApplyCVars).
-local RETIRED_CVARS = { "SoftTargetNameplateInteract", "SoftTargetIconInteract", "SoftTargetInteractRangeIsHard" }
+-- Celles que Lueur n'écrit plus : ce qu'elle en gardait est rendu une fois au joueur (ApplyCVars)
+local RETIRED_CVARS = {}
 -- CVars que Lueur lit sans y toucher : /lueur status les montre. La nameplate dépend peut-être de la
 -- première ; les trois autres décident, d'après le client Classic 3.80.2 décompilé (ClassicAPI,
 -- src/target/SoftUnit.cpp), si une cible normale efface la cible d'interaction ou la remplace.
@@ -44,10 +49,10 @@ local WATCHED_CVARS = { "nameplateMaxDistance", "SoftTargetWithLocked", "SoftTar
 
 -- Avec l'interface manette, Blizzard tient lui-même ces quatre-là par des valeurs temporaires
 -- (C_CVar.SetTempCVar, Blizzard_Gamepad/Core.lua, build 1.60.1.71139) : interaction à la manette,
--- portée 20, angle 1, icône des objets. Lueur ne les y lit ni ne les y écrit, et ne garde pas comme
--- valeurs du joueur celles de la manette.
+-- portée 20, angle 1, icône des objets, icône et nameplate des PNJ. Lueur ne les y lit ni ne les y
+-- écrit, et ne garde pas comme valeurs du joueur celles de la manette.
 local GAMEPAD_HELD = { SoftTargetInteract = true, SoftTargetInteractRange = true, SoftTargetInteractArc = true,
-	SoftTargetIconGameObject = true }
+	SoftTargetIconGameObject = true, SoftTargetIconInteract = true, SoftTargetNameplateInteract = true }
 
 -- Une CVar qu'un autre addon remet plus de FIGHT_LIMIT fois en FIGHT_WINDOW secondes : Lueur cesse de
 -- la lui reprendre, et le dit
@@ -145,9 +150,12 @@ local function Noted(name, value, temporary)
 		-- c'est désormais son choix, que Lueur respecte en masquant elle-même l'icône du jeu (Lueur.lua,
 		-- PlayerHidesObjectIcons) ; elle la garde allumée pour avoir la nameplate des objets.
 		db.savedCVars[managed] = writer.value
+	elseif (managed == "SoftTargetIconInteract" or managed == "SoftTargetNameplateInteract") and writer.value then
+		-- L'icône ou la nameplate des PNJ, que le joueur règle dans les options du jeu : c'est la valeur
+		-- que Lueur lui rendra ; elle les tient à 0 tant qu'elle est allumée.
+		db.savedCVars[managed] = writer.value
 	elseif managed == "SoftTargetInteract" and (writer.value == "0" or writer.value == "1") then
-		-- La touche d'interaction éteinte : GuardCVars éteint Lueur au prochain regard. Pendant une pause
-		-- près d'un PNJ, la valeur est déjà celle-là, et rien ne dériverait : c'est noté ici.
+		-- La touche d'interaction éteinte : GuardCVars éteint Lueur au prochain regard
 		S.playerInteract = writer.value
 	end
 end
@@ -194,15 +202,9 @@ local function Holding()
 	return db.enabled and db.savedCVars ~= nil and not db.cvarsReturned
 end
 
--- Portée à demander au jeu : celle du réglage, ou celle qu'il faut pour atteindre le flotteur
+-- Portée à demander au jeu : celle du réglage
 local function WantedRange()
-	return S.lineOut and LINE_RANGE or db.range
-end
-
--- La touche d'interaction du joueur, telle qu'il l'avait avant Lueur (0, 1 : pas au clavier)
-local function OwnInteract()
-	local own = db.savedCVars and tonumber(db.savedCVars.SoftTargetInteract)
-	return own or 1
+	return db.range
 end
 
 -- Valeur que Lueur veut pour chaque CVar qu'elle écrit en ce moment
@@ -211,14 +213,17 @@ local accepted = {} -- CVar -> valeur que le client a gardée de la dernière é
 local function Wanted()
 	local saved = db.savedCVars
 	local wanted = {
-		SoftTargetInteract = S.npcPause and OwnInteract() or 3, -- soft target d'interaction toujours actif
+		SoftTargetInteract = 3,            -- soft target d'interaction toujours actif
 		SoftTargetIconGameObject = 1,      -- sans elle, pas de nameplate sur les objets
 		SoftTargetInteractRange = WantedRange(),
 		SoftTargetInteractArc = db.arc,    -- angle de recherche autour du joueur
 		SoftTargetInteractOnlyInRange = 0, -- détecter aussi hors de portée d'interaction
 		-- la lueur s'accroche à la nameplate de l'objet : le jeu doit la montrer aussi loin qu'il le
 		-- désigne, donc jusqu'au flotteur. Le joueur qui la montre plus loin encore garde sa valeur.
-		nameplateGameObjectMaxDistance = max(tonumber(saved and saved.nameplateGameObjectMaxDistance) or 0, LINE_RANGE),
+		nameplateGameObjectMaxDistance = max(tonumber(saved and saved.nameplateGameObjectMaxDistance) or 0, PLATE_RANGE),
+		SoftTargetNameplateInteract = 0,   -- ni nameplate…
+		SoftTargetIconInteract = 0,        -- …ni icône du jeu sur les PNJ qu'elle fait désigner
+		SoftTargetInteractRangeIsHard = 0,
 	}
 	if GamepadUI() then
 		for name in pairs(GAMEPAD_HELD) do wanted[name] = nil end
@@ -231,10 +236,24 @@ local function CVarsLookApplied()
 	local onlyInRange = GetCVarValue("SoftTargetInteractOnlyInRange")
 	local range = tonumber(GetCVarValue("SoftTargetInteractRange"))
 	return GetCVarValue("SoftTargetInteract") == "3" and (onlyInRange == nil or onlyInRange == "0")
-		and (range == db.range or range == LINE_RANGE)
+		and range ~= nil and range >= db.range -- (plus grande : un addon de pêche, ou la ligne de pêche jusqu'à la 2.2.0)
 end
 
-local fights, given = {}, {} -- CVar -> moments où Lueur l'a reprise ; CVar -> addon devant qui elle a renoncé
+-- CVar -> addon -> moments où Lueur la lui a reprise ; CVar -> addon devant qui elle a renoncé
+local fights, given = {}, {}
+
+-- Cette CVar s'écarte-t-elle de ce que Lueur en veut ? Une valeur que le client a bornée à l'écriture
+-- ne s'en écarte pas : c'est celle qu'il garde. Une portée plus grande non plus : un addon de pêche la
+-- relève le temps d'un lancer, et la lueur n'y perd rien.
+local function Differs(name, wanted)
+	if wanted == nil then return false end
+	local kept = accepted[name]
+	if kept and kept.asked == wanted and kept.kept ~= nil then wanted = kept.kept end
+	local value = tonumber(GetCVarValue(name))
+	if value == nil then return false end
+	if name == "SoftTargetInteractRange" then return value < wanted end
+	return value ~= wanted
+end
 
 local function ApplyCVars()
 	if InCombatLockdown() then S.pendingCVars = "apply" return end
@@ -278,14 +297,22 @@ local function Drifted()
 	if not Holding() then return nil end
 	local all = Wanted()
 	for _, name in ipairs(MANAGED_CVARS) do
-		local wanted = all[name]
-		-- une valeur que le client a bornée à l'écriture n'a pas dérivé : c'est celle qu'il garde
-		local kept = accepted[name]
-		if wanted and kept and kept.asked == wanted and kept.kept ~= nil then wanted = kept.kept end
-		local value = GetCVarValue(name)
-		if wanted and not given[name] and value ~= nil and tonumber(value) ~= wanted then return name end
+		if not given[name] and Differs(name, all[name]) then return name end
 	end
 	return nil
+end
+
+-- Remet ce qui s'écarte de ce que Lueur veut, et rien d'autre : une portée qu'un addon de pêche a relevée
+-- reste la sienne même quand une autre CVar est remise (relecture du 2026-12-06)
+local function Reapply()
+	local all = Wanted()
+	for _, name in ipairs(MANAGED_CVARS) do
+		if not given[name] and Differs(name, all[name]) then
+			SetCVarValue(name, all[name])
+			accepted[name] = { asked = all[name], kept = tonumber(GetCVarValue(name)) }
+		end
+	end
+	ns.Evaluate()
 end
 
 -- Remet une CVar que quelque chose d'autre a changée. Renvoie ce qui s'est passé, pour que Lueur.lua le
@@ -301,7 +328,7 @@ local function GuardCVars()
 	-- désormais son choix, ce que Lueur lui rendra, et Lueur s'éteint (Lueur.lua)
 	local chosen = S.playerInteract
 	if chosen then
-		S.playerInteract, S.npcPause = nil, nil
+		S.playerInteract = nil
 		if GetCVarValue("SoftTargetInteract") == chosen then
 			db.savedCVars.SoftTargetInteract = chosen
 			return "options", "SoftTargetInteract"
@@ -309,17 +336,21 @@ local function GuardCVars()
 	end
 	local name = Drifted()
 	if not name then return nil end
+	-- les reprises se comptent par addon : celui que Lueur nomme en renonçant est celui qui revient sans
+	-- cesse, pas le dernier venu (remarque de l'auteur de FishFry, 2026-12-06)
 	local writer = writers[name]
+	local by = writer and writer.by or "?"
 	local now = GetTime()
-	local list = fights[name] or {}
-	fights[name] = list
+	fights[name] = fights[name] or {}
+	local list = fights[name][by] or {}
+	fights[name][by] = list
 	while list[1] and now - list[1] > FIGHT_WINDOW do table.remove(list, 1) end
 	if #list >= FIGHT_LIMIT then
-		given[name] = writer and writer.by or "?"
+		given[name] = by
 		return "given", name
 	end
 	list[#list + 1] = now
-	ApplyCVars()
+	Reapply()
 	return "back", name
 end
 
@@ -333,55 +364,36 @@ local function GivenTo(name)
 	return given[name]
 end
 
--- La portée seule, quand la ligne de pêche entre dans l'eau ou en sort. Renvoie false quand il
--- n'y a rien à écrire, parce que Lueur ne tient pas les CVars du jeu : désactivé, ou pas encore
--- passé par ApplyCVars.
-local function ApplyRange()
-	if not Holding() then return false end
-	if InCombatLockdown() then
-		S.pendingCVars = S.pendingCVars or "apply"
-	elseif not Held("SoftTargetInteractRange") and not given.SoftTargetInteractRange then
-		SetCVarValue("SoftTargetInteractRange", WantedRange())
-	end
-	return true
-end
-
----------------------------------------------------------------------------
--- Près des PNJ
----------------------------------------------------------------------------
-
--- La touche d'interaction à 3 désigne aussi les PNJ amis, et un sort de soutien lancé sans cible
--- part sur celui que le jeu désigne au lieu du joueur (CurseForge : Aperolll le 2026-11-11, d'autres
--- jusqu'au 2026-12-03 ; Companion, nomuno/Companion 0.63l, Companion_Gather/Nodes.lua, suspend
--- l'interaction pour la même raison). Quand le jeu désigne un tel PNJ, Lueur rend au joueur sa propre
--- valeur le temps qu'il s'en éloigne (Lueur.lua). Rien à faire pour qui l'avait déjà au clavier.
-local function PauseInteract()
-	if S.npcPause or not Holding() or InCombatLockdown() or Held("SoftTargetInteract") or given.SoftTargetInteract then return false end
-	local own = OwnInteract()
-	if own >= 2 then return false end
-	S.npcPause = { at = GetTime() }
-	SetCVarValue("SoftTargetInteract", own)
-	return true
-end
-
-local function ResumeInteract()
-	if not S.npcPause or InCombatLockdown() then return false end
-	S.npcPause = nil
-	if Holding() and not Held("SoftTargetInteract") and not given.SoftTargetInteract then SetCVarValue("SoftTargetInteract", 3) end
-	return true
-end
-
 ---------------------------------------------------------------------------
 -- Rendre
 ---------------------------------------------------------------------------
 
+-- Rend au joueur ses valeurs, mais seulement celles que Lueur tient encore : une CVar qu'un autre addon
+-- ou le joueur a changée depuis, ou que Lueur lui a cédée, garde ce changement plus récent (comme le
+-- font FishFry et Forever Fishing).
+-- (comparée à ce que Lueur y a écrit en dernier, et non à ce qu'elle en voudrait maintenant : un réglage
+-- changé en combat n'a pas encore été écrit. Une valeur que la manette tient est rendue comme avant.)
+local function StillOurs(name, fallback)
+	if Held(name) then return true end
+	local last = accepted[name]
+	local target = last and (last.kept or last.asked) or fallback
+	local value = tonumber(GetCVarValue(name))
+	if target == nil or value == nil then return true end
+	if name == "SoftTargetInteractRange" then return value >= target end
+	return value == target
+end
+
+local function GiveBack()
+	local all = Wanted()
+	for name, value in pairs(db.savedCVars) do
+		if value ~= false and not given[name] and StillOurs(name, all[name]) then SetCVarValue(name, value) end
+	end
+end
+
 local function RestoreCVars()
 	if InCombatLockdown() then S.pendingCVars = "restore" return end
-	S.npcPause = nil
 	if not db.savedCVars then return end
-	for name, value in pairs(db.savedCVars) do
-		if value ~= false then SetCVarValue(name, value) end
-	end
+	GiveBack()
 	db.savedCVars = nil
 end
 
@@ -390,10 +402,7 @@ end
 -- cas où le client ne les enregistrerait pas (fermeture brutale).
 local function ReturnCVars()
 	if not db.enabled or not db.savedCVars or InCombatLockdown() then return end
-	S.npcPause = nil
-	for name, value in pairs(db.savedCVars) do
-		if value ~= false then SetCVarValue(name, value) end
-	end
+	GiveBack()
 	db.cvarsReturned = true
 end
 
@@ -416,6 +425,5 @@ end
 -- Ce dont les fichiers suivants se servent
 ns.MANAGED_CVARS, ns.WATCHED_CVARS = MANAGED_CVARS, WATCHED_CVARS
 ns.GetCVarValue, ns.WantedRange, ns.CVarsDrifted, ns.GamepadUI = GetCVarValue, WantedRange, Drifted, GamepadUI
-ns.ApplyCVars, ns.ApplyRange, ns.RestoreCVars, ns.ReturnCVars, ns.RepairSavedCVars = ApplyCVars, ApplyRange, RestoreCVars, ReturnCVars, RepairSavedCVars
+ns.ApplyCVars, ns.RestoreCVars, ns.ReturnCVars, ns.RepairSavedCVars = ApplyCVars, RestoreCVars, ReturnCVars, RepairSavedCVars
 ns.GuardCVars, ns.CVarChanged, ns.CVarWriter, ns.CVarGivenTo, ns.ForgetFights = GuardCVars, CVarChanged, WriterOf, GivenTo, ForgetFights
-ns.PauseInteract, ns.ResumeInteract = PauseInteract, ResumeInteract

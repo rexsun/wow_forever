@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever dungeon-group extras: GDKP, iLvl, class/role counts, dungeon picker (loads when you open Dungeon group)
 ## Notes-zhCN: GearInsight 无限版副本组队增强（G团 / 满级装等 / 职业职责数量自动回复 / 选副本）：打开「副本组队」时才加载
 ## Author: GearInsight
-## Version: 1.11.1
+## Version: 1.12.5
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\inv_misc_map_01

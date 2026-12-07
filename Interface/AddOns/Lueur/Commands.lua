@@ -257,7 +257,6 @@ local function SettingToggle(key, name)
 	end
 end
 
-COMMANDS.npc = SettingToggle("npcPause", "NPC_PAUSE")
 COMMANDS.books = SettingToggle("otherReadables", "OTHER_READABLES")
 
 -- Sans argument, écarte l'objet visé (ou cesse de l'écarter) ; "list" donne les objets écartés,
@@ -448,7 +447,6 @@ function COMMANDS.status()
 	end
 	print("  " .. L.STATUS_EXPECTED:format(WantedRange(), db.arc))
 	print("  " .. L.STATUS_GAMEPAD:format(Flag(ns.GamepadUI())))
-	print("  " .. L.STATUS_NPC:format(Flag(db.npcPause), Flag(S.npcPause ~= nil)))
 	print("  " .. L.STATUS_GLOW_ONLY:format(Flag(db.glowOnly), Flag(glow.Plumber())))
 	print("  " .. L.STATUS_SILHOUETTE:format(silhouette.failed and L.STATUS_UNAVAILABLE:format(SilhouetteFailure())
 		or Flag(db.silhouette)))

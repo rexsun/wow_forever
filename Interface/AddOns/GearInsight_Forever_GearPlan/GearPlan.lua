@@ -36,10 +36,13 @@ local UI = {}
 function GP.Me() return (UnitName and UnitName("player") or "?") .. "-" .. (GetRealmName and GetRealmName() or "?") end
 function GP.Raw() local t = ns.db and ns.db.gearPlan; return t and t[GP.Me()] end
 -- 12-06 用户「加个永久关闭的按钮，加个设置」：两条底条的开关（整个账号，ns.db.ui.gearPlanBar / talentBar，false = 关；内核桩 / Talents.lua 判关着就不加载这里）
-function GP.On(k) return not (ns.db.ui and ns.db.ui[k] == false) end
+function GP.On(k) return ns.db.ui and ns.db.ui[k] == true or false end   -- 12-06 用户「很丑，先给隐藏了吧」「默认隐藏」：true = 开，没设 = 关
+-- 12-06 用户「点了X以后咋就不显示了」「永久关闭和关闭一次区分」：× 左键 = 这次先关（GP.hid，不存档；面板关掉再开就回来），右键 = 永久关（GP.Set）
+GP.hid = {}
+function GP.Shown(k) return GP.On(k) and not GP.hid[k] end
 function GP.Set(k, v)
     ns.db.ui = ns.db.ui or {}
-    if v then ns.db.ui[k] = nil else ns.db.ui[k] = false end   -- ⛔ 别写 (x) and nil or false：恒为 false
+    ns.db.ui[k] = v and true or nil
     pcall(GP.Refresh)
     if GP.TB then pcall(GP.TB.Changed) end
     if ns.RefreshSettings then pcall(ns.RefreshSettings) end
@@ -185,15 +188,17 @@ function UI.URL()
     local j = UI.Identity()
     if not j then return nil end
     local d = ns.B64url(j)
-    return UI.BASE .. d .. "&s=" .. UI.S(d, gearStr(wornSlot), UI.Pts(), UI.Av())
+    -- 12-06 配装广场卡片同天赋广场：n=角色名 f=阵营 rm=服务器 r=种族（ns.RouteRace）g=UnitSex，同 TalentBar.lua；不进 s 校验，网站白名单
+    return UI.BASE .. d .. "&s=" .. UI.S(d, gearStr(wornSlot), UI.Pts(), UI.Av()) .. "&n=" .. GetUnitName("player", true):gsub(" ", "+")
+        .. "&f=" .. (UnitFactionGroup("player") or "") .. "&rm=" .. GetRealmName():gsub(" ", "+") .. "&r=" .. (ns.RouteRace and ns.RouteRace() or "") .. "&g=" .. UnitSex("player")
 end
 
 function UI.Copy()
     local url = UI.URL()
     if not url then ns.Print(L("读不到角色名，进游戏后再试", "Can't read your character name yet, try again in game")); return end
-    ns.ShowBox(L("装备提升规划 · 导出配装", "Gear plan · export"),
-        L("Ctrl+C 复制，到浏览器打开：看离 BiS 还差哪几格、下一件去哪拿、缺哪些附魔。\n网站上改好目标后点「导出计划码」，回来点「导入配装」粘贴，导入后就是这个角色的 BiS 锚定。",
-            "Ctrl+C, then open it in a browser: what's left to BiS, where to get it, missing enchants.\nEdit your targets there, copy the plan code and use \"Import plan\" here."), url)
+    ns.ShowBox(L("装备提升规划 · 配装分享", "Gear plan · share"),
+        L("Ctrl+C 复制，到浏览器打开：带着身上这套，每格都能点开改，改好发到配装广场。\n也能看离 BiS 还差哪几格；改好目标点「导出计划码」，回来点「导入配装」粘贴。",
+            "Ctrl+C, open in a browser to see what's left to BiS and share.\nCopy the plan code back with \"Import plan\"."), url)
     return url
 end
 
@@ -319,7 +324,7 @@ function UI.TryImport(text)
 end
 
 function UI.Import()
-    ns.ShowBox(L("导入配装", "Import plan code"), L("粘贴计划码（GIGP1.…，网站「我的提升单」或配装广场里复制），含装备和附魔。导入后锚定为这个角色的 BiS", "Paste the plan code (GIGP1.…) from the website; it becomes this character's BiS reference"), "",
+    ns.ShowBox(L("导入配装", "Import plan code"), L("粘贴计划码（GIGP1.…，网站「我的提升单」或配装广场里复制），含装备和附魔。导入后锚定为这个角色的 BiS", "Paste a GIGP1.… plan code from the website (your BiS reference)"), "",
         function(text) UI.TryImport(text) end, L("下一步", "Next"))
 end
 
@@ -330,7 +335,7 @@ function UI.Square()
     local full = ns.BisChosen and ns.BisChosen(cls)
     local url = UI.SQUARE .. "?cls=" .. cls .. (full and ("&spec=" .. (full:match("/(.+)$") or "")) or "")
     ns.ShowBox(L("配装广场", "Gear square"), L("Ctrl+C 复制，到浏览器打开：看本职业大家分享的配装（含附魔），挑一套复制计划码，回来点「导入配装」粘贴。",
-        "Ctrl+C, open it in a browser: gear sets other players shared for your class. Copy a plan code and use \"Import\" here."), url)
+        "Ctrl+C, open in a browser: shared sets for your class. Copy one, then \"Import\"."), url)
     return url
 end
 
@@ -624,7 +629,7 @@ function GP.Toggle(k)
     local n = NAME[k]
     GP.Set(k, not GP.On(k))
     ns.Print(GP.On(k) and (L(n[1], n[2]) .. L("：已开", ": on")) or string.format(L("已关闭%s。要再打开：设置 → 通用 →「角色 / 天赋面板底条」打勾，或输入 /gi %s",
-        "%s closed. To turn it back on: Settings → General → Character / talent panel bars, or type /gi %s"), L(n[1], n[2]), n[3]))
+        "%s closed. Turn it back on in Settings or with /gi %s"), L(n[1], n[2]), n[3]))
 end
 for k, n in pairs(NAME) do ns.ExtraSlash[n[3]] = function() GP.Toggle(k) end end
 -- 12-05 /gi gptest（12-06 从内核桩搬来：内核卡上限，桩里只留转发）：不到 60 级也按 60 级出底条和 BiS 角标；再输一次关
@@ -654,7 +659,15 @@ function GP.Card(host, w, onRef, defs, k)
         b:SetBackdropColor(0.03, 0.03, 0.04, 0.92); b:SetBackdropBorderColor(0.32, 0.32, 0.34, 0.9)
     end
     local x = CreateFrame("Button", nil, b, "UIPanelCloseButton"); x:SetSize(20, 20); x:SetPoint("TOPRIGHT", 0, 0)
-    x:SetScript("OnClick", function() GP.Toggle(k) end)   -- 直接关（原生红叉走 HideUIPanel，战斗中被拦）
+    x:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    x:SetScript("OnClick", function(_, btn)   -- 直接关（原生红叉走 HideUIPanel，战斗中被拦）
+        if btn == "RightButton" then GP.Toggle(k); return end
+        GP.hid[k] = true
+        pcall(GP.Refresh)
+        if GP.TB then pcall(GP.TB.Changed) end
+        if not GP.told then GP.told = true; ns.Print(L("底条这次先关，下次开面板还在；右键 × = 永久关闭", "Hidden for now; right-click × to close for good")) end
+    end)
+    if host and host.HookScript then host:HookScript("OnHide", function() GP.hid[k] = nil end) end   -- 面板关掉 = 「这次」结束
     b.x = x
     b.ref = ns.Button(b, "", 120, 18, onRef); b.ref:SetPoint("RIGHT", x, "LEFT", -2, 0)
     -- 下拉箭头单独一张贴图靠右（原来拼在字里，换皮按钮上飘到右上角）
@@ -685,7 +698,7 @@ function GP.Build()
     local host = _G.PaperDollFrame
     local anchor = _G.CharacterFrameTab1 or _G.CharacterFrame or host
     local b = GP.Card(host, barW(), function(s) UI.Menu(s) end, {
-        { "copy", L("导出配装", "Export"), function() UI.Copy() end, L("把身上这套（装备 + 附魔）导出成链接：网站上看离 BiS 还差哪几格、下一件去哪拿，也能改目标再导出计划码。", "Export what you wear as a link for the website.") },
+        { "copy", L("配装分享", "Share"), function() UI.Copy() end, L("把身上这套（装备 + 附魔）带到网站：每格都能点开改，改好发到配装广场；也能看离 BiS 还差哪几格。", "Take what you wear to the website: edit any slot, then share it.") },
         { "imp", L("导入配装", "Import"), function() UI.Import() end, L("粘贴计划码（GIGP1.…）。导入后锚定为这个角色的 BiS：角标、BiS 页、物品提示都按它算，右上角可随时切回默认 WCL。", "Paste a plan code; it becomes this character's BiS reference.") },
         { "sq", L("配装广场", "Gear square"), function() UI.Square() end, L("看本职业大家分享的配装（含附魔），挑一套复制计划码回来导入。", "Browse gear sets shared by other players.") },
     }, "gearPlanBar")
@@ -709,7 +722,7 @@ end
 function GP.Refresh()
     local f = _G.PaperDollFrame
     local lv = GP.Lv() or 0
-    if not (f and f:IsShown() and GP.On("gearPlanBar") and lv >= 10) then   -- 12-05 用户「练级的角色只要有天赋点，开始都可以看」：10 级起就出（原 60）；不到 60 角标仍按练级推荐，导入的配装 60 级起锚定
+    if not (f and f:IsShown() and GP.Shown("gearPlanBar") and lv >= 10) then   -- 12-05 用户「练级的角色只要有天赋点，开始都可以看」：10 级起就出（原 60）；不到 60 角标仍按练级推荐，导入的配装 60 级起锚定
         if GP.bar then GP.bar:Hide() end
         return
     end

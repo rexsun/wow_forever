@@ -737,6 +737,9 @@ function O.MenuItems()
         { text = can and L("我想换一层", "Switch layer") or (GREY .. L("我想换一层（现在不能，点了看原因）", "Switch layer (not now - click for why)") .. "|r"),
             fn = function() O.Request() end },
         { text = L("打开位面页", "Open the Layers tab"), fn = function() O.OpenPage() end },
+        -- 12-07 GI-431「第一次左击选了打开位面页，之后找不到地方改」：第一次问的答案在这里切换
+        { text = LY.DB().orbClick and L("左键：直接求助（点了改成打开位面页）", "Left: ask (click: open tab)") or L("左键：打开位面页（点了改成直接求助）", "Left: open tab (click: ask)"),
+            fn = function() local d = LY.DB(); d.orbClick = not d.orbClick end },
         { text = (LH.autoAll and "|cff33ff66√|r " or "    ") .. L("这次登录全自动帮人", "Auto-invite everyone this session"), fn = function()
             LH.autoAll = not LH.autoAll or nil
             ns.Print(LH.autoAll and L("这次登录没组队时自动拉人（重登恢复）", "Auto-invite while solo this session") or L("这次登录全自动帮人：关", "Session auto-invite: off"))

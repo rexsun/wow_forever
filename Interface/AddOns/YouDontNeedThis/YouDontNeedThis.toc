@@ -1,9 +1,9 @@
 ## Interface: 16001
 ## Title: You Don't Need This
-## Notes: Flags quest items in your bags whose quests you've already completed.
+## Notes: Flags quest items you no longer need, and helps you clear out low-level quests.
 ## Author: Nick
 ## IconTexture: Interface\AddOns\YouDontNeedThis\icon.png
-## Version: 0.6.0
+## Version: 0.6.1
 ## X-License: GPL-3.0-or-later
 ## X-Credits: Quest data from QuestieDB (GPLv3) by the Questie team
 ## OptionalDeps: QuestieDB, Questie, AdiBags, ArkInventory, Bagnon, Baganator, YUI
@@ -14,6 +14,7 @@
 ## AddonCompartmentFuncOnLeave: YouDontNeedThis_OnAddonCompartmentLeave
 
 SeedData.lua
+ExtraLinks.lua
 YouDontNeedThis.lua
 Bags.lua
 Integrations.lua

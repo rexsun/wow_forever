@@ -14,6 +14,9 @@ local FIELDS = {
   -- 1.7.15: friend traffic stops only with both off (Friends.IsActive in friendmembers.lua).
   FriendShare = "FRIENDMEMBERSHARE",
   FriendPins = "FRIENDMEMBERPINS_ENABLED",
+  -- 1.10.14: community traffic likewise stops only with both off (Community.IsActive).
+  CommunityShare = "COMMUNITYMEMBERSHARE",
+  CommunityPins = "COMMUNITYMEMBERPINS_ENABLED",
   -- 1.9.x: a D4 shared option kept in MAUTTAB; MapUtils hands it to the sharing code at login.
   InstanceGroupPos = "INSTANCEGROUPPOS",
   -- 1.10.0: a D4 shared option kept in MAUTTAB, reconciled at login.

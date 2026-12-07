@@ -4,7 +4,7 @@
 ## Notes: WoW: Forever helper - talent planner, leveling plan, loot table and wishlist, Tier 1 sets, macros, news, change tooltips, beta data
 ## Notes-zhCN: 《无限》助手：天赋模拟 · 升级规划 · 掉落表与心愿单 · T1 套装 · 宏库 · 资讯 · 改动提示 · 公测数据
 ## Author: GearInsight
-## Version: 1.11.1
+## Version: 1.12.5
 ## SavedVariables: GearInsightForeverDB
 ## IconTexture: Interface\Icons\inv_misc_map_01
 ## AddonCompartmentFunc: GearInsightForever_OnAddonCompartmentClick
@@ -121,6 +121,8 @@ RareCallStub.lua
 VerNotice.lua
 # 11-28 任务物品「去哪刷」（HOLD，和 _QuestFarm 子插件一起解除）：第一次打开任务对话框 / 任务日志才加载子插件（设置开关在子插件里）；排在 BagStub.lua 后面（借它的事件框）
 QuestFarmStub.lua
+# 12-06 拿到紫装发公会炫耀（HOLD，和 _EpicBrag 子插件一起解除）：聊天里出现紫色物品 / 打开设置才加载子插件；排在 BagStub.lua（借它的事件框）/ Settings.lua 后面
+EpicBragStub.lua
 # 合并打包：以下来自 GearInsight_Forever_Plan，这个包里和主插件一起登录加载
 BisData.lua
 SpecGearData.lua

@@ -741,7 +741,8 @@ end
 --   ⛔ 只有移动 / 跳跃 / 聊天 / 菜单这类「顶了人就动不了、打不了字」的键不顶（返回 "taken"），免得一套模板把 W 改没了。
 local PROTECT = { MOVEFORWARD = true, MOVEBACKWARD = true, TURNLEFT = true, TURNRIGHT = true, STRAFELEFT = true, STRAFERIGHT = true,
     -- 10-12 用户截图「R 是回复对话，不顶替」→「是没权限吗」：回复密语（REPLY / REPLY2）很少用，R 是技能常用键 → 不再保护
-    JUMP = true, TOGGLEAUTORUN = true, MOVEANDSTEER = true, OPENCHAT = true, OPENCHATSLASH = true, TOGGLEGAMEMENU = true,
+    -- 12-06 用户截图「按鼠标中键无效」→「中键拿掉保护」：中键默认是「移动并转向」，左右键一起按照样能走 → 不再保护
+    JUMP = true, TOGGLEAUTORUN = true, OPENCHAT = true, OPENCHATSLASH = true, TOGGLEGAMEMENU = true,
     SCREENSHOT = true }
 K.PROTECT = PROTECT
 -- 被顶掉的原功能：{ [键] = 原命令 }，K.RestoreStolen() 一键放回（账号存档，按角色分开）

@@ -137,11 +137,15 @@ function D4:CreateInstanceLevelPanel(parent, options)
     panel:EnableMouse(true)
     panel:EnableMouseWheel(true)
     ApplyHudChrome(panel, 0.84, 0.85)
-    panel.pad = 5
-    panel.headerH = 20
-    panel.btnH = 22
-    panel.gap = 2
-    panel.margin = 8
+    panel.pad = 3
+    panel.headerH = 13
+    panel.btnH = 14
+    panel.gap = 1
+    panel.margin = 6
+    local function ScalePanelFont(fs, factor)
+        local font, size, flags = fs:GetFont()
+        if font ~= nil and type(size) == "number" and size > 0 then fs:SetFont(font, max(8, math.floor(size * factor + 0.5)), flags) end
+    end
     local header = CreateFrame("Frame", nil, panel)
     header:SetPoint("TOPLEFT", panel, "TOPLEFT", 1, -1)
     header:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -1, -1)
@@ -159,32 +163,33 @@ function D4:CreateInstanceLevelPanel(parent, options)
     for col = 0, 1 do
         for row = -1, 1 do
             local dot = header:CreateTexture(nil, "ARTWORK")
-            dot:SetSize(2, 2)
-            dot:SetPoint("LEFT", header, "LEFT", 6 + col * 4, row * 4)
+            dot:SetSize(1.5, 1.5)
+            dot:SetPoint("LEFT", header, "LEFT", 4 + col * 3, row * 3)
             dot:SetColorTexture(0.72, 0.66, 0.52, 0.9)
             tinsert(header.dots, dot)
         end
     end
 
-    local titleRight = options.onSwitchToNav ~= nil and -38 or -22
+    local titleRight = options.onSwitchToNav ~= nil and -26 or -14
     header.title = header:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    header.title:SetPoint("LEFT", header, "LEFT", 17, 0)
+    ScalePanelFont(header.title, 0.72)
+    header.title:SetPoint("LEFT", header, "LEFT", 11, 0)
     header.title:SetPoint("RIGHT", header, "RIGHT", titleRight, 0)
     header.title:SetJustifyH("LEFT")
     header.title:SetWordWrap(false)
     header.title:SetTextColor(1, 0.82, 0)
     local toggle = CreateFrame("Button", nil, header)
-    toggle:SetSize(16, 16)
+    toggle:SetSize(11, 11)
     toggle:SetPoint("RIGHT", header, "RIGHT", -2, 0)
     toggle.bg = toggle:CreateTexture(nil, "BACKGROUND")
     toggle.bg:SetAllPoints(toggle)
     toggle.bg:SetColorTexture(1, 1, 1, 0)
     toggle.hBar = toggle:CreateTexture(nil, "ARTWORK")
-    toggle.hBar:SetSize(8, 2)
+    toggle.hBar:SetSize(6, 1.5)
     toggle.hBar:SetPoint("CENTER", toggle, "CENTER", 0, 0)
     toggle.hBar:SetColorTexture(0.72, 0.66, 0.52, 0.95)
     toggle.vBar = toggle:CreateTexture(nil, "ARTWORK")
-    toggle.vBar:SetSize(2, 8)
+    toggle.vBar:SetSize(1.5, 6)
     toggle.vBar:SetPoint("CENTER", toggle, "CENTER", 0, 0)
     toggle.vBar:SetColorTexture(0.72, 0.66, 0.52, 0.95)
     toggle.vBar:Hide()
@@ -206,13 +211,13 @@ function D4:CreateInstanceLevelPanel(parent, options)
     header.toggle = toggle
     if options.onSwitchToNav ~= nil then
         local dock = CreateFrame("Button", nil, header)
-        dock:SetSize(16, 16)
-        dock:SetPoint("RIGHT", toggle, "LEFT", -2, 0)
+        dock:SetSize(11, 11)
+        dock:SetPoint("RIGHT", toggle, "LEFT", -1, 0)
         dock.bg = dock:CreateTexture(nil, "BACKGROUND")
         dock.bg:SetAllPoints(dock)
         dock.bg:SetColorTexture(1, 1, 1, 0)
         dock.icon = dock:CreateTexture(nil, "ARTWORK")
-        dock.icon:SetSize(12, 12)
+        dock.icon:SetSize(9, 9)
         dock.icon:SetPoint("CENTER", dock, "CENTER", 0, 0)
         dock.icon:SetTexture(MAP_DOCK_ICON)
         dock.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
@@ -269,6 +274,7 @@ function D4:CreateInstanceLevelPanel(parent, options)
     panel.scroll = scroll
     panel.content = content
     panel.measure = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    ScalePanelFont(panel.measure, 0.72)
     panel.measure:Hide()
     panel.buttons = {}
     local function ClampScroll(value)
@@ -395,8 +401,9 @@ function D4:CreateInstanceLevelPanel(parent, options)
         btn.highlight:SetColorTexture(1, 1, 1, 0.14)
         btn.highlight:SetBlendMode("ADD")
         btn.label = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        btn.label:SetPoint("LEFT", btn, "LEFT", 8, 0)
-        btn.label:SetPoint("RIGHT", btn, "RIGHT", -8, 0)
+        ScalePanelFont(btn.label, 0.72)
+        btn.label:SetPoint("LEFT", btn, "LEFT", 5, 0)
+        btn.label:SetPoint("RIGHT", btn, "RIGHT", -5, 0)
         btn.label:SetJustifyH("LEFT")
         btn.label:SetWordWrap(false)
         btn:SetScript("OnClick", function(sel)
@@ -540,11 +547,11 @@ function D4:CreateInstanceLevelPanel(parent, options)
 
         self.measure:SetText(title)
         local titleW = self.measure:GetStringWidth() or 0
-        local extraHeader = options.onSwitchToNav ~= nil and 18 or 0
-        local headerW = titleW + 34 + extraHeader
+        local extraHeader = options.onSwitchToNav ~= nil and 12 or 0
+        local headerW = titleW + 22 + extraHeader
         if headerW > maxW then maxW = headerW end
-        self.collapsedWidth = max(84 + extraHeader, min(200, ceil(titleW) + 46 + extraHeader))
-        self.innerWidth = max(110, min(200, ceil(maxW) + 20))
+        self.collapsedWidth = max(54 + extraHeader, min(130, ceil(titleW) + 30 + extraHeader))
+        self.innerWidth = max(68, min(130, ceil(maxW) + 12))
         self:Layout()
     end
 
@@ -639,6 +646,7 @@ function D4:CreateInstanceMap(provider)
         view.x = 0
         view.y = 0
         view.drag = nil
+        if group.follow ~= nil then group.wantZoom = true end
     end
 
     group.FindPoint = function(member)
@@ -679,14 +687,20 @@ function D4:CreateInstanceMap(provider)
             ["isPlayer"] = member.isPlayer,
             ["name"] = member.name,
         } or nil
+        group.wantZoom = member ~= nil
         if member == nil then return end
-        group.ZoomIn()
-        group.CenterOnPoint(group.FindPoint(group.follow))
+        local ax = group.FindPoint(group.follow)
+        if ax ~= nil then
+            group.wantZoom = false
+            group.ZoomIn()
+            group.CenterOnPoint(group.FindPoint(group.follow))
+        end
     end
 
     group.CenterOn = function(member)
         if member == nil then return end
         group.follow = nil
+        group.wantZoom = false
         if group.FindPoint(member) == nil then return end
         group.ZoomIn()
         group.CenterOnPoint(group.FindPoint(member))
@@ -702,7 +716,17 @@ function D4:CreateInstanceMap(provider)
 
     group.Tick = function()
         if overlay == nil or group.centering then return end
-        if group.follow ~= nil and view.drag == nil then group.CenterOnPoint(group.FindPoint(group.follow)) end
+        if group.follow ~= nil and view.drag == nil then
+            local ax, ay = group.FindPoint(group.follow)
+            if ax ~= nil then
+                if group.wantZoom then
+                    group.wantZoom = false
+                    group.ZoomIn()
+                    ax, ay = group.FindPoint(group.follow)
+                end
+                group.CenterOnPoint(ax, ay)
+            end
+        end
         if D4.CreateInstanceGroupList == nil or (provider.isGroupListEnabled ~= nil and not provider.isGroupListEnabled()) then return end
         if group.list == nil then
             group.list = D4:CreateInstanceGroupList(overlay, overlay:GetFrameLevel() + OVERLAY_ARROW_OFFSET + 20, {
@@ -1081,16 +1105,38 @@ function D4:CreateInstanceMap(provider)
         return true
     end
 
+    local function TryDebugCanvasClick(frame, button)
+        if frame ~= overlay or provider.onCanvasClick == nil or overlay._muPlanShown == true then return false end
+        local info = shownLevels ~= nil and shownIndex ~= nil and shownLevels[shownIndex] or nil
+        local art = overlay.art
+        local left, top = art:GetLeft(), art:GetTop()
+        local width, height = art:GetWidth(), art:GetHeight()
+        local scale = art:GetEffectiveScale()
+        if info == nil or left == nil or top == nil or width == nil or width <= 0 or height == nil or height <= 0 or scale == nil or scale <= 0 then return false end
+        local cx, cy = GetCursorPosition()
+        local u = (cx / scale - left) / width
+        local v = (top - cy / scale) / height
+        if u < 0 or u > 1 or v < 0 or v > 1 then return false end
+        return provider.onCanvasClick(info, u, v, button) == true
+    end
+
     local function OnCanvasMouseUp(frame, button)
         if button == "LeftButton" then view.drag = nil end
         if TryCalibrationClick(frame, button) then return end
+        if TryDebugCanvasClick(frame, button) then return end
         if button ~= "RightButton" then return end
         ToggleOverlay()
     end
 
     local function FindLevelIndex(levels, key)
+        if key == nil then return nil end
+        local keyStr = tostring(key)
         for index, level in ipairs(levels or {}) do
-            if level.key == key then return index end
+            if level.key == key or tostring(level.key) == keyStr then return index end
+            if type(level.file) == "string" then
+                local stem = strmatch(level.file, "([^\\/]+)$")
+                if stem ~= nil and gsub(stem, "%.[^%.]+$", "") == keyStr then return index end
+            end
         end
 
         return nil
@@ -1136,6 +1182,7 @@ function D4:CreateInstanceMap(provider)
 
     local function OnMapPinMouseUp(pin, button)
         if not pin:IsMouseOver() then return end
+        if provider.onPinClick ~= nil and provider.onPinClick(pin, button) == true then return end
         if button == "RightButton" then
             ToggleOverlay()
             return
@@ -1564,6 +1611,8 @@ function D4:CreateInstanceMap(provider)
                 ["isEnabled"] = provider.isPinEnabled,
                 ["isQuestVisible"] = provider.isQuestPinVisible,
                 ["isBossKilled"] = provider.isBossKilled,
+                ["getPatrolDebug"] = provider.getPatrolDebug,
+                ["onPatrolPointClick"] = provider.onPatrolPointClick,
                 ["setEnabled"] = function(kind, enabled)
                     if provider.setPinEnabled then provider.setPinEnabled(kind, enabled) end
                     mapPinKey = nil
@@ -1577,11 +1626,14 @@ function D4:CreateInstanceMap(provider)
         end
 
         if hidePins then
-            for _, pin in ipairs(mapPinSet.pins) do
-                pin:Hide()
-            end
+            mapPinSet:Hide()
         else
             mapPinSet:Update(rows, pinArt, scale, project, artScale)
+            if provider.getPinAlpha ~= nil then
+                for _, pin in ipairs(mapPinSet.pins) do
+                    if pin:IsShown() and pin.row ~= nil then pin:SetAlpha(provider.getPinAlpha(pin.row)) end
+                end
+            end
         end
 
         mapPinSet:UpdateToggles()
