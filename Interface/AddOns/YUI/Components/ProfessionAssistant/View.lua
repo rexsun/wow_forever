@@ -1,16 +1,24 @@
-local _, YUI = ...
-if not YUI.IsForever then return end
+local ADDON_NAME, YUI = ...
+YUI = _G.YUI or YUI
+local bootstrap = _G.YUI_CORE_EMBED_STATE and _G.YUI_CORE_EMBED_STATE[ADDON_NAME]
+if not YUI or not YUI.IsForever or (bootstrap and bootstrap.productEnabled == false) then return end
 local GUI, M = YUI.GUI2, YUI.ProfessionAssistantModel
+local API, Bags = YUI.API.ProfessionAssistant, YUI.API.Bags
 local L = YUI.Locale:Get("ProfessionAssistant")
 local View = {}
 YUI.ProfessionAssistantView = View
+local hoverSlot, hoverGUID, hoverHint
 local function Color(quality)
     local c = ITEM_QUALITY_COLORS[quality or 2]
     return c.r, c.g, c.b
 end
-local function HideTooltip() GameTooltip:Hide() end
+local function HideTooltip()
+    hoverSlot, hoverGUID, hoverHint = nil, nil, nil
+    GameTooltip:Hide()
+end
 local GLASS_TEXTURE = YUI.Assets:Component("ProfessionAssistant", "BOEGlass.tga")
 local NEXT_BORDER = { 1, .78, .12, 1 }
+local QUEUE_SLOT_SIZE = 72
 local function PaintField(field, hover)
     local palette = field.professionPalette
     if not palette then return end
@@ -86,9 +94,11 @@ function View.ApplyControls(frame, context)
     end
     for _, field in ipairs(frame.fields or {}) do
         field.professionPalette = { background = background, border = border, accent = accent }
+        field:SetMenuAppearance(native and "native" or nil)
         PaintField(field)
         GUI.WindowAppearance:ApplyFont(field.text or field, context)
     end
+    for _, rule in ipairs(frame.rules or {}) do rule:SetColorTexture(border[1], border[2], border[3], .55) end
     if frame.scroll then
         frame.scroll.professionPalette = { border = border, accent = accent }
         frame.scroll:RefreshTheme()
@@ -116,10 +126,19 @@ function View.RefreshAppearance(view)
 end
 
 function View.Tooltip(slot, hint)
+    hoverSlot, hoverGUID, hoverHint = nil, nil, nil
     GameTooltip:SetOwner(slot, "ANCHOR_RIGHT")
-    if slot.item then
-        if slot.item.preview then GameTooltip:SetText(slot.item.name)
-        else GameTooltip:SetHyperlink(slot.item.link) end
+    local item = slot.item
+    if item then
+        if item.preview then
+            GameTooltip:SetText(item.name)
+        else
+            hoverSlot, hoverGUID, hoverHint = slot, item.guid, hint
+            local bag, bagSlot = API.GetTooltipBagSlot(item)
+            if not bag or GameTooltip:SetBagItem(bag, bagSlot) == false then
+                GameTooltip:SetHyperlink(item.link)
+            end
+        end
         if hint then GameTooltip:AddLine(hint, 1, .82, 0, true) end
     elseif slot.result then
         GameTooltip:SetText(L["done"])
@@ -127,12 +146,38 @@ function View.Tooltip(slot, hint)
         for _, material in ipairs(slot.result) do
             GameTooltip:AddLine(string.format("%s × %d", material.link, material.count), 1, 1, 1, true)
         end
+        if slot.resultValue then
+            GameTooltip:AddDoubleLine(L["result.value"], Bags.MoneyText(slot.resultValue, 12), 1, .82, 0, 1, 1, 1)
+        end
     end
     GameTooltip:Show()
 end
 
+function View.RefreshItemTooltip(tooltip)
+    if tooltip ~= GameTooltip or not hoverSlot or tooltip:GetOwner() ~= hoverSlot then return end
+    local item = hoverSlot.item
+    if item and not item.preview and item.guid == hoverGUID then
+        View.Tooltip(hoverSlot, hoverHint)
+    else
+        HideTooltip()
+    end
+    return true
+end
+
+local function ClearSlotHover(slot)
+    if not slot.hoverGlow:IsShown() then return end
+    slot.hoverGlow:Hide()
+    if GameTooltip:GetOwner() == slot then HideTooltip() end
+end
+
+local function ShowSlotTooltip(slot, hint)
+    if not slot.item and not slot.result then return end
+    slot.hoverGlow:Show()
+    View.Tooltip(slot, hint)
+end
+
 local function Slot(parent, size, click)
-    local slot = GUI:CreateIconSlot(parent, { size = size, onClick = click, animate = false, crop = true })
+    local slot = GUI:CreateIconSlot(parent, { size = size, variant = "bare", onClick = click, animate = false, crop = true })
     slot:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     slot:SetScript("OnClick", click)
     -- Item quality and queue position own the border, not generic button focus.
@@ -165,25 +210,55 @@ local function Slot(parent, size, click)
     slot.shade = slot:CreateTexture(nil, "OVERLAY", nil, 3)
     slot.shade:SetAllPoints()
     slot.shade:SetColorTexture(0, 0, 0, .6)
+    slot.hoverGlow = slot:CreateTexture(nil, "OVERLAY", nil, 4)
+    slot.hoverGlow:SetAllPoints(slot.icon)
+    slot.hoverGlow:SetColorTexture(1, 1, 1, .18)
+    slot.hoverGlow:SetBlendMode("ADD")
+    slot.hoverGlow:Hide()
     slot.check = slot:CreateTexture(nil, "OVERLAY", nil, 4)
     slot.check:SetSize(size * .5, size * .5)
     slot.check:SetPoint("CENTER")
     slot.check:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
-    slot:SetScript("OnLeave", HideTooltip)
+    slot.shapeOverlays = { slot.glass, slot.glassWash, slot.shade, slot.hoverGlow }
+    slot:SetScript("OnLeave", ClearSlotHover)
+    slot:SetScript("OnHide", ClearSlotHover)
     return slot
 end
 
-local function Paint(slot, item, selected, nextTarget)
-    slot.item, slot.result = item, nil
+local function SetSlotAppearance(slot, shape, zoom, border, size)
+    if slot.iconShape == shape and slot.iconZoom == zoom and slot.targetBorder == border and slot.iconSize == size then return end
+    slot.iconShape, slot.iconZoom, slot.targetBorder, slot.iconSize = shape, zoom, border, size
+    slot:SetIconAppearance({ shape = shape, zoom = zoom, border = border, size = size })
+    if not slot.shapeOverlays then return end
+    local mask = GUI:GetIconAppearanceMask(shape, border) and slot.gui2IconAppearanceMask
+    if slot.overlayMask ~= mask then
+        for _, overlay in ipairs(slot.shapeOverlays) do
+            if slot.overlayMask then overlay:RemoveMaskTexture(slot.overlayMask) end
+            if mask then overlay:AddMaskTexture(mask) end
+        end
+        slot.overlayMask = mask
+    end
+    slot.ilvl:ClearAllPoints()
+    if shape == "circle" or shape == "diamond" then slot.ilvl:SetPoint("TOP", 0, -8)
+    else slot.ilvl:SetPoint("TOPRIGHT", -3, -3) end
+end
+
+local function BagIconStyle()
+    local bags = YUI.YBags
+    local recipe = bags and bags.active and bags.Appearance and bags.Appearance.iconRecipe
+    if recipe then return recipe.shape, recipe.zoom end
+    return "square", .03
+end
+
+local function Paint(slot, item, selected, nextTarget, shape, zoom, result)
+    if (slot.item and slot.item.guid) ~= (item and item.guid) or slot.result ~= result then ClearSlotHover(slot) end
+    slot.item, slot.result = item, result
     slot:SetIcon(item and item.icon or nil)
     slot.icon:SetShown(item ~= nil)
     slot.glass:SetShown(item and item.boe or false)
     slot.glassWash:SetShown(item and item.boe or false)
-    local border = nextTarget and "extraThick" or "thin"
-    if slot.targetBorder ~= border then
-        slot.targetBorder = border
-        slot:SetIconAppearance({ border = border })
-    end
+    if slot.surface then slot.surface:SetShown(item == nil) end
+    SetSlotAppearance(slot, shape, zoom, nextTarget and "extraThick" or "thin")
     slot.ilvl:SetText(item and item.level or "")
     slot.ilvl:SetAlpha(selected and .45 or 1)
     if item then
@@ -193,6 +268,84 @@ local function Paint(slot, item, selected, nextTarget)
     else slot:SetIconBorderColor("color.border.default") end
     slot.shade:SetShown(selected == true)
     slot.check:SetShown(selected == true)
+end
+
+local function LayoutResult(slot, shape, materialCount, hasValue)
+    if slot.resultShape == shape and slot.materialCount == materialCount and slot.materialsHaveValue == hasValue then
+        return slot.materialSize
+    end
+    slot.resultShape, slot.materialCount, slot.materialsHaveValue = shape, materialCount, hasValue
+    local width, height = GUI:GetIconAppearanceSize(QUEUE_SLOT_SIZE, shape)
+    local diamond, circle = shape == "diamond", shape == "circle"
+    local inset = diamond and 15 or (circle and 8 or 3)
+    local textWidth = width - (diamond and 30 or (circle and 18 or 6))
+    slot.doneLabel:ClearAllPoints()
+    slot.doneLabel:SetPoint("TOP", 0, -inset)
+    slot.doneLabel:SetWidth(textWidth)
+    slot.doneLabel:SetText((diamond or circle) and L["result.doneShort"] or L["done"])
+    slot.resultMoney:ClearAllPoints()
+    slot.resultMoney:SetPoint("BOTTOM", 0, inset)
+    slot.resultMoney:SetWidth(textWidth)
+
+    local singleRow = diamond or circle or height < 60
+    local columns = singleRow and math.max(1, materialCount) or 2
+    local rows = math.max(1, math.ceil(materialCount / columns))
+    local gap = 3
+    local top = height / 2 - inset - 13
+    local bottom = -height / 2 + (hasValue and (inset + 12) or (diamond and 19 or 4))
+    local rowWidth = width - (diamond and 20 or (circle and 12 or 9))
+    local size = math.floor(math.min(23, (top - bottom - gap * (rows - 1)) / rows,
+        (rowWidth - gap * (columns - 1)) / columns))
+    local spacing = size + gap
+    for index = 1, materialCount do
+        local row = math.floor((index - 1) / columns)
+        local column = (index - 1) % columns
+        local rowColumns = math.min(columns, materialCount - row * columns)
+        local widget = slot.materials[index]
+        widget:ClearAllPoints()
+        widget:SetPoint("CENTER", slot, "CENTER", (column - (rowColumns - 1) / 2) * spacing,
+            (top + bottom) / 2 + ((rows - 1) / 2 - row) * spacing)
+    end
+    slot.materialSize = size
+    local _, materialHeight = GUI:GetIconAppearanceSize(size, shape)
+    slot.materialFontSize = math.min(16, materialHeight - 1)
+    return size
+end
+
+local function TextButton(parent, text, width, align, click)
+    local button = GUI:CreateButtonFrame(parent, { width = width, height = 24 })
+    button.text = GUI:CreateText(button, text, "font.size.md", "color.text.accent")
+    button.text:SetPoint(align)
+    button.RefreshTheme = function(self)
+        local font = self.text:GetFont()
+        self.text:SetFont(font, 14, "")
+        if not self:IsEnabled() then self.text:SetTextColor(GUI:GetColor("color.text.disabled"))
+        elseif self.hovered then self.text:SetTextColor(GUI:GetColor("color.text.primary"))
+        else self.text:SetTextColor(unpack(self.professionAccent or { GUI:GetColor("color.text.accent") })) end
+    end
+    button.text.RefreshTheme = function() button:RefreshTheme() end
+    button:SetScript("OnEnter", function(self) self.hovered = true; self:RefreshTheme() end)
+    button:SetScript("OnLeave", function(self) self.hovered = false; self:RefreshTheme() end)
+    button:SetScript("OnHide", function(self) self.hovered = false end)
+    button:SetScript("OnClick", click)
+    parent.textControls[#parent.textControls + 1] = button
+    return button
+end
+
+local function LevelOptions(bagLevels, selected)
+    local levels, seen = {}, {}
+    local function Add(level)
+        if type(level) == "number" and level > 0 and not seen[level] then
+            seen[level] = true
+            levels[#levels + 1] = level
+        end
+    end
+    Add(UnitLevel("player"))
+    Add(selected)
+    for _, level in ipairs(bagLevels) do Add(level) end
+    table.sort(levels)
+    table.insert(levels, 1, { value = 0, text = L["level.any"] })
+    return levels
 end
 
 function View.Create(callbacks)
@@ -210,15 +363,20 @@ function View.Create(callbacks)
         if view.root:IsShown() and view.left:IsShown() then callbacks.close() end
     end)
     local function Window(title)
-        local frame = GUI:CreateFrame(root, { width = 330, height = 420, movable = true, clamped = true })
+        local frame = GUI:CreateFrame(root, { width = 340, height = 444, movable = true, clamped = true })
         frame:EnableMouse(true)
-        frame:SetScript("OnMouseDown", function() View.Raise(view); if view.level then view.level:ClearFocus() end end)
+        frame:SetScript("OnMouseDown", function() View.Raise(view) end)
         frame:RegisterForDrag("LeftButton")
         frame:SetScript("OnDragStart", function(self) if not InCombatLockdown() then self:StartMoving() end end)
         frame:SetScript("OnDragStop", function(self) if not InCombatLockdown() then self:StopMovingOrSizing() end end)
         local heading = GUI:CreateText(frame, title, "font.size.lg", "color.text.accent")
         heading:SetPoint("TOP", 0, -16)
-        frame.heading, frame.controls = heading, {}
+        frame.heading, frame.controls, frame.textControls = heading, {}, {}
+        local rule = GUI:CreateTexture(frame, { layer = "ARTWORK" })
+        rule:SetHeight(1)
+        rule:SetPoint("BOTTOMLEFT", 22, 57)
+        rule:SetPoint("BOTTOMRIGHT", -22, 57)
+        frame.rules = { rule }
         local close = GUI:CreateButtonFrame(frame, { width = 24, height = 24 })
         for _, angle in ipairs({ math.pi / 4, -math.pi / 4 }) do
             local stroke = GUI:CreateTexture(close, { layer = "ARTWORK" })
@@ -237,28 +395,36 @@ function View.Create(callbacks)
         frame:Hide()
         return frame
     end
-    view.left = Window(L["disenchant"])
+    view.left = Window(L["queue.title"])
     view.right = Window(L["inventory"])
     view.left:HookScript("OnShow", function() View.Raise(view); view.escape:Show() end)
     view.left:HookScript("OnHide", function() view.escape:Hide() end)
-    view.left:SetPoint("CENTER", UIParent, "CENTER", -170, 0)
+    view.left:SetPoint("CENTER", UIParent, "CENTER", -175, 0)
     view.right:SetPoint("TOPLEFT", view.left, "TOPRIGHT", 10, 0)
     for i = 1, 9 do
         local index = i
-        local slot = Slot(view.left, 72, function(_, button)
-            view.level:ClearFocus()
-            if button == "LeftButton" or button == "RightButton" then callbacks.remove(index); HideTooltip() end
+        local slot = Slot(view.left, QUEUE_SLOT_SIZE, function(self, button)
+            if button == "LeftButton" then callbacks.remove(index)
+            elseif button == "RightButton" and self.item then callbacks.protect(self.item) end
+            HideTooltip()
         end)
-        slot:SetPoint("TOPLEFT", 45 + ((i - 1) % 3) * 84, -73 - math.floor((i - 1) / 3) * 84)
-        slot:SetScript("OnEnter", function(self) View.Tooltip(self, self.item and L["removeHint"]) end)
+        slot:SetPoint("CENTER", view.left, "TOPLEFT", 86 + ((i - 1) % 3) * 84, -128 - math.floor((i - 1) / 3) * 84)
+        slot:SetScript("OnEnter", function(self) ShowSlotTooltip(self, self.item and L["removeHint"]) end)
+        slot.surface = GUI:CreateTexture(slot, "color.surface.sunken", "BACKGROUND")
+        slot.surface:SetAllPoints()
+        slot.surface:Hide()
+        slot.shapeOverlays[#slot.shapeOverlays + 1] = slot.surface
         slot.materials = {}
-        slot.doneLabel = GUI:CreateText(slot, L["done"], "font.size.sm", "color.text.accent")
-        slot.doneLabel:SetPoint("TOP", 0, -3)
+        slot.doneLabel = GUI:CreateText(slot, L["done"], "font.size.sm", "color.text.accent", "CENTER")
+        slot.doneLabel:SetWordWrap(false)
+        slot.resultMoney = GUI:CreateText(slot, "", "font.size.sm", "color.text.primary", "CENTER")
+        slot.resultMoney:SetWordWrap(false)
+        slot.resultMoney:Hide()
         for j = 1, 4 do
-            local material = GUI:CreateIconSlot(slot, { size = 23, animate = false, crop = true, countSink = true })
+            local material = GUI:CreateIconSlot(slot, { size = 23, variant = "bare", animate = false, crop = true, countSink = true })
             material.count.RefreshTheme = function(self)
                 local font = self:GetFont()
-                self:SetFont(font, 16, "OUTLINE")
+                self:SetFont(font, self.resultFontSize or 16, "OUTLINE")
                 self:SetTextColor(1, 1, 1, 1)
                 self:SetShadowColor(0, 0, 0, 1)
                 self:SetShadowOffset(1, -1)
@@ -275,70 +441,73 @@ function View.Create(callbacks)
         end
         view.queue[i] = slot
     end
-    view.clear = GUI:CreateButtonFrame(view.left, { width = 48, height = 22 })
-    view.clear:SetPoint("TOPRIGHT", -45, -44)
-    view.clear.text = GUI:CreateText(view.clear, L["queue.clear"], "font.size.md", "color.text.accent")
-    view.clear.text:SetPoint("RIGHT")
-    view.clear.RefreshTheme = function(self)
-        local font = self.text:GetFont()
-        self.text:SetFont(font, 14, "")
-        if not self:IsEnabled() then self.text:SetTextColor(GUI:GetColor("color.text.disabled"))
-        elseif self.hovered then self.text:SetTextColor(GUI:GetColor("color.text.primary"))
-        else self.text:SetTextColor(unpack(self.professionAccent or { GUI:GetColor("color.text.accent") })) end
-    end
-    view.clear.text.RefreshTheme = function() view.clear:RefreshTheme() end
-    view.clear:SetScript("OnEnter", function(self) self.hovered = true; self:RefreshTheme() end)
-    view.clear:SetScript("OnLeave", function(self) self.hovered = false; self:RefreshTheme() end)
-    view.clear:SetScript("OnHide", function(self) self.hovered = false end)
-    view.clear:SetScript("OnClick", function() view.level:ClearFocus(); callbacks.clear(); HideTooltip() end)
-    view.left.textControls = { view.clear }
-    view.devAdd = GUI:CreateButtonFrame(view.left, { width = 170, height = 22 })
-    view.devAdd:SetPoint("TOPLEFT", 22, -44)
-    view.devAdd.text = GUI:CreateText(view.devAdd, L["dev.add"], "font.size.md", "color.text.accent")
-    view.devAdd.text:SetPoint("LEFT")
-    view.devAdd.RefreshTheme = view.clear.RefreshTheme
-    view.devAdd.text.RefreshTheme = function() view.devAdd:RefreshTheme() end
-    view.devAdd:SetScript("OnEnter", function(self) self.hovered = true; self:RefreshTheme() end)
-    view.devAdd:SetScript("OnLeave", function(self) self.hovered = false; self:RefreshTheme() end)
-    view.devAdd:SetScript("OnHide", function(self) self.hovered = false end)
-    view.devAdd:SetScript("OnClick", function()
-        if YUI.IsDev == true then view.level:ClearFocus(); callbacks.preview() end
+    view.pendingCount = GUI:CreateText(view.left, "", "font.size.md", "color.text.primary")
+    view.pendingCount:SetPoint("TOPLEFT", 26, -51)
+    view.left.labels = { view.pendingCount }
+    view.clear = TextButton(view.left, L["queue.clear"], 80, "RIGHT", function() callbacks.clear(); HideTooltip() end)
+    view.clear:SetPoint("TOPRIGHT", -25, -45)
+    view.devAdd = TextButton(view.left, L["dev.add"], 185, "LEFT", function()
+        if YUI.IsDev == true then callbacks.preview() end
     end)
+    view.devAdd:SetPoint("TOPLEFT", 26, -66)
     view.devAdd:SetShown(YUI.IsDev == true)
-    view.left.textControls[#view.left.textControls + 1] = view.devAdd
+    view.inventoryCount = GUI:CreateText(view.right, "", "font.size.md", "color.text.primary")
+    view.inventoryCount:SetPoint("TOPLEFT", 22, -51)
+    view.protection = TextButton(view.right, "", 145, "RIGHT", function() callbacks.showProtected(); HideTooltip() end)
+    view.protection:SetPoint("TOPRIGHT", -22, -45)
     local qualityLabel = GUI:CreateText(view.right, L["quality"], "font.size.lg", "color.text.primary")
-    qualityLabel:SetPoint("TOPLEFT", 22, -50)
-    local options = {}
+    qualityLabel:SetPoint("TOPLEFT", 22, -76)
+    local options = { { value = 0, text = L["quality.auto"] } }
     for quality = 2, 4 do
         local c = ITEM_QUALITY_COLORS[quality]
         options[#options + 1] = { value = quality, text = c.hex .. L["quality." .. quality] .. "|r" }
     end
-    view.quality = GUI:CreateDropdown(view.right, { width = 165, height = 28, options = options,
+    view.quality = GUI:CreateDropdown(view.right, { width = 163, height = 28, options = options,
+        getLabel = function(value)
+            local quality = view.automaticQuality
+            if value == 0 and quality then
+                local name = ITEM_QUALITY_COLORS[quality].hex .. L["quality.short." .. quality] .. "|r"
+                return L["quality.autoCurrent"]:format(name)
+            end
+        end,
         get = callbacks.getQuality, set = callbacks.quality })
-    view.quality:SetPoint("TOPLEFT", 22, -73)
+    view.quality:SetPoint("TOPLEFT", 22, -96)
     local levelLabel = GUI:CreateText(view.right, L["maxLevel"], "font.size.lg", "color.text.primary")
-    levelLabel:SetPoint("TOPLEFT", 205, -50)
+    levelLabel:SetPoint("TOPLEFT", 201, -76)
     view.right.labels = { qualityLabel, levelLabel }
-    view.level = GUI:CreateEditBox(view.right, { width = 90, height = 28, text = tostring(UnitLevel("player")) })
-    view.level:SetPoint("TOPLEFT", 205, -73)
-    view.level:SetNumeric(true)
-    view.level:SetMaxLetters(4)
-    view.level:HookScript("OnHide", function(self) self:ClearFocus() end)
-    view.level:HookScript("OnEnterPressed", function(self) self:ClearFocus() end)
-    view.level:HookScript("OnEscapePressed", function(self) self:ClearFocus() end)
-    view.level:HookScript("OnTextChanged", function(self, user) if user then callbacks.level(self:GetText()) end end)
+    view.level = GUI:CreateDropdown(view.right, { width = 117, height = 28,
+        options = function()
+            return LevelOptions(callbacks.getLevels(), callbacks.getMaxLevel())
+        end,
+        getLabel = function(value)
+            if value == 0 then return L["level.any"] end
+            if value then return tostring(value) end
+        end,
+        get = callbacks.getMaxLevel, set = callbacks.level })
+    view.level:SetPoint("TOPLEFT", 201, -96)
+    view.protectionHint = GUI:CreateText(view.right, L["protected.help"], "font.size.md", "color.text.secondary")
+    view.protectionHint:SetPoint("TOPLEFT", 22, -91)
+    view.protectionHint:SetPoint("TOPRIGHT", -22, -91)
+    view.empty = GUI:CreateText(view.right, "", "font.size.lg", "color.text.secondary")
+    view.empty:SetPoint("CENTER", 0, -31)
     view.right:EnableMouseWheel(true)
     view.right:SetScript("OnMouseWheel", function(_, delta)
         view.offset = math.max(0, math.min(view.maxOffset or 0, view.offset - delta * 5))
         callbacks.render()
     end)
     for i = 1, 25 do
-        local slot = Slot(view.right, 49, function(self, button)
-            view.level:ClearFocus()
-            if button == "LeftButton" and self.item then callbacks.add(self.item); HideTooltip() end
+        local slot = Slot(view.right, 45, function(self, button)
+            if not self.item then return end
+            if button == "RightButton" or (button == "LeftButton" and view.protectedOnly) then callbacks.protect(self.item)
+            elseif button == "LeftButton" then callbacks.add(self.item) end
+            HideTooltip()
         end)
-        slot:SetPoint("TOPLEFT", 22 + ((i - 1) % 5) * 56, -114 - math.floor((i - 1) / 5) * 51)
-        slot:SetScript("OnEnter", function(self) if self.item then View.Tooltip(self, self.selected and L["added"] or L["addHint"]) end end)
+        slot:SetPoint("CENTER", view.right, "TOPLEFT", 50 + ((i - 1) % 5) * 59, -157 - math.floor((i - 1) / 5) * 49)
+        slot:SetScript("OnEnter", function(self)
+            if self.item then
+                ShowSlotTooltip(self, view.protectedOnly and L["protected.remove"] or (self.selected and L["added"] or L["addHint"]))
+            end
+        end)
         view.inventory[i] = slot
     end
     local function ActionButton(parent, text)
@@ -370,13 +539,13 @@ function View.Create(callbacks)
         parent.controls[#parent.controls + 1] = button
         return button
     end
-    view.scroll = GUI:CreateVirtualScrollBar(view.right, { width = 12, height = 253,
+    view.scroll = GUI:CreateVirtualScrollBar(view.right, { width = 12, height = 241,
         onFirstIndexChanged = function(firstRow)
             if InCombatLockdown() then return end
             view.offset = (firstRow - 1) * 5
             callbacks.render()
         end })
-    view.scroll:SetPoint("TOPRIGHT", -8, -114)
+    view.scroll:SetPoint("TOPRIGHT", -12, -135)
     local RefreshScroll = view.scroll.RefreshTheme
     view.scroll.RefreshTheme = function(self)
         RefreshScroll(self)
@@ -386,7 +555,7 @@ function View.Create(callbacks)
             self.gui2VirtualThumb:SetColorTexture(unpack(palette.accent))
         end
     end
-    view.cast = ActionButton(view.left, L["disenchant"])
+    view.cast = ActionButton(view.left, L["queue.next"])
     view.cast:SetPoint("BOTTOM", 0, 16)
     view.castHost = GUI.Secure:CreateActionHost(view.cast, { useOnKeyDown = false,
         onEnter = function(_, owner) owner.pointerInside = true; owner:Feedback("hover") end,
@@ -404,12 +573,11 @@ function View.Create(callbacks)
         view.cast:Feedback("normal")
     end)
     view.castHost:SetActions({ left = { kind = "spell", spellID = 13262, beforeClick = function(host)
-        view.level:ClearFocus()
         callbacks.cast(host)
     end } })
     view.add = ActionButton(view.right, "")
     view.add:SetPoint("BOTTOM", 0, 16)
-    local function AddBatch() view.level:ClearFocus(); callbacks.addBatch() end
+    local function AddBatch() callbacks.addBatch() end
     view.add.native:SetScript("OnClick", AddBatch)
     view.add.modern:SetScript("OnClick", AddBatch)
     view.right.fields = { view.quality, view.level }
@@ -422,6 +590,9 @@ function View.Create(callbacks)
         if field.arrow then field.arrow.RefreshTheme = function() PaintField(field) end end
         field:HookScript("OnEnter", function(self) PaintField(self, true) end)
         field:HookScript("OnLeave", function(self) PaintField(self, false) end)
+        field:HookScript("OnHide", function(self)
+            if GUI.DropdownFrame and GUI.DropdownFrame.anchor == self then GUI:CloseDropdown(false) end
+        end)
     end
     for _, frame in ipairs({ view.left, view.right }) do
         GUI.WindowAppearance:Register(frame, { themeProvider = callbacks.theme, heading = frame.heading,
@@ -431,37 +602,40 @@ function View.Create(callbacks)
     return view
 end
 
-function View.Render(view, state, list, busy)
+function View.Render(view, state, list, busy, protectedCount)
+    local shape, zoom = BagIconStyle()
     view.devAdd:SetShown(YUI.IsDev == true)
     view.devAdd:SetEnabled(not busy)
     view.devAdd:RefreshTheme()
     local nextEntry = M.Next(state)
-    local hasEntries = false
+    local hasEntries, pendingCount = false, 0
     for i = 1, 9 do
         local slot, entry = view.queue[i], state.slots[i]
         if entry then hasEntries = true end
-        Paint(slot, entry and not entry.done and entry.item or nil, false, entry ~= nil and entry == nextEntry)
-        slot.doneLabel:SetShown(entry and entry.done or false)
-        slot.result = entry and entry.done and entry.loot or nil
-        local materialCount = math.min(slot.result and #slot.result or 0, 4)
-        if slot.materialCount ~= materialCount then
-            slot.materialCount = materialCount
-            local rows = math.ceil(materialCount / 2)
-            for j = 1, materialCount do
-                local row, column = math.floor((j - 1) / 2), (j - 1) % 2
-                local columns = math.min(2, materialCount - row * 2)
-                local widget = slot.materials[j]
-                widget:ClearAllPoints()
-                -- Center each row and the whole group beneath the status label.
-                widget:SetPoint("CENTER", slot, "CENTER", (column - (columns - 1) / 2) * 27,
-                    -9 + ((rows - 1) / 2 - row) * 27)
-            end
+        if entry and not entry.done then pendingCount = pendingCount + 1 end
+        local done = entry and entry.done or false
+        Paint(slot, entry and not done and entry.item or nil, false, entry ~= nil and entry == nextEntry, shape, zoom,
+            done and entry.loot or nil)
+        slot.doneLabel:SetShown(done)
+        local resultValue = slot.result and entry.lootValue
+        if slot.resultValue ~= resultValue then
+            slot.resultValue = resultValue
+            slot.resultMoney:SetText(resultValue and Bags.MoneyText(resultValue, 9) or "")
+            slot.resultMoney:SetShown(resultValue ~= nil)
         end
+        local materialCount = math.min(slot.result and #slot.result or 0, 4)
+        local size = done and LayoutResult(slot, shape, materialCount, resultValue ~= nil)
         for j = 1, 4 do
             local widget = slot.materials[j]
             local material = slot.result and slot.result[j]
             widget:SetShown(material ~= nil)
             if material then
+                SetSlotAppearance(widget, shape, zoom, "thin", size)
+                local fontSize = slot.materialFontSize
+                if widget.count.resultFontSize ~= fontSize then
+                    widget.count.resultFontSize = fontSize
+                    widget.count:RefreshTheme()
+                end
                 widget:SetIcon(material.icon)
                 widget.link, widget.more = material.link, j == 4 and #slot.result > 4
                 widget:SetCount(widget.more and ("+" .. (#slot.result - 3)) or material.count)
@@ -470,6 +644,18 @@ function View.Render(view, state, list, busy)
     end
     view.clear:SetEnabled(hasEntries and not busy)
     view.clear:RefreshTheme()
+    view.pendingCount:SetText(L["queue.count"]:format(pendingCount))
+    local protectedOnly = state.protectedOnly == true
+    view.protectedOnly = protectedOnly
+    view.inventoryCount:SetText(L[protectedOnly and "protected.count" or "inventory.count"]:format(#list))
+    view.protection.text:SetText(protectedOnly and L["protected.back"] or L["protected.count"]:format(protectedCount or 0))
+    view.protection:SetEnabled(not busy)
+    view.protection:RefreshTheme()
+    view.protectionHint:SetShown(protectedOnly)
+    for _, label in ipairs(view.right.labels) do label:SetShown(not protectedOnly) end
+    for _, field in ipairs(view.right.fields) do field:SetShown(not protectedOnly) end
+    view.empty:SetText(L[protectedOnly and "protected.empty" or "inventory.empty"])
+    view.empty:SetShown(#list == 0)
     view.maxOffset = math.max(0, math.ceil((#list - 25) / 5) * 5)
     view.offset = math.min(view.offset, view.maxOffset)
     view.scroll:SetScrollState(view.offset / 5 + 1, math.ceil(#list / 5), 5, true)
@@ -478,14 +664,18 @@ function View.Render(view, state, list, busy)
     for i, slot in ipairs(view.inventory) do
         local item = list[i + view.offset]
         local selected = item and M.Contains(state, item.guid) ~= nil
-        Paint(slot, item, selected)
+        Paint(slot, item, selected, false, shape, zoom)
         slot.selected = selected
         slot:SetShown(item ~= nil)
     end
-    view.quality:SetValue(state.quality, true)
+    local qualityChanged = view.automaticQuality ~= state.quality
+    view.automaticQuality = state.quality
+    view.quality:SetValue(state.qualityLimit, qualityChanged and { silent = true, force = true } or true)
+    view.level:SetValue(state.maxLevel, true)
     local count = math.min(available, M.Capacity(state))
     view.add:SetText(string.format(L["addBatch"], count))
-    view.add:SetEnabled(count > 0 and not busy)
+    view.add:SetShown(not protectedOnly)
+    view.add:SetEnabled(count > 0 and not busy and not protectedOnly)
     view.cast:SetEnabled(M.Next(state) ~= nil and not busy and not state.preview)
     view.castHost:EnableMouse(M.Next(state) ~= nil and not busy and not state.preview)
 end

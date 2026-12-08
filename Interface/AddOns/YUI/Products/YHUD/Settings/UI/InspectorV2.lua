@@ -2494,7 +2494,7 @@ local function BuildMonitorBrowser(self)
             entry.itemId or entry.itemID or entry.currentItemId
         )
         local slotId = tonumber(entry.slotId or entry.slotID)
-        local spellId = tonumber(
+        local spellId = control.yhudEffectiveSpellID or tonumber(
             entry.overrideSpellId or entry.spellId or entry.displaySpellID
         )
         if slotId and GameTooltip.SetInventoryItem then
@@ -2625,6 +2625,52 @@ local function BuildMonitorBrowser(self)
         end,
     })
     identityEdit:SetPoint("LEFT", identityDetail, "RIGHT", 6, 0)
+
+    if YUI.IsForever == true then
+        local rankWidth = CONTENT_WIDTH - 84
+        local boxSize, labelGap = 14, 6
+        local spellRankFollow = GUI2.Form:CreateCheckbox(detailPanel, {
+            width = rankWidth,
+            height = 18,
+            checked = true,
+            text = T("designer.monitor.follow_highest_rank", "跟随最高已学等级"),
+            set = function(checked)
+                local monitorId = browser.selectedMonitorId
+                if not monitorId or self.v2Refreshing
+                    or self.monitorIdentityEditing
+                    or not Designer.SetMonitorSpellRankFollow then return end
+                if Designer:SetMonitorSpellRankFollow(monitorId, checked) then
+                    if not self:PreviewSelectedGroup() then self:ApplyPreview() end
+                    self:Refresh(false, false)
+                else
+                    self:RefreshMonitorSpellRank()
+                end
+            end,
+        })
+        spellRankFollow:SetPoint("TOPLEFT", identityIdLabel, "BOTTOMLEFT", 0, -8)
+        spellRankFollow.box:SetSize(boxSize, boxSize)
+        spellRankFollow.text:ClearAllPoints()
+        spellRankFollow.text:SetPoint("LEFT", spellRankFollow.box, "RIGHT", labelGap, 0)
+        spellRankFollow.text:SetWidth(rankWidth - boxSize - labelGap)
+        spellRankFollow:Hide()
+        browser.spellRankFollow = spellRankFollow
+
+        local spellRankCheck = GUI2:CreateTexture(spellRankFollow.box, { layer = "OVERLAY" })
+        spellRankCheck:SetTexture(SettingsIcon("check"))
+        spellRankCheck:SetSize(10, 10)
+        spellRankCheck:SetPoint("CENTER")
+        spellRankCheck:Hide()
+        browser.spellRankCheck = spellRankCheck
+
+        local spellRankStatus = GUI2:CreateText(
+            detailPanel, "", "font.size.sm", "color.text.secondary", "LEFT"
+        )
+        spellRankStatus:SetPoint("TOPLEFT", spellRankFollow, "BOTTOMLEFT", boxSize + labelGap, -2)
+        spellRankStatus:SetSize(rankWidth - boxSize - labelGap, 14)
+        spellRankStatus:SetWordWrap(false)
+        spellRankStatus:Hide()
+        browser.spellRankStatus = spellRankStatus
+    end
 
     local identityWarning = GUI2:CreateText(
         detailPanel, "", "font.size.sm", "color.text.warning", "LEFT"
@@ -7100,6 +7146,41 @@ function DesignerUI:IsMonitorListEntryHidden(profile, entry)
     return availability == "ineligible"
 end
 
+function I.SyncMonitorSpellRank(browser, editing)
+    local checkbox = browser.spellRankFollow
+    if not checkbox then return false end
+
+    local supported, follow, effectiveSpellID, rank
+    if browser.selectedMonitorId and Designer.GetMonitorSpellRank then
+        supported, follow, effectiveSpellID, rank =
+            Designer:GetMonitorSpellRank(browser.selectedMonitorId)
+    end
+    local show = supported == true and not editing
+    if show then checkbox:SetChecked(follow == true, true) end
+    SetShown(checkbox, show)
+    SetShown(browser.spellRankCheck, show and follow == true)
+
+    local status = browser.spellRankStatus
+    local showStatus = show and follow == true
+        and effectiveSpellID ~= nil and rank ~= nil
+    browser.identityIcon.yhudEffectiveSpellID = showStatus and effectiveSpellID or nil
+    if showStatus then
+        status:SetText(string.format(
+            T("designer.monitor.effective_rank", "当前监控：等级 %d（%d）"),
+            rank, effectiveSpellID
+        ))
+    end
+    SetShown(status, showStatus)
+    return supported == true
+end
+
+function DesignerUI:RefreshMonitorSpellRank()
+    local browser = self.monitorBrowser
+    if self.monitorIdentityEditing
+        or not (browser and browser.detailPanel:IsVisible()) then return end
+    I.SyncMonitorSpellRank(browser, false)
+end
+
 function DesignerUI:RefreshMonitorBrowser()
     local browser = self.monitorBrowser
     if not browser then return end
@@ -7272,6 +7353,11 @@ function DesignerUI:RefreshMonitorBrowser()
     browser.pageText:SetText(self.monitorPage .. " / " .. pageCount)
     browser.previous:SetDisabled(self.monitorPage <= 1)
     browser.next:SetDisabled(self.monitorPage >= pageCount)
+    local editing = self.monitorIdentityEditing == true
+        and self.monitorIdentityDescriptor ~= nil
+    local supportsSpellRank = I.SyncMonitorSpellRank(browser, editing)
+    -- Reserve the status line so an update never moves the action buttons.
+    browser.spellRankActionTop = supportsSpellRank and 124 or nil
     if browserMonitor then
         local entry = profile.entries[browserMonitor.entryKey]
         local officialCDM = entry and entry.origin == "official-cdm"
@@ -7294,8 +7380,6 @@ function DesignerUI:RefreshMonitorBrowser()
         local descriptor = Designer:GetEditableMonitorIdentity(
             browserMonitor.id
         )
-        local editing = self.monitorIdentityEditing == true
-            and self.monitorIdentityDescriptor ~= nil
         local sourceText, sourceR, sourceG, sourceB, sourceA =
             MonitorSourceText(entry)
         browser.identityOrigin:SetText(sourceText)
@@ -7324,6 +7408,11 @@ function DesignerUI:RefreshMonitorBrowser()
         SetIntrinsicTextWidth(browser.identityType, 72, 44)
         SetIntrinsicTextWidth(browser.identityOrigin, 76, 44)
         local exceptional = HasMonitorDetailStatus(entry, availability)
+        if exceptional then
+            local warningTop = supportsSpellRank and 116 or 76
+            Place(browser.identityWarning, browser.detailPanel, 12, -warningTop)
+            if supportsSpellRank then browser.spellRankActionTop = warningTop + 40 end
+        end
         browser.identityWarning:SetText(
             exceptional and MonitorStatusText(entry, availability) or ""
         )
@@ -10024,6 +10113,7 @@ local function RefreshMonitorPage(self, group, monitor)
     end
 
     local actionTop = PlacePresetDetails(self, detailPanel, entry, monitor, monitorEditable)
+    actionTop = math.max(actionTop, self.monitorBrowser.spellRankActionTop or 0)
     local detailHeight = math.max(MONITOR_DETAIL_PANEL_HEIGHT, actionTop + 40)
     detailPanel:SetHeight(detailHeight)
     self.monitorBrowser:SetHeight(MONITOR_LIST_PANEL_HEIGHT + MONITOR_PANEL_GAP + detailHeight)

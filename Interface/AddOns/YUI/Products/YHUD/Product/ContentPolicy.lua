@@ -401,6 +401,21 @@ function YHUD:IsColdPowerPreset(entry)
         and entry.sourceKey == preset.sourceKey and entry.spellId == preset.displaySpellID
 end
 
+function YHUD:GetCustomCooldownRankBaseID(entry)
+    if not (YUI.IsForever and type(entry) == "table" and entry.origin == "custom"
+        and entry.sourceType == "spell-cooldown")
+        or self:UsesArcaneBlastSimulation(entry) then return nil end
+    local spellID = PositiveInteger(entry.spellId)
+    local overrideID = PositiveInteger(entry.overrideSpellId) or spellID
+    local runtimeID = PositiveInteger(entry.runtimeSpellId) or spellID
+    local chargeID = PositiveInteger(entry.chargeSpellId) or spellID
+    local tooltipID = PositiveInteger(entry.overrideTooltipSpellId)
+        or PositiveInteger(entry.overrideTooltipSpellID) or spellID
+    if overrideID ~= spellID or runtimeID ~= spellID
+        or chargeID ~= spellID or tooltipID ~= spellID then return nil end
+    return spellID
+end
+
 function YHUD:GetMonitorRuntimeSourceKey(entry, monitor)
     if self:UsesArcaneBlastSimulation(entry) then return self.ArcaneBlast.SOURCE_KEY end
     if self:CanObserveOfficialTotemDuration(entry, monitor) then
@@ -410,7 +425,15 @@ function YHUD:GetMonitorRuntimeSourceKey(entry, monitor)
     if monitor.visibilityMode == "missing" and not self:IsColdPowerPreset(entry) then
         return "aura:missing:" .. monitor.entryKey
     end
-    if monitor.sourceKey ~= nil then return monitor.sourceKey end
+    if monitor.sourceKey ~= nil then
+        local spell = YUI.API and YUI.API.Spell
+        if monitor.lockSpellRank ~= true and spell and spell.ReadHighestLearnedSpellRanks
+            and self:GetCustomCooldownRankBaseID(entry) then
+            -- A locked monitor or an official fallback can use the same authored ID.
+            return (entry.sourceKey or monitor.sourceKey) .. ":highest-rank"
+        end
+        return monitor.sourceKey
+    end
     if entry and entry.origin == "official-cdm"
         and (self:CanUseSkillDurationSource(entry, monitor)
             or monitor.visibilityMode == "cooldown" or monitor.visibilityMode == "ready") then

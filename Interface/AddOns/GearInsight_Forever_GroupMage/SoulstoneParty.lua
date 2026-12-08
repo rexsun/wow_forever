@@ -1,4 +1,5 @@
 -- HOLD：队长视图「全队灵魂石」（11-25 用户「我作为队长也要能看啊」）
+--   12-08 用户截图（不是队长、队里有 SS，框没了）「改成队里有术士就显示」：默认 = 队里有术士（含我自己）或我是队长 / 助理就显示
 --   谁能看：我是队长 / 团长 / 团队助理（UnitIsGroupLeader / UnitIsGroupAssistant），不论职业；设置「不是队长也显示」（ssParty.mode = "all"）打开后谁都能看；
 --     ssParty.mode = "off" = 关。触发在组队信标 _Group 的 BuffAsk.lua（文件在包里才挂：ns.ModHas("mage", "SoulstoneParty.lua")）：
 --     进队 / 换队长 / 进世界 / 脱战时，条件满足就 ns.LoadModule("mage") 静默加载本子插件（法师吃喝 _GroupMage，非法师本来多半也登录加载）
@@ -60,7 +61,7 @@ function P.Want()
     if not ns.db or not ask(IsInGroup) then return false end
     local m = P.Mode()
     if m == "off" then return false end
-    return m == "all" or P.Leader()
+    return m == "all" or P.Leader() or P.HasLock()
 end
 
 -- ---------- 扫队伍 ----------
@@ -80,6 +81,11 @@ local function nameOf(u, full) local n = full and ask(GetUnitName, u, true) or a
 -- 11-27 无限角色名是「名 姓」：面板写短名（UnitName），密语 / 悬停用全名（GetUnitName(u, true)）→ P.full[短名] = 全名
 P.full = {}
 local function classOf(u) local ok, _, c = pcall(UnitClass or none, u); c = ok and clean(c); return type(c) == "string" and c or nil end
+-- 12-08 队里有没有术士（含我自己）
+function P.HasLock()
+    for _, u in ipairs(P.Units()) do if classOf(u) == "WARLOCK" then return true end end
+    return false
+end
 local function readable(u)
     if u == "player" then return true end
     for _, f in ipairs({ UnitIsConnected or false, UnitIsVisible or false }) do

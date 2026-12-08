@@ -3329,9 +3329,14 @@ function Spell.GetPlayerCastSpellID(spellID)
     if known == true and listed == true and passive == false then return id end
 end
 
--- Forever 1.60.1.70245: enumerate the unfiltered player bank, including low ranks.
--- Cold-path snapshot only. nil means unavailable/restricted/not yet ready.
-function Spell.ReadRankedPlayerSpellBook()
+local function IsReadableRankedBookTable(value, isolateFailures)
+    if IsSecretValue(value) or type(value) ~= "table" then return false end
+    if not isolateFailures then return true end
+    local security = YUI.API.Security
+    return not (security and security.CanAccessTable and security.CanAccessTable(value) == false)
+end
+
+local function ReadRankedBook(readEntry, isolateFailures)
     if not YUI.IsForever then return nil, "unsupported-client" end
     local book, enums = C_SpellBook, Enum
     local bank = enums and enums.SpellBookSpellBank and enums.SpellBookSpellBank.Player
@@ -3343,39 +3348,223 @@ function Spell.ReadRankedPlayerSpellBook()
     end
     local ok, count = pcall(book.GetNumSpellBookSkillLines)
     count = ok and SafeNumberValue(count) or nil
-    if not count then return nil, "not-ready" end
-    local entries = {}
+    if not count or (isolateFailures and not IsPublicPositiveInteger(count)) then return nil, "not-ready" end
+    local entries, excluded, incomplete = {}, isolateFailures and {}, false
     for lineIndex = 1, count do
         local lineOK, line = pcall(book.GetSpellBookSkillLineInfo, lineIndex)
-        if not lineOK or IsSecretValue(line) or type(line) ~= "table" then return nil, "not-ready" end
-        local offset, size = SafeNumberValue(line.itemIndexOffset), SafeNumberValue(line.numSpellBookItems)
-        if not offset or not size then return nil, "not-ready" end
-        for slot = offset + 1, offset + size do
-            local itemOK, info = pcall(book.GetSpellBookItemInfo, slot, bank)
-            if not itemOK or IsSecretValue(info) or type(info) ~= "table" then return nil, "not-ready" end
-            if not IsSecretValue(info.itemType) and info.itemType == spellType
-                and SafeRawValue(info.isPassive) == false and SafeRawValue(info.isOffSpec) == false then
-                local id, actionID = SafeNumberValue(info.spellID), SafeNumberValue(info.actionID)
-                -- Overrides describe a different ability, not a rank upgrade.
-                if id and id == actionID then
-                    local knownOK, known = pcall(book.IsSpellKnown, id, bank)
-                    if knownOK and SafeRawValue(known) == true then
-                        local name, subName = SafeRawValue(info.name), SafeRawValue(info.subName)
-                        if type(name) ~= "string" or name == "" or type(subName) ~= "string" then
-                            return nil, "not-ready"
-                        end
-                        local rank = tonumber(subName:match("^%D*(%d+)%D*$"))
-                        local lowOK, low = pcall(book.IsSpellBookItemLowRank, slot, bank)
-                        low = lowOK and SafeRawValue(low)
-                        if type(low) ~= "boolean" or (low and not rank) then return nil, "not-ready" end
-                        entries[#entries + 1] = {
-                            spellID = id, name = name, subName = subName, rank = rank,
-                            skillLineIndex = lineIndex, lowRank = low,
-                        }
+        local readable = lineOK and IsReadableRankedBookTable(line, isolateFailures)
+        local offset = readable and SafeNumberValue(line.itemIndexOffset)
+        local size = readable and SafeNumberValue(line.numSpellBookItems)
+        if isolateFailures then
+            if offset ~= 0 and not IsPublicPositiveInteger(offset) then offset = nil end
+            if size ~= 0 and not IsPublicPositiveInteger(size) then size = nil end
+        end
+        if offset and size then
+            for slot = offset + 1, offset + size do
+                local itemOK, info = pcall(book.GetSpellBookItemInfo, slot, bank)
+                local item = itemOK and IsReadableRankedBookTable(info, isolateFailures) and info or nil
+                local entry, unavailable = readEntry(item, book, slot, bank, spellType, lineIndex, excluded)
+                if entry then entries[#entries + 1] = entry end
+                if unavailable then
+                    if not isolateFailures then return nil, "not-ready" end
+                    incomplete = true
+                end
+            end
+        else
+            if not isolateFailures then return nil, "not-ready" end
+            incomplete = true
+        end
+    end
+    return entries, nil, excluded, incomplete
+end
+
+local function ParseRankedSpellSubName(subName)
+    return tonumber(subName:match("^%D*(%d+)%D*$"))
+end
+
+local function ReadLegacyRankedBookEntry(info, book, slot, bank, spellType, lineIndex)
+    if not info then return nil, true end
+    if IsSecretValue(info.itemType) or info.itemType ~= spellType
+        or SafeRawValue(info.isPassive) ~= false or SafeRawValue(info.isOffSpec) ~= false then return end
+    local id, actionID = SafeNumberValue(info.spellID), SafeNumberValue(info.actionID)
+    if not id or id ~= actionID then return end
+    local knownOK, known = pcall(book.IsSpellKnown, id, bank)
+    if not knownOK or SafeRawValue(known) ~= true then return end
+    local name, subName = SafeRawValue(info.name), SafeRawValue(info.subName)
+    if type(name) ~= "string" or name == "" or type(subName) ~= "string" then return nil, true end
+    local rank = ParseRankedSpellSubName(subName)
+    local lowOK, low = pcall(book.IsSpellBookItemLowRank, slot, bank)
+    low = lowOK and SafeRawValue(low)
+    if type(low) ~= "boolean" or (low and not rank) then return nil, true end
+    return {
+        spellID = id, name = name, subName = subName, rank = rank,
+        skillLineIndex = lineIndex, lowRank = low,
+    }
+end
+
+-- Forever: enumerate the unfiltered player bank, including low ranks.
+-- Cold-path snapshot only. nil means unavailable/restricted/not yet ready.
+function Spell.ReadRankedPlayerSpellBook()
+    local entries, reason = ReadRankedBook(ReadLegacyRankedBookEntry)
+    if not entries then return nil, reason end
+    return entries
+end
+
+local function GroupRankedPlayerSpellFamilies(entries)
+    local lines, families, bySpell = {}, {}, {}
+    for _, entry in ipairs(entries) do
+        local line = lines[entry.skillLineIndex]
+        if not line then line = {}; lines[entry.skillLineIndex] = line end
+        local family = line[entry.name]
+        if not family then
+            family = { entries = {} }
+            line[entry.name] = family
+            families[#families + 1] = family
+        end
+        family.entries[#family.entries + 1] = entry
+        if bySpell[entry.spellID] then
+            family.invalid = true
+            bySpell[entry.spellID].invalid = true
+        end
+        bySpell[entry.spellID] = family
+        if entry.lowRank then
+            family.hasLowRank = true
+        elseif entry.rank then
+            if family.highest then family.invalid = true end
+            family.highest = entry
+        end
+    end
+    return families
+end
+
+-- Excluded spell rows still matter if their name could hide another family.
+local function ExcludeRankedSpellName(excluded, lineIndex, name)
+    local line = excluded[lineIndex]
+    if line == true then return end
+    if type(name) ~= "string" or name == "" then
+        excluded[lineIndex] = true
+        return
+    end
+    if not line then
+        line = {}
+        excluded[lineIndex] = line
+    end
+    line[name] = true
+end
+
+local function ReadHighestRankBookItem(info, book, slot, bank, spellType, lineIndex, excluded)
+    local itemType = info and SafeRawValue(info.itemType)
+    if type(itemType) ~= "number" then
+        -- The displayed name alone cannot identify the base of an unreadable override.
+        ExcludeRankedSpellName(excluded, lineIndex)
+        return nil, true
+    end
+    if itemType ~= spellType then return end
+    local id, actionID = SafeRawValue(info.spellID), SafeRawValue(info.actionID)
+    if not (IsPublicPositiveInteger(id) and IsPublicPositiveInteger(actionID)) then
+        ExcludeRankedSpellName(excluded, lineIndex)
+        return nil, true
+    end
+    local passive = SafeRawValue(info.isPassive)
+    if passive == true and id == actionID then return end
+
+    local name = SafeRawValue(info.name)
+    if type(name) ~= "string" or name == "" then
+        local nameOK, bookName = pcall(book.GetSpellBookItemName, slot, bank)
+        name = nameOK and SafeRawValue(bookName)
+    end
+    if type(name) ~= "string" or name == "" then
+        ExcludeRankedSpellName(excluded, lineIndex)
+        return nil, true
+    end
+
+    local offSpec = SafeRawValue(info.isOffSpec)
+    if id ~= actionID then
+        -- An override may be displayed under a different name from its base spell.
+        local baseOK, baseName = pcall(C_Spell and C_Spell.GetSpellName, actionID)
+        ExcludeRankedSpellName(excluded, lineIndex, baseOK and SafeRawValue(baseName))
+    end
+    if id ~= actionID or offSpec == true then
+        ExcludeRankedSpellName(excluded, lineIndex, name)
+        return nil, excluded[lineIndex] == true
+    end
+    if passive ~= false or offSpec ~= false then
+        ExcludeRankedSpellName(excluded, lineIndex, name)
+        return nil, true
+    end
+
+    local knownOK, known = pcall(book.IsSpellKnown, id, bank)
+    if knownOK then known = SafeRawValue(known) end
+    if not knownOK or known ~= true then
+        ExcludeRankedSpellName(excluded, lineIndex, name)
+        return nil, not knownOK or known ~= false
+    end
+
+    local subName = info.subName
+    local lowOK, low = pcall(book.IsSpellBookItemLowRank, slot, bank)
+    if lowOK then low = SafeRawValue(low) end
+    if not lowOK or type(low) ~= "boolean" or IsSecretValue(subName)
+        or (subName ~= nil and type(subName) ~= "string") then
+        ExcludeRankedSpellName(excluded, lineIndex, name)
+        return nil, true
+    end
+    local rank = subName and ParseRankedSpellSubName(subName)
+    if not IsPublicPositiveInteger(rank) then rank = nil end
+    if low and not rank and subName and subName ~= "" then
+        ExcludeRankedSpellName(excluded, lineIndex, name)
+        return nil, true
+    end
+    return {
+        spellID = id, name = name, rank = rank,
+        skillLineIndex = lineIndex, lowRank = low,
+    }
+end
+
+local function HasUnambiguousHighestRank(family)
+    local highest = family.highest
+    if #family.entries > highest.rank then return false end
+    local seenRanks, hasMissingLowRank = {}, false
+    for _, entry in ipairs(family.entries) do
+        if entry ~= highest then
+            if not entry.lowRank then return false end
+            local rank = entry.rank
+            if rank then
+                if rank >= highest.rank or seenRanks[rank] then return false end
+                seenRanks[rank] = true
+            else
+                -- The native low-rank flag proves direction even when its subtext is blank.
+                if hasMissingLowRank then return false end
+                hasMissingLowRank = true
+            end
+        end
+    end
+    return true
+end
+
+-- Cold path. Returns lower spell IDs mapped to { spellID, rank }. Uncertain
+-- families are omitted. An incomplete read returns "not-ready" as the second
+-- result, with any confirmed mappings as the first result (nil if none).
+function Spell.ReadHighestLearnedSpellRanks()
+    local entries, reason, excluded, incomplete = ReadRankedBook(ReadHighestRankBookItem, true)
+    if not entries then return nil, reason end
+    local families = GroupRankedPlayerSpellFamilies(entries)
+    local ranks = {}
+    for _, family in ipairs(families) do
+        if family.hasLowRank and not family.invalid then
+            local first = family.entries[1]
+            local excludedLine = excluded[first.skillLineIndex]
+            if not (excludedLine == true or (excludedLine and excludedLine[first.name])) then
+                if not family.highest then
+                    incomplete = true
+                elseif HasUnambiguousHighestRank(family) then
+                    local highest = { spellID = family.highest.spellID, rank = family.highest.rank }
+                    for _, entry in ipairs(family.entries) do
+                        if entry.lowRank then ranks[entry.spellID] = highest end
                     end
                 end
             end
         end
     end
-    return entries
+    if incomplete then return next(ranks) and ranks or nil, "not-ready" end
+    return ranks
 end

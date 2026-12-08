@@ -1,8 +1,11 @@
-local _, YUI = ...
-if not YUI.IsForever then return end
+local ADDON_NAME, YUI = ...
+YUI = _G.YUI or YUI
+local bootstrap = _G.YUI_CORE_EMBED_STATE and _G.YUI_CORE_EMBED_STATE[ADDON_NAME]
+if not YUI or not YUI.IsForever or (bootstrap and bootstrap.productEnabled == false) then return end
 local API = { spellID = 13262 }
 YUI.API.ProfessionAssistant = API
-local Item = YUI.API.Item
+local Item, Profession, Security = YUI.API.Item, YUI.API.Profession, YUI.API.Security
+local ENCHANTING_SKILL_LINE = 333
 local function ItemGUID(bag, slot)
     local location = ItemLocation:CreateFromBagAndSlot(bag, slot)
     -- GetItemGUID rejects empty locations after disenchanting or moving equipment.
@@ -14,8 +17,29 @@ function API.Known()
     return C_SpellBook and C_SpellBook.IsSpellKnown and C_SpellBook.IsSpellKnown(API.spellID) == true
 end
 
+local function IsEnchanting(index)
+    index = Security.SafeNumber(index)
+    if not index then return false end
+    local ok, skillLine = pcall(Profession.GetProfessionInfo, index)
+    return ok and Security.SafeNumber(skillLine) == ENCHANTING_SKILL_LINE
+end
+
+function API.HasEnchanting()
+    if not Profession then return false end
+    local ok, first, second = pcall(Profession.GetProfessions)
+    return ok and (IsEnchanting(first) or IsEnchanting(second))
+end
+
 function API.InCombat()
     return YUI.API.Security.InCombatLockdown()
+end
+
+function API.GetTooltipBagSlot(item)
+    local expected = Security.SafeString(item.guid)
+    local bag, slot = Security.SafeNumber(item.bag), Security.SafeNumber(item.slot)
+    if not expected or not bag or not slot then return end
+    local ok, guid = pcall(ItemGUID, bag, slot)
+    if ok and Security.SafeString(guid) == expected then return bag, slot end
 end
 
 -- Cold scan only while the assistant is visible. Uncached/unknown items fail closed.
@@ -65,12 +89,13 @@ end
 -- Snapshot quantities before auto-loot clears slots. No predicted loot or bag deltas.
 function API.Loot()
     local loot, sources = {}, {}
-    for slot = 1, GetNumLootItems() do
+    local slots = GetNumLootItems()
+    for slot = 1, slots do
         local icon, name, count, _, quality = GetLootSlotInfo(slot)
-        local link = GetLootSlotLink(slot)
+        local link = Security.SafeString(GetLootSlotLink(slot))
         local source = { GetLootSourceInfo(slot) }
         for i = 1, #source, 2 do sources[#sources + 1] = source[i] end
         if link then loot[#loot + 1] = { link = link, icon = icon, name = name, count = count, quality = quality } end
     end
-    return loot, sources
+    return loot, sources, #loot == slots
 end

@@ -2994,11 +2994,14 @@ local function RenderTopLabelFields(parent, opts, fields, availableWidth)
             local inlineLabel = GetAlignedFieldLayoutValue(field, "labelPosition") == "left" and not checkbox
             local minControlWidth = inlineLabel and tonumber(GetAlignedFieldLayoutValue(field, "minControlWidth"))
             local configuredControlWidth = field.bodyWidth or GetAlignedFieldLayoutValue(field, "controlWidth")
-            local label, labelHeight, inlineLabelWidth
+            local label, labelHeight, inlineLabelWidth, fieldFrame
             field.labelRegion = nil
             if field.label and field.label ~= "" then
+                if field.type == "notificationSound" and not inlineLabel then
+                    fieldFrame = GUI2:CreateFrame(container)
+                end
                 local colorKey = field.disabled and "color.text.disabled" or "color.text.primary"
-                label = GUI2:CreateText(container, field.label, "font.size.md", colorKey)
+                label = GUI2:CreateText(fieldFrame or container, field.label, "font.size.md", colorKey)
                 ApplyConfigTextColor(label, field, colorKey)
                 if minControlWidth then
                     inlineLabelWidth = math.max(tonumber(GetAlignedFieldLayoutValue(field, "minLabelWidth")) or 0,
@@ -3027,15 +3030,23 @@ local function RenderTopLabelFields(parent, opts, fields, availableWidth)
                 label:SetWordWrap(not inlineLabel)
                 if label.SetNonSpaceWrap then label:SetNonSpaceWrap(true) end
                 labelHeight = math.max(GUI2:GetMetric("font.size.md", 13), label:GetStringHeight() or 0)
+                if fieldFrame then
+                    labelHeight = math.ceil(labelHeight) + 1
+                    fieldFrame:SetWidth(fieldWidth)
+                    label:SetHeight(labelHeight)
+                    label:SetPoint("TOPLEFT", fieldFrame, "TOPLEFT", 0, 0)
+                end
                 field.labelRegion = label
             end
             local controlOffset = inlineLabelWidth and math.max(0, inlineLabelWidth) + valueGap or 0
             local controlWidth = math.max(1, fieldWidth - controlOffset)
-            local widget = CreateAlignedFieldWidget(container, field, controlWidth, valueWidth, valueGap, controlWidth)
+            local widget = CreateAlignedFieldWidget(fieldFrame or container, field, controlWidth, valueWidth, valueGap, controlWidth)
             if widget then
+                local topInset = field.type == "notificationSound"
+                    and math.max(0, rowHeight - (widget.gui2TopRowHeight or rowHeight)) / 2 or nil
                 local entry = { widget = widget, x = current.used * (columnWidth + columnGap),
                     height = widget:GetHeight() or rowHeight, checkbox = checkbox, label = label,
-                    inlineLabel = inlineLabel, controlOffset = controlOffset }
+                    inlineLabel = inlineLabel, controlOffset = controlOffset, topInset = topInset, fieldFrame = fieldFrame }
                 if label then
                     if checkbox or inlineLabel then
                         current.controlHeight = math.max(current.controlHeight, labelHeight)
@@ -3058,22 +3069,45 @@ local function RenderTopLabelFields(parent, opts, fields, availableWidth)
             local controlHeight = rowHeight
             for _, entry in ipairs(row.entries) do
                 entry.height = entry.widget:GetHeight() or rowHeight
-                controlHeight = math.max(controlHeight, entry.height)
+                controlHeight = math.max(controlHeight, entry.height + (entry.topInset or 0))
                 if entry.checkbox or entry.inlineLabel then
                     controlHeight = math.max(controlHeight, entry.label and entry.label:GetStringHeight() or 0)
                 end
             end
             row.controlHeight = controlHeight
-            local controlY = cursorY - row.labelHeight - (row.labelHeight > 0 and labelGap or 0)
+            local labelLane = row.labelHeight > 0 and row.labelHeight + labelGap or 0
+            local controlY = cursorY - labelLane
             for _, entry in ipairs(row.entries) do
-                entry.widget:ClearAllPoints()
-                entry.widget:SetPoint("TOPLEFT", container, "TOPLEFT", entry.x + entry.controlOffset,
-                    controlY - (row.controlHeight - entry.height) / 2)
-                if entry.label then
+                if entry.topInset then
+                    -- Reserve the normal button lane above the expanding sound status.
+                    local anchor, x = container, entry.x + entry.controlOffset
+                    local widgetY = controlY - entry.topInset
+                    if entry.fieldFrame then
+                        anchor, x = entry.fieldFrame, 0
+                        widgetY = -labelLane - entry.topInset
+                        if entry.fieldFrameY ~= cursorY then
+                            anchor:SetPoint("TOPLEFT", container, "TOPLEFT", entry.x, cursorY)
+                            entry.fieldFrameY = cursorY
+                        end
+                        local fieldHeight = entry.height - widgetY
+                        if anchor:GetHeight() ~= fieldHeight then anchor:SetHeight(fieldHeight) end
+                    end
+                    if entry.widgetY ~= widgetY then
+                        if entry.widgetY == nil then entry.widget:ClearAllPoints() end
+                        entry.widget:SetPoint("TOPLEFT", anchor, "TOPLEFT", x, widgetY)
+                        entry.widgetY = widgetY
+                    end
+                else
+                    entry.widget:ClearAllPoints()
+                    entry.widget:SetPoint("TOPLEFT", container, "TOPLEFT", entry.x + entry.controlOffset,
+                        controlY - (row.controlHeight - entry.height) / 2)
+                end
+                if entry.label and not entry.fieldFrame then
                     if entry.checkbox or entry.inlineLabel then
                         entry.label:SetPoint("LEFT", container, "TOPLEFT", entry.x + (entry.checkbox and 26 or 0), controlY - row.controlHeight / 2)
-                    else
+                    elseif entry.labelY ~= cursorY then
                         entry.label:SetPoint("TOPLEFT", container, "TOPLEFT", entry.x, cursorY)
+                        entry.labelY = cursorY
                     end
                 end
             end
@@ -3085,7 +3119,13 @@ local function RenderTopLabelFields(parent, opts, fields, availableWidth)
     end
     for _, field in ipairs(fields) do
         if field.type == "notificationSound" and field.widget and field.widget.HookScript then
-            field.widget:HookScript("OnSizeChanged", function() container:Relayout() end)
+            local height = field.widget:GetHeight()
+            field.widget:HookScript("OnSizeChanged", function(_, _, newHeight)
+                if newHeight and newHeight > 0 and newHeight ~= height then
+                    height = newHeight
+                    container:Relayout()
+                end
+            end)
         end
     end
     return container, totalWidth, container:Relayout()

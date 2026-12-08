@@ -9,7 +9,7 @@ Finder.L = YUI.Locale:Get("GroupFinder")
 
 local function OpenAndSearch()
     if not Finder:Open() then return false end
-    Finder:Search()
+    Finder:SearchOnOpen()
     return true
 end
 
@@ -62,11 +62,11 @@ local hasMinimapLauncher = minimap and minimap.RegisterLauncher and minimap:Regi
     end,
 })
 
-local function RenderWhisperTemplate(parent, x, y, width)
+local function RenderWhisperTemplate(parent, x, y, width, label, atMaxLevel)
     local field = {
-        type = "editbox", label = Finder.L["settings.whisper_template"],
-        get = function() return Finder:GetWhisperTemplate() end,
-        set = function(value) Finder:SetWhisperTemplate(value) end,
+        type = "editbox", label = label,
+        get = function() return Finder:GetWhisperTemplate(atMaxLevel) end,
+        set = function(value) Finder:SetWhisperTemplate(value, atMaxLevel) end,
     }
     local resetWidth, gap = 136, 10
     local row, formWidth, height = YUI.Settings:RenderAlignedFields(parent, {
@@ -75,14 +75,80 @@ local function RenderWhisperTemplate(parent, x, y, width)
     local reset = YUI.GUI2.Form:CreateButton(row, {
         text = Finder.L["settings.whisper_reset"], width = resetWidth, height = field.widget:GetHeight(),
         onClick = function()
-            Finder:SetWhisperTemplate(nil)
-            field.widget:SetValue(Finder:GetWhisperTemplate(), true)
+            field.set(nil)
+            field.widget:SetValue(field.get(), true)
         end,
     })
     reset:SetPoint("LEFT", field.widget, "RIGHT", gap, 0)
     formWidth = formWidth + resetWidth + gap
     row:SetWidth(formWidth)
     return formWidth, height, row
+end
+
+local function WhisperTemplateOption(label, atMaxLevel)
+    return {
+        type = "custom", label = label,
+        render = function(parent, x, y, width)
+            return RenderWhisperTemplate(parent, x, y, width, label, atMaxLevel)
+        end,
+    }
+end
+
+local transferFields = {
+    groupFinderSkin = "string",
+    groupFinderWhisperEnabled = "boolean",
+    groupFinderWhisperTemplate = "string",
+    groupFinderWhisperMaxLevelTemplate = "string",
+    ["groupFinderDisplay.portrait"] = "string",
+    ["groupFinderDisplay.portraitSize"] = "number",
+    ["groupFinderDisplay.portraitY"] = "number",
+    ["groupFinderDisplay.smoothScroll"] = "boolean",
+    ["groupFinderDisplay.scrollStep"] = "number",
+    ["YUI_MinimapIcon.launchers.YGroupFinder.hidden"] = "boolean",
+    ["YUI_MinimapIcon.launchers.YGroupFinder.angle"] = "number",
+}
+local transferPaths = {}
+for path in pairs(transferFields) do transferPaths[#transferPaths + 1] = path end
+table.sort(transferPaths)
+
+local function MigrateTransfer(payload)
+    -- Version 1 shipped only the switch and an unused component config path.
+    if type(payload) ~= "table" or type(payload.present) ~= "table" or type(payload.data) ~= "table"
+        or type(payload.present.YGroupFinder_Config) ~= "boolean" or payload.personalData ~= nil then
+        return nil, "invalid_module_payload"
+    end
+    for path in pairs(payload.present) do
+        if path ~= "YGroupFinder_Config" then return nil, "unexpected_data_path" end
+    end
+    for path in pairs(payload.data) do
+        if path ~= "YGroupFinder_Config" or not payload.present[path] then return nil, "unexpected_data_path" end
+    end
+    local profile = YUI.DB:GetProfile(PRODUCT_ID)
+    if not profile then return nil, "profile_unavailable" end
+    payload.present, payload.data = {}, {}
+    for _, path in ipairs(transferPaths) do
+        local value = profile
+        for key in path:gmatch("[^%.]+") do
+            if type(value) ~= "table" then value = nil; break end
+            value = value[key]
+        end
+        payload.present[path] = value ~= nil
+        payload.data[path] = value
+    end
+    return payload
+end
+
+local function NormalizeHiddenLeaders(data)
+    if type(data) ~= "table" then return nil, "invalid_personal_data" end
+    local leaders = {}
+    for name, class in pairs(data) do
+        if type(name) ~= "string" or #name > 256 or not name:find("%S") or name:find("[%c|]")
+            or (class ~= true and (type(class) ~= "string" or #class > 24 or not class:match("^[A-Z]+$"))) then
+            return nil, "invalid_personal_data"
+        end
+        leaders[name] = class
+    end
+    return leaders
 end
 
 YUI.Components:RegisterFeature(FEATURE_KEY, {
@@ -97,6 +163,28 @@ YUI.Components:RegisterFeature(FEATURE_KEY, {
     modSwitchImage = "modswitch\\ygroupfinder-bg.png",
     modSwitchImageCrop = false,
     versions = { forever = true },
+    transfer = {
+        schemaVersion = 2,
+        clients = { forever = true },
+        dataRoot = "profile",
+        dataPaths = transferPaths,
+        migrate = MigrateTransfer,
+        prepareStoredValue = function(path, value, context)
+            if context.action ~= "snapshot" and type(value) ~= transferFields[path] then
+                return nil, "invalid_module_payload"
+            end
+            return value
+        end,
+        refresh = function() Finder:RefreshTransferredSettings() end,
+        personalData = {
+            schemaVersion = 1,
+            capture = function() return NormalizeHiddenLeaders(Finder:SnapshotHiddenLeaders().leaders or {}) end,
+            normalize = NormalizeHiddenLeaders,
+            snapshot = function() return Finder:SnapshotHiddenLeaders() end,
+            apply = function(leaders) return Finder:ReplaceHiddenLeaders(leaders) end,
+            restore = function(snapshot) return Finder:ReplaceHiddenLeaders(snapshot.leaders) end,
+        },
+    },
     GetOptions = function()
         local options = {
             {
@@ -136,9 +224,10 @@ YUI.Components:RegisterFeature(FEATURE_KEY, {
                 type = "checkbox", label = Finder.L["settings.whisper_enabled"],
                 get = function() return Finder:IsWhisperTemplateEnabled() end,
                 set = function(value) Finder:SetWhisperTemplateEnabled(value) end,
-            }, {
-                type = "custom", label = Finder.L["settings.whisper_template"], render = RenderWhisperTemplate,
-            }, {
+            },
+            WhisperTemplateOption(Finder.L["settings.whisper_template_leveling"], false),
+            WhisperTemplateOption(Finder.L["settings.whisper_template_max_level"], true),
+            {
                 type = "text", label = Finder.L["settings.whisper_tags"], colorKey = "color.text.secondary",
             },
         }

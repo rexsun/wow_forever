@@ -145,6 +145,11 @@ local COMPONENT_EXTRA_KEYS = {
     RaidOptimization = { "RaidOpt_ElvUIPortraitState" },
 }
 
+local COMPONENT_SOUND_FIELDS = {
+    ClassExtraMonitor = { "devourerAlertSelection", "bloodBoilManualSound", "bloodBoilEndingSound" },
+    CombatCue = { "startSound", "endSound" },
+}
+
 local COMPONENT_FIELD_WHITELISTS = {
     UtilityTools = {
         UtilityTools_Config = {
@@ -690,6 +695,7 @@ local function RegisterAutomaticModules(self)
                 kind = "component",
                 label = feature.name or key,
                 schemaVersion = transfer.schemaVersion or 1,
+                migrate = transfer.migrate,
                 clients = transfer.clients or clients,
                 productId = feature.product or "suite",
                 featureKey = key,
@@ -854,7 +860,7 @@ local function CaptureStandard(definition, context)
                     maxNodes = definition.maxPayloadNodes or MAX_NODES,
                     maxDepth = MAX_DEPTH,
                 })
-                if not owned then return nil, cloneCode end
+                if owned == nil then return nil, cloneCode end
             end
             candidate = owned
         end
@@ -884,7 +890,7 @@ local function CaptureStandard(definition, context)
                 maxNodes = definition.maxPayloadNodes or MAX_NODES,
                 maxDepth = MAX_DEPTH,
             })
-            if not candidate then return nil, cloneCode end
+            if candidate == nil then return nil, cloneCode end
         end
         if candidate ~= nil then payload.data[path] = candidate end
     end
@@ -984,12 +990,15 @@ local function ValidateStandardPayload(definition, payload)
             end
         end
     end
-    if definition.featureKey == "ClassExtraMonitor" then
-        local config = payload.data.ClassExtraMonitor_Config
+    local soundFields = COMPONENT_SOUND_FIELDS[definition.featureKey]
+    if soundFields then
+        local config = payload.data[definition.featureKey .. "_Config"]
         if type(config) == "table" then
-            for _, field in ipairs({ "devourerAlertSelection", "bloodBoilManualSound", "bloodBoilEndingSound" }) do
-                if config[field] ~= nil then
-                    local selection = YUI.NotificationSound and YUI.NotificationSound:NormalizeSelection(config[field])
+            for _, field in ipairs(soundFields) do
+                local value = config[field]
+                local acceptsLegacy = definition.featureKey == "CombatCue" and (type(value) == "string" or type(value) == "number")
+                if value ~= nil and not acceptsLegacy then
+                    local selection = YUI.NotificationSound and YUI.NotificationSound:NormalizeSelection(value)
                     if not selection then return nil, "invalid_sound_selection" end
                     config[field] = selection
                 end
@@ -1182,7 +1191,7 @@ local function BuildParsedItem(service, package, entry, portable)
         status = "invalid_payload"
     elseif definition and status == "ready" then
         portable = DiscardLegacyUnpersistedLayouts(definition, portable)
-        if not definition.normalize and not definition.apply then
+        if entry.schemaVersion == definition.schemaVersion and not definition.normalize and not definition.apply then
             local valid = ValidateStandardPayload(definition, portable)
             if not valid then status = "invalid_payload" end
         end

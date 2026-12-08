@@ -153,6 +153,99 @@ Data:RegisterGroup(2521, "profession.129", nil, {
 })
 Data.groups = {}
 
+-- 仅标出难以从地图辨认的区域入口。基础数据来自 1.60.1.71139，部分点按洞口和道路校正，许可见文件末尾。
+Data:RegisterGroup(1412, "travel.crossing", nil, {
+    "forever.crossing.1412.1443", 0.322, 0.224, { 1443 }, 100,
+})
+Data:RegisterGroup(1418, "travel.crossing", nil, {
+    "forever.crossing.1418.1427", 0.058, 0.604, { 1427 }, 120,
+    "forever.crossing.1418.2548", 0.522, 0.774, { 2548 }, 195,
+})
+Data:RegisterGroup(1424, "travel.crossing", nil, {
+    "forever.crossing.1424.1416.3", 0.777, 0.194, { 1416 }, 330,
+    "forever.crossing.1424.1425", 0.868, 0.287, { 1425 }, 330,
+}, {
+    [1] = { title = "travel.crossing.ravenholdt" },
+})
+Data:RegisterGroup(1425, "travel.crossing", nil, {
+    "forever.crossing.1425.1424", 0.083, 0.576, { 1424 }, 138,
+})
+Data:RegisterGroup(1426, "travel.crossing", nil, {
+    "forever.crossing.1426.1432", 0.843, 0.311, { 1432 }, 330,
+})
+Data:RegisterGroup(1427, "travel.crossing", nil, {
+    "forever.crossing.1427.1418", 0.750, 0.563, { 1418 }, 270,
+    "forever.crossing.1427.1428", 0.350, 0.850, { 1428 }, 185,
+    "forever.crossing.1427.1432", 0.791, 0.165, { 1432 }, 308,
+})
+Data:RegisterGroup(1428, "travel.crossing", nil, {
+    "forever.crossing.1428.1427", 0.294, 0.385, { 1427 }, 5,
+})
+Data:RegisterGroup(1432, "travel.crossing", nil, {
+    "forever.crossing.1432.1426.2", 0.204, 0.174, { 1426 }, 72,
+    "forever.crossing.1432.1427", 0.180, 0.840, { 1427 }, 130,
+    "forever.crossing.1432.1437", 0.256, 0.104, { 1437 }, 0,
+})
+Data:RegisterGroup(1433, "travel.crossing", nil, {
+    -- 东侧岔路通往河林，北侧山道通往燃烧平原。
+    "forever.crossing.1433.2548.north", 0.448, 0.089, { 2548 }, 330,
+    "forever.crossing.1433.1428", 0.415, 0.081, { 1428 }, 15,
+}, {
+    "travel.crossing.riverglades.north",
+})
+Data:RegisterGroup(1437, "travel.crossing", nil, {
+    "forever.crossing.1437.1432", 0.539, 0.703, { 1432 }, 90,
+    "forever.crossing.1437.excavation", 0.527, 0.663, {}, 70,
+}, {
+    [2] = { title = "travel.crossing.wetlands.excavation", description = "travel.crossing.wetlands.excavation.tip" },
+})
+Data:RegisterGroup(1440, "travel.crossing", nil, {
+    "forever.crossing.1440.1442", 0.423, 0.711, { 1442 }, 140,
+})
+Data:RegisterGroup(1442, "travel.crossing", nil, {
+    "forever.crossing.1442.1440", 0.783, 0.424, { 1440 }, 339,
+})
+Data:RegisterGroup(1443, "travel.crossing", nil, {
+    "forever.crossing.1443.1412", 0.773, 0.361, { 1412 }, 195,
+    "forever.crossing.1443.2652", 0.640, 0.806, { 2652 }, 220,
+})
+Data:RegisterGroup(1446, "travel.crossing", nil, {
+    "forever.crossing.1446.1449", 0.271, 0.578, { 1449 }, 8,
+})
+Data:RegisterGroup(1448, "travel.crossing", nil, {
+    "forever.crossing.1448.1450", 0.651, 0.082, { 1450, 1452 }, 0,
+})
+Data:RegisterGroup(1449, "travel.crossing", nil, {
+    "forever.crossing.1449.1451", 0.292, 0.213, { 1451 }, 25,
+    "forever.crossing.1449.shapers_terrace", 0.552, 0.131, {}, 320,
+}, {
+    [2] = { title = "travel.crossing.ungoro.shapers_terrace", description = "travel.crossing.ungoro.shapers_terrace.tip" },
+})
+Data:RegisterGroup(1450, "travel.crossing", nil, {
+    "forever.crossing.1450.1448", 0.355, 0.724, { 1448, 1452 }, 210,
+})
+Data:RegisterGroup(1452, "travel.crossing", nil, {
+    "forever.crossing.1452.1448", 0.278, 0.342, { 1448, 1450 }, 30,
+    "forever.crossing.1452.2482.braziers", 0.610, 0.794, { 2482 }, 180,
+    "forever.crossing.1452.2482.basin", 0.591, 0.842, { 2482 }, 130,
+    "forever.crossing.1452.2482.pool", 0.546, 0.844, { 2482 }, 45,
+    "forever.crossing.1452.2482", 0.520, 0.844, { 2482 }, 70,
+}, {
+    [2] = { title = "travel.crossing.hyjal.braziers", description = "travel.crossing.hyjal.braziers.tip" },
+    [3] = { title = "travel.crossing.hyjal.basin", description = "travel.crossing.hyjal.basin.tip" },
+    [4] = { title = "travel.crossing.hyjal.pool", description = "travel.crossing.hyjal.pool.tip" },
+    [5] = { title = "travel.crossing.hyjal.last", description = "travel.crossing.hyjal.last.tip" },
+})
+Data:RegisterGroup(2482, "travel.crossing", nil, {
+    "forever.crossing.2482.1452", 0.847, 0.733, { 1452 }, 238,
+})
+Data:RegisterGroup(2548, "travel.crossing", nil, {
+    "forever.crossing.2548.1418", 0.299, 0.356, { 1418 }, 340,
+})
+Data:RegisterGroup(2652, "travel.crossing", nil, {
+    "forever.crossing.2652.1443", 0.419, 0.306, { 1443 }, 90,
+})
+
 -- 普通航点：独立客户端扫描；按所属地图选取该地图的原始归一化坐标。
 -- 不包含职业专用、占塔、战场、废弃及新区域条件未核实节点。
 local function LoadOrdinaryFlights(faction, includeNeutral)
@@ -559,6 +652,11 @@ function Data:LoadPlayerFactionPoints()
     Data:RegisterGroup(1416, "travel.zeppelin.map2521", nil, {
         "forever.1416.travel.zeppelin.map2521", 0.1283, 0.5117,
     })
+    if faction == "Alliance" then
+        Data:RegisterGroup(1416, "travel.portal.stormwind.skyborne", "Alliance", {
+            "forever.1416.travel.portal.stormwind.skyborne", 0.1205, 0.5636,
+        })
+    end
     Data:RegisterGroup(1438, "travel.portal.darnassus", nil, {
         "map1438.point.039", 0.5596, 0.8976,
     })
@@ -1359,3 +1457,29 @@ Data:LoadPlayerFactionPoints()
 if not Data.foreverFactionLoaded and YUI.Event then
     YUI.Event:Once("PLAYER_LOGIN", function() Data:LoadPlayerFactionPoints() end, Data)
 end
+
+-- 达拉然前往暴风城的传送门和区域通道坐标适用以下许可。
+--[[
+MIT License
+
+Copyright (c) 2026 tr0tsky
+Copyright (c) 2026 Cameron Weaver
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+]]

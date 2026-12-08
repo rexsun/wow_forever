@@ -462,6 +462,13 @@ local function ShowSlotTooltip(slot, delayed)
     else
         tooltip:SetOwner(owner, "ANCHOR_RIGHT")
     end
+    local spellID = slot._yhudTooltipSpellID
+    local rankProfile = slot._yhudRankedTooltipProfile
+    if rankProfile then
+        -- Design slots can outlive a spellbook update without being rebuilt.
+        local highest = YHUD.Sources:GetHighestMonitorSpellRank(rankProfile, slot._yhudRankedSpellTooltip)
+        spellID = highest and highest.spellID or slot._yhudRankedSpellTooltip
+    end
     local shown = false
     if slot._yhudTooltipSlotID and tooltip.SetInventoryItem then
         shown = CallTooltipSetter(
@@ -476,11 +483,11 @@ local function ShowSlotTooltip(slot, delayed)
             tooltip,
             slot._yhudTooltipItemID
         )
-    elseif slot._yhudTooltipSpellID and tooltip.SetSpellByID then
+    elseif spellID and tooltip.SetSpellByID then
         shown = CallTooltipSetter(
             tooltip.SetSpellByID,
             tooltip,
-            slot._yhudTooltipSpellID
+            spellID
         )
     end
     if not shown then
@@ -493,6 +500,18 @@ local function ShowSlotTooltip(slot, delayed)
         FinishPerformanceStat("designTooltipMS", startedAt)
     end
     return true
+end
+
+function I.SetSlotRankedSpellTooltip(slot, spellID)
+    spellID = SafeTooltipPositiveInteger(spellID)
+    if not spellID or slot._yhudTooltipSpellID == spellID then return end
+    slot._yhudTooltipSpellID = spellID
+    if slot._yhudTooltipShown then
+        local tooltip = GetSlotTooltip()
+        if tooltip and tooltip.IsOwned and tooltip:IsOwned(GetSlotTooltipOwner(slot)) then
+            ShowSlotTooltip(slot)
+        end
+    end
 end
 
 local ScheduleDesignTooltipTimer
@@ -615,7 +634,7 @@ function I.SetSlotMouseInput(slot, tooltipEnabled, designMode)
     return true
 end
 
-local function ConfigureSlotTooltip(slot, runtime, monitor, entry, designMode)
+local function ConfigureSlotTooltip(slot, runtime, monitor, entry, profile, designMode)
     if not slot then return end
     if not slot._yhudNativeAuraTooltip
         and not slot._yhudTooltipHooked and slot.HookScript then
@@ -642,7 +661,16 @@ local function ConfigureSlotTooltip(slot, runtime, monitor, entry, designMode)
             entry.spellID
         )
     end
-    slot._yhudTooltipSpellID = spellID
+    local sources = YHUD.Sources
+    local rankBaseID = enabled and monitor and monitor.lockSpellRank ~= true
+        and profile and sources and sources.GetHighestMonitorSpellRank
+        and YHUD:GetCustomCooldownRankBaseID(entry)
+    slot._yhudRankedSpellTooltip = rankBaseID or nil
+    slot._yhudRankedTooltipProfile = rankBaseID and designMode and profile or nil
+    if rankBaseID then
+        local highest = sources:GetHighestMonitorSpellRank(profile, rankBaseID)
+        spellID = highest and highest.spellID or spellID
+    end
     slot._yhudTooltipItemID = entry and FirstSafeTooltipPositiveInteger(
         entry.itemId,
         entry.itemID
@@ -653,6 +681,11 @@ local function ConfigureSlotTooltip(slot, runtime, monitor, entry, designMode)
     ) or nil
     slot._yhudTooltipName = monitor and monitor._yhudDisplayName
         or GetEntryName(entry)
+    if rankBaseID then
+        I.SetSlotRankedSpellTooltip(slot, spellID)
+    else
+        slot._yhudTooltipSpellID = spellID
+    end
     if not enabled then I.CancelDesignTooltip(slot) end
     I.SetSlotMouseInput(slot, enabled, designMode)
 end
@@ -1791,7 +1824,7 @@ function View:ConfigureSlot(slot, runtime, monitor)
         YHUD.PressFeedback:Bind(slot, runtime, monitor, entry)
     end
     if YHUD.QueuedAttack then YHUD.QueuedAttack:Bind(slot, runtime, monitor, entry) end
-    ConfigureSlotTooltip(slot, runtime, monitor, entry, self.designMode)
+    ConfigureSlotTooltip(slot, runtime, monitor, entry, profile, self.designMode)
     self:ApplyKeybindText(slot, runtime, monitor, entry)
     self:ApplyIconLabel(slot, runtime, entry)
     slot._yhudDisplayName = nil
@@ -2760,6 +2793,8 @@ function View:ReleaseSlot(monitorId)
     slot._yhudNativeProcGlowLayoutDirty = nil
     slot._yhudTooltipEnabled = nil
     slot._yhudTooltipSpellID = nil
+    slot._yhudRankedSpellTooltip = nil
+    slot._yhudRankedTooltipProfile = nil
     slot._yhudTooltipItemID = nil
     slot._yhudTooltipSlotID = nil
     slot._yhudTooltipName = nil

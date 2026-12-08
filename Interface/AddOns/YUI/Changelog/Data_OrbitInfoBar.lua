@@ -1,6 +1,20 @@
 -- Generated from Docs/Products/YUI_OrbitInfoBar/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("ybar", {
+-- YUI-Notes-Record: orbit-141|forever|5e2b3ab1046a13203d550a73a2b4b10f8d0e3266547874c01730470bfe7c8a61
+    {
+        version = "orbit-141",
+        date = "2026-12-08",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "修复信息条预览绿块，改为展示「爆本统计」。",
+            },
+            enUS = {
+                "Fixed green blocks in the info bar preview and added a Dungeon Lockout example.",
+            },
+        },
+    },
 -- YUI-Notes-Record: orbit-140|forever|78086dde7dfca8a258abb380ad78193b2162c02e4b7a702e678cb9491c052eff
     {
         version = "orbit-140",
@@ -229,11 +243,10 @@ CL:Register("ybar", {
         },
     },
 -- YUI-Notes-Record: orbit-131|mainline|2b8678ff85865a3a537796eaeea62a5de72690dfdd8a45e0788a4e370132b61f
--- YUI-Notes-Record: orbit-131|forever|8705ede2cea83fac974a340b8fe9ddbc960205a6896cd461d033596c7e017a45
     {
         version = "orbit-131",
         date = "2026-11-12",
-        clients = { "Retail", "Forever" },
+        clients = { "Retail" },
         content = {
             zhCN = {
                 "适配新版 YUI 系列插件。",

@@ -1051,7 +1051,7 @@ local function RenderOrbitIntroduction(parent)
     bar:SetPoint("TOPLEFT",12,-80);bar:SetPoint("TOPRIGHT",-12,-80);bar:EnableMouse(false)
     local samples={
         L["system.label.fps"].."|cff33ff33144|r  "..L["system.label.latency"].."|cff33ff3318|r  "..L["system.label.tolerance"].."|cffffd100250|r",
-        "",
+        YUI.IsForever and (L["lockout.bar.normal"].." 1/2") or "",
         "7,465|TInterface\\MoneyFrame\\UI-GoldIcon:11:11:2:0|t (|cffffffff36|r)",
         "Lv. 80 (66% |cff00aaff+20%|r)",
     }
@@ -1061,32 +1061,34 @@ local function RenderOrbitIntroduction(parent)
         label:SetPoint("LEFT",bar,"LEFT",0,0);label:SetHeight(24);label:SetWordWrap(false)
         bar.labels[i]=label
     end
-    bar.labels[2]:Hide()
-    local crestStrip=GUI2:CreateFrame(bar,{height=20})
-    crestStrip:EnableMouse(false)
-    -- CurrencyTypes 3442-3446: fixed retail icon assets; never read character holdings.
-    local crestSamples={
-        {7734054,344,"|cffffffff"},{7734062,290,"|cff1eff00"},
-        {7734056,22,"|cff0070dd"},{7734058,53,"|cffa335ee"},{7734060,240,"|cffff8000"},
-    }
-    local crestWidth=0
-    for _,sample in ipairs(crestSamples)do
-        local slot=YUI.YBar:CreateIconSlot(crestStrip,{size=16,icon=sample[1],padding=0})
-        slot:SetPoint("LEFT",crestStrip,"LEFT",crestWidth,0);slot:EnableMouse(false)
-        local label=GUI2:CreateText(crestStrip,sample[3]..sample[2].."|r",12,"color.text.primary")
-        label:SetPoint("LEFT",slot,"RIGHT",4,0);label:SetWordWrap(false)
-        crestWidth=crestWidth+16+4+label:GetStringWidth()+6
+    if not YUI.IsForever then
+        bar.labels[2]:Hide()
+        local crestStrip=GUI2:CreateFrame(bar,{height=20})
+        crestStrip:EnableMouse(false)
+        -- CurrencyTypes 3442-3446: fixed retail icon assets; never read character holdings.
+        local crestSamples={
+            {7734054,344,"|cffffffff"},{7734062,290,"|cff1eff00"},
+            {7734056,22,"|cff0070dd"},{7734058,53,"|cffa335ee"},{7734060,240,"|cffff8000"},
+        }
+        local crestWidth=0
+        for _,sample in ipairs(crestSamples)do
+            local slot=YUI.YBar:CreateIconSlot(crestStrip,{size=16,icon=sample[1],padding=0})
+            slot:SetPoint("LEFT",crestStrip,"LEFT",crestWidth,0);slot:EnableMouse(false)
+            local label=GUI2:CreateText(crestStrip,sample[3]..sample[2].."|r",12,"color.text.primary")
+            label:SetPoint("LEFT",slot,"RIGHT",4,0);label:SetWordWrap(false)
+            crestWidth=crestWidth+16+4+label:GetStringWidth()+6
+        end
+        crestWidth=crestWidth-6;crestStrip:SetWidth(crestWidth)
+        crestStrip.GetStringWidth=function()return crestWidth end
+        bar.labels[2]=crestStrip
     end
-    crestWidth=crestWidth-6;crestStrip:SetWidth(crestWidth)
-    crestStrip.GetStringWidth=function()return crestWidth end
-    bar.labels[2]=crestStrip
     local xpLine=YUI.YBar:CreateMiniProgressLine(bar,{height=2})
     xpLine:SetPoint("TOPLEFT",bar.labels[4],"BOTTOMLEFT",0,1)
     xpLine:SetValues(0.66,0.20);xpLine:EnableMouse(false)
     local viewport=GUI2:CreateFrame(page,{height=142,mouse=true})
     viewport:SetPoint("TOPLEFT",0,-146);viewport:SetPoint("TOPRIGHT",0,-146)
     viewport:SetClipsChildren(true)
-    local kinds={"System","SeasonCrests","Currency","Stats","Clock","CurrencyTracker","Talents","MicroMenu",
+    local kinds={"System",YUI.IsForever and "DungeonLockout" or "SeasonCrests","Currency","Stats","Clock","CurrencyTracker","Talents","MicroMenu",
         "Professions","Teleports","RaidMarkers","Shard","MeetingStone","DurabilityMount","EquipmentSets","BugSack"}
     for rowIndex=1,2 do
         local row=GUI2:CreateFrame(viewport,{height=64})
@@ -1096,7 +1098,7 @@ local function RenderOrbitIntroduction(parent)
                 local kind=kinds[(rowIndex-1)*8+i]
                 local card=GUI2:CreatePanel(row,{height=64,surface="color.surface.popup",border="color.border.subtle"})
                 card:EnableMouse(false)
-                local icon=GUI2:CreateIcon(card,{icon=L_Icons[kind],size=28,crop=true})
+                local icon=GUI2:CreateIcon(card,{icon=L_Icons[kind],atlas=kind=="DungeonLockout" and "dungeon" or nil,size=28,crop=true})
                 icon:SetPoint("LEFT",10,0)
                 local label=GUI2:CreateText(card,L[MODULE_LABEL_KEYS[kind]],14,"color.text.primary")
                 label:SetPoint("LEFT",icon,"RIGHT",8,0);label:SetPoint("RIGHT",-8,0)

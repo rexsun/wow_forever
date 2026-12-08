@@ -97,6 +97,11 @@ Data.types = {
 }
 if YUI.IsForever then
     Data.types["travel.dalaran"].tooltipKey = "travel.dalaran.description"
+    Data.types["travel.crossing"] = { atlas = "Garr_LevelUpgradeArrow", labelKey = "travel.crossing",
+        category = "travel", iconOnly = true, noCluster = true }
+    Data.types["travel.portal.stormwind.skyborne"] = { atlas = "MagePortalAlliance",
+        labelKey = "travel.portal.stormwind.skyborne", tooltipKey = "travel.portal.stormwind.skyborne.description",
+        category = "travel", race = "SKYBORNE_HIGHORDER" }
     Data.types["travel.zeppelin.thunder_bluff"] = { atlas = "FlightMasterFerry", labelKey = "travel.zeppelin.thunder_bluff", tooltipKey = "travel.zeppelin.thunder_bluff.description", category = "travel" }
     Data.types["travel.zeppelin.map2521"] = { atlas = "FlightMasterFerry", labelKey = "travel.zeppelin.map2521", tooltipKey = "travel.zeppelin.map2521.description", category = "travel" }
     Data.types["travel.boat.booty_bay"] = { atlas = "FlightMasterFerry", labelKey = "travel.boat.booty_bay", category = "travel" }
@@ -198,12 +203,13 @@ function Data:Point(id, typeID, x, y, options)
     return setmetatable(point,GroupDefinition(self,typeID,options and options.faction))
 end
 
--- 仅存紧凑记录；普通组每项 id/x/y，航点组每项 id/x/y/taxiNodeID。
+-- 紧凑记录均以 id/x/y 开头，航点附节点 ID，区域通道附目的地图列表和朝向。
 function Data:RegisterGroup(mapID, typeID, faction, values, tips)
     self.records = self.records or {}
     local groups = self.records[mapID]
     if not groups then groups = {}; self.records[mapID] = groups end
     local stride = typeID == "travel.flight" and 4 or 3
+    if typeID == "travel.crossing" then stride = 5 end
     assert(#values % stride == 0, "Invalid marker group")
     values.definition = GroupDefinition(self, typeID, faction)
     values.stride, values.tips = stride, tips
@@ -225,9 +231,21 @@ function Data:GetMapPoints(mapID, includeOpposingFaction)
             for offset=1,#group,group.stride do
                 local index = (offset-1)/group.stride+1
                 local point = {id=group[offset],x=group[offset+1],y=group[offset+2]}
-                if group.stride == 4 then point.taxiNodeID = group[offset+3] end
+                if group.stride == 4 then
+                    point.taxiNodeID = group[offset+3]
+                elseif group.stride == 5 then
+                    point.destinationMapIDs = group[offset+3]
+                    point.iconRotation = math.rad(group[offset+4])
+                end
                 if group.weaponTrainerSiteID then point.weaponTrainerSiteID = group.weaponTrainerSiteID end
-                if group.tips then point.tooltipKey = group.tips[index] end
+                if group.tips then
+                    local tip = group.tips[index]
+                    if type(tip) == "table" then
+                        point.tooltipTitleKey, point.tooltipKey = tip.title, tip.description
+                    else
+                        point.tooltipKey = tip
+                    end
+                end
                 points[#points+1] = setmetatable(point,group.definition)
             end
         end

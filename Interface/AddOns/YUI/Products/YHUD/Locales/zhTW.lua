@@ -1227,6 +1227,8 @@ YUI.Locale:Register("YHUD", "zhTW", {
     ["designer.monitor.type_resource_short"] = "資源",
     ["designer.monitor.id"] = "ID",
     ["designer.monitor.edit_id"] = "修改監控 ID",
+    ["designer.monitor.follow_highest_rank"] = "跟隨最高已學等級",
+    ["designer.monitor.effective_rank"] = "目前監控：等級 %d（%d）",
     ["designer.monitor.identity_not_found"] = "找不到對應內容",
     ["designer.error_monitor_identity_invalid"] = "請輸入有效的監控 ID。",
     ["designer.error_monitor_identity_readonly"] = "此監控無法修改 ID。",

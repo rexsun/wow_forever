@@ -327,8 +327,11 @@ end
 local function watch(p)
     LH.last = nil
     if not (C_Timer and C_Timer.After) then return end
-    C_Timer.After(LH.ACCEPT_WIN + 1, function()
+    local function chk()
         if LH.pending ~= p or p.joinedAt then return end   -- 到了 / 已进队在等层变化：别处收尾（11-09 原来只有「别的图」求助记进队）
+        -- 12-08 换层邀请默认要玩家自己点「接受」：邀请到了、暴雪邀请框还挂着（60 秒内）→ 再等 15 秒，别判没换成、也别自动去请下一个人
+        local v = LY.missInv
+        if v and now() - v.t < 60 and not (IsInGroup and IsInGroup()) and StaticPopup_Visible and StaticPopup_Visible("PARTY_INVITE") then C_Timer.After(15, chk); return end
         LH.pending = nil
         local who = p.helper and tostring(p.helper):gsub("%-.*$", "")
         if who and p.chain and LH.ChainNext and LH.ChainNext(p.chain, who) then return end
@@ -338,7 +341,8 @@ local function watch(p)
         local text = LH.MissText and LH.MissText(p, who) or L("没换成：没有人邀请你", "No move: nobody invited you")
         res("t")
         LH.SetResult(false, text)
-    end)
+    end
+    C_Timer.After(LH.ACCEPT_WIN + 1, chk)
 end
 LH.Watch = watch
 
@@ -461,7 +465,8 @@ end
 
 -- 自动接受：只认自己刚发起的那次请求的帮手（指定了人 / 认领了就只认他），30 秒内
 --   指定层：那层上开了帮忙的；「随便换一层」：同图、和我原来不同层、开了帮忙的
-LY.AddAcceptRule(function(s)
+--   12-08 认出来的帮手标「hop」：hopAccept 没开（默认）= 不自动接，暴雪邀请框留给玩家点（Layer.lua LY.AcceptReason）
+local function hopRule(s)
     local p, c = LH.pending, LH.ctx
     -- 11-14：帮手框留到 90 秒 → 本轮自动换人前面问过、当时没点的，晚点了邀请也接（他点的就是我这一轮的求助）
     -- 11-22：这一轮点名过 / 认领过的帮手，各自 POP_LIVE（90 秒）内都接（不管 pending 30 秒清没清）；群发没点名的照旧 30 秒
@@ -484,7 +489,8 @@ LY.AddAcceptRule(function(s)
     end
     if not p or now() - p.t > LH.ACCEPT_WIN then LY.noWhy = LY.noWhy or "不在求助窗口"; return nil end
     if p.helper then return sameName(p.helper, s) and L("换层帮手", "layer helper") or nil end
-end)
+end
+LY.AddAcceptRule(function(s) local why = hopRule(s); if why then return why, "hop" end end)
 -- 11-22 邀请先到、他的认领 C / 心跳后到（Layer.lua 记 LY.missInv）：暴雪邀请框还挂着就再判一次，这回认出来就接
 function LY.Recheck(s)
     local v = LY.missInv

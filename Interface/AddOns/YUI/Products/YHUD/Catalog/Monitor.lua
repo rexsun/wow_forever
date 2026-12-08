@@ -4278,6 +4278,9 @@ function MonitorCatalog:ReplaceMonitorIdentity(
     end
     replacement.enabled = oldMonitor.enabled
     replacement.visibilityMode = oldMonitor.visibilityMode
+    if oldMonitor.lockSpellRank == true and YHUD:GetCustomCooldownRankBaseID(replacementEntry) then
+        replacement.lockSpellRank = true
+    end
     replacement.stateEffects = YHUD:NormalizeMonitorStateEffects(
         YHUD:CopyValue(oldMonitor.stateEffects),
         replacementEntry

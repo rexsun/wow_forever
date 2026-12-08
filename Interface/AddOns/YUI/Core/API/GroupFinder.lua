@@ -466,6 +466,24 @@ function API.Invite(id, expectedName)
     return pcall(invite, entry.name)
 end
 
+local function TeamAction(action)
+    if not YUI.IsForever or Security.IsSecretValue(action) then return nil end
+    if action == "report" then return _G.LFGBrowseUtil_ReportListing end
+    return nil
+end
+
+function API.CanUseTeamAction(action)
+    return type(TeamAction(action)) == "function"
+end
+
+function API.RunTeamAction(action, id, expectedName)
+    local run = TeamAction(action)
+    if type(run) ~= "function" or not CanInteract() or not ValidTarget(expectedName) then return false end
+    local entry = API.GetResult(id)
+    if not MatchesTarget(entry, expectedName) or entry.members <= 1 then return false, "changed" end
+    return pcall(run, id, entry.name)
+end
+
 local function CanOpenNativeListing()
     if not CanInteract() then return false end
     local lfgInfo = _G.C_LFGInfo or {}

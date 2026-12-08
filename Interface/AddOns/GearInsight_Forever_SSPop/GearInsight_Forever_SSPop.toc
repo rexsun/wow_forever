@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever soulstone-gone prompt (loaded only the first time a soulstone runs out)
 ## Notes-zhCN: GearInsight 无限版的「灵魂石没了」弹框：第一次要弹时才加载（术士灵魂石追踪 / 队长视图触发）
 ## Author: GearInsight
-## Version: 1.12.5
+## Version: 1.12.8
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\INV_Misc_Orb_04

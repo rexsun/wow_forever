@@ -425,7 +425,8 @@ function GUI2.Form:CreateNotificationSound(parent, opts)
     end
 
     function frame:Layout(newWidth)
-        self.width = math.max(1, newWidth or self:GetWidth())
+        newWidth = newWidth or self:GetWidth()
+        if newWidth and newWidth > 0 then self.width = newWidth end
         self.selector:SetWidth(math.max(1, self.width - previewWidth - gap))
         self.status:SetWidth(self.width)
         self:FitLabel()
@@ -436,6 +437,7 @@ function GUI2.Form:CreateNotificationSound(parent, opts)
         if self.gui2Disabled then return false, "disabled" end
         if self.previewButton.gui2Disabled then return false, self.selectionState.reason end
         if not Visible(self) then return false, "hidden" end
+        playbackOptions.channel = opts.getChannel and opts.getChannel() or nil
         local service = YUI.NotificationSound
         local played, reason
         if service then played, reason = service:Preview(self.previewOwner, self.value, playbackOptions)
@@ -527,7 +529,7 @@ function GUI2.Form:CreateNotificationSound(parent, opts)
         self:Layout()
     end
     frame:HookScript("OnSizeChanged", function(self, newWidth)
-        if newWidth ~= self.width then self:Layout(newWidth) end
+        if newWidth and newWidth > 0 and newWidth ~= self.width then self:Layout(newWidth) end
     end)
     frame:HookScript("OnHide", function(self) self:Deactivate() end)
     frame:HookScript("OnShow", function(self) self:Refresh() end)

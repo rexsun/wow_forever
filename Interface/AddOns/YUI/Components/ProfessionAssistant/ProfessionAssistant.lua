@@ -1,12 +1,15 @@
 local ADDON_NAME, YUI = ...
-if not YUI.IsForever then return end
+YUI = _G.YUI or YUI
+local bootstrap = _G.YUI_CORE_EMBED_STATE and _G.YUI_CORE_EMBED_STATE[ADDON_NAME]
+if not YUI or not YUI.IsForever or (bootstrap and bootstrap.productEnabled == false) then return end
 local Components, Event = YUI.Components, YUI.Event
 local API, M, View = YUI.API.ProfessionAssistant, YUI.ProfessionAssistantModel, YUI.ProfessionAssistantView
 local BagEntry = YUI.ProfessionAssistantBagEntry
+local Tooltip, Value = YUI.ProfessionAssistantTooltip, YUI.ProfessionAssistantDisenchantValue
 local L = YUI.Locale:Get("ProfessionAssistant")
 local PRODUCT = YUI:GetAddonProductId(ADDON_NAME, "suite") or "suite"
 local KEY, MODULE = "ProfessionAssistant", "component.professionassistant"
-local DEFAULTS = { themeStyle = "auto", bagnonEntry = true }
+local DEFAULTS = { themeStyle = "auto", bagnonEntry = true, showDisenchantValue = true }
 local function GetConfig()
     return Components:EnsureConfig("ProfessionAssistant_Config", DEFAULTS, PRODUCT)
 end
@@ -17,12 +20,16 @@ local function ThemeStyle()
 end
 local owner, cleanupOwner = {}, {}
 local active, batch, driver = false, false, false
-local state, items, byGUID, filtered = M.New(), {}, {}, {}
+local state, items, byGUID, filtered, protectedItems = M.New(), {}, {}, {}, {}
 local view, pending, timeout, attempt
 local previewItems, savedState
 local entries, bagHooks = {}, setmetatable({}, { __mode = "k" })
 local eventCount, refreshCount, listeners = 0, 0, 0
 local Refresh, Schedule, Open, Close, AttachBags, Render, AddPreviewItems
+
+local function UpdateTooltip()
+    Tooltip.Configure(active, GetConfig().showDisenchantValue, active and API.HasEnchanting())
+end
 
 local function Message(key)
     if UIErrorsFrame then UIErrorsFrame:AddMessage(L[key], 1, .82, 0) end
@@ -30,10 +37,12 @@ end
 local function CancelTimer(which)
     if which then which:Cancel() end
 end
-local function EndAttempt()
+local function EndAttempt(consumed)
     CancelTimer(timeout); timeout = nil
-    if attempt and attempt.succeeded and not API.Exists(attempt.guid) then
-        M.Complete(state, attempt.guid, attempt.loot)
+    if attempt and attempt.succeeded and (consumed or not API.Exists(attempt.guid)) then
+        local loot = attempt.loot
+        local lootValue = attempt.lootComplete and Value.GetLootTotal(loot) or nil
+        M.Complete(state, attempt.guid, loot, lootValue)
     end
     attempt = nil
 end
@@ -55,7 +64,8 @@ local function BeforeCast(host, item)
     host:SetAttribute("type1", nil)
     host:SetAttribute("target-bag", nil)
     host:SetAttribute("target-slot", nil)
-    if not active or not API.Known() or attempt or not item or item.preview or previewItems then return end
+    if not active or not API.Known() or attempt or not item or item.preview or previewItems
+        or state.protected[item.guid] then return end
     if GetNumLootItems() > 0 or UnitCastingInfo("player") or UnitChannelInfo("player") then return end
     local live = API.Read(item.bag, item.slot)
     if not live or live.guid ~= item.guid then Schedule(); Message("changed"); return end
@@ -63,6 +73,7 @@ local function BeforeCast(host, item)
     host:SetAttribute("target-bag", live.bag)
     host:SetAttribute("target-slot", live.slot)
     host:SetAttribute("type1", "spell")
+    CancelTimer(pending); pending = nil
     attempt = { guid = live.guid, item = live }
     -- Only one watchdog during an actual user-initiated cast; no idle polling.
     timeout = C_Timer.NewTimer(15, function()
@@ -73,10 +84,23 @@ local function BeforeCast(host, item)
 end
 
 Render = function()
-    if view and batch and not API.InCombat() then View.Render(view, state, filtered, attempt ~= nil) end
+    if view and batch and not API.InCombat() then
+        View.Render(view, state, state.protectedOnly and protectedItems or filtered, attempt ~= nil, #protectedItems)
+    end
+end
+local function Refilter(resetOffset)
+    if resetOffset then view.offset = 0 end
+    filtered, protectedItems = M.Filter(state, items)
+    Render()
+end
+local function ToggleProtection(item)
+    if not batch or attempt or API.InCombat() or not byGUID[item.guid] then return end
+    M.SetProtected(state, item.guid, not state.protected[item.guid])
+    Refilter()
 end
 local function ToggleItem(item)
     if attempt or API.InCombat() then return end
+    if state.protectedOnly or state.protected[item.guid] then return end
     local index = M.Contains(state, item.guid)
     if index then state.slots[index] = nil; Render(); return end
     local live = byGUID[item.guid]
@@ -88,24 +112,30 @@ local function EnsureView()
         theme = ThemeStyle,
         close = Close, render = Render,
         preview = function() AddPreviewItems() end,
-        getQuality = function() return state.quality end,
-        quality = function(value) state.quality = value; view.offset = 0; Refresh(false) end,
-        level = function(value)
-            state.maxLevel = math.max(0, math.min(9999, tonumber(value) or 0))
-            view.offset = 0; Refresh(true)
-        end,
+        getQuality = function() return state.qualityLimit end,
+        quality = function(value) state.qualityLimit = value; Refilter(true) end,
+        getMaxLevel = function() return state.maxLevel end,
+        getLevels = function() return state.levels end,
+        level = function(value) state.maxLevel = value; Refilter(true) end,
         remove = function(index)
             if attempt or API.InCombat() then return end
             if state.slots[index] and not state.slots[index].done then state.slots[index] = nil; Render() end
         end,
         add = ToggleItem,
+        protect = ToggleProtection,
+        showProtected = function()
+            if attempt or API.InCombat() then return end
+            state.protectedOnly = not state.protectedOnly
+            view.offset = 0
+            Render()
+        end,
         clear = function()
             if attempt or API.InCombat() then return end
             for i = 1, 9 do state.slots[i] = nil end
             Render()
         end,
         addBatch = function()
-            if attempt or API.InCombat() then return end
+            if attempt or API.InCombat() or state.protectedOnly then return end
             for _, item in ipairs(filtered) do if M.Capacity(state) == 0 then break end; M.Add(state, item) end
             Render()
         end,
@@ -152,11 +182,15 @@ AttachBags = function()
     if BagEntry then BagEntry:Refresh() end
 end
 
-Refresh = function(automatic)
+Refresh = function()
     if not active or API.InCombat() then return end
     if not batch then return end
+    -- Publish the next bag snapshot after loot and target removal agree.
+    if attempt then
+        if not attempt.lootClosed or API.Exists(attempt.guid) then return end
+        EndAttempt(true)
+    end
     refreshCount = refreshCount + 1
-    if attempt and attempt.lootClosed and not API.Exists(attempt.guid) then EndAttempt() end
     if previewItems and YUI.IsDev ~= true then
         state, savedState, previewItems = savedState, nil, nil
     end
@@ -164,13 +198,13 @@ Refresh = function(automatic)
         items, byGUID = previewItems, {}
         for _, item in ipairs(items) do byGUID[item.guid] = item end
     else items, byGUID = API.Scan() end
-    M.Reconcile(state, byGUID, attempt and attempt.guid)
-    filtered = M.Filter(state, items, automatic)
+    M.Reconcile(state, byGUID)
     AttachBags()
-    Render()
+    Refilter()
 end
-Schedule = function()
+Schedule = function(event)
     if pending or not active or API.InCombat() or not batch then return end
+    if attempt and (not attempt.lootClosed or (event and event ~= "BAG_UPDATE_DELAYED")) then return end
     pending = C_Timer.NewTimer(.05, function() pending = nil; Refresh() end)
 end
 Open = function()
@@ -179,14 +213,13 @@ Open = function()
     if not API.Known() then Message("unknown"); return end
     EnableDriver()
     if not batch then
-        state.maxLevel = UnitLevel("player")
-        view.level:SetValue(tostring(state.maxLevel), true)
+        state.protectedOnly = false
         view.offset = 0
     end
     batch = true
     View.Raise(view)
     view.root:Show(); view.left:Show(); view.right:Show()
-    Refresh(true)
+    Refresh()
 end
 
 AddPreviewItems = function()
@@ -197,7 +230,6 @@ AddPreviewItems = function()
         savedState, previewItems = state, {}
         state = M.New()
         state.preview = true
-        state.maxLevel = UnitLevel("player")
     end
     local first = #previewItems
     for i = first + 1, first + 10 do
@@ -205,16 +237,26 @@ AddPreviewItems = function()
             name = string.format(L["dev.item"], i), icon = 132853, quality = 2,
             level = 1 + (i - 1) % math.max(1, UnitLevel("player")), boe = i % 2 == 0 }
     end
-    state.quality = 2
-    state.maxLevel = UnitLevel("player")
-    view.level:SetValue(tostring(state.maxLevel), true)
-    Refresh(true)
+    Refresh()
+end
+
+local function SettleClosedLoot()
+    if not attempt.ownsLoot or not attempt.snapshotClosed or attempt.lootClosed then return end
+    attempt.lootClosed = true
+    if not API.Exists(attempt.guid) then
+        EndAttempt(true)
+    else
+        -- Container updates may arrive after the loot window closes.
+        timeout = C_Timer.NewTimer(5, function() timeout = nil; EndAttempt(); Schedule() end)
+    end
+    Schedule()
 end
 
 local function AcceptLoot()
-    if attempt and M.OwnsLoot(attempt, attempt.sources or {}) then
-        attempt.loot, attempt.ownsLoot = attempt.snapshot, true
+    if not attempt.ownsLoot and attempt.sources and M.OwnsLoot(attempt, attempt.sources) then
+        attempt.loot, attempt.lootComplete, attempt.ownsLoot = attempt.snapshot, attempt.snapshotComplete, true
         CancelTimer(timeout); timeout = nil
+        SettleClosedLoot()
     end
 end
 local function OnEvent(event, ...)
@@ -227,7 +269,13 @@ local function OnEvent(event, ...)
             if driver then UnregisterStateDriver(view.root, "combat"); driver = false end
         end
         AttachBags()
-    elseif event == "ADDON_LOADED" or event == "SPELLS_CHANGED" or event == "PLAYER_ENTERING_WORLD" then
+    elseif event == "SKILL_LINES_CHANGED" then
+        UpdateTooltip()
+    elseif event == "SPELLS_CHANGED" or event == "PLAYER_ENTERING_WORLD" then
+        UpdateTooltip()
+        AttachBags()
+    elseif event == "ADDON_LOADED" then
+        Tooltip.OnAddonLoaded(...)
         AttachBags()
     elseif event == "UNIT_SPELLCAST_START" then
         local unit, castGUID, spell = ...
@@ -244,25 +292,21 @@ local function OnEvent(event, ...)
             EndAttempt(); Schedule()
         end
     elseif event == "LOOT_READY" or event == "LOOT_OPENED" then
-        if attempt then
-            local loot, sources = API.Loot()
+        if attempt and not attempt.ownsLoot then
+            local loot, sources, complete = API.Loot()
             -- Keep the earliest matching snapshot; auto-loot may already clear later events.
-            if not attempt.ownsLoot and #sources > 0 then
-                attempt.snapshot, attempt.sources = loot, sources
+            if #sources > 0 then
+                attempt.snapshot, attempt.sources, attempt.snapshotComplete = loot, sources, complete
+                attempt.snapshotClosed = nil
                 AcceptLoot()
             end
         end
     elseif event == "LOOT_CLOSED" then
-        if attempt and attempt.ownsLoot and not attempt.lootClosed then
-            attempt.lootClosed = true
-            if not API.Exists(attempt.guid) then EndAttempt()
-            else
-                -- Container updates may arrive after the loot window closes.
-                timeout = C_Timer.NewTimer(5, function() timeout = nil; EndAttempt(); Schedule() end)
-            end
-            Schedule()
+        if attempt and attempt.snapshot then
+            attempt.snapshotClosed = true
+            SettleClosedLoot()
         end
-    else Schedule() end
+    else Schedule(event) end
 end
 
 local function ReleaseSecure()
@@ -285,9 +329,16 @@ local function Toggle(enabled)
     Close()
     active = enabled == true
     UpdateBagEntry()
+    UpdateTooltip()
     state = M.New()
-    state.maxLevel = UnitLevel("player")
-    items, byGUID, filtered = {}, {}, {}
+    if active then
+        local global = YUI.DB:GetGlobal(PRODUCT)
+        if type(global) == "table" then
+            if type(global.ProfessionAssistantProtectedItems) ~= "table" then global.ProfessionAssistantProtectedItems = {} end
+            state.protected = global.ProfessionAssistantProtectedItems
+        end
+    end
+    items, byGUID, filtered, protectedItems = {}, {}, {}, {}
     if not API.InCombat() then
         for _, entry in pairs(entries) do entry:SetShown(active and API.Known()) end
     end
@@ -297,7 +348,7 @@ local function Toggle(enabled)
         return
     end
     Event:OffOwner(cleanupOwner)
-    local events = { "ADDON_LOADED", "SPELLS_CHANGED", "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
+    local events = { "ADDON_LOADED", "SPELLS_CHANGED", "SKILL_LINES_CHANGED", "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
         "BAG_UPDATE_DELAYED", "ITEM_LOCK_CHANGED", "GET_ITEM_INFO_RECEIVED", "LOOT_READY", "LOOT_OPENED", "LOOT_CLOSED",
         "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED" }
     for _, event in ipairs(events) do
@@ -341,6 +392,12 @@ function Feature:GetOptions()
                 GetConfig().bagnonEntry = value == true
                 UpdateBagEntry()
             end },
+        { type = "checkbox", text = L["tooltip.valueEnabled"], tooltip = L["tooltip.valueSetting"],
+            get = function() return GetConfig().showDisenchantValue ~= false end,
+            set = function(value)
+                GetConfig().showDisenchantValue = value == true
+                UpdateTooltip()
+            end },
     }
     if YUI.IsDev == true then
         table.insert(options, 2, { type = "button", label = L["dev.add"], width = 180, onClick = AddPreviewItems })
@@ -350,7 +407,7 @@ end
 function Feature:GetStats()
     return { active = active, listeners = listeners, timers = (pending and 1 or 0) + (timeout and 1 or 0),
         events = eventCount, refreshes = refreshCount, pending = pending ~= nil, casting = attempt ~= nil,
-        queueCapacity = 9, inventoryPool = view and 25 or 0, idleTickers = 0 }
+        queueCapacity = 9, inventoryPool = view and 25 or 0, idleTickers = 0, tooltip = Tooltip.GetStats() }
 end
 YUI.Module:Register({ id = MODULE, owner = owner, product = PRODUCT,
     dependencies = { "core.db", "core.event", "core.locale", "core.api" },

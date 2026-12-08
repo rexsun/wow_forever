@@ -10,7 +10,7 @@ local Assets = YUI.Assets
 local GUI2 = YUI.GUI2
 local Animation = YUI.Animation
 local L = YUI.Locale and YUI.Locale:Get("CombatCue") or nil
-local LSM = LibStub and LibStub("LibSharedMedia-3.0", true)
+local NotificationSound = YUI.NotificationSound
 
 local FEATURE_KEY = "CombatCue"
 local PRODUCT_ID = YUI.GetAddonProductId and YUI:GetAddonProductId(ADDON_NAME, "suite")
@@ -38,8 +38,8 @@ local defaults = {
     offsetY = 0,
     scale = 50,
     maxAlpha = 75,
-    startSound = "None",
-    endSound = "None",
+    startSound = { kind = "none" },
+    endSound = { kind = "none" },
     soundChannel = "SFX",
 }
 
@@ -61,6 +61,9 @@ local Feature = {
 
 local EventOwner = {}
 local ConflictOwner = {}
+local RuntimeSoundOwner = {}
+local PreviewSoundOwner = {}
+local profileCallbacksRegistered = false
 local isHooked = false
 local cueFrame
 local conflictPrints = {}
@@ -183,6 +186,12 @@ local VALID_SOUND_CHANNELS = {
     Dialog = true,
 }
 
+local SOUND_FIELDS = { start = "startSound", ["end"] = "endSound" }
+local SOUND_OPTIONS = {
+    start = { nativeSound = "IG_MAINMENU_OPEN" },
+    ["end"] = { nativeSound = "IG_MAINMENU_CLOSE" },
+}
+
 local function T(key, fallback)
     if L and L[key] then
         return L[key]
@@ -298,21 +307,12 @@ local LEGACY_SOUND_VALUES = {
     [25477] = true,
 }
 
-local function IsValidSharedMediaSound(value)
-    if not LSM or not LSM.Fetch or type(value) ~= "string" or value == "" then
-        return false
+local function MigrateLegacySound(value)
+    if NotificationSound and type(value) == "string" and value ~= "None" and not LEGACY_SOUND_VALUES[value] then
+        local selection = NotificationSound:NormalizeSelection({ kind = "lsm", value = value })
+        if selection then return selection end
     end
-    return LSM:Fetch("sound", value, true) ~= nil
-end
-
-local function NormalizeSoundValue(value)
-    if value == nil or value == "" or value == "None" or LEGACY_SOUND_VALUES[value] then
-        return "None"
-    end
-    if IsValidSharedMediaSound(value) then
-        return value
-    end
-    return "None"
+    return { kind = "none" }
 end
 
 local function NormalizeDB(db)
@@ -334,8 +334,8 @@ local function NormalizeDB(db)
     db.offsetY = ClampNumber(db.offsetY, -300, 300, defaults.offsetY)
     db.scale = ClampNumber(db.scale, 20, 180, defaults.scale)
     db.maxAlpha = ClampNumber(db.maxAlpha, 20, 100, defaults.maxAlpha)
-    db.startSound = NormalizeSoundValue(db.startSound)
-    db.endSound = NormalizeSoundValue(db.endSound)
+    if type(db.startSound) ~= "table" then db.startSound = MigrateLegacySound(db.startSound) end
+    if type(db.endSound) ~= "table" then db.endSound = MigrateLegacySound(db.endSound) end
     if not VALID_SOUND_CHANNELS[db.soundChannel] then
         db.soundChannel = defaults.soundChannel
     end
@@ -416,23 +416,31 @@ local function ResolveImage(kind, value)
     return Asset(image.texture)
 end
 
-local function PlayConfiguredSound(kind, db)
-    if type(PlaySoundFile) ~= "function" or not LSM or not LSM.Fetch then
-        return
+local function CancelConfiguredSounds()
+    if NotificationSound then
+        NotificationSound:CancelOwner(PreviewSoundOwner)
+        NotificationSound:CancelOwner(RuntimeSoundOwner)
     end
+end
 
-    local value = kind == "start" and db.startSound or db.endSound
-    if value == "None" then
-        return
+local function PlayConfiguredSound(kind, db, isPreview, serial)
+    if not NotificationSound then return end
+    local selection = db[SOUND_FIELDS[kind]]
+    local options = SOUND_OPTIONS[kind]
+    options.channel = db.soundChannel
+    if isPreview then
+        NotificationSound:Preview(PreviewSoundOwner, selection, options)
+    else
+        NotificationSound:CancelOwner(PreviewSoundOwner)
+        if NotificationSound.CancelQueued then
+            NotificationSound:CancelQueued(RuntimeSoundOwner)
+        else
+            NotificationSound:CancelOwner(RuntimeSoundOwner)
+        end
+        if selection.kind ~= "none" then
+            NotificationSound:Play(RuntimeSoundOwner, tostring(serial), selection, options)
+        end
     end
-
-    local path = LSM:Fetch("sound", value, true)
-    if not path or path == 1 then
-        return
-    end
-
-    local channel = VALID_SOUND_CHANNELS[db.soundChannel] and db.soundChannel or defaults.soundChannel
-    pcall(PlaySoundFile, path, channel)
 end
 
 local function DisableWindToolsCombatAlert()
@@ -862,6 +870,7 @@ local function PlayIn(frame, mode, profile, maxAlpha)
 end
 
 local function PlayCue(kind, isPreview)
+    kind = kind == "start" and "start" or "end"
     local db = GetDB()
     local mode = VALID_ANIMATIONS[db.animation] and db.animation or defaults.animation
     local profile = ANIMATION_PROFILES[mode] or ANIMATION_PROFILES.float
@@ -880,7 +889,7 @@ local function PlayCue(kind, isPreview)
     ApplyCueVisual(frame, visual, texturePath, db)
     frame:Show()
 
-    PlayConfiguredSound(kind, db)
+    PlayConfiguredSound(kind, db, isPreview, serial)
     PlayIn(frame, mode, profile, maxAlpha)
 
     Schedule((profile.inDuration or 0) + (profile.hold or 0.7), function()
@@ -896,7 +905,25 @@ local function OnCombatEvent(event)
     end
 end
 
+function Feature:OnProfileChanged()
+    CancelConfiguredSounds()
+    self.previewActive = false
+    CancelActiveCue(true)
+end
+
+local function RegisterProfileCallbacks()
+    if profileCallbacksRegistered or not (YUI.DB and YUI.DB.GetAceDB) then return end
+    local db = YUI.DB:GetAceDB(PRODUCT_ID)
+    if not (db and db.RegisterCallback) then return end
+    for _, event in ipairs({ "OnProfileChanged", "OnProfileCopied", "OnProfileReset" }) do
+        db.RegisterCallback(Feature, event, "OnProfileChanged")
+    end
+    profileCallbacksRegistered = true
+end
+
 local function ToggleCombatCue(enable)
+    RegisterProfileCallbacks()
+    Feature:OnProfileChanged()
     if enable then
         DisableConflictingCombatAlerts()
         if not isHooked and YUI.Event then
@@ -915,20 +942,54 @@ local function ToggleCombatCue(enable)
             YUI.Event:OffOwner(EventOwner)
         end
         isHooked = false
-        Feature.previewActive = false
-        CancelActiveCue(true)
     end
 end
 
 local function OnSettingsLeave()
+    if NotificationSound then NotificationSound:CancelOwner(PreviewSoundOwner) end
     if Feature.previewActive then
         CancelActiveCue(true)
     end
     Feature.previewActive = false
 end
 
+local function BuildSoundField(kind, label)
+    local field = SOUND_FIELDS[kind]
+    return {
+        type = "notificationSound",
+        label = label,
+        nativeSound = SOUND_OPTIONS[kind].nativeSound,
+        defaultChannel = defaults.soundChannel,
+        default = defaults[field],
+        getChannel = function() return GetDB().soundChannel end,
+        get = function() return GetDB()[field] end,
+        set = function(value)
+            local selection = NotificationSound and NotificationSound:NormalizeSelection(value)
+            if selection then
+                CancelConfiguredSounds()
+                GetDB()[field] = selection
+            end
+        end,
+    }
+end
+
 local function GetOptions()
     local db = GetDB()
+    local soundFields = {
+        BuildSoundField("start", T("settings.start_sound", "进入战斗音效")),
+        BuildSoundField("end", T("settings.end_sound", "离开战斗音效")),
+        {
+            type = "dropdown",
+            label = T("settings.sound_channel", "音效声道"),
+            options = GetSoundChannelOptions(),
+            default = defaults.soundChannel,
+            get = function() return GetDB().soundChannel end,
+            set = function(value)
+                CancelConfiguredSounds()
+                GetDB().soundChannel = VALID_SOUND_CHANNELS[value] and value or defaults.soundChannel
+            end,
+        },
+    }
 
     return {
         {
@@ -1109,61 +1170,27 @@ local function GetOptions()
         { type = "space", height = 8 },
         { type = "divider", label = T("settings.sound", "音效"), alignLeft = true, width = SECTION_WIDTH },
         {
-            type = "row",
-            gap = FIELD_GAP,
-            children = {
-                {
-                    type = "sound",
-                    label = T("settings.start_sound", "进入战斗音效"),
-                    inlineLabel = true,
-                    width = FIELD_WIDTH,
-                    labelWidth = LABEL_WIDTH,
-                    gap = CONTROL_GAP,
-                    controlWidth = CONTROL_WIDTH,
-                    default = defaults.startSound,
-                    get = function() return db.startSound end,
-                    set = function(value)
-                        db.startSound = NormalizeSoundValue(value)
-                        PlayConfiguredSound("start", db)
-                    end,
-                },
-                {
-                    type = "sound",
-                    label = T("settings.end_sound", "离开战斗音效"),
-                    inlineLabel = true,
-                    width = FIELD_WIDTH,
-                    labelWidth = LABEL_WIDTH,
-                    gap = CONTROL_GAP,
-                    controlWidth = CONTROL_WIDTH,
-                    default = defaults.endSound,
-                    get = function() return db.endSound end,
-                    set = function(value)
-                        db.endSound = NormalizeSoundValue(value)
-                        PlayConfiguredSound("end", db)
-                    end,
-                },
-            },
-        },
-        {
-            type = "row",
-            gap = FIELD_GAP,
-            children = {
-                {
-                    type = "dropdown",
-                    label = T("settings.sound_channel", "音效声道"),
-                    inlineLabel = true,
-                    width = FIELD_WIDTH,
-                    labelWidth = LABEL_WIDTH,
-                    gap = CONTROL_GAP,
-                    controlWidth = CONTROL_WIDTH,
-                    options = GetSoundChannelOptions(),
-                    default = defaults.soundChannel,
-                    get = function() return db.soundChannel end,
-                    set = function(value)
-                        db.soundChannel = VALID_SOUND_CHANNELS[value] and value or defaults.soundChannel
-                    end,
-                },
-            },
+            type = "custom",
+            retainedFields = soundFields,
+            render = function(parent, x, y, width)
+                local settings = YUI.Settings
+                local form, formWidth, formHeight = settings:RenderAlignedFields(parent, {
+                    x = x, y = y, width = math.min(SECTION_WIDTH, width),
+                    columns = 2, columnGap = FIELD_GAP, labelPosition = "top", fields = soundFields,
+                })
+                if form then
+                    form:HookScript("OnSizeChanged", function(_, _, height)
+                        -- This group is last. Include RenderConfig's trailing gap and bottom inset.
+                        local contentHeight = math.abs(y) + height + 35
+                        parent:SetHeight(contentHeight)
+                        if parent.yuiConfigAfterRender then parent.yuiConfigAfterRender(parent, contentHeight) end
+                        if parent:IsVisible() and settings.RefreshCurrentModuleScroll then
+                            settings:RefreshCurrentModuleScroll(false)
+                        end
+                    end)
+                end
+                return formWidth, formHeight
+            end,
         },
     }
 end

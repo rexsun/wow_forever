@@ -17,6 +17,7 @@ local ROLE_DATA = {
     HEALER = { "healer", "groupfinder-icon-role-micro-heal" },
     DAMAGER = { "damage", "groupfinder-icon-role-micro-dps" },
 }
+local ROLE_ICON_SIZE = 16
 local LEADER_ATLAS = "groupfinder-icon-leader"
 local WITHDRAWN_TEXT = { .76, .76, .76, 1 }
 local WITHDRAWN_BACKGROUND = { .16, .16, .16, 1 }
@@ -26,7 +27,7 @@ local SLOT_TINT = {
     { .59, .81, .65 },
     { .87, .59, .57 },
 }
-local SLOT_SIZE, SLOT_STEP, FORMATION_WIDTH = 29, 31, 197
+local SLOT_SIZE, SLOT_STEP, SLOT_INSET, FORMATION_WIDTH = 29, 31, 2, 197
 local CIRCLE_FILL = YUI.Assets and YUI.Assets.Core and YUI.Assets:Core("gui2\\shapes\\circle-mask.tga")
 local CIRCLE_RIM = YUI.Assets and YUI.Assets.Core and YUI.Assets:Core("gui2\\shapes\\circle-border-4.tga")
 local STYLE_COLOR = {
@@ -216,6 +217,15 @@ local function ArtAtlasRegion(source)
     return region or nil
 end
 
+local function NativeDungeonPaneMinHeight()
+    local getAtlasInfo = C_Texture and C_Texture.GetAtlasInfo
+    local top = getAtlasInfo and getAtlasInfo("UI-Frame-Metal-CornerTopLeft")
+    local bottom = getAtlasInfo and getAtlasInfo("UI-Frame-Metal-CornerBottomLeft")
+    -- The native top and bottom corners extend 16 and 3 units outside the frame.
+    -- Fall back to the larger Forever atlas dimensions and leave room for the vertical edge.
+    return ceil((top and top.height or 95) + (bottom and bottom.height or 100) - 19) + GAP
+end
+
 local function DungeonArt(texture, source, width, height, aspect)
     local rebound = texture.finderArt ~= source
     Atlas(texture, source)
@@ -327,11 +337,12 @@ local function PaintButton(button)
     local selected, pressed, hover = button.finderSelected, button.finderDown, button.finderHover
     local kind = button.finderKind
     local filter = kind == "filter"
-    local flat = kind == "tab" or kind == "activity" or kind == "scope"
+    local quiet = kind == "quiet"
+    local flat = quiet or kind == "tab" or kind == "activity" or kind == "scope"
     local primary, emphasis = kind == "primary", button.finderEmphasis
     local useNative = View.native and button.finderNative ~= nil
     local fill = pressed and "well" or (selected and (not button.mark or button.finderHighlightCheck)) and "selected" or hover and "hover"
-        or primary and "primary" or not flat and "control" or CLEAR
+        or primary and "primary" or quiet and "panel" or not flat and "control" or CLEAR
     if filter and not pressed then fill = selected and "filterSelected" or hover and "hover" or "well" end
     Paint(button.fill, useNative and CLEAR or fill)
     local border = (flat or useNative) and CLEAR
@@ -361,8 +372,9 @@ local function PaintButton(button)
     if button.icon then
         button.icon:SetShown(button.icon.finderArt ~= nil and not (useNative and kind == "close"))
     end
-    button.text:SetTextColor(Color((selected or emphasis) and "accent"
-        or primary and (View.native and "accent" or "color.accent.text") or filter and "secondary" or "text"))
+    local text = (selected or emphasis) and "accent" or primary and (View.native and "accent" or "color.accent.text")
+        or quiet and hover and "accent" or (quiet or filter) and "secondary" or "text"
+    button.text:SetTextColor(Color(text))
     if primary or kind == "secondary" then
         local offset = useNative and (pressed and -2 or -1) or 0
         if button.finderLabelOffset ~= offset then
@@ -537,23 +549,34 @@ local function CheckMark(button)
     button.text:SetJustifyH("LEFT")
 end
 
+local function CloseTeamMenu(window)
+    local session = window.teamMenu
+    if not session then return false end
+    window.teamMenu = nil
+    session.invalidated = true
+    session.menu:Close()
+    return true
+end
+
 local function CloseDropdown(window)
+    local closed = CloseTeamMenu(window)
     local gui = GUI()
     local anchor = gui.DropdownFrame and gui.DropdownFrame.anchor
     local card = window.publisherCard
-    if not anchor then return false end
+    if not anchor then return closed end
     if anchor == window.style or anchor == window.playerSort or (card and anchor == card.style)
     then
         gui:CloseDropdown(false)
         return true
     end
-    return false
+    return closed
 end
 
 local function HandleEscape(window)
     if not CloseDropdown(window) then
         local state = View.state
-        if state and state.publishing then Finder:ClosePublisher()
+        if window.hiddenList and window.hiddenList:IsShown() then window.hiddenList:Hide()
+        elseif state and state.publishing then Finder:ClosePublisher()
         elseif window.activitiesExpanded then window.setActivityPicker(false)
         elseif state and state.showDungeons and state.dungeonsFloating then Finder:DismissDungeons()
         else Finder:Close(); return end
@@ -819,6 +842,11 @@ local function MeasureRail(window, rail, source)
         rail.contentWidth = rail.contentWidth + width + 4
         rail.maxItemWidth = max(rail.maxItemWidth, width)
     end
+    if dungeons and #source > 1 then
+        local player = View.state.player
+        local ids = dungeons:GetOrderedActivityIDs(source, player and player.level)
+        for index, id in ipairs(ids) do rail.items[index] = rail.byID[id] end
+    end
     rail.contentWidth = max(0, rail.contentWidth - 4)
 end
 
@@ -874,18 +902,18 @@ end
 
 local function AddRoleIcons(text, member)
     local role = ROLE_DATA[member.role]
-    if role then return AddAtlas(text, role[2], 13, 13) end
+    if role then return AddAtlas(text, role[2], ROLE_ICON_SIZE, ROLE_ICON_SIZE) end
     for _, key in ipairs(ROLES) do
         local data = ROLE_DATA[key]
-        if member.roles and member.roles[data[1]] then text = AddAtlas(text, data[2], 13, 13) end
+        if member.roles and member.roles[data[1]] then text = AddAtlas(text, data[2], ROLE_ICON_SIZE, ROLE_ICON_SIZE) end
     end
     return text
 end
 
-local function MemberHeading(name, level, class, levelColor)
-    local heading = TooltipName(name, class)
-    local prefix = TooltipLevel(level, levelColor)
-    return prefix ~= "" and prefix .. "  " .. heading or heading
+local function PlayerHeading(entry)
+    local prefix = AddRoleIcons(TooltipLevel(entry.level, entry.levelColor), entry)
+    local name = TooltipName(Display(entry.name), entry.class)
+    return prefix ~= "" and prefix:gsub("^ ", "") .. "  " .. name or name
 end
 
 local FIGURE_SPACE = " "
@@ -893,7 +921,7 @@ local FIGURE_SPACE = " "
 local function TeamMemberHeading(name, level, class, levelColor, member)
     local prefix = FIGURE_SPACE:rep(max(0, 3 - #Display(level))) .. TooltipLevel(level, levelColor)
     local role = ROLE_DATA[member.role]
-    if role then prefix = AddAtlas(prefix, role[2], 13, 13)
+    if role then prefix = AddAtlas(prefix, role[2], ROLE_ICON_SIZE, ROLE_ICON_SIZE)
     else prefix = prefix .. " " .. FIGURE_SPACE:rep(2) end
     local heading = prefix .. "  " .. TooltipName(name, class)
     return member.isLeader and AddAtlas(heading, LEADER_ATLAS, 13, 9) or heading
@@ -936,6 +964,7 @@ local function HoldResultOrder(row)
     window.resultHold = {
         row = row, teams = ResultIDs(layout.teams, previous), players = ResultIDs(layout.players, previous),
         previous = previous, withdrawnIDs = state.withdrawnIDs,
+        hiddenLeaderRevision = state.hiddenLeaderRevision,
         category = state.categoryID, scope = state.scope, style = state.style, query = state.query, selection = selection,
         resultFilters = state.resultFilters, playerSort = state.playerSort,
         width = layout.width, top = list.finderY, extent = list.extent,
@@ -948,14 +977,14 @@ local function ListingDetails(owner, entry)
     ShowTooltip(owner, title ~= "" and title or L("column.activity"), function(body)
         local heading = Display(entry.name)
         if heading ~= "" then
-            local member = entry
-            for _, candidate in ipairs(entry.roster or EMPTY) do
-                if candidate and candidate.isLeader then member = candidate; break end
-            end
             if entry.kind == "team" then
+                local member = entry
+                for _, candidate in ipairs(entry.roster or EMPTY) do
+                    if candidate and candidate.isLeader then member = candidate; break end
+                end
                 heading = TeamMemberHeading(heading, entry.level, entry.class, entry.levelColor, member)
             else
-                heading = AddRoleIcons(MemberHeading(heading, entry.level, entry.class, entry.levelColor), member)
+                heading = PlayerHeading(entry)
             end
             body:AddLine(heading, "body")
         end
@@ -974,7 +1003,7 @@ local function ListingDetails(owner, entry)
             for _, key in ipairs(ROLES) do
                 local data = ROLE_DATA[key]
                 local amount = entry.roleCounts and entry.roleCounts[data[1]]
-                if amount then counts = AddAtlas(counts, data[2], 13, 13) .. " " .. amount .. "  " end
+                if amount then counts = AddAtlas(counts, data[2], ROLE_ICON_SIZE, ROLE_ICON_SIZE) .. " " .. amount .. "  " end
             end
             body:AddLine(counts, "secondary")
         end
@@ -999,10 +1028,7 @@ ListingTooltip = function(owner)
     local entry = row.finderEntry
     if not entry or entry == UNAVAILABLE or entry.withdrawn then return end
     if owner.finderPlayerAction then
-        local name = TooltipName(Display(entry.name), entry.class)
-        local level = TooltipLevel(entry.level, entry.levelColor)
-        local target = level ~= "" and level .. " " .. name or name
-        ShowTooltip(owner, AddRoleIcons(owner.finderTooltip .. " " .. target, entry), nil, true)
+        ShowTooltip(owner, owner.finderTooltip .. " " .. PlayerHeading(entry), nil, true)
     else
         ListingDetails(owner, entry)
     end
@@ -1013,13 +1039,14 @@ ListingTooltip = function(owner)
     end
 end
 
-local function MakeFormation(parent, withSlots)
+local function MakeFormation(parent, withSlots, compactSummary)
     local formation = GUI():CreateFrame(parent)
     formation.slots, formation.summary = {}, {}
+    formation.compactSummary = compactSummary
     for i = 1, withSlots and 5 or 0 do
         local slot = GUI():CreateFrame(formation, { mouse = true })
         slot:SetSize(SLOT_SIZE, SLOT_SIZE)
-        slot:SetPoint("LEFT", SLOT_STEP * (i - 1) + 2, 0)
+        slot:SetPoint("LEFT", SLOT_STEP * (i - 1) + SLOT_INSET, 0)
         slot.circle = Texture(slot, "ARTWORK")
         slot.circle:SetAllPoints(slot)
         slot.portrait = Texture(slot, "ARTWORK", 1)
@@ -1040,16 +1067,25 @@ local function MakeFormation(parent, withSlots)
         slot:SetScript("OnLeave", LeaveListing)
         formation.slots[i] = slot
     end
+    local roleWidth = compactSummary and 35 or 40
+    local roleStart = compactSummary
+        and (SLOT_INSET + (#formation.slots - 1) * SLOT_STEP + SLOT_SIZE - #ROLES * roleWidth)
     for i = 1, #ROLES do
         local item = GUI():CreateFrame(formation)
-        item:SetSize(40, 20)
+        item:SetSize(roleWidth, 20)
+        if compactSummary then item:SetPoint("LEFT", roleStart + (i - 1) * roleWidth, 0) end
         item.icon = Texture(item, "OVERLAY")
-        item.icon:SetSize(16, 16)
-        item.icon:SetPoint("LEFT")
+        item.icon:SetSize(ROLE_ICON_SIZE, ROLE_ICON_SIZE)
         Atlas(item.icon, ROLE_DATA[ROLES[i]][2])
-        item.count = Label(item)
-        item.count:SetPoint("TOPLEFT", 19, 0)
-        item.count:SetPoint("BOTTOMRIGHT")
+        item.count = Label(item, FONT_SIZE, compactSummary and "RIGHT" or "LEFT")
+        if compactSummary then
+            item.count:SetPoint("RIGHT")
+            item.icon:SetPoint("RIGHT", item.count, "LEFT", 0, 0)
+        else
+            item.icon:SetPoint("LEFT")
+            item.count:SetPoint("TOPLEFT", 19, 0)
+            item.count:SetPoint("BOTTOMRIGHT")
+        end
         item.count:SetJustifyV("MIDDLE")
         formation.summary[i] = item
     end
@@ -1063,6 +1099,12 @@ local function MakeFormation(parent, withSlots)
         formation.full = badge
     end
     formation.members = Label(formation)
+    if compactSummary then
+        formation.members:SetPoint("LEFT", SLOT_INSET, 0)
+        formation.capacity = Label(formation)
+        formation.capacity:SetPoint("LEFT", formation.members, "RIGHT")
+        formation.capacity:Hide()
+    end
     return formation
 end
 
@@ -1074,20 +1116,39 @@ local function SetSummary(formation, entry, showCount)
         local show = showCount and type(available) == "number" or not showCount and available == true
         item:SetShown(show)
         if show then
-            item:ClearAllPoints()
-            item:SetPoint("LEFT", x, 0)
+            if not formation.compactSummary then
+                item:ClearAllPoints()
+                item:SetPoint("LEFT", x, 0)
+                x = x + (showCount and 39 or 19)
+            end
             if item.icon.SetDesaturated then item.icon:SetDesaturated(entry.withdrawn == true) end
             SetText(item.count, showCount and type(available) == "number" and tostring(available) or "",
                 entry.withdrawn and WITHDRAWN_TEXT or "secondary")
-            x = x + (showCount and 39 or 19)
         end
     end
     return x
 end
 
+local function SetTeamSize(formation, entry)
+    local current, capacity = formation.members, formation.capacity
+    local limit = entry.maxMembers
+    local withdrawn = entry.withdrawn and WITHDRAWN_TEXT
+    if limit then
+        local remaining = limit - entry.members
+        local tint = remaining == 0 and "muted" or remaining == 1 and "gold" or "text"
+        SetText(current, tostring(entry.members), withdrawn or tint)
+        SetText(capacity, "/" .. limit, withdrawn or "muted")
+    else
+        SetText(current, Format("formation.short_member_count", entry.members), withdrawn or "text")
+    end
+    current:Show()
+    capacity:SetShown(limit ~= nil)
+end
+
 local function SetFormation(formation, entry, asTeam)
     local lineup = asTeam and entry.lineup
     local withdrawn = entry.withdrawn == true
+    local showTotal = formation.compactSummary and not lineup and entry.members ~= nil
     for i, slot in ipairs(formation.slots) do
         slot:SetShown(lineup ~= nil and lineup ~= false)
         if lineup then
@@ -1142,30 +1203,77 @@ local function SetFormation(formation, entry, asTeam)
     end
     local badge = formation.full
     if badge then
-        badge:SetShown(entry.isFull == true)
-        if entry.isFull then
+        local showBadge = entry.isFull == true and not showTotal
+        badge:SetShown(showBadge)
+        if showBadge then
             SetText(badge.label, L("formation.full"), withdrawn and WITHDRAWN_TEXT or "accent")
             Paint(badge.fill, withdrawn and "well" or "selected")
         end
     end
+    if showTotal then
+        SetTeamSize(formation, entry)
+        SetSummary(formation, entry, true)
+        return
+    end
+    if formation.capacity then formation.capacity:Hide() end
     if lineup then
         for _, item in ipairs(formation.summary) do item:Hide() end
         formation.members:Hide()
     else
         local width = SetSummary(formation, entry, asTeam)
-        formation.members:ClearAllPoints()
-        formation.members:SetPoint("LEFT", width + 3, 0)
         local showTotal = asTeam and width == 0 and entry.members ~= nil
         formation.members:SetShown(showTotal)
         if showTotal then
+            formation.members:ClearAllPoints()
+            formation.members:SetPoint("LEFT", width + 3, 0)
             SetText(formation.members, Format("formation.member_count", entry.members), withdrawn and WITHDRAWN_TEXT or "secondary")
         end
         return width
     end
 end
 
+local function TeamMenuMatchesRow(session)
+    local row = session.row
+    local entry = row.finderEntry
+    return row:IsVisible() and row.resultID == session.id and entry and entry.canWhisper == true
+        and entry.name == session.name
+end
+
+local function OpenTeamMenu(row, button)
+    local window, entry = View.window, row.finderEntry
+    if not YUI.IsForever or button ~= "RightButton" or View.state.publishing or not row.resultID or not entry
+        or not entry.name or entry.canWhisper ~= true or not (MenuUtil and MenuUtil.CreateContextMenu)
+    then return end
+    CloseDropdown(window)
+    if View.tooltipOwner then HideTooltip(View.tooltipOwner) end
+    local session = { row = row, id = row.resultID, name = entry.name }
+    local function Run(action)
+        if not session.invalidated and TeamMenuMatchesRow(session) then
+            Finder:RunTeamAction(action, session.id, session.name)
+        end
+    end
+    local menu = MenuUtil.CreateContextMenu(row, function(_, root)
+        root:CreateTitle(session.name)
+        if API.CanUseTeamAction and API.CanUseTeamAction("report") then
+            root:CreateButton(L("action.report_team"), function() Run("report") end)
+        end
+        root:CreateButton(L("action.hide_leader"), function() Run("hide") end)
+    end)
+    if not menu then return end
+    session.menu, window.teamMenu = menu, session
+    menu:SetClosedCallback(function()
+        if window.teamMenu == session then window.teamMenu = nil end
+    end)
+end
+
 local function MakeRow(parent, kind)
-    local row = GUI():CreateFrame(parent, { mouse = true })
+    local row
+    if kind == "team" and YUI.IsForever then
+        row = GUI():CreateButtonFrame(parent, { clicks = "RightButtonUp" })
+        row:SetScript("OnClick", OpenTeamMenu)
+    else
+        row = GUI():CreateFrame(parent, { mouse = true })
+    end
     row.fill = Fill(row, "BACKGROUND", -3)
     row.highlight = Fill(row, "BACKGROUND", 1)
     row.highlight:Hide()
@@ -1178,7 +1286,7 @@ local function MakeRow(parent, kind)
     row:SetScript("OnLeave", LeaveListing)
     row.style = Label(row, FONT_SIZE, kind == "player" and "CENTER" or "LEFT")
     if kind == "player" and row.style.SetJustifyV then row.style:SetJustifyV("MIDDLE") end
-    row.formation = MakeFormation(row, kind == "team")
+    row.formation = MakeFormation(row, kind == "team", kind == "team" and YUI.IsForever)
     if kind == "team" then
         row.activity:SetWordWrap(true)
         if row.activity.SetMaxLines then row.activity:SetMaxLines(2) end
@@ -1285,19 +1393,18 @@ local function BindRow(row, entry, width, kind, striped)
         Place(row.style, row, style, 0, 72, TEAM_HEIGHT)
         Place(row.whisper, row, action, 11, 70, 24)
     else
-        local nameStart = entry.level and 35 or 9
+        local rolesStart = entry.level and 35 or 9
+        local nameStart = rolesStart + (roleWidth > 0 and roleWidth + 4 or 0)
         local styleWidth = styleLabel ~= "" and min(84, ceil(row.style:GetStringWidth()) + 14) or 0
         local styleX = width - 9 - styleWidth
         local nameWidth = ceil(row.name:GetStringWidth())
-        local rolesGap = roleWidth > 0 and roleWidth + 4 or 0
-        local nameEnd = styleX - (styleWidth > 0 and 7 or 0) - rolesGap
+        local nameEnd = styleX - (styleWidth > 0 and 7 or 0)
         local moveStyle = styleWidth > 0 and nameEnd - nameStart < min(nameWidth, 176)
-        if moveStyle then nameEnd = width - 9 - rolesGap end
+        if moveStyle then nameEnd = width - 9 end
         SetText(row.activity, PlayerActivityText(entry), muted or "secondary")
         Place(row.level, row, 9, 5, 25, 19)
-        Place(row.name, row, nameStart, 5, nameEnd - nameStart, 19)
-        local rolesStart = min(nameEnd + 4, nameStart + nameWidth + 4)
         Place(row.formation, row, rolesStart, 6, roleWidth, 18)
+        Place(row.name, row, nameStart, 5, nameEnd - nameStart, 19)
         Place(row.activity, row, 9, 25, width - 18 - (moveStyle and styleWidth + 6 or 0), 18)
         local styleTop = moveStyle and 25 or 5
         Place(row.styleBG, row, styleX, styleTop, styleWidth, 19)
@@ -1367,7 +1474,6 @@ end
 local function HideActivityGrid(grid)
     if not grid or not grid.items then return end
     grid.source, grid.items, grid.selected, grid.query, grid.offset = nil, nil, nil, nil, 0
-    grid.orderedItems = nil
     grid:Hide()
     grid.scrollbar:Hide()
     Release(grid.buttons)
@@ -1380,28 +1486,17 @@ local function UpdateActivityGrid(window, x, y, width, maxHeight, reset, selecti
         grid.buttons = {}
         window.activityGrid = grid
     end
-    local sourceChanged = grid.source ~= rail.items
-    if sourceChanged then
-        grid.source, grid.orderedItems = rail.items, rail.items
-        local state = View.state
-        if state.canShowDungeons and Finder.Dungeons then
-            local ids = Finder.Dungeons:GetOrderedActivityIDs(rail.source, state.player and state.player.level)
-            local orderedItems = {}
-            for index, id in ipairs(ids) do orderedItems[index] = rail.byID[id] end
-            grid.orderedItems = orderedItems
-        end
-    end
     local query = Lower(window.activityQuery:GetText():match("^%s*(.-)%s*$"))
-    local itemsChanged = sourceChanged or grid.query ~= query
+    local itemsChanged = grid.source ~= rail.items or grid.query ~= query
     if itemsChanged then
-        local items = grid.orderedItems
+        local items = rail.items
         if query ~= "" then
             items = {}
-            for _, item in ipairs(grid.orderedItems) do
+            for _, item in ipairs(rail.items) do
                 if item.searchName:find(query, 1, true) then items[#items + 1] = item end
             end
         end
-        grid.items, grid.query = items, query
+        grid.source, grid.items, grid.query = rail.items, items, query
     end
     local items = grid.items
     window.activityEmpty:SetShown(#items == 0)
@@ -1444,6 +1539,7 @@ local function DrawResults(clip)
     local offset, extent = clip.offset, clip.extent
     local scrolled = clip.paintedOffset ~= nil and clip.paintedOffset ~= offset
     clip.paintedOffset = offset
+    if scrolled then CloseTeamMenu(window) end
     local hover = View.tooltipOwner
     if scrolled and window.scope == "all" and hover then
         local parent = hover:GetParent()
@@ -1484,6 +1580,8 @@ local function DrawResults(clip)
         row:Show()
     end
     Release(window.teams, draw)
+    local menu = window.teamMenu
+    if menu and (View.state.publishing or not TeamMenuMatchesRow(menu)) then CloseTeamMenu(window) end
 
     local gridTop = playerHeading + playerHeadingHeight
     local columns, cardWidth = layout.columns, layout.cardWidth
@@ -1904,6 +2002,134 @@ local function UpdatePublisher(window, state, mainWidth, height, gutter, head)
     publisher:SetShown(publishing)
 end
 
+do
+    local HIDDEN_LIST_WIDTH, HIDDEN_LIST_ROWS, HIDDEN_ROW_HEIGHT = 352, 6, 44
+    local HIDDEN_LIST_INSET, HIDDEN_LIST_TOP, HIDDEN_HEADER_HEIGHT = 16, 48, 34
+    local HIDDEN_ROW_INSET, HIDDEN_ACTION_WIDTH, HIDDEN_ACTION_HEIGHT = 12, 94, 26
+
+    local function DrawHiddenLeaderRows(clip)
+        local rowWidth = clip:GetWidth()
+        local actionX = rowWidth - HIDDEN_ROW_INSET - HIDDEN_ACTION_WIDTH
+        local textWidth = actionX - HIDDEN_ROW_INSET - 10
+        for index, row in ipairs(clip.rows) do
+            local entryIndex = clip.offset + index
+            local entry = clip.entries[entryIndex]
+            row.restore.finderID = entry and entry.name
+            if entry then
+                local hasClass = entry.class ~= nil
+                Place(row, clip, 0, (index - 1) * HIDDEN_ROW_HEIGHT, rowWidth, HIDDEN_ROW_HEIGHT)
+                Place(row.label, row, HIDDEN_ROW_INSET, hasClass and 4 or 0, textWidth, hasClass and 18 or HIDDEN_ROW_HEIGHT)
+                Place(row.classLabel, row, HIDDEN_ROW_INSET, 23, textWidth, 16)
+                Place(row.restore, row, actionX, (HIDDEN_ROW_HEIGHT - HIDDEN_ACTION_HEIGHT) / 2, HIDDEN_ACTION_WIDTH, HIDDEN_ACTION_HEIGHT)
+                ClassText(row.label, entry.name, entry.class)
+                if hasClass then SetText(row.classLabel, ClassName(entry.class), "muted") end
+                row.classLabel:SetShown(hasClass)
+                Paint(row.rule, "rule")
+                row.rule:SetShown(index < HIDDEN_LIST_ROWS and entryIndex < #clip.entries)
+                SetButton(row.restore, L("action.restore_hidden_leader"), true)
+                row:Show()
+            else
+                row:Hide()
+            end
+        end
+    end
+
+    local function UpdateHiddenList(panel, state, reset)
+        local clip = panel.list
+        if reset or panel.revision ~= state.hiddenLeaderRevision then
+            clip.entries = Finder:GetHiddenLeaders()
+            panel.revision = state.hiddenLeaderRevision
+        elseif panel.skin == View.skin then
+            return
+        end
+        panel.skin = View.skin
+        local count = #clip.entries
+        local scrolls = count > HIDDEN_LIST_ROWS
+        local height = max(1, min(count, HIDDEN_LIST_ROWS)) * HIDDEN_ROW_HEIGHT
+        local panelHeight = HIDDEN_LIST_TOP + height + 16
+        local inset, contentWidth = HIDDEN_LIST_INSET, HIDDEN_LIST_WIDTH - 2 * HIDDEN_LIST_INSET
+        panel:SetSize(HIDDEN_LIST_WIDTH, panelHeight)
+        GUI().WindowAppearance:Refresh(panel)
+        Paint(panel.blocker.scrim, "color.overlay.shadow")
+        local r, g, b = Color("panel")
+        panel.surface:SetColorTexture(r, g, b, 1)
+        Place(panel.surface, panel, 7, 7, HIDDEN_LIST_WIDTH - 14, panelHeight - 14)
+        DrawHeader(panel.header, HIDDEN_LIST_WIDTH - 16, HIDDEN_HEADER_HEIGHT, L("action.hidden_list"), L("action.close"))
+        Paint(panel.well, "content")
+        Place(panel.well, panel, inset, HIDDEN_LIST_TOP, contentWidth, height)
+        Place(clip, panel, inset, HIDDEN_LIST_TOP, contentWidth - (scrolls and 14 or 0), height)
+        Place(clip.scrollbar, panel, HIDDEN_LIST_WIDTH - inset - 9, HIDDEN_LIST_TOP + 2, 8, height - 4)
+        SetScroll(clip, count, HIDDEN_LIST_ROWS, reset)
+        SetText(panel.empty, L("action.hidden_list_empty"), "muted")
+        panel.empty:SetShown(count == 0)
+        DrawHiddenLeaderRows(clip)
+    end
+
+    local function BuildHiddenList(window)
+        local g = GUI()
+        local blocker = g:CreateFrame(window.root, { allPoints = true, mouse = true, mouseWheel = true })
+        blocker:SetFrameLevel(window.publisherSurface:GetFrameLevel() + 8)
+        blocker.scrim = Fill(blocker)
+        blocker:Hide()
+        local panel = g:CreateFrame(blocker, { mouse = true })
+        panel:Hide()
+        panel:SetPoint("CENTER", window.main, "CENTER")
+        panel:SetFrameLevel(blocker:GetFrameLevel() + 4)
+        panel.blocker = blocker
+        blocker:SetScript("OnMouseUp", function(_, button)
+            if button == "LeftButton" then panel:Hide() end
+        end)
+        g.WindowAppearance:Register(panel, {
+            themeProvider = function() return View.skin or "native" end,
+            blizzardWindow = "lfg", noTopBar = true, nativeBorderOverflow = true,
+        })
+        panel.surface = Texture(panel, "BACKGROUND")
+        panel.well = Texture(panel, "ARTWORK", -2)
+        panel.header = CreateHeader(panel, function() panel:Hide() end)
+        Place(panel.header, panel, 8, 8, HIDDEN_LIST_WIDTH - 16, HIDDEN_HEADER_HEIGHT)
+        local clip = CreateViewport(panel, 1, DrawHiddenLeaderRows)
+        panel.list = clip
+        clip.rows = {}
+        panel.empty = Label(panel, FONT_SIZE, "CENTER")
+        panel.empty:SetAllPoints(panel.well)
+        for index = 1, HIDDEN_LIST_ROWS do
+            local row = g:CreateFrame(clip)
+            row.rule = AddRule(row)
+            row.label = Label(row)
+            row.classLabel = Label(row, FONT_SIZE - 2)
+            row.restore = MakeButton(row, "quiet", function(owner) Finder:RestoreHiddenLeader(owner.finderID) end)
+            clip.rows[index] = row
+        end
+        panel:SetScript("OnHide", function()
+            blocker:Hide()
+            clip.entries = EMPTY
+            DrawHiddenLeaderRows(clip)
+        end)
+        window.hiddenList = panel
+        return panel
+    end
+
+    function View:ToggleHiddenList(window)
+        local panel = window.hiddenList
+        if panel and panel:IsShown() then panel:Hide(); return end
+        CloseDropdown(window)
+        if View.tooltipOwner then HideTooltip(View.tooltipOwner) end
+        window.query:ClearFocus()
+        window.activityQuery:ClearFocus()
+        panel = panel or BuildHiddenList(window)
+        UpdateHiddenList(panel, self.state, true)
+        panel.blocker:Show()
+        panel:Show()
+    end
+
+    function View:RefreshHiddenList(window, state)
+        local panel = window.hiddenList
+        if panel and panel:IsShown() then
+            if state.publishing then panel:Hide() else UpdateHiddenList(panel, state) end
+        end
+    end
+end
+
 local function Build()
     local g = GUI()
     local window = { teams = {}, players = {}, dungeons = {}, scopes = {}, stylesByID = {}, styleOptions = {}, revision = 0 }
@@ -1930,6 +2156,9 @@ local function Build()
     window.sideSurface = Texture(window.side, "BACKGROUND")
     window.header = CreateHeader(window.main, function() Finder:Close() end)
     window.dungeonOpener = MakeButton(window.header, "control", function() Finder:ShowDungeons() end)
+    if YUI.IsForever then
+        window.hiddenListButton = MakeButton(window.header, "control", function() View:ToggleHiddenList(window) end)
+    end
     local beta = g:CreateFrame(window.header)
     beta.fill = Fill(beta)
     beta.text = Label(beta, FONT_SIZE - 2, "CENTER")
@@ -2215,6 +2444,7 @@ local function Build()
     window.dungeonEmpty = Label(window.dungeonList, FONT_SIZE, "CENTER")
 
     root:SetScript("OnHide", function(frame)
+        if window.hiddenList then window.hiddenList:Hide() end
         if window.dragging then
             root:StopMovingOrSizing()
             window.dragging = nil
@@ -2396,7 +2626,8 @@ local function DrawPin(window, own, width, y)
         else UpdatePinPortrait(pin, own.class) end
     end
     GUI():SetBorderColor(pin, Color("border"))
-    SetText(pin.title, L("own.title") .. "  ·  " .. L(asTeam and "own.team" or "own.player"), "pinAccent")
+    local title = asTeam and L("own.team") or L("own.title") .. "  ·  " .. L("own.player")
+    SetText(pin.title, title, "pinAccent")
     local style = window.stylesByID[own.style]
     local meta = ActivityText(own)
     if style then meta = meta .. "  ·  " .. StyleOptionText(style) end
@@ -2539,12 +2770,36 @@ local function PaintSection(window, heading, scope, state, width, shown, empty)
     end
 end
 
+local function SetSearchSpin(icon, animate)
+    if animate then
+        -- GUI2 control motions are one-shot. Use a client-side loop for search feedback.
+        if not icon.spin then
+            icon.spin = icon:CreateAnimationGroup()
+            icon.spin:SetLooping("REPEAT")
+            local rotation = icon.spin:CreateAnimation("Rotation")
+            rotation:SetDegrees(-360)
+            rotation:SetDuration(.7)
+        end
+        if not icon.spin:IsPlaying() then icon.spin:Play() end
+    elseif icon.spin and icon.spin:IsPlaying() then
+        icon.spin:Stop()
+    end
+end
+
+local function SearchWaitText(state, seconds)
+    local key = state.reopenSearchQueued and "empty.search_reopen_seconds" or "empty.search_wait_seconds"
+    return Format(key, seconds)
+end
+
 local function DrawEmpty(window, status, scope, teams, players, width, height, filters, top, hasQuery)
     local empty = window.empty
     local show = #teams == 0 and #players == 0
     empty:SetShown(show)
     window.emptyScope = nil
-    if not show then return end
+    if not show then
+        SetSearchSpin(empty.icon, false)
+        return
+    end
     local ready = status == "ready"
     local other = ready and (scope == "team" and #(View.state.players or EMPTY) > 0 and "player"
         or scope == "player" and #(View.state.teams or EMPTY) > 0 and "team")
@@ -2561,8 +2816,10 @@ local function DrawEmpty(window, status, scope, teams, players, width, height, f
     Atlas(empty.icon, waiting and "uitools-icon-refresh" or "uitools-icon-search")
     empty.icon:SetVertexColor(Color("muted"))
     Place(empty.icon, empty, floor((cardWidth - 22) / 2), 12, 22, 22)
+    SetSearchSpin(empty.icon, status == "loading" and GUI():ShouldAnimateControl(empty))
     Place(empty.text, empty, 12, 37, cardWidth - 24, 36)
-    local message = status == "idle" and waiting and L("empty.search_wait")
+    local seconds = View.state.searchWaitSeconds
+    local message = status == "idle" and waiting and (seconds and SearchWaitText(View.state, seconds) or L("empty.search_wait"))
         or status == "failed" and View.state.statusText
         or status == "idle" and View.state.coverageMissing and L("empty.coverage")
         or L("empty." .. key)
@@ -2585,6 +2842,21 @@ local function DrawEmpty(window, status, scope, teams, players, width, height, f
     empty.clear:SetShown(showClear)
 end
 
+function View:UpdateSearchWait(seconds)
+    local state = self.state
+    if not state or state.publishing or not self:IsShown() then return end
+    local window = self.window
+    local message = SearchWaitText(state, seconds)
+    if state.searchStatus == "idle" and window.empty:IsVisible() then
+        SetText(window.empty.text, message)
+    end
+    local search = window.activitySearch
+    if search:IsVisible() and state.activitySearchState ~= "queued" then
+        search.finderTooltip = message
+        if self.tooltipOwner == search then ShowButtonTooltip(search) end
+    end
+end
+
 local function SameSelection(left, right)
     for id in pairs(left) do if not right[id] then return false end end
     for id in pairs(right) do if not left[id] then return false end end
@@ -2600,7 +2872,7 @@ local function WithdrawnRow(entry)
         art = entry.art, artFallback = entry.artFallback,
         name = entry.name, level = entry.level, style = entry.style, comment = entry.comment,
         lineup = entry.lineup, roles = entry.roles, roleCounts = entry.roleCounts, members = entry.members,
-        isFull = entry.isFull, hasFriend = entry.hasFriend, hasGuildMate = entry.hasGuildMate,
+        maxMembers = entry.maxMembers, isFull = entry.isFull, hasFriend = entry.hasFriend, hasGuildMate = entry.hasGuildMate,
     }
 end
 
@@ -2648,19 +2920,7 @@ local function PaintActivitySearchBadge(button, searchState)
     end
     badge:SetShown(searchState ~= nil)
     if searchState then badge:SetVertexColor(Color("gold")) end
-    if searchState == "searching" and GUI():ShouldAnimateControl(button) then
-        -- GUI2 control motions are one-shot. Reuse a client-side loop without a Lua frame callback.
-        if not badge.spin then
-            badge.spin = badge:CreateAnimationGroup()
-            badge.spin:SetLooping("REPEAT")
-            local rotation = badge.spin:CreateAnimation("Rotation")
-            rotation:SetDegrees(-360)
-            rotation:SetDuration(.7)
-        end
-        if not badge.spin:IsPlaying() then badge.spin:Play() end
-    elseif badge.spin and badge.spin:IsPlaying() then
-        badge.spin:Stop()
-    end
+    SetSearchSpin(badge, searchState == "searching" and GUI():ShouldAnimateControl(button))
 end
 
 local function DrawActivityRail(window, rail, recommended, width)
@@ -2732,7 +2992,15 @@ local function DrawActivityFilters(window, state, inset, y, width, maxHeight, re
     end
     MeasureRail(window, rail, activities)
     local recommended = rail.recommended
-    MeasureRail(window, recommended, state.recommendedActivities or activities)
+    local recommendations = state.recommendedActivities or activities
+    if recommended.source ~= recommendations or recommended.catalog ~= rail.items then
+        recommended.source, recommended.catalog = recommendations, rail.items
+        recommended.items, recommended.byID = {}, {}
+        for _, activity in ipairs(recommendations) do recommended.byID[activity.id] = true end
+        for _, item in ipairs(rail.items) do
+            if recommended.byID[item.id] then recommended.items[#recommended.items + 1] = item end
+        end
+    end
 
     local showPicker = #activities > 0 or (state.categoryID ~= nil and state.browseSupported ~= false)
     local hasSelection = next(draft) ~= nil
@@ -2760,10 +3028,15 @@ local function DrawActivityFilters(window, state, inset, y, width, maxHeight, re
         right = right - searchWidth
         Place(search, window.main, right, y, searchWidth, ACTIVITY_HEIGHT)
         local tooltip = searchState == "queued" and L("action.search_queued")
+            or state.searchWaitSeconds and SearchWaitText(state, state.searchWaitSeconds)
             or searchState == "manual" and L("action.search_apply")
             or searchState == "waiting" and L("action.wait_search")
             or searchState == "searching" and L("empty.loading") or nil
+        local tooltipChanged = search.finderTooltip ~= tooltip
         SetButton(search, label, searchEnabled, false, tooltip)
+        if tooltipChanged and View.tooltipOwner == search then
+            if tooltip then ShowButtonTooltip(search) else HideTooltip(search) end
+        end
         right = right - 8
     end
     search:SetShown(showSearch)
@@ -2832,6 +3105,33 @@ function View:CanDockDungeons()
     return UIParent:GetWidth() - 2 * WINDOW_MARGIN >= DUNGEON_DOCK_MIN_WIDTH
 end
 
+local function LayoutWindow(window, floatingDungeons, dockedDungeons)
+    local screenWidth, screenHeight = UIParent:GetWidth(), UIParent:GetHeight()
+    local minWidth = dockedDungeons and DUNGEON_DOCK_MIN_WIDTH or 802
+    local availableWidth, availableHeight = max(1, screenWidth - 2 * WINDOW_MARGIN), max(1, screenHeight - 2 * WINDOW_MARGIN)
+    local scale = min(1, availableWidth / minWidth, availableHeight / (460 + TOP_LINK_SPACE))
+    local total = floor(min(dockedDungeons and 1200 or 1040, max(minWidth, availableWidth / scale)))
+    local sideWidth = floatingDungeons and DUNGEON_PANE_MAX_WIDTH
+        or min(DUNGEON_PANE_MAX_WIDTH, max(DUNGEON_PANE_MIN_WIDTH, floor(total * .172)))
+    local mainWidth = total - (dockedDungeons and sideWidth + 8 or 0)
+    local height = floor(min(620, max(460, availableHeight / scale - TOP_LINK_SPACE)))
+    if window.layoutScale ~= scale or window.screenWidth ~= screenWidth or window.screenHeight ~= screenHeight
+        or window.layoutWidth ~= total or window.layoutHeight ~= height
+    then
+        if floatingDungeons or dockedDungeons then HideDungeonTooltip(window) end
+        window.layoutScale, window.screenWidth, window.screenHeight = scale, screenWidth, screenHeight
+        window.layoutWidth, window.layoutHeight = total, height
+        if window.root.SetScale then window.root:SetScale(scale) end
+        window.root:SetSize(total, height + TOP_LINK_SPACE)
+        if window.root.SetClampRectInsets then
+            local inset = WINDOW_MARGIN / scale
+            window.root:SetClampRectInsets(-inset, inset, inset, -inset)
+        end
+        if not window.dragging then ClampWindow(window) end
+    end
+    return mainWidth, height, sideWidth
+end
+
 local function Apply(window, state)
     local g = GUI()
     View:SetScrollOptions(state.displayOptions)
@@ -2851,29 +3151,7 @@ local function Apply(window, state)
     local showDungeons = state.showDungeons == true
     local floatingDungeons = showDungeons and state.dungeonsFloating == true
     local dockedDungeons = showDungeons and not floatingDungeons
-    local screenWidth, screenHeight = UIParent:GetWidth(), UIParent:GetHeight()
-    local minWidth = dockedDungeons and DUNGEON_DOCK_MIN_WIDTH or 802
-    local availableWidth, availableHeight = max(1, screenWidth - 2 * WINDOW_MARGIN), max(1, screenHeight - 2 * WINDOW_MARGIN)
-    local scale = min(1, availableWidth / minWidth, availableHeight / (460 + TOP_LINK_SPACE))
-    local total = floor(min(dockedDungeons and 1200 or 1040, max(minWidth, availableWidth / scale)))
-    local sideWidth = floatingDungeons and DUNGEON_PANE_MAX_WIDTH
-        or min(DUNGEON_PANE_MAX_WIDTH, max(DUNGEON_PANE_MIN_WIDTH, floor(total * .172)))
-    local mainWidth = total - (dockedDungeons and sideWidth + 8 or 0)
-    local height = floor(min(620, max(460, availableHeight / scale - TOP_LINK_SPACE)))
-    if window.layoutScale ~= scale or window.screenWidth ~= screenWidth or window.screenHeight ~= screenHeight
-        or window.layoutWidth ~= total or window.layoutHeight ~= height
-    then
-        if showDungeons then HideDungeonTooltip(window) end
-        window.layoutScale, window.screenWidth, window.screenHeight = scale, screenWidth, screenHeight
-        window.layoutWidth, window.layoutHeight = total, height
-        if window.root.SetScale then window.root:SetScale(scale) end
-        window.root:SetSize(total, height + TOP_LINK_SPACE)
-        if window.root.SetClampRectInsets then
-            local inset = WINDOW_MARGIN / scale
-            window.root:SetClampRectInsets(-inset, inset, inset, -inset)
-        end
-        if not window.dragging then ClampWindow(window) end
-    end
+    local mainWidth, height, sideWidth = LayoutWindow(window, floatingDungeons, dockedDungeons)
     local gutter = View.native and 9 or 8
     local head = 28
     window.gutter = gutter
@@ -2888,6 +3166,15 @@ local function Apply(window, state)
     Place(beta, window.header, betaX, floor((head - 18) / 2), betaWidth, 18)
     Paint(beta.fill, "selected")
     g:SetBorderColor(beta, Color("border"))
+    local rightTitleInset = bodyWidth - betaX + 8
+    if window.hiddenListButton then
+        local label = L("action.hidden_list")
+        local width = ActivityControlWidth(window, label, 0, 16)
+        local x = betaX - width - 8
+        Place(window.hiddenListButton, window.header, x, floor((head - 22) / 2), width, 22)
+        SetButton(window.hiddenListButton, label, not state.publishing)
+        rightTitleInset = bodyWidth - x + 8
+    end
     local brand = YUI.F and YUI.F.BrandText or "YUI"
     local dungeonTitle = L("dungeons.title")
     local showOpener = state.canShowDungeons == true and not showDungeons
@@ -2899,7 +3186,7 @@ local function Apply(window, state)
         titleInset = 4 + width + 8
     end
     window.dungeonOpener:SetShown(showOpener)
-    DrawHeader(window.header, bodyWidth, head, brand .. " " .. L("title"), L("action.close"), bodyWidth - betaX + 8, titleInset)
+    DrawHeader(window.header, bodyWidth, head, brand .. " " .. L("title"), L("action.close"), rightTitleInset, titleInset)
     Place(window.settings, window.header, settingsX, floor((head - 22) / 2), 22, 22)
 
     local resetCategory = window.categoryID ~= state.categoryID
@@ -3041,7 +3328,7 @@ local function Apply(window, state)
             or hold.style ~= state.style or hold.query ~= state.query or not SameSelection(hold.selection, selected)
             or hold.resultFilters ~= state.resultFilters or hold.playerSort ~= state.playerSort
             or hold.width ~= width or hold.top ~= rowY or hold.extent ~= extent
-            or hold.withdrawnIDs ~= state.withdrawnIDs
+            or hold.withdrawnIDs ~= state.withdrawnIDs or hold.hiddenLeaderRevision ~= state.hiddenLeaderRevision
         then
             window.resultHold = nil
         else
@@ -3125,10 +3412,15 @@ local function Apply(window, state)
     window.side:SetShown(showDungeons)
     if showDungeons then
         local cards = state.dungeons or EMPTY
+        local minimumSideHeight = 0
+        if View.native then
+            window.nativeSideMinHeight = window.nativeSideMinHeight or NativeDungeonPaneMinHeight()
+            minimumSideHeight = window.nativeSideMinHeight
+        end
         local sideX = floatingDungeons and (mainWidth - gutter - sideWidth) or mainWidth + 8
-        local sideY = floatingDungeons and resultsTop or 0
+        local sideY = floatingDungeons and min(resultsTop, max(0, height - gutter - minimumSideHeight)) or 0
         local availableSideHeight = floatingDungeons and height - sideY - gutter or height
-        local sideHeight = min(availableSideHeight, head + 16 + max(42, #cards * DUNGEON_HEIGHT - GAP))
+        local sideHeight = min(availableSideHeight, max(minimumSideHeight, head + 16 + max(42, #cards * DUNGEON_HEIGHT - GAP)))
         local sideExtent = sideHeight - head - 16
         local cardWidth = sideWidth - 2 * (gutter + 6)
         local side = window.side
@@ -3155,7 +3447,8 @@ local function Apply(window, state)
         window.dungeonAllLevels = state.showAll
         Reserve(window.dungeons, min(#cards, ceil(sideExtent / DUNGEON_HEIGHT) + 1), window.dungeonList, MakeDungeon)
         DrawDungeons(window.dungeonList)
-        Place(window.dungeonEmpty, window.dungeonList, 0, 3, cardWidth, 30)
+        local emptyY = View.native and floor((sideExtent - 30) / 2) or 3
+        Place(window.dungeonEmpty, window.dungeonList, 0, emptyY, cardWidth, 30)
         SetText(window.dungeonEmpty, L("dungeons.empty"), "muted")
         window.dungeonEmpty:SetShown(#cards == 0)
     elseif window.dungeonList.layout then
@@ -3215,12 +3508,13 @@ function View:Hide()
     local rail = window.activities
     rail.source, rail.items, rail.byID, rail.selected = nil, nil, nil, nil
     rail.paintedItems, rail.paintedRecommended = nil, nil
-    rail.recommended.source, rail.recommended.items, rail.recommended.byID = nil, nil, nil
+    rail.recommended.source, rail.recommended.catalog, rail.recommended.items, rail.recommended.byID = nil, nil, nil, nil
     window.activitiesExpanded = nil
     window.activityPickerStart = nil
     window.activityQuery:SetValue("", true)
     window.activityOverflow:Hide()
     PaintActivitySearchBadge(window.activitySearch, nil)
+    SetSearchSpin(window.empty.icon, false)
     HideActivityGrid(window.activityGrid)
     window.styleSource, window.stylesByID, window.styleOptions = nil, {}, {}
     Release(window.teams)
@@ -3271,5 +3565,6 @@ function View:Render(state)
     local window = self.window
     window.applying = true
     Apply(window, state)
+    self:RefreshHiddenList(window, state)
     window.applying = nil
 end

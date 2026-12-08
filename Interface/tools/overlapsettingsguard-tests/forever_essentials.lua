@@ -11,6 +11,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf)
     { id = "euife.gatherskill", key = "GatherSkill", api = "_GatherSkill" },
     { id = "euife.skinningskill", key = "GatherSkinning", api = "_GatherSkill", field = "skinning" },
     { id = "euife.ingamenav", key = "InGameNavigation", api = "_InGameNavigation" },
+    -- 10.0.9: Quest Item Sparkles holds the same loot-effect CVar YUI already owns.
+    { id = "euife.lootsparkles", key = "LootSparkles", api = "_LootSparkles" },
   }
 
   local function Field(f) return f.field or "enabled" end
@@ -68,6 +70,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf)
     eq(ids["euife.gatherskill"].when[2], "GatherLite")
     eq(ids["euife.skinningskill"].when[2], "GearInsight_Forever")
     eq(ids["euife.ingamenav"].when[2], "WaypointUI")
+    eq(ids["euife.lootsparkles"].when[2], "YUI")
     eq(#w.ns.ValidatePolicy(w.ns.policy, w.ns.adapters), 0, "policy validates")
   end)
 
@@ -138,6 +141,28 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf)
     ok(fe:find("EllesmereUI._InGameNavigation = {", 1, true), "Forever Essentials publishes the feature API")
     ok(ReadFile(addons .. "EllesmereUIForeverEssentials/EllesmereUIForeverEssentials_Camelot.toc")
       :find("EllesmereUIForeverEssentials_InGameNavigation.lua", 1, true), "the Forever TOC loads it")
+  end)
+
+  -- 10.0.9: switching Quest Item Sparkles off puts back the value it found, which can undo YUI's hold.
+  test("YUI and Forever Essentials Quest Item Sparkles hold the same loot-effect CVar", function()
+    local function ReadFile(path)
+      local file = assert(io.open(path, "rb"))
+      local text = file:read("*a")
+      file:close()
+      return text
+    end
+    local addons = ADDON_ROOT .. "../"
+    local yui = ReadFile(addons .. "YUI/Components/NativeInterface/QuestLootSparkles_Forever.lua")
+    ok(yui:find('local SPARKLE_CVAR = "outlineModeShowLootEffectWhenDisabled"', 1, true), "YUI holds the CVar")
+    ok(ReadFile(addons .. "YUI/Core/Defaults_Forever.lua"):find("questLootSparkles = true", 1, true), "YUI's sparkles are on by default")
+    local fe = ReadFile(addons .. "EllesmereUIForeverEssentials/EllesmereUIForeverEssentials_LootSparkles.lua")
+    ok(fe:find('local CVAR, OWNER = "outlineModeShowLootEffectWhenDisabled", "EllesmereUIForeverEssentials"', 1, true),
+      "Forever Essentials holds the same CVar")
+    ok(fe:find('module.Feature("lootSparkles", { enabled = false })', 1, true), "Forever Essentials is off by default")
+    ok(fe:find("EllesmereUI.ReleaseCVar(CVAR, was, OWNER)", 1, true), "switching it off restores the earlier value")
+    ok(fe:find("EllesmereUI._LootSparkles = {", 1, true), "Forever Essentials publishes the feature API")
+    ok(ReadFile(addons .. "EllesmereUIForeverEssentials/EllesmereUIForeverEssentials_Camelot.toc")
+      :find("EllesmereUIForeverEssentials_LootSparkles.lua", 1, true), "the Forever TOC loads it")
   end)
 
   test("Forever Essentials Skinning is switched off without touching Gathering Skill", function()

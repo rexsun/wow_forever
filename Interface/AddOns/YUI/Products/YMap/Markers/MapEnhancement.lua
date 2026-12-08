@@ -476,8 +476,11 @@ local function GetPlayerClassToken()
     return nil
 end
 
-local function IsAllowedForClass(entry, playerClass)
-    return not entry.class or entry.class == playerClass
+local function IsAllowedForCharacter(entry, playerClass)
+    if entry.class and entry.class ~= playerClass then return false end
+    if not entry.race then return true end
+    local racial = YUI.API and YUI.API.Racial
+    return racial and racial.GetPlayerRaceToken and racial.GetPlayerRaceToken() == entry.race
 end
 
 -- 只在地图/专业刷新时生成个性化文字，缩放时直接复用。
@@ -683,26 +686,29 @@ local function CollectMapPoints(mapID, config, playerClass, measure, region, hos
     local points = data:GetMapPoints(mapID, config.showOpposingFactionNPCs == true)
     if not points then return end
     local visible = {}
-    local taxi = {}
-    if C_TaxiMap and C_TaxiMap.GetTaxiNodesForMap then
-        local ok, nodes = pcall(C_TaxiMap.GetTaxiNodesForMap, mapID)
-        if ok and type(nodes) == "table" then
-            for _, node in ipairs(nodes) do taxi[node.nodeID] = node end
-        end
-    end
+    local taxi
     for _, source in ipairs(points) do
-        if data:IsValidPoint(source) and IsAllowedForClass(source, playerClass)
+        if data:IsValidPoint(source) and IsAllowedForCharacter(source, playerClass)
             and IsAllowedForProfession(source, config) and config.serviceFilters[source.typeID] ~= false then
             local point = source
             point.mapID = mapID
             if PreparePointLabel(point, playerClass) then
-                point.displayMode = not YUI.IsRetail and point.taxiNodeID and "icon" or config.displayMode
+                point.displayMode = not YUI.IsRetail and (point.taxiNodeID or point.iconOnly) and "icon" or config.displayMode
                 point.displayLabel = point.resolvedLabel or T(point.labelKey)
                 if data:IsOpposingFaction(point.faction) then
                     point.opposingFactionLabel = T("faction." .. point.faction)
                     point.displayLabel = point.displayLabel .. " · " .. point.opposingFactionLabel
                 end
                 if point.taxiNodeID then
+                    if not taxi then
+                        taxi = {}
+                        if C_TaxiMap and C_TaxiMap.GetTaxiNodesForMap then
+                            local ok, nodes = pcall(C_TaxiMap.GetTaxiNodesForMap, mapID)
+                            if ok and type(nodes) == "table" then
+                                for _, node in ipairs(nodes) do taxi[node.nodeID] = node end
+                            end
+                        end
+                    end
                     local node = taxi[point.taxiNodeID]
                     point.flightState = MapEnhancement:GetFlightState(point.taxiNodeID,node)
                     point.atlas = not point.opposingFactionLabel and node and node.atlasName or "TaxiNode_Neutral"
@@ -936,7 +942,7 @@ function MapEnhancement:ShowMarkerMenu(anchor, choices)
         end
         categories:CreateDivider()
         categories:CreateTitle(T("menu.services"))
-        for _, typeID in ipairs({"service.bank","service.auction","service.inn","travel.flight"}) do
+        for _, typeID in ipairs({"service.bank","service.auction","service.inn","travel.flight","travel.crossing"}) do
             local definition = self.Data.types[typeID]
             if definition then
                 categories:CreateCheckbox(MenuIcon(definition.atlas,T(definition.labelKey)),

@@ -977,20 +977,23 @@ function LY.AddAcceptRule(fn) LY.acceptRules[#LY.acceptRules + 1] = fn end
 -- 规则可多返回一个 kind：「officer」= 会长 / 官员 / 集合发起人那条，受 autoAccept 管 —— 开关还是 nil（没问过）时不算数，
 --   记成第三个返回值 ask（OnInvite 拿去弹「问一次」），接着看别的规则（自己求的换层帮手那条不受影响）
 --   11-19「no」= 一票否决（LayerHop 换好层后这轮求助的帮手晚到的邀请：不自动接、会长官员那条也不算）
+--   12-08 用户「位面切换都要弹确认接受进组」「默认弹，可以自动接收设置」：「hop」= 自己求的换层帮手那条，受 hopAccept 管（nil / false = 不自动接，
+--   暴雪邀请框留着让玩家自己点「接受」，记成第四个返回值 hold）
 function LY.AcceptReason(inviter)
     local s = short(inviter)
     if not s or secret(s) then return nil end
-    local ask
+    local ask, hold
     for _, fn in ipairs(LY.acceptRules) do
         local ok, why, kind = pcall(fn, s)
         if ok and why then
             if kind == "no" then return nil
             elseif kind == "officer" and LY.DB().autoAccept == nil then ask = ask or why
+            elseif kind == "hop" and LY.DB().hopAccept ~= true then hold = hold or why
             elseif kind then return why, kind
             else return why end
         end
     end
-    if ask then return nil, nil, ask end
+    if ask or hold then return nil, nil, ask, hold end
     return nil
 end
 -- 11-10 用户「有人点了换位面，然后是她组我……她的位面没动」：换层收发全记一笔（存档留 40 条），/gi layer log 弹框复制，下次出事看得到谁邀请了谁
@@ -1132,8 +1135,8 @@ end)
 LY._tentEv = tentEv   -- 测试用
 function LY.OnInvite(inviter)
     LY.noWhy = nil
-    local why, kind, ask = LY.AcceptReason(inviter)
-    LY.Log("收到邀请 from=" .. tostring(short(inviter)) .. " 自动接受=" .. tostring(why or (ask and "先问一次") or "否") .. (not why and LY.noWhy and (" " .. LY.noWhy) or ""))
+    local why, kind, ask, hold = LY.AcceptReason(inviter)
+    LY.Log("收到邀请 from=" .. tostring(short(inviter)) .. " 自动接受=" .. tostring(why or (ask and "先问一次") or (hold and "等玩家点接受") or "否") .. (not why and LY.noWhy and (" " .. LY.noWhy) or ""))
     if not why then
         -- 11-22 用户「老是过30秒没人组」：日志里邀请 18 秒就到了、只是没自动接 → 记下来，他的认领 / 心跳到了再判（LY.Recheck），换层这轮里提示玩家点接受
         LY.missInv = { who = inviter, t = now() }
@@ -1147,8 +1150,8 @@ function LY.OnInvite(inviter)
     local ok = pcall(AcceptGroup)
     if ok and StaticPopup_Hide then pcall(StaticPopup_Hide, "PARTY_INVITE") end
     LY.lastAccept = { who = short(inviter), why = why, ok = ok, t = now() }
-    -- 11-13「哪里关」：会长 / 官员这条（受 autoAccept 管）行末带「（右侧『位面』页签可关）」；自己发起的换层帮手那条不受开关管，不带
-    if ok then ns.Print(L("已自动接受 ", "Auto-accepted invite from ") .. tostring(short(inviter)) .. L("（" .. why .. "）", " (" .. why .. ")") .. (kind == "officer" and LY.OffHint() or "")) end
+    -- 11-13「哪里关」：会长 / 官员这条（受 autoAccept 管）行末带「（右侧『位面』页签可关）」；12-08 换层帮手那条受 hopAccept 管，也带
+    if ok then ns.Print(L("已自动接受 ", "Auto-accepted invite from ") .. tostring(short(inviter)) .. L("（" .. why .. "）", " (" .. why .. ")") .. ((kind == "officer" or kind == "hop") and LY.OffHint() or "")) end
     return ok
 end
 

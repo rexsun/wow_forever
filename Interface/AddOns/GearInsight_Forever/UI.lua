@@ -1364,6 +1364,13 @@ function GearInsightForever_OnAddonCompartmentEnter(_, frame)
 end
 function GearInsightForever_OnAddonCompartmentLeave() GameTooltip:Hide() end
 
+-- 12-08 群友「无限副本手册等插件可以设置快捷键一键开启，你这个插件也弄个」：游戏「按键设置 → 插件」里出 GearInsight 一组（Bindings.xml 直接调 GearInsightForever.ToggleMain / OpenPage / OpenGroupDrawer，不另起函数省内核）
+BINDING_HEADER_GEARINSIGHTFOREVER = "GearInsight 无限版"
+BINDING_NAME_GEARINSIGHTFOREVER_MAIN = "打开 / 关闭主面板"
+BINDING_NAME_GEARINSIGHTFOREVER_PLAN = "升级规划"
+BINDING_NAME_GEARINSIGHTFOREVER_GROUP = "组队"
+BINDING_NAME_GEARINSIGHTFOREVER_LAYER = "位面"
+
 -- /gi 小地图（/gi minimap）：显示 / 隐藏小地图按钮
 ns.ExtraSlash = ns.ExtraSlash or {}
 ns.ExtraSlash["小地图"] = function()

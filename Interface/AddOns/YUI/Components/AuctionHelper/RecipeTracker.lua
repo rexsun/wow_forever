@@ -1,13 +1,22 @@
 local _, ns = ...
 ns = _G.YUI or ns
-if ns.IsForever or not ns.IsRetail then return end
+if not (ns.IsRetail or ns.IsForever) then return end
 
+local supportsReagentQuality = ns.IsRetail and not ns.IsForever
 local GUI2 = ns.GUI2
 local L = ns.Locale:Get("AuctionHelper")
 local Tracker = {}
 ns.AuctionHelperRecipeTracker = Tracker
 local UNKNOWN_ICON = 134400
 local CONTENT_TOP = 6
+
+function Tracker:IsAvailable()
+    local tradeSkill = C_TradeSkillUI
+    local professions = ProfessionsUtil
+    return tradeSkill and tradeSkill.GetRecipesTracked and tradeSkill.GetRecipeSchematic and tradeSkill.SetRecipeTracked
+        and professions and professions.IsReagentSlotRequired and professions.IsReagentSlotModifyingRequired
+        and type(professions.AccumulateReagentsInPossession) == "function"
+end
 
 local function CompactQuantity(value, decimals)
     local divisor, suffix = 1, ""
@@ -76,7 +85,7 @@ function Tracker:ShowRecipeTooltip(owner, recipe)
     if recipe.itemID and C_Item.GetItemInfo(recipe.itemID) then
         GameTooltip:SetItemByID(recipe.itemID)
     else
-        local link = not recipe.itemID and C_TradeSkillUI.GetRecipeLink(recipe.id)
+        local link = not recipe.itemID and C_TradeSkillUI.GetRecipeLink and C_TradeSkillUI.GetRecipeLink(recipe.id)
         if link then GameTooltip:SetHyperlink(link) else GameTooltip:SetText(recipe.name) end
     end
     GameTooltip:Show()
@@ -216,7 +225,7 @@ function Tracker:GetMaterial(slot)
                 if not C_Item.GetItemInfo(reagent.itemID) then
                     data.ready = false
                     self:RequestItem(reagent.itemID)
-                elseif C_TradeSkillUI.GetItemReagentQualityInfo then
+                elseif supportsReagentQuality and C_TradeSkillUI.GetItemReagentQualityInfo then
                     local ok, info = pcall(C_TradeSkillUI.GetItemReagentQualityInfo, reagent.itemID)
                     if ok then quality = info and info.quality or 0 else data.ready = false end
                 end
@@ -313,7 +322,7 @@ function Tracker:AppendMaterialTooltip(slot)
         GameTooltip:AddLine(L["tracker.quantity"]:format(tostring(owned) .. "/" .. required), 1, 1, 1)
     end
     if not data.ready then
-        GameTooltip:AddLine(L["tracker.quality_loading"], 1, 1, 1)
+        GameTooltip:AddLine(L[self.highestToggle and "tracker.quality_loading" or "tracker.loading"], 1, 1, 1)
         return
     end
     if data.pending > 0 then
@@ -409,28 +418,20 @@ function Tracker:InstallPurchaseHooks()
         end)
         if dialog.Cancel then hooksecurefunc(dialog, "Cancel", function() self.purchaseAttempt = nil end) end
     end
-    local bar = house.SearchBar
-    if bar and bar.SearchButton then
-        bar.SearchButton:HookScript("OnClick", function() if not self.searching then self:ClearSearch() end end)
-    end
-    if bar and bar.SearchBox then
-        bar.SearchBox:HookScript("OnTextChanged", function(_, userInput)
-            if userInput and not self.searching then self:ClearSearch() end
-        end)
-    end
 end
 
 function Tracker:Create(config)
-    if not C_TradeSkillUI or not C_TradeSkillUI.GetRecipesTracked or not ProfessionsUtil then return end
+    if not self:IsAvailable() then return end
     local self = setmetatable({
         config = config, recipes = {}, blocks = {}, awaiting = {},
         structureDirty = true, dirty = true, active = false, dismissed = false,
         mode = "individual", excluded = {}, totalsDirty = true, totalSlots = {},
         materials = setmetatable({}, { __mode = "k" }), purchased = {},
-        highestOnly = config.getHighestOnly and config.getHighestOnly() == true or false,
+        highestOnly = false,
     }, { __index = Tracker })
     local helper, settings = config.helper, config.settings
     local appearance = ns.AuctionHelperAppearance
+    local hasReagentQuality = supportsReagentQuality and type(C_TradeSkillUI.GetItemReagentQualityInfo) == "function"
     local panel = GUI2:CreateFrame(helper)
     panel:Hide()
     panel:SetWidth(260)
@@ -491,11 +492,15 @@ function Tracker:Create(config)
     self.toggle:SetPoint("RIGHT", config.settingsButton, "LEFT", -4, 0)
     local toggleIcon = GUI2:CreateTexture(self.toggle, { layer = "ARTWORK" })
     toggleIcon:SetAllPoints()
-    toggleIcon:SetAtlas("poi-workorders")
+    if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo("poi-workorders") then
+        toggleIcon:SetAtlas("poi-workorders")
+    else
+        toggleIcon:SetTexture("Interface\\Icons\\INV_Scroll_04")
+    end
     self.toggle:Hide()
 
     local scroll = GUI2:CreateScrollFrame(panel, { child = false })
-    scroll:SetPoint("TOPLEFT", 18, -88)
+    scroll:SetPoint("TOPLEFT", 18, hasReagentQuality and -88 or -62)
     scroll:SetPoint("BOTTOMRIGHT", -32, 8)
     local content = GUI2:CreateFrame(scroll)
     content:SetSize(210, 1)
@@ -519,18 +524,20 @@ function Tracker:Create(config)
     for _, button in ipairs(self.tabs.buttons) do appearance:ApplyFont(button.text, tabContext) end
     self.tabs:Relayout()
 
-    self.highestToggle = GUI2.Form:CreateCheckbox(panel, {
-        autoWidth = true, height = 22, text = L["tracker.highest_only"], checked = self.highestOnly,
-        onChange = function(_, checked) self:SetHighestOnly(checked) end,
-    })
-    self.highestToggle:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -32, -61)
-    self.highestToggle:HookScript("OnEnter", function()
-        GameTooltip:SetOwner(self.highestToggle, "ANCHOR_TOP")
-        GameTooltip:SetText(L["tracker.highest_only"])
-        GameTooltip:AddLine(L["tracker.highest_only_hint"], 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
-    self.highestToggle:HookScript("OnLeave", ns.HideGameTooltip)
+    if hasReagentQuality then
+        self.highestToggle = GUI2.Form:CreateCheckbox(panel, {
+            autoWidth = true, height = 22, text = L["tracker.highest_only"],
+            onChange = function(_, checked) self:SetHighestOnly(checked) end,
+        })
+        self.highestToggle:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -32, -61)
+        self.highestToggle:HookScript("OnEnter", function()
+            GameTooltip:SetOwner(self.highestToggle, "ANCHOR_TOP")
+            GameTooltip:SetText(L["tracker.highest_only"])
+            GameTooltip:AddLine(L["tracker.highest_only_hint"], 1, 1, 1, true)
+            GameTooltip:Show()
+        end)
+        self.highestToggle:HookScript("OnLeave", ns.HideGameTooltip)
+    end
 
     function self:NewBlock()
         local block = GUI2:CreateFrame(content)
@@ -614,7 +621,7 @@ function Tracker:Create(config)
             self.structureDirty = false
         end
         self:SyncVisibility()
-        self:TryFillPurchase()
+        if self.pendingPurchase then self:TryFillPurchase() end
     end
     self.onEvent = function(event, itemID, success)
         if event == "ITEM_DATA_LOAD_RESULT" then
@@ -668,12 +675,20 @@ function Tracker:Create(config)
         self:Start()
         self:SyncVisibility()
     end)
+    local bar = config.auctionHouse.SearchBar
+    if bar and bar.SearchButton then
+        bar.SearchButton:HookScript("OnClick", function() if not self.searching then self:ClearSearch() end end)
+    end
+    if bar and bar.SearchBox then
+        bar.SearchBox:HookScript("OnTextChanged", function(_, userInput)
+            if userInput and not self.searching then self:ClearSearch() end
+        end)
+    end
+    self:InstallPurchaseHooks()
     config.auctionHouse:HookScript("OnHide", function()
         wipe(self.purchased)
-        self.purchaseAttempt = nil
+        self:Stop()
     end)
-    self:InstallPurchaseHooks()
-    config.auctionHouse:HookScript("OnHide", function() self:Stop() end)
     self:Start()
     return self
 end
@@ -689,8 +704,10 @@ end
 function Tracker:Start()
     if self.active or not self.config.isEnabled() or not self.config.helper:IsVisible() then return end
     self.active = true
-    if self.config.getHighestOnly then self.highestOnly = self.config.getHighestOnly() == true end
-    self.highestToggle:SetChecked(self.highestOnly, true)
+    if self.highestToggle then
+        self.highestOnly = self.config.getHighestOnly and self.config.getHighestOnly() == true or false
+        self.highestToggle:SetChecked(self.highestOnly, true)
+    end
     self.structureDirty, self.dirty = true, true
     ns.Event:On("TRACKED_RECIPE_UPDATE", self.onEvent, self)
     ns.Event:On("TRADE_SKILL_LIST_UPDATE", self.onEvent, self)
@@ -775,7 +792,7 @@ function Tracker:Search(itemID, loaded, slot)
         end
         return
     end
-    if slot and self:GetMissing(slot) ~= nil then
+    if data and self:GetMissing(slot) ~= nil then
         local group = self.highestOnly and data.maxQuality > 0 and data.byQuality[data.maxQuality]
         self.pendingPurchase = { slot = slot, itemIDs = group and group.itemIDs or data.itemIDs, fillPending = true }
     end

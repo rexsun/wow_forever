@@ -72,6 +72,7 @@ local ATLAS_VISUAL_SCALE = {
     Banker=1.19, Auctioneer=1.18, Innkeeper=1.30,
     ["Vehicle-SilvershardMines-MineCartBlue"]=1.38,
     FlightMasterFerry=1.22, ["Fishing-Hole"]=1.36,
+    Garr_LevelUpgradeArrow=1.6,
 }
 local function IconVisualScale(member)
     if member.taxiNodeID or member.typeID == "travel.flight" then return 1.2 end
@@ -97,9 +98,9 @@ function MapEnhancement:GroupVisibleIcons(points,width,height,pairSpacing)
     local limit = self:GetConfig().iconSize/2
     for _,point in ipairs(points) do
         local target,cx,cy
-        if not point.taxiNodeID then
+        if not point.taxiNodeID and not point.noCluster then
             for _,group in ipairs(groups) do
-                if not group.taxiNodeID and CanGroupFactions(point, group.members[1]) then
+                if not group.taxiNodeID and not group.noCluster and CanGroupFactions(point, group.members[1]) then
                     local n = #group.members
                     local x,y = (group.x*n+point.x)/(n+1),(group.y*n+point.y)/(n+1)
                     local memberLimit=limit
@@ -269,7 +270,7 @@ local function ResolveDisplayLabel(entry)
     end
     local labels = {}
     for _, member in ipairs(entry.members or {entry}) do
-        if (not YUI.IsRetail and member.taxiNodeID) or config.displayMode == "icon" then
+        if (not YUI.IsRetail and (member.taxiNodeID or member.iconOnly)) or config.displayMode == "icon" then
             labels[#labels+1] = ""
         else
             local label = MemberLabel(member)
@@ -361,7 +362,7 @@ function PinMixin:UpdateIcons()
     if not entry then return end
     self.Label:Show()
     local members = entry.members or {entry}
-    local icons = not YUI.IsRetail and (config.displayMode == "icon" or members[1].taxiNodeID)
+    local icons = not YUI.IsRetail and (config.displayMode == "icon" or members[1].taxiNodeID or members[1].iconOnly)
     self.icons = self.icons or {}
     self.iconBorders = self.iconBorders or {}
     local count = icons and (entry.hub and 1 or #members) or 0
@@ -392,6 +393,10 @@ function PinMixin:UpdateIcons()
             self.icons[index] = slot.icon
         end
         local texture = slot.icon
+        if slot.markerIconRotated and not member.iconRotation then
+            texture:SetRotation(0)
+            slot.markerIconRotated = nil
+        end
         local rounded = member.category == "profession" and not member.atlas
         slot:SetIconAppearance({size=size,shape=rounded and "circle" or "square",border="none",zoom=rounded and 0.08 or 0})
         YUI.GUI:SetIconCircleBackdrop(slot, size, rounded)
@@ -410,6 +415,10 @@ function PinMixin:UpdateIcons()
             YUI.GUI:SetIconTexture(texture,member.icon)
             texture:SetTexCoord(0.08,0.92,0.08,0.92)
         end
+        if member.iconRotation then
+            texture:SetRotation(member.iconRotation)
+            slot.markerIconRotated = true
+        end
         texture:ClearAllPoints()
         texture:SetPoint("CENTER",slot,"CENTER",0,0)
         local visualSize = size*IconVisualScale(member)
@@ -423,7 +432,10 @@ function PinMixin:UpdateIcons()
     if icons then
         if entry.hub then self.Label:SetPoint("LEFT",self,"CENTER",size/2+3,0)
         else self.Label:SetPoint("CENTER") end
-        if entry.tightPair then
+        if members[1].typeID == "travel.crossing" then
+            local arrowSize = IconDiameter(members[1], size)
+            self:SetSize(arrowSize, arrowSize)
+        elseif entry.tightPair then
             self:SetSize(size+2,size+2)
         else
             self:SetSize(size+math.abs(dx)+8+(entry.hub and self.Label:GetStringWidth()+3 or 0),
@@ -504,7 +516,19 @@ end
 
 local function TooltipMemberLabel(member)
     local label = T(member.tooltipTitleKey or member.labelKey)
-    if member.typeID == "service.guild" then label = T("tooltip.guild_registrar")
+    if member.destinationMapIDs and not member.tooltipTitleKey then
+        local getMapInfo = C_Map and C_Map.GetMapInfo
+        if getMapInfo then
+            local names = {}
+            for _, mapID in ipairs(member.destinationMapIDs) do
+                local info = getMapInfo(mapID)
+                if info and info.name and info.name ~= "" then names[#names + 1] = info.name end
+            end
+            if #names > 0 then
+                label = string.format(T("travel.crossing.destination", "To %s"), table.concat(names, " / "))
+            end
+        end
+    elseif member.typeID == "service.guild" then label = T("tooltip.guild_registrar")
     elseif member.typeID == "equipment.weapon_trainer" then label = T("tooltip.weapon_trainer")
     elseif member.trainerClasses or member.category == "profession" then
         label = string.format(T("tooltip.trainer_format", "%s Trainer"), label)
@@ -523,7 +547,8 @@ local function TooltipMemberLabel(member)
         end
     end
     local icon = member.atlas and "atlas:"..member.atlas or member.icon
-    return YUI.GUI.Tooltip:IconText(label,icon)
+    local iconSize = member.typeID == "travel.crossing" and 20 or nil
+    return YUI.GUI.Tooltip:IconText(label,icon,iconSize)
 end
 
 local function ReadProfessionRanks(members)
@@ -778,10 +803,10 @@ function MapEnhancement:ClusterPoints(points, width, height, previous)
         local candidates = {}
         for i = 1, #points - 1 do
             local a = points[i]
-            if not a.taxiNodeID and not paired[a.id] then
+            if not a.taxiNodeID and not a.noCluster and not paired[a.id] then
                 for j = i + 1, #points do
                     local b = points[j]
-                    if not b.taxiNodeID and not paired[b.id] and CanGroupFactions(a,b)
+                    if not b.taxiNodeID and not b.noCluster and not paired[b.id] and CanGroupFactions(a,b)
                         and (a.category ~= "profession" or b.category ~= "profession") then
                         local dx,dy = math.abs(a.x-b.x)*width,math.abs(a.y-b.y)*height
                         local slack = previous and previous[a.id] and previous[a.id] == previous[b.id] and 1.15 or 1
@@ -811,7 +836,7 @@ function MapEnhancement:ClusterPoints(points, width, height, previous)
     for _, point in ipairs(points) do
         if not paired[point.id] then
             local target
-            local noCluster = independent and independent[point.id]
+            local noCluster = point.noCluster or (independent and independent[point.id])
             if not point.taxiNodeID and not noCluster then
                 for _, group in ipairs(groups) do
                     local members = group.members

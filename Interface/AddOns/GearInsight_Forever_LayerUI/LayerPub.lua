@@ -669,11 +669,14 @@ end
 if LH._crReq0 then LH._crReq0 = req else LH.Request = req end
 
 -- 换层这轮里有人邀请了但没自动接：马上提示点接受，超时文字也照实写（原来 30 秒后说「没有人邀请你」）
+-- 12-08 用户「位面切换都要弹确认接受进组」「默认弹，可以自动接收设置」：换层帮手的邀请默认就不自动接（hopAccept），这里同时在聊天框说一句、指明哪里改
 LY.onMiss = function(who)
     local c = LH.ctx
     if not c or c.res == "o" or now() - c.t > LH.POP_LIVE + 30 then return end
     c.miss = who
-    LY.Flash(string.format(L("%s 邀请了你（没自动接上）：要换层就点组队邀请框里的「接受」", "%s invited you - click Accept on the invite to switch"), who), 1, 0.82, 0)
+    local t = string.format(L("%s 邀请你进组换层：点组队邀请框里的「接受」就过去", "%s invited you to switch layers - click Accept on the invite"), who)
+    LY.Flash(t, 1, 0.82, 0)
+    if LY.DB().hopAccept ~= true then ns.Print("|cffffd040" .. t .. L("（想自动接：设置 → 位面 → 换层邀请自动接受）", " (auto-accept: Settings -> Layers)") .. "|r") end
 end
 
 -- 11-22 求助作废时给玩家看的那句（主插件 LayerHop.lua watch 调）

@@ -1,6 +1,44 @@
 -- Generated from Docs/Products/YUI_NovaToolbox/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("toolbox", {
+-- YUI-Notes-Record: nova-147|forever|2242c629254b37f16bcdf900989c052197727a6e605ad1ebf2314385a6860d33
+    {
+        version = "nova-147",
+        date = "2026-12-08",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "「寻求组队+」支持举报、隐藏招募，搜索显示倒计时，重开可接续。",
+                "装备提示新增分解估值和材料预测，分解助手可按装等筛选。",
+                "购物助手追踪配方材料，购买页可预填缺口数量。",
+                "地图新增跨区通道、上坡路线和天裔传送门。",
+                "进出战提示接入 YUI 声音选择器，可分别选音和试听。",
+                "修复副本内点击 Polestar 任务路线标签无法恢复窗口的问题。",
+            },
+            enUS = {
+                "Group Finder+ adds listing reports, hiding, search countdowns, and search resumption on reopen.",
+                "Added disenchant value and material estimates, plus item-level filters in the assistant.",
+                "Track recipe materials and prefill missing quantities on the purchase page.",
+                "Added map markers for crossings, uphill routes, and the Skyborne portal.",
+                "Pick and preview separate sounds for entering and leaving combat.",
+                "Fixed the Polestar route tab failing to reopen the guide inside instances.",
+            },
+        },
+    },
+-- YUI-Notes-Record: nova-147|mainline|ee9c2a061c0daa7fe00ee7418242d9792b1c63c9cf27cedcc7dfc786d6ec50e2
+    {
+        version = "nova-147",
+        date = "2026-12-08",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "进出战提示接入 YUI 声音选择器，可分别选音和试听。",
+            },
+            enUS = {
+                "Pick and preview separate sounds for entering and leaving combat.",
+            },
+        },
+    },
 -- YUI-Notes-Record: nova-146|forever|245d51f2e1b256ec07f2e97f6140237e46492184d68a85913f5159152e78bfd8
     {
         version = "nova-146",
@@ -328,36 +366,6 @@ CL:Register("toolbox", {
             enUS = {
                 "Fixed Mail Assistant receipt checks and preserved class colors in history.",
                 "Updated compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: nova-137|mainline|aa51f50b250fedbe2d793063d72b406e87f7257e320019bc7884309fd4d7983a
-    {
-        version = "nova-137",
-        date = "2026-11-09",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "自动修理新增等级限制，默认从 10 级开始，支持调整或关闭。",
-            },
-            enUS = {
-                "Added an automatic repair level limit, starting at level 10 by default, with options to adjust or disable it.",
-            },
-        },
-    },
--- YUI-Notes-Record: nova-137|forever|931e2a651cd7224f9683bca1b2588af63ed8563e19dd5034cbb6aba2a2d099a0
-    {
-        version = "nova-137",
-        date = "2026-11-09",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "自动修理新增等级限制，默认从 10 级开始，支持调整或关闭。",
-                "优化好友添加流程，并停用公会邀请增强。",
-            },
-            enUS = {
-                "Added an automatic repair level limit, starting at level 10 by default, with options to adjust or disable it.",
-                "Improved the add-friend flow and disabled enhanced guild invitations.",
             },
         },
     },

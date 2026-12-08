@@ -1935,6 +1935,8 @@ function ProfileModel:AddMonitor(draft, definition)
             definition.visibilityMode
         ),
         visibilityCondition = YHUD:NormalizeMonitorVisibilityCondition(definition.visibilityCondition),
+        lockSpellRank = definition.lockSpellRank == true
+            and YHUD:GetCustomCooldownRankBaseID(entry) ~= nil and true or nil,
         stateEffects = YHUD:NormalizeMonitorStateEffects(
             definition.stateEffects,
             entry,
@@ -2554,6 +2556,22 @@ function ProfileModel:SetMonitorVisibilityCondition(draft, monitorId, value)
         MarkDirty(draft, monitor.groupId, true)
     end
     return value
+end
+
+function ProfileModel:SetMonitorSpellRankFollow(draft, monitorId, follow)
+    local open, code = EnsureOpenDraft(draft)
+    if not open then return nil, code end
+    if type(follow) ~= "boolean" then return nil, "invalid-spell-rank-mode" end
+    local monitor, entry
+    monitor, entry, code = GetMutableMonitor(draft, monitorId)
+    if not monitor then return nil, code end
+    if not YHUD:GetCustomCooldownRankBaseID(entry) then return nil, "spell-rank-unsupported" end
+    local lock = not follow and true or nil
+    if monitor.lockSpellRank ~= lock then
+        monitor.lockSpellRank = lock
+        MarkDirty(draft, monitor.groupId, true)
+    end
+    return true
 end
 
 function ProfileModel:SetMonitorStateEffect(draft, monitorId, key, value)

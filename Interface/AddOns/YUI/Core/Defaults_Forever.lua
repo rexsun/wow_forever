@@ -39,7 +39,7 @@ YUI.ForeverFactoryProfile = {
         CombatCue_Config = {
             startImage = "comic", endImage = "default", animation = "float", positionPreset = "upper",
             offsetX = 0, offsetY = 75, scale = 65, maxAlpha = 75,
-            startSound = "None", endSound = "None", soundChannel = "SFX",
+            startSound = { kind = "none" }, endSound = { kind = "none" }, soundChannel = "SFX",
         },
         CharacterEquipmentInfo = true,
         CharacterEquipmentInfo_Config = {

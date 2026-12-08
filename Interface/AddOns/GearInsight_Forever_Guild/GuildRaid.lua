@@ -295,6 +295,20 @@ local function drawChecklist(d)
 end
 GR.DrawChecklist = drawChecklist
 
+-- 12-08 用户「增加选项：是否参与团本活动，加上休闲选项，然后是否可以承担团长，是否可以承担指挥」：
+--   按角色存 ns.db.raidPref[全名] = { act = "j" 参加 / "c" 休闲 / "n" 不参加（没选 = nil）, lead = true, cmd = true }，
+--   随报名链接带可选键 ra / rl（没选不带，旧网站忽略）
+GR.ACTS = { { "j", L("参加", "Join") }, { "c", L("休闲", "Casual") }, { "n", L("不参加", "Not now") } }
+function GR.Pref()
+    local db = ns.db
+    if type(db) ~= "table" then GR._pref = GR._pref or {}; return GR._pref end
+    db.raidPref = type(db.raidPref) == "table" and db.raidPref or {}
+    local keys = GR.MyKeys()
+    local k = keys[#keys] or "?"
+    if type(db.raidPref[k]) ~= "table" then db.raidPref[k] = {} end
+    return db.raidPref[k]
+end
+
 -- 12-07 网友截图「生成刷新链接出错：noreport」：发行包是合并包，Report.lua 在主插件里，但正文挂在功能开关「我的升级报告」上 ——
 --   玩家把它关了，正文就没跑、ns.Report 不存在 → 刷新快照 / 复制报名链接 / 找团名片 / 扫码同步全报 noreport。
 --   正文只定义函数和 /gi report（不注册事件、不在后台跑）→ 要用时临时当它开着、补跑一次正文，开关原样放回（玩家的设置不动）
@@ -322,6 +336,12 @@ function GR.URL(sel)
     GR.Strip(doc)
     local rs = GR.RS(sel or GR.Sel())
     if rs ~= "" then doc.rs = rs end
+    local okp, pf = pcall(GR.Pref)
+    if okp and type(pf) == "table" then
+        if pf.act == "j" or pf.act == "c" or pf.act == "n" then doc.ra = pf.act end
+        local rl = (pf.lead and "lead" or "") .. ((pf.lead and pf.cmd) and "," or "") .. (pf.cmd and "cmd" or "")
+        if rl ~= "" then doc.rl = rl end
+    end
     if doc.rc == nil then
         local okr, rc = pcall(GR.Recipes, doc.pr)
         if okr and type(rc) == "table" and #rc > 0 then doc.rc = rc end
@@ -433,10 +453,28 @@ local function syncRoles(d)
     end
 end
 
+local function syncPref(d)
+    if not (d and d.actBtn and ns.SegSelect) then return end
+    local pf = GR.Pref()
+    for k, b in pairs(d.actBtn) do ns.SegSelect(b, pf.act == k) end
+    ns.SegSelect(d.leadBtn, pf.lead and true or false)
+    ns.SegSelect(d.cmdBtn, pf.cmd and true or false)
+end
+
+local function tip(b, title, body)
+    b:HookScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine(title, 1, 0.82, 0)
+        GameTooltip:AddLine(body, 0.9, 0.9, 0.9, true)
+        GameTooltip:Show()
+    end)
+    b:HookScript("OnLeave", function() GameTooltip:Hide() end)
+end
+
 local function build(host)
     local W = ns.W
     local d = CreateFrame("Frame", nil, host, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    d:SetSize(DW, 640)   -- 12-02 加配方清单，加高
+    d:SetSize(DW, 698)   -- 12-02 加配方清单，加高；12-08 加团本活动意向两行（+58）
     if W and W.SkinPanel then W.SkinPanel(d) elseif d.SetBackdrop then
         d:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 12,
             insets = { left = 3, right = 3, top = 3, bottom = 3 } })
@@ -454,6 +492,7 @@ local function build(host)
         fs:SetJustifyH("LEFT"); fs:SetWordWrap(true)
         if r then fs:SetTextColor(r, g, b) end
         fs:SetText(s)
+        fs._giY = y
         return fs
     end
     d.sub = text("GameFontHighlightSmall", -40, L("找 RAID 团：把你自己的角色信息做成名片，到网站认领后投递给团长。和「公会招募」是两个板块。",
@@ -463,7 +502,7 @@ local function build(host)
         .. L("② 点下面「生成找团名片」", "2. Click \"Make raid card\" below") .. "\n\n"
         .. L("③ 把链接贴到 gearinsight 网站 /wow/forever/raid/seek（或扫码进小程序），完成认领与投递",
             "3. Paste the link on the gearinsight website /wow/forever/raid/seek (or scan into the mini program) to claim and apply"))
-    text("GameFontNormal", -200, L("期望职责（可多选）", "Preferred roles (pick any)"))
+    d.roleHead = text("GameFontNormal", -200, L("期望职责（可多选）", "Preferred roles (pick any)"))
     d.roleBtn = {}
     for i, r in ipairs(GR.ROLES) do
         local k = r[1]
@@ -478,23 +517,90 @@ local function build(host)
     d.guess = text("GameFontDisableSmall", -254, "")
     d.make = ns.Button(d, L("生成找团名片", "Make raid card"), 180, 28, function() GR.Make() end)
     d.make:SetPoint("TOPLEFT", 14, -282)
+    -- 12-07 用户「如果是 gearinsight 公会的，隐藏找团名片」：会员扫了找团码以为在报公会团本 → 本公会只留下面的团本报名
+    d.sk = { d.sub, d.steps, d.roleHead, d.guess, d.make }
+    for _, b in pairs(d.roleBtn) do d.sk[#d.sk + 1] = b end
+    -- 12-07 用户「这里在 gearinsight 公会时，把如何报名团本活动放上来」：顶上换成公会团本报名步骤
+    d.giHow = text("GameFontHighlight", -42,
+        "|cffffd100" .. L("怎么报名公会团本活动", "How to sign up for guild raids") .. "|r\n"
+        .. L("① 新人先点下面「扫码绑定」，微信扫码，小程序里点「验证手机号并绑定」", "1. New here? Click \"Scan to bind\" below, scan with WeChat and tap \"Verify phone & bind\"") .. "\n"
+        .. L("② 点下面「复制报名链接」，粘到电脑浏览器打开，直接进公会的排团调研", "2. Click \"Copy signup link\" below and open it in a browser - it goes straight to the guild raid survey") .. "\n"
+        .. L("③ 把调研每一项填完（专精职责、能来的时间等，标红的是没填的），勾「我已知晓并同意」点提交", "3. Fill in every field (red = missing), tick the consent box and submit") .. "\n"
+        .. L("④ AI 排团排到你，会发站内信和服务通知，在小程序里点「接受」就报上了", "4. When the AI roster picks you, you'll get a notice - tap \"Accept\" in the mini program") .. "\n"
+        .. L("提交后小程序「我的团本报名」能看到记录；换了装备点「刷新快照」", "After submitting, check \"My raid signups\" in the mini program; changed gear? click \"Refresh snapshot\""))
+    d.giHow:SetSpacing(5)
+    d.giHow:Hide()
     -- 12-01 用户「都放到公会下面吧」：公会团本报名页「上传装备」要的链接也在这复制（同一个 GIFP1 串，报名页整条链接照收）
     -- 12-01 组团前的人物倾向统计：同一条链接加专业配方 rc，改名「复制角色链接」，组团意向登记页也收
     d.sv = {}   -- 12-02 只给指定公会显示的这一块（syncSignup 按 GR.SignupOK 显示 / 藏起）
     d.sv[#d.sv + 1] = text("GameFontNormal", -334, L("公会报名 / 团本活动排团调研", "Guild signup / Raid survey"))
     d.sv[#d.sv + 1] = text("GameFontHighlightSmall", -356, L("装备、专业、配方一条链接带上，浏览器打开直接进公会的调研报名页",
         "Gear, professions and recipes in one link - open it in a browser to go straight to your guild's raid survey"), 0.7, 0.7, 0.7)
-    d.gear = ns.Button(d, L("复制报名链接", "Copy signup link"), 180, 28, function() GR.Gear() end)
-    d.gear:SetPoint("TOPLEFT", 14, -390)
+    -- 12-08 团本活动意向两行（按角色记住，随下面的报名链接带上）：参加 / 休闲 / 不参加（再点一次 = 不选）；愿意承担团长 / 指挥（可都选）
+    local function label(s, y)
+        local fs = d:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        fs:SetPoint("TOPLEFT", 14, y); fs:SetJustifyH("LEFT"); fs:SetText(s)
+        fs._giX, fs._giY = 14, y
+        d.sv[#d.sv + 1] = fs
+    end
+    local function seg(s, x, y, fn)
+        local b = (ns.SegButton or ns.Button)(d, s, 70, 24, fn)
+        b:SetPoint("TOPLEFT", x, y)
+        b._giX, b._giY = x, y
+        d.sv[#d.sv + 1] = b
+        return b
+    end
+    local ACT_TIP = {
+        j = L("想参加公会的团本活动，排团时会考虑你。", "You want to join guild raids; the roster will consider you."),
+        c = L("休闲：不进固定团，有空才来；缺人时可以叫你补位。", "Casual: no fixed team, you come when free and can fill in when a team is short."),
+        n = L("暂时不参加团本活动，排团不用考虑你。以后想参加，改选后重新复制链接提交。", "Not raiding for now; the roster skips you. Change it and submit the link again whenever you like."),
+    }
+    label(L("参加团本活动", "Guild raids"), -390)
+    d.actBtn = {}
+    for i, a in ipairs(GR.ACTS) do
+        local k = a[1]
+        d.actBtn[k] = seg(a[2], 104 + (i - 1) * 74, -384, function()
+            local pf = GR.Pref()
+            pf.act = pf.act ~= k and k or nil
+            syncPref(d)
+        end)
+        tip(d.actBtn[k], a[2], ACT_TIP[k])
+    end
+    local DEAL = L("具体的福利和职责，和会长协商确定；选了不等于一定安排你当。", "Benefits and duties are agreed with the guild leader; picking this doesn't guarantee the job.")
+    label(L("愿意承担", "Willing to be"), -420)
+    d.leadBtn = seg(L("团长", "Raid lead"), 104, -414, function() local pf = GR.Pref(); pf.lead = not pf.lead or nil; syncPref(d) end)
+    tip(d.leadBtn, L("可以当团长", "Can be raid lead"), L("组织开团、管分配和记账。", "Runs the raid, handles loot and the ledger.") .. "\n" .. DEAL)
+    d.cmdBtn = seg(L("指挥", "Shot-caller"), 178, -414, function() local pf = GR.Pref(); pf.cmd = not pf.cmd or nil; syncPref(d) end)
+    tip(d.cmdBtn, L("可以当指挥", "Can be shot-caller"), L("在语音里讲打法、指挥战斗。", "Explains tactics and calls the fight in voice.") .. "\n" .. DEAL)
+    label(L("福利和职责与会长协商", "Benefits & duties: ask the leader"), -420)
+    d.sv[#d.sv]:SetPoint("TOPLEFT", 256, -420); d.sv[#d.sv]._giX = 256; d.sv[#d.sv]:SetTextColor(0.6, 0.6, 0.6)
+    -- 12-08 用户「小程序注册简化，直接跟游戏绑定」：一排三个按钮 —— 扫码绑定（GuildQRSync，新人先点）/ 复制报名链接 / 刷新快照
+    --   GuildQRSync 不在包里（HOLD 剔除）时没有扫码绑定按钮，另外两个按原来的位置
+    local qs = ns.GuildQRSync
+    local bx, bw = 14, (qs and 130 or 180)
+    if qs then
+        d.qrBind = ns.Button(d, L("扫码绑定", "Scan to bind"), bw, 28, function() if ns.GuildQRSync then ns.GuildQRSync.Show() end end)
+        d.qrBind:SetPoint("TOPLEFT", bx, -448)
+        d.qrBind._giX, d.qrBind._giY = bx, -448
+        d.sv[#d.sv + 1] = d.qrBind
+        tip(d.qrBind, L("扫码绑定", "Scan to bind"), L("弹出二维码，微信扫一扫打开 GearInsight 小程序，点「验证手机号并绑定」：角色、装备、专业一次绑到你的微信，公会自动认出你。新人报名团本先做这一步。",
+            "Shows a QR code. Scan it with WeChat, open the GearInsight mini program and tap \"Verify phone & bind\" - your character, gear and professions are bound and your guild recognizes you."))
+        bx = bx + bw + 4
+    end
+    d.gear = ns.Button(d, L("复制报名链接", "Copy signup link"), bw, 28, function() GR.Gear() end)
+    d.gear:SetPoint("TOPLEFT", bx, -448)
+    d.gear._giX, d.gear._giY = bx, -448
     d.sv[#d.sv + 1] = d.gear
+    bx = bx + bw + (qs and 4 or 10)
     -- 12-03 用户「第二个按钮改成刷新快照」：原「扫码同步角色」（GuildQRSync，HOLD）的位置换成「刷新快照」，人人都有
-    d.refresh = ns.Button(d, L("刷新快照", "Refresh snapshot"), 180, 28, function() GR.Refresh() end)
-    d.refresh:SetPoint("TOPLEFT", 204, -390)
-    d.rfHint = text("GameFontHighlightSmall", -426, L("换了装备：点「刷新快照」，浏览器打开后逐部位对比，确认就更新网站上的装备",
+    d.refresh = ns.Button(d, L("刷新快照", "Refresh snapshot"), bw, 28, function() GR.Refresh() end)
+    d.refresh:SetPoint("TOPLEFT", bx, -448)
+    d.refresh._giX, d.refresh._giY = bx, -448
+    d.rfHint = text("GameFontHighlightSmall", -484, L("换了装备：点「刷新快照」，浏览器打开后逐部位对比，确认就更新网站上的装备",
         "Changed gear? Click \"Refresh snapshot\", open it in a browser, compare slot by slot and confirm to update the site"), 0.55, 0.85, 0.55)
     d.sv[#d.sv + 1] = d.refresh; d.sv[#d.sv + 1] = d.rfHint
-    d.rcHead = text("GameFontNormal", -456, "")
-    d.rcList = text("GameFontHighlightSmall", -476, "")
+    d.rcHead = text("GameFontNormal", -514, "")
+    d.rcList = text("GameFontHighlightSmall", -534, "")
     d.rcList:SetSpacing(3)
     d.sv[#d.sv + 1] = d.rcHead; d.sv[#d.sv + 1] = d.rcList
     for _, ev in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE", "CRAFT_SHOW", "CRAFT_CLOSE", "SKILL_LINES_CHANGED", "PLAYER_GUILD_UPDATE", "GUILD_ROSTER_UPDATE" }) do pcall(d.RegisterEvent, d, ev) end
@@ -513,11 +619,34 @@ local function build(host)
 end
 
 -- 指定公会：整块显示、框高 640；别的公会 / 没公会：整块藏起、框收到找团名片下面
+-- 12-07 Gearinsight 公会（GR.InSignupGuild）：藏起上面整块找团名片，换成「怎么报名公会团本活动」步骤，团本报名块接在步骤下面
+local SV_TOP = 334   -- 团本报名块原来的顶（d.sv 第一行 y=-334）
 function GR.SyncSignup(d)
     if not (d and d.sv) then return end
     local on = GR.SignupOK()
-    for _, el in ipairs(d.sv) do if on then el:Show() else el:Hide() end end
-    d:SetHeight(on and 640 or 380)
+    local gi = on and GR.InSignupGuild() or false
+    for _, el in ipairs(d.sk or {}) do if gi then el:Hide() else el:Show() end end
+    local dy = 0
+    if d.giHow then
+        if gi then
+            d.giHow:Show()
+            local h = d.giHow:GetStringHeight() or 0
+            if h < 60 then h = 150 end   -- 刚建好还没排版时量不出高，先按 6 行估
+            dy = math.max(0, SV_TOP - (42 + math.floor(h + 0.5) + 22))
+        else
+            d.giHow:Hide()
+        end
+    end
+    for _, el in ipairs(d.sv) do
+        if on then el:Show() else el:Hide() end
+        if el._giY then
+            el:ClearAllPoints()
+            el:SetPoint("TOPLEFT", el._giX or 14, el._giY + dy)
+            if not el._giX then el:SetPoint("RIGHT", -14, 0) end
+        end
+    end
+    d.title:SetText(gi and L("团本报名", "Raid signup") or L("找团 · 团本报名", "Find a raid · Raid signup"))
+    d:SetHeight((on and 698 or 380) - dy)
 end
 
 function GR.Shown() return GR.drawer and GR.drawer:IsShown() or false end
@@ -527,6 +656,7 @@ function GR.Hide() if GR.drawer then GR.drawer:Hide() end end
 function GR.Frame(host)
     GR.drawer = GR.drawer or build(host)
     syncRoles(GR.drawer)
+    syncPref(GR.drawer)
     GR.SyncSignup(GR.drawer)
     drawChecklist(GR.drawer)
     -- 「组队」抽屉在同一个位置：组队页签点开时把找团收起（QuestMatesUI 只认本公会 / 招募抽屉）

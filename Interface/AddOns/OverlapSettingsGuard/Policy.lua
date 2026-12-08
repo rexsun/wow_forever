@@ -82,6 +82,12 @@ OSG.policy = {
     label = "YUI: World map flight-point markers", when = { "YUI", "MapUtils" },
     reason = "MapUtils owns flight-point pins and greys out undiscovered ones; YUI's other map markers stay on.",
   },
+  -- v374: zone-crossing arrows on the world map, which MapUtils already draws.
+  {
+    id = "yui.crossingmarkers", adapter = "YUI", key = "CrossingMarkers",
+    label = "YUI: World map zone-crossing markers", when = { "YUI", "MapUtils" },
+    reason = "MapUtils owns zone crossings on the world map; YUI's other map markers stay on.",
+  },
   {
     id = "yui.mapreveal", adapter = "YUI", key = "MapReveal",
     label = "YUI: World map unexplored area reveal", when = { "YUI", "MapUtils" },
@@ -91,6 +97,12 @@ OSG.policy = {
     id = "yui.auctionhelper", adapter = "YUI", key = "AuctionHelper",
     label = "YUI: Auction house shopping panel", when = { "YUI", "Auctionator" },
     reason = "Auctionator owns auction shopping lists and searches; YUI must not dock a second shopping panel.",
+  },
+  -- v374: on by default, priced from Auctionator by wrapping Auctionator's own tooltip function.
+  {
+    id = "yui.disenchantvalue", adapter = "YUI", key = "DisenchantValue",
+    label = "YUI: Disenchant value in item tooltips", when = { "YUI", "Auctionator" },
+    reason = "Auctionator owns auction prices in tooltips, including its disenchant line; YUI's Enchanting material breakdown stays on.",
   },
   -- Only where the feed prices this character's market: other markets keep Auctionator's own
   -- scan. The setting is account-wide unless Auctionator's per-character config is on.
@@ -206,6 +218,8 @@ local foreverEssentials = {
   { id = "gatherskill", key = "GatherSkill", owner = "GatherLite", label = "Gathering skill in tooltips", reason = "GatherLite always adds the skill a herb or ore node needs to its tooltip." },
   { id = "skinningskill", key = "GatherSkinning", owner = "GearInsight_Forever", label = "Skinning skill on corpse tooltips", reason = "GearInsight adds the skill a skinnable creature needs to its tooltip by default." },
   { id = "ingamenav", key = "InGameNavigation", owner = "WaypointUI", label = "Show Waypoints in the World", reason = "Waypoint UI owns the in-world waypoint, distance and edge arrow on the game's navigation frame." },
+  -- 10.0.9: switching it off puts back the value it found, which can undo YUI's hold.
+  { id = "lootsparkles", key = "LootSparkles", owner = "YUI", label = "Quest Item Sparkles", reason = "YUI's Quest Loot Sparkles already keeps the loot-effect setting on." },
 }
 
 for _, setting in ipairs(foreverEssentials) do

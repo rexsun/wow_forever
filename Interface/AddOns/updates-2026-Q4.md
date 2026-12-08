@@ -2,6 +2,45 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-08 - Update five addon packages (OverlapSettingsGuard 0.39.0)
+
+- Update YUI v373 to v374 ([Forever source](https://www.wclbox.com/games/1/PluginItem/17520?version=9), 2026-12-08), GearInsight Forever 1.12.5 to 1.12.8 (beta channel, [file 10139757](https://www.curseforge.com/wow/addons/gearinsight-forever/files/10139757), 2026-12-08), Details.20261206.15465.172 to Details.20261208.15471.172 ([file 10135902](https://www.curseforge.com/wow/addons/details/files/10135902), 2026-12-08), EllesmereUI 10.0.7 to 10.0.9 ([file 10141936](https://www.curseforge.com/wow/addons/ellesmereui/files/10141936), 2026-12-08) and MapUtils 1.10.14 to 1.10.17 (forever build, [file 10145962](https://www.curseforge.com/wow/addons/maputils/files/10145962), 2026-12-08). All but GearInsight are stable releases; GearInsight publishes only beta releases, which count for it. Only the installed folders were replaced: `YUI` (not `!YUI_Error`), the 34 GearInsight folders, the six installed Details folders (not Details_Streamer or Details_Vanguard), the seven installed EllesmereUI folders and `MapUtils`. Every TOC still lists Interface 16001 (EllesmereUI's retail TOCs add 120200); no game-type load condition, dependency or SavedVariables declaration changed. New files: YUI's four `Components/ProfessionAssistant/Disenchant*.lua`, GearInsight's `Bindings.xml` and `GearInsight_Forever_Guild/GuildQRSync.lua`, EllesmereUI's `EllesmereUI_Communities.lua` and `EllesmereUI_MailContacts.lua`, and Forever Essentials' `EllesmereUIForeverEssentials_LootSparkles.lua`. No file was removed. New files load only after a full client restart. Auctionator, !BugGrabber, GatherLite, Lueur, Waypoint UI, You Don't Need This and DBM were already current.
+- Held: Skinner beta12.71263.1 (2026-12-04) is still a GitHub prerelease, so beta12.71139.2 stays installed.
+- YUI v374 review:
+  - New overlap, on by default: a disenchant value line in item tooltips (`Components.ProfessionAssistant_Config.showDisenchantValue`, default true; shown without Enchanting too). It prices from Auctionator only and does so by replacing Auctionator's `Tooltip.ShowTipWithPricingDBKey` with a wrapper. Auctionator's own Disenchant line is on in this pack's settings, so both lines would show. Kept off by the new `yui.disenchantvalue`; with prices off YUI removes its wrapper. The Enchanting material forecast (needs Enchanting) stays.
+  - New overlap, on by default: zone-crossing arrows among YUI's map markers (`travel.crossing`, 29 groups in `MapData_Forever.lua`). MapUtils owns zone crossings, so the new `yui.crossingmarkers` keeps them off in every profile, as `yui.flightmarkers` does for flight points. A one-race Stormwind portal type stays on.
+  - Covered already: the recipe material tracker in the shopping helper starts only inside the Auction Helper, which `yui.auctionhelper` keeps off; it pre-fills a buy quantity and never buys.
+  - Also: Group Finder+ report (right-click, Blizzard's report dialog) and locally hidden recruitments, search countdowns, separate whisper templates for levelling and max level, map passages, uphill routes and portals, custom cooldowns following the highest learned rank, and a sound picker for the combat enter/leave cue (sounds still default to none).
+  - `SendChatMessage` 3, `SendAddonMessage` 3, `SetCVar` 31, `SetBinding*` 16, equip 2, `BuyMerchantItem` 1 and `SendMail` 1 call sites are unchanged. The changelog popup on the version change is held by `QuietLogin.lua` as before; nothing new opens at login. TOCs change only their version line.
+- GearInsight 1.12.8 review, no guard rule needed:
+  - Send, addon-message, invite, `/who`, equip, CVar and binding call sites are unchanged in every folder.
+  - An invite from a layer-hop helper you asked was accepted automatically in 1.12.5 regardless of `layer.autoAccept`; 1.12.8 puts it behind a new `layer.hopAccept`, off while unset, so Blizzard's invite dialog stays. `gi.layerautoaccept`, `gi.layerautoinvite` and `gi.layerautoleave` still read the same fields.
+  - `GuildQRSync.lua` (Guild module, loads only from the Guild tab) shows a raid sign-up QR code on a click; the code holds character, guild, gear, professions and talents, and nothing is sent from the game.
+  - `Bindings.xml` adds four bindings with no default keys: main window, Plan page, Group drawer, Layer page.
+  - The party soulstone list now also shows when a Warlock is in the group (display only, once the Group module is loaded). The Camp "only with Ctrl" option is removed. Every sub-addon TOC changes only its version line; the Guild TOC adds `GuildQRSync.lua`.
+  - The BiS page patch is already contained in upstream's `BisPage.lua`, unchanged since 1.12.5. What's New and the leveling window hooks in `QuietLogin.lua` still fit.
+- Details 15471 review, no guard rule needed: secret-value fixes in its framework (tooltip backdrop, cast bars), a storage queue retry for Mythic+ segments and a half-step bar border slider. `Details_Camelot.toc` changes only its version line; the five bundled plugins are unchanged. Upstream still lacks the three local secret spec-icon guards, which were reapplied at unchanged anchors.
+- EllesmereUI 10.0.9 review:
+  - New overlap, off by default: Forever Essentials' Quest Item Sparkles (`lootSparkles.enabled`) holds `outlineModeShowLootEffectWhenDisabled` at 1, the setting YUI's Quest Loot Sparkles (on by default) and the guard's startup list already keep at 1. Switching it off later puts back the value it found, which can undo YUI's. Locked off by the new `euife.lootsparkles`.
+  - The Fishing Key, with Reel In on and the line out, now interacts with any soft target the game hides from addons, not only the bobber. Its patched Bobber Indicator size and Fishing Sounds anchors are unchanged.
+  - `EllesmereUI_Communities.lua` (read-only community lists) and `EllesmereUI_MailContacts.lua` (alt list for Blizzard Skins) serve modules this pack does not install. A pause-menu Reload button stays hidden by default. Send call sites are unchanged; the two new `SetCVar` sites are in Quest Item Sparkles.
+  - The 10.0 announcement and conflict check gain a 12.2 PTR branch that never runs on Forever; `QuietLogin.lua`'s gates still apply. All guard adapter keys and the 21 EllesmereUI test pins are unchanged.
+- MapUtils 1.10.17 review, no guard rule needed: creature tooltips list quest-starting drops (under the existing `QUESTITEMTOOLTIP` switch), Krol'dok Stronghold gains the Kroog boss pin and a Krol'dok Moulding item pin, pins can carry hints, faction-specific bosses are hidden for the other faction and Forever quest-giver data is updated. No send, CVar or binding change; the `mapframe.lua` fader anchor is unchanged.
+- Guard 0.39.0, 83 rules (three new, applied after login; none needs a reload):
+  - `yui.disenchantvalue` (YUI, Auctionator): `showDisenchantValue = false` in the active and stored profiles, then `YUI.ProfessionAssistantTooltip.Configure` with prices off; a hook on `Configure` catches the option being switched back on.
+  - `yui.crossingmarkers` (YUI, MapUtils): `markers.serviceFilters["travel.crossing"] = false`, sharing the flight-marker code in `Adapters/YUI.lua`.
+  - `euife.lootsparkles` (EllesmereUIForeverEssentials, YUI): new `LootSparkles` feature in `Adapters/ForeverEssentials.lua`.
+  - Tests, written first and failing before the rules: new `tools/overlapsettingsguard-tests/yui_v374.lua` (both YUI rules, every profile, re-enabling, missing owner, missing API, and source pins on YUI, Auctionator and MapUtils) and the Quest Item Sparkles rule and source pins in `forever_essentials.lua`. The rule count test is 83.
+- Local patches: all 36 in place; no anchor moved, the tool and its tests are unchanged.
+- Line endings: seven YUI files differed from HEAD only in their line endings and were restored to HEAD's bytes; `YUI/Products/YHUD/Product/Defaults.lua` came as LF and was converted to HEAD's CRLF. Every other replaced file keeps HEAD's line endings.
+- Backup: `WoW Addon Backups/_forever_/daily-20261208-130010` (taken by the day's automatic run).
+- Verification:
+  - 3,578 Lua files under AddOns compile under Lua 5.1.
+  - 142 guard tests pass; the rule count is 83.
+  - 113 pytest tests and the patch check (36 patches) pass.
+  - The adoption, price feed (19), sync (123), helper (3) and watcher (40) tests pass.
+  - Nothing was run in game or checked at the three supported resolutions.
+
 ## 2026-12-08 - Startup bloom intensity back to 0 (OverlapSettingsGuard 0.38.2)
 
 - Changed the startup `graphicsBloomUserMult` from 1 back to 0 (bloom off), as on 2026-11-05. Contrast 90, brightness 65, gamma 1.6 and the other startup values, their order and timing are unchanged.

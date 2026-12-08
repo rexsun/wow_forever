@@ -17,6 +17,7 @@ local FEATURES = {
   GatherSkill = { api = "_GatherSkill" },
   GatherSkinning = { api = "_GatherSkill", field = "skinning" },
   InGameNavigation = { api = "_InGameNavigation" },
+  LootSparkles = { api = "_LootSparkles" },
 }
 
 local function Field(key) return FEATURES[key].field or "enabled" end

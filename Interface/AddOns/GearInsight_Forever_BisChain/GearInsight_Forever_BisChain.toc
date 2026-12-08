@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever: full quest chains for Lv60 BiS quest rewards (goal / giver / location per step), loads the first time you click a quest reward
 ## Notes-zhCN: GearInsight 无限版 60 级 BiS 任务奖励件的完整任务线（每环目标 / 接任务人 / 位置），第一次点任务件时才加载
 ## Author: GearInsight
-## Version: 1.12.5
+## Version: 1.12.8
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\INV_Misc_Book_08

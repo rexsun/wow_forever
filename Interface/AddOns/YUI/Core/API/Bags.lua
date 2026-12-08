@@ -1,5 +1,9 @@
-local _, YUI = ...
+local ADDON_NAME, YUI = ...
+YUI = _G.YUI or YUI
+local bootstrap = _G.YUI_CORE_EMBED_STATE and _G.YUI_CORE_EMBED_STATE[ADDON_NAME]
 if not YUI or not (YUI.IsRetail or YUI.IsForever) then return end
+-- An embedded product can supply this adapter after another product initialized shared Core.
+if bootstrap and (bootstrap.productEnabled == false or YUI.API.Bags) then return end
 local A = {}
 YUI.API.Bags = A
 local S = YUI.API.Security
@@ -76,22 +80,6 @@ end
 function A.InCombat() return S.SafeBoolean(S.InCombatLockdown()) ~= false end
 local function ReadableTable(value)
     return type(value)=="table" and not S.IsSecretValue(value) and S.CanAccessTable(value)~=false
-end
--- Read only during capture of a blocked native click.
-function A.ItemUseMouseFocus()
-    local mouse=String(Call(GetMouseButtonClicked))
-    local foci=Call(GetMouseFoci)
-    local focus=ReadableTable(foci) and foci[1]
-    if not ReadableTable(focus) or Call(focus.IsForbidden,focus)~=false then return nil,nil,mouse end
-    local parent=Call(focus.GetParent,focus)
-    return focus,ReadableTable(parent) and parent or nil,mouse
-end
-function A.ItemUseButtonSlot(button)
-    if Call(button.IsForbidden,button)~=false then return end
-    return Number(Call(button.GetBagID,button)),Number(Call(button.GetID,button))
-end
-function A.ItemUseCombatState()
-    return S.SafeBoolean(Call(UnitAffectingCombat,"player")),S.SafeBoolean(Call(S.InCombatLockdown))
 end
 function A.ItemUseIsTargeting()
     return S.SafeBoolean(Call(SpellIsTargeting))==true

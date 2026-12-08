@@ -1263,7 +1263,9 @@ local function CreateUI()
     AlignSettingsSwitch(collapseSwitch)
     yPos = yPos - 30
 
-    if not ns.IsForever then
+    local recipeTracker = ns.AuctionHelperRecipeTracker
+    local hasRecipeTracking = recipeTracker and recipeTracker:IsAvailable()
+    if hasRecipeTracking then
         local trackingSwitch = GUI2:CreateSwitch(settingsContent, {
             label = L["settings.recipe_tracking_enabled"],
             default = db.recipeTrackingEnabled,
@@ -2043,8 +2045,8 @@ local function CreateUI()
     
     f:StartCountUpdates()
     InstallBrowseResultsFontHooks()
-    if not ns.IsForever and ns.AuctionHelperRecipeTracker then
-        f.recipeTracker = ns.AuctionHelperRecipeTracker:Create({
+    if hasRecipeTracking then
+        f.recipeTracker = recipeTracker:Create({
             helper = f,
             settings = settingsFrame,
             settingsButton = settingsBtn,

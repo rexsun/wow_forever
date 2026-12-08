@@ -918,6 +918,9 @@ function View:UpdateMonitor(monitorId, state)
         SetSlotIcon(slot, icon)
         AddViewWrite(false)
     end
+    if slot._yhudRankedSpellTooltip and not self.preview and state and state.sourceKind == "spell" then
+        I.SetSlotRankedSpellTooltip(slot, state.spellID)
+    end
     local spellFeedback = YHUD.SpellIconFeedback
     if spellFeedback and runtime.view == "icon" then
         local spellID = not self.preview and not self.designMode and not self.layoutEditMode

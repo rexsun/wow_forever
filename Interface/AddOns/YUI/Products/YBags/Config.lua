@@ -289,7 +289,6 @@ function B:ImportConfig(text)
     end
     self.config = nil
     self:GetConfig()
-    self.Diagnostics:NoteConfig("bag-import")
     if self.Defaults.bankView and source.bankView then RefreshBankWindows(self, "bank", true, false) end
     if self.active then self.View:ApplySkin(true) end
     self:ConfigChanged()

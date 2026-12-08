@@ -88,7 +88,7 @@ function WI.Filter(_, _, msg, author, ...)
         if msg:find("^|cffc8b27a%[") then return false end   -- 内核过滤器没摘掉（老客户端没有 Remove）：它已经加过了
         return false, "|cff9a9a9a(" .. WI.Text(lv, zone, cls) .. ")|r " .. msg, author, ...
     end
-    -- 12-07 用户截图「这个默认隐藏」「我本地打开」：行尾「[查等级地点]」默认不挂；自己要的 /run GearInsightForever.db.ui.whoLink=true（不加设置项：信标内存只剩 2 KB）
+    -- 12-07 用户截图「这个默认隐藏」「我本地打开」：行尾「[查等级地点]」默认不挂；12-08 用户「加设置项」：设置 → 公会 →「查不到的人，行尾挂可点的「[查等级地点]」」（项在内核 Settings.lua，存 ui.whoLink）
     if not (ns.db and ns.db.ui and ns.db.ui.whoLink) then return false end
     return false, msg .. " |cff33ff99|Haddon:GIWHO:" .. author .. "|h[" .. L("查等级地点", "Level & zone") .. "]|h|r", author, ...
 end

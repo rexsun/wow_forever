@@ -1,6 +1,20 @@
 -- Generated from Docs/Products/YUI_AuctionHelper/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("auction_helper", {
+-- YUI-Notes-Record: yah-138|forever|4c8a967fff937fafdbb8472f5146ea7a3b355de57eae7d0a8adacab48f00bb71
+    {
+        version = "yah-138",
+        date = "2026-12-08",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "购物助手追踪配方材料，购买页可预填缺口数量。",
+            },
+            enUS = {
+                "Track recipe materials and prefill missing quantities on the purchase page.",
+            },
+        },
+    },
 -- YUI-Notes-Record: yah-137|mainline|092e720e9c44e49b1993bc8d6dd31a644859c98e93b190f81c54645076d71f70
 -- YUI-Notes-Record: yah-137|forever|6116def875197734b7563f549dfc6d7d306673f21a57156b80f149dbcb928487
     {

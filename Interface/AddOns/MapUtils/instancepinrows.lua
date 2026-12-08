@@ -5,7 +5,10 @@ local info = MapUtils.INSTANCEPININFO or {}
 local keys = info.keys or {}
 local raids = info.raids or {}
 local bosses = info.bosses or {}
+local bossSides = info.bossSides or {}
 local quests = info.quests or {}
+local playerFaction = UnitFactionGroup and UnitFactionGroup("player")
+local playerSide = playerFaction == "Alliance" and 1 or playerFaction == "Horde" and 2 or nil
 local function IsParked(x, y)
 	local column = (x - 0.05) / 0.075
 	local row = (y - 0.08) / 0.11
@@ -15,7 +18,12 @@ end
 local function BuildRow(art, entry)
 	local kind, x, y, arg = entry[1], entry[2], entry[3], entry[4]
 	if kind == "entrance" then return {"entrance", x, y, raids[art] and "raid" or nil} end
-	if kind == "item" then return arg and {"item", x, y, arg} or nil end
+	if kind == "item" then
+		if not arg then return nil end
+		local row = {"item", x, y, arg}
+		if entry.hint ~= nil and entry.hint ~= "" then row.hint = entry.hint end
+		return row
+	end
 	if kind == "level" then
 		local key = arg and keys[arg]
 		if key == nil then return nil end
@@ -26,13 +34,15 @@ local function BuildRow(art, entry)
 	if kind == "queststart" or kind == "questend" then
 		if arg == nil then return nil end
 		local quest = quests[arg] or {}
-		if kind == "queststart" and quest[2] ~= nil then return {kind, x, y, arg, quest[1], quest[2]} end
-		return {kind, x, y, arg, quest[1]}
+		local row = kind == "queststart" and quest[2] ~= nil and {kind, x, y, arg, quest[1], quest[2]} or {kind, x, y, arg, quest[1]}
+		if entry.hint ~= nil and entry.hint ~= "" then row.hint = entry.hint end
+		return row
 	end
 
 	if kind == "boss" then
 		local boss = arg and bosses[arg]
 		if boss == nil then return nil end
+		if bossSides[arg] ~= nil and playerSide ~= nil and bossSides[arg] ~= playerSide then return nil end
 		if boss[5] ~= nil then MapUtils:AddName("deDE", boss[1], boss[5]) end
 		local row = {"boss", x, y, arg, boss[1], boss[2], boss[3], boss[4]}
 		if type(entry.path) == "table" and #entry.path >= 2 then

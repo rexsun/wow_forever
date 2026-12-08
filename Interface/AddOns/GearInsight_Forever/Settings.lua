@@ -1033,9 +1033,7 @@ ns.RegisterSettings({ key = "camp", order = 60, page = "xp", avail = function() 
     items = {
         { type = "check", id = "camp.on", text = function() return L("指到别人的帐篷时弹窗问要不要密他求组蹭露营", "Offer to whisper the owner when you mouse over someone's tent") end,
           get = function() return CP().Enabled() end, set = function(v) CP().SetOn(v) end },
-        -- 11-24 GI-347「主城门口一直弹很烦」「满级角色能不能就别弹了」：满级默认不弹；「只按 Ctrl 才弹」是选项（11-25 用户：默认还是鼠标移上去就弹）
-        { type = "check", id = "camp.ctrl", indent = 18, text = function() return L("只在按住 Ctrl 指帐篷时弹（关掉 = 鼠标路过就弹）", "Only when holding Ctrl over a tent (off = on mouseover)") end,
-          get = function() return CP().DB().ctrl == true end, set = function(v) if v then CP().DB().ctrl = true else CP().DB().ctrl = nil end end },
+        -- 11-24 GI-347「满级角色能不能就别弹了」：满级默认不弹；12-07 用户「只要有开关就行」：「只按 Ctrl 才弹」去掉
         { type = "check", id = "camp.maxLv", indent = 18, text = function() return L("满级（60 级）也弹（默认满级不弹）", "Also at max level (60)") end,
           get = function() return CP().DB().maxLv == true end, set = function(v) CP().DB().maxLv = v or nil end },
         -- 11-16 GI-282：求组前先看帐篷主人在不在同一张地图（不在拿不到 20% 经验加成就不密）；/gi camp zone on|off 同一个开关
@@ -1137,6 +1135,8 @@ ns.RegisterSettings({ key = "layer", order = 84, page = "layer", jumpOnly = true
         -- 11-22 autoLeave 还是 nil（没问过）时显示没勾：说明写清楚，不是「不退」
         { type = "check", id = "layer.autoLeave", text = function() return L("换过去后自动退队（没设过的：第一次换成后问你）", "Leave the group after the move (unset = asked once)") end },
         { type = "check", id = "layer.autoAccept", text = function() return L("会长 / 官员的组队邀请自动接受", "Auto-accept leader / officer invites") end },
+        -- 12-08 用户「位面切换都要弹确认接受进组」「默认弹，可以自动接收设置」：默认关 = 暴雪邀请框自己点「接受」
+        { type = "check", id = "layer.hopAccept", text = function() return L("换层邀请自动接受（关掉 = 弹邀请框自己点接受）", "Auto-accept layer-hop invites (off = click Accept yourself)") end },
         { type = "check", id = "layer.pub", text = function() return L("加入公共频道（关了只和公会会员互通）", "Join public channel (off = guild only)") end },
     } })
 
@@ -1166,6 +1166,7 @@ local function GCL()
     if g and g.Paused then return nil end   -- 10-25 0.5.5：公会频道等级暂停时开关不出
     return g
 end
+local function GWA() return GCL() ~= nil and GCL().WhisperOn ~= nil end   -- 密语 / 小队 / 查等级地点 三项共用（省两个闭包）
 local guildItems = {
     { type = "head", id = "guild.headChat", avail = function() return GCL() ~= nil end, text = function() return L("聊天里显示等级", "Levels in chat") end },
     { type = "check", id = "guild.chat", avail = function() return GCL() ~= nil end, text = function() return L("公会频道消息前显示说话人的当前等级", "Show the speaker's level in guild chat") end,
@@ -1174,11 +1175,15 @@ local guildItems = {
       text = function() return L("等级后面再加上所在地区（[24·贫瘠之地]）", "Also show their zone ([24·Barrens])") end,
       get = function() return GCL().ZoneEnabled() end, set = function(v) GCL().SetZoneEnabled(v) end },
     -- 11-10 用户「密语和小队都带上…都可以在设置关闭」
-    { type = "check", id = "guild.whisper", avail = function() return GCL() ~= nil and GCL().WhisperOn ~= nil end,
-      text = function() return L("密语消息前也显示对方等级（·地区）", "Also in whispers") end,
+    { type = "check", id = "guild.whisper", avail = GWA,
+      text = L("密语消息前也显示对方等级（·地区）", "Also in whispers"),
       get = function() return GCL().WhisperOn() end, set = function(v) GCL().SetWhisperOn(v) end },
-    { type = "check", id = "guild.party", avail = function() return GCL() ~= nil and GCL().WhisperOn ~= nil end,
-      text = function() return L("小队频道消息前也显示等级（·地区）", "Also in party chat") end,
+    -- 12-08 群友「怎么今天更新完不显示…等级和位置了」「我昨天试了下感觉很方便」→ 用户「加设置项」：1.12.5 起默认不挂的「[查等级地点]」在这里打开（存 ui.whoLink，_Group 的 WhisperInfo.lua 读）
+    { type = "check", id = "guild.whoLink", indent = 20, avail = GWA,
+      text = L("陌生人行尾挂可点的「[查等级地点]」", "Strangers: clickable [Level & zone]"),   -- 语言登录时就定了，直接存字串省闭包
+      get = function() return (ns.db.ui or {}).whoLink == true end, set = function(v) ns.db.ui = ns.db.ui or {}; ns.db.ui.whoLink = v or nil end },
+    { type = "check", id = "guild.party", avail = GWA,
+      text = L("小队频道消息前也显示等级（·地区）", "Also in party chat"),   -- 12-08 这三项文字直接存字串（语言登录时就定了），省闭包给「[查等级地点]」腾内核内存
       get = function() return GCL().PartyOn() end, set = function(v) GCL().SetPartyOn(v) end },
     { type = "head", id = "guild.headShout", avail = function() return ns.LevelShare ~= nil or ns.LevelMute ~= nil end, text = function() return L("升级播报（发到公会频道，6 级起）", "Level-up shout (guild chat, from level 6)") end },
 }

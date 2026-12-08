@@ -358,6 +358,10 @@ function NotificationProvider:Submit(owner, key, selection, options, preview)
     return Runtime.playback:Submit(owner, key, resource, GetTime() + prefs.expiry)
 end
 
+function NotificationProvider:CancelQueued(owner)
+    Runtime.playback:CancelQueued(owner)
+end
+
 function NotificationProvider:CancelOwner(owner)
     Runtime.playback:CancelOwner(owner)
     return not (Runtime.playback.busy and Runtime.playback.busy.owner == owner)

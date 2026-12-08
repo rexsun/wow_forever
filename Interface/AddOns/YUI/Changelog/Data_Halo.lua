@@ -1,6 +1,20 @@
 -- Generated from Docs/Products/YUI_YHUD/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("yhud", {
+-- YUI-Notes-Record: halo-127|forever|ad6ca3210dadeb13c1778532fc69325d524c7f1b11ed34a90a49d3cfcc1fa955
+    {
+        version = "halo-127",
+        date = "2026-12-08",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "自定义技能冷却默认跟随最高已学等级，也可固定等级。",
+            },
+            enUS = {
+                "Custom spell cooldowns follow the highest learned rank by default, with an option to lock the rank.",
+            },
+        },
+    },
 -- YUI-Notes-Record: halo-126|forever|0ed8c2d2ffb174c65774fddcb435fcd08a66003a1e0b6b3cf9dcffd0ec968971
     {
         version = "halo-126",
@@ -269,22 +283,6 @@ CL:Register("yhud", {
                 "同步共享核心，兼容新版 YUI 系列插件。",
             },
             enUS = {
-                "Updated the shared core for compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: halo-117|forever|ec41c9ec9dff972a5694df5f8ea1d3841f767d4e04caadf9f3ec1d6ff24f5fee
-    {
-        version = "halo-117",
-        date = "2026-11-09",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "圣印预设扩展至七类圣印的各等级，图标与剩余时间跟随当前圣印。",
-                "同步共享核心，兼容新版 YUI 系列插件。",
-            },
-            enUS = {
-                "Expanded the Seals preset to all ranks of seven seal types, with icons and remaining time following the active seal.",
                 "Updated the shared core for compatibility with newer YUI addons.",
             },
         },

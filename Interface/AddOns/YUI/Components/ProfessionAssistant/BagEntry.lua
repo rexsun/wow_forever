@@ -1,5 +1,7 @@
-local _, YUI = ...
-if not YUI.IsForever then return end
+local ADDON_NAME, YUI = ...
+YUI = _G.YUI or YUI
+local bootstrap = _G.YUI_CORE_EMBED_STATE and _G.YUI_CORE_EMBED_STATE[ADDON_NAME]
+if not YUI or not YUI.IsForever or (bootstrap and bootstrap.productEnabled == false) then return end
 
 local API, View = YUI.API.ProfessionAssistant, YUI.ProfessionAssistantView
 local System, Security = YUI.API.System, YUI.API.Security

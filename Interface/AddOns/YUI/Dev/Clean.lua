@@ -162,6 +162,29 @@ local function ClearMerchantRestockPersonalData()
     return ok and cleared == true
 end
 
+local function ClearGroupFinderPersonalData(global)
+    if not YUI.IsForever then return end
+
+    -- Closing drops in-flight browse submissions and the live reference to the hidden list.
+    local finder = YUI.GroupFinder
+    local closed = true
+    if finder and type(finder.Close) == "function" then closed = pcall(finder.Close, finder, true) end
+
+    global.groupFinderBetaNoticeSeen = nil
+    global.groupFinderHiddenLeaders = nil
+    local db = YUI.DB and YUI.DB.GetAceDB and YUI.DB:GetAceDB(YUI.ProductId or "suite")
+    local character, profile = db and db.char, db and db.profile
+    if character then
+        character.groupFinderBrowse = nil
+        character.groupFinderPublisher = nil
+    end
+    if profile then
+        profile.groupFinderWhisperTemplate = nil
+        profile.groupFinderWhisperMaxLevelTemplate = nil
+    end
+    return closed
+end
+
 local function ClearConsumableItemPriorities()
     local bars = YUI.YActionBar and YUI.YActionBar.ItemBars
     if not bars or type(bars.ClearItemPriorities) ~= "function" then return nil end
@@ -219,7 +242,6 @@ function Dev:CleanSavedCharacterData()
     global.Gold = {}
     global.ignoreYUISwitchPrompt = false
     global.ignoredForeverAddonConflicts = nil
-    if YUI.IsForever then global.groupFinderBetaNoticeSeen = nil end
     global.lastChangelogVersion = nil
     global.devCpuProfile = nil
 
@@ -263,6 +285,8 @@ function Dev:CleanSavedCharacterData()
     local merchantRestockCleared = ClearMerchantRestockPersonalData()
     if merchantRestockCleared == true then Print("当前角色的商人补货清单已清理。")
     elseif merchantRestockCleared == false then Print("当前角色的商人补货清单清理失败。") end
+    local groupFinderCleared = ClearGroupFinderPersonalData(global)
+    if groupFinderCleared == false then Print("寻求组队+个人数据清理失败。") end
     local itemPrioritiesCleared = ClearConsumableItemPriorities()
     if itemPrioritiesCleared == true then Print("当前动作条方案的消耗品优先级已恢复默认。")
     elseif itemPrioritiesCleared == false then Print("消耗品优先级清理失败。") end
@@ -277,5 +301,6 @@ function Dev:CleanSavedCharacterData()
     local mailLogCleared = ClearMailAssistantLog(global)
     if not mailLogCleared then Print("邮箱收发记录清理失败。") end
     return lootRollCleared ~= false and dungeonLockoutCleared ~= false and bagsCleared ~= false and merchantRestockCleared ~= false
-        and itemPrioritiesCleared ~= false and ychatHistoryCleared ~= false and mailAssistantCleared ~= false and mailLogCleared
+        and groupFinderCleared ~= false and itemPrioritiesCleared ~= false and ychatHistoryCleared ~= false
+        and mailAssistantCleared ~= false and mailLogCleared
 end

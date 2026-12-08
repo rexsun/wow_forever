@@ -87,7 +87,7 @@ test("the shipped policy has no errors", function()
   local w = Stubs.Fresh(ADDON_ROOT, {})
   local problems = w.ns.ValidatePolicy(w.ns.policy, w.ns.adapters)
   eq(#problems, 0, "policy problems: " .. table.concat(problems, "; "))
-  eq(#w.ns.policy, 80, "rule count")
+  eq(#w.ns.policy, 83, "rule count")
 end)
 
 test("ValidatePolicy reports bad rules", function()
@@ -672,6 +672,7 @@ assert(loadfile(TESTS_ROOT .. "gearinsight_v1.lua"))()(test, eq, ok, Stubs, Curr
 assert(loadfile(TESTS_ROOT .. "gearinsight_v14.lua"))()(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
 assert(loadfile(TESTS_ROOT .. "eui_tooltip.lua"))()(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
 assert(loadfile(TESTS_ROOT .. "dbm.lua"))()(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
+assert(loadfile(TESTS_ROOT .. "yui_v374.lua"))()(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
 
 for _, t in ipairs(tests) do
   local passed, err = pcall(t.fn)

@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever mount speed gear swap (Carrot on a Stick / spur boots / riding gloves) and where to get them; loads the first time you mount
 ## Notes-zhCN: GearInsight 无限版的上马自动换提速装备（胡萝卜 / 马刺靴 / 骑乘手套）和获取攻略：第一次上马时才加载
 ## Author: GearInsight
-## Version: 1.12.5
+## Version: 1.12.8
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\INV_Misc_Food_54

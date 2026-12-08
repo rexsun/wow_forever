@@ -487,8 +487,6 @@ Render=function(parent)
         local header=G:CreateFrame(container,{width=width,height=32})
         header:SetPoint("TOPLEFT",x,y)
         local title=G:CreateText(header,T("product.title"),"font.size.title","color.text.heading");title:SetPoint("LEFT",0,0)
-        local badge=G.Data:CreateBadge(header,{text=T("product.beta"),tone="orange",variant="solid",height=22,paddingX=8})
-        badge:SetPoint("LEFT",title,"RIGHT",10,0)
         if tab=="general" or tab=="appearance" then
             local open=G.Form:CreateButton(header,{text=T("action.open"),width=math.min(144,math.floor(width*.42)),height=28,disabled=B.conflict~=nil,
                 onClick=function() B:OpenBagsFromSettings() end})

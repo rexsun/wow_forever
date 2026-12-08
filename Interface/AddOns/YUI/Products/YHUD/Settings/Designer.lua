@@ -1717,6 +1717,30 @@ function Designer:ReplaceMonitorIdentity(monitorId, value, durationSeconds)
     return result
 end
 
+function Designer:GetMonitorSpellRank(monitorId)
+    local spell = YUI.API and YUI.API.Spell
+    if not (spell and spell.ReadHighestLearnedSpellRanks) then return false end
+    local profile = self:GetProfile()
+    local monitor = profile and profile.monitors[monitorId]
+    local entry = monitor and profile.entries[monitor.entryKey]
+    local spellID = YHUD:GetCustomCooldownRankBaseID(entry)
+    if not spellID then return false end
+    if monitor.lockSpellRank == true then return true, false end
+    local sources = YHUD.Sources
+    local highest = sources and sources.GetHighestMonitorSpellRank
+        and sources:GetHighestMonitorSpellRank(profile, spellID)
+    if highest and highest.spellID ~= spellID then
+        return true, true, highest.spellID, highest.rank
+    end
+    return true, true
+end
+
+function Designer:SetMonitorSpellRankFollow(monitorId, follow)
+    local session, code = EnsureSession(self)
+    if not session then return nil, code end
+    return ProfileModel:SetMonitorSpellRankFollow(session.draft, monitorId or session.selectedMonitorId, follow)
+end
+
 function Designer:SetMonitorGlow(monitorId, definition)
     local session, code = EnsureSession(self)
     if not session then return nil, code end

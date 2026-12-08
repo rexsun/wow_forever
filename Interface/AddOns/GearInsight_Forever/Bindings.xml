@@ -1,0 +1,6 @@
+<Bindings>
+	<Binding name="GEARINSIGHTFOREVER_MAIN" header="GEARINSIGHTFOREVER" category="ADDONS">GearInsightForever.ToggleMain()</Binding>
+	<Binding name="GEARINSIGHTFOREVER_PLAN" category="ADDONS">GearInsightForever.OpenPage("plan")</Binding>
+	<Binding name="GEARINSIGHTFOREVER_GROUP" category="ADDONS">local ns = GearInsightForever; if ns.LoadModule("group") and ns.OpenGroupDrawer then ns.OpenGroupDrawer() end</Binding>
+	<Binding name="GEARINSIGHTFOREVER_LAYER" category="ADDONS">GearInsightForever.OpenPage("layer")</Binding>
+</Bindings>

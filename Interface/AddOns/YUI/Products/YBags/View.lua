@@ -3,7 +3,6 @@ local B = YUI and YUI.YBags
 if not B then return end
 local G,A,S=YUI.GUI2,YUI.API.Bags,YUI.API.Security
 local V={windows={},windowOrder={},buttonData=setmetatable({}, {__mode="k"}),itemInputs=setmetatable({}, {__mode="k"}),
-    itemBindings=setmetatable({}, {__mode="k"}),
     equippedLevels={},waitingEquipment={},equipmentRevision=0}
 local nativeSlotLocks=setmetatable({}, {__mode="k"})
 B.View=V
@@ -322,7 +321,6 @@ function V:NewWindow(id,title)
         if w.id=="player" then
             B:CancelChargeChecks()
             if B.active and SOUNDKIT then YUI.API.Sound.PlayKit(SOUNDKIT.IG_BACKPACK_CLOSE) end
-            self:HideHelp(w)
         end
         if w.combatLoot then self:HideCombatLoot(w);w.combatLoot.revision=nil end
         if w.capacityEquipmentChanged then
@@ -402,7 +400,6 @@ end
 function V:EnsurePlayer()
     if self.windows.player then return self.windows.player end
     local w=self:NewWindow("player",string.format(B:T("window.bags"),A.PlayerName() or ""))
-    self:CreateHelp(w)
     w.toolbarHost=YUI.IsForever and w.root or w.header
     local function Tool(parent,id,label,callback,atlas)
         local size=YUI.IsForever and parent==w.header and 16 or nil
@@ -1863,7 +1860,6 @@ function V:Bind(button,w,node,item,hidden)
     local data=self.buttonData[button]
     if not data then data={};self.buttonData[button]=data end
     local binding=data.bag~=item.bag or data.slot~=item.slot
-    local initialized=false
     if w.liveBank=="bank" and not item.held and self.itemInputs[button] then
         if binding or not data.item or data.item.link~=item.link or data.count~=item.count or item.locked then
             B.BankView:DismissStackSplit(button)
@@ -1873,22 +1869,13 @@ function V:Bind(button,w,node,item,hidden)
             self.buttonData[button]=nil
             return
         end
-        initialized=binding
     end
     if button.Initialize and binding and not item.held and A.InCombat() then w.deferred=true;return end
     button.ybagsSpace=item.empty and (item.space or "normal") or nil
     if button.Initialize and binding and not item.held then
         if A.InitializeButton(button,w.provider,item.bag,item.slot) then
-            initialized=true
             if YUI.IsForever and w.id=="player" then nativeSlotLocks[button]=A.HasNativeSlotLock(button) or nil end
         end
-    end
-    if initialized then
-        -- The native frame retains its slot when pooled visual data is cleared.
-        local native=self.itemBindings[button]
-        if not native then native={};self.itemBindings[button]=native end
-        native.previousBag,native.previousSlot=native.bag,native.slot
-        native.bag,native.slot,native.at=item.bag,item.slot,A.Now()
     end
     local texture=item.empty and "Interface\\PaperDoll\\UI-Backpack-EmptySlot" or item.icon
     local count=item.aggregate or (not item.empty and (item.displayCount or item.count)) or 0
@@ -2818,9 +2805,6 @@ function V:HidePlayer(opener)
 end
 function V:Toggle() local w=self.windows.player;if w and w.open then self:HidePlayer();return true else return self:ShowPlayer() end end
 function V:HideAll()
-    local player=self.windows.player
-    self:ResetHelpAlert()
-    if player then self:HideHelp(player) end
     if self.menu then self.menu:Hide() end
     if self.directoryPanel then self.directoryPanel:Hide() end
     if self.dialog then self.dialog:Hide() end

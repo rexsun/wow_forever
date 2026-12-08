@@ -1,6 +1,20 @@
 -- Generated from Docs/Products/YUI/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("suite", {
+-- YUI-Notes-Record: v374|mainline|d40162701dca247ab37809fb84dfab975663a3c25b64686e7239cdeed4c34ae1
+    {
+        version = "v374",
+        date = "2026-12-08",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "进出战提示接入 YUI 声音选择器，可分别选音和试听。",
+            },
+            enUS = {
+                "Pick and preview separate sounds for entering and leaving combat.",
+            },
+        },
+    },
 -- YUI-Notes-Record: v373|mainline|19e1e8d2a35019307b7bd41b9bd084ab47374d2856b7c0d528b7ace59a38fc26
     {
         version = "v373",
@@ -174,20 +188,6 @@ CL:Register("suite", {
             enUS = {
                 "Fixed map markers disappearing in combat.",
                 "Fixed Halo’s always-visible debuff icons staying dim.",
-            },
-        },
-    },
--- YUI-Notes-Record: v363|mainline|769ca756513c5592e0031b1bbca3e66c08e9bc09cc9d2af74793cdf9abfe7aed
-    {
-        version = "v363",
-        date = "2026-11-21",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "暂停 YUI 背包，恢复游戏原生背包。",
-            },
-            enUS = {
-                "Temporarily restored the default bag interface.",
             },
         },
     },

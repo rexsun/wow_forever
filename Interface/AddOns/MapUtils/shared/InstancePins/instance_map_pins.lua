@@ -109,6 +109,8 @@ Addon.INSTANCEMAPPINS = {
         {"boss", 0.611, 0.440, 264773}, -- Bossman Toof
         {"boss", 0.623, 0.526, 259281}, -- War Handler Ashka
         {"boss", 0.683, 0.243, 258968}, -- Overlord Mugg
+        {"boss", 0.513, 0.382, 262716}, -- Kroog
+        {"item", 0.690, 0.500, 267137, hint = "Dropped by Tunk"}, -- Krol'dok Moulding
     },
     [3065] = { -- The Hall of Thanes
         {"entrance", 0.511, 0.948},
@@ -357,7 +359,6 @@ Addon.INSTANCEMAPPINS = {
         {"boss", 0.258, 0.360, 7291},
         {"boss", 0.212, 0.248, 4854},
         {"boss", 0.360, 0.730, 7228},
-        {"boss", 0.474, 0.407, 4857}, -- Stone Keeper
         {"questend", 0.237, 0.271, 2339}, -- Find the Gems and Power Source
         {"questend", 0.533, 0.640, 2284}, -- Necklace Recovery, Take 2
         {"questend", 0.604, 0.939, 2339}, -- Find the Gems and Power Source
@@ -380,7 +381,6 @@ Addon.INSTANCEMAPPINS = {
         {"boss", 0.334, 0.170, 7275},
         {"boss", 0.305, 0.400, 7273},
         {"boss", 0.440, 0.160, 220076}, -- Witch Doctor Zum'rah
-        {"boss", 0.210, 0.160, 7274}, -- Sandfury Executioner
     },
     [317] = { -- Stratholme - Crusader's Square
         {"entrance", 0.640, 0.880},

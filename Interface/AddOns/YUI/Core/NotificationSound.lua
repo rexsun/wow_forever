@@ -245,6 +245,19 @@ function Service:Preview(owner, selection, options)
     return Request(owner, "preview", selection, options, true)
 end
 
+function Service:CancelQueued(owner)
+    if Secret(owner) or type(owner) ~= "table" then return end
+    local state = owners[owner]
+    if not state then return end
+    for provider in pairs(state.providers) do
+        if type(provider.CancelQueued) == "function" then
+            provider:CancelQueued(owner)
+        elseif provider:CancelOwner(owner) ~= false then
+            state.providers[provider] = nil
+        end
+    end
+end
+
 function Service:CancelOwner(owner)
     if Secret(owner) or type(owner) ~= "table" then return false, "invalid-request" end
     local state = owners[owner]

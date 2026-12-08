@@ -1227,6 +1227,8 @@ YUI.Locale:Register("YHUD", "enUS", {
     ["designer.monitor.type_resource_short"] = "Res.",
     ["designer.monitor.id"] = "ID",
     ["designer.monitor.edit_id"] = "Edit monitor ID",
+    ["designer.monitor.follow_highest_rank"] = "Follow highest learned rank",
+    ["designer.monitor.effective_rank"] = "Tracking rank %d (%d)",
     ["designer.monitor.identity_not_found"] = "No matching content found",
     ["designer.error_monitor_identity_invalid"] = "Enter a valid monitor ID.",
     ["designer.error_monitor_identity_readonly"] = "This monitor ID cannot be edited.",

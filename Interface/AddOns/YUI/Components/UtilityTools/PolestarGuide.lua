@@ -10,7 +10,7 @@ local L, CoreL = YUI.Locale:Get("UtilityTools"), YUI.Locale:Get("Core")
 local Feature = { enabled = false, attached = false, listeners = 0, failures = 0, toggles = 0, scalePercent = 100 }
 YUI.UtilityToolsPolestarGuide = Feature
 local button, badge, badgeText, binding
-local manualHidden = false
+local manualHidden, waitingForWindow = false, false
 local instanceHandled, autoChanging = false, false
 local restoreBinding
 local Sync, Stop, Run
@@ -75,6 +75,7 @@ local function Detach()
     local previous = binding
     binding = nil
     Feature.attached, Feature.pending, manualHidden = false, false, false
+    waitingForWindow = false
     instanceHandled, autoChanging, restoreBinding = false, false, nil
     HideControls()
     if not previous then return end
@@ -101,6 +102,7 @@ end
 
 function Feature:Disable()
     self.enabled, self.attached = false, false
+    waitingForWindow = false
     instanceHandled, autoChanging, restoreBinding = false, false, nil
     Event:OffOwner(self)
     self.listeners = 0
@@ -158,6 +160,7 @@ Sync = function()
     local frame = binding.frame
     local hidden = binding.hidden and Security.SafeBoolean(binding.hidden()) == true
     if frame:IsShown() and not hidden then manualHidden = false end
+    if waitingForWindow and Security.SafeBoolean(frame:IsVisible()) == true then waitingForWindow = false end
     local scale = Security.SafeNumber(frame:GetEffectiveScale())
     local parentScale = Security.SafeNumber(_G.UIParent:GetEffectiveScale())
     if not (scale and parentScale and parentScale > 0) then Stop("unsupported-scale"); return end
@@ -167,8 +170,8 @@ Sync = function()
     badge:ClearAllPoints()
     badge:SetPoint(corner, frame, corner, 0, 0)
     badge:SetFrameStrata(frame:GetFrameStrata())
-    -- 原生战斗/副本隐藏不生成标签；显式收起及暂停保留恢复入口。
-    badge:SetShown(hidden or WindowPaused()
+    -- 显式恢复后，在窗口真正可见前保留标签。
+    badge:SetShown(waitingForWindow or hidden or WindowPaused()
         or (not frame:IsShown() and (manualHidden or Security.SafeBoolean(binding.get("ui.shown")) == false)))
 end
 
@@ -186,17 +189,36 @@ local function SetAutoShown(shown)
     Sync()
 end
 
-local function OnClick(_, mouseButton)
+local function OpenInside(current)
+    -- GuideWindowOn 区分副本临时隐藏与战斗隐藏，避免反向关闭已为本次副本打开的窗口。
+    if current.toggleInside and Security.SafeBoolean(current.frame:IsShown()) == false
+        and Security.SafeBoolean(current.hidden()) == false and Security.SafeBoolean(current.get("ui.shown")) == true
+        and Security.SafeBoolean(current.guideWindowOn()) == false then
+        return Security.SafeBoolean(current.toggleInside()) == true
+    end
+    return false
+end
+
+local function OnClick(control, mouseButton)
     if mouseButton ~= "LeftButton" or not Feature.enabled or not Feature.attached then return end
     Run(function()
         restoreBinding = nil
+        local current = binding
+        local restoring = control == badge and current.hidden ~= nil
+        local retry = restoring and waitingForWindow and Security.SafeBoolean(current.hidden()) == false
+        if restoring then waitingForWindow = true end
+
         -- 窗口关闭或暂停可与整体隐藏叠加；原生窗口入口会一起恢复，避免只反转父层。
-        if binding.hidden and (manualHidden or Security.SafeBoolean(binding.get("ui.shown")) == false or WindowPaused()) then
-            binding.toggleFrame()
-        else
-            binding.toggle()
+        local toggle
+        if current.hidden and ((manualHidden and not retry) or Security.SafeBoolean(current.get("ui.shown")) == false
+            or WindowPaused()) then
+            toggle = current.toggleFrame
+        elseif not retry then
+            toggle = current.toggle
         end
-        Feature.toggles = Feature.toggles + 1
+        if toggle then toggle() end
+        local openedInside = restoring and binding == current and OpenInside(current)
+        if toggle or openedInside then Feature.toggles = Feature.toggles + 1 end
         Sync()
     end)
 end
@@ -251,6 +273,9 @@ local function Attach(addon, guide)
         toggleFrame = addon.Bindings.Toggle, hidden = addon.Hidden, setHidden = addon.SetHidden,
         pauseHides = type(addon.PauseHides) == "function" and addon.PauseHides or nil,
         get = addon.Get, set = addon.Set, off = addon.Off, handles = {} }
+    if type(guide.ToggleInside) == "function" and type(addon.GuideWindowOn) == "function" then
+        current.toggleInside, current.guideWindowOn = guide.ToggleInside, addon.GuideWindowOn
+    end
     current.wrapper = function(...)
         current.originalLayout(...)
         if binding == current then Run(PlaceChrome) end

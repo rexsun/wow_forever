@@ -4474,6 +4474,7 @@ local function NormalizeContent(profile, content, scope, specKey)
             monitor.visibilityMode
         )
         monitor.visibilityCondition = YHUD:NormalizeMonitorVisibilityCondition(monitor.visibilityCondition)
+        monitor.lockSpellRank = monitor.lockSpellRank == true and true or nil
         monitor.stateEffects = YHUD:NormalizeMonitorStateEffects(
             monitor.stateEffects,
             entry,
@@ -4550,6 +4551,7 @@ local function NormalizeContent(profile, content, scope, specKey)
                 monitor.visibilityMode
             )
             monitor.visibilityCondition = YHUD:NormalizeMonitorVisibilityCondition(monitor.visibilityCondition)
+            monitor.lockSpellRank = monitor.lockSpellRank == true and true or nil
             monitor.stateEffects = YHUD:NormalizeMonitorStateEffects(
                 monitor.stateEffects,
                 entry,

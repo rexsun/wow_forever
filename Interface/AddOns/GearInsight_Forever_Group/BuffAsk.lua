@@ -1380,7 +1380,16 @@ if ns.ModHas and ns.ModHas("mage", "SoulstoneParty.lua") then
     local function spChk()
         if ns.SoulstoneParty or not ns.db or combat() or not bool(call(IsInGroup)) then return end
         local m = spd().mode
-        if m == "all" or (m ~= "off" and (bool(call(UnitIsGroupLeader, "player")) or bool(call(UnitIsGroupAssistant, "player")))) then
+        -- 12-08 用户「改成队里有术士就显示」：默认 = 我是队长 / 助理，或队里有术士（含我自己）
+        local lock
+        if m ~= "off" and m ~= "all" then
+            local raid = bool(call(IsInRaid))
+            for i = 0, raid and math.min(tonumber(call(GetNumGroupMembers)) or 0, 40) or 4 do
+                local ok, _, c = pcall(UnitClass, i == 0 and "player" or (raid and "raid" or "party") .. i)
+                if ok and c == "WARLOCK" then lock = true; break end
+            end
+        end
+        if m == "all" or (m ~= "off" and (lock or bool(call(UnitIsGroupLeader, "player")) or bool(call(UnitIsGroupAssistant, "player")))) then
             pcall(ns.LoadModule, "mage", true)
             if ns.SoulstoneParty then pcall(BA.SyncEvents) end   -- 加载后加注册 UNIT_AURA（事件都由上面的 OnEvent 转给它）
         end
@@ -1389,8 +1398,8 @@ if ns.ModHas and ns.ModHas("mage", "SoulstoneParty.lua") then
     local g, all = ns.SettingsGroup and ns.SettingsGroup("buffask"), ns._SettingsItems
     if g and all then
         for _, d in ipairs({
-            { "ssparty.on", nil, "全队灵魂石：我是队长 / 团长 / 助理时显示谁身上有、剩多久、谁上的", "Party soulstones: as leader / assist, show who has one, time left, who cast it" },
-            { "ssparty.all", 18, "全队灵魂石：不是队长也显示", "Party soulstones: show even when not leader" },
+            { "ssparty.on", nil, "全队灵魂石：队里有术士（或我是队长 / 助理）时显示谁身上有、剩多久、谁上的", "Party soulstones: with a warlock in group (or as leader), show who has one, time left, who cast it" },
+            { "ssparty.all", 18, "全队灵魂石：队里没术士、不是队长也显示", "Party soulstones: show even with no warlock and not leader" },
             { "ssparty.pop", 18, "灵魂石没了时弹框问要不要提醒（点了按钮才发话）", "When a soulstone is gone, pop up a prompt (sends only when you click)" } }) do
             local id = d[1]
             local it = { type = "check", id = id, indent = d[2], keys = "灵魂石 soulstone 全队 队长 团长", group = g, text = L(d[3], d[4]),   -- 语言登录时就定了（ns.zh 按客户端），直接存字串省闭包

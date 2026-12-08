@@ -561,7 +561,7 @@ local function wire()
     local list = { { "home", L("本公会", "My guild"), L("公会会员的专业和等级", "Members' professions and skill") },
         { "recruit", L("公会招募", "Recruitment"), L("正在招人的公会", "Guilds that are recruiting") } }
     if ns.GuildRaid then
-        list[3] = { "raid", L("找团报名", "Raids"), L("生成找团名片投递 RAID 团", "Make a raid card to apply to raid teams") }   -- 12-01 用户「都放到公会下面吧」：团本报名的装备链接也放这
+        list[3] = { "raid", L("找团报名", "Raids"), L("公会团本报名 · 找 RAID 团", "Guild raid signup · find a raid team") }   -- 12-01 用户「都放到公会下面吧」：团本报名的装备链接也放这
     end
     for _, m in ipairs(list) do
         local b = (ns.SegButton or ns.Button)(host, m[2], SUB_W, SUB_H, function()

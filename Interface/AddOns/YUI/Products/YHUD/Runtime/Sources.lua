@@ -1470,7 +1470,9 @@ local function AcquireRuntimeSource(owner, sourceKey, typeId, params)
         return Monitor:AcquireSource(owner, sourceKey, typeId, params, "OnSourceState")
     end
     -- The shared reader can already belong to a different spell alias.
-    local handle, code = Monitor:AcquireSource(owner, sourceKey, typeId, params,
+    -- Old rank readers may stay alive for other consumers after this handle is released.
+    local readerKey = params.rankBaseID and sourceKey .. ":" .. tostring(params.spellID) or sourceKey
+    local handle, code = Monitor:AcquireSource(owner, readerKey, typeId, params,
         function(consumer, state, _, reason, forced)
             consumer:OnSourceState(state, sourceKey, reason, forced)
         end)
@@ -1551,6 +1553,36 @@ local function ResolveSource(profile, sourceKey, monitorIds)
     return Sources:ResolveEntrySource(profile, entry, monitor, sourceKey)
 end
 
+function Sources:ReadMonitorSpellRanks(profileSpec)
+    if not (YUI.IsForever and Spell and Spell.ReadHighestLearnedSpellRanks) then return nil end
+    local spec = YHUD:GetCurrentSpecKey()
+    if self.customSpellRankSpec ~= spec then
+        self.customSpellRanks, self.customSpellRankSpec, self.customSpellRanksPending = nil, nil, nil
+    end
+    if not spec or (profileSpec and profileSpec ~= spec) then return nil end
+    AddPerformanceStat("customSpellRankBookReads")
+    local ranks, code = Spell.ReadHighestLearnedSpellRanks()
+    -- A partial snapshot can confirm new ranks without settling every monitored spell.
+    if ranks and code == "not-ready" and self.customSpellRanks then
+        for spellID, highest in pairs(self.customSpellRanks) do
+            if not ranks[spellID] then ranks[spellID] = highest end
+        end
+    end
+    self.customSpellRankSpec = spec
+    self.customSpellRanks = ranks or self.customSpellRanks or {}
+    self.customSpellRanksPending = ranks == nil or code == "not-ready"
+    return self.customSpellRanks
+end
+
+function Sources:GetHighestMonitorSpellRank(profile, spellID)
+    local spec = rawget(profile, "_yhudSpecKey")
+    local ranks = self.customSpellRanks
+    if not ranks or (spec and spec ~= self.customSpellRankSpec) then
+        ranks = self:ReadMonitorSpellRanks(spec)
+    end
+    return ranks and ranks[spellID] or nil
+end
+
 function Sources:ResolveEntrySource(profile, entry, monitor, sourceKey)
     if YHUD.SummonHawk and YHUD:IsSummonHawkEntry(entry) then
         return YHUD.SummonHawk.SOURCE_TYPE, YHUD.SummonHawk.SOURCE_KEY, { icon = 132158 }
@@ -1587,10 +1619,21 @@ function Sources:ResolveEntrySource(profile, entry, monitor, sourceKey)
                 or spellID
         )
         if spellID then
+            local rankBaseID
+            if monitor and monitor.lockSpellRank ~= true and Spell and Spell.ReadHighestLearnedSpellRanks
+                and YHUD:GetCustomCooldownRankBaseID(entry) == spellID then
+                rankBaseID = spellID
+                local highest = self:GetHighestMonitorSpellRank(profile, rankBaseID)
+                if highest then
+                    spellID = highest.spellID
+                    if chargeSpellID == rankBaseID then chargeSpellID = spellID end
+                end
+            end
             local hasCharges = entry.charges == true
             return SPELL_SOURCE_TYPE, spellID, {
                 spellID = spellID,
                 chargeSpellID = chargeSpellID or spellID,
+                rankBaseID = rankBaseID,
                 hasCharges = hasCharges,
                 signature = table.concat({
                     tostring(spellID),
@@ -1833,6 +1876,7 @@ function Sources:ApplyConfig(profile, deferTrinketView)
     local previousCooldownVisibility = self.cooldownVisibilitySources or {}
     local cooldownVisibility = {}
     local nativeAuraPresenceSources
+    local followedSpellRanks
     for sourceKey, monitorIds in pairs(sourceIndex.sources) do
         local typeId, identity, params = ResolveSource(profile, sourceKey, monitorIds)
         if typeId then
@@ -1852,6 +1896,10 @@ function Sources:ApplyConfig(profile, deferTrinketView)
                 keys[#keys + 1] = sourceKey
             end
             if typeId == SPELL_SOURCE_TYPE then
+                if params.rankBaseID then
+                    followedSpellRanks = followedSpellRanks or {}
+                    followedSpellRanks[params.rankBaseID] = params.spellID
+                end
                 for index = 1, #monitorIds do
                     local mode = profile.monitors[monitorIds[index]].visibilityMode
                     if mode == "cooldown" or mode == "ready" then
@@ -1863,6 +1911,7 @@ function Sources:ApplyConfig(profile, deferTrinketView)
             end
         end
     end
+    self.followedSpellRanks = followedSpellRanks
     for sourceKey, watch in pairs(previousCooldownVisibility) do
         if not cooldownVisibility[sourceKey] then ReleaseVisibilityCompletion(watch) end
     end
@@ -2282,6 +2331,10 @@ function Sources:ApplyConfig(profile, deferTrinketView)
             or handle._yhudIdentity ~= definition.identity
             or handle._yhudDuration ~= definition.params.durationSeconds
             or handle._yhudSignature ~= definition.params.signature then
+            if definition and definition.params.rankBaseID and handle.active == true
+                and handle._yhudIdentity ~= definition.identity then
+                AddPerformanceStat("customSpellRankSourceRebinds")
+            end
             CancelTimedWindow(sourceKey)
             local watch = cooldownVisibility[sourceKey]
             if watch then ReleaseVisibilityCompletion(watch) end
@@ -2607,8 +2660,12 @@ function Sources:FlushAuraApplicationMaxSettle()
     return changed == true
 end
 
-function Sources:OnResourceContextChanged()
+function Sources:OnResourceContextChanged(event)
     if self.active then
+        if event == "PLAYER_SPECIALIZATION_CHANGED" then
+            self.customSpellRanks, self.customSpellRankSpec, self.customSpellRanksPending = nil, nil, nil
+            self:ScheduleMonitorSpellRankRefresh()
+        end
         -- Talent/spec changes may precede their deferred full configuration.
         self.bundleSignature.spellIDs = nil
         self:CancelResourceWorldSettle()
@@ -2715,7 +2772,50 @@ function Sources:RefreshCustomResourceSpellbook()
     return changed
 end
 
+function Sources:RefreshMonitorSpellRanks()
+    self.customSpellRankTimer = nil
+    if not self.active then return end
+    local followed = self.followedSpellRanks
+    if followed then
+        local spec = rawget(self.profile, "_yhudSpecKey")
+        local ranks = self:ReadMonitorSpellRanks(spec)
+        if ranks then
+            for spellID, currentID in pairs(followed) do
+                local highest = ranks[spellID]
+                if (highest and highest.spellID or spellID) ~= currentID then
+                    self:ApplyConfig(self.profile)
+                    break
+                end
+            end
+        end
+    else
+        self.customSpellRanks, self.customSpellRankSpec, self.customSpellRanksPending = nil, nil, nil
+    end
+    local ui = YHUD.DesignerUI
+    if ui and ui.active and ui.RefreshMonitorSpellRank then ui:RefreshMonitorSpellRank() end
+end
+
+function Sources:ScheduleMonitorSpellRankRefresh()
+    if not (self.active and YUI.IsForever and Spell and Spell.ReadHighestLearnedSpellRanks)
+        or self.customSpellRankTimer then return end
+    local ui = YHUD.DesignerUI
+    if not self.followedSpellRanks and not (ui and ui.active and ui.RefreshMonitorSpellRank) then
+        self.customSpellRanks, self.customSpellRankSpec, self.customSpellRanksPending = nil, nil, nil
+        return
+    end
+    if C_Timer and C_Timer.NewTimer then
+        self.customSpellRankTimer = C_Timer.NewTimer(0, function() self:RefreshMonitorSpellRanks() end)
+    else
+        self:RefreshMonitorSpellRanks()
+    end
+end
+
+function Sources:OnMonitorSpellRankTextChanged()
+    if self.customSpellRanksPending then self:ScheduleMonitorSpellRankRefresh() end
+end
+
 function Sources:OnSpellbookContextChanged()
+    self:ScheduleMonitorSpellRankRefresh()
     local customChanged = self:RefreshCustomResourceSpellbook()
     if self.active and self.customResourceCatalogRequired then customChanged = true end
     local maxChanged = self:RefreshAuraApplicationMaxCache(
@@ -2729,6 +2829,7 @@ function Sources:OnSpellbookContextChanged()
 end
 
 function Sources:OnWorldContextChanged(_, isInitialLogin, isReloadingUi)
+    self:ScheduleMonitorSpellRankRefresh()
     local loginEntry = isInitialLogin == true or isReloadingUi == true
     local maxChanged = self:RefreshAuraApplicationMaxCache("aura-max-world")
     local racialChanged = self:OnRacialContextChanged()
@@ -3113,6 +3214,7 @@ function Sources:OnCombatStateChanged(event)
         self:RequestAuraApplicationMaxSettle()
         self:ArmAuraApplicationMaxSettle()
     end
+    if event == "PLAYER_REGEN_ENABLED" then self:OnMonitorSpellRankTextChanged() end
     if event == "PLAYER_REGEN_ENABLED" and self.active
         and self.auraApplicationMaxRefreshPending == true then
         AddPerformanceStat("auraMaxRecoveryAttempts")
@@ -3206,6 +3308,12 @@ function Sources:RegisterContextEvents()
             traceName = "YHUD.Racials",
         }
     )
+    if YUI.IsForever and Spell and Spell.ReadHighestLearnedSpellRanks then
+        Event:On("SPELL_TEXT_UPDATE", "OnMonitorSpellRankTextChanged", self, {
+            moduleId = YHUD.PRODUCT_ID,
+            traceName = "YHUD.CustomSpellRanks",
+        })
+    end
     if YUI.IsRetail or YUI.IsForever then
         Event:On(
             "COOLDOWN_VIEWER_SPELL_OVERRIDE_UPDATED",
@@ -3350,6 +3458,10 @@ function Sources:Disable()
     self:CancelResourceWorldSettle()
     self:CancelAuraApplicationMaxSettle()
     self:CancelAuraControlRefresh()
+    if self.customSpellRankTimer then self.customSpellRankTimer:Cancel() end
+    self.customSpellRankTimer = nil
+    self.customSpellRanks, self.customSpellRankSpec, self.customSpellRanksPending = nil, nil, nil
+    self.followedSpellRanks = nil
     self.auraIdentityTrusted = nil
     self:SetNativeAuraPresenceSources(nil)
     self.active = false

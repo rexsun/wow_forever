@@ -16,7 +16,9 @@ local CLASS_SPECS = {
 }
 local FORMS = { "caster", "moonkin", "cat", "bear", "travel" }
 local pendingRefresh = {}
-local FLIGHT_MARKER = "travel.flight"
+-- MapUtils owns flight points and zone crossings; YUI's other map markers stay on.
+local MARKERS = { FlightMarkers = "travel.flight", CrossingMarkers = "travel.crossing" }
+local DISENCHANT_CONFIG, DISENCHANT_FIELD = "ProfessionAssistant_Config", "showDisenchantValue"
 -- YUI component features guarded through YUI's own switch, which runs their disable callback.
 local FEATURES = { AuctionHelper = "auction helper" }
 local PLAYER_RESOURCES = { PlayerHealth = { "health" }, PlayerCast = { "cast" } }
@@ -243,32 +245,95 @@ local function MarkerState()
   return { active = active, stored = stored }
 end
 
-local function FlightMarkerOn(config)
-  return type(config.serviceFilters) ~= "table" or config.serviceFilters[FLIGHT_MARKER] ~= false
+local function MarkerOn(config, marker)
+  return type(config.serviceFilters) ~= "table" or config.serviceFilters[marker] ~= false
 end
 
-local function ReadFlightMarkers()
+local function ReadMarkers(key)
   local state, problem = MarkerState()
   if not state then return nil, problem end
-  if FlightMarkerOn(state.active) then return true end
+  if MarkerOn(state.active, MARKERS[key]) then return true end
   for _, profile in ipairs(state.stored) do
-    if FlightMarkerOn(profile.config) then return true end
+    if MarkerOn(profile.config, MARKERS[key]) then return true end
   end
   return false
 end
 
 -- YUI's marker provider rereads the filters each time the map opens or changes.
-local function RevertFlightMarkers()
+local function RevertMarkers(key)
   local state, problem = MarkerState()
   if not state then return false, problem end
-  local names = {}
-  state.active.serviceFilters[FLIGHT_MARKER] = false
+  local marker, names = MARKERS[key], {}
+  state.active.serviceFilters[marker] = false
   for _, profile in ipairs(state.stored) do
-    if FlightMarkerOn(profile.config) then
-      Ensure(profile.config, "serviceFilters")[FLIGHT_MARKER] = false
+    if MarkerOn(profile.config, marker) then
+      Ensure(profile.config, "serviceFilters")[marker] = false
       if profile.name ~= "active profile" then names[#names + 1] = profile.name end
     end
   end
+  table.sort(names)
+  return true, false, names
+end
+
+local function DisenchantState()
+  local yui = _G.YUI
+  local components = type(yui) == "table" and yui.Components
+  local feature = type(components) == "table" and type(components.features) == "table"
+    and components.features.ProfessionAssistant
+  local tooltip = type(yui) == "table" and yui.ProfessionAssistantTooltip
+  if not (type(feature) == "table" and type(components.GetStore) == "function" and type(tooltip) == "table"
+    and type(tooltip.GetStats) == "function" and type(tooltip.Configure) == "function") then
+    return nil, "YUI disenchant value API is unavailable"
+  end
+  local active = components:GetStore(feature.product)
+  if type(active) ~= "table" then return nil, "YUI has not finished loading" end
+  local stores, seen = { { name = "active profile", store = active } }, { [active] = true }
+  local profiles = type(_G.YUI_DB) == "table" and _G.YUI_DB.profiles
+  for name, profile in pairs(type(profiles) == "table" and profiles or {}) do
+    local store = type(profile) == "table" and profile.Components
+    if type(store) == "table" and not seen[store] then
+      seen[store] = true
+      stores[#stores + 1] = { name = tostring(name), store = store }
+    end
+  end
+  return { tooltip = tooltip, stores = stores }
+end
+
+-- ProfessionAssistant_Config fills showDisenchantValue = true while it is unset.
+local function DisenchantOn(store)
+  local config = store[DISENCHANT_CONFIG]
+  return type(config) ~= "table" or config[DISENCHANT_FIELD] ~= false
+end
+
+local function PricesShown(tooltip)
+  local stats = tooltip.GetStats()
+  return type(stats) == "table" and stats.prices == true, stats
+end
+
+local function ReadDisenchant()
+  local state, problem = DisenchantState()
+  if not state then return nil, problem end
+  if PricesShown(state.tooltip) then return true end
+  for _, entry in ipairs(state.stores) do
+    if DisenchantOn(entry.store) then return true end
+  end
+  return false
+end
+
+-- Configure with prices off drops the value line and YUI's wrapper around Auctionator's tooltip
+-- at once; the Enchanting material breakdown keeps its own state.
+local function RevertDisenchant()
+  local state, problem = DisenchantState()
+  if not state then return false, problem end
+  local names = {}
+  for _, entry in ipairs(state.stores) do
+    if DisenchantOn(entry.store) then
+      Ensure(entry.store, DISENCHANT_CONFIG)[DISENCHANT_FIELD] = false
+      if entry.name ~= "active profile" then names[#names + 1] = entry.name end
+    end
+  end
+  local shown, stats = PricesShown(state.tooltip)
+  if shown then state.tooltip.Configure(true, false, stats.details == true) end
   table.sort(names)
   return true, false, names
 end
@@ -434,16 +499,17 @@ end
 
 function adapter.Knows(key)
   return UTILITY[key] ~= nil or PLAYER_RESOURCES[key] ~= nil
-    or key == "ChatKeywordFilter" or key == "FlightMarkers" or key == "MapReveal"
-    or key == "QuestCleanup" or FEATURES[key] ~= nil
+    or key == "ChatKeywordFilter" or MARKERS[key] ~= nil or key == "MapReveal"
+    or key == "QuestCleanup" or key == "DisenchantValue" or FEATURES[key] ~= nil
 end
 
 function adapter.Read(key)
   if FEATURES[key] then return ReadFeature(key) end
   if key == "QuestCleanup" then return ReadCleanup() end
   if key == "ChatKeywordFilter" then return ReadChatFilter() end
-  if key == "FlightMarkers" then return ReadFlightMarkers() end
+  if MARKERS[key] then return ReadMarkers(key) end
   if key == "MapReveal" then return ReadMapReveal() end
+  if key == "DisenchantValue" then return ReadDisenchant() end
   if PLAYER_RESOURCES[key] then
     local state, problem = ResourceState()
     if not state then return nil, problem end
@@ -468,8 +534,9 @@ function adapter.Revert(key)
   if FEATURES[key] then return RevertFeature(key) end
   if key == "QuestCleanup" then return RevertCleanup() end
   if key == "ChatKeywordFilter" then return RevertChatFilter() end
-  if key == "FlightMarkers" then return RevertFlightMarkers() end
+  if MARKERS[key] then return RevertMarkers(key) end
   if key == "MapReveal" then return RevertMapReveal() end
+  if key == "DisenchantValue" then return RevertDisenchant() end
   if PLAYER_RESOURCES[key] then
     local state, problem = ResourceState()
     if not state then return false, problem end
@@ -537,5 +604,9 @@ function adapter.Watch(onChange)
   local bags = _G.YUI and _G.YUI.YBags
   if bags and type(bags.SetQuestCleanupEnabled) == "function" then
     hooksecurefunc(bags, "SetQuestCleanupEnabled", onChange)
+  end
+  local tooltip = _G.YUI and _G.YUI.ProfessionAssistantTooltip
+  if type(tooltip) == "table" and type(tooltip.Configure) == "function" then
+    hooksecurefunc(tooltip, "Configure", onChange)
   end
 end

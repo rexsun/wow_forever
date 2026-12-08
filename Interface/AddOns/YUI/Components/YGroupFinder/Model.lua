@@ -72,7 +72,19 @@ local armor = {
     HUNTER = "mail", SHAMAN = "mail", PALADIN = "plate", WARRIOR = "plate",
 }
 local lowLevelArmor = { HUNTER = "leather", SHAMAN = "leather", PALADIN = "mail", WARRIOR = "mail" }
-local assignedRoles = { TANK = true, HEALER = true, DAMAGER = true }
+local assignedRoles = { TANK = "tank", HEALER = "healer", DAMAGER = "damage" }
+
+function Model.GetRosterRoleCounts(entry)
+    local roster = entry.roster
+    if not roster or #roster ~= entry.members then return end
+    local counts = { tank = 0, healer = 0, damage = 0 }
+    for _, member in ipairs(roster) do
+        local key = member and assignedRoles[member.role]
+        if not key then return end
+        counts[key] = counts[key] + 1
+    end
+    return counts
+end
 
 local function ForeverArmor(member)
     local lower = lowLevelArmor[member.class]
@@ -137,7 +149,7 @@ local function SortPlayers(players, sort)
     end)
 end
 
-function Model.Filter(rows, ids, selection, style, query, filters, composition, player, sort)
+function Model.Filter(rows, ids, selection, style, query, filters, composition, player, sort, hiddenLeaders)
     local teams, players = {}, {}
     local limitedTeams, limitedPlayers = false, false
     local filtered = next(selection) ~= nil
@@ -160,7 +172,7 @@ function Model.Filter(rows, ids, selection, style, query, filters, composition, 
             local matched = match == "" or MatchText(row, match)
             if matched or row.commentMarkup then
                 if row.members > 1 then
-                    if (not hideFull or not row.isFull)
+                    if (not hideFull or not row.isFull) and not (hiddenLeaders and hiddenLeaders[row.name])
                         and (not (needsTeamClass or needsTeamArmor or tank or healer)
                             or (canMatchTeam and MatchTeam(row, needsTeamClass and class, needsTeamArmor and playerArmor, tank, healer)))
                     then

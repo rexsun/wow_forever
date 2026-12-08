@@ -232,6 +232,9 @@ local function build(p)
         function() return D().autoLeave end, own("autoLeave"))
     p.checks[4] = check(body, 310, 0, L("会长 / 官员的组队邀请自动接受", "Auto-accept leader / officer invites"),
         function() return D().autoAccept end, own("autoAccept"))
+    -- 12-08 用户「位面切换都要弹确认接受进组」「默认弹，可以自动接收设置」
+    p.checks[#p.checks + 1] = check(body, 10, 0, L("换层邀请自动接受（关掉 = 弹邀请框自己点接受）", "Auto-accept layer-hop invites (off = click Accept yourself)"),
+        function() return D().hopAccept end, own("hopAccept"))
     -- GI-201「自动添加GIForeverLY频道能不能加个开关」：默认开；关了退出频道，位面只和公会会员互通
     p.checks[#p.checks + 1] = check(body, 10, 0, L("加入公共频道（关了只和公会会员互通）", "Join public channel (off = guild only)"),
         function() return D().pub end, function(v) LY.SetPub(v); p.refreshNow() end)

@@ -1268,10 +1268,8 @@ local function OnRegen()
         if B:IsEnabled() and B:OnLifecycleEnable() and B.active and open then B.View:ShowPlayer() end
         return
     end
-    if B.pendingNativeBags and B.active and not A.InCombat() then B:RequestNativeBags();return end
     if B.active then
         FinishBankPanelClose()
-        Runtime.combatEndedAt=A.Now()
         B.Model.combatArrivals=nil
         if Runtime.bankPresentation~="bank" or BankBagsReady() then Runtime:CloseNativeBags() end
         B.Appearance:RefreshIconStyle();B.View:Invalidate(true);B:RefreshVisible(true)
@@ -1401,8 +1399,6 @@ local function OnQuestChanged()
     B:QueueFlush()
 end
 local events={BAG_UPDATE=OnBag,BAG_UPDATE_DELAYED=OnBagsSettled,BAG_UPDATE_COOLDOWN=OnCooldown,ITEM_LOCK_CHANGED=OnBag,ITEM_LOCKED=OnBag,ITEM_UNLOCKED=OnUnlocked,GET_ITEM_INFO_RECEIVED=OnInfo,
-    YUI_YBAGS_ITEM_USE_BLOCKED=function(_,confirmed) B.View:SignalItemUseHelp(confirmed) end,
-    YUI_YBAGS_ITEM_USE_CLEARED=function() B.View:ClearItemUseHelp() end,
     QUEST_ACCEPTED=OnQuestChanged,QUEST_REMOVED=OnQuestChanged,QUEST_TURNED_IN=OnQuestChanged,
     BANKFRAME_OPENED=OnBankOpen,BANKFRAME_CLOSED=OnBankClose,PLAYER_MONEY=OnCurrency,CURRENCY_DISPLAY_UPDATE=OnCurrency,
     PLAYER_REGEN_ENABLED=OnRegen,MERCHANT_SHOW=OnInteraction,MERCHANT_CLOSED=OnInteraction,
@@ -1621,11 +1617,9 @@ function B:OnLifecycleDisable()
     self:CancelChargeChecks()
     if self.CloseBadgeSettings then self:CloseBadgeSettings() end
     self.deferredBadgeStyles=nil
-    self.pendingNativeBags=nil
     self.pendingEnable=nil
     self.openBagsOnEnable=nil
     Runtime.recentBaseline=nil
-    Runtime.combatEndedAt=nil
     Runtime.bankBagOpenPending=nil
     Runtime.bankOpenDeferred,Runtime.bankPurchaseBlocked=nil,nil
     Runtime.splitDisplay=nil
@@ -1657,26 +1651,13 @@ function B:OnLifecycleDisable()
     self.guildOpen=false;self.Deposit:ResetGuild();Runtime.guildRefresh=nil
     return true
 end
-function B:RequestNativeBags()
-    if not self.active then return end
-    if A.InCombat() then
-        self.pendingNativeBags=true
-        self:Notify("help.switch_pending")
-        return
-    end
-    self.pendingNativeBags=nil
-    if self:SetEnabled(false) then self:Notify("help.switched") end
-end
 function B:OpenBagsFromSettings()
     if not self.active and not self:SetEnabled(true) then return false end
     if self.pendingEnable then self.openBagsOnEnable=true;return true end
     return self.View:ShowPlayer()
 end
 function B:OnProfileChanged()
-    local cancelNativeSwitch=self.pendingNativeBags
     self:OnLifecycleDisable();self.config=nil;self:GetConfig()
-    if cancelNativeSwitch then self:Notify("help.switch_profile_cancelled") end
-    self.Diagnostics:NoteConfig("profile-change")
     self.View:LoadProfile()
     if self:IsEnabled() then self:OnLifecycleEnable() end
 end

@@ -4,5 +4,9 @@
     <Script file="API_Forever.lua"/>
     <Script file="View.lua"/>
     <Script file="BagEntry.lua"/>
+    <Script file="DisenchantData_Forever.lua"/>
+    <Script file="DisenchantValue.lua"/>
+    <Script file="DisenchantPriceAnchor.lua"/>
+    <Script file="DisenchantTooltip.lua"/>
     <Script file="ProfessionAssistant.lua"/>
 </Ui>

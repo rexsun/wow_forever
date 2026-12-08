@@ -3618,6 +3618,19 @@ initFrame:SetScript("OnEvent", function(self)
                     end }
                 if b.type ~= "micromenu" then typeRows[#typeRows + 1] = iconStyleCfg end
             end
+            -- Travel, last so the block's own rows keep their pairs: Prioritize Favorite Hearthstones, the
+            -- parent's account-wide switch (EllesmereUI.FavoriteHearthPool; also the Minimap's M+ Portals cog
+            -- on retail, the only control on WoW Forever). noCapture: Spec Overrides never capture an account
+            -- setting. Every random pick reads it live, so nothing is applied.
+            if b.type == "travel" then
+                typeRows[#typeRows + 1] = { type = "toggle", text = "Prioritize Favorite Hearthstones", noCapture = true,
+                    tooltip = "Random hearthstone picks use your Toy Box favorites.",
+                    getValue = function() return EllesmereUIDB and EllesmereUIDB.prioritizeFavoriteHearthstones or false end,
+                    setValue = function(v)
+                        if not EllesmereUIDB then return end
+                        EllesmereUIDB.prioritizeFavoriteHearthstones = v or nil
+                    end }
+            end
             for k = 1, #typeRows, 2 do
                 local rightCfg = typeRows[k + 1]
                 if not rightCfg then rightCfg = { type = "label", text = "" } end

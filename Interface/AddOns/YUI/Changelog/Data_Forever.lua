@@ -1,6 +1,32 @@
 -- Generated from Docs/Products/YUI/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("suite", {
+-- YUI-Notes-Record: v374|forever|0d322577de86d779653e6827e5b00b64c7eca02fd8da819916c49c8d0f7d5b81
+    {
+        version = "v374",
+        date = "2026-12-08",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "「寻求组队+」支持举报、隐藏招募，搜索显示倒计时，重开可接续。",
+                "装备提示新增分解估值和材料预测，分解助手可按装等筛选。",
+                "购物助手追踪配方材料，购买页可预填缺口数量。",
+                "地图新增跨区通道、上坡路线和天裔传送门。",
+                "自定义技能冷却默认跟随最高已学等级，也可固定等级。",
+                "进出战提示接入 YUI 声音选择器，可分别选音和试听。",
+                "修复副本内点击 Polestar 任务路线标签无法恢复窗口的问题。",
+            },
+            enUS = {
+                "Group Finder+ adds listing reports, hiding, search countdowns, and search resumption on reopen.",
+                "Added disenchant value and material estimates, plus item-level filters in the assistant.",
+                "Track recipe materials and prefill missing quantities on the purchase page.",
+                "Added map markers for crossings, uphill routes, and the Skyborne portal.",
+                "Custom spell cooldowns follow the highest learned rank by default, with an option to lock the rank.",
+                "Pick and preview separate sounds for entering and leaving combat.",
+                "Fixed the Polestar route tab failing to reopen the guide inside instances.",
+            },
+        },
+    },
 -- YUI-Notes-Record: v373|forever|de8938fa22f0785a7fcdb4e56d878fea472daf920271cf5e4546b5251f29497a
     {
         version = "v373",
@@ -220,32 +246,6 @@ CL:Register("suite", {
             },
             enUS = {
                 "Fixed friend group collapse behavior. Current Game First now works with the compact list turned off.",
-            },
-        },
-    },
--- YUI-Notes-Record: v366|forever|7e0b07a52613b8a1cc655f8b31c0414080a47ccd71d579ee4e4e5f8b0dcc39db
-    {
-        version = "v366",
-        date = "2026-11-24",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "好友和近期往来支持紧凑列表，角色与观察窗口可用底部标签。",
-                "Roll 点队列可缩放，掉落历史可调字体。",
-                "背包标出加经验的饮食，银行快捷存取可预览数量。",
-                "安装向导可应用新版布局，并关闭技能自动上动作条。",
-                "地图补齐船运站点，优化无缝地图缩放时的标记排列。",
-                "Halo 优化吃喝、图腾和增益混排，修正图腾倒计时。",
-                "Flare 改善任务物品显示，补上术士召唤夜魔。",
-            },
-            enUS = {
-                "Added compact Friends and Recent Allies lists and bottom tabs for the Character and Inspect windows.",
-                "The loot roll queue can be scaled, and loot history has font settings.",
-                "Bags mark XP food and drink, and bank shortcuts preview transfer quantities.",
-                "The installer can apply the updated layout and turn off automatic spell placement.",
-                "Added missing boat stops and improved marker placement when zooming the seamless map.",
-                "Halo improves mixed layouts for food, drink, totems, and buffs, and fixes totem timers.",
-                "Flare improves quest item display and adds Summon Incubus to Warlock tools.",
             },
         },
     },
