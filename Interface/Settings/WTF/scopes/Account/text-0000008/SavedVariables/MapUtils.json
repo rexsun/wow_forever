@@ -1195,6 +1195,64 @@
               "$text": "text-0004540"
             },
             "value": false
+          },
+          {
+            "key": {
+              "$text": "text-0005344"
+            },
+            "value": false
+          },
+          {
+            "key": {
+              "$text": "text-0005345"
+            },
+            "value": true
+          },
+          {
+            "key": {
+              "$text": "text-0005346"
+            },
+            "value": true
+          },
+          {
+            "key": {
+              "$text": "text-0005347"
+            },
+            "value": {
+              "$number": "number-0000075"
+            }
+          },
+          {
+            "key": {
+              "$text": "text-0005348"
+            },
+            "value": false
+          },
+          {
+            "key": {
+              "$text": "text-0005349"
+            },
+            "value": {
+              "$number": "number-0000708"
+            }
+          },
+          {
+            "key": {
+              "$text": "text-0005350"
+            },
+            "value": true
+          },
+          {
+            "key": {
+              "$text": "text-0005351"
+            },
+            "value": false
+          },
+          {
+            "key": {
+              "$text": "text-0005352"
+            },
+            "value": true
           }
         ]
       }
