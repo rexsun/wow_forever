@@ -8,6 +8,7 @@ Quarterly logs:
 
 ## 2026 Q4
 
+- 2026-12-08 · **OverlapSettingsGuard 0.38.2**: [Startup bloom intensity back to 0](AddOns/updates-2026-Q4.md#2026-12-08---startup-bloom-intensity-back-to-0-overlapsettingsguard-0382)
 - 2026-12-07 · **OverlapSettingsGuard 0.38.1**: [Startup video settings: contrast 90, brightness 65, gamma 1.6, bloom 1](AddOns/updates-2026-Q4.md#2026-12-07---startup-video-settings-contrast-90-brightness-65-gamma-16-bloom-1-overlapsettingsguard-0381)
 - 2026-12-07 · **Auctionator 359, Details 15465.172, GearInsight 1.12.5, Lueur 2.2.1, MapUtils 1.10.14, You Don't Need This 0.6.1, OverlapSettingsGuard 0.38.0**: [Update six addon packages (OverlapSettingsGuard 0.38.0)](AddOns/updates-2026-Q4.md#2026-12-07---update-six-addon-packages-overlapsettingsguard-0380)
 - 2026-12-06 · **DBM-Core 12.1.26, DBM-Dungeons r273, OverlapSettingsGuard 0.37.0, CharacterUIBaseline 0.4.5**: [Install Deadly Boss Mods 12.1.26 (OverlapSettingsGuard 0.37.0)](AddOns/updates-2026-Q4.md#2026-12-06---install-deadly-boss-mods-12126-overlapsettingsguard-0370)

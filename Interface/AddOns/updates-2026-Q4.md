@@ -2,6 +2,11 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-08 - Startup bloom intensity back to 0 (OverlapSettingsGuard 0.38.2)
+
+- Changed the startup `graphicsBloomUserMult` from 1 back to 0 (bloom off), as on 2026-11-05. Contrast 90, brightness 65, gamma 1.6 and the other startup values, their order and timing are unchanged.
+- Verification: the startup CVar order test was updated first and failed, then passed; 133 guard tests pass. Nothing was run in game; the value is the same at 1080p, 1440p and 4K.
+
 ## 2026-12-07 - Startup video settings: contrast 90, brightness 65, gamma 1.6, bloom 1 (OverlapSettingsGuard 0.38.1)
 
 - Changed four of the guard's startup console settings to match the owner's screenshot of the video options (contrast 90%, brightness 65%, gamma 1.6, bloom intensity 1): `Contrast` 85 to 90, `Brightness` 55 to 65, `Gamma` 1.5 to 1.6 and `graphicsBloomUserMult` 0 to 1, which reverses the 2026-11-05 bloom-off setting. Order, timing (once per login or reload) and the other seven startup values are unchanged; `ffxGlow 0` is still applied.

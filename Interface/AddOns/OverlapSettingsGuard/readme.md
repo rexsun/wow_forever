@@ -1,6 +1,6 @@
 # OverlapSettingsGuard
 
-Version 0.38.1, for Interface 16001. This local addon keeps duplicate features switched off while all addons named in a rule are loaded. `/osg` lists every rule and its current status. It does not enable disabled addons or lock optional appearance choices on.
+Version 0.38.2, for Interface 16001. This local addon keeps duplicate features switched off while all addons named in a rule are loaded. `/osg` lists every rule and its current status. It does not enable disabled addons or lock optional appearance choices on.
 
 ## Policy
 
@@ -130,7 +130,7 @@ Two seconds after the first `PLAYER_ENTERING_WORLD` event on each login or UI re
 /console targetNearestDistanceRadius 50
 /console ffxGlow 0
 /console volumeFog 0
-/console graphicsBloomUserMult 1
+/console graphicsBloomUserMult 0
 /console ResampleAlwaysSharpen 1
 /console Contrast 90
 /console Brightness 65
@@ -139,7 +139,7 @@ Two seconds after the first `PLAYER_ENTERING_WORLD` event on each login or UI re
 
 Startup overlaps: YUI's installer and EllesmereUI's camera options also write camera zoom; EllesmereUINameplates writes nameplate distance 60; EllesmereUI's graphics options also write sharpening and its Optimize/Restore actions write contrast. These startup preferences do not disable those addon options or add continuous enforcement rules to `Policy.lua`.
 
-Contrast and brightness use percentage values (90 and 65); gamma uses 1.6; bloom intensity (`graphicsBloomUserMult`) uses 1.
+Contrast and brightness use percentage values (90 and 65); gamma uses 1.6; bloom intensity (`graphicsBloomUserMult`) uses 0 (off).
 
 The values are applied once per session; zone transitions and the two-second overlap checker do not reapply them. Delayed addon initialization or later profile changes can still overwrite them. Startup coverage uses game API stubs; verify the client's accepted values and visible effects in-game. No addon-profile tables or resolution-specific layouts are changed; the same values apply at 1080p, 1440p and 4K. The adoption script already copies these addon files.
 Waypoint UI 1.7.4 was reviewed on update: it owns in-world navigation display, while YUI and GearInsight only set the super-tracked destination it displays. No installed addon registers its `/way`, `/waypoint` or `/wp` commands (EllesmereUIQoL, which has an optional `/way`, is absent), so no rule is added. Re-review if TomTom, EllesmereUIQoL or another navigation addon is installed.
