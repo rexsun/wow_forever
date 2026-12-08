@@ -56,11 +56,11 @@ test("startup CVars apply individually in order once per session and again after
     { "targetNearestDistanceRadius", "50" },
     { "ffxGlow", "0" },
     { "volumeFog", "0" },
-    { "graphicsBloomUserMult", "0" },
+    { "graphicsBloomUserMult", "1" },
     { "ResampleAlwaysSharpen", "1" },
-    { "Contrast", "85" },
-    { "Brightness", "55" },
-    { "Gamma", "1.5" },
+    { "Contrast", "90" },
+    { "Brightness", "65" },
+    { "Gamma", "1.6" },
   }
   local function CheckWrites(w)
     eq(#w.cvarWrites, #expected)

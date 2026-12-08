@@ -111,11 +111,11 @@ local function Start()
   SetCVar("targetNearestDistanceRadius", "50")
   SetCVar("ffxGlow", "0")
   SetCVar("volumeFog", "0")
-  SetCVar("graphicsBloomUserMult", "0")
+  SetCVar("graphicsBloomUserMult", "1")
   SetCVar("ResampleAlwaysSharpen", "1")
-  SetCVar("Contrast", "85")
-  SetCVar("Brightness", "55")
-  SetCVar("Gamma", "1.5")
+  SetCVar("Contrast", "90")
+  SetCVar("Brightness", "65")
+  SetCVar("Gamma", "1.6")
 end
 
 local STATUS_TEXT = {
