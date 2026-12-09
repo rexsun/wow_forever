@@ -5,6 +5,27 @@ local L = DBM_CORE_L
 L.DEBUG_LOG_BINARY = "Двоичный шрифт записи"
 L.DEBUG_LOG_TEXT = "Обычный шрифт"
 L.DEBUG_LOG_FONT_ERROR = "Не удалось загрузить двоичный шрифт отладки. Восстановлен обычный шрифт."
+L.DEBUG_LOG_AUTO_CAPTURE = "Автоматические снимки"
+L.DEBUG_LOG_CAPTURE = "Снять"
+L.DEBUG_LOG_CLEAR_ALL = "Очистить всё"
+L.DEBUG_LOG_CLEAR_PULL = "Очистить попытку"
+L.DEBUG_LOG_CLEAR_SEGMENT = "Очистить сегмент"
+L.DEBUG_LOG_GENERAL = "Общее"
+L.DEBUG_LOG_PULL = "Попытка %d (сложность %d)"
+L.DEBUG_LOG_SEGMENT = "Сегмент %d"
+L.DEBUG_LOG_LIMIT_COUNT = "Хранить до %d сегментов"
+L.DEBUG_LOG_OPEN_AUTO = "При открытии: Авто"
+L.DEBUG_LOG_OPEN_PULL = "При открытии: Последняя попытка"
+L.DEBUG_LOG_OPEN_ANY = "При открытии: Последний сегмент"
+L.DEBUG_LOG_LIMIT_UNLIMITED = "Без ограничения хранения"
+L.DEBUG_LOG_LEVEL = "Фильтр журнала: уровень %d"
+L.DEBUG_LOG_CAPTURE_INTERRUPTED = "Автоматические снимки журнала прерваны. Проверьте снимки и журнал."
+L.DEBUG_LOG_CAPTURE_FAILED = "Ошибка или истечение времени автоматических снимков журнала. Журнал остается открытым для ручной проверки."
+L.DEBUG_LOG_CAPTURE_FORMAT_ERROR = "Автоматические снимки остановлены: PNG недоступен или формат изменен. Журнал остается открытым."
+L.DEBUG_LOG_CAPTURE_RESTORE_ERROR = "Не удалось восстановить прежний формат снимков. Проверьте screenshotFormat."
+L.DEBUG_LOG_CAPTURE_QUALITY_ERROR = "Не удалось установить качество снимков на 10. Запись PNG продолжится."
+L.DEBUG_LOG_CAPTURE_QUALITY_RESTORE_ERROR = "Не удалось восстановить прежнее качество снимков. Проверьте screenshotQuality."
+L.DEBUG_LOG_CAPTURE_MOVE_CURSOR = "Автоматические снимки начнутся через 4 секунды. Уберите курсор с журнала отладки."
 L.CONSUMABLES_SHAMAN_IMBUES = {"Неистовство ветра", "Язык пламени", "Жизнь Земли"}
 L.CONSUMABLES_PALADIN_IMBUES = {"Обряд освящения", "Обряд клятвы"}
 L.AURA_FONT_RESET = "Обнаружены некорректные настройки шрифта для ауры, они сброшены на стандартные."
@@ -348,6 +369,7 @@ L.DBT_DEBUG_HEADER					= "Диагностика DBT (очищено; без т�
 L.DBT_DEBUG_EMPTY					= "С момента перезагрузки интерфейса не было зафиксировано обновлений стиля DBT."
 L.DBT_DEBUG_DISABLED				= "Сбор данных отключён. Включите режим отладки DBM перед воспроизведением проблемы."
 L.DBT_DEBUG_NOTICE					= "Пожалуйста, приложите это сообщение в чате к отчёту об ошибке."
+L.DBT_ANNOUNCE_IN_COMBAT				= "Таймеры нельзя отправить в чат во время боя."
 L.TIMER_USAGE = {
 	L.DBM .. " команды таймера:",
 	"-----------------",
@@ -849,6 +871,13 @@ L.KEYSTONE_NAMES[585] = 'АШБ' -- Voidscar Arena
 L.KEYSTONE_NAMES[586] = 'БН' -- Den of Nalorakk
 L.KEYSTONE_NAMES[587] = 'ЗД' -- Murder Row
 L.KEYSTONE_NAMES[588] = 'АК' -- Altar of Fangs
+
+L.KEYSTONE_NAMES[169] = 'ЖД' -- Iron Docks
+L.KEYSTONE_NAMES[251] = 'ПОДГН' -- The Underrot
+L.KEYSTONE_NAMES[316] = 'КН' -- The Stonecore
+L.KEYSTONE_NAMES[382] = 'КК' -- Sanguine Depths
+L.KEYSTONE_NAMES[409] = 'УНТ' -- Uldaman: Legacy of Tyr
+L.KEYSTONE_NAMES[593] = 'ЗТ' -- Thraegar's Stand
 
 -- Midnight jazz
 L.MN_TIMELINE_HEADER	= "Вы хотите использовать временную шкалу Blizzard или полосы DBM?"

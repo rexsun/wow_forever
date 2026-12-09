@@ -5,6 +5,27 @@ local L = DBM_CORE_L
 L.DEBUG_LOG_BINARY = "이진 캡처 글꼴"
 L.DEBUG_LOG_TEXT = "일반 글꼴"
 L.DEBUG_LOG_FONT_ERROR = "이진 디버그 글꼴을 불러올 수 없어 일반 글꼴로 복원했습니다."
+L.DEBUG_LOG_AUTO_CAPTURE = "자동 스크린샷"
+L.DEBUG_LOG_CAPTURE = "캡처"
+L.DEBUG_LOG_CLEAR_ALL = "모두 지우기"
+L.DEBUG_LOG_CLEAR_PULL = "시도 지우기"
+L.DEBUG_LOG_CLEAR_SEGMENT = "구간 지우기"
+L.DEBUG_LOG_GENERAL = "일반"
+L.DEBUG_LOG_PULL = "시도 %d (난이도 %d)"
+L.DEBUG_LOG_SEGMENT = "구간 %d"
+L.DEBUG_LOG_LIMIT_COUNT = "구간 최대 %d개 저장"
+L.DEBUG_LOG_OPEN_AUTO = "열 때: 자동"
+L.DEBUG_LOG_OPEN_PULL = "열 때: 최근 전투"
+L.DEBUG_LOG_OPEN_ANY = "열 때: 최근 구간"
+L.DEBUG_LOG_LIMIT_UNLIMITED = "저장 제한 없음"
+L.DEBUG_LOG_LEVEL = "기록 필터: 레벨 %d"
+L.DEBUG_LOG_CAPTURE_INTERRUPTED = "자동 디버그 스크린샷이 중단되었습니다. 스크린샷과 기록을 확인하세요."
+L.DEBUG_LOG_CAPTURE_FAILED = "자동 디버그 스크린샷이 실패했거나 시간이 초과되었습니다. 수동 확인을 위해 기록이 열린 상태로 유지됩니다."
+L.DEBUG_LOG_CAPTURE_FORMAT_ERROR = "PNG 형식을 사용할 수 없거나 형식이 변경되어 자동 스크린샷이 중단되었습니다. 기록이 열린 상태로 유지됩니다."
+L.DEBUG_LOG_CAPTURE_RESTORE_ERROR = "이전 스크린샷 형식을 복원하지 못했습니다. screenshotFormat 설정을 확인하세요."
+L.DEBUG_LOG_CAPTURE_QUALITY_ERROR = "스크린샷 품질을 10으로 설정하지 못했습니다. PNG 캡처는 계속됩니다."
+L.DEBUG_LOG_CAPTURE_QUALITY_RESTORE_ERROR = "이전 스크린샷 품질을 복원하지 못했습니다. screenshotQuality 설정을 확인하세요."
+L.DEBUG_LOG_CAPTURE_MOVE_CURSOR = "4초 후 자동 스크린샷이 시작됩니다. 커서를 디버그 기록에서 치워 주세요."
 L.CONSUMABLES_SHAMAN_IMBUES = {"질풍의 무기", "불꽃혓바닥", "대지생명"}
 L.CONSUMABLES_PALADIN_IMBUES = {"축성의 의식", "서원의 의식"}
 L.AURA_FONT_RESET = "올바르지 않은 오라 텍스트 글꼴 설정이 감지되어 기본값으로 초기화합니다."
@@ -338,6 +359,7 @@ L.DBT_DEBUG_HEADER			= "DBT 진단 내역 (정제 작업을 거쳐 보스전이�
 L.DBT_DEBUG_EMPTY			= "UI 재시작으로 인해 DBT 스타일 새로 고침이 캡처되지 않았습니다."
 L.DBT_DEBUG_DISABLED			= "캡처가 비활성화 상태입니다. 문제를 재현하기 전에 먼저 DBM 디버그 모드를 활성화하세요."
 L.DBT_DEBUG_NOTICE			= "버그 보고서에 이 대화창의 출력 내용을 포함해 주세요."
+L.DBT_ANNOUNCE_IN_COMBAT		= "전투 중에는 타이머를 대화창에 공유할 수 없습니다."
 L.TIMER_USAGE	= {
 	L.DBM .. " 타이머 명령어:",
 	"--------------",
@@ -797,6 +819,13 @@ L.KEYSTONE_NAMES[585] = '투기장' -- Voidscar Arena
 L.KEYSTONE_NAMES[586] = '소굴' -- Den of Nalorakk
 L.KEYSTONE_NAMES[587] = '골목' -- Murder Row
 L.KEYSTONE_NAMES[588] = '제단' -- Altar of Fangs
+
+L.KEYSTONE_NAMES[169] = '선착장' -- Iron Docks
+L.KEYSTONE_NAMES[251] = '썩은굴' -- The Underrot
+L.KEYSTONE_NAMES[316] = '바심' -- The Stonecore
+L.KEYSTONE_NAMES[382] = '핏빛' -- Sanguine Depths
+L.KEYSTONE_NAMES[409] = '울다만' -- Uldaman: Legacy of Tyr
+L.KEYSTONE_NAMES[593] = '결전' -- Thraegar's Stand
 
 -- Midnight jazz
 L.MN_TIMELINE_HEADER	= "Blizzard 타임라인과 DBM 타이머 바 중에 어느 것을 사용할까요?"

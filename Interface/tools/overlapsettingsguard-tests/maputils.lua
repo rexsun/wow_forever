@@ -337,18 +337,19 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     eq(StatusOf(w2.ns.Check(), "mu.rarealertworld"), "inactive")
   end)
 
-  -- 1.10.1 draws quest icons with progress beside enemy nameplates, on by default; EllesmereUI's
-  -- nameplates already show quest objective text there, and MapUtils only yields to DaylightUI.
+  -- 1.10.1 draws quest icons with progress beside enemy nameplates; EllesmereUI's nameplates
+  -- already show quest objective text there, and MapUtils only yields to DaylightUI. 1.10.21 makes
+  -- the switch default off, but the rule stays so that switching it on is caught.
   test("MapUtils quest nameplate icons are off beside EllesmereUI nameplates", function()
     local addons = ADDON_ROOT .. "../"
     local plates = ReadFile(addons .. "MapUtils/questnameplates.lua")
     local settings = ReadFile(addons .. "MapUtils/settings.lua")
     local eui = ReadFile(addons .. "EllesmereUINameplates/EllesmereUINameplates.lua")
-    ok(plates:find('MapUtils:GetConfig("QUESTNAMEPLATES", true) == true', 1, true), "the icons read MAUTTAB, on by default")
+    ok(plates:find('MapUtils:GetConfig("QUESTNAMEPLATES", false) == true', 1, true), "the icons read MAUTTAB, off by default")
     ok(plates:find('IsAddOnActive("DaylightUI_Nameplates")', 1, true), "MapUtils yields only to DaylightUI")
     ok(not plates:find("EllesmereUI", 1, true), "MapUtils does not yield to EllesmereUI")
     ok(plates:find("NAME_PLATE_UNIT_ADDED", 1, true), "the icons attach to nameplates")
-    ok(settings:find('AddCheckbox("QUESTNAMEPLATES", true', 1, true), "the switch defaults on")
+    ok(settings:find('AddCheckbox("QUESTNAMEPLATES", false', 1, true), "the switch defaults off")
     ok(eui:find("replaceQuestIconWithObjective = (EllesmereUI.IS_FOREVER == true) and true or false", 1, true),
       "EllesmereUI shows quest objective text on Forever nameplates")
     ok(eui:find("classificationHideQuest = false,", 1, true), "EllesmereUI's quest indicator is on by default")

@@ -1,4 +1,4 @@
-## Interface: 11509, 16001, 20506, 30405, 38002, 40402, 50504, 120105, 120107
+## Interface: 11509, 16001, 20506, 30405, 38002, 40402, 50504, 120107, 120200
 ## Category: DBM
 ## Title:|cffffe00a<|r|cffff7d0aDBM Mod|r|cffffe00a>|r |cffc030c0Dungeons (Vanilla)|r
 ## Title-deDE:|cffffe00a<|r|cffff7d0aDBM Mod|r|cffffe00a>|r |cffc030c0Dungeons (Vanilla)|r
@@ -65,7 +65,7 @@
 ## X-DBM-Mod-MinExpansion: 0
 ## X-Curse-Project-ID: 314994
 ## X-Wago-ID: xZKxZENk
-## Version: r273
+## Version: r274
 ## IconTexture: Interface\AddOns\DBM-Core\textures\dbm_airhorn [AllowLoadGameType cata, standard, mists]
 
 Classic\localization.en.lua [ExcludeLoadGameType standard, cata, mists]
@@ -108,6 +108,7 @@ Shared\BlackrockDepths\AmbassadorFlamelash.lua
 Shared\BlackrockDepths\TheSeven.lua
 Shared\BlackrockDepths\Magmus.lua
 Shared\BlackrockDepths\EmperorDagranThaurissan.lua
+Shared\BlackrockDepths\Theldren.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
 Shared\LowerBlackrockSpire\HighlordOmokk.lua
 Shared\LowerBlackrockSpire\ShadowHunterVoshgajin.lua
 Shared\LowerBlackrockSpire\WarMasterVoone.lua
@@ -117,6 +118,7 @@ Shared\LowerBlackrockSpire\QuartermasterZigris.lua
 Shared\LowerBlackrockSpire\Halycon.lua
 Shared\LowerBlackrockSpire\Gizrul.lua
 Shared\LowerBlackrockSpire\OverlordWyrmthalak.lua
+Shared\LowerBlackrockSpire\MorGrayhoof.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
 
 Classic\UpperBlackrockSpire\PyroguardEmberseer.lua [ExcludeLoadGameType standard]
 Classic\UpperBlackrockSpire\SolakarFlamewreath.lua [ExcludeLoadGameType standard]
@@ -151,6 +153,7 @@ Shared\DireMaul\GuardSlipkik.lua
 Shared\DireMaul\CaptainKromcrush.lua
 Shared\DireMaul\ChoRush.lua
 Shared\DireMaul\KingGordok.lua
+Shared\DireMaul\Isalien.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
 Shared\Gnomeregan\Grubbis.lua
 Shared\Gnomeregan\ViscousFallout.lua
 Shared\Gnomeregan\Electrocutioner6000.lua
@@ -234,6 +237,7 @@ Shared\Stratholme\MalekithePallid.lua
 Shared\Stratholme\MagistrateBarthilas.lua
 Shared\Stratholme\RamsteintheGorger.lua
 Shared\Stratholme\LordAuriusRivendare.lua
+Shared\Stratholme\JarienandSothos.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
 Shared\SunkenTemple\Atalalarion.lua [ExcludeLoadGameType standard, vanilla, cata, mists]
 Shared\SunkenTemple\AvatarofHakkar.lua
 Shared\SunkenTemple\JammalantheProphet.lua

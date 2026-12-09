@@ -5,6 +5,27 @@ local L = DBM_CORE_L
 L.DEBUG_LOG_BINARY = "Police de capture binaire"
 L.DEBUG_LOG_TEXT = "Police lisible"
 L.DEBUG_LOG_FONT_ERROR = "Impossible de charger la police binaire de débogage. La police lisible a été rétablie."
+L.DEBUG_LOG_AUTO_CAPTURE = "Captures automatiques"
+L.DEBUG_LOG_CAPTURE = "Capturer"
+L.DEBUG_LOG_CLEAR_ALL = "Tout effacer"
+L.DEBUG_LOG_CLEAR_PULL = "Effacer l'essai"
+L.DEBUG_LOG_CLEAR_SEGMENT = "Effacer le segment"
+L.DEBUG_LOG_GENERAL = "Général"
+L.DEBUG_LOG_PULL = "Essai %d (difficulté %d)"
+L.DEBUG_LOG_SEGMENT = "Segment %d"
+L.DEBUG_LOG_LIMIT_COUNT = "Conserver jusqu'à %d segments"
+L.DEBUG_LOG_OPEN_AUTO = "À l'ouverture : Automatique"
+L.DEBUG_LOG_OPEN_PULL = "À l'ouverture : Dernier essai"
+L.DEBUG_LOG_OPEN_ANY = "À l'ouverture : Dernier segment"
+L.DEBUG_LOG_LIMIT_UNLIMITED = "Stockage illimité"
+L.DEBUG_LOG_LEVEL = "Filtre du journal : niveau %d"
+L.DEBUG_LOG_CAPTURE_INTERRUPTED = "Captures de débogage automatiques interrompues. Vérifiez les captures et le journal."
+L.DEBUG_LOG_CAPTURE_FAILED = "Échec ou délai dépassé des captures de débogage automatiques. Le journal reste ouvert pour vérification manuelle."
+L.DEBUG_LOG_CAPTURE_FORMAT_ERROR = "Captures automatiques arrêtées : PNG indisponible ou format modifié. Le journal reste ouvert."
+L.DEBUG_LOG_CAPTURE_RESTORE_ERROR = "Impossible de rétablir le format de capture précédent. Vérifiez screenshotFormat."
+L.DEBUG_LOG_CAPTURE_QUALITY_ERROR = "Impossible de régler la qualité des captures sur 10. La capture PNG continue."
+L.DEBUG_LOG_CAPTURE_QUALITY_RESTORE_ERROR = "Impossible de rétablir la qualité de capture précédente. Vérifiez screenshotQuality."
+L.DEBUG_LOG_CAPTURE_MOVE_CURSOR = "Les captures automatiques commencent dans 4 secondes. Éloignez le curseur du journal de débogage."
 L.CONSUMABLES_SHAMAN_IMBUES = {"Furie des vents", "Langue de feu", "Viveterre"}
 L.CONSUMABLES_PALADIN_IMBUES = {"Rite de sanctification", "Rite de supplication"}
 L.AURA_FONT_RESET = "Des paramètres de police de texte d'aura invalides ont été détectés et réinitialisés par défaut."
@@ -331,6 +352,7 @@ L.DBT_DEBUG_HEADER			= "Diagnostics DBT (nettoyés ; aucun texte de rencontre ou
 L.DBT_DEBUG_EMPTY			= "Aucune actualisation de style DBT n'a été capturée depuis le rechargement de l'interface."
 L.DBT_DEBUG_DISABLED			= "La capture est désactivée. Activez le mode débogage de DBM avant de reproduire le problème."
 L.DBT_DEBUG_NOTICE			= "Veuillez inclure cette sortie de discussion dans votre rapport d'erreur."
+L.DBT_ANNOUNCE_IN_COMBAT		= "Les décomptes ne peuvent pas être partagés dans la discussion en combat."
 L.TIMER_USAGE	= {
 	"Commandes " .. L.DBM .. " des chronomètres:",
 	"-----------------",
@@ -795,6 +817,13 @@ L.KEYSTONE_NAMES[558] = 'TERRAS' -- Magister's Terrace
 L.KEYSTONE_NAMES[559] = 'NEXUS' -- Nexus-Point Xenas
 L.KEYSTONE_NAMES[560] = 'CAVERN' -- Maisara Caverns
 L.KEYSTONE_NAMES[583] = 'SIÈGE' -- Seat of the Triumvirate
+
+--L.KEYSTONE_NAMES[169] = 'DOCKS' -- Iron Docks
+--L.KEYSTONE_NAMES[251] = 'ROT' -- The Underrot
+--L.KEYSTONE_NAMES[316] = 'SC' -- The Stonecore
+--L.KEYSTONE_NAMES[382] = 'SANG' -- Sanguine Depths
+--L.KEYSTONE_NAMES[409] = 'ULD' -- Uldaman: Legacy of Tyr
+--L.KEYSTONE_NAMES[593] = 'TGS' -- Thraegar's Stand
 
 
 -- Midnight

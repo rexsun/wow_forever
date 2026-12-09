@@ -5,6 +5,27 @@ local L = DBM_CORE_L
 L.DEBUG_LOG_BINARY = "Fonte de captura binária"
 L.DEBUG_LOG_TEXT = "Fonte legível"
 L.DEBUG_LOG_FONT_ERROR = "Não foi possível carregar a fonte binária de depuração. A fonte legível foi restaurada."
+L.DEBUG_LOG_AUTO_CAPTURE = "Capturas automáticas"
+L.DEBUG_LOG_CAPTURE = "Capturar"
+L.DEBUG_LOG_CLEAR_ALL = "Limpar tudo"
+L.DEBUG_LOG_CLEAR_PULL = "Limpar tentativa"
+L.DEBUG_LOG_CLEAR_SEGMENT = "Limpar segmento"
+L.DEBUG_LOG_GENERAL = "Geral"
+L.DEBUG_LOG_PULL = "Tentativa %d (dificuldade %d)"
+L.DEBUG_LOG_SEGMENT = "Segmento %d"
+L.DEBUG_LOG_LIMIT_COUNT = "Guardar até %d segmentos"
+L.DEBUG_LOG_OPEN_AUTO = "Ao abrir: Automático"
+L.DEBUG_LOG_OPEN_PULL = "Ao abrir: Última tentativa"
+L.DEBUG_LOG_OPEN_ANY = "Ao abrir: Último segmento"
+L.DEBUG_LOG_LIMIT_UNLIMITED = "Sem limite de armazenamento"
+L.DEBUG_LOG_LEVEL = "Filtro do registro: nível %d"
+L.DEBUG_LOG_CAPTURE_INTERRUPTED = "Capturas automáticas de depuração interrompidas. Verifique as capturas e o registro."
+L.DEBUG_LOG_CAPTURE_FAILED = "Falha ou tempo esgotado nas capturas automáticas de depuração. O registro permanece aberto para revisão manual."
+L.DEBUG_LOG_CAPTURE_FORMAT_ERROR = "Capturas automáticas interrompidas: PNG indisponível ou formato alterado. O registro permanece aberto."
+L.DEBUG_LOG_CAPTURE_RESTORE_ERROR = "Não foi possível restaurar o formato anterior. Verifique screenshotFormat."
+L.DEBUG_LOG_CAPTURE_QUALITY_ERROR = "Não foi possível definir a qualidade da captura como 10. A captura PNG continuará."
+L.DEBUG_LOG_CAPTURE_QUALITY_RESTORE_ERROR = "Não foi possível restaurar a qualidade anterior. Verifique screenshotQuality."
+L.DEBUG_LOG_CAPTURE_MOVE_CURSOR = "As capturas automáticas começam em 4 segundos. Afaste o cursor do registro de depuração."
 L.CONSUMABLES_SHAMAN_IMBUES = {"Fúria dos Ventos", "Labaredas", "Terraviva"}
 L.CONSUMABLES_PALADIN_IMBUES = {"Rito da Santificação", "Rito da Adjuração"}
 L.AURA_FONT_RESET = "Configurações de fonte de texto de aura inválidas detectadas e redefinidas para os padrões."
@@ -331,6 +352,7 @@ L.DBT_DEBUG_HEADER					= "Diagnósticos DBT (sanitizados; sem texto de encontro 
 L.DBT_DEBUG_EMPTY					= "Nenhuma atualização de estilo do DBT foi capturada desde que a interface foi recarregada."
 L.DBT_DEBUG_DISABLED					= "A captura está desativada. Ative o Modo de Depuração do DBM antes de reproduzir o problema."
 L.DBT_DEBUG_NOTICE					= "Inclua esta saída do chat no seu relatório de erro."
+L.DBT_ANNOUNCE_IN_COMBAT				= "Os cronômetros não podem ser compartilhados no bate-papo em combate."
 --Translate all of these
 L.TIMER_USAGE						= {
 	"Comandos de cronômetro do DBM:",
@@ -788,6 +810,13 @@ L.DUOS						= "Duetos"
 --L.KEYSTONE_NAMES[505] = 'DAWN' -- The Dawnbreaker
 --L.KEYSTONE_NAMES[525] = 'FLOOD' -- Operation Floodgate
 --L.KEYSTONE_NAMES[542] = 'DOME' -- Eco-Dome Al'dani
+
+--L.KEYSTONE_NAMES[169] = 'DOCKS' -- Iron Docks
+--L.KEYSTONE_NAMES[251] = 'ROT' -- The Underrot
+--L.KEYSTONE_NAMES[316] = 'SC' -- The Stonecore
+--L.KEYSTONE_NAMES[382] = 'SANG' -- Sanguine Depths
+--L.KEYSTONE_NAMES[409] = 'ULD' -- Uldaman: Legacy of Tyr
+--L.KEYSTONE_NAMES[593] = 'TGS' -- Thraegar's Stand
 
 -- Midnight
 L.MN_TIMELINE_HEADER   = "Deseja usar a linha temporal da Blizzard ou as barras do DBM?"

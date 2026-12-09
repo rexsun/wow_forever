@@ -598,12 +598,7 @@ function Window:CreateChangelog(page)
     self.changelogScroll=scroll
     local sections={
         {"FOREVER GATHERING DATABASE",{
-            "Added 632 verified locations across 314 herb, 257 mining, and 61 container spawns. The database now contains 39,504 locations.",
-        }},
-        {"SETTINGS AND MINIMAP",{
-            "Reorganized Settings and added previews for world map and minimap markers.",
-            "Choose a minimap marker style in one menu, including an option to show every marker as a ring.",
-            "Minimap pins stay stable when settings change and recover when position data returns or you change instances.",
+            "Added 612 verified locations for herbs, mining nodes, and containers. The Forever database now contains 40,116 locations.",
         }},
     }
     local y=0
