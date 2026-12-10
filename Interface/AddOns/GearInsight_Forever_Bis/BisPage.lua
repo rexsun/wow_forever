@@ -209,7 +209,10 @@ local function specList(cls)
     if type(d) ~= "string" then return out end
     for ws, n, zh in string.gmatch(d, "\nS\t" .. cls .. "/(%a+)\t(%d+)\t([^\t]*)") do
         local es = enchSpec(cls .. "/" .. ws)
-        out[#out + 1] = { ws = ws, full = cls .. "/" .. ws, n = tonumber(n), zh = zh, lo = es and es.lo or tonumber(n) < 30 }
+        -- 12-09 TOP25 口径每专精固定 25 人：有 N 行（es）就以它的 lo 为准，没有才按 < 30 人猜（原 `es and es.lo or n < 30` 在 lo = false 时落到 n < 30，28 个专精全标「样本少」）
+        local lo
+        if es then lo = es.lo == true else lo = tonumber(n) < 30 end
+        out[#out + 1] = { ws = ws, full = cls .. "/" .. ws, n = tonumber(n), zh = zh, lo = lo }
     end
     return out
 end

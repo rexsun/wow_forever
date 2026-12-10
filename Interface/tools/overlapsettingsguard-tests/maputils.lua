@@ -350,6 +350,10 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     ok(not plates:find("EllesmereUI", 1, true), "MapUtils does not yield to EllesmereUI")
     ok(plates:find("NAME_PLATE_UNIT_ADDED", 1, true), "the icons attach to nameplates")
     ok(settings:find('AddCheckbox("QUESTNAMEPLATES", false', 1, true), "the switch defaults off")
+    -- 1.10.29: quest-starter item icons default on, but only draw inside the switched-off icons.
+    ok(settings:find('RequiresNameplates(AddCheckbox("QUESTNAMEPLATESTARTERS", true', 1, true),
+      "quest-starter icons depend on the nameplate switch")
+    ok(plates:find("QN.FromStarters(npcID, entries, seen)", 1, true), "quest starters join the nameplate icon entries")
     ok(eui:find("replaceQuestIconWithObjective = (EllesmereUI.IS_FOREVER == true) and true or false", 1, true),
       "EllesmereUI shows quest objective text on Forever nameplates")
     ok(eui:find("classificationHideQuest = false,", 1, true), "EllesmereUI's quest indicator is on by default")

@@ -1,0 +1,17 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Trinket window
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 饰品小窗口
+## Notes: GearInsight Forever trinket window: your two trinkets (left-click to use, right-click to swap), swap animation, auto-swap toggles. Loaded at login by the Group beacon
+## Notes-zhCN: GearInsight 无限版的饰品小窗口：当前两个饰品（左键使用、右键换饰品）、换的时候有动画、自动换饰品开关；组队信标登录时加载
+## Author: GearInsight
+## Version: 1.13.0
+## Dependencies: GearInsight_Forever
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\INV_Jewelry_Talisman_07
+
+# 12-09 用户截图黎明之印「有这个优先在亡灵区域装备这个」→「自动换饰品功能，然后做一个饰品小窗口，可以看到当前的两个饰品，点击可以使用，换的时候，有动画提示」：
+#   触发钩子是组队信标 _Group 的 TrinketWinHook.lua（内核 0 增长：内核 / _Mount 都卡上限）；不在 MERGED / LAZY / MANIFEST_KEYS
+#   开关在 TrinketWin.lua 里登记（设置 → 通用「饰品小窗口」/ /gi 饰品窗）
+#   整个子插件 HOLD（_hold.txt）：发版脚本整个文件夹不进包（gi_forever_pack.WHOLE_HOLD_OK），网易DD 包也不并；游戏里实测过、用户说「发版」才解除
+#   ⛔ 这里的文件都晚于主插件加载：文件头一律 ns = _G.GearInsightForever or ns
+TrinketWin.lua

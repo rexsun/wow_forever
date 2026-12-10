@@ -2044,8 +2044,8 @@ function QM.SlashUI(rest, rawRest)
     if rest == "welcome" or rest == "welcome on" or rest == "welcome off" then   -- 12-01 进队欢迎 + 完成报节约时间
         local on = rest == "welcome on" or (rest == "welcome" and dbq().welcomeOff and true or false)
         dbq().welcomeOff = (not on) or nil
-        ns.Print(on and L("组队：有人进队 / 一起做完任务时在队伍频道发提示（qm welcome 关）", "Group up: party welcome / quest-done notes on")
-            or L("组队：不再在队伍频道发进队欢迎和完成提示", "Group up: party welcome / quest-done notes off"))
+        ns.Print(on and L("组队：有人进队 / 一起做完任务时在队伍频道发提示（qm welcome 关；设置 → 组队 也能关）", "Group up: party welcome / quest-done notes on (also in Settings > Group up)")
+            or L("组队：不再在队伍频道发进队欢迎和完成提示（设置 → 组队 也能开关）", "Group up: party welcome / quest-done notes off (also in Settings > Group up)"))
     elseif rest == "say" or rest == "yell" or rest == "local" or rest == "lfg" or rest == "guild" or rest == "party" then
         local k = (rest == "party") and "group" or rest   -- 11-19 加 lfg（寻求组队）/ guild / party；单选，多选用右键菜单
         QM.SetShoutOnly(k)

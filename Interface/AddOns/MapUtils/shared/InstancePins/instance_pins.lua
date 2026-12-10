@@ -10,6 +10,8 @@ local PIN_RING_TEXTURE = "Interface\\Minimap\\MiniMap-TrackingBorder"
 local PIN_MASK = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
 local BOSS_PORTRAIT_FALLBACK = "Interface\\Icons\\INV_Misc_QuestionMark"
 local DEAD_MARK = "Interface\\RaidFrame\\ReadyCheck-NotReady"
+local OWNED_MARK = "Interface\\RaidFrame\\ReadyCheck-Ready"
+local QUEST_ITEM_CLASS = Enum and Enum.ItemClass and Enum.ItemClass.Questitem or 12
 local ITEM_ICON_FALLBACK = 134400
 local LEVEL_SKULL_MIN = 63
 local PATROL_INTERVAL = 0.05
@@ -29,18 +31,36 @@ local QUEST_KINDS = {
     ["questend"] = true,
 }
 
+local PIN_TIER = {
+    ["boss"] = 2,
+    ["item"] = 3,
+    ["queststart"] = 4,
+    ["questend"] = 4,
+}
+
 local ITEM_PIN_QUESTS = {
     [5535] = {1049},
     [5861] = {1160},
-    [267137] = {94973, 94980},
-    [267138] = {94973, 94980},
-    [268579] = {95189, 95204},
+    [7669] = {2201, 2339},
+    [7670] = {2201, 2339},
+    [7671] = {2201, 2339},
+    [7672] = {2204, 2339},
+    [267137] = {-94973, -94980},
+    [267138] = {-94973, -94980},
+    [268579] = {-95189, -95204},
     [270308] = {95775, 95787},
     [270309] = {95775, 95787},
     [270310] = {95775, 95787},
     [270311] = {95775, 95787},
-    [275521] = {95189, 95204},
-    [280438] = {97288},
+    [275521] = {-95189, -95204},
+    [280438] = {-97288},
+}
+
+local ITEM_PIN_TWINS = {
+    [267137] = 267138,
+    [267138] = 267137,
+    [268579] = 275521,
+    [275521] = 268579,
 }
 
 local startItemQuestMap = nil
@@ -63,11 +83,13 @@ local function GetQuestSideForItemPin(questID)
 end
 
 local function GetItemPinQuests(itemID)
-    if type(itemID) ~= "number" or itemID <= 0 then return nil end
+    if type(itemID) ~= "number" or itemID <= 0 then return nil, false end
     local list, seen = {}, {}
+    local isStart = false
     local known = ITEM_PIN_QUESTS[itemID]
     if known ~= nil then
         for _, qid in ipairs(known) do
+            if type(qid) == "number" and qid < 0 then isStart = true end
             AddQuestCandidate(list, seen, qid)
         end
     end
@@ -91,6 +113,7 @@ local function GetItemPinQuests(itemID)
 
         local fromStart = startItemQuestMap[itemID]
         if fromStart ~= nil then
+            isStart = true
             for _, qid in ipairs(fromStart) do
                 AddQuestCandidate(list, seen, qid)
             end
@@ -99,16 +122,18 @@ local function GetItemPinQuests(itemID)
 
     local fromMapUtils = D4.QUESTITEMS and D4.QUESTITEMS[itemID]
     if type(fromMapUtils) == "number" then
+        if fromMapUtils < 0 then isStart = true end
         AddQuestCandidate(list, seen, fromMapUtils)
     elseif type(fromMapUtils) == "table" then
         for _, qid in ipairs(fromMapUtils) do
+            if type(qid) == "number" and qid < 0 then isStart = true end
             AddQuestCandidate(list, seen, qid)
         end
     end
 
-    if #list == 0 then return nil end
+    if #list == 0 then return nil, false end
 
-    return list
+    return list, isStart
 end
 
 function D4:IsInstanceItemQuestCompleted(itemID)
@@ -135,6 +160,46 @@ function D4:IsInstanceItemQuestCompleted(itemID)
 
     for _, qid in ipairs(quests) do
         if D4:IsInstanceQuestCompleted(qid) then return true end
+    end
+
+    return false
+end
+
+local function IsInstanceQuestItem(itemID)
+    if GetItemPinQuests(itemID) ~= nil then return true end
+    local getInstant = C_Item ~= nil and C_Item.GetItemInfoInstant or GetItemInfoInstant
+    if getInstant ~= nil then
+        local ok, _, _, _, _, _, classID = pcall(getInstant, itemID)
+        if ok and classID == QUEST_ITEM_CLASS then return true end
+    end
+
+    return false
+end
+
+local function GetInventoryItemCount(itemID)
+    if type(itemID) ~= "number" or itemID <= 0 then return 0 end
+    local getCount = C_Item ~= nil and C_Item.GetItemCount or GetItemCount
+    if getCount == nil then return 0 end
+    local ok, count = pcall(getCount, itemID)
+
+    return ok and type(count) == "number" and count or 0
+end
+
+function D4:IsInstanceItemOwned(itemID)
+    if type(itemID) ~= "number" or itemID <= 0 then return false end
+    if not IsInstanceQuestItem(itemID) then return false end
+    if GetInventoryItemCount(itemID) > 0 then return true end
+    local twin = ITEM_PIN_TWINS[itemID]
+
+    return twin ~= nil and GetInventoryItemCount(twin) > 0
+end
+
+function D4:IsInstanceItemPinVisible(itemID)
+    if type(itemID) ~= "number" or itemID <= 0 then return false end
+    local quests, isStart = GetItemPinQuests(itemID)
+    if quests == nil or isStart then return true end
+    for _, qid in ipairs(quests) do
+        if D4:IsInstanceQuestActive(qid) then return true end
     end
 
     return false
@@ -377,6 +442,11 @@ local function CreatePin(parent, options)
     pin.dead:SetPoint("TOPLEFT", pin.portrait, "TOPLEFT", 1, -1)
     pin.dead:SetPoint("BOTTOMRIGHT", pin.portrait, "BOTTOMRIGHT", -1, 1)
     pin.dead:Hide()
+    pin.owned = pin:CreateTexture(nil, "OVERLAY", nil, 3)
+    pin.owned:SetTexture(OWNED_MARK)
+    pin.owned:SetPoint("TOPLEFT", pin.portrait, "TOPLEFT", 1, -1)
+    pin.owned:SetPoint("BOTTOMRIGHT", pin.portrait, "BOTTOMRIGHT", -1, 1)
+    pin.owned:Hide()
     pin.badge = CreateFrame("Frame", nil, pin)
     pin.badge:SetSize(badgeSize, badgeSize)
     pin.badge:SetPoint("CENTER", pin, "CENTER", 32 * scale, -30 * scale)
@@ -424,6 +494,7 @@ local function StylePin(pin, row, media, killed)
     pin.rankBorder:SetDesaturated(false)
     pin.dragon:Hide()
     pin.dead:Hide()
+    pin.owned:Hide()
     pin.badge:Hide()
     pin.highlight:SetTexture(nil)
     if isBoss then
@@ -465,6 +536,10 @@ local function StylePin(pin, row, media, killed)
     elseif isItem then
         pin.portrait:SetTexture(GetItemTexture(row[4]))
         pcall(pin.portrait.SetTexCoord, pin.portrait, 0.07, 0.93, 0.07, 0.93)
+        if row.debugEntry == nil and D4:IsInstanceItemOwned(row[4]) then
+            pin.portrait:SetVertexColor(0.65, 0.65, 0.65)
+            pin.owned:Show()
+        end
     else
         local def = QUEST_KINDS[row[1]] and PIN_ICONS[row[1]] or row[1] == "entrance" and PIN_ICONS[row[4] == "raid" and "raid" or "entrance"] or row[5] and PIN_ICONS["up"] or PIN_ICONS["down"]
         ApplyIcon(pin.icon, def)
@@ -913,7 +988,7 @@ function InstancePins:Update(rows, art, scale, project, artScale)
     for _, row in ipairs(rows or {}) do
         local level = nil
         if row[1] == "level" and options.getLevel then level = options.getLevel(row) end
-        if self:IsKindEnabled(row[1]) and (row[1] ~= "level" or level ~= nil) and self:IsQuestRowVisible(row) then
+        if self:IsKindEnabled(row[1]) and (row[1] ~= "level" or level ~= nil) and self:IsQuestRowVisible(row) and self:IsItemRowVisible(row) then
             local killed = row[1] == "boss" and options.isBossKilled ~= nil and options.isBossKilled(row) == true
             local hasPath = row[1] == "boss" and type(row.path) == "table" and #row.path >= 2
             local isSel = selEntry ~= nil and (row.debugEntry == selEntry or row == selEntry)
@@ -932,15 +1007,6 @@ function InstancePins:Update(rows, art, scale, project, artScale)
                     self.pins[count] = pin
                 end
 
-                local frameLevel = baseLevel + 20 + count * 3
-                if row[1] == "boss" then
-                    frameLevel = frameLevel + #rows * 3
-                elseif QUEST_KINDS[row[1]] then
-                    frameLevel = frameLevel + #rows * 6
-                end
-                if frameLevel > baseLevel + 240 then frameLevel = baseLevel + 240 end
-                pin:SetFrameLevel(frameLevel)
-                pin.badge:SetFrameLevel(frameLevel + 2)
                 pin.row = row
                 pin.level = level
                 local pinScale = (row[1] == "boss" and bossScale or 1) * artScale / scale
@@ -974,6 +1040,20 @@ function InstancePins:Update(rows, art, scale, project, artScale)
                     ["selectedPoint"] = selPoint,
                     ["entry"] = row.debugEntry or row,
                 })
+            end
+        end
+    end
+
+    local order = 0
+    for tier = 1, 4 do
+        for i = 1, count do
+            local pin = self.pins[i]
+            if (PIN_TIER[pin.row[1]] or 1) == tier then
+                order = order + 1
+                local frameLevel = baseLevel + 20 + order * 3
+                if frameLevel > baseLevel + 240 then frameLevel = baseLevel + 240 end
+                pin:SetFrameLevel(frameLevel)
+                pin.badge:SetFrameLevel(frameLevel + 2)
             end
         end
     end
@@ -1014,6 +1094,14 @@ function InstancePins:IsQuestRowVisible(row)
     if self.options.isQuestVisible ~= nil then return self.options.isQuestVisible(row) ~= false end
 
     return D4:IsInstanceQuestPinVisible(row)
+end
+
+function InstancePins:IsItemRowVisible(row)
+    if row[1] ~= "item" then return true end
+    if row.debugEntry ~= nil then return true end
+    if self.options.isItemVisible ~= nil then return self.options.isItemVisible(row) ~= false end
+
+    return D4:IsInstanceItemPinVisible(row[4])
 end
 
 function InstancePins:Hide()

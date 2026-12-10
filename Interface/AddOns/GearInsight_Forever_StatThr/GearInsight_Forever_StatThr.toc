@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever stat goals: top players' gear stat averages per spec + top-5 full sets (loaded when you open the page)
 ## Notes-zhCN: GearInsight 无限版「属性阈值」：各专精 WCL 前 10 名装备属性平均 + 前 5 名整套配装；点开这一页才加载
 ## Author: GearInsight
-## Version: 1.12.8
+## Version: 1.13.0
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\INV_Misc_Spyglass_02

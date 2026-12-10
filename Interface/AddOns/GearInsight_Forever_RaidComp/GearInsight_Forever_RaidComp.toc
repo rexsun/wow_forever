@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever dungeon/raid composition helper (loaded the first time you click "Comp" on the dungeon group page)
 ## Notes-zhCN: GearInsight 无限版的「团本配置助手」：职责位置 / BUFF 与功能覆盖 / 下一个该招谁 / 招人话术；在副本组队页点「配置」时才加载
 ## Author: GearInsight
-## Version: 1.12.8
+## Version: 1.13.0
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## X-GIF-RC: 黑石塔上层

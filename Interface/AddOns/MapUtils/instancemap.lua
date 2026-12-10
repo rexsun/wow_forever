@@ -80,16 +80,18 @@ local art = {}
 local function AddArt(instanceMapID, instanceName, levels)
 	art[instanceMapID] = {}
 	for i, level in ipairs(levels) do
+		local mm = level[4]
 		art[instanceMapID][i] = {
 			["file"] = MEDIA_PATH .. level[1],
 			["key"] = tostring(level[1]),
 			["instance"] = instanceName,
 			["name"] = level[2],
 			["source"] = level[3],
-			["width"] = 1024,
-			["height"] = MapUtils.INSTANCEARTHEIGHTS ~= nil and MapUtils.INSTANCEARTHEIGHTS[tostring(level[1])] or 683,
-			["fileWidth"] = 1024,
-			["fileHeight"] = 1024,
+			["minimap"] = mm,
+			["width"] = mm ~= nil and mm.w or 1024,
+			["height"] = mm ~= nil and mm.h or (MapUtils.INSTANCEARTHEIGHTS ~= nil and MapUtils.INSTANCEARTHEIGHTS[tostring(level[1])] or 683),
+			["fileWidth"] = mm ~= nil and mm.w or 1024,
+			["fileHeight"] = mm ~= nil and mm.h or 1024,
 			["zoom"] = 1,
 		}
 	end
@@ -184,6 +186,7 @@ local instanceMap = MapUtils:CreateInstanceMap(
 		["getCredit"] = function(level) return level.source and format(MapUtils:Trans("LID_MAPSOURCE"), level.source) or nil end,
 		["getEntranceText"] = function(row) return MapUtils:Trans(row[4] == "raid" and "LID_RAIDENTRANCE" or "LID_DUNGEONENTRANCE") end,
 		["isQuestPinVisible"] = function(row) return MapUtils:IsDebug() or MapUtils:IsInstanceQuestPinVisible(row) end,
+		["isItemPinVisible"] = function(row) return MapUtils:IsDebug() or MapUtils:IsInstanceItemPinVisible(row[4]) end,
 		["getQuestKindText"] = function(row) return MapUtils:Trans(row[1] == "queststart" and "LID_MAPPINQUESTSTART" or "LID_MAPPINQUESTEND") end,
 		["isPinEnabled"] = function(kind) return MapUtils:IsDebug() or MapUtils:GetConfig("INSTANCEPINS_" .. strupper(kind), true) ~= false end,
 		["isPlayerPosEnabled"] = function() return MapUtils:GetConfig("INSTANCEPLAYERPOS", true) ~= false end,

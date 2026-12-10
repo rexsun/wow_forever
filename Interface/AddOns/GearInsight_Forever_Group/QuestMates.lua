@@ -1762,3 +1762,21 @@ if ns.RegisterWindow then
             return { { text = on and L("关闭", "Turn off") or L("打开", "Turn on"), fn = function() if on then TH.Never() else TH.Set(true) end end } }
         end })
 end
+
+-- 12-09 玩家「这哪里关，真没找到」：进队欢迎 + 一起做完任务报「节约时间」原来只有 /gi qm welcome 能关 → 设置 → 组队 加勾选，插在「解散道谢」后面
+--   放信标（登录就加载）不放内核：内核内存满；文件级 do 块只跑一次。存档同 /gi qm welcome（ns.db.qm.welcomeOff：true = 关，nil = 开）
+do
+    local g = ns.SettingsGroup and ns.SettingsGroup("group")
+    if g and g.items and not ns._SettingsItems["group.welcome"] then
+        local function f(v)   -- 不带参数 = 取值；带 true / false = 设值（get / set 共用一个函数省内存，同内核 MountCommStub.lua）
+            if v == nil then return not dbq().welcomeOff end
+            dbq().welcomeOff = (not v) or nil
+        end
+        local it = { type = "check", id = "group.welcome", group = g, get = f, set = f, keys = "节约时间 欢迎 组队提示 完成 welcome",
+            text = L("在队伍频道发进队欢迎和「一起做完任务·节约时间」提示", "Post party welcome and quest-done time-saved notes in party chat") }
+        local at = #g.items + 1
+        for i, x in ipairs(g.items) do if x.id == "group.thanks" then at = i + 1 end end
+        table.insert(g.items, at, it)
+        ns._SettingsItems[it.id] = it
+    end
+end

@@ -8,6 +8,7 @@ Quarterly logs:
 
 ## 2026 Q4
 
+- 2026-12-10 · **GearInsight 1.13.0, Details 15472.172, EllesmereUI 10.1.1, MapUtils 1.10.29, OverlapSettingsGuard 0.40.0**: [Update four addon packages (OverlapSettingsGuard 0.40.0)](AddOns/updates-2026-Q4.md#2026-12-10---update-four-addon-packages-overlapsettingsguard-0400)
 - 2026-12-09 · **!BugGrabber v12.1.4, GatherLite 8.5.2, MapUtils 1.10.21, DBM-Core 12.1.27, DBM-Dungeons r274, OverlapSettingsGuard 0.39.0**: [Update five addon packages (OverlapSettingsGuard 0.39.0)](AddOns/updates-2026-Q4.md#2026-12-09---update-five-addon-packages-overlapsettingsguard-0390)
 - 2026-12-08 · **YUI v374, GearInsight 1.12.8, Details 15471.172, EllesmereUI 10.0.9, MapUtils 1.10.17, OverlapSettingsGuard 0.39.0**: [Update five addon packages (OverlapSettingsGuard 0.39.0)](AddOns/updates-2026-Q4.md#2026-12-08---update-five-addon-packages-overlapsettingsguard-0390)
 - 2026-12-08 · **OverlapSettingsGuard 0.38.2**: [Startup bloom intensity back to 0](AddOns/updates-2026-Q4.md#2026-12-08---startup-bloom-intensity-back-to-0-overlapsettingsguard-0382)

@@ -1028,28 +1028,33 @@ ns.RegisterSettings({ key = "pally", order = 58.5, page = "pally", avail = funct
 
 -- ---------- 升级 → 经验加成：帐篷蹭露营 ----------
 local function CP() return ns.Camp end
+-- 12-09 GI-444 省内存：camp 下「勾上 = true、取消 = nil」的几项共用一对读写（原来每项各一对函数，内核超预算）
+local function flag(k, it)
+    it.type, it.indent, it.id = "check", 18, it.id or ("camp." .. k)
+    it.get = function() return CP().DB()[k] == true end
+    it.set = function(v) CP().DB()[k] = v or nil end
+    return it
+end
 ns.RegisterSettings({ key = "camp", order = 60, page = "xp", avail = function() return ns.Camp ~= nil and ns.Camp.Enabled ~= nil end,
     title = function() return L("帐篷蹭露营", "Tent sharing") end, short = function() return L("帐篷", "Tent") end,
     items = {
         { type = "check", id = "camp.on", text = function() return L("指到别人的帐篷时弹窗问要不要密他求组蹭露营", "Offer to whisper the owner when you mouse over someone's tent") end,
           get = function() return CP().Enabled() end, set = function(v) CP().SetOn(v) end },
         -- 11-24 GI-347「满级角色能不能就别弹了」：满级默认不弹；12-07 用户「只要有开关就行」：「只按 Ctrl 才弹」去掉
-        { type = "check", id = "camp.maxLv", indent = 18, text = function() return L("满级（60 级）也弹（默认满级不弹）", "Also at max level (60)") end,
-          get = function() return CP().DB().maxLv == true end, set = function(v) CP().DB().maxLv = v or nil end },
+        -- 12-09 GI-444 玩家要回「按 Ctrl 才弹」→ 用户：恢复，新存档键 ctrlOnly、默认关（老键 ctrl 不读）；文字写明勾上后不按 Ctrl 不弹
+        flag("ctrlOnly", { keys = "Ctrl 帐篷 弹窗", text = function() return L("只在按住 Ctrl 指帐篷时才弹窗（勾上后不按 Ctrl 不会弹）", "Only with Ctrl held over a tent") end }),
+        flag("maxLv", { text = function() return L("满级（60 级）也弹（默认满级不弹）", "Also at max level (60)") end }),
         -- 11-16 GI-282：求组前先看帐篷主人在不在同一张地图（不在拿不到 20% 经验加成就不密）；/gi camp zone on|off 同一个开关
         { type = "check", id = "camp.zoneCheck", indent = 18, text = function() return L("求组前先看主人在不在同一张地图（不在同图拿不到 20% 经验加成就不密）", "Check the owner is in your zone first (no 20% XP bonus otherwise)") end,
           get = function() return CP().DB().zoneCheck ~= false end, set = function(v) if v then CP().DB().zoneCheck = nil else CP().DB().zoneCheck = false end end },
         -- 11-10 用户「主动发私聊就行，申请加入功能放到设置，默认关闭」
-        { type = "check", id = "camp.reqJoin", indent = 18, text = function() return L("求组时同时发系统入队申请（对方会弹「申请加入」框）", "Also send a system join request") end,
-          get = function() return CP().DB().reqJoin == true end, set = function(v) CP().DB().reqJoin = v or nil end },
+        flag("reqJoin", { text = function() return L("求组时同时发系统入队申请（对方会弹「申请加入」框）", "Also send a system join request") end }),
         -- 12-03 GI-413：强化休息（1 小时拿不到帐篷经验）结束时提醒；默认开，跟上面「弹窗」开关无关
         { type = "check", id = "camp.ready", text = function() return L("强化休息冷却好了提醒我（屏幕中间 + 提示音）", "Tell me when Empowered Rest is over (tents give XP again)") end,
           get = function() return CP().DB().ready ~= false end, set = function(v) if v then CP().DB().ready = nil else CP().DB().ready = false end end },
         { type = "label", id = "camp.reqLabel", h = 26, text = function() return L("别人申请加入我的队伍时：", "When others ask to join my group:") end },
-        { type = "check", id = "camp.acceptSolo", indent = 18, text = function() return L("单人（没组队）时自动同意", "Auto-accept when solo") end,
-          get = function() return CP().DB().reqAcceptSolo == true end, set = function(v) CP().DB().reqAcceptSolo = v or nil end },
-        { type = "check", id = "camp.decline", indent = 18, text = function() return L("自动拒绝来蹭露营的（对方密语提到帐篷 / 露营，或用本插件申请的）", "Decline tent requests (they whispered about a tent, or asked via this addon)") end,
-          get = function() return CP().DB().reqDecline == true end, set = function(v) CP().DB().reqDecline = v or nil end },
+        flag("reqAcceptSolo", { id = "camp.acceptSolo", text = function() return L("单人（没组队）时自动同意", "Auto-accept when solo") end }),
+        flag("reqDecline", { id = "camp.decline", text = function() return L("自动拒绝来蹭露营的（对方密语提到帐篷 / 露营，或用本插件申请的）", "Decline tent requests (they whispered about a tent, or asked via this addon)") end }),
         -- 11-09 GI-212「蹭帐篷自己设置密聊内容」：存 camp.msg / camp.thankMsg（和 /gi camp msg、/gi camp thanks 同一份）
         { type = "edit", id = "camp.msg", tag = "whisper", avail = function() return CP().DB ~= nil end, text = function() return L("蹭帐篷求组：", "Tent ask:") end,
           get = function() return CP().DB().msg end, set = function(v) CP().DB().msg = v end },
@@ -1250,6 +1255,8 @@ local function whisperItem(k, text, id)
     return { type = "edit", id = id, tag = "whisper", text = text,
         get = function() return ns.db.whispers and ns.db.whispers[k] end, set = function(v) wdb()[k] = v end }
 end
+local SAME_LV = L("（公会页同一开关）", " (same as Guild)")
+local function sameLv(src, id) local t = copyItem(ITEMS[src], id); t.text = t.text .. SAME_LV; return t end
 ns.RegisterSettings({ key = "group", order = 95, drawer = "group", mods = true,
     avail = function() return mod("group") or (ns.ModuleLoaded and ns.ModuleLoaded("group")) end,
     title = function() return L("组队", "Group up") end, short = function() return L("组队", "Group up") end,
@@ -1275,6 +1282,9 @@ ns.RegisterSettings({ key = "group", order = 95, drawer = "group", mods = true,
         { type = "check", id = "group.ffa", avail = function() return QM() ~= nil and QM().AutoFFAOn ~= nil and QM().SetAutoFFA ~= nil end,
           text = function() return L("用组队工具组的队自动改成自由拾取（副本里不改）", "Groups formed with Group up switch to free-for-all loot (not in dungeons)") end,
           get = function() return QM().AutoFFAOn() end, set = function(v) QM().SetAutoFFA(v) end },
+        -- 12-09 群友孤岛找不到「组队显示等级和位置」（开关在 公会 页）→ 用户「组队里也放一份」：照抄公会那三项（同一 get / set / avail = 同一存档，两边勾一个另一边跟着变），文字后缀注明同一开关
+        { type = "head", id = "group.headLv", avail = GWA, text = L("聊天里显示等级和地区", "Levels & zones in chat") },
+        sameLv("guild.whisper", "group.lvWhisper"), sameLv("guild.whoLink", "group.whoLink"), sameLv("guild.party", "group.lvParty"),
         -- GI-210「各种自动私信内容编辑」：存 ns.db.whispers[key]，留空 = 插件默认话术
         whisperItem("qm", function() return L("邀请一起做任务：", "Quest invite:") end, "group.wQm"),
         whisperItem("thanks", function() return L("退队感谢队友：", "Thanks on leave:") end, "group.wThanks"),

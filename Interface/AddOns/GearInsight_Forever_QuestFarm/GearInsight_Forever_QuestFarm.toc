@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever: where to farm the items a quest asks for (mobs / objects / vendors, zone, level; click to mark the map). Loads the first time you open a quest dialog or the quest log
 ## Notes-zhCN: GearInsight 无限版的「任务要的物品去哪刷」：掉落的怪 / 物件 / 商人、地区、等级，点了在地图上插旗；第一次打开任务对话框 / 任务日志时才加载
 ## Author: GearInsight
-## Version: 1.12.8
+## Version: 1.13.0
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\INV_Misc_Map_01

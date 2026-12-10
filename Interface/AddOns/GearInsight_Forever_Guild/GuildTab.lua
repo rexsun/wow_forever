@@ -436,6 +436,7 @@ end
 -- 11-10 用户指定的置顶公会：{ id = 招募卡编号, untilDay = 北京日期（含当天）}
 -- 11-12 用户「打包最新支付置顶位」：按网站置顶位在位且有平台交易号的订单同步（站长指定 / 后台赠送的不算）；用户「新的顶到最上」→ 新付的排前
 ns.GUILD_PINS = {
+    { id = 822, untilDay = "2027-01-08" },   -- 繁花似锦 12-09 用户指定置顶（未付置顶费，公会会员 u90 已付）
     { id = 753, untilDay = "2027-01-04" },   -- 龙门飞将（联盟）12-05 网站付费 30 天（支付宝，订单尾号 8E24FC4D15）；用户「要放到上面」
     { id = 577, untilDay = "2026-12-16" },   -- 冰风王座（联盟）11-16 网站付费 30 天；用户「刚付钱的，置顶啊」「最上面」
     { id = 360, untilDay = "2026-12-19" },   -- 绝版青春（部落）11-13 付费（人工核对到账），站长指示排部落第一
@@ -443,7 +444,7 @@ ns.GUILD_PINS = {
     { id = 452, untilDay = "2026-12-08" },   -- 恒守玄暮（部落）
 }
 
--- 11-13 用户「置顶位改成4个」：最多 4 格（原 3 格）。{ it = 公会, kind = "pin" | "heat", rank = 热度名次 } 或 nil（空缺）
+-- 11-13 用户「置顶位改成4个」：最多 4 格（原 3 格）；12-09 置顶（别家）放宽到 5 家（423 留住），热度补位仍 4 格。{ it = 公会, kind = "pin" | "heat", rank = 热度名次 } 或 nil（空缺）
 local function slotData()
     local d = _G.GearInsightForeverRecruit
     local items = (type(d) == "table" and type(d.items) == "table") and d.items or {}
@@ -454,7 +455,8 @@ local function slotData()
     local function add(it, kind, rank)
         if not it or used[it[1]] then return end
         local official = isOfficial(it)
-        if not official and others >= 4 then return end
+        -- 12-09 用户「上限都批了，423 留住」：置顶（别家）4 → 5 家（822/753/577/360/423），大卡在滚动区里竖排，多一张只是往下多一格；热度补位仍最多 4 格
+        if not official and others >= (kind == "pin" and 5 or 4) then return end
         if kind == "heat" and #out >= 4 then return end   -- 热度补位照旧最多补到 4 格（只有付费置顶满 4 家时官方会才多出一格）
         used[it[1]] = true; out[#out + 1] = { it = it, kind = kind, rank = rank }
         if not official then others = others + 1 end

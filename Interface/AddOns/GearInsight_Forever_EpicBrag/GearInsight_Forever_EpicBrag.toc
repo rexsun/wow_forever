@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever: offers to show off an epic weapon / armor piece in guild chat (asks first, up to 3 a day). Loads the first time you get one
 ## Notes-zhCN: GearInsight 无限版的拿到紫装发公会炫耀：默认弹框问、点了才发，每天最多 3 次；第一次拿到紫装 / 打开设置时才加载
 ## Author: GearInsight
-## Version: 1.12.8
+## Version: 1.13.0
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\INV_Sword_39

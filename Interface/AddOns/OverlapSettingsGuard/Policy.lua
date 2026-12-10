@@ -176,6 +176,9 @@ local gearInsightGroup = {
   -- 1.9.x: both post to visible group chat without a click after a quest-mate invite.
   { id = "groupwelcome", key = "GroupWelcome", label = "Party/raid welcome for quest-mate invitees and the \"time saved\" post",
     reason = "YUI owns chat; GearInsight must not post to party or raid chat on its own." },
+  -- 1.13.x: shown whenever a trinket is worn once the Group module has loaded; nil reads as on.
+  { id = "trinketwin", key = "TrinketWin", label = "Trinket window with use buttons and trinket swap menu",
+    reason = "YUI's HUD already shows both equipped trinkets with their cooldowns; GearInsight must not add a second trinket window." },
 }
 
 -- Early, because each is read when its window, tooltip or button first appears after login.

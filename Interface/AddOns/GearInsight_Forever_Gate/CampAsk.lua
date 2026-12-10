@@ -192,13 +192,13 @@ end
 -- 点「密他求组」：先判断主人在不在这张地图
 function CP.Request(who)
     if not who then return false end
-    if not CP.ZoneCheckOn() or CP.OwnerUnit(who) then return CP.DoRequest(who) end
+    if not CP.ZoneCheckOn() or CP.OwnerUnit(who) then return CP.DoRequest(who, 1) end
     local send = (C_FriendList and C_FriendList.SendWho) or SendWho
-    if not send then return CP.DoRequest(who) end
+    if not send then return CP.DoRequest(who, 1) end
     friendsWho(true)
     whoToUi(true)
     local q = 'n-"' .. (short(who) or who) .. '"'
-    if not pcall(send, q) then whoEnd(); return CP.DoRequest(who) end
+    if not pcall(send, q) then whoEnd(); return CP.DoRequest(who, 1) end
     local p = { who = who, at = now() }
     CP.pendingWho = p
     ns.Print(string.format(L("先查一下 %s 在不在这张地图（不在的话组进去也拿不到 20%% 经验加成）…", "Checking whether %s is in this zone (no 20%% XP bonus otherwise)..."), short(who) or who))
@@ -250,10 +250,12 @@ function CP.OwnerMapDiffers(who)
     return false
 end
 -- 真正发：密一句（+ 设置里开了才发系统入队申请）
-function CP.DoRequest(who)
+--   12-09 GI-444 玩家报「_Gate 尝试调用保护功能 UNKNOWN()」（这个客户端 C_ 开头的保护函数被拦都显示 UNKNOWN()）：
+--   系统入队申请只在点击里（hw = 硬件事件）发；/who 回包 / 超时定时器里没有硬件事件，只密一句
+function CP.DoRequest(who, hw)
     if not who then return false end
     local req = false
-    if CP.ReqJoinOn() and C_PartyInfo and C_PartyInfo.RequestInviteFromUnit then
+    if hw and CP.ReqJoinOn() and C_PartyInfo and C_PartyInfo.RequestInviteFromUnit then
         req = (pcall(C_PartyInfo.RequestInviteFromUnit, who))
     end
     local msg = (CP.DB().msg or CP.Pick(CP.ASK)) .. (payNow() and string.format(ns.ChatL(" 给你%s辛苦费~", " Happy to tip you %s."), money(payNow(), ns.ChatL)) or "")

@@ -13,8 +13,8 @@ local function f(v)   -- 不带参数 = 取值；带 true / false = 设值（ns.
     local MT = ns.MountTrinket
     if MT then MT.wait = true; pcall(MT.Sync) end
 end
-g.items[#g.items + 1] = { type = "check", id = "mounttrinket.ad", group = g, get = f, set = f, keys = "黎明之印 黎明符文 commission scourgestone",
-    text = ns.L("瘟疫之地自动戴银色黎明委任徽章（天灾石）", "Auto-equip Argent Dawn Commission in the Plaguelands (Scourgestones)") }
+g.items[#g.items + 1] = { type = "check", id = "mounttrinket.ad", group = g, get = f, set = f, keys = "黎明之印 黎明符文 委任徽章 天灾石 银色黎明 commission scourgestone",
+    text = ns.L("瘟疫之地自动戴黎明饰品（黎明之印 / 黎明符文 / 委任徽章）", "Auto-equip Argent Dawn trinket in the Plaguelands (Seal / Rune / Commission)") }
 ev:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 ev:RegisterEvent("PLAYER_ENTERING_WORLD")
 local n = C_Item and C_Item.GetItemCount or GetItemCount   -- 11-25 《无限》客户端没有全局 GetItemCount（报 nil，徽章从没自动戴过）→ 新接口优先

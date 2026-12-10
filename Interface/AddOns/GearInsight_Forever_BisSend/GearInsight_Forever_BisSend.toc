@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever: send the Lv60 BiS set to chat, view any class / spec, open sets others shared; loads the first time you use one of these
 ## Notes-zhCN: GearInsight 无限版 60 级 BiS：整套发到聊天、看任何职业任何专精、点开别人分享的那套；第一次用到时才加载
 ## Author: GearInsight
-## Version: 1.12.8
+## Version: 1.13.0
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\INV_Letter_15

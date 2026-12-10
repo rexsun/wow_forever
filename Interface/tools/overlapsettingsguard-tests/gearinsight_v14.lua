@@ -19,6 +19,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     { id = "gi.slotdurability", values = { ui = { dura = false } }, owner = "YUI" },
     -- 1.9.x: posts to party/raid chat when a quest-mate invitee joins and when the shared quest is done.
     { id = "gi.groupwelcome", values = { qm = { welcomeOff = true } }, owner = "YUI" },
+    -- 1.13.x: a trinket window shown whenever a trinket is worn, beside YUI's HUD trinket icons.
+    { id = "gi.trinketwin", values = { ui = { trinketWin = false } }, owner = "YUI" },
   }
   local BUFFASK = { buffAsk = { auto = false, field = false, dmode = "off", ss = false } }
 
@@ -85,6 +87,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       SetDMode = function(m) db.buffAsk.dmode = m end,
       SyncEvents = count("sync"),
     }
+    gi.TrinketWin = { SetOn = onSwitch("ui", "trinketWin"), Apply = count("trinketWin") }
     gi.SetFeature = function(key, v) if key == "mounttrinket" then db.mountTrinket = (not v) and false or nil end end
     GearInsightForever = gi
     return gi
@@ -143,7 +146,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     w.Login()
     local calls = gi.calls
     local before = { mtSync = calls.mtSync or 0, mtBtn = calls.mtBtn or 0, aura = calls.aura or 0, ammo = calls.ammo or 0,
-      prep = calls.prep or 0, dnav = calls.dnav or 0, bags = calls.bags or 0, sync = calls.sync or 0 }
+      prep = calls.prep or 0, dnav = calls.dnav or 0, bags = calls.bags or 0, sync = calls.sync or 0,
+      trinketWin = calls.trinketWin or 0 }
     gi.TradeReceipt.SetOn(true)
     w.RunTimers()
     eq(db.ui.tradeReceipt, false, "trade receipt whisper is reverted")
@@ -177,6 +181,10 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     w.RunTimers()
     eq(db.buffAsk.dmode, "off", "dungeon buff request mode is reverted")
     ok((calls.sync or 0) > before.sync, "buff request events are resynced at once")
+    gi.TrinketWin.SetOn(true)
+    w.RunTimers()
+    eq(db.ui.trinketWin, false, "trinket window is reverted")
+    ok((calls.trinketWin or 0) > before.trinketWin, "an open trinket window is hidden at once")
     db.xpcheck.prep, db.prof.quick, db.prof.btn, db.buffAsk.ss = nil, nil, nil, nil
     db.aspTr.on, db.tsRemind.on, db.aspRemind.on, db.mtComm, db.ui.dura = true, nil, nil, nil, nil
     db.qm.welcomeOff = nil
@@ -268,5 +276,13 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       "if pct and inGroup and not dbq().welcomeOff then",
       "pcall(QM.TryAutoFFA); pcall(QM.SnapGroup)",
       'e == "QUEST_LOG_UPDATE" and next(QM.gq) then pcall(QM.CheckGroupDone) end' })
+    -- 1.13.x: the Group module loads the trinket window, which nil reads as on and Apply shows or hides.
+    has("../GearInsight_Forever_Group/TrinketWinHook.lua", { 'pcall((C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn, "GearInsight_Forever_TrinketWin")' })
+    has("../GearInsight_Forever_TrinketWin/TrinketWin.lua", { "ns.TrinketWin = TW",
+      "function TW.On() return not (ns.db and ns.db.ui and ns.db.ui.trinketWin == false) end",
+      "function TW.Want() return TW.On() and (inv(13) ~= nil or inv(14) ~= nil) end", "function TW.Apply()",
+      "if v then ui().trinketWin = nil else ui().trinketWin = false end" })
+    local hudDefaults = ReadFile(root .. "../YUI/Products/YHUD/Product/Defaults.lua")
+    ok(hudDefaults:find("trinkets.enabled = NormalizeBoolean(trinkets.enabled, true)", 1, true), "YUI's HUD shows trinkets by default")
   end)
 end

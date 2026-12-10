@@ -17,7 +17,13 @@ MT.AC = AC
 -- 只导出 MountTrinket.lua / 测试要用的；其余是文件内局部（AC 表小 = 省内存）
 local Worn, On, Opt, Where, Find, Pick, Once, Guide, Click, State
 local skip, told, guided, clickAt, nag, took   -- took = 这次出区摘黎明饰品：1 = 换着（失败 / 飞行点可再试）、true = 摘成了（玩家又戴回去 = 尊重，不再摘）· nag = 出区没别的饰品可换、已提示过 · skip = 玩家摘了徽章的区域键（这次进区不再戴）· told = 这次进区已提示过的 · guided = 这次登录已在聊天框说过去哪拿
-local AD = { [13209] = 1, [19812] = 1, [12846] = 2 }   -- 值小的优先：黎明之印 / 黎明符文有属性，其次委任徽章
+local AD = { [13209] = 1, [19812] = 1, [12846] = 3 }   -- 值小的优先：黎明之印 / 黎明符文有属性（按角色再分 1 / 2，见 pf），其次委任徽章
+-- 12-09 用户「考虑物理和法系的蓝色的印」：黎明之印 13209（打亡灵 +攻强 = 物理）/ 黎明符文 19812（+法伤 = 法系）分开排
+--   该戴的那件 1 > 另一件 2 > 委任徽章 3；设置「黎明饰品优先」mtCommOpt.dawn = 13209 / 19812，nil = 自动
+--   自动：战士 / 盗贼 / 猎人 = 物理；法师 / 术士 / 牧师 = 法系；圣骑士 / 萨满 / 德鲁伊看 ns.MyMainTree()（投点最多的系，TalentIndexData 顺序）：
+--     惩戒 3 / 防护 2、增强 2、野性 2 = 物理，其余（含治疗）= 法系；读不到天赋 = 物理。⚠ 防骑先按物理（坦克打亡灵也吃攻强），待用户定
+--   （⛔ _Mount 卡内存上限：算法写在 Find 开头，职业表用一串字：0 = 纯物理，2 / 3 = 这一系 / 防护 2 是物理）
+local pf   -- 这次 Find 算的「该戴哪件」（值 1 的两件里不是它的 = 2）
 local ZL = { 1422, 1423, "西瘟疫之地", "东瘟疫之地", "Western Plaguelands", "Eastern Plaguelands" }   -- 和 MountTrinket 的 Z_PL 同一套（MT.Zone 往上找父地图）
 local INST = { [329] = { "斯坦索姆", "Stratholme" }, [289] = { "通灵学院", "Scholomance" } }   -- GetInstanceInfo 第 8 个返回值（Map.db2）
 -- 去哪拿（Questie《无限》坐标）：{ 阵营, 委任任务, NPC 中, 英, 地图, x, y, 地名中, 英 }
@@ -34,11 +40,11 @@ function Worn()
 end
 
 -- 总开关 ns.db.mtComm（false = 关，nil = 默认开；内核 MountCommStub.lua 同一个键）
--- 选项 ns.db.mtCommOpt = { inst = false（副本里不戴）, guide = false（不提示去哪拿）, slot = 13 / 14（固定哪格）, take = true（出区摘自己戴的，默认关） }
+-- 选项 ns.db.mtCommOpt = { inst = false（副本里不戴）, guide = false（不提示去哪拿）, slot = 13 / 14（固定哪格）, take = true（出区摘自己戴的，默认关）, dawn = 13209 / 19812（黎明饰品优先，nil = 按天赋） }
 function On() return ns.db ~= nil and ns.db.mtComm ~= false end
 function Opt(k)
     local v = ns.db and ns.db.mtCommOpt and ns.db.mtCommOpt[k]
-    if k == "slot" or k == "take" then return v end
+    if k == "slot" or k == "take" or k == "dawn" then return v end
     return v ~= false
 end
 function AC.SetOpt(k, v)   -- k = "on" 是总开关
@@ -75,10 +81,17 @@ function Find(o)
     local C = rawget(_G, "C_Container")
     local num = (type(C) == "table" and C.GetContainerNumSlots) or rawget(_G, "GetContainerNumSlots")
     local best
+    pf = Opt("dawn")
+    if AD[pf or 0] ~= 1 then
+        local p, ok, t = ("WARRIOR0ROGUE0HUNTER0PALADIN3SHAMAN2DRUID2"):match((select(2, UnitClass("player")) or "?") .. "(%d)"), pcall(ns.MyMainTree)
+        t = ok and t
+        pf = (p == "0" or (p and (not t or t == 2 or t == p + 0))) and 13209 or 19812
+    end
     for bag = 0, num and (tonumber(NUM_BAG_SLOTS) or 4) or -1 do
         for s = 1, tonumber(num(bag)) or 0 do
             local id = MT.slotID(bag, s)
             local v = AD[id or 0]
+            if v == 1 and id ~= pf then v = 2 end
             if o and id then
                 local t = { MT.itemInfo(id) }   -- ok, 名字, 链接, 品质, 物品等级, …, 装备位置（第 10 个）
                 v = not v and not MT.ITEMS[id] and id ~= 19979 and t[10] == "INVTYPE_TRINKET" and -(tonumber(t[5]) or 0)
@@ -159,8 +172,15 @@ function AC.Acts()
     end
     nag, took = nil, nil
     if skip ~= key then skip = nil end
-    if Worn() or skip then return out end
-    local e = Find()
+    if skip then return out end
+    local e, ws = AC.Up()
+    -- 12-09 戴着的不是该戴的那件（法系戴着黎明之印、背包有符文）→ 同一格换成那件（战斗中 MT.Step 不调这里）
+    --   原装：有记录 = MT.Do 继承 r[1]（出区换回玩家原来的饰品，不是黎明之印）；没记录 = 玩家自己戴的那件
+    --   记 z = "ad"：玩家又手动换回去 → AC.Lost 记 skip，这次进区不再换
+    if ws then
+        if e then out[1] = { slot = ws, e = e, z = "ad", say = L("已戴上 ", "Equipped ") .. MT.Name(e.link or e.id) } end
+        return out
+    end
     if not e then pcall(Guide, key); return out end
     local sl, o = Pick()
     if not sl then
@@ -182,10 +202,16 @@ function AC.Lost(r)
     if r.z and r.w then skip = Where() end
 end
 -- 在区域里、背包有、没戴（BAG_UPDATE_DELAYED 从银行取出来时补做）；tell = 忙的时候调（战斗中进区：弹一次「脱战后戴上」）
+-- 12-09 → 该戴的那件（没有 / 已经戴着最该戴的 = false）, 戴着黎明饰品的格
+function AC.Up()
+    local e, ws = Find(), Worn()
+    local w = ws and inv(ws)
+    return e and (not w or e.v < ((w == pf and 1) or (AD[w] == 1 and 2) or AD[w])) and e, ws
+end
 function AC.Want(tell)
     local key, where = Where()
-    local w = key and On() and not Worn() and skip ~= key and Find() ~= nil or false
-    if w and tell and InCombatLockdown and InCombatLockdown() and Once(key, "busy") then MT.Say(L("进入", "Entered ") .. where .. L("：脱战后戴上委任徽章", ": Commission after combat")) end
+    local w = key and On() and skip ~= key and AC.Up() and true or false   -- 12-09 戴错件（印 / 符文）也算要换
+    if w and tell and InCombatLockdown and InCombatLockdown() and Once(key, "busy") then MT.Say(L("进入", "Entered ") .. where .. L("：脱战后戴上黎明饰品", ": Dawn trinket after combat")) end
     return w
 end
 
@@ -232,11 +258,11 @@ function State()
 end
 -- 图标悬停一行；没戴、背包也没有 = 不出（低等级角色别看到）
 function AC.TipLine()
-    if Worn() or Find() then return L("委任徽章：", "Commission: ") .. State() end
+    if Worn() or Find() then return L("黎明饰品：", "Dawn trinket: ") .. State() end
 end
 function AC.MenuRow()
     local st, has = State()
-    return { kind = "opt", key = "ad", text = L("瘟疫之地戴银色黎明委任徽章", "Commission in the Plaguelands"), status = st, checked = On(), dim = not has,
+    return { kind = "opt", key = "ad", text = L("瘟疫之地戴黎明饰品", "Dawn trinket in the Plaguelands"), status = st, checked = On(), dim = not has,
         fn = function() AC.SetOpt("on", not On()); pcall(MT.MenuBuild) end }
 end
 
@@ -249,18 +275,22 @@ do
             { "inst", L("副本里也戴（斯坦索姆 / 通灵学院）", "Also in Stratholme / Scholomance") },
             { "guide", L("没有徽章时提示去哪拿", "Tell me where to get it") },
             { "take", L("出区摘下自己戴的黎明饰品", "Remove my own Dawn trinket outside the zone") },
-            { type = "button", id = "mounttrinket.ad.slot", w = 240, dyn = true,
-              text = function() local v = Opt("slot"); return L("换哪一格：", "Slot: ") .. ((v == 13 and L("固定上格", "top")) or (v == 14 and L("固定下格", "bottom")) or L("自动（不换主动饰品）", "auto")) end,
-              click = function() local v = Opt("slot"); AC.SetOpt("slot", (not v and 13) or (v == 13 and 14) or nil) end } }
+            { "slot", L("换哪一格：", "Slot: "), 13, 14, L("固定上格", "top"), L("固定下格", "bottom"), L("自动（不换主动饰品）", "auto") },
+            -- 12-09 黎明饰品优先：自动（按天赋）→ 黎明之印（物理）→ 黎明符文（法系）→ 自动
+            { "dawn", L("黎明饰品优先：", "Dawn trinket: "), 13209, 19812, L("黎明之印（物理）", "Seal (physical)"), L("黎明符文（法系）", "Rune (caster)"), L("自动（按天赋）", "auto (by talents)") } }
         for i = #g.items, 1, -1 do if g.items[i].id == "mounttrinket.ad" then list[1] = table.remove(g.items, i) end end
-        list[1] = list[1] or { type = "check", id = "mounttrinket.ad", text = L("瘟疫之地自动戴银色黎明委任徽章（天灾石）", "Auto-equip Argent Dawn Commission"),
+        list[1] = list[1] or { type = "check", id = "mounttrinket.ad", text = L("瘟疫之地自动戴黎明饰品（黎明之印 / 黎明符文 / 委任徽章）", "Auto-equip Argent Dawn trinket (Seal / Rune / Commission)"),
             get = On, set = function(v) AC.SetOpt("on", v) end }
         for _, it in ipairs(list) do
-            if it[1] then
-                local k = it[1]
-                it = { type = "check", id = "mounttrinket.ad." .. k, indent = 18, text = it[2], get = function() return Opt(k) end, set = function(v) AC.SetOpt(k, v and true or false) end }
+            local k, x = it[1], it
+            if x[3] then   -- 循环按钮 { 键, 标签, 值 a, 值 b, a 的字, b 的字, 自动的字 }：自动 → a → b → 自动
+                it = { type = "button", id = "mounttrinket.ad." .. k, w = 240, dyn = true,
+                    text = function() local v = Opt(k); return x[2] .. ((v == x[3] and x[5]) or (v == x[4] and x[6]) or x[7]) end,
+                    click = function() local v = Opt(k); AC.SetOpt(k, (not v and x[3]) or (v == x[3] and x[4]) or nil) end }
+            elseif k then
+                it = { type = "check", id = "mounttrinket.ad." .. k, indent = 18, text = x[2], get = function() return Opt(k) end, set = function(v) AC.SetOpt(k, v and true or false) end }
             end
-            it.group, it.keys = g, "委任 天灾石 银色黎明 黎明之印 黎明符文 commission scourgestone"
+            it.group, it.keys = g, "委任 天灾石 银色黎明 黎明之印 黎明符文 物理 法系 commission scourgestone dawn seal rune"
             g.items[#g.items + 1] = it
         end
     end

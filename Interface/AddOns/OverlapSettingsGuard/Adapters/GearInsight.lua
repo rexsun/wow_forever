@@ -47,6 +47,8 @@ local SETTINGS = {
   CommissionTrinket = { values = { [""] = { mtComm = false } } },
   HunterRemind = { values = { tsRemind = { on = false }, aspRemind = { on = false } } },
   SlotDurability = { values = { ui = { dura = false } } },
+  -- Apply hides an open window (after combat if needed); the Group module loads it, so it may be absent.
+  TrinketWin = { values = { ui = { trinketWin = false } }, apply = function(gi) Call(gi.TrinketWin, "Apply") end },
   -- 1.9.x: QM.OnJoined and QM.CheckGroupDone read welcomeOff each time they would post.
   GroupWelcome = { values = { qm = { welcomeOff = true } } },
   -- Prep lives in the load-on-demand Xp module.
@@ -252,7 +254,8 @@ function adapter.Watch(onChange)
     { gi.CityPlates, "SetOn" }, { gi.ItemLevel, "SetOn" }, { gi.LowRank, "SetOn" },
     { gi.LowRank, "SetWhisper" }, { gi.LowRank, "SetParty" }, { gi.BuffAsk, "SetOpt" }, { gi.BuffAsk, "SetDMode" },
     { gi.PallyBless, "SetFloat" }, { gi, "SetFeature" }, { gi.TradeReceipt, "SetOn" }, { gi.AuraRemind, "SetOn" },
-    { gi.AmmoRemind, "SetOn" }, { gi.DungeonNav, "SetEnabled" }, { gi.SellCfg, "SetOpt" }, { gi.BagButtons, "SetOpt" } }) do
+    { gi.AmmoRemind, "SetOn" }, { gi.DungeonNav, "SetEnabled" }, { gi.SellCfg, "SetOpt" }, { gi.BagButtons, "SetOpt" },
+    { gi.TrinketWin, "SetOn" } }) do
     local target, name = spec[1], spec[2]
     if type(target) == "table" and type(target[name]) == "function" then
       hooksecurefunc(target, name, onChange)

@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever: durability % on each character panel slot plus average / lowest. Loads the first time you open the character panel
 ## Notes-zhCN: GearInsight 无限版的角色面板耐久百分比：每个装备格 + 平均 / 最低；第一次打开角色面板时才加载
 ## Author: GearInsight
-## Version: 1.12.8
+## Version: 1.13.0
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\Trade_BlackSmithing
