@@ -598,7 +598,7 @@ function Window:CreateChangelog(page)
     self.changelogScroll=scroll
     local sections={
         {"FOREVER GATHERING DATABASE",{
-            "Added 612 verified locations for herbs, mining nodes, and containers. The Forever database now contains 40,116 locations.",
+            "Added 270 verified locations for herbs, mining nodes, and containers. The Forever database now contains 40,386 locations.",
         }},
     }
     local y=0

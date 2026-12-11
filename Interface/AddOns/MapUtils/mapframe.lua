@@ -464,6 +464,31 @@ function MapUtils:LayoutQuestDetails(inset)
 	if MAP_SIZE.custom and MAP_SIZE.CanResize() then delta = delta + frame:GetHeight() - frame.minimizedHeight end
 	details:SetHeight(max(1, MAP_SIZE.detailsHeight + delta))
 	details.ScrollFrame:SetHeight(max(1, MAP_SIZE.detailsScrollHeight + delta))
+	local bg = details.Bg
+	if bg ~= nil then
+		if delta ~= 0 or MAP_SIZE.detailsInset ~= 0 then
+			if MAP_SIZE.detailsBg == nil then
+				local saved = {["points"] = {}, ["width"] = bg:GetWidth(), ["height"] = bg:GetHeight()}
+				for i = 1, bg:GetNumPoints() do
+					tinsert(saved.points, {bg:GetPoint(i)})
+				end
+
+				MAP_SIZE.detailsBg = saved
+			end
+
+			bg:SetPoint("BOTTOMLEFT", details, "BOTTOMLEFT", 0, 0)
+			bg:SetPoint("BOTTOMRIGHT", details, "BOTTOMRIGHT", 0, 0)
+		elseif MAP_SIZE.detailsBg ~= nil then
+			bg:ClearAllPoints()
+			for _, point in ipairs(MAP_SIZE.detailsBg.points) do
+				bg:SetPoint(unpack(point))
+			end
+
+			local w, h = MAP_SIZE.detailsBg.width, MAP_SIZE.detailsBg.height
+			if w ~= nil and h ~= nil and w > 0 and h > 0 then bg:SetSize(w, h) end
+			MAP_SIZE.detailsBg = nil
+		end
+	end
 end
 
 function MAP_SIZE.StretchQuestBackground(scrollFrame)
@@ -1123,37 +1148,31 @@ local function CreateFullscreenButton()
 	local cornerMode
 	local function LayoutCorners(mode)
 		cornerMode = mode
-		local offset, length, thickness = 5, mode and 3 or 4, 1
+		local width = min(button:GetWidth() or 0, button:GetHeight() or 0)
+		if width <= 0 then width = 18 end
+		local offset = mode == "classic" and 5 or max(mode == "daylight" and 5 or 4, floor(width * 0.22 + 0.5))
+		local thickness = mode == "classic" and 1 or max(1, floor(width / 22))
+		local length = offset + thickness
 		if mode == "daylight" then
-			local width = button:GetWidth()
-			offset = max(5, floor(width * 0.22 + 0.5))
-			length = max(3, floor(width * 0.16 + 0.5))
-			thickness = max(1, floor(width / 22))
 			dash:ClearAllPoints()
 			dash:SetSize(offset * 2, thickness)
 			dash:SetPoint("CENTER", button, "CENTER", 0, -floor(width * 0.12 + 0.5))
 		end
 
 		for corner, pieces in pairs(corners) do
-			local x = corner:find("LEFT") and offset or -offset
-			local y = corner:find("TOP") and -offset or offset
-			local anchor = corner
-			if mode then
-				anchor = "CENTER"
-				x, y = -x, -y
-			end
-
+			local x = corner:find("LEFT") and -offset or offset
+			local y = corner:find("TOP") and offset or -offset
 			pieces[1]:SetSize(length, thickness)
 			pieces[2]:SetSize(thickness, length)
 			for _, piece in ipairs(pieces) do
 				piece:ClearAllPoints()
-				piece:SetPoint(corner, button, anchor, x, y)
+				piece:SetPoint(corner, button, "CENTER", x, y)
 			end
 		end
 	end
 
 	LayoutCorners(nil)
-	button:HookScript("OnSizeChanged", function() if cornerMode == "daylight" then LayoutCorners(cornerMode) end end)
+	button:HookScript("OnSizeChanged", function() LayoutCorners(cornerMode) end)
 	local function PaintMarks(color)
 		for _, pieces in pairs(corners) do
 			pieces[1]:SetColorTexture(color[1], color[2], color[3])
@@ -3313,9 +3332,7 @@ function CombatPins.Propagation(pin, ...)
 end
 
 function CombatPins.Point(value)
-	if type(value) ~= "table" or value == _G.WaypointLocationPinMixin then return end
-	local okTemplate, template = pcall(rawget, value, "pinTemplate")
-	if okTemplate and template == "WaypointLocationPinTemplate" then return end
+	if type(value) ~= "table" then return end
 	local ok, method = pcall(rawget, value, "CheckMouseButtonPassthrough")
 	if ok and method == CombatPins.passthrough then value.CheckMouseButtonPassthrough = CombatPins.Passthrough end
 	if CombatPins.propagation ~= nil then
@@ -3343,8 +3360,8 @@ function CombatPins.ScanPools(force)
 	local now = GetTime()
 	if not force and CombatPins.lastScan ~= nil and now - CombatPins.lastScan < 0.25 then return end
 	CombatPins.lastScan = now
-	for template, pool in pairs(frame.pinPools or {}) do
-		if template ~= "WaypointLocationPinTemplate" and not CombatPins.seen[pool] then
+	for _, pool in pairs(frame.pinPools or {}) do
+		if not CombatPins.seen[pool] then
 			CombatPins.seen[pool] = true
 			CombatPins.PointPool(pool)
 		end
@@ -3354,13 +3371,16 @@ end
 function CombatPins.Sweep()
 	CombatPins.sweepSoon = false
 	if CombatPins.IsGamepad() then return end
+	CombatPins.Point(MapCanvasPinMixin)
+	CombatPins.Point(SuperTrackablePinMixin)
+	CombatPins.Point(_G.WaypointLocationPinMixin)
 	local queue = {}
 	for _, value in pairs(_G) do
-		if type(value) == "table" and value ~= _G.WaypointLocationPinMixin then queue[#queue + 1] = value end
+		if type(value) == "table" then queue[#queue + 1] = value end
 	end
 
-	for template, pool in pairs(frame.pinPools or {}) do
-		if template ~= "WaypointLocationPinTemplate" then CombatPins.PointPool(pool) end
+	for _, pool in pairs(frame.pinPools or {}) do
+		CombatPins.PointPool(pool)
 	end
 
 	CombatPins.queue, CombatPins.queueIndex = queue, 1
@@ -3376,17 +3396,14 @@ function CombatPins.Step()
 	local propagation = CombatPins.propagation
 	local passthroughFn = CombatPins.Passthrough
 	local propagationFn = CombatPins.Propagation
-	local waypointMixin = _G.WaypointLocationPinMixin
 	local start = debugprofilestop()
 	local index = first
 	while index <= total do
 		local batchEnd = math.min(total, index + 127)
 		for i = index, batchEnd do
 			local value = queue[i]
-			if value ~= waypointMixin then
-				if rawget(value, "CheckMouseButtonPassthrough") == passthrough then value.CheckMouseButtonPassthrough = passthroughFn end
-				if propagation ~= nil and rawget(value, "UpdateMousePropagation") == propagation then value.UpdateMousePropagation = propagationFn end
-			end
+			if rawget(value, "CheckMouseButtonPassthrough") == passthrough then value.CheckMouseButtonPassthrough = passthroughFn end
+			if propagation ~= nil and rawget(value, "UpdateMousePropagation") == propagation then value.UpdateMousePropagation = propagationFn end
 		end
 
 		index = batchEnd + 1
@@ -3426,8 +3443,8 @@ function MapUtils:InstallCombatPins()
 	CombatPins.ScanPools(true)
 	frame:HookScript("OnShow", function()
 		CombatPins.lastScan = GetTime()
-		for template, pool in pairs(frame.pinPools or {}) do
-			if template ~= "WaypointLocationPinTemplate" then CombatPins.PointPool(pool) end
+		for _, pool in pairs(frame.pinPools or {}) do
+			CombatPins.PointPool(pool)
 		end
 	end)
 	if frame.ScrollContainer ~= nil and frame.ScrollContainer.MarkCanvasDirty ~= nil then
