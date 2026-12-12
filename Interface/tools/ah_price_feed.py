@@ -1,6 +1,7 @@
 """Download one Forever auction house's hourly snapshot and write it as a generated addon.
 
-The AH price feed task (Interface/ah_price_feed.ps1) runs this every hour. The result, the
+No scheduler here runs this any more: the server's bgop task wow_ah_price produces the feed, and this copy stays
+as the format reference that the add-on's Lua tests render with. The result, the
 Git-ignored addon AuctionPriceFeed_Data, is read by the AuctionPriceFeed loader at login and
 merged into Auctionator's price database. Personal use only: the data goes nowhere except the
 owner's private always-on host, which hands it to the owner's synced machines.

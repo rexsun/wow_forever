@@ -28,8 +28,8 @@ when it keeps every alias the local copy has; the old copy is kept in the privat
 is off or unreachable the local copy is used and the restore is retried at the next sign-in. -EnvSource off clears
 the setting.
 
-Price feed: with -EnvSource set, every sync also fetches the auction price feed that the main machine's feed task
-(ah_price_feed.ps1) publishes to the same host, and installs it as the Git-ignored addon AuctionPriceFeed_Data when
+Price feed: with -EnvSource set, every sync also fetches the auction price feed that the server's bgop task
+wow_ah_price publishes to the same host, and installs it as the Git-ignored addon AuctionPriceFeed_Data when
 its snapshot is newer than the installed one. The feed is never fetched from the main machine itself. FeedOnly runs
 just this step, without waiting for WoW to close, to refresh prices before playing.
 
@@ -467,7 +467,7 @@ function Get-PriceFeedFromSource([string]$Source, [string]$Key) {
     }
 }
 
-# Must match render_toc in tools\ah_price_feed.py, which writes the same addon on the main machine.
+# Must match TOC in bgop's wow_ah_price_sync.py, which writes the same addon on the main machine.
 $script:PriceFeedToc = "## Interface: 16001`n## Title: AuctionPriceFeed Data`n" +
     "## Notes: Generated auction prices for AuctionPriceFeed. Do not edit or share.`n## Version: 1`n## Author: local`n`nData.lua`n"
 
