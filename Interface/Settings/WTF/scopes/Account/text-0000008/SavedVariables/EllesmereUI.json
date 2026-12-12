@@ -6224,27 +6224,6 @@
                                   },
                                   {
                                     "key": {
-                                      "$text": "text-0000635"
-                                    },
-                                    "value": {
-                                      "$table": [
-                                        {
-                                          "key": {
-                                            "$number": "number-0000001"
-                                          },
-                                          "value": true
-                                        },
-                                        {
-                                          "key": {
-                                            "$number": "number-0000071"
-                                          },
-                                          "value": true
-                                        }
-                                      ]
-                                    }
-                                  },
-                                  {
-                                    "key": {
                                       "$text": "text-0000636"
                                     },
                                     "value": {
@@ -8831,6 +8810,12 @@
                 {
                   "key": {
                     "$text": "text-0004379"
+                  },
+                  "value": true
+                },
+                {
+                  "key": {
+                    "$text": "text-0005365"
                   },
                   "value": true
                 }
