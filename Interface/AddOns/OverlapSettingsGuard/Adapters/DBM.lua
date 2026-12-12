@@ -4,10 +4,11 @@ OSG.adapters.DBM = adapter
 
 -- DBM.Options is the active profile's table inside DBM_AllSavedOptions, so a write lands in the
 -- saved profile at once. Stored profiles are switched off too: DBM:ApplyProfile and
--- DBM:CopyProfile swap DBM.Options for one of them. DBM reads both options each time a whisper
--- arrives or a fight ends, so no reload is needed.
+-- DBM:CopyProfile swap DBM.Options for one of them. DBM reads these options each time a whisper
+-- arrives, a fight ends or it checks the group role, so no reload is needed.
 local SETTINGS = {
   AutoRespond = { "AutoRespond", "WhisperStats" },
+  AutoSetRole = { "AutoSetRole" },
 }
 
 local function Active()

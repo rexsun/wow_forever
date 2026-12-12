@@ -1452,6 +1452,7 @@ end
 function WheelZoom.OnMouseWheel(container, delta)
 	if not IsEnabled("WORLDMAPZOOM") or MapUtils:IsOneMap() or container.zoomLevels == nil then return end
 	if WheelZoom.foreignTime == GetTime() then return end
+	WheelZoom.userChangedView = true
 	local x, y = MapUtils:GetZoomAnchor(container)
 	WheelZoom.pending = {
 		["delta"] = delta,
@@ -1566,6 +1567,7 @@ function MapLevelZoom.OnMouseWheel(container, delta)
 	if MapUtils.IsInstanceMapShown ~= nil and MapUtils:IsInstanceMapShown() then return end
 	local target = MapLevelZoom.Target(container, snap, delta)
 	if target == nil or C_Map.GetMapInfo(target) == nil then return end
+	WheelZoom.userChangedView = true
 	MapLevelZoom.lastSwitch = GetTime()
 	WheelZoom.pending = nil
 	MapUtils:SetWorldMapID(target)
@@ -1577,6 +1579,8 @@ local SmoothZoom = {
 	factor = 1.22,
 	spaceZoom = 12,
 	zoneZoom = 6,
+	maxTilePixels = 1400,
+	cityMaxTilePixels = 2400,
 	tileFullMargin = 1.15,
 	panEdge = 0.3,
 	panOpenShare = 0.55,
@@ -1585,7 +1589,8 @@ local SmoothZoom = {
 	enterArea = 1.5,
 	leaveArea = 2.0,
 	enterContinentArea = 1.1,
-	cityEnterShare = 0.5,
+	cityEnterShare = 0.25,
+	cityLeaveShare = 0.2,
 	cityCoreShare = 0.5,
 	cityZoomCoreShare = 0.85,
 	zoneEnterCover = 0.95,
@@ -1703,14 +1708,32 @@ function SmoothZoom.GetSpaceFit(container)
 	return SmoothZoom.GetFitOnHost(container, MapUtils:GetZoneDetailSpace(container.mapID))
 end
 
+function SmoothZoom.GetCityLeaveScale(container)
+	local minScale = container:GetScaleForMinZoom()
+	if SmoothZoom.IsSpace(container.mapID) then return minScale * math.sqrt(SmoothZoom.cityLeaveShare) end
+
+	return minScale
+end
+
 function SmoothZoom.GetMinScale(container)
 	local minScale = container:GetScaleForMinZoom()
-	if MapUtils.GetZoneDetailCityZone ~= nil and MapUtils:GetZoneDetailCityZone(container.mapID) ~= nil then return minScale end
+	if MapUtils.GetZoneDetailCityZone ~= nil and MapUtils:GetZoneDetailCityZone(container.mapID) ~= nil then return SmoothZoom.GetCityLeaveScale(container) end
 	if not SmoothZoom.IsSpace(container.mapID) then return minScale end
 	local fit = SmoothZoom.GetSpaceFit(container)
 	if fit == nil or fit <= 0 then return minScale end
 
 	return math.min(minScale, fit)
+end
+
+function SmoothZoom.GetTargetTilePixels(mapID)
+	local isCity = mapID ~= nil and MapUtils.GetZoneDetailCityZone ~= nil and MapUtils:GetZoneDetailCityZone(mapID) ~= nil
+	local target = isCity and SmoothZoom.cityMaxTilePixels or SmoothZoom.maxTilePixels
+	if mapID ~= nil and MapUtils.GetZoneDetailTileFullPixels ~= nil then
+		local full = MapUtils:GetZoneDetailTileFullPixels(mapID)
+		if full ~= nil and full > 0 then target = math.max(target, full * SmoothZoom.tileFullMargin) end
+	end
+
+	return target
 end
 
 function SmoothZoom.GetDeepestScale(container, x, y)
@@ -1721,8 +1744,12 @@ function SmoothZoom.GetDeepestScale(container, x, y)
 	if left == nil or x == nil or y == nil or right <= left or bottom <= top then return nil end
 	local space = MapUtils:GetZoneDetailSpace(host)
 	local preferred = MapUtils:GetZoneDetailContinent(host)
-	local continent, zone = SmoothZoom.ContinentAt(space, (x - left) / (right - left), (y - top) / (bottom - top), preferred)
+	local continent, zone = SmoothZoom.ContinentAt(space, (x - left) / (right - left), (y - top) / (bottom - top), preferred, host)
 	if continent == nil then continent = preferred or MapUtils:GetZoneDetailContinents(space)[1] end
+	local hostIsCity = MapUtils.GetZoneDetailCityZone ~= nil and MapUtils:GetZoneDetailCityZone(host) ~= nil
+	local targetMapID = hostIsCity and x >= 0 and x <= 1 and y >= 0 and y <= 1 and host or (zone ~= nil and zone.mapID) or host
+	local perScale = MapUtils.GetZoneDetailTilePixelsPerScale ~= nil and MapUtils:GetZoneDetailTilePixelsPerScale(host, continent)
+	if perScale ~= nil and perScale > 0 then return SmoothZoom.GetTargetTilePixels(targetMapID) / perScale end
 	local deepest
 	local function Raise(value)
 		if type(value) == "number" and value > 0 and (deepest == nil or value > deepest) then deepest = value end
@@ -1733,9 +1760,6 @@ function SmoothZoom.GetDeepestScale(container, x, y)
 	if zone ~= nil and zone.mapType == Enum.UIMapType.Zone and SmoothZoom.IsSpace(zone.mapID) then
 		local zoneFit = SmoothZoom.GetFitOnHost(container, zone.mapID)
 		Raise(zoneFit and zoneFit * SmoothZoom.zoneZoom)
-		local perScale = MapUtils.GetZoneDetailTilePixelsPerScale ~= nil and MapUtils:GetZoneDetailTilePixelsPerScale(zone.mapID)
-		local zoneLeft, zoneRight = MapUtils:GetZoneDetailSpaceRect(zone.mapID)
-		if perScale and perScale > 0 and zoneLeft ~= nil and zoneRight > zoneLeft then Raise(MapUtils:GetZoneDetailTileFullPixels(zone.mapID) * SmoothZoom.tileFullMargin / (perScale * (right - left) / (zoneRight - zoneLeft))) end
 	end
 
 	return deepest
@@ -1743,20 +1767,19 @@ end
 
 function SmoothZoom.GetMaxScale(container, x, y)
 	local maxScale = container:GetScaleForMaxZoom()
+	if not MapUtils:IsOneMap() then return maxScale end
 	local mapID = container.mapID
 	if SmoothZoom.IsSpace(mapID) then
 		local deepest = SmoothZoom.GetDeepestScale(container, x, y)
 		if deepest ~= nil then return math.max(maxScale, deepest) end
 	end
+	local perScale = MapUtils.GetZoneDetailTilePixelsPerScale ~= nil and MapUtils:GetZoneDetailTilePixelsPerScale(mapID)
+	if perScale ~= nil and perScale > 0 then return math.max(maxScale, SmoothZoom.GetTargetTilePixels(mapID) / perScale) end
 	local info = mapID and C_Map.GetMapInfo(mapID)
 	local zone = info and info.mapType == Enum.UIMapType.Zone
 	if mapID == 1458 or SmoothZoom.IsSpace(mapID) then
 		local zoom = (zone or mapID == 1458) and SmoothZoom.zoneZoom or SmoothZoom.spaceZoom
 		maxScale = math.max(maxScale, container:GetScaleForMinZoom() * zoom)
-	end
-	if zone and MapUtils.GetZoneDetailTilePixelsPerScale ~= nil then
-		local perScale = MapUtils:GetZoneDetailTilePixelsPerScale(mapID)
-		if perScale ~= nil and perScale > 0 then maxScale = math.max(maxScale, MapUtils:GetZoneDetailTileFullPixels(mapID) * SmoothZoom.tileFullMargin / perScale) end
 	end
 
 	return maxScale
@@ -2131,10 +2154,10 @@ function SmoothZoom.SetView(container, scale, x, y, targetScale, targetX, target
 	if scaleChanged then
 		container.Child:SetScale(scale)
 		container:CalculateScrollExtents()
-		SmoothZoom.WidenExtents(container)
 		SmoothZoom.scaleAppliedMapID = container.mapID
 	end
 
+	SmoothZoom.WidenExtents(container)
 	local minX, maxX, minY, maxY = container.scrollXExtentsMin, container.scrollXExtentsMax, container.scrollYExtentsMin, container.scrollYExtentsMax
 	x = Clamp(x, minX, maxX)
 	y = Clamp(y, minY, maxY)
@@ -2162,6 +2185,8 @@ function SmoothZoom.SetView(container, scale, x, y, targetScale, targetX, target
 		SmoothZoom.viewMapID = container.mapID
 		if MapUtils.UpdateZoneDetailView ~= nil then MapUtils:UpdateZoneDetailView() end
 	end
+
+	if SmoothZoom.onFollowUpdate ~= nil and MapUtils.GetFollowUnit ~= nil and MapUtils:GetFollowUnit() ~= nil then SmoothZoom.onFollowUpdate(container) end
 end
 
 function SmoothZoom.Switch(container, target, keepCurrentView)
@@ -2352,7 +2377,7 @@ function SmoothZoom.PickMap(container)
 	local cover = (host ~= continent and host ~= space) and 1 or SmoothZoom.zoneEnterCover
 	local continentVisible = viewWidth >= (r - l) * cover and viewHeight >= (b - t) * cover
 	if zone ~= nil and zone.mapID ~= continent and zone.mapType == Enum.UIMapType.Zone and SmoothZoom.IsSpace(zone.mapID) and not continentVisible and Fits(zone.mapID, false)
-		and (not SmoothZoom.zoomingOut or zone.mapID == host or MapUtils:GetZoneDetailCityZone(zone.mapID) == nil) then
+		and (MapUtils.GetZoneDetailCityZone == nil or MapUtils:GetZoneDetailCityZone(zone.mapID) == nil) then
 		pick = zone.mapID
 	end
 	if pick == continent and zone ~= nil and not continentVisible and MapUtils.GetZoneDetailCityZone ~= nil then
@@ -2366,16 +2391,21 @@ function SmoothZoom.PickMap(container)
 		if inner and inner.mapID ~= pick and MapUtils:GetZoneDetailCityZone(inner.mapID) ~= nil and (inner.mapID == host or SmoothZoom.InCityCore(inner.mapID, space, u, v, SmoothZoom.cityZoomCoreShare)) then city = inner.mapID end
 	end
 
-	city = cityAtCenter or city
+	city = cityAtCenter or city or (hostCity and host or nil)
 	if city ~= nil and not continentVisible and (city == host or not SmoothZoom.zoomingOut) then
 		local cl, cr, ct, cb = C_Map.GetMapRectOnMap(city, space)
-		if cl ~= nil and u >= cl and u <= cr and v >= ct and v <= cb then
-			if SmoothZoom.IsSpace(city) then return city end
-
-			local halfWidth, halfHeight = viewWidth / 2, viewHeight / 2
+		if cl ~= nil and cr > cl and cb > ct and (city == host or (u >= cl and u <= cr and v >= ct and v <= cb)) then
+			local cw, ch = cr - cl, cb - ct
+			local refW = math.min(viewWidth, viewHeight * cw / ch)
+			local refH = math.min(viewHeight, viewWidth * ch / cw)
+			local halfWidth, halfHeight = refW / 2, refH / 2
 			local overlapWidth = math.min(cr, u + halfWidth) - math.max(cl, u - halfWidth)
 			local overlapHeight = math.min(cb, v + halfHeight) - math.max(ct, v - halfHeight)
-			if overlapWidth * overlapHeight >= viewWidth * viewHeight * SmoothZoom.cityEnterShare then pick = city end
+			local minShare = city == host and SmoothZoom.cityLeaveShare or SmoothZoom.cityEnterShare
+			if overlapWidth > 0 and overlapHeight > 0 and overlapWidth * overlapHeight >= refW * refH * minShare then
+				if SmoothZoom.IsSpace(city) then return city end
+				pick = city
+			end
 		end
 	end
 
@@ -2473,7 +2503,15 @@ end
 function SmoothZoom.OnCanvasClick(map, button, x, y)
 	if SmoothZoom.IsGamepad() then return false end
 	if button == "LeftButton" and IsControlKeyDown() then return false end
-	if button == "RightButton" and MapUtils:IsOneMap() and not (MapUtils.IsInstanceMapShown ~= nil and MapUtils:IsInstanceMapShown()) then return SmoothZoom.GlideOut(WheelZoom.container) end
+	if button == "RightButton" and MapUtils:IsOneMap() and not (MapUtils.IsInstanceMapShown ~= nil and MapUtils:IsInstanceMapShown()) then
+		if SmoothZoom.GlideOut(WheelZoom.container) then
+			WheelZoom.userChangedView = true
+
+			return true
+		end
+
+		return false
+	end
 	if button ~= "LeftButton" or not MapUtils:IsOneMap() or MapUtils.GetZoneDetailContinents == nil then return false end
 	if MapUtils.IsInstanceMapShown ~= nil and MapUtils:IsInstanceMapShown() then return false end
 	local host = map:GetMapID()
@@ -2482,6 +2520,7 @@ function SmoothZoom.OnCanvasClick(map, button, x, y)
 	local target = SmoothZoom.ClickTarget(host, cursorX or x, cursorY or y)
 	if target == host then target = SmoothZoom.ChildCityAt(host, cursorX or x, cursorY or y) end
 	if target == nil or target == host then return false end
+	WheelZoom.userChangedView = true
 	SmoothZoom.anim = nil
 	MapLevelZoom.lastSwitch = GetTime()
 	WheelZoom.pending = nil
@@ -2611,7 +2650,20 @@ function SmoothZoom.CheckPick(container, finishedDrag)
 	if not SmoothZoom.userMoved and not finishedDrag then return end
 	local pick = SmoothZoom.PickMap(container)
 	SmoothZoom.userMoved = false
-	if pick ~= nil and pick ~= container.mapID and (SmoothZoom.IsSpace(pick) or MapUtils:GetZoneDetailCityZone(pick) ~= nil) then SmoothZoom.Switch(container, pick, finishedDrag) end
+	if pick ~= nil and pick ~= container.mapID and (SmoothZoom.IsSpace(pick) or MapUtils:GetZoneDetailCityZone(pick) ~= nil) then
+		local followUnit = MapUtils.GetFollowUnit ~= nil and MapUtils:GetFollowUnit() or nil
+		if followUnit ~= nil then
+			local bestMapID = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit(followUnit)
+			if pick ~= bestMapID then
+				local pos = C_Map.GetPlayerMapPosition and C_Map.GetPlayerMapPosition(pick, followUnit)
+				local px, py
+				if pos ~= nil then px, py = pos:GetXY() end
+				if px == nil or py == nil or MapUtils:IsSecret(px) or MapUtils:IsSecret(py) or px < 0 or px > 1 or py < 0 or py > 1 or (px == 0 and py == 0) then return end
+			end
+		end
+
+		SmoothZoom.Switch(container, pick, finishedDrag)
+	end
 end
 
 function SmoothZoom.Step(container, elapsed)
@@ -2634,6 +2686,13 @@ function SmoothZoom.Step(container, elapsed)
 		end
 
 		anim.startScale, anim.correctX, anim.correctY = scale, nil, nil
+	elseif MapUtils.GetFollowZoomAnchor ~= nil then
+		local fx, fy = MapUtils:GetFollowZoomAnchor(container)
+		if fx ~= nil and fy ~= nil then
+			anim.anchorX, anim.anchorY = fx, fy
+			anim.offsetX, anim.offsetY = 0, 0
+			anim.correctX, anim.correctY = nil, nil
+		end
 	end
 
 	anim.dragging = panning
@@ -3086,13 +3145,14 @@ function SmoothZoom.OnUpdate(container, elapsed)
 	if taintFree then
 		panning = SmoothZoom.StepDrag(container)
 	else
-		panning = SmoothZoom.StepMinDrag(container) or (container.mouseButtonInfo ~= nil and container.mouseButtonInfo.LeftButton ~= nil and container.mouseButtonInfo.LeftButton.down == true and container.CanPan ~= nil and container:CanPan())
+		panning = SmoothZoom.StepMinDrag(container) or (container.IsPanning ~= nil and container:IsPanning()) or (container.mouseButtonInfo ~= nil and container.mouseButtonInfo.LeftButton ~= nil and container.mouseButtonInfo.LeftButton.down == true and container.CanPan ~= nil and container:CanPan())
 	end
 
 	local finishedDrag = not panning and SmoothZoom.dragMapID ~= nil and SmoothZoom.dragMapID == container.mapID
 	if panning then
 		SmoothZoom.dragMapID = container.mapID
 		SmoothZoom.userMoved = true
+		WheelZoom.userChangedView = true
 		SmoothZoom.zoomingOut = false
 	else
 		SmoothZoom.dragMapID = nil
@@ -3147,6 +3207,7 @@ function SmoothZoom.OnUpdate(container, elapsed)
 	end
 
 	if finishedDrag or SmoothZoom.userMoved or SmoothZoom.pickMapID ~= container.mapID then SmoothZoom.CheckPick(container, finishedDrag) end
+	if SmoothZoom.onFollowUpdate ~= nil and MapUtils.GetFollowUnit ~= nil and MapUtils:GetFollowUnit() ~= nil then SmoothZoom.onFollowUpdate(container) end
 end
 
 function SmoothZoom.CursorOffset(container)
@@ -3174,9 +3235,9 @@ end
 
 function SmoothZoom.LeaveCity(container, delta, base)
 	if delta >= 0 or not MapUtils:IsOneMap() or InCombatLockdown() or MapUtils.GetZoneDetailCityZone == nil then return false end
-	if base * SmoothZoom.factor ^ delta >= container:GetScaleForMinZoom() * 1.001 then return false end
 	local zone = MapUtils:GetZoneDetailCityZone(container.mapID)
 	if zone == nil then return false end
+	if base * SmoothZoom.factor ^ delta >= SmoothZoom.GetCityLeaveScale(container) * 1.001 then return false end
 	SmoothZoom.anim = nil
 
 	return SmoothZoom.Switch(container, zone)
@@ -3236,9 +3297,10 @@ end
 
 function SmoothZoom.OnMouseWheel(container, delta)
 	if SmoothZoom.IsGamepad() then return end
+	if MapUtils.IsInstanceMapShown ~= nil and MapUtils:IsInstanceMapShown() then return end
+	WheelZoom.userChangedView = true
 	if not MapUtils:IsOneMap() or container.zoomLevels == nil or container.mapID == nil then return end
 	if WheelZoom.installed and (not IsEnabled("WORLDMAPZOOM") or WheelZoom.foreignTime == GetTime()) then return end
-	if MapUtils.IsInstanceMapShown ~= nil and MapUtils:IsInstanceMapShown() then return end
 	SmoothZoom.userMoved = true
 	SmoothZoom.zoomingOut = delta < 0
 	if not SmoothZoom.IsTaintFree() then
@@ -3285,7 +3347,9 @@ end
 function MapUtils:SetWorldMapID(mapID, map)
 	map = map or WorldMapFrame
 	if map == nil or mapID == nil then return end
+	SmoothZoom.ownMapSwitch = true
 	SmoothZoom.BlizzardSetMapID(map, mapID)
+	SmoothZoom.ownMapSwitch = false
 end
 
 local CombatPins = {
@@ -3562,12 +3626,19 @@ function MapUtils:CenterWorldMapOnUnit(unit, follow)
 		if px ~= nil and py ~= nil and not MapUtils:IsSecret(px) and not MapUtils:IsSecret(py) and px >= 0 and px <= 1 and py >= 0 and py <= 1 and (px ~= 0 or py ~= 0) then mapID, x, y = shown, px, py end
 	end
 
-	local instant = follow and shown == mapID
 	local curX, curY = SmoothZoom.GetScroll(container)
-	if instant and curX ~= nil and curY ~= nil and math.abs(curX - x) < 0.0001 and math.abs(curY - y) < 0.0001 then return true end
+	if follow and shown == mapID and curX ~= nil and curY ~= nil and math.abs(curX - x) < 0.0001 and math.abs(curY - y) < 0.0001 then return true end
+	if not follow then WheelZoom.userChangedView = true end
 	SmoothZoom.anim = nil
 	SmoothZoom.center = nil
 	WheelZoom.pending = nil
+	local prevZoom
+	if follow and shown ~= nil and shown ~= mapID then
+		local prevScale = SmoothZoom.GetScale(container)
+		local prevMin = container.GetScaleForMinZoom and container:GetScaleForMinZoom()
+		if prevScale ~= nil and prevScale > 0 and prevMin ~= nil and prevMin > 0 then prevZoom = prevScale / prevMin end
+	end
+
 	local switched = false
 	if frame:GetMapID() ~= mapID and SmoothZoom.CanSwitch(container) and SmoothZoom.IsSpace(mapID) then
 		MapLevelZoom.lastSwitch = GetTime()
@@ -3583,6 +3654,17 @@ function MapUtils:CenterWorldMapOnUnit(unit, follow)
 	end
 
 	local scale = SmoothZoom.GetScale(container)
+	if follow and not switched and prevZoom ~= nil then
+		local minScale = container.GetScaleForMinZoom and container:GetScaleForMinZoom()
+		if minScale ~= nil and minScale > 0 then
+			scale = minScale * prevZoom
+			local maxScale = SmoothZoom.GetMaxScale(container, x, y)
+			local floorScale = SmoothZoom.GetMinScale(container)
+			if maxScale ~= nil and maxScale > 0 then scale = math.min(scale, maxScale) end
+			if floorScale ~= nil and floorScale > 0 then scale = math.max(scale, floorScale) end
+		end
+	end
+
 	local fromX, fromY = SmoothZoom.GetScroll(container)
 	local center = {
 		["mapID"] = mapID,
@@ -3611,9 +3693,10 @@ function MapUtils:CenterWorldMapOnUnit(unit, follow)
 		if not follow and minScale ~= nil and maxScale ~= nil and scale <= minScale + SCALE_EPSILON then center.toScale = maxScale end
 	end
 
+	local instant = follow == true
 	if instant then center.time = SmoothZoom.centerDuration end
 	SmoothZoom.center = center
-	if not MapLevelZoom.installed or (switched and not MapUtils:GetConfig("ONEMAPTRANSITIONS", false)) then SmoothZoom.StepCenter(container, SmoothZoom.centerDuration) end
+	if instant or not MapLevelZoom.installed or (switched and not MapUtils:GetConfig("ONEMAPTRANSITIONS", false)) then SmoothZoom.StepCenter(container, SmoothZoom.centerDuration) end
 
 	return true
 end
@@ -3669,23 +3752,46 @@ function MapLevelZoom.Install()
 end
 
 local MapView = {}
-function MapView.Save()
+function MapView.SpaceSpan(mapID)
+	if mapID == nil or not MapUtils:IsOneMap() or MapUtils.GetZoneDetailSpace == nil then return nil, nil end
+	local space = MapUtils:GetZoneDetailSpace(mapID)
+	if space == nil then return nil, nil end
+	local left, right
+	if MapUtils.GetZoneDetailSpaceRect ~= nil then left, right = MapUtils:GetZoneDetailSpaceRect(mapID) end
+	if left == nil and MapUtils.GetZoneDetailRawRect ~= nil then left, right = MapUtils:GetZoneDetailRawRect(mapID) end
+	if left == nil or right == nil or right <= left then return nil, nil end
+
+	return space, right - left
+end
+
+function MapView.Save(skipIfPending)
 	local container = WheelZoom.container
 	local mode = MapUtils:GetMapViewMode()
-	if mode == "PLAYER" or container == nil or container.mapID == nil then
+	if mode == "PLAYER" or mode == "CENTERED" or container == nil or container.mapID == nil then
 		MapView.saved = nil
 
 		return
 	end
 
-	local scale = SmoothZoom.IsTaintFree() and SmoothZoom.GetScale(container) or (container.targetScale or container:GetCanvasScale())
+	if InCombatLockdown() or IsInInstance() or (MapUtils.IsInstanceMapShown ~= nil and MapUtils:IsInstanceMapShown()) then return end
+	if skipIfPending and not WheelZoom.userChangedView and MapView.saved ~= nil then return end
+
+	local scale = SmoothZoom.IsTaintFree() and SmoothZoom.GetScale(container) or (container.targetScale or container:GetCanvasScale() or (container.Child and container.Child:GetScale()))
 	local x, y
 	if SmoothZoom.IsTaintFree() then
 		x, y = SmoothZoom.GetScroll(container)
 	else
-		x = container.targetScrollX or container:GetCurrentScrollX()
-		y = container.targetScrollY or container:GetCurrentScrollY()
+		x = container:GetCurrentScrollX() or container.targetScrollX
+		y = container:GetCurrentScrollY() or container.targetScrollY
 	end
+
+	local center = SmoothZoom.center
+	if center ~= nil and center.mapID == container.mapID and center.toScale ~= nil and center.toScale > 0 then
+		scale = center.toScale
+		x = center.toX or x
+		y = center.toY or y
+	end
+
 	local anim = SmoothZoom.anim
 	if anim ~= nil and anim.mapID == container.mapID and anim.target ~= nil and anim.target > 0 then
 		scale = anim.target
@@ -3700,9 +3806,27 @@ function MapView.Save()
 
 	if mode == "ZOOM" then
 		local minScale = container:GetScaleForMinZoom()
-		MapView.saved = minScale ~= nil and minScale > 0 and {
+		if minScale == nil or minScale <= 0 then
+			MapView.saved = nil
+
+			return
+		end
+
+		local entry = {
+			["mapID"] = container.mapID,
 			["zoom"] = scale / minScale,
-		} or nil
+			["x"] = x,
+			["y"] = y,
+		}
+		local space, span = MapView.SpaceSpan(container.mapID)
+		local childW = container.Child and container.Child:GetWidth()
+		local viewW = container:GetWidth()
+		if space ~= nil and span ~= nil and childW ~= nil and childW > 0 and viewW ~= nil and viewW > 0 then
+			entry.space = space
+			entry.spaceView = viewW / (scale * span * childW)
+		end
+
+		MapView.saved = entry
 
 		return
 	end
@@ -3716,18 +3840,55 @@ function MapView.Save()
 end
 
 MapView.guardTime = 0.5
-function MapView.ApplyZoom(container, zoom)
+function MapView.ApplyZoom(container, saved)
+	local playerMapID = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+	if playerMapID ~= nil and not MapUtils:IsSecret(playerMapID) and C_Map.GetMapInfo(playerMapID) ~= nil and container.mapID ~= playerMapID then
+		MapLevelZoom.lastSwitch = GetTime()
+		WheelZoom.own = true
+		MapUtils:SetWorldMapID(playerMapID)
+		WheelZoom.own = false
+	end
+
 	local mapID = container.mapID
 	local minScale = mapID and container:GetScaleForMinZoom()
 	if minScale == nil or minScale <= 0 then return end
 	local x, y = 0.5, 0.5
-	local pos = C_Map.GetPlayerMapPosition(mapID, "player")
-	if pos ~= nil then
-		local px, py = pos:GetXY()
-		if px ~= nil and py ~= nil and (px ~= 0 or py ~= 0) then x, y = px, py end
+	local scale
+	if saved.centered then
+		local hasPlayer = false
+		local pos = C_Map.GetPlayerMapPosition(mapID, "player")
+		if pos ~= nil then
+			local px, py = pos:GetXY()
+			if px ~= nil and py ~= nil and not MapUtils:IsSecret(px) and not MapUtils:IsSecret(py) and (px ~= 0 or py ~= 0) then
+				x, y = px, py
+				hasPlayer = true
+			end
+		end
+
+		scale = minScale
+		if hasPlayer and not MapUtils:IsOneMap() then
+			local maxScale = container.GetScaleForMaxZoom and container:GetScaleForMaxZoom()
+			if maxScale ~= nil and maxScale > minScale then scale = maxScale end
+		end
+	else
+		if saved.mapID == mapID and saved.x ~= nil and saved.y ~= nil then
+			x, y = saved.x, saved.y
+		end
+
+		scale = minScale * saved.zoom
+		if saved.space ~= nil and saved.spaceView ~= nil and saved.spaceView > 0 then
+			local space, span = MapView.SpaceSpan(mapID)
+			local childW = container.Child and container.Child:GetWidth()
+			local viewW = container:GetWidth()
+			if space == saved.space and span ~= nil and childW ~= nil and childW > 0 and viewW ~= nil and viewW > 0 then scale = viewW / (saved.spaceView * span * childW) end
+		end
+
+		local maxScale = SmoothZoom.GetMaxScale(container, x, y)
+		local floorScale = SmoothZoom.GetMinScale(container)
+		if maxScale ~= nil and maxScale > 0 then scale = math.min(scale, maxScale) end
+		if floorScale ~= nil and floorScale > 0 then scale = math.max(scale, floorScale) end
 	end
 
-	local scale = minScale * zoom
 	SmoothZoom.pickMapID = mapID
 	SmoothZoom.SetView(container, scale, x, y, scale, x, y)
 	SmoothZoom.userMoved = false
@@ -3739,7 +3900,7 @@ function MapView.Apply()
 	local saved = MapView.pending
 	local container = WheelZoom.container
 	if saved == nil or MapView.applying or not container:IsVisible() then return end
-	if GetTime() > MapView.guardUntil or SmoothZoom.userMoved or InCombatLockdown() then
+	if GetTime() > MapView.guardUntil or WheelZoom.userChangedView or SmoothZoom.userMoved or InCombatLockdown() then
 		MapView.pending = nil
 
 		return
@@ -3747,9 +3908,10 @@ function MapView.Apply()
 
 	MapView.applying = true
 	SmoothZoom.anim = nil
+	SmoothZoom.center = nil
 	WheelZoom.pending = nil
-	if saved.zoom ~= nil then
-		MapView.ApplyZoom(container, saved.zoom)
+	if saved.centered or saved.zoom ~= nil then
+		MapView.ApplyZoom(container, saved)
 		MapView.applying = false
 
 		return
@@ -3775,18 +3937,108 @@ function MapView.Apply()
 	MapView.applying = false
 end
 
+function MapView.RecordFollowView(container)
+	if container == nil or container.mapID == nil or not container:IsVisible() then return end
+	if MapView.applying then return end
+	if MapView.pending ~= nil then
+		if GetTime() <= MapView.guardUntil and not WheelZoom.userChangedView then return end
+		MapView.pending = nil
+	end
+
+	if InCombatLockdown() or IsInInstance() or (MapUtils.IsInstanceMapShown ~= nil and MapUtils:IsInstanceMapShown()) then return end
+	local scale = SmoothZoom.GetScale(container)
+	local anim = SmoothZoom.anim
+	if anim ~= nil and anim.mapID == container.mapID and anim.target ~= nil and anim.target > 0 then scale = anim.target end
+	local minScale = container.GetScaleForMinZoom and container:GetScaleForMinZoom()
+	if scale == nil or scale <= 0 or minScale == nil or minScale <= 0 then return end
+	local viewW = container:GetWidth()
+	local snap = MapView.followView
+	if snap ~= nil and snap.mapID == container.mapID and snap.scale == scale and snap.viewW == viewW then return end
+	if snap == nil then
+		snap = {}
+		MapView.followView = snap
+	end
+
+	snap.mapID = container.mapID
+	snap.scale = scale
+	snap.viewW = viewW
+	snap.zoom = scale / minScale
+	snap.space = nil
+	snap.spaceView = nil
+	local space, span = MapView.SpaceSpan(container.mapID)
+	local childW = container.Child and container.Child:GetWidth()
+	if space ~= nil and span ~= nil and childW ~= nil and childW > 0 and viewW ~= nil and viewW > 0 then
+		snap.space = space
+		snap.spaceView = viewW / (scale * span * childW)
+	end
+end
+
+SmoothZoom.onFollowUpdate = MapView.RecordFollowView
+
 function MapView.OnResetZoom()
 	local pending = MapView.pending
-	if pending ~= nil and not MapView.applying and (pending.zoom ~= nil or WheelZoom.container.mapID == pending.mapID) then MapView.Apply() end
+	if pending ~= nil and not MapView.applying then
+		if GetTime() <= MapView.guardUntil and not WheelZoom.userChangedView then
+			if pending.centered or pending.zoom ~= nil or WheelZoom.container.mapID == pending.mapID then MapView.Apply() end
+
+			return
+		end
+
+		MapView.pending = nil
+	end
+
+	if MapView.applying or SmoothZoom.ownMapSwitch or WheelZoom.own then return end
+	if SmoothZoom.IsGamepad() or InCombatLockdown() or IsInInstance() or (MapUtils.IsInstanceMapShown ~= nil and MapUtils:IsInstanceMapShown()) then return end
+	local unit = MapUtils.GetFollowUnit ~= nil and MapUtils:GetFollowUnit() or nil
+	local snap = MapView.followView
+	local container = WheelZoom.container
+	if unit == nil or snap == nil or container == nil or container.mapID == nil or not container:IsVisible() then return end
+	local pos = C_Map.GetPlayerMapPosition and C_Map.GetPlayerMapPosition(container.mapID, unit)
+	local px, py
+	if pos ~= nil then px, py = pos:GetXY() end
+	if px == nil or py == nil or MapUtils:IsSecret(px) or MapUtils:IsSecret(py) or px < 0 or px > 1 or py < 0 or py > 1 or (px == 0 and py == 0) then return end
+	local minScale = container.GetScaleForMinZoom and container:GetScaleForMinZoom()
+	if minScale == nil or minScale <= 0 then return end
+	local scale = minScale * snap.zoom
+	if snap.space ~= nil and snap.spaceView ~= nil and snap.spaceView > 0 then
+		local space, span = MapView.SpaceSpan(container.mapID)
+		local childW = container.Child and container.Child:GetWidth()
+		local viewW = container:GetWidth()
+		if space == snap.space and span ~= nil and childW ~= nil and childW > 0 and viewW ~= nil and viewW > 0 then scale = viewW / (snap.spaceView * span * childW) end
+	end
+
+	local maxScale = SmoothZoom.GetMaxScale(container, px, py)
+	local floorScale = SmoothZoom.GetMinScale(container)
+	if maxScale ~= nil and maxScale > 0 then scale = math.min(scale, maxScale) end
+	if floorScale ~= nil and floorScale > 0 then scale = math.max(scale, floorScale) end
+	MapView.applying = true
+	SmoothZoom.anim = nil
+	SmoothZoom.center = nil
+	WheelZoom.pending = nil
+	SmoothZoom.pickMapID = container.mapID
+	SmoothZoom.userMoved = false
+	SmoothZoom.SetView(container, scale, px, py, scale, px, py)
+	if MapUtils.UpdateWorldPinsNow ~= nil then MapUtils:UpdateWorldPinsNow() end
+	if MapUtils.UpdateWorldTransportsNow ~= nil then MapUtils:UpdateWorldTransportsNow() end
+	MapView.applying = false
+	MapView.RecordFollowView(container)
 end
 
 function MapView.Restore()
 	local saved = MapView.saved
 	MapView.pending = nil
-	if saved == nil or SmoothZoom.IsGamepad() then return end
+	MapView.followView = nil
+	WheelZoom.userChangedView = false
+	if SmoothZoom.IsGamepad() then return end
 	local mode = MapUtils:GetMapViewMode()
-	if mode == "PLAYER" or (mode == "ZOOM") ~= (saved.zoom ~= nil) then return end
-	if InCombatLockdown() or IsInInstance() or (saved.zoom == nil and C_Map.GetMapInfo(saved.mapID) == nil) then return end
+	if mode == "PLAYER" then return end
+	if mode == "CENTERED" then
+		saved = {["centered"] = true}
+	elseif saved == nil or (mode == "ZOOM") ~= (saved.zoom ~= nil) then
+		return
+	end
+
+	if InCombatLockdown() or IsInInstance() or (saved.zoom == nil and not saved.centered and C_Map.GetMapInfo(saved.mapID) == nil) then return end
 	MapView.pending = saved
 	MapView.guardUntil = GetTime() + MapView.guardTime
 	SmoothZoom.userMoved = false
@@ -3798,8 +4050,12 @@ end
 if frame ~= nil and WheelZoom.container ~= nil then
 	WaypointOverlay.Install()
 	frame:HookScript("OnHide", function()
+		local hadPending = MapView.pending ~= nil and GetTime() <= MapView.guardUntil
 		MapView.pending = nil
-		MapView.Save()
+		MapView.Save(hadPending)
+		MapView.followView = nil
+		WheelZoom.userChangedView = false
+		SmoothZoom.center = nil
 		SmoothZoom.view = nil
 		SmoothZoom.minDrag = nil
 		SmoothZoom.scaleAppliedMapID = nil

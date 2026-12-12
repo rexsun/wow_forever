@@ -129,6 +129,13 @@ OSG.policy = {
     label = "DBM: Automatic whisper replies during boss fights and kill/wipe stats", when = { "DBM-Core", "YUI" },
     reason = "YUI owns chat; DBM must not whisper on its own. On by default, DBM answers every whisper from a friend, guildmate or groupmate during a boss fight with the boss, its health and how many are alive, and answers \"status\" whispers the same way.",
   },
+  {
+    -- Early: DBM checks the role 2 seconds after a group forms, which can come before the
+    -- guard's after-login start. DBM.Options exists from DBM-Core's own ADDON_LOADED.
+    id = "dbm.autosetrole", adapter = "DBM", key = "AutoSetRole", early = true,
+    label = "DBM: Automatic group role from your talents", when = { "DBM-Core", "YUI" },
+    reason = "YUI owns group tools; DBM must not change your group role on its own. Since 12.1.28 it replaces the damage role the game gives you on joining a group with the tank or healer role it guesses from your talents, which on Forever are guessed for hybrid classes. Set your role by hand.",
+  },
 }
 
 -- These follow the guard's chat, group and class-tools owner, YUI. Early, because GearInsight reads

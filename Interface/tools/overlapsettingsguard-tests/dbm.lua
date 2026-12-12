@@ -110,4 +110,76 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       ok(options:find("function DBM:" .. name .. "(", 1, true), name)
     end
   end)
+
+  local ROLE_ID = "dbm.autosetrole"
+
+  local function RoleRule(w)
+    for _, rule in ipairs(w.ns.policy) do
+      if rule.id == ROLE_ID then return rule end
+    end
+  end
+
+  local function FreshRoles(options)
+    options = options or {}
+    return Fresh({
+      loaded = options.loaded,
+      profiles = {
+        Default = { AutoRespond = false, WhisperStats = false, AutoSetRole = true },
+        Raid = { AutoRespond = false, WhisperStats = false, AutoSetRole = true },
+      },
+    })
+  end
+
+  test("DBM auto set role rule needs DBM-Core and YUI and runs before login", function()
+    local rule = RoleRule(FreshRoles())
+    ok(rule, ROLE_ID)
+    eq(rule.adapter, "DBM")
+    eq(rule.key, "AutoSetRole")
+    eq(rule.when[1], "DBM-Core")
+    eq(rule.when[2], "YUI")
+    eq(rule.early, true, "DBM checks the role 2 seconds after a group forms at login")
+    ok(rule.reason:find("YUI owns group", 1, true), "names the group owner")
+  end)
+
+  test("DBM auto set role is switched off in every profile before login", function()
+    local w = FreshRoles()
+    eq(DBM_AllSavedOptions.Default.AutoSetRole, false, "active profile, at the guard's load")
+    eq(DBM_AllSavedOptions.Raid.AutoSetRole, false, "stored profile")
+    w.Login()
+    ok(ChatContains(w, "DBM: Automatic group role"), "explained in chat")
+    ok(not ChatContains(w, "/reload"), "no reload")
+    eq(StatusOf(w.ns.Check(), ROLE_ID), "off")
+  end)
+
+  test("DBM auto set role switched back on is caught by the ticker and on profile change", function()
+    local w = FreshRoles()
+    w.Login()
+    DBM.Options.AutoSetRole = true
+    w.Tick()
+    eq(DBM.Options.AutoSetRole, false, "GUI checkbox write caught")
+    DBM_AllSavedOptions.Raid.AutoSetRole = true
+    DBM:ApplyProfile("Raid")
+    w.RunTimers()
+    eq(DBM.Options.AutoSetRole, false, "applied profile caught")
+  end)
+
+  test("DBM auto set role stays untouched without YUI", function()
+    local loaded = Loaded()
+    loaded.YUI = nil
+    local w = FreshRoles({ loaded = loaded })
+    w.Login()
+    eq(DBM_AllSavedOptions.Default.AutoSetRole, true)
+    eq(StatusOf(w.ns.Check(), ROLE_ID), "inactive")
+  end)
+
+  test("installed DBM-Core sets the role on Forever only while AutoSetRole is on", function()
+    local core = ADDON_ROOT .. "../DBM-Core/"
+    local main = ReadFile(core .. "DBM-Core.lua")
+    ok(main:find("local lessAccurateRoleClient = private.isForever or", 1, true), "Forever takes the gated branch")
+    ok(main:find('(self.Options.AutoSetRole and (currentRole == "NONE" or currentRole == "DAMAGER" or roleWasSetByDBM))', 1, true),
+      "role change gate")
+    ok(main:find('UnitSetRole("player", role)', 1, true), "role write")
+    local options = ReadFile(core .. "modules/objects/CoreOptions.lua")
+    ok(options:find('AutoSetRole = playerClass ~= "DRUID",', 1, true), "on by default except for Druids")
+  end)
 end

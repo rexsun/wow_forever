@@ -35,6 +35,7 @@ local PIN_TIER = {
     ["boss"] = 2,
     ["item"] = 3,
     ["marker"] = 3,
+    ["objective"] = 3,
     ["queststart"] = 4,
     ["questend"] = 4,
 }
@@ -46,6 +47,14 @@ local ITEM_PIN_QUESTS = {
     [7670] = {2201, 2339},
     [7671] = {2201, 2339},
     [7672] = {2204, 2339},
+    [17696] = {7029, 7041},
+    [17757] = {7067},
+    [17761] = {7067},
+    [17762] = {7067},
+    [17763] = {7067},
+    [17764] = {7067},
+    [17765] = {7067},
+    [258296] = {93404},
     [267137] = {-94973, -94980},
     [267138] = {-94973, -94980},
     [268579] = {-95189, -95204},
@@ -259,13 +268,13 @@ end
 function D4:IsInstanceMarkerPinVisible(row)
     if row == nil then return false end
     local quest = row.quest
-    if quest == nil then return true end
+    if quest == nil then return row[1] ~= "objective" end
     if type(quest) == "number" then
-        if quest <= 0 then return true end
+        if quest <= 0 then return row[1] ~= "objective" end
         return D4:IsInstanceQuestActive(quest) and not D4:IsInstanceQuestReady(quest)
     end
     if type(quest) == "table" then
-        if #quest == 0 then return true end
+        if #quest == 0 then return row[1] ~= "objective" end
         for _, qid in ipairs(quest) do
             if type(qid) == "number" and qid > 0 and D4:IsInstanceQuestActive(qid) and not D4:IsInstanceQuestReady(qid) then return true end
         end
@@ -273,7 +282,7 @@ function D4:IsInstanceMarkerPinVisible(row)
         return false
     end
 
-    return true
+    return row[1] ~= "objective"
 end
 
 function D4:IsInstanceQuestPinVisible(row)
@@ -541,7 +550,7 @@ end
 local function StylePin(pin, row, media, killed)
     local isBoss = row[1] == "boss"
     local isItem = row[1] == "item"
-    local isMarker = row[1] == "marker"
+    local isMarker = row[1] == "marker" or row[1] == "objective"
     local isRoundMarker = isMarker and IsSquareIcon(row[4])
     local usePortrait = isBoss or isItem or isRoundMarker
     local size = isBoss and BOSS_PIN_SIZE or PIN_SIZE
@@ -610,7 +619,7 @@ local function StylePin(pin, row, media, killed)
         if isRoundMarker then
             pin.portrait:SetTexture(icon)
             pcall(pin.portrait.SetTexCoord, pin.portrait, 0.07, 0.93, 0.07, 0.93)
-            if row.quest ~= nil then pin.rankBorder:SetVertexColor(1, 0.82, 0.2, 1) end
+            if row[1] == "objective" or row.quest ~= nil then pin.rankBorder:SetVertexColor(1, 0.82, 0.2, 1) end
         else
             D4:SetIconTexture(pin.icon, icon, true)
             D4:SetIconTexture(pin.highlight, icon, true)
@@ -736,6 +745,67 @@ function D4:CreateInstanceRoundButton(parent, options)
     return button
 end
 
+function D4:CreateInstancePatrolToggle(parent, options)
+    options = options or {}
+    local button = D4:CreateInstanceRoundButton(parent, {
+        ["size"] = options.size,
+        ["onEnter"] = options.onEnter,
+        ["onLeave"] = options.onLeave,
+        ["onClick"] = options.onClick,
+    })
+    button.icon:Hide()
+    button.highlight:Hide()
+
+    local function MakeBar(w, h, x)
+        local tex = button:CreateTexture(nil, "ARTWORK")
+        tex:SetSize(w, h)
+        tex:SetPoint("CENTER", button, "CENTER", x, 0)
+        tex:SetColorTexture(1, 1, 1, 1)
+
+        return tex
+    end
+
+    button.pauseBars = {MakeBar(2.5, 9, -2.5), MakeBar(2.5, 9, 2.5)}
+    button.playBars = {
+        MakeBar(1.6, 9, -2.4),
+        MakeBar(1.6, 7, -1.0),
+        MakeBar(1.6, 5, 0.4),
+        MakeBar(1.6, 3, 1.8),
+        MakeBar(1.4, 1.4, 3.0),
+    }
+
+    local baseApply = button.ApplyRingVisual
+    function button:ApplyRingVisual()
+        baseApply(self)
+        local playing = self._ringState == "on"
+        local r, g, b, a = 0.95, 0.92, 0.82, 1
+        if not playing then
+            r, g, b, a = 0.78, 0.78, 0.78, 0.85
+        end
+        if self._hovered then
+            r, g, b, a = 1, 1, 1, 1
+        end
+        for i = 1, #self.pauseBars do
+            local bar = self.pauseBars[i]
+            bar:SetShown(playing)
+            bar:SetColorTexture(r, g, b, a)
+        end
+        for i = 1, #self.playBars do
+            local bar = self.playBars[i]
+            bar:SetShown(not playing)
+            bar:SetColorTexture(r, g, b, a)
+        end
+    end
+
+    function button:SetPlaying(playing)
+        self:SetRingState(playing and "on" or "off")
+    end
+
+    button:SetPlaying(true)
+
+    return button
+end
+
 local InstancePins = {}
 InstancePins.__index = InstancePins
 function InstancePins:IsKindEnabled(kind)
@@ -743,9 +813,13 @@ function InstancePins:IsKindEnabled(kind)
     return self.options.isEnabled == nil or self.options.isEnabled(kind) ~= false
 end
 
+function InstancePins:IsPatrolEnabled()
+    return self.options.isPatrolEnabled == nil or self.options.isPatrolEnabled() ~= false
+end
+
 function InstancePins:IsRowKindEnabled(row)
     local kind = row[1]
-    if kind == "marker" and row.quest ~= nil then kind = "quest" end
+    if kind == "objective" or kind == "marker" and row.quest ~= nil then kind = "quest" end
     return self:IsKindEnabled(kind)
 end
 
@@ -755,6 +829,14 @@ function InstancePins:UpdateToggles()
         local enabled = self:IsKindEnabled(button.kind)
         button:SetRingState(enabled and "on" or "off")
     end
+    local patrolBtn = self.toggles.patrolButton
+    local showPatrol = patrolBtn ~= nil and self.hasPatrols == true
+    if patrolBtn ~= nil then
+        patrolBtn:SetShown(showPatrol)
+        if showPatrol then patrolBtn:SetPlaying(self:IsPatrolEnabled()) end
+    end
+    local count = #TOGGLES + (showPatrol and 1 or 0)
+    self.toggles:SetWidth((count - 1) * TOGGLE_STYLE.step + TOGGLE_STYLE.size)
 end
 
 function InstancePins:CreateToggles(parent)
@@ -788,6 +870,28 @@ function InstancePins:CreateToggles(parent)
         button.kind = def[1]
         button:SetPoint("RIGHT", bar, "RIGHT", -(index - 1) * TOGGLE_STYLE.step, 0)
         bar.buttons[index] = button
+    end
+
+    if options.setPatrolEnabled ~= nil then
+        local function ShowPatrolTooltip(sel)
+            if options.getPatrolToggleText == nil then return end
+            GameTooltip:SetOwner(sel, "ANCHOR_TOP", 0, 6)
+            GameTooltip:SetText(options.getPatrolToggleText(set:IsPatrolEnabled()))
+            GameTooltip:Show()
+        end
+
+        local patrolBtn = D4:CreateInstancePatrolToggle(bar, {
+            ["onEnter"] = ShowPatrolTooltip,
+            ["onLeave"] = function(sel) if GameTooltip:IsOwned(sel) then GameTooltip:Hide() end end,
+            ["onClick"] = function(sel)
+                options.setPatrolEnabled(not set:IsPatrolEnabled())
+                set:UpdateToggles()
+                if GameTooltip:IsOwned(sel) then ShowPatrolTooltip(sel) end
+            end,
+        })
+        patrolBtn:SetPoint("RIGHT", bar, "RIGHT", -(#TOGGLES) * TOGGLE_STYLE.step, 0)
+        patrolBtn:Hide()
+        bar.patrolButton = patrolBtn
     end
 
     self.toggles = bar
@@ -1065,6 +1169,7 @@ function InstancePins:Update(rows, art, scale, project, artScale)
     wipe(patrolPins)
     wipe(patrolItems)
     local now = GetTime ~= nil and GetTime() or 0
+    local patrolEnabled = self:IsPatrolEnabled()
     local selEntry, selPoint, patrolPaused
     if options.getPatrolDebug ~= nil then
         selEntry, selPoint, patrolPaused = options.getPatrolDebug()
@@ -1077,7 +1182,7 @@ function InstancePins:Update(rows, art, scale, project, artScale)
             local killed = row[1] == "boss" and options.isBossKilled ~= nil and options.isBossKilled(row) == true
             local hasPath = row[1] == "boss" and type(row.path) == "table" and #row.path >= 2
             local isSel = selEntry ~= nil and (row.debugEntry == selEntry or row == selEntry)
-            local animate = hasPath and not killed and not (isSel and patrolPaused)
+            local animate = hasPath and not killed and ((isSel and not patrolPaused) or (not isSel and patrolEnabled))
             local px, py = row[2], row[3]
             if animate then
                 local ex, ey = D4:EvalInstancePatrol(row.path, row.loop, row.speed, now)
@@ -1147,6 +1252,7 @@ function InstancePins:Update(rows, art, scale, project, artScale)
         self.pins[i]:Hide()
     end
 
+    self.hasPatrols = #patrolItems > 0
     if #patrolItems > 0 then
         if self.patrolLayer == nil then self.patrolLayer = D4:CreateInstancePatrolLayer(self.parent) end
         self.patrolLayer:Update(patrolItems, art, project, baseLevel, options.onPatrolPointClick)
@@ -1190,7 +1296,8 @@ function InstancePins:IsItemRowVisible(row)
 end
 
 function InstancePins:IsMarkerRowVisible(row)
-    if row[1] ~= "marker" then return true end
+    if row[1] ~= "marker" and row[1] ~= "objective" then return true end
+    if row.debugEntry ~= nil then return true end
     if self.options.isMarkerVisible ~= nil then return self.options.isMarkerVisible(row) ~= false end
 
     return D4:IsInstanceMarkerPinVisible(row)
@@ -1201,6 +1308,7 @@ function InstancePins:Hide()
         pin:Hide()
     end
 
+    self.hasPatrols = false
     if self.patrolLayer ~= nil then self.patrolLayer:Hide() end
     if self.patrolTicker ~= nil then self.patrolTicker:Hide() end
     if self.toggles ~= nil then self.toggles:Hide() end

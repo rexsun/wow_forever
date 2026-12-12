@@ -14,7 +14,7 @@ local ADDED_1019 = "2026-10-19"
 local ADDED_1022 = "2026-10-22"
 local ADDED_1104 = "2026-11-04"
 local ADDED_1202 = "2026-12-02"
-local SHARED_KEYS = {"DUNGEONWORLDMAPPINS", "MEETINGSTONEWORLDMAPPINS", "DUNGEONMINIMAPPINS", "MEETINGSTONEMINIMAPPINS", "INSTANCEPINS_BOSS", "INSTANCEPINS_ITEM", "INSTANCEPINS_QUEST", "INSTANCEPINS_ENTRANCE", "INSTANCEPINS_LEVEL", "INSTANCEPLAYERPOS", "INSTANCEGROUPPOS", "BOSSDRAGONS", "BOSSRAREDRAGONS", "RAREALERT_DUNGEON", "RAREALERT_WORLD"}
+local SHARED_KEYS = {"DUNGEONWORLDMAPPINS", "MEETINGSTONEWORLDMAPPINS", "DUNGEONMINIMAPPINS", "MEETINGSTONEMINIMAPPINS", "INSTANCEPINS_BOSS", "INSTANCEPINS_PATROL", "INSTANCEPINS_ITEM", "INSTANCEPINS_QUEST", "INSTANCEPINS_ENTRANCE", "INSTANCEPINS_LEVEL", "INSTANCEPLAYERPOS", "INSTANCEGROUPPOS", "BOSSDRAGONS", "BOSSRAREDRAGONS", "RAREALERT_DUNGEON", "RAREALERT_WORLD"}
 local function SharedDefault(key)
 	if key == "DESIGN" then return "modern" end
 
@@ -64,6 +64,7 @@ Preset.LIST = {
 			["FRIENDMEMBERPINS"] = false,
 			["COMMUNITYMEMBERPINS"] = false,
 			["LIBRARYBOOKWORLDMAPPINS"] = false,
+			["PROFESSIONWORLDMAPPINS"] = false,
 			["CONVERGENCEWORLDMAPPINS"] = false
 		},
 		["pinAzeroth"] = {
@@ -104,6 +105,7 @@ Preset.LIST = {
 			["FRIENDMEMBERPINS"] = true,
 			["COMMUNITYMEMBERPINS"] = true,
 			["LIBRARYBOOKWORLDMAPPINS"] = true,
+			["PROFESSIONWORLDMAPPINS"] = true,
 			["CONVERGENCEWORLDMAPPINS"] = true,
 			["VESSELWORLDMAPPINS"] = false,
 			["CROSSINGWORLDMAPPINS"] = false,
@@ -151,6 +153,7 @@ Preset.LIST = {
 			["FRIENDMEMBERPINS"] = true,
 			["COMMUNITYMEMBERPINS"] = true,
 			["LIBRARYBOOKWORLDMAPPINS"] = true,
+			["PROFESSIONWORLDMAPPINS"] = true,
 			["CONVERGENCEWORLDMAPPINS"] = true
 		},
 		["pinAzeroth"] = {
@@ -233,6 +236,7 @@ function MapUtils:SetModuleEnabled(key, enabled)
 			if MapUtils.RefreshSimpleMapFrame then MapUtils:RefreshSimpleMapFrame() end
 			if MapUtils.OnOneMapChanged then MapUtils:OnOneMapChanged() end
 			if MapUtils.RefreshReveal then MapUtils:RefreshReveal() end
+			if MapUtils.RefreshDiscoveryAreas then MapUtils:RefreshDiscoveryAreas() end
 			if MapUtils.RefreshCoords then MapUtils:RefreshCoords() end
 			if MapUtils.RefreshZoneInfo then MapUtils:RefreshZoneInfo() end
 		elseif key == "MAPICONS" or (MapUtils.PinVisibility ~= nil and MapUtils.PinVisibility.parentModules[key] == "MAPICONS") then
@@ -240,6 +244,7 @@ function MapUtils:SetModuleEnabled(key, enabled)
 			if MapUtils.RefreshTransports then MapUtils:RefreshTransports() end
 			if MapUtils.RefreshAreaPOIs then MapUtils:RefreshAreaPOIs() end
 			if MapUtils.RefreshLibraryBooks then MapUtils:RefreshLibraryBooks() end
+			if MapUtils.RefreshProfessionLocations then MapUtils:RefreshProfessionLocations() end
 			if MapUtils.RefreshGatherNodes then MapUtils:RefreshGatherNodes() end
 			if MapUtils.RefreshQuestGivers then MapUtils:RefreshQuestGivers() end
 			if MapUtils.RefreshQuestTurnIns then MapUtils:RefreshQuestTurnIns() end
@@ -969,8 +974,35 @@ local function AddPinMinimapSize(key, minimapKey, refresh)
 end
 
 local function AddTerrainFadeSliders(prefix, city, dep)
-	local startValue, endValue = MapUtils:GetTerrainFadeThresholds(city)
-	local start, finish
+	local startValue, endValue = MapUtils:GetTerrainFadeThresholds(city, city)
+	local modeDropdown, start, finish
+	local currentStyle = MapUtils:GetMapStyleOption(city and "CITYMAPSTYLE" or "MAPSTYLE")
+	local function UpdateVisibility(style)
+		if style ~= nil then currentStyle = style end
+		local mixed = currentStyle == "MIXED"
+		if modeDropdown ~= nil then maset:SetElementShown(modeDropdown, mixed) end
+		local showSliders = mixed and (not city or MapUtils:GetCityTerrainFadeMode() == "CUSTOM")
+		maset:SetElementShown(start, showSliders)
+		maset:SetElementShown(finish, showSliders)
+	end
+
+	if city then
+		modeDropdown = AddDropdown(
+			"CITYTERRAINFADEMODE",
+			MapUtils:GetCityTerrainFadeMode(),
+			{
+				{["value"] = "MAP", ["label"] = MapUtils:Trans("LID_CITYTERRAINFADEMAP")},
+				{["value"] = "CUSTOM", ["label"] = MapUtils:Trans("LID_CITYTERRAINFADECUSTOM")}
+			},
+			function()
+				UpdateVisibility()
+				MapUtils:RefreshZoneDetail()
+			end,
+			nil,
+			"2026-12-12"
+		)
+	end
+
 	start = AddSlider(prefix .. "START", startValue, 0, 1990, 10, function()
 		if start.value >= finish.value then
 			finish.slider:SetValue(start.value + 10)
@@ -986,15 +1018,12 @@ local function AddTerrainFadeSliders(prefix, city, dep)
 		end
 	end, nil, "2026-11-11", true)
 	if dep ~= nil then
+		if modeDropdown ~= nil then maset:AddDependency(modeDropdown, dep, 0) end
 		maset:AddDependency(start, dep, 0)
 		maset:AddDependency(finish, dep, 0)
 	end
 
-	return function(style)
-		local shown = style == "MIXED"
-		maset:SetElementShown(start, shown)
-		maset:SetElementShown(finish, shown)
-	end
+	return UpdateVisibility
 end
 
 local function HandleSlash(args)
@@ -1345,6 +1374,7 @@ function MapUtils:InitSetting()
 			"PLAYER",
 			{
 				{["value"] = "PLAYER", ["label"] = MapUtils:Trans("LID_MAPVIEWPLAYER")},
+				{["value"] = "CENTERED", ["label"] = MapUtils:Trans("LID_MAPVIEWCENTERED")},
 				{["value"] = "ZOOM", ["label"] = MapUtils:Trans("LID_MAPVIEWZOOM")},
 				{["value"] = "LOCATION", ["label"] = MapUtils:Trans("LID_MAPVIEWLOCATION")}
 			}, nil, nil, "2026-11-14"
@@ -1421,13 +1451,21 @@ function MapUtils:InitSetting()
 	AddCheckbox("FISHINGLEVELS", true)
 	if MapUtils.GetLegacyProgressLines ~= nil then AddCheckbox("LEGACYPROGRESS", true, function() if MapUtils.RefreshZoneInfo ~= nil then MapUtils:RefreshZoneInfo() end end, nil, "2026-11-19") end
 
-	if MapUtils:HasRevealData() then
+	if MapUtils:HasRevealData() or (MapUtils.HasDiscoveryAreas ~= nil and MapUtils:HasDiscoveryAreas()) then
 		AddCategory("REVEAL", 2, nil, ADDED_0928)
-		local revealLabel = nil
-		if MapUtils:IsRevealedByLeatrix() then revealLabel = MapUtils:Trans("LID_REVEALMAP") .. " |cffff8000(" .. MapUtils:Trans("LID_REVEALLEATRIX") .. ")|r" end
-		AddCheckbox("REVEALMAP", true, function() MapUtils:RefreshReveal() MapUtils:RefreshZoneDetail() end, revealLabel, ADDED_0928)
-		local tint = AddDropdown("REVEALTINT", "BLUE", MapUtils:GetRevealTintChoices(), function() MapUtils:RefreshReveal() MapUtils:RefreshZoneDetail() end, nil, ADDED_0928)
-		maset:AddDependency(tint, function() return type(MAUTTAB) == "table" and (MAUTTAB["REVEALMAP"] == true or MAUTTAB["MAPSTYLE"] ~= "MAP" or (MAUTTAB["CITYMAPSTYLE"] or MAUTTAB["MAPSTYLE"]) ~= "MAP") end, 0)
+		if MapUtils:HasRevealData() then
+			local revealLabel = nil
+			if MapUtils:IsRevealedByLeatrix() then revealLabel = MapUtils:Trans("LID_REVEALMAP") .. " |cffff8000(" .. MapUtils:Trans("LID_REVEALLEATRIX") .. ")|r" end
+			AddCheckbox("REVEALMAP", true, function() MapUtils:RefreshReveal() MapUtils:RefreshZoneDetail() end, revealLabel, ADDED_0928)
+			local tint = AddDropdown("REVEALTINT", "BLUE", MapUtils:GetRevealTintChoices(), function() MapUtils:RefreshReveal() MapUtils:RefreshZoneDetail() end, nil, ADDED_0928)
+			maset:AddDependency(tint, function() return type(MAUTTAB) == "table" and (MAUTTAB["REVEALMAP"] == true or MAUTTAB["MAPSTYLE"] ~= "MAP" or (MAUTTAB["CITYMAPSTYLE"] or MAUTTAB["MAPSTYLE"]) ~= "MAP") end, 0)
+		end
+
+		if MapUtils.HasDiscoveryAreas ~= nil and MapUtils:HasDiscoveryAreas() then
+			AddTooltip(AddCheckbox("DISCOVERYAREAS", false, function() MapUtils:RefreshDiscoveryAreas() end, nil, "2026-12-12"), "LID_DISCOVERYAREAS", "LID_DISCOVERYAREASDESC")
+			local areaTint = AddDropdown("DISCOVERYAREATINT", "GOLD", MapUtils:GetDiscoveryAreaTintChoices(), function() MapUtils:RefreshDiscoveryAreas() end, nil, "2026-12-12")
+			maset:AddDependency(areaTint, function() return type(MAUTTAB) == "table" and MAUTTAB["DISCOVERYAREAS"] == true end, 0)
+		end
 	end
 
 	AddCategory("MAPICONS", 1, nil, nil, "LID_MODMAPICONSDESC", MakeModuleToggle("MAPICONS"))
@@ -1450,6 +1488,9 @@ function MapUtils:InitSetting()
 	end
 	if MapUtils.LibraryBookPinsAvailable ~= nil and MapUtils:LibraryBookPinsAvailable() then
 		tinsert(iconModules, MakeModuleEntry("LIBRARYBOOKS", "LID_LIBRARYBOOKS", "LID_SUBLIBRARYBOOKSDESC", "Interface\\Icons\\INV_Misc_Book_09"))
+	end
+	if MapUtils.RefreshProfessionLocations ~= nil then
+		tinsert(iconModules, MakeModuleEntry("PROFESSIONLOCATIONS", "LID_PROFESSIONLOCATIONS", "LID_SUBPROFESSIONLOCATIONSDESC", "Interface\\Icons\\Spell_Nature_MoonGlow"))
 	end
 	if MapUtils:IsForever() or MapUtils.RefreshQuestTurnIns or MapUtils.RefreshQuestGivers or MapUtils.HasQuestItemTooltip then
 		tinsert(iconModules, MakeModuleEntry("QUESTS", "LID_QUESTS", "LID_MODQUESTSDESC", "Interface\\GossipFrame\\AvailableQuestIcon"))
@@ -1503,7 +1544,10 @@ function MapUtils:InitSetting()
 		AddPinCategory("CONVERGENCEWORLDMAPPINS", RefreshPins, nil, ADDED_1017)
 		AddCheckbox("CONVERGENCEMINIMAPPINS", false, function() MapUtils:RefreshPins() end, "LID_MINIMAPPINS", ADDED_1017)
 		AddPinMinimapSize("CONVERGENCEWORLDMAPPINS", "CONVERGENCEMINIMAPPINS")
-		AddCheckbox("CONVERGENCENONSKYBORNE", false, function() MapUtils:RefreshPins() end, "LID_CONVERGENCENONSKYBORNE", ADDED_1017)
+		AddCheckbox("CONVERGENCENONSKYBORNE", false, function()
+			MapUtils:RefreshPins()
+			if MapUtils.RefreshPinToggles ~= nil then MapUtils:RefreshPinToggles() end
+		end, "LID_CONVERGENCENONSKYBORNE", ADDED_1017)
 		AddExploreCheckbox("CONVERGENCE")
 	end
 
@@ -1511,6 +1555,7 @@ function MapUtils:InitSetting()
 	AddPinCategory("FLIGHTWORLDMAPPINS", RefreshPins)
 	AddCheckbox("FLIGHTMINIMAPPINS", true, function() MapUtils:RefreshPins() end, "LID_MINIMAPPINS")
 	AddPinMinimapSize("FLIGHTWORLDMAPPINS", "FLIGHTMINIMAPPINS")
+	AddTooltip(AddCheckbox("FLIGHTOPPOSITEFACTION", false, RefreshPins, nil, "2026-12-12"), "LID_FLIGHTOPPOSITEFACTION", "LID_FLIGHTOPPOSITEFACTIONDESC")
 	AddExploreCheckbox("FLIGHT")
 	AddCategory("ZONECROSSINGS", 2, nil, ADDED_1003, "LID_SUBZONECROSSINGSDESC", MakeModuleToggle("ZONECROSSINGS"), true)
 	AddPinCategory("CROSSINGWORLDMAPPINS", RefreshPins, nil, ADDED_1003)
@@ -1518,7 +1563,9 @@ function MapUtils:InitSetting()
 	if MapUtils.RefreshAreaPOIs ~= nil then
 		AddCategory("AREAPOIS", 2, nil, "2026-10-28", "LID_SUBAREAPOISDESC", MakeModuleToggle("AREAPOIS"), true)
 		AddPinEnabled("TOWNPOIS", function() MapUtils:RefreshAreaPOIs() end, "LID_TOWNPOIS", "2026-10-28")
+		AddTooltip(Requires(AddCheckbox("TOWNPOISOPPOSITEFACTION", false, function() MapUtils:RefreshAreaPOIs() end, nil, "2026-12-12"), "TOWNPOIS_ENABLED"), "LID_TOWNPOISOPPOSITEFACTION", "LID_TOWNPOISOPPOSITEFACTIONDESC")
 		AddPinEnabled("CAPITALPOIS", function() MapUtils:RefreshAreaPOIs() end, "LID_CAPITALPOIS", "2026-10-28")
+		AddTooltip(Requires(AddCheckbox("CAPITALPOISOPPOSITEFACTION", false, function() MapUtils:RefreshAreaPOIs() end, nil, "2026-12-12"), "CAPITALPOIS_ENABLED"), "LID_CAPITALPOISOPPOSITEFACTION", "LID_CAPITALPOISOPPOSITEFACTIONDESC")
 	end
 
 	if MapUtils.LibraryBookPinsAvailable ~= nil and MapUtils:LibraryBookPinsAvailable() then
@@ -1527,6 +1574,15 @@ function MapUtils:InitSetting()
 		AddCheckbox("LIBRARYBOOKMINIMAPPINS", true, function() MapUtils:RefreshPins() end, "LID_MINIMAPPINS", "2026-11-13")
 		AddPinMinimapSize("LIBRARYBOOKWORLDMAPPINS", "LIBRARYBOOKMINIMAPPINS")
 		AddTooltip(AddCheckbox("LIBRARYBOOKSHOWUNEXPLORED", true, function() MapUtils.LibraryBooks.Set("LIBRARYBOOKSHOWUNEXPLORED", MAUTTAB["LIBRARYBOOKSHOWUNEXPLORED"] == true) end, "LID_SHOWUNEXPLORED", "2026-11-13"), "LID_SHOWUNEXPLORED", "LID_LIBRARYBOOKSHOWUNEXPLOREDDESC")
+	end
+
+	if MapUtils.RefreshProfessionLocations ~= nil then
+		local refreshProf = function() MapUtils:RefreshProfessionLocations() end
+		AddCategory("PROFESSIONLOCATIONS", 2, nil, "2026-12-12", "LID_SUBPROFESSIONLOCATIONSDESC", MakeModuleToggle("PROFESSIONLOCATIONS"), true)
+		AddTooltip(AddPinCategory("PROFESSIONWORLDMAPPINS", refreshProf, "LID_PROFESSIONWORLDMAPPINS", "2026-12-12"), "LID_PROFESSIONWORLDMAPPINS", "LID_PROFESSIONWORLDMAPPINSDESC")
+		AddCheckbox("PROFESSIONMINIMAPPINS", true, refreshProf, "LID_MINIMAPPINS", "2026-12-12")
+		AddPinMinimapSize("PROFESSIONWORLDMAPPINS", "PROFESSIONMINIMAPPINS", refreshProf)
+		AddExploreCheckbox("PROFESSION")
 	end
 
 	if MapUtils:IsForever() or MapUtils.RefreshQuestTurnIns or MapUtils.RefreshQuestGivers or MapUtils.HasQuestItemTooltip then
@@ -1560,6 +1616,7 @@ function MapUtils:InitSetting()
 
 		if MapUtils.RefreshQuestTurnIns then AddPinCategory("QUESTTURNINWORLDMAPPINS", function() MapUtils:RefreshQuestTurnIns() end, "LID_QUESTTURNINWORLDMAPPINS", "2026-10-07", "Interface\\GossipFrame\\ActiveQuestIcon") end
 		if MapUtils.HasQuestItemTooltip then AddTooltip(AddCheckbox("QUESTITEMTOOLTIP", true, nil, nil, "2026-11-24"), "LID_QUESTITEMTOOLTIP", "LID_QUESTITEMTOOLTIPDESC") end
+		if MapUtils.HasQuestNpcTooltip then AddTooltip(AddCheckbox("QUESTNPCTOOLTIP", true, nil, nil, "2026-12-12"), "LID_QUESTNPCTOOLTIP", "LID_QUESTNPCTOOLTIPDESC") end
 		if MapUtils.RefreshQuestNameplates then
 			local function RefreshNameplates()
 				MapUtils:RefreshQuestNameplates()
@@ -1640,6 +1697,7 @@ function MapUtils:InitSetting()
 			maset:AddDependency(pinScale, function() return type(MAUTTAB) ~= "table" or MAUTTAB["INSTANCEPLAYERPOS"] ~= false or MAUTTAB["INSTANCEGROUPPOS"] ~= false end, 0)
 		end
 		AddSharedCheckbox("INSTANCEPINS_BOSS", "LID_SHOWBOSSPINS", ADDED_1004)
+		AddTooltip(AddSharedCheckbox("INSTANCEPINS_PATROL", "LID_ANIMATEPATROLBOSSES", "2026-12-11"), "LID_ANIMATEPATROLBOSSES", "LID_ANIMATEPATROLBOSSESDESC")
 		AddTooltip(AddSharedCheckbox("BOSSDRAGONS", "LID_BOSSDRAGONS", "2026-11-30"), "LID_BOSSDRAGONS", "LID_BOSSDRAGONSDESC")
 		AddTooltip(AddSharedCheckbox("BOSSRAREDRAGONS", "LID_BOSSRAREDRAGONS", "2026-11-30"), "LID_BOSSRAREDRAGONS", "LID_BOSSRAREDRAGONSDESC")
 		AddSharedCheckbox("INSTANCEPINS_ITEM", "LID_SHOWQUESTITEMPINS", ADDED_1004)
