@@ -535,15 +535,23 @@ local function GetDurationBarOptions(runtime)
     }
 end
 
-local function ApplyGlowRecord(record)
+local function ApplyLiveGlow(record, slot, monitor)
+    -- Native AuraFrame visibility selects the currently bound aura.
+    local present = record.present == true
+    local changed = View:ApplyMonitorGlow(slot, monitor, nil, false, present, present, false)
+    record.glowCombat = View.inCombat == true
+    return changed
+end
+
+local function ApplyGlowRecord(record, initializing)
     local monitor = record and View.desiredMonitors[record.monitorId]
     local slot = record and record.slot
     if not (monitor and slot and View.ApplyMonitorGlow) then return false end
     local display = record.display
-    local trusted = not (display and display.identitySuppressed == true)
+    local suppressed = display and display.identitySuppressed == true
     if record.kind == "static" then
         local present = display and display.auraPresent
-        local missing = trusted and present == false
+        local missing = not suppressed and present == false
         return View:ApplyMonitorGlow(
             slot,
             monitor,
@@ -554,24 +562,50 @@ local function ApplyGlowRecord(record)
             true
         )
     end
-    local present = record.present == true
-    return View:ApplyMonitorGlow(
-        slot,
-        monitor,
-        nil,
-        false,
-        trusted and present,
-        present,
-        false
-    )
+    if suppressed and not initializing then return false end
+    return ApplyLiveGlow(record, slot, monitor)
 end
 
 local function RefreshDisplayGlow(display)
     local changed = false
     for index = 1, #(display and display.glowRecords or {}) do
-        changed = ApplyGlowRecord(display.glowRecords[index]) or changed
+        local record = display.glowRecords[index]
+        if record.kind == "static" then
+            changed = ApplyGlowRecord(record) or changed
+        end
     end
     return changed
+end
+
+local function QueryGlowAccess(object)
+    local check = object.CanBeAccessedInContext
+    return type(check) ~= "function" or check(object) == true
+end
+
+local function CanAccessGlowObject(object)
+    if not object then return true end
+    local ok, accessible = pcall(QueryGlowAccess, object)
+    return ok and accessible == true
+end
+
+local function RestoreLiveGlows(display)
+    local inCombat = View.inCombat == true
+    for _, record in ipairs(display.glowRecords or {}) do
+        if record.kind == "live" and record.glowCombat ~= inCombat then
+            local slot = record.slot
+            local monitor = View.desiredMonitors[record.monitorId]
+            local compiled = slot and monitor and (slot._yhudGlowRuntime or monitor._yhudGlowRuntime)
+            if compiled and compiled.hasCombatOnly then
+                if not CanAccessGlowObject(slot) or not CanAccessGlowObject(slot.gui2Glow) then return false end
+                local stackSet = slot._yhudAuraStackSet
+                for _, piece in ipairs(stackSet and stackSet.pieces or {}) do
+                    if not CanAccessGlowObject(piece.glow) then return false end
+                end
+                ApplyLiveGlow(record, slot, monitor)
+            end
+        end
+    end
+    return true
 end
 
 local function ResolveDisplayAuraPresence(display)
@@ -701,7 +735,7 @@ local function CreateLiveSlot(auraFrame, runtime, monitor, handle, display, abov
         auraFrame
     )
     display.auraPresent = ResolveDisplayAuraPresence(display)
-    ApplyGlowRecord(record)
+    ApplyGlowRecord(record, true)
     return bindings
 end
 
@@ -1551,8 +1585,17 @@ function View:SetFilteredAuraTotemTakeover(monitorId, active, nativeIcon)
     if not display or (display.totemActive == true) == active then return false end
     local proxy = display.proxy
     if not (proxy and proxy.SetAlpha) then return false end
-    if nativeIcon then
-        if active then proxy:Hide() else proxy:Show() end
+    if nativeIcon or display.totemProxyHidden == true then
+        display.totemProxyHidden = active or nil
+        local handle = display.handle
+        if handle and handle.proxy == proxy and handle.active == true
+            and Unit and Unit.SetFilteredAuraDisplayIdentitySuppressed then
+            Unit.SetFilteredAuraDisplayIdentitySuppressed(handle, active or display.identitySuppressed == true)
+        elseif active then
+            proxy:Hide()
+        elseif not (handle and handle.proxy == proxy and display.identitySuppressed) then
+            proxy:Show()
+        end
     else
         display.totemAlphaHidden = active or nil
         SyncPublicMixedAuraAlpha(display)
@@ -1665,7 +1708,7 @@ function View:ReleaseFilteredAuraDisplays()
     return released
 end
 
-function View:ReconcilePlayerHelpfulFilteredAuraDisplays(trusted)
+function View:ReconcilePlayerHelpfulFilteredAuraDisplays(trusted, retryGlowsOnly, sourcesOwnRecovery)
     if not (self.active and Unit
         and Unit.SetFilteredAuraDisplayIdentitySuppressed) then
         return false, 0, 0
@@ -1683,11 +1726,14 @@ function View:ReconcilePlayerHelpfulFilteredAuraDisplays(trusted)
     local restored = 0
     local eligible = 0
     local publicLayoutChanged = false
+    local glowsPending = false
     for _, display in pairs(self.filteredAuraDisplays or {}) do
         local displayEligible = false
+        local suppressDisplay = suppressed
         local handles = display.handles
         local handleCount = handles and #handles
             or (display.handle and 1 or 0)
+        if retryGlowsOnly and not display.glowRecoveryPending then handleCount = 0 end
         for handleIndex = 1, handleCount do
             local handle = handles and handles[handleIndex]
                 or display.handle
@@ -1696,11 +1742,16 @@ function View:ReconcilePlayerHelpfulFilteredAuraDisplays(trusted)
                 and handle.hasHelpfulFilter == true
                 and handle.active == true
                 and handle.released ~= true then
+                if not displayEligible and not suppressed and display.identitySuppressed == true then
+                    -- Resolve any combat rule changes before OnShow refreshes
+                    -- the auras. Other displays can recover independently.
+                    suppressDisplay = not RestoreLiveGlows(display)
+                end
                 displayEligible = true
                 local handleChanged, handleRestored =
                     Unit.SetFilteredAuraDisplayIdentitySuppressed(
                         handle,
-                        suppressed
+                        suppressDisplay or (display.totemProxyHidden == true and handle.proxy == display.proxy)
                     )
                 changed = handleChanged == true or changed
                 restored = restored + (tonumber(handleRestored) or 0)
@@ -1708,18 +1759,25 @@ function View:ReconcilePlayerHelpfulFilteredAuraDisplays(trusted)
         end
         if displayEligible then
             eligible = eligible + 1
+            display.glowRecoveryPending = (not suppressed and suppressDisplay) or nil
+            glowsPending = glowsPending or display.glowRecoveryPending == true
             local watched = publicAuraLayoutWatch.groups[display.groupId]
             if watched and watched.cache and display.dynamic
-                and display.identitySuppressed ~= suppressed then
+                and display.identitySuppressed ~= suppressDisplay then
                 publicLayoutChanged = true
             end
-            display.identitySuppressed = suppressed
+            display.identitySuppressed = suppressDisplay
             if display.dynamic ~= true then
                 changed = SyncDisplayLayoutParticipation(display, true)
                     or changed
             end
             RefreshDisplayGlow(display)
         end
+    end
+
+    if retryGlowsOnly then
+        if publicLayoutChanged then RequestPublicAuraLayout() end
+        return changed, restored, eligible, glowsPending
     end
 
     for owner, scope in pairs(self.barStackThresholdOwners) do
@@ -1760,7 +1818,10 @@ function View:ReconcilePlayerHelpfulFilteredAuraDisplays(trusted)
         self:RelayoutGroup(resourceGroupId)
     end
     if publicLayoutChanged then RequestPublicAuraLayout() end
-    return changed, restored, eligible
+    if glowsPending and not sourcesOwnRecovery and sources and sources.QueueAuraControlGlowRecovery then
+        sources:QueueAuraControlGlowRecovery()
+    end
+    return changed, restored, eligible, glowsPending
 end
 
 function View:RefreshFilteredAuraGlowPresence()

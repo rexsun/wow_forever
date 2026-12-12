@@ -166,7 +166,14 @@ local DEFAULTS = {
     playerTooltipMythicPlusEnabled = true,
     playerTooltipMythicPlusScoreEnabled = false,
     playerTooltipModifier = MOD_SHIFT,
+    tooltipPlayerSpec = false,
+    tooltipPlayerItemLevel = false,
+    tooltipUnitTarget = false,
+    tooltipUnitTargetHealth = false,
+    tooltipCompactPlayer = false,
     tooltipIDEnabled = true,
+    tooltipItemIDEnabled = true,
+    tooltipSpellIDEnabled = true,
     tooltipItemLevelEnabled = YUI.IsForever == true,
     itemSpellIDEnabled = true,
     tooltipInstantHide = true,
@@ -229,7 +236,6 @@ local ADDON_ELV = "ElvUI"
 local ADDON_ND = "NDui"
 local ADDON_EQOL = "EnhanceQoL"
 local ADDON_EQOL_TOOLTIP = "EnhanceQoLTooltip"
-local ADDON_EUI = "EllesmereUI"
 
 local EQOL_FLAGS = {
     item = { "TooltipShowItemID" },
@@ -273,6 +279,9 @@ local function FillMissing(target, defaults)
 end
 
 local function NormalizeDB(db)
+    if db.tooltipUnitTargetHealth == nil then
+        db.tooltipUnitTargetHealth = db.tooltipUnitTarget == true
+    end
     FillMissing(db, DEFAULTS)
     db.playerTooltipColorEnabled = db.playerTooltipColorEnabled ~= false
     db.playerTooltipMythicPlusEnabled = db.playerTooltipMythicPlusEnabled ~= false
@@ -283,6 +292,8 @@ local function NormalizeDB(db)
         db.playerTooltipModifier = "NONE"
     end
     db.tooltipIDEnabled = db.tooltipIDEnabled ~= false
+    db.tooltipItemIDEnabled = db.tooltipItemIDEnabled ~= false
+    db.tooltipSpellIDEnabled = db.tooltipSpellIDEnabled ~= false
     db.tooltipItemLevelEnabled = db.tooltipItemLevelEnabled ~= false
     db.itemSpellIDEnabled = db.itemSpellIDEnabled ~= false
     db.cursorEffectsEnabled = db.cursorEffectsEnabled == true
@@ -1323,14 +1334,6 @@ local function RefreshCursorRuntime()
     end
 end
 
-local function SafeBoolMethod(object, methodName)
-    if type(object) ~= "table" or type(object[methodName]) ~= "function" then
-        return false
-    end
-    local ok, value = pcall(object[methodName], object)
-    return ok and value == true
-end
-
 local function IsAddonLoadedSafe(addonName)
     if type(addonName) ~= "string" then
         return false
@@ -1374,19 +1377,17 @@ State.ShouldDisplayPlayerMythicPlus = function(db)
     return true
 end
 
-local function ShouldDisplayID()
-    if not State.featureEnabled then
-        return false
-    end
-
+local function GetActiveIDConfig()
+    if not State.featureEnabled then return nil end
     local db = GetDB()
-    if db.tooltipIDEnabled ~= true then
-        return false
+    if db.tooltipIDEnabled == true and (db.displayMode ~= MODE_MODIFIER or IsModifierDown(db.modifierKey)) then
+        return db
     end
-    if db.displayMode == MODE_MODIFIER then
-        return IsModifierDown(db.modifierKey)
-    end
-    return true
+end
+
+local function IsIDKindEnabled(db, kind)
+    return db and (kind ~= "item" or db.tooltipItemIDEnabled == true)
+        and ((kind ~= "spell" and kind ~= "aura") or db.tooltipSpellIDEnabled == true)
 end
 
 local function ExternalModifierShows(value, defaultOnUnknown)
@@ -1559,40 +1560,14 @@ local function ShouldYieldToUtilityUI(kind)
     return result == true
 end
 
-local function ShouldYieldToCompactUI(kind)
-    if kind ~= "item" and kind ~= "spell" and kind ~= "aura" and kind ~= "macro" then
-        return false
-    end
-    if not (IsAddonLoadedSafe(ADDON_EUI) or type(_G.EllesmereUI) == "table") then
-        return false
-    end
-
-    local ok, result = pcall(function()
-        local db = _G.EllesmereUIDB
-        if type(db) ~= "table" then
-            return true
-        end
-        if db.showSpellID ~= true then
-            return false
-        end
-        return ExternalModifierShows(db.spellIDModifier or "none", true)
-    end)
-
-    if not ok then
-        return true
-    end
-    return result == true
-end
+local knownIDProviders = {
+    ShouldYieldToPrimaryUI,
+    ShouldYieldToSecondaryUI,
+    ShouldYieldToUtilityUI,
+}
 
 local function ShouldYieldToKnownAddon(kind)
-    local checks = {
-        ShouldYieldToPrimaryUI,
-        ShouldYieldToSecondaryUI,
-        ShouldYieldToUtilityUI,
-        ShouldYieldToCompactUI,
-    }
-
-    for _, checker in ipairs(checks) do
+    for _, checker in ipairs(knownIDProviders) do
         local ok, result = pcall(checker, kind)
         if not ok or result == true then
             return true
@@ -1666,8 +1641,14 @@ local function NormalizeTooltipRightText(text)
     return text
 end
 
-local function FormatIDLineText(id)
-    return ID_LABEL_PREFIX .. ID_NUMBER_COLOR_CODE .. id .. ID_COLOR_CLOSE
+local function FormatIDLineText(id, kind)
+    local prefix = ID_LABEL_PREFIX
+    if kind == "item" then
+        prefix = "|cffFF6666" .. T("tooltip.item_id", "物品ID") .. ":|r "
+    elseif kind == "spell" or kind == "aura" then
+        prefix = "|cffFF6666" .. T("tooltip.item_spell_id", "法术ID") .. ":|r "
+    end
+    return prefix .. ID_NUMBER_COLOR_CODE .. id .. ID_COLOR_CLOSE
 end
 
 local function WrapColor(text, color)
@@ -1712,21 +1693,21 @@ local function GetUnitDisplayName(unit)
 end
 
 local function CanMutateTooltip(tt)
-    if not tt then
-        return false
-    end
-    if SafeBoolMethod(tt, "IsForbidden") then
-        return false
+    if IsSecretValue(tt) or not tt then return false end
+    if type(tt.IsForbidden) == "function" then
+        local ok, forbidden = pcall(tt.IsForbidden, tt)
+        if not ok or IsSecretValue(forbidden) or forbidden ~= false then return false end
     end
     return type(tt.AddLine) == "function" and type(tt.Show) == "function"
 end
 
-local function StripTooltipText(text)
+local function StripTooltipText(text, id)
     text = SafeNonEmptyString(text)
-    if not text then
+    if not text or not text:find(id, 1, true) then
         return nil
     end
     text = text:gsub("|c%x%x%x%x%x%x%x%x", "")
+    text = text:gsub("|cn[%w_]+:", "")
     text = text:gsub("|r", "")
     text = text:gsub("|T.-|t", "")
     text = text:gsub("|A.-|a", "")
@@ -1740,44 +1721,128 @@ local function GetTooltipName(tt)
         return nil
     end
     local ok, name = pcall(tt.GetName, tt)
-    if ok and type(name) == "string" and name ~= "" then
+    if ok and not IsSecretValue(name) and type(name) == "string" and name ~= "" then
         return name
     end
     return nil
 end
 
-local function TooltipHasIDText(text, id)
-    text = StripTooltipText(text)
+local function IsPrimaryTooltipData(tt, data)
+    -- Display getters read the primary entry even while an appended entry is being processed.
+    if type(tt.GetPrimaryTooltipData) ~= "function" then return false end
+    local ok, primary = pcall(tt.GetPrimaryTooltipData, tt)
+    return ok and not IsSecretValue(primary) and rawequal(primary, data)
+end
+
+function State.GetNativeAuraIDProvider()
+    local ui = _G.EllesmereUI
+    if type(ui) == "table" and type(ui.SyncAuraSpellIDCVar) == "function" then return ui end
+end
+
+function State.IsProviderIDActive(db)
+    if type(db) ~= "table" or db.showSpellID == false then return false end
+    local modifier = db.spellIDModifier or "none"
+    if modifier == "none" then return true end
+    if modifier == "control" then return IsModifierDown(MOD_CTRL) end
+    if modifier == "alt" then return IsModifierDown(MOD_ALT) end
+    return IsModifierDown(MOD_SHIFT)
+end
+
+local function ShouldYieldToCompactUI(tt, name, id, kind, data)
+    if not name or not data then return false end
+    -- This entry point is installed alongside the provider's typed tooltip callbacks at login.
+    local db = _G.EllesmereUIDB
+    local processor = _G.TooltipDataProcessor
+    local types = _G.Enum and _G.Enum.TooltipDataType
+    if not (processor and type(processor.AddTooltipPostCall) == "function" and types
+        and State.GetNativeAuraIDProvider() and type(db) == "table" and db.showSpellID ~= false) then
+        return false
+    end
+
+    local dataType = data.type
+    if IsSecretValue(dataType) or dataType == nil then return false end
+    local isMacroSpell = kind == "spell" and dataType == types.Macro
+    if kind == "item" then
+        if dataType ~= types.Item or db.showItemID == false or name == "ItemSocketingDescription" then return false end
+    elseif kind == "spell" then
+        if not isMacroSpell and dataType ~= types.Spell and dataType ~= types.PetAction then return false end
+    else
+        return false
+    end
+    if isMacroSpell then
+        if type(tt.GetTooltipData) ~= "function" or not IsPrimaryTooltipData(tt, data) then return false end
+    elseif NormalizeID(data.id) ~= id then
+        return false
+    end
+
+    return State.IsProviderIDActive(db)
+end
+
+function State.NormalizeTooltipIDLabel(label)
+    return label:gsub("’", "'"):gsub("‑", "-"):gsub("–", "-"):gsub("[%s%-%']", ""):lower()
+end
+
+local ID_LABEL_KINDS = {
+    itemid = "item",
+    ["物品id"] = "item",
+    ["道具id"] = "item",
+    gegenstandsid = "item",
+    iddobjet = "item",
+    iddelobjet = "item",
+    iddeobjeto = "item",
+    iddoobjeto = "item",
+    iddoitem = "item",
+    iddelobjeto = "item",
+    idoggetto = "item",
+    iddelloggetto = "item",
+    ["idпредмета"] = "item",
+    ["아이템id"] = "item",
+    spellid = "spell",
+    itemspellid = "spell",
+    auraspellid = "spell",
+    ["法术id"] = "spell",
+    ["法術id"] = "spell",
+    ["技能id"] = "spell",
+    zauberid = "spell",
+    iddusort = "spell",
+    iddesort = "spell",
+    iddelhechizo = "spell",
+    iddehechizo = "spell",
+    ["iddofeitiço"] = "spell",
+    idincantesimo = "spell",
+    iddellincantesimo = "spell",
+    ["idзаклинания"] = "spell",
+    ["주문id"] = "spell",
+    npcid = "npc",
+    questid = "quest",
+    ["任务id"] = "quest",
+    ["任務id"] = "quest",
+    currencyid = "currency",
+    ["货币id"] = "currency",
+    ["貨幣id"] = "currency",
+}
+
+ID_LABEL_KINDS[State.NormalizeTooltipIDLabel(T("tooltip.item_id", "物品ID"))] = "item"
+ID_LABEL_KINDS[State.NormalizeTooltipIDLabel(T("tooltip.item_spell_id", "法术ID"))] = "spell"
+
+local function TooltipHasIDText(text, id, kind, isItemUseSpell)
+    text = StripTooltipText(text, id)
     if not text then
         return false
     end
 
-    local compact = text:gsub("%s+", "")
-    local lower = compact:lower()
-    if not lower:find(id, 1, true) then
+    text = text:gsub("：", ":"):gsub("\194\160", " "):gsub("\226\128\175", " ")
+    local label, value = text:match("^([^:%d]-)%s*:?%s*(%d+)")
+    if value ~= id then
         return false
     end
 
-    return lower:find("id:" .. id, 1, true)
-        or lower:find("id" .. id, 1, true)
-        or lower:find("spellid:" .. id, 1, true)
-        or lower:find("spellid" .. id, 1, true)
-        or lower:find("itemid:" .. id, 1, true)
-        or lower:find("itemid" .. id, 1, true)
-        or lower:find("npcid:" .. id, 1, true)
-        or lower:find("npcid" .. id, 1, true)
-        or lower:find("questid:" .. id, 1, true)
-        or lower:find("questid" .. id, 1, true)
-        or lower:find("currencyid:" .. id, 1, true)
-        or lower:find("currencyid" .. id, 1, true)
-        or compact:find("法术ID", 1, true) and compact:find(id, 1, true)
-        or compact:find("法術ID", 1, true) and compact:find(id, 1, true)
-        or compact:find("物品ID", 1, true) and compact:find(id, 1, true)
-        or compact:find("任务ID", 1, true) and compact:find(id, 1, true)
-        or compact:find("任務ID", 1, true) and compact:find(id, 1, true)
-        or compact:find("货币ID", 1, true) and compact:find(id, 1, true)
-        or compact:find("貨幣ID", 1, true) and compact:find(id, 1, true)
-        or compact:find("NPCID", 1, true) and compact:find(id, 1, true)
+    label = State.NormalizeTooltipIDLabel(label)
+    if label == "id" then
+        return not isItemUseSpell
+    end
+    local labelKind = ID_LABEL_KINDS[label]
+    return labelKind == kind or (kind == "aura" and labelKind == "spell")
 end
 
 local function ReadTooltipRegionText(region)
@@ -1792,8 +1857,7 @@ local function ReadTooltipRegionText(region)
     return SafeStringValue(text)
 end
 
-local function FindTooltipIDLine(tt, id, ownLineText, spellOnly)
-    local name = GetTooltipName(tt)
+local function FindTooltipIDLine(tt, name, id, ownLineText, kind, isItemUseSpell, checkProviderSpell)
     if not name or not (tt and type(tt.NumLines) == "function") then
         return nil
     end
@@ -1803,29 +1867,28 @@ local function FindTooltipIDLine(tt, id, ownLineText, spellOnly)
         return nil
     end
 
-    local hasForeignLine = false
+    local hasForeignLine, providerSpellBlocked = false, false
     for i = 1, numLines do
         local left = _G[name .. "TextLeft" .. i]
         local right = _G[name .. "TextRight" .. i]
         local leftText = ReadTooltipRegionText(left)
-        local rightText = ReadTooltipRegionText(right)
         if leftText == ownLineText then
-            return "owned", right, left
+            return "owned", right
         end
-        local text = (leftText or "") .. " " .. (rightText or "")
-        if spellOnly then
-            -- Item and spell IDs can share the same number; require a spell label.
-            text = StripTooltipText(text)
-            text = text and text:gsub("%s+", ""):gsub("：", ":"):lower() or ""
-            local spellID = text:match("spellid:?(%d+)")
-                or text:match("法术id:?(%d+)")
-                or text:match("法術id:?(%d+)")
-            if spellID == id then hasForeignLine = true end
-        elseif TooltipHasIDText(text, id) then
-            hasForeignLine = true
+        if not hasForeignLine then
+            local rightText = ReadTooltipRegionText(right)
+            hasForeignLine = TooltipHasIDText(leftText, id, kind, isItemUseSpell)
+                or TooltipHasIDText(rightText, id, kind, isItemUseSpell)
+                or (leftText and rightText and rightText:find(id, 1, true)
+                    and TooltipHasIDText(leftText .. " " .. rightText, id, kind, isItemUseSpell))
+        end
+        -- The provider checks for this tag in the last five left columns. Leave room for our new line.
+        if checkProviderSpell and not providerSpellBlocked and i > numLines - 4
+            and leftText and leftText:find("SpellID", 1, true) then
+            providerSpellBlocked = true
         end
     end
-    return hasForeignLine and "foreign" or nil
+    return hasForeignLine and "foreign" or nil, nil, providerSpellBlocked
 end
 
 local function UpdateOwnedIDLineRightText(tt, right, rightText)
@@ -1849,26 +1912,29 @@ local function UpdateOwnedIDLineRightText(tt, right, rightText)
     return true
 end
 
-local function AddIDLine(tt, id, kind, rightText)
-    id = NormalizeID(id)
-    if not id or not CanMutateTooltip(tt) or not ShouldDisplayID() then
-        return
-    end
-    kind = kind or "spell"
+State.pendingProviderIDs = setmetatable({}, { __mode = "k" })
 
-    rightText = NormalizeTooltipRightText(rightText)
-    local lineText = FormatIDLineText(id)
-    local lineKind, right = FindTooltipIDLine(tt, id, lineText)
+local function AddVisibleIDLine(tt, id, kind, rightText, isItemUseSpell, data)
+    local lineText = FormatIDLineText(id, kind)
+    local name = GetTooltipName(tt)
+    local providerWillHandle = not isItemUseSpell and ShouldYieldToCompactUI(tt, name, id, kind, data)
+    if providerWillHandle then State.pendingProviderIDs[data] = id end
+    local lineKind, right, providerSpellBlocked = FindTooltipIDLine(tt, name, id, lineText, kind, isItemUseSpell,
+        providerWillHandle and kind == "spell")
     if lineKind == "owned" then
         UpdateOwnedIDLineRightText(tt, right, rightText)
         return
     end
 
-    if lineKind == "foreign" or ShouldYieldToKnownAddon(kind) then
+    -- Provider settings describe primary IDs. An item use spell needs a matching displayed line.
+    if lineKind == "foreign" or (not isItemUseSpell
+        and ((providerWillHandle and not providerSpellBlocked) or ShouldYieldToKnownAddon(kind))) then
         return
     end
 
-    tt:AddLine(" ")
+    if not isItemUseSpell and not providerSpellBlocked then
+        tt:AddLine(" ")
+    end
     if type(tt.AddDoubleLine) == "function" then
         tt:AddDoubleLine(lineText, rightText or "", 1, 1, 1, 1, 1, 1)
     else
@@ -1877,13 +1943,75 @@ local function AddIDLine(tt, id, kind, rightText)
     tt:Show()
 end
 
-State.AddItemIDLines = function(tt, itemID)
-    itemID = NormalizeID(itemID)
-    AddIDLine(tt, itemID, "item")
-    if not itemID or not CanMutateTooltip(tt) or not ShouldDisplayID()
-        or GetDB().itemSpellIDEnabled ~= true then
+-- ProcessInfo returns after the typed callbacks. Match their exact ID even
+-- when a provider writes its line after our callback.
+function State.FinalizeProviderIDLine(tt, info)
+    if IsSecretValue(info) or type(info) ~= "table" then return end
+    local data = info.tooltipData
+    if IsSecretValue(data) or type(data) ~= "table" then return end
+    local id = State.pendingProviderIDs[data]
+    if not id then return end
+    State.pendingProviderIDs[data] = nil
+
+    local dataType = data.type
+    if IsSecretValue(dataType) or dataType == nil then return end
+    local isItem = dataType == _G.Enum.TooltipDataType.Item
+    local kind, providerLabel = isItem and "item" or "spell", isItem and "ItemID" or "SpellID"
+    if not IsIDKindEnabled(GetActiveIDConfig(), kind) or not CanMutateTooltip(tt) or type(tt.NumLines) ~= "function" then return end
+    if type(tt.IsProtected) == "function" then
+        local ok, protected = pcall(tt.IsProtected, tt)
+        if not ok or IsSecretValue(protected) or protected ~= false then return end
+    end
+
+    local name = GetTooltipName(tt)
+    if not name then return end
+    local ok, count = pcall(tt.NumLines, tt)
+    if not ok or IsSecretValue(count) or type(count) ~= "number" then return end
+
+    local lineText = FormatIDLineText(id, kind)
+    local providerLeft, providerRight, alreadyStyled, unreadableID
+    for i = count, 1, -1 do
+        local left = _G[name .. "TextLeft" .. i]
+        local text = ReadTooltipRegionText(left)
+        if text == lineText then
+            alreadyStyled = true
+        elseif not providerLeft and text == providerLabel then
+            local right = _G[name .. "TextRight" .. i]
+            local value = ReadTooltipRegionText(right)
+            if value == id then providerLeft, providerRight = left, right end
+            if not value then unreadableID = true end
+        end
+        if alreadyStyled and providerLeft then break end
+    end
+    if not providerLeft then
+        if not alreadyStyled and not unreadableID then AddVisibleIDLine(tt, id, kind) end
         return
     end
+    if type(providerLeft.SetText) ~= "function" or type(providerRight.SetText) ~= "function" then return end
+    if not pcall(providerLeft.SetText, providerLeft, alreadyStyled and "" or lineText) then return end
+    if pcall(providerRight.SetText, providerRight, "") then
+        pcall(tt.Show, tt)
+    else
+        pcall(providerLeft.SetText, providerLeft, providerLabel)
+    end
+end
+
+local function AddIDLine(tt, id, kind, rightText)
+    if not IsIDKindEnabled(GetActiveIDConfig(), kind) or not CanMutateTooltip(tt) then return end
+    id = NormalizeID(id)
+    if id then
+        AddVisibleIDLine(tt, id, kind, NormalizeTooltipRightText(rightText))
+    end
+end
+
+local function AddItemIDLines(tt, itemID, db, data)
+    itemID = NormalizeID(itemID)
+    if not itemID then return end
+
+    if db.tooltipItemIDEnabled then
+        AddVisibleIDLine(tt, itemID, "item", nil, nil, data)
+    end
+    if not db.tooltipSpellIDEnabled or not db.itemSpellIDEnabled then return end
 
     local itemAPI = YUI.API and YUI.API.Item
     if not (itemAPI and type(itemAPI.GetSpell) == "function") then return end
@@ -1892,24 +2020,11 @@ State.AddItemIDLines = function(tt, itemID)
     spellID = NormalizeID(spellID)
     if not spellID or tonumber(spellID) <= 0 then return end
 
-    local lineText = "|cffFF6666" .. T("tooltip.item_spell_id", "法术ID") .. ":|r "
-        .. ID_NUMBER_COLOR_CODE .. spellID .. ID_COLOR_CLOSE
-    if not FindTooltipIDLine(tt, spellID, lineText, true) then
-        if type(tt.AddDoubleLine) == "function" then
-            tt:AddDoubleLine(lineText, "", 1, 1, 1, 1, 1, 1)
-        else
-            tt:AddLine(lineText, 1, 1, 1)
-        end
-    end
+    AddVisibleIDLine(tt, spellID, "spell", nil, true)
+end
 
-    -- Expand only our own item label once a spell line is actually present.
-    local itemLineKind, _, itemLabel = FindTooltipIDLine(tt, itemID, FormatIDLineText(itemID))
-    if itemLineKind == "owned" and itemLabel and type(itemLabel.SetText) == "function" then
-        local itemText = "|cffFF6666" .. T("tooltip.item_id", "物品ID") .. ":|r "
-            .. ID_NUMBER_COLOR_CODE .. itemID .. ID_COLOR_CLOSE
-        pcall(itemLabel.SetText, itemLabel, itemText)
-    end
-    tt:Show()
+local function WantsItemTooltipIDs(db)
+    return db and (db.tooltipItemIDEnabled or (db.tooltipSpellIDEnabled and db.itemSpellIDEnabled))
 end
 
 local function GetNPCIDFromGUID(guid)
@@ -1935,7 +2050,7 @@ local function GetTooltipUnit(tt)
     end
     if type(_G.UnitExists) == "function" then
         local ok, exists = pcall(_G.UnitExists, "mouseover")
-        if ok and exists then
+        if ok and not IsSecretValue(exists) and exists == true then
             return "mouseover"
         end
     end
@@ -1943,15 +2058,20 @@ local function GetTooltipUnit(tt)
 end
 
 local function AddNPCIDFromTooltip(tt, data)
-    local guid = type(data) == "table" and SafeStringValue(data.guid) or nil
-    if not guid then
+    if IsSecretValue(data) or not GetActiveIDConfig() or not CanMutateTooltip(tt) then return end
+    local guid
+    if data ~= nil then
+        if type(data) ~= "table" then return end
+        guid = SafeStringValue(data.guid)
+    else
         local unit = GetTooltipUnit(tt)
         if unit and type(_G.UnitGUID) == "function" then
             local ok, value = pcall(_G.UnitGUID, unit)
             if ok then guid = value end
         end
     end
-    AddIDLine(tt, GetNPCIDFromGUID(guid), "npc")
+    local npcID = NormalizeID(GetNPCIDFromGUID(guid))
+    if npcID then AddVisibleIDLine(tt, npcID, "npc") end
 end
 
 local function ExtractHyperlinkID(link)
@@ -1982,8 +2102,11 @@ end
 local function AddIDFromHyperlink(tt, link)
     local id, kind = ExtractHyperlinkID(link)
     if kind == "item" then
-        State.AddItemIDLines(tt, id)
-    else
+        local db = GetActiveIDConfig()
+        if WantsItemTooltipIDs(db) and CanMutateTooltip(tt) then
+            AddItemIDLines(tt, id, db)
+        end
+    elseif kind then
         AddIDLine(tt, id, kind)
     end
 end
@@ -1992,8 +2115,8 @@ local function GetItemIDFromTooltip(tt)
     if tt and type(tt.GetItem) == "function" then
         local ok, _, link = pcall(tt.GetItem, tt)
         if ok then
-            local id = ExtractHyperlinkID(link)
-            return id
+            local id, kind = ExtractHyperlinkID(link)
+            if kind == "item" then return id end
         end
     end
     return nil
@@ -2001,9 +2124,12 @@ end
 
 local function GetSpellIDFromTooltip(tt)
     if tt and type(tt.GetSpell) == "function" then
-        local ok, _, id = pcall(tt.GetSpell, tt)
-        if ok then
-            return id
+        local ok, _, idOrRank, legacyID = pcall(tt.GetSpell, tt)
+        if ok and not IsSecretValue(idOrRank) and not IsSecretValue(legacyID) then
+            if legacyID ~= nil then
+                return type(legacyID) == "number" and legacyID or nil
+            end
+            return type(idOrRank) == "number" and idOrRank or nil
         end
     end
     return nil
@@ -2073,21 +2199,31 @@ local function AddCurrencyTokenID(tt, index)
     end
 end
 
-local function OnTooltipSetItem(tt)
-    State.AddItemIDLines(tt, GetItemIDFromTooltip(tt))
+function State.OnTooltipSetItem(tt)
+    local db = GetActiveIDConfig()
+    if WantsItemTooltipIDs(db) and CanMutateTooltip(tt) then
+        AddItemIDLines(tt, GetItemIDFromTooltip(tt), db)
+    end
 end
 
 State.OnTooltipSetSpell = function(tt)
-    AddIDLine(tt, GetSpellIDFromTooltip(tt), "spell")
+    if not IsIDKindEnabled(GetActiveIDConfig(), "spell") or not CanMutateTooltip(tt) then return end
+    local id = NormalizeID(GetSpellIDFromTooltip(tt))
+    if id then AddVisibleIDLine(tt, id, "spell") end
 end
 
 State.ProcessPlayerTooltip = function(tt, data)
+    if not State.featureEnabled or tt ~= _G.GameTooltip then return end
     local playerTooltip = YUI._MouseEnhancementPlayerTooltip
     if not (playerTooltip and type(playerTooltip.Process) == "function") then
         return
     end
     local db = GetDB()
-    playerTooltip.Process(tt, data, db, State.featureEnabled, State.ShouldDisplayPlayerMythicPlus(db))
+    local unitTooltip = YUI._MouseEnhancementUnitTooltip
+    local unitEnabled = unitTooltip and unitTooltip.IsActive()
+    local guid, unit, isPlayer = playerTooltip.Process(tt, data, db, State.featureEnabled,
+        State.ShouldDisplayPlayerMythicPlus(db), unitEnabled)
+    if unitEnabled then unitTooltip.Process(tt, data, guid, unit, isPlayer) end
 end
 
 local function OnTooltipSetUnit(tt)
@@ -2096,34 +2232,51 @@ local function OnTooltipSetUnit(tt)
 end
 
 local function OnTooltipSetUnitAura(tt, unit, index, filter)
+    if not IsIDKindEnabled(GetActiveIDConfig(), "aura") or not CanMutateTooltip(tt) then return end
     local id, casterName = GetAuraInfoByIndex(unit, index, filter)
-    AddIDLine(tt, id, "aura", casterName)
+    id = NormalizeID(id)
+    if id then AddVisibleIDLine(tt, id, "aura", casterName) end
 end
 
 local function OnTooltipSetUnitAuraInstance(tt, unit, auraInstanceID)
+    if not IsIDKindEnabled(GetActiveIDConfig(), "aura") or not CanMutateTooltip(tt) then return end
     local id, casterName = GetAuraInfoByInstance(unit, auraInstanceID)
-    AddIDLine(tt, id, "aura", casterName)
+    id = NormalizeID(id)
+    if id then AddVisibleIDLine(tt, id, "aura", casterName) end
 end
 
-local function OnDataItem(tt, data)
-    State.AddItemIDLines(tt, type(data) == "table" and data.id or nil)
+function State.OnDataItem(tt, data)
+    local db = GetActiveIDConfig()
+    if not WantsItemTooltipIDs(db) or IsSecretValue(data) or type(data) ~= "table" or not CanMutateTooltip(tt) then return end
+    local id = data.id
+    if IsSecretValue(id) then return end
+    if id == nil and IsPrimaryTooltipData(tt, data) then id = GetItemIDFromTooltip(tt) end
+    AddItemIDLines(tt, id, db, data)
 end
 
-local function OnDataSpell(tt, data)
-    AddIDLine(tt, type(data) == "table" and data.id or nil, "spell")
+function State.OnDataSpell(tt, data)
+    if not IsIDKindEnabled(GetActiveIDConfig(), "spell") or IsSecretValue(data) or type(data) ~= "table"
+        or not CanMutateTooltip(tt) then return end
+    local id = data.id
+    if IsSecretValue(id) then return end
+    if id == nil and IsPrimaryTooltipData(tt, data) then id = GetSpellIDFromTooltip(tt) end
+    id = NormalizeID(id)
+    if id then AddVisibleIDLine(tt, id, "spell", nil, nil, data) end
 end
 
-local function OnDataAura(tt, data)
-    if type(data) ~= "table" then
-        return
-    end
-    local ok, id = pcall(function()
-        return data.id or data.spellID or data.spellId
-    end)
-    if not ok or IsSecretValue(id) then id = nil end
+function State.OnDataAura(tt, data)
+    if not IsIDKindEnabled(GetActiveIDConfig(), "aura") or IsSecretValue(data) or type(data) ~= "table"
+        or not CanMutateTooltip(tt) then return end
+    local id = data.id
+    if IsSecretValue(id) then return end
+    if id == nil then id = data.spellID end
+    if IsSecretValue(id) then return end
+    if id == nil then id = data.spellId end
+    id = NormalizeID(id)
+    if not id then return end
     local sourceOK, sourceUnit = pcall(function() return data.sourceUnit end)
     if not sourceOK or IsSecretValue(sourceUnit) then sourceUnit = nil end
-    AddIDLine(tt, id, "aura", GetUnitDisplayName(sourceUnit))
+    AddVisibleIDLine(tt, id, "aura", NormalizeTooltipRightText(GetUnitDisplayName(sourceUnit)))
 end
 
 local function OnDataCurrency(tt, data)
@@ -2135,18 +2288,17 @@ local function OnDataUnit(tt, data)
     State.ProcessPlayerTooltip(tt, data)
 end
 
-local function OnDataMacro(tt, data)
-    local lineData = type(data) == "table" and data.lines and data.lines[1] or nil
-    if not lineData and tt and type(tt.GetTooltipData) == "function" then
-        local ok, tooltipData = pcall(tt.GetTooltipData, tt)
-        lineData = ok and type(tooltipData) == "table" and tooltipData.lines and tooltipData.lines[1] or nil
-    end
-    if type(lineData) ~= "table" then
-        return
-    end
-
+function State.OnDataMacro(tt, data)
+    local db = GetActiveIDConfig()
+    if not db or not (db.tooltipItemIDEnabled or db.tooltipSpellIDEnabled) or IsSecretValue(data)
+        or type(data) ~= "table" or not CanMutateTooltip(tt) then return end
+    local lines = data.lines
+    if IsSecretValue(lines) or type(lines) ~= "table" then return end
+    local lineData = lines[1]
+    if IsSecretValue(lineData) or type(lineData) ~= "table" or IsSecretValue(lineData.tooltipType) then return end
     local kind = lineData.tooltipType == 0 and "item" or "spell"
-    AddIDLine(tt, lineData.tooltipID, kind)
+    local id = IsIDKindEnabled(db, kind) and NormalizeID(lineData.tooltipID)
+    if id then AddVisibleIDLine(tt, id, kind, nil, nil, data) end
 end
 
 local function RegisterPostCall(tooltipType, handler)
@@ -2162,13 +2314,24 @@ local function InstallTooltipDataHooks()
         return false
     end
 
-    RegisterPostCall(types.Item, OnDataItem)
-    RegisterPostCall(types.Toy, OnDataItem)
-    RegisterPostCall(types.Spell, OnDataSpell)
-    RegisterPostCall(types.UnitAura or types.Aura, OnDataAura)
-    RegisterPostCall(types.Macro, OnDataMacro)
-    RegisterPostCall(types.PetAction, OnDataMacro)
+    RegisterPostCall(types.Item, State.OnDataItem)
+    RegisterPostCall(types.Toy, State.OnDataItem)
+    RegisterPostCall(types.Spell, State.OnDataSpell)
+    RegisterPostCall(types.UnitAura or types.Aura, State.OnDataAura)
+    RegisterPostCall(types.Macro, State.OnDataMacro)
+    RegisterPostCall(types.PetAction, State.OnDataMacro)
     RegisterPostCall(types.Currency, OnDataCurrency)
+    if YUI.IsForever == true and types.Unit ~= nil then
+        local processor = _G.TooltipDataProcessor
+        -- The native handler runs AllTypes before Unit, after the base lines are added.
+        if RegisterPostCall(processor and processor.AllTypes, function(tt, data)
+            if IsSecretValue(tt) or tt ~= _G.GameTooltip or IsSecretValue(data) or type(data) ~= "table" then return end
+            local kind = data.type
+            if not IsSecretValue(kind) and kind == types.Unit then State.ProcessPlayerTooltip(tt, data) end
+        end) then
+            return RegisterPostCall(types.Unit, AddNPCIDFromTooltip)
+        end
+    end
     local unitRegistered = (YUI.IsRetail == true or YUI.IsForever == true)
         and RegisterPostCall(types.Unit, OnDataUnit) or false
     return unitRegistered == true
@@ -2184,9 +2347,10 @@ end
 
 local function HookMethodSafe(object, methodName, handler)
     if object and type(object[methodName]) == "function" and type(_G.hooksecurefunc) == "function" and type(handler) == "function" then
-        pcall(_G.hooksecurefunc, object, methodName, function(...)
+        local ok = pcall(_G.hooksecurefunc, object, methodName, function(...)
             pcall(handler, ...)
         end)
+        return ok
     end
 end
 
@@ -2230,7 +2394,18 @@ local function SetMouseRuntimeEventFrameEnabled(enabled)
     end
 end
 
-State.CanRefreshVisibleTooltipForModifier = function(tt, key)
+function State.CanRefreshNPCIDTooltip(tt)
+    if type(tt.GetPrimaryTooltipData) ~= "function" or type(tt.IsProtected) ~= "function"
+        or type(_G.InCombatLockdown) ~= "function" then return false end
+    local combatOK, inCombat = pcall(_G.InCombatLockdown)
+    if not combatOK or IsSecretValue(inCombat) or inCombat ~= false then return false end
+    local protectionOK, protected = pcall(tt.IsProtected, tt)
+    if not protectionOK or IsSecretValue(protected) or protected ~= false then return false end
+    local dataOK, data = pcall(tt.GetPrimaryTooltipData, tt)
+    return dataOK and not IsSecretValue(data) and type(data) == "table" and GetNPCIDFromGUID(data.guid) ~= nil
+end
+
+State.CanRefreshVisibleTooltipForModifier = function(tt, key, idsChanged)
     if not (YUI.IsRetail or YUI.IsForever) then
         return true
     end
@@ -2243,10 +2418,12 @@ State.CanRefreshVisibleTooltipForModifier = function(tt, key)
     local ok, isUnit = pcall(tt.IsTooltipType, tt, types.Unit)
     if not ok or IsSecretValue(isUnit) or type(isUnit) ~= "boolean" then return false end
     local db = GetDB()
+    local idModifierChanged = db.tooltipIDEnabled == true and db.displayMode == MODE_MODIFIER
+        and State.IsModifierEventKey(db.modifierKey, key)
     if isUnit == false then
-        return db.tooltipIDEnabled == true and db.displayMode == MODE_MODIFIER
-            and State.IsModifierEventKey(db.modifierKey, key)
+        return idsChanged or idModifierChanged
     end
+    if (idsChanged == "all" or idModifierChanged) and State.CanRefreshNPCIDTooltip(tt) then return true end
     local playerTooltip = YUI._MouseEnhancementPlayerTooltip
     return YUI.IsRetail == true and db.playerTooltipMythicPlusEnabled ~= false
         and State.IsModifierEventKey(db.playerTooltipModifier, key)
@@ -2254,12 +2431,12 @@ State.CanRefreshVisibleTooltipForModifier = function(tt, key)
         and playerTooltip.CanRefresh(tt) == true
 end
 
-local function RefreshVisibleTooltipForModifier(key)
+local function RefreshVisibleTooltipForModifier(key, idsChanged)
     local tt = _G.GameTooltip
-    if not (tt and tt.IsShown and tt:IsShown()) then
-        return
-    end
-    if type(tt.RefreshData) == "function" and State.CanRefreshVisibleTooltipForModifier(tt, key) then
+    if not CanMutateTooltip(tt) or type(tt.IsShown) ~= "function" then return end
+    local ok, shown = pcall(tt.IsShown, tt)
+    if not ok or IsSecretValue(shown) or shown ~= true then return end
+    if type(tt.RefreshData) == "function" and State.CanRefreshVisibleTooltipForModifier(tt, key, idsChanged) then
         pcall(tt.RefreshData, tt)
     end
 end
@@ -2294,7 +2471,7 @@ State.ShouldEnableNativeAuraIDs = function()
     end
 
     local db = GetDB()
-    return db.tooltipIDEnabled == true and db.displayMode == MODE_ALWAYS
+    return db.tooltipIDEnabled == true and db.tooltipSpellIDEnabled == true and db.displayMode == MODE_ALWAYS
 end
 
 State.ReleaseNativeAuraIDCVar = function()
@@ -2312,7 +2489,8 @@ State.ReleaseNativeAuraIDCVar = function()
         return
     end
 
-    if State.IsNativeAuraIDCVarEnabled(current) and State.nativeAuraIDCVarPrevious ~= nil then
+    if State.IsNativeAuraIDCVarEnabled(current) and State.nativeAuraIDCVarPrevious ~= nil
+        and not (State.GetNativeAuraIDProvider() and State.IsProviderIDActive(_G.EllesmereUIDB)) then
         if not System.SetCVarIfExists(State.nativeAuraIDCVarName, State.nativeAuraIDCVarPrevious) then
             return
         end
@@ -2326,6 +2504,13 @@ State.SyncNativeAuraIDCVar = function()
     if not State.ShouldEnableNativeAuraIDs() then
         State.ReleaseNativeAuraIDCVar()
         return
+    end
+
+    -- Reconcile after the provider's own settings or modifier updates.
+    local provider = State.GetNativeAuraIDProvider()
+    if provider and State.nativeAuraIDHookedProvider ~= provider
+        and HookMethodSafe(provider, "SyncAuraSpellIDCVar", State.SyncNativeAuraIDCVar) then
+        State.nativeAuraIDHookedProvider = provider
     end
 
     local System = YUI.API and YUI.API.System
@@ -2404,7 +2589,10 @@ local function InstallHooks()
     }
 
     for _, tt in ipairs(tooltips) do
-        HookScriptSafe(tt, "OnTooltipSetItem", OnTooltipSetItem)
+        if YUI.IsForever == true or YUI.IsRetail == true then
+            HookMethodSafe(tt, "ProcessInfo", State.FinalizeProviderIDLine)
+        end
+        HookScriptSafe(tt, "OnTooltipSetItem", State.OnTooltipSetItem)
         HookScriptSafe(tt, "OnTooltipSetSpell", State.OnTooltipSetSpell)
         if not unitPostCallInstalled then
             HookScriptSafe(tt, "OnTooltipSetUnit", OnTooltipSetUnit)
@@ -2534,6 +2722,8 @@ function State.ConfigureTooltips(db, enabled)
     if tooltipFade then tooltipFade.Configure(db, enabled) end
     local itemTooltip = YUI._MouseEnhancementItemTooltip
     if itemTooltip then itemTooltip.Configure(db, enabled) end
+    local unitTooltip = YUI._MouseEnhancementUnitTooltip
+    if unitTooltip then unitTooltip.Configure(db, enabled) end
 end
 
 local function RefreshFeatureSettings(feature)
@@ -2545,6 +2735,36 @@ local function RefreshFeatureSettings(feature)
     if feature and feature.RefreshCurrentModule then
         feature:RefreshCurrentModule()
     end
+end
+
+function State.UnitTooltipOption(db, feature, key, label, help)
+    return {
+        type = "checkbox",
+        label = label,
+        tooltip = help,
+        labelPosition = "left",
+        hidden = function() return YUI.IsForever ~= true end,
+        get = function() return db[key] == true end,
+        set = function(value)
+            db[key] = value == true
+            RefreshFeatureSettings(feature)
+        end,
+    }
+end
+
+function State.TooltipIDOption(db, key, label, help)
+    return {
+        type = "checkbox",
+        label = label,
+        tooltip = help,
+        labelPosition = "left",
+        get = function() return db[key] == true end,
+        set = function(value)
+            db[key] = value == true
+            if key == "tooltipSpellIDEnabled" then State.SyncNativeAuraIDCVar() end
+            RefreshVisibleTooltipForModifier(nil, true)
+        end,
+    }
 end
 
 local function GetOptions(feature)
@@ -2559,18 +2779,19 @@ local function GetOptions(feature)
             width = SECTION_WIDTH,
             collapsible = true,
             collapseKey = "mouseenhancement.player_tooltip",
+            expandTooltip = T("settings.tooltip_section_expand", "Expand"),
+            collapseTooltip = T("settings.tooltip_section_collapse", "Collapse"),
             collapsed = false,
         },
         {
             type = "custom",
-            width = SECTION_WIDTH,
             render = function(parent, x, y, width)
                 local Settings = YUI.Settings
                 if not (Settings and Settings.RenderAlignedFields) then return SECTION_WIDTH, 1 end
                 local _, gridWidth, gridHeight = Settings:RenderAlignedFields(parent, {
                     x = x, y = y, width = math.min(width or SECTION_WIDTH, SECTION_WIDTH),
-                    columns = 2, columnGap = 56, labelWidth = 112, labelGap = 10,
-                    bodyWidth = 160, valueWidth = 0, valueGap = 0, rowHeight = 32, rowGap = 10,
+                    labelPosition = "top", columns = 2, columnGap = 56, minColumnWidth = 200,
+                    rowHeight = 32, rowGap = 10,
                     fields = {
                         {
                             type = "checkbox",
@@ -2624,15 +2845,14 @@ local function GetOptions(feature)
         },
         {
             type = "custom",
-            width = SECTION_WIDTH,
             hidden = function() return db.tooltipCursorEnabled ~= true end,
             render = function(parent, x, y, width)
                 local Settings = YUI.Settings
                 if not (Settings and Settings.RenderAlignedFields) then return SECTION_WIDTH, 1 end
                 local _, gridWidth, gridHeight = Settings:RenderAlignedFields(parent, {
                     x = x, y = y, width = math.min(width or SECTION_WIDTH, SECTION_WIDTH),
-                    columns = 2, columnGap = 56, labelWidth = 112, labelGap = 10,
-                    bodyWidth = 160, valueWidth = 48, valueGap = 8, rowHeight = 32, rowGap = 10,
+                    labelPosition = "top", columns = 2, columnGap = 56, minColumnWidth = 200,
+                    valueWidth = 48, valueGap = 8, rowHeight = 32, rowGap = 10,
                     fields = {
                         {
                             type = "slider",
@@ -2665,7 +2885,6 @@ local function GetOptions(feature)
         },
         {
             type = "custom",
-            width = SECTION_WIDTH,
             render = function(parent, x, y, width)
                 local Settings = YUI.Settings
                 if not (Settings and Settings.RenderAlignedFields) then
@@ -2676,13 +2895,10 @@ local function GetOptions(feature)
                     x = x,
                     y = y,
                     width = math.min(width or SECTION_WIDTH, SECTION_WIDTH),
+                    labelPosition = "top",
                     columns = 2,
                     columnGap = 56,
-                    labelWidth = 112,
-                    labelGap = 10,
-                    bodyWidth = 160,
-                    valueWidth = 0,
-                    valueGap = 0,
+                    minColumnWidth = 200,
                     rowHeight = 32,
                     rowGap = 10,
                     fields = {
@@ -2709,6 +2925,12 @@ local function GetOptions(feature)
                                 RefreshFeatureSettings(feature)
                             end,
                         },
+                        State.UnitTooltipOption(db, feature, "tooltipPlayerSpec", T("settings.tooltip_player_spec", "显示天赋专精")),
+                        State.UnitTooltipOption(db, feature, "tooltipPlayerItemLevel", T("settings.tooltip_player_item_level", "显示角色装等")),
+                        State.UnitTooltipOption(db, feature, "tooltipUnitTarget", T("settings.tooltip_unit_target", "显示目标名称"),
+                            T("settings.tooltip_unit_target_help")),
+                        State.UnitTooltipOption(db, feature, "tooltipUnitTargetHealth", T("settings.tooltip_unit_target_health", "显示目标血量")),
+                        State.UnitTooltipOption(db, feature, "tooltipCompactPlayer", T("settings.tooltip_compact_player", "紧凑玩家资料")),
                         {
                             type = "checkbox",
                             label = T("settings.player_mythic_plus", "大秘境信息"),
@@ -2759,16 +2981,17 @@ local function GetOptions(feature)
         },
         {
             type = "divider",
-            label = T("settings.section.tooltip_id", "鼠标提示添加ID"),
+            label = T("settings.section.tooltip_id_advanced", "鼠标提示ID高级设置"),
             alignLeft = true,
             width = SECTION_WIDTH,
             collapsible = true,
             collapseKey = "mouseenhancement.tooltip_id",
+            expandTooltip = T("settings.tooltip_section_expand", "Expand"),
+            collapseTooltip = T("settings.tooltip_section_collapse", "Collapse"),
             collapsed = false,
         },
         {
             type = "custom",
-            width = SECTION_WIDTH,
             render = function(parent, x, y, width)
                 local Settings = YUI.Settings
                 if not (Settings and Settings.RenderAlignedFields) then
@@ -2779,37 +3002,40 @@ local function GetOptions(feature)
                     x = x,
                     y = y,
                     width = math.min(width or SECTION_WIDTH, SECTION_WIDTH),
+                    labelPosition = "top",
                     columns = 2,
                     columnGap = 56,
-                    labelWidth = 112,
-                    labelGap = 10,
-                    bodyWidth = 160,
-                    valueWidth = 0,
-                    valueGap = 0,
+                    minColumnWidth = 200,
                     rowHeight = 32,
                     rowGap = 10,
                     fields = {
                         {
                             type = "checkbox",
-                            label = T("settings.enable", "启用"),
+                            label = T("settings.enable_tooltip_ids", "启用提示ID"),
+                            tooltip = T("settings.tooltip_id_master_help"),
                             labelPosition = "left",
                             get = function() return db.tooltipIDEnabled == true end,
                             set = function(value)
                                 db.tooltipIDEnabled = value == true
-                                RefreshVisibleTooltipForModifier()
                                 RefreshFeatureSettings(feature)
+                                RefreshVisibleTooltipForModifier(nil, "all")
                             end,
                         },
                         {
                             type = "checkbox",
                             label = T("settings.item_spell_id", "显示物品法术ID"),
+                            tooltip = T("settings.item_spell_id_help"),
                             labelPosition = "left",
                             get = function() return db.itemSpellIDEnabled == true end,
                             set = function(value)
                                 db.itemSpellIDEnabled = value == true
-                                RefreshVisibleTooltipForModifier()
+                                RefreshVisibleTooltipForModifier(nil, true)
                             end,
                         },
+                        State.TooltipIDOption(db, "tooltipItemIDEnabled", T("settings.show_item_id", "显示物品ID"),
+                            T("settings.tooltip_id_switch_help")),
+                        State.TooltipIDOption(db, "tooltipSpellIDEnabled", T("settings.show_spell_id", "显示法术ID"),
+                            T("settings.tooltip_id_switch_help")),
                     },
                 })
 
@@ -2818,7 +3044,6 @@ local function GetOptions(feature)
         },
         {
             type = "custom",
-            width = SECTION_WIDTH,
             hidden = function()
                 return db.tooltipIDEnabled ~= true
             end,
@@ -2832,13 +3057,10 @@ local function GetOptions(feature)
                     x = x,
                     y = y,
                     width = math.min(width or SECTION_WIDTH, SECTION_WIDTH),
+                    labelPosition = "top",
                     columns = 2,
                     columnGap = 56,
-                    labelWidth = 112,
-                    labelGap = 10,
-                    bodyWidth = 160,
-                    valueWidth = 0,
-                    valueGap = 0,
+                    minColumnWidth = 200,
                     rowHeight = 32,
                     rowGap = 10,
                     fields = {
@@ -2854,6 +3076,7 @@ local function GetOptions(feature)
                             set = function(value)
                                 db.displayMode = (value == MODE_MODIFIER) and MODE_MODIFIER or MODE_ALWAYS
                                 RefreshFeatureSettings(feature)
+                                RefreshVisibleTooltipForModifier(nil, "all")
                             end,
                         },
                         {
@@ -2869,6 +3092,7 @@ local function GetOptions(feature)
                                 else
                                     db.modifierKey = MOD_SHIFT
                                 end
+                                RefreshVisibleTooltipForModifier(nil, "all")
                             end,
                         },
                     },
@@ -3260,6 +3484,7 @@ Components:RegisterFeature(FEATURE_KEY, {
             tooltipCursor = tooltipCursor and tooltipCursor.GetDiagnostics() or nil,
             tooltipFade = tooltipFade and tooltipFade.GetDiagnostics() or nil,
             itemTooltip = YUI._MouseEnhancementItemTooltip and YUI._MouseEnhancementItemTooltip.GetDiagnostics() or nil,
+            unitTooltip = YUI._MouseEnhancementUnitTooltip and YUI._MouseEnhancementUnitTooltip.GetDiagnostics() or nil,
         }
     end,
 })

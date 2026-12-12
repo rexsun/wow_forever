@@ -197,20 +197,18 @@ function Module:CreateBarItem(parent)
         
         local white = "|cffffffff"
         local gold = "|cffFFD100"
-        local openNative = T("meetingstone.action.open_group_finder", "打开队伍查找器")
-        if YUI.IsForever then
-            openNative = T("meetingstone.action.open_blizzard_group_finder", "打开寻找组队（%s暴雪%s）", "|cff00AEFF", "|r" .. gold)
-        end
+        local openNative = T("meetingstone.action.open_group_finder", "打开游戏组队")
         local openAction
-        if GetYUIGroupFinder() then
-            openAction = T("meetingstone.action.open_yui_group_finder", "打开寻求组队+（%s）", (YUI.F.BrandText or "YUI") .. gold)
+        local finder = GetYUIGroupFinder()
+        if finder then
+            openAction = T("meetingstone.action.open_yui_group_finder", "打开%s", finder.title or GetModuleName())
         elseif YBar and YBar.GetMeetingHornLabels then
             local _, action = YBar:GetMeetingHornLabels()
             openAction = action
         end
 
         local clickAction = T("meetingstone.tooltip.click_action", "%s: %s")
-        openAction = openAction or T("meetingstone.action.open_meeting_stone", "打开集合石")
+        openAction = openAction or openNative
         GameTooltip:AddLine(format(clickAction, white .. LC["common.left_click"], "|r" .. gold .. openAction .. "|r"))
         GameTooltip:AddLine(format(clickAction, white .. LC["common.right_click"], "|r" .. gold .. openNative .. "|r"))
         if YUI.IsRetail and Module.db and Module.db.showKeystone and IsInGroup() then

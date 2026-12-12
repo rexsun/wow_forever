@@ -535,7 +535,7 @@ YUI.Locale:Register("Core", "frFR", {
     ["settings.general.feature.trade_enhancement.text"] = "Enregistrez automatiquement les métiers, gérez les sacs, vendez des pourriels, marquez les articles connus du fournisseur, élargissez les cadres de marchand pris en charge, achetez des articles par lots et remplissez les confirmations DELETE.",
     ["settings.general.feature.trade_enhancement.section.general"] = " Caractéristiques de base",
     ["settings.general.feature.trade_enhancement.trade_whisper.label"] = "Le whisper commercial",
-    ["settings.general.feature.trade_enhancement.trade_whisper.tooltip"] = " Whisper l'autre joueur avec des détails d'échange lorsque vous dépensez de l'argent dans un échange.",
+    ["settings.general.feature.trade_enhancement.trade_whisper.tooltip"] = "Chuchote à l’autre joueur ce que vous avez donné et reçu après l’échange.",
     ["settings.general.feature.trade_enhancement.auto_bag.label"] = "Sacs à auto",
     ["settings.general.feature.trade_enhancement.auto_bag.tooltip"] = "Automatiquement ouvrir et fermer les sacs pendant le trading.",
     ["settings.general.feature.trade_enhancement.auto_delete.label"] = "Autocollez",

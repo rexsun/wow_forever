@@ -6,7 +6,7 @@ if not YUI then
 end
 
 local MinimapIcon = YUI.MinimapIcon or {}
-if MinimapIcon.RegisterLauncher then return end
+if MinimapIcon.supportsLauncherRightClick then return end
 local reuseRuntime = MinimapIcon.RefreshAll ~= nil
 YUI.MinimapIcon = MinimapIcon
 
@@ -345,6 +345,12 @@ local function ShowButtonTooltip(button)
     GameTooltip:ClearLines()
     GameTooltip:AddLine(launcher and launcher.title or GetProductTitle(GetProduct(button.productId)))
     GameTooltip:AddLine(launcher and launcher.clickHint or T("minimap_icon.tooltip.left_click", "Left-click to open settings."), 1, 1, 1)
+    if launcher and type(launcher.onRightClick) == "function" then
+        local hint = launcher.rightClickHint
+        if type(hint) == "string" and hint ~= "" then
+            GameTooltip:AddLine(hint, 1, 1, 1)
+        end
+    end
     GameTooltip:AddLine(T("minimap_icon.tooltip.drag", "Drag to move this button."), 0.75, 0.75, 0.75)
     GameTooltip:Show()
 end
@@ -378,12 +384,16 @@ local function OnButtonClick(button, mouseButton)
         return
     end
 
+    local launcher = MinimapIcon.launchers[button.productId]
     if mouseButton == "RightButton" then
-        MinimapIcon:ResetPosition(button.productId)
+        if launcher and type(launcher.onRightClick) == "function" then
+            if launcher.isEnabled() then launcher.onRightClick() end
+        else
+            MinimapIcon:ResetPosition(button.productId)
+        end
         return
     end
 
-    local launcher = MinimapIcon.launchers[button.productId]
     if launcher then
         if mouseButton == "LeftButton" and launcher.isEnabled() then launcher.onClick() end
     else
@@ -698,8 +708,16 @@ local function OnReadyRefresh()
     end
 end
 
--- Embedded products can add launcher support to the minimap runtime that loaded first.
-if not reuseRuntime then
+-- Embedded products can add launcher capabilities while keeping the first runtime's state and hooks.
+if reuseRuntime then
+    for id, launcher in pairs(MinimapIcon.launchers) do
+        local button = MinimapIcon.buttons[id]
+        if button and type(launcher.onRightClick) == "function" then
+            button:SetScript("OnClick", OnButtonClick)
+            button:SetScript("OnEnter", ShowButtonTooltip)
+        end
+    end
+else
     EnsureMinimapGeometryHooks()
     MinimapIcon:RegisterExistingProducts()
 
@@ -717,3 +735,4 @@ if not reuseRuntime then
         end)
     end
 end
+MinimapIcon.supportsLauncherRightClick = true

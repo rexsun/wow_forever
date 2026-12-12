@@ -8,6 +8,8 @@ YUI.YMap.Markers = MapEnhancement
 local Data = MapEnhancement.Data or {}
 MapEnhancement.Data = Data
 
+local QUARTERMASTER_ICON = "Interface\\Icons\\INV_Misc_Gift_01"
+
 Data.categories = {
     travel = { order = 10, color = { 0.18, 0.82, 1.00 } },
     service = { order = 20, color = { 1.00, 0.82, 0.10 } },
@@ -96,6 +98,9 @@ Data.types = {
     ["travel.tram"] = { atlas = "Vehicle-SilvershardMines-MineCartBlue", labelKey = "travel.tram", category = "travel", icon = "Interface\\Icons\\Spell_Arcane_TeleportStormWind" },
 }
 if YUI.IsForever then
+    Data.types["collection.quartermaster.watchers"] = { labelKey = "collection.quartermaster.watchers", category = "collection", icon = QUARTERMASTER_ICON, iconShape = "circle" }
+    Data.types["collection.quartermaster.guardians_of_hyjal"] = { labelKey = "collection.quartermaster.guardians_of_hyjal", category = "collection", icon = QUARTERMASTER_ICON, iconShape = "circle" }
+    Data.types["collection.quartermaster.barkskin_burrow"] = { labelKey = "collection.quartermaster.barkskin_burrow", category = "collection", icon = QUARTERMASTER_ICON, iconShape = "circle" }
     Data.types["travel.dalaran"].tooltipKey = "travel.dalaran.description"
     Data.types["travel.crossing"] = { atlas = "Garr_LevelUpgradeArrow", labelKey = "travel.crossing",
         category = "travel", iconOnly = true, noCluster = true }
@@ -117,7 +122,7 @@ if YUI.IsRetail then
     Data.types["collection.heirlooms"] = { labelKey = "poi.recorded.2112.099", category = "collection", icon = "Interface\\Icons\\INV_Misc_Gift_01" }
     Data.types["collection.housing"] = { labelKey = "poi.recorded.628.101", category = "collection", icon = "Interface\\Icons\\INV_Misc_Gift_01" }
     Data.types["collection.pvp_vendors"] = { labelKey = "poi.recorded.627.109", category = "collection", icon = "Interface\\Icons\\INV_Misc_Gift_01" }
-    Data.types["collection.quartermaster"] = { labelKey = "poi.recorded.85.146", category = "collection", icon = "Interface\\Icons\\INV_Misc_Gift_01" }
+    Data.types["collection.quartermaster"] = { labelKey = "poi.recorded.85.146", category = "collection", icon = QUARTERMASTER_ICON }
     Data.types["collection.renown"] = { labelKey = "poi.recorded.2472.066", category = "collection", icon = "Interface\\Icons\\INV_Misc_Gift_01" }
     Data.types["collection.resource_market"] = { labelKey = "poi.recorded.2472.063", category = "collection", icon = "Interface\\Icons\\INV_Misc_Gift_01" }
     Data.types["collection.special_mounts"] = { labelKey = "poi.recorded.627.104", category = "collection", icon = "Interface\\Icons\\INV_Misc_Gift_01" }

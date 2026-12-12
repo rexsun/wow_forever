@@ -1,6 +1,52 @@
 -- Generated from Docs/Products/YUI_OrbitInfoBar/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("ybar", {
+-- YUI-Notes-Record: orbit-143|forever|e9da6d7e07bbbca259abcacbff53cc89c2273a9ee39f710c48a2fab828e704ac
+    {
+        version = "orbit-143",
+        date = "2026-12-12",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "优化：时钟 首领击杀进度单列显示，并用颜色区分完成状态。",
+                "优化：集合石 按钮提示会说明点击后打开哪个组队界面。",
+            },
+            enUS = {
+                "Improved: Clock Boss kill progress has its own column and is color-coded by completion status.",
+                "Improved: Group Finder The button tooltip shows which group finder opens on click.",
+            },
+        },
+    },
+-- YUI-Notes-Record: orbit-143|mainline|aec56dca07b23d2a29b6c831cc59ec4a7fb9878ddfe37caa3080f80fbcc53518
+    {
+        version = "orbit-143",
+        date = "2026-12-12",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "优化：时钟 首领击杀进度单列显示，并用颜色区分完成状态。",
+                "优化：集合石 按钮提示会说明点击后打开哪个组队界面。",
+            },
+            enUS = {
+                "Improved: Clock Boss kill progress has its own column and is color-coded by completion status.",
+                "Improved: Group Finder The button tooltip shows which group finder opens on click.",
+            },
+        },
+    },
+-- YUI-Notes-Record: orbit-142|forever|a60362eb739045975dffba71620032b9c4c4e45704d7658322dd0494a66a397a
+    {
+        version = "orbit-142",
+        date = "2026-12-10",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "「爆本统计」的小队播报新增 [YUI] 前缀。",
+            },
+            enUS = {
+                "Dungeon Lockout announcements in party chat now start with [YUI].",
+            },
+        },
+    },
 -- YUI-Notes-Record: orbit-141|forever|5e2b3ab1046a13203d550a73a2b4b10f8d0e3266547874c01730470bfe7c8a61
     {
         version = "orbit-141",
@@ -209,30 +255,11 @@ CL:Register("ybar", {
             },
         },
     },
--- YUI-Notes-Record: orbit-133|forever|f2c2ed61becb9f73aa4f712198b1ada2ba85914cda890775aba8ea158dd320ed
-    {
-        version = "orbit-133",
-        date = "2026-11-14",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "专业菜单新增营火制造、使用及可用的分解助手入口。",
-                "天赋提示支持优先读取无限副本手册的技能学习数据。",
-                "优化专业等级配色，未满级不再显示为错误色。",
-            },
-            enUS = {
-                "Added campfire crafting, campfire use, and an available Disenchant Assistant shortcut to the profession menu.",
-                "Talent tooltips now prioritize skill-training data from Dungeons Forever Handbook.",
-                "Improved profession-rank colors so ranks below the cap no longer use an error color.",
-            },
-        },
-    },
 -- YUI-Notes-Record: orbit-132|mainline|450c817310190f1ac30906f706bb6e03bb4d7545d2f4f03d287a478cb62833e1
--- YUI-Notes-Record: orbit-132|forever|d1ca0a96aea6e87c819ea3d127e2da3a01f7e5158dd50e3044ae833d8c7722a1
     {
         version = "orbit-132",
         date = "2026-11-13",
-        clients = { "Retail", "Forever" },
+        clients = { "Retail" },
         content = {
             zhCN = {
                 "适配新版 YUI 系列插件。",
@@ -273,20 +300,6 @@ CL:Register("ybar", {
                 "Fixed shard IDs repeatedly becoming unknown when moving between subzones.",
                 "Fixed hidden clocks not reappearing on hover.",
                 "Updated compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: orbit-129|mainline|f4846098c2d1843945b887d1930cfe5f921329e3997a6ff0884025f89010b11a
-    {
-        version = "orbit-129",
-        date = "2026-11-09",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "自动修理新增等级限制，默认从 10 级开始，支持调整或关闭。",
-            },
-            enUS = {
-                "Added an automatic repair level limit, starting at level 10 by default, with options to adjust or disable it.",
             },
         },
     },

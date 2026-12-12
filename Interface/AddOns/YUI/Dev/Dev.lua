@@ -962,6 +962,7 @@ function Dev:SetEnabled(enabled, silent)
         if self.BagSortBenchmark then self.BagSortBenchmark:Cancel() end
         if self.EffectPreview then self.EffectPreview:Close() end
         if self.SkinPreview then self.SkinPreview:Close() end
+        if self.RoundedPreview then self.RoundedPreview:Close() end
         self:SetYABSpecialGroupPreview(false, true)
         self:HideButtons()
         if self.MonitorDev and type(self.MonitorDev.Close) == "function" then
@@ -1003,6 +1004,7 @@ function Dev:PrintHelp()
     Print("/yui dev effects [on|off|play|stop]")
     Print("/yui dev skins [on|off|capture|shadow on|shadow off]")
     Print("/yui dev skins56 [play|replay|all|off]")
+    Print("/yui dev rounded [on|off|reset|check]")
     Print("/yui dev tool")
     Print("/yui dev monitor")
     Print("/yui dev monitor log on|off|clear")
@@ -1025,6 +1027,7 @@ function Dev:HandleSlash(args)
     if self.HandleNoticePreview and self:HandleNoticePreview(args) then return true end
     if self.HandleEffectPreview and self:HandleEffectPreview(args) then return true end
     if self.HandleSkinPreview and self:HandleSkinPreview(args) then return true end
+    if self.HandleRoundedPreview and self:HandleRoundedPreview(args) then return true end
     if self.HandleBagSortSlash and self:HandleBagSortSlash(args) then return true end
     if args == "" or args == "help" then
         self:PrintHelp()

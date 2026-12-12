@@ -1,6 +1,56 @@
 -- Generated from Docs/Products/YUI_NovaToolbox/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("toolbox", {
+-- YUI-Notes-Record: nova-149|forever|45634015c66368bd026959ba7b93f172a02c9c3c02f9038108b30cbb515eb5ff
+    {
+        version = "nova-149",
+        date = "2026-12-12",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "新增：地图标记 在冬泉谷和海加尔标出三处声望军需官。",
+                "优化：交互光效 可标记鱼漂和锁箱，并淡化盖在角色身上的光效。",
+                "修改：集合石 「寻求组队+」更名为「信标 · 集合石」，切换分类后会按新分类搜索。",
+            },
+            enUS = {
+                "Added: Map Markers Three reputation quartermaster markers in Winterspring and Hyjal.",
+                "Improved: Interaction Glow Highlights fishing bobbers and lockboxes and can dim effects over your character.",
+                "Changed: Group Finder Group Finder+ is now Beacon and searches the selected category when you switch tabs.",
+            },
+        },
+    },
+-- YUI-Notes-Record: nova-149|mainline|23a20cb604cb801daf07378ee4bc896183386124ea8a878d157ea7b051a7a140
+    {
+        version = "nova-149",
+        date = "2026-12-12",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "优化：鼠标增强 物品和法术 ID 可分别开关，减少重复显示。",
+            },
+            enUS = {
+                "Improved: Mouse Enhancement Item and spell IDs have separate toggles and appear less often in duplicate.",
+            },
+        },
+    },
+-- YUI-Notes-Record: nova-148|forever|9b520c25ce788733c984fee9b6811240fe6c34b39e8f0ee6fd1945477a5a8ba9
+    {
+        version = "nova-148",
+        date = "2026-12-10",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "新增：交易记录，可以从聊天条信封右键、小地图按钮打开",
+                "新增：交互光效，测试版，默认关闭。在工具箱中打开",
+                "优化：寻求组队+支持隐藏多项活动队伍，修复过滤规则，团本也增加了筛选",
+            },
+            enUS = {
+                "New: Open Trade History by right-clicking the envelope on the chat bar or clicking the minimap button.",
+                "New: Interaction Glow (beta) is off by default. Enable it in the Toolbox.",
+                "Improved: Group Finder+ can hide multi-activity listings, fixes filter matching, and adds filters for raid groups.",
+            },
+        },
+    },
 -- YUI-Notes-Record: nova-147|forever|2242c629254b37f16bcdf900989c052197727a6e605ad1ebf2314385a6860d33
     {
         version = "nova-147",
@@ -330,41 +380,6 @@ CL:Register("toolbox", {
             enUS = {
                 "Improved Auction Helper's native borders and header button placement.",
                 "Prevented competing addon managers from automatically switching profiles at the same time.",
-                "Updated compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: nova-139|forever|202afea0dc7cecfe5945b8950d0d6248043a7ef3b659ed370f6dfb288144c798
-    {
-        version = "nova-139",
-        date = "2026-11-12",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "新增购物助手模块，支持搜索消耗品、装备强化、专业材料与日常补给。",
-                "优化插件助手与其他插件管理器的共存，避免重复自动切换方案。",
-                "适配新版 YUI 系列插件。",
-            },
-            enUS = {
-                "Added the Auction Helper module for searching consumables, gear enhancements, profession materials, and everyday supplies.",
-                "Prevented competing addon managers from automatically switching profiles at the same time.",
-                "Updated compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: nova-138|mainline|2f57382b4b5598efc0db528ec3b67d776e4029d91a5964603654525cff880353
--- YUI-Notes-Record: nova-138|forever|f1b01ea7c708a7c65b6f563489b0da4a89e83e54ba6fb10fa6486ecb4d95e59f
-    {
-        version = "nova-138",
-        date = "2026-11-11",
-        clients = { "Retail", "Forever" },
-        content = {
-            zhCN = {
-                "修复邮件助手收件记录核对异常，并保存历史记录中的职业配色。",
-                "适配新版 YUI 系列插件。",
-            },
-            enUS = {
-                "Fixed Mail Assistant receipt checks and preserved class colors in history.",
                 "Updated compatibility with newer YUI addons.",
             },
         },

@@ -412,7 +412,7 @@ function API.RouteQueueView(canOpen, open)
     return true
 end
 
-local function Search(category, activities)
+local function Search(category, activities, source)
     if not CanInteract() or Security.IsSecretValue(activities) then return false end
     local id = Integer(category)
     local selected = activities ~= nil and ReadIDs(activities) or nil
@@ -420,18 +420,29 @@ local function Search(category, activities)
     if not id or (activities ~= nil and not selected) or type(search) ~= "function" then return false end
     local retailFilters = YUI.IsRetail and Enum and Enum.LFGListFilter
     local filter = id == 2 and retailFilters and Integer(retailFilters.Recommended) or 0
+    -- Scope the diagnostic marker to this call, including synchronous callbacks.
+    local collector = YUI.IsForever and _G.YUI_ErrorCollector
+    local tracing = collector and collector.lfgSearchHooked
+    local previousSource
+    if tracing then
+        previousSource = collector.lfgSearchSource
+        collector.lfgSearchSource = source or "signal-manual"
+    end
     local ok, result = pcall(search, id, filter, 0, nil, nil, nil, selected)
+    if tracing then collector.lfgSearchSource = previousSource end
     return ok and Public(result, "boolean") ~= false
 end
 
-API.SearchFromClick = Search
+function API.SearchFromClick(category, activities)
+    return Search(category, activities)
+end
 
 function API.SearchFromActivityFilter(category, activities)
-    return YUI.IsForever and Search(category, activities) or false
+    return YUI.IsForever and Search(category, activities, "signal-automatic") or false
 end
 
 function API.SearchAfterPublish(category, activities)
-    return YUI.IsForever and Search(category, activities) or false
+    return YUI.IsForever and Search(category, activities, "signal-publish") or false
 end
 
 local function MatchesTarget(entry, expectedName)

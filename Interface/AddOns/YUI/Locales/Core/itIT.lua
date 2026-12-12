@@ -535,7 +535,7 @@ YUI.Locale:Register("Core", "itIT", {
     ["settings.general.feature.trade_enhancement.text"] = "Registrare automaticamente i mestieri, gestire le borse, vendere la spazzatura, contrassegnare gli articoli noti del fornitore, espandere le cornici del commerciante supportato, gli elementi del fornitore del lotto, e riempire le conferme DELETE.",
     ["settings.general.feature.trade_enhancement.section.general"] = "Caratteristiche di base",
     ["settings.general.feature.trade_enhancement.trade_whisper.label"] = "Scambio Whisper",
-    ["settings.general.feature.trade_enhancement.trade_whisper.tooltip"] = "Whisper l'altro giocatore con dettagli commerciali quando si spendono soldi in un mestiere.",
+    ["settings.general.feature.trade_enhancement.trade_whisper.tooltip"] = "Sussurra all’altro giocatore cosa hai dato e ricevuto dopo lo scambio.",
     ["settings.general.feature.trade_enhancement.auto_bag.label"] = "Auto Bags",
     ["settings.general.feature.trade_enhancement.auto_bag.tooltip"] = "Sacchetti aperti e chiudi automaticamente durante il trading. Baganator solo.",
     ["settings.general.feature.trade_enhancement.auto_delete.label"] = "Auto DELETE",

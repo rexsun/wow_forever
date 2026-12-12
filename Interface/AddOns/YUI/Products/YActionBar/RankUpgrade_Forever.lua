@@ -4,6 +4,9 @@ if not (YAB and YAB.Client and YAB.Client.rankUpgrade == true) then return end
 
 local Upgrade = { active = false, pending = false, passes = 0, replacements = 0 }
 YAB.RankUpgrade = Upgrade
+local LEARN_BATCH_DELAY = 0.15
+local TALENT_QUIET_PERIOD = 1
+local MAX_CONFIRMATION_ROWS = 5
 
 local function Enabled()
     local db = YAB:GetDB()
@@ -58,35 +61,45 @@ local function PrintReplacements(reports)
     YUI:Print(string.format(locale["rank_upgrade.success"], table.concat(details, locale["rank_upgrade.separator"])))
 end
 
-function Upgrade:RunPass()
+local function ReadFamilies()
     local entries, reason = YUI.API.Spell.ReadRankedPlayerSpellBook()
-    if not entries then return false, reason end
-    local families, bySpell = BuildFamilies(entries)
-    if not families then return false, bySpell end
-    local action = YUI.API.ActionBar
-    local slots, counts = action:ReadPlayerSpellSlots()
-    if not slots then return false, counts end
-    self.passes = self.passes + 1
+    if not entries then return nil, reason end
+    return BuildFamilies(entries)
+end
+
+local function CollectCandidates(families, bySpell, learnedFamilies)
+    local slots, counts = YUI.API.ActionBar:ReadPlayerSpellSlots()
+    if not slots then return nil, counts end
     -- Ascending slots break ties. Each family keeps only its highest placed rank.
     for _, record in ipairs(slots) do
         local entry = bySpell[record.spellID]
         local family = entry and entry.family
         if family and not family.invalid and family.highest and entry.lowRank
+            and (not learnedFamilies or learnedFamilies[family])
             and not counts[family.highest.spellID] then
             if not family.candidate or entry.rank > family.candidate.entry.rank then
-                family.candidate = { slot = record.slot, entry = entry }
+                family.candidate = { slot = record.slot, entry = entry, highest = family.highest }
             end
         end
     end
-    local reports = {}
+    local candidates = {}
     for _, family in ipairs(families) do
-        local candidate, highest = family.candidate, family.highest
-        if candidate and not counts[highest.spellID] then
+        if family.candidate then candidates[#candidates + 1] = family.candidate end
+    end
+    return candidates
+end
+
+function Upgrade:ApplyCandidates(candidates, approvedSlots)
+    self.passes = self.passes + 1
+    local action, reports = YUI.API.ActionBar, {}
+    for _, candidate in ipairs(candidates) do
+        local highest = candidate.highest
+        local approved = approvedSlots and approvedSlots[candidate.slot]
+        if not approvedSlots or (approved and approved.entry.spellID == candidate.entry.spellID
+            and approved.highest.spellID == highest.spellID) then
             if not Enabled() or YAB.Adapter:InCombat() or not action:IsCursorEmpty() then break end
             local ok = action:ReplaceSpellSlot(candidate.slot, candidate.entry.spellID, highest.spellID)
             if ok then
-                counts[highest.spellID] = 1
-                counts[candidate.entry.spellID] = counts[candidate.entry.spellID] - 1
                 self.replacements = self.replacements + 1
                 reports[#reports + 1] = { name = highest.name,
                     oldRank = candidate.entry.rank, newRank = highest.rank }
@@ -98,7 +111,82 @@ function Upgrade:RunPass()
         end
     end
     PrintReplacements(reports)
+end
+
+local function ReadTalentGroup()
+    local talent = YUI.API.Talent
+    return talent and talent.GetActiveTalentGroup and talent.GetActiveTalentGroup()
+end
+
+local function FindNewHigherRanks(bySpell, previous, learned)
+    local results
+    for spellID in pairs(learned) do
+        local entry = bySpell[spellID]
+        local family = entry and entry.family
+        if family and not family.invalid and family.highest == entry and not previous[spellID] then
+            for _, rank in ipairs(family.entries) do
+                if rank.lowRank and previous[rank.spellID] then
+                    results = results or {}
+                    results[family] = true
+                    break
+                end
+            end
+        end
+    end
+    return results
+end
+
+function Upgrade:RunPass(learned)
+    local families, bySpell = ReadFamilies()
+    if not families then return false, bySpell end
+
+    local previous = self.knownSpells
+    local learnedFamilies = previous and learned and FindNewHigherRanks(bySpell, previous, learned)
+    local candidates, reason
+    if learnedFamilies then
+        candidates, reason = CollectCandidates(families, bySpell, learnedFamilies)
+        if not candidates then return false, reason end
+    end
+
+    local knownSpells = {}
+    for spellID in pairs(bySpell) do knownSpells[spellID] = true end
+    self.knownSpells = knownSpells
+    self.talentGroup = ReadTalentGroup()
+    if candidates then self:ApplyCandidates(candidates) end
     return true
+end
+
+function Upgrade:PrepareConfirmation()
+    if not self.active or not Enabled() or YAB.Adapter:InCombat() then return end
+    local families, bySpell = ReadFamilies()
+    if not families then return end
+    local candidates = CollectCandidates(families, bySpell)
+    if not candidates or #candidates == 0 then return end
+    local approvedSlots, preview = {}, {}
+    for index, candidate in ipairs(candidates) do
+        approvedSlots[candidate.slot] = candidate
+        if index <= MAX_CONFIRMATION_ROWS then
+            preview[index] = {
+                name = candidate.highest.name,
+                oldRank = candidate.entry.rank,
+                newRank = candidate.highest.rank,
+            }
+        end
+    end
+    local generation = self.spellBookGeneration
+    local talentGroup = ReadTalentGroup()
+    local function Apply()
+        if not approvedSlots or generation ~= self.spellBookGeneration or not self.active or not Enabled()
+            or YAB.Adapter:InCombat() or not YUI.API.ActionBar:IsCursorEmpty()
+            or talentGroup ~= ReadTalentGroup() then return end
+        local approved = approvedSlots
+        approvedSlots = nil
+        local currentFamilies, currentBySpell = ReadFamilies()
+        if not currentFamilies then return end
+        local currentCandidates = CollectCandidates(currentFamilies, currentBySpell)
+        if currentCandidates then self:ApplyCandidates(currentCandidates, approved) end
+    end
+    return #candidates, Apply, preview
 end
 
 local function ClearWaitEvents()
@@ -111,12 +199,22 @@ end
 local function RunPending()
     Upgrade.timer = nil
     if not Upgrade.pending or not Enabled() then Upgrade:CancelPending(); return end
-    if YAB.Adapter:InCombat() then Upgrade.frame:RegisterEvent("PLAYER_REGEN_ENABLED"); return end
-    if not YUI.API.ActionBar:IsCursorEmpty() then Upgrade.frame:RegisterEvent("CURSOR_CHANGED"); return end
+    if Upgrade.knownSpells and Upgrade.talentGroup ~= ReadTalentGroup() then
+        Upgrade:ResetSpellBook(true, true)
+        return
+    end
+    if Upgrade.talentQuietUntil and GetTime() < Upgrade.talentQuietUntil then
+        Upgrade:Schedule()
+        return
+    end
+    if Upgrade:WaitForSafeActions() then return end
+    Upgrade.talentQuietUntil = nil
     ClearWaitEvents()
     Upgrade.pending = false
+    local learned = Upgrade.learnedSpells
+    Upgrade.learnedSpells = nil
     Upgrade.running = true
-    local runOK, ok, reason = pcall(Upgrade.RunPass, Upgrade)
+    local runOK, ok, reason = pcall(Upgrade.RunPass, Upgrade, learned)
     Upgrade.running = false
     if not runOK then
         Upgrade:CancelPending()
@@ -127,6 +225,7 @@ local function RunPending()
         Upgrade.attempts = (Upgrade.attempts or 0) + 1
         if Upgrade.attempts < 3 then
             Upgrade.pending = true
+            Upgrade.learnedSpells = learned
             Upgrade.frame:RegisterEvent("SPELL_TEXT_UPDATE")
             Upgrade.frame:RegisterEvent("SPELLS_CHANGED")
         end
@@ -136,23 +235,49 @@ local function RunPending()
     if Upgrade.pending and ok then Upgrade:Schedule() end
 end
 
-function Upgrade:Schedule()
-    if not self.pending or self.timer or self.running then return end
-    if YAB.Adapter:InCombat() then self.frame:RegisterEvent("PLAYER_REGEN_ENABLED"); return end
-    if not YUI.API.ActionBar:IsCursorEmpty() then self.frame:RegisterEvent("CURSOR_CHANGED"); return end
-    self.timer = C_Timer.NewTimer(0.15, RunPending)
+function Upgrade:WaitForSafeActions()
+    if not self.learnedSpells then return false end
+    if YAB.Adapter:InCombat() then self.frame:RegisterEvent("PLAYER_REGEN_ENABLED"); return true end
+    if not YUI.API.ActionBar:IsCursorEmpty() then self.frame:RegisterEvent("CURSOR_CHANGED"); return true end
+    return false
 end
 
-function Upgrade:Request()
-    if not self.active or not Enabled() then return end
+function Upgrade:Schedule()
+    if not self.pending or self.timer or self.running then return end
+    if self:WaitForSafeActions() then return end
+    local delay = self.talentQuietUntil and self.talentQuietUntil - GetTime() or LEARN_BATCH_DELAY
+    self.timer = C_Timer.NewTimer(delay > 0 and delay or LEARN_BATCH_DELAY, RunPending)
+end
+
+function Upgrade:OnLearnedSpell(spellID, isGuildPerk)
+    if not Enabled() or self.waitingForWorld or YUI.API.Security.SafeBoolean(isGuildPerk) ~= false then return end
+    spellID = YUI.API.Security.SafeNumber(spellID)
+    if not spellID or spellID <= 0 or spellID % 1 ~= 0 then return end
+    if self.talentQuietUntil then self.talentQuietUntil = GetTime() + TALENT_QUIET_PERIOD end
+    if self.knownSpells then
+        if self.talentGroup ~= ReadTalentGroup() then self:ResetSpellBook(true, true); return end
+        if self.knownSpells[spellID] then return end
+        self.learnedSpells = self.learnedSpells or {}
+        self.learnedSpells[spellID] = true
+    end
+    -- When the book has no baseline, absorb the burst into the first snapshot.
     self.pending = true
     self.attempts = 0
     self:Schedule()
 end
 
-local function OnEvent(_, event)
+local function OnEvent(_, event, spellID, _skillLineIndex, isGuildPerk)
     if event == "LEARNED_SPELL_IN_SKILL_LINE" then
-        Upgrade:Request()
+        Upgrade:OnLearnedSpell(spellID, isGuildPerk)
+    elseif event == "ACTIVE_TALENT_GROUP_CHANGED" then
+        -- Swapping talent groups can emit learned-spell events for ranks the character already owns.
+        Upgrade:ResetSpellBook(not Upgrade.waitingForWorld, true)
+    elseif event == "PLAYER_LEAVING_WORLD" then
+        Upgrade.waitingForWorld = true
+        Upgrade:ResetSpellBook(false)
+    elseif event == "PLAYER_ENTERING_WORLD" then
+        Upgrade.waitingForWorld = false
+        Upgrade:ResetSpellBook(true)
     elseif Upgrade.pending then
         Upgrade:Schedule()
     end
@@ -161,13 +286,28 @@ end
 function Upgrade:CancelPending()
     if self.timer then self.timer:Cancel(); self.timer = nil end
     self.pending = false
+    self.learnedSpells = nil
+    self.talentQuietUntil = nil
     self.attempts = 0
     ClearWaitEvents()
 end
 
-function Upgrade:Stop()
+function Upgrade:ResetSpellBook(refresh, talentChanged)
     self:CancelPending()
+    self.knownSpells = nil
+    self.talentGroup = nil
+    self.spellBookGeneration = (self.spellBookGeneration or 0) + 1
+    if refresh then
+        if talentChanged then self.talentQuietUntil = GetTime() + TALENT_QUIET_PERIOD end
+        self.pending = true
+        self:Schedule()
+    end
+end
+
+function Upgrade:Stop()
+    self:ResetSpellBook(false)
     self.active = false
+    self.waitingForWorld = false
     if self.frame then self.frame:UnregisterAllEvents(); self.frame:SetScript("OnEvent", nil) end
     if YAB.Visuals then YAB.Visuals:StopAllRankUpgrades() end
 end
@@ -178,8 +318,11 @@ function Upgrade:SyncEnabled()
     self.frame = self.frame or CreateFrame("Frame")
     self.frame:SetScript("OnEvent", OnEvent)
     self.frame:RegisterEvent("LEARNED_SPELL_IN_SKILL_LINE")
+    self.frame:RegisterEvent("ACTIVE_TALENT_GROUP_CHANGED")
+    self.frame:RegisterEvent("PLAYER_LEAVING_WORLD")
+    self.frame:RegisterEvent("PLAYER_ENTERING_WORLD")
     self.active = true
-    -- Startup/profile restoration installs listeners only; it never requests a pass.
+    self:ResetSpellBook(true)
 end
 
 function Upgrade:SetEnabled(value)
@@ -188,5 +331,4 @@ function Upgrade:SetEnabled(value)
     if enabled == wasEnabled then return end
     db.interaction.autoRankUpgrade = enabled
     self:SyncEnabled()
-    if enabled then self:Request() end
 end

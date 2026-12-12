@@ -1,0 +1,11 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+    <Include file="Locales\!load.xml"/>
+    <Script file="Model.lua"/>
+    <Script file="ClientOptions.lua"/>
+    <Script file="API_Forever.lua"/>
+    <Script file="PlayerMask.lua"/>
+    <Script file="Visual.lua"/>
+    <Script file="AnimationTrace.lua"/>
+    <Script file="Settings.lua"/>
+    <Script file="InteractionGlow.lua"/>
+</Ui>

@@ -2,7 +2,7 @@ local YUI = _G.YUI
 local YAB = YUI and YUI.YActionBar
 if not (YAB and YAB.Client and YAB.Client.questItems == true) then return end
 
--- Forever 1.60.1.70862. ItemSparse supplies profession requirements; the
+-- Forever 1.60.1.71309. ItemSparse supplies profession requirements; the
 -- runtime reads quantities, cooldowns and auras instead of simulating rewards.
 local Camp = { pool = {}, entries = setmetatable({}, { __mode = "k" }), observed = {},
     facilities = {}, effects = {}, passes = 0, auraDirty = true, inventoryDirty = true }
@@ -15,6 +15,7 @@ local NEAR, REST, REST_ALT, BENEFIT, FATIGUE = 1283391, 1229739, 1289723, 122974
 local FIRE_ICON, UNKNOWN_ICON = 135805, "Interface\\Icons\\INV_Misc_QuestionMark"
 local FACILITIES_ICON = "Interface\\Icons\\INV_Misc_Bag_08"
 local ARROWS = { up = { "▲", "▼" }, down = { "▼", "▲" }, left = { "◀", "▶" }, right = { "▶", "◀" } }
+local EMPTY = {}
 local CATALOG = {
     { id = 279967, skill = 356, rank = 20, spell = 1229745, effect = 1230098 },
     { id = 279968, skill = 129, rank = 20, spell = 1230117, effect = 1230124 },
@@ -28,10 +29,34 @@ local CATALOG = {
     { id = 279972, skill = 197, rank = 20, spell = 1229504, effect = 1229513, benefit = "effect.spirit", faction = "Horde" },
     { id = 279973, skill = 197, rank = 20, spell = 1229504, effect = 1229513, benefit = "effect.spirit", faction = "Alliance" },
     { id = 279950, skill = 202, rank = 20, spell = 1230656 },
+    { id = 279965, skill = 356, rank = 140, useSpell = 1307247, effect = 1230098 },
+    { id = 279966, skill = 356, rank = 300, useSpell = 1307246, effect = 1230098 },
+    { id = 279940, skill = 129, rank = 140, useSpell = 1307396, effect = 1230124 },
+    { id = 279951, skill = 129, rank = 300, useSpell = 1307265, effect = 1230124 },
+    { id = 279969, skill = 393, rank = 140, useSpell = 1307243, effect = 1229519 },
+    { id = 279938, skill = 393, rank = 300, useSpell = 1307397, effect = 1229519 },
+    { id = 279941, skill = 165, rank = 125, useSpell = 1307395, tent = true },
+    { id = 279945, skill = 165, rank = 300, useSpell = 1307391, tent = true },
+    { id = 279964, skill = 182, rank = 140, useSpell = 1307248, effect = 1229718 },
+    { id = 279947, skill = 182, rank = 300, useSpell = 1307387, effect = 1229718 },
+    { id = 279985, skill = 333, rank = 140, useSpell = 1307223 },
+    { id = 279987, skill = 333, rank = 300, useSpell = 1307176 },
+    { id = 279988, skill = 164, rank = 140, useSpell = 1307175, effect = 1230172 },
+    { id = 279955, skill = 164, rank = 300, useSpell = 1307261, effect = 1230172 },
+    { id = 279948, skill = 186, rank = 140, useSpell = 1307386, effect = 1230164 },
+    { id = 279952, skill = 186, rank = 300, useSpell = 1307264, effect = 1230164 },
+    { id = 279970, skill = 171, rank = 140, useSpell = 1307242, effect = 1230587 },
+    { id = 279990, skill = 171, rank = 300, useSpell = 1307172, effect = 1230587 },
+    { id = 279943, skill = 197, rank = 140, useSpell = 1307393, effect = 1229513, benefit = "effect.spirit" },
+    { id = 279959, skill = 197, rank = 300, useSpell = 1307255, effect = 1229513, benefit = "effect.spirit" },
+    { id = 279949, skill = 202, rank = 140, useSpell = 1307385 },
+    { id = 279989, skill = 202, rank = 300, useSpell = 1307174 },
+    { id = 279957, skill = 185, rank = 140, useSpell = 1307257 },
+    { id = 279982, skill = 185, rank = 300, useSpell = 1307226 },
 }
 Camp.catalog = CATALOG
-local INVENTORY_IDS = { [TOY] = true, [SLEEPING_BAG] = true }
-for _, row in ipairs(CATALOG) do INVENTORY_IDS[row.id] = true end
+local WORLD_ITEMS = { [TOY] = TOY_FACILITY }
+for _, row in ipairs(CATALOG) do WORLD_ITEMS[row.id] = row end
 local EFFECTS = { 1229513, 1229519, 1229718, 1230098, 1230124, 1230164, 1230172, 1230587, 1230653 }
 local EFFECT_KEYS = { [1229513] = "effect.intellect", [1229519] = "effect.critical",
     [1229718] = "effect.spirit", [1230098] = "effect.attributes", [1230124] = "effect.stamina",
@@ -70,6 +95,7 @@ end
 
 function Camp:SetExpanded(value)
     if InCombat() then self.pendingCollapse = true; return false end
+    local wasExpanded = self.expanded
     self.expanded = value == true and self.panel ~= nil
     if self.panel then self.panel:SetShown(self.expanded) end
     if self.dismissFrame then self.dismissFrame:SetShown(self.expanded) end
@@ -81,13 +107,18 @@ function Camp:SetExpanded(value)
         self.pendingPlacement = nil
         local owner, hovered = Items(), Items().hovered
         local entry = hovered and self.entries[hovered]
-        if hovered and (hovered == self.panel or entry and type(entry.key) == "number") then
+        if hovered and (hovered == self.panel or entry and entry.facility) then
             if hovered and GameTooltip:IsOwned(hovered) then GameTooltip:Hide() end
             owner.hovered = nil
             if owner.pending then owner:Request(true) end
         end
     end
     self:RefreshArrow()
+    if self.expanded ~= wasExpanded and self.active then
+        self:RefreshVisuals()
+        local owner = Items()
+        owner:ScheduleDeadline(GetTime(), owner.deadlineCache)
+    end
     return true
 end
 
@@ -110,7 +141,7 @@ local function ReadAura(id, now)
 end
 
 local function NativeCount(id)
-    return Item and Item.GetCount and Number(Item.GetCount(id, false, false, false, false)) or 0
+    return Item and Item.GetCount and Number(Item.GetCount(id, false, false, false, false))
 end
 local function Count(id) return Camp.counts and Camp.counts[id] or 0 end
 
@@ -120,6 +151,7 @@ local function ItemName(id)
 end
 
 local function SpellName(id)
+    if not id then return nil end
     local info = C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(id)
     local name = info and String(info.name)
     return name and name:find("%S") and name or nil
@@ -134,50 +166,47 @@ local function ExpectedBenefit(row)
         or string.format(Text("identified_facility"), name)
 end
 
+function Camp:IndexWorldSpell(row)
+    local spell = row.spell or row.useSpell
+    if not spell then return end
+    local name = SpellName(spell)
+    self.missingWorldSpells[row.id] = not name and row or nil
+    if name then self.worldNames[name] = row.id end
+end
+
+function Camp:IndexWorldItem(row)
+    local info = Item and Item.GetInfo and Item.GetInfo(row.id)
+    local name = info and String(info.name)
+    if name then self.worldNames[name] = row.id end
+    self:IndexWorldSpell(row)
+end
+
 function Camp:ReadInventory()
-    local ranks = {}
-    self.worldNames = {}
-    self.itemSpells = {}
-    self.counts = self.counts or {}
-    self.counts[SLEEPING_BAG] = NativeCount(SLEEPING_BAG)
-    for _, row in ipairs(CATALOG) do
-        self.counts[row.id] = NativeCount(row.id)
-        if Item and Item.GetSpell then
-            local _, spellID = Item.GetSpell(row.id)
-            self.itemSpells[row.id] = Number(spellID)
+    local counts, allowed, facilities = {}, {}, {}
+    if self:HasContext() then
+        local ranks = {}
+        if Profession and Profession.GetProfessions and Profession.GetProfessionInfo then
+            local indexes = { Profession.GetProfessions() }
+            for slot = 1, 7 do
+                local index = Number(indexes[slot])
+                if index then
+                    local skill, _, rank = Profession.GetProfessionInfo(index)
+                    skill, rank = Number(skill), Number(rank)
+                    if skill and rank then ranks[skill] = rank end
+                end
+            end
         end
-        local info = Item and Item.GetInfo and Item.GetInfo(row.id)
-        local name = info and String(info.name)
-        if name then self.worldNames[name] = row.id end
-        name = SpellName(row.spell)
-        if name then self.worldNames[name] = row.id end
-    end
-    if Item and Item.GetSpell then local _, spellID = Item.GetSpell(TOY); self.itemSpells[TOY] = Number(spellID) end
-    local toyInfo = Item and Item.GetInfo and Item.GetInfo(TOY)
-    if toyInfo and String(toyInfo.name) then self.worldNames[toyInfo.name] = TOY end
-    if Profession and Profession.GetProfessions and Profession.GetProfessionInfo then
-        local indexes = { Profession.GetProfessions() }
-        for slot = 1, 7 do
-            local index = Number(indexes[slot])
-            if index then
-                local skill, _, rank = Profession.GetProfessionInfo(index)
-                skill, rank = Number(skill), Number(rank)
-                if skill and rank then ranks[skill] = rank end
+        counts[SLEEPING_BAG] = NativeCount(SLEEPING_BAG) or 0
+        allowed[SLEEPING_BAG] = counts[SLEEPING_BAG] > 0
+        local faction = UnitFactionGroup and String(UnitFactionGroup("player"))
+        for _, row in ipairs(CATALOG) do
+            if (ranks[row.skill] or 0) >= row.rank and (not row.faction or row.faction == faction) then
+                facilities[#facilities + 1] = row
+                counts[row.id], allowed[row.id] = NativeCount(row.id) or 0, true
             end
         end
     end
-    local faction = UnitFactionGroup and String(UnitFactionGroup("player"))
-    self.facilities = {}
-    self.allowed = {}
-    self.allowed[SLEEPING_BAG] = Count(SLEEPING_BAG) > 0
-    for _, row in ipairs(CATALOG) do
-        -- Items acquired before learning the profession remain inspectable, but
-        -- an unavailable profession never creates a misleading usable action.
-        if (ranks[row.skill] or 0) >= row.rank and (not row.faction or row.faction == faction) then
-            self.facilities[#self.facilities + 1] = row
-            self.allowed[row.id] = true
-        end
-    end
+    self.counts, self.allowed, self.facilities = counts, allowed, facilities
     self.toyOwned = PlayerHasToy and Security.SafeBoolean(PlayerHasToy(TOY)) == true or false
     self.inventoryDirty = false
 end
@@ -206,7 +235,10 @@ function Camp:ReadAuras(now)
         self.pendingPlacement = nil
         self.holdUntil = now + 5
         wipe(self.observed)
-    elseif self.near or self.rest then self.holdUntil = nil end
+    elseif self.near or self.rest then
+        self.holdUntil = nil
+        if not wasContext then self.inventoryDirty = true end
+    end
     self.auraDirty = false
 end
 
@@ -223,8 +255,11 @@ function Camp:NextDeadline(now)
     end
     for _, aura in ipairs(self.effects) do nextAt = Earlier(nextAt, Future(aura.expires, now)) end
     for _, expires in pairs(self.observed) do nextAt = Earlier(nextAt, Future(expires, now)) end
-    for button, entry in pairs(self.entries) do
-        if self.visible and self.visible[button] then nextAt = Earlier(nextAt, Future(entry.cooldownEnd, now)) end
+    for button in pairs(self.visible or EMPTY) do
+        local entry = self.entries[button]
+        if not entry.facility or self.expanded then
+            nextAt = Earlier(nextAt, Future(entry.cooldownEnd, now))
+        end
     end
     return nextAt
 end
@@ -237,6 +272,11 @@ function Camp:Update(now)
     end
     if self.auraDirty or (self.nextAt and self.nextAt <= now) then self:ReadAuras(now) end
     if self.inventoryDirty then self:ReadInventory() end
+    if not self.worldNames and (self.near or self.rest) then
+        self.worldNames, self.missingWorldSpells = {}, {}
+        for _, row in ipairs(CATALOG) do self:IndexWorldItem(row) end
+        self:IndexWorldItem(TOY_FACILITY)
+    end
     if self.waitUntil and self.waitUntil <= now then self.waitUntil, self.waitReady = nil, true end
     for id, expires in pairs(self.observed) do if expires <= now then self.observed[id] = nil end end
     self:RefreshVisuals()
@@ -247,7 +287,7 @@ end
 function Camp:GetSignature()
     if not self.active or not self:HasContext() then return "" end
     local keys = { "sit", Count(SLEEPING_BAG) > 0 and "sleep" or "", self.toyOwned and "toy" or "", self.fatigue and "fatigue" or "" }
-    for _, row in ipairs(self.facilities) do keys[#keys + 1] = tostring(row.id) end
+    for _, row in ipairs(self.facilities) do keys[#keys + 1] = row.id end
     return table.concat(keys, ":")
 end
 
@@ -453,23 +493,34 @@ end
 local function Toggle()
     if not Camp.active or InCombat() or Items().editing or not Camp.panel then return end
     Camp:SetExpanded(not Camp.expanded)
-    Camp:RefreshVisuals()
     if Items().hovered and Camp.entries[Items().hovered] then Camp:Tooltip(Items().hovered) end
 end
 
 local function BeforePlace(button)
     local entry = Camp.entries[button]
     if not entry or not entry.id or InCombat() or not Camp.expanded then return end
-    Camp.pendingPlacement = { id = entry.id, count = Count(entry.id), spell = Camp.itemSpells[entry.id],
+    local pending = Camp.pendingPlacement
+    if pending and pending.cast and pending.id == entry.id and (pending.id == TOY or pending.count) then return end
+    local spell
+    if Item and Item.GetSpell then
+        local _, spellID = Item.GetSpell(entry.id)
+        spell = Number(spellID)
+    end
+    Camp.pendingPlacement = { id = entry.id, count = entry.id ~= TOY and NativeCount(entry.id) or nil,
+        spell = spell or entry.row and entry.row.useSpell,
         cooldownEnd = entry.cooldownEnd or 0 }
 end
 
-function Camp:ConfirmPlacement()
+function Camp:ConfirmPlacement(event)
     local pending = self.pendingPlacement
     if not (pending and pending.cast) then return end
-    local cooldownEnd = 0
-    for button, entry in pairs(self.entries) do if entry.id == pending.id then cooldownEnd = entry.cooldownEnd or 0; break end end
-    if Count(pending.id) < pending.count or (pending.id == TOY and cooldownEnd > math.max(GetTime(), pending.cooldownEnd)) then self:SetExpanded(false) end
+    if pending.id == TOY then
+        local entry = self.entries[self.pool.toy]
+        if entry and (entry.cooldownEnd or 0) > math.max(GetTime(), pending.cooldownEnd) then self:SetExpanded(false) end
+    elseif pending.count and (event == "BAG_UPDATE_DELAYED" or event == "UNIT_SPELLCAST_SUCCEEDED") then
+        local count = NativeCount(pending.id)
+        if count and count < pending.count then self:SetExpanded(false) end
+    end
 end
 
 function Camp:EnsureButton(record, key, id, row)
@@ -481,7 +532,8 @@ function Camp:EnsureButton(record, key, id, row)
         button:ClearAllPoints()
         YAB.SecureFactory:SetButtonMeta(button, { barId = "questItems", kind = "questItems" })
         self.pool[key] = button
-        self.entries[button] = { key = key, id = id, row = row, visual = { hasAction = true, hotkeyText = "", nameText = "" } }
+        self.entries[button] = { key = key, id = id, row = row, facility = row ~= nil,
+            visual = { hasAction = true, hotkeyText = "", nameText = "" } }
         local host = YUI.GUI2:CreateFrame(button, { width = 1, height = 1, mouse = false })
         host:SetAllPoints(button)
         self.entries[button].textHost = host
@@ -547,21 +599,23 @@ function Camp:RefreshVisuals()
     local owner, now = Items(), GetTime()
     if not self.active or not owner then return end
     local editing = owner.editing == true
-    for button, entry in pairs(self.entries) do
-      if self.visible and self.visible[button] then
+    local combat = InCombat()
+    for button in pairs(self.visible or EMPTY) do
+      local entry = self.entries[button]
+      if not entry.facility or self.expanded then
         local state = entry.visual
         local aura
         state.cooldownIsStatus = false
         state.campPresentation = nil
         state.texture, state.countText, state.checked = FIRE_ICON, "", false
-        state.usable = not InCombat() and (self.near ~= nil or self.rest ~= nil)
+        state.usable = not combat and (self.near ~= nil or self.rest ~= nil)
         Cooldown(state, 0, 0, false)
         if entry.key == "sit" then
             local waiting = self.waitStartedAt ~= nil and not self.rest
             aura = self.rest
             if not aura and not waiting then aura = self.benefit or self.effects[1] end
             state.texture = aura and aura.icon or FIRE_ICON
-            state.usable = aura ~= nil or (not InCombat() and self.near ~= nil)
+            state.usable = aura ~= nil or (not combat and self.near ~= nil)
             local count = self:ObservedCount()
             local badge = (editing or aura) and ""
                 or waiting and (self.waitReady and "" or "…") or count > 0 and (entry.compact and tostring(count)
@@ -591,7 +645,7 @@ function Camp:RefreshVisuals()
             end
         elseif entry.key == "toggle" then
             state.texture, state.checked = FACILITIES_ICON, self.expanded == true
-            state.usable = not InCombat()
+            state.usable = not combat
         elseif entry.id then
             local texture = Item and Item.GetIcon and Item.GetIcon(entry.id)
             state.texture = Number(texture) or String(texture) or UNKNOWN_ICON
@@ -610,7 +664,7 @@ function Camp:RefreshVisuals()
         end
         if aura and aura.duration > 0 and aura.expires > now then Cooldown(state, aura.expires - aura.duration, aura.duration, true) end
         state.cooldownIsStatus = (entry.key == "sit" or entry.key == "fatigue") and aura ~= nil
-        if not InCombat() then self:Actions(button, editing) end
+        if not combat then self:Actions(button, editing) end
         if editing then Cooldown(state, 0, 0, false); state.usable, state.countText = true, "" end
         if entry.label then
             local key = entry.key == "sit" and (self.rest and "rest_short"
@@ -657,7 +711,8 @@ function Camp:Apply(record, editing)
         if self.fatigue or editing then keys[#keys + 1] = "fatigue" end
         if #self.facilities > 0 or editing then keys[#keys + 1] = "toggle" end
         for _, key in ipairs(keys) do
-            local button = self:EnsureButton(record, key, key == "toy" and TOY or key == "sleep" and SLEEPING_BAG or nil)
+            local id = key == "toy" and TOY or key == "sleep" and SLEEPING_BAG or nil
+            local button = self:EnsureButton(record, key, id)
             if button then
                 button:SetParent(record.holder)
                 shown[button] = true
@@ -675,7 +730,7 @@ function Camp:Apply(record, editing)
                 self.panel:SetScript("OnLeave", Leave)
                 self.dismissFrame = YUI.GUI2:CreateFrame(UIParent, { width = 1, height = 1, mouse = false, hidden = true })
                 self.dismissFrame:SetScript("OnHide", function() if Camp.expanded then Camp:SetExpanded(false) end end)
-                YUI.GUI2:EnableEscapeClose(self.dismissFrame, function() Camp:SetExpanded(false); Camp:RefreshVisuals() end)
+                YUI.GUI2:EnableEscapeClose(self.dismissFrame, function() Camp:SetExpanded(false) end)
             end
             self.panel:SetParent(record.holder)
             self.panel:SetFrameLevel(record.holder:GetFrameLevel() + 5)
@@ -699,6 +754,13 @@ function Camp:Apply(record, editing)
     end
     self.visible = shown
     self:SetExpanded(self.expanded == true)
+end
+
+local function MinimumPanelRoom(count, gap, unit, crossUnit, crossSpan)
+    local crossCapacity = math.max(1, math.floor((crossSpan - 8 + gap) / (crossUnit + gap)))
+    local needed = math.ceil(count / crossCapacity)
+    if needed > 6 then return math.huge end
+    return needed * (unit + gap) - gap
 end
 
 function Camp:Layout(record)
@@ -727,7 +789,19 @@ function Camp:Layout(record)
     if not room[direction] then direction = "up" end
     local vertical = direction == "up" or direction == "down"
     local unit = vertical and height or width
-    if room[direction] < unit and room[opposite[direction]] > room[direction] then direction = opposite[direction] end
+    local crossUnit = vertical and width or height
+    local neededRoom = MinimumPanelRoom(#buttons, gap, unit, crossUnit, vertical and screenWidth or screenHeight)
+    if room[direction] < neededRoom then
+        if room[opposite[direction]] > room[direction] then direction = opposite[direction] end
+        if room[direction] < neededRoom then
+            local alternate
+            if vertical then alternate = room.left > room.right and "left" or "right"
+            else alternate = room.up >= room.down and "up" or "down" end
+            if room[alternate] >= MinimumPanelRoom(#buttons, gap, crossUnit, unit, vertical and screenHeight or screenWidth) then
+                direction, vertical, unit = alternate, not vertical, crossUnit
+            end
+        end
+    end
     local primary = math.max(1, math.min(#buttons, 6, math.floor((room[direction] + gap) / (unit + gap))))
     local secondary = math.ceil(#buttons / primary)
     local columns, rows = vertical and secondary or primary, vertical and primary or secondary
@@ -754,7 +828,6 @@ function Camp:Layout(record)
             width = width, height = height, zoom = snapshot.iconZoom, snapshot = snapshot })
         YAB.Visuals:PrepareCampText(button, self.entries[button].textHost)
     end
-    self:RefreshVisuals()
 end
 
 -- This is observation of a native world tooltip, never a scan of all camp
@@ -823,17 +896,26 @@ local function OnEvent(_, event, unit, update, spellID)
     if event == "GLOBAL_MOUSE_DOWN" then
         if Camp.expanded and not Camp.panel:IsMouseOver() and not Camp.pool.toggle:IsMouseOver()
             and not (Camp.pendingPlacement and SpellIsTargeting and Security.SafeBoolean(SpellIsTargeting()) == true) then
-            Camp:SetExpanded(false); Camp:RefreshVisuals()
+            Camp:SetExpanded(false)
         end
         return
     end
     if event:find("UNIT_SPELLCAST_", 1, true) then
         local pending = Camp.pendingPlacement
         if unit ~= "player" or not pending or not pending.spell or pending.spell ~= Number(spellID) then return end
+        if pending.cast then return end
         if event ~= "UNIT_SPELLCAST_SUCCEEDED" then Camp.pendingPlacement = nil; return end
         pending.cast = true
     end
-    if event == "GET_ITEM_INFO_RECEIVED" and not INVENTORY_IDS[Number(unit) or 0] then return end
+    if event == "GET_ITEM_INFO_RECEIVED" then
+        local id = Number(unit) or 0
+        local row = WORLD_ITEMS[id]
+        if not row and id ~= SLEEPING_BAG then return end
+        if row and Camp.worldNames and Security.SafeBoolean(update) == true then Camp:IndexWorldItem(row) end
+    end
+    if event == "SPELLS_CHANGED" and Camp.missingWorldSpells then
+        for _, row in pairs(Camp.missingWorldSpells) do Camp:IndexWorldSpell(row) end
+    end
     if event == "UNIT_AURA" and unit ~= "player" then return end
     if event == "UNIT_AURA" and not RelevantUpdate(update) then return end
     if event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
@@ -847,10 +929,10 @@ local function OnEvent(_, event, unit, update, spellID)
     if event == "UNIT_AURA" or event == "PLAYER_REGEN_ENABLED"
         or event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then Camp.auraDirty = true end
     if event == "SKILL_LINES_CHANGED" or event == "SPELLS_CHANGED" or event == "NEW_TOY_ADDED"
-        or event == "BAG_UPDATE_DELAYED" or event == "PLAYER_ENTERING_WORLD" or event == "GET_ITEM_INFO_RECEIVED" then Camp.inventoryDirty = true end
+        or event == "BAG_UPDATE_DELAYED" or event == "PLAYER_ENTERING_WORLD" then Camp.inventoryDirty = true end
     -- Visible state is independent of hover/combat structure deferral.
     Camp:Update(GetTime())
-    Camp:ConfirmPlacement()
+    Camp:ConfirmPlacement(event)
     Items():Request(true)
 end
 
@@ -881,6 +963,7 @@ function Camp:Stop()
     end
     self.active, self.expanded = false, false
     self.visible = nil
+    self.worldNames, self.missingWorldSpells = nil, nil
     if self.frame then self.frame:UnregisterAllEvents(); self.frame:SetScript("OnEvent", nil) end
     wipe(self.observed)
     self.near, self.rest, self.benefit, self.fatigue = nil, nil, nil, nil

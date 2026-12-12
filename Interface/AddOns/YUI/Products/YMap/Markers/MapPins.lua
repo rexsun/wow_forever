@@ -397,7 +397,7 @@ function PinMixin:UpdateIcons()
             texture:SetRotation(0)
             slot.markerIconRotated = nil
         end
-        local rounded = member.category == "profession" and not member.atlas
+        local rounded = not member.atlas and (member.category == "profession" or member.iconShape == "circle")
         slot:SetIconAppearance({size=size,shape=rounded and "circle" or "square",border="none",zoom=rounded and 0.08 or 0})
         YUI.GUI:SetIconCircleBackdrop(slot, size, rounded)
         slot:SetSize(size,size)

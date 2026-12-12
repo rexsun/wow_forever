@@ -535,7 +535,7 @@ YUI.Locale:Register("Core", "koKR", {
     ["settings.general.feature.trade_enhancement.text"] = "자동 기록 거래, 관리 가방, 판매 junk, 마크 알려진 공급 업체 항목, 확장 지원 상인 프레임, 일괄 구매 공급 업체 항목, 및 DELETE 확인을 채우십시오.",
     ["settings.general.feature.trade_enhancement.section.general"] = "핵심 특징",
     ["settings.general.feature.trade_enhancement.trade_whisper.label"] = "무역 Whisper",
-    ["settings.general.feature.trade_enhancement.trade_whisper.tooltip"] = "Whisper 무역 세부 사항과 다른 플레이어는 거래에서 돈을 쓸 때.",
+    ["settings.general.feature.trade_enhancement.trade_whisper.tooltip"] = "거래가 완료되면 주고받은 내용을 거래 상대에게 귓속말로 보냅니다.",
     ["settings.general.feature.trade_enhancement.auto_bag.label"] = "자동 부대",
     ["settings.general.feature.trade_enhancement.auto_bag.tooltip"] = "자동 오픈 및 닫는 가방 거래. Baganator 만.",
     ["settings.general.feature.trade_enhancement.auto_delete.label"] = "자동 종료",

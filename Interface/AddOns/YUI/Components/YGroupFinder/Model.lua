@@ -110,25 +110,24 @@ local function MatchRole(condition, present, rolesComplete)
 end
 
 local function MatchTeam(row, ownClass, ownArmor, tank, healer)
-    if not row.isFivePlayerDungeon then return false end
-    local matchMembers = ownClass or ownArmor
+    if ownClass and row.class == ownClass then return false end
+    if ownArmor and ForeverArmor(row) == ownArmor then return false end
     local roster = row.roster
-    if matchMembers and not roster then return false end
-    local counts = (tank or healer) and row.roleCounts
+    local memberCount = roster and math.min(#roster, row.members) or 0
+    local matchRoles = tank or healer
+    local counts = matchRoles and row.roleCounts
     local hasTank = counts and counts.tank > 0
     local hasHealer = counts and counts.healer > 0
     local knownRoles = 0
-    if roster then
-        for index = 1, row.members do
-            local member = roster[index]
-            if matchMembers and not MatchMember(member, ownClass, ownArmor) then return false end
-            if tank or healer then
-                local role = member and member.role
-                if assignedRoles[role] then
-                    knownRoles = knownRoles + 1
-                    hasTank = hasTank or role == "TANK"
-                    hasHealer = hasHealer or role == "HEALER"
-                end
+    for index = 1, memberCount do
+        local member = roster[index]
+        if member and (ownClass and member.class == ownClass or ownArmor and ForeverArmor(member) == ownArmor) then return false end
+        if matchRoles then
+            local role = member and member.role
+            if assignedRoles[role] then
+                knownRoles = knownRoles + 1
+                hasTank = hasTank or role == "TANK"
+                hasHealer = hasHealer or role == "HEALER"
             end
         end
     end
@@ -149,32 +148,34 @@ local function SortPlayers(players, sort)
     end)
 end
 
-function Model.Filter(rows, ids, selection, style, query, filters, composition, player, sort, hiddenLeaders)
+function Model.Filter(rows, ids, selection, style, query, filters, teamComposition, playerComposition, player, sort, hiddenLeaders)
     local teams, players = {}, {}
     local limitedTeams, limitedPlayers = false, false
     local filtered = next(selection) ~= nil
     local match = query:match("^%s*(.-)%s*$"):lower()
     local team, solo = filters and filters.team, filters and filters.player
-    local hideFull = team and team.hideFull
+    local hideMultiActivity = team and team.hideMultiActivity
     local minLevel, maxLevel = solo and solo.minLevel, solo and solo.maxLevel
     local soloTank, soloHealer = solo and solo.tank, solo and solo.healer
-    team, solo = composition and team, composition and solo
+    team, solo = teamComposition and team, playerComposition and solo
     local tank, healer = team and team.tank, team and team.healer
-    local needsTeamClass, needsTeamArmor = team and team.differentClass, team and team.differentArmor
+    local needsTeamArmor = team and team.differentArmor
     local needsSoloClass, needsSoloArmor = solo and solo.differentClass, solo and solo.differentArmor
     local class = player and player.class
+    local knownClass = class and class ~= "" and class
+    local teamClass = team and team.differentClass and knownClass
     local playerArmor = (needsTeamArmor or needsSoloArmor) and player and ForeverArmor(player)
-    local canMatchTeam = (not needsTeamClass or (class and class ~= "")) and (not needsTeamArmor or playerArmor)
-    local canMatchSolo = (not needsSoloClass or (class and class ~= "")) and (not needsSoloArmor or playerArmor)
+    local teamArmor = needsTeamArmor and playerArmor
+    local canMatchSolo = (not needsSoloClass or knownClass) and (not needsSoloArmor or playerArmor)
     for _, id in ipairs(ids) do
         local row = rows[id]
         if row and (not filtered or HasActivity(row, selection)) and (not style or style == row.style) then
             local matched = match == "" or MatchText(row, match)
             if matched or row.commentMarkup then
                 if row.members > 1 then
-                    if (not hideFull or not row.isFull) and not (hiddenLeaders and hiddenLeaders[row.name])
-                        and (not (needsTeamClass or needsTeamArmor or tank or healer)
-                            or (canMatchTeam and MatchTeam(row, needsTeamClass and class, needsTeamArmor and playerArmor, tank, healer)))
+                    if (not hideMultiActivity or #row.activityIDs <= 1) and not (hiddenLeaders and hiddenLeaders[row.name])
+                        and (not (teamClass or teamArmor or tank or healer)
+                            or MatchTeam(row, teamClass, teamArmor, tank, healer))
                     then
                         if matched then teams[#teams + 1] = row else limitedTeams = true end
                     end

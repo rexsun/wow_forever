@@ -313,13 +313,14 @@ PATCHES = (
         '    if event == "PLAYER_LOGIN" or name == "ArkInventory" then SetupArkInventory() end\n'
         '    if event == "PLAYER_LOGIN" or name == "YUI" then SetupYUIBags() end\n',
     ),
-    # v371 YUI Bags handles PLAYER_REGEN_DISABLED through its queued dispatcher, so the lockdown is
+    # YUI Bags handles PLAYER_REGEN_DISABLED through its queued dispatcher, so the lockdown is
     # already on when a protected item input changes route: the call is blocked, yet the route is
     # recorded and never retried. Leaving it unrecorded lets the post-combat repaint apply it.
+    # v377 sets the pass-through buttons once, outside combat, but still switches clicks here.
     Patch(
         "YUI/Products/YBags/View.lua",
-        "    if data.inputRoute==route then return end\n",
-        "    if data.inputRoute==route then return end\n"
+        "    if previous==route then return end\n",
+        "    if previous==route then return end\n"
         "    if inCombat and input:IsProtected() then return end\n",
     ),
     # Registering an event this client lacks throws once per login; MapUtils already wraps

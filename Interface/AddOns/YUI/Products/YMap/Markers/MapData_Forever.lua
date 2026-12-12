@@ -153,6 +153,17 @@ Data:RegisterGroup(2521, "profession.129", nil, {
 })
 Data.groups = {}
 
+-- 声望军需官。海加尔守护者的两位商人共用永恒之巅的标记。
+Data:RegisterGroup(1452, "collection.quartermaster.watchers", nil, {
+    "forever.1452.quartermaster.watchers", 0.529, 0.404,
+}, { "collection.quartermaster.watchers.tip" })
+Data:RegisterGroup(2482, "collection.quartermaster.guardians_of_hyjal", nil, {
+    "forever.2482.quartermaster.guardians_of_hyjal", 0.7085, 0.5122,
+}, { "collection.quartermaster.guardians_of_hyjal.tip" })
+Data:RegisterGroup(2482, "collection.quartermaster.barkskin_burrow", nil, {
+    "forever.2482.quartermaster.barkskin_burrow", 0.211, 0.785,
+}, { "collection.quartermaster.barkskin_burrow.tip" })
+
 -- 仅标出难以从地图辨认的区域入口。基础数据来自 1.60.1.71139，部分点按洞口和道路校正，许可见文件末尾。
 Data:RegisterGroup(1412, "travel.crossing", nil, {
     "forever.crossing.1412.1443", 0.322, 0.224, { 1443 }, 100,

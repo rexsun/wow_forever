@@ -486,7 +486,7 @@ function Module:Announce()
     if not self:CanAnnounce() then return end
     local send = C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage
     if send then
-        pcall(send, L["ybar.module.dungeon_lockout"] .. " " .. self:GetSummary(Now()), "PARTY")
+        pcall(send, "[YUI] " .. L["ybar.module.dungeon_lockout"] .. " " .. self:GetSummary(Now()), "PARTY")
     end
 end
 

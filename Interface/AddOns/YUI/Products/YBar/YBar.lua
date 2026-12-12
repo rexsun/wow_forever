@@ -157,11 +157,11 @@ local function HasMeetingHornAddonEnabled()
     return false
 end
 
-local function RunRegisteredSlashCommand(cmd)
-    if type(cmd) ~= "string" or not SlashCmdList then return false end
+local function GetRegisteredSlashCommand(cmd)
+    if type(cmd) ~= "string" or not SlashCmdList then return end
 
     local slash, args = cmd:match("^(%S+)%s*(.*)$")
-    if not slash then return false end
+    if not slash then return end
 
     local target = slash:upper()
     args = args or ""
@@ -173,19 +173,28 @@ local function RunRegisteredSlashCommand(cmd)
                 local candidate = _G["SLASH_" .. name .. i]
                 if not candidate then break end
                 if type(candidate) == "string" and candidate:upper() == target then
-                    local ok = pcall(func, args)
-                    return ok
+                    return func, args
                 end
                 i = i + 1
             end
         end
     end
+end
 
-    return false
+local function RunRegisteredSlashCommand(cmd)
+    local handler, args = GetRegisteredSlashCommand(cmd)
+    if not handler then return false end
+    local ok = pcall(handler, args)
+    return ok
+end
+
+local function IsPremadeGroupBoardLoaded()
+    return SystemAPI and type(SystemAPI.IsAddOnLoadedSafe) == "function"
+        and SystemAPI.IsAddOnLoadedSafe(PREMADE_GROUP_BOARD_ADDON) or false
 end
 
 local function EnsurePremadeGroupBoardLoaded()
-    if SystemAPI and type(SystemAPI.IsAddOnLoadedSafe) == "function" and SystemAPI.IsAddOnLoadedSafe(PREMADE_GROUP_BOARD_ADDON) then
+    if IsPremadeGroupBoardLoaded() then
         return true
     end
 
@@ -196,7 +205,7 @@ local function EnsurePremadeGroupBoardLoaded()
         end
     end
 
-    return SystemAPI and type(SystemAPI.IsAddOnLoadedSafe) == "function" and SystemAPI.IsAddOnLoadedSafe(PREMADE_GROUP_BOARD_ADDON) or false
+    return IsPremadeGroupBoardLoaded()
 end
 
 local function OpenPremadeGroupBoard()
@@ -435,7 +444,25 @@ function YBar:GetMeetingHornLabels()
     if GetLycheeGroupAddon() then
         return YBarLocale["meetingstone.provider.lychee_group"], YBarLocale["meetingstone.action.open_lychee_group"]
     end
-    return YBarLocale["meetingstone.tooltip.title"], YBarLocale["meetingstone.action.open_meeting_stone"]
+    local name = YBarLocale["meetingstone.tooltip.title"]
+    if YUI.IsRetail and (IsPremadeGroupBoardLoaded()
+            or (SystemAPI and type(SystemAPI.LoadAddOn) == "function" and IsMeetingHornAddonEnabled(PREMADE_GROUP_BOARD_ADDON))) then
+        return name, YBarLocale["meetingstone.action.open_premade_group_board"]
+    end
+
+    local addon = GetMeetingHornAddon()
+    local action = YBarLocale["meetingstone.action.open_meeting_stone"]
+    if addon and (type(addon.Toggle) == "function" or type(addon.HandleChatCommand) == "function"
+            or type(addon.SlashCommand) == "function") then
+        return name, action
+    end
+    for _, cmd in ipairs(MEETING_HORN_SLASH_COMMANDS) do
+        if GetRegisteredSlashCommand(cmd) then return name, action end
+    end
+    if API and type(API.RunSlashCmd) == "function" and HasMeetingHornAddonEnabled() then
+        return name, action
+    end
+    return name
 end
 
 function YBar:OpenMeetingHorn()

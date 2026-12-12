@@ -2159,12 +2159,6 @@ local function Build()
     if YUI.IsForever then
         window.hiddenListButton = MakeButton(window.header, "control", function() View:ToggleHiddenList(window) end)
     end
-    local beta = g:CreateFrame(window.header)
-    beta.fill = Fill(beta)
-    beta.text = Label(beta, FONT_SIZE - 2, "CENTER")
-    beta.text:SetAllPoints(beta)
-    g:CreateBorder(beta, "color.border.subtle")
-    window.header.beta = beta
     window.sideHeader = CreateHeader(window.side, function() Finder:DismissDungeons() end)
     window.header:EnableMouse(true)
     window.header:RegisterForDrag("LeftButton")
@@ -2347,7 +2341,7 @@ local function Build()
                 heading.filters[#heading.filters + 1] = button
             end
             if scope == "team" then
-                AddFilter("hideFull", "filter.short_hide_full", "filter.hide_full")
+                AddFilter("hideMultiActivity", "filter.short_hide_multi_activity", "filter.hide_multi_activity")
                 heading.roleFilters = {}
                 for index = 1, 2 do
                     local key, atlas = unpack(ROLE_DATA[ROLES[index]])
@@ -2689,12 +2683,14 @@ local function PaintSection(window, heading, scope, state, width, shown, empty)
     end
     if heading.filters then
         local filters = state.resultFilters and state.resultFilters[scope] or EMPTY
+        local canFilterComposition = (scope == "team" and state.canFilterTeamComposition)
+            or (scope == "player" and state.canFilterPlayerComposition)
         local active = false
         local y = floor((SECTION_HEIGHT - FILTER_HEIGHT) / 2)
         local roleFilters = heading.roleFilters or EMPTY
         for index = #roleFilters, 1, -1 do
             local group = roleFilters[index]
-            local available = shown and state.canFilterComposition == true
+            local available = shown and canFilterComposition == true
             group:SetShown(available)
             if available then
                 local condition = filters[group.roleKey]
@@ -2714,7 +2710,7 @@ local function PaintSection(window, heading, scope, state, width, shown, empty)
         end
         for index = #heading.filters, 1, -1 do
             local button = heading.filters[index]
-            local available = shown and (not button.compositionOnly or state.canFilterComposition == true)
+            local available = shown and (not button.compositionOnly or canFilterComposition == true)
             button:SetShown(available)
             if available then
                 local key = button.filterKey
@@ -2787,7 +2783,8 @@ local function SetSearchSpin(icon, animate)
 end
 
 local function SearchWaitText(state, seconds)
-    local key = state.reopenSearchQueued and "empty.search_reopen_seconds" or "empty.search_wait_seconds"
+    local key = state.queuedSearchKind == "category" and "empty.search_category_seconds"
+        or state.queuedSearchKind == "reopen" and "empty.search_reopen_seconds" or "empty.search_wait_seconds"
     return Format(key, seconds)
 end
 
@@ -3159,23 +3156,15 @@ local function Apply(window, state)
     local bodyWidth = mainWidth - 2 * gutter
     Place(window.header, window.main, gutter, 4, mainWidth - 2 * gutter, head)
     local settingsX = bodyWidth - 51
-    local beta = window.header.beta
-    SetText(beta.text, L("title_beta"), "gold")
-    local betaWidth = ceil(beta.text:GetStringWidth()) + 14
-    local betaX = settingsX - betaWidth - 7
-    Place(beta, window.header, betaX, floor((head - 18) / 2), betaWidth, 18)
-    Paint(beta.fill, "selected")
-    g:SetBorderColor(beta, Color("border"))
-    local rightTitleInset = bodyWidth - betaX + 8
+    local rightTitleInset = bodyWidth - settingsX + 8
     if window.hiddenListButton then
         local label = L("action.hidden_list")
         local width = ActivityControlWidth(window, label, 0, 16)
-        local x = betaX - width - 8
+        local x = settingsX - width - 8
         Place(window.hiddenListButton, window.header, x, floor((head - 22) / 2), width, 22)
         SetButton(window.hiddenListButton, label, not state.publishing)
         rightTitleInset = bodyWidth - x + 8
     end
-    local brand = YUI.F and YUI.F.BrandText or "YUI"
     local dungeonTitle = L("dungeons.title")
     local showOpener = state.canShowDungeons == true and not showDungeons
     local titleInset = 8
@@ -3186,7 +3175,7 @@ local function Apply(window, state)
         titleInset = 4 + width + 8
     end
     window.dungeonOpener:SetShown(showOpener)
-    DrawHeader(window.header, bodyWidth, head, brand .. " " .. L("title"), L("action.close"), rightTitleInset, titleInset)
+    DrawHeader(window.header, bodyWidth, head, Finder.title, L("action.close"), rightTitleInset, titleInset)
     Place(window.settings, window.header, settingsX, floor((head - 22) / 2), 22, 22)
 
     local resetCategory = window.categoryID ~= state.categoryID
@@ -3469,21 +3458,6 @@ function View:Show()
     window.root:Show()
     Apply(window, self.state)
     window.applying = nil
-end
-
-function View:ShowBetaNotice()
-    local settings = YUI.Settings
-    local root = self.window and self.window.root
-    if not (root and root:IsVisible() and settings and settings.ShowConfirmPopup) then return false end
-    if settings.ConfirmFrame and settings.ConfirmFrame:IsShown() then return false end
-
-    settings:ShowConfirmPopup(L("beta_notice.message"), nil, {
-        titleText = L("title_beta"),
-        buttons = { { text = L("beta_notice.dismiss") } },
-        owner = self, ownerFrame = root, dismissWithOwner = true,
-    })
-    local popup = settings.ConfirmFrame
-    return popup and popup.confirmOwner == self and popup:IsVisible()
 end
 
 function View:Hide()

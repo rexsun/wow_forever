@@ -2853,9 +2853,27 @@ function Sources:CancelAuraControlRefresh()
     local timer = self.auraControlRefreshTimer
     self.auraControlRefreshTimer = nil
     self.auraControlRecoveryPending = false
+    self.auraControlGlowRecoveryPending = nil
+    self.auraControlResourceRecoveryPending = nil
     self.auraControlRetryCount = 0
     if timer and timer.Cancel then timer:Cancel() end
     return timer ~= nil
+end
+
+function Sources:QueueAuraControlGlowRecovery()
+    if not self.active then return false end
+    if self.auraControlRefreshTimer then
+        if not self.auraControlGlowRecoveryPending then self.auraControlResourceRecoveryPending = true end
+        self.auraControlGlowRecoveryPending = true
+        return true
+    end
+    self.auraControlGlowRecoveryPending = true
+    self.auraControlRecoveryPending = true
+    self.auraControlRetryCount = 0
+    if C_Timer and C_Timer.NewTimer then
+        self.auraControlRefreshTimer = C_Timer.NewTimer(0, AuraControlRefreshTimerCallback)
+    end
+    return self.auraControlRefreshTimer ~= nil
 end
 
 function Sources:FlushAuraControlRefresh()
@@ -2864,23 +2882,28 @@ function Sources:FlushAuraControlRefresh()
 
     AddPerformanceStat("auraControlFlushes")
     local reconciled = false
-    local displayCount = 0
     local trusted = Unit and Unit.IsPlayerHelpfulAuraIdentityTrusted
         and Unit.IsPlayerHelpfulAuraIdentityTrusted() == true
     local previousTrust = self.auraIdentityTrusted
+    local identityChanged = previousTrust ~= trusted and not (previousTrust == nil and trusted)
+    local retryingGlows = trusted and not identityChanged and self.auraControlGlowRecoveryPending == true
+    local restoreResources = self.auraControlResourceRecoveryPending == true
+    if trusted then self.auraControlResourceRecoveryPending = nil end
+    local glowsPending = false
     self.auraIdentityTrusted = trusted
     local view = YHUD.View
     if view and view.ReconcilePlayerHelpfulFilteredAuraDisplays
-        and previousTrust ~= trusted
-        and not (previousTrust == nil and trusted == true) then
-        reconciled, displayCount =
-            view:ReconcilePlayerHelpfulFilteredAuraDisplays(trusted)
+        and (identityChanged or retryingGlows) then
+        local changed, displayCount, _, pending =
+            view:ReconcilePlayerHelpfulFilteredAuraDisplays(trusted, retryingGlows, true)
+        reconciled, glowsPending = changed, pending
         if displayCount and displayCount > 0 then
             AddPerformanceStat("auraControlDisplayRefreshes", displayCount)
         end
     end
+    self.auraControlGlowRecoveryPending = (trusted and glowsPending == true) or nil
 
-    if not trusted then
+    if not trusted or glowsPending then
         local retryCount = self.auraControlRetryCount or 0
         local newTimer = C_Timer and C_Timer.NewTimer
         if self.auraControlRecoveryPending == true
@@ -2891,15 +2914,14 @@ function Sources:FlushAuraControlRefresh()
                 AURA_CONTROL_RETRY_DELAY,
                 AuraControlRefreshTimerCallback
             )
-            if self.auraControlRefreshTimer then return true end
         end
+    end
+    local scheduled = self.auraControlRefreshTimer ~= nil
+    if not scheduled then
         self.auraControlRecoveryPending = false
         self.auraControlRetryCount = 0
-        return reconciled == true
     end
-
-    self.auraControlRecoveryPending = false
-    self.auraControlRetryCount = 0
+    if not trusted or (retryingGlows and not restoreResources) then return scheduled or reconciled == true end
 
     local queued = false
     local queueCount = 0
@@ -2916,7 +2938,7 @@ function Sources:FlushAuraControlRefresh()
     if queueCount > 0 then
         AddPerformanceStat("auraControlSourceQueues", queueCount)
     end
-    return reconciled == true or queued
+    return scheduled or reconciled == true or queued
 end
 
 function Sources:OnAuraControlContextChanged(event, unit)

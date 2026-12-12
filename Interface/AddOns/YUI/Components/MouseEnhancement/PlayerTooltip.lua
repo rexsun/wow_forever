@@ -101,7 +101,7 @@ local function SafeString(value)
 end
 
 local function SafeNumber(value)
-    if value == nil or IsSecretValue(value) then return nil end
+    if IsSecretValue(value) or value == nil then return nil end
     local ok, result = pcall(tonumber, value)
     if not ok or IsSecretValue(result) then return nil end
     return result
@@ -136,8 +136,9 @@ local function GetTooltipData(tooltip)
 end
 
 local function ReadDataGUID(data)
+    if IsSecretValue(data) then return nil, "unsafe" end
     if data == nil then return nil, "missing" end
-    if type(data) ~= "table" or IsSecretValue(data) then return nil, "unsafe" end
+    if type(data) ~= "table" then return nil, "unsafe" end
 
     local ok, value = pcall(function() return data.guid end)
     if not ok or IsSecretValue(value) then return nil, "unsafe" end
@@ -158,10 +159,18 @@ local function TokenMatchesGUID(unit, guid)
     return SafeString(unit) ~= nil and SafeString(guid) ~= nil and GetUnitGUIDSafe(unit) == guid
 end
 
+local function ResolveDirectToken(guid)
+    local guidToken = SafeString(Call(_G.UnitTokenFromGUID, guid))
+    if guidToken and TokenMatchesGUID(guidToken, guid) then return guidToken end
+    if TokenMatchesGUID("mouseover", guid) then return "mouseover" end
+end
+
 local function ResolveLiteralTokenByGUID(guid)
-    guid = SafeString(guid)
-    if not guid then return nil end
     if TokenMatchesGUID("player", guid) then return "player" end
+    if YUI.IsForever then
+        local unit = ResolveDirectToken(guid)
+        if unit then return unit end
+    end
 
     if Call(_G.IsInRaid) == true then
         local count = SafeNumber(Call(_G.GetNumGroupMembers)) or 0
@@ -177,13 +186,11 @@ local function ResolveLiteralTokenByGUID(guid)
         end
     end
 
-    local guidToken = SafeString(Call(_G.UnitTokenFromGUID, guid))
-    if guidToken and TokenMatchesGUID(guidToken, guid) then return guidToken end
-    if TokenMatchesGUID("mouseover", guid) then return "mouseover" end
-    return nil
+    if not YUI.IsForever then return ResolveDirectToken(guid) end
 end
 
-local function ResolveTooltipIdentity(tooltip, data)
+function PlayerTooltip.ResolveUnit(tooltip, data)
+    if IsSecretValue(data) then return nil, nil end
     local callbackHasData = data ~= nil
     local sourceData = callbackHasData and data or GetTooltipData(tooltip)
     local guid, guidState = ReadDataGUID(sourceData)
@@ -195,20 +202,38 @@ local function ResolveTooltipIdentity(tooltip, data)
     if not guid then guid = tooltipGuid end
     if not guid then return nil, nil end
 
-    local unit
     if tooltipUnit and tooltipGuid == guid then
-        unit = tooltipUnit
-    else
-        unit = ResolveLiteralTokenByGUID(guid)
+        return guid, tooltipUnit
     end
+    local unit = ResolveLiteralTokenByGUID(guid)
     if not unit or GetUnitGUIDSafe(unit) ~= guid then return nil, nil end
+    return guid, unit
+end
+
+local function ResolveTooltipIdentity(tooltip, data)
+    local guid, unit = PlayerTooltip.ResolveUnit(tooltip, data)
+    if not unit then return nil, nil end
     local isPlayer = Call(_G.UnitIsPlayer, unit)
     if IsSecretValue(isPlayer) or isPlayer ~= true then return nil, nil end
     return guid, unit
 end
 
 local function IsForbidden(tooltip)
-    return CallMethod(tooltip, "IsForbidden") == true
+    local forbidden = CallMethod(tooltip, "IsForbidden")
+    return IsSecretValue(forbidden) or forbidden == true
+end
+
+function PlayerTooltip.IsPrimaryForeverUnit(tooltip, data)
+    if IsSecretValue(tooltip) or tooltip ~= _G.GameTooltip or IsSecretValue(data) or type(data) ~= "table" then return false end
+    local forbidden = CallMethod(tooltip, "IsForbidden")
+    local protected = CallMethod(tooltip, "IsProtected")
+    if IsSecretValue(forbidden) or forbidden ~= false or IsSecretValue(protected) or protected ~= false then return false end
+    local primary = CallMethod(tooltip, "GetPrimaryTooltipData")
+    if IsSecretValue(primary) or primary ~= data then return false end
+    local processing = CallMethod(tooltip, "GetProcessingTooltipInfo")
+    if IsSecretValue(processing) or type(processing) ~= "table" then return false end
+    local append = rawget(processing, "append")
+    return not IsSecretValue(append) and (append == nil or append == false)
 end
 
 function PlayerTooltip.CanRefresh(tooltip)
@@ -617,22 +642,30 @@ local function AddMythicPlusInfo(tooltip, guid, unit, lines, scoreEnabled)
     return true
 end
 
-function PlayerTooltip.Process(tooltip, data, config, featureEnabled, mythicDisplayAllowed)
+function PlayerTooltip.Process(tooltip, data, config, featureEnabled, mythicDisplayAllowed, resolveUnit)
     if tooltip ~= _G.GameTooltip then return end
-    if IsForbidden(tooltip) or featureEnabled ~= true or type(config) ~= "table" then
+    if featureEnabled ~= true or type(config) ~= "table" then
+        return
+    end
+    if YUI.IsForever then
+        if not PlayerTooltip.IsPrimaryForeverUnit(tooltip, data) then return end
+    elseif IsForbidden(tooltip) then
         return
     end
     if mythicDisplayAllowed == nil then mythicDisplayAllowed = featureEnabled end
     local colorEnabled = config.playerTooltipColorEnabled ~= false
     local mythicEnabled = YUI.IsRetail == true and config.playerTooltipMythicPlusEnabled ~= false
-    if not colorEnabled and not mythicEnabled then
+    if not (colorEnabled or mythicEnabled or resolveUnit) then
         return
     end
 
-    local guid, unit = ResolveTooltipIdentity(tooltip, data)
+    local guid, unit = PlayerTooltip.ResolveUnit(tooltip, data)
     if not guid or not unit then
         return
     end
+    local isPlayer = Call(_G.UnitIsPlayer, unit)
+    if IsSecretValue(isPlayer) or type(isPlayer) ~= "boolean" then return guid, unit end
+    if not isPlayer or not (colorEnabled or mythicEnabled) then return guid, unit, isPlayer end
 
     local lines = GetTooltipLines(tooltip)
     LocalizeProviderLabels(lines)
@@ -642,4 +675,5 @@ function PlayerTooltip.Process(tooltip, data, config, featureEnabled, mythicDisp
     then
         AddMythicPlusInfo(tooltip, guid, unit, lines, config.playerTooltipMythicPlusScoreEnabled ~= false)
     end
+    return guid, unit, true
 end

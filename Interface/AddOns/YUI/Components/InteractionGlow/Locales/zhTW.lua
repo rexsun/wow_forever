@@ -1,0 +1,46 @@
+local ADDON_NAME, YUI = ...
+YUI = _G.YUI or YUI
+local bootstrap = _G.YUI_CORE_EMBED_STATE and _G.YUI_CORE_EMBED_STATE[ADDON_NAME]
+if not YUI or not YUI.IsForever or (bootstrap and bootstrap.productEnabled == false) then return end
+if not YUI.Locale:ShouldLoad("zhTW") then return end
+
+YUI.Locale:Register("InteractionGlow", "zhTW", {
+    ["name"] = "互動光效",
+    ["description"] = "標記目前可互動的物件",
+    ["category.ore"] = "礦脈",
+    ["category.herb"] = "草藥",
+    ["category.quest"] = "任務物件",
+    ["category.chest"] = "寶箱",
+    ["category.bobber"] = "浮標",
+    ["category.book"] = "40本書",
+    ["settings.enable"] = "啟用互動光效",
+    ["settings.protectCharacter"] = "不遮擋角色",
+    ["settings.protectCharacterHint"] = "淡化蓋在自身角色上的那部分互動光效。",
+    ["trace.title"] = "互動光效動畫記錄",
+    ["trace.started"] = "動畫記錄已啟動。選定光效出現後，保持同一款式約 24 秒。",
+    ["trace.auto"] = "自動監控已啟動。取樣和對照結束後會自動彈出報告。",
+    ["trace.ready"] = "動畫記錄已結束，輸入 /yigtrace copy 複製結果。",
+    ["trace.compare"] = "對照已啟動，請保持雙弧預覽可見約 24 秒。",
+    ["trace.help"] = "輸入 /yigtrace 開始自動監控，輸入 /yigtrace stop 提前結束。",
+    ["settings.nativeSetup"] = "啟用後自動開啟遊戲軟互動，關閉後還原。戰鬥中暫停顯示。\n如需用按鍵操作，可在按鍵設定中綁定「與目標互動」。",
+    ["settings.categories"] = "高亮物件、樣式與顏色",
+    ["settings.preview"] = "樣式預覽",
+    ["settings.edit_object"] = "編輯物件",
+    ["settings.edit_style"] = "編輯%s的光效樣式",
+    ["settings.color"] = "%s的光效顏色",
+    ["settings.styles"] = "%s的光效樣式",
+    ["settings.apply_all"] = "套用到全部物件",
+    ["settings.applied"] = "已將「%s」套用到全部物件。",
+    ["settings.random_hint"] = "為每個物件實例隨機選取一款樣式。",
+    ["style.reticle"] = "準星",
+    ["style.clear"] = "留白",
+    ["style.pillar"] = "光柱",
+    ["style.starlight"] = "星光",
+    ["style.pin"] = "懸標",
+    ["style.echo"] = "回波",
+    ["style.jade"] = "玉節",
+    ["style.cloud"] = "雲紋",
+    ["style.twin-arcs"] = "雙弧",
+    ["style.scope"] = "狙鏡",
+    ["style.random"] = "隨機",
+})

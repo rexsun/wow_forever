@@ -1,0 +1,9 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+    <Script file="MerchantRestock.lua"/>
+    <Script file="MerchantRestockView.lua"/>
+    <Include file="TradeHistory\Locales\!load.xml"/>
+    <Script file="TradeHistory\TradeHistory.lua"/>
+    <Script file="TradeHistory\TradeHistoryView.lua"/>
+    <Script file="TradeHistory\TradeHistoryDev.lua"/>
+    <Script file="TradeEnhancement.lua"/>
+</Ui>

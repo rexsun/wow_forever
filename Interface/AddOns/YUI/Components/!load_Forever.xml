@@ -53,6 +53,7 @@
     <Script file="MouseEnhancement\TooltipCursor.lua"/>
     <Script file="MouseEnhancement\TooltipFade.lua"/>
     <Script file="MouseEnhancement\ItemTooltip.lua"/>
+    <Script file="MouseEnhancement\UnitTooltip_Forever.lua"/>
     <Script file="MouseEnhancement\MouseEnhancement.lua"/>
     <Include file="SocialEnhancement\Locales\!load.xml"/>
     <Script file="SocialEnhancement\SocialEnhancement.lua"/>
@@ -76,9 +77,7 @@
     <Include file="WhisperManager\Locales\!load.xml"/>
     <Script file="WhisperManager\Gradient.lua"/>
     <Script file="WhisperManager\WhisperManager.lua"/>
-    <Script file="TradeEnhancement\MerchantRestock.lua"/>
-    <Script file="TradeEnhancement\MerchantRestockView.lua"/>
-    <Script file="TradeEnhancement\TradeEnhancement.lua"/>
+    <Include file="TradeEnhancement\!load_Forever.xml"/>
     <Include file="MailAssistant\Locales\!load.xml"/>
     <Script file="MailAssistant\MailAssistant.lua"/>
     <Script file="MailAssistant\Compatibility.lua"/>
@@ -104,4 +103,5 @@
     <Script file="EllesmereUIEnhancement\QuestTrackerAutomation.lua"/>
     <Script file="EllesmereUIEnhancement\EllesmereUIEnhancement.lua"/>
     <Include file="ProfessionAssistant\!load.xml"/>
+    <Include file="InteractionGlow\!load.xml"/>
 </Ui>

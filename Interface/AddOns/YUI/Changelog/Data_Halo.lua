@@ -1,6 +1,34 @@
 -- Generated from Docs/Products/YUI_YHUD/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("yhud", {
+-- YUI-Notes-Record: halo-128|forever|96cf6c2759b40dc8c69fd40f8ad3f5fc6605cfc977cf9aba0658c258302bfa52
+    {
+        version = "halo-128",
+        date = "2026-12-12",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "修复：增益监控 进出载具后增益发光有时无法恢复。",
+            },
+            enUS = {
+                "Fixed: Buff Tracking Buff glows sometimes failed to return after entering or leaving a vehicle.",
+            },
+        },
+    },
+-- YUI-Notes-Record: halo-128|mainline|9e9b98546b2ad8263015652293a82afc1c8aafdc4406230a962a72d15ef17e6c
+    {
+        version = "halo-128",
+        date = "2026-12-12",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "修复：增益监控 进出载具后增益发光有时无法恢复。",
+            },
+            enUS = {
+                "Fixed: Buff Tracking Buff glows sometimes failed to return after entering or leaving a vehicle.",
+            },
+        },
+    },
 -- YUI-Notes-Record: halo-127|forever|ad6ca3210dadeb13c1778532fc69325d524c7f1b11ed34a90a49d3cfcc1fa955
     {
         version = "halo-127",
@@ -250,40 +278,6 @@ CL:Register("yhud", {
                 "Fixed some learned-skill monitors not appearing after login.",
                 "Fixed incorrect sizes for skinned icons next to bars.",
                 "Fixed monitor stacking and glow issues after changing forms.",
-            },
-        },
-    },
--- YUI-Notes-Record: halo-118|forever|ba732b7e54d46a007eb6dc7d2d50982e8a2905d10638b551a2804c69bfeb894a
-    {
-        version = "halo-118",
-        date = "2026-11-11",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "添加监控的入口改为“自身增益、目标减益、施法计时”。",
-                "添加监控的选择面板会为长名称调整排列，避免文字重叠。",
-                "修复计时条旁的图标套用皮肤后大小异常。",
-                "修复切换形态后的监控遮挡顺序和发光异常。",
-            },
-            enUS = {
-                "The monitor picker now shows Self Buff, Target Debuff, and Cast Timer.",
-                "The monitor picker gives long labels more room to prevent overlaps.",
-                "Fixed incorrect sizes for skinned icons next to bars.",
-                "Fixed monitor stacking and glow issues after changing forms.",
-            },
-        },
-    },
--- YUI-Notes-Record: halo-117|mainline|9c7562bbfc3ba4af518cb2d5b55dd724b51e5904b7660cd8262e5aa225341a07
-    {
-        version = "halo-117",
-        date = "2026-11-09",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "同步共享核心，兼容新版 YUI 系列插件。",
-            },
-            enUS = {
-                "Updated the shared core for compatibility with newer YUI addons.",
             },
         },
     },

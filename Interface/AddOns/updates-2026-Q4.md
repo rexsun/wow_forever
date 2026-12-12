@@ -2,6 +2,30 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-12 - Update YUI to v377 (OverlapSettingsGuard 0.42.0)
+
+- Update YUI v374 to v377 ([Forever source](https://www.wclbox.com/games/1/PluginItem/17520?version=9), 2026-12-12), covering v375, v376 and v377. Only the `YUI` folder was replaced (not `!YUI_Error`). The TOC still lists Interface 16001 and changes only its version line. 170 files are new, among them `Components/InteractionGlow`, `Components/TradeEnhancement/TradeHistory`, `Components/MouseEnhancement/UnitTooltip_Forever.lua` and two Forever data files; 120 of them are images for a developer preview. No file was removed. New files load only after a full client restart.
+- The hold of 2026-12-10 is lifted: the owner decided to keep YUI's trade whisper (`Components.TradeEnhancement_Config.tradeWhisper`, on by default and on in the saved profile), so it has no guard rule. After every completed trade it whispers the partner what each side gave, starting with `[YUI] `. Since v375 it also goes to friends, follows trades where you only received something and lists gold amounts. GearInsight's trade receipt stays off under `gi.tradereceipt`, so only one whisper is sent.
+- YUI v377 review:
+  - New overlap, off by default: Interaction Glow (`Components.InteractionGlow`, v375) marks the object you would interact with, as Lueur does, and v377 adds fishing bobbers and lockboxes. While on, it holds temporary values of nine CVars that Lueur writes and re-applies. Locked off by the new `yui.interactionglow`.
+  - Trade History (on by default) records partner, items and gold for 90 days in `YUI_DB.global.TradeHistory`, with a minimap button, a YUI Bags button and a right-click on the chat bar's whisper icon. It sends nothing. The settings export reads only listed YUI globals, so these records never reach Git.
+  - Rank upgrades on the action bars no longer run when you switch talents, only for ranks you newly learn.
+  - Player tooltips can show specialization, talent points, item level and the target's name and health, all off by default; specialization and item level inspect the player you hover. Item and spell IDs have separate switches and defer to EllesmereUI's ID lines.
+  - Also: Group Finder+ raid filters and immediate searches on a category change, more camp facility buttons, three reputation quartermasters in Winterspring and Hyjal on the map, a boss-progress column in the clock tooltip, and YUI Bags keeping its normal layout during a trade.
+  - Call sites of `SendAddonMessage`, `SetCVar`, `SetBinding*`, invites, equip and purchases are unchanged; the three new `SendChatMessage` references are the trade whisper. Interaction Glow adds `SetTempCVar`. The changelog popup is held by `QuietLogin.lua` as before; nothing new opens at login.
+- Guard 0.42.0, 86 rules (one new, applied after login, no reload):
+  - `yui.interactionglow` (YUI, Lueur): `Components.InteractionGlow = false` in the active and stored profiles through YUI's `SetFeatureEnabled`, sharing the auction helper's code in `Adapters/YUI.lua`.
+  - Tests, written first and failing before the rule: five in the new `tools/overlapsettingsguard-tests/yui_interactionglow.lua` (owners, every profile and re-enabling, no write at the default, inactive without Lueur, and source pins on the shared CVars). The rule count test is 86.
+- Local patches: all 36 in place. The YUI Bags combat-input patch moved to a new anchor: v377 sets `SetPassThroughButtons()` once outside combat, which removes the call the game blocked, but still switches clicks on the inputs during combat and records the route even if that is blocked. The patch changes nothing when the inputs are not protected. The other 13 YUI patches were reapplied at unchanged anchors.
+- Line endings: eight YUI files differed from HEAD only in their line endings and were restored to HEAD's bytes; `YUI/Products/YBags/View.lua` was converted to HEAD's.
+- Backup: `WoW Addon Backups/_forever_/daily-20261212-130011` (the day's automatic run) holds v374 and the current YUI settings.
+- Verification:
+  - 3,617 Lua files under AddOns compile under Lua 5.1.
+  - 152 guard tests pass; the rule count is 86.
+  - 113 pytest tests and the patch check (36 patches) pass.
+  - The baseline, font, profile, adoption, price feed (19), sync (123), helper (3) and watcher (40) tests pass.
+  - Nothing was run in game or checked at the three supported resolutions.
+
 ## 2026-12-12 - Update three addon packages (OverlapSettingsGuard 0.41.0)
 
 - Update EllesmereUI 10.1.2 to 10.1.3 ([file 10244437](https://www.curseforge.com/wow/addons/ellesmereui/files/10244437), 2026-12-12), MapUtils 1.10.35 to 1.10.40 (forever build, [file 10252229](https://www.curseforge.com/wow/addons/maputils/files/10252229), 2026-12-12) and DBM-Core 12.1.27 to 12.1.28 ([release](https://github.com/DeadlyBossMods/DeadlyBossMods/releases/tag/12.1.28), 2026-12-12, flavor `forever`). All are stable releases. Only the installed folders were replaced: the seven installed EllesmereUI folders, `MapUtils`, `DBM-Core`, `DBM-StatusBarTimers` and `DBM-GUI`; DBM's retail-only folders and the `DBM-VPVEM` voice pack stay uninstalled. Every TOC still lists Interface 16001 and changes only its version line, apart from the new files below; no game-type load condition, dependency or SavedVariables declaration changed. New files: Forever Essentials' `EllesmereUIForeverEssentials_FishingSupplies.lua` and `EllesmereUIForeverEssentials_FishingGear.lua`, and MapUtils' `professionlocations.lua`, `discoveryareas.lua`, `data/forever/discoveryareas.lua`, `citylabels.lua` and `libs/D4Lib/UI/D4UIBlizzOptions.lua`. No file was removed. New files load only after a full client restart. GearInsight, Auctionator, !BugGrabber, Details, GatherLite, Lueur, Waypoint UI, You Don't Need This and DBM-Dungeons were already current.

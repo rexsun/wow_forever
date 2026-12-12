@@ -74,6 +74,9 @@ local function CopySpecInfo(info)
         groupIndex = info.groupIndex,
         treeIndex = info.treeIndex,
         points = info.points,
+        points1 = info.points1,
+        points2 = info.points2,
+        points3 = info.points3,
         configID = info.configID,
         nativeSpecID = info.nativeSpecID,
         isInitial = info.isInitial == true,
@@ -809,11 +812,15 @@ function Talent.GetCurrentConfigurationSpecializationInfo()
     local entry = Talent.ConfigurationCatalog and Talent.ConfigurationCatalog[classInfo.classFile]
     local tree = entry and entry.trees[distribution.treeIndex]
     if not tree or tree.specID ~= distribution.specID then return nil end
+    local trees = distribution.trees
     local info = {
         specID = distribution.specID, nativeSpecID = entry.nativeSpecID,
         specIndex = distribution.treeIndex, treeIndex = distribution.treeIndex,
         name = distribution.name, icon = distribution.icon,
-        points = distribution.trees[distribution.treeIndex].points,
+        points = trees[distribution.treeIndex].points,
+        points1 = trees[1].points,
+        points2 = trees[2].points,
+        points3 = trees[3].points,
         classID = classInfo.classID, classFile = classInfo.classFile,
         groupIndex = group, configID = configID, isInitial = false,
     }
@@ -846,13 +853,15 @@ function Talent.GetInspectConfigurationSpecializationInfo(unit)
     ok, config = pcall(traits.GetConfigInfo, configID)
     if not ok or (issecretvalue and issecretvalue(config)) or type(config) ~= "table" then return nil end
     local treeIDs = config.treeIDs
-    if (issecretvalue and issecretvalue(treeIDs)) or type(treeIDs) ~= "table"
-        or not IsPublicGroupNumber(treeIDs[1]) or treeIDs[1] ~= catalog.treeID then return nil end
+    if (issecretvalue and issecretvalue(treeIDs)) or type(treeIDs) ~= "table" then return nil end
+    local treeID = treeIDs[1]
+    if not IsPublicGroupNumber(treeID) or treeID ~= catalog.treeID then return nil end
     local ids = { catalog.trees[1].specID, catalog.trees[2].specID, catalog.trees[3].specID }
     local currencies
     ok, currencies = pcall(traits.GetGroupCurrencyInfo, configID, ids)
     if not ok or (issecretvalue and issecretvalue(currencies)) or type(currencies) ~= "table" then return nil end
     local bestIndex, bestPoints, total = nil, -1, 0
+    local points1, points2, points3
     for _, entry in ipairs(currencies) do
         if (issecretvalue and issecretvalue(entry)) or type(entry) ~= "table"
             or not IsPublicGroupNumber(entry.traitNodeGroupID) then return nil end
@@ -873,14 +882,43 @@ function Talent.GetInspectConfigurationSpecializationInfo(unit)
             end
         end
         if not IsPublicGroupNumber(points) or points < 0 then return nil end
+        if index == 1 then
+            points1 = points
+        elseif index == 2 then
+            points2 = points
+        else
+            points3 = points
+        end
         total = total + points
         if points > bestPoints then bestIndex, bestPoints = index, points end
     end
     if total <= 0 then return nil end
     local tree = catalog.trees[bestIndex]
-    local locale = YUI.Locale and YUI.Locale:Get("Core")
+    local name
+    if type(traits.GetGroupDisplayInfoByTreeID) == "function" then
+        local display
+        ok, display = pcall(traits.GetGroupDisplayInfoByTreeID, treeID)
+        if ok and not (issecretvalue and issecretvalue(display)) and type(display) == "table" then
+            for _, entry in ipairs(display) do
+                if not (issecretvalue and issecretvalue(entry)) and type(entry) == "table"
+                    and IsPublicGroupNumber(entry.groupID) and entry.groupID == tree.specID then
+                    local displayName = entry.displayName
+                    if not (issecretvalue and issecretvalue(displayName)) and type(displayName) == "string" and displayName ~= "" then
+                        name = displayName
+                    end
+                    break
+                end
+            end
+        end
+    end
+    if not name then
+        local locale = YUI.Locale and YUI.Locale:Get("Core")
+        name = locale and locale[tree.nameKey] or tree.name
+    end
     return { treeIndex = bestIndex, specIndex = bestIndex, specID = tree.specID,
-        classFile = classInfo.classFile, points = bestPoints, name = locale and locale[tree.nameKey] or tree.name, icon = tree.icon }
+        classFile = classInfo.classFile, points = bestPoints,
+        points1 = points1, points2 = points2, points3 = points3,
+        name = name, icon = tree.icon }
 end
 
 function Talent.SetActiveTalentGroup(group)

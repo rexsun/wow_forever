@@ -535,7 +535,7 @@ YUI.Locale:Register("Core", "deDE", {
     ["settings.general.feature.trade_enhancement.text"] = "Automatische Aufzeichnung von Trades, Verwaltung von Taschen, Verkauf von Junk, Markierung bekannter Anbieterartikel, Erweiterung der unterstützten Händlerrahmen, Batch-Kauf von Anbieterartikeln und Füllen von DELETE-Bestätigungen.",
     ["settings.general.feature.trade_enhancement.section.general"] = "Kernmerkmale",
     ["settings.general.feature.trade_enhancement.trade_whisper.label"] = "Trade Whisper",
-    ["settings.general.feature.trade_enhancement.trade_whisper.tooltip"] = "Flüstern Sie den anderen Spieler mit Handelsdetails, wenn Sie Geld in einem Trade ausgeben.",
+    ["settings.general.feature.trade_enhancement.trade_whisper.tooltip"] = "Flüstert dem Handelspartner nach dem Abschluss, was du gegeben und erhalten hast.",
     ["settings.general.feature.trade_enhancement.auto_bag.label"] = "Autogepäck",
     ["settings.general.feature.trade_enhancement.auto_bag.tooltip"] = "Automatisches Öffnen und Schließen von Säcken während des Handels.",
     ["settings.general.feature.trade_enhancement.auto_delete.label"] = "Auto-DELETE",

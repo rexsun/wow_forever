@@ -175,6 +175,9 @@ end
 function Report:Readable(record)
     local message = record.message:gsub('^%[string .-%]:%d+:%s*', "")
     local parts = { self:Code(message) }
+    local collector = _G.YUI_ErrorCollector
+    local searchTrace = collector.FormatSearchTrace and collector:FormatSearchTrace(record)
+    if searchTrace then parts[#parts + 1] = Escape(searchTrace) end
     if record.itemUseContext and record.itemUseContext ~= "" then parts[#parts + 1] = Escape(record.itemUseContext) end
     if record.itemUseState and record.itemUseState ~= "" then
         parts[#parts + 1] = "Bounded samples; count is not total blocked clicks.\nItem-use state (first):\n" .. Escape(record.itemUseState)
@@ -184,7 +187,7 @@ function Report:Readable(record)
         parts[#parts + 1] = "Item-use followup " .. i .. " at " .. item.time .. ":\n" .. Escape(item.context)
             .. "\nState:\n" .. Escape(item.state) .. "\n" .. Color("color.text.secondary", L["stack"]) .. "\n" .. self:Code(item.stack)
     end
-    local locals = _G.YUI_ErrorCollector:GetReportLocals(record)
+    local locals = collector:GetReportLocals(record)
     if locals ~= "" then parts[#parts + 1] = Color("color.text.secondary", L["locals"]) .. "\n" .. Escape(locals) end
     return table.concat(parts, "\n\n")
 end

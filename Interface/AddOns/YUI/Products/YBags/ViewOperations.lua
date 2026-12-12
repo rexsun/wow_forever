@@ -1341,7 +1341,7 @@ function V:SetQuestCleanup(w,enabled)
     if enabled then
         local backend=B.QuestCleanup
         if not backend or not backend.enabled or not w.open or not w.root:IsShown() or not w.questCleanupToggle
-            or A.InCombat() then return end
+            or B.Runtime.tradeOpen or A.InCombat() then return end
         if not w.questCleanupPage then w.questCleanupPage=CreateQuestCleanupPage(w) end
         B.Actions:CancelDelete()
         B.Appearance:SetTradeSweep(w)
@@ -1403,8 +1403,93 @@ local function EnsureQuestCleanupToggle(w)
     return button
 end
 
+local tradeHistoryIcon="Interface\\Icons\\INV_Misc_Coin_01"
+local tradeHistoryEvent="YUI_TRADE_HISTORY_AVAILABILITY_CHANGED"
+
+local function GetTradeHistory()
+    local history=YUI.IsForever and YUI.TradeHistory
+    if history and history:IsAvailable() then return history end
+end
+
+local function GetTradeHistoryTitle()
+    local history=GetTradeHistory()
+    return history and history:GetTitle()
+end
+
+local function ToggleTradeHistory()
+    local history=GetTradeHistory()
+    if not history then return end
+    B.Actions:CancelDelete()
+    history:Toggle()
+end
+
+local function HideOwnedTooltip(owner)
+    if GameTooltip:IsOwned(owner) then GameTooltip:Hide() end
+end
+
+local function EnsureTradeHistoryButton(w)
+    if w.tradeHistoryButton then return w.tradeHistoryButton end
+    local button=B.Appearance:Icon(w.toolbarHost,{asset=tradeHistoryIcon,command="toolbar"})
+    button:SetWidth(B.Appearance.toolbarStep)
+    button:SetPoint("RIGHT",w.search,"LEFT",-4,0)
+    button:RegisterForClicks("LeftButtonUp")
+    button:SetScript("OnClick",ToggleTradeHistory)
+    button:SetScript("OnEnter",function(owner)
+        if not w.tradeHistoryTitle then return end
+        GameTooltip:SetOwner(owner,"ANCHOR_RIGHT")
+        GameTooltip:SetText(w.tradeHistoryTitle)
+        GameTooltip:Show()
+    end)
+    button:SetScript("OnLeave",HideOwnedTooltip)
+    button:SetScript("OnHide",HideOwnedTooltip)
+    w.tradeHistoryButton=button
+    return button
+end
+
+local function RefreshTradeHistoryToolbar(event)
+    local w=V.windows.player
+    if not w or not w.tradeHistoryWatching then return end
+    if event=="PLAYER_REGEN_ENABLED" then
+        if not w.tradeHistoryRegen then return end
+        w.tradeHistoryRegen=nil
+        B.Stats.listeners=B.Stats.listeners-1
+    end
+    local title=GetTradeHistoryTitle()
+    if title==w.tradeHistoryTitle then return end
+    if A.InCombat() then
+        if not w.tradeHistoryRegen then
+            w.tradeHistoryRegen=true
+            YUI.Event:Once("PLAYER_REGEN_ENABLED",RefreshTradeHistoryToolbar,w)
+            B.Stats.listeners=B.Stats.listeners+1
+        end
+        return
+    end
+    w.tradeHistoryReady,w.tradeHistoryTitle=true,title
+    if w.more and V.menu and V.menu.owner==w.more then V.menu:Hide() end
+    V:Toolbar(w)
+end
+
+function V:WatchTradeHistoryToolbar(w)
+    if w.tradeHistoryWatching then return end
+    w.tradeHistoryWatching=true
+    YUI.Event:On(tradeHistoryEvent,RefreshTradeHistoryToolbar,w)
+    B.Stats.listeners=B.Stats.listeners+1
+    if A.InCombat() then RefreshTradeHistoryToolbar()
+    else w.tradeHistoryReady,w.tradeHistoryTitle=true,GetTradeHistoryTitle() end
+end
+
+function V:UnwatchTradeHistoryToolbar(w)
+    if not w.tradeHistoryWatching then return end
+    YUI.Event:OffOwner(w)
+    B.Stats.listeners=B.Stats.listeners-(w.tradeHistoryRegen and 2 or 1)
+    w.tradeHistoryWatching,w.tradeHistoryRegen=nil,nil
+end
+
 function V:Toolbar(w,width)
     if A.InCombat() then return end
+    if YUI.IsForever and not w.tradeHistoryReady then
+        w.tradeHistoryReady,w.tradeHistoryTitle=true,GetTradeHistoryTitle()
+    end
     width=width or w.root:GetWidth()
     local m=B.Appearance:Metrics()
     local toggle=EnsureQuestCleanupToggle(w)
@@ -1413,7 +1498,8 @@ function V:Toolbar(w,width)
     local capacityWidth=width>=440 and 115 or 72
     local step=B.Appearance.toolbarStep
     local headerStep=18
-    local limit=YUI.IsForever and math.max(1,math.min(7,math.floor((inner-45-capacityWidth-78)/step)))
+    local toolsWidth=inner-45-capacityWidth-78
+    local limit=YUI.IsForever and math.max(1,math.min(7,math.floor(toolsWidth/step)))
         or math.max(4,math.min(7,math.floor((width-180)/26)))
     local hasKeyring=KEYRING_CONTAINER and B.Model.bags[KEYRING_CONTAINER]
     local headerButtons={w.directory,w.bags}
@@ -1447,7 +1533,10 @@ function V:Toolbar(w,width)
     end
     w.extensions=w.extensions or {}
     local remaining={}
-    local overflow=not YUI.IsForever or #shown+#actions>limit
+    local tradeTitle=w.tradeHistoryTitle
+    local tradeWidth=step+4
+    local showTrade=tradeTitle and #shown+#actions<limit and (#shown+#actions)*step+tradeWidth<=toolsWidth
+    local overflow=not YUI.IsForever or #shown+#actions+(tradeTitle and 1 or 0)>limit
     local nextExtension=0
     for _,entry in ipairs(actions) do
         if #shown>=limit-(overflow and 1 or 0) then
@@ -1472,6 +1561,9 @@ function V:Toolbar(w,width)
         end
     end
     for n=nextExtension+1,#w.extensions do w.extensions[n]:Hide() end
+    if tradeTitle and not showTrade then
+        remaining[#remaining+1]={text=tradeTitle,action=ToggleTradeHistory,icon=tradeHistoryIcon}
+    end
     if #remaining>0 then
         if not w.more then
             w.more=B.Appearance:Icon(w.toolbarHost,{asset="Interface\\Buttons\\UI-ScrollBar-ScrollDownButton-Up",command=YUI.IsForever and "toolbar"})
@@ -1484,12 +1576,22 @@ function V:Toolbar(w,width)
         w.overflow=remaining;shown[#shown+1]=w.more
     elseif w.more then w.more:Hide() end
     if YUI.IsForever then
-        w.search:SetWidth(math.min(150,math.max(78,inner-45-capacityWidth-#shown*step)))
-        w.capacity:SetWidth(inner-45-w.search:GetWidth()-#shown*step);w.capacity:SetWordWrap(false)
-        if toggle then toggle:SetPoint("RIGHT",w.search,"LEFT",-4,0) end
+        local buttonSpace=#shown*step+(showTrade and tradeWidth or 0)
+        w.search:SetWidth(math.min(150,math.max(78,inner-45-capacityWidth-buttonSpace)))
+        w.capacity:SetWidth(inner-45-w.search:GetWidth()-buttonSpace);w.capacity:SetWordWrap(false)
+        local nextToSearch=w.search
+        if showTrade then
+            local button=EnsureTradeHistoryButton(w)
+            if not button:IsShown() then button:Show() end
+            nextToSearch=button
+        elseif w.tradeHistoryButton and w.tradeHistoryButton:IsShown() then w.tradeHistoryButton:Hide() end
+        if toggle and toggle.toolbarNeighbor~=nextToSearch then
+            toggle.toolbarNeighbor=nextToSearch
+            toggle:ClearAllPoints();toggle:SetPoint("RIGHT",nextToSearch,"LEFT",-4,0)
+        end
         for n,button in ipairs(shown) do
             button:SetWidth(step)
-            button:ClearAllPoints();button:SetPoint("RIGHT",toggle or w.search,"LEFT",-6-(#shown-n)*step,0);button:Show()
+            button:ClearAllPoints();button:SetPoint("RIGHT",toggle or nextToSearch,"LEFT",-6-(#shown-n)*step,0);button:Show()
         end
         local titleWidth=width-2*math.max(54,m.left+#headerButtons*headerStep+4)
         w.title:SetWidth(titleWidth)

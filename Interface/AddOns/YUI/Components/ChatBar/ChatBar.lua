@@ -1636,6 +1636,11 @@ local function HasTradeLog()
     return IsAddOnLoaded and IsAddOnLoaded("OrangeUITradeLog")
 end
 
+local function GetTradeHistory()
+    local history = YUI.IsForever and YUI.TradeHistory
+    if history and history:IsAvailable() then return history end
+end
+
 local function GetFontPath()
     local db = GetDB()
     local fontPath
@@ -2345,7 +2350,12 @@ local function InitUI()
             if IsShiftKeyDown() then
                 ToggleChatBar()
             else
-                OpenTradeLog()
+                local history = not IsAltKeyDown() and not (IsControlKeyDown and IsControlKeyDown()) and GetTradeHistory()
+                if history then
+                    history:Toggle()
+                else
+                    OpenTradeLog()
+                end
             end
             -- 刷新鼠标提示
             if GameTooltip:IsOwned(self) then
@@ -2359,7 +2369,7 @@ local function InitUI()
         local action = isCollapsed and ChatBarText("chatbar.tooltip.expand", "Expand chat bar") or ChatBarText("chatbar.tooltip.collapse", "Collapse chat bar")
         local db = GetDB()
         local hasWP = HasWhisperPop()
-        local hasTL = HasTradeLog()
+        local hasTL = GetTradeHistory() or HasTradeLog()
         local moveText = ChatBarText("chatbar.tooltip.move", "Move chat bar")
         if db.locked then
             moveText = YUI.F:GetAtlasString("AdventureMapIcon-Lock", 14, 18, 0, 2) .. " ".. moveText

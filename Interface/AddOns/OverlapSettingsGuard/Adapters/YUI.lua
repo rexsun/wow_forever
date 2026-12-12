@@ -20,7 +20,7 @@ local pendingRefresh = {}
 local MARKERS = { FlightMarkers = "travel.flight", CrossingMarkers = "travel.crossing" }
 local DISENCHANT_CONFIG, DISENCHANT_FIELD = "ProfessionAssistant_Config", "showDisenchantValue"
 -- YUI component features guarded through YUI's own switch, which runs their disable callback.
-local FEATURES = { AuctionHelper = "auction helper" }
+local FEATURES = { AuctionHelper = "auction helper", InteractionGlow = "interaction glow" }
 local PLAYER_RESOURCES = { PlayerHealth = { "health" }, PlayerCast = { "cast" } }
 
 local function LiveProfile()
@@ -431,7 +431,7 @@ local function ReadFeature(key)
   return false
 end
 
--- SetFeatureEnabled runs the feature's own callback, so the auction panel hides at once.
+-- SetFeatureEnabled runs the feature's own callback, so the auction panel or glow goes at once.
 local function RevertFeature(key)
   local state, problem = FeatureState(key)
   if not state then return false, problem end

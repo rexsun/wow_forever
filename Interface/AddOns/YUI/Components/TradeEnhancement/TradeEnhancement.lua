@@ -3,7 +3,7 @@ local YUI = _G.YUI or addonTable
 if not YUI or not YUI.Components then return end
 local Components = YUI.Components
 if Components.MerchantRestock and Components.features and Components.features.TradeEnhancement then return end
-local Social = (YUI.API and YUI.API.Social) or YUI.WOW_API or {}
+local TradeHistory = YUI.IsForever and YUI.TradeHistory
 local PRODUCT_ID = YUI.GetAddonProductId and YUI:GetAddonProductId(ADDON_NAME, "suite")
     or YUI.ProductId or "suite"
 local LC = YUI.Locale:Get("Core")
@@ -95,6 +95,33 @@ local function IsOptionEnabled(key)
 
     local db = GetDB()
     return db[key] == true
+end
+
+if TradeHistory then
+    function TradeHistory:RefreshFromOptions(enabled)
+        local db = GetDB()
+        if db.tradeHistory == nil then
+            local previous = Components.GetStoreValue and Components:GetStoreValue("TradeHistory", nil, PRODUCT_ID)
+            db.tradeHistory = previous ~= false
+        end
+        self:SetSkin(db.tradeHistorySkin)
+        self:Configure(enabled and db.tradeHistory == true, enabled and db.tradeWhisper == true)
+    end
+
+    function TradeHistory:OnTradeEnhancementProfileChanged()
+        self:ResetTransient()
+        self:RefreshFromOptions(Components:IsEnabled("TradeEnhancement") == true)
+    end
+
+    function TradeHistory:EnsureProfileCallbacks()
+        if self.profileCallbacksRegistered or not (YUI.DB and YUI.DB.GetAceDB) then return end
+        local database = YUI.DB:GetAceDB(PRODUCT_ID)
+        if not (database and database.RegisterCallback) then return end
+        for _, event in ipairs({ "OnProfileChanged", "OnProfileCopied", "OnProfileReset" }) do
+            database.RegisterCallback(self, event, "OnTradeEnhancementProfileChanged")
+        end
+        self.profileCallbacksRegistered = true
+    end
 end
 
 local function IsMerchantFrameSupported()
@@ -4134,7 +4161,7 @@ local function CloseBags()
 end
 
 local function OnTradeEvent(event)
-    if event ~= "TRADE_CLOSED" and event ~= "GET_ITEM_INFO_RECEIVED" and IsOptionEnabled("tradeWhisper") then
+    if not TradeHistory and event ~= "TRADE_CLOSED" and IsOptionEnabled("tradeWhisper") then
         RecordTrade()
     end
 
@@ -4172,7 +4199,6 @@ local function SendTradeReport()
 
     local rec = YUI.Trade.Record
     if not rec or not rec.TargetName then return end
-    if Social.IsFriend and Social.IsFriend(rec.TargetName) then return end
 
     local sentItems = {}
     local receivedItems = {}
@@ -4202,13 +4228,14 @@ local function SendTradeReport()
     AppendItems(sentItems, sentMerged)
     AppendItems(receivedItems, receivedMerged)
 
-    if #sentItems == 0 then return end
+    if #sentItems == 0 and #receivedItems == 0 then return end
 
-    local sentMsg = "交出" .. table.concat(sentItems, " ")
+    local sentMsg = #sentItems > 0 and ("交出" .. table.concat(sentItems, " ")) or ""
     local receivedMsg = #receivedItems > 0 and ("收到" .. table.concat(receivedItems, " ")) or ""
-    local sep = #receivedItems > 0 and ", " or ""
+    local sep = #sentItems > 0 and #receivedItems > 0 and ", " or ""
     local message = string.format(TRADE_MSG_TMPL, rec.TargetName, sentMsg, sep, receivedMsg)
-    SendChatMessage(message, "WHISPER", nil, rec.TargetName)
+    local sender = _G.C_ChatInfo and _G.C_ChatInfo.SendChatMessage or _G.SendChatMessage
+    if type(sender) == "function" then pcall(sender, message, "WHISPER", nil, rec.TargetName) end
 end
 
 local function OnUIInfoMessage(event, ...)
@@ -4310,6 +4337,10 @@ end
 
 local function OnEnable(enable)
     isFeatureEnabled = enable == true
+    if TradeHistory then
+        TradeHistory:EnsureProfileCallbacks()
+        TradeHistory:RefreshFromOptions(isFeatureEnabled)
+    end
     if isFeatureEnabled then
         InstallMerchantHooks()
         if IsMerchantFrameVisible() then
@@ -4384,7 +4415,10 @@ local Feature = {
                 tooltip = T("settings.general.feature.trade_enhancement.trade_whisper.tooltip"),
                 width = optionWidth,
                 get = function() return db.tradeWhisper end,
-                set = function(v) db.tradeWhisper = v == true end,
+                set = function(v)
+                    db.tradeWhisper = v == true
+                    if TradeHistory then TradeHistory:RefreshFromOptions(Components:IsEnabled("TradeEnhancement") == true) end
+                end,
             },
             {
                 type = "checkbox",
@@ -4542,6 +4576,35 @@ local Feature = {
             }
         end
 
+        if TradeHistory then
+            local historyFields = {
+                {
+                    type = "checkbox", label = TradeHistory.L["settings.record"], tooltip = TradeHistory.L.description,
+                    get = function() return db.tradeHistory ~= false end,
+                    set = function(value)
+                        db.tradeHistory = value == true
+                        TradeHistory:RefreshFromOptions(Components:IsEnabled("TradeEnhancement") == true)
+                    end,
+                },
+                { type = "button", text = TradeHistory.L["settings.open"], onClick = function() TradeHistory:Open() end },
+            }
+            historyFields[#historyFields + 1] = TradeHistory:GetMinimapOption()
+            options[#options + 1] = { type = "divider", label = TradeHistory:GetTitle(), width = sectionWidth, alignLeft = true }
+            options[#options + 1] = { type = "row", gap = optionGap, rowGap = optionRowGap, children = historyFields }
+            options[#options + 1] = {
+                type = "dropdown", label = TradeHistory.L["settings.skin"], layoutPreset = "inlineSelector",
+                options = {
+                    { value = "native", text = TradeHistory.L["settings.skin.native"] },
+                    { value = "dark", text = TradeHistory.L["settings.skin.dark"] },
+                },
+                get = function() return TradeHistory:GetSkin() end,
+                set = function(value)
+                    TradeHistory:SetSkin(value)
+                    db.tradeHistorySkin = TradeHistory:GetSkin()
+                end,
+            }
+        end
+
         local repairOptions = YUI.AutoRepair:GetOptions(sectionWidth)
         for i = 1, #repairOptions do options[#options + 1] = repairOptions[i] end
 
@@ -4622,15 +4685,16 @@ local Feature = {
 
 Components:RegisterFeature("TradeEnhancement", Feature)
 
-YUI.Event:On("UI_INFO_MESSAGE", OnUIInfoMessage)
 YUI.Event:On("TRADE_SHOW", OnTradeEvent)
 YUI.Event:On("TRADE_CLOSED", OnTradeEvent)
-YUI.Event:On("TRADE_UPDATE", OnTradeEvent)
-YUI.Event:On("TRADE_ACCEPT_UPDATE", OnTradeEvent)
-YUI.Event:On("TRADE_PLAYER_ITEM_CHANGED", OnTradeEvent)
-YUI.Event:On("TRADE_TARGET_ITEM_CHANGED", OnTradeEvent)
-YUI.Event:On("TRADE_MONEY_CHANGED", OnTradeEvent)
-YUI.Event:On("GET_ITEM_INFO_RECEIVED", OnTradeEvent)
+if not TradeHistory then
+    YUI.Event:On("UI_INFO_MESSAGE", OnUIInfoMessage)
+    YUI.Event:On("TRADE_UPDATE", OnTradeEvent)
+    YUI.Event:On("TRADE_ACCEPT_UPDATE", OnTradeEvent)
+    YUI.Event:On("TRADE_PLAYER_ITEM_CHANGED", OnTradeEvent)
+    YUI.Event:On("TRADE_TARGET_ITEM_CHANGED", OnTradeEvent)
+    YUI.Event:On("TRADE_MONEY_CHANGED", OnTradeEvent)
+end
 YUI.Event:On("MERCHANT_SHOW", OnMerchantEvent)
 YUI.Event:On("MERCHANT_UPDATE", OnMerchantEvent)
 YUI.Event:On("MERCHANT_CLOSED", OnMerchantClosed)

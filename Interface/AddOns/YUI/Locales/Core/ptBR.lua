@@ -535,7 +535,7 @@ YUI.Locale:Register("Core", "ptBR", {
     ["settings.general.feature.trade_enhancement.text"] = "Automaticamente gravar comércios, gerenciar sacos, vender lixo, marcar itens conhecidos do fornecedor, expandir quadros comerciais suportados, itens de compra em lote, e preencher confirmações DELETE.",
     ["settings.general.feature.trade_enhancement.section.general"] = " Principais recursos",
     ["settings.general.feature.trade_enhancement.trade_whisper.label"] = " Trocar Whisper",
-    ["settings.general.feature.trade_enhancement.trade_whisper.tooltip"] = " Sussurre o outro jogador com detalhes de troca quando você gasta dinheiro em uma troca.",
+    ["settings.general.feature.trade_enhancement.trade_whisper.tooltip"] = "Sussurra ao outro jogador o que você entregou e recebeu após a troca.",
     ["settings.general.feature.trade_enhancement.auto_bag.label"] = " Sacos automáticos",
     ["settings.general.feature.trade_enhancement.auto_bag.tooltip"] = "Automaticamente abrir e fechar sacos durante a negociação. Baganator só.",
     ["settings.general.feature.trade_enhancement.auto_delete.label"] = "Auto DELETE",

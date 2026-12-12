@@ -535,7 +535,7 @@ YUI.Locale:Register("Core", "ruRU", {
     ["settings.general.feature.trade_enhancement.text"] = "Автоматически записывайте сделки, управляйте сумками, продавайте мусор, отмечайте известные товары поставщика, расширяйте поддерживаемые торговые рамки, товары поставщика пакетных покупок и заполняйте подтверждения DELETE.",
     ["settings.general.feature.trade_enhancement.section.general"] = "Основные черты",
     ["settings.general.feature.trade_enhancement.trade_whisper.label"] = "Торговый шепот",
-    ["settings.general.feature.trade_enhancement.trade_whisper.tooltip"] = "Прошептывайте другому игроку торговые детали, когда вы тратите деньги на сделку.",
+    ["settings.general.feature.trade_enhancement.trade_whisper.tooltip"] = "После завершения обмена сообщает игроку шёпотом, что вы передали и получили.",
     ["settings.general.feature.trade_enhancement.auto_bag.label"] = "Багажники",
     ["settings.general.feature.trade_enhancement.auto_bag.tooltip"] = "Автоматически открывать и закрывать сумки во время торговли.",
     ["settings.general.feature.trade_enhancement.auto_delete.label"] = "Авто-ДЕЛЕТ",

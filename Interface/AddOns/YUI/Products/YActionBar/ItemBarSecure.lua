@@ -14,6 +14,9 @@ local menuUsers = 0
 local dragSource, dragChoice
 local dragReleaseListener
 local suppressSettingsRelease
+local hoverPanel, hoverTimer, hoverDeadline
+local HOVER_DELAY = 0.45
+local HOVER_INTERVAL = 0.05
 local COMBAT_CHOICES = 3
 local POTION_SLOT = 6
 local DRINK_SLOT = 9
@@ -28,12 +31,6 @@ local CLOSE_ON_TRANSITION = [[
     pressedChoice, pressedRevision = nil, nil
 ]]
 
-local START_HOVER = [[
-    panel:RegisterAutoHide(0.45)
-    panel:AddToAutoHide(panel:GetFrameRef("opener"))
-    panel:AddToAutoHide(panel:GetFrameRef("hoverBridge"))
-]]
-
 local OPEN_PANEL = [[
     if not panel or dragPanel or not self:IsVisible() or self:GetAttribute("item-bar-suspend-menu") or not panel:GetAttribute("has-choices") then return end
     if openPanel == panel and panel:IsShown() then
@@ -43,7 +40,7 @@ local OPEN_PANEL = [[
     if openPanel then openPanel:Hide(true) end
     openPanel = panel
     panel:Show(true)
-]] .. START_HOVER
+]]
 
 local OPEN_ON_HOVER = [[
     if SecureCmdOptionParse("[combat] combat; peace") ~= "peace" then return end
@@ -57,10 +54,14 @@ local PRIMARY_CLICK = [[
         or not self:GetAttribute("item-bar-combat-menu") then return end
     local panel = control:GetFrameRef(self:GetName() .. "-combat-menu")
     local toggle = true
-]] .. OPEN_PANEL
+]] .. OPEN_PANEL .. [[
+    panel:RegisterAutoHide(0.45)
+    panel:AddToAutoHide(panel:GetFrameRef("opener"))
+    panel:AddToAutoHide(panel:GetFrameRef("hoverBridge"))
+]]
 
 local PANEL_HIDE = [[
-    self:UnregisterAutoHide()
+    if self:GetAttribute("item-menu-mode") == "combat" then self:UnregisterAutoHide() end
     if openPanel == self then openPanel = nil end
     if dragPanel == self then dragPanel = nil end
     if pressedChoice and pressedChoice:GetParent() == self then pressedChoice, pressedRevision = nil, nil end
@@ -101,15 +102,6 @@ local PIN_DRAG = [[
     local panel = self:GetFrameRef("drag-panel")
     if openPanel == panel and panel:IsVisible() then
         dragPanel = panel
-        panel:UnregisterAutoHide()
-    end
-]]
-
-local UNPIN_DRAG = [[
-    local panel = dragPanel
-    dragPanel = nil
-    if panel and panel:IsVisible() then
-]] .. START_HOVER .. [[
     end
 ]]
 
@@ -121,6 +113,41 @@ local function IsSecret(value)
     local security = YUI.API and YUI.API.Security
     if security and security.IsSecretValue then return security.IsSecretValue(value) end
     return _G.issecretvalue and _G.issecretvalue(value)
+end
+
+local function IsMouseOver(frame)
+    local over = frame:IsMouseOver()
+    return not IsSecret(over) and over == true
+end
+
+local function StopHover(panel)
+    if hoverPanel ~= panel then return end
+    hoverTimer:Cancel()
+    hoverPanel, hoverTimer, hoverDeadline = nil, nil, nil
+end
+
+local function CheckHover(timer)
+    if timer:IsCancelled() then return end
+    local panel = hoverPanel
+    if InCombat() or not panel:IsVisible() then
+        StopHover(panel)
+        return
+    end
+    if IsMouseOver(panel) or IsMouseOver(panel:GetParent()) or IsMouseOver(panel.itemBarHoverBridge) then
+        hoverDeadline = nil
+        return
+    end
+    local now = GetTime()
+    hoverDeadline = hoverDeadline or now + HOVER_DELAY
+    if now >= hoverDeadline then panel:Hide() end
+end
+
+local function StartHover(panel)
+    if hoverPanel == panel or InCombat() or not panel:IsVisible() then return end
+    if hoverPanel then StopHover(hoverPanel) end
+    -- The native driver waits for an inside sample and snapshots the rectangles at open time.
+    hoverPanel = panel
+    hoverTimer = C_Timer.NewTicker(HOVER_INTERVAL, CheckHover)
 end
 
 local function IsInteger(value, min)
@@ -174,7 +201,10 @@ local function FinishDrag(target, rejected, before)
     local data = controls[source]
     local owner = data.owner
     local panel = owner.panel
-    if not InCombat() and panel:IsVisible() then controller:Execute(UNPIN_DRAG) end
+    if not InCombat() and panel:IsVisible() then
+        controller:Execute("dragPanel = nil")
+        StartHover(panel)
+    end
     local callback = not rejected and owner.active and owner.callbacks.onDragStop
     if callback then callback(source, owner.record, owner.slotID, choice, data.index, target, before) end
 end
@@ -216,6 +246,7 @@ local function StartDrag(button)
     dragSource, dragChoice = button, data.choice
     controller:SetFrameRef("drag-panel", owner.panel)
     controller:Execute(PIN_DRAG)
+    StopHover(owner.panel)
     if Call(button, "onDragStart") == false and dragSource == button then
         FinishDrag(nil, true)
     elseif dragSource == button then
@@ -360,8 +391,10 @@ local function CreatePanel(opener, mode)
     panel.itemBarHoverBridge = bridge
     panel:SetFrameRef("hoverBridge", bridge)
     controller:WrapScript(panel, "OnHide", PANEL_HIDE)
-    panel:HookScript("OnShow", function()
+    if mode == "peace" then panel:HookScript("OnHide", StopHover) end
+    panel:HookScript("OnShow", function(shownPanel)
         local owner = controls[opener].owner
+        if mode == "peace" and owner.active then StartHover(shownPanel) end
         local callback = owner.active and owner.callbacks.onShowMenu
         if callback then callback(opener, owner.record, owner.slotID, mode == "combat") end
     end)

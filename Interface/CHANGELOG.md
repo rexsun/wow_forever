@@ -8,6 +8,7 @@ Quarterly logs:
 
 ## 2026 Q4
 
+- 2026-12-12 · **YUI v377, OverlapSettingsGuard 0.42.0**: [Update YUI to v377 (OverlapSettingsGuard 0.42.0)](AddOns/updates-2026-Q4.md#2026-12-12---update-yui-to-v377-overlapsettingsguard-0420)
 - 2026-12-12 · **EllesmereUI 10.1.3, MapUtils 1.10.40, DBM-Core 12.1.28, OverlapSettingsGuard 0.41.0**: [Update three addon packages (OverlapSettingsGuard 0.41.0)](AddOns/updates-2026-Q4.md#2026-12-12---update-three-addon-packages-overlapsettingsguard-0410)
 - 2026-12-11 · **EllesmereUI 10.1.2, GatherLite 8.5.3, MapUtils 1.10.35, OverlapSettingsGuard 0.40.0**: [Update three addon packages (OverlapSettingsGuard 0.40.0)](AddOns/updates-2026-Q4.md#2026-12-11---update-three-addon-packages-overlapsettingsguard-0400)
 - 2026-12-10 · **GearInsight 1.13.0, Details 15472.172, EllesmereUI 10.1.1, MapUtils 1.10.29, OverlapSettingsGuard 0.40.0**: [Update four addon packages (OverlapSettingsGuard 0.40.0)](AddOns/updates-2026-Q4.md#2026-12-10---update-four-addon-packages-overlapsettingsguard-0400)

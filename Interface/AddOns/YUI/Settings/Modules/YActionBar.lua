@@ -4410,6 +4410,26 @@ local function RenderRankUpgradeSetting(parent, db, x, y, width)
             if (db.interaction.autoRankUpgrade ~= false) == enabled then return end
             yab.RankUpgrade:SetEnabled(enabled)
             PatchGlobalConfigSetSetting("interaction", "autoRankUpgrade", enabled, "settings:auto-rank-upgrade")
+            if enabled and S.ShowConfirmPopup then
+                local count, apply, preview = yab.RankUpgrade:PrepareConfirmation()
+                if count then
+                    local lines, detail = {}, T("rank_upgrade.detail")
+                    for index, spell in ipairs(preview) do
+                        lines[index] = string.format(detail, spell.name, spell.oldRank, spell.newRank)
+                    end
+                    local remaining = count - #lines
+                    if remaining > 0 then
+                        lines[#lines + 1] = string.format(T("rank_upgrade.confirm_more"), remaining)
+                    end
+                    S:ShowConfirmPopup(string.format(T("rank_upgrade.confirm"), count), apply, {
+                        ownerFrame = parent,
+                        dismissWithOwner = true,
+                        acceptText = T("rank_upgrade.confirm_accept"),
+                        noteText = table.concat(lines, "\n"),
+                        height = 150 + 24 * #lines,
+                    })
+                end
+            end
         end,
     }
     local height = RenderAligned(parent, { field }, x, y, width, 1, { bodyWidth = 24, minBodyWidth = 24 })
@@ -4729,19 +4749,24 @@ local function RenderCurrentOptions(parent, cfg, formWidth, onRerender, db)
         db.interaction = db.interaction or {}
         db.specialGrouping = db.specialGrouping or {}
         local rankUpgrade = HasClientCapability("rankUpgrade")
-        local twoColumns = rankUpgrade and sectionWidth >= 2 * (ALIGNED_LAYOUT.labelWidth + ALIGNED_LAYOUT.labelGap + 24) + ALIGNED_LAYOUT.columnGap
-        local columnWidth = math.floor((sectionWidth - ALIGNED_LAYOUT.columnGap) / 2)
+        local labelInset = ALIGNED_LAYOUT.labelWidth + ALIGNED_LAYOUT.labelGap
+        local leftColumnWidth = labelInset + GetAlignedBodyWidth(sectionWidth)
+        local rightColumnWidth = sectionWidth - leftColumnWidth - ALIGNED_LAYOUT.columnGap
+        local secondColumn = rightColumnWidth >= labelInset + 24
+        local stateX = secondColumn and x + leftColumnWidth + ALIGNED_LAYOUT.columnGap or x
+        local stateWidth = secondColumn and rightColumnWidth or sectionWidth
+        local rankAlongside = rankUpgrade and secondColumn
         if rankUpgrade then y = -10 end
         local stateFieldsY = y
-        local firstRowHeight = RenderKeyDownSetting(parent, x, y, twoColumns and columnWidth or sectionWidth,
-            twoColumns and { bodyWidth = 24, minBodyWidth = 24 } or nil)
-        if twoColumns then
+        local firstRowHeight = RenderKeyDownSetting(parent, x, y, rankAlongside and leftColumnWidth or sectionWidth,
+            rankAlongside and { bodyWidth = 24, minBodyWidth = 24 } or nil)
+        if rankAlongside then
             firstRowHeight = math.max(firstRowHeight,
-                RenderRankUpgradeSetting(parent, db, x + columnWidth + ALIGNED_LAYOUT.columnGap, y, columnWidth))
+                RenderRankUpgradeSetting(parent, db, stateX, y, stateWidth))
         end
         y = y - firstRowHeight
-        if twoColumns then stateFieldsY = y end
-        if rankUpgrade and not twoColumns then y = y - RenderRankUpgradeSetting(parent, db, x, y, sectionWidth) end
+        if rankAlongside then stateFieldsY = y end
+        if rankUpgrade and not rankAlongside then y = y - RenderRankUpgradeSetting(parent, db, x, y, sectionWidth) end
         if HasClientCapability("heldBindings") then
             y = y - RenderKeyHeldSetting(parent, x, y, sectionWidth)
         end
@@ -4867,16 +4892,11 @@ local function RenderCurrentOptions(parent, cfg, formWidth, onRerender, db)
                 }
             )
         end
-        local leftColumnWidth = ALIGNED_LAYOUT.labelWidth + ALIGNED_LAYOUT.labelGap + GetAlignedBodyWidth(sectionWidth)
-        local rightColumnWidth = sectionWidth - leftColumnWidth - ALIGNED_LAYOUT.columnGap
-        local secondColumn = rightColumnWidth >= ALIGNED_LAYOUT.labelWidth + ALIGNED_LAYOUT.labelGap + 24
-        local stateY = RenderFieldBlock(parent, stateFields,
-            secondColumn and x + leftColumnWidth + ALIGNED_LAYOUT.columnGap or x,
-            secondColumn and stateFieldsY or y, secondColumn and rightColumnWidth or sectionWidth, 1, nil,
+        local stateY = RenderFieldBlock(parent, stateFields, stateX,
+            secondColumn and stateFieldsY or y, stateWidth, 1, nil,
             { bodyWidth = 24, minBodyWidth = 24 })
         y = math.min(y, stateY)
         for _, field in ipairs(stateFields) do
-            local labelInset = ALIGNED_LAYOUT.labelWidth + ALIGNED_LAYOUT.labelGap
             if field.label == T("settings.assisted_highlight") then
                 if field.widget and field.widget.SetHitRectInsets then
                     field.widget:SetHitRectInsets(-labelInset, 0, 0, 0)

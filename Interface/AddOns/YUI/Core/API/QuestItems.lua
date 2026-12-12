@@ -23,6 +23,7 @@ local AREA_FALLBACK = {
     -- Eastern Crystal Pylon approach and the bait stone at 79.84, 49.88 (Forever 1.60.1.71139).
     [4292] = { mapID = 1449, areaID = 1942, bounds = { minX = 0.765, maxX = 0.81, minY = 0.48, maxY = 0.52 } },
     [5561] = { mapID = 1443, areaID = 596 }, -- Kodo Graveyard in Forever 1.60.1.71037.
+    [6624] = { mapID = 1445, areaID = 514 }, -- Foothold Citadel in Forever 1.60.1.
     -- Elderwild overlook around 8.8, 46.5 (Forever 1.60.1.71309).
     [96550] = { mapID = 2482, bounds = { minX = 0.085, maxX = 0.092, minY = 0.462, maxY = 0.470 } },
 }

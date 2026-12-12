@@ -1,6 +1,52 @@
 -- Generated from Docs/Products/YUI_YActionBar/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("yactionbar", {
+-- YUI-Notes-Record: yactionbar-125|forever|69958d64d5a8d9c007d19967f9870ae5a6f06b33fc29d7718df6496253fd72d4
+    {
+        version = "yactionbar-125",
+        date = "2026-12-12",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "修复：任务物品 到达「救死扶伤」任务地点后，急救绷带有时不显示在动作条上。",
+            },
+            enUS = {
+                "Fixed: Quest Items The Triage bandage sometimes failed to appear on the action bar at the quest location.",
+            },
+        },
+    },
+-- YUI-Notes-Record: yactionbar-124|forever|336368fd902e277241e3815a225be3f6bdbb84f3112ce722bb457aa6f3d526c9
+    {
+        version = "yactionbar-124",
+        date = "2026-12-10",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "增强：任务与营火更多的设施按钮",
+                "修复：切天赋时不再自动升级低级技能",
+                "修复：物品条有时不折叠的问题",
+            },
+            enUS = {
+                "Enhanced: Added more facility buttons to Quests & Campfire.",
+                "Fixed: Switching talents no longer automatically upgrades lower-rank spells.",
+                "Fixed: The item bar flyout sometimes stayed open.",
+            },
+        },
+    },
+-- YUI-Notes-Record: yactionbar-124|mainline|719d3f7c598804a8e32516c5a7c9cd0e969fb53d67191ef3609ea4d7383eef46
+    {
+        version = "yactionbar-124",
+        date = "2026-12-10",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "修复：物品条有时不折叠的问题",
+            },
+            enUS = {
+                "Fixed: The item bar flyout sometimes stayed open.",
+            },
+        },
+    },
 -- YUI-Notes-Record: yactionbar-123|forever|671da73e774703f18902302c5d966dd77448775e8714c2abad82c67b162d03fd
     {
         version = "yactionbar-123",
@@ -279,43 +325,6 @@ CL:Register("yactionbar", {
             enUS = {
                 "Fixed stance icons turning gray during the global cooldown.",
                 "Updated compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: yactionbar-115|forever|798bcad2d2b2614b873acb5a63f3c3ab87ce56cc261e6cf43f1ea98b8693ccf5
-    {
-        version = "yactionbar-115",
-        date = "2026-11-11",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "新增法师卷轴、智力和护甲工具，缺少增益时可发光提醒。",
-                "法师、猎人、萨满职业条默认共用布局，也可按职业分别配置。",
-                "任务物品条新增营火工具，显示休息计时、营地设施和收益提示。",
-                "适配新版 YUI 系列插件。",
-            },
-            enUS = {
-                "Added Mage scroll, Intellect, and armor tools with missing-buff glow reminders.",
-                "Mage, Hunter, and Shaman toolbars share a layout, with per-class options.",
-                "Added camp tools showing rest timers, facilities, and benefits on the quest-item bar.",
-                "Updated compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: yactionbar-114|mainline|214127418d67be0ffd7284716b66be56da6374b2d8eb38e20e7f05617d24f7be
--- YUI-Notes-Record: yactionbar-114|forever|f2b13e3ace9722d0ba54fc7cdbe43b17c855bd575475f481e7d863f07919acd2
-    {
-        version = "yactionbar-114",
-        date = "2026-11-09",
-        clients = { "Retail", "Forever" },
-        content = {
-            zhCN = {
-                "修复动作条使用状态黑块与按压短闪。",
-                "同步共享核心，兼容新版 YUI 系列插件。",
-            },
-            enUS = {
-                "Fixed dark blocks on the active-action indicator and brief dark flashes on key presses.",
-                "Updated the shared core for compatibility with newer YUI addons.",
             },
         },
     },

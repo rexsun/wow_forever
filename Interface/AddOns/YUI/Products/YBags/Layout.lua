@@ -169,7 +169,7 @@ function Layout:Columns(count, available, config, current)
     return math.min(limit, math.max(config.autoSize and current or 0, wanted))
 end
 local maxEquipmentSetLabelWidth=72
-function Layout:Build(items, empties, config, cols, collapsed, query)
+function Layout:Build(items, empties, config, cols, collapsed, query, orderSingleSplits)
     local nodes, step, y = {}, config.slotSize+3, 0
     local function Cell(item, x, rowY) nodes[#nodes+1]={kind="item",item=item,x=x,y=rowY,h=step,section=item.section,group=item.group} end
     if config.layout == "single" then
@@ -181,6 +181,7 @@ function Layout:Build(items, empties, config, cols, collapsed, query)
             for _,group in ipairs(self:EmptyGroups(empties,true,wrapSpecialBags)) do cells[#cells+1]=group.items[1] end
         else for _, item in ipairs(empties) do cells[#cells+1]=item end end
         table.sort(cells,SingleCellLess)
+        if orderSingleSplits then cells=self:OrderSplits(cells,config.splitPlacements) end
         local junk
         if config.combinedWrapJunk then
             local kept=0

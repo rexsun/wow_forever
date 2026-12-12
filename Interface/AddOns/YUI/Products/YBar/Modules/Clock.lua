@@ -1,3 +1,71 @@
+local lockoutPanels = setmetatable({}, { __mode = "k" })
+local lockoutDifficulties = {
+    [1] = "normal", [3] = "normal", [4] = "normal", [14] = "normal",
+    [2] = "heroic", [5] = "heroic", [6] = "heroic", [15] = "heroic",
+    [7] = "lfr", [17] = "lfr",
+    [16] = "mythic", [23] = "mythic",
+}
+local lockoutDifficultyColors = {
+    normal = "1eff00", heroic = "a335ee", lfr = "ffffff", mythic = "ff8000",
+}
+local lockoutRaidSizes = { [9] = 40, [242] = 20, [243] = 10 }
+local lockoutSizeColors = { [40] = "ffc85a", [20] = "ff7eb6", [10] = "56dcc8" }
+local lockoutProgressColors = {
+    zero = { text = "f2e9df", r = 73/255, g = 65/255, b = 61/255 },
+    partial = { text = "ffe0a0", r = 100/255, g = 68/255, b = 20/255 },
+    full = { text = "baf7cb", r = 35/255, g = 73/255, b = 54/255 },
+}
+local LOCKOUT_TIME_COLOR = "c9bdb2"
+local LOCKOUT_EXTENDED_COLOR = "a9d8ff"
+local LOCKOUT_TIMEWALKING_COLOR = "68b6ff"
+local LOCKOUT_COLUMN_GAP = 7
+local LOCKOUT_MIN_PROGRESS_WIDTH = 42
+
+local function LockoutColorText(text, color)
+    return "|cff" .. color .. text .. "|r"
+end
+
+local function EnsureLockoutRow(gui, tooltip, index)
+    -- All clock instances share the native tooltip and its single pool of rows.
+    local panel = lockoutPanels[tooltip]
+    if not panel then
+        panel = gui:CreateFrame(tooltip, { mouse = false, hidden = true })
+        panel.rows = {}
+        panel.activeRows = 0
+        lockoutPanels[tooltip] = panel
+    end
+
+    local row = panel.rows[index]
+    if not row then
+        row = gui:CreateFrame(panel, { mouse = false })
+        row.label = gui:CreateText(row, nil, nil, nil, "LEFT")
+        row.label:SetPoint("LEFT")
+        row.progress = gui:CreateText(row, nil, nil, nil, "CENTER")
+        row.fill = gui:CreateTexture(row, { layer = "BACKGROUND" })
+        row.progress:SetPoint("CENTER", row.fill)
+        row.reset = gui:CreateText(row, nil, nil, nil, "RIGHT")
+        row.reset:SetPoint("RIGHT")
+        panel.rows[index] = row
+    end
+    return row
+end
+
+local function SetLockoutRow(row, label, progressText, palette, reset, font, size, flags)
+    if font and (row.font ~= font or row.fontSize ~= size or row.fontFlags ~= flags) then
+        row.label:SetFont(font, size, flags)
+        row.progress:SetFont(font, size, flags)
+        row.reset:SetFont(font, size, flags)
+        row.font, row.fontSize, row.fontFlags = font, size, flags
+    end
+    row.label:SetText(label)
+    row.progress:SetText(progressText)
+    row.reset:SetText(reset)
+    if palette then
+        row.fill:SetColorTexture(palette.r, palette.g, palette.b, 1)
+    end
+    row.fill:SetShown(palette ~= nil)
+end
+
 local function CreateInstance(context)
 local YUI = _G.YUI
 local Events = context and context.events or YUI.Event
@@ -600,6 +668,165 @@ function Module:OnLifecycleLayoutChanged()
     end
 end
 
+local function FormatLockoutName(name, difficulty, difficultyName, isRaid, maxPlayers, modern)
+    local kind = lockoutDifficulties[difficulty]
+    if modern then
+        name = LockoutColorText(name, "f3eee6")
+        if (difficulty == 24 or difficulty == 33) and difficultyName and difficultyName ~= "" then
+            return LockoutColorText(format("(%s) ", difficultyName), LOCKOUT_TIMEWALKING_COLOR) .. name
+        end
+        local size = isRaid and lockoutRaidSizes[difficulty]
+        if not size and isRaid and not kind and lockoutSizeColors[maxPlayers]
+            and difficultyName == format(L["clock.difficulty.players"], maxPlayers) then
+            size = maxPlayers
+        end
+        if size then
+            local tag = format("(%s) ", format(L["clock.difficulty.players"], size))
+            return LockoutColorText(tag, lockoutSizeColors[size]) .. name
+        end
+    end
+    if not difficultyName or (modern and difficultyName == "") then
+        return modern and name or " " .. name
+    end
+    if kind then
+        return LockoutColorText(format("(%s)", L["clock.difficulty." .. kind]), lockoutDifficultyColors[kind]) .. " " .. name
+    end
+    local tag = format("(%s)", difficultyName)
+    if modern then
+        tag = LockoutColorText(tag, "ffffff")
+    end
+    return tag .. " " .. name
+end
+
+local function FormatLockoutReset(reset)
+    if not reset or reset <= 0 then return "" end
+    local days = math.floor(reset / 86400)
+    local hours = math.floor((reset % 86400) / 3600)
+    if days > 0 then
+        return format(L["clock.reset.days_hours"], days, hours)
+    end
+    return format(L["clock.reset.hours"], hours)
+end
+
+local function LockoutDimension(value)
+    if type(value) == "number" and not SecurityAPI.IsSecretValue(value) then
+        return value
+    end
+end
+
+local function LayoutLockoutRows(panel, count, nameWidth, progressWidth, resetWidth)
+    local progressLeft = math.ceil(nameWidth) + LOCKOUT_COLUMN_GAP
+    local width = progressLeft + progressWidth + LOCKOUT_COLUMN_GAP + math.ceil(resetWidth)
+    local offset = 0
+    for index = 1, count do
+        local row = panel.rows[index]
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, -offset)
+        row:SetSize(width, row.lockoutHeight)
+        row.fill:ClearAllPoints()
+        row.fill:SetPoint("LEFT", row, "LEFT", progressLeft, 0)
+        row.fill:SetSize(progressWidth, row.lockoutFillHeight)
+        row:Show()
+        offset = offset + row.lockoutHeight
+    end
+    for index = count + 1, panel.activeRows do
+        panel.rows[index]:Hide()
+    end
+    panel.activeRows = count
+    panel:SetSize(width, offset)
+    -- The native insert helper also reads these dimensions for its own layout.
+    return LockoutDimension(panel:GetWidth()) ~= nil and LockoutDimension(panel:GetHeight()) ~= nil
+end
+
+local function AddLockoutHeading(tooltip)
+    tooltip:AddLine(" ")
+    tooltip:AddLine(L["clock.tooltip.saved_instances"])
+end
+
+local function AddSavedInstanceRows(tooltip, numSaved, modern, useColumns)
+    local count, nameWidth, progressWidth, resetWidth = 0, 0, LOCKOUT_MIN_PROGRESS_WIDTH, 0
+    local font, size, flags
+    if useColumns then
+        if tooltip.IsAnchoringSecret and SecurityAPI.SafeBoolean(tooltip:IsAnchoringSecret()) ~= false then
+            return false
+        end
+        local fontLine = tooltip:GetLeftLine(2)
+        if not fontLine or not LockoutDimension(fontLine:GetLineHeight()) then return false end
+        font, size, flags = fontLine:GetFont()
+        if SecurityAPI.IsSecretValue(font) or SecurityAPI.IsSecretValue(size) or SecurityAPI.IsSecretValue(flags) then
+            return false
+        end
+    elseif not modern then
+        AddLockoutHeading(tooltip)
+    end
+    for index = 1, numSaved do
+        local name, _, reset, difficulty, locked, extended, _, isRaid, maxPlayers, difficultyName, total, cleared =
+            GetSavedInstanceInfo(index)
+        if name and (isRaid or difficulty == 23 or difficulty == 24 or difficulty == 2) and (locked or extended) then
+            local label = FormatLockoutName(name, difficulty, difficultyName, isRaid, maxPlayers, modern)
+            local progress = cleared and total and total > 0 and format("%d/%d", cleared, total)
+            local resetText = FormatLockoutReset(reset)
+            if modern then
+                count = count + 1
+                local palette = progress and lockoutProgressColors[cleared == 0 and "zero" or cleared == total and "full" or "partial"]
+                local progressText = LockoutColorText(progress or "—", palette and palette.text or LOCKOUT_TIME_COLOR)
+                if resetText ~= "" then
+                    resetText = LockoutColorText(resetText, LOCKOUT_TIME_COLOR)
+                end
+                if extended then
+                    local marker = LockoutColorText(L["clock.reset.extended"], LOCKOUT_EXTENDED_COLOR)
+                    local separator = useColumns and "\n" or " "
+                    resetText = resetText == "" and marker or marker .. separator .. resetText
+                end
+                if useColumns then
+                    local row = EnsureLockoutRow(GUI2, tooltip, count)
+                    SetLockoutRow(row, label, progressText, palette, resetText, font, size, flags)
+                    local labelWidth = LockoutDimension(row.label:GetStringWidth())
+                    local numberWidth = LockoutDimension(row.progress:GetStringWidth())
+                    local timeWidth = LockoutDimension(row.reset:GetStringWidth())
+                    if not labelWidth or not numberWidth or not timeWidth then return false end
+                    local lineHeight = LockoutDimension(row.progress:GetLineHeight())
+                    local labelHeight = LockoutDimension(row.label:GetStringHeight())
+                    local resetHeight = LockoutDimension(row.reset:GetStringHeight())
+                    if not lineHeight or not labelHeight or not resetHeight then return false end
+
+                    row.lockoutFillHeight = math.ceil(lineHeight) + 4
+                    row.lockoutHeight = math.max(row.lockoutFillHeight, math.ceil(labelHeight), math.ceil(resetHeight)) + 2
+                    nameWidth = math.max(nameWidth, labelWidth)
+                    progressWidth = math.max(progressWidth, math.ceil(numberWidth) + 8)
+                    resetWidth = math.max(resetWidth, timeWidth)
+                else
+                    if count == 1 then AddLockoutHeading(tooltip) end
+                    tooltip:AddDoubleLine(label .. " " .. progressText, resetText, 1, 1, 1, 1, 1, 1)
+                end
+            else
+                local r, g, b = 1, 0.3, 0.3
+                if extended then r, g, b = 0.3, 1, 0.3 end
+                tooltip:AddDoubleLine(label .. (progress and " " .. progress or ""), resetText, r, g, b, 1, 1, 1)
+            end
+        end
+    end
+    if useColumns and count > 0 then
+        local panel = lockoutPanels[tooltip]
+        if not LayoutLockoutRows(panel, count, nameWidth, progressWidth, resetWidth) then return false end
+        AddLockoutHeading(tooltip)
+        GameTooltip_InsertFrame(tooltip, panel)
+    end
+    return true
+end
+
+local function AddSavedInstances(tooltip)
+    local numSaved = GetNumSavedInstances()
+    if numSaved == 0 then return end
+
+    local modern = YUI.IsRetail or YUI.IsForever
+    if modern and type(GameTooltip_InsertFrame) == "function" and AddSavedInstanceRows(tooltip, numSaved, modern, true) then
+        return
+    end
+    -- The column pass adds nothing to the tooltip until all dimensions are usable.
+    AddSavedInstanceRows(tooltip, numSaved, modern, false)
+end
+
 function Module:CreateBarItem(parent)
     -- YUI:Debug("Clock:CreateBarItem")
 
@@ -650,84 +877,7 @@ function Module:CreateBarItem(parent)
         GameTooltip:AddDoubleLine(L["clock.tooltip.server_time"], format("%02d:%02d", localHour, localMinute), 1, 1, 1, 1, 0.82, 0)
         GameTooltip:AddDoubleLine(L["clock.tooltip.local_time"], date("%H:%M"), 1, 1, 1, 1, 0.82, 0)
         
-        -- 添加副本进度列表
-        local numSaved = GetNumSavedInstances()
-        if numSaved > 0 then
-            GameTooltip:AddLine(" ")
-            GameTooltip:AddLine(L["clock.tooltip.saved_instances"])
-            
-            for i = 1, numSaved do
-                local name, id, reset, difficulty, locked, extended, instanceIDMostSig, isRaid, maxPlayers, difficultyName, numEncounters, encounterProgress = GetSavedInstanceInfo(i)
-                
-                if (isRaid or difficulty == 23 or difficulty == 24 or difficulty == 2) and (locked or extended) then -- 只显示团队副本(或史诗地下城)且已锁定/延长的
-                    local r, g, b = 1, 1, 1
-                    
-                    if extended then 
-                        r, g, b = 0.3, 1, 0.3 -- 延长显示绿色
-                    elseif locked then
-                        r, g, b = 1, 0.3, 0.3 -- 锁定显示红色
-                    end
-
-                    local progressText = ""
-                    local difficultyTag = ""
-                    
-                    if difficultyName then
-                        -- 尝试提取难度首字母 (例如 "Heroic" -> "H", "Mythic" -> "M")
-                        -- 注意：GetSavedInstanceInfo 返回的 difficultyName 已经是本地化字符串，所以我们最好用 difficulty ID 或手动映射
-                        -- 简单处理：如果是 23/24/2 (Mythic/Heroic/Normal)，手动添加
-                        
-                        -- Difficulty IDs:
-                        -- 1: Normal (5)
-                        -- 2: Heroic (5)
-                        -- 3: 10 Player
-                        -- 4: 25 Player
-                        -- 5: 10 Player (Heroic)
-                        -- 6: 25 Player (Heroic)
-                        -- 7: LFR
-                        -- 9: 40 Player
-                        -- 11: Heroic Scenario
-                        -- 12: Normal Scenario
-                        -- 14: Normal (Raid)
-                        -- 15: Heroic (Raid)
-                        -- 16: Mythic (Raid)
-                        -- 17: LFR
-                        -- 23: Mythic (5)
-                        -- 24: Timewalking
-                        -- 33: Timewalking Raid
-                        
-                        -- 颜色值参考物品品质: 史诗(橙色 ffaf60), 英雄(紫色 a335ee), 普通(绿色 1eff00), 随机(白色 ffffff)
-                        if difficulty == 16 or difficulty == 23 then
-                            difficultyTag = "|cffff8000(" .. L["clock.difficulty.mythic"] .. ")|r"
-                        elseif difficulty == 15 or difficulty == 2 or difficulty == 5 or difficulty == 6 then
-                            difficultyTag = "|cffa335ee(" .. L["clock.difficulty.heroic"] .. ")|r"
-                        elseif difficulty == 14 or difficulty == 1 or difficulty == 3 or difficulty == 4 then
-                            difficultyTag = "|cff1eff00(" .. L["clock.difficulty.normal"] .. ")|r"
-                        elseif difficulty == 7 or difficulty == 17 then
-                            difficultyTag = "|cffffffff(" .. L["clock.difficulty.lfr"] .. ")|r"
-                        else
-                            difficultyTag = format("(%s)", difficultyName)
-                        end
-                    end
-
-                    if encounterProgress and numEncounters and numEncounters > 0 then
-                         progressText = format(" %d/%d", encounterProgress, numEncounters)
-                    end
-                    
-                    local resetText = ""
-                    if reset and reset > 0 then
-                        local days = math.floor(reset / 86400)
-                        local hours = math.floor((reset % 86400) / 3600)
-                        if days > 0 then
-                            resetText = format(L["clock.reset.days_hours"], days, hours)
-                        else
-                            resetText = format(L["clock.reset.hours"], hours)
-                        end
-                    end
-
-                    GameTooltip:AddDoubleLine(difficultyTag .. " " .. name .. progressText, resetText, r, g, b, 1, 1, 1)
-                end
-            end
-        end
+        AddSavedInstances(GameTooltip)
 
         local headerColor = CreateColor(1, 0.82, 0)
         local headerHex = headerColor:GenerateHexColor()
@@ -745,7 +895,9 @@ function Module:CreateBarItem(parent)
     
     content:SetScript("OnLeave", function(self)
         self.isHovering = false
-        YUI.HideGameTooltip()
+        if GameTooltip:GetOwner() == self then
+            YUI.HideGameTooltip()
+        end
         YBar:RestoreThemedTextColor(self.textH)
         YBar:RestoreThemedTextColor(self.textM)
         YBar:RestoreThemedTextColor(self.textSep)

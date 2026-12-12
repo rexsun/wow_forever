@@ -1370,6 +1370,7 @@ local function OnInteraction(event,interactionType)
                 B.View:HidePlayer("trade")
             else
                 local w=B.View.windows.player
+                if w and w.questCleanup then B.View:SetQuestCleanup(w,false) end
                 -- An unparked native window can still be in use after a view error.
                 local nativeFallback=Runtime.nativeParking and not Runtime.parkedFrames
                 if not nativeFallback and not (w and w.open) and B:GetConfig().autoOpenTrade==true then

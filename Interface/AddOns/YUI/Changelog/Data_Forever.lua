@@ -1,6 +1,68 @@
 -- Generated from Docs/Products/YUI/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("suite", {
+-- YUI-Notes-Record: v377|forever|31fa77037222cd881da0264e4304dd342adb5dd4944fef16544de9c28bfca894
+    {
+        version = "v377",
+        date = "2026-12-12",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "新增：鼠标增强 紧凑玩家资料可显示专精、天赋点数和装等，目标名称与血量可分别开关。",
+                "新增：地图标记 在冬泉谷和海加尔标出三处声望军需官。",
+                "优化：交互光效 可标记鱼漂和锁箱，并淡化盖在角色身上的光效。",
+                "修改：集合石 「寻求组队+」更名为「信标 · 集合石」，切换分类后会按新分类搜索。",
+                "优化：时钟 首领击杀进度单列显示，并用颜色区分完成状态。",
+                "修复：背包 交易时沿用平时的布局逐摞显示，取走一摞后其余物品保持原位。",
+            },
+            enUS = {
+                "Added: Mouse Enhancement A compact player profile shows specialization, talent points, and item level, with separate toggles for target name and health.",
+                "Added: Map Markers Three reputation quartermaster markers in Winterspring and Hyjal.",
+                "Improved: Interaction Glow Highlights fishing bobbers and lockboxes and can dim effects over your character.",
+                "Changed: Group Finder Group Finder+ is now Beacon and searches the selected category when you switch tabs.",
+                "Improved: Clock Boss kill progress has its own column and is color-coded by completion status.",
+                "Fixed: Bags Trades show individual stacks in the usual bag layout, and removing a stack leaves the other items in place.",
+            },
+        },
+    },
+-- YUI-Notes-Record: v376|forever|7d65215ab27eb11e32216a676465b554a9a390f2f0bf27de3e33701341173acc
+    {
+        version = "v376",
+        date = "2026-12-10",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "优化：寻求组队+团本也增加了筛选",
+                "修复：切天赋时不再自动升级低级技能",
+            },
+            enUS = {
+                "Improved: Added filters for raid groups in Group Finder+.",
+                "Fixed: Switching talents no longer automatically upgrades lower-rank spells.",
+            },
+        },
+    },
+-- YUI-Notes-Record: v375|forever|24d851cc71335d58d19815b5e3e7e637e6a361a8c8f2b9371f219131fe60d35e
+    {
+        version = "v375",
+        date = "2026-12-10",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "新增：交易记录，可以从聊天条信封右键、小地图按钮、背包内按钮打开",
+                "新增：交互光效，测试版，默认关闭。在工具箱中打开",
+                "增强：任务与营火更多的设施按钮",
+                "优化：寻求组队+支持隐藏多项活动队伍，过滤规则修复",
+                "修复：物品条有时不折叠的问题",
+            },
+            enUS = {
+                "New: Open Trade History by right-clicking the envelope on the chat bar, clicking the minimap button, or using the button in your bags.",
+                "New: Interaction Glow (beta) is off by default. Enable it in the Toolbox.",
+                "Enhanced: Added more facility buttons to Quests & Campfire.",
+                "Improved: Group Finder+ can hide groups listed for multiple activities, and its filtering rules have been fixed.",
+                "Fixed: The item bar flyout sometimes stayed open.",
+            },
+        },
+    },
 -- YUI-Notes-Record: v374|forever|0d322577de86d779653e6827e5b00b64c7eca02fd8da819916c49c8d0f7d5b81
     {
         version = "v374",
@@ -190,62 +252,6 @@ CL:Register("suite", {
                 "Quick Setup now dismounts you before applying settings.",
                 "Login checks flag addon conflicts and offer ways to resolve them.",
                 "You can favorite contacts and copy character names from mail history.",
-            },
-        },
-    },
--- YUI-Notes-Record: v369|forever|5346fc8437982f0b262902817e7052ff9026b58897ec81a9162f407fc2fdc557
-    {
-        version = "v369",
-        date = "2026-11-26",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "大地图新增 Questie 任务目标样式切换按钮。",
-                "猎人职业条新增强击光环。",
-                "交易时自动打开关闭背包。",
-                "银行整理速度提升数倍。",
-                "修复图纸错误染红色。",
-                "修复其他插件污染导致背包右键失效的问题。",
-                "修复角色金币未计入统计的问题。",
-            },
-            enUS = {
-                "Added a button to switch Questie objective styles on the world map.",
-                "Added Trueshot Aura to the Hunter class bar.",
-                "Bags open automatically when a trade starts and close when it ends.",
-                "Bank sorting is now several times faster.",
-                "Fixed recipes being incorrectly tinted red.",
-                "Fixed bag right-click actions failing due to taint from other addons.",
-                "Fixed character gold missing from the totals.",
-            },
-        },
-    },
--- YUI-Notes-Record: v368|forever|cc8376bba59d6d133f4cdbc53ba61febf98dc7952f39488bd2e063591b43ba0e
-    {
-        version = "v368",
-        date = "2026-11-25",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "背包：修复了一个导致右键无效的问题",
-                "微菜单：修复角色按钮可能打不开的问题",
-            },
-            enUS = {
-                "Bags: Fixed an issue that could prevent right-click actions.",
-                "Micro Menu: Fixed an issue that could prevent the Character button from opening the Character panel.",
-            },
-        },
-    },
--- YUI-Notes-Record: v367|forever|76d5cce2bd1c0af48c2da9b861c1fa60026756a7a74d849fa575e7f68af65c84
-    {
-        version = "v367",
-        date = "2026-11-24",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "修复好友分组折叠异常，关闭紧凑列表后仍可使用「当前游戏优先」排序。",
-            },
-            enUS = {
-                "Fixed friend group collapse behavior. Current Game First now works with the compact list turned off.",
             },
         },
     },

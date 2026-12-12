@@ -4,8 +4,11 @@ local Finder = YUI.GroupFinder
 local API = YUI.API.GroupFinder
 local FEATURE_KEY = "YGroupFinder"
 local PRODUCT_ID = YUI:GetAddonProductId(ADDON_NAME, "suite")
+local TOOLBOX_MANAGED = PRODUCT_ID == "suite" or PRODUCT_ID == "toolbox"
 local hasQueueViewRoute
 Finder.L = YUI.Locale:Get("GroupFinder")
+Finder.standalone = not TOOLBOX_MANAGED
+Finder.title = Finder.L.title
 
 local function OpenAndSearch()
     if not Finder:Open() then return false end
@@ -23,7 +26,11 @@ function Finder:ToggleFromClick()
 end
 
 function Finder:OpenSettings()
-    if YUI.Components.OpenFeatureSettings then YUI.Components:OpenFeatureSettings(FEATURE_KEY) end
+    if TOOLBOX_MANAGED then
+        if YUI.Components.OpenFeatureSettings then YUI.Components:OpenFeatureSettings(FEATURE_KEY) end
+    elseif YUI.Settings and YUI.Settings.OpenProduct then
+        YUI.Settings:OpenProduct(PRODUCT_ID)
+    end
 end
 
 local function ApplyFeatureEnabled(enabled)
@@ -44,12 +51,15 @@ local function ApplyFeatureEnabled(enabled)
 end
 
 local minimap = YUI.IsForever and YUI.MinimapIcon
+local launcherIcon = Finder.standalone and YUI.Assets
+    and YUI.Assets:Component(FEATURE_KEY, "icons\\minimap.png")
 local hasMinimapLauncher = minimap and minimap.RegisterLauncher and minimap:RegisterLauncher({
     id = FEATURE_KEY,
     productId = PRODUCT_ID,
-    title = Finder.L.title,
-    logo = "Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend",
-    clickHint = Finder.L["minimap.toggle"],
+    title = Finder.title,
+    logo = launcherIcon or "Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend",
+    logoCrop = not launcherIcon,
+    clickHint = Finder.L["minimap.toggle"]:format(Finder.title),
     isEnabled = function() return Finder.enabled == true end,
     onClick = function() Finder:ToggleFromClick() end,
     onProfileChanged = function()
@@ -152,9 +162,12 @@ local function NormalizeHiddenLeaders(data)
 end
 
 YUI.Components:RegisterFeature(FEATURE_KEY, {
-    name = Finder.L.title,
-    description = Finder.L.description,
+    name = Finder.title,
+    description = TOOLBOX_MANAGED and Finder.L.description or Finder.L["standalone.description"],
     product = PRODUCT_ID,
+    standalone = true,
+    toolboxManaged = TOOLBOX_MANAGED,
+    storageKey = FEATURE_KEY,
     default = true,
     settingsMode = "inline",
     order = 401,

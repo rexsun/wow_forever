@@ -1,6 +1,38 @@
 -- Generated from Docs/Products/YUI/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("suite", {
+-- YUI-Notes-Record: v377|mainline|58dcdbf8cc80ee86f941fa32ec4368ebf8cd46f95a32650466a87d025fc60ad7
+    {
+        version = "v377",
+        date = "2026-12-12",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "优化：鼠标增强 物品和法术 ID 可分别开关，减少重复显示。",
+                "优化：时钟 首领击杀进度单列显示，并用颜色区分完成状态。",
+                "修复：监控台 进出载具后增益发光有时无法恢复。",
+            },
+            enUS = {
+                "Improved: Mouse Enhancement Item and spell IDs have separate toggles and appear less often in duplicate.",
+                "Improved: Clock Boss kill progress has its own column and is color-coded by completion status.",
+                "Fixed: Halo Buff glows sometimes failed to return after entering or leaving a vehicle.",
+            },
+        },
+    },
+-- YUI-Notes-Record: v375|mainline|3aeb9638ff3eeae0a9dceca6cec942d7067f48daa992a814ec3dabdeb1930f7d
+    {
+        version = "v375",
+        date = "2026-12-10",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "修复：物品条有时不折叠的问题",
+            },
+            enUS = {
+                "Fixed: The item bar flyout sometimes stayed open.",
+            },
+        },
+    },
 -- YUI-Notes-Record: v374|mainline|d40162701dca247ab37809fb84dfab975663a3c25b64686e7239cdeed4c34ae1
     {
         version = "v374",
@@ -156,38 +188,6 @@ CL:Register("suite", {
             enUS = {
                 "Orbit’s friends tooltip shows WoW character levels. Friends and guild popups stay clear of Chinese input suggestions.",
                 "Fixed Flare’s Leave Vehicle button moving away from its set position.",
-            },
-        },
-    },
--- YUI-Notes-Record: v365|mainline|7416ed90c82e5fa7cbadebede05719da405243cc5af0584c8d785704540b7712
-    {
-        version = "v365",
-        date = "2026-11-22",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "Halo 支持设置倒计时从几秒开始显示小数。",
-                "修复 Halo 部分光环结束后仍然发光的问题。",
-            },
-            enUS = {
-                "Halo lets you choose when countdowns start showing decimals.",
-                "Fixed lingering Halo glows after some auras ended.",
-            },
-        },
-    },
--- YUI-Notes-Record: v364|mainline|381f0d3cc8b0a37b858fb8e0ee7bf7d8672e53d228ba401efc7d2b9e2df6d4c6
-    {
-        version = "v364",
-        date = "2026-11-22",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "修复战斗中地图标记消失。",
-                "修复 Halo 常驻减益图标不亮。",
-            },
-            enUS = {
-                "Fixed map markers disappearing in combat.",
-                "Fixed Halo’s always-visible debuff icons staying dim.",
             },
         },
     },

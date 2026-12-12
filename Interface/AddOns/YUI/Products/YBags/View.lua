@@ -3,8 +3,10 @@ local B = YUI and YUI.YBags
 if not B then return end
 local G,A,S=YUI.GUI2,YUI.API.Bags,YUI.API.Security
 local V={windows={},windowOrder={},buttonData=setmetatable({}, {__mode="k"}),itemInputs=setmetatable({}, {__mode="k"}),
+    leftItemInputs=setmetatable({}, {__mode="k"}),
     equippedLevels={},waitingEquipment={},equipmentRevision=0}
 local nativeSlotLocks=setmetatable({}, {__mode="k"})
+local RestoreTradeSlots
 B.View=V
 V.currencyLeftInset=2
 local windowBase,windowStride=20,20
@@ -131,6 +133,11 @@ function V:ClearWindow(w)
     if w.questCleanup then self:SetQuestCleanup(w,false) end
     B.Appearance:SetTradeSweep(w)
     B.Appearance:SetRecentSweep(w)
+    RestoreTradeSlots(self,w,true)
+    local trade=w.tradeSlots
+    if trade then
+        for _,button in ipairs(trade.fallback) do self.buttonData[button]=nil end
+    end
     RestoreCombinedPool(w)
     local combined=w.combinedSlots
     if combined then
@@ -146,6 +153,7 @@ function V:ClearWindow(w)
         w.combatLoot.prepared={}
     end
     w.combatLootItems,w.combatLootNodes=nil,nil
+    w.carryLayoutConfig=nil
     w.nodes={};w.items=nil;w.projectedLive=nil;w.cols=0;w.prepared=false;w.pendingGrouping=nil
     if not B.active then
         w.splitPlacements,w.splitAnchors,w.splitSequence={},{},0
@@ -296,7 +304,7 @@ function V:NewWindow(id,title)
     -- Retail's native item template asks its parent whether to draw combined bag slot art.
     if YUI.IsRetail then w.content.IsCombinedBagContainer=w.provider.IsCombinedBagContainer end
     w.scroll:SetScript("OnMouseWheel",function(_,delta)
-        if A.InCombat() then return end
+        if A.InCombat() and not (w.tradeSlots and w.tradeSlots.normalPool) then return end
         local frame=w.scroll
         B.Actions:CancelDelete()
         frame:SetVerticalScroll(math.max(0,math.min(frame:GetVerticalScroll()-delta*82,math.max(0,(w.totalHeight or 0)-frame:GetHeight()))))
@@ -319,10 +327,12 @@ function V:NewWindow(id,title)
     root:SetScript("OnHide",function()
         if w.id=="player" or w.liveBank then B.BankView:ClearPresetPreview() end
         if w.id=="player" then
+            if YUI.IsForever then self:UnwatchTradeHistoryToolbar(w) end
             B:CancelChargeChecks()
             if B.active and SOUNDKIT then YUI.API.Sound.PlayKit(SOUNDKIT.IG_BACKPACK_CLOSE) end
         end
         if w.combatLoot then self:HideCombatLoot(w);w.combatLoot.revision=nil end
+        RestoreTradeSlots(self,w)
         if w.capacityEquipmentChanged then
             YUI.Event:OffOwner(w.capacity)
             B.Stats.listeners=math.max(0,B.Stats.listeners-1)
@@ -377,6 +387,7 @@ function V:NewWindow(id,title)
         if w.liveBank=="guild" then self:RefreshGuildBagRoute() end
     end)
     root:SetScript("OnShow",function()
+        if w.id=="player" and YUI.IsForever then self:WatchTradeHistoryToolbar(w) end
         if w.id=="player" and B.active and SOUNDKIT then YUI.API.Sound.PlayKit(SOUNDKIT.IG_BACKPACK_OPEN) end
         if w.sortSpaceLabel and B.SortSpaceVisibility then B:SortSpaceVisibility(true) end
         if w.capacityEquipmentChanged then
@@ -544,14 +555,14 @@ function V:ConfirmSplitPlacement(item)
     local entry=w and w.splitPlacements and w.splitPlacements[tostring(item.bag)..":"..item.slot]
     if entry and entry.itemID==item.itemID and entry.link==item.link then entry.guid=entry.guid or item.guid end
 end
-function V:InteractionStacks(w)
+function V:InteractionStacks(w,ignoreTrade)
     if w.id~="player" or (w.layout or B:GetConfig().layout)~="category" then return false end
     local runtime=B.Runtime
-    if w.supplyCrateTargeting or B.bankOpen or B.guildOpen or runtime.socketOpen or runtime.merchantOpen or runtime.tradeOpen
+    if w.supplyCrateTargeting or B.bankOpen or B.guildOpen or runtime.socketOpen or runtime.merchantOpen or not ignoreTrade and runtime.tradeOpen
         or runtime.mailOpen or runtime.auctionOpen then return true end
     local context=A.Context()
     return context=="bank" and B.bankOpen==nil and B.guildOpen==nil or context=="merchant" and runtime.merchantOpen==nil
-        or context=="trade" and runtime.tradeOpen==nil or context=="mail" and runtime.mailOpen==nil
+        or not ignoreTrade and context=="trade" and runtime.tradeOpen==nil or context=="mail" and runtime.mailOpen==nil
         or runtime.auctionOpen==nil and A.StorageOpen("auctions")
 end
 function V:Grouping(w,physicalStacks)
@@ -646,6 +657,7 @@ function V:ReconcileSelections(w)
     return next(changed) and changed or nil
 end
 local function GroupingCursorBusy(w)
+    if w.id=="player" and B.Runtime.tradeOpen then return false end
     return A.CursorBusy() and (not w.supplyCrateTargeting or A.CursorKind()~="spell")
 end
 function V:BeginSupplyCrateTargeting(w)
@@ -659,7 +671,15 @@ function V:UpdateGrouping()
     local w=self.windows.player
     if not w then return end
     if w.supplyCrateTargeting and not A.ItemUseCanTargetItem() then w.supplyCrateTargeting=nil end
-    if not w.open then return end
+    local trade=w.tradeSlots
+    if not w.open then
+        if trade and not B.Runtime.tradeOpen then RestoreTradeSlots(self,w) end
+        return
+    end
+    if B.Runtime.tradeOpen or trade and trade.normalPool then
+        if B.Runtime.tradeOpen or A.InCombat() then self:Patch(w,true) else self:Layout(w,true) end
+        return
+    end
     local physicalStacks=self:InteractionStacks(w)
     if w.physicalStacks==physicalStacks and w.grouping==self:Grouping(w,physicalStacks) then w.pendingGrouping=nil;return end
     if A.InCombat() or B.Actions.queue or GroupingCursorBusy(w) then w.pendingGrouping=true;return end
@@ -1006,6 +1026,11 @@ function V:Layout(w,force,transferLayout)
     if not w.open then return end
     if w.liveBank=="guild" then self:RefreshGuildBagRoute() end
     if A.InCombat() then w.deferred=true;self:Patch(w,true);return end
+    if w.id=="player" and w.prepared and B.Runtime.tradeOpen and w.tradeSlots and w.tradeSlots.normalPool then
+        self:Patch(w,true)
+        return
+    end
+    RestoreTradeSlots(self,w)
     RestoreCombinedPool(w)
     if w.combatLoot then self:HideCombatLoot(w) end
     w.deferred=nil
@@ -1052,7 +1077,8 @@ function V:Layout(w,force,transferLayout)
                 combinedWrapSpecialBags=config.combinedWrapSpecialBags,combinedWrapJunk=config.combinedWrapJunk} or nil
     end
     config.splitPlacements=w.splitPlacements
-    local physicalStacks=self:InteractionStacks(w)
+    if w.id=="player" then w.carryLayoutConfig=config end
+    local physicalStacks=self:InteractionStacks(w,w.id=="player" and B.Runtime.tradeOpen)
     local grouping=self:Grouping(w,physicalStacks)
     if (B.Actions.queue or GroupingCursorBusy(w)) and w.grouping~=nil then
         grouping,physicalStacks=w.grouping,w.physicalStacks
@@ -1177,7 +1203,10 @@ function V:Layout(w,force,transferLayout)
     B.Stats.layouts=B.Stats.layouts+1
     self:Paint(w,transferLayout and not force)
     if w.questCleanup then self:RefreshQuestCleanup() end
-    if w.id=="player" then w.prepared=true end
+    if w.id=="player" then
+        w.prepared=true
+        if B.Runtime.tradeOpen and w.root:IsShown() then self:Patch(w,true) end
+    end
 end
 local function NeedsPhysicalStack(view,data)
     local item=data.item
@@ -1315,13 +1344,13 @@ function V:UpdateItemInput(button,cursor,merchantCursor)
     end
     if self.guildBagBlocked and IsCarriedWindow(data.window) then right,delete=true,false end
     data.deleteRoute=delete
+    left=left and true or false
     local route=(left and 1 or 0)+(right and 2 or 0)
-    if data.inputRoute==route then return end
+    local previous=data.inputRoute
+    if previous==route then return end
     if inCombat and input:IsProtected() then return end
-    if left and right then input:SetPassThroughButtons("MiddleButton","Button4","Button5")
-    elseif left then input:SetPassThroughButtons("RightButton","MiddleButton","Button4","Button5")
-    elseif right then input:SetPassThroughButtons("LeftButton","MiddleButton","Button4","Button5") end
-    input:SetMouseClickEnabled(route~=0)
+    if not previous or (previous%2==1)~=left then self.leftItemInputs[button]:SetMouseClickEnabled(left) end
+    if not previous or (previous>=2)~=right then input:SetMouseClickEnabled(right) end
     data.inputRoute=route
 end
 function V:RefreshItemInputs(cursorChanged)
@@ -1390,24 +1419,34 @@ function V:EmptyTooltip(button,item)
     return true
 end
 function V:ItemTooltipBlocked() return self.split and self.split:IsShown() end
-function V:InstallItemInput(button)
-    -- Keep inherited item scripts on the native button. The overlay only
-    -- takes clicks while this window owns them.
-    local input=G:CreateButtonFrame(button,{mouse=false,frameLevel=button:GetFrameLevel()+2})
+local function ClickItemInput(input,mouse)
+    V:ItemInputClick(input:GetParent(),mouse)
+end
+local function CreateItemInput(button,frameLevel,click,pass)
+    local input=G:CreateFrame(button,{type="Button",mouse=false,frameLevel=frameLevel})
     input:SetAllPoints();input:SetMouseMotionEnabled(false)
-    input:RegisterForClicks("LeftButtonUp","RightButtonUp")
-    input:RegisterForDrag("LeftButton")
-    input:SetScript("OnClick",function(_,mouse) self:ItemInputClick(button,mouse) end)
-    input:SetScript("OnDragStart",function()
+    input:SetPassThroughButtons(pass,"MiddleButton","Button4","Button5")
+    input:RegisterForClicks(click)
+    input:SetScript("OnClick",ClickItemInput)
+    return input
+end
+function V:InstallItemInput(button)
+    -- Prepare fixed button masks outside combat. Combat can then suppress an
+    -- aggregate's native input without changing its pass-through settings.
+    local level=button:GetFrameLevel()
+    local left=CreateItemInput(button,level+3,"LeftButtonUp","RightButton")
+    local right=CreateItemInput(button,level+2,"RightButtonUp","LeftButton")
+    left:RegisterForDrag("LeftButton")
+    left:SetScript("OnDragStart",function()
         local data=self.buttonData[button]
         if data and data.item and not B.Actions:BlocksItemInput() and not B.BankView.bagDrag and NeedsPhysicalStack(self,data) then
             self:UpdateGrouping()
         end
     end)
-    input:SetScript("OnReceiveDrag",function()
+    left:SetScript("OnReceiveDrag",function()
         if A.CursorBusy() or B.BankView.bagDrag then self:ItemInputClick(button,"LeftButton") end
     end)
-    self.itemInputs[button]=input
+    self.leftItemInputs[button],self.itemInputs[button]=left,right
 end
 local function AppendDragQuantity(view,data)
     local item=data.item
@@ -2239,8 +2278,7 @@ local function PrepareCombinedSlots(view,w)
         if data and button:IsShown() then bySlot[data.bag..":"..data.slot]=button end
     end
     local slotSize=w.combinedConfig.slotSize
-    -- A counted vacancy represents several slots, but a native click must
-    -- always address the slot that actually received the item.
+    -- A counted vacancy can receive loot into any physical slot it represents.
     for _,items in ipairs({w.items,w.empties}) do
         for _,item in ipairs(items) do
             local key=item.bag..":"..item.slot
@@ -2255,6 +2293,408 @@ local function PrepareCombinedSlots(view,w)
     end
     slots.bySlot,slots.columns,slots.revision=bySlot,w.cols,B.Model.revision
     slots.items,slots.nodes,slots.top=w.items,w.nodes,top
+end
+
+local function PaintInventoryLabel(view,w,node,index,top,bottom)
+    local button=w.labels[index]
+    if not button then
+        button=G:CreateButtonFrame(w.content,{width=100,height=18})
+        button:RegisterForClicks("LeftButtonUp","RightButtonUp")
+        button.text=Label(button,"",12);button.text:SetPoint("LEFT")
+        button.text:SetPoint("RIGHT");button.text:SetWordWrap(false)
+        button.text:SetNonSpaceWrap(false)
+        if button.text.SetMaxLines then button.text:SetMaxLines(1) end
+        local heading=button
+        button.fold=G:CreateDivider(button,{label="",height=16,collapsible=true,lineGap=8,
+            expandedSuffix=B.Appearance.expandedSuffix,collapsedSuffix=B.Appearance.collapsedSuffix,
+            expandTooltip=B:T("action.expand"),collapseTooltip=B:T("action.collapse"),onToggle=function(collapsed,owner)
+            if heading.section=="recent" then return end
+            if A.InCombat() then owner:SetCollapsed(w.collapsed[heading.section],true);return end
+            if heading.section then
+                GameTooltip:Hide()
+                w.collapsed[heading.section]=collapsed
+                if w.tradeSlots and w.tradeSlots.normalPool then w.tradeSlots.reflow=true else w.nodes={} end
+                view:Layout(w,true)
+            end
+        end})
+        button.fold:SetAllPoints();B.Appearance:Text(button.fold.gui2DividerText,"heading")
+        button.fold.gui2DividerText:SetJustifyV("MIDDLE")
+        button.fold.arrow=G:CreateGlyph(button.fold,{glyph="dropdownDown",size=12,colorKey="color.text.heading"})
+        button.fold.arrow:SetPoint("LEFT",button.fold.gui2DividerText,"RIGHT",6,0)
+        local divider=button.fold
+        divider.hover=G:CreateTexture(divider,"color.control.hover","BACKGROUND")
+        divider.hover:SetPoint("TOPLEFT",-2,1);divider.hover:SetPoint("BOTTOMLEFT",-2,-1);divider.hover:SetAlpha(.18);divider.hover:Hide()
+        local enter,leave=divider:GetScript("OnEnter"),divider:GetScript("OnLeave")
+        divider:SetScript("OnEnter",function(owner)
+            if heading.section=="recent" then return end
+            owner.hover:Show();enter(owner)
+            if button.transfer then
+                GameTooltip:AddLine(B:T(w.liveBank=="bank" and "bank.group_withdraw" or "bank.group_deposit"))
+                GameTooltip:Show()
+            end
+        end)
+        divider:SetScript("OnLeave",function(owner) owner.hover:Hide();leave(owner) end)
+        divider:SetScript("OnHide",function(owner) owner.hover:Hide() end)
+        divider:SetScript("OnMouseUp",function(owner,mouse)
+            if mouse=="RightButton" and button.transfer then
+                GameTooltip:Hide();B.Deposit:TransferCategory(w,button.section)
+            elseif mouse=="LeftButton" and heading.section and heading.section~="recent" and not A.InCombat() then
+                owner:SetCollapsed(not owner:GetCollapsed())
+            end
+        end)
+        button:SetScript("OnClick",function(owner,mouse)
+            if mouse=="RightButton" and owner.transfer then
+                GameTooltip:Hide();B.Deposit:TransferCategory(w,owner.transferSection,owner.transferGroup)
+            elseif mouse=="LeftButton" and owner.section=="recent" and w.id=="player" then
+                GameTooltip:Hide();B.Actions:ClearRecent(A.GetCarryBags(false))
+            end
+        end)
+        button:SetScript("OnEnter",function(owner)
+            if owner.transfer then
+                Tooltip(owner,owner.fullText)
+                GameTooltip:AddLine(B:T(w.liveBank=="bank" and "bank.group_withdraw" or "bank.group_deposit"))
+                GameTooltip:Show()
+            elseif owner.labelClipped then Tooltip(owner,owner.fullText) end
+        end)
+        button:SetScript("OnLeave",function() GameTooltip:Hide() end)
+        button.recentTitle=G:CreateButtonFrame(divider,{width=40,height=16})
+        button.recentTitle:SetPoint("LEFT",0,0)
+        button.recentTitle:SetScript("OnClick",function(_,mouse) button:GetScript("OnClick")(button,mouse) end)
+        w.labels[index]=button
+    end
+    local text=node.kind=="heading" and B.Appearance:HeadingText(node.section,node.count,node.collapsed) or B.Appearance:GroupText(node.text)
+    local caption=node.caption or text
+    local trade=w.id=="player" and node.kind=="label" and node.text==B.Classification.tradeGroup
+    local recentHeading=node.kind=="heading" and node.section=="recent"
+    local recent=recentHeading and w.id=="player"
+    local frames=trade and B.Appearance:TradeCaptionFrames(caption) or recent and B.Appearance:RecentCaptionFrames(caption)
+    local data=view.buttonData[button]
+    if not data then data={};view.buttonData[button]=data end
+    if data.text~=caption or data.captionFrames~=frames then
+        button.text:SetText(trade and frames and frames[0] or caption or "")
+        button.fold:SetLabel(recent and frames and frames[0] or caption or "")
+        data.text,data.captionFrames=caption,frames
+    end
+
+    button.fullText=text
+    button.labelClipped=node.clipped
+    button.section=node.kind=="heading" and node.section or nil
+    button.transferSection,button.transferGroup=node.section,node.kind=="label" and node.text or nil
+    button.transfer=YUI.IsForever and B.bankOpen and (w.id=="player" or w.liveBank=="bank")
+        and node.section~=nil and node.section~="recent" and node.section~="empty"
+    local width=node.w or 100
+    if data.x~=node.x or data.y~=node.y or data.w~=width or data.h~=node.h then
+        button:SetSize(width,node.h);button.text:SetHeight(node.h);button:ClearAllPoints();button:SetPoint("TOPLEFT",node.x,-node.y)
+        data.x,data.y,data.w,data.h=node.x,node.y,width,node.h
+    end
+    if not button:IsShown() then button:Show() end
+    if data.kind~=node.kind then
+        G:SetTextColorKey(button.text,node.kind=="heading" and "color.text.heading" or "color.text.secondary")
+        B.Appearance:Text(button.text,node.kind=="heading" and "heading" or "label");data.kind=node.kind
+        button.text:ClearAllPoints();button.text:SetPoint("LEFT",node.kind=="heading" and B.Appearance.headingInset or 0,0);button.text:SetPoint("RIGHT")
+        button.text:SetJustifyV(node.kind=="heading" and "MIDDLE" or "TOP")
+        button.text:SetShown(node.kind=="label")
+    end
+    button:EnableMouse(node.kind=="label" and (button.transfer or button.labelClipped))
+    button.text:SetShown(node.kind=="label")
+    button.fold:EnableMouse(node.kind=="heading" and not recentHeading)
+    button.fold:SetShown(node.kind=="heading")
+    if recent and not button.recentTitle.recentClearHint then
+        PrepareRecentClearHint(button.recentTitle,button.fold.gui2DividerText)
+    end
+    button.recentTitle:SetShown(recent)
+    if data.recentHeading~=recentHeading then
+        button.fold.arrow:SetShown(not recentHeading)
+        local anchor=recent and button.recentTitle or recentHeading and button.fold.gui2DividerText or button.fold.arrow
+        button.fold.gui2DividerLine:ClearAllPoints()
+        button.fold.gui2DividerLine:SetPoint("LEFT",anchor,"RIGHT",8,0)
+        button.fold.gui2DividerLine:SetPoint("RIGHT",0,0)
+        if recentHeading then button.fold:SetCollapsed(false,true) end
+        data.recentHeading=recentHeading
+    end
+    local titleWidth
+    if node.kind=="heading" then
+        titleWidth=B.Appearance:HeadingWidth(node.section,node.count,node.collapsed)
+        if recent then titleWidth=math.max(titleWidth,B.Appearance:TextWidth(B:T("action.clear_recent_hint"),"heading")) end
+    end
+    local lineShown=titleWidth~=nil and node.divider==true and width-titleWidth-8>=48
+    if data.lineShown~=lineShown then button.fold.gui2DividerLine:SetShown(lineShown);data.lineShown=lineShown end
+    if titleWidth then
+        local hoverWidth=math.min(width,titleWidth+4)
+        if data.hoverWidth~=hoverWidth then button.fold.hover:SetWidth(hoverWidth);data.hoverWidth=hoverWidth end
+        if recentHeading then
+            if recent then button.recentTitle:SetSize(math.min(width,titleWidth),node.h) end
+        else
+            button.fold:SetCollapsed(node.collapsed,true)
+            if data.arrowCollapsed~=node.collapsed then
+                button.fold.arrow.icon:SetRotation(node.collapsed and math.pi/2 or 0);data.arrowCollapsed=node.collapsed
+            end
+        end
+    end
+    if frames and not w.questCleanup and node.y<bottom and node.y+node.h>top then
+        return trade and button.text or button.fold.gui2DividerText,frames,recent
+    end
+end
+
+local function PaintTradeLabels(view,w,top,bottom)
+    local index=0
+    for _,node in ipairs(w.nodes) do
+        if node.kind~="item" and node.y+node.h>=top-42 and node.y<=bottom+42 then
+            index=index+1
+            PaintInventoryLabel(view,w,node,index,top,bottom)
+        end
+    end
+    for i=index+1,#w.labels do w.labels[i]:Hide() end
+end
+
+RestoreTradeSlots=function(view,w,clear)
+    local slots=w.tradeSlots
+    if not slots then return end
+    if clear or not B.Runtime.tradeOpen then
+        slots.nodes,slots.keys,slots.holes,slots.items,slots.free=nil,nil,nil,nil,nil
+        slots.config=nil
+    end
+    if not slots.normalPool then return end
+    for _,button in ipairs(w.pool) do button:Hide() end
+    w.pool,w.nodes=slots.normalPool,slots.normalNodes
+    slots.normalPool,slots.normalNodes,slots.bySlot=nil,nil,nil
+    for _,pool in ipairs({slots.first,slots.second}) do
+        for index in ipairs(pool) do pool[index]=nil end
+    end
+    w.grouping,w.physicalStacks=slots.normalGrouping,slots.normalPhysical
+    w.totalHeight=slots.normalHeight
+    w.items,w.empties=slots.normalItems,slots.normalEmpties
+    slots.normalItems,slots.normalEmpties=nil,nil
+    if slots.resized then
+        w.root:SetHeight(slots.normalWindowHeight)
+        w.scroll:SetHeight(slots.normalVisible)
+        slots.resized=nil
+    end
+    w.content:SetHeight(slots.normalContentHeight)
+    w.scroll:SetVerticalScroll(slots.normalScroll)
+    for button,node in pairs(slots.normalCells) do
+        view:Bind(button,w,node,node.item,not node.shown)
+        slots.normalCells[button]=nil
+    end
+    PaintTradeLabels(view,w,slots.normalScroll,slots.normalScroll+w.scroll:GetHeight())
+    slots.revision=nil
+end
+
+local function BeginTradeSlots(view,w,slots)
+    if w.combatLoot then view:HideCombatLoot(w) end
+    B.Appearance:SetTradeSweep(w)
+    B.Appearance:SetRecentSweep(w)
+    local bySlot={}
+    for _,pool in ipairs({w.pool,w.alternates,w.cachePool}) do
+        for _,button in ipairs(pool) do
+            local data=view.buttonData[button]
+            if data then
+                slots.normalCells[button]={item=data.item,x=data.x,y=data.y,shown=button:IsShown()}
+                if button:IsShown() then button:Hide() end
+                if view.itemInputs[button] and not data.item.held then
+                    local key=data.bag..":"..data.slot
+                    bySlot[key]=bySlot[key] or button
+                end
+            end
+        end
+    end
+    local combined=w.combinedConfig and w.combinedSlots
+    for key,button in pairs(combined and combined.bySlot or {}) do
+        bySlot[key]=bySlot[key] or button
+    end
+    slots.bySlot=bySlot
+    slots.normalPool,slots.normalNodes=w.pool,w.nodes
+    slots.normalGrouping,slots.normalPhysical=w.grouping,w.physicalStacks
+    slots.normalHeight,slots.normalContentHeight,slots.normalScroll=w.totalHeight,w.content:GetHeight(),w.scroll:GetVerticalScroll()
+    slots.normalItems,slots.normalEmpties=w.items,w.empties
+    slots.normalWindowHeight,slots.normalVisible=w.root:GetHeight(),w.scroll:GetHeight()
+    w.pool=slots.first
+    w.grouping,w.physicalStacks,w.pendingGrouping=false,true,nil
+    GameTooltip:Hide()
+end
+
+local function PickupTradeSlot(button)
+    local data=V.buttonData[button]
+    if not data or not button:IsVisible() or not B.Runtime.tradeOpen or B.Actions:BlocksItemInput() then return end
+    local cursor=A.CursorBusy()
+    if cursor and A.CursorKind()~="item" then return end
+    local item=data.item
+    -- A bag update can arrive after the item under the mouse has changed.
+    local current,errorReason=A.Slot(data.bag,data.slot)
+    if item.empty then
+        if not cursor or current or errorReason then return end
+    elseif not current or current.locked or current.itemID~=item.itemID or current.link~=item.link
+        or current.count~=item.count or item.guid and current.guid~=item.guid then return end
+    A.Pickup(data.bag,data.slot)
+end
+
+local function PickupPressedTradeSlot(button)
+    local item,count=button.ybagsTradePress,button.ybagsTradePressCount
+    button.ybagsTradePress,button.ybagsTradePressCount=nil,nil
+    local data=V.buttonData[button]
+    if item and data and data.item==item and item.count==count then PickupTradeSlot(button) end
+end
+
+local function GetTradeFallback(view,w,slots,index,slotSize)
+    local button=slots.fallback[index]
+    if not button then
+        button=view:CreateItem(w,false)
+        button:RegisterForClicks("LeftButtonUp")
+        button:RegisterForDrag("LeftButton")
+        button:SetScript("OnMouseDown",function(owner,mouse)
+            local data=V.buttonData[owner]
+            local item=mouse=="LeftButton" and data and data.item or nil
+            owner.ybagsTradePress,owner.ybagsTradePressCount=item,item and item.count
+        end)
+        button:SetScript("OnHide",function(owner) owner.ybagsTradePress,owner.ybagsTradePressCount=nil,nil end)
+        button:SetScript("OnClick",PickupPressedTradeSlot)
+        button:SetScript("OnDragStart",PickupPressedTradeSlot)
+        button:SetScript("OnReceiveDrag",function(owner)
+            if A.CursorKind()=="item" then PickupTradeSlot(owner) end
+        end)
+        slots.fallback[index]=button
+    end
+    if button:GetWidth()~=slotSize then button:SetSize(slotSize,slotSize) end
+    return button
+end
+
+local function UpdateTradeNodes(view,w,slots,config,cols,reflow)
+    local items,empties=view:Items(w)
+    local occupied,bySlot,free,freeKeys,counts={},{},{},{},{}
+    local keys,holes=slots.keys,slots.holes
+    for _,item in ipairs(items) do
+        local key=item.key
+        local previous=slots.items[key] or holes[key]
+        if not previous or previous.section~=item.section or previous.group~=item.group then reflow=true end
+        holes[key]=nil
+        occupied[key],bySlot[key]=item,item
+        local section=item.section=="system" and "other" or item.section or "other"
+        counts[section]=(counts[section] or 0)+1
+    end
+    for _,empty in ipairs(empties) do
+        local key=empty.bag..":"..empty.slot
+        bySlot[key]=empty
+        local previous=slots.items[key]
+        if previous and keys[key] then
+            -- Keep this slot in its section when a stack leaves for the trade.
+            local hole=B:Copy(previous)
+            hole.held=true
+            holes[key]=hole
+        end
+        if not holes[key] then
+            free[#free+1]=empty
+            local space=empty.space
+            freeKeys[key]=space
+            if slots.free[key]~=space then reflow=true end
+        end
+    end
+    if slots.freeCount~=#free then reflow=true end
+    for key in pairs(keys) do if not bySlot[key] then reflow=true end end
+    for key in pairs(holes) do if not bySlot[key] then holes[key]=nil end end
+    slots.items,slots.free,slots.freeCount=occupied,freeKeys,#free
+    w.items,w.empties=items,free
+    if reflow then
+        local projection=items
+        if next(holes) then
+            projection={}
+            for i,item in ipairs(items) do projection[i]=item end
+            for _,hole in pairs(holes) do projection[#projection+1]=hole end
+        end
+        config.splitPlacements=w.splitPlacements
+        slots.nodes,slots.height=B.Layout:Build(projection,free,config,cols,w.collapsed,w.query,true)
+        keys={}
+        slots.keys=keys
+        for _,node in ipairs(slots.nodes) do
+            local item=node.item
+            if item and not item.aggregate then
+                local key=item.bag..":"..item.slot
+                node.key=key
+                keys[key]=node
+            end
+        end
+    end
+    counts.empty=#free
+    for _,node in ipairs(slots.nodes) do
+        if node.key then node.item=bySlot[node.key]
+        elseif node.kind=="heading" then node.count=counts[node.section] or 0 end
+    end
+    return reflow
+end
+
+local function RefreshTradeSlots(view,w)
+    if w.id~="player" then return false end
+    if not B.Runtime.tradeOpen then RestoreTradeSlots(view,w);return false end
+    local config=w.carryLayoutConfig
+    if not config then return false end
+    local slots=w.tradeSlots
+    if not slots then
+        slots={fallback={},first={},second={},shown={},normalCells={}}
+        w.tradeSlots=slots
+    end
+    if not slots.nodes then
+        slots.keys,slots.items,slots.free,slots.holes,slots.scroll={},{},{},{},nil
+    end
+    local restoreScroll
+    if not slots.normalPool then
+        BeginTradeSlots(view,w,slots)
+        restoreScroll=slots.scroll or 0
+    end
+    local slotSize=config.slotSize
+    local cols=math.max(1,math.floor((w.scroll:GetWidth()+3)/(slotSize+3)))
+    local revision,visible=B.Model.revision,w.scroll:GetHeight()
+    local reflow=not slots.nodes or slots.reflow or slots.cols~=cols or slots.config~=config
+        or slots.slotSize~=slotSize or slots.splitSequence~=w.splitSequence
+    local changed=slots.revision~=revision or reflow
+    if changed then
+        reflow=UpdateTradeNodes(view,w,slots,config,cols,reflow)
+        slots.cols,slots.config,slots.slotSize=cols,config,slotSize
+        slots.splitSequence,slots.reflow=w.splitSequence,nil
+    end
+    w.nodes,w.totalHeight=slots.nodes,slots.height
+    local inCombat=A.InCombat()
+    if not inCombat and (reflow or slots.inCombat) then
+        local chrome=slots.normalWindowHeight-slots.normalVisible
+        visible=math.max(80,math.min(w.totalHeight+1,UIParent:GetHeight()-48-chrome))
+        if w.scroll:GetHeight()~=visible then
+            w.root:SetHeight(chrome+visible);w.scroll:SetHeight(visible);slots.resized=true
+        end
+    end
+    slots.inCombat=inCombat
+    local feedback=slots.query~=w.query or slots.hoverBag~=w.hoverBag or slots.dragBag~=w.dragBag
+    local top=math.min(restoreScroll or w.scroll:GetVerticalScroll(),math.max(0,w.totalHeight-visible))
+    if w.content:GetHeight()~=math.max(w.totalHeight,visible) then w.content:SetHeight(math.max(w.totalHeight,visible)) end
+    if w.scroll:GetVerticalScroll()~=top then w.scroll:SetVerticalScroll(top) end
+    if not changed and slots.top==top and slots.visible==visible and not feedback then return true end
+
+    local pool=w.pool==slots.first and slots.second or slots.first
+    local count,fallback=0,0
+    for _,node in ipairs(slots.nodes) do
+        local item=node.item
+        if item and node.y+node.h>=top-42 and node.y<=top+visible+42 then
+            local button=slots.bySlot[node.key or item.bag..":"..item.slot]
+            local data=button and view.buttonData[button]
+            if not data or data.bag~=item.bag or data.slot~=item.slot then
+                fallback=fallback+1
+                button=GetTradeFallback(view,w,slots,fallback,slotSize)
+                data=view.buttonData[button]
+                if not data or data.item~=item then button.ybagsTradePress,button.ybagsTradePressCount=nil,nil end
+            end
+            if not data or data.item~=item or data.revision~=item.revision or data.x~=node.x or data.y~=node.y
+                or not button:IsShown() or feedback then
+                view:Bind(button,w,node,item)
+                if button.UpdateCooldown then A.UpdateCooldown(button,item) end
+            end
+            count=count+1;pool[count]=button;slots.shown[button]=true
+        end
+    end
+    for _,button in ipairs(w.pool) do if not slots.shown[button] then button:Hide() end end
+    for index=count+1,#pool do pool[index]=nil end
+    for button in pairs(slots.shown) do slots.shown[button]=nil end
+    w.pool=pool
+    PaintTradeLabels(view,w,top,top+visible)
+    slots.revision,slots.top,slots.visible,slots.query,slots.scroll=revision,top,visible,w.query,top
+    slots.hoverBag,slots.dragBag=w.hoverBag,w.dragBag
+    return true
 end
 
 local function RefreshCombinedSlots(view,w)
@@ -2292,6 +2732,7 @@ end
 
 function V:Paint(w,transferLayout)
     if not w.open then return end
+    if w.tradeSlots and w.tradeSlots.normalPool then self:Patch(w);return end
     if A.InCombat() then B.Appearance:SetRecentSweep(w);self:Patch(w);return end
     RestoreCombinedPool(w)
     w.transferButtons=nil
@@ -2334,141 +2775,9 @@ function V:Paint(w,transferLayout)
                 end
             else
                 labelIndex=labelIndex+1
-                local button=w.labels[labelIndex]
-                if not button then
-                    button=G:CreateButtonFrame(w.content,{width=100,height=18})
-                    button:RegisterForClicks("LeftButtonUp","RightButtonUp")
-                    button.text=Label(button,"",12);button.text:SetPoint("LEFT")
-                    button.text:SetPoint("RIGHT");button.text:SetWordWrap(false)
-                    button.text:SetNonSpaceWrap(false)
-                    if button.text.SetMaxLines then button.text:SetMaxLines(1) end
-                    local heading=button
-                    button.fold=G:CreateDivider(button,{label="",height=16,collapsible=true,lineGap=8,
-                        expandedSuffix=B.Appearance.expandedSuffix,collapsedSuffix=B.Appearance.collapsedSuffix,
-                        expandTooltip=B:T("action.expand"),collapseTooltip=B:T("action.collapse"),onToggle=function(collapsed,owner)
-                        if heading.section=="recent" then return end
-                        if A.InCombat() then owner:SetCollapsed(w.collapsed[heading.section],true);return end
-                        if heading.section then
-                            GameTooltip:Hide()
-                            w.collapsed[heading.section]=collapsed;w.nodes={};self:Layout(w,true)
-                        end
-                    end})
-                    button.fold:SetAllPoints();B.Appearance:Text(button.fold.gui2DividerText,"heading")
-                    button.fold.gui2DividerText:SetJustifyV("MIDDLE")
-                    button.fold.arrow=G:CreateGlyph(button.fold,{glyph="dropdownDown",size=12,colorKey="color.text.heading"})
-                    button.fold.arrow:SetPoint("LEFT",button.fold.gui2DividerText,"RIGHT",6,0)
-                    local divider=button.fold
-                    divider.hover=G:CreateTexture(divider,"color.control.hover","BACKGROUND")
-                    divider.hover:SetPoint("TOPLEFT",-2,1);divider.hover:SetPoint("BOTTOMLEFT",-2,-1);divider.hover:SetAlpha(.18);divider.hover:Hide()
-                    local enter,leave=divider:GetScript("OnEnter"),divider:GetScript("OnLeave")
-                    divider:SetScript("OnEnter",function(owner)
-                        if heading.section=="recent" then return end
-                        owner.hover:Show();enter(owner)
-                        if button.transfer then
-                            GameTooltip:AddLine(B:T(w.liveBank=="bank" and "bank.group_withdraw" or "bank.group_deposit"))
-                            GameTooltip:Show()
-                        end
-                    end)
-                    divider:SetScript("OnLeave",function(owner) owner.hover:Hide();leave(owner) end)
-                    divider:SetScript("OnHide",function(owner) owner.hover:Hide() end)
-                    divider:SetScript("OnMouseUp",function(owner,mouse)
-                        if mouse=="RightButton" and button.transfer then
-                            GameTooltip:Hide();B.Deposit:TransferCategory(w,button.section)
-                        elseif mouse=="LeftButton" and heading.section and heading.section~="recent" and not A.InCombat() then
-                            owner:SetCollapsed(not owner:GetCollapsed())
-                        end
-                    end)
-                    button:SetScript("OnClick",function(owner,mouse)
-                        if mouse=="RightButton" and owner.transfer then
-                            GameTooltip:Hide();B.Deposit:TransferCategory(w,owner.transferSection,owner.transferGroup)
-                        elseif mouse=="LeftButton" and owner.section=="recent" and w.id=="player" then
-                            GameTooltip:Hide();B.Actions:ClearRecent(A.GetCarryBags(false))
-                        end
-                    end)
-                    button:SetScript("OnEnter",function(owner)
-                        if owner.transfer then
-                            Tooltip(owner,owner.fullText)
-                            GameTooltip:AddLine(B:T(w.liveBank=="bank" and "bank.group_withdraw" or "bank.group_deposit"))
-                            GameTooltip:Show()
-                        elseif owner.labelClipped then Tooltip(owner,owner.fullText) end
-                    end)
-                    button:SetScript("OnLeave",function() GameTooltip:Hide() end)
-                    button.recentTitle=G:CreateButtonFrame(divider,{width=40,height=16})
-                    button.recentTitle:SetPoint("LEFT",0,0)
-                    button.recentTitle:SetScript("OnClick",function(_,mouse) button:GetScript("OnClick")(button,mouse) end)
-                    w.labels[labelIndex]=button
-                end
-                local text=node.kind=="heading" and B.Appearance:HeadingText(node.section,node.count,node.collapsed) or B.Appearance:GroupText(node.text)
-                local caption=node.caption or text
-                local trade=w.id=="player" and node.kind=="label" and node.text==B.Classification.tradeGroup
-                local recentHeading=node.kind=="heading" and node.section=="recent"
-                local recent=recentHeading and w.id=="player"
-                local frames=trade and B.Appearance:TradeCaptionFrames(caption) or recent and B.Appearance:RecentCaptionFrames(caption)
-                local data=self.buttonData[button]
-                if not data then data={};self.buttonData[button]=data end
-                if data.text~=caption or data.captionFrames~=frames then
-                    button.text:SetText(trade and frames and frames[0] or caption or "")
-                    button.fold:SetLabel(recent and frames and frames[0] or caption or "")
-                    data.text,data.captionFrames=caption,frames
-                end
-                if frames and not w.questCleanup and node.y<bottom and node.y+node.h>top then
-                    if trade then tradeLabel,tradeFrames=button.text,frames
-                    else recentLabel,recentFrames=button.fold.gui2DividerText,frames end
-                end
-                button.fullText=text
-                button.labelClipped=node.clipped
-                button.section=node.kind=="heading" and node.section or nil
-                button.transferSection,button.transferGroup=node.section,node.kind=="label" and node.text or nil
-                button.transfer=YUI.IsForever and B.bankOpen and (w.id=="player" or w.liveBank=="bank")
-                    and node.section~=nil and node.section~="recent" and node.section~="empty"
-                local width=node.w or 100
-                if data.x~=node.x or data.y~=node.y or data.w~=width or data.h~=node.h then
-                    button:SetSize(width,node.h);button.text:SetHeight(node.h);button:ClearAllPoints();button:SetPoint("TOPLEFT",node.x,-node.y)
-                    data.x,data.y,data.w,data.h=node.x,node.y,width,node.h
-                end
-                if not button:IsShown() then button:Show() end
-                if data.kind~=node.kind then
-                    G:SetTextColorKey(button.text,node.kind=="heading" and "color.text.heading" or "color.text.secondary")
-                    B.Appearance:Text(button.text,node.kind=="heading" and "heading" or "label");data.kind=node.kind
-                    button.text:ClearAllPoints();button.text:SetPoint("LEFT",node.kind=="heading" and B.Appearance.headingInset or 0,0);button.text:SetPoint("RIGHT")
-                    button.text:SetJustifyV(node.kind=="heading" and "MIDDLE" or "TOP")
-                    button.text:SetShown(node.kind=="label")
-                end
-                button:EnableMouse(node.kind=="label" and (button.transfer or button.labelClipped))
-                button.text:SetShown(node.kind=="label")
-                button.fold:EnableMouse(node.kind=="heading" and not recentHeading)
-                button.fold:SetShown(node.kind=="heading")
-                if recent and not button.recentTitle.recentClearHint then
-                    PrepareRecentClearHint(button.recentTitle,button.fold.gui2DividerText)
-                end
-                button.recentTitle:SetShown(recent)
-                if data.recentHeading~=recentHeading then
-                    button.fold.arrow:SetShown(not recentHeading)
-                    local anchor=recent and button.recentTitle or recentHeading and button.fold.gui2DividerText or button.fold.arrow
-                    button.fold.gui2DividerLine:ClearAllPoints()
-                    button.fold.gui2DividerLine:SetPoint("LEFT",anchor,"RIGHT",8,0)
-                    button.fold.gui2DividerLine:SetPoint("RIGHT",0,0)
-                    if recentHeading then button.fold:SetCollapsed(false,true) end
-                    data.recentHeading=recentHeading
-                end
-                local titleWidth
-                if node.kind=="heading" then
-                    titleWidth=B.Appearance:HeadingWidth(node.section,node.count,node.collapsed)
-                    if recent then titleWidth=math.max(titleWidth,B.Appearance:TextWidth(B:T("action.clear_recent_hint"),"heading")) end
-                end
-                local lineShown=titleWidth~=nil and node.divider==true and width-titleWidth-8>=48
-                if data.lineShown~=lineShown then button.fold.gui2DividerLine:SetShown(lineShown);data.lineShown=lineShown end
-                if titleWidth then
-                    local hoverWidth=math.min(width,titleWidth+4)
-                    if data.hoverWidth~=hoverWidth then button.fold.hover:SetWidth(hoverWidth);data.hoverWidth=hoverWidth end
-                    if recentHeading then
-                        if recent then button.recentTitle:SetSize(math.min(width,titleWidth),node.h) end
-                    else
-                        button.fold:SetCollapsed(node.collapsed,true)
-                        if data.arrowCollapsed~=node.collapsed then
-                            button.fold.arrow.icon:SetRotation(node.collapsed and math.pi/2 or 0);data.arrowCollapsed=node.collapsed
-                        end
-                    end
+                local label,frames,recent=PaintInventoryLabel(self,w,node,labelIndex,top,bottom)
+                if label then
+                    if recent then recentLabel,recentFrames=label,frames else tradeLabel,tradeFrames=label,frames end
                 end
             end
         end
@@ -2674,6 +2983,7 @@ function V:Patch(w,structural)
         return
     end
     local inCombat=A.InCombat()
+    if RefreshTradeSlots(self,w) then return end
     if inCombat and structural and RefreshCombinedSlots(self,w) then return end
     for index,button in ipairs(w.pool) do
         local data=self.buttonData[button]

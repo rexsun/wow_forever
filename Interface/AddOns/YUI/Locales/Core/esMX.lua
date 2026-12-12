@@ -535,7 +535,7 @@ YUI.Locale:Register("Core", "esMX", {
     ["settings.general.feature.trade_enhancement.text"] = "Registro automático de comercios, gestionar bolsas, vender basura, marcar artículos de vendedor conocidos, ampliar marcos de mercader soportados, artículos de venta por lotes y llenar confirmaciones DELETE.",
     ["settings.general.feature.trade_enhancement.section.general"] = "Características básicas",
     ["settings.general.feature.trade_enhancement.trade_whisper.label"] = "Whisper comercial",
-    ["settings.general.feature.trade_enhancement.trade_whisper.tooltip"] = "Susurre al otro jugador con detalles de comercio cuando gastas dinero en un comercio.",
+    ["settings.general.feature.trade_enhancement.trade_whisper.tooltip"] = "Susurra al otro jugador lo que entregaste y recibiste al completar el intercambio.",
     ["settings.general.feature.trade_enhancement.auto_bag.label"] = "Bolsas de auto",
     ["settings.general.feature.trade_enhancement.auto_bag.tooltip"] = "Bolsas automáticamente abiertas y cerradas mientras el comercio.",
     ["settings.general.feature.trade_enhancement.auto_delete.label"] = "Auto DELETE",

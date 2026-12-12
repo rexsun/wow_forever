@@ -286,7 +286,7 @@ function Dev:CleanSavedCharacterData()
     if merchantRestockCleared == true then Print("当前角色的商人补货清单已清理。")
     elseif merchantRestockCleared == false then Print("当前角色的商人补货清单清理失败。") end
     local groupFinderCleared = ClearGroupFinderPersonalData(global)
-    if groupFinderCleared == false then Print("寻求组队+个人数据清理失败。") end
+    if groupFinderCleared == false then Print("信标 · 集合石个人数据清理失败。") end
     local itemPrioritiesCleared = ClearConsumableItemPriorities()
     if itemPrioritiesCleared == true then Print("当前动作条方案的消耗品优先级已恢复默认。")
     elseif itemPrioritiesCleared == false then Print("消耗品优先级清理失败。") end

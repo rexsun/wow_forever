@@ -1,0 +1,46 @@
+local ADDON_NAME, YUI = ...
+YUI = _G.YUI or YUI
+local bootstrap = _G.YUI_CORE_EMBED_STATE and _G.YUI_CORE_EMBED_STATE[ADDON_NAME]
+if not YUI or not YUI.IsForever or (bootstrap and bootstrap.productEnabled == false) then return end
+if not YUI.Locale:ShouldLoad("enUS") then return end
+
+YUI.Locale:Register("InteractionGlow", "enUS", {
+    ["name"] = "Interaction Glow",
+    ["description"] = "Highlight the object you can interact with.",
+    ["category.ore"] = "Ore",
+    ["category.herb"] = "Herb",
+    ["category.quest"] = "Quest",
+    ["category.chest"] = "Chest",
+    ["category.bobber"] = "Bobber",
+    ["category.book"] = "40 Books",
+    ["settings.enable"] = "Enable Interaction Glow",
+    ["settings.protectCharacter"] = "Keep character visible",
+    ["settings.protectCharacterHint"] = "Dims the part of the world effect that overlaps your character.",
+    ["trace.title"] = "Interaction Glow animation trace",
+    ["trace.started"] = "Trace armed. Keep the same visible effect for about 24 seconds.",
+    ["trace.auto"] = "Monitoring started. A report opens automatically after the trace and any comparison.",
+    ["trace.ready"] = "Trace ended. Enter /yigtrace copy to copy the report.",
+    ["trace.compare"] = "Comparison armed. Keep Twin Arcs visible in the preview for 24 seconds.",
+    ["trace.help"] = "Enter /yigtrace to start automatic monitoring or /yigtrace stop to finish early.",
+    ["settings.nativeSetup"] = "Enables soft interaction while active. Highlights pause in combat.\nTo interact by key, bind Interact with Target in Keybindings.",
+    ["settings.categories"] = "Objects, Styles & Colors",
+    ["settings.preview"] = "Style Preview",
+    ["settings.edit_object"] = "Edit",
+    ["settings.edit_style"] = "Edit style for %s",
+    ["settings.color"] = "Color for %s",
+    ["settings.styles"] = "Styles for %s",
+    ["settings.apply_all"] = "Apply to All",
+    ["settings.applied"] = "Applied %s to all objects.",
+    ["settings.random_hint"] = "Choose a style for each object instance.",
+    ["style.reticle"] = "Reticle",
+    ["style.clear"] = "Ring",
+    ["style.pillar"] = "Beam",
+    ["style.starlight"] = "Stars",
+    ["style.pin"] = "Pin",
+    ["style.echo"] = "Ripple",
+    ["style.jade"] = "Jade",
+    ["style.cloud"] = "Cloud",
+    ["style.twin-arcs"] = "Arcs",
+    ["style.scope"] = "Scope",
+    ["style.random"] = "Random",
+})
