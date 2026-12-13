@@ -1089,6 +1089,12 @@
                         "value": {
                           "$text": "text-0005340"
                         }
+                      },
+                      {
+                        "key": {
+                          "$text": "text-0005367"
+                        },
+                        "value": true
                       }
                     ]
                   }
