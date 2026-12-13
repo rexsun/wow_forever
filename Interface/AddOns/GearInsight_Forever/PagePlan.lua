@@ -1760,8 +1760,8 @@ local function refreshGear(tgt)
     gp.gearArtDn = (art and art.big) and topD or nil
     if art and art.big then
         gp.gearBg:SetTexture(art.big); gp.gearBg:SetTexCoord(ns.ArtCoord({ region = art.bigRegion }, W, H)); gp.gearBg:Show(); gp.gearShade:Show()
-        gp.gearBgCap:SetText(topD .. " · " .. topN .. ns.L(" 件", ""))
-        gp.gearBgFull = ns.L("背景是「", "Backdrop: ") .. topD .. ns.L("」：这套推荐里有 ", " — ") .. topN .. ns.L(" 件出自这个副本，是最多的", " pieces of this set drop here (the most)")
+        gp.gearBgCap:SetText(ns.TD(topD) .. " · " .. topN .. ns.L(" 件", ""))
+        gp.gearBgFull = ns.L("背景是「", "Backdrop: ") .. ns.TD(topD) .. ns.L("」：这套推荐里有 ", " — ") .. topN .. ns.L(" 件出自这个副本，是最多的", " pieces of this set drop here (the most)")
         gp.gearBgCap:Show()
     else
         gp.gearBg:Hide(); gp.gearShade:Hide(); gp.gearBgCap:Hide()
@@ -1774,7 +1774,8 @@ local function refreshGear(tgt)
         local names = {}
         for dn in pairs(byD) do names[#names + 1] = dn end
         table.sort(names, function(a, b) return byD[a] > byD[b] end)
-        for _, dn in ipairs(names) do GameTooltip:AddDoubleLine(dn, byD[dn] .. ns.L(" 件", ""), 1, 1, 1, 1, 1, 1) end
+        -- 12-13 GI-453 繁体端这里副本名原样出简体（黑石塔上层 / 厄运之槌：北区…），繁体字库缺「层」还显示成方框 → 过 ns.TD
+        for _, dn in ipairs(names) do GameTooltip:AddDoubleLine(ns.TD(dn), byD[dn] .. ns.L(" 件", ""), 1, 1, 1, 1, 1, 1) end
         if nq > 0 then GameTooltip:AddDoubleLine(ns.L("职业任务链", "Class quest chains"), nq .. ns.L(" 件", ""), 1, 1, 1, 1, 1, 1) end
         if nc > 0 then GameTooltip:AddDoubleLine(ns.L("专业制造", "Crafted"), nc .. ns.L(" 件", ""), 1, 1, 1, 1, 1, 1) end
         if nv > 0 then GameTooltip:AddDoubleLine(ns.L("商人出售", "Vendors"), nv .. ns.L(" 件", ""), 1, 1, 1, 1, 1, 1) end

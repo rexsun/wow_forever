@@ -1019,7 +1019,7 @@ LY.handlers.R = function(t, s, via, sender)
     local LG = ns.LayerGuild
     local ng = via ~= "guild" and not (LG and LG.ranks and LG.ranks[s] ~= nil) or nil
     -- 点名请我的（t.to = 我）：我没开帮忙也弹框问一下（不自动拉）；位面识别关着 / 副本 / 战斗里照旧不理
-    local asked = t.to ~= nil and LY.DB().on and not LY.InInstance() and not LY.InCombat() and not ng
+    local asked = t.to ~= nil and LY.DB().on and not LY.InInstance() and not LY.InCombat() and (not ng or LH.RcOK and LH.RcOK(t))   -- 12-13 GI-460 rc：帮人多的人没人接时点名请「最近被拉过、自己没开帮忙」的路人回报（_LayerUI LayerCredit.lua）
     if not can and not asked then return end
     if not can then
         -- 没开帮忙、只弹框的：10 分钟最多弹 3 次，多的直接忽略
@@ -1029,7 +1029,10 @@ LY.handlers.R = function(t, s, via, sender)
         LH.popped[#LH.popped + 1] = tn
     end
     LY.Log("收到求助 from=" .. tostring(s) .. " via=" .. tostring(via) .. (t.to and " 点名我" or "") .. (any and " 别图" or "") .. " 能帮=" .. tostring(can))
-    local delay = math.random() * 1.5   -- 抢答：多个帮手随机错开，先邀请的人认领，其他人的自动取消
+    -- 12-13 GI-460「帮了很多人，想换的时候没人拉我」：抢答快慢按求助者近 7 天帮过几次分档（_LayerUI LayerCredit.lua LH.Delay；false = 名额留给帮过人的）
+    local delay = LH.Delay and LH.Delay(t, s, can)
+    if delay == false then return end
+    delay = delay or math.random() * 1.5   -- 抢答：多个帮手随机错开，先邀请的人认领，其他人的自动取消
     -- 能不能直接拉（原 LH.AutoHelpOK，见 AutoInvite 上面的说明）：没组队 且（全自动 / autoHelp == true / autoHelp 还是 nil 的公会会员 = DD 包，到 AutoInvite 里先问一次）
     --   11-27 GI-370：原来外面还套一层「路人要 autoAll / autoHelp == true」，和这里判的重复，省掉
     local ah = LY.DB().autoHelp
@@ -1166,7 +1169,7 @@ function LH.ShowPopup(n)
     local qn = p.q and C_QuestLog and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(p.q)
     local base = ns.EnSafe(string.format(L("%s 想换到你这层%s", "%s wants to switch to your layer%s"), p.from .. (p.ng and L("（非本公会）", " (not in your guild)") or ""),
         (type(qn) == "string" and not ns.Secret(qn)) and ("（在做【" .. qn .. "】）") or ""))
-        .. (p.hn and ("|cff88ccff" .. string.format(L(" · 他帮过别人 %d 次", " - helped others %d"), math.min(999, p.hn)) .. "|r") or "")
+        .. (p.x or p.hn and ("|cff88ccff" .. string.format(L(" · 他帮过别人 %d 次", " - helped others %d"), math.min(999, p.hn)) .. "|r") or "")   -- 12-13 p.x：LayerCredit 写的「他帮过你 / 近 7 天帮过 N 次」
     -- 11-14 用户「切位面的（询问我）太短暂了，几秒钟就消失了」：原来 10 秒就关 → 30 秒；同日又说「让我组的窗口太短暂了」→ LH.POP_LIVE = 90 秒
     --   （对方 30 秒后会自动换人，但会长 / 官员 / 本轮问过的人晚点的邀请新版照样自动接；他到了别处 = D 回执把框收掉）。原注释：留到对方还肯接邀请的时候（LH.ACCEPT_WIN = 30 秒，
     --   过了他那边会自动换下一个人，再拉也白拉），行尾倒计时「还剩 N 秒」

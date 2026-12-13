@@ -108,9 +108,41 @@ local function spellIcon(id)
 end
 ns.SpellIcon = spellIcon   -- 升级规划页的宏行也要用同一个取法
 
+-- 12-13 GI-450：《无限》点了「强化冲锋」或防护「先锋」后，天赋会塞给你一个隐藏的新等级冲锋；
+-- 宏里只写「/cast 冲锋」时客户端按名字解析到这个隐藏等级 → 报「法术未学会」，宏等于写不出来。
+-- 解决：这类技能锁定到训练师学会的最高等级，写成「冲锋(Rank N)」（下面再换成客户端的「(等级 N)」）。
+-- 等级表 = 训练师各级编号（TrainNowData：4 级 100 / 26 级 6178 / 46 级 11578）；一级都没学会就照旧只写名字。
+local PIN_RANKS = { [100] = { 100, 6178, 11578 } }
+ns.MacroPinRanks = PIN_RANKS
+local function spellKnown(id)
+    for _, fn in ipairs({ C_SpellBook and C_SpellBook.IsSpellKnown or false, IsPlayerSpell or false, IsSpellKnown or false }) do
+        if fn then
+            local ok, v = pcall(fn, id)
+            if ok and v then return true end
+        end
+    end
+    return false
+end
+local function pinnedRank(id)
+    local ranks = PIN_RANKS[id]
+    if not ranks then return nil end
+    for i = #ranks, 1, -1 do
+        if spellKnown(ranks[i]) then return i end
+    end
+end
+
 function ns.MacroBody(m)
     local body = (ns.zh and m.bc) or m.b
-    body = body:gsub("{{(%d+)}}", function(id) return spellName(tonumber(id)) end)
+    -- 后面紧跟「(」= 数据里已经指定了等级，不再追加
+    body = body:gsub("{{(%d+)}}(%(?)", function(id, paren)
+        id = tonumber(id)
+        local n = spellName(id)
+        if paren == "" then
+            local r = pinnedRank(id)
+            if r then n = n .. "(Rank " .. r .. ")" end
+        end
+        return n .. paren
+    end)
     -- 指定等级「技能(Rank 2)」：中文客户端写「(等级 2)」，用客户端自己的 RANK 全局串
     local rank = _G.RANK
     if rank and rank ~= "" and rank ~= "Rank" then

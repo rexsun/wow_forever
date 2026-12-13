@@ -623,18 +623,23 @@ end
 
 -- 11-22 用户「老是过30秒没人组」（从主插件 LayerHop.lua 搬来省登录内存；求助都从位面页发，发的时候本子插件已加载）
 -- 11-22 群发求助 30 秒没人认领：从名单里挑别的层开了帮忙、没在队伍里的，自动挨个点名（同 ChainNext，一轮最多 CHAIN_MAX 人）
-local function cands(g, z, xset)
+-- 12-13 GI-460 rb = 也收「没开帮忙、但最近被别人拉过」的人（心跳带 rb，LayerCredit.lua）：挑人时排在开了帮忙的人后面（LH.PickHelper 第三档）
+local function cands(g, z, xset, rb)
     local m, myZ = LY.Mine()
     local list = {}
     for _, pe in ipairs(LY.Peers((g or not LY.DB().pub) and "guild" or nil)) do
-        if pe.m == m and pe.z and pe.z ~= myZ and pe.hp and not pe.ig and not pe.inst and not LY.IsMe(pe.full or pe.name)
+        if pe.m == m and pe.z and pe.z ~= myZ and (pe.hp or rb and pe.rb) and not pe.ig and not pe.inst and not LY.IsMe(pe.full or pe.name)
             and (not z or pe.z == z) and not (xset and xset[pe.z]) and not LH.RecentHelper(pe.name) and LH.AskLeft(pe.name) == 0 then list[#list + 1] = pe end
     end
     return list
 end
 function LH.AutoChain(p)
-    local list = cands(p.g, p.z, p.xset)
+    -- 12-13 GI-460：我近 7 天帮过 ≥5 次 → 这轮点名带 rc（对方弹框写「没人拉他，你最近也被别人拉过」），名单加上最近被拉过、没开帮忙的人
+    local LC = ns.LayerCredit
+    local rc = LC and LC.RcAsk and LC.RcAsk()
+    local list = cands(p.g, p.z, p.xset, rc)
     if #list == 0 then return false end
+    if rc then LC.rcUntil = now() + (LH.CHAIN_MAX + 1) * (LH.ACCEPT_WIN + 5) end
     local ch, saved = { list = list, far = {}, tried = {}, n = 0 }, LH.lastReq
     LH.lastReq = -1e9
     local who = LH._chainAsk(ch)

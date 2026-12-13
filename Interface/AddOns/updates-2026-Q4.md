@@ -2,6 +2,33 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-13 - Update five addon packages (OverlapSettingsGuard 0.42.1)
+
+- Update GearInsight Forever 1.13.0 to 1.14.1 (beta channel, [file 10273282](https://www.curseforge.com/wow/addons/gearinsight-forever/files/10273282), 2026-12-13), MapUtils 1.10.40 to 1.10.45 (forever build, [file 10283591](https://www.curseforge.com/wow/addons/maputils/files/10283591), 2026-12-13), GatherLite 8.5.3 to 8.5.4 ([file 10270022](https://www.curseforge.com/wow/addons/gatherlite/files/10270022), 2026-12-13), DBM-Core 12.1.28 to 12.1.29 ([release](https://github.com/DeadlyBossMods/DeadlyBossMods/releases/tag/12.1.29), 2026-12-13) and DBM-Dungeons r274 to r275 ([release](https://github.com/DeadlyBossMods/DBM-Dungeons/releases/tag/r275), 2026-12-13). All but GearInsight are stable releases; GearInsight publishes only beta releases, which count for it. Only the installed folders were replaced: the 35 GearInsight folders, `MapUtils`, `GatherLite`, `DBM-Core`, `DBM-StatusBarTimers`, `DBM-GUI`, `DBM-Party-Forever` and `DBM-Party-Vanilla`; DBM's retail-only folders and the `DBM-VPVEM` voice pack stay uninstalled. Every TOC still lists Interface 16001 and changes only its version line; no game-type load condition, dependency or SavedVariables declaration changed. New files: four MapUtils textures (`media/2981*.blp`, The Barrow Deeps map). No file was removed. YUI (v377), Auctionator, !BugGrabber, Details, EllesmereUI, Lueur, Waypoint UI and You Don't Need This were already current.
+- Held: Skinner beta12.71263.1 (2026-12-04) is still a GitHub prerelease, so beta12.71139.2 stays installed.
+- GearInsight 1.14.1 review (1.14.0 and 1.14.1), no guard rule needed:
+  - Layer network: requests and heartbeats carry new hidden fields (`h7`, helps in the last 7 days; `hp`, helping on; `rb` and `rc`, return-the-favor marks). Helpers with auto-help on now answer players who helped them or helped five or more times this week within 0.3 seconds and players who never help after about 5 seconds, and keep their last help slot in 10 minutes for players who help. A frequent helper whose request goes unanswered for 30 seconds also asks, by name, players with helping off who were pulled in the last 7 days. These are hidden addon messages under the owner's decision of 2026-11-30 on the layer network.
+  - New settings, both on by default: `layer.recipPrio` (request priority) and `layer.rcPop` (a popup when a frequent helper asks you to return the favor; shown only while your own helping is off and someone pulled you in the last 7 days). The popup invites nobody without a click, and it shares the existing limit of three popups in 10 minutes. Auto-invites stay off under `gi.layerautoinvite`.
+  - Gearinsight guild members keep unlimited help credits only while their own helping is on.
+  - Also: the Warrior Charge macro is written with the highest trained rank after Improved Charge or Vanguard (re-import it from the macro library), Taiwan names for dungeons and zones on the Traditional client (`ns.TW_FIX`), and drop sources that prefer a boss over trash.
+  - Send, addon-message, invite, `/who`, equip, CVar, binding and macro call-site counts are unchanged in every folder. What's New 1.14.1 is still held by `QuietLogin.lua`; nothing new opens at login.
+- MapUtils 1.10.45 review (1.10.41-1.10.45), no guard rule needed:
+  - On Forever the world map now uses its taint-free mouse path: with One Map on, Blizzard's click-to-zoom and click-to-navigate are switched off on the map canvas and restored when One Map is off, and Ctrl-click (or the waypoint tool) can place a waypoint in another zone and super-track it, which Waypoint UI then shows. All of it acts only on a click.
+  - Also: The Barrow Deeps map with a second Winterspring entrance and three map entrances, revised Hyjal Summit boss pins with minimap positions, a Razorfen Downs quest objective, instance maps that open through `C_Map.OpenWorldMap`, and a waypoint overlay crash fix. The fullscreen button moves from the map's maximize frame to `MapUtils.FullscreenButton`; no local code refers to it.
+  - `SendAddonMessage` 11, `C_ChatInfo` 40, `BNSendGameData` 2, `JoinTemporaryChannel` 2, `SetCVar` 3, `StaticPopup_Show` 4 and `C_Club` 5 call sites are unchanged. What's New and the setup wizard are gated as before. The `mapframe.lua` fader anchor is unchanged.
+- GatherLite 8.5.4 review, no guard rule needed: 464 more Forever node locations (40,850 in all) and new change notes. No code change.
+- DBM 12.1.29 and DBM-Dungeons r275 review, no guard rule needed: a boss module can set `logsNeeded`, which prints a line with a help link in your own chat when the fight ends (nothing is sent; no installed module sets it), and variance timers are kept only at debug level 3. DBM-Dungeons r275 changes only version lines and its change log for the installed folders. `AutoRespond`, `AutoSetRole` and the send call sites are unchanged; `dbm.autosetrole` still matches.
+- Guard: no rule changes; still 86 rules and version 0.42.1.
+- Local patches: all 36 in place; the MapUtils fader patch was reapplied at its unchanged anchor. The tool and its tests are unchanged.
+- Line endings: four replaced files differed from HEAD only in their line endings and were restored to HEAD's bytes; every other replaced file already matched HEAD's line endings.
+- Backup: `WoW Addon Backups/_forever_/daily-20261213-130010` (taken by the day's automatic run).
+- Verification:
+  - 3,617 Lua files under AddOns compile under Lua 5.1.
+  - 152 guard tests pass; the rule count is 86.
+  - 92 pytest tests and the patch check (36 patches) pass.
+  - The baseline, font, profile, adoption, price feed (10), sync (123), helper (3) and watcher (40) tests pass.
+  - Nothing was run in game or checked at the three supported resolutions.
+
 ## 2026-12-12 - Startup controller support off (OverlapSettingsGuard 0.42.1)
 
 - Added `GamePadEnable 0` as the guard's twelfth startup console setting, applied last, once per login or reload. It turns the game's controller support off. The other eleven values, their order and timing are unchanged.

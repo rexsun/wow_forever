@@ -427,7 +427,7 @@ function DC.RenderRecMenu()
         local c = (i - 1) % cols
         b:ClearAllPoints(); b:SetPoint("TOPLEFT", 8 + c * (cw + 6), -30 - math.floor((i - 1) / cols) * 22); b:Show()
         local fit = DC.FitsLevel(d, lv)
-        b:SetText((fit and "|cff33ff99" or "") .. d.n .. " " .. d.lo .. "-" .. d.hi .. (fit and "|r" or ""))
+        b:SetText((fit and "|cff33ff99" or "") .. (ns.zh and ns.TD(d.n) or d.en or d.n) .. " " .. d.lo .. "-" .. d.hi .. (fit and "|r" or ""))
         sel(b, i == cur)
         b:SetScript("OnClick", function() DC.PickRecDungeon(i); f:Hide(); DC.Render() end)
         items[#items + 1] = { n = d.n, fit = fit, cur = i == cur }

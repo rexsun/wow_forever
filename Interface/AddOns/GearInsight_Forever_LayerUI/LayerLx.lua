@@ -111,7 +111,8 @@ end
 -- 自动拉：每条求助只在第一次进来时按档错开一次（之后「问一次」框里点同意再调进来不再等）；等的这段时间被别人认领 = popups 已清，原函数直接返回
 LH._lxAuto0 = LH._lxAuto0 or LH.AutoInvite
 LH.AutoInvite = function(n)
-    local lag = LX.LAG[tier[n] or 0] or 0
+    -- 12-13 GI-460：求助者拉过我 / 近 7 天帮过 ≥5 次（LayerCredit.lua LC.High）→ 不再按公会档晚拉，帮人多的先被拉走
+    local lag = (LC.High and LC.High(n)) and 0 or LX.LAG[tier[n] or 0] or 0
     if lag > 0 and not lagged[n] and LH.popups and LH.popups[n] and C_Timer and C_Timer.After then
         lagged[n] = true
         C_Timer.After(lag, function() LH.AutoInvite(n) end)

@@ -242,6 +242,11 @@ local function build(p)
     --   存档 layer.hopPop / layer.flash / layer.leadBar（false = 关，nil = 开），弹框上「不再弹」、提示条右键、「窗口与提醒」读写同一份
     p.checks[#p.checks + 1] = check(body, 10, 0, L("别人求我拉他换层时弹框问", "Prompt when someone asks to join my layer"),
         offGet("hopPop"), offSet("hopPop"))
+    -- 12-13 GI-460「只懂索取从不贡献的机制要改」：两个都默认开（nil = 开），逻辑在 _LayerUI 的 LayerCredit.lua
+    p.checks[#p.checks + 1] = check(body, 10, 0, L("帮人多的人求助优先（帮过你的 / 近 7 天帮过别人的先拉，从不帮人的晚 5 秒）", "Prioritize requests from players who help others"),
+        offGet("recipPrio"), offSet("recipPrio"))
+    p.checks[#p.checks + 1] = check(body, 10, 0, L("帮人多的人没人拉时，弹框请我回报（我没开帮忙、但最近被别人拉过）", "Ask me to return the favor when a frequent helper is stuck"),
+        offGet("rcPop"), offSet("rcPop"))
     p.checks[#p.checks + 1] = check(body, 10, 0, L("位面提示也在屏幕上方出一行字（换层 / 求助结果）", "Layer notices as on-screen text (layer change / results)"),
         offGet("flash"), offSet("flash"))
     p.checks[#p.checks + 1] = check(body, 10, 0, L("集合时提示「你和会长不在同一层」", "Bar when I'm not on the leader's layer (gathering)"),

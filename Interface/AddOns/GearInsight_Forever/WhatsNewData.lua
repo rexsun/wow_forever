@@ -1,5 +1,5 @@
 -- 自动生成：scripts/gi_forever_whatsnew.py（⛔ 别手改；发版前重跑）
 local _, ns = ...
-ns.WhatsNewData = { v = "1.13.0", date = "2026-12-09",
-    zh = "【新功能】\n- 饰品小窗口：左键使用、右键换饰品，换时有动画（设置 → 通用）。\n- 防骑提醒开虔诚光环，点一下就切。\n- 设置 → 组队：进队欢迎开关（感谢浮云）、聊天显示等级地区（感谢孤岛）。\n\n【改进】\n- 帐篷恢复「只按 Ctrl 才弹」，默认关（GI-444 感谢乐邦詹士）。\n- 黎明饰品：物理优先黎明之印，法系优先黎明符文。\n- 60 级 BiS 按 WCL 最近一周前 25 名重排。",
-    en = "[New]\n- Trinket window: left-click use, right-click swap, animates (Settings -> General).\n- Prot paladin: Devotion Aura reminder, one click to switch.\n- Settings -> Group: welcome-note switch; levels & zones in chat.\n\n[Improvements]\n- Tent: \"only with Ctrl\" option is back, off by default (GI-444).\n- Dawn trinket: physical prefers Seal, casters prefer Rune.\n- Level 60 BiS re-ranked from last week's top 25 on WCL." }
+ns.WhatsNewData = { v = "1.14.1", date = "2026-12-13",
+    zh = "【修复】\n- 战士点强化冲锋/先锋后冲锋宏放不出来（GI-450），请在宏库重新导入。\n- 繁体端装备来源/组队页副本名改台服官方译名，修缺字方框（GI-453）。\n- 掉落来源首领和小怪都掉时优先显示首领。\n- 位面：细节修复。",
+    en = "[Fixed]\n- Warrior Charge macro after Improved Charge/Vanguard (GI-450); re-import it.\n- Traditional client dungeon names use official Taiwan names (GI-453).\n- Drop source prefers the boss over trash.\n- Layers: minor fixes." }

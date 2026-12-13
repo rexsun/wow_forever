@@ -28,7 +28,7 @@
 ## LoadOnDemand: 1
 ## DefaultState: enabled
 ## Author: MysticalOS, QartemisT
-## Version: 12.1.28
+## Version: 12.1.29
 ## X-Website: https://deadlybossmods.com
 
 localization.en.lua

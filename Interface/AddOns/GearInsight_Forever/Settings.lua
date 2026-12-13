@@ -1143,6 +1143,8 @@ ns.RegisterSettings({ key = "layer", order = 84, page = "layer", jumpOnly = true
         -- 12-08 用户「位面切换都要弹确认接受进组」「默认弹，可以自动接收设置」：默认关 = 暴雪邀请框自己点「接受」
         { type = "check", id = "layer.hopAccept", text = function() return L("换层邀请自动接受（关掉 = 弹邀请框自己点接受）", "Auto-accept layer-hop invites (off = click Accept yourself)") end },
         { type = "check", id = "layer.pub", text = function() return L("加入公共频道（关了只和公会会员互通）", "Join public channel (off = guild only)") end },
+        { type = "check", id = "layer.recipPrio", text = function() return L("帮人多的人求助优先（帮过你的 / 近 7 天帮过别人的先拉，从不帮人的晚 5 秒）", "Prioritize requests from players who help others") end },
+        { type = "check", id = "layer.rcPop", text = function() return L("帮人多的人没人拉时，弹框请我回报（我没开帮忙、但最近被别人拉过）", "Ask me to return the favor when a frequent helper is stuck") end },
     } })
 
 -- ---------- 组队 → 法师吃喝（决定 4：开关只在组队抽屉第三个子页签里；索引只列名字能跳转）----------

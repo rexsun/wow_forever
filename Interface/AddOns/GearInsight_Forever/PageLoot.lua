@@ -161,7 +161,12 @@ end
 local function buildIndex()
     for _, d in ipairs(lootBase()) do
         for _, b in ipairs(d.bosses) do
-            for _, it in ipairs(b.items) do idx[it.id] = { d = d, b = b, it = it } end
+            -- 12-13 玩家「光铸鞋子显示stsm侧门小怪掉落，刷了40多次没出，正门尾王出」：小怪来源不许顶掉已有的首领来源
+            local trash = b.nEn == "Trash mobs"
+            for _, it in ipairs(b.items) do
+                local o = idx[it.id]
+                if not (trash and o and o.b.nEn ~= "Trash mobs") then idx[it.id] = { d = d, b = b, it = it } end
+            end
         end
     end
 end

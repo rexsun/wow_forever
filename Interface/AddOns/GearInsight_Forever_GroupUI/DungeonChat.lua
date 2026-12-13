@@ -298,12 +298,22 @@ function DC.DgPass(p)
     local d = DC.Dungeons()[p.d]
     return d ~= nil and f[d.n] == true
 end
+-- 12-13 GI-453 繁体端副本名原样出简体（d.n 是数据里的简体名）：界面显示统一过这里 —— 英文界面给英文名，繁体过 ns.TD（台服名）
+--   ⛔ 用局部函数，别挂到 DC 上：DC 多一个键会让 _GroupRec 往 DC 里加函数时整表扩容（离线量 +10 KB）
+local function dname(n)
+    if type(n) ~= "string" then return "?" end
+    if not ns.zh then
+        for _, d in ipairs(DC.Dungeons()) do if d.n == n then return d.en or n end end
+        return n
+    end
+    return ns.TD and ns.TD(n) or n
+end
 -- 按钮上的字：全部副本 / 血色修道院 / 已选 3 个副本
 function DC.DgLabel()
     local f = DC.DgFilter()
     if not f then return L("全部副本", "All dungeons") end
     local n = DC.DgCount()
-    if n == 1 then return (next(f)) end
+    if n == 1 then return dname((next(f))) end
     return string.format(L("已选 %d 个副本", "%d dungeons"), n)
 end
 -- 求组列表：先「适合我等级」再按副本 → 列出的, 全部, 等级筛掉几条, 副本筛掉几条
@@ -454,7 +464,7 @@ function DC.Apply(p)
     if ok then
         DC.applied[p.short] = { t = now(), d = p.d }
         local d = DC.Dungeons()[p.d] or {}
-        ns.Print(string.format(L("已密 %s 申请「%s」：他 10 分钟内邀请你会自动进队", "Whispered %s for %s - their invite within 10 min is auto-accepted"), p.short, d.n or "?"))
+        ns.Print(string.format(L("已密 %s 申请「%s」：他 10 分钟内邀请你会自动进队", "Whispered %s for %s - their invite within 10 min is auto-accepted"), p.short, dname(d.n)))
     end
     return ok
 end
@@ -476,7 +486,7 @@ function DC.OnInvite(inviter)
     if ok then
         DC.applied[short(inviter)] = nil
         local d = DC.Dungeons()[a.d] or {}
-        ns.Print(string.format(L("已自动进 %s 的队（你申请了「%s」）", "Auto-joined %s's group (you applied for %s)"), short(inviter), d.n or "?"))
+        ns.Print(string.format(L("已自动进 %s 的队（你申请了「%s」）", "Auto-joined %s's group (you applied for %s)"), short(inviter), dname(d.n)))
     end
     return ok
 end
@@ -1279,7 +1289,7 @@ function DC.RenderDgMenu(lv)
             local col = (i - 1) % 2
             b:ClearAllPoints(); b:SetPoint("TOPLEFT", 8 + col * (colW + 6), y); b:Show()
             if col == 1 or i == #list then y = y - 22 end
-            local txt = it.n .. " (" .. it.cnt .. ")"
+            local txt = dname(it.n) .. " (" .. it.cnt .. ")"
             if it.cnt == 0 and not it.on then txt = "|cff808080" .. txt .. "|r" end
             b:SetText(txt)
             sel(b, it.on)
@@ -1287,7 +1297,7 @@ function DC.RenderDgMenu(lv)
             b:SetScript("OnClick", function() DC.SetDg(name, not DC.DgOn(name)); DC.Render() end)
             b:SetScript("OnEnter", function(self)
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                GameTooltip:AddLine(name, 1, 0.82, 0)
+                GameTooltip:AddLine(dname(name), 1, 0.82, 0)
                 GameTooltip:AddLine(string.format(L("建议 %d-%d 级", "Lv %d-%d"), lo, hi), 1, 1, 1)
                 GameTooltip:AddLine(L("点一下选上 / 取消，可多选；副本里的各个区（如图书馆 / 墓地）都算在这个副本里", "Click to toggle (multi-select); all wings count"), 0.8, 0.8, 0.8, true)
                 GameTooltip:Show()
@@ -1372,7 +1382,7 @@ local function renderSeek(P)
             -- 11-10 用户「区分是求组，还是组人」：开头标签，组人（队长在招人）橙色、求组（散人找队）蓝色
             r.t:SetText((p.lfg and ("|cff66ccff[" .. L("求组", "LFG") .. "]|r ") or ("|cffff9933[" .. L("组人", "LFM") .. "]|r "))
                 .. (p.gk and ("|cffff66cc[" .. L("G团", "GDKP") .. "]|r ") or "")   -- 11-28 G团（金币拍卖团）粉色标签
-                .. GOLD .. d.n .. (p.wing and ("·" .. p.wing) or "") .. "|r  " .. DIM .. string.format(L("建议 %d-%d 级", "Lv %d-%d"), d.lo, d.hi) .. "|r")
+                .. GOLD .. dname(d.n) .. (p.wing and ("·" .. ns.TD(p.wing)) or "") .. "|r  " .. DIM .. string.format(L("建议 %d-%d 级", "Lv %d-%d"), d.lo, d.hi) .. "|r")
             r.w:SetScript("OnClick", function() DC.Tell(p.author) end)
             -- 11-10 用户「公会的人，特别标注」：名字后绿色「公会」，排在前面
             local gb = p.gk and DC.GdkpBrief and DC.GdkpBrief(p.gk) or ""
@@ -1422,7 +1432,7 @@ end
 local function renderRecruit(P)
     local d = DC.RecDungeon()
     local lo, hi = DC.RecRange()
-    P.dname:SetText(GOLD .. (d and d.n or "?") .. "|r  " .. DIM .. string.format(L("建议 %d-%d 级", "suggested Lv %d-%d"), d and d.lo or 0, d and d.hi or 0) .. "|r |TInterface\\Buttons\\Arrow-Down-Up:12:12:0:-3|t")
+    P.dname:SetText(GOLD .. (d and dname(d.n) or "?") .. "|r  " .. DIM .. string.format(L("建议 %d-%d 级", "suggested Lv %d-%d"), d and d.lo or 0, d and d.hi or 0) .. "|r |TInterface\\Buttons\\Arrow-Down-Up:12:12:0:-3|t")
     rawset(P, "busy", true)
     P.sLo:SetValue(lo); P.sHi:SetValue(hi)
     rawset(P, "busy", false)
