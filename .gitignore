@@ -27,5 +27,5 @@ __pycache__/
 /Interface/.env*
 !/Interface/.env.example
 
-# Generated hourly by the server's bgop task wow_ah_price (format reference: Interface/tools/ah_price_feed.py); Battle.net data for personal use only.
+# Generated hourly by the server's bgop task wow_ah_price; Battle.net data for personal use only.
 /Interface/AddOns/AuctionPriceFeed_Data/
