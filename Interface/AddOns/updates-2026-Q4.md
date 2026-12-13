@@ -2,6 +2,12 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-12 - Startup controller support off (OverlapSettingsGuard 0.42.1)
+
+- Added `GamePadEnable 0` as the guard's twelfth startup console setting, applied last, once per login or reload. It turns the game's controller support off. The other eleven values, their order and timing are unchanged.
+- No overlap rule changes (86 rules): among the installed addons only EllesmereUI uses `GamePadEnable`, and it only reads it.
+- Verification: the startup CVar order test was updated first and failed, then passed; 152 guard tests pass. Nothing was run in game; the value is the same at 1080p, 1440p and 4K.
+
 ## 2026-12-12 - Update YUI to v377 (OverlapSettingsGuard 0.42.0)
 
 - Update YUI v374 to v377 ([Forever source](https://www.wclbox.com/games/1/PluginItem/17520?version=9), 2026-12-12), covering v375, v376 and v377. Only the `YUI` folder was replaced (not `!YUI_Error`). The TOC still lists Interface 16001 and changes only its version line. 170 files are new, among them `Components/InteractionGlow`, `Components/TradeEnhancement/TradeHistory`, `Components/MouseEnhancement/UnitTooltip_Forever.lua` and two Forever data files; 120 of them are images for a developer preview. No file was removed. New files load only after a full client restart.

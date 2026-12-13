@@ -61,6 +61,7 @@ test("startup CVars apply individually in order once per session and again after
     { "Contrast", "90" },
     { "Brightness", "65" },
     { "Gamma", "1.6" },
+    { "GamePadEnable", "0" },
   }
   local function CheckWrites(w)
     eq(#w.cvarWrites, #expected)

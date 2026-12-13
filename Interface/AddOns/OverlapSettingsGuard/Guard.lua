@@ -116,6 +116,7 @@ local function Start()
   SetCVar("Contrast", "90")
   SetCVar("Brightness", "65")
   SetCVar("Gamma", "1.6")
+  SetCVar("GamePadEnable", "0")
 end
 
 local STATUS_TEXT = {
