@@ -202,6 +202,9 @@ local gearInsightOwned = {
     reason = "Auctionator owns auction prices in tooltips." },
   { id = "profshopping", key = "ProfShopping", owner = "Auctionator", label = "Profession shopping list and button at merchants and the auction house",
     reason = "Auctionator owns auction shopping lists and searches; GearInsight's profession pages stay available." },
+  -- 1.14.6: read each time the auction house opens.
+  { id = "raidsupply", key = "RaidSupply", owner = "Auctionator", label = "Raid supplies window that opens with the auction house",
+    reason = "Auctionator owns auction shopping lists and searches; the Raid supplies button on the auction house still opens it." },
   { id = "bagbuttons", key = "BagButtons", owner = "YUI", label = "Clean-up and sell-junk buttons on bag windows",
     reason = "YUI Bags owns the bag windows and YUI owns junk selling; GearInsight's Bag page stays available." },
 }

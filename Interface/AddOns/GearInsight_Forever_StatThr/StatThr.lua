@@ -3,6 +3,8 @@
 -- 两个视图（页内分段按钮切换）：
 --   ① 属性阈值（照正式服 / 时光服「属性达成度」那一栏）：每项一行 = 名字 · 进度条 · 「我 X / 高手 Y  差 / 超 / 达标」；
 --      高手 = 这个专精在 UBRS 通关日志里秒伤（治疗按秒疗）前 10 名，Y = 他们身上装备自带属性的平均；悬停写这项为什么重要 + 前 10 名最低~最高
+--      12-14 用户「T1套装和高手配装都更新成最新的」：数据 kind = "raid" 时高手 = 新团本（海加尔峰 + 深穴）WCL 排行按全明星积分
+--      （每首领本专精第 1 = 100 分，跨首领累加）前 10 名；配装串第 2 段 = 积分（s.m = "pts"）
 --   ② 高手配装：前 5 名的整套（第 N 名 + 角色名-服务器；11-28 用户「显示真名吧」），每格 图标 · 名字 · 装等 · 附魔有没有 · 和我身上同款 / 不同；
 --      悬停 = 带附魔的原生物品提示，Shift 点 = 发聊天，Ctrl 点 = 试穿（ns.ItemModClick）
 -- 「我现在」口径 = 身上每件装备鼠标提示里的属性行（不含附魔 / 宝石 / 套装 / 天赋 / BUFF），和高手那边同一口径（数据见 scripts/gi_forever_stat_thresholds.py）
@@ -261,10 +263,16 @@ function ST.Refresh()
     end
     sel(P.vThr, ST.view == "thr"); sel(P.vSet, ST.view == "set")
     P.thr:SetShown(ST.view == "thr"); P.setRoot:SetShown(ST.view == "set")
-    local metric = s and s.m == "hps" and L("秒疗", "HPS") or L("秒伤", "DPS")
-    P.foot:SetText(string.format(L("数据：WCL 无限 黑石塔上层通关日志 %s~%s · %d 份 · 本专精 %d 人，按%s排，阈值取前 %d 名平均 · 装备自带属性（不含附魔 / 宝石 / BUFF）",
-        "Data: WCL Forever UBRS clears %s~%s · %d logs · %d players, ranked by %s, goals = top %d average · gear stats only"),
-        D.from or "?", D.to or "?", D.reports or 0, s and s.n or 0, metric, s and s.top or 0))
+    local metric = s and s.m == "pts" and L("WCL 积分", "WCL points") or (s and s.m == "hps" and L("秒疗", "HPS") or L("秒伤", "DPS"))
+    if D.kind == "raid" then
+        P.foot:SetText(string.format(L("数据：WCL 无限 海加尔峰 + 深穴 团本排行 %s~%s · %d 份日志 · 本专精 %d 人，按全明星积分排（各首领第 1 = 100 分累加），阈值取前 %d 名平均 · 装备自带属性（不含附魔 / 宝石 / BUFF）",
+            "Data: WCL Forever Hyjal Summit + Barrow Deeps rankings %s~%s · %d logs · %d players, ranked by all-star points (boss #1 = 100, summed over bosses), goals = top %d average · gear stats only"),
+            D.from or "?", D.to or "?", D.reports or 0, s and s.n or 0, s and s.top or 0))
+    else
+        P.foot:SetText(string.format(L("数据：WCL 无限 黑石塔上层通关日志 %s~%s · %d 份 · 本专精 %d 人，按%s排，阈值取前 %d 名平均 · 装备自带属性（不含附魔 / 宝石 / BUFF）",
+            "Data: WCL Forever UBRS clears %s~%s · %d logs · %d players, ranked by %s, goals = top %d average · gear stats only"),
+            D.from or "?", D.to or "?", D.reports or 0, s and s.n or 0, metric, s and s.top or 0))
+    end
     if not s or (s.n or 0) == 0 then
         P.empty:SetText(L("这个专精在日志里还没有合格的高手样本", "No qualified samples for this spec yet")); P.empty:Show()
         P.thr:Hide(); P.setRoot:Hide()

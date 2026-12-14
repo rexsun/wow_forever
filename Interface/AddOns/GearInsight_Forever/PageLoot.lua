@@ -768,7 +768,7 @@ local function notice(msg) if ns.LootNotice then return ns.LootNotice(msg) end e
 
 local function sameName(a, x)
     if not a or a == "" then return false end
-    return a == x.n or a:lower() == (x.nEn or ""):lower()
+    return a == x.n or a == x.al or a:lower() == (x.nEn or ""):lower()   -- al = 进战名（12-14 团本）
 end
 
 local function wishedIn(boss)

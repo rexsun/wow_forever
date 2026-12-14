@@ -59,6 +59,9 @@ local SETTINGS = {
   AuctionPriceTip = { values = { sellJunk = { ahTip = false } } },
   -- No setter exists; both are read whenever a merchant or the auction house opens.
   ProfShopping = { values = { prof = { quick = false, btn = false } } },
+  -- The Supply module loads with the auction house UI, usually after the guard's login watch, so the
+  -- periodic check reverts a switch made in its settings.
+  RaidSupply = { values = { supply = { auto = false } } },
   BagButtons = { values = { bagButtons = { show = false } }, apply = function(gi) Call(gi.BagButtons, "ApplyAll") end },
   DungeonNav = { values = { dnav = { on = false } },
     apply = function(gi)
@@ -255,7 +258,7 @@ function adapter.Watch(onChange)
     { gi.LowRank, "SetWhisper" }, { gi.LowRank, "SetParty" }, { gi.BuffAsk, "SetOpt" }, { gi.BuffAsk, "SetDMode" },
     { gi.PallyBless, "SetFloat" }, { gi, "SetFeature" }, { gi.TradeReceipt, "SetOn" }, { gi.AuraRemind, "SetOn" },
     { gi.AmmoRemind, "SetOn" }, { gi.DungeonNav, "SetEnabled" }, { gi.SellCfg, "SetOpt" }, { gi.BagButtons, "SetOpt" },
-    { gi.TrinketWin, "SetOn" } }) do
+    { gi.TrinketWin, "SetOn" }, { gi.Supply, "SetOpt" } }) do
     local target, name = spec[1], spec[2]
     if type(target) == "table" and type(target[name]) == "function" then
       hooksecurefunc(target, name, onChange)

@@ -220,10 +220,10 @@ function ns.BisMarks(e, key, full)
     if e.tie then p[#p + 1] = ns.L("并列", "tie") end
     if set then p[#p + 1] = set ~= "" and string.format(ns.L("套装件（含套装效果，按通常凑 %s 件算）", "set piece (set bonus included, %s pieces)"), set)
         or ns.L("套装件（套装效果未计入）", "set piece (set bonus not counted)") end
-    return table.concat(p, " · "), ns.L("按强度排：强度 = 按本专精属性权重算的分（本格最高 100；套装件含套装属性奖励、按通常凑的件数分摊；特效不计；饰品 / 圣物不打分、按使用率排）；"
-        .. "强度差不到 3 分算并列；使用率 = 高装等玩家里实际穿这件的比例",
-        "Ranked by score: this spec's stat weights (best in slot = 100; set pieces include set stat bonuses split by the usual piece count; procs not counted; trinkets / relics unscored, ranked by usage); "
-        .. "within 3 points = tie; usage = share of high-ilvl players wearing it")
+    return table.concat(p, " · "), ns.L("按人数排（WCL 团本排行里穿这件的人数），同人数按强度；强度 = 本专精属性权重分（本格最高 100；套装件含套装属性奖励；特效不计；饰品 / 圣物不打分）；"
+        .. "团本件强度不低于第 1 名时排第 1（远程栏除外）",
+        "Ranked by players on WCL raid rankings, ties by score; score = this spec's stat weights (best = 100; set bonuses included; procs not counted; trinkets / relics unscored); "
+        .. "a raid item scoring at least #1 moves to #1 (except ranged)")
 end
 -- 物品行（前 5 / 装备页共用）
 local function itemRow(e, key)

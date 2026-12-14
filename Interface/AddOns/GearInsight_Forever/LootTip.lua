@@ -47,7 +47,7 @@ ns.LootNotice = notice   -- PageLoot.lua 的进副本 / 首领提醒也用它
 
 local function sameName(a, x)
     if not a or a == "" then return false end
-    return a == x[1] or a:lower() == (x[2] or ""):lower()
+    return a == x[1] or a == x[3] or a:lower() == (x[2] or ""):lower()   -- x[3] = 进战名（12-14 团本：开打名 ≠ 冒险指南名）
 end
 local function hasWish() return ns.db and ns.db.wish and next(ns.db.wish) ~= nil end
 

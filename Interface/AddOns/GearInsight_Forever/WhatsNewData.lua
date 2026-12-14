@@ -1,5 +1,5 @@
 -- 自动生成：scripts/gi_forever_whatsnew.py（⛔ 别手改；发版前重跑）
 local _, ns = ...
-ns.WhatsNewData = { v = "1.14.1", date = "2026-12-13",
-    zh = "【修复】\n- 战士点强化冲锋/先锋后冲锋宏放不出来（GI-450），请在宏库重新导入。\n- 繁体端装备来源/组队页副本名改台服官方译名，修缺字方框（GI-453）。\n- 掉落来源首领和小怪都掉时优先显示首领。\n- 位面：细节修复。",
-    en = "[Fixed]\n- Warrior Charge macro after Improved Charge/Vanguard (GI-450); re-import it.\n- Traditional client dungeon names use official Taiwan names (GI-453).\n- Drop source prefers the boss over trash.\n- Layers: minor fixes." }
+ns.WhatsNewData = { v = "1.14.6", date = "2026-12-14",
+    zh = "【新增】\n- 团本物资：开拍卖行自动弹出，按 WCL 新团本高手列出该带的药和食物，缺多少、拍卖价、一键搜缺的（只搜不买）。\n- 快速吃药转盘：设置→通用→界面 打开并设快捷键，按住键弹出包里的药，移向一格松开就用。",
+    en = "[New]\n- Raid supplies: opens with the Auction House; what top players of your spec bring (WCL), what you're missing, AH prices, search all missing (search only).\n- Consumable wheel: Settings → General → Interface, turn on and set a key; hold it, move toward a consumable, release to use." }

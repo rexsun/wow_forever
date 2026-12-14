@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever group beacon (shares your quest progress; loaded at login by the main addon)
 ## Notes-zhCN: GearInsight 无限版的组队信标：共享任务进度 / 回别人的进度 / 解散道谢，主插件登录时加载（设置里可改成点了才加载）
 ## Author: GearInsight
-## Version: 1.14.1
+## Version: 1.14.6
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\inv_misc_map_01
@@ -27,3 +27,5 @@ BisLinkFilter.lua
 WhisperInfo.lua
 # 12-09 饰品小窗口 _TrinketWin 的登录触发（HOLD，和 _TrinketWin 一起解除）：内核 / _Mount 放不下桩，挂在登录就加载的信标里
 TrinketWinHook.lua
+# 12-14 快速吃药转盘 _Wheel 的开关 + 登录触发（HOLD，和 _Wheel 一起解除）：开关开着才 LoadAddOn，挂在登录就加载的信标里（内核卡上限）
+WheelHook.lua

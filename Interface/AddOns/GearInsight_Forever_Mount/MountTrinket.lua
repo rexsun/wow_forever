@@ -28,12 +28,16 @@ local CARROT = 11122
 -- 地区（uiMapID + 区域名兜底；GetBestMapForUnit 有时给洞穴 / 大陆 → 往上找三层父地图）
 local Z_WS = { 1452, "冬泉谷", "Winterspring", zh = "冬泉谷", en = "Winterspring" }
 local Z_PL = { 1422, 1423, "西瘟疫之地", "东瘟疫之地", "Western Plaguelands", "Eastern Plaguelands", zh = "东西瘟疫之地", en = "the Plaguelands" }
--- ⚠️ 「沙漠地区」具体是哪几张图没核实：先认塔纳利斯（掉落地祖尔法拉克所在）/ 希利苏斯，且沙漠玫瑰是「要实测」的，读不到骑速就不换
-local Z_DS = { 1446, 1451, "塔纳利斯", "希利苏斯", "Tanaris", "Silithus", zh = "沙漠地区（塔纳利斯 / 希利苏斯，未核实）", en = "desert zones (Tanaris / Silithus, unverified)" }
+-- 沙漠玫瑰说明只写「在沙漠地区坐骑速度提高 7%」，没说是哪几张图。
+-- 12-14 GI-465（她不一样，萨满）：「有胡萝卜和沙漠玫瑰也只换胡萝卜；实测有的地方沙漠玫瑰也生效，不只希利苏斯和塔纳利斯」
+--   → 塔纳利斯 / 希利苏斯 = 确认生效（zk），直接换、不实测、读不到骑速也换；
+--     其他地图（zt = 按地图记）骑着马读得到骑速时试一次：变快就留着，不变快按「物品@地图」记进 mtBad，这张图以后不再试
+local Z_DS = { 1446, 1451, "塔纳利斯", "希利苏斯", "Tanaris", "Silithus", zh = "沙漠地区（塔纳利斯 / 希利苏斯；其他图实测一次）", en = "desert areas (Tanaris / Silithus; other zones tested once)" }
 -- c = 哪一格（tr 饰品 / gl 手套 / ft 靴子 / pl 瘟疫套装）· p = 坐骑速度 % · z = 只在这些地区 · m = 要实测（和坐骑同类 / 范围未核实）· s = 套装件的装备栏
+-- zk = 这些地区确认生效（不实测）· zt = 「无效」按地图记（物品@地图）
 local ITEMS = {
     [CARROT] = { c = "tr", p = 3, n = { "棍子上的胡萝卜", "Carrot on a Stick" } },
-    [274648] = { c = "tr", p = 7, z = Z_DS, m = true, n = { "沙漠玫瑰", "The Desert Rose" } },
+    [274648] = { c = "tr", p = 7, zk = Z_DS, zt = true, m = true, n = { "沙漠玫瑰", "The Desert Rose" } },
     [284266] = { c = "gl", p = 6, z = Z_WS, n = { "冬泉豹皮衬里手套", "Wintersaber Hide Lined Gloves" } },
     [287010] = { c = "gl", p = 5, m = true, n = { "先锋骑手手套", "Outrider's Gloves" } },
     [282631] = { c = "ft", p = 5, m = true, n = { "佐罗斯裹脚布", "Xorothian Footwraps" } },
@@ -192,6 +196,10 @@ local function inZone(zl, z)
     for _, k in ipairs(zl) do if z.ids[k] then return true end end
     return false
 end
+-- 「实测无效」记录的键：限地区 / 按地图记的 = 物品@地图，其余 = 物品号
+function MT.Key(it, id, z) return (it.z or it.zt) and (id .. "@" .. z.k) or tostring(id) end
+-- 这一件在这里要不要实测：m 要实测，但在 zk（确认生效的地区）里不用
+function MT.NeedTest(it, z) return it.m and not (it.zk and inZone(it.zk, z)) or false end
 -- 当前骑速（码 / 秒）；读不到 / 秘密值 / 0 = nil
 function MT.Speed()
     local f = rawget(_G, "GetUnitSpeed")
@@ -215,9 +223,10 @@ function MT.Val(id, link, z)
         if MT.Opt("pl") and inZone(Z_PL, z) then return 1, nil end   -- 套装件单件不加速：在区域里 = 「有用」，换不换由 Plan 数件数
         return 0, nil
     end
-    if it and MT.Opt(it.c) and (not it.z or inZone(it.z, z)) and (not it.m or z.spd) then
-        local k = it.z and (id .. "@" .. z.k) or tostring(id)
-        if not (it.m and MT.Bad(k)) then v = it.p; if it.m then keys = { k } end end   -- 只有「要实测」的才实测 / 认「无效」
+    local need = it and MT.NeedTest(it, z)
+    if it and MT.Opt(it.c) and (not it.z or inZone(it.z, z)) and (not need or z.spd) then
+        local k = MT.Key(it, id, z)
+        if not (need and MT.Bad(k)) then v = it.p; if need then keys = { k } end end   -- 只有「要实测」的才实测 / 认「无效」
     end
     local en = enchOf(link)
     local e = en and ENCH[en]
@@ -344,9 +353,15 @@ function MT.Plan(zi)
         end
     end
     -- 换回：我们换上的、现在不值了（出了地区 / 实测无效 / 范围关掉）且没有更好的替上
+    -- GI-465：戴着「要实测」的（沙漠玫瑰）进了一张还没测过的图 → 先换回原装，下一步再换上时读骑速实测（测过 = MT.ok，这次上线不再折腾）
     for _, sl in ipairs(WATCH) do
         local r = rec[sl]
-        if r and not r.z and not plan[sl] and inv(sl) == r[2] and MT.Val(inv(sl), invLink(sl), z) <= 0 then acts[#acts + 1] = { slot = sl, back = true } end
+        if r and not r.z and not plan[sl] and inv(sl) == r[2] then
+            local id = inv(sl)
+            local it = ITEMS[id]
+            local retest = it and z.spd and MT.NeedTest(it, z) and not (MT.ok and MT.ok[MT.Key(it, id, z)])
+            if retest or MT.Val(id, invLink(sl), z) <= 0 then acts[#acts + 1] = { slot = sl, back = true } end
+        end
     end
     for _, sl in ipairs(WATCH) do if plan[sl] then acts[#acts + 1] = plan[sl] end end
     return acts
@@ -514,6 +529,7 @@ function MT.Check(p)
         local r = MT.Rec()
         if r and r[sl] then r[sl].w = true; MT.SaveRec(r) end
     end
+    if p.keys then MT.ok = MT.ok or {}; for _, k in ipairs(p.keys) do MT.ok[k] = true end end   -- 实测过（变快 / 读不准都算）：这次上线在这张图不再重测
     MT.Note(p.say and "msg" or "on", p.say or p.name)
     return true
 end
@@ -760,14 +776,15 @@ function MT.Lines()
             local s = L(CATN[e.c][1], CATN[e.c][2]) .. L("：", ": ") .. MT.Name(e.link or e.id)
             if en and not (it and it.p) then s = s .. L("（", " (") .. L(en.n[1], en.n[2]) .. L("）", ")") end
             if e.c == "pl" then s = s .. L("　凑 2 件：+5%", "  2 pieces: +5%") elseif p > 0 then s = s .. "　+" .. p .. "%" end
-            if it and it.z then s = s .. L("　只在", "  only in ") .. L(it.z.zh, it.z.en) end
+            if it and it.z then s = s .. L("　只在", "  only in ") .. L(it.z.zh, it.z.en)
+            elseif it and it.zk then s = s .. L("　", "  ") .. L(it.zk.zh, it.zk.en) end
             if e.c == "pl" and not (it and it.z) then s = s .. L("　只在", "  only in ") .. L(Z_PL.zh, Z_PL.en) end
-            local k = (it and it.c == "pl" and ("pl@" .. z.k)) or (it and it.z and (e.id .. "@" .. z.k)) or (it and it.p and tostring(e.id)) or (en and ("e" .. enchOf(e.link)))
-            if MT.Bad(k) then
+            local k = (it and it.c == "pl" and ("pl@" .. z.k)) or (it and it.p and MT.Key(it, e.id, z)) or (en and ("e" .. enchOf(e.link)))
+            if MT.Bad(k) and not (it and it.zk and inZone(it.zk, z)) then
                 bad[#bad + 1] = s .. L("　实测不加速（可能被正义追击 / 公会骑乘加速盖过），不再换", "  measured no gain (another speed bonus overrides it), not used")
             else
                 if not MT.Opt(e.c) then s = s .. L("　（右键菜单里关着）", "  (off in the right-click menu)")
-                elseif it and it.m and not z.spd then s = s .. L("　（要实测：骑着马、读得到骑速时才试）", "  (needs a speed reading while mounted)")
+                elseif it and MT.NeedTest(it, z) and not z.spd then s = s .. L("　（要实测：骑着马、读得到骑速时才试）", "  (needs a speed reading while mounted)")
                 elseif e.b and unbound(e.b, e.s) then s = s .. L("　（还没绑定：先手动穿一次）", "  (not bound yet - equip it once by hand)") end
                 if e.slot then s = s .. L("　· 戴着", "  · worn") end
                 have[#have + 1] = s
@@ -877,8 +894,8 @@ function MT.CatStatus(c)
         if e.c == c then
             n = n + 1
             local it, en = ITEMS[e.id], ENCH[enchOf(e.link) or 0]
-            local k = (c == "pl" and ("pl@" .. z.k)) or (it and it.z and (e.id .. "@" .. z.k)) or (it and it.p and tostring(e.id)) or (en and ("e" .. enchOf(e.link)))
-            if MT.Bad(k) then bad = true else own = own or e end
+            local k = (c == "pl" and ("pl@" .. z.k)) or (it and it.p and MT.Key(it, e.id, z)) or (en and ("e" .. enchOf(e.link)))
+            if MT.Bad(k) and not (it and it.zk and inZone(it.zk, z)) then bad = true else own = own or e end
             if e.slot and rec[e.slot] then worn = e end
         end
     end

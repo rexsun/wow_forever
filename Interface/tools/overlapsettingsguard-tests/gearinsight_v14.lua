@@ -21,6 +21,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     { id = "gi.groupwelcome", values = { qm = { welcomeOff = true } }, owner = "YUI" },
     -- 1.13.x: a trinket window shown whenever a trinket is worn, beside YUI's HUD trinket icons.
     { id = "gi.trinketwin", values = { ui = { trinketWin = false } }, owner = "YUI" },
+    -- 1.14.6: a raid-supplies shopping window that opens with the auction house; nil reads as on.
+    { id = "gi.raidsupply", values = { supply = { auto = false } }, owner = "Auctionator" },
   }
   local BUFFASK = { buffAsk = { auto = false, field = false, dmode = "off", ss = false } }
 
@@ -55,7 +57,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     return { mtSwaps = { ["Ann-Realm"] = 13 }, mtBtn = { x = 10 }, auraRemind = { last = "devotion" },
       ammoRemind = { nav = false }, xpcheck = { on = true, thank = true }, sellJunk = { white = true, sort = "name" },
       dnav = { run = { id = 1 } }, prof = { route = "lw" }, bagButtons = { pos = 2 },
-      ui = { tradeReceiptGot = false, page = "tier" }, buffAsk = { whisper = true, dmode = "auto" } }
+      ui = { tradeReceiptGot = false, page = "tier" }, buffAsk = { whisper = true, dmode = "auto" },
+      supply = { tier = 3, spec = { ["Ann-Realm"] = "fire" } } }
   end
 
   local function Saved(db)
@@ -88,6 +91,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       SyncEvents = count("sync"),
     }
     gi.TrinketWin = { SetOn = onSwitch("ui", "trinketWin"), Apply = count("trinketWin") }
+    gi.Supply = { SetOpt = function(k, v) onSwitch("supply", k)(v) end }
     gi.SetFeature = function(key, v) if key == "mounttrinket" then db.mountTrinket = (not v) and false or nil end end
     GearInsightForever = gi
     return gi
@@ -127,6 +131,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     eq(db.ui.tradeReceiptGot, false, "trade receipt detail choice kept")
     eq(db.ui.page, "tier", "other UI settings kept")
     eq(db.buffAsk.whisper, true, "buff request whisper choice kept")
+    eq(db.supply.tier, 3, "raid supplies tier kept")
+    eq(db.supply.spec["Ann-Realm"], "fire", "raid supplies spec choice kept")
     local gi = BuildGI(db)
     w.Login()
     for _, rule in ipairs(RULES) do eq(StatusOf(w.ns.Check(), rule.id), "off", rule.id) end
@@ -185,9 +191,13 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     w.RunTimers()
     eq(db.ui.trinketWin, false, "trinket window is reverted")
     ok((calls.trinketWin or 0) > before.trinketWin, "an open trinket window is hidden at once")
+    gi.Supply.SetOpt("auto", true)
+    w.RunTimers()
+    eq(db.supply.auto, false, "raid supplies auto-open is reverted")
     db.xpcheck.prep, db.prof.quick, db.prof.btn, db.buffAsk.ss = nil, nil, nil, nil
     db.aspTr.on, db.tsRemind.on, db.aspRemind.on, db.mtComm, db.ui.dura = true, nil, nil, nil, nil
     db.qm.welcomeOff = nil
+    db.supply.auto = nil
     w.Tick()
     for _, rule in ipairs(RULES) do AssertValues(db, rule.values, rule.id .. " after settings-page edits") end
     AssertValues(db, BUFFASK, "gi.buffask after settings-page edits")
@@ -206,6 +216,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     eq(db.dnav.on, nil)
     eq(db.sellJunk.ahTip, nil)
     eq(db.bagButtons.show, nil)
+    eq(db.supply.auto, nil)
     for _, rule in ipairs(RULES) do eq(StatusOf(w.ns.Check(), rule.id), "inactive", rule.id) end
   end)
 
@@ -282,6 +293,14 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       "function TW.On() return not (ns.db and ns.db.ui and ns.db.ui.trinketWin == false) end",
       "function TW.Want() return TW.On() and (inv(13) ~= nil or inv(14) ~= nil) end", "function TW.Apply()",
       "if v then ui().trinketWin = nil else ui().trinketWin = false end" })
+    -- 1.14.6: loads with the auction house UI and opens its window there whenever supply.auto is not false.
+    has("../GearInsight_Forever_Supply/Supply.lua", { "ns.Supply = SP",
+      'SP.DEF = { auto = true, tier = 2, raid = "hyjal" }',
+      "local d = ns.db and ns.db.supply", "if v == nil then return SP.DEF[k] end",
+      'if ns.db and SP.Opt("auto") then SP.Show() end',
+      "if v == SP.DEF[k] then db()[k] = nil else db()[k] = v end" })
+    local supplyToc = ReadFile(root .. "../GearInsight_Forever_Supply/GearInsight_Forever_Supply.toc")
+    ok(supplyToc:find("## LoadWith: Blizzard_AuctionHouseUI, Blizzard_AuctionUI", 1, true), "raid supplies load with the auction house")
     local hudDefaults = ReadFile(root .. "../YUI/Products/YHUD/Product/Defaults.lua")
     ok(hudDefaults:find("trinkets.enabled = NormalizeBoolean(trinkets.enabled, true)", 1, true), "YUI's HUD shows trinkets by default")
   end)

@@ -350,11 +350,12 @@ local function build(gp)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:AddLine(ns.L("数据口径", "How these numbers are made"), 1, 0.82, 0)
         for _, t in ipairs({
-            ns.L("来源：WCL 无限 60 级地下城日志 ", "Source: WCL Forever Lv60 dungeon logs ") .. (E.from or "?") .. "~" .. (E.to or B.date or "?") .. " · " .. (B.reports or 0),
+            ns.L("来源：WCL 无限团本排行（海加尔峰 + 深穴）", "Source: WCL Forever raid rankings (Hyjal + Barrow Deeps) ") .. (E.from or "?") .. "~" .. (E.to or B.date or "?") .. " · " .. (B.reports or 0),
             string.format(ns.L("合格（≥15 格、天赋 51 点）且装等 ≥%d：%d / %d 人；专精不到 %d 人用全部并标「样本少」", "Qualified (15+ slots, 51 pts) at ilvl %d+: %d of %d; specs under %d use everyone (marked)"),
                 E.hiIlvl or B.hiIlvl or 58, E.chars or B.chars or 0, E.charsAll or B.charsAll or 0, E.hiMin or 30),
-            string.format(ns.L("热门度 = 用的人 ÷ 本专精人数；装备每格前 5，附魔前 %d（≥%d 人）", "Popularity = users / spec players; gear top 5, enchants top %d (%d+)"), E.top or 3, E.minN or 10),
-            ns.L("每格按强度排（本专精属性权重，套装件含套装属性奖励；饰品 / 圣物按热门度），强度差不到 3 分算并列", "Slots ranked by score (this spec's stat weights, set bonuses included; trinkets / relics by popularity); within 3 points = tie"),
+            string.format(ns.L("热门度 = 用的人 ÷ 本专精人数；装备每格前 5，附魔前 %d；门槛 ≥%d 人且 ≥%d%% 样本（本专精 %d 人）", "Popularity = users / spec players; gear top 5, enchants top %d; min %d+ players and %d%%+ of sample (this spec: %d)"),
+                E.top or 3, E.minN or 10, E.minPct or 0, math.max(E.minN or 10, math.ceil(((gp.curTop or {}).n or 0) * (E.minPct or 0) / 100))),
+            ns.L("每格按人数排，同人数按强度（本专精属性权重，套装件含套装属性奖励；饰品 / 圣物不打分）；团本件强度不低于第 1 名时排到第 1（远程栏除外）", "Slots ranked by players, ties by score (this spec's stat weights, set bonuses included; trinkets / relics unscored); a raid item scoring at least #1 moves to #1 (except ranged slot)"),
             ns.L("附魔名字 / 效果取客户端数据；功能性附魔照实统计", "Enchant names / effects from client data; utility enchants counted as-is"),
         }) do GameTooltip:AddLine(t, 1, 1, 1, true) end
         GameTooltip:Show()
@@ -811,8 +812,8 @@ function ns.Bis60Render(gp, tgt)
         .. ns.L("（悬停看明细）", " (hover)"))
     F.sumHit:SetScript("OnEnter", sumEnter)
     local B, E = ns.BisData or {}, ns.EnchantData or {}
-    F.src:SetText(string.format(ns.L("数据：WCL 无限 60 级地下城 · 装等 ≥%d · %s %d 人（全部合格 %d 人）· %d 份日志 · %s~%s",
-        "Data: WCL Forever Lv60 dungeons - ilvl %d+ - %s %d players (of %d) - %d reports - %s~%s"),
+    F.src:SetText(string.format(ns.L("数据：WCL 无限团本排行 · 装等 ≥%d · %s %d 人（全部合格 %d 人）· %d 份日志 · %s~%s",
+        "Data: WCL Forever raid rankings - ilvl %d+ - %s %d players (of %d) - %d reports - %s~%s"),
         E.hiIlvl or B.hiIlvl or 58, ns.L(cur.zh, (cur.full or ""):match("/(.+)$") or ""), cur.n or 0, es and es.nAll or 0, B.reports or 0,
         (E.from or ""):sub(6), (E.to or B.date or ""):sub(6)) .. ((es and es.lo) and ns.L("  |cffff8040样本少：用了全部合格角色|r", "  |cffff8040small sample: all players|r") or ""))
     local sl = specList(cls)

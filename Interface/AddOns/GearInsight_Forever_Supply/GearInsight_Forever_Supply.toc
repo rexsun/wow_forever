@@ -1,0 +1,23 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Raid supplies
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 团本物资
+## Notes: GearInsight Forever raid supplies: what top players of your spec bring to the new raids (WCL), what you already have, what's missing, AH prices. Loads only with the Auction House
+## Notes-zhCN: GearInsight 无限版团本物资：新团本高手同专精带什么（WCL 排行）、你已有多少、还缺多少、拍卖价；只在打开拍卖行时加载
+## Author: GearInsight
+## Version: 1.14.6
+## Dependencies: GearInsight_Forever
+## LoadOnDemand: 1
+## LoadWith: Blizzard_AuctionHouseUI, Blizzard_AuctionUI
+## IconTexture: Interface\Icons\INV_Potion_97
+
+# 12-14 用户「团本物资」第一批（「按推荐，开工」）：
+#   数据 = scripts/gi_forever_raid_supply.py（新团本 WCL 排行前 25 × 21 首领 × 28 专精，CombatantInfo 光环 / 临时附魔 + 施法表）
+#     → data/forever_raid_supply.json（网站 / 小程序 / 吃药转盘共用）→ SupplyData.lua（每个职业一串字，只拆本职业）
+#   加载：LoadWith 暴雪拍卖行界面（拍卖行界面本身按需加载，第一次开拍卖行才一起加载）→ 内核 / 信标登录 0 增长
+#   ⛔ 只搜不买：不下单、不改写暴雪拍卖行函数，只用搜索框 + 搜索按钮 / Auctionator 公开接口
+#   整个子插件 HOLD（_hold.txt）+ gi_forever_pack.WHOLE_HOLD_OK → 发行包整个文件夹不出；游戏里实测、用户说「发版」才解除
+#   ⛔ 这里的文件都晚于主插件加载：文件头一律 ns = _G.GearInsightForever or ns
+
+SupplyData.lua
+SupplyTW.lua
+Supply.lua
