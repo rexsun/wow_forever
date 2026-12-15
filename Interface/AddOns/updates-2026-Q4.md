@@ -2,6 +2,30 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-14 - Install DBM-Raids-Forever and update DBM-Core to 12.1.30 (OverlapSettingsGuard 0.43.0)
+
+- Update DBM-Core 12.1.29 to 12.1.30 ([release](https://github.com/DeadlyBossMods/DeadlyBossMods/releases/tag/12.1.30), 2026-12-14) and install `DBM-Raids-Forever` r844 from the DBM-Vanilla package ([release](https://github.com/DeadlyBossMods/DBM-Vanilla/releases/tag/r844), `DBM-Vanilla_Forever-r844.zip`, 2026-12-13), both stable releases listing the `forever` flavor (Interface 16001) in their `release.json`. Replaced folders: `DBM-Core`, `DBM-StatusBarTimers` and `DBM-GUI`; their TOCs change only their version lines. `DBM-Raids-Forever` is new (Interface 16001 only, load on demand, `RequiredDeps: DBM-Core`, SavedVariables `DBMRaidsForever_AllSavedVars` and per-character `DBMRaidsForever_SavedStats`). All four folders are byte-identical to the releases, and `DBM-Raids-Forever` is enabled in all 15 character addon lists. Left out: the package's `DBM-Raids-Vanilla` (classic raids) and `DBM-Azeroth` (classic world bosses), DBM-Core's retail-only folders and the `DBM-VPVEM` voice pack. DBM-Dungeons r275 is still current.
+- `DBM-Raids-Forever` r844 review, no guard rule needed:
+  - Coverage: The Barrow Deeps (zone 3052, 5 encounters) and Hyjal Summit (zone 2981, 13 encounters). Every Barrow Deeps module has ability warnings and timers (Amethrax, Chillhowl, Elder Tangleclaw, Khalith the Dreadspinner, Well of Sorrow). In Hyjal Summit, Bandalar, Old Gloomlurker and Ancient of Decay have both, Gharalis the Abyssal and Kathris the Haunted have timers only, and the other eight (Council of Thorns, Nythus the Dreambound, Priestess of the Eclipse, Restoration of Alaro, Sylvestris and Stormwraith, The Wild King, Time-Lost Battalion, Tracker Stillwind) are encounter shells with pull, kill, wipe and the fight timer.
+  - No chat yells, raid-icon marking, addon messages, chat sends, CVar writes or popups; its warnings are local special warnings and timer bars. EllesmereUI keeps the boss frames, Details reads DBM's timers and MapUtils' raid boss pins are map-only, so nothing overlaps.
+  - Traditional Chinese: the package ships only English and Korean text (`localization.en.lua`, `localization.kr.lua`), so boss names and custom option labels show in English. Ability names in warnings and timer bars come from the game client and show in zhTW; the TOC title and the `/dbm` category name have zhTW strings.
+  - DBM-Core's install reminder (`AnnoyingPopup.lua`) does not list zones 3052 or 2981 in 12.1.29 or 12.1.30, so DBM never prompted for this package; it has to be installed by hand. `QuietLogin.lua`'s hold on that reminder is unchanged.
+- DBM 12.1.30 review, no guard rule needed:
+  - Generic trash warnings narrowed: on Forever, standard-mob cast warnings in dungeons and raids now default off (`GenericTrashForeverDungeonCast`, `GenericTrashForeverRaidCast`; elite-mob casts stay on) and the throttle goes from 3 to 4 seconds. A one-time migration (`GenericTrashDefaultsMigrated_4`) writes these values into every stored DBM profile at load, overriding earlier choices once. The guard does not manage these settings.
+  - The Common Trash options move from the dungeon-pack panels to a top-level `/dbm` page with Dungeons and Raids tabs (the new tab label has zhTW text). Trash modules attach to DBM itself, so they work without the matching boss package. A cast filter now skips compound unit tokens (upstream issue 2322).
+  - The debug event logger adds `UNIT_COMBAT` lines; it runs only with `DebugMode` on, which is off by default.
+  - `AutoRespond`, `WhisperStats`, `AutoSetRole`, send, binding and CVar call sites are unchanged; `dbm.autorespond` and `dbm.autosetrole` still match. Nothing new opens at login.
+- Guard: no rule changes; still 87 rules and version 0.43.0.
+- Local patches: all 36 in place; none touches DBM. The tool and its tests are unchanged.
+- Line endings: every replaced file already matched HEAD's line endings; nothing needed restoring.
+- Backup: `WoW Addon Backups/_forever_/dbm-raids-forever-20261214-173552` (the four DBM folders and all 15 character `AddOns.txt` files before the change).
+- Verification:
+  - 3,643 Lua files under AddOns compile under Lua 5.1.
+  - 152 guard tests pass; the rule count is 87.
+  - 92 pytest tests (89 passed, 3 skipped) and the patch check (36 patches) pass.
+  - The adoption, sync (123), helper (3) and watcher (40) tests pass.
+  - Nothing was run in game or checked at the three supported resolutions.
+
 ## 2026-12-14 - Update two addon packages (OverlapSettingsGuard 0.43.0)
 
 - Update GearInsight Forever 1.14.1 to 1.14.6 (beta channel, [file 10304130](https://www.curseforge.com/wow/addons/gearinsight-forever/files/10304130), 2026-12-14) and MapUtils 1.10.45 to 1.10.49 (forever build, [file 10292604](https://www.curseforge.com/wow/addons/maputils/files/10292604), 2026-12-14). MapUtils is a stable release; GearInsight publishes only beta releases, which count for it. The 35 installed GearInsight folders and `MapUtils` were replaced, and GearInsight's two new module folders were added: `GearInsight_Forever_Supply` and `GearInsight_Forever_Wheel`, both load-on-demand and Interface 16001. Every other TOC still lists Interface 16001 and changes only its version line, apart from the Group module's TOC, which adds `WheelHook.lua`; no game-type load condition, dependency or SavedVariables declaration changed. Other new files: `GearInsight_Forever_Group/WheelHook.lua` and three MapUtils textures (`media/3052*.blp`, The Barrow Deeps floors). No file was removed. YUI (v377), Auctionator, !BugGrabber, Details, EllesmereUI, GatherLite, Lueur, Waypoint UI, You Don't Need This and DBM were already current.
