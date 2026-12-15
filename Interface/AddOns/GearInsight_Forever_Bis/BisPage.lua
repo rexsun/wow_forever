@@ -350,7 +350,7 @@ local function build(gp)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:AddLine(ns.L("数据口径", "How these numbers are made"), 1, 0.82, 0)
         for _, t in ipairs({
-            ns.L("来源：WCL 无限团本排行（海加尔峰 + 深穴）", "Source: WCL Forever raid rankings (Hyjal + Barrow Deeps) ") .. (E.from or "?") .. "~" .. (E.to or B.date or "?") .. " · " .. (B.reports or 0),
+            ns.L("来源：WCL 无限团本排行（海加尔峰 + 深穴 + 奥妮克希亚）", "Source: WCL Forever raid rankings (Hyjal + Barrow Deeps + Onyxia) ") .. (E.from or "?") .. "~" .. (E.to or B.date or "?") .. " · " .. (B.reports or 0),
             string.format(ns.L("合格（≥15 格、天赋 51 点）且装等 ≥%d：%d / %d 人；专精不到 %d 人用全部并标「样本少」", "Qualified (15+ slots, 51 pts) at ilvl %d+: %d of %d; specs under %d use everyone (marked)"),
                 E.hiIlvl or B.hiIlvl or 58, E.chars or B.chars or 0, E.charsAll or B.charsAll or 0, E.hiMin or 30),
             string.format(ns.L("热门度 = 用的人 ÷ 本专精人数；装备每格前 5，附魔前 %d；门槛 ≥%d 人且 ≥%d%% 样本（本专精 %d 人）", "Popularity = users / spec players; gear top 5, enchants top %d; min %d+ players and %d%%+ of sample (this spec: %d)"),

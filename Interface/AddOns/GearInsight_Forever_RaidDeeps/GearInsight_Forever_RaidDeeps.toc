@@ -1,0 +1,14 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Raid module: Barrow Deeps
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 副本模块：深穴
+## Notes: GearInsight Forever raid module for Barrow Deeps: data and rules only (loaded inside the raid or when you pick one of its bosses in Command)
+## Notes-zhCN: GearInsight 无限版「团长指挥」的深穴副本模块：只有数据和规则（战术卡 / 专属岗位 / 任务文案）；进深穴或在「指挥」里选了深穴首领时才加载
+## Author: GearInsight
+## Version: 1.14.13
+## Dependencies: GearInsight_Forever
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\INV_Misc_Note_01
+
+# 12-11 深穴副本模块（一个副本一个模块）：只有数据，没有界面。数据：scripts/gi_forever_raid_deeps.py 读 data/forever_raid_deeps.json 生成（⛔ 别手改 RaidDeepsData.lua）。
+#   由指挥引擎 _RaidCmd LoadAddOn（引擎先在，这里才登记得上）。不在 MERGED / LAZY / MANIFEST_KEYS；整个 HOLD 时发版不出（WHOLE_HOLD_OK）；网易DD 包并进主文件夹（DD_FOLD，排 _RaidCmd 后）
+RaidDeepsData.lua

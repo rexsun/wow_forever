@@ -3,7 +3,7 @@
 --   GearInsight_Forever_GroupUI/DungeonChat.lua（打开「副本组队」子页签才加载）。
 --   这里只留：
 --     · ns.DungeonChat 表本身 + 存档 DC.DB + 发话前缀 [GI组队助手]（DC.Tagged）+ 名字 / 人数小工具 —— 法师吃喝（GearInsight_Forever_GroupMage）也要用
---     · 满员自动通知（rec.fullSay / rec.fullTell，默认关）：开着才注册 GROUP_ROSTER_UPDATE
+--     · 满员自动通知（rec.fullSay / rec.fullTell，默认关；12-15 起不带插件名）：开着才注册 GROUP_ROSTER_UPDATE
 --     · 副本里跟法师开交易自动要吃喝（TRADE_SHOW）：法师吃喝加载了交给它（MW.OnTradeShow）；没装法师吃喝时走 1.0.0 老逻辑（rec.mageAsk）
 --       开着要用才注册 TRADE_SHOW（DC.SyncCore）
 --     · 「要水 / 要面包」私聊识别（原 MageWater.ParseAsk）：副本组队「来密我的人」要用它跳过要水的私聊，法师吃喝没加载时也得在
@@ -182,7 +182,7 @@ function DC.CheckFull()
     local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
     if not send then return false end
     DC.fullDone = true
-    local text = DC.Tagged(DC.FullText(), DC.MAX_BYTES)
+    local text = cutBytes(DC.StripTag(DC.FullText()), DC.MAX_BYTES)   -- 12-15 自动发言不带插件名（原 DC.Tagged）
     if r.fullSay then pcall(send, text, raid and "RAID" or "PARTY") end
     if r.fullTell then
         for i = 1, raid and n or 4 do
@@ -496,7 +496,7 @@ function DC.OnWhisper(msg, author, guid)
         -- 问过他之后光回一个数（「25」）就是等级；没问过的「1」「11」还是当「我来」
         local bare = prev.asked and tonumber(p.text:match("^%s*(%d%d?)%s*$"))
         if bare and (bare < 1 or bare > 60) then bare = nil end
-        p.lv = rawget(p, "lv") or DC.TextLevel(p.text) or bare or rawget(prev, "lv")
+        p.lv = rawget(p, "lv") or DC.TextLevel(p.text) or bare or rawget(prev, "lv") or DC.TextLevel(prev.text or "")   -- 12-15 自动反问默认关后 prev.lv 没人填（原来靠反问顺手记），从上一句文字补
         p.cls, p.clsName = p.cls or prev.cls, p.clsName or prev.clsName
         p.asked, p.first = prev.asked, prev.first or prev.t
         p.firstAt = prev.firstAt or prev.at or t
@@ -539,7 +539,8 @@ function DC.IsAutoText(t)
     return false
 end
 function DC.CoreMaybeAsk(p)
-    if DC.DB().rec.autoAsk == false or rawget(p, "asked") then return false end
+    -- 12-15 用户「自动发言改成默认关」：自动反问换新键 autoAsk2（true = 开，nil = 关；老键 autoAsk 不再读）
+    if DC.DB().rec.autoAsk2 ~= true or rawget(p, "asked") then return false end
     if DC.IsAutoText(p.text) then return false end
     if not DC.CoreAskText(p) then return false end
     p.asked = true

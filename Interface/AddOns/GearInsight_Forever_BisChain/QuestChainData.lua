@@ -4,7 +4,7 @@
 -- d = 一个长字符串，每行一条：I 物品行（阵营:任务,任务,…，A 联盟 / H 部落 / 空 = 都一样，最后一个任务奖励这件；「=物品」= 任务线同那件）· Q 任务行（任务等级、需要等级、中文名、英文名、接任务的人 N 行号、一句话目标中文 / 英文；英文同中文留空）· N 接任务的人行（中文 / 英文、地区中文 / 英文、坐标 7 字符 = uiMapID 3 + x*10 2 + y*10 2，base64url，没有留空）· O 任务说明行（中文 / 英文原文，悬停看全）
 -- 插件 GearInsight_Forever_BisChain/BisChain.lua 点任务奖励件时才按行拆（ns.BisQuestChain）；QuestieDB 里没有的任务不在这里（照旧只写来源）。
 local _, ns = ...; ns = _G.GearInsightForever or ns
-ns.QuestChainData = { date = "2026-12-14", items = 175, quests = 234,
+ns.QuestChainData = { date = "2026-12-15", items = 175, quests = 235,
   d = [==[
 
 C12846	A:5401|H:5405|:5503	13209,19812
@@ -14,8 +14,7 @@ I12544	H:3906,3981,3982,4001,4002,4003,4004
 I12545	=12544
 I12548	=12543
 I12895	:5160,5161,5162,5164,5166
-I12903	:5160,5161,5162,5164,5167
-I12945	=12903
+I12945	:5160,5161,5162,5164,5167
 I13209	:5212,5213
 I13249	:5251,5262,5263,5264,5265
 I13958	H:4903
@@ -89,6 +88,7 @@ I22113	=22109
 I22149	A:8905,8922,8921,8924,8925,8928,8977,8926,8929,8945,8946,8947,8948,8949|H:8913,8923,8921,8924,8925,8928,8978,8927,8930,8945,8946,8947,8948,8949
 I22150	=22149
 I22272	:9063,9052,9051,9053
+I221344	:82084
 I226772	=22110
 I226774	A:8905,8922,8921,8924,8925,8928,8977,8926,8929,8945,8946,8947,8948,8949,8950,9015,8951|H:8913,8923,8921,8924,8925,8928,8978,8927,8930,8945,8946,8947,8948,8949,8950,9015,8957
 I226775	A:8905|H:8913
@@ -385,38 +385,39 @@ Q9051	52	50	毒性测试	Toxic Test	89	将魔暴龙之刺扎入一只魔暴龙�
 Q9052	52	50	血瓣毒药	Bloodpetal Poison	89	收集一些血帽和格里什钉刺，然后向托尔瓦·寻路者复命。	Collect 8 Bloodcap and 8 Gorishi Stings, and return to Torwa Pathfinder in Un'Goro Crater.
 Q9053	52	50	更好的材料	A Better Ingredient	89	从沉没的神庙底部的守卫身上得到一些腐烂藤蔓，把它们交给托尔瓦·寻路者。	Retrieve a Putrid Vine from the guardian at the bottom of the Sunken Temple and return to Torwa Pathfinder.
 Q9063	52	50	托尔瓦·寻路者	Torwa Pathfinder	1	与安戈洛环形山的托尔瓦·寻路者谈一谈。	Speak with Torwa Pathfinder in Un'Goro Crater.
-Q89015	56	50	致命捕捞	Deadliest Catch	90	将一块巨型鲨鱼排交给艾萨拉塔伦迪斯营地的伯杜恩·崖酿	Bring a Mammoth Shark Steak to Berdun Cliffbrew
-Q90647	57	54	山岳法杖	The Staff of the Mountain	91	将山岳法杖带给永恒之巅的蒂亚拉·白鬃	Bring the Staff of the Mountain to Tiala Whitemane
-Q91611	56	50	致命捕捞	Deadliest Catch	92	将一块巨型鲨鱼排交给瓦罗莫克的库尔	Bring a Mammoth Shark Steak to Kurll
-Q92065	60	47	光复黑喉	Blackmaw Reclamation	93	将瓦罗克斯·暗蹄的头颅交给乌索兰的护门者拉格罗尔	Bring Varrox Bleakhoof's Head to Rageroar
-Q92169	59	54	清算黑棘契约	Paying Back the Pact	94	对永恒之巅的10名黑棘契约成员使用山岳法杖，驱散他们的结界后再将其消灭	Use the Staff on 10 Blackthorne Pact members, then kill them
-Q92171	58	54	飞向高空	Taking to New Heights	91	前往海加尔山的艾维娜圣殿，寻求啸天者欧穆隆的帮助	Seek Skylord Omnuron at the Shrine of Aviana
-Q92317	58	54	窃取的生命	Stolen Life	95	从海加尔山废墟中的天灾军团身上获取一滴失落生命之滴，然后返回凯萨拉斯处	Get a Drop of Stolen Life; return to Ketharas
-Q92335	59	54	军团高地的灰烬	Ashes of the Legion Ascent	96	从海加尔山的达尔苟废墟中取回一小撮阿兹加洛的灰烬	Fetch Azgalor's Ashes from Dae'gun
-Q92500	58	54	天空的碎片	A Bit of the Sky	97	在海加尔山的虫翅鹰身人巢穴中找到地平线明珠，并将它带给凯萨拉斯	Bring the Jewel of the Horizon to Ketharas
-Q92612	58	54	来自月光林地的援助	Aid from Moonglade	91	前往月光林地的永夜港，代表凯萨拉斯向德迪利特·星焰寻求帮助	Ask Dendrite Starblaze in Moonglade for aid
-Q92833	60	54	维罕之陨	Ve'han's Fall	94	使用山岳法杖，剥离维罕·攫爪窃取的力量，然后将他消灭	Use the Staff to strip Ve'han Talongrasp's power, then kill him
+Q82084	45	42	识字课	A Lesson in Literacy	90	（法师）收集图书管理员要的法术书材料：完好的枭兽之羽、5 份祖卡什虫脂、8 张法拉基莎草纸	(Mage) Pristine Owlbeast Quill, 5 Zukk'ash Resin, 8 Farraki Papyrus
+Q89015	56	50	致命捕捞	Deadliest Catch	91	将一块巨型鲨鱼排交给艾萨拉塔伦迪斯营地的伯杜恩·崖酿	Bring a Mammoth Shark Steak to Berdun Cliffbrew
+Q90647	57	54	山岳法杖	The Staff of the Mountain	92	将山岳法杖带给永恒之巅的蒂亚拉·白鬃	Bring the Staff of the Mountain to Tiala Whitemane
+Q91611	56	50	致命捕捞	Deadliest Catch	93	将一块巨型鲨鱼排交给瓦罗莫克的库尔	Bring a Mammoth Shark Steak to Kurll
+Q92065	60	47	光复黑喉	Blackmaw Reclamation	94	将瓦罗克斯·暗蹄的头颅交给乌索兰的护门者拉格罗尔	Bring Varrox Bleakhoof's Head to Rageroar
+Q92169	59	54	清算黑棘契约	Paying Back the Pact	95	对永恒之巅的10名黑棘契约成员使用山岳法杖，驱散他们的结界后再将其消灭	Use the Staff on 10 Blackthorne Pact members, then kill them
+Q92171	58	54	飞向高空	Taking to New Heights	92	前往海加尔山的艾维娜圣殿，寻求啸天者欧穆隆的帮助	Seek Skylord Omnuron at the Shrine of Aviana
+Q92317	58	54	窃取的生命	Stolen Life	96	从海加尔山废墟中的天灾军团身上获取一滴失落生命之滴，然后返回凯萨拉斯处	Get a Drop of Stolen Life; return to Ketharas
+Q92335	59	54	军团高地的灰烬	Ashes of the Legion Ascent	97	从海加尔山的达尔苟废墟中取回一小撮阿兹加洛的灰烬	Fetch Azgalor's Ashes from Dae'gun
+Q92500	58	54	天空的碎片	A Bit of the Sky	98	在海加尔山的虫翅鹰身人巢穴中找到地平线明珠，并将它带给凯萨拉斯	Bring the Jewel of the Horizon to Ketharas
+Q92612	58	54	来自月光林地的援助	Aid from Moonglade	92	前往月光林地的永夜港，代表凯萨拉斯向德迪利特·星焰寻求帮助	Ask Dendrite Starblaze in Moonglade for aid
+Q92833	60	54	维罕之陨	Ve'han's Fall	95	使用山岳法杖，剥离维罕·攫爪窃取的力量，然后将他消灭	Use the Staff to strip Ve'han Talongrasp's power, then kill him
 Q93773	58	54	契约	The Pact	3	向海加尔山的凯萨拉斯复命	Report back to Ketharas
-Q93848	60	54	大功告成	Work Well Done	94	返回凯萨拉斯处，向他报告永恒之巅发生的事情	Report back to Ketharas
-Q95006	58	54	失窃的力量	Stolen Power	98	准备好后与奥洛凯交谈，看看他从微光树枝中得知了什么	Speak with Orokai
-Q95194	53	48	塞拉摩的内线	Our Man in Theramore	99	寻找驻扎在塞拉摩岛的军情七处特工	Find the SI:7 agent in Theramore
-Q95196	53	48	当心背后！	Watch Yer Back	100	前往尘泥沼泽与萨利·麦克利里会合，了解关于任务的更多细节	Meet Sully McCleary
-Q95198	53	48	国王归来？	The Return of the King?	101	使用军情七处伪装套件，在塞拉摩法师塔内窃听吉安娜及其心腹的密谈	Use the SI:7 Disguise Kit to eavesdrop on Jaina
-Q95262	53	48	秘密监狱	The Secret Prison	101	潜入奥卡兹监狱，查明暴风城国王的下落	Enter Alcaz Prison; learn Varian Wrynn's fate
-Q95263	53	48	沉重的噩耗	Somber News	102	返回尘泥沼泽，向萨利·麦克利里复命	Return to Sully McCleary
-Q95264	53	48	事关重大	Shaw Needs To Know	101	将情报面呈暴风城的马迪亚斯·肖尔	Bring the news to Mathias Shaw
-Q95483	53	48	大酋长必须知情	Thrall Needs to Know	102	前往奥格瑞玛，将瓦里安·乌瑞恩的死讯呈报给萨尔	Tell Thrall of Varian Wrynn's fate
-Q95790	60	55	可消化的研究	Digestible Research	102	前往塑造者之台，收集15张消化了一半的日记书页（交给铁炉堡的索里奥斯馆长）	Collect 15 Partially Digested Journal Pages
-Q95925	60	55	绘制前路	Mapping the Way Forward	103	在塑造者之台找到那些有趣的地标，并在每处地点填补探险者地图	Map 5 landmarks in Shaper's Terrace
-Q95926	60	55	暗影水晶	The Dark Crystal	104	前往塑造者之台，在无色水晶附近采集一块耗尽的水晶碎片	Gather a Drained Crystal Fragment
-Q96131	58	54	老顽固，老朋友	An Oldstone But An Old Friend	105	将微光树枝交给凯萨拉斯	Take the Branch to Ketharas
+Q93848	60	54	大功告成	Work Well Done	95	返回凯萨拉斯处，向他报告永恒之巅发生的事情	Report back to Ketharas
+Q95006	58	54	失窃的力量	Stolen Power	99	准备好后与奥洛凯交谈，看看他从微光树枝中得知了什么	Speak with Orokai
+Q95194	53	48	塞拉摩的内线	Our Man in Theramore	100	寻找驻扎在塞拉摩岛的军情七处特工	Find the SI:7 agent in Theramore
+Q95196	53	48	当心背后！	Watch Yer Back	101	前往尘泥沼泽与萨利·麦克利里会合，了解关于任务的更多细节	Meet Sully McCleary
+Q95198	53	48	国王归来？	The Return of the King?	102	使用军情七处伪装套件，在塞拉摩法师塔内窃听吉安娜及其心腹的密谈	Use the SI:7 Disguise Kit to eavesdrop on Jaina
+Q95262	53	48	秘密监狱	The Secret Prison	102	潜入奥卡兹监狱，查明暴风城国王的下落	Enter Alcaz Prison; learn Varian Wrynn's fate
+Q95263	53	48	沉重的噩耗	Somber News	103	返回尘泥沼泽，向萨利·麦克利里复命	Return to Sully McCleary
+Q95264	53	48	事关重大	Shaw Needs To Know	102	将情报面呈暴风城的马迪亚斯·肖尔	Bring the news to Mathias Shaw
+Q95483	53	48	大酋长必须知情	Thrall Needs to Know	103	前往奥格瑞玛，将瓦里安·乌瑞恩的死讯呈报给萨尔	Tell Thrall of Varian Wrynn's fate
+Q95790	60	55	可消化的研究	Digestible Research	103	前往塑造者之台，收集15张消化了一半的日记书页（交给铁炉堡的索里奥斯馆长）	Collect 15 Partially Digested Journal Pages
+Q95925	60	55	绘制前路	Mapping the Way Forward	104	在塑造者之台找到那些有趣的地标，并在每处地点填补探险者地图	Map 5 landmarks in Shaper's Terrace
+Q95926	60	55	暗影水晶	The Dark Crystal	105	前往塑造者之台，在无色水晶附近采集一块耗尽的水晶碎片	Gather a Drained Crystal Fragment
+Q96131	58	54	老顽固，老朋友	An Oldstone But An Old Friend	106	将微光树枝交给凯萨拉斯	Take the Branch to Ketharas
 Q96209	58	54	古树奥洛凯	The Ancient, Orokai	3	找到月光林地的奥洛凯	Find Orokai in Moonglade
-Q96321	58	54	垂死的神灵	The Dying God	106	在海加尔山寻找可能对微光法杖感兴趣的人	Find someone interested in the Faintly Glowing Staff
-Q96930	58	54	善变的乌鸦	The Capricious Corvid	91	回到好奇的乌鸦那里	Return to the Curious Crow
-Q96931	58	54	向山顶进发	Heading Up the Mountain	105	在俯瞰宁静摇篮的桥上触碰乌鸦雕像，呼唤荒野之神杰雷曼	Touch the Crow Effigy to call Jereman
-Q96939	58	54	生与死的平衡	The Balance of Life and Death	107	与荒野之神玛罗西斯交谈	Speak to Marrosis
-Q96964	59	54	一个聪明的家伙	A Clever Creature	107	与荒野之神雷纳拉德交谈	Speak to Renalard
-Q97049	60	55	渗漏的软泥怪精华	Essence of Seeping Slimes	108	在塑造者之台收集8份渗漏的软泥怪精华	Gather 8 Seeping Slime Essence
+Q96321	58	54	垂死的神灵	The Dying God	107	在海加尔山寻找可能对微光法杖感兴趣的人	Find someone interested in the Faintly Glowing Staff
+Q96930	58	54	善变的乌鸦	The Capricious Corvid	92	回到好奇的乌鸦那里	Return to the Curious Crow
+Q96931	58	54	向山顶进发	Heading Up the Mountain	106	在俯瞰宁静摇篮的桥上触碰乌鸦雕像，呼唤荒野之神杰雷曼	Touch the Crow Effigy to call Jereman
+Q96939	58	54	生与死的平衡	The Balance of Life and Death	108	与荒野之神玛罗西斯交谈	Speak to Marrosis
+Q96964	59	54	一个聪明的家伙	A Clever Creature	108	与荒野之神雷纳拉德交谈	Speak to Renalard
+Q97049	60	55	渗漏的软泥怪精华	Essence of Seeping Slimes	109	在塑造者之台收集8份渗漏的软泥怪精华	Gather 8 Seeping Slime Essence
 N1	图拉克·符文图腾	Turak Runetotem	雷霆崖	Thunder Bluff	AWwL9EQ
 N2	玛斯雷·驭熊者	Mathrengyl Bearwalker	达纳苏斯	Darnassus	AWxFiBU
 N3	德迪利特·星焰	Dendrite Starblaze	月光林地	Moonglade	AWqIyEy
@@ -506,25 +507,26 @@ N86	瓦塔拉克公爵之魂	Spirit of Lord Valthalak	黑石山	Blackrock Mounta
 N87	伯德雷	Bodley	铁炉堡	Ironforge	
 N88	伯德雷	Bodley	奥格瑞玛	Orgrimmar	
 N89	托尔瓦·寻路者	Torwa Pathfinder	安戈洛环形山	Un'Goro Crater	AWpLML4
-N90	伯杜恩·崖酿	Berdun Cliffbrew	艾萨拉 · 塔伦迪斯营地	Azshara - Talrendis Point	AWnB-MG
-N91	凯萨拉斯	Ketharas	海加尔山	Mount Hyjal	AmyLdMz
-N92	库尔	Kurll	艾萨拉 · 瓦罗莫克	Azshara - Valormok	AWnDaIJ
-N93	护门者拉格罗尔	Gatekeeper Rageroar	艾萨拉 · 乌索兰	Azshara - Ursolan	AWnGoDR
-N94	蒂亚拉·白鬃	Tiala Whitemane	海加尔山	Mount Hyjal	AmyKwH6
-N95	玛罗西斯	Marrosis	海加尔山	Mount Hyjal	AmyEPH0
-N96	雷纳拉德	Renalard	海加尔山	Mount Hyjal	AmyJYHu
-N97	啸天者欧穆隆	Skylord Omnuron	海加尔山	Mount Hyjal	AmyIfKA
-N98	奥洛凯	Orokai	月光林地	Moonglade	AWqGfG0
-N99	马迪亚斯·肖尔	Master Mathias Shaw	暴风城	Stormwind City	AWtMPLD
-N100	萨利·麦克利里	Sully McCleary	尘泥沼泽	Dustwallow Marsh	AWlKWHD
-N101	萨利·麦克利里	Sully McCleary	尘泥沼泽	Dustwallow Marsh	AWlJ7Gn
-N102					
-N103	索里奥斯馆长	Curator Thorius	铁炉堡	Ironforge	AWvLLCd
-N104	大药剂师法拉尼尔	Master Apothecary Faranell	幽暗城	Undercity	AWyHoK1
-N105	好奇的乌鸦	Curious Crow	海加尔山	Mount Hyjal	AmyHjNZ
-N106	维利西安	Velician	海加尔山	Mount Hyjal	AmyFvMP
-N107	杰雷曼	Jereman	海加尔山	Mount Hyjal	AmyGdHF
-N108	化学家弗雷	Chemist Fuely	幽暗城	Undercity	AWyHbLd
+N90	加里昂·温德尔（联盟）/ 欧文·萨德（部落）	Garion Wendell (Alliance) / Owen Thadd (Horde)	暴风城 / 幽暗城	Stormwind City / Undercity	
+N91	伯杜恩·崖酿	Berdun Cliffbrew	艾萨拉 · 塔伦迪斯营地	Azshara - Talrendis Point	AWnB-MG
+N92	凯萨拉斯	Ketharas	海加尔山	Mount Hyjal	AmyLdMz
+N93	库尔	Kurll	艾萨拉 · 瓦罗莫克	Azshara - Valormok	AWnDaIJ
+N94	护门者拉格罗尔	Gatekeeper Rageroar	艾萨拉 · 乌索兰	Azshara - Ursolan	AWnGoDR
+N95	蒂亚拉·白鬃	Tiala Whitemane	海加尔山	Mount Hyjal	AmyKwH6
+N96	玛罗西斯	Marrosis	海加尔山	Mount Hyjal	AmyEPH0
+N97	雷纳拉德	Renalard	海加尔山	Mount Hyjal	AmyJYHu
+N98	啸天者欧穆隆	Skylord Omnuron	海加尔山	Mount Hyjal	AmyIfKA
+N99	奥洛凯	Orokai	月光林地	Moonglade	AWqGfG0
+N100	马迪亚斯·肖尔	Master Mathias Shaw	暴风城	Stormwind City	AWtMPLD
+N101	萨利·麦克利里	Sully McCleary	尘泥沼泽	Dustwallow Marsh	AWlKWHD
+N102	萨利·麦克利里	Sully McCleary	尘泥沼泽	Dustwallow Marsh	AWlJ7Gn
+N103					
+N104	索里奥斯馆长	Curator Thorius	铁炉堡	Ironforge	AWvLLCd
+N105	大药剂师法拉尼尔	Master Apothecary Faranell	幽暗城	Undercity	AWyHoK1
+N106	好奇的乌鸦	Curious Crow	海加尔山	Mount Hyjal	AmyHjNZ
+N107	维利西安	Velician	海加尔山	Mount Hyjal	AmyFvMP
+N108	杰雷曼	Jereman	海加尔山	Mount Hyjal	AmyGdHF
+N109	化学家弗雷	Chemist Fuely	幽暗城	Undercity	AWyHbLd
 O28	在月神湖寻找神殿灵珠，把它带到月光林地西北部的雷姆洛斯神殿去。在神殿中使用神殿灵珠，然后与神殿中的塔加里谈话来完成试炼。	Find a Shrine Bauble in Lake Elune'ara, and take it to the Shrine of Remulos in northwestern Moonglade. Once there, use the Shrine Bauble. You must speak with Tajarri at the shrine afterwards in order to complete the trial.
 O29	在月神湖寻找神殿灵珠，把它带到月光林地西北部的雷姆洛斯神殿去。在神殿中使用神殿灵珠，然后与神殿中的塔加里谈话来完成试炼。	Find a Shrine Bauble in Lake Elune'ara, and take it to the Shrine of Remulos in northwestern Moonglade. Once there, use the Shrine Bauble. You must speak with Tajarri at the shrine afterwards in order to complete the trial.
 O30	寻找水兽耐力坠饰和水兽敏捷坠饰。与月光林地的居民谈一谈，找出这些东西可能被放在哪里。 在雷姆洛斯神殿附近将海狮坠饰的两部分合而为一。 将合并好的坠饰交给月光林地永夜港中的德迪利特·星焰。	Find the Half Pendant of Aquatic Agility and the Half Pendant of Aquatic Endurance. Speak with the residents of Moonglade to learn clues as to where these items may be located. Form the Pendant of the Sea Lion from the two pendant halves. You need to be in proximity of the Shrine of Remulos to do this. Bring the joined pendant to Dendrite Starblaze in the village of Nighthaven, Moonglade.

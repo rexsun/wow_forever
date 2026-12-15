@@ -292,10 +292,11 @@ end
 
 -- ---------- 12-01 进队欢迎（用户截图大脚「<大脚组队提示>欢迎新的小队成员 [圣骑士] 枫叶」「类似的，提示Gearinsight插件」「然后说明缘由」）----------
 -- 组队工具 10 分钟内邀请的人进队 → 队伍频道（团队里走 RAID）发一句，每次邀请只发一次；缘由 = 邀请时锁定 / 共同的任务。
--- 对外说话走 ns.ChatL；关：/gif qm welcome（存 dbq().welcomeOff）
+-- 对外说话走 ns.ChatL；开关：/gif qm welcome on|off（12-15 起存 dbq().welcomeOn，默认关）
 QM.invQuest = {}
-function QM.WelcomeOn() return not dbq().welcomeOff end
-function QM.SetWelcome(on) dbq().welcomeOff = (not on) or nil end
+-- 12-15 用户「自动发言改成默认关，去掉插件名」：新键 welcomeOn（true = 开，nil = 关，见 QuestMates.lua group.welcome）
+function QM.WelcomeOn() return dbq().welcomeOn == true end
+function QM.SetWelcome(on) dbq().welcomeOn, dbq().welcomeOff = on and true or nil, nil end
 function QM.WelcomeText(name, file, quest)
     local cls = ""
     if type(file) == "string" and file ~= "" then
@@ -303,7 +304,7 @@ function QM.WelcomeText(name, file, quest)
         local cn = ns.Data and ns.Data.classCn and ns.Data.classCn[key]
         cls = "[" .. (cn and ns.ChatL(cn, key) or key) .. "] "
     end
-    local head = string.format(ns.ChatL("<Gearinsight插件组队提示>欢迎新的小队成员 %s%s", "<GearInsight Group> Welcome to the party, %s%s"), cls, name)
+    local head = string.format(ns.ChatL("欢迎新的小队成员 %s%s", "Welcome to the party, %s%s"), cls, name)   -- 12-15 不带插件名
     if quest and quest ~= "" then
         return head .. string.format(ns.ChatL(" —— 我们都在做「%s」，一起组队做更快", " - we're all on \"%s\", let's finish it together"), quest)
     end
@@ -2042,10 +2043,10 @@ end
 function QM.SlashUI(rest, rawRest)
     rest = rest or ""
     if rest == "welcome" or rest == "welcome on" or rest == "welcome off" then   -- 12-01 进队欢迎 + 完成报节约时间
-        local on = rest == "welcome on" or (rest == "welcome" and dbq().welcomeOff and true or false)
-        dbq().welcomeOff = (not on) or nil
-        ns.Print(on and L("组队：有人进队 / 一起做完任务时在队伍频道发提示（qm welcome 关；设置 → 组队 也能关）", "Group up: party welcome / quest-done notes on (also in Settings > Group up)")
-            or L("组队：不再在队伍频道发进队欢迎和完成提示（设置 → 组队 也能开关）", "Group up: party welcome / quest-done notes off (also in Settings > Group up)"))
+        local on = rest == "welcome on" or (rest == "welcome" and not QM.WelcomeOn())
+        QM.SetWelcome(on)
+        ns.Print(on and L("组队：有人进队 / 一起做完任务时在队伍频道自动发提示（qm welcome off 关；设置 → 组队 也能关）", "Group up: party welcome / quest-done notes on (also in Settings > Group up)")
+            or L("组队：不在队伍频道自动发进队欢迎和完成提示（默认关；设置 → 组队 也能开）", "Group up: party welcome / quest-done notes off (default; also in Settings > Group up)"))
     elseif rest == "say" or rest == "yell" or rest == "local" or rest == "lfg" or rest == "guild" or rest == "party" then
         local k = (rest == "party") and "group" or rest   -- 11-19 加 lfg（寻求组队）/ guild / party；单选，多选用右键菜单
         QM.SetShoutOnly(k)

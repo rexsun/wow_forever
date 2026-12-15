@@ -330,13 +330,6 @@ PATCHES = (
         'f:RegisterEvent("PARTY_MEMBERS_CHANGED") -- older clients',
         'pcall(f.RegisterEvent, f, "PARTY_MEMBERS_CHANGED") -- older clients; unknown on Forever',
     ),
-    # 1.9.0 sets enchTip as an OnEnter script, whose second argument is the motion boolean, so
-    # hovering an enchant cell indexed `true` instead of falling back to the cell.
-    Patch(
-        "GearInsight_Forever_Bis/BisPage.lua",
-        "    local c = cc or self.cell\n",
-        '    local c = type(cc) == "table" and cc or self.cell\n',
-    ),
     Patch(
         "YUI/Products/YHUD/Settings/ConfigSets.lua",
         "local function BuildSpecOverrides(profile, content, previous)\n",

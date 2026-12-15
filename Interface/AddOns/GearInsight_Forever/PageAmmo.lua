@@ -367,7 +367,7 @@ local function build(p)
     paint(p)
 end
 
-ns.RegisterPage({ key = "ammo", order = 1.45, class = "Hunter", title = ns.L("弹药商", "Ammo vendors"), build = build, refresh = paint })
+ns.RegisterPage({ key = "ammo", order = 1.45, class = "Hunter", title = ns.L("弹药商", "Ammo vendors"), tabTitle = ns.L("弹药商", "Ammo"), build = build, refresh = paint })
 
 ns.ExtraSlash = ns.ExtraSlash or {}
 ns.ExtraSlash.ammo = function() A.Go() end

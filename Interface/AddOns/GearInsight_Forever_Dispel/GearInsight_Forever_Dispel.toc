@@ -1,0 +1,18 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Dispel panel
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 驱散面板
+## Notes: GearInsight Forever dispel panel: a small group frame where a member's cell lights up only when they have a debuff you can remove (colored by Magic / Curse / Poison / Disease); click to dispel (left / right = two dispels), works in combat. Class-only (Priest / Paladin / Shaman / Druid / Mage), loaded at login by the Group beacon only when switched on
+## Notes-zhCN: GearInsight 无限版驱散面板：小队伍框，有人中了你能驱的减益那一格才亮（颜色分魔法 / 诅咒 / 毒 / 疾病），点格子直接驱散（左右键各一种），战斗中可用；只给牧师 / 骑士 / 萨满 / 德鲁伊 / 法师，开关开着时组队信标登录才加载
+## Author: GearInsight
+## Version: 1.14.13
+## Dependencies: GearInsight_Forever
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\Spell_Holy_DispelMagic
+
+# 12-14 用户「做驱散面板」：只在有人中了你能驱的减益时那一格才亮，颜色分类型，左右键各一种驱散，战斗中可用，只剩一个人要驱时特别显眼，可选提示音
+#   安全按钮：每个队员一个 SecureActionButtonTemplate（unit / type1 spell1 / type2 spell2），只在战斗外按名单建；亮暗只改贴图文字
+#   ⛔ 职业专属（用户硬规「职业专属的只有这个职业才加载」）：触发钩子是组队信标 _Group 的 DispelHook.lua，能驱散的职业 + 开关开着才 LoadAddOn；
+#      gi_forever_pack.CLASS_ONLY（DD 包不带、绝不并进主文件夹）
+#   整个子插件 HOLD（_hold.txt）：发版脚本整个文件夹不进包（gi_forever_pack.WHOLE_HOLD_OK）；游戏里实测过、用户说「发版」才解除
+#   ⛔ 这里的文件都晚于主插件加载：文件头一律 ns = _G.GearInsightForever or ns
+Dispel.lua

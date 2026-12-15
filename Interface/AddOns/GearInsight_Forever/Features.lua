@@ -399,7 +399,7 @@ F({ key = "lvlshare", cat = "social", zh = "升级播报", en = "Level-up shout"
         local cur = db().lvlShare or "ask"
         if v and cur == "off" then ns.LevelShare.SetMode("ask") elseif not v and cur ~= "off" then ns.LevelShare.SetMode("off") end
     end,
-    dzh = "升级时发到公会频道（6 级起，逢 5 级自动、其他弹框问）", den = "Shouts level-ups to guild chat (from 6)" })
+    dzh = "升级时弹框问要不要发到公会频道（6 级起，点了才发；自动发档要自己选）", den = "Shouts level-ups to guild chat (from 6)" })
 F({ key = "lvlmute", cat = "social", zh = "屏蔽别人的升级播报", en = "Hide others' level-up spam", sw = "guild.mute", def = false, files = { "LevelMute.lua" },
     avail = function() return ns.LevelMute ~= nil end,
     dzh = "隐藏各家插件在公会 / 队伍里刷的升级 / 入会欢迎", den = "Hides addon level-up / welcome spam in guild and group chat" })
@@ -413,9 +413,9 @@ F({ key = "tentshout", cat = "social", zh = "帐篷通报", en = "Tent announce"
     get = function() return ns.PvPShout.On("tent") end,
     set = function(v) ns.PvPShout.Set("tent", v) end,
     dzh = "自己放帐篷时弹框问要不要通报公会 / 队伍（带坐标），点了才发", den = "Offers to announce your tent to guild or group (with location)" })
-F({ key = "trade", cat = "social", zh = "交易回执", en = "Trade receipt", sw = "trade.on", def = true, files = { "TradeReceipt.lua" },
+F({ key = "trade", cat = "social", zh = "交易回执", en = "Trade receipt", sw = "trade.on", def = false, files = { "TradeReceipt.lua" },
     avail = function() return ns.TradeReceipt ~= nil end,
-    dzh = "交易成功后私聊对方写明给了什么", den = "Whispers your partner what you gave after a trade" })
+    dzh = "交易成功后自动私聊对方写明给了什么（默认关）", den = "Whispers your partner what you gave after a trade" })
 F({ key = "invite", cat = "social", zh = "右键邀请入会", en = "Invite to guild", sw = "guild.invite", def = true, files = { "InviteMenu.lua" },
     avail = function() return ns.InviteMenu ~= nil and ns.InviteMenu.Enabled ~= nil end,
     dzh = "右键玩家菜单里加「邀请入会」", den = "Adds Invite to guild to the player right-click menu" })

@@ -8,7 +8,7 @@
 --     同队几个人都装了插件时只发一份（发之前在插件频道认领，收到别人认领的就不发了）；战场里不提醒
 --   · 故意用低级的不管：治疗类（降级省蓝是常规打法）、造水 / 造食（给低级朋友做）、寒冰箭 / 放逐术 1 级（低仇恨减速 / 放逐时间短好控）
 --   · 开关：设置页「技能与训练师」三个勾（自己 / 私聊队友 / 队伍频道点名），/gi 低级技能 开 | 关 | 私聊开 | 私聊关 | 点名开 | 点名关；
---     存 ns.db.ui.lowRank / lowRankW / lowRankP（nil = 开，false = 关）
+--     存 ns.db.ui.lowRank（nil = 开，false = 关）；私聊 / 点名 12-15 起存 lowRankW2 / lowRankP2（true = 开，nil = 关，默认关）
 --   · 11-14 用户「队伍频道点名也加上」（WA 的 raidreport）：在小队 / 团队频道说「某某 刚才用的…」，用户随后定「点名默认打开吧」→ 默认开；
 --     随机队伍（副本查找器那种）不点名，和 WA 一样；同队别人认领过的照样不重复
 --   · 11-14 用户「前缀也加上，可配置」：私聊和点名开头带前缀，默认「[GI技能提醒]」；设置页输入框 / /gi 低级技能 前缀 xxx 改，
@@ -38,9 +38,11 @@ LR.SKIP_RANK1 = { ["寒冰箭"] = true, ["放逐术"] = true }
 -- ---------- 设置 ----------
 local function ui() ns.db.ui = ns.db.ui or {}; return ns.db.ui end
 function LR.On() return not (ns.db and ns.db.ui and ns.db.ui.lowRank == false) end
-function LR.WhisperOn() return not (ns.db and ns.db.ui and ns.db.ui.lowRankW == false) end
+-- 12-15 用户「自动发言改成默认关，去掉插件名」：私聊队友 / 队伍频道点名都是自动发言 → 换新键 lowRankW2 / lowRankP2（true = 开，nil = 关），
+--   老存档没动过的（原来 nil = 开）也变成关，明确关过的（false）新键还是 nil = 照样关
+function LR.WhisperOn() return ns.db ~= nil and ns.db.ui ~= nil and ns.db.ui.lowRankW2 == true end
 function LR.SetOn(v) if ns.db then if v then ui().lowRank = nil else ui().lowRank = false end end end
-function LR.SetWhisper(v) if ns.db then if v then ui().lowRankW = nil else ui().lowRankW = false end end end
+function LR.SetWhisper(v) if ns.db then ui().lowRankW2 = v and true or nil; ui().lowRankW = nil end end
 LR.DEFAULT_TAG = ""   -- 11-19 用户「私聊默认都不带前缀」：默认不带（原「[GI技能提醒]」）；自己设了前缀照旧带
 function LR.Tag()
     local t = ns.db and ns.db.ui and ns.db.ui.lowRankTag
@@ -55,11 +57,11 @@ function LR.SetTag(v)
 end
 local function withTag(msg)
     local t = LR.Tag()
-    if t == LR.DEFAULT_TAG then t = ns.ChatL(t, "[GI rank tip]") end   -- 11-19 默认前缀跟对外说话语言；自己改过的原样
+    -- 12-15 默认不带前缀（英文原来默认「[GI rank tip]」也去掉）；自己改过的原样
     return t ~= "" and (t .. " " .. msg) or msg
 end
-function LR.PartyOn() return not (ns.db and ns.db.ui and ns.db.ui.lowRankP == false) end
-function LR.SetParty(v) if ns.db then if v then ui().lowRankP = nil else ui().lowRankP = false end end end
+function LR.PartyOn() return ns.db ~= nil and ns.db.ui ~= nil and ns.db.ui.lowRankP2 == true end
+function LR.SetParty(v) if ns.db then ui().lowRankP2 = v and true or nil; ui().lowRankP = nil end end
 
 -- ---------- 数据：法术 id → { n, r, ranks = { {r, lv, id, pre}… 按 r 升序 } } ----------
 local index

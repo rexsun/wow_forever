@@ -115,10 +115,11 @@ function EB.Where()
     if z == "" and GetZoneText then z = GetZoneText() or "" end
     return z ~= "" and z or nil
 end
-function EB.Message(link)
-    local z = EB.Where()
-    if z then return ns.ChatTag() .. " " .. string.format(ns.ChatL("我在%s，拿到了紫装：%s", "got an epic in %s: %s"), z, link) end
-    return ns.ChatTag() .. " " .. string.format(ns.ChatL("拿到了紫装：%s", "got an epic: %s"), link)
+-- 12-15 用户「自动发言改成默认关，去掉插件名」：auto = 「直接发」档（自动发言）不带插件名；弹框点了才发的照旧带
+function EB.Message(link, auto)
+    local z, P = EB.Where(), auto and "" or (ns.ChatTag() .. " ")
+    if z then return P .. string.format(ns.ChatL("我在%s，拿到了紫装：%s", "got an epic in %s: %s"), z, link) end
+    return P .. string.format(ns.ChatL("拿到了紫装：%s", "got an epic: %s"), link)
 end
 
 local function inGuild() return (IsInGuild and IsInGuild()) and true or false end
@@ -177,7 +178,7 @@ function EB.OnLoot(msg, _, _, _, _, _, _, _, _, _, _, guid)
     local id = link:match("|Hitem:(%d+)") or link
     if EB.seen[id] then return false, "dup" end   -- 同一件这次登录只问一次（拆开再合、重复提示）
     EB.seen[id] = true
-    local text = EB.Message(link)
+    local text = EB.Message(link, mode == "auto")
     if mode == "auto" then
         if send(text) then count(); return true, "sent" end
         return false, "send"
@@ -220,7 +221,7 @@ if g and g.items and not EB.itemsAdded then
     local add = {
         { type = "head", id = "guild.headEpic", text = function() return L("拿到紫装炫耀（发到公会频道，每天最多 3 次）", "Epic loot shout (guild chat, up to 3 a day)") end },
     }
-    for i, m in ipairs({ { "off", "关", "Off" }, { "ask", "每次弹框问", "Ask each time" }, { "auto", "直接发", "Send automatically" } }) do
+    for i, m in ipairs({ { "off", "关", "Off" }, { "ask", "每次弹框问", "Ask each time" }, { "auto", "直接发（不带插件名）", "Send automatically (no addon name)" } }) do
         local key = m[1]
         add[#add + 1] = { type = "check", radio = true, inline = i > 1, id = "guild.epic." .. key, keys = "紫装 史诗 炫耀 epic",
             text = function() return L(m[2], m[3]) end,

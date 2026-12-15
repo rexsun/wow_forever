@@ -4,7 +4,7 @@
 ## Notes: WoW: Forever helper - talent planner, leveling plan, loot table and wishlist, Tier 1 sets, macros, news, change tooltips, beta data
 ## Notes-zhCN: 《无限》助手：天赋模拟 · 升级规划 · 掉落表与心愿单 · T1 套装 · 宏库 · 资讯 · 改动提示 · 公测数据
 ## Author: GearInsight
-## Version: 1.14.6
+## Version: 1.14.13
 ## SavedVariables: GearInsightForeverDB
 ## IconTexture: Interface\Icons\inv_misc_map_01
 ## AddonCompartmentFunc: GearInsightForever_OnAddonCompartmentClick
@@ -123,6 +123,10 @@ VerNotice.lua
 QuestFarmStub.lua
 # 12-06 拿到紫装发公会炫耀（HOLD，和 _EpicBrag 子插件一起解除）：聊天里出现紫色物品 / 打开设置才加载子插件；排在 BagStub.lua（借它的事件框）/ Settings.lua 后面
 EpicBragStub.lua
+# 12-12 副本组队显示团本的设置项（HOLD，和 _GroupUI 的 LfgRaids.lua 一起解除）：排在 Settings.lua 后面（用 ns.RegisterSettings）
+LfgRaidSet.lua
+# 12-09 「团本」页签（HOLD，和 _Raid 子插件一起解除）：左栏占位页 + 设置总开关 + 进团本查高级战斗日志；排在 BagStub.lua（借它的事件框）/ Settings.lua 后面
+RaidStub.lua
 # 合并打包：以下来自 GearInsight_Forever_Plan，这个包里和主插件一起登录加载
 BisData.lua
 SpecGearData.lua
@@ -178,12 +182,14 @@ KeysFormData.lua
 Keys.lua
 KeysCdm.lua
 KeysRotData.lua
+KeysRotPaladin.lua
 KeysRot.lua
 KeysCast.lua
 KeysHud.lua
 KeysKb.lua
 PageKeys.lua
 PageRot.lua
+KeysDash.lua
 KeysProbe.lua
 ClassGuideData.lua
 ClassGuideLinks.lua

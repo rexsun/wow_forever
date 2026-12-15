@@ -917,6 +917,23 @@ local function build()
     --   （9 × 34 + 8 × 4 + 起点 80 = 418，最长一组（猎人职业 7 页）展开 7 × 24 + 4 = 172 → 590 ≈ 面板高 586）
     local nNav = #navEntries()
     if nNav >= 9 then TH, TG, SUB_H, SUB_STEP = 34, 4, 22, 24 end
+    -- 12-15 用户截图「UI美化」（装备 → 推荐装备 / T1 套装 / 阈值 · 高手配装）：子页签窄一截往里缩、长字贴边、选中整块黄底黄框、上下太挤
+    --   → 子页签改成「树枝」样式（见 navSub）：宽 = 大标签 − 缩进 SUB_IN，右边和大标签齐（都贴面板），左边一条细金线连到大标签；
+    --   间距拆开写死：大标签 → 第一个子页签 SUB_TOP，子页签之间 SUB_GAP，最后一个 → 下一个大标签 SUB_BOT。
+    --   最长一组（猎人职业 7 页）展开后超出面板高 → 先压大标签高度（≥ 34），再压子页签间距 / 高度，保证最后一格不掉出面板
+    SUB_H = 22
+    local SUB_GAP, SUB_TOP, SUB_BOT = 3, 3, 9
+    do
+        local maxSubs = 0
+        for _, e in ipairs(navEntries()) do if e.grp then maxSubs = math.max(maxSubs, #groupMembers(e.grp)) end end
+        local function need() return 80 + nNav * TH + (nNav - 1) * TG + (maxSubs > 0 and (maxSubs * (SUB_H + SUB_GAP) - SUB_GAP + SUB_TOP + SUB_BOT) or 0) end
+        while need() > H - 4 and TH > 34 do TH = TH - 2 end
+        if need() > H - 4 then TG = 4 end
+        if need() > H - 4 then SUB_GAP = 2 end
+        if need() > H - 4 then SUB_H = 20 end
+    end
+    SUB_STEP = SUB_H + SUB_GAP
+    f.navMetrics = { TH = TH, TG = TG, SUB_H = SUB_H, SUB_GAP = SUB_GAP, SUB_TOP = SUB_TOP, SUB_BOT = SUB_BOT }   -- 测试用
     local function bigTab(label, icon)
         local b = CreateFrame("Button", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
         b:SetSize(100, TH)
@@ -942,10 +959,92 @@ local function build()
         setTabSel(b, false); solid(b, 2)
         return b
     end
-    -- 成员小按钮：纯文字、比大标签窄 14（右对齐 = 往里缩进），选中金边金字（和 ns.SegButton 一个配色）
+    -- 成员小按钮（12-15 用户「UI美化」重做，原来是 ns.SegButton 窄 86 + 选中整块金底金框）：
+    --   宽 = 100 − SUB_IN，右边和大标签齐；左边 SUB_RAIL 处一条 1px 暗金竖线（向上接到大标签 / 上一个子页签 = 表示从属）；
+    --   没选 = 深底（和大标签没选同色）+ 灰白字；选中 = 竖线位置换成 3px 亮金条 + 左→右渐隐的淡金底 + 金字（不加框）；
+    --   悬停 = 很淡的金光 + 字提亮成白；字左对齐、离左 SUB_TX、离右 SUB_PR，放不下逐号缩字（SUB_FONT → SUB_FONT_MIN），还放不下鼠标提示里给全名
+    local SUB_IN, SUB_RAIL, SUB_TX, SUB_PR, SUB_FONT, SUB_FONT_MIN = 6, 6, 16, 6, 12, 9
+    local SUB_W = 100 - SUB_IN
+    f.navSubSpec = { W = SUB_W, IN = SUB_IN, TX = SUB_TX, PR = SUB_PR, FONT = SUB_FONT, MIN = SUB_FONT_MIN }   -- 测试用
+    local function navSubSel(b, on)
+        b._navOn = on and true or false
+        b._segOn = b._navOn   -- 老代码 / 测试读 _segOn 也对得上
+        b.selBar:SetShown(b._navOn); b.selBg:SetShown(b._navOn)
+        b.rail:SetColorTexture(0.85, 0.68, 0.25, on and 0 or 0.35)
+        if on then b.fs:SetTextColor(1, 0.82, 0)
+        elseif rawget(b, "_hover") then b.fs:SetTextColor(1, 1, 1)
+        else b.fs:SetTextColor(0.80, 0.80, 0.80) end
+    end
+    f.navSubSel = navSubSel
+    -- 写字 + 放得下：先按 SUB_FONT 号，宽过 room 逐号缩到 SUB_FONT_MIN；返回是否完整放下（放不下 = 鼠标提示里给全名）
+    local function navSubText(b, text)
+        if rawget(b, "_txt") == text then return end
+        b._txt = text
+        local fs = b.fs
+        fs:SetText(text)
+        local font, _, flags = fs:GetFont()
+        local room = SUB_W - SUB_TX - SUB_PR
+        b._fits = true
+        if type(font) == "string" and fs.GetStringWidth then
+            local size = SUB_FONT
+            fs:SetFont(font, size, flags)
+            while size > SUB_FONT_MIN and (tonumber(fs:GetStringWidth()) or 0) > room do
+                size = size - 1
+                fs:SetFont(font, size, flags)
+            end
+            b._fontSize = size
+            b._fits = (tonumber(fs:GetStringWidth()) or 0) <= room
+        end
+    end
     local function subTab(p)
-        local b = ns.SegButton(f, p.tabTitle or p.title, 86, SUB_H, function() showPage(p.key) end)
-        b:Hide(); solid(b, 1)
+        local b = CreateFrame("Button", nil, f)
+        b:SetSize(SUB_W, SUB_H)
+        local bg = b:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints(); bg:SetColorTexture(0.05, 0.06, 0.08, 0.92)   -- 和大标签没选中的底色一样（挂在面板外，没底会看到身后的画面）
+        b.bg = bg
+        local selBg = b:CreateTexture(nil, "BACKGROUND", nil, 1)
+        selBg:SetAllPoints(); selBg:SetColorTexture(1, 1, 1, 1)
+        if selBg.SetGradient and CreateColor then
+            selBg:SetGradient("HORIZONTAL", CreateColor(1, 0.82, 0, 0.18), CreateColor(1, 0.82, 0, 0.03))
+        else
+            selBg:SetColorTexture(1, 0.82, 0, 0.10)
+        end
+        b.selBg = selBg
+        local rail = b:CreateTexture(nil, "ARTWORK")
+        rail:SetWidth(1)
+        rail:SetPoint("TOPLEFT", SUB_RAIL, SUB_TOP + 1)   -- 往上多画一截：穿过和上一格之间的缝，竖线连成一条
+        rail:SetPoint("BOTTOMLEFT", SUB_RAIL, 0)
+        b.rail = rail
+        local selBar = b:CreateTexture(nil, "ARTWORK", nil, 2)
+        selBar:SetWidth(3); selBar:SetPoint("TOPLEFT", SUB_RAIL - 1, 0); selBar:SetPoint("BOTTOMLEFT", SUB_RAIL - 1, 0)
+        selBar:SetColorTexture(1, 0.82, 0, 1)
+        b.selBar = selBar
+        local hl = b:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints(); hl:SetColorTexture(1, 0.82, 0, 0.06)
+        local fs = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        fs:SetPoint("LEFT", SUB_TX, 0); fs:SetPoint("RIGHT", -SUB_PR, 0)
+        fs:SetJustifyH("LEFT"); fs:SetWordWrap(false)
+        if b.SetFontString then b:SetFontString(fs) end
+        b.fs = fs; b._segFs = fs
+        b.page = p
+        navSubText(b, p.tabTitle or p.title)
+        b:SetScript("OnClick", function() showPage(p.key) end)
+        b:HookScript("OnMouseDown", function() fs:SetPoint("LEFT", SUB_TX + 1, -1) end)
+        b:HookScript("OnMouseUp", function() fs:SetPoint("LEFT", SUB_TX, 0) end)
+        b:SetScript("OnEnter", function(self)
+            self._hover = true; navSubSel(self, rawget(self, "_navOn"))
+            if not rawget(self, "_fits") then   -- 缩到最小号还放不下：鼠标提示给全名（用户硬规定：显示不全一律挂 tooltip）
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                GameTooltip:AddLine(p.title or rawget(self, "_txt") or "", 1, 0.82, 0)
+                GameTooltip:Show()
+            end
+        end)
+        b:SetScript("OnLeave", function(self)
+            self._hover = nil; navSubSel(self, rawget(self, "_navOn"))
+            if not rawget(self, "_fits") then GameTooltip:Hide() end
+        end)
+        navSubSel(b, false)
+        b:Hide(); solid(b, 0)
         return b
     end
     local entries = navEntries()
@@ -985,18 +1084,22 @@ local function build()
             y = y - TH - TG
             local open = e.grp and grpOf[current or ""] == e.grp
             setTabSel(e.btn, (e.page and e.page.key == current) or open)
+            -- 12-15 子页签间距：大标签底 → SUB_TOP → 子页签 1 → SUB_GAP → … → 最后一个 → SUB_BOT → 下一个大标签
+            --   （y 此时 = 大标签底 − TG，先退回大标签底再排）
+            local sy = y + TG - SUB_TOP
             for _, s in ipairs(e.subs or {}) do
                 if open then
+                    navSubText(s.btn, s.page.tabTitle or s.page.title)   -- 手动切语言后页名换了：跟着换、重新量
                     s.btn:ClearAllPoints()
-                    s.btn:SetPoint("TOPRIGHT", f, "TOPLEFT", 3, y + TG - 2)
+                    s.btn:SetPoint("TOPRIGHT", f, "TOPLEFT", 3, sy)
                     s.btn:Show()
-                    ns.SegSelect(s.btn, s.page.key == current)
-                    y = y - SUB_STEP
+                    navSubSel(s.btn, s.page.key == current)
+                    sy = sy - SUB_STEP
                 else
                     s.btn:Hide()
                 end
             end
-            if open and e.subs and #e.subs > 0 then y = y - 4 end
+            if open and e.subs and #e.subs > 0 then y = sy + SUB_GAP - SUB_BOT end
         end
     end
     layoutNav()

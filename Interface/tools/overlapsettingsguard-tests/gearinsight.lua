@@ -233,7 +233,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf)
     local readOnly = {}
     for name in ([[ActiveView AddonBarKeys Backup CurrentFormKey DebugMacros DiagView FirstFreeSideSlot FormByKey
       FormChoices FormKnown Forms GroupOf Grouped InForm KeyAction KeyFree KeyMap LiveMap MacroSpellNames MainPosOfKey
-      MainPosSlot MainTree Plan RacialEntries Resolve SharedForms SlotCommand SlotKey SlotMacroSpells SpellOfKey Status
+      MainPosSlot MainTree MainTreeReset Plan TreeInfo RacialEntries Resolve SharedForms SlotCommand SlotKey SlotMacroSpells SpellOfKey Status
       RestorePlan StolenTable ViewOf]]):gmatch("%S+") do readOnly[name] = true end
     local w = Stubs.Fresh(ADDON_ROOT, { loaded = CurrentLoaded() })
     local locked = {}

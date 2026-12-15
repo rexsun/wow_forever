@@ -13,7 +13,7 @@
 --       道谢已经发了、而我这边什么都没给（只是收了水 / 面包）→ 回执不发（道谢就是回执，免得同一个法师连收两条）
 --   · 战斗中 / 聊天受限（C_ChatInfo.InChatMessagingLockdown）不发；保密值先 issecretvalue（ns.Secret）判断再用
 --   · 登录就加载；平时只注册 TRADE_SHOW，开交易到交易结束这段才注册其余几个事件
---   开关：设置 → 通用「交易回执」（ns.db.ui.tradeReceipt = false 关；ns.db.ui.tradeReceiptGot = false 不写收到了什么）
+--   开关：设置 → 通用「交易回执」（12-15 起 ns.db.ui.tradeReceipt2 = true 才开，默认关；ns.db.ui.tradeReceiptGot = false 不写收到了什么）
 local _, ns = ...; ns = _G.GearInsightForever or ns
 local L = function(cn, en) return ns.L(cn, en) end
 local CL = function(cn, en) return ns.ChatL(cn, en) end   -- 11-19 回执是发给交易对象的：走对外说话语言
@@ -59,13 +59,15 @@ TR.CutBytes = cutBytes
 
 -- ---------- 开关 ----------
 local function ui() return ns.db and ns.db.ui end
-function TR.On() local u = ui(); return u ~= nil and u.tradeReceipt ~= false end
+-- 12-15 用户「自动发言改成默认关，去掉插件名」：回执是自动私聊 → 换新键 tradeReceipt2（true = 开，nil = 关）；
+--   老存档没动过的（原来 nil = 开）也变成关，明确关过的（tradeReceipt = false）新键还是 nil = 照样关
+function TR.On() local u = ui(); return u ~= nil and u.tradeReceipt2 == true end
 function TR.GotOn() local u = ui(); return not (u and u.tradeReceiptGot == false) end
 function TR.SetOn(v)
     if not ns.db then return end
     ns.db.ui = ns.db.ui or {}
     ns.db.ui.tradeReceipt = nil
-    if not v then ns.db.ui.tradeReceipt = false end
+    ns.db.ui.tradeReceipt2 = v and true or nil
 end
 function TR.SetGot(v)
     if not ns.db then return end

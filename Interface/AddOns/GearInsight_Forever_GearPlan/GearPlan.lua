@@ -169,10 +169,22 @@ function UI.Identity()
 end
 function UI.Pts()
     local p, n = {}, 0
-    for i = 1, 3 do
-        local ok, _, _, spent = pcall(GetTalentTabInfo or error, i)
-        p[i] = ok and math.max(0, math.floor(tonumber(spent) or 0)) or 0
-        n = n + p[i]
+    -- 12-15 用户「装备规划导出天赋也修一下」：《无限》天赋走 C_Traits，经典 GetTalentTabInfo 点数全 0 → 先按配点码（同天赋页）算每系点数
+    local okc, code = pcall(ns.CurrentTalentCode or error)
+    local plan = okc and type(code) == "string" and ns.ParseTalentCode and ns.ParseTalentCode(code)
+    if type(plan) == "table" and (plan.total or 0) > 0 then
+        for ti = 1, 3 do
+            local t = 0
+            for _, v in ipairs(plan.pts[ti] or {}) do t = t + v end
+            p[ti] = t
+            n = n + t
+        end
+    else
+        for i = 1, 3 do
+            local ok, _, _, spent = pcall(GetTalentTabInfo or error, i)
+            p[i] = ok and math.max(0, math.floor(tonumber(spent) or 0)) or 0
+            n = n + p[i]
+        end
     end
     return n > 0 and (b36(p[1]) .. "-" .. b36(p[2]) .. "-" .. b36(p[3])) or ""
 end

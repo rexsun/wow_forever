@@ -1,0 +1,23 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Raid command
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 团长指挥
+## Notes: GearInsight Forever raid command engine: boss tactics, my tasks, assignment sync and ready check (loaded inside raid instances or when you open the Command section)
+## Notes-zhCN: GearInsight 无限版的「团长指挥」引擎：首领战术卡 / 我的任务卡 / 分配同步 / 就位检查；进团本副本或点开团本页签「指挥」时才加载，不带任何副本数据
+## Author: GearInsight
+## Version: 1.14.13
+## Dependencies: GearInsight_Forever
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\INV_Misc_Note_01
+
+# 12-11 用户「团长指挥和协调」第 1 批（战前，不碰战斗事件）。用户拍板「全部按需加载，一个副本一个模块」：这里是引擎，不带副本数据；
+#   入口桩在 _Raid/RaidCmdStub.lua；副本模块（_RaidDeeps…）调 RC.RegisterRaid 登记。RaidCmdIndex.lua 由 scripts/gi_forever_raid_deeps.py 生成（⛔ 别手改）。
+#   不在 MERGED / LAZY / MANIFEST_KEYS；整个文件夹 HOLD 时发版不出这个文件夹（gi_forever_pack.WHOLE_HOLD_OK）；网易DD 包并进主文件夹（DD_FOLD，排 _Raid 后、_Gate 前）
+#   12-12 第 2 批（战斗中）：RaidCmdFight 事件引擎 / RaidCmdPanel 首领面板 / RaidCmdCall 团长口令。「进本或者点击加载，出本关闭加载」见 RaidCmd.lua 开头
+RaidCmdIndex.lua
+RaidCmd.lua
+#   12-12 第 3 批（协调）：RaidCmdCoord 自动标记 / 减伤轮转 + 减伤自报 / 减速监控 / 血量差 / 狂暴进度 / 机制复盘（挂在事件引擎的入口上，自己不注册事件）
+RaidCmdFight.lua
+RaidCmdCoord.lua
+RaidCmdPanel.lua
+RaidCmdCall.lua
+RaidCmdUI.lua

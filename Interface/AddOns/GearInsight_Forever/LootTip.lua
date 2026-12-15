@@ -97,6 +97,7 @@ local QITEM = {
 local function addItemLine(tt, id)
     if not id or tt.__gifItem == id then return end
     local d, b = where(id)
+    if ns.db.ui and ns.db.ui.lootTip == false then d = nil end   -- 12-14 设置 → 通用「界面」可关（只关掉落来源 + 心愿单这两行，任务物品用途照出）
     local q = QITEM[id]
     if not d and not q then return end
     tt.__gifItem = id

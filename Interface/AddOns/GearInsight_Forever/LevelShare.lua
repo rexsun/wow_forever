@@ -38,6 +38,12 @@ local function db()
         if d.lvlShare == "off" then d.lvlShare = "ask" end
         d.lvlShareV = 5
     end   -- 每级自动发这档没了：一律改成每级弹框（逢 5 级照样自动发）
+    -- 12-15 用户「自动发言改成默认关，去掉插件名」：ask 档逢 5 级不再自动发，一律弹框点了才发；
+    --   five / milestone（自动发档）分不出是自己选的还是点「不再弹」被改过去的 → 一次性改成 off（lvlShareV=6 记已迁）；之后再选自动档照旧自动发、不带插件名
+    if d.lvlShareV < 6 then
+        if d.lvlShare == "five" or d.lvlShare == "milestone" then d.lvlShare = "off" end
+        d.lvlShareV = 6
+    end
     d.lvlx = d.lvlx or {}
     d.lvlCur = d.lvlCur or {}
     return d
@@ -219,8 +225,9 @@ local function rankTxt(g)
 end
 
 -- rec = { lvl, sec(本级用时，可 nil), played(累计，可 nil), xpMax(上一级经验条，可 nil), quests, guild = LS.GuildRank 结果（可 nil）}
-function LS.Message(rec)
-    local P = ns.ChatTag() .. " "   -- 11-19 对外英文 = [GearInsight]；10-22 用户「这里改成[Gearinsight插件]」（原「[GearInsight 无限版]」）
+-- auto = 自动发（five / milestone 档）：12-15 不带插件名；弹框点了才发的照旧带
+function LS.Message(rec, auto)
+    local P = auto and "" or (ns.ChatTag() .. " ")   -- 11-19 对外英文 = [GearInsight]；10-22 用户「这里改成[Gearinsight插件]」（原「[GearInsight 无限版]」）
     local lvl = rec.lvl
     local g = rec.guild
     if lvl >= LS.MAX_LEVEL then
@@ -306,12 +313,15 @@ local function finish(played)
         local okG, gr = pcall(LS.GuildRank, p.lvl)
         local msgRec = setmetatable({ mobs = c.mobs, killers = killersOf(p.id, p.lvl - 1), rot = d.lvlShareRot, guild = okG and gr or nil },
             { __index = rec })
-        local msg = LS.Message(msgRec)
         local PS = ns.PvPShout
-        -- 11-06 用户「每5级是必发，其他等级弹窗问是否发」：ask 档逢 5 级直接发
-        if (d.lvlShare == "ask") and p.lvl % 5 ~= 0 and PS and PS.OfferMsg then
-            -- 弹框：预览这句 + 公会 / 小队 / 团队（默认公会），点「发送」才发；发了才记这一级已播
-            offered = PS.OfferMsg("level", msg, function() d.lvlShared[key] = true end) and true or false
+        local ask = d.lvlShare == "ask"
+        local msg = LS.Message(msgRec, not ask)
+        -- 11-06 用户「每5级是必发，其他等级弹窗问是否发」→ 12-15 用户「自动发言改成默认关」：ask 档每级都弹框，逢 5 级也不自动发
+        if ask then
+            if PS and PS.OfferMsg then
+                -- 弹框：预览这句 + 公会 / 小队 / 团队（默认公会），点「发送」才发；发了才记这一级已播
+                offered = PS.OfferMsg("level", msg, function() d.lvlShared[key] = true end) and true or false
+            end
         else
             local ok = send(msg)
             if ok then d.lvlShared[key] = true end
@@ -444,7 +454,7 @@ function ns.LevelShareExportDoc()
 end
 
 -- ---------- 开关 ----------
-local MODE_TXT = { ask = { "每 5 级自动发，其他级弹框问", "every 5 levels auto, ask on others" }, every = { "每级", "every level" }, five = { "每 5 级", "every 5 levels" }, milestone = { "只在 10·20·30·40·50·60 级", "milestones only" }, off = { "关", "off" } }
+local MODE_TXT = { ask = { "每级弹框问，点了才发", "ask on each level-up" }, every = { "每级", "every level" }, five = { "每 5 级自动发", "auto every 5 levels" }, milestone = { "只在 10·20·30·40·50·60 级自动发", "auto at milestones" }, off = { "关", "off" } }
 function LS.ModeText(m) local t = MODE_TXT[m or db().lvlShare]; return t and ns.L(t[1], t[2]) or tostring(m) end
 function LS.SetMode(m)
     if not MODES[m] then return false end

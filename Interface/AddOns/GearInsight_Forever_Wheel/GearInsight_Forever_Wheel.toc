@@ -1,10 +1,10 @@
 ## Interface: 16001, 11507
 ## Title: GearInsight |cff33ff99Forever|r - Consumable wheel
 ## Title-zhCN: GearInsight |cff33ff99无限版|r · 快速吃药转盘
-## Notes: GearInsight Forever consumable wheel: hold a key, a ring of the consumables in your bags pops up, move toward one and release to use it (works in combat). Loaded at login by the Group beacon only when switched on
-## Notes-zhCN: GearInsight 无限版快速吃药转盘：按住快捷键弹出一圈背包消耗品，移向一格松开就用（战斗中可用）；开关开着时组队信标登录才加载
+## Notes: GearInsight Forever consumable wheel: a ring of the consumables in your bags stays on screen, click one to use it (works in combat); can also pop up on a key. Loaded at login by the Group beacon only when switched on
+## Notes-zhCN: GearInsight 无限版快速吃药转盘：屏幕上常驻一圈背包消耗品，点哪格用哪格（战斗中可点；也可改成按键弹出）；开关开着时组队信标登录才加载
 ## Author: GearInsight
-## Version: 1.14.6
+## Version: 1.14.13
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\INV_Potion_54
@@ -16,5 +16,7 @@
 #   Bindings.xml 只登记「CLICK GIFvWheelKey:LeftButton」一条（游戏按键设置里能看到）；插件不自动占用任何键，键位只在设置里逐个录
 #   ⛔ 这里的文件都晚于主插件加载：文件头一律 ns = _G.GearInsightForever or ns
 
+WheelBuffData.lua
 Wheel.lua
+WheelBuff.lua
 WheelSet.lua

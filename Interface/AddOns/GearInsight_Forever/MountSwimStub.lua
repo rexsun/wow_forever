@@ -14,8 +14,8 @@ local function f(v)   -- 不带参数 = 取值；带 true / false = 设值（fal
     local MT = ns.MountTrinket
     if MT then MT.wait = true; pcall(MT.Sync) end
 end
-g.items[#g.items + 1] = { type = "check", id = "mounttrinket.sw", indent = 18, group = g, get = f, set = f, keys = "游泳 海加尔邮政扣环 swim buckle",
-    text = ns.L("游泳时自动戴海加尔邮政扣环（游泳速度 +5%）", "Auto-equip Hyjal Postal Buckle while swimming") }
+ns.AddSettingItem("mounttrinket", { type = "check", id = "mounttrinket.sw", indent = 18, get = f, set = f, keys = "游泳 海加尔邮政扣环 swim buckle",
+    text = ns.L("游泳时自动戴海加尔邮政扣环（游泳速度 +5%）", "Auto-equip Hyjal Postal Buckle while swimming") })
 ev:RegisterEvent("PLAYER_ENTERING_WORLD")
 local n = C_Item and C_Item.GetItemCount or GetItemCount
 ev:HookScript("OnEvent", function(_, e)   -- 进世界 / 背包变了、总开关没关、这项开着、背包 / 身上有扣环 → 加载 _Mount

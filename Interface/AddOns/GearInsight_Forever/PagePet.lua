@@ -380,5 +380,5 @@ local function refresh(p)
 end
 
 ns.RegisterPage({ key = "pet", order = 3.6, class = "Hunter",   -- 11-10 挪进职业百宝箱，只给猎人看
- title = ns.L("猎人宠物", "Hunter pets"), tabTitle = ns.L("猎人宠物", "Hunter pets"),
+ title = ns.L("猎人宠物", "Hunter pets"), tabTitle = ns.L("猎人宠物", "Pets"),
     icon = "Interface\\Icons\\Ability_Hunter_BeastTaming", hold = true, build = build, refresh = refresh })

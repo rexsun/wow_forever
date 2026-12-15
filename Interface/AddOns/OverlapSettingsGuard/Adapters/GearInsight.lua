@@ -28,15 +28,16 @@ local SETTINGS = {
   -- With both off, GroupParts no longer auto-loads GearInsight_Forever_GroupMage for non-Mages. 1.4.x's
   -- soulstone reminder loads it too; BuffAsk's ss = false closes that path.
   MageWater = { values = { ["dchat.mw"] = { fieldAsk = false, thank = false } } },
-  -- LR.On() gates every path (whisper, party call-out, GIFLR claims); W and P are a backstop
-  -- should a later release stop checking it.
-  LowRank = { values = { ui = { lowRank = false, lowRankW = false, lowRankP = false } } },
+  -- LR.On() gates every path (whisper, party call-out, GIFLR claims); W2 and P2 (1.14.13, true = on,
+  -- nil = off) are a backstop should a later release stop checking it.
+  LowRank = { values = { ui = { lowRank = false, lowRankW2 = false, lowRankP2 = false } } },
   -- SyncEvents unregisters the dungeon-entry and nearby-player triggers if the Group module is loaded.
   -- 1.4.x reads a saved dmode (off/ask/auto) before auto, which only decides for saves without one;
   -- ss gates the soulstone reminder, which loads the Mage module in dungeon groups.
   BuffAsk = { values = { buffAsk = { auto = false, field = false, dmode = "off", ss = false } },
     apply = function(gi) Call(gi.BuffAsk, "SyncEvents") end },
-  TradeReceipt = { values = { ui = { tradeReceipt = false } } },
+  -- 1.14.13 reads tradeReceipt2 (true = on, nil = off); the old key is no longer read.
+  TradeReceipt = { values = { ui = { tradeReceipt2 = false } } },
   -- Sync swaps a trinket already put on for a mount back; mtBtn.hide removes the carrot icon,
   -- which the Bag module shows whenever a carrot is owned, even with the swap off.
   MountTrinket = { values = { [""] = { mountTrinket = false }, mtBtn = { hide = true } },
@@ -49,8 +50,22 @@ local SETTINGS = {
   SlotDurability = { values = { ui = { dura = false } } },
   -- Apply hides an open window (after combat if needed); the Group module loads it, so it may be absent.
   TrinketWin = { values = { ui = { trinketWin = false } }, apply = function(gi) Call(gi.TrinketWin, "Apply") end },
-  -- 1.9.x: QM.OnJoined and QM.CheckGroupDone read welcomeOff each time they would post.
-  GroupWelcome = { values = { qm = { welcomeOff = true } } },
+  -- QM.OnJoined and QM.CheckGroupDone read welcomeOn (1.14.13, true = on, nil = off) each time they would post.
+  GroupWelcome = { values = { qm = { welcomeOn = false } } },
+  -- 1.14.13 raid modules read these live; nil reads as on (raidScan's are off by default). RaidStub
+  -- loads the Raid module on raid entry while any of its switches is on, so its tabs stay usable.
+  CombatLog = { values = { raidCLog = { on = false, rec = false } } },
+  FungalMark = { values = { raidFungal = { mark = false, say = false } } },
+  BossWarn = { values = { raidWarn = { on = false } } },
+  -- The engine stays for click-only tools (assignments, leader call strip, ready check).
+  RaidCmd = { values = { raidCmd = { alert = false, panel = false, tip = false, recap = false } } },
+  DeathLog = { values = { raidDeath = { on = false } } },
+  RaidAutoInv = { values = { raidScan = { ai = false, aiReply = false, grpAuto = false } } },
+  -- LockoutHook loads the tracker when the Group module loads while lockout.on is not false.
+  Lockout = { values = { lockout = { on = false } }, apply = function(gi) Call(gi.Lockout, "Disable") end },
+  -- v = 2 marks WheelHook's one-time migration as done, which would otherwise switch the wheel on.
+  Wheel = { values = { wheel = { on = false, v = 2 } }, apply = function(gi) Call(gi.Wheel, "Disable") end },
+  TrackRemind = { values = { trkRemind = { on = false } } },
   -- Prep lives in the load-on-demand Xp module.
   XpPrep = { values = { xpcheck = { prep = false } },
     apply = function(gi) Call(type(gi.XpCheck) == "table" and gi.XpCheck.Prep, "Hide") end },
@@ -258,7 +273,7 @@ function adapter.Watch(onChange)
     { gi.LowRank, "SetWhisper" }, { gi.LowRank, "SetParty" }, { gi.BuffAsk, "SetOpt" }, { gi.BuffAsk, "SetDMode" },
     { gi.PallyBless, "SetFloat" }, { gi, "SetFeature" }, { gi.TradeReceipt, "SetOn" }, { gi.AuraRemind, "SetOn" },
     { gi.AmmoRemind, "SetOn" }, { gi.DungeonNav, "SetEnabled" }, { gi.SellCfg, "SetOpt" }, { gi.BagButtons, "SetOpt" },
-    { gi.TrinketWin, "SetOn" }, { gi.Supply, "SetOpt" } }) do
+    { gi.TrinketWin, "SetOn" }, { gi.Supply, "SetOpt" }, { gi.TrackRemind, "SetOn" } }) do
     local target, name = spec[1], spec[2]
     if type(target) == "table" and type(target[name]) == "function" then
       hooksecurefunc(target, name, onChange)

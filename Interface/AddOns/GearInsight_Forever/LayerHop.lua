@@ -813,12 +813,13 @@ end)
 --   累计秒数记存档 layer.cr.s（/reload 不清零也不翻倍；关掉就停、再开接着算）；攒满上限（_LayerUI LC.MAX，没加载按 5）不计时；规则文字在 LayerCredit.lua
 LY.OnTick(function()
     local d = LY.DB()
-    if not (d.on and d.helper and d.autoHelp == true) then return end
+    -- 12-15 GI-471「开自动拉人在线时间够了不加次数」：弹框里点「这次登录全自动」（LH.autoAll）小球 / 按钮都显示自动开着，这里原来只认 autoHelp == true → 不计时
+    if not (d.on and d.helper and (d.autoHelp == true or LH.autoAll)) then return end
     local c = type(d.cr) == "table" and d.cr or {}; d.cr = c
     local b = tonumber(c.b) or 0
     if b >= (ns.LayerCredit and ns.LayerCredit.MAX or 5) then return end
     c.s = (tonumber(c.s) or 0) + 1
-    if c.s >= 600 then c.s, c.b = 0, b + 1 end
+    if c.s >= 600 then c.s, c.b = 0, b + 1; if ns.LayerCredit and ns.LayerCredit.OnAh then pcall(ns.LayerCredit.OnAh, c.b) end end   -- 12-15 GI-471 +1 时聊天框说一声（_LayerUI）
 end)
 
 -- 11-12「再点一次『我想换一层』还是选中同一个人」：已经被某人拉过 / 正在他的队里 / 已在他那层 → 先说清楚，不再发求助
@@ -939,6 +940,8 @@ function LH.AutoInvite(n)
     if LY.InCombat() or LY.InInstance() then return LH.ShowPopup(n) end
     if now() - (p.t or 0) > LY.ASK_FRESH then LH.popups[n] = nil; return false end   -- 问一次的框搁太久才点：求助早过期了
     if LY.DB().autoHelp ~= true and not LH.autoAll then return LH.AskHelp(n) end
+    -- 12-15 GI-471「自动拉人总是失败不知道为什么」：邀请失败的系统消息（对方已进别人的队 / 没点接受 / 找不到名字）由 _LayerUI 的 LayerCredit.lua 翻成本地提示 → 没加载就先加载
+    if not ns.LayerCredit then pcall((C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn, "GearInsight_Forever_LayerUI") end
     local ok = LH.HelpInvite(n)   -- 无限客户端允许插件消息回调里邀请（Guild Master Forever 真机做法）
     -- 11-27 GI-370：吃默认值（giAuto 记号 = 没自己表过态）自动拉的，每次登录第一次说完整一句（怎么关），之后用短的
     local df = ok and not LH.dfSaid and LY.DB().giAuto.autoHelp

@@ -5,7 +5,7 @@
 --        右边一排按档位的快捷按钮（「水 · 适用 25 级以上」…），没学会的档灰着
 --   ② 有人密我要水 / 面包 → 弹窗：谁、几级、要什么，按钮「造 魔法泉水（适用 25 级）」，点一下施法、再点继续造；跟他交易时接「法师吃喝」的「一键放入」
 --        独立开关（存 ns.db.mageConj.pop，nil = 开）：法师默认开，不受「法师吃喝」总开关（rec.mageAsk）管，设置页「造水」那组可关
---        默认不自动发话（ns.db.mageConj.reply，默认关）；开了才回一句「稍等，在造」，带 [Gearinsight插件] 前缀（同组队那边 DC.Tagged）
+--        默认不自动发话（ns.db.mageConj.reply，默认关）；开了才回一句「稍等，在造」，不带插件名（私聊；12-15 兜底也去掉前缀）
 --   要水的识别：复用组队信标 DungeonChatCore.lua 的 DC.MageParseAsk（法师吃喝同一个函数）；组队子插件没加载时退回本文件的简版
 --   对方等级：在队里 / 是目标 / 鼠标指向 → UnitLevel；公会名单 / 好友名单里有 → 名单等级；他话里报了（「我29级」「lv29」）→ 用它；都没有 → 弹窗里让玩家选
 --   ⛔ 施法 = 受保护：只走安全按钮。⛔ 安全按钮不挂在 / 不锚到 GI 窗口和弹窗（会把它们带成受保护、战斗中关不掉，同 Talents.lua「去点」）：
@@ -299,7 +299,7 @@ end
 local function tagged(text)
     local DC = ns.DungeonChat
     if DC and DC.Whisper then return DC.Whisper(text, DC.MAX_BYTES or 255) end   -- 11-19 法师回话是私聊：不带标识
-    return (ns.ChatTag and ns.ChatTag() or MC.TAG) .. text
+    return text   -- 12-15 自动回话不带插件名（原来组队信标没加载时兜底带 [Gearinsight插件]）
 end
 MC.Tagged = tagged
 function MC.CanChat()
@@ -853,7 +853,7 @@ if ns.RegisterSettings then
         items = {
             { type = "check", id = "conj.pop", text = function() return L("有人密我要水 / 面包时弹窗（按他的等级一键造对应的档）", "Pop a prompt when someone whispers for water / food (one click conjures the right tier)") end,
               get = function() return MC.PopOn() end, set = function(v) MC.SetOpt("pop", v) end },
-            { type = "check", id = "conj.reply", indent = 18, text = function() return L("弹窗时自动私聊回他一句「稍等，给你造…」（带前缀，默认关）", "Also whisper back \"conjuring, one sec\" (prefixed; off by default)") end,
+            { type = "check", id = "conj.reply", indent = 18, text = function() return L("弹窗时自动私聊回他一句「稍等，给你造…」（不带插件名，默认关）", "Also whisper back \"conjuring, one sec\" (prefixed; off by default)") end,
               get = function() return MC.Opt("reply") and true or false end, set = function(v) MC.SetOpt("reply", v) end },
             { type = "button", id = "conj.preview", w = 140, text = function() return L("弹一个示例窗", "Show a sample") end, click = function() MC.Preview() end },
             { type = "button", id = "conj.resetpos", w = 140, inline = true, x = 160, text = function() return L("弹窗位置重置", "Reset position") end,

@@ -556,7 +556,7 @@ do
               text = function() return L("锁定位置（不能拖动）", "Lock position") end,
               get = function() return TW.Locked() end, set = function(v) TW.SetLock(v) end },
         }
-        for _, it in ipairs(list) do it.group = g; g.items[#g.items + 1] = it end
+        for _, it in ipairs(list) do ns.AddSettingItem("ui", it) end
     end
 end
 if ns.RegisterWindow then

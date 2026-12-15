@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever group beacon (shares your quest progress; loaded at login by the main addon)
 ## Notes-zhCN: GearInsight 无限版的组队信标：共享任务进度 / 回别人的进度 / 解散道谢，主插件登录时加载（设置里可改成点了才加载）
 ## Author: GearInsight
-## Version: 1.14.6
+## Version: 1.14.13
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\inv_misc_map_01
@@ -29,3 +29,9 @@ WhisperInfo.lua
 TrinketWinHook.lua
 # 12-14 快速吃药转盘 _Wheel 的开关 + 登录触发（HOLD，和 _Wheel 一起解除）：开关开着才 LoadAddOn，挂在登录就加载的信标里（内核卡上限）
 WheelHook.lua
+# 12-14 驱散面板 _Dispel 的开关 + 登录触发（HOLD，和 _Dispel 一起解除）：能驱散的职业 + 开关开着才 LoadAddOn（职业专属，其它职业零加载）
+DispelHook.lua
+# 12-15 「发给队长」_GearApply 的开关 + 触发（1.14.11 和 _GearApply 一起解除 HOLD）：打开角色面板 / 副本组队画申请行时才 LoadAddOn；排在 DispelHook.lua 后面
+GearApplyHook.lua
+# 12-15 爆本监控 _Lockout 的开关 + 登录触发 + /gi 爆本（1.14.11 和 _Lockout 一起解除 HOLD）：开关默认开 → 登录 LoadAddOn，挂在登录就加载的信标里（内核卡上限）
+LockoutHook.lua

@@ -136,6 +136,7 @@ local function layoutHead()
     end
     -- 11-24 用户截图「效果不对，改成点击WCL那个按钮就直接弹出来」：去掉「▼」小按钮（游戏字体画不出 ▼，显示成「..」），点 WCL 按钮本身就弹菜单
     if p.wclBtn and p.wclBtn:IsShown() then put(p.wclBtn, 116) end
+    if p.bossBtn and p.bossBtn:IsShown() then put(p.bossBtn, 80) end   -- 12-15 BOSS 天赋（排 WCL 左边、训练师右边；副标题照旧单行省略）
     local TN = ns.TrainNow
     local tb = TN and TN._Btn and TN._Btn()
     if tb and rawequal(select(2, pcall(tb.GetParent, tb)), p) then put(tb, 116) end
@@ -199,6 +200,7 @@ local function refresh()
         page.wclBtn:SetShown(ns.TalentWclSpecs(S.cls) ~= nil)
         page.wclBtn:SetText(S.wcl and ("|cffffd100WCL：" .. S.wcl .. "|r") or ns.L("WCL 热门天赋", "WCL popular"))
     end
+    if page.bossBtn then page.bossBtn:SetShown(ns.BossTalAvail()) end
     layoutHead()
     page.code:SetText(ns.TalentCodeFromSim() or "")
     page.learn:SetEnabled(S.cls == myClass() and n > 0)
@@ -322,6 +324,19 @@ local function build(p)
     if p._sub then p._sub:SetPoint("RIGHT", p.wclBtn, "LEFT", -8, 0) end
     p.wclBtn:SetScript("OnEnter", function(self) ns.WclTip(self, "ANCHOR_BOTTOMLEFT") end)
     p.wclBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+    -- 12-15 用户「把正式服天赋系统搬过来」「每个BOSS的天赋，可以导入」：右上角「BOSS 天赋」→ 按需加载 _BossTal 的小窗
+    --   （选副本 → 首领 → 本职业顶尖配点 / 使用率 / 设为天赋计划）；设置关掉或子插件没进包（HOLD）= 不显示
+    p.bossBtn = ns.Button(p, ns.L("BOSS 天赋", "Boss builds"), 80, 20, function(self) GameTooltip:Hide(); ns.OpenBossTal(self) end)
+    p.bossBtn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
+        GameTooltip:AddLine(ns.L("BOSS 天赋", "Boss builds"), 1, 0.82, 0)
+        GameTooltip:AddLine(ns.L("新团本每个首领，本职业顶尖玩家最常用的配点（WCL 排行），可设为天赋计划 / 复制配点码",
+            "Most used builds of top players per new-raid boss (WCL rankings); set one as your talent plan or copy the code"), 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    p.bossBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    p.bossBtn:Hide()
 
     -- 职业按钮
     p.classBtns = ns.ClassBar(p, -38, function(cls) showClass(cls) end)
@@ -718,6 +733,47 @@ function ns.AttachWclTalentBtn(tf)
     pcall(placeWclBtn, b, tf)
     return b
 end
+-- 12-15 BOSS 天赋入口：子插件 GearInsight_Forever_BossTal 装着（没 HOLD 掉）且设置没关（存档 ns.db.ui.bossTalOff，设置 → 天赋「BOSS 天赋」）
+local BOSSTAL = "GearInsight_Forever_BossTal"
+function ns.BossTalAvail()
+    if ns.db and type(ns.db.ui) == "table" and ns.db.ui.bossTalOff then return false end
+    if ns.BossTal then return true end
+    local f = (C_AddOns and C_AddOns.GetAddOnInfo) or GetAddOnInfo
+    local ok, nm, _, _, _, why = pcall(f or error, BOSSTAL)
+    return (ok and nm and why ~= "MISSING") and true or false
+end
+-- 设置 → 职业 → 天赋「BOSS 天赋」（默认开）。⛔ 不放内核 Settings.lua：12-15 实测内核里多登记一条勾选项登录 +13 KB（设置项索引表扩容），
+--   入口本来就在 _Class 的天赋页上 → 跟 _Class 一起登记（天赋页 / 本页设置 / 全部设置索引在 _Class 加载后都有）；子插件没进包 = 这组不出
+local function bossTalPresent()
+    local f = (C_AddOns and C_AddOns.GetAddOnInfo) or GetAddOnInfo
+    local ok, n, _, _, _, why = pcall(f or error, BOSSTAL)
+    return (ok and n and why ~= "MISSING") and true or false
+end
+if ns.RegisterSettings then
+    ns.RegisterSettings({ key = "bosstal", order = 56, page = "talent", avail = bossTalPresent,
+        title = function() return ns.L("BOSS 天赋", "Boss builds") end,
+        items = {
+            { type = "check", id = "bosstal.on", keys = "boss 首领 团本 天赋 配点 wcl 导入 talent build",
+              text = function() return ns.L("天赋页显示「BOSS 天赋」（新团本每个首领顶尖玩家的配点，可设为天赋计划）", "Show Boss builds on the Talents page (top players' builds per new-raid boss)") end,
+              get = function() return not (ns.db and type(ns.db.ui) == "table" and ns.db.ui.bossTalOff) end,
+              set = function(v)
+                  ns.db.ui = ns.db.ui or {}; ns.db.ui.bossTalOff = (not v) or nil
+                  if not v and ns.BossTal then ns.BossTal.Hide() end
+                  if page then pcall(refresh) end
+              end },
+        } })
+end
+function ns.OpenBossTal(anchor)
+    if not ns.BossTalAvail() then return false end
+    if not ns.BossTal then pcall((C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn, BOSSTAL) end
+    if not (ns.BossTal and ns.BossTalData) then
+        ns.Print(ns.L("BOSS 天赋在「GearInsight_Forever_BossTal」文件夹里，没能加载上：请重新安装插件，或在插件列表里把它勾上。",
+            "Boss builds live in the GearInsight_Forever_BossTal folder, which couldn't be loaded. Reinstall or enable it in the AddOns list."))
+        return false
+    end
+    return ns.BossTal.Toggle(anchor)
+end
+
 ns._TalentPage = function() return page end   -- 测试用
 ns._sim, ns._simClick = S, click
 ns.RegisterPage({ key = "talent", order = 1, title = ns.L("天赋", "Talents"), build = build, refresh = refresh })

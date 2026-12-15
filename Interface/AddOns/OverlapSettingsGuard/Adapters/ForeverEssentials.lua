@@ -18,6 +18,9 @@ local FEATURES = {
   GatherSkinning = { api = "_GatherSkill", field = "skinning" },
   InGameNavigation = { api = "_InGameNavigation" },
   LootSparkles = { api = "_LootSparkles" },
+  -- 10.1.4: Apply unregisters the merchant and talent-switch events, so a revert stops them at once.
+  Restock = { api = "_Restock" },
+  SyncActionBars = { api = "_SyncActionBars" },
 }
 
 local function Field(key) return FEATURES[key].field or "enabled" end

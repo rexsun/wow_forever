@@ -35,6 +35,9 @@ local INV_OF = {}
 for _, s in ipairs(SLOTS) do INV_OF[s[1]] = s[2] end
 
 local SIZE = 16
+-- 12-15 用户截图（EllesmereUI 换皮）「UI」：40px 图标上叠了外侧装等 / 内侧装等 / 左上耐久 / 右上绿勾 → 「已穿推荐件」的绿勾缩到 12px（只占右上一小角），
+--   设置可关（ns.db.ui.bisCheck == false = 已穿的格子不出对勾，没穿推荐件的照旧出推荐件图标）。整格绿边是 EllesmereUI 按物品品质（优秀 = 绿）描的，不是我们
+local CHECK_SIZE = 12
 local CHECK = "Interface\\RaidFrame\\ReadyCheck-Ready"
 local QM = "Interface\\Icons\\INV_Misc_QuestionMark"
 
@@ -42,6 +45,12 @@ local marks = {}
 BC.marks = marks   -- 测试用
 
 function BC.Enabled() return not (ns.db and ns.db.ui and ns.db.ui.bisCorner == false) end
+function BC.CheckOn() return not (ns.db and ns.db.ui and ns.db.ui.bisCheck == false) end
+function BC.SetCheckOn(v)
+    ns.db.ui = ns.db.ui or {}
+    if v then ns.db.ui.bisCheck = nil else ns.db.ui.bisCheck = false end
+    BC.Update()
+end
 function BC.SetEnabled(v)
     ns.db.ui = ns.db.ui or {}
     if v then ns.db.ui.bisCorner = nil else ns.db.ui.bisCorner = false end   -- ⛔ 别写 (not v) and false or nil：恒为 nil
@@ -293,8 +302,7 @@ local function mark(inv)
     m.icon:SetAllPoints()
     m.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
     m.check = m:CreateTexture(nil, "OVERLAY")
-    m.check:SetPoint("CENTER")
-    m.check:SetSize(SIZE * 0.85, SIZE * 0.85)
+    m.check:SetAllPoints()   -- 跟着角标大小走（已穿 12px / 推荐件 16px）
     m.check:SetTexture(CHECK)
     m.check:Hide()
     if m.RegisterForClicks then m:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
@@ -335,11 +343,13 @@ function BC.Update(lvOverride)
     local seen = {}
     for _, s in ipairs(SLOTS) do
         local e = list[s[1]]
+        if e and e.state == "check" and not BC.CheckOn() then e = nil end
         local m = e and mark(s[2])
         if m then
             seen[s[2]] = true
             m._e = e
             local check = e.state == "check"
+            m:SetSize(check and CHECK_SIZE or SIZE, check and CHECK_SIZE or SIZE)
             m.icon:SetShown(not check); m.border:SetShown(not check); m.check:SetShown(check)
             if not check then
                 m.icon:SetTexture((e.it.i and e.it.i ~= "") and ("Interface\\Icons\\" .. e.it.i) or BC.Icon(e.it.id) or QM)

@@ -2,9 +2,11 @@
 --   数据：SupplyData.lua（scripts/gi_forever_raid_supply.py 生成；新团本 WCL 排行前 25 名，开打瞬间身上的合剂 / 药剂 / 食物 / 卷轴 / 武器油 + 施法表里的药水 / 符文 / 炸药）
 --   每行：图标、名、高手使用率、这次带 N、包 + 银行已有、缺 N（红）、拍卖价（读 Auctionator，没扫过不显示）、「搜」
 --   三档：省钱 = 必备（≥60%）· 标准 = 必备 + 推荐（30%~60%，默认）· 冲榜 = 再加「按首领」（只在某几个首领用，例：火焰抗性药水）
---   专精：当前天赋点数最多的系（BiS 页手选过 WCL 专精的照它）；标题上点一下可换本职业别的专精（按角色记住）。团本默认海加尔峰，可切深穴
+--   专精：当前天赋点数最多的系（BiS 页手选过 WCL 专精的照它）；标题上点一下可换本职业别的专精（按角色记住）。团本默认海加尔峰，可切深穴 / 奥妮克希亚（12-15 加；按钮按 海加尔峰 → 深穴 → 奥妮克希亚 轮换，跳过本专精没数据的）
 --   ⛔ 只搜不买：不下单、不改写暴雪拍卖行任何函数；搜 = Auctionator 公开接口（MultiSearchExact）或暴雪搜索框 + 搜索按钮
 --   ⛔ 「生成 Auctionator 购物清单」只在 Auctionator.API.v1.CreateShoppingList + ConvertToSearchString 都在时才显示（没有就整个按钮不出）
+--   购物清单（12-15 用户「为啥没有带入所有的药剂」）：默认放这一档全部物品（设置 listAll，默认开）—— 缺的带数量 = 缺几个；
+--     不缺的不写数量（Auctionator 的数量 = 要买几个，写「带」的数会让人以为还要买那么多；不写 = 只看行情、顺手补货）。关掉 = 只放缺的
 --   设置：设置 → 通用 → 界面「团本物资（拍卖行）」：开拍卖行自动弹 / 默认档位（本子插件加载时追加，存档键 ns.db.supply）
 local _, ns = ...; ns = _G.GearInsightForever or ns
 if type(ns) ~= "table" or not ns.L then return end
@@ -17,8 +19,8 @@ local function none() end
 local function secret(v) return ns.Secret and ns.Secret(v) end
 local function call(f, ...) if type(f) ~= "function" then return nil end local ok, a, b, c = pcall(f, ...); if ok then return a, b, c end end
 
--- ---------- 设置（ns.db.supply：auto 开拍卖行自动弹 · tier 默认档位 1/2/3 · raid 默认团本 · spec[角色] 手选专精）----------
-SP.DEF = { auto = true, tier = 2, raid = "hyjal" }
+-- ---------- 设置（ns.db.supply：auto 开拍卖行自动弹 · tier 默认档位 1/2/3 · raid 默认团本 · spec[角色] 手选专精 · listAll 购物清单放全部）----------
+SP.DEF = { auto = true, tier = 2, raid = "hyjal", listAll = true }
 local function db()
     ns.db.supply = ns.db.supply or {}
     return ns.db.supply
@@ -50,7 +52,8 @@ local SPEC_ZH = { Arms = "武器", Fury = "狂怒", Protection = "防护", Holy 
     Affliction = "痛苦", Demonology = "恶魔学识", Destruction = "毁灭", Balance = "平衡", Feral = "野性", Guardian = "守护" }
 local SPEC_EN = { BeastMastery = "Beast Mastery" }
 function SP.SpecName(s) return L(SPEC_ZH[s] or s, SPEC_EN[s] or s) end
-local RAID_ZH = { hyjal = { "海加尔峰", "Hyjal Summit" }, deeps = { "深穴", "Barrow Deeps" } }
+local RAID_ZH = { hyjal = { "海加尔峰", "Hyjal Summit" }, deeps = { "深穴", "Barrow Deeps" }, onyxia = { "奥妮克希亚", "Onyxia" } }
+SP.RAIDS = { "hyjal", "deeps", "onyxia" }   -- 12-15 奥妮克希亚的巢穴（WCL zone 3001）；切换按钮按这个顺序轮换
 function SP.RaidName(r) local t = RAID_ZH[r]; return t and L(t[1], t[2]) or tostring(r) end
 local KIND = { flask = { "合剂", "Flask" }, elixir = { "药剂", "Elixir" }, food = { "食物", "Food" }, scroll = { "卷轴", "Scroll" },
     weapon = { "武器油", "Weapon" }, potion = { "药水", "Potion" }, rune = { "符文", "Rune" }, explosive = { "炸药", "Explosive" }, bandage = { "绷带", "Bandage" }, other = { "其他", "Other" } }
@@ -280,18 +283,38 @@ function SP.CanList()
     return api ~= nil and type(api.CreateShoppingList) == "function" and type(api.ConvertToSearchString) == "function"
 end
 SP.LIST_NAME = "GearInsight 团本物资"
-function SP.MakeList(rows)
+-- 清单里会放几样：listAll 开 = 这一档全部；关 = 只数缺的
+function SP.ListCount(rows, all)
+    if all == nil then all = SP.Opt("listAll") end
+    local n = 0
+    for _, r in ipairs(rows or {}) do if all or r.miss > 0 then n = n + 1 end end
+    return n
+end
+-- all：nil = 按设置 listAll。缺的 quantity = 缺几个；不缺的不写 quantity（Auctionator 清单里就只是一条精确搜，看行情用）
+-- → ok, 件数, 其中缺的件数
+function SP.MakeList(rows, all)
     if not SP.CanList() then return false, "noapi" end
-    local api, list = auctionatorApi(), {}
+    if all == nil then all = SP.Opt("listAll") end
+    local api, list, nMiss = auctionatorApi(), {}, 0
     for _, r in ipairs(rows or {}) do
-        if r.miss > 0 then
-            local s = call(api.ConvertToSearchString, "GearInsight", { searchString = (SP.Name(r.id)), isExact = true, quantity = r.miss })
-            if type(s) == "string" then list[#list + 1] = s end
+        if all or r.miss > 0 then
+            local q = r.miss > 0 and r.miss or nil
+            local s = call(api.ConvertToSearchString, "GearInsight", { searchString = (SP.Name(r.id)), isExact = true, quantity = q })
+            if type(s) == "string" then
+                list[#list + 1] = s
+                if q then nMiss = nMiss + 1 end
+            end
         end
     end
     if #list == 0 then return false, "none" end
     local ok = pcall(api.CreateShoppingList, "GearInsight", SP.LIST_NAME, list)
-    return ok, #list
+    return ok, #list, nMiss
+end
+local function listText(rows)
+    local all, n = SP.Opt("listAll"), SP.ListCount(rows)
+    if n == 0 then return L("生成购物清单", "Shopping list") end
+    if all then return string.format(L("生成购物清单（全部 %d 样）", "Shopping list (all %d)"), n) end
+    return string.format(L("生成购物清单（缺的 %d 样）", "Shopping list (%d missing)"), n)
 end
 
 -- ---------- 小窗 ----------
@@ -306,6 +329,16 @@ SP.TierTag = tierTag
 local TIER_BTN = { { "省钱", "Budget" }, { "标准", "Standard" }, { "冲榜", "Parse" } }
 local function curTier() return SP.tier or SP.Opt("tier") end
 local function curRaid() return SP.raid or SP.Opt("raid") end
+-- 下一个团本（12-15 三个团本轮换）：have(r) 为真才算（本专精有数据）；一个都没有就按顺序给下一个
+function SP.NextRaid(r, have)
+    local list, at = SP.RAIDS, 0
+    for i, k in ipairs(list) do if k == r then at = i end end
+    for d = 1, #list - 1 do
+        local k = list[(at + d - 1) % #list + 1]
+        if not have or have(k) then return k end
+    end
+    return list[at % #list + 1]
+end
 -- plain = 不套 ns.SkinButton（每行的「搜」：皮肤每个按钮多建一套贴图，行多了内存涨得快）
 local function btn(parent, w, h, text, fn, plain)
     local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
@@ -367,6 +400,7 @@ function SP.Build()
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:AddLine(L("团本物资", "Raid supplies"), 1, 0.82, 0)
         GameTooltip:AddLine(L("按 WCL 新团本排行前 25 名同专精高手实际带的消耗品；点这里换本职业别的专精", "Consumables the top 25 of your spec actually brought to the new raids (WCL); click to pick another spec"), 1, 1, 1, true)
+        if ns.AHPanel and ns.AHPanel.TIP then GameTooltip:AddLine(ns.AHPanel.TIP(), 0.6, 0.8, 1, true) end
         GameTooltip:Show()
     end)
     f.title:SetScript("OnLeave", tipHide)
@@ -381,7 +415,7 @@ function SP.Build()
     end)
     f.off:SetPoint("RIGHT", close, "LEFT", -2, 0)
     f.raid = btn(f, 80, 18, "", function()
-        SP.raid = (curRaid() == "hyjal") and "deeps" or "hyjal"
+        SP.raid = SP.nextRaid or SP.NextRaid(curRaid())
         SP.Refresh()
     end)
     f.raid:SetPoint("TOPLEFT", 6, -26)
@@ -429,13 +463,29 @@ function SP.Build()
         GameTooltip:Show()
     end)
     f.all:SetScript("OnLeave", tipHide)
-    f.list = btn(f, 190, 20, L("生成 Auctionator 购物清单", "Make Auctionator shopping list"), function()
-        local ok, n = SP.MakeList(SP.rows)
-        if ok then ns.Print(string.format(L("已生成 Auctionator 购物清单「%s」：%d 件（数量 = 缺几个）", "Auctionator shopping list \"%s\" created: %d items (qty = missing)"), SP.LIST_NAME, n))
-        elseif n == "none" then ns.Print(L("这一档的东西都带够了", "You already have everything on this list"))
+    f.list = btn(f, 190, 20, L("生成购物清单", "Shopping list"), function()
+        local ok, n, nMiss = SP.MakeList(SP.rows)
+        if ok and SP.Opt("listAll") then
+            ns.Print(string.format(L("已生成 Auctionator 购物清单「%s」：全部 %d 件（缺的 %d 件带数量 = 缺几个；不缺的不写数量，看行情、顺手补货）",
+                "Auctionator shopping list \"%s\" created: all %d items (%d missing with qty = missing; the rest without qty, for prices / top-ups)"), SP.LIST_NAME, n, nMiss))
+        elseif ok then ns.Print(string.format(L("已生成 Auctionator 购物清单「%s」：%d 件（只放缺的，数量 = 缺几个）", "Auctionator shopping list \"%s\" created: %d items (missing only, qty = missing)"), SP.LIST_NAME, n))
+        elseif n == "none" then ns.Print(SP.Opt("listAll") and L("这一档没有要带的", "Nothing on this list") or L("这一档的东西都带够了", "You already have everything on this list"))
         else ns.Print(L("Auctionator 购物清单接口用不了", "Auctionator shopping-list API not available")) end
     end)
     f.list:SetPoint("LEFT", f.all, "RIGHT", 6, 0)
+    f.list:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine(L("生成 Auctionator 购物清单", "Make Auctionator shopping list"), 1, 0.82, 0)
+        if SP.Opt("listAll") then
+            GameTooltip:AddLine(L("当前：放这一档全部物品。缺的带数量（= 缺几个）；不缺的不写数量，方便一起看行情、顺手补货",
+                "Now: every item on this list. Missing ones with qty (= missing); the rest without qty, to check prices / top up"), 1, 1, 1, true)
+        else
+            GameTooltip:AddLine(L("当前：只放缺的，数量 = 缺几个", "Now: missing items only, qty = missing"), 1, 1, 1, true)
+        end
+        GameTooltip:AddLine(L("设置 → 界面「购物清单包含全部物品（不只缺的）」可切换；只搜不买", "Toggle in Settings > Interface \"Shopping list includes every item\"; search only, never buys"), 0.7, 0.7, 0.7, true)
+        GameTooltip:Show()
+    end)
+    f.list:SetScript("OnLeave", tipHide)
     f:Hide()
     SP.f = f
     return f
@@ -471,13 +521,16 @@ function SP.Refresh()
     local cls = SP.MyClass()
     local spec = cls and SP.Spec(cls)
     local raid, tier = curRaid(), curTier()
-    if spec and not (SP.Specs(cls)[spec] or {})[raid] then
-        raid = (raid == "hyjal") and "deeps" or "hyjal"
+    local mine = spec and (SP.Specs(cls)[spec] or {}) or {}
+    local function have(k) return mine[k] ~= nil end
+    if spec and not mine[raid] then
+        raid = SP.NextRaid(raid, have)
     end
     local d = spec and (SP.Specs(cls)[spec] or {})[raid]
     SP.cur = d
     f.title:SetText(string.format(L("团本物资 · %s（%s）▼", "Raid supplies · %s (%s) ▼"), spec and SP.SpecName(spec) or "?", SP.RaidName(raid)))
-    f.raid:SetText(SP.RaidName(raid == "hyjal" and "deeps" or "hyjal"))
+    SP.nextRaid = SP.NextRaid(raid, spec and have or nil)
+    f.raid:SetText(SP.RaidName(SP.nextRaid))
     for i, b in ipairs(f.tiers) do
         local t = TIER_BTN[i]
         b:SetText((i == tier) and ("|cff33ff99" .. L(t[1], t[2]) .. "|r") or L(t[1], t[2]))
@@ -525,30 +578,28 @@ function SP.Refresh()
     f.all:ClearAllPoints(); f.all:SetPoint("TOPLEFT", 6, y - 22)
     f.all:SetText(L("搜全部缺的", "Search missing"))
     SP.seq = nil
+    f.list:SetText(listText(rows))
     if SP.CanList() then f.list:Show() else f.list:Hide() end
     f:SetHeight(-(y - 22) + 26)
     return rows, sum
 end
 
+-- 12-15 用户截图「这俩最好别重合」：原来只在「专业路线 · 拍卖行找」先开着时排到它下面，后开的专业小窗照样贴拍卖行右边 → 整块叠住；
+--   改由内核 ns.AHPanel 统一摆（ProfStub.lua：贴拍卖行右边，压住另一个小窗才贴它外侧；Shift 拖动存位置；关一个另一个不跳）
 local function anchor(f)
     local host = ahFrame()
+    if ns.AHPanel then return ns.AHPanel.Place(f, "supply", host, { f.title }) end
     f:ClearAllPoints()
-    local pq = rawget(_G, "GearInsightForeverProfQuick")   -- 专业路线 · 拍卖行找（PageProf.lua）开着就排在它下面，别叠住
-    if type(pq) == "table" and pq.IsShown and pq:IsShown() then
-        f:SetPoint("TOPLEFT", pq, "BOTTOMLEFT", 0, -4)
-    elseif host then
-        f:SetPoint("TOPLEFT", host, "TOPRIGHT", 4, -24)
-    else
-        f:SetPoint("CENTER")
-    end
+    if host then f:SetPoint("TOPLEFT", host, "TOPRIGHT", 4, -24) else f:SetPoint("CENTER") end
 end
+SP.Anchor = anchor
 function SP.Show()
     if not ns.db then return false end
     SP.InjectTW()
     local f = SP.Build()
-    anchor(f)
-    SP.Refresh()
+    SP.Refresh()   -- 先定好行数和高度、显示出来，再摆位（要量自己多高才知道下面放不放得下）
     f:Show()
+    anchor(f)
     return true
 end
 function SP.Hide() if SP.f then SP.f:Hide() end; tipHide() end
@@ -578,16 +629,18 @@ local function attachBtn()
     local host = ahFrame() or rawget(_G, "AuctionHouseFrame") or rawget(_G, "AuctionFrame")
     if type(host) ~= "table" or rawget(host, "_giSupplyBtn") or not host.GetFrameLevel then return end
     local b = btn(host, 96, 22, L("团本物资", "Raid supplies"), function() SP.Toggle() end)
-    b:SetPoint("TOPRIGHT", host, "TOPRIGHT", -162, -2)   -- 内核 ProfStub.lua「GearInsight 冲专业」按钮在 -30（宽 128）
     b:SetFrameLevel((host:GetFrameLevel() or 1) + 20)
     b:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
         GameTooltip:AddLine("GearInsight · " .. L("团本物资", "Raid supplies"), 1, 0.82, 0)
         GameTooltip:AddLine(L("本专精高手进新团本带什么、你还缺几个、拍卖价；开拍卖行自动弹可在 设置 → 界面 关", "What top players of your spec bring to the new raids, what you're missing, AH prices; auto-popup toggle in Settings > Interface"), 1, 1, 1, true)
+        if ns.AHBtn and ns.AHBtn.TIP then GameTooltip:AddLine(ns.AHBtn.TIP(), 0.6, 0.8, 1, true) end
         GameTooltip:Show()
     end)
     b:SetScript("OnLeave", tipHide)
     rawset(host, "_giSupplyBtn", b)
+    -- 12-15 用户截图「冲专业」被无限副本手册的「扫描行情」压住：位置交给内核 ProfStub.lua 统一排（避开别的插件按钮 + Shift 拖动 + 设置里恢复默认）
+    if ns.AHBtnAdd then ns.AHBtnAdd(host, b, "supply") else b:SetPoint("TOPRIGHT", host, "TOPRIGHT", -162, -2) end
 end
 SP.AttachBtn = attachBtn
 
@@ -644,6 +697,9 @@ do
             { type = "check", id = "supply.auto", keys = KEYS,
               text = function() return L("打开拍卖行时自动弹出「团本物资」小窗（本专精高手带什么 / 你缺几个 / 拍卖价）", "Pop up Raid supplies when opening the Auction House (what top players bring / what you need / AH prices)") end,
               get = function() return SP.Opt("auto") and true or false end, set = function(v) SP.SetOpt("auto", v and true or false) end },
+            { type = "check", id = "supply.listall", keys = KEYS,
+              text = function() return L("购物清单包含全部物品（不只缺的）", "Shopping list includes every item (not just missing)") end,
+              get = function() return SP.Opt("listAll") and true or false end, set = function(v) SP.SetOpt("listAll", v and true or false) end },
             { type = "label", id = "supply.tierlabel", w = 70, text = function() return L("默认档位：", "Default:") end },
         }
         for i, t in ipairs(TIER_BTN) do
@@ -654,7 +710,7 @@ do
         list[#list + 1] = { type = "note", id = "supply.note",
             text = function() return L("省钱 = 只带必备（≥60% 高手在用）· 标准 = 必备 + 推荐（30%~60%）· 冲榜 = 再加只在某几个首领用的（抗性药水等）。只搜不买",
                 "Budget = must-haves (60%+) · Standard = + recommended (30-60%) · Parse = + boss-specific (resistance potions etc.). Search only, never buys") end }
-        for _, it in ipairs(list) do it.group = g; g.items[#g.items + 1] = it end
+        for _, it in ipairs(list) do ns.AddSettingItem("ui", it) end
     end
 end
 

@@ -249,7 +249,7 @@ local function build(p)
     -- 10-30 四端统一用户规模事实陈述（插件内只写事实，不带任何引流/渠道字样）
     -- 10-31 改成本服自己的下载数（CurseForge + 新手盒子 + 网易 DD + 自己站点合计，见网站 brand_stats.json games.*）；原先写的 24 万是正式服 CF 单一项目，日活是小程序全端，都不是本服的
     ns.PageHeader(p, ns.L("设置", "Settings"),
-        ns.L("无限版插件累计下载 6.7 万+ 次", "67K+ downloads of the Forever addon"))
+        ns.L("无限版插件累计下载 200 万+ 次", "2M+ downloads of the Forever addon"))   -- 12-15 跟网站 brand_stats.json（12-14 刷新：CF+盒子+站点+DD）对齐
     p.subs = {}
     for i, s in ipairs(SUBS) do
         local b = (ns.SegButton or ns.Button)(p, ns.L(s.zh, s.en), 104, 22, function() selectSub(p, s.key); refresh() end)

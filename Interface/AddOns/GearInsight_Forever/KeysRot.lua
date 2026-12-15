@@ -10,7 +10,7 @@ local K = ns.Keys
 local R = {}
 ns.KeysRot = R
 
-local S = { last = {}, dots = {}, buffs = {}, stacks = {}, cp = 0, fight = { n = 0, hit = 0 }, streak = 0 }
+local S = { last = {}, dots = {}, buffs = {}, stacks = {}, cp = 0, fight = { n = 0, hit = 0 }, streak = 0, cdLearn = {} }
 R.S = S
 
 local function now() return GetTime and GetTime() or 0 end
@@ -46,12 +46,36 @@ function R.ClearCache() spellCache = nil end
 function R.Table(cls, tree)
     local T = (ns.KeysRotData or {})[cls]
     if not T then return nil end
-    return T[tree or 0] or T[0]
+    local t = T[tree or 0]
+    if t == false then return nil end   -- 12-15 这一系明确「还没做」（圣骑士神圣）：不退回升级期规则
+    return t or T[0]
 end
+-- 12-15 手法页文案用：这个职业哪些系做了 / 这一系是不是明确没做
+function R.Status(cls, tree)
+    local T = (ns.KeysRotData or {})[cls]
+    if not T then return "none" end
+    if tree and T[tree] == false then return "skip" end
+    return "ok"
+end
+-- 12-15 用户实测「防骑天赋不要触发惩戒」：天赋系判不出来（读不到 / 两系一样多）时**不退回升级期规则**（圣骑士升级期是命令圣印那一套，
+--   防骑看着就是惩戒）→ 返回 nil，R.unknown = 原因，手法页 / 仪表盘显示「未识别天赋系」。只有总点数不到 10（真在升级）才用升级期规则。
 function R.Current()
     local cls = ns.MyClass()
-    local tree = K.MainTree()
+    local tree, _, info = K.MainTree()
+    R.unknown = nil
+    if not tree and info and info.reason ~= "low" and (ns.KeysRotData or {})[cls] then
+        R.unknown = info.reason
+        return nil, cls, nil
+    end
     return R.Table(cls, tree), cls, tree
+end
+R.UNKNOWN_WHY = {
+    tie = { "两系投点一样多，分不出主系", "two trees have the same points" },
+    unread = { "读不到天赋（打开一次天赋面板或 /reload 后再看）", "talents unreadable (open the talent frame once or /reload)" },
+}
+function R.UnknownText()
+    local w = R.UNKNOWN_WHY[R.unknown or ""] or { "原因不明", "unknown reason" }
+    return ns.L("未识别天赋系：", "Talent tree not recognized: ") .. ns.L(w[1], w[2])
 end
 
 -- ---------- 读 / 推算 ----------
@@ -67,6 +91,7 @@ local function cdReady(sp, nm)
     if C_Spell and C_Spell.GetSpellCooldown then
         local ok, c = pcall(C_Spell.GetSpellCooldown, sp.id)
         if ok and c and num(c.startTime) and num(c.duration) then
+            if c.duration > 1.6 then S.cdLearn[nm] = c.duration end   -- 12-15 学到真实冷却（天赋减冷却：防骑神圣打击 10 → 6），保密时按它推算
             return c.startTime == 0 or c.duration <= 1.6 or (c.startTime + c.duration - now()) <= 0.1, false
         end
     elseif f then
@@ -75,7 +100,7 @@ local function cdReady(sp, nm)
     end
     -- 读不到：按上次施放 + 冷却时长推算
     local t = S.last[nm]
-    return (not t) or (now() - t) >= (sp.cd or 0) - 0.2, true
+    return (not t) or (now() - t) >= (S.cdLearn[nm] or sp.cd or 0) - 0.2, true
 end
 local function power()
     local ok, v = pcall(UnitPower, "player")
@@ -114,7 +139,177 @@ local function targets()
 end
 local function remain(t) if not t then return 0 end; return math.max(0, t - now()) end
 
+-- ---------- 12-15 圣骑士（GI 基础手法 · 惩戒 / 防护）用到的条件：圣印记账 / 回响层数 / 目标类型 / 仇恨 / 设置开关 ----------
+-- 规则表字段（只有用到的职业才写，别的职业行为不变）：
+--   seals = { "命令圣印", … }（施放这些 = 换了当前圣印，记账 sealDur 秒）· echo = { [圣印名] = { 回响光环 ID… } } ·
+--   tauntSeal = "愤怒圣印"（这个圣印下审判会嘲讽）· flags = { jc = { cast = "审判", seal = "十字军圣印" } }（本场战斗标记）·
+--   twist = { main =, alt =, fast = { main =, alt = } }（圣印舞成败复盘）
+-- 设置开关（规则里写 "opt:键"）：ns.db.rotOpt[键]，nil = 用 R.OPT_DEF 的默认；待验证的默认关
+R.OPT_DEF = { twist = true, crusader = false, wspeed = false, rfury = false, pwisdom = false, tauntguard = true }
+function R.Opt(k)
+    local o
+    if ns.db and type(ns.db.rotOpt) == "table" then o = ns.db.rotOpt[k] end
+    if o == nil then return R.OPT_DEF[k] and true or false end
+    return o and true or false
+end
+function R.SetOpt(k, v)
+    if not ns.db then return end
+    ns.db.rotOpt = type(ns.db.rotOpt) == "table" and ns.db.rotOpt or {}
+    if (v and true or false) == (R.OPT_DEF[k] and true or false) then ns.db.rotOpt[k] = nil else ns.db.rotOpt[k] = v and true or false end
+end
+-- 当前圣印（施法记账；《无限》审判不消耗圣印）→ 规则名, 剩余秒, 已上多久
+function R.Seal(T)
+    T = T or R.Current()
+    if not S.seal then return nil, 0, 0 end
+    local left = ((T and T.sealDur) or 30) - (now() - S.sealAt)
+    if left <= 0 then S.seal = nil; return nil, 0, 0 end
+    return S.seal, left, now() - S.sealAt
+end
+-- 自己身上光环（ids 任一）：层数（没有 = 0）；保密 / 读不到 = nil
+function R.Aura(ids)
+    local get = C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID
+    if not get or not ids then return nil end
+    local any = false
+    for _, id in ipairs(ids) do
+        local ok, a = pcall(get, id)
+        if not ok or secret(a) then return nil end
+        if type(a) == "table" then
+            local n = a.applications
+            if secret(n) then return nil end
+            return (tonumber(n) or 0) > 0 and tonumber(n) or 1, a
+        end
+        any = true
+    end
+    return any and 0 or nil
+end
+function R.Swing()
+    local ok, mh = pcall(UnitAttackSpeed or error, "player")
+    mh = ok and num(mh)
+    if mh and mh > 0.5 then S.swing = mh end
+    return S.swing or 3.5
+end
+-- 目标类型：亡灵 / 恶魔（简繁英都认）；读不到 nil
+local CTYPE = { ["亡灵"] = { "亡灵", "不死族", "Undead" }, ["恶魔"] = { "恶魔", "惡魔", "Demon" } }
+local function ctypeIs(list)
+    local ok, t = pcall(UnitCreatureType or error, "target")
+    if not ok or t == nil or secret(t) then return nil end
+    for want in list:gmatch("[^/]+") do
+        for _, v in ipairs(CTYPE[want] or { want }) do if v == t then return true end end
+    end
+    return false
+end
+-- 是不是正在坦当前目标：读得到 true / false；保密 / 没目标 nil
+local function tanking()
+    if not UnitDetailedThreatSituation then return nil end
+    local ok, t = pcall(UnitDetailedThreatSituation, "player", "target")
+    if not ok or t == nil or secret(t) then return nil end
+    return t and true or false
+end
+local function fastWeapon()
+    local sw = R.Swing()
+    return R.Opt("wspeed") and sw >= 2.55 and sw < 3.3
+end
+-- 主圣印存了几层回响：读得到用读的；读不到（或读到 0 但已经上了两刀以上：战斗中光环可能读成空）→ 按平砍间隔推算
+local function echoStacks(T, seal)
+    local _, _, up = R.Seal(T)
+    local est = math.min(3, math.floor(up / R.Swing()))
+    local st = R.Aura(T.echo and T.echo[seal])
+    if st == nil or (st == 0 and est >= 2) then return est, true end
+    return st, false
+end
+-- 换过去的圣印吃到一刀没有（圣印舞关掉 = 直接换回）
+local function landed(T, seal)
+    if not R.Opt("twist") then return true, false end
+    local st = R.Aura(T.echo and T.echo[seal])
+    if st and st > 0 then return true, false end
+    local _, _, up = R.Seal(T)
+    return up >= R.Swing(), true
+end
+
 -- ---------- 求值 ----------
+-- 一个条件 → 满足没有, 是不是推算的（"!条件" = 取反）
+local function test(T, cls, r, sp, w, tk)
+    local neg = w:sub(1, 1) == "!"
+    if neg then w = w:sub(2) end
+    local cond, arg = w:match("^(%a+)([<>=:].*)$")
+    cond = cond or w
+    local ok, est = true, false
+    if w == "ready" then
+        local u = usable(sp.id)
+        if u == false then ok = false else
+            local rdy, e = cdReady(sp, r.cast); est = e
+            if not rdy then ok = false end
+        end
+    elseif w == "proc" then
+        if usable(sp.id) ~= true then ok = false end
+        local rdy = cdReady(sp, r.cast); if not rdy then ok = false end
+    elseif cond == "res" then
+        local p = power(); local n = tonumber(arg:match("%d+"))
+        if p then if p < n then ok = false end else est = true end
+    elseif cond == "mana" then
+        local m = manaPct(); local n = tonumber(arg:match("%d+"))
+        if arg:sub(1, 2) == ">=" then
+            if m then ok = m >= n else est = true end   -- 读不到法力 = 不挡（按「够」）
+        elseif not m or m >= n then ok = false end
+    elseif cond == "cp" then
+        local c, e = combo(); est = e
+        if c < tonumber(arg:match("%d+")) then ok = false end
+    elseif cond == "dot" then
+        local d = S.dots[tk] and S.dots[tk][r.cast]
+        if remain(d) >= tonumber(arg:match("[%d.]+")) then ok = false end
+        est = true
+    elseif cond == "buff" then
+        if remain(S.buffs[r.cast]) >= tonumber(arg:match("[%d.]+")) then ok = false end
+        est = true
+    elseif w == "nobuff" then   -- 自己身上没有 r.aura 里的增益（读不到 → 按施法记账 + dur）
+        local st = R.Aura(r.aura)
+        if st == nil then ok = remain(S.buffs[r.cast]) < 60; est = true else ok = st == 0 end
+    elseif cond == "stack" then
+        local s = S.stacks[tk] and S.stacks[tk][r.cast]
+        local n = (s and remain(s.exp) > 0) and s.n or 0
+        if n >= tonumber(arg:match("%d+")) then ok = false end
+        est = true
+    elseif cond == "targets" then
+        if targets() < tonumber(arg:match("%d+")) then ok = false end
+    elseif cond == "known" then
+        if not resolve(cls, arg:sub(2)) then ok = false end
+    elseif cond == "opt" then
+        ok = R.Opt(arg:sub(2))
+    elseif w == "seal" then
+        ok = R.Seal(T) ~= nil
+    elseif cond == "seal" then
+        local k, left = R.Seal(T)
+        if arg:sub(1, 1) == ":" then ok = k == arg:sub(2)
+        else ok = (not k) or left < tonumber(arg:match("[%d.]+")) end
+        est = true
+    elseif cond == "echo" then
+        local k = R.Seal(T)
+        local n, e = echoStacks(T, k)
+        ok = k ~= nil and n >= tonumber(arg:match("%d+")); est = e
+    elseif w == "landed" then
+        ok, est = landed(T, (R.Seal(T)))
+    elseif cond == "ctype" then
+        ok = ctypeIs(arg:sub(2)) == true
+    elseif cond == "fight" then
+        local f = S.fight
+        ok = (InCombatLockdown and InCombatLockdown()) and f.t0 ~= nil and (now() - f.t0) < tonumber(arg:match("[%d.]+")) or false
+    elseif cond == "flag" then
+        ok = S.fight.flags ~= nil and S.fight.flags[arg:sub(2)] == true
+    elseif w == "fastw" then
+        ok = fastWeapon() and resolve(cls, "命令圣印") ~= nil
+    elseif w == "tankok" then   -- 嘲讽类圣印（愤怒圣印）下审判会嘲讽：读得到「没在坦」就不推审判；读不到当在坦
+        local k = R.Seal(T)
+        if R.Opt("tauntguard") and T.tauntSeal and k == T.tauntSeal then ok = tanking() ~= false end
+    elseif w == "offtank" then   -- 读得到：有目标、而且不是我在坦
+        ok = tanking() == false
+    elseif w == "tank" then      -- 读得到：正在坦当前目标
+        ok = tanking() == true
+    end
+    if neg then ok = not ok end
+    return ok, est
+end
+R._test = test   -- 测试用
+
 -- 返回 { id, name, key, why, est = 是否用了推算 } 或 nil
 function R.Next()
     local T, cls = R.Current()
@@ -125,56 +320,39 @@ function R.Next()
         if sp then
             local ok, est = true, false
             for _, w in ipairs(r.when or {}) do
-                local cond, arg = w:match("^(%a+)([<>=:].*)$")
-                cond = cond or w
-                if w == "ready" then
-                    local u = usable(sp.id)
-                    if u == false then ok = false else
-                        local rdy, e = cdReady(sp, r.cast); est = est or e
-                        if not rdy then ok = false end
-                    end
-                elseif w == "proc" then
-                    if usable(sp.id) ~= true then ok = false end
-                    local rdy = cdReady(sp, r.cast); if not rdy then ok = false end
-                elseif cond == "res" then
-                    local p = power(); local n = tonumber(arg:match("%d+"))
-                    if p then if p < n then ok = false end else est = true end
-                elseif cond == "mana" then
-                    local m = manaPct(); local n = tonumber(arg:match("%d+"))
-                    if not m or m >= n then ok = false end
-                elseif cond == "cp" then
-                    local c, e = combo(); est = est or e
-                    if c < tonumber(arg:match("%d+")) then ok = false end
-                elseif cond == "dot" then
-                    local d = S.dots[tk] and S.dots[tk][r.cast]
-                    if remain(d) >= tonumber(arg:match("[%d.]+")) then ok = false end
-                    est = true
-                elseif cond == "buff" then
-                    if remain(S.buffs[r.cast]) >= tonumber(arg:match("[%d.]+")) then ok = false end
-                    est = true
-                elseif cond == "stack" then
-                    local s = S.stacks[tk] and S.stacks[tk][r.cast]
-                    local n = (s and remain(s.exp) > 0) and s.n or 0
-                    if n >= tonumber(arg:match("%d+")) then ok = false end
-                    est = true
-                elseif cond == "targets" then
-                    if targets() < tonumber(arg:match("%d+")) then ok = false end
-                elseif cond == "known" then
-                    if not resolve(cls, arg:sub(2)) then ok = false end
-                end
-                if not ok then break end
+                local o, e = test(T, cls, r, sp, w, tk)
+                est = est or e
+                if not o then ok = false; break end
             end
             if ok then
                 local live = R._live or K.LiveMap()
                 R._live = live
                 local l = live[sp.name]
-                return { id = sp.id, name = sp.name, cast = r.cast, key = l and l.key, onBar = l ~= nil, why = r.why, est = est, rule = r }
+                return { id = sp.id, name = sp.name, cast = r.cast, key = l and l.key, onBar = l ~= nil, why = r.why, est = est, rule = r,
+                    twist = r.twist and true or false }
             end
         end
     end
 end
 
 -- ---------- 记账（施法成功事件） ----------
+-- 自己法力百分比（读不到 / 保密 → nil）
+function R.ManaPct()
+    local ok, v = pcall(UnitPower or error, "player", 0)
+    local ok2, m = pcall(UnitPowerMax or error, "player", 0)
+    v, m = ok and num(v), ok2 and num(m)
+    if v and m and m > 0 then return v / m * 100 end
+end
+local function sealAdd(f, t1)
+    if not f.sealT then return end
+    local d = math.max(0, math.min(t1, f.sealE or t1) - f.sealT)
+    f.sealUp = f.sealUp + d
+    if f.sealK then f.sealBy[f.sealK] = (f.sealBy[f.sealK] or 0) + d end
+end
+local function covAdd(c, t1)
+    if c.t then c.up = c.up + math.max(0, math.min(t1, c.e) - c.t); c.t = nil end
+end
+
 local function onCast(spellID)
     if not spellID or secret(spellID) then return end
     local nm = K.SpellName(spellID)
@@ -205,6 +383,51 @@ local function onCast(spellID)
     if cls == "ROGUE" or ns.MyClass() == "Rogue" then
         if FINISHERS[key] then S.cp = 0 else S.cp = math.min(5, S.cp + 1) end
     end
+    -- 12-15 战斗记录（复盘用，只记自己）+ 圣印记账 / 本场标记 / 圣印舞成败
+    local f = S.fight
+    local inFight = f.t0 ~= nil
+    if inFight then
+        f.casts[#f.casts + 1] = t
+        f.cnt[key] = (f.cnt[key] or 0) + 1
+        for _, cv in ipairs((f.T and f.T.cover) or {}) do   -- 防护：神圣之盾 / 奉献覆盖（施法记账 + 持续时间）
+            if cv.cast == key then
+                f.cov[key] = f.cov[key] or { up = 0 }
+                local c = f.cov[key]
+                covAdd(c, t); c.t, c.e = t, t + cv.dur
+            end
+        end
+        local m = R.ManaPct()
+        if m then f.manaMin = math.min(f.manaMin or m, m) end
+        R.CheckBoss()
+    end
+    local prevSeal = R.Seal(T)
+    if T and T.seals then
+        for _, sn in ipairs(T.seals) do
+            if sn == key then
+                if inFight then
+                    sealAdd(f, t)
+                    f.sealT, f.sealE, f.sealK = t, t + (T.sealDur or 30), key
+                end
+                S.seal, S.sealAt = key, t
+                break
+            end
+        end
+    end
+    if inFight and T then
+        for fk, c in pairs(T.flags or {}) do
+            if c.cast == key and (not c.seal or c.seal == prevSeal) then f.flags[fk] = true end
+        end
+        local tw = T.twist
+        if tw then
+            local pair = (fastWeapon() and tw.fast) or tw
+            if key == pair.alt and prevSeal == pair.main then f.twAt = t
+            elseif key == pair.main and prevSeal == pair.alt and f.twAt then
+                local dt, sw = t - f.twAt, R.Swing()
+                if dt >= 0.8 * sw and dt <= 2 * sw then f.tw.ok = f.tw.ok + 1 else f.tw.bad = f.tw.bad + 1 end
+                f.twAt = nil
+            end
+        end
+    end
     -- 跟手法对照：按下的是不是刚才建议的那个
     local sug = R._sug
     if sug and (t - (R._sugAt or 0)) < 3 and UnitAffectingCombat and UnitAffectingCombat("player") then
@@ -215,6 +438,74 @@ local function onCast(spellID)
     R._live = nil
 end
 R._onCast = onCast   -- 测试用
+
+-- ---------- 12-15 战斗记录 → 复盘（时长 / 空转 / 每分钟次数 / 圣印覆盖 / 圣印舞成败 / 跟手法一致率 / 冷却技能利用率）----------
+R.MIN_FIGHT = 20
+-- 12-15 这场按开打那一刻的专精记（复盘标题 / 指标 / 前排基准都跟着它，不会防护打完套惩戒）；判不出专精不记、不出复盘
+function R.FightStart()
+    local T, cls, tree = R.Current()
+    S.fight = { n = 0, hit = 0, t0 = now(), casts = {}, cnt = {}, flags = {}, sealUp = 0, sealBy = {}, cov = {}, tw = { ok = 0, bad = 0 },
+        T = T, cls = cls, tree = tree }
+    local k, left = R.Seal(T)
+    if k then S.fight.sealT, S.fight.sealE, S.fight.sealK = now(), now() + left, k end
+    local m = R.ManaPct()
+    if m then S.fight.mana0, S.fight.manaMin = m, m end
+    R.CheckBoss()
+end
+-- 12-15 首领战标记（复盘只在首领战后自动弹，用户「不要老弹出，骚扰啊」）：ENCOUNTER_START / END（仪表盘那边接事件调 R.MarkBoss）
+--   + 开打 / 每次施法时看一眼 boss1 框（五人本 / 团本首领有）；读不到 / 保密都不算
+function R.MarkBoss()
+    R._bossAt = now()
+    if S.fight.t0 then S.fight.boss = true end
+end
+function R.CheckBoss()
+    if S.fight.boss or not S.fight.t0 then return end
+    local ok, ex = pcall(UnitExists or error, "boss1")
+    if ok and ex == true then S.fight.boss = true end
+end
+function R.FightEnd()
+    local f = S.fight
+    S.fight = { n = 0, hit = 0 }
+    if not f.t0 then return nil end
+    local t1 = now()
+    local T = t1 - f.t0
+    sealAdd(f, t1)
+    for _, c in pairs(f.cov or {}) do covAdd(c, t1) end
+    if T < R.MIN_FIGHT then return nil end
+    local Tb, cls = f.T, f.cls
+    if not Tb then return nil end   -- 判不出专精（或这一系没做）：不出复盘，免得套别的专精
+    local idle = 0
+    for i = 2, #f.casts do idle = idle + math.max(0, f.casts[i] - f.casts[i - 1] - 1.5) end
+    if #f.casts == 0 then idle = T end
+    local main = Tb.tauntSeal   -- 防护：只算愤怒圣印；惩戒：任何圣印
+    local m1 = R.ManaPct()
+    local r = { T = T, idle = idle / T * 100, cnt = f.cnt, cpm = {}, match = f.n > 0 and (f.hit / f.n * 100) or nil, n = f.n, casts = #f.casts,
+        seal = Tb.seals and ((main and (f.sealBy[main] or 0) or f.sealUp) / T * 100) or nil, sealName = main,
+        tw = (Tb.twist and f.tw.ok + f.tw.bad > 0) and f.tw or nil, use = {}, cover = {}, bench = Tb.bench,
+        spec = Tb.name, ver = Tb.ver, tree = f.tree, kind = Tb.review or "dps", at = t1,
+        boss = f.boss or (R._bossAt ~= nil and R._bossAt >= f.t0) or false,
+        -- 数据不足（施法事件没进来 / 只按了一两下）：不当结果展示，不自动弹
+        thin = #f.casts < 5,
+        mana0 = f.mana0, manaMin = (f.manaMin and m1) and math.min(f.manaMin, m1) or f.manaMin or m1, mana1 = m1 }
+    for k, c in pairs(f.cnt) do r.cpm[k] = c / T * 60 end
+    for _, cv in ipairs(Tb.cover or {}) do
+        local c = f.cov[cv.cast]
+        r.cover[#r.cover + 1] = { cast = cv.cast, pct = c and (c.up / T * 100) or 0, bench = cv.bench }
+    end
+    for _, k in ipairs(Tb.reviewCd or {}) do
+        local sp = resolve(cls, k)
+        local cd = sp and (S.cdLearn[k] or sp.cd or 0) or 0
+        if cd > 0 then r.use[#r.use + 1] = { cast = k, pct = math.min(100, (f.cnt[k] or 0) / (math.floor(T / cd) + 1) * 100) } end
+    end
+    if ns.db then
+        ns.db.rotHist = type(ns.db.rotHist) == "table" and ns.db.rotHist or {}
+        table.insert(ns.db.rotHist, 1, { T = math.floor(T), tree = f.tree, idle = math.floor(r.idle + 0.5), match = r.match and math.floor(r.match + 0.5),
+            seal = r.seal and math.floor(r.seal + 0.5), tw = r.tw and (r.tw.ok .. "/" .. r.tw.bad), at = time and time() or 0 })
+        while #ns.db.rotHist > 5 do table.remove(ns.db.rotHist) end
+    end
+    R.last = r
+    return r
+end
 
 -- ---------- 钉板 ----------
 local board
@@ -299,12 +590,23 @@ function R.Render(f)
     end
 end
 
+-- 12-15 多轴仪表盘（KeysDash.lua，HOLD）开着时由它代替钉板：屏幕上只留一套（钉板不建 / 藏起来）；存档键 keysBoard 不变
+function R.Shown()
+    if ns.KeysDash and ns.KeysDash.Active() then return ns.KeysDash.Shown() end
+    return board and board:IsShown() and true or false
+end
 function R.Toggle(on)
-    if on == nil then on = not (board and board:IsShown()) end
+    if on == nil then on = not R.Shown() end
     ns.db.keysBoard = on and true or false
+    if ns.KeysDash and ns.KeysDash.Active() then
+        if board then board:Hide() end
+        ns.KeysDash.Toggle(on)
+        return on
+    end
     if on then board = board or buildBoard(); board:Show() elseif board then board:Hide() end
     return on
 end
+function R.HideBoard() if board then board:Hide() end end
 function R.Never()
     R.Toggle(false)
     if ns.KeysHud and ns.db.keysHud then ns.KeysHud.Toggle(false) end
@@ -318,11 +620,12 @@ R._build = function() board = board or buildBoard(); return board end   -- 测�
 function R.ResetPos()
     if ns.db then ns.db.keysBoardPos = nil end
     if board then board:ClearAllPoints(); board:SetPoint("CENTER", 0, -180) end
+    if ns.KeysDash and ns.KeysDash.ResetPos then ns.KeysDash.ResetPos() end
 end
 ns.RegisterWindow({ key = "keysBoard", order = 50, title = function() return ns.L("手法钉板", "Rotation board") end,
-    state = function() return (board and board:IsShown()) and ns.L("显示中", "Shown") or ns.L("已关闭", "Closed") end,
+    state = function() return R.Shown() and ns.L("显示中", "Shown") or ns.L("已关闭", "Closed") end,
     actions = function()
-        local on = board and board:IsShown()
+        local on = R.Shown()
         return {
             { text = on and ns.L("关闭", "Hide") or ns.L("打开", "Show"), fn = function()
                 R.Toggle(not on)
@@ -335,17 +638,23 @@ ns.RegisterWindow({ key = "keysBoard", order = 50, title = function() return ns.
 -- ---------- 事件 ----------
 local ev = CreateFrame("Frame")
 pcall(ev.RegisterUnitEvent, ev, "UNIT_SPELLCAST_SUCCEEDED", "player")
-for _, e in ipairs({ "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "SPELLS_CHANGED", "ACTIONBAR_SLOT_CHANGED", "UPDATE_BINDINGS",
-    "PLAYER_TARGET_CHANGED", "PLAYER_ENTERING_WORLD", "CHARACTER_POINTS_CHANGED", "TRAIT_CONFIG_UPDATED" }) do pcall(ev.RegisterEvent, ev, e) end
+for _, e in ipairs({ "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "PLAYER_DEAD", "SPELLS_CHANGED", "ACTIONBAR_SLOT_CHANGED", "UPDATE_BINDINGS",
+    "PLAYER_TARGET_CHANGED", "PLAYER_ENTERING_WORLD", "CHARACTER_POINTS_CHANGED", "TRAIT_CONFIG_UPDATED", "PLAYER_TALENT_UPDATE" }) do pcall(ev.RegisterEvent, ev, e) end
 ev:SetScript("OnEvent", function(_, e, a1, a2, a3)
     if e == "UNIT_SPELLCAST_SUCCEEDED" then pcall(onCast, a3)
-    elseif e == "PLAYER_REGEN_DISABLED" then S.fight = { n = 0, hit = 0 }; S.streak = 0
+    elseif e == "PLAYER_REGEN_DISABLED" then R.FightStart(); S.streak = 0
     elseif e == "PLAYER_REGEN_ENABLED" then
-        if S.fight.n >= 10 and board and board:IsShown() then
-            ns.Print(string.format(ns.L("上一场跟手法一致 %d%%（%d 下）", "Last fight: %d%% matched the rotation (%d casts)"), math.floor(S.fight.hit / S.fight.n * 100 + 0.5), S.fight.n))
+        local f = S.fight
+        local r = R.FightEnd()
+        -- 12-15 多轴仪表盘开着：复盘小窗代替聊天框这一句（只看自己，不发任何频道）
+        if r and ns.KeysDash and ns.KeysDash.Active() then
+            if ns.KeysDash.OnFightEnd then ns.KeysDash.OnFightEnd(r) end   -- 弹不弹由它按设置定（默认只首领战）
+        elseif f.n >= 10 and board and board:IsShown() then
+            ns.Print(string.format(ns.L("上一场跟手法一致 %d%%（%d 下）", "Last fight: %d%% matched the rotation (%d casts)"), math.floor(f.hit / f.n * 100 + 0.5), f.n))
         end
         S.cp = 0
-    elseif e == "SPELLS_CHANGED" or e == "CHARACTER_POINTS_CHANGED" or e == "TRAIT_CONFIG_UPDATED" then R.ClearCache(); R._live = nil
+    elseif e == "PLAYER_DEAD" then S.seal = nil
+    elseif e == "SPELLS_CHANGED" or e == "CHARACTER_POINTS_CHANGED" or e == "TRAIT_CONFIG_UPDATED" or e == "PLAYER_TALENT_UPDATE" then R.ClearCache(); R._live = nil; if K.MainTreeReset then K.MainTreeReset() end
     elseif e == "ACTIONBAR_SLOT_CHANGED" or e == "UPDATE_BINDINGS" then R._live = nil
     elseif e == "PLAYER_ENTERING_WORLD" then
         if ns.db and ns.db.keysBoard then R.Toggle(true) end

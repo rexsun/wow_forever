@@ -747,8 +747,9 @@ function QM.SavedPct(g, doneAt)
 end
 function QM.DoneText(title, pct, tg, rest)
     local m = function(sec) return math.max(1, math.floor(sec / 60 + 0.5)) end
-    return string.format(ns.ChatL("<Gearinsight插件组队提示>「%s」完成！组队后 %d 分钟做完，按组队前的速度单刷还要约 %d 分钟 —— 用 GI 插件组队节约时间约 %d%%",
-        "<GearInsight Group> \"%s\" done! Finished in %d min as a group; solo at my earlier pace would take ~%d more min - GearInsight grouping saved ~%d%% time"),
+    -- 12-15 用户「自动发言改成默认关，去掉插件名」：句子不带插件名
+    return string.format(ns.ChatL("「%s」完成！组队后 %d 分钟做完，单刷约要 %d 分钟，组队省了约 %d%% 时间",
+        "\"%s\" done! Finished in %d min as a group; solo would take ~%d more min - grouping saved ~%d%% time"),
         title, m(tg), m(rest), pct)
 end
 function QM.CheckGroupDone()
@@ -763,7 +764,7 @@ function QM.CheckGroupDone()
             QM.gq[qid] = nil
             local pct, tg, rest = QM.SavedPct(g, t)
             local inGroup = (GetNumGroupMembers and (GetNumGroupMembers() or 0) > 1)
-            if pct and inGroup and not dbq().welcomeOff then
+            if pct and inGroup and dbq().welcomeOn then   -- 12-15 默认关（新键 welcomeOn：true = 开）
                 local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
                 if send then pcall(send, QM.DoneText(g.title, pct, tg, rest), (IsInRaid and IsInRaid()) and "RAID" or "PARTY") end
             end
@@ -1422,7 +1423,7 @@ function TH.Ended()
             if type(w) == "number" and now() - w < 7200 then tentOwner = fn end
         end
         if tentOwner then
-            if not (cp.DB and cp.DB().thank == false) then tent = false; idle = true end   -- Camp 已经谢过主人：不再弹
+            if cp.DB and cp.DB().thank == true then tent = false; idle = true end   -- Camp 已经谢过主人：不再弹（12-15 离队自动感谢改默认关，true = 开）
         elseif cnt == 1 then tentOwner = only
         else tent = false; idle = TH.Idle(done) or false end
     end
@@ -1765,15 +1766,17 @@ end
 
 -- 12-09 玩家「这哪里关，真没找到」：进队欢迎 + 一起做完任务报「节约时间」原来只有 /gi qm welcome 能关 → 设置 → 组队 加勾选，插在「解散道谢」后面
 --   放信标（登录就加载）不放内核：内核内存满；文件级 do 块只跑一次。存档同 /gi qm welcome（ns.db.qm.welcomeOff：true = 关，nil = 开）
+-- 12-15 用户「自动发言改成默认关，去掉插件名」：换新键 welcomeOn（true = 开，nil = 关）→ 老存档没动过的（welcomeOff = nil）也变成关；
+--   明确关过的（welcomeOff = true）新键还是 nil = 照样关。旧键 welcomeOff 不再读（写的时候顺手清掉）
 do
     local g = ns.SettingsGroup and ns.SettingsGroup("group")
     if g and g.items and not ns._SettingsItems["group.welcome"] then
         local function f(v)   -- 不带参数 = 取值；带 true / false = 设值（get / set 共用一个函数省内存，同内核 MountCommStub.lua）
-            if v == nil then return not dbq().welcomeOff end
-            dbq().welcomeOff = (not v) or nil
+            if v == nil then return dbq().welcomeOn == true end
+            dbq().welcomeOn, dbq().welcomeOff = v or nil, nil
         end
         local it = { type = "check", id = "group.welcome", group = g, get = f, set = f, keys = "节约时间 欢迎 组队提示 完成 welcome",
-            text = L("在队伍频道发进队欢迎和「一起做完任务·节约时间」提示", "Post party welcome and quest-done time-saved notes in party chat") }
+            text = L("在队伍频道自动发进队欢迎和「一起做完任务·节约时间」提示（默认关）", "Auto-post party welcome and quest-done time-saved notes in party chat (off by default)") }
         local at = #g.items + 1
         for i, x in ipairs(g.items) do if x.id == "group.thanks" then at = i + 1 end end
         table.insert(g.items, at, it)

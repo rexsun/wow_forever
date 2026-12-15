@@ -34,6 +34,16 @@ function ns.RegisterSettings(g)
     table.sort(GROUPS, function(a, b) return (a.order or 99) < (b.order or 99) end)
 end
 function ns.SettingsGroup(key) return BYKEY[key] end
+-- 12-14 子插件 / 桩往已登记的组里追加一项（at = 插到第几个，缺省末尾）：同时登记 ITEMS（「前往」跳转 / ns.SettingItem / 功能中心「设置 ›」都按 ITEMS 找）；同 id 已有 = 不重复加，返回 nil
+function ns.AddSettingItem(k, it, at)
+    local g = BYKEY[k]
+    if not (g and it) or (it.id and ITEMS[it.id]) then return end
+    it.group = g
+    it.id = it.id or (k .. "." .. (#g.items + 1))
+    ITEMS[it.id] = it
+    table.insert(g.items, at or #g.items + 1, it)
+    return it
+end
 
 local function avail(t)
     if not t.avail then return true end
@@ -708,9 +718,36 @@ scaleItems[#scaleItems + 1] = { type = "button", id = "ui.alpha", w = 200, dyn =
     click = function() local _, n = ns.SetUIAlpha(); ns.SetUIAlpha(n == 0 and -1 or n < 0 and 20 or (n + 20) % 120) end }
 scaleItems[#scaleItems + 1] = { type = "check", id = "ui.minimap", text = function() return L("显示小地图按钮", "Show minimap button") end,
     get = function() return not (ns.db.minimap and ns.db.minimap.hide) end, set = function(v) ns.SetMinimapShown(v) end }
+-- 12-14 用户「GI 掉落：副本 · 首领 这个在哪里关」：物品鼠标提示的掉落来源行（LootTip.lua addItemLine 读 ns.db.ui.lootTip：false = 关，nil = 开）
+scaleItems[#scaleItems + 1] = { type = "check", id = "ui.lootTip", keys = "掉落 掉落来源 首领 副本 心愿单 鼠标提示 物品提示 loot drop tooltip",
+    text = function() return L("物品鼠标提示里显示掉落来源（「GI 掉落：副本 · 首领」和心愿单标记）", "Show drop source in item tooltips (\"GI Drops: dungeon · boss\" + wishlist mark)") end,
+    get = function() return not (ns.db.ui and ns.db.ui.lootTip == false) end, set = function(v) ns.db.ui = ns.db.ui or {}; ns.db.ui.lootTip = false; if v then ns.db.ui.lootTip = nil end end }
+-- 12-15 用户截图「拍卖行右上角跟攻略插件重叠了，能不能调」：拍卖行上的「冲专业」「团本物资」按钮 Shift+拖动自己摆（ProfStub.lua ns.AHBtn），这里恢复默认 + 找回右键隐藏的「冲专业」
+scaleItems[#scaleItems + 1] = { type = "button", id = "ui.ahBtnReset", w = 230, keys = "拍卖行 按钮位置 小窗 恢复默认 冲专业 专业路线 团本物资 重叠 拖动 auction house button panel position reset",
+    text = function() return L("拍卖行按钮和小窗位置：恢复默认", "AH buttons & panels: reset position") end, click = function() if ns.AHBtn then ns.AHBtn.Reset() end end }
+scaleItems[#scaleItems + 1] = { type = "check", id = "ui.profBtn", keys = "拍卖行 商人 冲专业 按钮 显示 auction house merchant profession button",
+    text = function() return L("拍卖行 / 商人窗口上显示「GearInsight 冲专业」按钮（右键按钮可隐藏）", "Show the \"GearInsight Profs\" button on the AH / merchant (right-click it to hide)") end,
+    get = function() return not (ns.db.prof and ns.db.prof.btn == false) end,
+    set = function(v)
+        ns.db.prof = ns.db.prof or {}; ns.db.prof.btn = false; if v then ns.db.prof.btn = nil end
+        for _, n in ipairs({ "MerchantFrame", "AuctionHouseFrame", "AuctionFrame" }) do local h = rawget(_G, n); if h and rawget(h, "_giProfBtn") and ns.ProfAttachBtn then pcall(ns.ProfAttachBtn, h) end end
+    end }
+scaleItems[#scaleItems + 1] = { type = "note", indent = 28,
+    text = function() return L("按住 Shift 拖动拍卖行上的「冲专业」「团本物资」按钮可以挪位置（账号通用）；默认会自动避开别的插件按钮", "Shift+drag the Profs / Raid supplies buttons on the AH to move them (account-wide); by default they avoid other addons' buttons") end }
 ns.RegisterSettings({ key = "ui", order = 20, data = "general",
     title = function() return L("界面", "Interface") end, short = function() return L("界面", "Interface") end,
     items = scaleItems })
+-- 12-15 用户「门任务道谢也改成默认关」：法师阈限传送（门任务）传到后自动私聊道谢，默认关（存 liminal.thankOn = true 才发；老存档一律按关）。
+--   法师专属子插件按需加载，开关直接读写存档、不用先加载它；只有法师角色才出这一项
+ns.AddSettingItem("ui", { type = "check", id = "ui.liminalThank", keys = "阈限 传送 门 道谢 谢谢 私聊 liminal thank",
+    avail = function() return ns.MyClass ~= nil and ns.MyClass() == "Mage" end,
+    text = function() return L("阈限传送（门任务）传到后自动私聊道谢帮忙的人（默认关）", "Auto-whisper thanks after a Liminal teleport (off by default)") end,
+    get = function() return ns.db ~= nil and type(ns.db.liminal) == "table" and ns.db.liminal.thankOn == true end,
+    set = function(v)
+        if not ns.db then return end
+        ns.db.liminal = type(ns.db.liminal) == "table" and ns.db.liminal or {}
+        ns.db.liminal.thankOn = v and true or nil
+    end })
 
 -- ---------- 设置 → 通用：交易回执（11-15 用户截图别人的插件交易完私聊回执「这个功能也加到插件」，TradeReceipt.lua，HOLD）----------
 local function TRC() return ns.TradeReceipt end
@@ -829,7 +866,7 @@ end
 ns.RegisterSettings({ key = "trade", order = 25, data = "general", avail = function() return ns.TradeReceipt ~= nil end,
     title = function() return L("交易回执", "Trade receipt") end, short = function() return L("交易回执", "Trade receipt") end,
     items = {
-        { type = "check", id = "trade.on", text = function() return L("交易成功后私聊对方交易回执（写明给了什么）", "Whisper a trade receipt to your partner after a trade (what you gave)") end,
+        { type = "check", id = "trade.on", text = function() return L("交易成功后自动私聊对方交易回执（写明给了什么；默认关）", "Auto-whisper a trade receipt to your partner after a trade (what you gave; off by default)") end,
           get = function() return TRC().On() end, set = function(v) TRC().SetOn(v) end },
         { type = "check", id = "trade.got", indent = 18, text = function() return L("回执里也写我收到了什么", "Also list what you received") end,
           get = function() return TRC().GotOn() end, set = function(v) TRC().SetGot(v) end },
@@ -922,6 +959,10 @@ for i = 1, 4 do
         get = function() return ns.BisCorner.Pos() == ns.BisCorner.POS[i] end, set = function() ns.BisCorner.SetPos(ns.BisCorner.POS[i]) end }
 end
 bisItems[#bisItems + 1] = { type = "note", inline = true, avail = function() return ns.BisCorner.SetPos ~= nil end, text = function() return L("角标上 Alt + 点击也能换", "or Alt-click an icon") end }
+-- 12-15 用户截图（EllesmereUI 换皮）格子太挤：「已穿推荐件」的绿勾可关（BisCorner.lua BC.CheckOn，默认开）
+bisItems[#bisItems + 1] = { type = "check", id = "bis.check", avail = function() return ns.BisCorner.SetCheckOn ~= nil and ns.BisCorner.Enabled() end,
+    text = function() return L("已经穿着推荐件的格子也打绿勾", "Green tick on slots already wearing the pick") end,
+    get = function() return ns.BisCorner.CheckOn() end, set = function(v) ns.BisCorner.SetCheckOn(v) end }
 ns.RegisterSettings({ key = "bis", order = 40, page = "gear", avail = function() return ns.BisCorner ~= nil end,
     title = function() return L("装备角标（角色面板装备格上的推荐装备小图标）", "BiS corner icons (character panel)") end, short = function() return L("装备角标", "BiS icons") end,
     items = bisItems })
@@ -930,7 +971,18 @@ ns.RegisterSettings({ key = "ilvl", order = 45, page = "gear", avail = function(
     items = {
         { type = "check", id = "ilvl.on", text = function() return L("显示装等（鼠标提示 / 角色面板每格 + 平均装等 / 背包）", "Show item levels (tooltips, character panel + average, bags)") end,
           get = function() return ns.ItemLevel.Enabled() end, set = function(v) ns.ItemLevel.SetOn(v) end },
+        -- 12-15 用户截图（EllesmereUI 换皮）每格装等画了两遍：角色面板格子上的装等三档（ItemLevel.lua IL.SlotMode）
+        { type = "label", id = "ilvl.slotLabel", w = 90, avail = function() return ns.ItemLevel.SetSlotMode ~= nil and ns.ItemLevel.Enabled() end, text = function() return L("装备格装等：", "Slot item level:") end },
     } })
+do
+    local names = { auto = function() return L("自动（别的界面画了就不画）", "Auto (skip if another UI shows it)") end,
+        on = function() return L("总是显示", "Always") end, off = function() return L("不显示", "Never") end }
+    for _, m in ipairs({ "auto", "on", "off" }) do   -- ⛔ 和 ItemLevel.lua IL.SLOT_MODES 一致（ItemLevel.lua 晚于本文件加载，这里只能懒取 ns.ItemLevel）
+        ns.AddSettingItem("ilvl", { type = "check", radio = true, inline = true, id = "ilvl.slot." .. m, minW = 40, gap = 8,
+            avail = function() return ns.ItemLevel.SetSlotMode ~= nil and ns.ItemLevel.Enabled() end, keys = "装等 装备格 重复 EllesmereUI item level slot",
+            text = names[m], get = function() return ns.ItemLevel.SlotMode() == m end, set = function() ns.ItemLevel.SetSlotMode(m) end })
+    end
+end
 
 -- ---------- 专业（11-14 起左栏独立一级） ----------
 ns.RegisterSettings({ key = "reagent", order = 50, page = "prof", avail = function() return ns.ReagentSrcTip ~= nil end,
@@ -954,10 +1006,10 @@ ns.RegisterSettings({ key = "trainnow", order = 55, page = "talent", avail = fun
           text = function() return L("我放了低等级技能（已经学会更高级）时，在聊天框提醒我", "Tell me in chat when I cast a lower rank than I know") end,
           get = function() return ns.LowRank.On() end, set = function(v) ns.LowRank.SetOn(v) end },
         { type = "check", id = "trainnow.lowrankW", avail = function() return ns.LowRank ~= nil end,
-          text = function() return L("队友放了低等级技能时，私聊提醒对方去训练师学（每人每个技能只提醒一次）", "Whisper teammates who cast outdated ranks (once per spell)") end,
+          text = function() return L("队友放了低等级技能时，自动私聊提醒对方去训练师学（每人每个技能只提醒一次；默认关）", "Auto-whisper teammates who cast outdated ranks (once per spell; off by default)") end,
           get = function() return ns.LowRank.WhisperOn() end, set = function(v) ns.LowRank.SetWhisper(v) end },
         { type = "check", id = "trainnow.lowrankP", avail = function() return ns.LowRank ~= nil end,
-          text = function() return L("队友放了低等级技能时，在小队 / 团队频道点名提醒（队里所有人都看得到）", "Call out outdated ranks in party / raid chat (everyone in the group sees it)") end,
+          text = function() return L("队友放了低等级技能时，自动在小队 / 团队频道点名提醒（队里所有人都看得到；默认关）", "Auto call-out of outdated ranks in party / raid chat (everyone sees it; off by default)") end,
           get = function() return ns.LowRank.PartyOn() end, set = function(v) ns.LowRank.SetParty(v) end },
         { type = "edit", id = "trainnow.lowrankTag", tag = "whisper", avail = function() return ns.LowRank ~= nil and ns.LowRank.Tag ~= nil end,
           text = function() return L("私聊 / 点名的前缀（清空 = 不带）：", "Prefix for whispers / call-outs (empty = none):") end,
@@ -1044,8 +1096,8 @@ ns.RegisterSettings({ key = "camp", order = 60, page = "xp", avail = function() 
         -- 12-09 GI-444 玩家要回「按 Ctrl 才弹」→ 用户：恢复，新存档键 ctrlOnly、默认关（老键 ctrl 不读）；文字写明勾上后不按 Ctrl 不弹
         flag("ctrlOnly", { keys = "Ctrl 帐篷 弹窗", text = function() return L("只在按住 Ctrl 指帐篷时才弹窗（勾上后不按 Ctrl 不会弹）", "Only with Ctrl held over a tent") end }),
         flag("maxLv", { text = function() return L("满级（60 级）也弹（默认满级不弹）", "Also at max level (60)") end }),
-        -- 11-16 GI-282：求组前先看帐篷主人在不在同一张地图（不在拿不到 20% 经验加成就不密）；/gi camp zone on|off 同一个开关
-        { type = "check", id = "camp.zoneCheck", indent = 18, text = function() return L("求组前先看主人在不在同一张地图（不在同图拿不到 20% 经验加成就不密）", "Check the owner is in your zone first (no 20% XP bonus otherwise)") end,
+        -- 11-16 GI-282 → 12-15 GI-455 无限客户端拦 /who：改成进队后提醒主人不在同图；/gi camp zone on|off 同一个开关
+        { type = "check", id = "camp.zoneCheck", indent = 18, text = function() return L("进队后提醒主人不在同一张地图（拿不到 20% 经验加成）", "Warn if the owner is in another zone after joining (no 20% XP bonus)") end,
           get = function() return CP().DB().zoneCheck ~= false end, set = function(v) if v then CP().DB().zoneCheck = nil else CP().DB().zoneCheck = false end end },
         -- 11-10 用户「主动发私聊就行，申请加入功能放到设置，默认关闭」
         flag("reqJoin", { text = function() return L("求组时同时发系统入队申请（对方会弹「申请加入」框）", "Also send a system join request") end }),
@@ -1055,6 +1107,8 @@ ns.RegisterSettings({ key = "camp", order = 60, page = "xp", avail = function() 
         { type = "label", id = "camp.reqLabel", h = 26, text = function() return L("别人申请加入我的队伍时：", "When others ask to join my group:") end },
         flag("reqAcceptSolo", { id = "camp.acceptSolo", text = function() return L("单人（没组队）时自动同意", "Auto-accept when solo") end }),
         flag("reqDecline", { id = "camp.decline", text = function() return L("自动拒绝来蹭露营的（对方密语提到帐篷 / 露营，或用本插件申请的）", "Decline tent requests (they whispered about a tent, or asked via this addon)") end }),
+        -- 12-15 用户「自动发言改成默认关」：离队自动私聊感谢主人，默认关（存 camp.thank = true，同 /gi camp thank on|off）
+        flag("thank", { keys = "感谢 道谢 帐篷 离队", text = function() return L("蹭完帐篷离队时自动私聊感谢主人（默认关）", "Auto-whisper thanks to the tent owner when leaving (off by default)") end }),
         -- 11-09 GI-212「蹭帐篷自己设置密聊内容」：存 camp.msg / camp.thankMsg（和 /gi camp msg、/gi camp thanks 同一份）
         { type = "edit", id = "camp.msg", tag = "whisper", avail = function() return CP().DB ~= nil end, text = function() return L("蹭帐篷求组：", "Tent ask:") end,
           get = function() return CP().DB().msg end, set = function(v) CP().DB().msg = v end },
@@ -1157,7 +1211,7 @@ ns.RegisterSettings({ key = "mage", order = 86, drawer = "mage", jumpOnly = true
         { type = "check", id = "mage.askTrade", text = function() return L("副本里跟法师开交易时，私聊他要", "Whisper the mage when you open a trade (in dungeons)") end },
         { type = "check", id = "mage.askAuto", text = function() return L("进副本 / 队伍满 5 人时自动要（队里有法师、背包不到一组才要）", "Ask automatically on entering a dungeon / full party (only if you're short)") end },
         { type = "check", id = "mage.askParty", text = function() return L("自动要改发队伍频道（默认私聊法师）", "Ask in party chat instead of whispering") end },
-        { type = "check", id = "mage.thank", text = function() return L("法师给了水 / 面包、交易完成后自动私聊道谢", "Whisper thanks after a mage trades you food / water") end },
+        { type = "check", id = "mage.thank", text = function() return L("法师给了水 / 面包、交易完成后自动私聊道谢（默认关）", "Whisper thanks after a mage trades you food / water (off by default)") end },
         { type = "check", id = "mage.fieldAsk", text = function() return L("野外 / 主城碰到法师、背包水不够时弹框问要不要密他（点了才发）", "Pop a prompt when a mage is nearby and you're low on water (only sends if you click)") end },
         { type = "head", id = "mage.headGive", text = function() return L("是法师：帮你发", "Mage: hand it out") end },
         { type = "check", id = "mage.reply", text = function() return L("队友要水时自动回一句", "Auto-reply when a party member asks") end },
@@ -1194,8 +1248,8 @@ local guildItems = {
       get = function() return GCL().PartyOn() end, set = function(v) GCL().SetPartyOn(v) end },
     { type = "head", id = "guild.headShout", avail = function() return ns.LevelShare ~= nil or ns.LevelMute ~= nil end, text = function() return L("升级播报（发到公会频道，6 级起）", "Level-up shout (guild chat, from level 6)") end },
 }
-for i, m in ipairs({ { "off", function() return L("关", "Off") end }, { "ask", function() return L("逢5级发，其他弹框问", "Every 5 auto, ask others") end },
-    { "five", function() return L("每 5 级", "Every 5 levels") end }, { "milestone", function() return L("只在 10·20·30·40·50·60 级", "Milestones only") end } }) do
+for i, m in ipairs({ { "off", function() return L("关", "Off") end }, { "ask", function() return L("每级弹框问（点了才发，默认）", "Ask each level (default)") end },
+    { "five", function() return L("每 5 级自动发", "Auto every 5 levels") end }, { "milestone", function() return L("10·20·…·60 级自动发", "Auto at milestones") end } }) do
     local key = m[1]
     guildItems[#guildItems + 1] = { type = "check", radio = true, inline = i > 1, id = "guild.shout." .. key, avail = function() return ns.LevelShare ~= nil end,
         text = m[2],
@@ -1291,6 +1345,10 @@ ns.RegisterSettings({ key = "group", order = 95, drawer = "group", mods = true,
         whisperItem("qm", function() return L("邀请一起做任务：", "Quest invite:") end, "group.wQm"),
         whisperItem("thanks", function() return L("退队感谢队友：", "Thanks on leave:") end, "group.wThanks"),
         whisperItem("lfg", function() return L("申请活动后私信：", "After applying:") end, "group.wLfg"),
-        { type = "note", tag = "whisper", indent = 28, text = function() return L("留空 = 用插件默认话术；可用 {任务} {职业} {活动} {等级} {人数}；改完按回车保存",
-              "Leave empty for the default; placeholders {任务} {职业} {活动} {等级} {人数}; press Enter to save") end },
+        { type = "note", tag = "whisper", indent = 28, text = function() return L("留空 = 用插件默认话术；可用 {任务} {职业} {活动} {等级} {人数}，申请私信还能用 {职责} {专精}；改完按回车保存",
+              "Leave empty for the default; placeholders {任务} {职业} {活动} {等级} {人数} (apply also {职责} {专精}); press Enter to save") end },
+        -- 12-14 群友东方云逸「密别人的时候不会说自己是什么，总有人回来问我是什么专精」：副本组队「申请」私聊带 专精职业 + 职责，默认开（关存 dchat.noRoleSpec）
+        { type = "check", id = "group.roleSpec", avail = function() return ns.DungeonChat ~= nil end,
+          text = function() return L("密语里带上我的职责和专精（副本组队点「申请」时，例：60级 防护战士（坦克）求组）", "Include my role & spec when applying (e.g. Lv60 Protection Warrior (Tank) LFG)") end,
+          get = function() return not ns.DungeonChat.DB().noRoleSpec end, set = function(v) ns.DungeonChat.DB().noRoleSpec = (not v) or nil end },
     } })

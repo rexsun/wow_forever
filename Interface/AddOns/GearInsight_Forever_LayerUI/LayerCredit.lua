@@ -111,9 +111,12 @@ function LC.IsGuildmate(who)
 end
 
 -- 扣 1：先扣当天赠送的，再扣攒下的
+-- 12-15 GI-471「开自动拉人在线时间够了不加次数」：在线计时只往「攒下的」里加、攒满 MAX 就停，可扣的时候总先扣当天赠送的 →
+--   攒下的一直是满的，在线多久都不再 +1（卡片上的数一直往下掉）。开着自动帮别人且攒满了：先扣攒下的（10 分钟后在线计时补回来），赠送的留着
 function LC.Spend()
     if LC.Unlimited() then return false end
     local c = LC.State()
+    if c.b >= LC.MAX and LC.AhOn() then c.b = c.b - 1; return "b" end
     if c.u < LC.FREE then c.u = c.u + 1; return "u" end   -- 11-23 返回扣的是哪种（赠送 u / 攒下的 b），回弹时原样退
     if c.b > 0 then c.b = c.b - 1; return "b" end
     return false
@@ -285,6 +288,81 @@ if H0 then
         return a, b
     end
 end
+-- ---------- 12-15 GI-471「自动拉人总是失败不知道为什么」：我发出的换层邀请失败了，系统消息翻成本地一句（原因 + 怎么办）----------
+--   原来只说「已自动邀请」，之后系统只回一句「X已经加入了别的队伍」/「X拒绝了你的组队邀请」/「找不到玩家」，看不出是怎么回事。
+--   · 已在别的队伍：多个帮手同时自动拉，别人先一步（或他本来就在队里）—— 不是你的问题，也不扣额度
+--   · 拒绝 / 没点：12-08 起换层邀请默认要对方自己点「接受」，他没看到 / 已被别人拉走
+--   · 找不到名字：《无限》名字是「名 姓」，换写法（带 / 不带服务器）自动再邀一次；还不行 = 对方下线了
+--   · 不是队长：你在别人的队里，邀请不了（自动拉只在单人没组队时拉）
+--   只认我 2 分钟内为换层发出的邀请（LH.HelpInvite 包一层记下全名），别的邀请的系统消息不管；同一个人 30 秒只说一次
+LC.inv = {}
+LH._f471 = LH._f471 or LH.HelpInvite
+LH.HelpInvite = function(n)
+    local p = LH.popups and LH.popups[n]
+    local full = p and (p.full or p.from)
+    local ok = LH._f471(n)
+    if ok and type(full) == "string" then LC.inv[LY.Short(full)] = { full = full, t = now() } end
+    return ok
+end
+local function pat(f)
+    return type(f) == "string" and f:find("%s", 1, true) and ("^" .. f:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0"):gsub("%%%%%d?%%?%$?s", "(.-)") .. "$") or nil
+end
+-- 返回 kind, 名字：busy 已在别的队伍 / decl 拒绝 / nf 找不到 / lead 不是队长；不认识 = nil
+function LC.SysKind(msg)
+    if type(msg) ~= "string" or (ns.Secret and ns.Secret(msg)) then return nil end
+    for _, x in ipairs({ { "ERR_ALREADY_IN_GROUP_S", "busy", "^(.-)已经加入了别的队伍" }, { "ERR_DECLINE_GROUP_S", "decl", "^(.-)拒绝了你的组队邀请" },
+        { "ERR_BAD_PLAYER_NAME_S", "nf", "未找到名为(.-)的" }, { "ERR_CHAT_PLAYER_NOT_FOUND_S", "nf" } }) do
+        local p = pat(_G[x[1]])
+        local who = p and msg:match(p) or x[3] and msg:match(x[3])
+        if who then who = who:gsub("“", ""):gsub("”", ""):gsub("\"", "") end   -- ⛔ 全角引号按整串去，别塞进 [] 字符集
+        if who and who ~= "" then return x[2], who end
+    end
+    local nl = _G.ERR_NOT_LEADER
+    if (type(nl) == "string" and msg == nl) or msg == "你不是队长。" or msg == "You are not the party leader." then return "lead" end
+    return nil
+end
+function LC.InvFail(msg)
+    if not next(LC.inv) then return nil end
+    local k, who = LC.SysKind(msg)
+    if not k then return nil end
+    local t, x, key = now(), nil, nil
+    for nm, v in pairs(LC.inv) do
+        if t - v.t > 120 then LC.inv[nm] = nil
+        elseif k == "lead" or LH.SameName(nm, LY.Short(who)) then x, key = v, nm end
+    end
+    if not x then return nil end
+    if k == "nf" and not x.alt then
+        -- 换写法再邀一次：带服务器 ↔ 去掉服务器（同 _Raid 的 RaidAutoInv.lua）
+        local f = x.full
+        local r = GetNormalizedRealmName and select(2, pcall(GetNormalizedRealmName))
+        local alt = f:find("-", 1, true) and LY.Short(f) or (type(r) == "string" and r ~= "" and (f .. "-" .. r)) or nil
+        x.alt = true
+        if alt and alt ~= f and LY.Invite(alt) then x.full = alt; LY.Log("找不到 " .. tostring(f) .. "，换写法再邀 " .. alt); return "retry" end
+    end
+    LC.inv[key] = nil
+    if t - (LC.said or -1e9) < 30 and LC.saidK == k .. key then return k end
+    LC.said, LC.saidK = t, k .. key
+    local nm = ns.EnSafe and ns.EnSafe(key) or key
+    local s
+    if k == "busy" then
+        s = L("换层拉人：%s 已经进了别人的队（几个帮手同时拉，别人快了一步，或他本来就在队里）。不是你的问题，不扣额度，不用管",
+            "Layer invite: %s is already in another group (another helper was faster) - nothing to do")
+    elseif k == "decl" then
+        s = L("换层拉人：%s 没接受邀请（换层邀请默认要对方自己点「接受」，他可能没看到，或已被别人拉走）。不扣额度",
+            "Layer invite: %s didn't accept (they must click Accept; may have missed it or moved already)")
+    elseif k == "nf" then
+        s = L("换层拉人：找不到 %s（对方可能下线了，或名字写法对不上）。这次没拉成，不扣额度",
+            "Layer invite: %s not found (offline or name mismatch) - not pulled")
+    else
+        s = L("换层拉人：你在别人的队里、不是队长，邀请不了 %s。自动拉只在你单人没组队时拉：先退队，或请队长拉",
+            "Layer invite: you're not the group leader, can't invite %s - leave the group first")
+    end
+    ns.Print(string.format(s, nm))
+    LY.Log("邀请失败 " .. k .. " " .. tostring(key))
+    return k
+end
+LY.OnEvent("CHAT_MSG_SYSTEM", function(msg) pcall(LC.InvFail, msg) end)
+
 -- 位面页卡片 / 鼠标提示：「近 7 天帮过 N 次 · 求助优先级：高」
 function LC.PrioText()
     local tr = LC.MyTier()
@@ -410,7 +488,18 @@ function LC.Tip()
 end
 -- 11-24 用户「打开自动帮助，每10分钟加一次，最多次数总数不变」：计时在主插件 LayerHop.lua（存档 cr.s 累计秒数），这里只写规则 / 进度
 LC.AH_SEC = 600
-function LC.AhOn() local d = LY.DB(); return d.on and d.helper and d.autoHelp == true end
+-- 12-15 GI-471：「这次登录全自动」（LH.autoAll）也算开着（同小球 O.AutoOn、主插件 LayerHop.lua 的在线计时）
+function LC.AhOn() local d = LY.DB(); return d.on and d.helper and (d.autoHelp == true or LH.autoAll) and true or false end
+-- 12-15 GI-471 在线满 10 分钟 +1（主插件 LayerHop.lua 计时调）：每次登录第一次 +1、攒满时聊天框各说一句（别的时候不刷屏）
+function LC.OnAh(b)
+    b = tonumber(b) or 0
+    if b >= LC.MAX then
+        ns.Print(string.format(L("自动帮别人：在线计时额度攒满 %d 次（公会外换层先用攒下的，用掉一次 10 分钟后补回）", "Auto-help: online credits full (%d) - spent first, refilled 10 min later"), LC.MAX))
+    elseif not LC.ahSaid then
+        ns.Print(string.format(L("自动帮别人：在线满 10 分钟，公会外换层额度 +1（攒下 %d / %d，之后每 10 分钟 +1）", "Auto-help: 10 min online, +1 credit (%d/%d banked, +1 every 10 min)"), b, LC.MAX))
+    end
+    LC.ahSaid = true
+end
 -- 开着时：「再过 N 分钟 +1」/「攒满了」；关着 = nil
 function LC.AhLeft()
     if not LC.AhOn() then return nil end
@@ -427,6 +516,7 @@ function LC.AhTip(tt)
     tt:AddLine(L("我没组队时，别人求换层直接邀请（不弹框）", "When solo, invite layer requests without a popup"), 1, 1, 1, true)
     tt:AddLine(L("队伍 / 战斗 / 副本里不拉", "Not while grouped, in combat or in instances"), 1, 1, 1, true)
     tt:AddLine(L("帮拉成一次另外 +1", "+1 more per successful pull"), 1, 1, 1, true)
+    tt:AddLine(L("攒满后用额度先扣攒下的，10 分钟后在线补回（每天送的留着）", "When full, banked credits are spent first and refill in 10 min"), 1, 1, 1, true)   -- 12-15 GI-471
 end
 -- 插一行到「我想换一层」和「XX 的位面」标题之间：标题和公会卡片整体下移 BOX_H（PageLayer.lua 每次刷新从 p.cardsY 往下排）
 function LC.Mount(p)

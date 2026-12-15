@@ -1,0 +1,19 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Send gear to leader
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 发给队长
+## Notes: GearInsight Forever: one click whispers your average item level, spec/role and equipped item links to the group leader (character panel / group apply rows). Loaded by the Group beacon when needed
+## Notes-zhCN: GearInsight 无限版「发给队长」：一键把平均装等、职责专精和身上装备链接密给队长求组（角色面板 / 副本组队申请旁）；组队信标用到时才加载
+## Author: GearInsight
+## Version: 1.14.13
+## Dependencies: GearInsight_Forever
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\INV_Chest_Plate06
+
+# 12-15 用户「装等旁边一个按钮，一键发给队长求组，带上装备，目的是提高进组率，特别是团本」（玩家「这个插件为何看不了装等」）
+#   只在玩家点按钮时发；只发游戏原生数据（平均装等数字 / 职责 + 专精 / GetInventoryItemLink 原样）；不带插件名；对外文字 ns.ChatL
+#   触发钩子是组队信标 _Group 的 GearApplyHook.lua：打开角色面板 / 副本组队画申请行时才 LoadAddOn（登录 0 增量）；开关登记在钩子里（默认开）
+#   整个子插件 HOLD（_hold.txt）：发版脚本整个文件夹不进包（gi_forever_pack.WHOLE_HOLD_OK）；游戏里实测过、用户说「发版」才解除
+#   12-15 用户「发版」→ 1.14.11 解除 HOLD（_hold.txt 已清空；DD 包并进主文件夹 DD_FOLD）
+#   ⛔ 这里的文件都晚于主插件加载：文件头一律 ns = _G.GearInsightForever or ns
+
+GearApply.lua

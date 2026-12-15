@@ -278,10 +278,11 @@ end
 
 -- 11-28 用户截图「满级问装等」：组队副本建议上限 60（或最低等级拉到 60）= 满级本 → 喊话尾巴「M我带职责装等」、自动反问问装等、「报均级」变「报装等」
 -- DC.MaxLv 定义在 _GroupUI DungeonChat.lua（11-28 挪回，_GroupRec 没加载时也要问装等）
--- 平均装等（纯函数）：get(槽位) → 装等, 是不是双手；1-18 号槽去掉衬衣(4)（战袍 19 不在里面），双手武器副手空着按两格算，总数按 17 格平均（空槽算 0）
+-- 平均装等（纯函数）：get(槽位) → 装等, 是不是双手；1-17 号槽去掉衬衣(4)（战袍 19 不在里面），双手武器副手空着按两格算，总数按 16 格平均（空槽算 0）
+-- 12-15 和内核 ItemLevel.lua 的 IL.Average 对齐官方口径：远程 / 圣物格(18) 不进平均（实测官方 640/16 = 40.00，旧 /17 写成 37.6）
 function DC.CalcIlvl(get)
     local sum, two = 0, false
-    for s = 1, 18 do
+    for s = 1, 17 do
         if s ~= 4 then
             local il, t2 = get(s)
             il = tonumber(il) or 0
@@ -290,12 +291,19 @@ function DC.CalcIlvl(get)
             sum = sum + math.max(0, il)
         end
     end
-    return math.floor(sum / 17 + 0.5)
+    return math.floor(sum / 16 + 0.5)
 end
+-- 12-15「报装等」和角色面板顶上 / 发给队长同一个数：先调内核 IL.Average（官方 GetAverageItemLevel 第二返回值优先，兜底 16 格）
 function DC.MyIlvl()
+    local IL = ns.ItemLevel
+    if IL and IL.Average then
+        local ok, v = pcall(IL.Average)
+        v = ok and tonumber(v)
+        if v and v > 0 then return math.floor(v + 0.5) end
+    end
     if GetAverageItemLevel then
         local ok, a, e = pcall(GetAverageItemLevel)
-        local v = ok and tonumber(e or a)
+        local v = ok and tonumber(e)
         if v and v > 0 then return math.floor(v + 0.5) end
     end
     if not (GetInventoryItemLink and ns.ItemInfo) then return nil end
@@ -390,7 +398,8 @@ function DC.AskText(p, g)
     if kind == "no" and ban and not lfgRow then return string.format(CL("抱歉老哥，这次不要%s，下次一起~", "Sorry, no %s this time - next time!"), why or ""), kind end
     if kind == "no" and not lfgRow then return string.format(CL("抱歉老哥，%s已满，下次一起~", "Sorry, %s full - next time!"), why or ""), kind end
     local max = DC.MaxLv()
-    local noLv = not (max and DC.IlvlOf(p) or (not max and DC.LevelOf(p)))
+    local dd = DC.RecDungeon()
+    local noLv = not (dd and dd.raid) and not (max and DC.IlvlOf(p) or (not max and DC.LevelOf(p)))   -- 12-14 团本只问职责，不问等级 / 装等
     local noRole = #(DC.RolesOf(p)) == 0 or (fit and #fit > 1 and not next(p.roles or {})) or false
     local it = {}
     if not p.cls and g.classOn then it[#it + 1] = CL("职业", "class") end

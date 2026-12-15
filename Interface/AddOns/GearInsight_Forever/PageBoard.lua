@@ -509,6 +509,22 @@ local function classSpec()
         local ok, i = pcall(GetSpecialization)
         if ok and i then local ok2, _, name = pcall(GetSpecializationInfo, i); if ok2 and type(name) == "string" then spec, bare = name, name end end
     end
+    -- 12-15：《无限》天赋走 C_Traits，经典 GetTalentTabInfo 点数全 0 → 先按配点码（同天赋页）算每系点数和系名
+    if not spec and ns.CurrentTalentCode and ns.ParseTalentCode then
+        local okc, code = pcall(ns.CurrentTalentCode)
+        local plan = okc and type(code) == "string" and ns.ParseTalentCode(code)
+        local trees = type(plan) == "table" and (plan.total or 0) > 0 and ns.TalentTrees and ns.TalentTrees(plan.cls)
+        if trees then
+            local best, bp, pts = nil, 0, {}
+            for ti, row in ipairs(plan.pts) do
+                local t = 0
+                for _, v in ipairs(row) do t = t + v end
+                pts[ti] = t
+                if t > bp and trees[ti] then best, bp = ns.L(trees[ti].c, trees[ti].n), t end
+            end
+            if best then bare = best; spec = best .. " (" .. table.concat(pts, "/") .. ")" end
+        end
+    end
     if not spec and GetTalentTabInfo then
         local best, bp, pts = nil, -1, {}
         for i = 1, 3 do

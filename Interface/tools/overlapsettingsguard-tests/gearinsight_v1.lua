@@ -6,7 +6,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     { id = "gi.groupautoload", values = { qm = { thanks = false }, ui = { groupLazy = true } }, owner = "YUI" },
     { id = "gi.questshare", values = { qm = { share = false } }, owner = "YUI" },
     { id = "gi.magewater", values = { ["dchat.mw"] = { fieldAsk = false, thank = false } }, owner = "YUI" },
-    { id = "gi.lowrank", values = { ui = { lowRank = false, lowRankW = false, lowRankP = false } }, owner = "YUI" },
+    -- 1.14.13 moved the whisper and party call-out to lowRankW2/lowRankP2 (true = on, nil = off).
+    { id = "gi.lowrank", values = { ui = { lowRank = false, lowRankW2 = false, lowRankP2 = false } }, owner = "YUI" },
     { id = "gi.buffask", values = { buffAsk = { auto = false, field = false, dmode = "off", ss = false } }, owner = "YUI" },
     { id = "gi.pallyfloat", values = { pally = { float = false } }, owner = "YUI" },
     { id = "gi.cityplates", values = { cityPlates = { on = false } }, owner = "EllesmereUINameplates" },
@@ -43,7 +44,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     }
     -- 1.2.x: LowRank lives in the main addon; BuffAsk in the load-on-demand Group module.
     local function uiSwitch(field) return function(v) gi.db.ui = gi.db.ui or {}; if v then gi.db.ui[field] = nil else gi.db.ui[field] = false end end end
-    gi.LowRank = { SetOn = uiSwitch("lowRank"), SetWhisper = uiSwitch("lowRankW"), SetParty = uiSwitch("lowRankP") }
+    local function optIn(field) return function(v) gi.db.ui = gi.db.ui or {}; gi.db.ui[field] = v and true or nil end end
+    gi.LowRank = { SetOn = uiSwitch("lowRank"), SetWhisper = optIn("lowRankW2"), SetParty = optIn("lowRankP2") }
     gi.BuffAsk = {
       SetOpt = function(k, v) gi.db.buffAsk = gi.db.buffAsk or {}; if v then gi.db.buffAsk[k] = nil else gi.db.buffAsk[k] = false end end,
       SyncEvents = function() gi.calls.sync = (gi.calls.sync or 0) + 1 end,
@@ -135,7 +137,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     gi.LowRank.SetParty(true)
     w.RunTimers()
     eq(db.ui.lowRank, false, "low-rank checker toggle is reverted")
-    eq(db.ui.lowRankP, false, "low-rank party call-out toggle is reverted")
+    eq(db.ui.lowRankP2, false, "low-rank party call-out toggle is reverted")
     local syncs = gi.calls.sync or 0
     gi.BuffAsk.SetOpt("auto", true)
     w.RunTimers()
@@ -203,7 +205,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     local _, shareChecks = quests:gsub("if not dbq%(%).share", "")
     eq(shareChecks, 2, "broadcasts and replies both check qm.share")
     local parts = ReadFile(root .. "../GearInsight_Forever_Group/GroupParts.lua")
-    ok(parts:find("return not (o and o.fieldAsk == false) or not (o and o.thank == false)", 1, true),
+    ok(parts:find("return not (o and o.fieldAsk == false) or (o ~= nil and o.thank == true)", 1, true),
       "Mage water auto-loads unless both switches are off")
     local water = ReadFile(root .. "../GearInsight_Forever_GroupMage/MageWater.lua")
     ok(water:find('if not MW.Opt("thank") or MW.IsMage() then return end', 1, true), "thank-you whisper switch")
@@ -214,8 +216,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     local lowRank = ReadFile(root .. "LowRank.lua")
     for _, needle in ipairs({ "function LR.On() return not (ns.db and ns.db.ui and ns.db.ui.lowRank == false) end",
       "if not LR.On() or not groupUnit(unit) or not UnitGUID then return nil end",
-      "function LR.WhisperOn() return not (ns.db and ns.db.ui and ns.db.ui.lowRankW == false) end",
-      "function LR.PartyOn() return not (ns.db and ns.db.ui and ns.db.ui.lowRankP == false) end" }) do
+      "function LR.WhisperOn() return ns.db ~= nil and ns.db.ui ~= nil and ns.db.ui.lowRankW2 == true end",
+      "function LR.PartyOn() return ns.db ~= nil and ns.db.ui ~= nil and ns.db.ui.lowRankP2 == true end" }) do
       ok(lowRank:find(needle, 1, true), "LowRank.lua: " .. needle)
     end
     local buffAsk = ReadFile(root .. "../GearInsight_Forever_Group/BuffAsk.lua")

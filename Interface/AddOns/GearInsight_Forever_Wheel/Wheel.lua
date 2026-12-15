@@ -14,13 +14,29 @@
 -- ② 扇区内容：扫背包，GetItemInfoInstant 的 classID / subClassID 判类 + 内置补充表（SUP，治疗石 / 符文 / 法力宝石 / 抗性药水 / 合剂 / 药剂 / 磨刀石…）；
 --   每类同种只放效果最好的一种（同 cat + kind 取物品等级最高的）；内圈最多 10 格，超出的进外圈（最多 14 格），再多的不显示
 --   顺序：置顶的 → 专精推荐（ns.SupplyRecOrder 接口，团本物资分支提供；没有就跳过）→ 类别默认顺序 → 效果好的在前
--- ③ 存档 ns.db.wheel：on（总开关，默认关；钩子 WheelHook.lua 读写）· pos（"mouse" / "center"）· mode（"hold" 松键使用 / "click" 点击使用）
+-- ③ 存档 ns.db.wheel：on（总开关，12-15 起默认开、v = 2 迁移标记，见 WheelHook.lua ns.WheelMigrate；钩子 WheelHook.lua 读写）· pos（"mouse" / "center"）· mode（"hold" 松键使用 / "click" 点击使用）
 --   · size（"s" / "m" / "l"）· cats[类别] = false 隐藏这一类 · hide[物品] = true · pin = { 物品号… }（置顶顺序）
+-- ④ 12-14 用户（按键方式一直没弄出来）「屏幕上直接展示吧」→ 新增「常驻显示」模式 mode = "dock"，并设为默认（没设过 mode 的老用户也走它）：
+--   · 转盘一直在屏幕上（横排（默认）/ 竖排 / 一圈，o.layout = "row" / "col" / "ring"），点哪格用哪格（扇区按钮本来就是 SecureActionButton，战斗中可点）
+--   · 安全：战斗外 Show / 摆位置 / 写属性；进战后保持显示，插件代码战斗中不 Show / Hide / SetPoint / SetAttribute（扇区 post snippet 见 gi-dock 不收起）
+--   · 挪位置：拖中间圆心（横 / 竖排 = 头上的小把手）或 Shift + 拖任意一格；位置按角色存 o.dockPos[名字-服务器] = { x, y }（相对屏幕中心）；
+--     o.dockLock 锁定；o.alpha 透明度；o.dockHide 藏起来（快捷键 = 显示 / 隐藏，走 SNIP_KEY 受限环境，战斗中也能切）
+--   · 右键一格 = 置顶 / 取消置顶；Shift + 右键 = 隐藏这一种（战斗中改 = 脱战生效）；右键圆心 = 打开设置
+--   · 包里没消耗品：留一个淡淡的空圆心 +「包里没有消耗品」（还能拖、能看到它在），不整个藏掉
+-- ⑤ 12-14 用户「鼠标不移动上来，不展开，收缩到一个小点」→ 常驻模式默认收成小点（o.fold ~= false）：
+--   · 小点 DOT（GIFvWheelDot，SecureHandlerEnterLeaveTemplate）：鼠标进来 → 受限 _onenter（SNIP_DOT）Show 转盘 + ring:RegisterAutoHide(0.4)
+--     → 鼠标离开整个转盘的矩形 0.4 秒后由暴雪的安全自动隐藏收起（战斗中也行；格子是 RING 的子框体 = 真的藏起来、点不到，不是透明度 0）
+--   · 收起时转盘锚在小点上（一圈 = 圆心对小点；横 / 竖排 = 拖动把手对小点）；拖小点 / 拖圆心 = 挪位置，位置存的是小点（按角色）
+--   · 快捷键 = 显示 / 隐藏小点；小点颜色 = BUFF 汇总（红 = 必备没吃齐，旁边写「缺 N」；绿 = 吃齐；灰 = 没数据）——见 WheelBuff.lua
 -- ⛔ 不照搬任何现有转盘插件（名字 / 外观 / 代码）：这里的 snippet / 布局都是自己写的
 -- ⛔ 这里的文件都晚于主插件加载：文件头一律 ns = _G.GearInsightForever or ns；不给暴雪全局表重新赋值
 local _, ns = ...; ns = _G.GearInsightForever or ns
 local W = {}
 ns.Wheel = W
+-- 12-15 玩家反馈「设置里显示未勾选，转盘照样出现，重载后还在」：网易DD 单文件夹包把本子插件并进主插件（gi_forever_pack.DD_FOLD）= 登录就跑这里，
+--   原来下面的登录 / 背包事件不看总开关直接 Rebuild → 常驻转盘冒出来，勾选框（读 wheel.on）却是未勾选；点开再关只是当场藏，重载又出来。
+--   → 一开始就是「关」：只有 W.Enable() 能打开（总开关 wheel.on = true 时登录事件 / 设置里勾选才调），显示只认总开关这一个键
+W.off = true
 local L = function(cn, en) return ns.L and ns.L(cn, en) or cn end
 W.L = L
 
@@ -87,7 +103,25 @@ local function opt()
     return ns.db.wheel
 end
 W.Opt = opt
-function W.On() local o = ns.db and ns.db.wheel; return o ~= nil and o.on == true end
+function W.On()   -- 12-15 默认开：先跑一次性迁移（组队信标 WheelHook.lua 里的 ns.WheelMigrate；没有信标 = 照旧只认 on = true）
+    if ns.WheelMigrate then ns.WheelMigrate() end
+    local o = ns.db and ns.db.wheel; return o ~= nil and o.on == true
+end
+-- 使用方式：没设过 / 认不得 = "dock"（常驻显示，12-14 起默认）
+function W.Mode() local m = opt().mode; if m == "hold" or m == "click" then return m end return "dock" end
+function W.Layout() local l = opt().layout; if l == "ring" or l == "col" then return l end return "row" end   -- 12-14 用户拍板：常驻默认横排（一圈只对按键弹出式有意义）
+-- 常驻时平时收成小点（12-14 默认开；o.fold = false = 一直展开）
+function W.Fold() return W.Mode() == "dock" and opt().fold ~= false end
+W.FOLD_DELAY = 0.4   -- 鼠标离开转盘多久收回小点（秒）
+W.DOT = { s = 18, m = 22, l = 26 }
+W.DEF_X, W.DEF_Y = 360, -80   -- 常驻默认位置：屏幕中心往右 360、往下 80（人物右下方，不压动作条）
+local function me() return (UnitName and UnitName("player") or "?") .. "-" .. (GetRealmName and GetRealmName() or "?") end
+function W.DockPos()
+    local p = opt().dockPos
+    p = type(p) == "table" and p[me()]
+    if type(p) == "table" and tonumber(p[1]) and tonumber(p[2]) then return tonumber(p[1]), tonumber(p[2]) end
+    return W.DEF_X, W.DEF_Y, true
+end
 
 local function instant(id)
     local fn = api("C_Item", "GetItemInfoInstant")
@@ -145,6 +179,19 @@ function W.RecOrder()
     return t
 end
 
+-- 12-15 用户截图（竖排转盘里有晨露酒等）「不带BUFF的，都不要放这里了」→ 转盘默认只放用了会给持续 BUFF 的消耗品：
+--   判据 = WheelBuffData 物品 → 光环 / 临时附魔对照表能对上（W.BuffKind，WheelBuff.lua）：药剂 / 合剂 / BUFF 食物 / 卷轴 / 武器油磨刀石 / 朗姆酒火酒等
+--   12-15 用户拍板：抗性（防护）药水算带 BUFF（WheelBuffData 收了它们的吸收光环），默认放
+--   不带 BUFF 的：治疗石 / 治疗药水 / 法力药水（含法力宝石）/ 绷带 / 自由行动等其他药水（对照表里没有的抗性药水也归这里）→ 设置「转盘也放药水 / 治疗石 / 绷带等即用品」（o.instant = true，默认关）勾上才放
+--   普通食物 / 水（只回血回蓝，如晨露酒）：勾上也不放（原来「食物 / 饮料」类整类上转盘是为了脱战吃喝方便；用户拍板这里只放带 BUFF 的）
+--   WheelBuff.lua 没加载（W.BuffKind 不在）= 照旧全放，免得转盘空掉
+W.INSTANT = { hs = true, heal = true, mana = true, bandage = true, resist = true, other = true }
+function W.InstantOn() return opt().instant == true end
+function W.NoBuff(id, cat)
+    if not W.BuffKind or W.BuffKind(id) then return nil end
+    if W.InstantOn() and W.INSTANT[cat] then return nil end
+    return true
+end
 -- 扫背包：→ 转盘要放的（排好序，每类同种一种），全部候选（管理物品窗口用）
 local NEED_INFO = {}
 W.needInfo = NEED_INFO
@@ -167,9 +214,9 @@ function W.Scan()
                     if not name then NEED_INFO[id] = true end
                     local c = { id = id, cat = cat, kind = kind, name = name, icon = (instant(id)), count = W.Count(id),
                         rank = (tonumber(ilvl) or 0) * 1000 + (tonumber(minLvl) or 0), pin = pin[id], rec = rec[id],
-                        ord = W.ORD[cat] or 99, hidden = hide[id] and true or nil, off = cats[cat] == false or nil }
+                        ord = W.ORD[cat] or 99, hidden = hide[id] and true or nil, off = cats[cat] == false or nil, nobuff = W.NoBuff(id, cat) }
                     all[#all + 1] = c
-                    if not c.hidden and not c.off then
+                    if not c.hidden and not c.off and not c.nobuff then
                         local k = cat .. "/" .. kind
                         local b = best[k]
                         -- 置顶的物品一定上（不和同种比）；其余同种取效果最好的（物品等级高的，同级取物品号大的）
@@ -202,6 +249,15 @@ end
 -- KEY 的 OnClick 前置（self = KEY，owner = RING；down = 按下 / 松开）。只用 Get/SetAttribute、GetFrameRef、GetMousePosition、IsShown / Show / Hide、ClearAllPoints / SetPoint
 W.SNIP_KEY = [=[
 local ring = owner
+if self:GetAttribute("gi-mode") == "dock" then
+  if down then
+    local dot = ring:GetFrameRef("dot")
+    if ring:GetAttribute("gi-fold") and dot then
+      if dot:IsShown() then dot:Hide(); ring:Hide() else dot:Show() end
+    elseif ring:IsShown() then ring:Hide() else ring:Show() end
+  end
+  return false
+end
 if down then
   if ring:IsShown() then
     if self:GetAttribute("gi-mode") == "click" or ring:GetAttribute("gi-sticky") then
@@ -257,9 +313,18 @@ self:SetAttribute("macrotext", ring:GetAttribute("gi-m" .. pick))
 ring:SetAttribute("gi-last", pick)
 ring:SetAttribute("gi-seq", (ring:GetAttribute("gi-seq") or 0) + 1)
 ]=]
--- 扇区按钮：点了照常用（放行），之后收起转盘
+-- 扇区按钮：点了照常用（放行），之后收起转盘（常驻模式 gi-dock = 不收）
 W.SNIP_BTN_PRE = [=[return nil, "used"]=]
-W.SNIP_BTN_POST = [=[owner:SetAttribute("gi-sticky", nil); owner:Hide()]=]
+W.SNIP_BTN_POST = [=[if owner:GetAttribute("gi-dock") then return end
+owner:SetAttribute("gi-sticky", nil); owner:Hide()]=]
+-- 小点（self = DOT）的 _onenter：展开转盘，交给暴雪的安全自动隐藏（鼠标离开转盘矩形 gi-delay 秒后 Hide；每次展开都重新登记，计时从头算）
+W.SNIP_DOT = [=[
+local ring = self:GetFrameRef("ring")
+if ring and ring:GetAttribute("gi-fold") then
+  ring:Show()
+  ring:RegisterAutoHide(ring:GetAttribute("gi-delay") or 0.4)
+end
+]=]
 -- 探针（/giwheel probe，战斗外 Execute）：受限环境里能不能读鼠标位置
 W.SNIP_PROBE = [=[
 local scr = self:GetFrameRef("screen")
@@ -304,6 +369,7 @@ function W.Frames()
     scr:EnableMouse(false)
     local ring = CreateFrame("Frame", "GIFvWheelRing", UIParent, "SecureHandlerBaseTemplate")
     ring:SetFrameStrata("DIALOG")
+    ring:SetClampedToScreen(true)
     ring:SetSize(200, 200)
     ring:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
     ring:EnableMouse(false)
@@ -336,12 +402,80 @@ function W.Frames()
     W.wrapped = wrap(ring, key, W.SNIP_KEY) and true or false
     key:HookScript("OnClick", function(_, _, down) if not down then W.AfterKeyUp() end end)
 
+    -- 常驻模式的拖动把手（非安全按钮，挂在转盘上：一圈 = 中间圆心，横 / 竖排 = 头上一小块）；拖 = 挪位置，右键 = 打开设置
+    local grip = CreateFrame("Button", nil, ring)
+    grip:SetSize(40, 40)
+    grip:SetPoint("CENTER")
+    grip:EnableMouse(true)
+    grip:RegisterForDrag("LeftButton")
+    grip:RegisterForClicks("RightButtonUp")
+    grip.tex = tex(grip, "ARTWORK")
+    grip.tex:SetAllPoints()
+    grip.tex:SetColorTexture(1, 0.82, 0, 0.25)
+    grip:SetScript("OnDragStart", function() W.StartMove() end)
+    grip:SetScript("OnDragStop", function() W.StopMove() end)
+    grip:SetScript("OnClick", function() if ns.JumpToSetting then pcall(ns.JumpToSetting, "wheel.on") end end)
+    grip:SetScript("OnEnter", function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(L("快速吃药转盘", "Consumable wheel"))
+        GameTooltip:AddLine(opt().dockLock and L("位置已锁定（设置里可解锁）", "Position locked (unlock in settings)") or L("拖动 = 挪位置（Shift + 拖任意一格也行）", "Drag to move (or Shift-drag any slot)"), 1, 1, 1)
+        GameTooltip:AddLine(L("右键 = 打开设置 · 左键一格 = 使用 · 右键一格 = 置顶", "Right-click: settings · click a slot to use · right-click a slot to pin"), 0.6, 0.6, 0.6)
+        if W.SumTip then W.SumTip() end
+        GameTooltip:Show()
+    end)
+    grip:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    grip:Hide()
+    W.grip = grip
+
+    -- 12-14 小点（常驻 + 收起时）：鼠标进来 = 受限 _onenter 展开转盘（战斗中也行）；拖 = 挪位置；右键 = 设置；⛔ 不 SetScript OnEnter / OnLeave（模板自己的）
+    local dot = CreateFrame("Frame", "GIFvWheelDot", UIParent, "SecureHandlerEnterLeaveTemplate")
+    dot:SetSize(W.DOT.m, W.DOT.m)
+    dot:SetFrameStrata("MEDIUM")
+    dot:SetClampedToScreen(true)
+    dot:SetPoint("CENTER", UIParent, "CENTER", W.DEF_X, W.DEF_Y)
+    dot:EnableMouse(true)
+    dot:RegisterForDrag("LeftButton")
+    dot:Hide()
+    if dot.SetFrameRef then dot:SetFrameRef("ring", ring) elseif SecureHandlerSetFrameRef then SecureHandlerSetFrameRef(dot, "ring", ring) end
+    if ring.SetFrameRef then ring:SetFrameRef("dot", dot) elseif SecureHandlerSetFrameRef then SecureHandlerSetFrameRef(ring, "dot", dot) end
+    dot:SetAttribute("_onenter", W.SNIP_DOT)
+    ring:SetAttribute("gi-delay", W.FOLD_DELAY)
+    dot.edge = tex(dot, "BACKGROUND", "Interface\\CHARACTERFRAME\\TempPortraitAlphaMask")
+    dot.edge:SetPoint("CENTER")
+    dot.edge:SetVertexColor(0, 0, 0, 0.8)
+    dot.bg = tex(dot, "ARTWORK", "Interface\\CHARACTERFRAME\\TempPortraitAlphaMask")
+    dot.bg:SetPoint("CENTER")
+    dot.bg:SetVertexColor(1, 0.82, 0, 0.9)
+    dot.txt = dot:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    dot.txt:SetPoint("LEFT", dot, "RIGHT", 3, 0)
+    dot:SetScript("OnDragStart", function() W.StartMove() end)
+    dot:SetScript("OnDragStop", function() W.StopMove() end)
+    dot:SetScript("OnMouseUp", function(_, button) if button == "RightButton" and ns.JumpToSetting then pcall(ns.JumpToSetting, "wheel.on") end end)
+    W.dot = dot
+
     W.btn, W.slot = {}, {}   -- 扇区按钮按需建（Rebuild 用到第几格才建第几格，战斗外）
-    ring:HookScript("OnShow", function() W.shownAt = GetTime and GetTime() or 0; W.Counts(); W.Cooldowns() end)
+    -- 常驻模式：快捷键（SNIP_KEY 受限环境）切显示 / 隐藏 → 这里只记进存档（纯 Lua 表，战斗中也能写；父框 UIParent 被 Alt+Z 藏起来时 IsShown 还是 true，不算）
+    --   收成小点时记的是小点的显示 / 隐藏（转盘自己展开 / 收起是常态，不算）
+    ring:HookScript("OnHide", function() if W.Mode() == "dock" and not W.Fold() and not W.off and not W.quiet and not ring:IsShown() then opt().dockHide = true end end)
+    ring:HookScript("OnShow", function() if W.Mode() == "dock" and not W.Fold() and not W.off and not W.quiet then opt().dockHide = nil end end)
+    dot:HookScript("OnHide", function() if W.Fold() and not W.off and not W.quiet and not dot:IsShown() then opt().dockHide = true end end)
+    dot:HookScript("OnShow", function() if W.Fold() and not W.off and not W.quiet then opt().dockHide = nil end; if W.Buffs then W.Buffs() end end)
+    -- 收回小点时：清掉指着的格子 / 我们的鼠标提示（非安全，只动字）
+    ring:HookScript("OnHide", function() W.hover = nil; if W.tipOn and GameTooltip then W.tipOn = nil; GameTooltip:Hide() end end)
+    ring:HookScript("OnShow", function() W.shownAt = GetTime and GetTime() or 0; W.Counts(); W.Cooldowns(); if W.Buffs then W.Buffs() end end)
     ring:HookScript("OnUpdate", function(_, el) W.Tick(el) end)
     return true
 end
 
+local function shift() return IsShiftKeyDown and IsShiftKeyDown() and true or false end
+local BTN_HOOKS = {
+    OnEnter = function(b) W.hover = b.i; W.SlotTip(b, b.i) end,
+    OnLeave = function(b) if W.hover == b.i then W.hover = nil end; if W.tipOn and GameTooltip then W.tipOn = nil; GameTooltip:Hide() end end,
+    OnDragStart = function() if shift() then W.StartMove() end end,
+    OnDragStop = function() W.StopMove() end,
+    OnMouseUp = function(b, button) if button == "RightButton" then W.SlotClick(b.i, shift()) end end,
+}
 -- 第 i 格扇区按钮（⛔ 只在战斗外建：Rebuild 里调）
 function W.Btn(i)
     local b = W.btn[i]
@@ -353,6 +487,7 @@ function W.Btn(i)
     b.glow:SetBlendMode("ADD")
     b.glow:SetPoint("CENTER")
     b.glow:SetAlpha(0)
+    -- 12-14 BUFF 状态的边框 / 剩余时间 / 红角标：WheelBuff.lua 用到才建（W.BuffRegions，非安全贴图 / 字，战斗中也能建能改）
     b.icon = tex(b, "ARTWORK")
     b.icon:SetAllPoints()
     b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
@@ -361,8 +496,10 @@ function W.Btn(i)
     b.count = b:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
     b.count:SetPoint("BOTTOMRIGHT", -2, 3)
     b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
-    b:HookScript("OnEnter", function() W.hover = i end)
-    b:HookScript("OnLeave", function() if W.hover == i then W.hover = nil end end)
+    b.i = i
+    -- 常驻模式：Shift + 拖 = 挪整个转盘；右键 = 置顶 / Shift + 右键 = 隐藏（非安全钩子，只改存档；战斗中 = 脱战生效）；钩子 24 格共用一套函数
+    b:RegisterForDrag("LeftButton")
+    for ev, fn in pairs(BTN_HOOKS) do b:HookScript(ev, fn) end
     wrap(W.ring, b, W.SNIP_BTN_PRE, W.SNIP_BTN_POST)
     W.btn[i] = b
     return b
@@ -375,35 +512,62 @@ local function useAttrs(c)
 end
 W.UseAttrs = useAttrs
 function W.Rebuild()
+    if W.off then return false end   -- 12-15 总开关关着（或还没 Enable）：一个框体都不建、不显示
     if not W.Frames() then return false end
     if combat() then W.dirty = true; W.Hint(); return false end
     local o = opt()
+    local mode, lay = W.Mode(), W.Layout()
+    local dock = mode == "dock"
     local list = W.Scan()
     W.list = list
     local size = W.SIZES[o.size or "m"] or W.SIZES.m
     local n = #list
-    local n1 = math.min(n, W.MAX1)
-    local n2 = math.min(n - n1, W.MAX2)
+    -- 常驻一圈：一圈最多 16 格（不分内外圈更好点）；弹出式照旧内圈 10
+    local max1 = dock and 16 or W.MAX1
+    local n1 = math.min(n, max1)
+    local n2 = math.min(n - n1, W.MAX1 + W.MAX2 - max1)
     local r1 = math.max(size * 1.6, (size + 8) / (2 * math.sin(math.pi / math.max(n1, 3))))
     local r2 = r1 + size + 12
     if n2 > 0 then r2 = math.max(r2, (size + 8) / (2 * math.sin(math.pi / math.max(n2, 3)))) end
     local outer = n2 > 0 and r2 or r1
     local half = math.floor(outer + size / 2 + 8)
+    local line = dock and lay ~= "ring"
+    local GRIP, STEP = 14, size + 4
+    if dock and n == 0 then half = math.floor(size * 0.9) end
     local g = { n1 = n1, n2 = n2, r1 = r1, r2 = r2, dead = (r1 * 0.4) ^ 2, split = ((r1 + r2) / 2) ^ 2, vx = {}, vy = {}, half = half }
     W.geo = g
-    local ring, key = W.ring, W.key
-    ring:SetSize(half * 2, half * 2)
+    local ring, key, grip = W.ring, W.key, W.grip
+    if line and n > 0 then
+        local len = GRIP + 6 + n * STEP
+        if lay == "row" then ring:SetSize(len, size + 8) else ring:SetSize(size + 8, len) end
+    else
+        ring:SetSize(half * 2, half * 2)
+    end
     ring.bg:SetSize(half * 2, half * 2)
-    ring.name:SetText(n == 0 and L("包里没有可用的消耗品", "No consumables in your bags") or "")
+    ring.bg:SetVertexColor(0, 0, 0, dock and 0.22 or 0.45)
+    ring.bg:SetShown(not line or n == 0)
+    ring.hub:SetShown(not line or n == 0)
+    ring.name:ClearAllPoints()
+    ring.sub:ClearAllPoints()
+    if line and n > 0 then
+        ring.name:SetPoint("BOTTOM", ring, "TOP", 0, 16)
+        ring.sub:SetPoint("BOTTOM", ring, "TOP", 0, 3)
+    else
+        ring.name:SetPoint("CENTER", 0, 6)
+        ring.sub:SetPoint("TOP", ring.name, "BOTTOM", 0, -2)
+    end
+    ring.name:SetText(n == 0 and (dock and L("包里没有消耗品", "No consumables") or L("包里没有可用的消耗品", "No consumables in your bags")) or "")
     ring.sub:SetText("")
     ring:SetAttribute("gi-n1", n1)
     ring:SetAttribute("gi-n2", n2)
     ring:SetAttribute("gi-dead", g.dead)
     ring:SetAttribute("gi-split", g.split)
     ring:SetAttribute("gi-half", half)
+    ring:SetAttribute("gi-dock", dock and 1 or nil)
+    ring:SetFrameStrata(dock and "MEDIUM" or "DIALOG")   -- 常驻别压在背包 / 地图等窗口上面；弹出式照旧最上层
     W.ScreenSize()
     key:SetAttribute("gi-pos", o.pos == "center" and "center" or "mouse")
-    key:SetAttribute("gi-mode", o.mode == "click" and "click" or "hold")
+    key:SetAttribute("gi-mode", mode)
     for i = 1, math.max(n, #W.btn) do
         local c, b = list[i], W.btn[i]
         if c then
@@ -415,7 +579,9 @@ function W.Rebuild()
             g.vx[i], g.vy[i] = vx, vy
             b:SetSize(size, size)
             b:ClearAllPoints()
-            b:SetPoint("CENTER", ring, "CENTER", math.cos(a) * r, math.sin(a) * r)
+            if line and lay == "row" then b:SetPoint("CENTER", ring, "LEFT", GRIP + 6 + (i - 1) * STEP + STEP / 2, 0)
+            elseif line then b:SetPoint("CENTER", ring, "TOP", 0, -(GRIP + 6 + (i - 1) * STEP + STEP / 2))
+            else b:SetPoint("CENTER", ring, "CENTER", math.cos(a) * r, math.sin(a) * r) end
             b.glow:SetSize(size * 1.9, size * 1.9)
             local t, item, mt = useAttrs(c)
             b:SetAttribute("type", t)
@@ -437,11 +603,140 @@ function W.Rebuild()
             ring:SetAttribute("gi-m" .. i, nil)
         end
     end
+    -- 拖动把手：一圈 = 中间圆心（内圈半径的一半）；横排 = 左头；竖排 = 顶头；弹出式不要
+    grip:ClearAllPoints()
+    if line and n > 0 then
+        if lay == "row" then grip:SetSize(GRIP, size); grip:SetPoint("LEFT", ring, "LEFT", 2, 0)
+        else grip:SetSize(size, GRIP); grip:SetPoint("TOP", ring, "TOP", 0, -2) end
+        grip.tex:SetAlpha(1)
+    else
+        local d = math.floor(n == 0 and size * 1.2 or math.max(36, math.min(r1 * 0.9, r1 * 2 - size - 6)))
+        grip:SetSize(d, d)
+        grip:SetPoint("CENTER", ring, "CENTER", 0, 0)
+        grip.tex:SetAlpha(0)   -- 一圈的圆心本身就有底色（ring.hub），把手透明
+    end
+    grip:SetShown(dock)
+    local hub = dock and math.max(40, grip:GetWidth() or 40) or 70
+    ring.hub:SetSize(hub, hub)
     W.dirty = nil
+    W.quiet = true
+    -- 收成小点：转盘锚在小点上（一圈 = 圆心对小点；横排 / 竖排 = 拖动把手对小点）
+    local fold, dot = dock and W.Fold(), W.dot
+    W.foldAt = (line and n > 0) and (lay == "row" and { "LEFT", -(2 + GRIP / 2), 0 } or { "TOP", 0, 2 + GRIP / 2 }) or { "CENTER", 0, 0 }
+    ring:SetAttribute("gi-fold", fold and 1 or nil)
+    local ds = W.DOT[o.size or "m"] or W.DOT.m
+    dot:SetSize(ds, ds)
+    dot.edge:SetSize(ds + 4, ds + 4)
+    dot.bg:SetSize(ds, ds)
+    if fold and dot.GetFrameLevel and ring.SetFrameLevel then pcall(function() ring:SetFrameLevel(dot:GetFrameLevel() + 3) end) end   -- 展开时转盘（圆心把手）盖在小点上面
+    W.AutoHide(fold)
+    if dock then
+        W.Place()
+        local a = tonumber(o.alpha) or 1
+        ring:SetAlpha(a * (n == 0 and 0.5 or 1))
+        dot:SetAlpha(a)
+        if fold then
+            if o.dockHide then dot:Hide(); ring:Hide()
+            else
+                dot:Show()
+                -- 正指着转盘（背包变化重建）就留着，交给自动隐藏；否则收回小点
+                local over = MouseIsOver and ring:IsShown() and select(2, pcall(MouseIsOver, ring))
+                if over ~= true then ring:Hide() end
+            end
+        else
+            dot:Hide()
+            if o.dockHide then ring:Hide() else ring:Show() end
+        end
+    else
+        dot:Hide()
+        ring:SetAlpha(1)
+        if W.wasDock then ring:Hide() end
+    end
+    W.quiet = nil
+    W.wasDock = dock
     W.Counts()
     W.Cooldowns()
     W.Hint()
+    if W.Buffs then W.Buffs() end
     return true
+end
+-- 安全自动隐藏（⛔ 只在战斗外调；战斗中展开靠小点的受限 _onenter 自己登记）：收成小点 = 登记（离开 0.4 秒收起），否则注销（免得一直展开的被收掉）
+function W.AutoHide(on)
+    local ring = W.ring
+    if not ring or combat() then return end
+    if on then
+        if RegisterAutoHide then pcall(RegisterAutoHide, ring, W.FOLD_DELAY) end
+    elseif W.autoHideOn and UnregisterAutoHide then
+        pcall(UnregisterAutoHide, ring)
+    end
+    W.autoHideOn = on and true or nil
+end
+-- 常驻位置（⛔ 只在战斗外）：存的是相对屏幕中心的偏移，按角色
+--   收成小点时：小点摆在存的位置，转盘锚在小点上；一直展开时：转盘中心摆在存的位置（小点藏着，也跟过去）
+function W.Place()
+    local ring, dot = W.ring, W.dot
+    if not ring or combat() then return end
+    local x, y = W.DockPos()
+    if dot then
+        dot:ClearAllPoints()
+        dot:SetPoint("CENTER", UIParent, "CENTER", x, y)
+    end
+    ring:ClearAllPoints()
+    if dot and W.Fold() then
+        local a = W.foldAt or { "CENTER", 0, 0 }
+        ring:SetPoint(a[1], dot, "CENTER", a[2], a[3])
+    else
+        ring:SetPoint("CENTER", UIParent, "CENTER", x, y)
+    end
+end
+-- 挪的是哪个：收成小点 = 小点（转盘锚在它上面跟着走）；一直展开 = 转盘
+local function mover() if W.Fold() and W.dot then return W.dot end return W.ring end
+function W.StartMove()
+    local ring = W.ring
+    if not ring or combat() or W.Mode() ~= "dock" or opt().dockLock then return end
+    local f = mover()
+    f:SetMovable(true)
+    f:StartMoving()
+    W.moving = f
+end
+function W.StopMove()
+    local ring = W.ring
+    if not (W.moving and ring) then return end
+    local f = W.moving == true and ring or W.moving
+    W.moving = nil
+    f:StopMovingOrSizing()
+    pcall(f.SetUserPlaced, f, false)   -- 位置我们自己存（按角色），别让游戏的 layout-cache 也记一份
+    local cx, cy = f:GetCenter()
+    local px, py = UIParent:GetCenter()
+    if cx and px then
+        local o = opt()
+        o.dockPos = type(o.dockPos) == "table" and o.dockPos or {}
+        o.dockPos[me()] = { math.floor(cx - px + 0.5), math.floor(cy - py + 0.5) }
+    end
+    W.Place()
+end
+function W.ResetPos()
+    local o = opt()
+    if type(o.dockPos) == "table" then o.dockPos[me()] = nil; if not next(o.dockPos) then o.dockPos = nil end end
+    W.Place()
+end
+-- 右键一格：置顶 / 取消置顶；Shift + 右键：隐藏这一种（只改存档，W.Set 战斗中自己等脱战）
+function W.SlotClick(i, shift)
+    local c = W.slot and W.slot[i]
+    if not c or W.Mode() ~= "dock" then return end
+    if shift then if W.ToggleHide then W.ToggleHide(c.id) end
+    elseif W.TogglePin then W.TogglePin(c.id) end
+end
+-- 常驻模式鼠标指上去：物品提示 + 操作说明（非安全）
+function W.SlotTip(b, i)
+    local c = W.slot and W.slot[i]
+    if not (c and GameTooltip) or W.Mode() ~= "dock" then return end
+    GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
+    if GameTooltip.SetItemByID then GameTooltip:SetItemByID(c.id) else GameTooltip:SetText(c.name or ("#" .. c.id)) end
+    if W.BuffTip then W.BuffTip(c) end
+    GameTooltip:AddLine(L("左键使用 · 右键置顶 / 取消 · Shift + 右键隐藏 · Shift + 拖挪位置", "Click: use · Right: pin/unpin · Shift-right: hide · Shift-drag: move"), 0.6, 0.8, 1)
+    GameTooltip:Show()
+    W.tipOn = true
 end
 function W.ScreenSize()
     if not W.ring or combat() then return end
@@ -493,7 +788,7 @@ function W.Tick(el)
     local ring = W.ring
     if not (ring and W.btn) then return end
     local pick
-    if (opt().mode == "click") or ring:GetAttribute("gi-sticky") then
+    if W.Mode() ~= "hold" or ring:GetAttribute("gi-sticky") then
         pick = W.hover
     else
         local x, y = GetCursorPosition()
@@ -510,8 +805,9 @@ function W.Tick(el)
         ring.name:SetText(name)
         ring.sub:SetText(W.CatName(c.cat) .. "  x" .. (c.count or 0))
     elseif W.list and #W.list > 0 then
-        ring.name:SetText(opt().mode == "click" and L("点一格使用", "Click one to use") or L("移向一格，松开使用", "Point at one, release to use"))
-        ring.sub:SetText(L("中间松开 = 取消", "Release in the middle to cancel"))
+        local m = W.Mode()
+        ring.name:SetText(m == "dock" and (W.SumText and W.SumText() or "") or m == "click" and L("点一格使用", "Click one to use") or L("移向一格，松开使用", "Point at one, release to use"))
+        ring.sub:SetText(m == "dock" and "" or L("中间松开 = 取消", "Release in the middle to cancel"))
     end
 end
 
@@ -545,8 +841,24 @@ end
 
 -- ---------- 开关 ----------
 function W.Enable()
+    if not W.On() then return end   -- 12-15 显示只认总开关 wheel.on（勾选框读的同一个键）
     W.off = nil
     if combat() then W.pendInit = true; if ns.Print then ns.Print(L("吃药转盘：脱战后生效", "Consumable wheel: active after combat")) end; return end
+    W.Rebuild()
+    local o = opt()
+    if W.Mode() == "dock" and not o.dockTold then   -- 常驻模式第一次出来：聊天框说一句在哪、怎么用（只说一次）
+        o.dockTold = true
+        if ns.Print then ns.Print(W.Fold() and L("吃药转盘已常驻在屏幕上（人物右下方的小圆点）：鼠标移上去展开 · 左键一格 = 使用（战斗中可点）· 拖小点 = 挪位置 · 右键小点 = 设置；小点红 = 必备 BUFF 没吃齐",
+            "Consumable wheel is docked as a small dot (lower right of your character): hover to expand · click a slot to use (works in combat) · drag the dot to move · right-click for settings; red dot = missing a must-have buff")
+            or L("吃药转盘已常驻在屏幕上（人物右下方）：左键一格 = 使用（战斗中可点）· 拖把手（横排左头 / 一圈圆心）= 挪位置 · 右键把手 = 设置（排列 / 锁定 / 透明度 / 隐藏）",
+            "Consumable wheel is now on screen (lower right of your character): click a slot to use (works in combat) · drag the handle (left end / ring center) to move · right-click it for settings")) end
+    end
+end
+-- 常驻模式：显示 / 隐藏（设置项 · /giwheel；⛔ 战斗中只记下，脱战生效——快捷键走受限 snippet，战斗中也能切）
+function W.SetDockShown(v)
+    if W.off then return end   -- 12-15 总开关关着：/giwheel、子项都不许把转盘拉出来（DD 包里斜杠命令一直在）
+    opt().dockHide = (not v) or nil
+    if combat() then W.dirty = true; W.Hint(); return end
     W.Rebuild()
 end
 -- 关掉：收起转盘 + 解除快捷键（不留一个按了没反应的键）；下次登录不再加载
@@ -554,7 +866,9 @@ function W.Disable()
     W.off = true
     if combat() then W.pendOff = true; return end
     W.pendOff = nil
+    W.AutoHide(false)
     if W.ring then W.ring:Hide() end
+    if W.dot then W.dot:Hide() end
     local keys = W.BindKeys and W.BindKeys() or {}
     if #keys > 0 and W.Bind then
         W.Bind(nil)
@@ -566,9 +880,20 @@ end
 local ev = CreateFrame("Frame")
 W.ev = ev
 for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "BAG_UPDATE_DELAYED", "BAG_UPDATE_COOLDOWN", "PLAYER_REGEN_ENABLED",
-    "GET_ITEM_INFO_RECEIVED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED" }) do
+    "GET_ITEM_INFO_RECEIVED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "PLAYER_SPECIALIZATION_CHANGED", "CHARACTER_POINTS_CHANGED" }) do
     pcall(ev.RegisterEvent, ev, e)
 end
+-- 12-14 BUFF 显示：只听自己的光环 / 装备变化（武器油磨刀石），标脏；下面 OnUpdate 节流重画（剩余时间每秒走一次）
+if ev.RegisterUnitEvent then pcall(ev.RegisterUnitEvent, ev, "UNIT_AURA", "player"); pcall(ev.RegisterUnitEvent, ev, "UNIT_INVENTORY_CHANGED", "player")
+else pcall(ev.RegisterEvent, ev, "UNIT_AURA"); pcall(ev.RegisterEvent, ev, "UNIT_INVENTORY_CHANGED") end
+ev:SetScript("OnUpdate", function(_, el)
+    W.bacc = (W.bacc or 0) + (el or 0)
+    if W.bacc < (W.buffDirty and 0.2 or 1) then return end
+    W.bacc = 0
+    if W.off or not W.Buffs then return end
+    local r, d = W.ring, W.dot
+    if (r and r:IsShown()) or (d and d:IsShown()) then W.buffDirty = nil; local ok, err = pcall(W.Buffs); if not ok then W.lastErr = err end end
+end)
 local function later()
     if W.queued then return end
     W.queued = true
@@ -578,9 +903,14 @@ end
 W.Later = later
 ev:SetScript("OnEvent", function(_, e, a1)
     local ok, err = pcall(function()
-        if W.off and e ~= "PLAYER_REGEN_ENABLED" then return end
-        if e == "BAG_UPDATE_COOLDOWN" then W.Cooldowns()
+        -- 12-15 登录 / 进世界：总开关开着才打开（DD 包并进主插件时这里登录就会跑；常规包由组队信标按开关 LoadAddOn）
+        if W.off and (e == "PLAYER_LOGIN" or e == "PLAYER_ENTERING_WORLD") then if W.On() then W.Enable() end; return end
+        if W.off and not (e == "PLAYER_REGEN_ENABLED" and W.pendOff) then return end
+        if e == "UNIT_AURA" or e == "UNIT_INVENTORY_CHANGED" then if a1 == nil or a1 == "player" then W.buffDirty = true end
+        elseif e == "PLAYER_SPECIALIZATION_CHANGED" or e == "CHARACTER_POINTS_CHANGED" then W.mustKey = nil; W.buffDirty = true
+        elseif e == "BAG_UPDATE_COOLDOWN" then W.Cooldowns()
         elseif e == "BAG_UPDATE_DELAYED" then
+            W.buffDirty = true
             if combat() then
                 W.Counts()
                 if not W.dirty and W.Stale() then W.dirty = true; W.Hint() end
@@ -599,4 +929,4 @@ ev:SetScript("OnEvent", function(_, e, a1)
 end)
 
 -- 已经登录了（组队信标登录时拉起 / 设置里打开时 LoadAddOn）：当场建好（战斗中 = 脱战再建）
-if ns.db and IsLoggedIn and IsLoggedIn() then local ok, err = pcall(W.Enable); if not ok then W.lastErr = err end end
+if ns.db and IsLoggedIn and IsLoggedIn() and W.On() then local ok, err = pcall(W.Enable); if not ok then W.lastErr = err end end

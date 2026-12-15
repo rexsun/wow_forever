@@ -1,0 +1,40 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Raids
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 团本
+## Notes: GearInsight Forever Raids tab: raid scan (buffs / flasks / food / roster), gold-run ledger (export for the website), advanced combat log check. Loads when you open the tab or enter a raid
+## Notes-zhCN: GearInsight 无限版「团本」页签：团队扫描（BUFF / 合剂 / 食物 / 名单）· 金团账本（导出串到网站上传）· 高级战斗日志检查；点开页签 / 进团本才加载
+## Author: GearInsight
+## Version: 1.14.13
+## Dependencies: GearInsight_Forever
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\INV_Misc_Head_Dragon_01
+
+# 12-09 用户「Gearinsight增加团本页签，里面整和团队扫描功能，金团表格上传记录功能，上传的时候进网站勾选说明，知晓并同意，
+#   数据供公会自查询和统计数据，不用于任何商业目的，还有战斗日志分析功能，暂时只有检查是否打开高级战斗日志，如果是团本弹出，可以永久关闭」：
+#   内核桩 GearInsight_Forever/RaidStub.lua（页签占位 + 设置总开关 + 进团本检查）第一次点「团本」/ 进团本副本且高级战斗日志没开 / 有 12 小时内导入的名单时才 LoadAddOn；
+#   不在 MERGED / LAZY / MANIFEST_KEYS；整个文件夹 HOLD 时发版不出（gi_forever_pack.WHOLE_HOLD_OK）；网易DD 包并进主文件夹（DD_FOLD，排 _Gate 前）
+#   ⛔ 这里的文件都晚于主插件加载：文件头一律 ns = _G.GearInsightForever or ns
+RaidCore.lua
+RaidScanData.lua
+RaidScan.lua
+RaidScanRoster.lua
+RaidAutoInv.lua
+RaidGroups.lua
+GoldRun.lua
+CombatLog.lua
+CombatLogIndex.lua
+CombatLogList.lua
+BossWarn.lua
+FungalMark.lua
+DeathLog.lua
+RaidAssign.lua
+RaidScanUI.lua
+GoldRunUI.lua
+GoldRunBGN.lua
+DeathLogUI.lua
+RaidAssignUI.lua
+RaidCmdStub.lua
+RaidPage.lua
+# 12-15 开团 · 8 队模板视图（1.14.11 解除 HOLD）：排在 RaidPage.lua 后面 —— 自己初始化 / 登记设置，不改 RaidCore.lua 的 R.Init
+RaidBuild.lua
+RaidBuildUI.lua

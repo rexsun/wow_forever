@@ -13,6 +13,9 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf)
     { id = "euife.ingamenav", key = "InGameNavigation", api = "_InGameNavigation" },
     -- 10.0.9: Quest Item Sparkles holds the same loot-effect CVar YUI already owns.
     { id = "euife.lootsparkles", key = "LootSparkles", api = "_LootSparkles" },
+    -- 10.1.4: Restock buys at every merchant like YUI's autoRestock; Sync Action Bars rewrites YUI's bars.
+    { id = "euife.restock", key = "Restock", api = "_Restock" },
+    { id = "euife.syncactionbars", key = "SyncActionBars", api = "_SyncActionBars" },
   }
 
   local function Field(f) return f.field or "enabled" end
@@ -71,6 +74,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf)
     eq(ids["euife.skinningskill"].when[2], "GearInsight_Forever")
     eq(ids["euife.ingamenav"].when[2], "WaypointUI")
     eq(ids["euife.lootsparkles"].when[2], "YUI")
+    eq(ids["euife.restock"].when[2], "YUI")
+    eq(ids["euife.syncactionbars"].when[2], "YUI")
     eq(#w.ns.ValidatePolicy(w.ns.policy, w.ns.adapters), 0, "policy validates")
   end)
 
@@ -163,6 +168,32 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf)
     ok(fe:find("EllesmereUI._LootSparkles = {", 1, true), "Forever Essentials publishes the feature API")
     ok(ReadFile(addons .. "EllesmereUIForeverEssentials/EllesmereUIForeverEssentials_Camelot.toc")
       :find("EllesmereUIForeverEssentials_LootSparkles.lua", 1, true), "the Forever TOC loads it")
+  end)
+
+  -- 10.1.4: both are off by default and buy or place actions without a click once switched on.
+  test("Forever Essentials Restock and Sync Action Bars act on YUI-owned merchants and bars", function()
+    local function ReadFile(path)
+      local file = assert(io.open(path, "rb"))
+      local text = file:read("*a")
+      file:close()
+      return text
+    end
+    local addons = ADDON_ROOT .. "../"
+    local yui = ReadFile(addons .. "YUI/Components/TradeEnhancement/MerchantRestock.lua")
+    ok(yui:find("if self.options.getConfig().autoRestock ~= true then return \"disabled\" end", 1, true), "YUI restocks at merchants")
+    local rs = ReadFile(addons .. "EllesmereUIForeverEssentials/EllesmereUIForeverEssentials_Restock.lua")
+    ok(rs:find("local DEFAULTS = { enabled = false, maxSpend = 20 }", 1, true), "Restock is off by default")
+    ok(rs:find('local F = module.Feature("restock", DEFAULTS)', 1, true), "Restock uses the feature kit")
+    ok(rs:find("BuyMerchantItem(q.index, q.n)", 1, true), "Restock buys without a click")
+    ok(rs:find("EllesmereUI._Restock = {", 1, true), "Restock publishes the feature API")
+    local sab = ReadFile(addons .. "EllesmereUIForeverEssentials/EllesmereUIForeverEssentials_SyncActionBars.lua")
+    ok(sab:find('local F = module.Feature("syncActionBars", { enabled = false })', 1, true), "Sync Action Bars is off by default")
+    ok(sab:find("PlaceAction(slot)", 1, true), "Sync Action Bars places actions")
+    ok(sab:find('events:RegisterEvent("ACTIVE_TALENT_GROUP_CHANGED")', 1, true), "on every talent-group switch")
+    ok(sab:find("EllesmereUI._SyncActionBars = {", 1, true), "Sync Action Bars publishes the feature API")
+    local toc = ReadFile(addons .. "EllesmereUIForeverEssentials/EllesmereUIForeverEssentials_Camelot.toc")
+    ok(toc:find("EllesmereUIForeverEssentials_Restock.lua", 1, true), "the Forever TOC loads Restock")
+    ok(toc:find("EllesmereUIForeverEssentials_SyncActionBars.lua", 1, true), "the Forever TOC loads Sync Action Bars")
   end)
 
   test("Forever Essentials Skinning is switched off without touching Gathering Skill", function()

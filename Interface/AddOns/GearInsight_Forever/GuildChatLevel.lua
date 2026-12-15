@@ -237,7 +237,7 @@ end)
 if IsLoggedIn and IsLoggedIn() then pcall(ev:GetScript("OnEvent"), ev, "PLAYER_ENTERING_WORLD") end
 
 -- 11-06 用户直播中「招人加上通报当前公会统计，在线人数，实时的感觉」→「用第 1 种，公会频道定时通报」：
---   开了以后每 N 分钟（默认 10）往公会频道发一条「[Gearinsight插件] 公会 X 共 N 人 · 在线 M 人 · 全职业招募，密我进会」；
+--   开了以后每 N 分钟（默认 10）往公会频道发一条「公会 X 共 N 人 · 在线 M 人」（12-15 起不带插件名）；
 --   同时打开游戏的聊天记录（LoggingChat，等于 /chatlog），直播侧栏（_live_overlay.py /guild）从 Logs/WoWChatLog.txt 读这条 + 上下线提示。
 --   ⛔ 默认关（每个会员都开 = 公会频道刷屏），只给会长 / 主播自己开：设置页「公会」栏或 /gi 通报
 GL.REPORT_MIN = 10
@@ -265,7 +265,8 @@ function GL.ReportText()
     local total, online, gname, avg = GL.Counts()
     if not total then return nil end
     -- 11-19 发到公会频道：走对外说话语言（ns.ChatL / ns.ChatTag）
-    local s = ns.ChatTag() .. ns.ChatL(" 公会", " Guild") .. (gname and (" " .. gname) or "") .. string.format(ns.ChatL(" 共 %d 人", " %d members"), total)
+    -- 12-15 用户「自动发言改成默认关，去掉插件名」：定时通报是自动发言 → 去掉 [Gearinsight插件] 前缀（开关本来就默认关）
+    local s = ns.ChatL("公会", "Guild") .. (gname and (" " .. gname) or "") .. string.format(ns.ChatL(" 共 %d 人", " %d members"), total)
     if online then s = s .. string.format(ns.ChatL(" · 在线 %d 人", " · %d online"), online) end
     if avg then s = s .. string.format(ns.ChatL(" · 平均 %d 级", " · avg level %d"), avg) end
     return s

@@ -192,6 +192,21 @@ local gearInsightGroup = {
   -- 1.13.x: shown whenever a trinket is worn once the Group module has loaded; nil reads as on.
   { id = "trinketwin", key = "TrinketWin", label = "Trinket window with use buttons and trinket swap menu",
     reason = "YUI's HUD already shows both equipped trinkets with their cooldowns; GearInsight must not add a second trinket window." },
+  -- 1.14.13: raid marks without a click while leader or assistant; the raid notice is off by default.
+  { id = "fungalmark", key = "FungalMark", label = "Automatic Fungal Infection raid marks and raid notice",
+    reason = "YUI owns group tools and the raid-marker bar; GearInsight must not set raid marks on its own." },
+  -- 1.14.13: off by default; a backstop because each invites, whispers or moves players without a click.
+  { id = "raidautoinv", key = "RaidAutoInv", label = "Raid auto-invite by keyword, auto-reply whispers and auto-arranged groups",
+    reason = "YUI owns chat and group tools; invites, replies and group moves stay manual." },
+  -- 1.14.13: loads with the Group module and opens its panel at every instance entry.
+  { id = "lockout", key = "Lockout", label = "Instance cap tracker and its panel at every instance entry",
+    reason = "YUI's Dungeon Lockout info-bar module owns the hourly instance count." },
+  -- 1.14.13: a one-time migration switches the wheel on, with a clickable consumable dock on screen.
+  { id = "wheel", key = "Wheel", label = "Consumable wheel and its on-screen dock",
+    reason = "YUI owns action bars and its consumables bar; the wheel stays off as before 1.14.13." },
+  -- 1.14.13: Hunters with Improved Tracking get an icon, message and sound.
+  { id = "trackremind", key = "TrackRemind", label = "Hunter tracking reminder icon, message and sound",
+    reason = "YUI's class-tools bar owns Hunter tracking and aspects." },
 }
 
 -- Early, because each is read when its window, tooltip or button first appears after login.
@@ -205,6 +220,15 @@ local gearInsightOwned = {
   -- 1.14.6: read each time the auction house opens.
   { id = "raidsupply", key = "RaidSupply", owner = "Auctionator", label = "Raid supplies window that opens with the auction house",
     reason = "Auctionator owns auction shopping lists and searches; the Raid supplies button on the auction house still opens it." },
+  -- 1.14.13: read on raid entry and at each pull.
+  { id = "combatlog", key = "CombatLog", owner = "Details", label = "Advanced combat logging CVar and combat log recording in raids",
+    reason = "Details owns combat analysis; GearInsight must not change a console setting or start writing the combat log on its own." },
+  { id = "deathlog", key = "DeathLog", owner = "Details", label = "Raid death log",
+    reason = "Details owns combat analysis, including its death log." },
+  { id = "bosswarn", key = "BossWarn", owner = "DBM-Core", label = "Heaven's Wrath countdown, flash and sound",
+    reason = "DBM owns boss warnings and timers." },
+  { id = "raidcmd", key = "RaidCmd", owner = "DBM-Core", label = "Raid command boss alerts, boss panel, entrance tip and recap card",
+    reason = "DBM owns boss warnings and timers; the leader tools stay available." },
   { id = "bagbuttons", key = "BagButtons", owner = "YUI", label = "Clean-up and sell-junk buttons on bag windows",
     reason = "YUI Bags owns the bag windows and YUI owns junk selling; GearInsight's Bag page stays available." },
 }
@@ -239,6 +263,9 @@ local foreverEssentials = {
   { id = "ingamenav", key = "InGameNavigation", owner = "WaypointUI", label = "Show Waypoints in the World", reason = "Waypoint UI owns the in-world waypoint, distance and edge arrow on the game's navigation frame." },
   -- 10.0.9: switching it off puts back the value it found, which can undo YUI's hold.
   { id = "lootsparkles", key = "LootSparkles", owner = "YUI", label = "Quest Item Sparkles", reason = "YUI's Quest Loot Sparkles already keeps the loot-effect setting on." },
+  -- 10.1.4: both off by default; switched on, they buy or place actions without a click.
+  { id = "restock", key = "Restock", owner = "YUI", label = "Restock at Vendors", reason = "YUI's merchant auto-restock owns buying at merchants; both on could buy the same item twice." },
+  { id = "syncactionbars", key = "SyncActionBars", owner = "YUI", label = "Sync Action Bars", reason = "YUI owns action bars; Sync Action Bars rewrites and empties slots on every talent switch." },
 }
 
 for _, setting in ipairs(foreverEssentials) do

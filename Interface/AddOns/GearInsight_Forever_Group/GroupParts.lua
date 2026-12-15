@@ -2,7 +2,7 @@
 --   GearInsight_Forever_Group（登录加载）= 信标 QuestMates.lua + 副本组队小核 DungeonChatCore.lua + 本文件
 --   GearInsight_Forever_GroupUI（按需）  = 任务组队抽屉 QuestMatesUI.lua + 副本组队面板 DungeonChat.lua（+ HOLD 的 GroupLFG / PageGroup / LfgProbe）
 --   GearInsight_Forever_GroupMage（按开关）= 法师吃喝 MageWater.lua
--- 法师吃喝什么时候登录就加载（GroupMageWanted）：招人页「法师吃喝」总开关开着；或者不是法师、且「野外碰到法师弹框」/「交易完成道谢」有一个开着（两个默认都开）。
+-- 法师吃喝什么时候登录就加载（GroupMageWanted）：招人页「法师吃喝」总开关开着；或者不是法师、且「野外碰到法师弹框」/「交易完成道谢」有一个开着（野外弹框默认开；交易道谢 12-15 起默认关）。
 --   是法师但总开关关着：法师那一半（自动回话 / 提醒条 / 一键放入）全挂在总开关上，登录不加载，打开「法师吃喝」子页签 / /gi 吃喝 时再加载。
 --   加载以后由 MageWater.lua 的 MW.SyncEvents 按同样的开关只注册用得上的那一半事件；开关一改（细项面板 / 招人页按钮 / 窗口与提醒）就调 ns.GroupSync 重算。
 local _, ns = ...; ns = _G.GearInsightForever or ns
@@ -46,7 +46,7 @@ function ns.GroupMageWanted()
     if d and d.rec and d.rec.mageAsk then return true end
     if myClass() == "MAGE" then return false end
     local o = d and d.mw
-    return not (o and o.fieldAsk == false) or not (o and o.thank == false)
+    return not (o and o.fieldAsk == false) or (o ~= nil and o.thank == true)   -- 12-15 交易道谢改默认关（true = 开）
 end
 -- force = 玩家要用（子页签 / 命令 / 设置里点「摆出来」）：不管开关都加载
 function ns.GroupLoadMage(force)

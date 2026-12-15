@@ -1,0 +1,19 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Instance cap
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 爆本监控
+## Notes: GearInsight Forever instance cap tracker: logs when this account enters a new instance (shared by all your characters), shows when each hourly slot frees up, posts it to the group on click, and shows group members' slots. Loaded at login by the Group beacon while switched on
+## Notes-zhCN: GearInsight 无限版爆本监控：记录本账号每次进新副本的时间（账号内角色共用），面板里看每个名额什么时候恢复，点「发送」发到队伍，也能看队友的名额；开关开着时组队信标登录加载
+## Author: GearInsight
+## Version: 1.14.13
+## Dependencies: GearInsight_Forever
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\INV_Misc_PocketWatch_01
+
+# 12-15 用户截图小队里别人插件的「爆本监控信息：1: [14:30] 2: 可用」→「这个功能也整合到我的插件」「提示写本插件」：
+#   触发钩子是组队信标 _Group 的 LockoutHook.lua（开关默认开 → 登录 LoadAddOn）；不在 MERGED / LAZY / MANIFEST_KEYS
+#   记录存主插件账号级存档 ns.db.lockout（不另开 SavedVariables：网易DD 包并进主文件夹时子插件 toc 的存档声明不跟）
+#   ⛔ 自动发言默认关、不带插件名；玩家自己点「发送」常规包带「[GearInsight爆本]」，网易DD 包（X-GIF-Channel: dd）不带
+#   整个子插件 HOLD（_hold.txt）：发版脚本整个文件夹不进包（gi_forever_pack.WHOLE_HOLD_OK），网易DD 包也不并；游戏里实测过、用户说「发版」才解除
+#   12-15 用户「发版」→ 1.14.11 解除 HOLD（_hold.txt 已清空；DD 包并进主文件夹 DD_FOLD）
+#   ⛔ 这里的文件都晚于主插件加载：文件头一律 ns = _G.GearInsightForever or ns
+Lockout.lua

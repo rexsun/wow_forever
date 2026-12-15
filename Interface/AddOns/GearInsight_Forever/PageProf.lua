@@ -482,11 +482,6 @@ function Shop.QuickShow(kind, force)
         if force then ns.Print(ns.L("现在这一段专业路线没有要在这里买的", "Nothing on your current profession route to buy here")) end
         return false
     end
-    if not docked then
-        local host = (kind == "merchant") and _G.MerchantFrame or (_G.AuctionHouseFrame and _G.AuctionHouseFrame:IsShown() and _G.AuctionHouseFrame) or _G.AuctionFrame
-        f:ClearAllPoints()
-        if host then f:SetPoint("TOPLEFT", host, "TOPRIGHT", 4, -24) else f:SetPoint("CENTER") end
-    end
     f.kind = kind
     f.title:SetText(kind == "merchant" and ns.L("专业路线 · 这个商人有卖", "Your profession route - sold here") or ns.L("专业路线 · 拍卖行找", "Your profession route - on the AH"))
     local shown = math.min(#rows, Shop.QMAX)
@@ -546,7 +541,16 @@ function Shop.QuickShow(kind, force)
         DK.Show("shop", force and { focus = true } or nil)
     else
         f:SetHeight(h + 8)
+        -- 12-15 用户截图「这俩最好别重合」：拍卖行旁和「团本物资」小窗原来同一个锚点（拍卖行右上角外侧）→ 叠住；
+        --   高度定好后交给内核 ns.AHPanel（ProfStub.lua）摆：压住另一个才贴它外侧 / Shift 拖动存位置 / 关一个另一个不跳。商人那边没有别的小窗，照旧贴右边
+        local host = (kind == "merchant") and _G.MerchantFrame or (_G.AuctionHouseFrame and _G.AuctionHouseFrame:IsShown() and _G.AuctionHouseFrame) or _G.AuctionFrame
         f:Show()
+        if kind ~= "merchant" and ns.AHPanel then
+            ns.AHPanel.Place(f, "prof", host)
+        else
+            f:ClearAllPoints()
+            if host then f:SetPoint("TOPLEFT", host, "TOPRIGHT", 4, -24) else f:SetPoint("CENTER") end
+        end
     end
     return true
 end

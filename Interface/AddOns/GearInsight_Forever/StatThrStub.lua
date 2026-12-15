@@ -6,7 +6,7 @@ local _, ns = ...
 local f = (C_AddOns and C_AddOns.GetAddOnInfo) or GetAddOnInfo
 local ok, n, _, _, _, why = pcall(f or error, "GearInsight_Forever_StatThr")
 if not (ok and n and why ~= "MISSING" and ns.RegisterPage) then return end
-local p = { key = "stat", order = 3.1, title = ns.L("阈值·高手配装", "Stats & top sets"), lazy = "statthr" }
+local p = { key = "stat", order = 3.1, title = ns.L("阈值·高手配装", "Stats & top sets"), tabTitle = ns.L("阈值·配装", "Caps & sets"), lazy = "statthr" }
 local mine
 mine = function(fr)
     pcall((C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn, "GearInsight_Forever_StatThr")

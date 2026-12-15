@@ -6,6 +6,9 @@
 --      「平时干净，该修时显眼」：格子字和汇总默认只在 < 90% 时出（设置「一直显示耐久百分比」默认关，开了全显示）；
 --      格子字缩到 9 号描边、放格子上方角落（默认左上；BiS 角标被挪到左上就放右上），不碰底部装等数字 / BiS 角标；
 --      汇总不再放面板顶上（暴雪 / EllesmereUI 的平均装等、模型缩放按钮都在那一带），挪到角色窗口底边外右下（页签在左下）
+--   12-15 用户截图（Rurutia 整合 UI = EllesmereUI 换皮）「UI」：83% / 82% / 88% 每格都亮，和外侧装等、里面装等、BiS 对勾挤在 40px 图标上 →
+--      照 11-29 定的「平时干净，该修时显眼」再收一档：默认门槛 90% → 50%（D.WARN；50% 起字变黄，正是该修的时候）；
+--      门槛做成设置三选一 ns.db.ui.duraWarn = 30 / 50（nil，默认）/ 90，「一直显示」照旧；位置 / 9 号描边 / 汇总在右下都不动
 --   刷新：UPDATE_INVENTORY_DURABILITY / PLAYER_EQUIPMENT_CHANGED / 面板 OnShow；面板没开不算
 --   开关 ns.db.ui.dura（nil = 开，false = 关）：设置 → 装备 →「装等」组（本文件加载时追加一项）/ /gi dura on|off
 --   触发钩子在 _Plan 的 DuraHook.lua（内核放不下桩）：第一次打开角色面板才 LoadAddOn 这里（关着也加载，好在设置里再打开）
@@ -19,9 +22,19 @@ D.SLOTS = { "HeadSlot", "NeckSlot", "ShoulderSlot", "BackSlot", "ChestSlot", "Wr
     "Finger0Slot", "Finger1Slot", "Trinket0Slot", "Trinket1Slot", "MainHandSlot", "SecondaryHandSlot", "RangedSlot" }
 
 function D.Enabled() return not (ns.db and ns.db.ui and ns.db.ui.dura == false) end
-D.WARN = 90   -- 低于这个才显示（「一直显示」关着时）
+D.WARN = 50   -- 低于这个才显示（「一直显示」关着时）；12-15 起 90 → 50，可在设置里换 30 / 90
+D.WARNS = { 30, 50, 90 }
+function D.Warn()
+    local v = ns.db and ns.db.ui and tonumber(ns.db.ui.duraWarn)
+    return (v == 30 or v == 90) and v or D.WARN
+end
+function D.SetWarn(v)
+    ns.db.ui = ns.db.ui or {}
+    ns.db.ui.duraWarn = (v == 30 or v == 90) and v or nil
+    D.Safe()
+end
 function D.All() return ns.db and ns.db.ui and ns.db.ui.duraAll == true end
-local function want(pct) return pct and (pct < D.WARN or D.All()) end
+local function want(pct) return pct and (pct < D.Warn() or D.All()) end
 
 local function panel() return _G.PaperDollFrame or _G.CharacterFrame end
 local function shown() local p = panel(); return p and p.IsShown and p:IsShown() end
@@ -182,16 +195,25 @@ if g and g.items then
     local have = false
     for _, it in ipairs(g.items) do if it.id == "ilvl.dura" then have = true end end
     if not have then
-        g.items[#g.items + 1] = { type = "check", id = "ilvl.dura", group = g, get = gs, set = gs, keys = "耐久 耐久度 修理 durability repair",
-            text = function() return L("角色面板显示耐久百分比（低于 90% 的格子 + 平均 / 最低）", "Show durability % on the character panel (slots below 90% + average / lowest)") end }
+        ns.AddSettingItem("ilvl", { type = "check", id = "ilvl.dura", get = gs, set = gs, keys = "耐久 耐久度 修理 durability repair",
+            text = function() return string.format(L("角色面板显示耐久百分比（低于 %d%% 的格子 + 平均 / 最低）", "Show durability %% on the character panel (slots below %d%% + average / lowest)"), D.Warn()) end })
+        -- 12-15 门槛三选一（默认 50%）
+        ns.AddSettingItem("ilvl", { type = "label", id = "ilvl.duraWarnLabel", w = 90, avail = function() return D.Enabled() and not D.All() end,
+            text = function() return L("耐久低于：", "Show below:") end })
+        for _, w in ipairs(D.WARNS) do
+            ns.AddSettingItem("ilvl", { type = "check", radio = true, inline = true, id = "ilvl.duraWarn" .. w, minW = 40, gap = 8,
+                avail = function() return D.Enabled() and not D.All() end, keys = "耐久 门槛 durability threshold",
+                text = function() return w .. "%" .. (w == D.WARN and L("（默认）", " (default)") or "") end,
+                get = function() return D.Warn() == w end, set = function() D.SetWarn(w) end })
+        end
         local function ga(v)
             if v == nil then return D.All() end
             ns.db.ui = ns.db.ui or {}
             ns.db.ui.duraAll = v and true or nil
             safe()
         end
-        g.items[#g.items + 1] = { type = "check", id = "ilvl.duraAll", group = g, get = ga, set = ga, avail = function() return D.Enabled() end, keys = "耐久 一直显示 durability always",
-            text = function() return L("一直显示耐久百分比（满耐久也显示）", "Always show durability % (even when full)") end }
+        ns.AddSettingItem("ilvl", { type = "check", id = "ilvl.duraAll", get = ga, set = ga, avail = function() return D.Enabled() end, keys = "耐久 一直显示 durability always",
+            text = function() return L("一直显示耐久百分比（满耐久也显示）", "Always show durability % (even when full)") end })
     end
 end
 

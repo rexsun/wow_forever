@@ -278,7 +278,7 @@ do
             { "slot", L("换哪一格：", "Slot: "), 13, 14, L("固定上格", "top"), L("固定下格", "bottom"), L("自动（不换主动饰品）", "auto") },
             -- 12-09 黎明饰品优先：自动（按天赋）→ 黎明之印（物理）→ 黎明符文（法系）→ 自动
             { "dawn", L("黎明饰品优先：", "Dawn trinket: "), 13209, 19812, L("黎明之印（物理）", "Seal (physical)"), L("黎明符文（法系）", "Rune (caster)"), L("自动（按天赋）", "auto (by talents)") } }
-        for i = #g.items, 1, -1 do if g.items[i].id == "mounttrinket.ad" then list[1] = table.remove(g.items, i) end end
+        for i = #g.items, 1, -1 do if g.items[i].id == "mounttrinket.ad" then list[1] = table.remove(g.items, i); ns._SettingsItems["mounttrinket.ad"] = nil end end   -- 12-14 挪到这组前面：先摘索引，下面 AddSettingItem 重新登记
         list[1] = list[1] or { type = "check", id = "mounttrinket.ad", text = L("瘟疫之地自动戴黎明饰品（黎明之印 / 黎明符文 / 委任徽章）", "Auto-equip Argent Dawn trinket (Seal / Rune / Commission)"),
             get = On, set = function(v) AC.SetOpt("on", v) end }
         for _, it in ipairs(list) do
@@ -290,8 +290,8 @@ do
             elseif k then
                 it = { type = "check", id = "mounttrinket.ad." .. k, indent = 18, text = x[2], get = function() return Opt(k) end, set = function(v) AC.SetOpt(k, v and true or false) end }
             end
-            it.group, it.keys = g, "委任 天灾石 银色黎明 黎明之印 黎明符文 物理 法系 commission scourgestone dawn seal rune"
-            g.items[#g.items + 1] = it
+            it.keys = "委任 天灾石 银色黎明 黎明之印 黎明符文 物理 法系 commission scourgestone dawn seal rune"
+            ns.AddSettingItem("mounttrinket", it)
         end
     end
 end

@@ -8,6 +8,7 @@ Quarterly logs:
 
 ## 2026 Q4
 
+- 2026-12-15 · **GearInsight 1.14.13, EllesmereUI 10.1.4, MapUtils 1.10.53, OverlapSettingsGuard 0.44.0**: [Update three addon packages (OverlapSettingsGuard 0.44.0)](AddOns/updates-2026-Q4.md#2026-12-15---update-three-addon-packages-overlapsettingsguard-0440)
 - 2026-12-14 · **DBM-Core 12.1.30, DBM-Raids-Forever r844**: [Install DBM-Raids-Forever and update DBM-Core to 12.1.30 (OverlapSettingsGuard 0.43.0)](AddOns/updates-2026-Q4.md#2026-12-14---install-dbm-raids-forever-and-update-dbm-core-to-12130-overlapsettingsguard-0430)
 - 2026-12-14 · **GearInsight 1.14.6, MapUtils 1.10.49, OverlapSettingsGuard 0.43.0**: [Update two addon packages (OverlapSettingsGuard 0.43.0)](AddOns/updates-2026-Q4.md#2026-12-14---update-two-addon-packages-overlapsettingsguard-0430)
 - 2026-12-13 · **GearInsight 1.14.1, MapUtils 1.10.45, GatherLite 8.5.4, DBM-Core 12.1.29, DBM-Dungeons r275**: [Update five addon packages (OverlapSettingsGuard 0.42.1)](AddOns/updates-2026-Q4.md#2026-12-13---update-five-addon-packages-overlapsettingsguard-0421)

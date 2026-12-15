@@ -27,7 +27,7 @@
 --   · 每行「请他帮传」：先密语一句客气话（⛔ 不带插件名），再邀请进队；同一个人 10 分钟内只能点一次（存档里记，/reload 也算）
 --   · 他进队、我也在休息（IsResting）、背包里有卷轴 → 页上出「用阈限通行卷轴」安全按钮（type = item，脱战时建，进战斗状态驱动隐藏）
 --   · 点了按钮 5 秒内施法成功（UNIT_SPELLCAST_SUCCEEDED，法术 id 用 C_Item.GetItemSpell 对；点了没放出去不算），
---     之后 2 分钟内、帮手还在队里时换了区 = 传送成功：密语一句谢谢；只有「这功能组起来的两人队」才自动退队
+--     之后 2 分钟内、帮手还在队里时换了区 = 传送成功：（设置里开了才）密语一句谢谢（12-15 起默认关）；只有「这功能组起来的两人队」才自动退队
 --   · 背包里没有卷轴：不去打扰别人
 --
 -- ④ 命令：/gi 阈限（/gi liminal）开页
@@ -82,6 +82,11 @@ function LM.DB()
     if type(d.asked) ~= "table" then d.asked = {} end
     return d
 end
+-- 12-15 用户「门任务道谢也改成默认关」（自动发言一律默认关、不带插件名）：传送成功后自动私聊道谢默认关。
+--   存档 liminal.thankOn：true = 开，nil = 关（设置 → 界面「阈限传送成功后自动私聊道谢」）。
+--   迁移：以前没有这个开关（一律自动道谢），没人「明确开过」→ 老存档一律按关；以后只有在设置里勾上的人才发
+function LM.ThankOn() return ns.db ~= nil and type(ns.db.liminal) == "table" and ns.db.liminal.thankOn == true end
+function LM.SetThank(v) LM.DB().thankOn = v and true or nil end
 
 -- ---------- 目的地 = 有旅店的地区 ----------
 local DATA = ns.LiminalInnData or { inns = {}, zones = {} }
@@ -412,7 +417,8 @@ end
 function LM.Finish()
     local h = LM.helper
     if not h then return false end
-    if not LM.thanked then
+    local thank = LM.ThankOn()
+    if thank and not LM.thanked then
         LM.thanked = true
         whisper(LM.ThanksText(), h.name)
     end
@@ -421,8 +427,13 @@ function LM.Finish()
         local f = (C_PartyInfo and C_PartyInfo.LeaveParty) or LeaveParty
         if f then left = pcall(f) and true or false end
     end
-    ns.Print(left and string.format(L("阈限传送成功，已谢过 %s 并退队", "Teleported - thanked %s and left the group"), h.name)
-        or string.format(L("阈限传送成功，已谢过 %s（队伍不是这里组的 / 不止两个人，没帮你退队）", "Teleported - thanked %s (group kept: not formed here or more than 2 people)"), h.name))
+    if thank then
+        ns.Print(left and string.format(L("阈限传送成功，已谢过 %s 并退队", "Teleported - thanked %s and left the group"), h.name)
+            or string.format(L("阈限传送成功，已谢过 %s（队伍不是这里组的 / 不止两个人，没帮你退队）", "Teleported - thanked %s (group kept: not formed here or more than 2 people)"), h.name))
+    else
+        ns.Print(left and string.format(L("阈限传送成功，已退队（记得谢谢 %s）", "Teleported - left the group (remember to thank %s)"), h.name)
+            or string.format(L("阈限传送成功（记得谢谢 %s；队伍不是这里组的 / 不止两个人，没帮你退队）", "Teleported (remember to thank %s; group kept: not formed here or more than 2 people)"), h.name))
+    end
     LM.helper, LM.used = nil, nil
     LM.Paint()
     return true, left
@@ -465,8 +476,8 @@ function LM.BuildBtn()
         if not GameTooltip then return end
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:AddLine(L("阈限通行卷轴", "Scroll of Liminal Passage"), 1, 0.82, 0)
-        GameTooltip:AddLine(L("传送到小队成员处；你和他都要在旅店或主城里休息。传到后插件自动谢谢他，这里组的两人队会自动退队",
-            "Teleports you to a party member; both of you must be resting. On arrival: auto thanks, and leaves a 2-person group formed here"), 1, 1, 1, true)
+        GameTooltip:AddLine(L("传送到小队成员处；你和他都要在旅店或主城里休息。传到后这里组的两人队会自动退队（自动私聊道谢默认关，设置 → 界面可开）",
+            "Teleports you to a party member; both of you must be resting. On arrival: leaves a 2-person group formed here (auto thanks whisper is off by default; Settings > Interface)"), 1, 1, 1, true)
         GameTooltip:Show()
     end)
     b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
@@ -735,7 +746,7 @@ end)
 LM._ev = ev
 
 -- ---------- 页 / 命令 ----------
-ns.RegisterPage({ key = "liminal", order = 1.48, class = "Mage", title = ns.L("阈限传送", "Liminal teleport"),
+ns.RegisterPage({ key = "liminal", order = 1.48, class = "Mage", title = ns.L("阈限传送", "Liminal teleport"), tabTitle = ns.L("阈限传送", "Liminal"),
     build = build, refresh = function() LM.Paint() end })
 
 ns.ExtraSlash = ns.ExtraSlash or {}

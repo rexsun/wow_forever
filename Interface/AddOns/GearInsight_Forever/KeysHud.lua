@@ -180,6 +180,13 @@ end
 function H.Toggle(on)
     if on == nil then on = not (H.frame and H.frame:IsShown()) end
     ns.db.keysHud = on and true or false
+    -- 12-15 多轴仪表盘（KeysDash.lua）开着：决策 HUD = 仪表盘的分轴（持续 / 冷却 / 触发），旧 HUD 不建、建过的藏起来（屏幕上只留一套）
+    if ns.KeysDash and ns.KeysDash.Active() then
+        if H.frame then H.frame:Hide() end
+        if on and not ns.db.keysBoard then R.Toggle(true) end
+        ns.KeysDash.Relayout()
+        return on
+    end
     if on then
         local board = _G.GearInsightForeverKeysBoard
         if not board then R.Toggle(true); board = _G.GearInsightForeverKeysBoard end
@@ -188,12 +195,16 @@ function H.Toggle(on)
     elseif H.frame then H.frame:Hide() end
     return on
 end
+function H.Shown()
+    if ns.KeysDash and ns.KeysDash.Active() then return (ns.db and ns.db.keysHud and ns.KeysDash.Shown()) and true or false end
+    return H.frame and H.frame:IsShown() and true or false
+end
 H._build = function(anchor) H.frame = H.frame or build(anchor); return H.frame end   -- 测试用
 -- 11-12 重构第 1 期：登记进设置页「窗口与提醒」（位置跟着钉板走，没有自己的重置）
 ns.RegisterWindow({ key = "keysHud", order = 51, title = function() return ns.L("决策 HUD（钉板下方）", "Decision HUD (below the board)") end,
-    state = function() return (H.frame and H.frame:IsShown()) and ns.L("显示中", "Shown") or ns.L("已关闭", "Closed") end,
+    state = function() return H.Shown() and ns.L("显示中", "Shown") or ns.L("已关闭", "Closed") end,
     actions = function()
-        local on = H.frame and H.frame:IsShown()
+        local on = H.Shown()
         return { { text = on and ns.L("关闭", "Hide") or ns.L("打开", "Show"), fn = function() H.Toggle(not on) end } }
     end })
 

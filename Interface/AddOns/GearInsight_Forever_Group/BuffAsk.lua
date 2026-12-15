@@ -658,7 +658,7 @@ function BA.AutoCheck(reason)
             if done then for _, x in ipairs(p.list) do BA.runAsked[x.k] = true end end
         end
     else
-        if not BA.Send(BA.PartyText(plan), partyChan()) then return false, "send" end
+        if not BA.Send(BA.PartyText(plan), partyChan(), nil, true) then return false, "send" end   -- 12-15 自动要（dmode = auto）不带插件名
         sentAny = true
         for _, p in ipairs(plan) do BA.ArmThank(p.who, p.list) end
         for _, p in ipairs(plan) do

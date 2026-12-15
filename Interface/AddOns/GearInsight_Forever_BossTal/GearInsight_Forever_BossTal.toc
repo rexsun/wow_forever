@@ -1,0 +1,20 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Boss talents
+## Title-zhCN: GearInsight |cff33ff99无限版|r · BOSS 天赋
+## Notes: GearInsight Forever boss talents: the most used builds of top players per new-raid boss (WCL rankings), set one as your talent plan or copy the code. Loaded when you open it from the Talents page
+## Notes-zhCN: GearInsight 无限版「BOSS 天赋」：新团本每个首领顶尖玩家最常用的配点（WCL 排行），一键设为天赋计划 / 复制配点码；在天赋页点开才加载
+## Author: GearInsight
+## Version: 1.14.13
+## Dependencies: GearInsight_Forever
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\Ability_Marksmanship
+
+# 12-15 用户「把正式服天赋系统搬过来」「每个BOSS的天赋，可以导入」：
+#   数据 = scripts/gi_forever_boss_talents.py（WCL 新团本排行每首领每专精前 50 名的天赋 → GIF2）→ data/forever_boss_talents.json（网站 / 小程序 / 插件三端同一份）→ BossTalData.lua
+#   加载：天赋页（_Class 的 PageTalent.lua）右上角「BOSS 天赋」第一次点才 LoadAddOn → 内核 / 信标登录 0 增长
+#   整个子插件 HOLD（_hold.txt）+ gi_forever_pack.WHOLE_HOLD_OK → 发行包整个文件夹不出；游戏里实测、用户说「发版」才解除
+#   12-15 用户「发版」→ 1.14.11 解除 HOLD（_hold.txt 已清空；DD 包并进主文件夹 DD_FOLD）
+#   ⛔ 这里的文件都晚于主插件加载：文件头一律 ns = _G.GearInsightForever or ns
+
+BossTalData.lua
+BossTal.lua

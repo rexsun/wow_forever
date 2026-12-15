@@ -787,17 +787,20 @@ end
 O.Win = {
     title = function() return L("位面小球", "Layer orb") end,
     state = function()
-        if not LY.DB().on then return L("位面识别关着", "Layer detection off") end
+        -- 12-15 GI-469：功能关着写「已关」，第一个按钮就是「打开位面功能」（这一行不会因为关了就消失）
+        if not LY.DB().on then return L("已关（位面功能关着）", "Off (layer features are off)") end
         if not O.Shown() then return L("没显示（默认不显示）", "Not shown (off by default)") end
         return L("显示中（左键换层、右键菜单、按住拖动）", "Shown (left-click to switch, right-click menu, drag to move)")
     end,
     actions = function()
         local hid, on = not O.Shown(), LY.DB().on
-        return {
+        local sw = { text = on and L("关掉位面功能", "Turn off layers") or L("打开位面功能", "Turn on layers"), fn = function() O.Slash(on and "off" or "on") end }
+        local t = {
             { text = hid and L("显示", "Show") or L("隐藏", "Hide"), fn = function() O.Slash(hid and "show" or "hide") end },
             { text = L("复位位置", "Reset position"), fn = function() O.Slash("reset") end },
-            { text = on and L("关掉位面功能", "Turn off layers") or L("打开位面功能", "Turn on layers"), fn = function() O.Slash(on and "off" or "on") end },
         }
+        table.insert(t, on and 3 or 1, sw)
+        return t
     end,
 }
 

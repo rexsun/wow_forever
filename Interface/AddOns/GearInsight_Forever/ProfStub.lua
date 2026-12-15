@@ -91,32 +91,245 @@ function ns.ProfOpenBeside(host)
     if m and host and m:IsShown() then m:ClearAllPoints(); m:SetPoint("TOPLEFT", host, "TOPRIGHT", 6, 0) end
     return true
 end
+-- 12-15 用户截图「右上角跟那个攻略插件重叠了，能不能调」：拍卖行顶栏右侧常有别的插件按钮（无限副本手册 DungeonsForeverProf 的「扫描行情」
+--   DFProfAHScanButton 挂在关闭按钮左边 8 像素、宽 122）→ 我们的「冲专业」「团本物资」按钮统一走这里排位：
+--   ① 默认：量顶栏右半边别人的小按钮，最左边再往左 6 像素开始，从右往左横排（冲专业在右、团本物资在左，间隔 4）；排不下（会压到标题）→ 挪到窗口下沿右侧
+--   ② Shift + 左键拖动 = 自己摆，位置存账号级存档 ns.db.ahBtn[key] = { x, y }（相对拍卖行右上角）；设置 → 界面「拍卖行按钮和小窗位置：恢复默认」清掉
+local AHB = { order = { prof = 1, supply = 2 } }
+ns.AHBtn = AHB
+local function edge(f, hs)   -- 换算到宿主坐标：左 / 右 / 上 / 下
+    local s = (f.GetEffectiveScale and f:GetEffectiveScale() or 1) / hs
+    local l, r, t, b = f:GetLeft(), f:GetRight(), f:GetTop(), f:GetBottom()
+    if not (l and r and t and b) then return end
+    return l * s, r * s, t * s, b * s
+end
+-- 顶栏右半边别的插件的按钮最左边在哪（宿主坐标）；没有 = nil
+function AHB.Occupied(host)
+    local hs = host.GetEffectiveScale and host:GetEffectiveScale() or 1
+    local hl, hr, ht = edge(host, hs)
+    if not hl then return end
+    local mid, minL = (hl + hr) / 2, nil
+    local list = { host.GetChildren and host:GetChildren() }
+    list[#list + 1] = rawget(_G, "DFProfAHScanButton")
+    for _, c in ipairs(list) do
+        if type(c) == "table" and not rawget(c, "_giAHKey") and c.IsVisible and c:IsVisible() and c.GetLeft then
+            local l, r, t, b = edge(c, hs)
+            if l and r - l < 260 and t - b < 44 and t > ht - 40 and b < ht + 12 and r > mid then minL = math.min(minL or l, l) end
+        end
+    end
+    return minL and (minL - hr) or nil, hr - hl
+end
+function AHB.Layout(host)
+    local list = type(host) == "table" and rawget(host, "_giAHBtns")
+    if not list then return end
+    local pos = type(ns.db.ahBtn) == "table" and ns.db.ahBtn or {}
+    local row = {}
+    for k, b in pairs(list) do
+        local p = pos[k]
+        if type(p) == "table" and tonumber(p[1]) and tonumber(p[2]) then
+            b:ClearAllPoints(); b:SetPoint("TOPRIGHT", host, "TOPRIGHT", p[1], p[2])
+        elseif b:IsShown() then row[#row + 1] = b end
+    end
+    table.sort(row, function(a, b) return (AHB.order[a._giAHKey] or 9) < (AHB.order[b._giAHKey] or 9) end)
+    local ok, occ, w = pcall(AHB.Occupied, host)
+    local x = math.min(-30, ok and occ and occ - 6 or -30)
+    local need = 0
+    for _, b in ipairs(row) do need = need + (b:GetWidth() or 100) + 4 end
+    local below = ok and w and (x - need) < -(w / 2 - 50)   -- 会压到中间标题「浏览拍卖」→ 挪到窗口下沿右侧
+    if below then x = 0 end
+    for _, b in ipairs(row) do
+        b:ClearAllPoints()
+        if below then b:SetPoint("TOPRIGHT", host, "BOTTOMRIGHT", x, -2) else b:SetPoint("TOPRIGHT", host, "TOPRIGHT", x, -2) end
+        x = x - (b:GetWidth() or 100) - 4
+    end
+    AHB.below = below and true or false
+end
+-- 别的插件按钮可能比我们晚一点才挂上 → 当场排一次，0.5 / 1.5 秒后再排
+function AHB.Relayout(host)
+    if not host then return end
+    pcall(AHB.Layout, host)
+    if C_Timer and C_Timer.After then
+        for _, t in ipairs({ 0.5, 1.5 }) do C_Timer.After(t, function() pcall(AHB.Layout, host) end) end
+    end
+end
+function AHB.Reset()
+    ns.db.ahBtn = nil; ns.db.ahPanel = nil   -- 12-15 顺带清掉拍卖行旁小窗的拖动位置（下面 ns.AHPanel）
+    for _, n in ipairs({ "AuctionHouseFrame", "AuctionFrame" }) do pcall(AHB.Layout, rawget(_G, n)) end
+end
+
+-- 12-15 用户截图「这俩最好别重合」：拍卖行旁边两个小窗 ——「专业路线 · 拍卖行找」（_Prof PageProf.lua 的 GearInsightForeverProfQuick）
+--   和「团本物资」（_Supply Supply.lua）原来都贴拍卖行右上角外侧（TOPLEFT ← 拍卖行 TOPRIGHT +4,-24），同时开就整块叠住（连两个「不再弹」和 × 一起）。
+--   统一走这里摆（两个子插件都晚于内核加载，各自 Show 时调 ns.AHPanel.Place）：
+--   ① 没存档：照旧贴拍卖行右边；真压住另一个开着的小窗 → 贴到它外侧：右边放得下 → 右边，否则下面 → 左边 → 上面（都在屏幕内才选）
+--   ② Shift + 左键拖动自己摆：存账号级 ns.db.ahPanel[key] = { 左, 上 }（UIParent 坐标）；有存档就照存档，也只在真压住另一个时才挪开（存档不改）
+--   ③ 关掉一个：贴着它的那个先就地钉成绝对坐标 → 不跳；设置 → 界面「拍卖行按钮和小窗位置：恢复默认」清存档
+local function now() return GetTime and GetTime() or 0 end
+local AHP = { list = {}, seq = 0 }
+ns.AHPanel = AHP
+AHP.TIP = function() return ns.L("Shift+拖动可移动小窗（设置 → 界面 可恢复默认位置）", "Shift+drag to move this panel (reset in Settings > Interface)") end
+local function box(f)
+    local l, r, t, b = f:GetLeft(), f:GetRight(), f:GetTop(), f:GetBottom()
+    if l and r and t and b then return l, r, t, b end
+end
+function AHP.Hit(a, b)   -- 两个框体矩形相交（贴边 / 留缝不算）
+    local al, ar, at, ab = box(a)
+    local bl, br, bt, bb = box(b)
+    if not (al and bl) then return false end
+    return al < br - 0.5 and bl < ar - 0.5 and ab < bt - 0.5 and bb < at - 0.5
+end
+local function pin(f)    -- 就地钉成绝对坐标（不再跟着别的小窗走）
+    local l, t = f:GetLeft(), f:GetTop()
+    f._giAHRel = nil
+    if not (l and t) then return end
+    f:ClearAllPoints(); f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l, t)
+end
+AHP.Pin = pin
+local function others(f)
+    local out = {}
+    for _, o in pairs(AHP.list) do if o ~= f and o:IsShown() then out[#out + 1] = o end end
+    table.sort(out, function(a, b) return (a._giAHT or 0) < (b._giAHT or 0) end)
+    return out
+end
+-- 登记 + Shift 拖动（handles = 标题按钮这类自己吃鼠标的子框体，也能拖；拖完那一下的点击不算）
+function AHP.Reg(f, key, handles)
+    if rawget(f, "_giAHPKey") then return end
+    f._giAHPKey = key
+    AHP.list[key] = f
+    if f.SetMovable then f:SetMovable(true) end
+    if f.EnableMouse then f:EnableMouse(true) end
+    if f.HookScript then
+        f:HookScript("OnHide", function(self) for _, o in pairs(AHP.list) do if o._giAHRel == self then pin(o) end end end)
+        f:HookScript("OnShow", function(self) AHP.seq = AHP.seq + 1; self._giAHT = AHP.seq end)   -- 打开先后
+    end
+    local function start()
+        if not (IsShiftKeyDown and IsShiftKeyDown()) or (InCombatLockdown and InCombatLockdown()) then return end
+        f._giMoving = true; f:StartMoving()
+    end
+    local function stop()
+        if not f._giMoving then return end
+        f._giMoving = nil; f._giDragT = now()
+        f:StopMovingOrSizing()
+        if f.SetUserPlaced then pcall(f.SetUserPlaced, f, false) end
+        pin(f)
+        local l, t = f:GetLeft(), f:GetTop()
+        if l and t then
+            ns.db.ahPanel = type(ns.db.ahPanel) == "table" and ns.db.ahPanel or {}
+            ns.db.ahPanel[key] = { math.floor(l + 0.5), math.floor(t + 0.5) }
+        end
+    end
+    local hs = { f }
+    for _, h in ipairs(handles or {}) do hs[#hs + 1] = h end
+    for _, h in ipairs(hs) do
+        if h.RegisterForDrag then h:RegisterForDrag("LeftButton") end
+        h:SetScript("OnDragStart", start); h:SetScript("OnDragStop", stop)
+        if h ~= f then
+            local oc = h:GetScript("OnClick")
+            if oc then h:SetScript("OnClick", function(self, ...) if f._giDragT and now() - f._giDragT < 0.4 then return end return oc(self, ...) end) end
+        end
+    end
+end
+-- 摆位：先按存档 / 默认（贴宿主右边）放，再看压没压住别的开着的小窗。⛔ 先把内容和高度定好、Show 之后再调（要量自己多高；没显示过的框体量不到位置）
+function AHP.Place(f, key, host, handles)
+    AHP.Reg(f, key, handles)
+    if not f._giAHT then AHP.seq = AHP.seq + 1; f._giAHT = AHP.seq end
+    f._giAHRel = nil
+    f:ClearAllPoints()
+    local p = type(ns.db.ahPanel) == "table" and ns.db.ahPanel[key]
+    if type(p) == "table" and tonumber(p[1]) and tonumber(p[2]) then f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", p[1], p[2])
+    elseif host then f:SetPoint("TOPLEFT", host, "TOPRIGHT", 4, -24)
+    else f:SetPoint("CENTER") end
+    local list, hit = others(f), nil
+    for _, o in ipairs(list) do if AHP.Hit(f, o) then hit = o; break end end
+    if not hit then return "own" end
+    if hit._giAHRel == f then pin(hit) end   -- 它正跟着我走：先钉住，免得互相锚成环
+    local ol, or_, ot, ob = box(hit)
+    local w, h = f:GetWidth() or 0, f:GetHeight() or 0
+    local sw, sh = UIParent:GetWidth() or 0, UIParent:GetHeight() or 0
+    local tries = {   -- 名字 / 新左上角 / 锚点
+        { "right", or_ + 4, ot, { "TOPLEFT", hit, "TOPRIGHT", 4, 0 } },
+        { "below", ol, ob - 4, { "TOPLEFT", hit, "BOTTOMLEFT", 0, -4 } },
+        { "left", ol - 4 - w, ot, { "TOPRIGHT", hit, "TOPLEFT", -4, 0 } },
+        { "above", ol, ot + 4 + h, { "BOTTOMLEFT", hit, "TOPLEFT", 0, 4 } },
+    }
+    local pick
+    for _, c in ipairs(tries) do
+        local l, t = c[2], c[3]
+        local fits = l >= 0 and l + w <= sw and t <= sh and t - h >= 0
+        if fits then   -- 也不能压住别的开着的小窗
+            for _, o in ipairs(list) do
+                local xl, xr, xt, xb = box(o)
+                if xl and o ~= hit and l < xr and xl < l + w and t - h < xt and xb < t then fits = false end
+            end
+        end
+        if fits then pick = c; break end
+    end
+    pick = pick or tries[2]   -- 哪边都放不下：下面（ClampedToScreen 兜底）
+    local a = pick[4]
+    f:ClearAllPoints(); f:SetPoint(a[1], a[2], a[3], a[4], a[5])
+    f._giAHRel = hit   -- 跟着它（它变高 / 被拖动一起走）；它关掉时 OnHide 把我钉住
+    return pick[1]
+end
+-- 登记一个拍卖行按钮：排位 + Shift 拖动（拖完那一下的点击不算）
+function ns.AHBtnAdd(host, b, key)
+    if type(host) ~= "table" or type(b) ~= "table" then return end
+    b._giAHKey = key
+    local list = rawget(host, "_giAHBtns") or {}
+    rawset(host, "_giAHBtns", list)
+    list[key] = b
+    if b.SetMovable then b:SetMovable(true); b:RegisterForDrag("LeftButton") end
+    b:SetScript("OnDragStart", function(self)
+        if not (IsShiftKeyDown and IsShiftKeyDown()) or (InCombatLockdown and InCombatLockdown()) then return end
+        self._giMoving = true; self:StartMoving()
+    end)
+    b:SetScript("OnDragStop", function(self)
+        if not self._giMoving then return end
+        self._giMoving = nil; self._giDragT = now()
+        self:StopMovingOrSizing()
+        if self.SetUserPlaced then pcall(self.SetUserPlaced, self, false) end
+        local hs = host:GetEffectiveScale() or 1
+        local _, r, t = edge(self, hs)
+        local _, hr, ht = edge(host, hs)
+        if r and hr then
+            ns.db.ahBtn = type(ns.db.ahBtn) == "table" and ns.db.ahBtn or {}
+            ns.db.ahBtn[key] = { math.floor(r - hr + 0.5), math.floor(t - ht + 0.5) }
+        end
+        pcall(AHB.Layout, host)
+    end)
+    local oc = b:GetScript("OnClick")
+    b:SetScript("OnClick", function(self, ...)
+        if self._giDragT and now() - self._giDragT < 0.4 then return end
+        if oc then return oc(self, ...) end
+    end)
+    AHB.Relayout(host)
+end
+AHB.TIP = function() return ns.L("Shift+拖动可移动（设置 → 界面 可恢复默认位置）", "Shift+drag to move (reset in Settings > Interface)") end
 -- 11-17 玩家「这个怎么关闭」：右键 = 不再显示（ns.db.prof.btn = false）；/gi 专业购买 找回（内存紧，不单独加命令 / 设置项）
 local function attachBtn(host, key)
     if not host then return end
     local old = rawget(host, "_giProfBtn")
-    if old then old:SetShown(not (ns.db.prof and ns.db.prof.btn == false)); return end
+    if old then old:SetShown(not (ns.db.prof and ns.db.prof.btn == false)); AHB.Relayout(host); return end
     local b = CreateFrame("Button", nil, host, "UIPanelButtonTemplate")
     if ns.SkinButton then ns.SkinButton(b) end
     b:SetSize(128, 22); b:SetText("GearInsight " .. ns.L("冲专业", "Profs"))
-    if key == "merchant" then b:SetPoint("TOPRIGHT", host, "BOTTOMRIGHT", 0, -2)   -- 商人窗口标题栏窄：挂在窗口下沿
-    else b:SetPoint("TOPRIGHT", host, "TOPRIGHT", -30, -2) end
+    if key == "merchant" then b:SetPoint("TOPRIGHT", host, "BOTTOMRIGHT", 0, -2) end   -- 商人窗口标题栏窄：挂在窗口下沿；拍卖行 → 下面 ns.AHBtnAdd 排位
     b:SetFrameLevel((host:GetFrameLevel() or 1) + 20)
     b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     b:SetScript("OnClick", function(self, btn)
         if btn ~= "RightButton" then return ns.ProfOpenBeside(host) end
-        ns.db.prof = ns.db.prof or {}; ns.db.prof.btn = false; self:Hide()
-        ns.Print(ns.L("冲专业按钮已隐藏，找回：/gi 专业购买", "Prof button hidden: /gi profshop"))
+        ns.db.prof = ns.db.prof or {}; ns.db.prof.btn = false; self:Hide(); pcall(AHB.Layout, host)
+        ns.Print(ns.L("冲专业按钮已隐藏，找回：/gi 专业购买 或 设置 → 界面", "Prof button hidden: /gi profshop or Settings > Interface"))
     end)
     b:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
         GameTooltip:AddLine("GearInsight · " .. ns.L("冲专业", "Profession route"), 1, 0.82, 0)
         GameTooltip:AddLine(ns.L("在旁边打开冲级路线：每行的「买 / 搜」直接对着这个窗口买图纸、材料，或在拍卖行搜。右键：不再显示", "Open your leveling route beside this window; use Buy / Search on each row. Right-click: hide"), 1, 1, 1, true)
+        if key ~= "merchant" then GameTooltip:AddLine(AHB.TIP(), 0.6, 0.8, 1, true) end
         GameTooltip:Show()
     end)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
     host._giProfBtn = b
     if ns.db.prof and ns.db.prof.btn == false then b:Hide() end
+    if key ~= "merchant" then ns.AHBtnAdd(host, b, "prof") end
 end
 ns.ProfAttachBtn = attachBtn
 local bev = CreateFrame("Frame")

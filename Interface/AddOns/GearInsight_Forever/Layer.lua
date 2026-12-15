@@ -1205,16 +1205,54 @@ end
 --   打开途径：位面页勾「屏幕上显示位面小球」/ 窗口与提醒「位面小球 → 显示」/ /gi layer orb show（LayerOrb.lua O.Shown / O.SetHide）
 --   「窗口与提醒」一行登记在内核（球隐藏时子插件没加载也找得回），名字 / 状态 / 按钮第一次被读时才加载 _LayerUI 去取（LayerOrb.lua 的 O.Win）
 --   ⛔ 内核内存：不给 LY 加字段；函数越少越好（每个函数原型都常驻）
+-- 12-15 GI-469「同子账号，不同角色，小号的位面小球没有这一选项」：存档 layer.on / layer.orb 都是账号级（GearInsightForeverDB），两个号一样；
+--   不一样的是「插件列表」—— 暴雪按角色记启用状态，小号上 _LayerUI（位面同图玩家）没勾 / LoadAddOn 回 DISABLED → 原来 avail 返回假，整行消失、也没处打开。
+--   现在：包里有 LayerOrb.lua 就一定出这一行；加载不上时内核自己给名字 / 状态 / 按钮（打开 / 关掉位面功能 + 启用小球模块），点「启用」才改插件列表（玩家自己点的）
+local orbWhy   -- 加载失败的原因（DISABLED …）：记住了就不在每次刷新设置页时反复 LoadAddOn
 local function orbLoad(force)
     local m, o = ns._ModFiles and ns._ModFiles.layerui, LY.DB().orb
     if not (m and m["LayerOrb.lua"]) then return false end   -- 包里没有（HOLD）：不加载
-    if not ns.LayerOrb and (force or LY.DB().on and not (o and o.hide)) then pcall((C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn, "GearInsight_Forever_LayerUI") end
+    if not ns.LayerOrb and not orbWhy and (force or LY.DB().on and not (o and o.hide)) then
+        local ok, done, why = pcall((C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn, "GearInsight_Forever_LayerUI")
+        if not ns.LayerOrb then orbWhy = tostring(ok and not done and why or "?") end
+    end
     return ns.LayerOrb
 end
+local function orbOn(v)   -- 打开 / 关掉位面功能（同 LayerOrb.lua O.Slash on / off；子插件没加载上时用这个）
+    LY.DB().on = v and true or false
+    pcall(LY.SyncPub)
+    if v then pcall(LY.Beat, true) end
+    if ns.LayerOrb then ns.LayerOrb.Update(true) end
+    ns.Print(v and L("位面识别已打开", "Layer detection on") or L("位面识别已关闭（小球跟着收起）", "Layer detection off (orb hidden)"))
+end
+local ORB_FB = {
+    avail = function() local m = ns._ModFiles and ns._ModFiles.layerui; return m and m["LayerOrb.lua"] and true or false end,   -- 只有包里没有（HOLD）才不出
+    title = function() return L("位面小球", "Layer orb") end,
+    state = function()
+        if not LY.DB().on then return L("已关（位面功能关着）", "Off (layer features are off)") end
+        if orbWhy == "DISABLED" then return L("没加载：本角色插件列表里「位面同图玩家」没勾", "Not loaded: \"Layers (other players)\" is off for this character in the AddOns list") end
+        return string.format(L("没加载（%s）：插件列表里看看「位面同图玩家」", "Not loaded (%s): check \"Layers (other players)\" in the AddOns list"), tostring(orbWhy or "?"))
+    end,
+    actions = function()
+        local on = LY.DB().on
+        return {
+            { text = on and L("关掉位面功能", "Turn off layers") or L("打开位面功能", "Turn on layers"), fn = function() orbOn(not on) end },
+            { text = L("启用小球", "Enable orb"), fn = function()
+                local who = UnitName and UnitName("player")
+                if type(who) ~= "string" or (ns.Secret and ns.Secret(who)) then who = nil end
+                pcall((C_AddOns and C_AddOns.EnableAddOn) or EnableAddOn, "GearInsight_Forever_LayerUI", who)
+                orbWhy = nil
+                local O = orbLoad(true)
+                if O then O.Update(true); return end
+                ns.Print(L("已在插件列表里给本角色勾上「位面同图玩家」，/reload 后位面小球就有了", "\"Layers (other players)\" is enabled for this character - /reload to get the layer orb"))
+            end },
+        }
+    end,
+}
 if ns.RegisterWindow then ns.RegisterWindow(setmetatable({ key = "layerOrb", order = 74 }, { __index = function(_, k)
     local O = orbLoad(true)
     if O then return O.Win[k] end
-    if k == "avail" then return orbLoad end   -- 包里没有 / 加载不上：avail 返回假，这一行不出
+    return ORB_FB[k]   -- 加载不上（插件列表里本角色没勾 …）：这一行照样出，内核给状态和按钮
 end })) end
 
 -- ---------- 事件 ----------

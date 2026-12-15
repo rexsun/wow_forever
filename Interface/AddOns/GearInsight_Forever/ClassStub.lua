@@ -29,7 +29,7 @@ M:Page({ key = "talent", order = 1, title = ns.L("天赋", "Talents"), file = "P
 -- 11-15 职业 → 攻略（PageClassGuide.lua，HOLD）：文章列表 + 阅读页
 M:Page({ key = "cguide", order = 1.02, title = ns.L("攻略", "Guides"), tabTitle = ns.L("攻略", "Guides"),
     icon = "Interface\\Icons\\INV_Scroll_03", file = "PageClassGuide.lua" })
-M:Page({ key = "ammo", order = 1.45, class = "Hunter", title = ns.L("弹药商", "Ammo vendors"), file = "PageAmmo.lua" })
+M:Page({ key = "ammo", order = 1.45, class = "Hunter", title = ns.L("弹药商", "Ammo vendors"), tabTitle = ns.L("弹药商", "Ammo"), file = "PageAmmo.lua" })
 -- 11-14 圣骑士一键祝福（PallyBless.lua，HOLD）：⛔ visible 和真页同一个判断（设置里关掉「页」= 不出页签）
 M:Page({ key = "pally", order = 1.46, class = "Paladin", title = ns.L("一键祝福", "Blessings"), file = "PallyBless.lua",
     visible = function() return not (ns.db and type(ns.db.pally) == "table" and ns.db.pally.page == false) end })
@@ -42,7 +42,7 @@ do
     if tok == "MAGE" and ok and n and why ~= "MISSING" then
         local CM = ns.LazyModule({ key = "cmage", addon = "GearInsight_Forever_ClassMage", zh = "法师专属", en = "Mage", noCombat = true,
             what = "阈限传送页", whatEn = "the Liminal teleport page" })
-        CM:Page({ key = "liminal", order = 1.48, class = "Mage", title = ns.L("阈限传送", "Liminal teleport") })
+        CM:Page({ key = "liminal", order = 1.48, class = "Mage", title = ns.L("阈限传送", "Liminal teleport"), tabTitle = ns.L("阈限传送", "Liminal") })
         CM:Slash({ "liminal", "阈限" })
     end
     -- 11-20 猎人宠物众包（驯服结果 / 野兽施法 / 训练野兽）：猎人专属子插件 GearInsight_Forever_ClassHunter，
@@ -67,7 +67,7 @@ M:Page({ key = "keys", order = 1.6, title = ns.L("键位", "Keys"), tabTitle = n
     icon = "Interface\\Icons\\INV_Misc_Key_03", file = "PageKeys.lua" })
 M:Page({ key = "rot", order = 1.65, title = ns.L("手法", "Rotation"), tabTitle = ns.L("手法", "Rotation"),
     icon = "Interface\\Icons\\Ability_Warrior_BattleShout", file = "PageRot.lua" })
-M:Page({ key = "pet", order = 3.6, class = "Hunter", title = ns.L("猎人宠物", "Hunter pets"), tabTitle = ns.L("猎人宠物", "Hunter pets"),
+M:Page({ key = "pet", order = 3.6, class = "Hunter", title = ns.L("猎人宠物", "Hunter pets"), tabTitle = ns.L("猎人宠物", "Pets"),
     icon = "Interface\\Icons\\Ability_Hunter_BeastTaming", hold = true, file = "PagePet.lua" })
 
 -- ---------- 斜杠命令（⛔ 名单要和各文件实际登记的 ns.ExtraSlash 键一致，gi_forever_split_p4_test.py 核对）----------

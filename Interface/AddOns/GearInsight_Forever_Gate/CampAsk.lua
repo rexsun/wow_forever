@@ -11,6 +11,8 @@ local function now() return GetTime and GetTime() or 0 end
 local function str(v) return type(v) == "string" and not ns.Secret(v) and v ~= "" and v or nil end
 local function short(n) n = str(n); return n and (n:match("^([^%-]+)") or n) or nil end
 local function on(k) return CP.DB()[k] ~= false end
+-- 12-15 用户「自动发言改成默认关，去掉插件名」：离队自动感谢改默认关 —— 只有明确开过（camp.thank = true：/gi camp thank on 或设置页勾上）才发
+local function thankOn() return CP.DB().thank == true end
 
 -- 11-28 用户「蹭帐篷也加上可以花G的选项」：求组那句带上辛苦费（存 camp.pay = 铜币数，nil = 不出价，默认不出价）；
 --   弹窗「不出价」按钮点一下换一档：不出价 → 30Y → 50Y → 1G → 不出价；/gi camp pay 30y | 50y | 1g | off
@@ -129,12 +131,9 @@ end
 function CP.ReqJoinOn() return CP.DB().reqJoin == true end
 -- 求组：密一句说明来意（+ 设置里开了才发系统入队申请）；不自动接受任何邀请
 -- ---------- GI-282 帐篷主人在不在这张地图（11-16 玩家「帐篷主人和你不在同块地图的时候，不会触发 20% 经验加成」）----------
---   点「密他求组」时先看主人在不在身边（目标 / 鼠标指向 / 姓名板里有他 = 同一张地图，直接发）；
---   不在身边 → /who n-"主人"（点击里发，硬件事件）查他在哪个区：和我同区才发；不同区 = 不发，聊天框说明；查不到（下线 / 改名）= 不发；
---   WHO_TIMEOUT 秒没结果（/who 被限流）= 照常发（宁可多发一句也别卡住）。搜的时候摘掉好友面板的 WHO_LIST_UPDATE（同 Liminal.lua）
---   进队后再看一次：主人和我不在同一张地图 → 提示「20% 经验加成不会生效（专业制作的效果照常）」
+--   12-15 GI-455 起：点「密他求组」直接密（无限客户端拦 /who，见 CP.Request）；
+--   进队后看一次：主人和我不在同一张地图 → 提示「20% 经验加成不会生效（专业制作的效果照常）」
 --   设置 camp.zoneCheck（nil = 开）；/gi camp zone on|off
-CP.WHO_TIMEOUT = 6
 function CP.ZoneCheckOn() return CP.DB().zoneCheck ~= false end
 local function sameShort(a, b)
     a, b = short(a), short(b)
@@ -155,84 +154,12 @@ local function myZone()
     return z or (GetZoneText and str((select(2, pcall(GetZoneText)))))
 end
 CP.MyZone = myZone
-local function friendsWho(mute)
-    local f = FriendsFrame
-    if not (f and f.UnregisterEvent) then return end
-    pcall(function()
-        if mute then
-            CP._friendsHad = not f.IsEventRegistered or f:IsEventRegistered("WHO_LIST_UPDATE") and true or false
-            f:UnregisterEvent("WHO_LIST_UPDATE")
-        elseif CP._friendsHad then
-            f:RegisterEvent("WHO_LIST_UPDATE")
-        end
-    end)
-end
-local function whoToUi(on2)
-    if C_FriendList and C_FriendList.SetWhoToUi then pcall(C_FriendList.SetWhoToUi, on2)
-    elseif SetWhoToUI then pcall(SetWhoToUI, on2 and 1 or 0) end
-end
-local function whoEnd()
-    CP.pendingWho = nil
-    friendsWho(false)
-    whoToUi(false)
-end
--- /who 第 i 条 → 名字, 区域
-function CP.WhoInfo(i)
-    if C_FriendList and C_FriendList.GetWhoInfo then
-        local ok, t = pcall(C_FriendList.GetWhoInfo, i)
-        if ok and type(t) == "table" then return str(t.fullName), str(t.area) end
-        return nil
-    end
-    if GetWhoInfo then
-        local ok, name, _, _, _, _, zone = pcall(GetWhoInfo, i)
-        if ok then return str(name), str(zone) end
-    end
-    return nil
-end
--- 点「密他求组」：先判断主人在不在这张地图
+-- 12-15 GI-455（一夜七佽郎，战士，1.13.0）「每次点帐篷申请组队就报错：_Gate 尝试调用保护功能 UNKNOWN()」，堆栈指向点击里的 SendWho：
+--   无限客户端连点击（硬件事件）里的 /who 都拦（GI-444 只挪了入队申请，/who 还在）。被拦后 6 秒超时照样密他，等于这一步只剩报错 + 白等 →
+--   不再求组前 /who：点了直接密（+ 设置里开了才发入队申请，仍在点击里）；同图检查改在进队后（CP.OwnerMapDiffers，读队友单位的地图，不用 /who）
 function CP.Request(who)
     if not who then return false end
-    if not CP.ZoneCheckOn() or CP.OwnerUnit(who) then return CP.DoRequest(who, 1) end
-    local send = (C_FriendList and C_FriendList.SendWho) or SendWho
-    if not send then return CP.DoRequest(who, 1) end
-    friendsWho(true)
-    whoToUi(true)
-    local q = 'n-"' .. (short(who) or who) .. '"'
-    if not pcall(send, q) then whoEnd(); return CP.DoRequest(who, 1) end
-    local p = { who = who, at = now() }
-    CP.pendingWho = p
-    ns.Print(string.format(L("先查一下 %s 在不在这张地图（不在的话组进去也拿不到 20%% 经验加成）…", "Checking whether %s is in this zone (no 20%% XP bonus otherwise)..."), short(who) or who))
-    if C_Timer and C_Timer.After then
-        C_Timer.After(CP.WHO_TIMEOUT, function()
-            if CP.pendingWho == p then
-                whoEnd()
-                ns.Print(string.format(L("没查到 %s 在哪（/who 没回），照常密他", "Couldn't look up %s's zone - whispering anyway"), short(who) or who))
-                CP.DoRequest(who)
-            end
-        end)
-    end
-    return true
-end
-function CP.OnWho()
-    local p = CP.pendingWho
-    if not p then return end
-    whoEnd()
-    local n = tonumber((select(2, pcall((C_FriendList and C_FriendList.GetNumWhoResults) or GetNumWhoResults or function() return 0 end)))) or 0
-    local zone
-    for i = 1, n do
-        local name, area = CP.WhoInfo(i)
-        if name and sameShort(name, p.who) then zone = area or ""; break end
-    end
-    local mine = myZone()
-    local who = short(p.who) or p.who
-    if zone == nil then
-        ns.Print(string.format(L("/who 查不到 %s（可能下线了），没发密语", "%s not found with /who (offline?) - no whisper sent"), who))
-        return false, "notfound"
-    end
-    if zone == "" or not mine or zone == mine then return CP.DoRequest(p.who) end
-    ns.Print(string.format(L("%s 现在在「%s」，不在这张地图（%s）：组进去也拿不到 20%% 经验加成，没发密语", "%s is in %s, not here (%s): no 20%% XP bonus even if invited - no whisper sent"),
-        who, zone, mine))
-    return false, "otherzone"
+    return CP.DoRequest(who, 1)
 end
 -- 进队后：主人和我是不是同一张地图（看他的单位所在地图）
 function CP.OwnerMapDiffers(who)
@@ -278,7 +205,7 @@ function CP.OnRoster()
         if not CP.InGroupWith(CP.joined.who) then
             local who = CP.joined.who
             CP.joined = nil
-            if on("thank") and not CP.thanked[who] then
+            if thankOn() and not CP.thanked[who] then
                 local msg = CP.DB().thankMsg or CP.Pick(CP.THANK)
                 if send(msg, who) then CP.thanked[who] = true end
             end
@@ -319,7 +246,7 @@ ns.ExtraSlash.camp = function(rest, rawRest)
     end
     local function st2(v) return v and L("开", "on") or L("关", "off") end   -- GI-371 省内存：原 st(k) = st2(on(k)) 合成一个
     ns.Print(string.format(L("帐篷蹭露营：%s · 离队自动感谢：%s · 入队申请单人自动同意：%s · 自动拒绝蹭露营的：%s · 辛苦费：%s", "Tent: %s - thank on leave: %s - auto-accept solo: %s - decline tent requests: %s - tip: %s"),
-        st2(on("on")), st2(on("thank")), st2(d.reqAcceptSolo), st2(d.reqDecline), payLabel())
+        st2(on("on")), st2(thankOn()), st2(d.reqAcceptSolo), st2(d.reqDecline), payLabel())
         .. "\n" .. L(C .. " on|off · " .. C .. " thank on|off · " .. C .. " accept on|off 单人自动同意 · " .. C .. " decline on|off 拒绝蹭露营的 · " .. C .. " msg 求组话术 · " .. C .. " thanks 感谢话术 · " .. C .. " pay 30y|50y|1g|off 辛苦费 · " .. C .. " probe 探针",
             C .. " on|off · thank on|off · accept on|off · decline on|off · msg <text> · thanks <text> · pay 30y|50y|1g|off · probe"))
 end

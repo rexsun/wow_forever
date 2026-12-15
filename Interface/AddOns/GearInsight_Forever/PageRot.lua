@@ -18,6 +18,37 @@ local SOURCES = {
     { key = "beta", n = { "GI 顶尖手法 · 公测版", "GI top · beta" }, d = { "从公测玩家的真实按法里学（数据收集中：页面底部勾「贡献我的施法频率」）", "Learned from beta players' casts (collecting data - tick 'Share my cast frequency' below)" }, off = true },
     { key = "wcl", n = { "GI 顶尖手法 · 地下城 / 团本", "GI top · dungeon / raid" }, d = { "WarcraftLogs 收录《无限》后，从排名前列的日志里学", "From top WarcraftLogs logs once Forever is supported" }, off = true },
 }
+-- 12-15 「这个职业的手法还没做（首批：战士 / 盗贼 / 术士）」按实际状态写：做了哪些职业 / 本职业哪一系没做
+local CLS_CN = { Warrior = { "战士", "Warrior" }, Rogue = { "盗贼", "Rogue" }, Warlock = { "术士", "Warlock" }, Paladin = { "圣骑士", "Paladin" },
+    Hunter = { "猎人", "Hunter" }, Mage = { "法师", "Mage" }, Priest = { "牧师", "Priest" }, Druid = { "德鲁伊", "Druid" }, Shaman = { "萨满祭司", "Shaman" } }
+local CLS_ORDER = { "Warrior", "Rogue", "Warlock", "Paladin", "Hunter", "Mage", "Priest", "Druid", "Shaman" }
+function ns.RotDoneText()
+    local out = {}
+    for _, c in ipairs(CLS_ORDER) do
+        local T = (ns.KeysRotData or {})[c]
+        if T then
+            local trees = {}
+            for i = 1, 3 do if type(T[i]) == "table" then trees[#trees + 1] = ns.L(T[i].name[1], T[i].name[2]) end end
+            local nm = ns.L(CLS_CN[c][1], CLS_CN[c][2])
+            out[#out + 1] = (c == "Paladin" and #trees > 0) and (nm .. "（" .. table.concat(trees, " / ") .. "）") or nm
+        end
+    end
+    return ns.L("已做：", "Done: ") .. table.concat(out, " / ")
+end
+function ns.RotMissingText()
+    local cls = ns.MyClass()
+    local R = ns.KeysRot
+    local tree = K.MainTree()
+    if R and R.Current then R.Current() end
+    if R and R.unknown and R.UnknownText then return R.UnknownText() end   -- 12-15 判不出天赋系：说原因，不套别的专精
+    if R and R.Status and R.Status(cls, tree) == "skip" then
+        local nm = { [1] = { "神圣", "Holy" } }
+        local t = nm[tree] or { "这一系", "this tree" }
+        return string.format(ns.L("%s · %s 的手法还没做（暂时不做）", "%s %s rotation isn't done yet"), ns.L((CLS_CN[cls] or { cls })[1], (CLS_CN[cls] or { cls, cls })[2]), ns.L(t[1], t[2]))
+    end
+    return ns.L("这个职业的手法还没做", "No rotation for this class yet")
+end
+
 local function srcKey()
     local tree = K.MainTree()
     return ns.MyClass() .. ":" .. (tree or 0)
@@ -28,10 +59,14 @@ function ns.KeysSource()
 end
 
 -- 规则条件 → 人话（教练解读用）
-local function condText(w)
+local condText
+condText = function(w)
+    local neg = w:sub(1, 1) == "!"
+    if neg then w = w:sub(2) end
     local cond, arg = w:match("^(%a+)([<>=:].*)$")
     cond = cond or w
     local n = arg and arg:match("[%d.]+")
+    if neg then return ns.L("不是：", "not: ") .. condText(w) end
     if w == "ready" then return ns.L("转好就按", "on cooldown") end
     if w == "proc" then return ns.L("触发后才能按", "only after it procs") end
     if cond == "res" then return string.format(ns.L("怒气 / 能量 >= %s", "rage / energy >= %s"), n or "?") end
@@ -42,6 +77,22 @@ local function condText(w)
     if cond == "stack" then return string.format(ns.L("层数 < %s", "stacks < %s"), n or "?") end
     if cond == "targets" then return string.format(ns.L("%s 个以上目标", "%s+ targets"), n or "?") end
     if cond == "known" then return string.format(ns.L("学会了%s", "knows %s"), arg:sub(2)) end
+    -- 12-15 圣骑士（惩戒 / 防护）用到的条件
+    if cond == "mana" and arg:sub(1, 2) == ">=" then return string.format(ns.L("法力 >= %s%%", "mana >= %s%%"), n or "?") end
+    if w == "seal" then return ns.L("身上有圣印", "a seal is up") end
+    if cond == "seal" and arg:sub(1, 1) == ":" then return string.format(ns.L("当前圣印是%s", "current seal: %s"), ns.TD(arg:sub(2))) end
+    if cond == "seal" then return string.format(ns.L("没有圣印或剩 < %s 秒", "no seal or < %ss left"), n or "?") end
+    if cond == "echo" then return string.format(ns.L("回响 >= %s 层", "echo >= %s stacks"), n or "?") end
+    if w == "landed" then return ns.L("换过去的圣印吃到一刀", "the swapped seal has landed a swing") end
+    if cond == "ctype" then return string.format(ns.L("目标是%s", "target is %s"), ns.TD(arg:sub(2))) end
+    if cond == "fight" then return string.format(ns.L("开战 %s 秒内", "first %ss of the fight"), n or "?") end
+    if cond == "flag" then return ns.L("本场已挂上审判减益", "judgement debuff applied this fight") end
+    if w == "fastw" then return ns.L("快武器节奏（设置开着）", "fast-weapon cadence (setting on)") end
+    if w == "tankok" then return ns.L("在坦（或读不到仇恨）", "tanking (or threat unreadable)") end
+    if w == "offtank" then return ns.L("读得到：现在不是你在坦", "readable: you are not tanking") end
+    if w == "tank" then return ns.L("读得到：怪在你身上", "readable: you are tanking") end
+    if w == "nobuff" then return ns.L("身上没有这个增益", "the buff is missing") end
+    if cond == "opt" then return ns.L("设置开着", "setting on") end
     return w
 end
 
@@ -89,12 +140,13 @@ local function tickNext()
         c.icon:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark"); c.icon:SetDesaturated(true)
         c.key:SetText("")
         local T = R and R.Current and R.Current()
-        c.name:SetText(T and ns.L("（无目标 / 现在没有该按的）", "(no target / nothing to press)") or ns.L("这个职业的手法还没做", "No rotation for this class yet"))
-        c.why:SetText(T and "" or ns.L("首批：战士 / 盗贼 / 术士", "First batch: Warrior / Rogue / Warlock"))
+        c.name:SetText(T and ns.L("（无目标 / 现在没有该按的）", "(no target / nothing to press)") or ns.RotMissingText())
+        c.why:SetText(T and "" or ns.RotDoneText())
         c.basis:SetText("")
     end
 end
 ns._RotTick = tickNext   -- 测试用
+ns.RotCondText = condText   -- 12-15 多轴仪表盘的「依据」行用同一套人话
 
 local function getSrcRow(i)
     local r = page.srcRows[i]
@@ -150,6 +202,10 @@ local function refresh()
     if R and R.Current then T, cls, tree = R.Current() end
     page.boardCb:SetChecked(ns.db.keysBoard and true or false)
     page.hudCb:SetChecked(ns.db.keysHud and true or false)
+    -- 12-15 多轴仪表盘开着：两个开关讲的是仪表盘（屏幕上只有它一套）
+    local dash = ns.KeysDash and ns.KeysDash.Active()
+    page.boardCb.t:SetText(dash and ns.L("屏幕上显示 GI 手法仪表盘（多轴）", "Show the GI rotation dashboard (multi-lane)") or ns.L("屏幕上显示 GI 循环助手（钉板）", "Show the GI rotation helper on screen"))
+    page.hudCb.t:SetText(dash and ns.L("仪表盘显示分轴（资源 / 持续 / 冷却 / 触发）", "Dashboard lanes (resource / upkeep / cooldowns / procs)") or ns.L("钉板下挂决策 HUD（训练模式）", "Decision HUD under the helper (training)"))
     tickNext()
     -- ① 循环来源（单选，按职业 · 天赋系记）
     local y = -122
@@ -169,7 +225,7 @@ local function refresh()
         local stat
         if s.key == "hand" then
             stat = T and string.format(ns.L("本系：%s · %d 条规则", "This tree: %s - %d rules"), ns.L(T.name[1], T.name[2]), #T.rules)
-                or ns.L("这个职业还没做（首批：战士 / 盗贼 / 术士）", "Not done for this class yet (first: Warrior / Rogue / Warlock)")
+                or (ns.RotMissingText() .. " · " .. ns.RotDoneText())
         end
         r.desc:SetText((soon and "|cff666666" or (on and "|cffdddddd" or "|cffaaaaaa")) .. ns.L(s.d[1], s.d[2]) .. "|r"
             .. (stat and ("\n" .. (on and "|cffffe9a0" or "|cff999999") .. stat .. "|r") or ""))
@@ -218,6 +274,7 @@ local function refresh()
         end
     end
     if n > 0 then y = y - math.ceil(n / 14) * 54 - 6 else
+        page.rotEmpty:SetText(ns.RotMissingText() .. "（" .. ns.RotDoneText() .. "）")
         page.rotEmpty:ClearAllPoints(); page.rotEmpty:SetPoint("TOPLEFT", 14, y); page.rotEmpty:Show(); y = y - 20
     end
     if n > 0 then page.rotEmpty:Hide() end
@@ -231,10 +288,12 @@ local function refresh()
         for _, w in ipairs(r.when or {}) do cs[#cs + 1] = condText(w) end
         local _, _, nm = ruleSpell(cls, r.cast)   -- GI-253：技能名（数据中文）繁体端在下面过 ns.TD
         lines[#lines + 1] = string.format("|cffffd100%d.|r %s  |cffdddddd%s|r  |cff888888%s|r", i, ns.TD(nm or r.cast), ns.L(r.why[1], r.why[2]), table.concat(cs, " · "))
+            .. (r.src and ("\n     |cff6f8fb0" .. ns.L("依据：", "Basis: ") .. ns.L(r.src[1], r.src[2]) .. "|r") or "")
+            .. ((r.when and table.concat(r.when, " "):find("opt:") and not r.twist) and ns.L("  |cffc08040（待验证 / 设置里开）|r", "  |cffc08040(unverified / opt-in)|r") or "")
     end
     page.coach:ClearAllPoints(); page.coach:SetPoint("TOPLEFT", 14, y); page.coach:SetPoint("RIGHT", vt, "RIGHT", -16, 0)
     page.coach:SetText(#lines > 0 and table.concat(lines, "\n")
-        or ns.L("|cff888888这个职业的 GI 基础手法还没做；先在「键位」页把技能铺好，手法做好后这里会讲每一步为什么。|r", "|cff888888No GI rotation for this class yet.|r"))
+        or ("|cff888888" .. ns.RotMissingText() .. ns.L("；先在「键位」页把技能铺好，手法做好后这里会讲每一步为什么。", ". Set up your bars on the Keys page meanwhile.") .. "|r"))
     local ch = page.coach.GetStringHeight and page.coach:GetStringHeight()
     y = y - ((type(ch) == "number" and ch) or (#lines * 16)) - 16
     vt:SetHeight(-y + 8)
@@ -302,7 +361,7 @@ local function build(p)
     -- 段标题（金线）
     p.srcHd = ruled(vt, lbl(vt, "GameFontNormal", 10, -122, 600))
     p.rotHd = ruled(vt, lbl(vt, "GameFontNormal", 10, -260, 600))
-    p.rotEmpty = lbl(vt, "GameFontDisableSmall", 14, -284, 560); p.rotEmpty:SetText(ns.L("这个职业的手法还没做（首批：战士 / 盗贼 / 术士）", "No rotation for this class yet (first: Warrior / Rogue / Warlock)")); p.rotEmpty:Hide()
+    p.rotEmpty = lbl(vt, "GameFontDisableSmall", 14, -284, 560); p.rotEmpty:Hide()
     p.coachHd = ruled(vt, lbl(vt, "GameFontNormal", 10, -340, 600))
     p.coach = vt:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); p.coach:SetPoint("TOPLEFT", 14, -362); p.coach:SetJustifyH("LEFT")
     if p.coach.SetSpacing then p.coach:SetSpacing(3) end
@@ -361,7 +420,10 @@ ns.RegisterPage({ key = "rot", order = 1.65,
     title = ns.L("手法", "Rotation"), tabTitle = ns.L("手法", "Rotation"),
     icon = "Interface\\Icons\\Ability_Warrior_BattleShout", build = build, refresh = refresh })
 ns.ExtraSlash = ns.ExtraSlash or {}
-ns.ExtraSlash.rot = function()   -- /gif rot：打开手法页
+ns.ExtraSlash.rot = function(rest)   -- /gif rot：打开手法页；12-15 /gi rot last = 看上一场复盘、/gi rot probe = 天赋系探针
+    local sub = tostring(rest or ""):lower():match("^%s*(%S*)")
+    if (sub == "last" or sub == "复盘") and ns.ExtraSlash.rotlast then return ns.ExtraSlash.rotlast() end
+    if (sub == "probe" or sub == "探针") and ns.ExtraSlash.rotprobe then return ns.ExtraSlash.rotprobe() end
     local f = _G.GearInsightForeverMain
     if f and f:IsShown() then ns.ShowPage("rot") else ns.ToggleMain("rot") end
 end

@@ -1,6 +1,6 @@
 -- 12-14 快速吃药转盘 · 设置 / 快捷键 / 管理物品 / 探针（HOLD，和 Wheel.lua 一起解除）
 --   设置 → 通用「界面」组：总开关在组队信标 WheelHook.lua 里登记（没加载也能打开）；这里在它后面追加子项（开关关着时藏起来）：
---     弹出位置（鼠标 / 屏幕中央）· 使用方式（按住松开 / 点击）· 转盘大小 · 快捷键（录键，只绑一个键）· 显示哪些类别 · 管理物品（置顶 / 隐藏）
+--     使用方式（常驻显示〔12-14 起默认〕/ 按住松开 / 点击）· 常驻：排列 / 透明度 / 锁定 / 重置位置 / 显示 · 弹出位置（鼠标 / 屏幕中央）· 转盘大小 · 快捷键（录键，只绑一个键）· 显示哪些类别 · 管理物品（置顶 / 隐藏）
 --   ⛔ 键位只许用户逐个设置（feedback-keybind-one-at-a-time）：插件不自动占用任何键；录键时这个键原来有用途 → 先提示，再按一次同一个键才顶替
 --   ⛔ 不另登记新组（ns.RegisterSettings 会让设置组表整表扩容）；照 _TrinketWin 往现成的「ui」组里追加
 local _, ns = ...; ns = _G.GearInsightForever or ns
@@ -12,7 +12,7 @@ local function say(s) if ns.Print then ns.Print(s) end end
 
 -- 游戏「按键设置」里 Bindings.xml 那一条的名字（只是新全局，不碰暴雪表）
 _G.BINDING_HEADER_GIFVWHEEL = L("GearInsight 吃药转盘", "GearInsight consumable wheel")
-_G["BINDING_NAME_CLICK GIFvWheelKey:LeftButton"] = L("按住打开吃药转盘", "Hold: consumable wheel")
+_G["BINDING_NAME_CLICK GIFvWheelKey:LeftButton"] = L("吃药转盘（常驻 = 显示 / 隐藏；弹出式 = 按住弹出）", "Consumable wheel (docked: show / hide; pop-up: hold)")
 
 -- ---------- 快捷键：只绑一个键（SetBindingClick 到 GIFvWheelKey）----------
 function W.BindKeys()
@@ -52,7 +52,8 @@ local function finish(key)
     local ok, why, act = W.Bind(key or nil, key ~= false and pendingKey == key)
     if ok then
         pendingKey = nil
-        say(key and string.format(L("吃药转盘快捷键：%s（按住弹出转盘，移向一格松开使用）", "Consumable wheel key: %s (hold, point, release)"), key)
+        say(key and string.format(W.Mode() == "dock" and L("吃药转盘快捷键：%s（显示 / 隐藏常驻转盘）", "Consumable wheel key: %s (show / hide the docked wheel)")
+            or L("吃药转盘快捷键：%s（按住弹出转盘，移向一格松开使用）", "Consumable wheel key: %s (hold, point, release)"), key)
             or L("吃药转盘快捷键已清除", "Consumable wheel key cleared"))
     elseif why == "taken" then
         pendingKey = key
@@ -103,6 +104,7 @@ local function set(k, v)
     W.Opt()[k] = v
     if W.Combat() then W.dirty = true; W.Hint(); say(L("吃药转盘：脱战后生效", "Consumable wheel: active after combat"))
     else W.Rebuild() end
+    if (k == "mode" or k == "layout") and ns.RefreshSettings then pcall(ns.RefreshSettings) end   -- 常驻 / 弹出式的子项要跟着显隐
 end
 W.Set = set
 function W.CatOn(k) local c = W.Opt().cats; return not (c and c[k] == false) end
@@ -220,7 +222,8 @@ function W.PaintManage()
             r.icon:SetTexture(c.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
             local nm = c.name or ("#" .. c.id)
             r.name:SetText(nm .. ((c.count or 0) > 0 and ("  x" .. c.count) or ""))
-            r.cat:SetText(W.CatName(c.cat) .. (c.off and L("（类别已关）", " (category off)") or ""))
+            r.cat:SetText(W.CatName(c.cat) .. (c.off and L("（类别已关）", " (category off)") or "")
+                .. (c.nobuff and L("（不带 BUFF，没放）", " (no buff, not shown)") or ""))   -- 12-15 只放带 BUFF 的
             r.pin.id, r.hide.id = c.id, c.id
             r.pin:SetText(W.IsPinned(c.id) and L("取消置顶", "Unpin") or L("置顶", "Pin"))
             r.hide:SetText(c.hidden and L("显示", "Show") or L("隐藏", "Hide"))
@@ -263,10 +266,16 @@ SlashCmdList.GIFVWHEEL = function(msg)
     elseif msg == "key" then W.BeginBind()
     elseif msg == "diag" then
         local d, keys = W.diag or {}, W.BindKeys()
-        say(string.format("wheel: on=%s n=%d dirty=%s key=%s last=%s used=%s err=%s", tostring(W.On()), W.list and #W.list or -1, tostring(W.dirty),
-            table.concat(keys, "/"), tostring(d.id), tostring(d.used), tostring(W.lastErr)))
+        local sm = W.sum or {}
+        say(string.format("wheel: on=%s mode=%s fold=%s n=%d dirty=%s key=%s last=%s used=%s err=%s shown=%s dot=%s spec=%s buff=%s/%s miss=%s", tostring(W.On()), W.Mode(), tostring(W.Fold()), W.list and #W.list or -1, tostring(W.dirty),
+            table.concat(keys, "/"), tostring(d.id), tostring(d.used), tostring(W.lastErr), tostring(W.ring and W.ring:IsShown()), tostring(W.dot and W.dot:IsShown()),
+            tostring(W.mustKey), tostring(sm.ok), tostring(sm.n), tostring(sm.miss)))
+    elseif not W.On() then   -- 12-15 总开关关着（DD 包里命令一直在）：不拉出转盘，告诉去哪打开
+        say(L("快速吃药转盘没开：设置 → 通用 → 勾选「启用快速吃药转盘」", "Consumable wheel is off: Settings > General > enable Consumable wheel"))
+    elseif W.Mode() == "dock" then
+        W.SetDockShown(W.Opt().dockHide and true or false)   -- 常驻模式：/giwheel = 显示 / 隐藏
     else
-        if W.Combat() then return end
+        if W.Combat() or W.off then return end
         W.Rebuild()
         local r = W.ring
         if r then
@@ -278,28 +287,79 @@ end
 -- ---------- 设置 → 通用「界面」组：总开关（WheelHook.lua 登记）后面追加子项 ----------
 local KEYS = "吃药 转盘 喝药 药水 消耗品 治疗石 合剂 药剂 食物 绷带 卷轴 快捷键 wheel potion consumable ring"
 local function on() return W.On() end
-local function radio(id, label, k, v, w)
-    return { type = "check", radio = true, inline = true, id = id, indent = 18, minW = w, gap = 8, keys = KEYS, avail = on,
-        text = function() return label() end, get = function() return (W.Opt()[k] or (k == "pos" and "mouse" or k == "mode" and "hold" or "m")) == v end,
+local function dock() return W.On() and W.Mode() == "dock" end
+local function pop() return W.On() and W.Mode() ~= "dock" end
+local DEF = { pos = "mouse", size = "m", alpha = 1 }
+local function cur(k)
+    if k == "mode" then return W.Mode() elseif k == "layout" then return W.Layout() end
+    local v = W.Opt()[k]
+    if v == nil then return DEF[k] end
+    return v
+end
+local function radio(id, label, k, v, w, avail)
+    return { type = "check", radio = true, inline = true, id = id, indent = 18, minW = w, gap = 8, keys = KEYS, avail = avail or on,
+        text = function() return label() end, get = function() return cur(k) == v end,
         set = function() set(k, v) end }
 end
 function W.SettingItems()
     local list = {
-        { type = "label", id = "wheel.posLabel", indent = 18, w = 80, avail = on, text = function() return L("弹出位置：", "Pops up at:") end },
-        radio("wheel.pos.mouse", function() return L("鼠标位置", "Mouse") end, "pos", "mouse"),
-        radio("wheel.pos.center", function() return L("屏幕中央", "Screen center") end, "pos", "center"),
         { type = "label", id = "wheel.modeLabel", indent = 18, w = 80, avail = on, text = function() return L("使用方式：", "Use by:") end },
+        radio("wheel.mode.dock", function() return L("常驻显示（屏幕上一直在，点哪格用哪格）", "Always on screen, click to use") end, "mode", "dock"),
         radio("wheel.mode.hold", function() return L("按住键 → 移向一格 → 松开使用", "Hold, point, release") end, "mode", "hold"),
         radio("wheel.mode.click", function() return L("按一下弹出 → 点击使用", "Press to open, click to use") end, "mode", "click"),
+        { type = "check", id = "wheel.dockShow", indent = 18, keys = KEYS .. " 常驻 显示 隐藏", avail = dock,
+          text = function() return L("屏幕上显示常驻转盘（取消 = 先藏起来；快捷键也能切显示 / 隐藏）", "Show the docked wheel (the key also toggles it)") end,
+          get = function() return not W.Opt().dockHide end, set = function(v) W.SetDockShown(v) end },
+        { type = "check", id = "wheel.fold", indent = 18, keys = KEYS .. " 小点 收起 展开 折叠 fold dot", avail = dock,
+          text = function() return L("平时收成小点，鼠标移上去才展开（取消 = 一直展开）", "Collapse to a small dot, expand on mouse-over (off = always expanded)") end,
+          get = function() return W.Opt().fold ~= false end,
+          set = function(v) if v then set("fold", nil) else set("fold", false) end end },
+        { type = "check", id = "wheel.buffShow", indent = 18, keys = KEYS .. " BUFF 增益 已吃 磕 剩余时间 buff", avail = on,
+          text = function() return L("显示是否已吃 BUFF（绿框 + 剩余时间，快到期变黄）", "Show active buffs (green border + time left, yellow when expiring)") end,
+          get = function() return W.Opt().buffShow ~= false end,
+          set = function(v) if v then W.Opt().buffShow = nil else W.Opt().buffShow = false end; if W.Buffs then W.Buffs() end end },
+        { type = "check", id = "wheel.buffMiss", indent = 36, keys = KEYS .. " 必备 缺 红角标 团本物资 missing", avail = function() return on() and W.Opt().buffShow ~= false end,
+          text = function() return L("本专精团本必备没吃时红角标「缺」", "Red \"missing\" badge on raid must-haves you haven't used") end,
+          get = function() return W.Opt().buffMiss ~= false end,
+          set = function(v) if v then W.Opt().buffMiss = nil else W.Opt().buffMiss = false end; if W.Buffs then W.Buffs() end end },
+        -- 12-15 用户「包里有，但是没吃」：所有能看 BUFF 的格子（不只是团本必备）包里有、身上没有 → 橙色角标「没吃」 + 汇总「没吃 N」
+        { type = "check", id = "wheel.buffBag", indent = 36, keys = KEYS .. " 没吃 包里有 橙角标 药剂 食物 卷轴 not used", avail = function() return on() and W.Opt().buffShow ~= false end,
+          text = function() return L("包里有但没吃的格子标橙色「没吃」（战斗中读不到的不标）", "Orange \"off\" badge on bag consumables whose buff isn't active (skipped when unreadable in combat)") end,
+          get = function() return W.Opt().buffBag ~= false end,
+          set = function(v) if v then W.Opt().buffBag = nil else W.Opt().buffBag = false end; if W.Buffs then W.Buffs() end end },
+        { type = "label", id = "wheel.layoutLabel", indent = 18, w = 80, avail = dock, text = function() return L("排列：", "Layout:") end },
+        radio("wheel.layout.ring", function() return L("一圈", "Ring") end, "layout", "ring", 40, dock),
+        radio("wheel.layout.row", function() return L("横排", "Row") end, "layout", "row", 40, dock),
+        radio("wheel.layout.col", function() return L("竖排", "Column") end, "layout", "col", 40, dock),
+        { type = "label", id = "wheel.alphaLabel", indent = 18, w = 80, avail = dock, text = function() return L("透明度：", "Opacity:") end },
+        radio("wheel.alpha.100", function() return "100%" end, "alpha", 1, 40, dock),
+        radio("wheel.alpha.75", function() return "75%" end, "alpha", 0.75, 40, dock),
+        radio("wheel.alpha.50", function() return "50%" end, "alpha", 0.5, 40, dock),
+        { type = "check", id = "wheel.dockLock", indent = 18, keys = KEYS .. " 锁定 位置 lock", avail = dock,
+          text = function() return L("锁定位置（不能拖动）", "Lock position") end,
+          get = function() return W.Opt().dockLock == true end, set = function(v) W.Opt().dockLock = v and true or nil end },
+        { type = "button", id = "wheel.resetPos", inline = true, w = 110, avail = dock, text = function() return L("重置位置", "Reset position") end,
+          click = function() if W.Combat() then say(L("战斗中不能挪，脱战后再点", "Not in combat")) else W.ResetPos() end end },
+        { type = "label", id = "wheel.posLabel", indent = 18, w = 80, avail = pop, text = function() return L("弹出位置：", "Pops up at:") end },
+        radio("wheel.pos.mouse", function() return L("鼠标位置", "Mouse") end, "pos", "mouse", nil, pop),
+        radio("wheel.pos.center", function() return L("屏幕中央", "Screen center") end, "pos", "center", nil, pop),
         { type = "label", id = "wheel.sizeLabel", indent = 18, w = 80, avail = on, text = function() return L("转盘大小：", "Size:") end },
         radio("wheel.size.s", function() return L("小", "Small") end, "size", "s", 30),
         radio("wheel.size.m", function() return L("中", "Medium") end, "size", "m", 30),
         radio("wheel.size.l", function() return L("大", "Large") end, "size", "l", 30),
-        { type = "button", id = "wheel.bind", indent = 18, w = 240, dyn = true, keys = KEYS, avail = on,
-          text = function() local k = W.BindKeys(); return string.format(L("设置快捷键（当前：%s）", "Set key (now: %s)"), #k > 0 and table.concat(k, " / ") or L("未设置", "none")) end,
+        { type = "button", id = "wheel.bind", indent = 18, w = 300, dyn = true, keys = KEYS, avail = on,
+          text = function() local k = W.BindKeys(); local now = #k > 0 and table.concat(k, " / ") or L("未设置", "none")
+              return W.Mode() == "dock" and string.format(L("设置快捷键：显示 / 隐藏（当前：%s）", "Set key: show / hide (now: %s)"), now)
+                  or string.format(L("设置快捷键（当前：%s）", "Set key (now: %s)"), now) end,
           click = function() W.BeginBind() end },
         { type = "button", id = "wheel.unbind", inline = true, w = 110, avail = on, text = function() return L("清除快捷键", "Clear key") end,
           click = function() finish(false) end },
+        -- 12-15 用户「不带BUFF的，都不要放这里了」：默认只放带持续 BUFF 的；要战斗中快速喝药的勾这个（普通食物 / 水勾上也不放）
+        { type = "check", id = "wheel.instant", indent = 18, keys = KEYS .. " 药水 治疗石 绷带 即用品 不带BUFF 法力药水 治疗药水 potion healthstone bandage",
+          avail = on,
+          text = function() return L("转盘也放药水 / 治疗石 / 绷带等即用品（不带 BUFF；普通食物 / 水不放）", "Also show potions / healthstones / bandages (no buff; plain food / drink never shown)") end,
+          get = function() return W.InstantOn() end,
+          set = function(v) set("instant", v and true or nil); if ns.RefreshSettings then pcall(ns.RefreshSettings) end end },
         { type = "label", id = "wheel.catLabel", indent = 18, w = 300, avail = on, text = function() return L("转盘上显示哪些：", "Show on the wheel:") end },
     }
     for i, c in ipairs(W.CATS) do
@@ -311,7 +371,10 @@ function W.SettingItems()
     list[#list + 1] = { type = "button", id = "wheel.unhide", inline = true, w = 170, dyn = true, avail = on,
         text = function() return string.format(L("恢复隐藏的物品（%d）", "Unhide all (%d)"), W.HiddenCount()) end, click = function() W.UnhideAll() end }
     list[#list + 1] = { type = "note", id = "wheel.note", indent = 18, avail = on,
-        text = function() return L("扇区 = 背包里的消耗品，每类同种只放效果最好的一种（内圈 10 格，多的进外圈）；中间松开 = 取消；战斗中进包的新物品脱战后才上转盘。/giwheel probe 测客户端支持情况",
+        text = function() return W.Mode() == "dock"
+            and L("格子 = 背包里的消耗品，每类同种只放效果最好的一种；左键使用（战斗中可点）· 右键置顶 · Shift + 右键隐藏 · 拖把手 / 小点或 Shift + 拖挪位置（按角色记）；战斗中进包的新物品脱战后才上。绿框 = 已吃上 BUFF（黄 = 不到 5 分钟），红「缺」= 本专精团本必备还没吃，橙「没吃」= 包里有、身上没这个 BUFF（战斗中读不到的不显示）",
+                "Slots = consumables in your bags, best of each kind. Click to use (works in combat) · right-click to pin · Shift-right-click to hide · drag the handle / dot or Shift-drag to move (per character). New items appear after combat. Green border = buff active (yellow < 5 min), red badge = raid must-have not active, orange \"off\" = in bags but buff not active (unreadable in combat = blank)")
+            or L("扇区 = 背包里的消耗品，每类同种只放效果最好的一种（内圈 10 格，多的进外圈）；中间松开 = 取消；战斗中进包的新物品脱战后才上转盘。/giwheel probe 测客户端支持情况",
             "Slots = consumables in your bags, best of each kind (10 inner, rest outer). Release in the middle to cancel. New items appear after combat. /giwheel probe") end }
     return list
 end
@@ -321,14 +384,11 @@ do
         local at, have
         for i, it in ipairs(g.items) do
             if it.id == "wheel.on" then at = i end
-            if it.id == "wheel.posLabel" then have = true end
+            if it.id == "wheel.modeLabel" then have = true end
         end
         if not have then
             local list = W.SettingItems()
-            for j, it in ipairs(list) do
-                it.group = g
-                if at then table.insert(g.items, at + j, it) else g.items[#g.items + 1] = it end
-            end
+            for j, it in ipairs(list) do ns.AddSettingItem("ui", it, at and at + j) end   -- 12-14 同时进 ITEMS 索引
         end
     end
 end

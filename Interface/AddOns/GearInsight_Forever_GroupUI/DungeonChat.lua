@@ -94,6 +94,11 @@ end
 function DC.FitsLevel(d, lv)
     return lv >= d.lo - 2 and lv <= d.hi
 end
+-- 12-12 团本（HOLD 的 LfgRaids.lua 往副本表后面追加 raid = true / size = 人数）：「建议 X-Y 级」换成「60 级 · 20 人团本」；没有团本时和以前一样
+local function lvText(d)
+    if d.size then return string.format(L("%d 级 · %d 人团本", "Lv %d - %d-player raid"), d.lo, d.size) end
+    return string.format(L("建议 %d-%d 级", "Lv %d-%d"), d.lo, d.hi)
+end
 
 -- ---------- 11-28 按需子插件 GearInsight_Forever_GroupRec（_GroupUI 内存卡 600 KB 放不下）----------
 --   G团识别 / 设置、满级装等、职业职责数量 → 缺口 → 自动回复、组队页选副本弹层、面板按窗口宽高重排都在那边；
@@ -109,8 +114,10 @@ function DC.LoadRec()
 end
 DC.ParseGdkp = DC.ParseGdkp or function() return nil end
 -- 11-28 用户「60级就是装等，不是等级」：满级判断留在 _GroupUI（_GroupRec 没加载时也得对）
+-- 12-14 团本（d.raid，HOLD 的 LfgRaids.lua 追加）不算满级本：不问 / 不报装等（11-25 团本招募治理：不以装等筛人），喊话尾巴改「M我带职责专精」
 function DC.MaxLv()
     local d = DC.RecDungeon()
+    if d and d.raid then return false end
     return (d and (d.hi or 0) >= 60) or ((DC.RecRange()) or 0) >= 60
 end
 DC.TextIlvl = DC.TextIlvl or function() return nil end
@@ -345,17 +352,19 @@ function DC.DgMenu(lv)
         local d = DC.Dungeons()[p.d]
         if d and (not onlyMine or DC.FitsLevel(d, lv)) then cnt[d.n] = (cnt[d.n] or 0) + 1 end
     end
-    local seen, idle, order = {}, {}, {}
+    local seen, idle, order, raid = {}, {}, {}, {}
     for i, d in ipairs(DC.Dungeons()) do
-        local it = { n = d.n, lo = d.lo, hi = d.hi, cnt = cnt[d.n] or 0, on = DC.DgOn(d.n), fit = DC.FitsLevel(d, lv) }
+        local it = { n = d.n, lo = d.lo, hi = d.hi, size = d.size, cnt = cnt[d.n] or 0, on = DC.DgOn(d.n), fit = DC.FitsLevel(d, lv) }
         order[it] = i
-        if it.cnt > 0 then seen[#seen + 1] = it elseif it.fit or it.on then idle[#idle + 1] = it end
+        -- 12-12 团本单独一段（第三个返回值；有人组的带条数，适合等级 / 选上的也列）
+        if d.raid then if it.cnt > 0 or it.fit or it.on then raid[#raid + 1] = it end
+        elseif it.cnt > 0 then seen[#seen + 1] = it elseif it.fit or it.on then idle[#idle + 1] = it end
     end
     table.sort(seen, function(a, b)
         if a.cnt ~= b.cnt then return a.cnt > b.cnt end
         return order[a] < order[b]
     end)
-    return seen, idle
+    return seen, idle, raid
 end
 
 -- ---------- 我的职责（职业能打什么）----------
@@ -447,12 +456,32 @@ function DC.ClsText()
     return table.concat(out, " ")
 end
 
+-- 12-14 群友东方云逸「组队里已经选了坦克治疗还是伤害输出，但密别人的时候不会说自己是什么，总有人回来问我是什么专精」：
+--   申请私聊带上 专精 + 职业 + 职责（「60级 防护战士（坦克）求组 斯坦索姆」）；专精 = 天赋投点最多那系（ns.MyMainTree，读不到只写职业）
+--   设置 → 组队「密语里带上我的职责和专精」，默认开（关 = dchat.noRoleSpec）；只改玩家点「申请」发的那句，不加自动发言
+local function mySpec(cls)
+    local ok, ti = pcall(ns.MyMainTree or function() end)
+    local tr = ok and ti and ns.TalentTrees and ns._ClassKey and (ns.TalentTrees(ns._ClassKey()) or EMPTY)[ti]
+    local sp = tr and CL(tr.c or tr.n or "", tr.n or tr.c or "") or ""
+    if sp == "" then return cls end
+    return sp .. (ns.ChatLang() == "en" and " " or "") .. cls
+end
 function DC.ApplyText(p)
     local d = DC.Dungeons()[p.d] or {}
     local lv = tonumber(clean(UnitLevel and UnitLevel("player"))) or 0
     local cls = DC.MyClass() and DC.ClsName(DC.MyClass(), nil, true) or clean(UnitClass and UnitClass("player")) or ""
+    local rs = not DC.DB().noRoleSpec
+    local my = DC.MyRole()
+    local role, spec = my == "DAMAGER" and CL("伤害输出", "DPS") or DC.RoleName(my, true), rs and mySpec(cls) or ""   -- 英文说 DPS（外服叫法）
     local mine = ns.MyWhisper and ns.MyWhisper("lfg", { ["活动"] = DC.ChatDungeon(d), ["职业"] = cls, ["等级"] = lv > 0 and lv or nil })
-    if mine then return mine end
+    if mine then
+        -- 自己写的话术：{职责} {专精} 占位照换；没写占位又开着开关 → 句尾补「（防护战士·坦克）」
+        local had = mine:find("{职责}", 1, true) or mine:find("{专精}", 1, true)
+        mine = mine:gsub("{职责}", function() return rs and role or "" end):gsub("{专精}", function() return spec end)
+        if rs and not had then mine = mine .. CL("（", " (") .. spec .. CL("·", ", ") .. role .. CL("）", ")") end
+        return mine
+    end
+    if rs then return string.format(CL("%d级 %s（%s）求组 %s", "Lv%d %s (%s) LFG %s"), lv, spec, role, DC.ChatDungeon(d)) end
     return string.format(CL("%d %s求组 %s", "%d %s LFG %s"), lv, DC.ChatAbbr(DC.MyClass()) or cls, DC.ChatDungeon(d))
 end
 
@@ -531,8 +560,9 @@ function DC.SetRange(lo, hi)
 end
 
 function DC.CountText()
-    local cnt = DC.PartyCount()
-    return (cnt > DC.CNT_MIN and cnt < 5) and (cnt .. "=" .. (5 - cnt)) or ""
+    local cnt, d = DC.PartyCount(), DC.RecDungeon()
+    local mx = d and d.size or 5   -- 12-12 团本按团本人数（「15=5」）；副本照旧按 5 人
+    return (cnt > DC.CNT_MIN and cnt < mx) and (cnt .. "=" .. (mx - cnt)) or ""
 end
 -- 11-15 用户「设置语音给个位置，让玩家自己打 工具：xxxx，号码：xxxx」「频道xxxx（选填）」：招人喊话末尾带上语音
 --   rec.voice = { tool, num, chan }，rec.voiceOn = 带不带；工具 / 号码都填了才带。自定义话术里存成「{语音}」占位，改了号码自动跟着变
@@ -641,7 +671,8 @@ end
 -- 11-28 用户截图「满级问装等」：组队副本建议上限 60（或最低等级拉到 60）= 满级本（DC.MaxLv 等在 _GroupRec）
 -- 「报均级」：普通本报队伍平均等级；满级本报自己的平均装等
 function DC.AvgPart(r)
-    if not r.avg then return "" end
+    local d = DC.RecDungeon()
+    if not r.avg or (d and d.raid) then return "" end   -- 12-14 团本不报等级 / 装等
     if DC.MaxLv() then local il = DC.MyIlvl(); return il and string.format(CL("，装等%d", ", iLvl %d"), il) or "" end
     local a = DC.AvgLevel()
     return a and string.format(CL("，当前平均%d级", ", avg Lv%d"), a) or ""
@@ -657,17 +688,18 @@ function DC.RecDefaultText()
     local ns_ = DC.NeedShout and DC.NeedShout(set, DC.Gaps(set, DC.PartyList(), r.roles))   -- 11-28 设了职业 / 职责数量：「缺法师1 术士1 治疗1」（按缺口）
     local needTxt = ns_ or (#need > 0 and (CL("缺", "LF ") .. table.concat(need, CL("、", "/"))) or CL("缺人", "LF more"))
     -- 11-10 用户「？=？也说一下，注意是超过3个人发」：队里超过 3 人（4 人）才带「4=1」（有几个 = 还差几个，按 5 人本）
-    local cnt = DC.PartyCount()
-    local head = CL("【", "[") .. DC.ChatDungeon(d) .. CL("】", "] ") .. ((cnt > DC.CNT_MIN and cnt < 5) and (cnt .. "=" .. (5 - cnt) .. " ") or "")
+    -- 12-14 团本：【海加尔峰】20人团 12=8 缺坦克2 治疗5 伤害输出13，M我带职责专精（不喊等级范围）
+    local cc = DC.CountText()
+    local head = CL("【", "[") .. DC.ChatDungeon(d) .. CL("】", "] ") .. (d.raid and string.format(CL("%d人团 ", "%d-man raid "), d.size or 10) or "") .. (cc ~= "" and (cc .. " ") or "")
     -- 11-10 用户截图「等级可以不喊」：关了「喊等级」就不带等级范围
     -- 11-11 用户「加一个选项，有SS可拉」：队里有术士能拉人，勾上就带一句（记住选择）
     -- 11-12 用户「带职责等级M，加这个」：结尾改「M我带职责等级」（回的人写上职责 / 等级，下面「来密我的人」直接认出来）
     local ct = ns_ and "" or DC.ClsText()
     local gk = DC.recReady and DC.GdkpText() or ""   -- 11-28 G团：「G团 开门10G 地板20起 主手100 其它10G起 流拍算地板」紧跟副本名
-    return head .. (gk ~= "" and (gk .. " ") or "") .. (r.noLv and "" or (lv .. " ")) .. needTxt .. (ct ~= "" and (" " .. ct) or "") .. (r.ss and CL("，有SS可拉", ", warlock summons") or "")
+    return head .. (gk ~= "" and (gk .. " ") or "") .. ((r.noLv or d.raid) and "" or (lv .. " ")) .. needTxt .. (ct ~= "" and (" " .. ct) or "") .. (r.ss and CL("，有SS可拉", ", warlock summons") or "")
         .. DC.AvgPart(r)
         .. (DC.VoiceFull() ~= "" and (CL("，", ", ") .. DC.VoiceFull()) or "")
-        .. (DC.MaxLv() and CL("，M我带职责装等", " - whisper me your role & iLvl") or CL("，M我带职责等级", " - whisper me your role & level"))
+        .. (d.raid and CL("，M我带职责专精", " - whisper me your role & spec") or DC.MaxLv() and CL("，M我带职责装等", " - whisper me your role & iLvl") or CL("，M我带职责等级", " - whisper me your role & level"))
 end
 
 -- 加入的频道（去掉插件自己的隐藏频道）：{ { id, name } … }
@@ -707,7 +739,7 @@ end
 
 -- 自动反问：没报等级 / 职责 → 密他一句（每人一次；开关在「来密我的人」右边，默认开）
 -- 11-30 删掉没人用的 DC.ASK_TAG，给下面 DC.WithNote 腾位置（DC 键数过 2 的幂哈希翻倍，_GroupRec +10 KB）
-function DC.AskOn() return DC.DB().rec.autoAsk ~= false end
+function DC.AskOn() return DC.DB().rec.autoAsk2 == true end   -- 12-15 默认关（新键 autoAsk2：true = 开）
 -- 11-30 用户「集合石没说明 → 加到M语里，回复的时候加上说明」：自己改过喊话文案才带（去掉开头【副本】）；已满 / 职责满的拒绝不带
 function DC.WithNote(t, kind)
     if not t or kind == "full" or kind == "no" or not DC.Custom() then return t end
@@ -716,7 +748,8 @@ function DC.WithNote(t, kind)
 end
 -- 自动反问的简版（面板没开过时）；11-28 打开过副本组队面板 = _GroupRec 换成按职业 / 职责数量判「已满 / 马上拉」的完整版
 function DC.AskText(p)
-    local noLv = not DC.LevelOf(p)
+    local d = DC.RecDungeon()
+    local noLv = not (d and d.raid) and not DC.LevelOf(p)   -- 12-14 团本只问职责
     local rs = DC.RolesOf(p)
     local noRole = #rs == 0
     if noLv and noRole then return CL("老哥报下等级和职责哈（比如 25奶 / 28T / 30输出）", "Hi, what's your level and role? (e.g. 25 healer / 28 tank / 30 dps)") end
@@ -1262,6 +1295,7 @@ local function dgPop()
     f.all:SetPoint("TOPLEFT", 8, -30)
     f.h1 = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     f.h2 = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.h3 = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     f.none = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     f.none:SetText(L("还没识别到组队消息，也没有适合你等级的副本", "No group posts yet and no dungeon fits your level"))
     rawset(S, "dgPop", f)
@@ -1271,7 +1305,8 @@ function DC.RenderDgMenu(lv)
     local f = dgPop()
     if not f then return end
     lv = lv or tonumber(clean(UnitLevel and UnitLevel("player"))) or 0
-    local seen, idle = DC.DgMenu(lv)
+    local seen, idle, raid = DC.DgMenu(lv)
+    raid = raid or {}
     sel(f.all, DC.DgFilter() == nil)
     local btns = rawget(f, "_btns")
     local W = (rawget(DC.panel.seek, "w") or 380) - 16
@@ -1289,16 +1324,16 @@ function DC.RenderDgMenu(lv)
             local col = (i - 1) % 2
             b:ClearAllPoints(); b:SetPoint("TOPLEFT", 8 + col * (colW + 6), y); b:Show()
             if col == 1 or i == #list then y = y - 22 end
-            local txt = dname(it.n) .. " (" .. it.cnt .. ")"
+            local txt = dname(it.n) .. (it.size and (" " .. it.size .. L("人", "p")) or "") .. " (" .. it.cnt .. ")"
             if it.cnt == 0 and not it.on then txt = "|cff808080" .. txt .. "|r" end
             b:SetText(txt)
             sel(b, it.on)
-            local name, lo, hi = it.n, it.lo, it.hi
+            local name, lvt = it.n, lvText(it)
             b:SetScript("OnClick", function() DC.SetDg(name, not DC.DgOn(name)); DC.Render() end)
             b:SetScript("OnEnter", function(self)
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
                 GameTooltip:AddLine(dname(name), 1, 0.82, 0)
-                GameTooltip:AddLine(string.format(L("建议 %d-%d 级", "Lv %d-%d"), lo, hi), 1, 1, 1)
+                GameTooltip:AddLine(lvt, 1, 1, 1)
                 GameTooltip:AddLine(L("点一下选上 / 取消，可多选；副本里的各个区（如图书馆 / 墓地）都算在这个副本里", "Click to toggle (multi-select); all wings count"), 0.8, 0.8, 0.8, true)
                 GameTooltip:Show()
             end)
@@ -1311,8 +1346,10 @@ function DC.RenderDgMenu(lv)
     f.h2:SetText(L("适合你等级 · 暂时没人组", "Fits your level - no posts yet"))
     section(f.h1, seen, false)
     section(f.h2, idle, true)
+    f.h3:SetText(L("团本", "Raids"))
+    section(f.h3, raid, true)
     for i = k + 1, #btns do btns[i]:Hide() end
-    if #seen == 0 and #idle == 0 then
+    if #seen == 0 and #idle == 0 and #raid == 0 then
         f.none:ClearAllPoints(); f.none:SetPoint("TOPLEFT", 8, y); f.none:Show(); y = y - 18
     else f.none:Hide() end
     f:SetHeight(-y + 6)
@@ -1382,7 +1419,7 @@ local function renderSeek(P)
             -- 11-10 用户「区分是求组，还是组人」：开头标签，组人（队长在招人）橙色、求组（散人找队）蓝色
             r.t:SetText((p.lfg and ("|cff66ccff[" .. L("求组", "LFG") .. "]|r ") or ("|cffff9933[" .. L("组人", "LFM") .. "]|r "))
                 .. (p.gk and ("|cffff66cc[" .. L("G团", "GDKP") .. "]|r ") or "")   -- 11-28 G团（金币拍卖团）粉色标签
-                .. GOLD .. dname(d.n) .. (p.wing and ("·" .. ns.TD(p.wing)) or "") .. "|r  " .. DIM .. string.format(L("建议 %d-%d 级", "Lv %d-%d"), d.lo, d.hi) .. "|r")
+                .. GOLD .. dname(d.n) .. (p.wing and ("·" .. ns.TD(p.wing)) or "") .. "|r  " .. DIM .. lvText(d) .. "|r")
             r.w:SetScript("OnClick", function() DC.Tell(p.author) end)
             -- 11-10 用户「公会的人，特别标注」：名字后绿色「公会」，排在前面
             local gb = p.gk and DC.GdkpBrief and DC.GdkpBrief(p.gk) or ""
@@ -1403,6 +1440,7 @@ local function renderSeek(P)
                 r.b:SetText(applied and L("已申请", "Applied") or L("申请", "Apply")); r.b:SetEnabled(not applied)
                 r.b:SetScript("OnClick", function() DC.Apply(p); DC.Render() end)
             end
+            if ns.GearApplyRow then pcall(ns.GearApplyRow, r, p) end   -- 12-15 「附装备」（_Group 的 GearApplyHook.lua → _GearApply，HOLD）：组人消息「申请」旁一键把装等 + 装备链接密给队长
             if ns.LfgScan then pcall(ns.LfgScan.Decorate, r, p, d) end   -- 11-28 集合石（LfgListScan.lua，HOLD）：集合石队伍整行重画 / 频道那条挂「[集合石 3/5人]」
         end
     end
@@ -1432,7 +1470,7 @@ end
 local function renderRecruit(P)
     local d = DC.RecDungeon()
     local lo, hi = DC.RecRange()
-    P.dname:SetText(GOLD .. (d and dname(d.n) or "?") .. "|r  " .. DIM .. string.format(L("建议 %d-%d 级", "suggested Lv %d-%d"), d and d.lo or 0, d and d.hi or 0) .. "|r |TInterface\\Buttons\\Arrow-Down-Up:12:12:0:-3|t")
+    P.dname:SetText(GOLD .. (d and dname(d.n) or "?") .. "|r  " .. DIM .. (d and lvText(d) or "") .. "|r |TInterface\\Buttons\\Arrow-Down-Up:12:12:0:-3|t")
     rawset(P, "busy", true)
     P.sLo:SetValue(lo); P.sHi:SetValue(hi)
     rawset(P, "busy", false)
@@ -1470,7 +1508,7 @@ local function renderRecruit(P)
         paintCls(b, c, (n and n > 0) and "want" or DC.ClsPick(c))
         if rawget(b, "_n") then b._n:SetText(n and n > 0 and ((k and k > 0) and k or "|TInterface\\RaidFrame\\ReadyCheck-Ready:12|t") or "") end
     end
-    for _, w in ipairs({ P.sLo, P.sHi, P.loTxt, P.hiTxt }) do w:SetAlpha(r.noLv and 0.35 or 1) end
+    for _, w in ipairs({ P.sLo, P.sHi, P.loTxt, P.hiTxt }) do w:SetAlpha((r.noLv or (d and d.raid)) and 0.35 or 1) end   -- 12-14 团本不喊等级：拖动条变灰
     -- 频道按钮：按当前加入的频道重排
     local chans = DC.Channels()
     if not rawget(P, "chanBtns") then rawset(P, "chanBtns", {}) end
@@ -1724,7 +1762,10 @@ end
 function DC.Members()
     local out = {}
     local units = { "player" }
-    if IsInGroup and IsInGroup() and not (IsInRaid and IsInRaid()) then
+    if IsInRaid and IsInRaid() then   -- 12-14 团本：团队里按 raid1..N 列（raidN 里含自己，不重复放 player）
+        units = {}
+        for i = 1, DC.PartyCount() do units[i] = "raid" .. i end
+    elseif IsInGroup and IsInGroup() then
         for i = 1, 4 do units[#units + 1] = "party" .. i end
     end
     for _, u in ipairs(units) do
@@ -2054,7 +2095,7 @@ function ns.BuildDungeonPanel(host, w, h)
     for _, role in ipairs({ "TANK", "HEALER", "DAMAGER" }) do
         local b = seg(S, DC.RoleName(role), role == "DAMAGER" and 84 or 64, function() DC.SetRole(role); DC.Render() end)
         b:SetPoint("TOPLEFT", x, 0); x = x + (role == "DAMAGER" and 88 or 68)
-        tip(b, DC.RoleName(role), DC.CanRole(role) and L("申请时私聊里写这个职责", "Sent in your apply whisper") or L("你的职业只能打伤害输出", "Your class can only deal damage"), "ANCHOR_RIGHT")
+        tip(b, DC.RoleName(role), DC.CanRole(role) and L("申请时私聊里写这个职责和你的专精（设置 → 组队「密语里带上我的职责和专精」可关）", "Your role and spec go into the apply whisper (toggle in Settings > Group)") or L("你的职业只能打伤害输出", "Your class can only deal damage"), "ANCHOR_RIGHT")
         S.roleBtns[role] = b
     end
     S.fit = seg(S, L("适合我等级", "My level"), 92, function() local d = DC.DB(); d.fitLv = (d.fitLv == false); DC.Render() end)
@@ -2135,9 +2176,9 @@ function ns.BuildDungeonPanel(host, w, h)
     for _, role in ipairs({ "TANK", "HEALER", "DAMAGER" }) do
         local b = seg(R, DC.RoleName(role), role == "DAMAGER" and 92 or 70, nil)
         if b.RegisterForClicks then b:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
-        b:SetScript("OnClick", function(_, btn) DC.StepRole(role, btn == "RightButton" and -1 or 1); DC.Render() end)
+        b:SetScript("OnClick", function(_, btn) local k = (IsShiftKeyDown and IsShiftKeyDown()) and 5 or 1; DC.StepRole(role, btn == "RightButton" and -k or k); DC.Render() end)   -- 12-14 团本数量大：Shift 一次跳 5
         b:SetPoint("TOPLEFT", x, -54); x = x + (role == "DAMAGER" and 96 or 74)
-        tip(b, DC.RoleName(role), L("左键往后、右键往前：不要 → 要（不限数）→ 要 1 个 → 2 → 3。按副本记住；有数量时喊话写「缺治疗1」，自动回复按缺口判已满", "Left / right click: off -> any -> 1 -> 2 -> 3 (per dungeon); counts drive the shout and auto-replies"))
+        tip(b, DC.RoleName(role), L("左键往后、右键往前：不要 → 要（不限数）→ 要 1 个 → 2 → 3（团本一直数到团本人数，按住 Shift 一次跳 5）。按副本记住；有数量时喊话写「缺治疗1」，自动回复按缺口判已满", "Left / right click: off -> any -> 1 -> 2 -> 3 (raids up to the raid size; Shift = 5 at a time; per dungeon); counts drive the shout and auto-replies"))
         R.needBtns[role] = b
     end
     R.abbrBtn = seg(R, L("简称", "Short"), 60, function() local rr = DC.DB().rec; rr.abbr = not rr.abbr or nil; DC.Render() end)
@@ -2229,9 +2270,9 @@ function ns.BuildDungeonPanel(host, w, h)
     R.copy = ns.Button(LR, L("复制到聊天群", "Copy for chat"), 130, 26, function() DC.ShowCopy() end)
     R.copy:SetPoint("LEFT", R.send, "RIGHT", 8, 0)
     local rl = LR:CreateFontString(nil, "OVERLAY", "GameFontNormal"); rl:SetPoint("TOPLEFT", 0, -58); rl:SetText(L("来密我的人", "Whispers to me"))
-    R.askBtn = seg(LR, L("自动反问", "Auto-ask"), 80, function() local rr = DC.DB().rec; if rr.autoAsk == false then rr.autoAsk = nil else rr.autoAsk = false end; DC.Render() end)
+    R.askBtn = seg(LR, L("自动反问", "Auto-ask"), 80, function() local rr = DC.DB().rec; rr.autoAsk2 = (not rr.autoAsk2) or nil; rr.autoAsk = nil; DC.Render() end)
     R.askBtn:SetPoint("TOPRIGHT", 0, -54)
-    tip(R.askBtn, L("自动反问", "Auto-ask"), L("密你的人没报等级（60 级本问装等）或职责，插件过 2 秒自动密他问一句，每人只问一次；他补的会合进同一行", "Whisper back once asking for level (iLvl in level-60 dungeons) / role if missing"))
+    tip(R.askBtn, L("自动反问", "Auto-ask"), L("密你的人没报等级（60 级本问装等）或职责，插件过 2 秒自动密他问一句，每人只问一次；他补的会合进同一行。默认关", "Whisper back once asking for level (iLvl in level-60 dungeons) / role if missing. Off by default"))
     -- 11-12 前缀开关（默认开）：管招人喊话 / 申请私聊 / 自动反问 / 复制到聊天群
     R.tagBtn = seg(LR, L("带标识", "Tag"), 64, function() local rr = DC.DB().rec; rr.noTag = (not rr.noTag) or nil; DC.Render(); if DC.copyBox and DC.copyBox:IsShown() then DC.RefreshCopy() end end)
     R.tagBtn:SetPoint("RIGHT", R.askBtn, "LEFT", -4, 0)
@@ -2255,10 +2296,10 @@ function ns.BuildDungeonPanel(host, w, h)
         return b
     end
     R.fullTellBtn = fullBtn("fullTell", "满员私聊", "Full: tell", 72,
-        "队伍满 5 人的那一下，自动分别私聊另外四个人「人员已满，立刻发车」（你是队长才发，每次满员只发一次）",
+        "队伍满 5 人的那一下，自动分别私聊另外四个人「人员已满，立刻发车」（你是队长才发，每次满员只发一次；默认关，不带插件名）",
         "When the party hits 5, whisper each member once (leader only)", R.tagBtn)
     R.fullSayBtn = fullBtn("fullSay", "满员喊话", "Full: party", 72,
-        "队伍满 5 人的那一下，自动在队伍频道说「人员已满，立刻发车」（你是队长才发，每次满员只发一次）",
+        "队伍满 5 人的那一下，自动在队伍频道说「人员已满，立刻发车」（你是队长才发，每次满员只发一次；默认关，不带插件名）",
         "When the party hits 5, say it once in party chat (leader only)", R.fullTellBtn)
     -- 11-12 副本里跟法师交易自动要吃喝（默认关）
     -- 11-14 用户「需要隐藏这个的开关，默认开启」：插件自动发出去的私聊，自己聊天框里那行「发送给…」不显示（DungeonChatCore.lua DC.OwnFilter）

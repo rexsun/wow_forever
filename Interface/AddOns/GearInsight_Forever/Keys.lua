@@ -327,20 +327,72 @@ function K.LiveMap(view)
 end
 
 -- ---------- 职业 / 天赋系 ----------
-function K.MainTree()
-    if not GetTalentTabInfo then return nil, 0 end
-    local best, bp = nil, -1
+-- 12-15 用户实测「防骑天赋不要触发惩戒」：《无限》没有经典天赋接口（GetTalentInfo 实测 nil，GetTalentTabInfo 不可靠），
+--   以前只读 GetTalentTabInfo → 读不到就 nil → 手法退回升级期规则（命令圣印 / 审判 / 神打，看着就是惩戒）。
+--   改为：① 先读 C_Traits 配点码（ns.CurrentTalentCode → ParseTalentCode，和天赋页 / 推荐装备同一个来源）按系求和；
+--   ② 读不到才退回 GetTalentTabInfo；③ 前两系点数一样 = 判不出（不猜）；④ 判不出给原因（info.reason）。
+--   返回 系号或 nil, 最多那一系的点数, info = { pts = {各系点数}, src = "code"/"tab"/nil, total, reason = nil/"low"/"tie"/"unread" }
+--   reason：low = 总点数不到 10（还在升级，按职业通用 / 升级期规则）；tie = 两系一样多；unread = 天赋读不到
+--   缓存 2 秒（仪表盘 0.1 秒刷新一次，不能每次都扫天赋）；天赋事件 K.MainTreeReset() 清掉
+local mtCache, mtAt = nil, -1e9
+function K.MainTreeReset() mtCache = nil end
+local function treesFromCode()
+    if not (ns.CurrentTalentCode and ns.ParseTalentCode) then return nil end
+    local ok, code = pcall(ns.CurrentTalentCode)
+    if not ok or type(code) ~= "string" then return nil end
+    local okp, plan = pcall(ns.ParseTalentCode, code)   -- 12-15 1.14.13 合版：解析出错（天赋表缺字段等）当读不到，退回 GetTalentTabInfo，不让仪表盘事件报错
+    if not okp then plan = nil end
+    if not plan or type(plan.pts) ~= "table" then return nil end
+    if plan.cls and ns.MyClass and plan.cls ~= ns.MyClass() then return nil end   -- 不是本职业的码（读错）不算
+    local pts = {}
+    for ti, row in ipairs(plan.pts) do
+        local s = 0
+        for _, v in ipairs(row) do s = s + v end
+        pts[ti] = s
+    end
+    return pts
+end
+local function treesFromTab()
+    if not GetTalentTabInfo then return nil end
+    local pts, any = {}, false
     for i = 1, 3 do
         local ok, a, b, c, d, e = pcall(GetTalentTabInfo, i)
+        local v0 = 0
         if ok then
-            local pts = 0
             for _, v in ipairs({ a, b, c, d, e }) do   -- 不同客户端返回位置不同：取第一个看着像投点数的整数
-                if type(v) == "number" and v >= 0 and v <= 61 and v == math.floor(v) and v ~= i then pts = v; break end
+                if issecretvalue and issecretvalue(v) then return nil end
+                if type(v) == "number" and v >= 0 and v <= 61 and v == math.floor(v) and v ~= i then v0 = v; any = true; break end
             end
-            if pts > bp then best, bp = i, pts end
         end
+        pts[i] = v0
     end
-    return (bp >= 10) and best or nil, bp
+    return any and pts or nil
+end
+function K.TreeInfo()
+    local t = GetTime and GetTime() or 0
+    if mtCache and t - mtAt < 2 then return mtCache end
+    local pts, src = treesFromCode(), "code"
+    if not pts or (pts[1] or 0) + (pts[2] or 0) + (pts[3] or 0) == 0 then
+        local p2 = treesFromTab()
+        if p2 then pts, src = p2, "tab" elseif not pts then src = nil end
+    end
+    local info = { pts = pts or {}, src = src, total = 0 }
+    local best, bp, second = nil, -1, -1
+    for i = 1, 3 do
+        local v = (pts and pts[i]) or 0
+        info.total = info.total + v
+        if v > bp then second = bp; best, bp = i, v elseif v > second then second = v end
+    end
+    if not pts then info.reason, best = "unread", nil
+    elseif bp < 10 then info.reason, best = "low", nil
+    elseif bp == second then info.reason, best = "tie", nil end
+    info.tree, info.bp = best, math.max(0, bp)
+    mtCache, mtAt = info, t
+    return info
+end
+function K.MainTree()
+    local info = K.TreeInfo()
+    return info.tree, info.bp, info
 end
 
 -- 本职业要上条的技能（按职能行排好；默认不铺：功能 util / 姿态 stance —— 姿态有暴雪姿态条）

@@ -311,7 +311,7 @@ local function firstCh()
     for _, c in ipairs(PS.CHANNELS) do if PS.ChannelOk(c[1]) then return c[1] end end
 end
 
--- 只提示天赋（这一级没弹播报框时：逢 5 级自动发 / 播报关着 / 没公会没队伍）
+-- 只提示天赋（这一级没弹播报框时：自动发档 / 播报关着 / 没公会没队伍）
 function PS.OfferTalent(st, more)
     if not st then return false end
     local f = mkPop()
@@ -411,8 +411,8 @@ local NEVER_HINT = {
         "Death help prompt closed for good. Bring it back: GI menu > Windows & alerts > World PvP prompts, or Settings > Guild" },
     kill = { "荣誉击杀炫耀弹框已永久关闭。找回：GI 菜单 → 窗口与提醒 → 野外 PvP 弹框，或设置页「公会」栏",
         "Honorable kill prompt closed for good. Bring it back: GI menu > Windows & alerts > World PvP prompts, or Settings > Guild" },
-    level = { "升级播报弹框已永久关闭（改成每 5 级自动发，其他级不问）。找回：GI 菜单 → 窗口与提醒 → 升级播报弹框，或设置页「公会」栏",
-        "Level-up prompt closed for good (now auto every 5 levels, no prompts). Bring it back: GI menu > Windows & alerts > Level-up prompt, or Settings > Guild" },
+    level = { "升级播报弹框已永久关闭（升级播报一并关掉，不会自动发）。找回：GI 菜单 → 窗口与提醒 → 升级播报弹框，或设置页「公会」栏",
+        "Level-up prompt closed for good (level-up shouts are off; nothing is posted automatically). Bring it back: GI menu > Windows & alerts > Level-up prompt, or Settings > Guild" },
     talent = { "升级天赋提示已永久关闭。找回：GI 菜单 → 窗口与提醒 → 升级天赋提示，或 /gi 升级天赋 开",
         "Level-up talent tip closed for good. Bring it back: GI menu > Windows & alerts > Talent tip, or /gi lvltalent on" },
 }
@@ -429,7 +429,8 @@ function PS.SetNever(kind, off)
     elseif kind == "level" then
         local LS = ns.LevelShare
         local cur = ns.db.lvlShare or "ask"
-        if off and cur == "ask" then if LS and LS.SetMode then LS.SetMode("five") else ns.db.lvlShare = "five" end
+        -- 12-15 用户「自动发言改成默认关」：「不再弹」= 关掉升级播报（原来改成每 5 级自动发）
+        if off and cur == "ask" then if LS and LS.SetMode then LS.SetMode("off") else ns.db.lvlShare = "off" end
         elseif not off and cur ~= "ask" then if LS and LS.SetMode then LS.SetMode("ask") else ns.db.lvlShare = "ask" end end
     elseif kind == "talent" then
         if off then ns.db.ui.lvlTalent = false else ns.db.ui.lvlTalent = nil end
@@ -829,7 +830,7 @@ end
 winFor("pvpPop", 70, { "kill", "death" }, "野外 PvP 弹框", "World PvP prompts",
     function() return L("野外击杀 / 被杀时弹出", "Pops up on world kills / deaths") end)
 winFor("levelPop", 71, { "level" }, "升级播报弹框", "Level-up prompt",
-    function() return L("升级时弹框问要不要通报（逢 5 级自动发）", "Asks on level-up (auto every 5 levels)") end)
+    function() return L("升级时弹框问要不要通报（点了才发）", "Asks on level-up (sends only if you click)") end)
 winFor("talentPop", 72, { "talent" }, "升级天赋提示", "Level-up talent tip",
     function() return L("升级时提示这一级点什么天赋", "Shows which talent to take on level-up") end)
 

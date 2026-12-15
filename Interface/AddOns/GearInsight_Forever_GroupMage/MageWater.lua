@@ -121,7 +121,9 @@ function MW.WantsWater(cls) return not (cls and MW.NO_MANA[cls]) end
 
 -- ---------- 设置（ns.db.dchat.mw；nil = 默认值）----------
 -- fieldAsk（⑤ 野外遇到法师弹框）跟总开关无关：只弹框、玩家点了才发，默认开
-MW.DEFAULTS = { askTrade = true, askAuto = true, askParty = false, reply = true, giveBtn = true, bar = true, fieldAsk = true, thank = true }
+-- 12-15 用户「自动发言改成默认关，去掉插件名」：交易完成自动道谢 thank 不受总开关管、原来默认开 → 默认关。
+--   存档口径（nil = 默认）不变：没动过的 / 原来「开」（和默认一样所以存的 nil）都变成关；明确关过的（false）照样关；以后勾上存 true
+MW.DEFAULTS = { askTrade = true, askAuto = true, askParty = false, reply = true, giveBtn = true, bar = true, fieldAsk = true, thank = false }
 function MW.Opts()
     local d = DC.DB()
     d.mw = d.mw or {}
@@ -248,7 +250,11 @@ function MW.Send(text, chan, to, showOwn)
     local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
     if not send then return false end
     -- 11-19 私聊不带标识；11-27 战场团队频道（INSTANCE_CHAT）同样不带（网易：自动发言不带插件名）
-    local out = ((chan == "WHISPER" or chan == "INSTANCE_CHAT") and DC.Whisper) and DC.Whisper(text, DC.MAX_BYTES) or DC.Tagged(text, DC.MAX_BYTES)
+    -- 12-15 用户「自动发言改成默认关，去掉插件名」：自动发到队伍的（进本 / 满员自动要）也不带；只有玩家点了才发的（showOwn）照旧 DC.Tagged
+    local out
+    if (chan == "WHISPER" or chan == "INSTANCE_CHAT") and DC.Whisper then out = DC.Whisper(text, DC.MAX_BYTES)
+    elseif showOwn then out = DC.Tagged(text, DC.MAX_BYTES)
+    else out = DC.CutBytes(DC.StripTag(text), DC.MAX_BYTES) end
     if showOwn and DC.ownSent then DC.ownSent[out] = nil end
     local ok, err = pcall(send, out, chan, nil, to)
     MW.lastSendErr = (not ok) and tostring(err):sub(1, 120) or nil   -- 11-18「点要水无效」：发不出去时把报错留给调用方打出来
@@ -440,7 +446,7 @@ function MW.AskMage(who, text, chan, showOwn)
     local t = now()
     if MW.RecentlyAsked(who, t) then return false, "asked" end
     local ok
-    if chan then ok = MW.Send(text, chan) else ok = MW.Send(text, "WHISPER", who, showOwn) end   -- chan = PARTY / 战场 INSTANCE_CHAT（MW.GroupChan）
+    if chan then ok = MW.Send(text, chan, nil, showOwn) else ok = MW.Send(text, "WHISPER", who, showOwn) end   -- chan = PARTY / 战场 INSTANCE_CHAT（MW.GroupChan）
     if not ok then return false, "send" end
     MW.MarkAsked(who, t)
     -- 弹框正问着同一个法师 → 已经要过了，收起
@@ -1502,8 +1508,8 @@ local OPT_ROWS = {
     { k = "askAuto", zh = "进副本 / 队伍满 5 人时自动要（队里有法师、背包不到一组才要）", en = "Ask automatically on entering a dungeon / full party (only if you're short)" },
     { k = "askParty", zh = "自动要改发队伍频道（默认私聊法师）", en = "Ask in party chat instead of whispering" },
     -- 11-12 界面重构第 2 期：原设置页「法师吃喝」栏的两份副本并进这里（决定 4），一个开关只留一种叫法 → 用设置页那句（玩家已经认得）；「不受总开关管」写进鼠标提示
-    { k = "thank", zh = "法师给了水 / 面包、交易完成后自动私聊道谢", en = "Whisper thanks after a mage trades you food / water",
-      tipZh = "法师跟你交易、给了水或面包，交易完成后自动私聊他一句谢谢（话术在下面「法师给水后道谢」里改）。不受总开关管，默认开", tipEn = "Whispers thanks after a mage trades you food / water. Not tied to the master switch; on by default." },
+    { k = "thank", zh = "法师给了水 / 面包、交易完成后自动私聊道谢（默认关）", en = "Whisper thanks after a mage trades you food / water (off by default)",
+      tipZh = "法师跟你交易、给了水或面包，交易完成后自动私聊他一句谢谢（话术在下面「法师给水后道谢」里改）。不受总开关管，默认关", tipEn = "Whispers thanks after a mage trades you food / water. Not tied to the master switch; off by default." },
     { k = "fieldAsk", zh = "野外 / 主城碰到法师、背包水不够时弹框问要不要密他（点了才发）", en = "Pop a prompt when a mage is nearby and you're low on water (only sends if you click)",
       tipZh = "不在副本 / 战场时，目标、鼠标指向、姓名板或队友里出现同阵营法师，你背包里能喝的水不到一组（战士 / 盗贼看面包）、他的等级造得出你能用的那档，就弹个小框问你要不要密他。点「要水 / 要面包 / 都要」才发私聊（不报数量，选过的下次默认它）。同一个法师 10 分钟内不管哪条路只密一次。战斗中不弹；同一个法师 30 分钟一次；两次弹框至少隔 5 分钟；框上点「今天不弹」今天就不弹了",
       tipEn = "Outside instances: when a same-faction mage shows up (target, mouseover, nameplate or party) and you're short, a small prompt asks if you want to whisper them. Nothing is sent unless you click. Never in combat; once per mage per 30 min; at least 5 min between prompts." },

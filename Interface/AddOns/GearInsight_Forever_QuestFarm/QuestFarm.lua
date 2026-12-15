@@ -455,8 +455,8 @@ if g and g.items then
     local have = false
     for _, it in ipairs(g.items) do if it.id == "plan.qfarm" then have = true end end
     if not have then
-        g.items[#g.items + 1] = { type = "check", id = "plan.qfarm", group = g, get = gs, set = gs, keys = "去哪刷 任务物品 掉落 刷 quest farm",
-            text = function() return L("任务要的物品「去哪刷」（任务对话框 / 任务日志里悬停看掉落的怪和地区，点了在地图上插旗）", "Quest items: where to farm (hover in the quest dialog / log, click to mark the map)") end }
+        ns.AddSettingItem("plan", { type = "check", id = "plan.qfarm", get = gs, set = gs, keys = "去哪刷 任务物品 掉落 刷 quest farm",
+            text = function() return L("任务要的物品「去哪刷」（任务对话框 / 任务日志里悬停看掉落的怪和地区，点了在地图上插旗）", "Quest items: where to farm (hover in the quest dialog / log, click to mark the map)") end })
     end
     QF.SetOn = gs
 end

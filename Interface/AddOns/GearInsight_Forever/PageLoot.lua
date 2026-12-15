@@ -49,17 +49,39 @@ local function lootBase()
     baseCache = out
     return out
 end
--- 掉落页左侧列表：副本按适合等级从小到大（先比下限、再比上限、都一样按数据原序，分区本保持墓地→图书馆→军械库→大教堂），
+-- 12-15 用户「60级团本置顶」：团本 = 掉落表里标了 raid=true 的，或 Data.leveling.raids（无限服现在开放的团本表）里有的 ——
+--   不写死名字，以后新开团本进了数据就自动进这一组
+local function raidInfo(d)
+    local lv = ns.Data.leveling
+    for _, x in ipairs(lv and lv.raids or {}) do
+        if x.n == d.n or (x.nEn and d.nEn and (x.nEn == d.nEn or x.nEn:find(d.nEn, 1, true) or d.nEn:find(x.nEn, 1, true))) then return x end
+    end
+end
+local function isRaid(d) return (not d.virtual) and (d.raid == true or raidInfo(d) ~= nil) end
+ns.LootIsRaid = isRaid   -- 测试用
+-- 团本卡片 / 横幅名字下面那行：「60 级 · 20 人」（团本不在 leveling.dungeons 里，原来这行是空的）
+local function raidSub(d)
+    local x = raidInfo(d)
+    local n = x and tostring(x.size or ""):match("%d+")
+    return ns.L("60 级", "Lv 60") .. (n and ns.L(" · " .. n .. " 人", " - " .. n .. "-player") or "")
+end
+
+-- 掉落页左侧列表：最上面「60 级团本」一组（团本按数据原序，首领顺序 = 副本里的顺序）；
+--   下面「地下城」按适合等级从小到大（先比下限、再比上限、都一样按数据原序，分区本保持墓地→图书馆→军械库→大教堂），
 --   没等级的副本排在有等级的后面，「野外稀有」虚拟条目永远在最后
+local nRaidCache = 0
 local function lootList()
     if lootCache then return lootCache end
     local base, out, ord = lootBase(), {}, {}
-    local lo, hi = {}, {}
+    local lo, hi, rd = {}, {}, {}
     for i, d in ipairs(base) do
         out[i] = d; ord[d] = i
-        if not d.virtual then lo[d], hi[d] = lvRange(d) end
+        rd[d] = isRaid(d)
+        if not d.virtual and not rd[d] then lo[d], hi[d] = lvRange(d) end
     end
     table.sort(out, function(a, b)
+        if rd[a] ~= rd[b] then return rd[a] end
+        if rd[a] then return ord[a] < ord[b] end
         if (a.virtual or false) ~= (b.virtual or false) then return not a.virtual end
         local la, lb = lo[a] or 999, lo[b] or 999
         if la ~= lb then return la < lb end
@@ -67,10 +89,14 @@ local function lootList()
         if ha ~= hb then return ha < hb end
         return ord[a] < ord[b]
     end)
-    lootCache = out
+    local nr = 0
+    for _, d in ipairs(out) do if rd[d] then nr = nr + 1 end end
+    lootCache, nRaidCache = out, nr
     return out
 end
 ns.LootList = lootList
+local function raidCount() lootList(); return nRaidCache end
+ns.LootRaidCount = raidCount   -- 测试用
 
 local function rareLoc(b)   -- 「暮色森林 18.0,37.9 · 刷新约 5 小时」
     if not b.z then return nil end
@@ -294,7 +320,9 @@ local function rareTag(b)
 end
 
 -- ---------- 页面 ----------
-local page, selD, selB, hlId = nil, 1, nil, nil   -- hlId：从「装备」页跳来要高亮的那件（ns.LootShowItem）
+local page, selD, selB, hlId = nil, nil, nil, nil   -- hlId：从「装备」页跳来要高亮的那件（ns.LootShowItem）
+-- 12-15：selD 一开始是 nil = 第一次画的时候再定 —— 60 级默认选第一个团本；没满级照旧选适合等级最低的那个地下城（团本组下面第一个）
+local raidFold = false   -- 「60 级团本」组收起（默认展开，只在这次登录里记）
 
 -- 《无限》新物品是新编号（25xxxx+），经典旧世原有物品编号小 —— 「客户端挖掘」标签只对新物品有意义
 local function isForeverNew(it) return (it.id or 0) >= 200000 end
@@ -455,7 +483,54 @@ local function refresh()
         return r
     end
     for _, r in ipairs(page.left.cards) do r:Hide() end
+    -- 12-15「60级团本置顶」：最上面「60 级团本」组头（点一下收起 / 展开，默认展开），团本卡片之后一行「地下城」组头
+    local nr = raidCount()
+    if selD == nil then
+        local lvl = UnitLevel and UnitLevel("player") or 1
+        selD = (nr > 0 and (lvl or 0) >= 60) and 1 or math.min(nr + 1, #D)
+    end
+    local nh = 0
+    page.left.heads = page.left.heads or {}
+    for _, r in ipairs(page.left.heads) do r:Hide() end
+    local function head(text, fold)
+        nh = nh + 1
+        local r = page.left.heads[nh]
+        if not r then
+            r = CreateFrame("Button", nil, page.left.child)
+            r.tog = r:CreateTexture(nil, "ARTWORK"); r.tog:SetSize(14, 14); r.tog:SetPoint("LEFT", 2, 0)
+            r.t = r:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+            r.t:SetPoint("LEFT", 20, 0); r.t:SetPoint("RIGHT", -6, 0); r.t:SetJustifyH("LEFT"); r.t:SetWordWrap(false)
+            r.line = r:CreateTexture(nil, "ARTWORK"); r.line:SetPoint("BOTTOMLEFT", 2, 0); r.line:SetPoint("BOTTOMRIGHT", -2, 0); r.line:SetHeight(1)
+            r.line:SetColorTexture(1, 0.82, 0, 0.35)
+            page.left.heads[nh] = r
+        end
+        r:ClearAllPoints()
+        r:SetPoint("TOPLEFT", 0, y); r:SetPoint("RIGHT", page.left.child, "RIGHT", -2, 0)
+        r:SetHeight(20)
+        y = y - 22
+        r.t:SetText("|cffffd100" .. text .. "|r")
+        if fold ~= nil then
+            r.tog:SetTexture(fold and "Interface\\Buttons\\UI-PlusButton-Up" or "Interface\\Buttons\\UI-MinusButton-Up"); r.tog:Show()
+            r.t:SetPoint("LEFT", 20, 0)
+            r:SetScript("OnClick", function() raidFold = not raidFold; refresh() end)
+            r:SetScript("OnEnter", function(self)
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); GameTooltip:AddLine(text, 1, 0.82, 0)
+                GameTooltip:AddLine(ns.L("点一下收起 / 展开", "Click to collapse / expand"), 0.8, 0.8, 0.8)
+                GameTooltip:Show()
+            end)
+            r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        else
+            r.tog:Hide(); r.t:SetPoint("LEFT", 6, 0)
+            r:SetScript("OnClick", nil); r:SetScript("OnEnter", nil); r:SetScript("OnLeave", nil)
+        end
+        r.fold = fold
+        r:Show()
+        return r
+    end
     for di, d in ipairs(D) do
+      if di == 1 and nr > 0 then head(ns.L("60 级团本", "Level 60 raids"), raidFold) end
+      if di == nr + 1 and nr > 0 then head(ns.L("地下城", "Dungeons")) end
+      if not (di <= nr and raidFold) then
         local cnt = 0
         for _, b in ipairs(d.bosses) do cnt = cnt + #b.items end
         local r = card()
@@ -468,14 +543,15 @@ local function refresh()
         r.img:SetDesaturated(cnt == 0); r.big:SetDesaturated(cnt == 0)
         -- 还没掉落数据的副本灰掉
         r.t:SetText((cnt > 0 and "|cffffd100" or "|cff8a8a8a") .. nm(d) .. "|r")
-        r.lv:SetText(ns.EnSafe((info and (info.lv or "") ~= "") and (ns.L("等级 ", "Lv ") .. info.lv) or ""))
+        r.lv:SetText(ns.EnSafe((info and (info.lv or "") ~= "") and (ns.L("等级 ", "Lv ") .. info.lv) or (di <= nr and raidSub(d)) or ""))
         r.c:SetText(cnt > 0 and ("|cffffffff" .. cnt .. "|r") or ("|cff777777" .. ns.L("待补", "tbd") .. "|r"))
         local on = selD == di
         for _, l in ipairs(r.sel) do l:SetShown(on) end
         r:SetScript("OnClick", function() selD, selB, hlId = di, nil, nil; refresh() end)
         r:SetScript("OnEnter", function(self)   -- 名字长被截 → 悬停看全（用户硬规定）
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); GameTooltip:AddLine(nm(d), 1, 0.82, 0)
-            if info then GameTooltip:AddLine(ns.EnSafe(ns.L("等级 ", "Level ") .. (info.lv or "?") .. ns.L(" · ", " - ") .. ns.L(info.where or "", info.whereEn or "")), 1, 1, 1) end
+            if info then GameTooltip:AddLine(ns.EnSafe(ns.L("等级 ", "Level ") .. (info.lv or "?") .. ns.L(" · ", " - ") .. ns.L(info.where or "", info.whereEn or "")), 1, 1, 1)
+            elseif di <= nr then GameTooltip:AddLine(ns.EnSafe(raidSub(d)), 1, 1, 1) end
             GameTooltip:AddLine(string.format(d.virtual and ns.L("%d 个稀有 · %d 件掉落", "%d rares · %d items") or ns.L("%d 个首领 · %d 件掉落", "%d bosses · %d items"), #d.bosses, cnt), 0.8, 0.8, 0.8)
             GameTooltip:Show()
         end)
@@ -496,6 +572,7 @@ local function refresh()
                 rb:SetScript("OnClick", function() selB = bi; refresh() end)
             end
         end
+      end
     end
     page.left.child:SetHeight(-y + 4)
 
@@ -515,6 +592,7 @@ local function refresh()
         local sub = {}
         if info and (info.lv or "") ~= "" then sub[#sub + 1] = ns.L("等级 ", "Level ") .. info.lv end
         if info and (info.where or "") ~= "" then sub[#sub + 1] = ns.L(info.where, info.whereEn or info.where) end
+        if not info and isRaid(d) then sub[#sub + 1] = raidSub(d) end
         sub[#sub + 1] = string.format(d.virtual and ns.L("%d 个稀有 · %d 件掉落", "%d rares · %d items") or ns.L("%d 个首领 · %d 件掉落", "%d bosses · %d items"), #d.bosses, cnt)
         bn.sub:SetText(ns.EnSafe(table.concat(sub, ns.L(" · ", " - "))))
         -- 10-10「主要是副本任务」：横幅右侧「副本任务 N」→ 弹框列出这个副本该提前接的任务
@@ -740,7 +818,7 @@ end
 -- 升级规划「装备」格子点一下 → 跳到掉落页那个副本（10-07 用户「装备像 C 键角色栏」，插件-工会会话转达）
 function ns.LootShowDungeon(name)
     for i, d in ipairs(lootList()) do
-        if d.n == name then selD, selB, hlId = i, nil, nil; break end
+        if d.n == name then selD, selB, hlId = i, nil, nil; if isRaid(d) then raidFold = false end; break end
     end
     ns.ToggleMain("loot")
     refresh()
@@ -752,6 +830,7 @@ function ns.LootShowItem(id)
     for i, d in ipairs(lootList()) do
         if d == e.d then
             selD, selB, hlId = i, nil, id
+            if isRaid(d) then raidFold = false end
             for bi, b in ipairs(d.bosses) do if b == e.b then selB = bi end end
         end
     end

@@ -2,7 +2,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
   -- GearInsight 1.4.x features that act without a click. Paths are sections of GearInsightForeverDB;
   -- "" is the saved table's root.
   local RULES = {
-    { id = "gi.tradereceipt", values = { ui = { tradeReceipt = false } }, owner = "YUI" },
+    -- 1.14.13 moved it to tradeReceipt2 (true = on, nil = off).
+    { id = "gi.tradereceipt", values = { ui = { tradeReceipt2 = false } }, owner = "YUI" },
     { id = "gi.mounttrinket", values = { [""] = { mountTrinket = false }, mtBtn = { hide = true } }, owner = "YUI" },
     { id = "gi.auraremind", values = { auraRemind = { on = false } }, owner = "YUI" },
     { id = "gi.ammoremind", values = { ammoRemind = { on = false } }, owner = "YUI" },
@@ -18,17 +19,29 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     { id = "gi.hunterremind", values = { tsRemind = { on = false }, aspRemind = { on = false } }, owner = "YUI" },
     { id = "gi.slotdurability", values = { ui = { dura = false } }, owner = "YUI" },
     -- 1.9.x: posts to party/raid chat when a quest-mate invitee joins and when the shared quest is done.
-    { id = "gi.groupwelcome", values = { qm = { welcomeOff = true } }, owner = "YUI" },
+    -- 1.14.13 reads welcomeOn (true = on, nil = off) instead of welcomeOff.
+    { id = "gi.groupwelcome", values = { qm = { welcomeOn = false } }, owner = "YUI" },
     -- 1.13.x: a trinket window shown whenever a trinket is worn, beside YUI's HUD trinket icons.
     { id = "gi.trinketwin", values = { ui = { trinketWin = false } }, owner = "YUI" },
     -- 1.14.6: a raid-supplies shopping window that opens with the auction house; nil reads as on.
     { id = "gi.raidsupply", values = { supply = { auto = false } }, owner = "Auctionator" },
+    -- 1.14.13 raid modules, loaded on raid entry: the CVar and combat logging, raid marks, boss alerts and a death log.
+    { id = "gi.combatlog", values = { raidCLog = { on = false, rec = false } }, owner = "Details" },
+    { id = "gi.fungalmark", values = { raidFungal = { mark = false, say = false } }, owner = "YUI" },
+    { id = "gi.bosswarn", values = { raidWarn = { on = false } }, owner = "DBM-Core" },
+    { id = "gi.raidcmd", values = { raidCmd = { alert = false, panel = false, tip = false, recap = false } }, owner = "DBM-Core" },
+    { id = "gi.deathlog", values = { raidDeath = { on = false } }, owner = "Details" },
+    { id = "gi.raidautoinv", values = { raidScan = { ai = false, aiReply = false, grpAuto = false } }, owner = "YUI" },
+    -- 1.14.13: on by default once the Group module loads, or for Hunters at login.
+    { id = "gi.lockout", values = { lockout = { on = false } }, owner = "YUI" },
+    { id = "gi.wheel", values = { wheel = { on = false, v = 2 } }, owner = "YUI" },
+    { id = "gi.trackremind", values = { trkRemind = { on = false } }, owner = "YUI" },
   }
   local BUFFASK = { buffAsk = { auto = false, field = false, dmode = "off", ss = false } }
 
   local function Loaded()
     local loaded = CurrentLoaded()
-    loaded.MapUtils, loaded.Auctionator = true, true
+    loaded.MapUtils, loaded.Auctionator, loaded.Details, loaded["DBM-Core"] = true, true, true, true
     return loaded
   end
 
@@ -58,7 +71,9 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       ammoRemind = { nav = false }, xpcheck = { on = true, thank = true }, sellJunk = { white = true, sort = "name" },
       dnav = { run = { id = 1 } }, prof = { route = "lw" }, bagButtons = { pos = 2 },
       ui = { tradeReceiptGot = false, page = "tier" }, buffAsk = { whisper = true, dmode = "auto" },
-      supply = { tier = 3, spec = { ["Ann-Realm"] = "fire" } } }
+      supply = { tier = 3, spec = { ["Ann-Realm"] = "fire" } }, raidCLog = { stop = true },
+      raidCmd = { boss = "chillhowl", strip = true }, lockout = { shown = true }, wheel = { dockPos = { 1, 2 } },
+      raidScan = { aiWords = "zu" }, trkRemind = { snd = false } }
   end
 
   local function Saved(db)
@@ -77,7 +92,9 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       end
     end
     local gi = { db = db, Keys = {}, KeysHud = { Toggle = function() end }, calls = calls }
-    gi.TradeReceipt = { SetOn = onSwitch("ui", "tradeReceipt") }
+    gi.TradeReceipt = { SetOn = function(v) db.ui = db.ui or {}; db.ui.tradeReceipt2 = v and true or nil end }
+    gi.Lockout = { Disable = count("lockout") }
+    gi.Wheel = { Disable = count("wheel") }
     gi.MountTrinket = { Sync = count("mtSync"), BtnUpdate = count("mtBtn") }
     gi.AuraRemind = { SetOn = onSwitch("auraRemind", "on"), Refresh = count("aura") }
     gi.AmmoRemind = { SetOn = onSwitch("ammoRemind", "on"), Update = count("ammo") }
@@ -133,6 +150,13 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     eq(db.buffAsk.whisper, true, "buff request whisper choice kept")
     eq(db.supply.tier, 3, "raid supplies tier kept")
     eq(db.supply.spec["Ann-Realm"], "fire", "raid supplies spec choice kept")
+    eq(db.raidCLog.stop, true, "combat log stop-on-leave choice kept")
+    eq(db.raidCmd.boss, "chillhowl", "raid command boss choice kept")
+    eq(db.raidCmd.strip, true, "raid leader call strip kept")
+    eq(db.lockout.shown, true, "instance cap panel state kept")
+    eq(db.wheel.dockPos[2], 2, "wheel dock position kept")
+    eq(db.raidScan.aiWords, "zu", "raid invite keywords kept")
+    eq(db.trkRemind.snd, false, "tracking reminder sound choice kept")
     local gi = BuildGI(db)
     w.Login()
     for _, rule in ipairs(RULES) do eq(StatusOf(w.ns.Check(), rule.id), "off", rule.id) end
@@ -153,10 +177,10 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     local calls = gi.calls
     local before = { mtSync = calls.mtSync or 0, mtBtn = calls.mtBtn or 0, aura = calls.aura or 0, ammo = calls.ammo or 0,
       prep = calls.prep or 0, dnav = calls.dnav or 0, bags = calls.bags or 0, sync = calls.sync or 0,
-      trinketWin = calls.trinketWin or 0 }
+      trinketWin = calls.trinketWin or 0, lockout = calls.lockout or 0, wheel = calls.wheel or 0 }
     gi.TradeReceipt.SetOn(true)
     w.RunTimers()
-    eq(db.ui.tradeReceipt, false, "trade receipt whisper is reverted")
+    eq(db.ui.tradeReceipt2, false, "trade receipt whisper is reverted")
     gi.SetFeature("mounttrinket", true)
     w.RunTimers()
     eq(db.mountTrinket, false, "mount trinket swap is reverted")
@@ -196,22 +220,28 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     eq(db.supply.auto, false, "raid supplies auto-open is reverted")
     db.xpcheck.prep, db.prof.quick, db.prof.btn, db.buffAsk.ss = nil, nil, nil, nil
     db.aspTr.on, db.tsRemind.on, db.aspRemind.on, db.mtComm, db.ui.dura = true, nil, nil, nil, nil
-    db.qm.welcomeOff = nil
+    db.qm.welcomeOn = true
     db.supply.auto = nil
+    db.raidCLog.on, db.raidFungal.mark, db.raidWarn.on, db.raidCmd.alert, db.raidDeath.on = nil, true, true, true, nil
+    db.raidScan.ai, db.lockout.on, db.wheel.on, db.trkRemind.on = true, nil, true, true
     w.Tick()
     for _, rule in ipairs(RULES) do AssertValues(db, rule.values, rule.id .. " after settings-page edits") end
     AssertValues(db, BUFFASK, "gi.buffask after settings-page edits")
     ok((calls.prep or 0) > before.prep, "an open departure checklist is closed")
+    ok((calls.lockout or 0) > before.lockout, "a loaded instance cap tracker is stopped")
+    ok((calls.wheel or 0) > before.wheel, "a shown consumable wheel is put away")
   end)
 
   test("GearInsight 1.4 rules are inactive without their owners", function()
     local loaded = Loaded()
-    loaded.YUI, loaded.MapUtils, loaded.Auctionator = nil, nil, nil
+    loaded.YUI, loaded.MapUtils, loaded.Auctionator, loaded.Details, loaded["DBM-Core"] = nil, nil, nil, nil, nil
     local db = UserData()
     local w = Stubs.Fresh(ADDON_ROOT, { loaded = loaded, beforeGuard = Saved(db) })
     BuildGI(db)
     w.Login()
-    eq(db.ui.tradeReceipt, nil)
+    eq(db.ui.tradeReceipt2, nil)
+    eq(db.raidCLog.on, nil)
+    eq(db.wheel.on, nil)
     eq(db.mountTrinket, nil)
     eq(db.dnav.on, nil)
     eq(db.sellJunk.ahTip, nil)
@@ -227,9 +257,9 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       for _, needle in ipairs(needles) do ok(text:find(needle, 1, true), file .. ": " .. needle) end
     end
     has("TradeReceipt.lua", { "ns.TradeReceipt = TR",
-      "function TR.On() local u = ui(); return u ~= nil and u.tradeReceipt ~= false end", "function TR.SetOn(v)" })
+      "function TR.On() local u = ui(); return u ~= nil and u.tradeReceipt2 == true end", "function TR.SetOn(v)" })
     has("MountStub.lua", { "local function mtGet() return ns.db.mountTrinket ~= false end",
-      "if MT then MT.wait = true; pcall(MT.Sync); pcall(MT.BtnUpdate) end" })
+      "MT.wait = true; pcall(MT.Sync); pcall(MT.BtnUpdate) end" })
     -- 1.6.x moved the mount swap into the Mount module.
     has("../GearInsight_Forever_Mount/MountTrinket.lua", { "ns.MountTrinket = MT",
       "function MT.BtnDB() ns.db.mtBtn = ns.db.mtBtn or {}; return ns.db.mtBtn end",
@@ -276,15 +306,15 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     ok(tools:find("aspects = { aspect1=", 1, true), "YUI's class tools carry Hunter aspects")
     local slots = ReadFile(root .. "../YUI/Components/CharacterEquipmentInfo/CharacterEquipmentInfo.lua")
     ok(slots:find("slotDurability = true,", 1, true), "YUI shows durability on character slots by default")
-    -- 1.9.x: both group-chat posts run without a click and read welcomeOff each time; nil reads as on.
+    -- 1.9.x: both group-chat posts run without a click; since 1.14.13 they read welcomeOn each time (nil = off).
     has("../GearInsight_Forever_GroupUI/QuestMatesUI.lua", {
-      "function QM.WelcomeOn() return not dbq().welcomeOff end",
-      "function QM.SetWelcome(on) dbq().welcomeOff = (not on) or nil end",
+      "function QM.WelcomeOn() return dbq().welcomeOn == true end",
+      "function QM.SetWelcome(on) dbq().welcomeOn, dbq().welcomeOff = on and true or nil, nil end",
       "if not QM.WelcomeOn() then return end" })
     -- 1.11.x moved the "time saved" post into the Group module, for a group joined any way.
     has("../GearInsight_Forever_Group/QuestMates.lua", { "ns.db.qm = ns.db.qm or {}",
       "if QM.OnJoined then pcall(QM.OnJoined, sn) end",
-      "if pct and inGroup and not dbq().welcomeOff then",
+      "if pct and inGroup and dbq().welcomeOn then",
       "pcall(QM.TryAutoFFA); pcall(QM.SnapGroup)",
       'e == "QUEST_LOG_UPDATE" and next(QM.gq) then pcall(QM.CheckGroupDone) end' })
     -- 1.13.x: the Group module loads the trinket window, which nil reads as on and Apply shows or hides.
@@ -295,12 +325,37 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       "if v then ui().trinketWin = nil else ui().trinketWin = false end" })
     -- 1.14.6: loads with the auction house UI and opens its window there whenever supply.auto is not false.
     has("../GearInsight_Forever_Supply/Supply.lua", { "ns.Supply = SP",
-      'SP.DEF = { auto = true, tier = 2, raid = "hyjal" }',
+      'SP.DEF = { auto = true, tier = 2, raid = "hyjal", listAll = true }',
       "local d = ns.db and ns.db.supply", "if v == nil then return SP.DEF[k] end",
       'if ns.db and SP.Opt("auto") then SP.Show() end',
       "if v == SP.DEF[k] then db()[k] = nil else db()[k] = v end" })
     local supplyToc = ReadFile(root .. "../GearInsight_Forever_Supply/GearInsight_Forever_Supply.toc")
     ok(supplyToc:find("## LoadWith: Blizzard_AuctionHouseUI, Blizzard_AuctionUI", 1, true), "raid supplies load with the auction house")
+    -- 1.14.13 raid modules: raid entry loads _Raid unless all of its switches are off; nil reads as on.
+    has("RaidStub.lua", { "if rd and not (cl and cl.on == false and cl.rec == false) then" })
+    has("../GearInsight_Forever_Raid/CombatLog.lua", { "local d = ns.db.raidCLog",
+      "function CL.Enabled() return CL.DB().on ~= false end", "function CL.RecOn() return CL.DB().rec ~= false end",
+      "pcall(f, CL.CVAR, \"1\")" })
+    has("../GearInsight_Forever_Raid/FungalMark.lua", { "local d = ns.db.raidFungal",
+      "local function opt(k) local v = FM.DB()[k]; if v == nil then return k ~= \"say\" end; return v and true or false end",
+      "if not (opt(\"mark\") and FM.CanMark() and SetRaidTarget) then return nil end", "if not opt(\"say\") then return end" })
+    has("../GearInsight_Forever_Raid/BossWarn.lua", { "local d = ns.db.raidWarn",
+      "local function opt(k) local v = BW.DB()[k]; if v == nil then return true end; return v and true or false end" })
+    has("../GearInsight_Forever_Raid/DeathLog.lua", { "local d = ns.db.raidDeath",
+      "function DL.On() return DL.DB().on ~= false end" })
+    has("../GearInsight_Forever_Raid/RaidCmdStub.lua", { "db.raidCmd = type(db.raidCmd) == \"table\" and db.raidCmd or {}",
+      "for k, v in pairs(DEF) do if d[k] == nil then d[k] = v end end" })
+    has("../GearInsight_Forever_Raid/RaidAutoInv.lua", {
+      "local DEF = { ai = false, aiWords = \"zu\", aiAny = false, aiBench = false, aiReply = false, aiWait = \"\", aiFull = \"\", grpAuto = false }" })
+    has("../GearInsight_Forever_Group/LockoutHook.lua", {
+      "local function on() local d = ns.db and ns.db.lockout; return d == nil or d.on ~= false end" })
+    has("../GearInsight_Forever_Lockout/Lockout.lua", { "ns.Lockout = Lk", "function Lk.Disable()" })
+    has("../GearInsight_Forever_Group/WheelHook.lua", {
+      "if type(w) ~= \"table\" then db.wheel = { on = true, v = 2 }; return end", "if w.v == 2 then return end",
+      "local function on() ns.WheelMigrate(); local w = ns.db and ns.db.wheel; return w ~= nil and w.on == true end" })
+    has("../GearInsight_Forever_Wheel/Wheel.lua", { "ns.Wheel = W", "function W.Disable()" })
+    has("../GearInsight_Forever_ClassHunter/TrackRemind.lua", { "ns.TrackRemind = K",
+      "function K.On() return ns.db ~= nil and K.DB().on ~= false end" })
     local hudDefaults = ReadFile(root .. "../YUI/Products/YHUD/Product/Defaults.lua")
     ok(hudDefaults:find("trinkets.enabled = NormalizeBoolean(trinkets.enabled, true)", 1, true), "YUI's HUD shows trinkets by default")
   end)
