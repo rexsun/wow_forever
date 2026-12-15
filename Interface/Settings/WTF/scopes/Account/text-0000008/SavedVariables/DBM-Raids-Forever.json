@@ -1,0 +1,2442 @@
+{
+  "$table": [
+    {
+      "key": {
+        "$text": "text-0005398"
+      },
+      "value": {
+        "$table": [
+          {
+            "key": {
+              "$text": "text-0005017"
+            },
+            "value": {
+              "$table": [
+                {
+                  "key": {
+                    "$text": "text-0005085"
+                  },
+                  "value": {
+                    "$text": "text-0002037"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0005399"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$table": [
+                            {
+                              "key": {
+                                "$text": "text-0004998"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005400"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005401"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005402"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005403"
+                              },
+                              "value": {
+                                "$number": "number-0000009"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005404"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005405"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005406"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005407"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005408"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005409"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005410"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005411"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005412"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005413"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005414"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005415"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005416"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005417"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005418"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005419"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005420"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005421"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005422"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0005423"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$table": [
+                            {
+                              "key": {
+                                "$text": "text-0004998"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005409"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005424"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005425"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005426"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005427"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005428"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005429"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0005430"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$table": [
+                            {
+                              "key": {
+                                "$text": "text-0004998"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005409"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005431"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005432"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005433"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005434"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005435"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005436"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005437"
+                              },
+                              "value": {
+                                "$number": "number-0000009"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005438"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005439"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005440"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0005441"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$table": [
+                            {
+                              "key": {
+                                "$text": "text-0004998"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005409"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005442"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005443"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005444"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005445"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005446"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005447"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005448"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005449"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0005450"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$table": [
+                            {
+                              "key": {
+                                "$text": "text-0004998"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005409"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005451"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005452"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005453"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005454"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0005455"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$table": [
+                            {
+                              "key": {
+                                "$text": "text-0004998"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005409"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005456"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005457"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005458"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005459"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005460"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005461"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005462"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005463"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005464"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005465"
+                              },
+                              "value": {
+                                "$number": "number-0000009"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005466"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005467"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005468"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005469"
+                              },
+                              "value": {
+                                "$number": "number-0000009"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0005470"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$table": [
+                            {
+                              "key": {
+                                "$text": "text-0004998"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005409"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005471"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005472"
+                              },
+                              "value": true
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0005473"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$table": [
+                            {
+                              "key": {
+                                "$text": "text-0004998"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005409"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005474"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005475"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005476"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005477"
+                              },
+                              "value": true
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0005478"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$table": [
+                            {
+                              "key": {
+                                "$text": "text-0004998"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005409"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005479"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005480"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005481"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005482"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005483"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005484"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005485"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005486"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005487"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005488"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005489"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005490"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0005491"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$table": [
+                            {
+                              "key": {
+                                "$text": "text-0004998"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005409"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005492"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005493"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005494"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005495"
+                              },
+                              "value": true
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0005496"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$table": [
+                            {
+                              "key": {
+                                "$text": "text-0004998"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005409"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005497"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005498"
+                              },
+                              "value": {
+                                "$number": "number-0000074"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005499"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005500"
+                              },
+                              "value": {
+                                "$number": "number-0000009"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005501"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005502"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005503"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005504"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005505"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005506"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005507"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005508"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005509"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0005510"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$table": [
+                            {
+                              "key": {
+                                "$text": "text-0004998"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005409"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005511"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005512"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005513"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005514"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005515"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005516"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005517"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005518"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005519"
+                              },
+                              "value": {
+                                "$number": "number-0000025"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005520"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005521"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005522"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005523"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005524"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005525"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005526"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005527"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005528"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005529"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005530"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005531"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005532"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005533"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005534"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005535"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005536"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005537"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005538"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0005539"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$table": [
+                            {
+                              "key": {
+                                "$text": "text-0004998"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005409"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005540"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005541"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005542"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005543"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005544"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005545"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005546"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005547"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005548"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005549"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0005550"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$table": [
+                            {
+                              "key": {
+                                "$text": "text-0004998"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005409"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005551"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005552"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005553"
+                              },
+                              "value": {
+                                "$number": "number-0000025"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005554"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005555"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005556"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005557"
+                              },
+                              "value": {
+                                "$number": "number-0000009"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005558"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005559"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005560"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005561"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005562"
+                              },
+                              "value": {
+                                "$number": "number-0000025"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005563"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005564"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005565"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0005566"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$table": [
+                            {
+                              "key": {
+                                "$text": "text-0004998"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005409"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005567"
+                              },
+                              "value": {
+                                "$number": "number-0000009"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005568"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005569"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005570"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005571"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005572"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005573"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005574"
+                              },
+                              "value": {
+                                "$number": "number-0000025"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005575"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005576"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005577"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005578"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005579"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005580"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005581"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005582"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005583"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005584"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005585"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005586"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005587"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005588"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005589"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005590"
+                              },
+                              "value": {
+                                "$number": "number-0000074"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005591"
+                              },
+                              "value": {
+                                "$number": "number-0000025"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005592"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0005593"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$table": [
+                            {
+                              "key": {
+                                "$text": "text-0004998"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005409"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005594"
+                              },
+                              "value": {
+                                "$number": "number-0000025"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005595"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005596"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005597"
+                              },
+                              "value": {
+                                "$number": "number-0000074"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005598"
+                              },
+                              "value": {
+                                "$number": "number-0000009"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005599"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005600"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005601"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005602"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005603"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005604"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005605"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005606"
+                              },
+                              "value": {
+                                "$number": "number-0000009"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005607"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005608"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005609"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005610"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005611"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005612"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005613"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005614"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005615"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005616"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005617"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005618"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005619"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005620"
+                              },
+                              "value": {
+                                "$number": "number-0000009"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005621"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005622"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005623"
+                              },
+                              "value": {
+                                "$number": "number-0000025"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005624"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005625"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005626"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005627"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0005628"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$table": [
+                            {
+                              "key": {
+                                "$text": "text-0004998"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005409"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005629"
+                              },
+                              "value": {
+                                "$number": "number-0000009"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005630"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005631"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005632"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005633"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005634"
+                              },
+                              "value": {
+                                "$number": "number-0000075"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005635"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005636"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005637"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005638"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005639"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005640"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005641"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005642"
+                              },
+                              "value": {
+                                "$number": "number-0000025"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005643"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005644"
+                              },
+                              "value": {
+                                "$number": "number-0000009"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005645"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005646"
+                              },
+                              "value": true
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0005647"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$number": "number-0000004"
+                        },
+                        "value": {
+                          "$table": [
+                            {
+                              "key": {
+                                "$text": "text-0004998"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005409"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005648"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005649"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005650"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005651"
+                              },
+                              "value": {
+                                "$number": "number-0000025"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005652"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005653"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005654"
+                              },
+                              "value": {
+                                "$number": "number-0000074"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005655"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005656"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005657"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005658"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005659"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005660"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005661"
+                              },
+                              "value": {
+                                "$number": "number-0000025"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005662"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005663"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005664"
+                              },
+                              "value": {
+                                "$number": "number-0000009"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005665"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005666"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005667"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005668"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005669"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005670"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005671"
+                              },
+                              "value": {
+                                "$number": "number-0000009"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005672"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005673"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005674"
+                              },
+                              "value": false
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005675"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005676"
+                              },
+                              "value": {
+                                "$number": "number-0000025"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005677"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005678"
+                              },
+                              "value": {
+                                "$number": "number-0000002"
+                              }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005679"
+                              },
+                              "value": true
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0005680"
+                              },
+                              "value": {
+                                "$number": "number-0000004"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
