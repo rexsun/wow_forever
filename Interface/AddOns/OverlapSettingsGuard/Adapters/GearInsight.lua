@@ -71,7 +71,8 @@ local SETTINGS = {
     apply = function(gi) Call(type(gi.XpCheck) == "table" and gi.XpCheck.Prep, "Hide") end },
   -- auto stays at its false default; it is written so a user switch cannot start selling on its own.
   SellJunk = { values = { sellJunk = { panel = false, auto = false } } },
-  AuctionPriceTip = { values = { sellJunk = { ahTip = false } } },
+  -- 1.14.15 reads ahTip2 (nil = off) and ignores ahTip.
+  AuctionPriceTip = { values = { sellJunk = { ahTip2 = false } } },
   -- No setter exists; both are read whenever a merchant or the auction house opens.
   ProfShopping = { values = { prof = { quick = false, btn = false } } },
   -- The Supply module loads with the auction house UI, usually after the guard's login watch, so the

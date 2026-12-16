@@ -193,6 +193,14 @@ PATCHES = (
         'aObj:skinObject("editbox", {obj=this.BugReportLink.InputBox})',
         'if this.BugReportLink then aObj:skinObject("editbox", {obj=this.BugReportLink.InputBox}) end',
     ),
+    # Auctionator 360 saves, at a logout without an auction house visit, the serialized copy it
+    # loaded instead of the live database. AuctionPriceFeed merges prices into the live database
+    # at login, so that merge was lost; serializing at logout again is 359's behaviour.
+    Patch(
+        "Auctionator/Source/Variables/Main.lua",
+        "    readyParts = AUCTIONATOR_PRICE_DATABASE[realm]\n",
+        "    readyParts = nil -- local patch: the live database holds AuctionPriceFeed's login merge\n",
+    ),
     # Details 15400 ships commit 803d6220 and the parser guard, so four of these six now match
     # upstream and are reported as already applied. The util.lua death-log and Midnight breakdown
     # lookups are still unguarded upstream. Guarding callers rather

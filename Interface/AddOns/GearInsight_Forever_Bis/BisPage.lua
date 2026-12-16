@@ -350,12 +350,9 @@ local function build(gp)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:AddLine(ns.L("数据口径", "How these numbers are made"), 1, 0.82, 0)
         for _, t in ipairs({
-            ns.L("来源：WCL 无限团本排行（海加尔峰 + 深穴 + 奥妮克希亚）", "Source: WCL Forever raid rankings (Hyjal + Barrow Deeps + Onyxia) ") .. (E.from or "?") .. "~" .. (E.to or B.date or "?") .. " · " .. (B.reports or 0),
-            string.format(ns.L("合格（≥15 格、天赋 51 点）且装等 ≥%d：%d / %d 人；专精不到 %d 人用全部并标「样本少」", "Qualified (15+ slots, 51 pts) at ilvl %d+: %d of %d; specs under %d use everyone (marked)"),
-                E.hiIlvl or B.hiIlvl or 58, E.chars or B.chars or 0, E.charsAll or B.charsAll or 0, E.hiMin or 30),
-            string.format(ns.L("热门度 = 用的人 ÷ 本专精人数；装备每格前 5，附魔前 %d；门槛 ≥%d 人且 ≥%d%% 样本（本专精 %d 人）", "Popularity = users / spec players; gear top 5, enchants top %d; min %d+ players and %d%%+ of sample (this spec: %d)"),
-                E.top or 3, E.minN or 10, E.minPct or 0, math.max(E.minN or 10, math.ceil(((gp.curTop or {}).n or 0) * (E.minPct or 0) / 100))),
-            ns.L("每格按人数排，同人数按强度（本专精属性权重，套装件含套装属性奖励；饰品 / 圣物不打分）；团本件强度不低于第 1 名时排到第 1（远程栏除外）", "Slots ranked by players, ties by score (this spec's stat weights, set bonuses included; trinkets / relics unscored); a raid item scoring at least #1 moves to #1 (except ranged slot)"),
+            ns.L("装备：wowtbc.gg 无限 BiS 页（站点模拟排序，每格前 5）；下拉可切「团本毕业」（T1 表）/「开荒前」（pre-raid 表）", "Gear: wowtbc.gg Forever BiS lists (sim order, top 5 per slot); switch raid BiS (T1) / pre-raid in the dropdown"),
+            ns.L("出处以游戏客户端为准：首领要两方一致且其中一方是游戏内拾取记录才写，否则只写副本；出处 / 客户端中文名确认不了的件换成外网下一个备选；T1 兑换件写兑换物和它的掉落首领", "Sources are checked against the game client: a boss is shown only when two sources agree and one is an in-game loot record, otherwise just the dungeon / raid; items that cannot be confirmed are replaced by the next pick; T1 token pieces show the token and its boss"),
+            string.format(ns.L("附魔：WCL 无限团本排行（海加尔峰 + 深穴 + 奥妮克希亚）每格前 %d，门槛 ≥%d 人且 ≥%d%% 样本", "Enchants: WCL Forever raid rankings, top %d per slot, min %d+ players and %d%%+ of sample"), E.top or 3, E.minN or 10, E.minPct or 0),
             ns.L("附魔名字 / 效果取客户端数据；功能性附魔照实统计", "Enchant names / effects from client data; utility enchants counted as-is"),
         }) do GameTooltip:AddLine(t, 1, 1, 1, true) end
         GameTooltip:Show()
@@ -397,9 +394,17 @@ function ns._BisMenu()
     local items = { row(nil, auto, ns.L("我自己（按天赋）", "Me (by talents)")) }
     for _, s in ipairs(specList(cls)) do
         items[#items + 1] = row(s.ws, (not auto) and cur == s.full,
-            ns.L(s.zh, SPEC_EN[s.zh] or s.ws) .. " · " .. s.n .. ns.L(" 人", "") .. (s.lo and ns.L("  |cffff8040样本少|r", "  |cffff8040small sample|r") or ""))
+            ns.L(s.zh, SPEC_EN[s.zh] or s.ws))
     end
     if ns.BisSendLoad(1) then items[#items + 1] = { text = (V and "|cff33ff99> |r" or "   ") .. ns.L("看其他职业 >", "Other classes >"), fn = function() if ns.BisSendLoad() then ns._BisClassMenu(F.spec) end end } end
+    -- 12-16 外网推荐两套：毕业（wowtbc t1）/ 开荒前（wowtbc pre-raid），存 ns.db.ui.bisPhase（PagePlan bisSpec 读）
+    local pre = ns.BisPhase() == "P"
+    for _, x in ipairs({ { false, ns.L("装备：团本毕业", "Gear: raid BiS") }, { true, ns.L("装备：开荒前", "Gear: pre-raid") } }) do
+        items[#items + 1] = { text = ((x[1] == pre) and "|cff33ff99> |r" or "   ") .. x[2], fn = function()
+            ns.db.ui = ns.db.ui or {}; ns.db.ui.bisPhase = x[1] and "pre" or nil
+            if ns.BisCorner then pcall(ns.BisCorner.Update) end
+            if ns.RefreshGearPage then ns.RefreshGearPage() end end }
+    end
     return ns.PopMenu(F.spec, title, items)
 end
 
@@ -421,6 +426,12 @@ local function enchState(c)
 end
 ns._BisEnchState = enchState
 
+-- 12-16 用户截图「读取中都优化好」：格子名字是「读取中…」的，物品信息到了（BisTop.lua nmEv → arrived）原地换成名字
+function ns.BisPageNameArrived(id)
+    for _, c in ipairs(cells or {}) do
+        if c.it and c.it.id == id and c.l1 then c.l1:SetText("|cff" .. (c.hex or "ffffff") .. ns.BisItemName(id) .. "|r") end
+    end
+end
 local function fillCell(c, it, cur, es, vw)
     local key = CK[c.key]
     c.it, c.top, c.es, c.w, c.view = it, cur and key and cur[key] or {}, es and es[c.key:gsub("%d$", "")] or nil, (not vw) and worn(c.inv) or nil, vw and true or nil
@@ -438,6 +449,7 @@ local function fillCell(c, it, cur, es, vw)
             for r, e in ipairs(c.top) do if e.id == c.w.id then c.eqRank = r end end
             c.cmp = c.eqRank and "inlist" or "up"
         end
+        c.hex = hex
         c.l1:SetText("|cff" .. hex .. ns.BisItemName(it.id) .. "|r")
         -- 11-26 用户截图来源被截断：前缀缩短（「副本：」「野外：」去掉、分隔只留一个空格），全文在悬停里
         local pre = (c.cmp == "worn" and ("|TInterface\\RaidFrame\\ReadyCheck-Ready:11:11|t|cffffd100" .. ns.L("已毕业", "Done") .. "|r "))
@@ -507,7 +519,8 @@ itemEnter = function(self)
     GameTooltip:AddLine(" ")
     local e, info = c.entry, ns.BisItemInfo(it.id) or {}
     GameTooltip:AddLine("|cff33ff99GI|r " .. string.format(ns.L("60 级 BiS 第 %d 名", "Lv60 BiS #%d"), e and e.rank or 1) .. (e and (" · " .. ns.BisStatText(e)) or ""), 1, 0.82, 0)
-    if e then   -- 11-28 强度分 / 并列 / 更强（少人有）+ 口径
+    local full = ns.BisTipFull()   -- 12-16 默认精简：只留名次 · 来源 · 你身上；强度 / 口径 / 点击提示在设置里打开
+    if e and full then   -- 11-28 强度分 / 并列 / 更强（少人有）+ 口径
         local mk, tip = ns.BisMarks(e, CK[c.key])
         if mk ~= "" then GameTooltip:AddLine("|cff33ff99GI|r " .. mk, 0.85, 0.78, 0.6) end
         GameTooltip:AddLine(tip, 0.6, 0.6, 0.6, true)
@@ -515,8 +528,8 @@ itemEnter = function(self)
     GameTooltip:AddLine("|cff33ff99GI|r " .. ns.L("来源：", "Source: ") .. ns.BisSrcText(info.how or it.how, info.s, info.sEn), 1, 0.82, 0.4, true)
     if c.cmp then GameTooltip:AddLine(ns.L("你身上：", "Yours: ") .. GW[c.cmp] .. (c.cmp == "inlist" and (c.eqRank .. "|r") or ""), 1, 1, 1) end
     local how = info.how or it.how   -- 11-26 按实际来源写（点了去哪：ns.BisOpenItem）
-    GameTooltip:AddLine((how == "quest" and ns.L("点击：看任务线", "Click: quest chain") or how == "drop" and ns.L("点击：看掉落首领", "Click: boss loot")
-        or how == "craft" and ns.L("点击：看配方", "Click: recipe") or ns.L("点击：看来源", "Click: source")) .. ns.L(" · 「前5」看前 5 · Shift 发聊天 · Ctrl 试穿", " - Top: top 5 - Shift: link - Ctrl: try on"), 0.6, 0.6, 0.6, true)
+    if full then GameTooltip:AddLine((how == "quest" and ns.L("点击：看任务线", "Click: quest chain") or how == "drop" and ns.L("点击：看掉落首领", "Click: boss loot")
+        or how == "craft" and ns.L("点击：看配方", "Click: recipe") or ns.L("点击：看来源", "Click: source")) .. ns.L(" · 「前5」看前 5 · Shift 发聊天 · Ctrl 试穿", " - Top: top 5 - Shift: link - Ctrl: try on"), 0.6, 0.6, 0.6, true) end
     GameTooltip:Show()
 end
 itemClick = function(self)
@@ -792,7 +805,7 @@ function ns.Bis60Render(gp, tgt)
     local sub = rawget(gp.page, "_sub")   -- 页面标题旁的说明（ns.PageHeader 建的）：60 视图换成 GearInsight 品牌色标题，回 < 60 级还原
     if sub then
         if not rawget(F, "giSubOrig") then rawset(F, "giSubOrig", sub:GetText() or "") end
-        sub:SetText("|cff33ff99GearInsight|r " .. ns.L("60 级 BiS（装备 + 附魔，WCL 实测）", "Lv60 BiS (gear + enchants, WCL)"))
+        sub:SetText("|cff33ff99GearInsight|r " .. ns.L("60 级 BiS（装备：外网推荐 · 附魔：WCL 实测）", "Lv60 BiS (gear: wowtbc.gg, enchants: WCL)"))
     end
     gp.curTop, gp.curLv, gp.curSpec, gp.curAlts = cur, tgt, nil, {}
     local picks = ns.BisPicks(cur, cls)
@@ -812,16 +825,14 @@ function ns.Bis60Render(gp, tgt)
         .. ns.L("（悬停看明细）", " (hover)"))
     F.sumHit:SetScript("OnEnter", sumEnter)
     local B, E = ns.BisData or {}, ns.EnchantData or {}
-    F.src:SetText(string.format(ns.L("数据：WCL 无限团本排行 · 装等 ≥%d · %s %d 人（全部合格 %d 人）· %d 份日志 · %s~%s",
-        "Data: WCL Forever raid rankings - ilvl %d+ - %s %d players (of %d) - %d reports - %s~%s"),
-        E.hiIlvl or B.hiIlvl or 58, ns.L(cur.zh, (cur.full or ""):match("/(.+)$") or ""), cur.n or 0, es and es.nAll or 0, B.reports or 0,
-        (E.from or ""):sub(6), (E.to or B.date or ""):sub(6)) .. ((es and es.lo) and ns.L("  |cffff8040样本少：用了全部合格角色|r", "  |cffff8040small sample: all players|r") or ""))
-    local sl = specList(cls)
-    local me
-    for _, s in ipairs(sl) do if s.full == full then me = s end end
+    -- 12-16 装备换外网推荐（wowtbc.gg；毕业 = t1 表 / 开荒前 = pre-raid 表），附魔仍是 WCL 团本排行
+    F.src:SetText(string.format(ns.L("装备：wowtbc.gg 外网推荐（%s）· 附魔：WCL 团本排行 %s %d 人 · %s",
+        "Gear: wowtbc.gg (%s) - enchants: WCL raid rankings %s %d players - %s"),
+        ns.BisPhase() == "P" and ns.L("开荒前", "pre-raid") or ns.L("团本毕业", "raid BiS"),
+        ns.L(cur.zh, (cur.full or ""):match("/(.+)$") or ""), cur.n or 0, B.date or ""))
     -- 11-26 用户截图「UI」：「专精：野兽控制 · 185 人（自动）▼」比按钮宽，▼ 跑到框外 → 去掉前缀、人数和「自动」写紧凑
-    F.spec:SetText(ns.L(cur.zh or "", SPEC_EN[cur.zh] or (full:match("/(.+)$") or "")) .. " " .. (cur.n or 0) .. ns.L("人", "")
-        .. ((me and me.lo) and ns.L(" 少", " !") or "") .. (auto and ns.L(" · 自动", " · auto") or "") .. " ▼")
+    F.spec:SetText(ns.L(cur.zh or "", SPEC_EN[cur.zh] or (full:match("/(.+)$") or "")) .. " · " .. (ns.BisPhase() == "P" and ns.L("开荒前", "pre") or ns.L("毕业", "BiS"))
+        .. (auto and ns.L(" · 自动", " · auto") or "") .. " ▼")
     if ns.BisViewSum then ns.BisViewSum(F, vw, cls, cur, n) end   -- 查看模式：汇总行「正在看 / XX 分享的」+ 专精按钮 + 「回到我自己」（不是查看模式：收起「回到我自己」）
     if F.model then
         pcall(F.model.SetUnit, F.model, "player")

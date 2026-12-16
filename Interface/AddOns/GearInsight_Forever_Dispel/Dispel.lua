@@ -330,7 +330,7 @@ function D.Box()
     -- 标题把手（普通按钮）：一行金字「驱散 · 左清洁 右纯净」，拖动 / 悬停说明；锁定后藏
     local h = CreateFrame("Button", nil, f)
     h:SetHeight(16)
-    h:SetPoint("BOTTOMLEFT", f, "TOPLEFT", 0, 2)
+    h:SetPoint("BOTTOMLEFT", f, "TOPLEFT", -1, 2)   -- 12-16 用户「对齐下」：和格子外描边（-1）左边对齐
     local hb = h:CreateTexture(nil, "BACKGROUND")
     hb:SetAllPoints(h)
     hb:SetTexture(WHITE)
@@ -438,9 +438,18 @@ function D.ApplySpells()
         b:SetAttribute("spell2", r)
     end
     if D.headText then
-        D.headText:SetText(D.Title())
-        local tw = D.headText:GetStringWidth()
-        D.handle:SetWidth(math.max(D.boxW or 0, (type(tw) == "number" and tw or 0) + 10))
+        -- 12-16 用户截图「对齐下」：标题条原来按文字撑宽（一列格子时比格子宽一截）→ 标题条宽 = 格子整体宽（含两边 1 像素描边），字放不下就缩字号（最小 8），再放不下截断
+        local ht, bw = D.headText, (D.boxW or 0) + 2
+        D.handle:SetWidth(bw)
+        ht:SetText(D.Title())
+        local font, _, flags = ht:GetFont()
+        D.headSize = D.headSize or select(2, ht:GetFont()) or 10
+        if font then ht:SetFont(font, D.headSize, flags) end
+        local tw = ht:GetStringWidth()
+        if font and type(tw) == "number" and tw > bw - 8 and tw > 0 then
+            ht:SetFont(font, math.max(8, math.floor(D.headSize * (bw - 8) / tw)), flags)
+        end
+        ht:SetWidth(math.max(1, bw - 8))
     end
     return true
 end

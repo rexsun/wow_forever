@@ -8,6 +8,7 @@ Quarterly logs:
 
 ## 2026 Q4
 
+- 2026-12-16 · **Auctionator 360, EllesmereUI 10.1.8, GearInsight 1.14.15, MapUtils 1.10.54, Waypoint UI 1.7.7, OverlapSettingsGuard 0.45.0**: [Update five addon packages (OverlapSettingsGuard 0.45.0)](AddOns/updates-2026-Q4.md#2026-12-16---update-five-addon-packages-overlapsettingsguard-0450)
 - 2026-12-15 · **GearInsight 1.14.13, EllesmereUI 10.1.4, MapUtils 1.10.53, OverlapSettingsGuard 0.44.0**: [Update three addon packages (OverlapSettingsGuard 0.44.0)](AddOns/updates-2026-Q4.md#2026-12-15---update-three-addon-packages-overlapsettingsguard-0440)
 - 2026-12-14 · **DBM-Core 12.1.30, DBM-Raids-Forever r844**: [Install DBM-Raids-Forever and update DBM-Core to 12.1.30 (OverlapSettingsGuard 0.43.0)](AddOns/updates-2026-Q4.md#2026-12-14---install-dbm-raids-forever-and-update-dbm-core-to-12130-overlapsettingsguard-0430)
 - 2026-12-14 · **GearInsight 1.14.6, MapUtils 1.10.49, OverlapSettingsGuard 0.43.0**: [Update two addon packages (OverlapSettingsGuard 0.43.0)](AddOns/updates-2026-Q4.md#2026-12-14---update-two-addon-packages-overlapsettingsguard-0430)

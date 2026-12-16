@@ -4,7 +4,7 @@
 ## Notes: WoW: Forever helper - talent planner, leveling plan, loot table and wishlist, Tier 1 sets, macros, news, change tooltips, beta data
 ## Notes-zhCN: 《无限》助手：天赋模拟 · 升级规划 · 掉落表与心愿单 · T1 套装 · 宏库 · 资讯 · 改动提示 · 公测数据
 ## Author: GearInsight
-## Version: 1.14.13
+## Version: 1.14.15
 ## SavedVariables: GearInsightForeverDB
 ## IconTexture: Interface\Icons\inv_misc_map_01
 ## AddonCompartmentFunc: GearInsightForever_OnAddonCompartmentClick
@@ -127,6 +127,7 @@ EpicBragStub.lua
 LfgRaidSet.lua
 # 12-09 「团本」页签（HOLD，和 _Raid 子插件一起解除）：左栏占位页 + 设置总开关 + 进团本查高级战斗日志；排在 BagStub.lua（借它的事件框）/ Settings.lua 后面
 RaidStub.lua
+# 12-16 金团物价鼠标提示（HOLD）：读数据包 GIF_PACK.gp 加一行「金团均价」+ 设置 → 通用「团本」组一项；排在 RaidStub.lua 后面（往它的设置组里加）
 # 合并打包：以下来自 GearInsight_Forever_Plan，这个包里和主插件一起登录加载
 BisData.lua
 SpecGearData.lua

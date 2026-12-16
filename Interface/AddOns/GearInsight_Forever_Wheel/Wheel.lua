@@ -187,9 +187,14 @@ end
 --   WheelBuff.lua 没加载（W.BuffKind 不在）= 照旧全放，免得转盘空掉
 W.INSTANT = { hs = true, heal = true, mana = true, bandage = true, resist = true, other = true }
 function W.InstantOn() return opt().instant == true end
+-- 12-16 GI-476（法师「转盘不显示自己做的水和面包，怎么都调不出来」）：
+--   ① 设置「转盘也放普通食物 / 水」（o.food = true，默认关，保持 12-15「只放带 BUFF」的拍板）勾上 → 食物 / 饮料类不带 BUFF 的也放（法师造的水和面包、晨露酒等）
+--   ② 管理物品里「置顶」的物品一律上转盘（原来置顶了也被「不带 BUFF」挡掉 = 怎么都调不出来）
+function W.FoodOn() return opt().food == true end
 function W.NoBuff(id, cat)
     if not W.BuffKind or W.BuffKind(id) then return nil end
     if W.InstantOn() and W.INSTANT[cat] then return nil end
+    if cat == "food" and W.FoodOn() then return nil end
     return true
 end
 -- 扫背包：→ 转盘要放的（排好序，每类同种一种），全部候选（管理物品窗口用）
@@ -216,7 +221,7 @@ function W.Scan()
                         rank = (tonumber(ilvl) or 0) * 1000 + (tonumber(minLvl) or 0), pin = pin[id], rec = rec[id],
                         ord = W.ORD[cat] or 99, hidden = hide[id] and true or nil, off = cats[cat] == false or nil, nobuff = W.NoBuff(id, cat) }
                     all[#all + 1] = c
-                    if not c.hidden and not c.off and not c.nobuff then
+                    if not c.hidden and not c.off and (not c.nobuff or c.pin) then   -- 置顶的不受「只放带 BUFF」限制（GI-476）
                         local k = cat .. "/" .. kind
                         local b = best[k]
                         -- 置顶的物品一定上（不和同种比）；其余同种取效果最好的（物品等级高的，同级取物品号大的）
@@ -441,14 +446,48 @@ function W.Frames()
     if ring.SetFrameRef then ring:SetFrameRef("dot", dot) elseif SecureHandlerSetFrameRef then SecureHandlerSetFrameRef(ring, "dot", dot) end
     dot:SetAttribute("_onenter", W.SNIP_DOT)
     ring:SetAttribute("gi-delay", W.FOLD_DELAY)
-    dot.edge = tex(dot, "BACKGROUND", "Interface\\CHARACTERFRAME\\TempPortraitAlphaMask")
+    -- 12-16 用户「这个按钮美化下，炫酷点」：纯色圆点 → 宝珠：外发光（状态色，缺必备时呼吸闪）+ 金边 + 黑描边 + 状态色珠体 + 中间药水图标 + 左上高光；「缺 N」描边大字 + 深色底
+    local MASK = "Interface\\CHARACTERFRAME\\TempPortraitAlphaMask"
+    dot.glow = tex(dot, "BACKGROUND", "Interface\\Buttons\\UI-ActionButton-Border")
+    dot.glow:SetPoint("CENTER")
+    dot.glow:SetBlendMode("ADD")
+    dot.glow:SetDrawLayer("BACKGROUND", 0)
+    dot.rim = tex(dot, "BACKGROUND", MASK)
+    dot.rim:SetPoint("CENTER")
+    dot.rim:SetDrawLayer("BACKGROUND", 1)
+    dot.rim:SetVertexColor(1, 0.78, 0.25, 1)
+    dot.edge = tex(dot, "BACKGROUND", MASK)
     dot.edge:SetPoint("CENTER")
-    dot.edge:SetVertexColor(0, 0, 0, 0.8)
-    dot.bg = tex(dot, "ARTWORK", "Interface\\CHARACTERFRAME\\TempPortraitAlphaMask")
+    dot.edge:SetDrawLayer("BACKGROUND", 2)
+    dot.edge:SetVertexColor(0, 0, 0, 0.9)
+    dot.bg = tex(dot, "ARTWORK", MASK)
     dot.bg:SetPoint("CENTER")
+    dot.bg:SetDrawLayer("ARTWORK", 0)
     dot.bg:SetVertexColor(1, 0.82, 0, 0.9)
+    dot.icon = dot:CreateTexture(nil, "ARTWORK")
+    dot.icon:SetDrawLayer("ARTWORK", 1)
+    dot.icon:SetPoint("CENTER")
+    if not (SetPortraitToTexture and pcall(SetPortraitToTexture, dot.icon, "Interface\\Icons\\INV_Potion_54")) then dot.icon:SetTexture(nil) end
+    dot.shine = tex(dot, "OVERLAY", MASK)
+    dot.shine:SetVertexColor(1, 1, 1, 0.35)
+    dot.shine:SetBlendMode("ADD")
+    if dot.glow.CreateAnimationGroup then   -- 缺必备时外发光呼吸（WheelBuff.lua 按状态 Play / Stop）
+        local ok, g = pcall(dot.glow.CreateAnimationGroup, dot.glow)
+        local a = ok and g and g:CreateAnimation("Alpha")
+        if a and a.SetFromAlpha then
+            a:SetFromAlpha(0.25); a:SetToAlpha(1); a:SetDuration(0.7); a:SetSmoothing("IN_OUT")
+            g:SetLooping("BOUNCE"); dot.pulse = g
+        end
+    end
+    dot.pill = tex(dot, "BORDER", "Interface\\Buttons\\WHITE8X8")
+    dot.pill:SetVertexColor(0.25, 0.02, 0.02, 0.8)
     dot.txt = dot:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    dot.txt:SetPoint("LEFT", dot, "RIGHT", 3, 0)
+    dot.txt:SetPoint("LEFT", dot, "RIGHT", 6, 0)
+    do local f, s = dot.txt:GetFont(); if f then dot.txt:SetFont(f, (s or 10) + 2, "OUTLINE") end end
+    dot.txt:SetShadowOffset(1, -1)
+    dot.pill:SetPoint("TOPLEFT", dot.txt, "TOPLEFT", -4, 3)
+    dot.pill:SetPoint("BOTTOMRIGHT", dot.txt, "BOTTOMRIGHT", 4, -3)
+    dot.pill:Hide()
     dot:SetScript("OnDragStart", function() W.StartMove() end)
     dot:SetScript("OnDragStop", function() W.StopMove() end)
     dot:SetScript("OnMouseUp", function(_, button) if button == "RightButton" and ns.JumpToSetting then pcall(ns.JumpToSetting, "wheel.on") end end)
@@ -626,8 +665,13 @@ function W.Rebuild()
     ring:SetAttribute("gi-fold", fold and 1 or nil)
     local ds = W.DOT[o.size or "m"] or W.DOT.m
     dot:SetSize(ds, ds)
-    dot.edge:SetSize(ds + 4, ds + 4)
+    dot.glow:SetSize(ds * 2.1, ds * 2.1)
+    dot.rim:SetSize(ds + 6, ds + 6)
+    dot.edge:SetSize(ds + 3, ds + 3)
     dot.bg:SetSize(ds, ds)
+    dot.icon:SetSize(ds * 0.66, ds * 0.66)
+    dot.shine:SetSize(ds * 0.42, ds * 0.3)
+    dot.shine:ClearAllPoints(); dot.shine:SetPoint("CENTER", dot, "CENTER", -ds * 0.16, ds * 0.2)
     if fold and dot.GetFrameLevel and ring.SetFrameLevel then pcall(function() ring:SetFrameLevel(dot:GetFrameLevel() + 3) end) end   -- 展开时转盘（圆心把手）盖在小点上面
     W.AutoHide(fold)
     if dock then

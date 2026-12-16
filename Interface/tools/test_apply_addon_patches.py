@@ -284,6 +284,12 @@ class ApplyAddonPatchesTests(unittest.TestCase):
         for relative in ("YUI/Products/YHUD/Settings/ConfigSets.lua", "YUI/Products/YHUD/Catalog/CDM/Catalog.lua"):
             self.assertEqual(parse_error((ADDONS / relative).read_text(encoding="utf-8"), relative), "", relative)
 
+    def test_installed_auctionator_logout_saves_the_live_price_database(self) -> None:
+        text = (ADDONS / "Auctionator/Source/Variables/Main.lua").read_text(encoding="utf-8")
+        self.assertNotIn("readyParts = AUCTIONATOR_PRICE_DATABASE[realm]", text)
+        self.assertEqual(text.count("    readyParts = nil -- local patch: the live database holds AuctionPriceFeed's login merge\n"), 1)
+        self.assertIn("PartsSerialize(realm)", text)
+
     def test_installed_pack_is_patched(self) -> None:
         self.assertEqual(apply_patches(ADDONS, check=True), [])
 

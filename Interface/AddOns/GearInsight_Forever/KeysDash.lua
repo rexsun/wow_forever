@@ -17,7 +17,7 @@ ns.KeysDash = D
 
 -- ---------- 设置 ----------
 -- 待验证的默认关（swing）；自动隐藏其他监控照正式服 HideBlizz「可选，默认全关」：总开关默认关，开了以后暴雪增益框 / 施法条一起藏，WeakAuras 另勾
-D.DEF = { on = true, fade = true, procs = true, swing = false, hide = false, hideBuff = true, hideCast = true, hideWA = false }
+D.DEF = { on = true, fade = true, procs = true, swing = false, hide = true, hideBuff = true, hideCast = true, hideWA = false, hideEUI = true, totems = true }   -- 12-16 用户截图（EllesmereUI 的资源条 / 冷却条 / 增益条和仪表盘重复）「上仪表盘的时候，这些应该自动隐藏」：hide 默认开 + 新增 hideEUI 默认开
 function D.DB()
     if not ns.db then return {} end
     if type(ns.db.rotDash) ~= "table" then ns.db.rotDash = {} end
@@ -30,22 +30,39 @@ function D.Opt(k)
 end
 -- 12-15 复盘自动弹出档位（用户「不要老弹出，骚扰啊」）：boss = 只首领战（默认）/ all = 每场 ≥ RMIN 秒 / never = 从不；
 --   不弹时 /gi rot last 或仪表盘顶栏「复盘」按钮看上一场。旧存档 review = false → 当「从不」
-D.RMODES = { "boss", "all", "never" }
+-- 12-16 GI-477（猎人玩家「战后复盘 团本开启就行 5人本不用开」）：加 raid = 只团本首领战，并设为默认；boss（含五人本首领）改成要手动选
+D.RMODES = { "raid", "boss", "all", "never" }
 D.RMIN = 30
 function D.RMode()
     local db = D.DB()
     local m = db.rmode
-    if m == "boss" or m == "all" or m == "never" then return m end
+    if m == "raid" or m == "boss" or m == "all" or m == "never" then return m end
     if db.review == false then return "never" end
-    return "boss"
+    return "raid"
 end
-function D.SetRMode(m) local db = D.DB(); db.review = nil; db.rmode = (m ~= "boss") and m or nil end
+-- 12-16 用户截图「透明度默认最透明」：仪表盘背景透明度三档，默认最透明（只调底板 / 顶部光泽，图标、文字、资源条不变）
+D.BGA = { lo = 0.25, mid = 0.6, hi = 1 }
+function D.BgMode() local m = D.DB().bga; if D.BGA[m] then return m end return "lo" end
+function D.SetBgMode(m) D.DB().bga = (m ~= "lo" and D.BGA[m]) and m or nil; D.ApplyBg() end
+function D.ApplyBg()
+    local f = D.f
+    if not f then return end
+    local k = D.BGA[D.BgMode()]
+    if f.bg then f.bg:SetAlpha(k) end
+    if f.sheen then f.sheen:SetAlpha(k) end
+end
+function D.SetRMode(m) local db = D.DB(); db.review = nil; db.rmode = (m ~= "raid") and m or nil end
+local function inRaid()
+    local ok, inside, kind = pcall(IsInInstance)
+    return ok and inside and kind == "raid" or false
+end
 -- 战斗结束：按档位决定自动弹不弹（手动看不受影响）
 function D.OnFightEnd(r)
     D._pending = nil
     if not r then return end
     local m = D.RMode()
     if m == "never" or r.thin then return end   -- 数据不足（施法事件没进来 / 只按了一两下）不当结果弹出来
+    if m == "raid" and not inRaid() then return end   -- 12-16 GI-477：五人本 / 野外不弹（/gi rot last 照样能看）
     if m == "all" then
         if r.T >= D.RMIN then D.ShowReview(r) end
         return
@@ -55,6 +72,7 @@ end
 function D.SetOpt(k, v)
     local db = D.DB()
     if (v and true or false) == (D.DEF[k] and true or false) then db[k] = nil else db[k] = v and true or false end
+    if k == "hide" or k == "hideEUI" then D.EuiRescan() end
     if k == "on" then
         if v then R.HideBoard(); if ns.KeysHud and ns.KeysHud.frame then ns.KeysHud.frame:Hide() end end
         if D.f then D.f:Hide() end
@@ -221,18 +239,33 @@ local function keyOf(name)
     return nil, l ~= nil
 end
 -- 冷却剩余：读得到用游戏的；保密 / 读不到按施法记账 + 学到的冷却
+-- 12-16 用户截图「按了不走CD」：数据里的技能 id 是某一级（无限服每级 id 不同），按 id 查没学的那一级永远回 0 = 一直亮着。
+--   → 先按技能名查（游戏自动对到你学会的最高级），再按 id；游戏回「没冷却」但自己记账（刚按过 + 已知冷却）还在冷却 → 以记账为准
+local function apiCd(q)
+    local ok, c = pcall(C_Spell.GetSpellCooldown, q)
+    if ok and type(c) == "table" and num(c.startTime) and num(c.duration) then
+        if c.startTime == 0 or c.duration <= 1.6 then return 0, c.duration end
+        return math.max(0, c.startTime + c.duration - now()), c.duration
+    end
+end
 local function cdLeft(cast, sp)
-    if sp.id and C_Spell and C_Spell.GetSpellCooldown then
-        local ok, c = pcall(C_Spell.GetSpellCooldown, sp.id)
-        if ok and type(c) == "table" and num(c.startTime) and num(c.duration) then
-            if c.startTime == 0 or c.duration <= 1.6 then return 0, c.duration end
-            return math.max(0, c.startTime + c.duration - now()), c.duration
+    local left, dur
+    if C_Spell and C_Spell.GetSpellCooldown then
+        if sp.name then left, dur = apiCd(sp.name) end
+        if (not left or left == 0) and sp.id then
+            local l2, d2 = apiCd(sp.id)
+            if l2 and (not left or l2 > 0) then left, dur = l2, d2 end
         end
     end
+    if left and left > 0 then return left, dur end
     local t = R.S.last[cast]
-    local dur = (R.S.cdLearn and R.S.cdLearn[cast]) or sp.cd or 0
-    if not t or dur <= 0 then return 0, dur end
-    return math.max(0, t + dur - now()), dur
+    local d = (R.S.cdLearn and R.S.cdLearn[cast]) or sp.cd or 0
+    if t and d > 0 then
+        local mine = math.max(0, t + d - now())
+        if mine > 0 then return mine, d end
+    end
+    if left then return 0, dur end
+    return 0, d
 end
 
 -- ---------- 建框 ----------
@@ -254,9 +287,41 @@ local function build()
     f:SetScript("OnMouseUp", function(_, mb) if mb == "RightButton" then GameTooltip:Hide(); R.Never() end end)
     -- 顶栏
     f.title = fs(f, 10); f.title:SetPoint("TOPLEFT", 10, -6); f.title:SetSize(260, 12); color(f.title, C.ink3)
-    f.acc = fs(f, 10, true); f.acc:SetPoint("TOPRIGHT", -52, -6); f.acc:SetSize(170, 12); f.acc:SetJustifyH("RIGHT"); color(f.acc, C.short)
+    f.acc = fs(f, 10, true); f.acc:SetPoint("TOPRIGHT", -138, -6); f.acc:SetSize(170, 12); f.acc:SetJustifyH("RIGHT"); color(f.acc, C.short)
     -- 12-15 顶栏小「复盘」按钮：看上一场（复盘默认只在首领战后自动弹）
-    local rb = CreateFrame("Button", nil, f); rb:SetSize(36, 14); rb:SetPoint("TOPRIGHT", -8, -5)
+    -- 12-16 用户「仪表盘有比较明显的设置按钮，可以随时关闭」：顶栏右上 [复盘] [⚙设置] [×] —— 设置直达「手法仪表盘」那组；× = 关掉（同右键：登录不再出，GI 菜单 / 手法页能找回）
+    local function topBtn(w, x, label, c)
+        local b = CreateFrame("Button", nil, f); b:SetSize(w, 16); b:SetPoint("TOPRIGHT", x, -4)
+        b.bg = tex(b, "BACKGROUND", { 0.03, 0.03, 0.045, 0.9 }); b.bg:SetAllPoints()
+        for _, pt in ipairs({ { "TOPLEFT", "TOPRIGHT", true }, { "BOTTOMLEFT", "BOTTOMRIGHT", true }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
+            local e = tex(b, "BORDER", C.edge); e:SetPoint(pt[1]); e:SetPoint(pt[2]); if pt[3] then e:SetHeight(1) else e:SetWidth(1) end
+        end
+        b.hl = tex(b, "HIGHLIGHT", { 1, 0.82, 0, 0.18 }); b.hl:SetAllPoints()
+        b.t = fs(b, 11); b.t:SetPoint("CENTER", 0, 0); b.t:SetJustifyH("CENTER"); b.t:SetText(label); color(b.t, c or C.gold)
+        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        return b
+    end
+    local xb = topBtn(20, -6, "X", { 1, 0.45, 0.4 })
+    xb:SetScript("OnClick", function() GameTooltip:Hide(); R.Never() end)
+    xb:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine(ns.L("关闭手法仪表盘", "Close the rotation dashboard"), 1, 0.82, 0)
+        GameTooltip:AddLine(ns.L("登录不再显示；找回：/gi 手法 页勾回，或设置里搜「仪表盘」", "Stays closed after login; bring it back on the Rotation page or search \"dashboard\" in Settings"), 0.8, 0.8, 0.8, true)
+        GameTooltip:Show()
+    end)
+    f.closeBtn = xb
+    local sb = topBtn(48, -30, ns.L("设置", "Settings"))
+    sb.ic = sb:CreateTexture(nil, "ARTWORK"); sb.ic:SetSize(12, 12); sb.ic:SetPoint("LEFT", 4, 0); sb.ic:SetTexture("Interface\\Buttons\\UI-OptionsButton")
+    sb.t:ClearAllPoints(); sb.t:SetPoint("LEFT", sb.ic, "RIGHT", 2, 0)
+    sb:SetScript("OnClick", function() GameTooltip:Hide(); if ns.JumpToSetting then pcall(ns.JumpToSetting, "rotdash.on") end end)
+    sb:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine(ns.L("手法仪表盘设置", "Rotation dashboard settings"), 1, 0.82, 0)
+        GameTooltip:AddLine(ns.L("透明度 / 复盘弹出 / 自动隐藏其他监控 / 图腾等", "Opacity / review popup / auto-hide other monitors / totems"), 0.8, 0.8, 0.8, true)
+        GameTooltip:Show()
+    end)
+    f.setBtn = sb
+    local rb = CreateFrame("Button", nil, f); rb:SetSize(36, 16); rb:SetPoint("TOPRIGHT", -82, -4)
     rb.bg = tex(rb, "BACKGROUND", { 0.03, 0.03, 0.045, 0.9 }); rb.bg:SetAllPoints()
     for _, pt in ipairs({ { "TOPLEFT", "TOPRIGHT", true }, { "BOTTOMLEFT", "BOTTOMRIGHT", true }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
         local e = tex(rb, "BORDER", C.edge); e:SetPoint(pt[1]); e:SetPoint(pt[2]); if pt[3] then e:SetHeight(1) else e:SetWidth(1) end
@@ -286,6 +351,10 @@ local function build()
     f.res:SetMinMaxValues(0, 1)
     f.res.bg = tex(f.res, "BACKGROUND", { 0.106, 0.118, 0.149, 1 }); f.res.bg:SetAllPoints()
     f.resV = fs(f, 12, true); f.resV:SetPoint("TOPLEFT", LANE_L + 258, -88); f.resV:SetSize(80, 14); color(f.resV, C.ink)
+    -- 12-16 用户「各种资源条都要做进来」：德鲁伊变形（熊 / 猫）时下面再挂一条细的法力条，和 EllesmereUI 次资源条对齐
+    f.res2 = CreateFrame("StatusBar", nil, f); f.res2:SetStatusBarTexture(WHITE); f.res2:SetSize(250, 3); f.res2:SetPoint("TOPLEFT", f.res, "BOTTOMLEFT", 0, -1)
+    f.res2:SetMinMaxValues(0, 1); f.res2:SetStatusBarColor(0.25, 0.55, 1, 1); f.res2:Hide()
+    f.res2.bg = tex(f.res2, "BACKGROUND", { 0.106, 0.118, 0.149, 1 }); f.res2.bg:SetAllPoints()
     f.pips = {}
     for i = 1, 5 do local p = tex(f, "ARTWORK", C.line2); p:SetSize(13, 13); p:SetPoint("TOPLEFT", LANE_L + 340 + (i - 1) * 15, -88); f.pips[i] = p end
     -- 刻度 + 轨道
@@ -340,6 +409,7 @@ local function build()
         pcall(D.Render, self)
     end)
     D.f = f
+    D.ApplyBg()
     D.Place()
     D.Relayout()
     return f
@@ -503,6 +573,22 @@ local function maintItems(T, cls)
             end
         end
     end
+    -- 12-16 用户「图腾也做进仪表盘」（仪表盘开着会藏掉 EllesmereUI 图腾条）：萨满插着的图腾进「持续」轴，图标 + 剩余时间 + 冷却转圈；读不到（保密值）的不画
+    if D.Opt("totems") and ns.MyClass() == "Shaman" and GetTotemInfo then
+        for slot = 1, 4 do
+            local ok, have, tname, start, dur, icon = pcall(GetTotemInfo, slot)
+            start, dur = ok and num(start), ok and num(dur)
+            if ok and have and not secret(have) and start and dur and dur > 0 then
+                local left = math.max(0, start + dur - now())
+                if left > 0 then
+                    local nm = (type(tname) == "string" and not secret(tname)) and tname or ns.L("图腾", "Totem")
+                    out[#out + 1] = { order = 100 + slot, left = left, dur = dur, swipe = true, st = left < 5 and "bad" or "ready",
+                        tex = (icon and not secret(icon)) and icon or "Interface\\Icons\\Spell_Nature_StoneSkinTotem", name = nm, timer = fmtLeft(left),
+                        tip = { string.format(ns.L("图腾还剩 %s 秒", "Totem: %ss left"), fmtLeft(left)) } }
+                end
+            end
+        end
+    end
     return out
 end
 
@@ -624,7 +710,19 @@ function D.Render(f)
     if okv and v ~= nil then pcall(f.res.SetValue, f.res, v) end
     v, m = okv and num(v), okm and num(m)
     f.resV:SetText((v and m and m > 0) and (pt == 0 and string.format("%d%%", v / m * 100 + 0.5) or tostring(v)) or "")
-    local rogue = ns.MyClass() == "Rogue"
+    local cls0 = ns.MyClass()
+    local druid = cls0 == "Druid"
+    if f.res2 then   -- 德鲁伊不在法力形态：细条显示法力
+        local show2 = druid and pt ~= 0
+        if show2 then
+            local ok1, v2 = pcall(UnitPower, "player", 0)
+            local ok2, m2 = pcall(UnitPowerMax, "player", 0)
+            if ok2 and m2 ~= nil then pcall(f.res2.SetMinMaxValues, f.res2, 0, m2) end
+            if ok1 and v2 ~= nil then pcall(f.res2.SetValue, f.res2, v2) end
+        end
+        if f.res2:IsShown() ~= show2 then f.res2:SetShown(show2) end
+    end
+    local rogue = cls0 == "Rogue" or (druid and pt == 3)   -- 12-16 猫形态也显示连击点
     local cp = 0
     if rogue then
         local okc, c = pcall(GetComboPoints or error, "player", "target")
@@ -852,9 +950,26 @@ D.HIDE = {
     buff = { "BuffFrame", "DebuffFrame", "TemporaryEnchantFrame" },
     cast = { "PlayerCastingBarFrame", "CastingBarFrame" },
     wa = { "WeakAurasFrame" },
+    -- 12-16 EllesmereUI：资源条 / 施法条 / GCD / 挥击 + 玩家增益减益条 + 冷却管理器各条（ECME_CDMBar_*，名字带用户自建的键，见 euiNames 扫描）；
+    --   ⛔ 头像框（EllesmereUIUnitFrames_Player / _Target 是安全单位按钮）受保护 → 下面统一跳过，不碰
+    eui = { "EllesmereUIResourceBarsFrame", "ERB_SecondaryFrame", "ERB_CastBarFrame", "ERB_GCDBarFrame", "ERB_SwingTimerFrame",
+        "ERB_TotemBarFrame", "ERB_CallTotemBarFrame",
+        "EllesmereUIPlayerAuraBars_Buffs", "EllesmereUIPlayerAuraBars_Debuffs" },
 }
+-- 冷却管理器的条名是「ECME_CDMBar_ + 用户自建的键」：扫 _G 找前缀（只在要藏时扫，60 秒内复用结果，免得动作条事件频繁时反复扫）
+local euiDyn, euiAt = nil, -1000
+local function euiNames()
+    local t = now()
+    if euiDyn and t - euiAt < 60 then return euiDyn end
+    euiDyn, euiAt = {}, t
+    for k, v in pairs(_G) do
+        if type(k) == "string" and type(v) == "table" and k:sub(1, 12) == "ECME_CDMBar_" then euiDyn[#euiDyn + 1] = k end
+    end
+    return euiDyn
+end
+function D.EuiRescan() euiDyn = nil end   -- 进世界 / 改隐藏设置时重扫（冷却管理器的条可能后建）
 -- 识别到就提示的第三方监控（只提示；WeakAuras 可选隐藏）
-D.THIRD = { "WeakAuras", "TellMeWhen", "Quartz", "Gnosis", "NugRunning", "ClassicAuraDurations", "BigDebuffs" }
+D.THIRD = { "EllesmereUI", "WeakAuras", "TellMeWhen", "Quartz", "Gnosis", "NugRunning", "ClassicAuraDurations", "BigDebuffs" }
 local hidden = {}   -- [frame] = 原透明度
 D._hidden = hidden
 local hooked = setmetatable({}, { __mode = "k" })
@@ -864,11 +979,18 @@ local function wantHide(group)
     if group == "buff" then return D.Opt("hideBuff") end
     if group == "cast" then return D.Opt("hideCast") end
     if group == "wa" then return D.Opt("hideWA") end
+    if group == "eui" then return D.Opt("hideEUI") end
 end
 D.paths = {}
 function D.ApplyHide()
-    for group, names in pairs(D.HIDE) do
+    for group, names0 in pairs(D.HIDE) do
         local want = wantHide(group)
+        local names = names0
+        if group == "eui" and (want or next(hidden) ~= nil) then
+            names = {}
+            for _, n in ipairs(names0) do names[#names + 1] = n end
+            for _, n in ipairs(euiNames()) do names[#names + 1] = n end
+        end
         for _, n in ipairs(names) do
             local fr = _G[n]
             if type(fr) == "table" and fr.SetAlpha then
@@ -952,6 +1074,7 @@ ev:SetScript("OnEvent", function(_, e)
         if K.MainTreeReset then K.MainTreeReset() end
         D.ClearCache(); D.ApplyProcs()
     elseif e == "ACTIONBAR_SLOT_CHANGED" or e == "UPDATE_BINDINGS" then D._live = nil end
+    if e == "PLAYER_ENTERING_WORLD" or e == "PLAYER_REGEN_DISABLED" then D.EuiRescan() end
     D.ApplyHide()
 end)
 
@@ -978,6 +1101,7 @@ ns.ExtraSlash["手法探针"] = ns.ExtraSlash.rotprobe
 -- ---------- 设置（手法页右上「本页设置」+ 设置页；中 / 英，繁体走 ZhTW）----------
 local KEYS = "仪表盘 手法 多轴 钉板 决策 HUD 复盘 圣印舞 惩戒 防护 圣骑士 隐藏 监控 WeakAuras dashboard rotation twist review hide"
 local function pal() return ns.MyClass() == "Paladin" end
+local function sham() return ns.MyClass() == "Shaman" end
 local function chk(id, get, set, zh, en, indent, avail)
     return { type = "check", id = "rotdash." .. id, keys = KEYS, indent = indent, avail = avail, text = function() return ns.L(zh, en) end, get = get, set = set }
 end
@@ -990,13 +1114,19 @@ if ns.RegisterSettings then
     g, s = dOpt("fade"); add(chk("fade", g, s, "脱战、没有敌对目标时淡出", "Fade out of combat with no hostile target", 18))
     g, s = dOpt("procs"); add(chk("procs", g, s, "触发 BUFF 显示在玩家头像上方", "Show proc buffs above your portrait", 18))
     -- 12-15 复盘自动弹出：只首领战（默认）/ 每场战斗 ≥30 秒 / 从不（不弹时 /gi rot last 或顶栏「复盘」按钮看）
+    add({ type = "label", id = "rotdash.bgaL", indent = 18, keys = KEYS .. " 透明度 透明 背景 opacity", text = function() return ns.L("背景透明度：", "Background opacity: ") end })
+    for _, m in ipairs({ { "lo", "最透明", "Most transparent" }, { "mid", "半透明", "Half" }, { "hi", "不透明", "Opaque" } }) do
+        add({ type = "check", radio = true, inline = true, id = "rotdash.bga." .. m[1], keys = KEYS .. " 透明度 透明 背景 opacity",
+            text = function() return ns.L(m[2], m[3]) end, get = function() return D.BgMode() == m[1] end, set = function() D.SetBgMode(m[1]) end })
+    end
     add({ type = "label", id = "rotdash.rmodeL", indent = 18, keys = KEYS, text = function() return ns.L("战后复盘自动弹出：", "Auto-show review: ") end })
-    for i, m in ipairs({ { "boss", "只首领战", "Boss fights only" }, { "all", "每场战斗 ≥30 秒", "Every fight 30s+" }, { "never", "从不", "Never" } }) do
+    for i, m in ipairs({ { "raid", "只团本首领战", "Raid bosses only" }, { "boss", "所有首领战（含五人本）", "All boss fights (incl. dungeons)" }, { "all", "每场战斗 ≥30 秒", "Every fight 30s+" }, { "never", "从不", "Never" } }) do
         add({ type = "check", radio = true, inline = true, id = "rotdash.rmode." .. m[1], keys = KEYS,
             text = function() return ns.L(m[2], m[3]) end, get = function() return D.RMode() == m[1] end, set = function() D.SetRMode(m[1]) end })
     end
-    add({ type = "note", id = "rotdash.rmodeN", indent = 18, keys = KEYS, text = function() return ns.L("首领战结束后自动弹复盘（只看自己）；不弹时输入 /gi rot last 或点仪表盘顶栏「复盘」看上一场",
-        "Review pops up after boss fights (yourself only); otherwise type /gi rot last or click Review on the dashboard") end })
+    add({ type = "note", id = "rotdash.rmodeN", indent = 18, keys = KEYS, text = function() return ns.L("默认只在团本首领战结束后自动弹复盘（只看自己）；五人本不弹，想看输入 /gi rot last 或点仪表盘顶栏「复盘」",
+        "By default the review pops up only after raid boss fights (yourself only); otherwise type /gi rot last or click Review on the dashboard") end })
+    g, s = dOpt("totems"); add(chk("totems", g, s, "萨满：插着的图腾显示在「持续」轴（图标 + 剩余时间）", "Shaman: active totems on the Upkeep lane (icon + time left)", 18, sham))
     g, s = dOpt("swing"); add(chk("swing", g, s, "挥击计时细条 + 换圣印窗口变绿（待验证：要读得到回响层数）", "Swing timer strip, green in the twist window (unverified: needs readable echo stacks)", 18, pal))
     g, s = rOpt("twist"); add(chk("twist", g, s, "惩戒：推荐里带圣印舞（命令回响 3 层换正义圣印吃一刀再换回；WCL 已验证）", "Ret: include seal twisting (WCL-verified)", 18, pal))
     g, s = rOpt("wspeed"); add(chk("wspeed", g, s, "惩戒：按武器速度换圣印舞节奏（2.6~3.2 秒武器正义存 2 层换命令；待验证）", "Ret: twist cadence by weapon speed (unverified)", 18, pal))
@@ -1008,6 +1138,7 @@ if ns.RegisterSettings then
     g, s = dOpt("hideBuff"); add(chk("hideBuff", g, s, "暴雪自身增益 / 减益框", "Blizzard player buff / debuff frames", 18))
     g, s = dOpt("hideCast"); add(chk("hideCast", g, s, "暴雪玩家施法条", "Blizzard player cast bar", 18))
     g, s = dOpt("hideWA"); add(chk("hideWA", g, s, "WeakAuras 一起隐藏（只改透明度，不改它的设置）", "Hide WeakAuras too (alpha only, its settings untouched)", 18))
+    g, s = dOpt("hideEUI"); add(chk("hideEUI", g, s, "EllesmereUI 的资源条 / 冷却条 / 增益条（只改透明度，不改它的设置；头像框不动）", "EllesmereUI resource / cooldown / aura bars (alpha only, settings untouched; unit frames kept)", 18))
     add({ type = "note", id = "rotdash.third", indent = 18, keys = KEYS, text = function()
         local l = D.ThirdParty()
         return #l > 0 and string.format(ns.L("检测到的其他监控：%s（除 WeakAuras 外只提示，不动它们）", "Other monitors detected: %s (hint only, except WeakAuras)"), table.concat(l, " / "))

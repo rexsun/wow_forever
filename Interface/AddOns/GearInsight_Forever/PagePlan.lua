@@ -492,12 +492,15 @@ local function bisView(body, fac)
 end
 -- 一个 WCL 专精（"Rogue/Combat"）→ { n = 样本, zh, full, lv, fac, head = { {id, pct, cnt, src, rank, alt, fac}… }… }，第一次用到才拆；pct = 人数 / 样本（一位小数）
 --   11-27 按玩家阵营取版本（alt = 另一阵营的对等件，悬停写「部落版：XXX」）；缓存按 专精 + 阵营
+-- 12-16 外网推荐：S 行 = 毕业（wowtbc t1），P 行 = 开荒前（wowtbc pre-raid）；BiS 页下拉选（ns.db.ui.bisPhase = "pre"），没有 P 行退回 S 行
+local function bisPhase() local u = ns.db and ns.db.ui; return (u and u.bisPhase == "pre") and "P" or "S" end
+ns.BisPhase = bisPhase
 local function bisSpec(full)
-    local fac = bisFaction()
-    local ck = full .. "|" .. (fac or "")
+    local fac, ph = bisFaction(), bisPhase()
+    local ck = full .. "|" .. (fac or "") .. ph
     local c = bisSpC[ck]
     if c then return c end
-    local raw = bisLine("S\t" .. full .. "\t")
+    local raw = (ph == "P" and bisLine("P\t" .. full .. "\t")) or bisLine("S\t" .. full .. "\t")
     if not raw then return nil end
     local f = splitTab(raw)
     local n = tonumber(f[1]) or 0
@@ -761,7 +764,7 @@ local function bisStatText(e)
         local p = e.pct or 0
         parts[#parts + 1] = string.format(ns.L("使用率 %s%% · %d 人", "%s%% used · %d players"), (p == math.floor(p)) and tostring(math.floor(p)) or tostring(p), e.cnt)
     end
-    if e.src == "curated" then parts[#parts + 1] = ns.L("人工清单", "curated list")
+    if e.src == "curated" then parts[#parts + 1] = ns.L("外网推荐", "wowtbc.gg")
     elseif e.src == "calc" then parts[#parts + 1] = ns.L("属性推算", "stat weights") end
     if #parts == 0 then parts[1] = ns.BisHowText(info.how) end
     return table.concat(parts, " · ")

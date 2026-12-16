@@ -231,13 +231,31 @@ function GA.UpdatePanel()
     local p = _G.PaperDollFrame or _G.CharacterFrame
     if not p then return end
     local b = GA.pb
-    if not GA.On() then if b then b:Hide() end return end
+    -- 12-16 用户截图「发给队长的按钮调一下，位置」：原来按面板中心 +92 硬放，换了宽皮肤（EllesmereUI 等）会离装等文字忽远忽近、顶着别的字。
+    --   改成：按钮贴在「平均装等 X」文字右边 8 像素，两者作为一组在面板顶部居中（装等行左移半个按钮宽）；装等行没出来时退回旧位置
+    local af = ns.ItemLevel and rawget(ns.ItemLevel, "avgFrame")
+    if not GA.On() then
+        if b then b:Hide() end
+        if af then af:ClearAllPoints(); af:SetPoint("TOP", p, "TOP", 0, -56) end
+        return
+    end
     if not b then
         b = ns.Button(p, L("发给队长", "Send to leader"), 72, 18)
-        b:SetPoint("TOP", p, "TOP", 92, -55)
         b:SetScript("OnClick", function() GA.SendPicked() end)
         tip(b, L("发给队长", "Send to leader"), TIP_BODY())
         GA.pb = b
+    end
+    b:ClearAllPoints()
+    if af and af.IsShown and af:IsShown() and af.t then
+        af:ClearAllPoints(); af:SetPoint("TOP", p, "TOP", -40, -56)
+        b:SetPoint("LEFT", af.t, "RIGHT", 8, 0)
+    else
+        b:SetPoint("TOP", p, "TOP", 92, -55)
+        -- 装等行可能比本函数晚一帧画出来：下一帧再贴一次（只补一次）
+        if not af and not GA._retry and C_Timer and C_Timer.After then
+            GA._retry = true
+            C_Timer.After(0, function() GA._retry = nil; if rawget(ns.ItemLevel or {}, "avgFrame") then pcall(GA.UpdatePanel) end end)
+        end
     end
     b:Show()
 end

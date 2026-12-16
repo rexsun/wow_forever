@@ -138,8 +138,12 @@ function W.BuffState(id)
     if not k then return nil end
     local left = W.BuffLeft(id)
     if left then return left end
-    local blind = (k:sub(1, 1) == "w") and W.wBlind or W.blind
+    local w = k:sub(1, 1) == "w"
+    local blind = w and W.wBlind or W.blind
     if blind then return nil end
+    -- 12-16 用户截图（上了暗影之油，磨刀石 / 平衡石还标「没吃」）「暗影之油和磨刀石平衡石有一个其他都不要提示缺了」：
+    --   武器临时附魔一把只能上一种 → 武器上已经有任何一种临时附魔，其余武器油 / 磨刀石都不算没吃（不标橙「没吃」、必备组也不算缺）
+    if w and (W.mhLeft or W.ohLeft) then return nil end
     return false
 end
 function W.FmtLeft(s)
@@ -296,12 +300,22 @@ function W.Buffs()
     -- 小点：红 = 有缺 · 绿 = 有吃上的 / 必备吃齐 · 金 = 没数据（或关了 BUFF 显示）
     local dot = W.dot
     if dot and dot.bg then
-        if not show or (sum.ok == 0 and sum.miss == 0 and #groups == 0) then dot.bg:SetVertexColor(1, 0.82, 0, 0.9)
-        elseif sum.miss > 0 and warn then dot.bg:SetVertexColor(0.95, 0.15, 0.1, 1)
-        elseif sum.ok > 0 or #groups > 0 then dot.bg:SetVertexColor(0.15, 0.9, 0.25, 1)
-        else dot.bg:SetVertexColor(0.55, 0.55, 0.55, 0.9) end
-        dot.txt:SetText((show and warn and sum.miss > 0) and string.format(L("缺 %d", "need %d"), sum.miss) or "")
-        if dot.txt.SetTextColor then dot.txt:SetTextColor(1, 0.3, 0.25) end
+        local r, g, b, a
+        if not show or (sum.ok == 0 and sum.miss == 0 and #groups == 0) then r, g, b, a = 1, 0.82, 0, 0.9
+        elseif sum.miss > 0 and warn then r, g, b, a = 0.95, 0.15, 0.1, 1
+        elseif sum.ok > 0 or #groups > 0 then r, g, b, a = 0.15, 0.9, 0.25, 1
+        else r, g, b, a = 0.55, 0.55, 0.55, 0.9 end
+        dot.bg:SetVertexColor(r, g, b, a)
+        local need = show and warn and sum.miss > 0
+        dot.txt:SetText(need and string.format(L("缺 %d", "need %d"), sum.miss) or "")
+        if dot.txt.SetTextColor then dot.txt:SetTextColor(1, 0.85, 0.3) end   -- 12-16 美化：金字 + 深红底（原来红字压在橙色背景上看不清）
+        if rawget(dot, "glow") then   -- 12-16 宝珠外发光跟状态色；缺必备 = 呼吸闪
+            dot.glow:SetVertexColor(r, g, b, 1)
+            local pulse = rawget(dot, "pulse")
+            if pulse then if need then if not pulse:IsPlaying() then pulse:Play() end else pulse:Stop() end end
+            if not (need and pulse) then dot.glow:SetAlpha(need and 1 or 0.45) end
+            if rawget(dot, "pill") then dot.pill:SetShown(need and true or false) end
+        end
     end
     -- 中心汇总（没指着格子时）
     local ring = W.ring

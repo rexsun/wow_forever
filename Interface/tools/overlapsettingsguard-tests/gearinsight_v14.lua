@@ -10,7 +10,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     { id = "gi.xpprep", values = { xpcheck = { prep = false } }, owner = "YUI" },
     { id = "gi.selljunk", values = { sellJunk = { panel = false, auto = false } }, owner = "YUI" },
     { id = "gi.dungeonnav", values = { dnav = { on = false } }, owner = "MapUtils" },
-    { id = "gi.auctionpricetip", values = { sellJunk = { ahTip = false } }, owner = "Auctionator" },
+    -- 1.14.15 moved it to ahTip2 (true = on, nil = off) and no longer reads ahTip.
+    { id = "gi.auctionpricetip", values = { sellJunk = { ahTip2 = false } }, owner = "Auctionator" },
     { id = "gi.profshopping", values = { prof = { quick = false, btn = false } }, owner = "Auctionator" },
     { id = "gi.bagbuttons", values = { bagButtons = { show = false } }, owner = "YUI" },
     -- 1.6.x
@@ -199,10 +200,10 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     eq(db.dnav.on, false, "dungeon guide pop-up is reverted")
     ok((calls.dnav or 0) > before.dnav, "an open dungeon guide is closed")
     gi.SellCfg.SetOpt("panel", true)
-    gi.SellCfg.SetOpt("ahTip", true)
+    gi.SellCfg.SetOpt("ahTip2", true)
     w.RunTimers()
     eq(db.sellJunk.panel, false, "sell-junk panel is reverted")
-    eq(db.sellJunk.ahTip, false, "auction price tooltip line is reverted")
+    eq(db.sellJunk.ahTip2, false, "auction price tooltip line is reverted")
     gi.BagButtons.SetOpt("show", true)
     w.RunTimers()
     eq(db.bagButtons.show, false, "bag window buttons are reverted")
@@ -244,7 +245,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     eq(db.wheel.on, nil)
     eq(db.mountTrinket, nil)
     eq(db.dnav.on, nil)
-    eq(db.sellJunk.ahTip, nil)
+    eq(db.sellJunk.ahTip2, nil)
     eq(db.bagButtons.show, nil)
     eq(db.supply.auto, nil)
     for _, rule in ipairs(RULES) do eq(StatusOf(w.ns.Check(), rule.id), "inactive", rule.id) end
@@ -275,9 +276,9 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     has("XpCheck.lua", { "ns.XpCheck = XC", 'if not (XC.Enabled() and opt("prep", true))' })
     has("DungeonNav.lua", { "ns.DungeonNav = DN",
       "function DN.Enabled() return not (ns.db and ns.db.dnav and ns.db.dnav.on == false) end" })
-    has("BagStub.lua", { 'ns.SellCfg = cfg("sellJunk", { panel = true, auto = false, white = false, sort = "value", ahTip = true }',
+    has("BagStub.lua", { 'ns.SellCfg = cfg("sellJunk", { panel = true, auto = false, white = false, sort = "value", ahTip2 = false }',
       'if loaded("SellJunk") or ns.SellCfg.Opt("panel") or ns.SellCfg.Opt("auto") then',
-      'not ns.SellCfg.Opt("ahTip") then return end' })
+      'not ns.SellCfg.Opt("ahTip2") then return end' })
     has("ProfStub.lua", { "if not ns.db or (ns.db.prof and ns.db.prof.quick == false) then return false end",
       "if ns.db.prof and ns.db.prof.btn == false then b:Hide() end" })
     has("BagButtons.lua", { "ns.BagButtons = BB", "BB.DEFAULTS = { show = true }", "function BB.ApplyAll()" })

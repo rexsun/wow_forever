@@ -185,6 +185,7 @@ function IL.UpdatePanel()
         avgFrame:SetPoint("TOP", p, "TOP", 0, -56)
         avgFrame.t = avgFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         avgFrame.t:SetPoint("CENTER")
+        IL.avgFrame = avgFrame   -- 12-16「发给队长」按钮贴着这行文字放（GearApply.lua）
     end
     local a = IL.Enabled() and IL.Average()
     if a then

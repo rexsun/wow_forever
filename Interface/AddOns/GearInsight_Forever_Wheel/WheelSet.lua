@@ -223,7 +223,7 @@ function W.PaintManage()
             local nm = c.name or ("#" .. c.id)
             r.name:SetText(nm .. ((c.count or 0) > 0 and ("  x" .. c.count) or ""))
             r.cat:SetText(W.CatName(c.cat) .. (c.off and L("（类别已关）", " (category off)") or "")
-                .. (c.nobuff and L("（不带 BUFF，没放）", " (no buff, not shown)") or ""))   -- 12-15 只放带 BUFF 的
+                .. (c.nobuff and not W.IsPinned(c.id) and L("（不带 BUFF，没放；点置顶就放）", " (no buff, not shown; pin to show)") or ""))   -- 12-15 只放带 BUFF 的
             r.pin.id, r.hide.id = c.id, c.id
             r.pin:SetText(W.IsPinned(c.id) and L("取消置顶", "Unpin") or L("置顶", "Pin"))
             r.hide:SetText(c.hidden and L("显示", "Show") or L("隐藏", "Hide"))
@@ -357,9 +357,15 @@ function W.SettingItems()
         -- 12-15 用户「不带BUFF的，都不要放这里了」：默认只放带持续 BUFF 的；要战斗中快速喝药的勾这个（普通食物 / 水勾上也不放）
         { type = "check", id = "wheel.instant", indent = 18, keys = KEYS .. " 药水 治疗石 绷带 即用品 不带BUFF 法力药水 治疗药水 potion healthstone bandage",
           avail = on,
-          text = function() return L("转盘也放药水 / 治疗石 / 绷带等即用品（不带 BUFF；普通食物 / 水不放）", "Also show potions / healthstones / bandages (no buff; plain food / drink never shown)") end,
+          text = function() return L("转盘也放药水 / 治疗石 / 绷带等即用品（不带 BUFF）", "Also show potions / healthstones / bandages (no buff)") end,
           get = function() return W.InstantOn() end,
           set = function(v) set("instant", v and true or nil); if ns.RefreshSettings then pcall(ns.RefreshSettings) end end },
+        -- 12-16 GI-476：法师自己做的水 / 面包等普通食物默认不放，勾这个才放（置顶的物品不管勾没勾都放）
+        { type = "check", id = "wheel.food", indent = 18, keys = KEYS .. " 食物 饮料 水 面包 法师 造水 魔法水 魔法面包 不带BUFF food drink water bread conjured mage",
+          avail = on,
+          text = function() return L("转盘也放普通食物 / 水（法师造的水和面包等，不带 BUFF）", "Also show plain food / drink (conjured water and bread etc., no buff)") end,
+          get = function() return W.FoodOn() end,
+          set = function(v) set("food", v and true or nil); if ns.RefreshSettings then pcall(ns.RefreshSettings) end end },
         { type = "label", id = "wheel.catLabel", indent = 18, w = 300, avail = on, text = function() return L("转盘上显示哪些：", "Show on the wheel:") end },
     }
     for i, c in ipairs(W.CATS) do

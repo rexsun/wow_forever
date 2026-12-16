@@ -948,6 +948,10 @@ local bisItems = {
     -- 11-24 GI-348「增加关闭推荐装备功能」：物品鼠标提示里那行「GI 60 级 BiS：xx 第N」（PagePlan.lua 读同一个键）—— 存 ns.db.ui.bisTip（nil = 开，false = 关）
     { type = "check", id = "bis.tip", text = function() return L("物品鼠标提示里加一行「60 级 BiS：哪个专精第几」", "Lv60 BiS rank line in item tooltips") end,
       get = function() return not (ns.db.ui and ns.db.ui.bisTip == false) end, set = function(v) ns.db.ui = ns.db.ui or {}; if v then ns.db.ui.bisTip = nil else ns.db.ui.bisTip = false end end },
+    -- 12-16 用户截图「字太多了」：BiS 页 / 前 5 悬停默认精简；勾上找回强度分、排名口径说明、点击操作提示（BisTop.lua ns.BisTipFull，存 ns.db.ui.bisTipFull，nil = 精简）
+    { type = "check", id = "bis.tipFull", keys = "BiS 悬停 详细 说明 强度 口径 点击 提示 tooltip detail",
+      text = function() return L("BiS 页 / 前 5 悬停显示详细说明（强度分、排名口径、点击操作）", "BiS page / top 5 hover: show details (score, ranking notes, click actions)") end,
+      get = function() return ns.db.ui and ns.db.ui.bisTipFull == true or false end, set = function(v) ns.db.ui = ns.db.ui or {}; ns.db.ui.bisTipFull = v and true or nil end },
     { type = "check", id = "bis.on", text = function() return L("显示角标（悬停看来源，点击指引获取）", "Show icons (hover for source, click for directions)") end,
       get = function() return ns.BisCorner.Enabled() end, set = function(v) ns.BisCorner.SetEnabled(v) end },
     { type = "label", id = "bis.posLabel", w = 50, avail = function() return ns.BisCorner.SetPos ~= nil end, text = function() return L("位置：", "Position:") end },

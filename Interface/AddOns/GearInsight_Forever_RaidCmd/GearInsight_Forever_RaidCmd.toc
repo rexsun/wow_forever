@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever raid command engine: boss tactics, my tasks, assignment sync and ready check (loaded inside raid instances or when you open the Command section)
 ## Notes-zhCN: GearInsight 无限版的「团长指挥」引擎：首领战术卡 / 我的任务卡 / 分配同步 / 就位检查；进团本副本或点开团本页签「指挥」时才加载，不带任何副本数据
 ## Author: GearInsight
-## Version: 1.14.13
+## Version: 1.14.15
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\INV_Misc_Note_01

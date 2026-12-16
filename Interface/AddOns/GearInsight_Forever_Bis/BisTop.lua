@@ -28,6 +28,7 @@ local bisPop
 local nmWait, nmEv = {}   -- id → 1 等服务器 / 2 服务器说没有
 local function arrived(id)
     local f, ld = bisPop, ns.L("读取中…", "Loading…")
+    if ns.BisPageNameArrived then pcall(ns.BisPageNameArrived, id) end   -- 12-16 用户截图「读取中都优化好」：BiS 页格子也原地换名（BisPage.lua）
     if not (f and f:IsShown()) then return end
     local nm, hit = ns.BisItemName(id), false
     local function sub(fs)
@@ -220,18 +221,25 @@ function ns.BisMarks(e, key, full)
     if e.tie then p[#p + 1] = ns.L("并列", "tie") end
     if set then p[#p + 1] = set ~= "" and string.format(ns.L("套装件（含套装效果，按通常凑 %s 件算）", "set piece (set bonus included, %s pieces)"), set)
         or ns.L("套装件（套装效果未计入）", "set piece (set bonus not counted)") end
+    if e.src == "curated" then   -- 12-16 装备换外网推荐：口径说明跟着换（原来那段 WCL 按人数排已经不对）
+        return table.concat(p, " · "), ns.L("名次按外网推荐（wowtbc.gg）；强度 = 本专精属性权重分（本格最高 100；套装件含套装属性奖励；特效不计；饰品 / 圣物不打分）",
+            "Ranked by wowtbc.gg; score = this spec's stat weights (best = 100; set bonuses included; procs not counted; trinkets / relics unscored)")
+    end
     return table.concat(p, " · "), ns.L("按人数排（WCL 团本排行里穿这件的人数），同人数按强度；强度 = 本专精属性权重分（本格最高 100；套装件含套装属性奖励；特效不计；饰品 / 圣物不打分）；"
         .. "团本件强度不低于第 1 名时排第 1（远程栏除外）",
         "Ranked by players on WCL raid rankings, ties by score; score = this spec's stat weights (best = 100; set bonuses included; procs not counted; trinkets / relics unscored); "
         .. "a raid item scoring at least #1 moves to #1 (except ranged)")
 end
+-- 12-16 用户截图「字太多了，就留关键信息」「这里没用的字都隐藏」：BiS 页 / 前 5 悬停默认精简（名次 · 来源 · 你身上），
+--   强度 / 口径说明 / 点击操作提示收进设置「推荐装备 → 悬停显示详细说明」（ns.db.ui.bisTipFull：nil = 精简，true = 详细）
+function ns.BisTipFull() return ns.db and ns.db.ui and ns.db.ui.bisTipFull == true or false end
 -- 物品行（前 5 / 装备页共用）
 local function itemRow(e, key)
     local it, info = ns.BisCurItem(ns.MyClass(), e, key), ns.BisItemInfo(e.id) or {}
     local ic = (it.i and it.i ~= "") and it.i or info.i
     local nm = ns.BisItemName(e.id)
     local mk, tip = "", nil
-    if key and e.rank then mk, tip = ns.BisMarks(e, key) end
+    if key and e.rank then mk, tip = ns.BisMarks(e, key); if not ns.BisTipFull() then tip = nil end end
     return { id = e.id, nm = nm, tip = tip,
         ic = (ic and ic ~= "") and ("Interface\\Icons\\" .. ic) or (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(e.id)) or nil,
         t = "|cff" .. (QCOLOR[it.q or info.q] or "ffffff") .. (e.rank and (e.rank .. ". ") or "") .. nm .. "|r" .. (mk ~= "" and ("  |cffd8c79a" .. mk .. "|r") or ""),
@@ -247,8 +255,16 @@ function ns.BisShowTop(b)
     if not top or #top == 0 then return nil end
     local rows = {}
     for i, e in ipairs(top) do rows[i] = itemRow(e, key) end
-    local f = pop(string.format(ns.L("%s · %d 级 BiS 前 %d（WCL 全球 %d 名%s实测）", "%s - Lv %d BiS top %d (WCL, %d %s players worldwide)"),
-        ns.L(ns.TD(SLOT_CN[key]), key), ct.lv or 60, #top, ct.n or 0, ns.L(ct.zh or "", (ct.full or ""):match("/(.+)$") or "")), rows, nil)
+    local title
+    if top[1] and top[1].src == "curated" then   -- 12-16 装备换外网推荐（wowtbc.gg）：标题写清是哪一套，不再写 WCL 人数
+        title = string.format(ns.L("%s · %d 级 BiS 前 %d（外网推荐 · %s）", "%s - Lv %d BiS top %d (wowtbc.gg · %s)"),
+            ns.L(ns.TD(SLOT_CN[key]), key), ct.lv or 60, #top,
+            (ns.BisPhase and ns.BisPhase() == "P") and ns.L("开荒前", "pre-raid") or ns.L("团本毕业", "raid BiS"))
+    else
+        title = string.format(ns.L("%s · %d 级 BiS 前 %d（WCL 全球 %d 名%s实测）", "%s - Lv %d BiS top %d (WCL, %d %s players worldwide)"),
+            ns.L(ns.TD(SLOT_CN[key]), key), ct.lv or 60, #top, ct.n or 0, ns.L(ct.zh or "", (ct.full or ""):match("/(.+)$") or ""))
+    end
+    local f = pop(title, rows, nil)
     f:ClearAllPoints()
     if b.side == "L" then f:SetPoint("TOPRIGHT", b, "BOTTOMRIGHT", 0, -2) else f:SetPoint("TOPLEFT", b, "BOTTOMLEFT", 0, -2) end
     return f

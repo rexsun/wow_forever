@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever instance cap tracker: logs when this account enters a new instance (shared by all your characters), shows when each hourly slot frees up, posts it to the group on click, and shows group members' slots. Loaded at login by the Group beacon while switched on
 ## Notes-zhCN: GearInsight 无限版爆本监控：记录本账号每次进新副本的时间（账号内角色共用），面板里看每个名额什么时候恢复，点「发送」发到队伍，也能看队友的名额；开关开着时组队信标登录加载
 ## Author: GearInsight
-## Version: 1.14.13
+## Version: 1.14.15
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\INV_Misc_PocketWatch_01

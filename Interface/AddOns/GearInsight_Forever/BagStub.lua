@@ -102,7 +102,8 @@ do
 end
 
 -- 11-24 GI-349「装备和材料都提示拍卖比卖店贵多少，想把这个提示关掉」：ahTip = 物品鼠标提示里那行「拍卖比商店 ±N%」（nil = 开，false = 关）
-ns.SellCfg = cfg("sellJunk", { panel = true, auto = false, white = false, sort = "value", ahTip = true }, function(k, v)
+-- 12-16 用户截图「默认隐藏」：改成默认关 → 换新存档键 ahTip2（nil = 关，true = 开）；老键 ahTip 不再读（之前没手动设过的按新默认关）
+ns.SellCfg = cfg("sellJunk", { panel = true, auto = false, white = false, sort = "value", ahTip2 = false }, function(k, v)
     local S = loaded("SellJunk")
     if not S then return end
     if k == "panel" and not v and S.Hide then S.Hide() end
@@ -206,7 +207,7 @@ function A.HookTooltip()
     if tipHooked or not ns.BagHas("SellJunk.lua") then return end
     tipHooked = true
     local function add(tt, id)
-        if not id or tt.__gifAH == id or not ns.SellCfg.Opt("ahTip") then return end
+        if not id or tt.__gifAH == id or not ns.SellCfg.Opt("ahTip2") then return end
         local eq = (C_Item and C_Item.IsEquippedItem) or IsEquippedItem   -- 11-29 用户「身上的装备不要显示」：穿着的不说卖店 / 拍卖
         if eq and eq(id) then return end
         -- 11-29 用户「这个没去掉吗」：对比框（当前装备）/ 人物面板格子上的也不说
@@ -294,8 +295,8 @@ if ns.RegisterSettings then
               get = function() return S.Opt("panel") and true or false end, set = function(v) S.SetOpt("panel", v) end },
             { type = "check", id = "sell.auto", text = function() return L("打开商人时自动卖灰色物品（默认关；只卖灰色，购回页可买回）", "Auto-sell grey items at merchants (off by default; grey only, buy back to undo)") end,
               get = function() return S.Opt("auto") and true or false end, set = function(v) S.SetOpt("auto", v) end },
-            { type = "check", id = "sell.ahtip", text = function() return L("物品鼠标提示里显示「拍卖比商店 +N%」（拍卖价读 Auctionator）", "Show \"AH vs vendor +N%\" in item tooltips (AH price from Auctionator)") end,
-              get = function() return S.Opt("ahTip") and true or false end, set = function(v) S.SetOpt("ahTip", v) end },
+            { type = "check", id = "sell.ahtip", text = function() return L("物品鼠标提示里显示「拍卖比商店 +N%」（默认关；拍卖价读 Auctionator）", "Show \"AH vs vendor +N%\" in item tooltips (off by default; AH price from Auctionator)") end,
+              get = function() return S.Opt("ahTip2") and true or false end, set = function(v) S.SetOpt("ahTip2", v) end },
             { type = "note", text = function() return L("面板按价值从低到高列出商人肯收钱的东西（不分品质），点一行卖一格，绿色以上点两下；任务物品、炉石、工具、施法材料、弹药、不摧毁名单里的永远不列。「一键卖」只卖灰色，每次最多 12 件（= 购回页格数）",
                 "Lists everything merchants pay for, cheapest first; click a row to sell (green+ needs two clicks). Quest items, hearthstone, tools, reagents, ammo and the keep list are never listed. One-click sells grey only, up to 12 (= buyback slots)") end },
         } })
