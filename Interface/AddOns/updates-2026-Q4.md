@@ -2,6 +2,19 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-17 - Install the VV DBM voice pack
+
+- Install DBM Voicepack VV 10.5.1 ([file 10370039](https://www.curseforge.com/wow/addons/dbm-voicepack-vv/files/10370039), `DBM-VPVV-10.5.1.zip`, 2026-12-17), a female Mandarin (普通话) voice pack tagged for Forever, chosen by the owner over Saha (Taiwanese male) and Taotao after a search for Chinese packs covering the Forever raids. New folder: `DBM-VPVV`; seventy upstream addon folders plus three local addons are installed.
+  - Voice packs are not per raid: DBM's modules play named sounds. VV has all 9 the Forever raid modules use (`aesoon`, `attacktotem`, `defensive`, `justrun`, `killmob`, `mobsoon`, `scatter`, `targetchange`, `watchstep`) and all 13 of the Forever and Vanilla dungeon modules. Its voice version is 21, DBM-Core 12.1.30's minimum. It has no locale check, so it works on the zhTW client; DBM text stays Traditional Chinese.
+  - Its TOC lists Interface 16002 (Forever 1.60.2) but not 16001, so the installed 1.60.1.71427 client would mark it out of date. A local patch adds 16001 (`tools/apply_addon_patches.py`, now 30 patches), with a test, failing first, that the installed TOC lists 16001.
+  - It adds no settings of its own, no window at login and no overlap with another addon, so no guard rule or quiet-login change.
+- Live WTF (not in Git): `DBM-VPVV: enabled` added to all 15 characters' `AddOns.txt`, and DBM's `ChosenVoicePack2` set from `None` to `VV` in `DBM_AllSavedOptions.Default`, the only profile (every character uses it). Countdown voice stays 浩 (Hao). Backup: `WoW Addon Backups/_forever_/dbm-vpvv-install-20261217-120854`.
+- Docs: `readme.md` gets a DBM-VPVV row and the DBM voice note is updated.
+- Verification:
+  - Patch check: 30 patches in place; 91 pytest tests (2 skipped) pass.
+  - 134 guard tests and the CharacterUIBaseline, profile compatibility, adoption and sync (123) tests pass.
+  - Nothing was run in game: check `/dbm` shows VV as the voice and a voice line plays (DBM's sound test or a dungeon pull).
+
 ## 2026-12-17 - Remove Lueur, turn on YUI Interaction Glow (OverlapSettingsGuard 0.47.0)
 
 - Remove Lueur 2.2.1 by the owner's decision after a feature review: YUI v377's Interaction Glow lights up the same objects (ore, herbs, quest objects, chests, fishing bobbers) and adds the 40 library books, with a color and one of ten effects (or Random) per category. Removed folder: `Lueur`; sixty-nine upstream addon folders plus three local addons remain.

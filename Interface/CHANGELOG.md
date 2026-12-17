@@ -8,6 +8,7 @@ Quarterly logs:
 
 ## 2026 Q4
 
+- 2026-12-17 · **DBM Voicepack VV 10.5.1**: [Install the VV DBM voice pack](AddOns/updates-2026-Q4.md#2026-12-17---install-the-vv-dbm-voice-pack)
 - 2026-12-17 · **Removed Lueur, YUI Interaction Glow on; OverlapSettingsGuard 0.47.0**: [Remove Lueur, turn on YUI Interaction Glow (OverlapSettingsGuard 0.47.0)](AddOns/updates-2026-Q4.md#2026-12-17---remove-lueur-turn-on-yui-interaction-glow-overlapsettingsguard-0470)
 - 2026-12-16 · **Removed Skinner, You Don't Need This, Details_RaidCheck; OverlapSettingsGuard 0.46.0**: [Remove three addons (OverlapSettingsGuard 0.46.0)](AddOns/updates-2026-Q4.md#2026-12-16---remove-three-addons-overlapsettingsguard-0460)
 - 2026-12-16 · **Auctionator 360, EllesmereUI 10.1.8, GearInsight 1.14.15, MapUtils 1.10.54, Waypoint UI 1.7.7, OverlapSettingsGuard 0.45.0**: [Update five addon packages (OverlapSettingsGuard 0.45.0)](AddOns/updates-2026-Q4.md#2026-12-16---update-five-addon-packages-overlapsettingsguard-0450)

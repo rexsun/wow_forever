@@ -229,6 +229,11 @@ class ApplyAddonPatchesTests(unittest.TestCase):
         self.assertEqual(text.count("    readyParts = nil -- local patch: the live database holds AuctionPriceFeed's login merge\n"), 1)
         self.assertIn("PartsSerialize(realm)", text)
 
+    def test_installed_dbm_vpvv_loads_on_the_forever_client(self) -> None:
+        toc = (ADDONS / "DBM-VPVV/DBM-VPVV.toc").read_text(encoding="utf-8-sig")
+        interface = next(line for line in toc.splitlines() if line.startswith("## Interface:"))
+        self.assertIn("16001", [part.strip() for part in interface.split(":", 1)[1].split(",")])
+
     def test_no_patch_targets_an_addon_removed_from_the_pack(self) -> None:
         removed = {"Skinner", "YouDontNeedThis", "Details_RaidCheck"}
         self.assertEqual([p.file for p in PATCHES if p.file.split("/")[0] in removed], [])

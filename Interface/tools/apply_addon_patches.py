@@ -282,6 +282,13 @@ PATCHES = (
         "local function CollectCompactedPresetOrderSpecs(profile)\n",
         YHUD_NATIVE_ORDER_WRAPPER + "local function CollectCompactedPresetOrderSpecs(profile)\n",
     ),
+    # VV 10.5.1 lists Interface 16002 (Forever 1.60.2) but not 16001, so the 1.60.1 client
+    # marks it out of date and does not load it. Its sounds and DBM metadata are flavor-neutral.
+    Patch(
+        "DBM-VPVV/DBM-VPVV.toc",
+        "## Interface: 11509, 16002, 20506, 30405, 38002, 40402, 50504, 120107, 120200",
+        "## Interface: 11509, 16001, 16002, 20506, 30405, 38002, 40402, 50504, 120107, 120200",
+    ),
     # Upstream skips the restore when the spec has no saved override at all, which would leave
     # Blizzard's icons in their previous order until a reload.
     Patch(

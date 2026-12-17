@@ -1,0 +1,20 @@
+﻿## Interface: 11509, 16001, 16002, 20506, 30405, 38002, 40402, 50504, 120107, 120200
+## Category: DBM
+
+## Title:|cffffe00a<|r|cffff7d0aDBM|r|cffffe00a>|r |cff69ccf0Voicepack VV|r
+## Title-zhCN:|cffffe00a<|r|cffff7d0aDBM|r|cffffe00a>|r |cff69ccf0VV语音包|r
+## Title-zhTW:|cffffe00a<|r|cffff7d0aDBM|r|cffffe00a>|r |cff69ccf0VV語音包|r
+## DefaultState: enabled
+## RequiredDeps: DBM-Core
+## Author: VV
+## Version: 10.5.1
+## Notes: https://bbs.nga.cn/read.php?tid=13535724
+## IconTexture: Interface\AddOns\DBM-VPVV\Icons\VV-dbm
+
+## X-DBM-Voice: 1
+## X-DBM-Voice-Name: VV（普通话女）
+## X-DBM-Voice-ShortName: VV
+## X-DBM-Voice-Version: 21
+## X-DBM-Voice-HasCount: 1
+## X-DBM-Voice-MidnightCompat: 1
+## X-DBM-Voice-MaxCount: 11 [AllowLoadGameType mainline]
