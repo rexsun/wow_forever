@@ -5,6 +5,7 @@ if not YChat or (YUI.IsForever or YUI.IsRetail) ~= true then return end
 local Adapter = YChat.Adapter
 local GUI2 = YUI.GUI2 or YUI.GUI
 local System = YUI.API and YUI.API.System
+local Ads = YChat.TradeAds
 if not Adapter then return end
 
 local CopyViewer = {}
@@ -20,6 +21,7 @@ local pairs = pairs
 local type = type
 local buttonFrames = setmetatable({}, { __mode = "k" })
 local scrollButtonFrames = setmetatable({}, { __mode = "k" })
+local filterButtons = setmetatable({}, { __mode = "k" })
 local buttonOwners = setmetatable({}, { __mode = "k" })
 local exportLines = {}
 
@@ -254,6 +256,7 @@ local function EnsurePopup()
 end
 
 local function PresentText(titleText, text, reason)
+    if YChat.TradeAdViewer then YChat.TradeAdViewer:Close() end
     local popupOK, popupReason = EnsurePopup()
     if not popupOK then return false, popupReason end
     local popup = CopyViewer.popup
@@ -421,81 +424,237 @@ end
 
 local RefreshButtonVisibility
 
-local function CopyButtonEntered(button)
+local function RefreshOwner(button)
     local frame = buttonOwners[button]
     if frame then RefreshButtonVisibility(frame) end
 end
 
-local function CopyButtonLeft(button)
+-- 三个入口只显示本地化文案和统计数字，共用一个不接收鼠标的提示框。
+local toolTip
+
+local function ShowToolTip(button, heading, action, detail)
+    if not toolTip then
+        toolTip = GUI2:CreatePanel(_G.UIParent, {
+            surface = "color.surface.popup", border = "color.border.strong",
+            radius = 6, pixelOutline = true,
+        })
+        toolTip:EnableMouse(false)
+        toolTip:SetFrameStrata("TOOLTIP")
+        toolTip:SetClampedToScreen(true)
+        toolTip.lines = {}
+        for i = 1, 3 do
+            local color = i == 1 and "color.text.primary" or "color.text.secondary"
+            local line = GUI2:CreateText(toolTip, "", "font.size.md", color, "LEFT")
+            line:SetWordWrap(false)
+            toolTip.lines[i] = line
+        end
+    end
+    local width, height = 0, 0
+    for i = 1, 3 do
+        local line = toolTip.lines[i]
+        local text = select(i, heading, action, detail)
+        if text then
+            if i > 1 then height = height + (i == 2 and 7 or 4) end
+            line:SetText(text)
+            line:ClearAllPoints()
+            line:SetPoint("TOPLEFT", toolTip, "TOPLEFT", 10, -7 - height)
+            line:Show()
+            width = math.max(width, line:GetStringWidth())
+            height = height + line:GetStringHeight()
+        else
+            line:Hide()
+        end
+    end
+    toolTip.owner = button
+    toolTip:SetSize(math.ceil(width) + 20, math.ceil(height) + 14)
+    toolTip:ClearAllPoints()
+    toolTip:SetPoint("BOTTOMRIGHT", button.toolStrip, "TOPLEFT", -5, 4)
+    toolTip:Show()
+end
+
+local function ShowFilterTip(button)
+    local minutes = Ads:MinutesLeft()
+    local heading = T("ads.filter", "广告过滤")
+    if minutes > 0 then
+        heading = heading .. "   " .. GUI2.Tooltip:ColorText(format(T("ads.remaining", "剩余 %d 分钟"), minutes), "action")
+    else
+        local recent, count = Ads:Recent()
+        if count > 0 then
+            heading = heading .. "   " .. GUI2.Tooltip:ColorText(format(T("ads.stats", "%d 条 · %d 人"), count, #recent), "secondary")
+        end
+    end
+    local action = GUI2.Tooltip:FormatAction({ button = "LeftButton", text = T("ads.view", "查看近期广告") })
+    local detail = Ads.inCity and GUI2.Tooltip:FormatAction({
+        button = "RightButton",
+        text = minutes > 0 and T("ads.resume", "恢复过滤") or T("ads.pause", "显示广告 10 分钟"),
+    }) or T("ads.outside", "仅在主城过滤公共聊天广告")
+    ShowToolTip(button, heading, action, detail)
+end
+
+local function FilterClicked(button, mouseButton)
+    if not CopyViewer.enabled or not Ads.enabled or Adapter:GetRestrictionState() ~= "OPEN"
+        or not Adapter:IsTrustedSupportedFrame(buttonOwners[button]) then return end
+    if mouseButton == "RightButton" then
+        Ads:TogglePause()
+        CopyViewer:RefreshAdButtons()
+    elseif mouseButton == "LeftButton" then
+        HidePopup()
+        YChat.TradeAdViewer:Open()
+    end
+end
+
+local function PaintTool(button)
+    local color = button.paused and "color.state.warning"
+        or button.hover and "color.accent.primary" or "color.text.primary"
+    button.icon:SetVertexColor(GUI2:GetColor(color))
+end
+
+-- 底板和按钮同属聊天窗口，分别调整不透明度，保留窗口自身的淡出。
+local function SetToolOpacity(button, active)
     local frame = buttonOwners[button]
-    if frame then RefreshButtonVisibility(frame) end
+    local alpha = active and 1 or 0.5
+    button.toolStrip:SetAlpha(0.88 * alpha)
+    buttonFrames[frame]:SetAlpha(alpha)
+    scrollButtonFrames[frame]:SetAlpha(alpha)
+    local filter = filterButtons[frame]
+    if filter then filter:SetAlpha(alpha) end
 end
 
-local function CopyFrameEntered(frame)
-    RefreshButtonVisibility(frame)
+local function ToolEntered(button)
+    RefreshOwner(button)
+    if not button:IsShown() then return end
+    button.hover = true
+    PaintTool(button)
+    local highlight = button.toolStrip.highlight
+    if not highlight.owner then SetToolOpacity(button, true) end
+    highlight.owner = button
+    highlight:ClearAllPoints()
+    highlight:SetPoint("CENTER", button, "CENTER")
+    highlight:Show()
+    if button.tip then
+        ShowToolTip(button, button.tip)
+    else
+        ShowFilterTip(button)
+    end
 end
 
-local function CopyFrameLeft(frame)
-    RefreshButtonVisibility(frame)
+local function HideToolTip(button)
+    if toolTip and toolTip.owner == button then
+        toolTip.owner = nil
+        toolTip:Hide()
+        toolTip:ClearAllPoints()
+    end
+end
+
+local function ClearToolHover(button)
+    if not button.hover then return end
+    button.hover = nil
+    PaintTool(button)
+    local highlight = button.toolStrip.highlight
+    if highlight.owner == button then
+        highlight.owner = nil
+        highlight:Hide()
+        SetToolOpacity(button, false)
+    end
+    HideToolTip(button)
+end
+
+local function ToolLeft(button)
+    ClearToolHover(button)
+    RefreshOwner(button)
+end
+
+local function ToolClicked(button, mouseButton)
+    if button.toolAction ~= FilterClicked or mouseButton ~= "RightButton" then HideToolTip(button) end
+    button.toolAction(button, mouseButton)
+end
+
+-- 旧版独立插件先加载共享 Core 时，保留按钮和两种过滤状态。
+local function ToolIcon(name)
+    local icon = GUI2.GetUIIcon and GUI2:GetUIIcon(name)
+    if icon then return icon end
+    if name == "funnel" then name = "eye-off" end
+    if name == "arrow-down-to-line" then name = "download" end
+    return GUI2:GetSettingsIcon(name)
+end
+
+local function CreateTool(frame, strip, icon, tip, action)
+    local button = GUI2:CreateButtonFrame(frame, {
+        width = 24, height = 24, hidden = true, frameLevel = strip:GetFrameLevel() + 2,
+        onClick = ToolClicked,
+    })
+    button.icon = GUI2:CreateIcon(button, { icon = ToolIcon(icon), size = 16, crop = false })
+    button.icon:SetPoint("CENTER")
+    button.toolStrip, button.tip, button.toolAction = strip, tip, action
+    button.RefreshTheme = PaintTool
+    PaintTool(button)
+    GUI2:RegisterThemeObject(button)
+    button:SetScript("OnEnter", ToolEntered)
+    button:SetScript("OnLeave", ToolLeft)
+    button:SetScript("OnHide", ClearToolHover)
+    buttonOwners[button] = frame
+    return button
+end
+
+local function RefreshFunnel(button)
+    local paused = Ads:MinutesLeft() > 0
+    if button.paused == paused then return end
+    button.paused = paused
+    GUI2:SetIconTexture(button.icon, ToolIcon(paused and "eye" or "funnel"))
+    PaintTool(button)
 end
 
 local function EnsureButtons(frame)
     local button = buttonFrames[frame]
-    local scrollButton = scrollButtonFrames[frame]
-    if button and scrollButton then return button, scrollButton end
-    if not (GUI2
-        and type(GUI2.CreateBareMicroIconButton) == "function"
+    if button then return button, scrollButtonFrames[frame] end
+    if not (GUI2 and GUI2.CreateButtonFrame and GUI2.CreatePanel and GUI2.CreateIcon
+        and (GUI2.GetUIIcon or GUI2.GetSettingsIcon)
         and Adapter:CanCallProtected(frame) == true)
     then
         return nil, nil, "copy-button-gui-unavailable"
     end
-    if not button then
-        button = GUI2:CreateBareMicroIconButton(frame, {
-            size = 20,
-            microIconSize = 16,
-            iconName = "copy",
-            colorKey = "color.text.muted",
-            hoverColorKey = "color.accent.primary",
-            normalAlpha = 0.72,
-            hoverAlpha = 1,
-            tooltip = T("copy.button", "复制"),
-            tooltipAnchor = "ANCHOR_LEFT",
-            onClick = CopyButtonClicked,
-        })
-        button:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -2, -3)
-        button:SetFrameLevel((frame:GetFrameLevel() or 1) + 12)
-        if type(button.HookScript) == "function" then
-            button:HookScript("OnEnter", CopyButtonEntered)
-            button:HookScript("OnLeave", CopyButtonLeft)
-        end
-        button:Hide()
-        buttonFrames[frame] = button
-        buttonOwners[button] = frame
+
+    -- 静态圆角和像素描边由 GUI2 同步，底板跟随首末按钮收展。
+    local strip = GUI2:CreatePanel(frame, {
+        surface = "color.surface.sunken", border = "color.border.strong", radius = 8, pixelOutline = true,
+    })
+    strip:Hide()
+    strip:EnableMouse(false)
+    strip:SetFrameLevel((frame:GetFrameLevel() or 1) + 10)
+    local highlight = GUI2:CreatePanel(strip, {
+        width = 20, height = 20, surface = "color.accent.primary", border = false, radius = 5,
+    })
+    highlight:EnableMouse(false)
+    highlight:SetAlpha(0.18)
+    highlight:Hide()
+    strip.highlight = highlight
+
+    button = CreateTool(frame, strip, "copy", T("copy.button", "复制"), CopyButtonClicked)
+    button:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -2, -3)
+    buttonFrames[frame] = button
+    if Ads then
+        local filter = CreateTool(frame, strip, "funnel", nil, FilterClicked)
+        filter:SetPoint("TOPRIGHT", button, "BOTTOMRIGHT", 0, 0)
+        filter.paused = false
+        filterButtons[frame] = filter
     end
-    if not scrollButton then
-        scrollButton = GUI2:CreateBareMicroIconButton(frame, {
-            size = 20,
-            microIconSize = 16,
-            iconName = "download",
-            colorKey = "color.text.muted",
-            hoverColorKey = "color.accent.primary",
-            normalAlpha = 0.72,
-            hoverAlpha = 1,
-            tooltip = T("copy.scroll_bottom", "滚动到底部"),
-            tooltipAnchor = "ANCHOR_LEFT",
-            onClick = ScrollBottomButtonClicked,
-        })
-        scrollButton:SetPoint("TOPRIGHT", button, "BOTTOMRIGHT", 0, -2)
-        scrollButton:SetFrameLevel((frame:GetFrameLevel() or 1) + 12)
-        if type(scrollButton.HookScript) == "function" then
-            scrollButton:HookScript("OnEnter", CopyButtonEntered)
-            scrollButton:HookScript("OnLeave", CopyButtonLeft)
-        end
-        scrollButton:Hide()
-        scrollButtonFrames[frame] = scrollButton
-        buttonOwners[scrollButton] = frame
-    end
+    local scrollButton = CreateTool(frame, strip, "arrow-down-to-line", T("copy.scroll_bottom", "滚动到底部"), ScrollBottomButtonClicked)
+    scrollButton:SetPoint("TOPRIGHT", button, "BOTTOMRIGHT", 0, 0)
+    scrollButtonFrames[frame] = scrollButton
+    strip:SetPoint("TOPLEFT", button, "TOPLEFT", -1, 2)
+    strip:SetPoint("BOTTOMRIGHT", scrollButton, "BOTTOMRIGHT", 1, -2)
+    SetToolOpacity(button, false)
     return button, scrollButton
+end
+
+local function HideTools(frame)
+    local button = buttonFrames[frame]
+    if button then
+        button.toolStrip:Hide()
+        button:Hide()
+    end
+    if scrollButtonFrames[frame] then scrollButtonFrames[frame]:Hide() end
+    if filterButtons[frame] then filterButtons[frame]:Hide() end
 end
 
 RefreshButtonVisibility = function(frame)
@@ -503,33 +662,46 @@ RefreshButtonVisibility = function(frame)
     local scrollButton = scrollButtonFrames[frame]
     if not button or not scrollButton then return false, "copy-button-unavailable" end
     local restriction = Adapter:GetRestrictionState()
+    local filter = filterButtons[frame]
+    local showFilter = filter and Ads.enabled and restriction == "OPEN" or false
+    if filter and scrollButton.hasFilter ~= showFilter then
+        scrollButton:ClearAllPoints()
+        scrollButton:SetPoint("TOPRIGHT", showFilter and filter or button, "BOTTOMRIGHT", 0, 0)
+        scrollButton.hasFilter = showFilter
+    end
     local visible = CopyViewer.enabled
         and (restriction == "OPEN" or restriction == "PAUSED")
         and Adapter:IsTrustedSupportedFrame(frame)
         and (Adapter:IsObjectMouseOver(frame) == true
             or Adapter:IsObjectMouseOver(button) == true
+            or (showFilter and Adapter:IsObjectMouseOver(filter) == true)
             or Adapter:IsObjectMouseOver(scrollButton) == true)
     if visible then
+        button.toolStrip:Show()
         button:Show()
         scrollButton:Show()
+        if showFilter then
+            RefreshFunnel(filter)
+            filter:Show()
+        elseif filter then
+            filter:Hide()
+        end
     else
-        button:Hide()
-        scrollButton:Hide()
+        HideTools(frame)
     end
     return true
 end
 
 local function ReconcileFrame(frame)
-    local button, scrollButton, reason = EnsureButtons(frame)
+    local button, _, reason = EnsureButtons(frame)
     if not button then return false, reason end
     local hooked, hookReason = Adapter:InstallCopyHoverHooks(
         frame,
-        CopyFrameEntered,
-        CopyFrameLeft
+        RefreshButtonVisibility,
+        RefreshButtonVisibility
     )
     if not hooked then
-        button:Hide()
-        if scrollButton then scrollButton:Hide() end
+        HideTools(frame)
         return false, hookReason
     end
     return RefreshButtonVisibility(frame)
@@ -550,13 +722,12 @@ function CopyViewer:SetEnabled(enabled, reason)
         end
     else
         HidePopup()
+        if YChat.TradeAdViewer then YChat.TradeAdViewer:Close() end
     end
     Adapter:ForEachSupportedFrame(ReconcileDiscovered)
-    for frame, button in pairs(buttonFrames) do
+    for frame in pairs(buttonFrames) do
         if not self.enabled then
-            button:Hide()
-            local scrollButton = scrollButtonFrames[frame]
-            if scrollButton then scrollButton:Hide() end
+            HideTools(frame)
         else
             ReconcileFrame(frame)
         end
@@ -567,10 +738,7 @@ end
 
 function CopyViewer:OnFrameDiscovered(frame, valid)
     if valid ~= true then
-        local button = buttonFrames[frame]
-        if button then button:Hide() end
-        local scrollButton = scrollButtonFrames[frame]
-        if scrollButton then scrollButton:Hide() end
+        HideTools(frame)
         return true
     end
     return ReconcileFrame(frame)
@@ -582,17 +750,30 @@ function CopyViewer:OnWindowsChanged()
     return true
 end
 
+function CopyViewer:RefreshAdButtons()
+    if self.enabled then
+        for frame, filter in pairs(filterButtons) do
+            RefreshButtonVisibility(frame)
+            if toolTip and toolTip.owner == filter and filter:IsShown() then ShowFilterTip(filter) end
+        end
+    end
+end
+
+function CopyViewer:OnAdFilterChanged()
+    if YChat.TradeAdViewer then YChat.TradeAdViewer:Close() end
+    self:RefreshAdButtons()
+end
+
 function CopyViewer:OnRestrictionStateChanged()
     local restriction = Adapter:GetRestrictionState()
+    if restriction ~= "OPEN" and YChat.TradeAdViewer then YChat.TradeAdViewer:Close() end
     local controlsAllowed = restriction == "OPEN" or restriction == "PAUSED"
     if self.enabled and controlsAllowed then
         Adapter:ForEachSupportedFrame(ReconcileDiscovered)
     end
-    for frame, button in pairs(buttonFrames) do
+    for frame in pairs(buttonFrames) do
         if not self.enabled or not controlsAllowed then
-            button:Hide()
-            local scrollButton = scrollButtonFrames[frame]
-            if scrollButton then scrollButton:Hide() end
+            HideTools(frame)
         else
             RefreshButtonVisibility(frame)
         end
@@ -603,11 +784,8 @@ end
 function CopyViewer:RestoreAll()
     self.enabled = false
     HidePopup()
-    for frame, button in pairs(buttonFrames) do
-        button:Hide()
-        local scrollButton = scrollButtonFrames[frame]
-        if scrollButton then scrollButton:Hide() end
-    end
+    if YChat.TradeAdViewer then YChat.TradeAdViewer:Close() end
+    for frame in pairs(buttonFrames) do HideTools(frame) end
     return true
 end
 

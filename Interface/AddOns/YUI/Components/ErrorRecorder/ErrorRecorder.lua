@@ -146,7 +146,6 @@ function E:EnsureMinimap()
     if self.minimap or not Minimap then return end
     local button = self:CreateIcon(Minimap, 30, "YUIErrorRecorderMinimap")
     self.minimap = button
-    button.yuiDrawerBorderless = true
     button:SetFrameStrata("MEDIUM"); button:SetFrameLevel(Minimap:GetFrameLevel() + 10)
     button:RegisterForDrag("LeftButton")
     button:SetScript("OnMouseDown", function(owner) if not owner.dragging then owner.wasDragged = nil end end)

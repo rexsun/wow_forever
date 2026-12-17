@@ -244,13 +244,19 @@ function C:OpenPresets()
             cell.gui2SurfaceToken='color.surface.panel';cell.gui2BorderToken='color.border.subtle'
             cell.gui2HoverSurfaceToken='color.surface.raised';cell.gui2HoverBorderToken='color.border.default'
             cell.gui2PressedSurfaceToken='color.surface.raised';cell.gui2PressedBorderToken='color.border.default'
-            for _,edge in ipairs({'top','left','right'}) do cell.gui2Borders[edge]:SetAlpha(0) end
+            if GUI.SetBorderSides then
+                GUI:SetBorderSides(cell, false, true, false, false)
+            else
+                cell.gui2Borders.top:SetAlpha(0)
+                cell.gui2Borders.left:SetAlpha(0)
+                cell.gui2Borders.right:SetAlpha(0)
+            end
             frame.cells[i]=cell;cell:EnableMouse(true)
             cell.check=Form:CreateCheckbox(cell,{width=24,height=28,get=function() return cell.row and frame.selected[cell.row.key] end,set=function(value)
                 if frame.stage=='select' and cell.row then frame.selected[cell.row.key]=value or nil;frame:Invalidate();frame:PaintRows() end
             end})
             cell.check:SetPoint('LEFT',4,0)
-            cell.icon=GUI:CreateIconSlot(cell,{size=ICON_SIZE});cell.icon:SetPoint('LEFT',cell.check,'RIGHT',4,0)
+            cell.icon=GUI:CreateIconSlot(cell,{shape="theme",size=ICON_SIZE});cell.icon:SetPoint('LEFT',cell.check,'RIGHT',4,0)
             cell.name=Text(cell,'','font.size.lg');cell.name:SetWordWrap(false);cell.name:SetHeight(20);cell.name:SetJustifyV('TOP')
             cell.scope=Text(cell,'',nil,'color.text.secondary');cell.scope:SetWordWrap(false);cell.scope:SetHeight(18);cell.scope:SetJustifyV('BOTTOM')
             cell.scopeIcons={}
@@ -442,7 +448,7 @@ function C:OpenPresets()
                     for n=1,math.max(iconCount,#cell.scopeIcons) do
                         local icon=cell.scopeIcons[n]
                         if not icon then
-                            icon=GUI:CreateIcon(cell,{width=SCOPE_ICON_SIZE,height=SCOPE_ICON_SIZE,texture=134400})
+                            icon=GUI:CreateIcon(cell,{shape="theme",width=SCOPE_ICON_SIZE,height=SCOPE_ICON_SIZE,texture=134400})
                             cell.scopeIcons[n]=icon
                         end
                         icon:SetShown(n<=iconCount)
@@ -528,5 +534,6 @@ function C:OpenPresets()
     frame:RefreshRows();frame:Show()
     local scrim=GUI:ShowModalScrim(frame)
     if scrim then scrim:SetParent(frame:GetParent());scrim:ClearAllPoints();scrim:SetAllPoints(frame:GetParent()) end
+    if Settings.SyncModalShadeCorners then Settings:SyncModalShadeCorners(scrim, frame:GetParent()) end
     return frame
 end

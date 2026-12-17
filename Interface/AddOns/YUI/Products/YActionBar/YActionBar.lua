@@ -302,6 +302,11 @@ function YAB:Initialize()
     self.runtimeWorldReady = IsWorldReady(self)
 end
 
+function YAB:RegisterVisibilityShortcutEvents(shortcut)
+    YUI.Event:On("YUI_CONFIG_SET_ACTIVE_CHANGED", "OnEvent", shortcut,
+        { moduleId = self.PRODUCT_ID, traceName = "YActionBar:VisibilityShortcutConfig" })
+end
+
 function YAB:RegisterLayoutEditEventListeners(manager)
     local eventBus = YUI.Event
     if not (manager and eventBus and type(eventBus.On) == "function") then return false end

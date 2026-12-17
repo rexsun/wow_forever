@@ -1,6 +1,44 @@
 -- Generated from Docs/Products/YUI_YHUD/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("yhud", {
+-- YUI-Notes-Record: halo-129|forever|2c5c031e97413b684823f283b39b0a64171e9f2095b5a41bec1e5c4f297759b5
+    {
+        version = "halo-129",
+        date = "2026-12-17",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "新增：副本监控 测试版默认关闭，开启后可查看海加尔峰、奥妮克希亚的巢穴和深穴前五位首领的机制提醒。",
+                "新增：声音提醒 可按副本机制开关语音，部分提醒支持提前播报。",
+                "新增：时间轴 可用进度条或竖轴查看首领技能，并全屏预览布局。",
+                "新增：监控台 可调整计时条和资源条的圆角半径，选择哪些角显示为圆角。",
+                "修复：监控台 寒冰护体冷却结束后图标有时再次变灰。",
+            },
+            enUS = {
+                "Added: Raid Monitors Opt in to beta alerts for Hyjal Summit, Onyxia’s Lair and the first five bosses of The Barrow Deeps.",
+                "Added: Voice Alerts Toggle voice cues by mechanic and set advance warnings where supported.",
+                "Added: Timeline Choose bars or a vertical timeline for boss abilities and preview the layout in full screen.",
+                "Added: Halo Set the corner radius for timer and resource bars and choose which corners to round.",
+                "Fixed: Halo Ice Barrier could turn gray again after its cooldown ended.",
+            },
+        },
+    },
+-- YUI-Notes-Record: halo-129|mainline|b966864a6575f27bbdf467f09308970b8f737a0e6320f5618335a57a5ad0f8f8
+    {
+        version = "halo-129",
+        date = "2026-12-17",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "新增：监控台 可调整计时条和资源条的圆角半径，选择哪些角显示为圆角。",
+                "修复：声音提醒 能量灌注在公共冷却期间就绪时偶尔漏播。",
+            },
+            enUS = {
+                "Added: Halo Set the corner radius for timer and resource bars and choose which corners to round.",
+                "Fixed: Voice Alerts Power Infusion ready alerts could be missed during the global cooldown.",
+            },
+        },
+    },
 -- YUI-Notes-Record: halo-128|forever|96cf6c2759b40dc8c69fd40f8ad3f5fc6605cfc977cf9aba0658c258302bfa52
     {
         version = "halo-128",
@@ -245,39 +283,16 @@ CL:Register("yhud", {
         },
     },
 -- YUI-Notes-Record: halo-119|mainline|ba2763fa2e5cb215c0c433457fd5ab1ac39476f782660fb0b3087b8bc3004702
--- YUI-Notes-Record: halo-119|forever|03e8ffe81800c063af0b1a9fbf6a232d2a6dfeb86e8ecae759eae2ddc29e929b
     {
         version = "halo-119",
         date = "2026-11-12",
-        clients = { "Retail", "Forever" },
+        clients = { "Retail" },
         content = {
             zhCN = {
                 "适配新版 YUI 系列插件。",
             },
             enUS = {
                 "Updated compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: halo-118|mainline|5fbcb22341877fc1e2a21ee9b2cdc222ec84217845edcb0a0a4fa44640c6c5b8
-    {
-        version = "halo-118",
-        date = "2026-11-11",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "添加监控的入口改为“自身增益、目标减益、施法计时”。",
-                "添加监控的选择面板会为长名称调整排列，避免文字重叠。",
-                "修复首次登录时，部分已学技能监控不显示。",
-                "修复计时条旁的图标套用皮肤后大小异常。",
-                "修复切换形态后的监控遮挡顺序和发光异常。",
-            },
-            enUS = {
-                "The monitor picker now shows Self Buff, Target Debuff, and Cast Timer.",
-                "The monitor picker gives long labels more room to prevent overlaps.",
-                "Fixed some learned-skill monitors not appearing after login.",
-                "Fixed incorrect sizes for skinned icons next to bars.",
-                "Fixed monitor stacking and glow issues after changing forms.",
             },
         },
     },

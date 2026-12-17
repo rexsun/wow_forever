@@ -315,6 +315,7 @@ settings.appearance.tab.plugin_skins
 Search:RegisterCatalog("settings.appearance", "Core", "skin", [[
 settings.appearance.background_title
 settings.appearance.preset_title
+settings.appearance.rounded.title
 ]])
 Search:RegisterCatalog("suite.settings.native_interface", "NativeInterface", "", [[
 section.friends
@@ -525,6 +526,7 @@ settings.records.retain
 Search:RegisterCatalog("ychat.settings", "YChat", "rules", [[
 settings.rules.prefix_filter_enabled
 settings.rules.filter_prefixes
+settings.rules.alt_click_invite_enabled
 settings.rules.auto_invite_enabled
 settings.rules.match_mode
 settings.rules.rate_limit

@@ -818,6 +818,7 @@ function Items:HideRecord()
     record.buttons = {}
     record.holder:Hide()
     record.mover:Hide()
+    if YAB.VisibilityShortcut then YAB.VisibilityShortcut:Detach(ID, record) end
     YAB.LayoutBridge:Unregister(ID, true)
     self.record, self.bound, self.order, self.appliedConfig, self.appliedPressedEffect = nil, nil, {}, nil, nil
 end

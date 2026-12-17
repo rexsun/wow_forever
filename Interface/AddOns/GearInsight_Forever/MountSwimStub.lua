@@ -19,7 +19,7 @@ ns.AddSettingItem("mounttrinket", { type = "check", id = "mounttrinket.sw", inde
 ev:RegisterEvent("PLAYER_ENTERING_WORLD")
 local n = C_Item and C_Item.GetItemCount or GetItemCount
 ev:HookScript("OnEvent", function(_, e)   -- 进世界 / 背包变了、总开关没关、这项开着、背包 / 身上有扣环 → 加载 _Mount
-    if (e == "PLAYER_ENTERING_WORLD" or e == "BAG_UPDATE_DELAYED") and ns.MountTrinket == nil and ns.db and ns.db.mountTrinket ~= false and f() and n and (n(260308) or 0) > 0 then
+    if (e == "PLAYER_ENTERING_WORLD" or e == "BAG_UPDATE_DELAYED" or e == "PLAYER_REGEN_ENABLED") and ns.MountTrinket == nil and not (InCombatLockdown and InCombatLockdown()) and ns.db and ns.db.mountTrinket ~= false and f() and n and (n(260308) or 0) > 0 then
         ns.MountTrinket = false; pcall((C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn, "GearInsight_Forever_Mount")
     end
 end)

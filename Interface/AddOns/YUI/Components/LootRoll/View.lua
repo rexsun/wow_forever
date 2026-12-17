@@ -57,13 +57,17 @@ local function Text(region, value)
     if region:GetText() ~= value then region:SetText(value) end
 end
 local function Label(state) return L["choice." .. (stateKeys[state] or "waiting")] end
+local function SetCustomColor(text, r, g, b)
+    text.gui2ColorKey, text.gui2ColorFallback = nil, nil
+    text:SetTextColor(r, g, b)
+end
 local function ColorPlayer(text, p)
     local color = p and RAID_CLASS_COLORS[p.playerClass]
-    if color then text:SetTextColor(color.r, color.g, color.b) else text:SetTextColor(GUI:GetColor("color.text.secondary")) end
+    if color then SetCustomColor(text, color.r, color.g, color.b)
+    else GUI:SetTextColorKey(text, "color.text.secondary") end
 end
 local function Font(parent, size, plain, wrap)
     local text = GUI:CreateText(parent, "", size)
-    text.gui2ColorKey, text.gui2ColorFallback = nil, nil
     text:SetFont(GUI:GetFont("font.family.body"), size, plain and "" or "OUTLINE")
     text:SetShadowColor(0, 0, 0, plain and 0 or 1)
     text:SetShadowOffset(plain and 0 or 1, plain and 0 or -1)
@@ -201,10 +205,10 @@ local function SetUrgency(row, amount)
     local urgent = amount > 0
     if (row.urgency > 0) ~= urgent then
         if urgent then
-            row.timerText:SetTextColor(red, green, blue)
+            GUI:SetTextColorKey(row.timerText, "color.state.error")
             row.track:SetStatusBarColor(red, green, blue)
         else
-            row.timerText:SetTextColor(GUI:GetColor("color.text.secondary"))
+            GUI:SetTextColorKey(row.timerText, "color.text.secondary")
             row.track:SetStatusBarColor(TRACK_RED, TRACK_GREEN, TRACK_BLUE)
         end
     end
@@ -375,18 +379,20 @@ function V.New(controller, placement)
         if footer.inputEnabled and CanInspectSummary(self) and modifiers == Modifiers() then controller:OpenHistory() end
     end)
     local popup = Surface(UIParent, POPUP_MIN_WIDTH, 96)
+    if GUI.InitStaticCorners then GUI:InitStaticCorners(popup, {}, "panel") end
     popup:SetFrameStrata("TOOLTIP"); popup:SetClampedToScreen(true); popup:EnableMouseWheel(true); popup:Hide()
     self.popup, self.popupTitle, self.popupInfo = popup, Font(popup, 14, nil, true), Font(popup, 12, nil, true)
     self.popupAction = Font(popup, 15, nil, true)
-    self.popupAction:SetTextColor(GUI:GetColor("color.text.rewardHeading"))
+    GUI:SetTextColorKey(self.popupAction, "color.text.rewardHeading")
     self.popupAction:Hide()
     self.popupBackground = GUI:CreateTexture(popup, { layer = "BACKGROUND", subLevel = -1 })
     self.popupBackground:SetPoint("TOPLEFT", 1, -1); self.popupBackground:SetPoint("BOTTOMRIGHT", -1, 1)
+    if GUI.AddCornerLayer then GUI:AddCornerLayer(popup, self.popupBackground) end
     self.popupSummaryHint = Font(popup, 12); self.popupSummaryHint:SetPoint("BOTTOMLEFT", 10, 8)
     self.popupSummaryHint:SetWidth(SUMMARY_MAX_WIDTH - 20); self.popupSummaryHint:SetJustifyH("LEFT")
-    self.popupSummaryHint:SetTextColor(GUI:GetColor("color.text.secondary")); Text(self.popupSummaryHint, L["queue.open"]); self.popupSummaryHint:Hide()
+    GUI:SetTextColorKey(self.popupSummaryHint, "color.text.secondary"); Text(self.popupSummaryHint, L["queue.open"]); self.popupSummaryHint:Hide()
     self.popupSummaryRange = Font(popup, 12); self.popupSummaryRange:SetPoint("BOTTOMLEFT", self.popupSummaryHint, "TOPLEFT", 0, 2)
-    self.popupSummaryRange:SetJustifyH("LEFT"); self.popupSummaryRange:SetTextColor(GUI:GetColor("color.text.secondary")); self.popupSummaryRange:Hide()
+    self.popupSummaryRange:SetJustifyH("LEFT"); GUI:SetTextColorKey(self.popupSummaryRange, "color.text.secondary"); self.popupSummaryRange:Hide()
     self.popupSummarySettling, self.popupSummarySettled = Font(popup, 12, true), Font(popup, 12, true)
     Text(self.popupSummarySettling, L["status.settling"]); self.popupSummarySettling:Hide()
     Text(self.popupSummarySettled, L["status.complete"]); self.popupSummarySettled:Hide()
@@ -424,6 +430,7 @@ function V.New(controller, placement)
         local row = stripe and GUI:CreateFrame(parent, { width = width, height = HISTORY_ROW_HEIGHT, mouse = true })
             or result and Surface(parent, width, 52, "Button")
             or GUI:CreateFrame(parent, { width = controller.config.width, height = ROW_HEIGHT, mouse = false })
+        if result and not stripe and GUI.InitStaticCorners then GUI:InitStaticCorners(row, {}, "control") end
         local iconSize = result and RESULT_ICON_SIZE or ROW_HEIGHT
         if stripe then
             row.stripe = GUI:CreateTexture(row, { paint = stripe, layer = "BACKGROUND" })
@@ -463,7 +470,7 @@ function V.New(controller, placement)
             row.binding:SetJustifyH("CENTER")
         end
         row.binding:SetDrawLayer("OVERLAY", 7)
-        row.binding:SetTextColor(GUI:GetColor("color.text.secondary"))
+        GUI:SetTextColorKey(row.binding, "color.text.secondary")
         row.binding:Hide()
         local itemX = RESULT_ITEM_X
         row.metaMaxWidth = stripe and (HISTORY_RESULTS_X - itemX - HISTORY_ROW_PAD)
@@ -477,7 +484,7 @@ function V.New(controller, placement)
         if not result then
             row.timerText = Font(row.item, 12); row.timerText:SetJustifyH("LEFT")
             row.timerText:SetPoint("LEFT", row.meta, "RIGHT", QUEUE_TIMER_GAP, 0)
-            row.timerText:SetTextColor(GUI:GetColor("color.text.secondary"))
+            GUI:SetTextColorKey(row.timerText, "color.text.secondary")
         end
         row.name:SetPoint("TOPLEFT", 0, 0); row.name:SetWidth(row.metaMaxWidth); row.name:SetHeight(result and 20 or 16); row.name:SetJustifyH("LEFT")
         row.meta:SetPoint("BOTTOMLEFT", 0, 0); row.meta:SetWidth(row.metaMaxWidth); row.meta:SetHeight(result and 18 or 14); row.meta:SetJustifyH("LEFT")
@@ -777,11 +784,11 @@ function V:Paint(row, r, result)
     local quality = d.quality or details.quality or 1
     local color = ITEM_QUALITY_COLORS[quality] or ITEM_QUALITY_COLORS[1]
     if color then
-        row.name:SetTextColor(color.r, color.g, color.b)
+        SetCustomColor(row.name, color.r, color.g, color.b)
         if row.iconQuality ~= quality then
             row.iconQuality = quality
             row.icon:SetIconBorderColor(color)
-            row.binding:SetTextColor(color.r, color.g, color.b)
+            SetCustomColor(row.binding, color.r, color.g, color.b)
         end
     end
     local c
@@ -789,7 +796,7 @@ function V:Paint(row, r, result)
         if not M.Terminal(r) then c = M.Count(r) end
         if c then
             Text(row.voted, c.voted .. "/" .. c.total)
-            row.voted:SetTextColor(GUI:GetColor(c.voted < c.total and "color.state.success" or "color.text.rewardHeading"))
+            GUI:SetTextColorKey(row.voted, c.voted < c.total and "color.state.success" or "color.text.rewardHeading")
         end
         row.voted:SetShown(c ~= nil)
     end
@@ -814,9 +821,9 @@ function V:Paint(row, r, result)
             row.quantity:SetPoint("TOPRIGHT", 0, bindOnEquip and -7 or 2)
         end
     end
-    if details.equip == "usable" then row.meta:SetTextColor(0.12, 1, 0.18)
-    elseif details.equip == "unusable" then row.meta:SetTextColor(1, 0.2, 0.2)
-    else row.meta:SetTextColor(GUI:GetColor("color.text.secondary")) end
+    if details.equip == "usable" then SetCustomColor(row.meta, 0.12, 1, 0.18)
+    elseif details.equip == "unusable" then SetCustomColor(row.meta, 1, 0.2, 0.2)
+    else GUI:SetTextColorKey(row.meta, "color.text.secondary") end
     if row.stamp then
         self:PaintHistoryResult(row, r)
     elseif result then
@@ -837,7 +844,7 @@ function V:Paint(row, r, result)
             button:SetAlpha(allowed and 1 or 0.35)
             if c then
                 Text(button.count, tostring(c[choice]))
-                button.count:SetTextColor(GUI:GetColor(choiceColors[choice] or "color.text.rewardHeading"))
+                GUI:SetTextColorKey(button.count, choiceColors[choice] or "color.text.rewardHeading")
             end
             button.count:SetShown(c ~= nil)
         end
@@ -906,7 +913,7 @@ function V:PaintFooterLabel(count, seconds)
         Text(self.settlingText, label)
         self.settling:SetWidth(NaturalWidth(self.settlingText) + 6)
     end
-    self.settlingText:SetTextColor(GUI:GetColor(count > 0 and "color.state.warning" or "color.text.primary"))
+    GUI:SetTextColorKey(self.settlingText, count > 0 and "color.state.warning" or "color.text.primary")
     self.settling:SetShown(label ~= "")
 end
 function V:TickCompletion(now)
@@ -984,7 +991,7 @@ function V:RenderQueue(model, records, preview, showPending)
     self:PaintFooterLabel(#tracked, seconds)
     if seconds > 0 and self.completedLabelSeconds == 0 and self.hoverKind == "summary" then self.offset = 0 end
     self.completedLabelSeconds = seconds
-    self.more:SetTextColor(GUI:GetColor("color.text.secondary"))
+    GUI:SetTextColorKey(self.more, "color.text.secondary")
     self.footer:SetShown(hasFooter)
     if self.hoverKind == "summary" and not self.settling:IsShown() then self:CloseHover() end
     self.hud:SetShown(#pending > 0 or hasFooter or self.exitingCount > 0)
@@ -1227,8 +1234,8 @@ function V:RenderSummary()
 
     local grouped = pendingCount > 0 and settledCount > 0
     if grouped then
-        self.popupSummarySettling:SetTextColor(GUI:GetColor("color.state.warning"))
-        self.popupSummarySettled:SetTextColor(GUI:GetColor("color.state.success"))
+        GUI:SetTextColorKey(self.popupSummarySettling, "color.state.warning")
+        GUI:SetTextColorKey(self.popupSummarySettled, "color.state.success")
     end
     local note, noteHeight = nil, 0
     if unavailable > 0 then
@@ -1239,7 +1246,7 @@ function V:RenderSummary()
             self.popupSummaryUnavailable = note
         end
         Text(note, L["queue.resultsUnavailable"]:format(unavailable))
-        note:SetTextColor(GUI:GetColor("color.state.warning"))
+        GUI:SetTextColorKey(note, "color.state.warning")
         noteHeight = SUMMARY_HINT_LINE_HEIGHT
     end
     local baseFooterHeight = SUMMARY_FOOTER_HEIGHT + noteHeight
@@ -1355,7 +1362,7 @@ function V:RenderPopup()
     self.popupTitle:Show(); self.popupInfo:Show()
     Text(self.popupTitle, (record.data.name or (record.details or {}).name or L["item.loading"]) .. ((record.data.quantity or 1) > 1 and (" ×" .. record.data.quantity) or ""))
     local color = ITEM_QUALITY_COLORS[record.data.quality or (record.details or {}).quality or 1]
-    if color then self.popupTitle:SetTextColor(color.r, color.g, color.b) end
+    if color then SetCustomColor(self.popupTitle, color.r, color.g, color.b) end
     local list, historyInfo
     local drop = M.DisplayDrop(record)
     local historyResult = self.hoverHistory and self.hoverAnchor.historyResult
@@ -1379,7 +1386,7 @@ function V:RenderPopup()
     local top = 8
     if action then
         local label = L["choice." .. kind]
-        self.popupAction:SetTextColor(GUI:GetColor(choiceColors[kind] or "color.text.rewardHeading"))
+        GUI:SetTextColorKey(self.popupAction, choiceColors[kind] or "color.text.rewardHeading")
         top = FlowText(self.popupAction, drop and L["roster.actionCount"]:format(label, #list) or label, top)
         info = reason or (not drop and info or "")
     end
@@ -1388,7 +1395,7 @@ function V:RenderPopup()
     if #list > 8 then
         info = info .. (info ~= "" and "\n" or "") .. L["roster.scroll"]:format(self.offset + 1, math.min(self.offset + 8, #list), #list)
     end
-    self.popupInfo:SetTextColor(GUI:GetColor(reason and "color.state.error" or "color.text.secondary"))
+    GUI:SetTextColorKey(self.popupInfo, reason and "color.state.error" or "color.text.secondary")
     top = FlowText(self.popupInfo, info, top, 4)
     for i = 1, 8 do
         local p, row = list[self.offset + i], self.people[i]
@@ -1399,8 +1406,8 @@ function V:RenderPopup()
             ColorPlayer(row.name, p); Text(row.pick, RosterChoice(p, closed))
             FitSingleLine(row.score, p.roll and tostring(p.roll) or "—", ROSTER_SCORE_WIDTH)
             local choice, choiceColor = V.ChoicePresentation(p.state)
-            row.pick:SetTextColor(GUI:GetColor(choiceColor or "color.text.secondary"))
-            row.score:SetTextColor(GUI:GetColor(RollScoreColor(p.roll)))
+            GUI:SetTextColorKey(row.pick, choiceColor or "color.text.secondary")
+            GUI:SetTextColorKey(row.score, RollScoreColor(p.roll))
             choice = choice ~= "waiting" and choice ~= "disenchant" and choice
             row.icon:SetShown(not not choice)
             if choice then row.icon:SetAtlas("lootroll-toast-icon-" .. choice .. "-up") end
@@ -1470,12 +1477,12 @@ function V:ApplyHistoryRowFonts()
         ApplyResultRowFonts(row, style)
         ApplyResultFont(row.stamp, style.path, style.detailSize, detailHeight, "")
         ApplyResultFont(row.source, style.path, style.detailSize, detailHeight, "")
-        row.status:SetTextColor(GUI:GetColor("color.text.muted"))
+        GUI:SetTextColorKey(row.status, "color.text.muted")
         LayoutResultRoster(row, HISTORY_RESULTS_X, HISTORY_LIST_WIDTH)
     end
     for _, header in ipairs(self.historyHeaders) do
         ApplyResultFont(header.title, style.path, style.size - 1, style.size + 4, "OUTLINE")
-        header.title:SetTextColor(GUI:GetColor("color.text.rewardHeading"))
+        GUI:SetTextColorKey(header.title, "color.text.rewardHeading")
     end
 end
 local function RankHistoryPlayers(players, winner)
@@ -1577,8 +1584,8 @@ local function PaintResultRoster(row, result)
             entry.playerLabel, entry.winnerMark = name, HistoryWinnerMark(player, result, iconSize)
             FitRosterName(entry, entry.name:GetWidth())
             ColorPlayer(entry.name, player)
-            entry.pick:SetTextColor(GUI:GetColor(color or "color.text.muted"))
-            entry.score:SetTextColor(GUI:GetColor(RollScoreColor(player.roll)))
+            GUI:SetTextColorKey(entry.pick, color or "color.text.muted")
+            GUI:SetTextColorKey(entry.score, RollScoreColor(player.roll))
         end
         entry.pick:SetShown(not not player); entry.score:SetShown(not not player); entry.name:SetShown(not not player)
     end
@@ -1596,7 +1603,7 @@ function V:PaintSummaryResult(row, record)
     row.status:SetShown(status ~= nil)
     if status then
         FitSingleLine(row.status, status, row.status:GetWidth())
-        row.status:SetTextColor(GUI:GetColor("color.text.secondary"))
+        GUI:SetTextColorKey(row.status, "color.text.secondary")
     end
     local height = 2 * HISTORY_ROW_PAD + math.max(row.item:GetHeight() + (status and count > 0 and row.status:GetHeight() + 2 or 0),
         count * row.lineHeight)
@@ -1817,14 +1824,14 @@ function V:PaintHistoryRow(row, record, today, force)
     local recordedToday = row.historyDate == today
     if restyle or row.historyRecordedToday ~= recordedToday then
         row.historyRecordedToday = recordedToday
-        row.stamp:SetTextColor(GUI:GetColor(recordedToday and "color.text.secondary" or "color.text.muted"))
+        GUI:SetTextColorKey(row.stamp, recordedToday and "color.text.secondary" or "color.text.muted")
     end
     local sourceChanged = row.historySource ~= record.source
     if force or restyle or not sameRecord or sourceChanged then
         row.historySource = record.source
         local source = API.SourceName(record.source)
         ShowHistoryFrame(row.source, source ~= nil)
-        row.source:SetTextColor(GUI:GetColor("color.text.muted"))
+        GUI:SetTextColorKey(row.source, "color.text.muted")
         FitSingleLine(row.source, source or "", row.metaMaxWidth)
     end
     local result = row.historyResult

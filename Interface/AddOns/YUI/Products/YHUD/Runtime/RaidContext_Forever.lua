@@ -1,0 +1,1595 @@
+-- Own the instance session and the shorter encounter session separately.
+-- Disabling Halo or leaving the instance removes every listener owned by the latter.
+local YUI = _G.YUI
+local YHUD = YUI and YUI.YHUD
+local API = YHUD and YHUD.RaidAPI
+local Catalog = YHUD and YHUD.RaidCatalog
+local Timeline = YHUD and YHUD.RaidTimeline
+if not (API and Catalog and Timeline) or YUI.IsForever ~= true or YHUD.RaidContext then return end
+
+local Context = { epoch = 0, starts = 0, ignored = 0, duplicates = 0, emitted = 0 }
+YHUD.RaidContext = Context
+local options = { moduleId = YHUD.PRODUCT_ID, traceName = "YHUD.Raid" }
+local preferences = {}
+local function Sound()
+    return YUI.Sound and YUI.Sound.RaidRules
+end
+
+-- Beta diagnostics share the existing encounter lifetime. No combat log,
+-- player identity, free text, absolute clock or native child is recorded.
+local MAX_PULLS, PER_BOSS, MAX_ROWS, PEAK, MAX_TAGS = 48, 4, 256, 24, 64
+local function Numeric(v)
+    if issecretvalue and issecretvalue(v) then return nil end
+    if type(v) == "number" and v >= -9007199254740991 and v <= 9007199254740991 then return v end
+end
+local function Version(v)
+    if issecretvalue and issecretvalue(v) then return nil end
+    if type(v) == "string" and #v <= 24 and v:match("^[vV]?%d[%d%.]*$") then return v end
+    return nil
+end
+local function Elapsed(c)
+    local now = Numeric(API.Now())
+    if now then c.ms = math.max(c.ms, math.floor((now - c.start) * 1000 + .5)) end
+    return c.ms
+end
+-- R1 rule<n> records preserve which stages actually ran, even after the
+-- example budget is full. No engine playback or on-screen hit is inferred.
+local stages = {trigger=1, viewCall=2, submitted=4, throttled=8, rejected=16, submitUnknown=16,
+    missDisabled=32, missDead=32, missUnavailable=32}
+local function Mark(c, index, flag)
+    if not flag or flag <= 0 or not index or not c.run.rules[index] then return end
+    local mask = c.run.rules[index]
+    if mask % (2 * flag) < flag then c.run.rules[index] = mask + flag end
+end
+-- Fixed internal tags. The aggregate is counted even when the example
+-- is suppressed. Pull boundaries are stored separately from this budget.
+local SampleTimeline
+local function decision(tag)
+    return stages[tag] or tag == "candidate" or tag == "auraRoute" or tag == "tankRoute" or tag == "timeHit"
+        or tag == "timeAnchor" or tag == "onyMatch" or tag == "testEnd" or tag == "testInput"
+end
+-- 满后给普通事件保留分时样本和最近窗口，优先换掉同一时间段的重复例。
+-- 开头和末尾限速窗口不移动，任何情况下仍保留全场的计数与规则掩码。
+local function rotateEvent(events, preferDecision)
+    local slice, first
+    for i=17,MAX_ROWS-PEAK do
+        local old = events[i]
+        if (not not decision(old[2])) == preferDecision then
+            local current = math.floor(old[1]/30000)
+            if current == slice then return i end
+            first, slice = first or i, current
+        end
+    end
+    return first or 17
+end
+local function Append(c, tag, id, value, extra)
+    local run = c.run
+    if issecretvalue and issecretvalue(tag) or type(tag) ~= "string" or #tag > 32
+        or not tag:match("^[A-Za-z][A-Za-z0-9_.:-]*$") then
+        run.invalid = run.invalid + 1
+        return false
+    end
+    id, value, extra = Numeric(id), Numeric(value), Numeric(extra)
+    if run.boss == 3338 and (id == 1306438 or id == 1271848) then
+        SampleTimeline(tag, id, value, extra)
+    end
+    if stages[tag] then Mark(c, extra, stages[tag])
+    elseif tag == "auraRoute" then Mark(c, extra, value) end
+    local count = run.counts[tag]
+    if not count then
+        if c.tags >= MAX_TAGS then run.overflow = run.overflow + 1; return false end
+        c.tags = c.tags + 1
+    end
+    run.counts[tag] = (count or 0) + 1
+    local events = run.events
+    local full = #events >= MAX_ROWS
+    local ms = Elapsed(c)
+    local important = decision(tag)
+    if ms > 7200000 or full and not important and c.tailAt and ms-c.tailAt < 250 then
+        run.overflow = run.overflow + 1
+        return false
+    end
+    -- Sliding one-second window, bounded even across a second boundary.
+    local oldest = events[#events - PEAK + 1]
+    if oldest and ms - oldest[1] < 1000 then run.limited = run.limited + 1; return false end
+    for i = #events, math.max(1, #events - PEAK + 1), -1 do
+        local row = events[i]
+        if ms - row[1] >= 150 then break end
+        if row[2] == tag and row[3] == id and row[4] == value and row[5] == extra then
+            run.repeated = run.repeated + 1
+            return false
+        end
+    end
+    if full then
+        run.overflow = run.overflow + 1
+        if not important then c.tailAt = ms end
+        -- 两类均可借位，决策密集时也给后期未识别事件留出空间。
+        local slot = rotateEvent(events,(c.decisions or 0) >= 176)
+        local row = table.remove(events,slot)
+        if decision(row[2]) then c.decisions = math.max(0,(c.decisions or 0)-1) end
+        if important then c.decisions = (c.decisions or 0)+1 end
+        row[1],row[2],row[3],row[4],row[5] = ms,tag,id,value,extra
+        events[MAX_ROWS] = row
+        return true
+    end
+    if important then c.decisions = (c.decisions or 0)+1 end
+    events[#events + 1] = { ms, tag, id, value, extra }
+    return true
+end
+
+function Context:Trace(tag, id, value, extra)
+    local c = self.capture
+    if not c or not self.monitoring or not (self.pull or c.unmatched) or self.faulted then return false end
+    local ok, recorded = pcall(Append, c, tag, id, value, extra)
+    if not ok then
+        -- Retain the outcome, existing samples and storage owner. A broken
+        -- trace must not detach the pull or abort live alerts.
+        c.run.invalid = (Numeric(c.run.invalid) or 0) + 1
+        if type(c.run.events) ~= "table" then c.run.events = {} end
+        if type(c.run.counts) ~= "table" then c.run.counts = {} end
+        return false
+    end
+    return recorded
+end
+
+function Context:RecordAuraRoute(item, flag)
+    local c = self.capture
+    local index = c and c.indices[item]
+    if not index or c.auraRoutes[index] == flag then return end
+    c.auraRoutes[index] = flag
+    self:Trace("auraRoute", item.id, flag, index)
+end
+
+-- One swap mechanic per encounter. Preserve the set of observed states
+-- even when the timeline sample budget is full. No player ID or aura data.
+function Context:RecordTankRoute(item, flag)
+    local c = self.capture
+    if not c or c.tankRoute == flag then return end
+    local routes = c.run.routes
+    if not routes then return end
+    c.tankRoute = flag
+    local mask = routes.tankMask or 0
+    if mask % (2 * flag) < flag then routes.tankMask = mask + flag end
+    self:Trace("tankRoute", item.id, flag, c.indices and c.indices[item])
+end
+
+local function CaptureStorage()
+    local db = _G.YUI_DB
+    local global = type(db) == "table" and db.global or YUI.global
+    if type(global) ~= "table" or YUI.CoreMode and YUI.CoreMode ~= "suite"
+        or YUI.global and YUI.global ~= global then return end
+    return global
+end
+-- Reading the feedback window after a reload must not start a capture or rotate history.
+function Context:FeedbackHistory()
+    local global = not self.captureLog and CaptureStorage()
+    local log = self.captureLog or (global and rawget(global, "yhudRaidCapture"))
+    if type(log) ~= "table" or log.schema ~= 1 or type(log.pulls) ~= "table" then return end
+    local pulls = log.pulls
+    -- Keep past diagnostic data intact, but never offer a test pull as raid feedback.
+    if not (Catalog.StockadeEnabled and Catalog:StockadeEnabled()) then
+        local filtered
+        for i = 1, #pulls do
+            local run = pulls[i]
+            if type(run) == "table" and (run.map == 34 or run.boss == -34) then
+                if not filtered then
+                    filtered = {}
+                    for j = 1, i - 1 do filtered[j] = pulls[j] end
+                end
+            elseif filtered then
+                filtered[#filtered + 1] = run
+            end
+        end
+        if filtered then return filtered end
+    end
+    return pulls
+end
+local function ObservedID(value)
+    local n = Numeric(value)
+    if n and n > 0 and n <= 2147483647 and n % 1 == 0 then return n end
+end
+local function SaveRun()
+    local global = CaptureStorage()
+    if not global then return end
+    local saved = rawget(global, "yhudRaidCapture")
+    -- Rebuild the small outer list on load. Never iterate a claimed
+    -- history length or follow an untrusted metatable from a bad save.
+    local log = Context.captureLog
+    if type(saved) == "table" and saved ~= log and rawget(saved, "schema") == 1 then
+        local runs = rawget(saved, "pulls")
+        if type(runs) == "table" then
+            for i = 1, MAX_PULLS do
+                local prior = rawget(runs, i)
+                if type(prior) == "table" and Numeric(rawget(prior, "boss"))
+                    and type(rawget(prior, "events")) == "table" and #prior.events <= MAX_ROWS
+                    and type(rawget(prior, "counts")) == "table" then
+                    -- Older R1 pulls only carried the key in the opening event.
+                    if rawget(prior,"map") == 3052 and rawget(prior,"boss") == 0
+                        and not rawget(prior,"observedBoss") then
+                        local event = rawget(prior.events, 2)
+                        if type(event) == "table" and rawget(event,2) == "unmatched" then
+                            rawset(prior,"observedBoss", ObservedID(rawget(event,3)) or nil)
+                        end
+                    end
+                    log.pulls[#log.pulls + 1] = prior
+                end
+            end
+        end
+    end
+    rawset(global, "yhudRaidCapture", log)
+    return true
+end
+-- Keep the catalog ID at zero. A public encounter key only partitions evidence.
+local function SameHistory(old, run)
+    if rawget(old,"boss") ~= run.boss then return false end
+    if run.boss ~= 0 then return true end
+    if rawget(old,"map") ~= run.map then return false end
+    return ObservedID(rawget(old,"observedBoss")) == run.observedBoss
+end
+local function TrimHistory(runs, run)
+    local same = 0
+    local limit = run.boss == 0 and run.map == 3052 and not run.observedBoss and 12 or PER_BOSS
+    for i = #runs, 1, -1 do
+        local old = runs[i]
+        if type(old) ~= "table" then table.remove(runs, i)
+        elseif SameHistory(old, run) then
+            same = same + 1
+            if same > limit then table.remove(runs, i) end
+        end
+    end
+    while #runs > MAX_PULLS do table.remove(runs, 1) end
+end
+local function StartCapture(pull, size)
+    if not Context.active or not Context.monitoring or YUI.Sound:IsRaidMonitorEnabled() ~= true then return end
+    local start = Numeric(API.Now())
+    if not start then return end
+    local run = { map = Numeric(Context.room.map), boss = Numeric(pull.boss.boss),
+        difficulty = Numeric(Context.room.difficulty), size = Numeric(size), recovered = pull.recovered == true,
+        core = Numeric(YUI.CoreVersion), events = {}, counts = {}, routes = {}, config = {}, rules = {},
+        overflow = 0, limited = 0, repeated = 0, invalid = 0, result = "open" }
+    if _G.GetBuildInfo then
+        local ok, version, build = pcall(_G.GetBuildInfo)
+        if ok then
+            run.version = Version(version)
+            run.build = Numeric(build) or tonumber(Version(build))
+        end
+    end
+    local system = YUI.API and YUI.API.System
+    if system and system.GetAddOnMetadata then
+        local ok, version = pcall(system.GetAddOnMetadata, YUI.AddonName or "YUI", "Version")
+        if ok then run.addon = Version(version) end
+    end
+    if not Context.captureLog then Context.captureLog = { schema = 1, pulls = {} } end
+    if not Context.saved then
+        local ok, saved = pcall(SaveRun)
+        Context.saved = ok and saved
+    end
+    if pull.unmatched and run.map == 3052 then run.observedBoss = ObservedID(pull.id) end
+    local runs = Context.captureLog.pulls
+    runs[#runs + 1] = run
+    TrimHistory(runs, run)
+    run.visibility = { version=1, rows={}, skipped=0, collapsed=0, failed=0 }
+    local indices = {}
+    for i,item in ipairs(pull.boss.items) do
+        if i > 64 then break end
+        indices[item], run.rules[i] = i, 0
+    end
+    Context.capture = { run = run, start = start, ms = 0, tags = 0, indices = indices, auraRoutes = {},
+        unmatched = pull.unmatched,
+        tokens = {}, instances = {}, actors = {}, lastAura = {},
+        ignored = Context.ignored, duplicates = Context.duplicates, emitted = Context.emitted }
+    Context:Trace("begin", run.boss, run.size, run.recovered and 1 or 0)
+end
+local function FinishCapture(result, success, size)
+    local c = Context.capture
+    if not c then return end
+    local pull = Context.pull
+    if pull and pull.boss.practice then
+        Context:Trace("testInput", pull.targetCasts or 0, pull.targetPublic or 0, pull.targetUpdates or 0)
+    end
+    Context.capture = nil
+    local run = c.run
+    success = Numeric(success)
+    run.result = success == 1 and "kill" or success == 0 and "wipe" or result
+    run.size = Numeric(size) or run.size
+    run.ignored, run.duplicates = Context.ignored - c.ignored, Context.duplicates - c.duplicates
+    run.emitted = Context.emitted - c.emitted
+    local timed, duration = pcall(Elapsed, c)
+    run.durationMs = timed and duration or c.ms
+    if not timed then run.invalid = run.invalid + 1 end
+end
+
+-- One small row per catalog item, in boss order. A registered native
+-- sound is not proof that the engine played it.
+local function CaptureSettings(pull, force)
+    local c = Context.capture
+    if not c then return end
+    local role = Context.snapshot and Context.snapshot.role
+    if not force and c.configured and c.role == role and c.dead == pull.dead then return end
+    c.configured, c.role, c.dead = true, role, pull.dead
+    c.run.role = role == "T" and "T" or role == "H" and "H" or role == "D" and "D" or nil
+    local sound, settings = Sound(), YHUD.RaidSettings
+    local prefs = YUI.Sound.GetPreferences and YUI.Sound:GetPreferences()
+    if prefs then c.run.sound = prefs.enabled == true end
+    local profile = settings and settings.Read and settings:Read(false)
+    for i, item in ipairs(pull.boss.items) do
+        if i > 64 then break end
+        local visual = settings and settings:Visual(item, false)
+        local layout = profile and profile.layout and profile.layout[visual and visual.view or item.kind]
+        local audio = sound and sound.ReadEffective and sound:ReadEffective(item.uid)
+        local row = { id = Numeric(item.id), visual = visual and visual.on == true or false,
+            eligible = pull.display[item] == true, group = layout and layout.show == true or false,
+            audio = audio and audio.enabled == true or false, active = sound and sound.WantsEvent
+                and sound:WantsEvent(item) == true or false, unavailable = item.source == "unavailable",
+            requested = audio and Numeric(audio.requested), registered = audio and Numeric(audio.registered),
+            issue = audio and audio.issue ~= nil or false }
+        if item.source == "otherTank" then
+            local view, units = YHUD.RaidView, Context.snapshot.otherTanks
+            local mode = view and view.TankMode and #units == 1 and view:TankMode(item, units[1]) or 0
+            row.nativeReady = row.eligible and row.group and visual and visual.view == "aura" and mode > 0 or false
+        elseif item.testTargetAura then
+            local view = YHUD.RaidView
+            local mode = view and view.GetPracticeMode and view:GetPracticeMode(item.id) or 0
+            local old = c.run.config[i]
+            row.nativeReady = mode > 0
+            row.active = row.active or (row.registered or 0) > 0
+            c.testModes = c.testModes or {}
+            if mode ~= c.testModes[item.id] or not old or row.registered ~= old.registered then
+                c.testModes[item.id] = mode
+                Context:Trace("testBinding",item.id,mode,row.registered)
+            end
+        end
+        c.run.config[i] = row
+        if (row.registered or 0) > 0 then Mark(c, i, 2048) end
+        if row.issue then Mark(c, i, 4096) end
+    end
+    -- Only inspect our own public observer descriptors, never engine frames.
+    local view = YHUD.RaidView
+    if view and view.observers then
+        for _, observer in ipairs(view.observers) do
+            local row = c.run.config[c.indices[observer.item]]
+            if row then
+                local entry = view.native and view.native[observer.nativeKey]
+                row.readable = observer.readable == true
+                row.nativeReady = entry and entry.handle ~= nil or false
+            end
+        end
+    end
+end
+
+function Context:RegisterProvider()
+    local sound = Sound()
+    if sound then sound:SetProvider(Catalog) end
+end
+
+local function Publish(ctx)
+    local sound = Sound()
+    if sound then sound:SetContext(ctx) end
+    if Context.faulted then return end
+    if YHUD.RaidView then YHUD.RaidView:SetContext(ctx) end
+end
+
+-- Rank alone changes the audio audience, never the overlay or its deadlines.
+local function UpdateRank(snapshot, rank)
+    if snapshot.rank == rank then return end
+    snapshot.rank = rank
+    local sound = Sound()
+    if sound then sound:SetContext(snapshot, true) end
+end
+
+local function Broadcast(self, force)
+    local room, pull, old = self.room, self.pull, self.snapshot
+    if not room then return end
+    local role, tanks, rank = API.Roster()
+    local boss = pull and pull.boss.boss
+    local dead = pull and pull.dead or false
+    if not force and old and old.epoch == self.epoch and old.role == role and old.dead == dead
+        and #tanks == #old.otherTanks then
+        local same = true
+        for i = 1, #tanks do
+            if old.otherTanks[i] ~= tanks[i] then same = false; break end
+        end
+        if same then
+            local swap = pull and pull.swapObserver
+            if swap and swap.enabled and not swap.token and #tanks == 1 then self:RefreshTank(pull) end
+            return UpdateRank(old, rank)
+        end
+    end
+    self.snapshot = {
+        map = room.map, boss = boss, epoch = self.epoch, role = role, otherTanks = tanks, rank = rank,
+        dead = dead, difficulty = room.difficulty,
+    }
+    -- Rebuild only at pull, roster and profile boundaries. Health and aura
+    -- events can then test eligibility without resolving the profile again.
+    if pull then
+        pull.genericCast = false
+        for _, item in ipairs(pull.boss.items) do
+            pull.display[item] = self:Visual(item) or false
+            if pull.boss.practice and pull.display[item] and (item.source == "cast" or item.castIDs) then
+                local row = YHUD.RaidSettings and YHUD.RaidSettings:Visual(item, false)
+                if (row and row.view or item.kind) == "cast" then pull.genericCast = true end
+            end
+        end
+    end
+    Publish(self.snapshot)
+    if pull and pull.swapObserver and self.pull == pull then self:RefreshTank(pull) end
+    if pull and self.capture then pcall(CaptureSettings, pull) end
+    if pull and Timeline.pull then Timeline:Update(API.Now()) end
+end
+
+function Context:Accepts(who)
+    if who == nil or who == "ALL" then return true end
+    local role = self.snapshot and self.snapshot.role
+    return role and role ~= "UNKNOWN" and who:find(role, 1, true) ~= nil
+end
+
+function Context:Visual(item)
+    if not item then return false end
+    local row = YHUD.RaidSettings and YHUD.RaidSettings:Visual(item, false)
+    if row then return row.on and self:Accepts(row.roles or item.who) end
+    return item.visual == true and self:Accepts(item.who)
+end
+
+-- Voice compiles its own audience at registration time. In particular a
+-- caller can hear a team cue while this role's overlay remains hidden.
+local function WantsSound(self, sound, item)
+    if not sound or item.visualOnly == true then return false end
+    if sound.WantsEvent then return sound:WantsEvent(item) end
+    return self:Accepts(item.who)
+end
+
+function Context:Observes(item)
+    local pull = self.pull
+    return WantsSound(self, Sound(), item) or pull and pull.display[item]
+end
+
+local function TraceSubmission(ok, why, id, index)
+    if issecretvalue and (issecretvalue(ok) or issecretvalue(why)) then
+        Context:Trace("submitUnknown", id, nil, index)
+    else
+        Context:Trace(ok and "submitted" or why == "throttled" and "throttled" or "rejected", id, nil, index)
+    end
+end
+
+function Context:Emit(item, edge, seconds, visualOnly, soundOnly)
+    local pull = self.pull
+    if not (pull and item and item.boss == pull.boss.boss) then
+        if self.capture then self:Trace("missContext") end
+        return
+    end
+    local index = self.capture and self.capture.indices[item]
+    if pull.dead or item.source == "unavailable" then
+        if self.capture then self:Trace(pull.dead and "missDead" or "missUnavailable", item.id, nil, index) end
+        return
+    end
+    local sound = Sound()
+    local view = YHUD.RaidView
+    local novaTone = edge == "novaTone" and item.uid == "249.1084.nova"
+    local candidate = edge == "candidate" or edge == "snowHint" or novaTone
+    local moveHint = edge == "moveHint"
+    local play = not moveHint and (not candidate or novaTone) and not visualOnly and WantsSound(self, sound, item)
+    local show = view and not soundOnly and pull.display[item]
+    if self.capture then
+        -- Keep a provisional cue out of the rule's matched bit, including
+        -- when the bounded event history can no longer retain the example.
+        if candidate then
+            self:Trace("candidate", item.id, seconds, index)
+        else
+            self:Trace("trigger", item.id, (play and 1 or 0) + (show and 2 or 0)
+                + (visualOnly and 4 or 0) + (soundOnly and 8 or 0), index)
+        end
+    end
+    if not play and not show then
+        if self.capture then self:Trace("missDisabled", item.id, nil, index) end
+        return
+    end
+    local submitted
+    if play then
+        local ok, why = sound:Notify(item, novaTone and "novaTone" or item.source or edge)
+        if soundOnly then submitted = API.Public(ok) == true end
+        if self.capture then pcall(TraceSubmission, ok, why, item.id, index) end
+    end
+    if show then
+        local opts = edge == "estimate" and { text = "≈ " .. item.name } or nil
+        if candidate then opts = edge == "snowHint" and { snowHint = true } or { provisional = true } end
+        if moveHint then opts = { moveHint = true } end
+        local kind = moveHint and "alert" or candidate and item.key == "cocoon" and "cast" or item.kind
+        view:Show(item, kind, seconds or item.duration or 3, opts)
+        if self.capture then self:Trace("viewCall", item.id, seconds or item.duration or 3, index) end
+    end
+    self.emitted = self.emitted + 1
+    if soundOnly then return submitted or false end
+end
+
+function Context:Hide(item)
+    local view = YHUD.RaidView
+    if view and item then
+        local visual = YHUD.RaidSettings and YHUD.RaidSettings:Visual(item, false)
+        local kind = visual and visual.view or item.kind
+        view:Hide(kind, item.uid)
+        if item.key == "cocoon" and kind ~= "cast" then view:Hide("cast", item.uid) end
+    end
+end
+
+local function Dispatch(owner, event, ...)
+    local handler = owner.raidHandlers[event]
+    if handler then
+        local prior = Context.event
+        Context.event = event
+        YHUD:GuardRaidCall(handler, owner, event, ...)
+        Context.event = prior
+    end
+end
+
+local function On(owner, name, handler, filter)
+    -- Named handlers retain the owner. All pulls share the protected entry.
+    owner.raidHandlers = owner.raidHandlers or {}
+    owner.raidHandlers[name] = type(handler) == "string" and owner[handler] or handler
+    owner.DispatchRaid = Dispatch
+    YUI.Event:On(name, "DispatchRaid", owner, filter or options)
+end
+
+local function Unbind(owner)
+    if not owner then return end
+    if YUI.Event and YUI.Event.OffOwner then YUI.Event:OffOwner(owner) end
+    if YUI.Monitor and YUI.Monitor.CancelTasks then YUI.Monitor:CancelTasks(owner) end
+end
+
+function YHUD:IsRaidFaulted()
+    return Context.faulted == true
+end
+
+local function Warn()
+    if YUI.Print then YUI:Print(YHUD:T("raid.panel.fault")) end
+end
+
+local function RestoreEditor()
+    local ui = YHUD.DesignerUI
+    if not (ui and ui.active) then return end
+    if ui.designerMode == "raid" then
+        ui.designerMode = "cooldown"
+        if ui.modeSwitcher then ui.modeSwitcher:SetValue("cooldown", true); ui.modeSwitcher:Show() end
+        if ui.toolbar then ui.toolbar:Show() end
+    end
+    if ui.raidEditor then ui.raidEditor:Hide(); ui.raidEditor.reopen:Hide() end
+    if ui.raidPreviewInput then ui.raidPreviewInput:Hide() end
+    ui.raidFullPreview, ui.raidAnimating = nil, nil
+    if YHUD.View and YHUD.View.SetDesignerClassLayer then YHUD.View:SetDesignerClassLayer(true, false) end
+end
+
+local function SetFeedbackMap(map)
+    local feedback = YHUD.RaidFeedback
+    if not feedback or Context.feedbackMap == map then return end
+    -- A UI or compression failure must never quarantine combat monitoring.
+    if map and Context.feedbackMap then pcall(feedback.SetEnabled, feedback, false) end
+    Context.feedbackMap = nil
+    if pcall(feedback.SetEnabled, feedback, map ~= false) then Context.feedbackMap = map end
+end
+
+-- Failures in one cleanup must not skip another owner, especially when the
+-- original failure happened halfway through Leave, Reset or voice refresh.
+local faultSource = {ENCOUNTER_START=1, ENCOUNTER_END=2, UNIT_AURA=3, UNIT_SPELLCAST_START=4,
+    UNIT_SPELLCAST_CHANNEL_START=5, UNIT_SPELLCAST_SUCCEEDED=6, PLAYER_ENTERING_WORLD=7,
+    PLAYER_REGEN_ENABLED=8, INSTANCE_ENCOUNTER_ENGAGE_UNIT=9}
+local function RecordFault(reason)
+    -- A setup failure can precede the first pull. Keep a single diagnostic
+    -- record only if the same opt-in and supported-room checks still pass.
+    local room = Context.room
+    if not Context.capture and room and room.raid and not room.raid.practice then
+        StartCapture(Context.pull or {boss={boss=0,items={}}, unmatched=true})
+    end
+    if Context.capture and type(Context.capture.run.routes) == "table" then
+        local routes = Context.capture.run.routes
+        routes.faultSource = faultSource[Context.event] or 0
+        if not (issecretvalue and issecretvalue(reason)) and type(reason) == "string" then
+            local file, line = reason:sub(1,256):match("(Raid[%a_]+)%.lua%]?:(%d+):")
+            routes.faultFile = ({RaidContext_Forever=1,RaidMechanics_Forever=2,RaidTimeline_Forever=3,
+                RaidView=4,RaidAPI_Forever=5,RaidRules=6})[file]
+            if routes.faultFile then routes.faultLine = tonumber(line) end
+        end
+    end
+end
+local function Quarantine(reason)
+    pcall(RecordFault, reason)
+    Context.faulted = true
+    pcall(FinishCapture, "fault")
+    if not (issecretvalue and issecretvalue(reason)) and type(reason) == "string" then
+        Context.lastError = reason
+    end
+    local room, pull = Context.room, Context.pull
+    Context.active, Context.monitoring, Context.loading = false, false, false
+    SetFeedbackMap(false)
+    Context.room, Context.pull, Context.snapshot = nil, nil, nil
+    Context.epoch = Context.epoch + 1
+    local sound = YUI.Sound
+    if sound then sound.raidFaulted = true end
+    pcall(Unbind, preferences)
+    pcall(Unbind, Context)
+    pcall(Unbind, Context.unknown)
+    Context.unknown = nil
+    pcall(Unbind, pull)
+    pcall(Unbind, room)
+    if YUI.Monitor then pcall(YUI.Monitor.CancelTasks, YUI.Monitor, Timeline) end
+    pcall(Timeline.Reset, Timeline)
+    Timeline.pull, Timeline.wakeAt, Timeline.task = nil, nil, nil
+    local rules = Sound()
+    if rules then
+        pcall(rules.Quarantine, rules)
+        rules.context, rules.provider = nil, nil
+    end
+    if YHUD.RaidView then pcall(YHUD.RaidView.Stop, YHUD.RaidView) end
+    if YHUD.RaidPanel then pcall(YHUD.RaidPanel.Close, YHUD.RaidPanel) end
+    pcall(RestoreEditor)
+    if sound and sound.SetRaidMonitorEnabled then pcall(sound.SetRaidMonitorEnabled, sound, false) end
+    pcall(Warn)
+end
+
+function YHUD:GuardRaidCall(fn, ...)
+    if Context.faulted then return false end
+    local ok, result, detail = pcall(fn, ...)
+    if not ok and not Context.faulted then
+        pcall(Quarantine, result)
+    end
+    if Context.faulted then return false end
+    return ok, result, detail
+end
+
+local function NativeChanged(pull, event, raw)
+    if pull ~= Context.pull then return end
+    if event == "ENCOUNTER_TIMELINE_STATE_UPDATED" then
+        Timeline:NativeRefresh()
+        Timeline:Update(API.Now())
+        return
+    end
+    local id = API.Public(raw)
+    if type(id) == "table" then id = id.id end
+    Timeline:Native(API.Number(id), event == "ENCOUNTER_TIMELINE_EVENT_REMOVED")
+end
+
+local function TestLabel(key)
+    local feedback = YHUD.RaidFeedback
+    if feedback and feedback.SetTestLabel then pcall(feedback.SetTestLabel, feedback, key) end
+end
+
+local function EndEvent(pull, _, id, name, difficulty, size, success)
+    if Context.pull == pull and pull.boss.practice then
+        Context:Trace("testEnd", API.Number(id), API.Number(success))
+        if API.Number(id) == pull.encounter then
+            pull.encounter, pull.encounterName = nil, nil
+            if Context.ResetTestCasts then Context:ResetTestCasts(pull) end
+            local view = YHUD.RaidView
+            if view and view.SetPracticeTarget then pcall(view.SetPracticeTarget, view, false) end
+            TestLabel("testListen")
+        end
+        return
+    end
+    if Context.pull == pull and API.Number(id) == pull.boss.boss then
+        pcall(FinishCapture, "unknown", success, size)
+        Context:EndPull()
+    end
+end
+
+-- A supported raid may announce a hidden or not-yet-catalogued encounter.
+-- Keep it separate from the alert engine. Never guess the nearest boss or
+-- promote the diagnostic start to a confirmed pull or timer origin.
+local function EndUnknown(result, success, size)
+    local owner = Context.unknown
+    if not owner then return end
+    Context.unknown = nil
+    pcall(FinishCapture, result, success, size)
+    Unbind(owner)
+end
+local function UnknownEnded(owner, _, raw, _, _, size, success)
+    if owner ~= Context.unknown then return end
+    local id = ObservedID(raw)
+    if owner.id and id and owner.id ~= id then return end
+    local run = Context.capture and Context.capture.run
+    if run and run.map == 3052 and not owner.id and id then
+        run.observedBoss = id
+        TrimHistory(Context.captureLog.pulls, run)
+    end
+    EndUnknown("unknown", success, size)
+    -- 战斗中重载可能错过进本预热，且脱战兜底已随本场撤销。
+    local view = YHUD.RaidView
+    if view and view.prewarmPending and view.RetryPrewarm then view:RetryPrewarm() end
+end
+local function ObserveUnknown(room, id, size, recovered)
+    if not room or room.raid.practice or Context.pull or not Context.monitoring then return end
+    id = ObservedID(id)
+    local prior = Context.unknown
+    if prior then
+        if room.map ~= 3052 or recovered or not id or prior.id == id then return end
+        -- A different confirmed start supersedes a missed end. Never merge two bosses.
+        EndUnknown("unknown")
+    end
+    local owner = {boss={boss=0, items={}}, id=id, unmatched=true, recovered=recovered}
+    if not pcall(StartCapture, owner, size) or not Context.capture then return end
+    Context.unknown = owner
+    Context:Trace("unmatched", id, size, recovered and 1 or 0)
+    On(owner, "ENCOUNTER_END", UnknownEnded)
+    if Context.ObserveUnknownCasts then Context:ObserveUnknownCasts(owner, On) end
+end
+
+local function RefreshDeadlines(pull)
+    if Context.pull == pull then
+        if Context.capture then pcall(CaptureSettings, pull, true) end
+        Timeline:ReadLeads()
+        Timeline:Update(API.Now())
+    end
+end
+
+function Context:EndPull(leaving)
+    local pull = self.pull
+    if not pull then return end
+    if self.capture then pcall(FinishCapture, leaving and "left" or "unknown") end
+    self.pull = nil
+    Unbind(pull)
+    Timeline:Reset()
+    -- 留在副本时下方广播的新 epoch 会在 SetContext 内清场，避免同帧清两次。
+    if (leaving or not self.room) and YHUD.RaidView then YHUD.RaidView:Reset() end
+    self.epoch = self.epoch + 1
+    if not leaving then Broadcast(self, true) end
+end
+
+function Context:BeginPull(id, recovering, size)
+    local room = self.room
+    if not room then return end
+    local boss = id and Catalog:GetBoss(id)
+    if not boss or boss.map ~= room.map then
+        if self.pull and room.map == 3052 and not recovering and not boss and ObservedID(id) then
+            self:EndPull()
+        end
+        ObserveUnknown(room, id, size, recovering)
+        return
+    end
+    EndUnknown("unknown")
+    if self.pull and self.pull.boss == boss then return end
+    self:EndPull(true)
+    self.epoch = self.epoch + 1
+    self.starts = self.starts + 1
+    local pull = { epoch = self.epoch, boss = boss, items = {}, display = {}, recovered = recovering }
+    self.pull = pull
+    pcall(StartCapture, pull, size)
+    pull.dead = API.Dead()
+    for _, item in ipairs(boss.items) do pull.items[item.key] = item end
+    On(pull, "ENCOUNTER_END", EndEvent)
+    Broadcast(self, true)
+    if self.pull ~= pull then return end
+    local origin
+    if not recovering then origin = API.Now() end
+    Timeline:Begin(pull, origin)
+    if self.pull ~= pull then return end
+    if Timeline.pull and not boss.practice then
+        On(pull, "YUI_SOUND_RULES_CHANGED", RefreshDeadlines)
+        On(pull, "ENCOUNTER_TIMELINE_EVENT_ADDED", NativeChanged)
+        On(pull, "ENCOUNTER_TIMELINE_EVENT_REMOVED", NativeChanged)
+        On(pull, "ENCOUNTER_TIMELINE_EVENT_STATE_CHANGED", NativeChanged)
+        On(pull, "ENCOUNTER_TIMELINE_STATE_UPDATED", NativeChanged)
+    end
+    if self.AttachMechanics then self:AttachMechanics(pull, On) end
+end
+
+-- Resolve only within the current instance. An active fight can lack boss
+-- frames, and the encounter title need not equal the actor's localized name.
+local recoveryUnits = { "boss1", "boss2", "boss3", "boss4", "boss5", "target", "focus", "softenemy" }
+local function MatchBoss(bosses, unit)
+    local npc = API.NPC and API.NPC(unit)
+    local name = API.Name(unit)
+    for _, boss in ipairs(bosses) do
+        if npc and npc == boss.npc or name and name == boss.name and not (npc and boss.npc) then
+            return boss.boss
+        end
+    end
+end
+
+-- Recover only from a confirmed encounter. Never start a pull clock at reload.
+local function Recover(room)
+    if room ~= Context.room or Context.pull or API.InProgress() ~= true then return end
+    if room.map == 3052 and Context.unknown and Context.unknown.id then return end
+    local bosses = room.raid.bosses
+    if #bosses == 1 then Context:BeginPull(bosses[1].boss, true); return end
+    for i, unit in ipairs(recoveryUnits) do
+        if i <= 5 or API.HostileBoss and API.HostileBoss(unit) then
+            local id = MatchBoss(bosses, unit)
+            if id then Context:BeginPull(id, true); return end
+        end
+    end
+    ObserveUnknown(room, nil, nil, true)
+end
+
+local function Recheck(owner, key)
+    local room = Context.room
+    if not room then return end
+    if key == "raid.regen" then
+        -- 正常结算会随本场撤销兜底。即使旧回调已经出队，也不能结算下一场。
+        if owner ~= (Context.pull or Context.unknown or room) then return end
+        if owner ~= room and API.InProgress() == false then
+            if Context.pull then Context:EndPull(); return end
+            EndUnknown("unknown")
+        end
+    elseif owner ~= room then return
+    elseif key == "raid.roster" then room.rosterPending = nil
+    elseif key == "raid.recover" then
+        Recover(room)
+        if Context.pull or Context.room ~= room then return end
+    end
+    -- 结算后的限制切换和首领框消失只核对阵容。未知首领没有声画上下文。
+    local refresh = key ~= "raid.roster"
+    local snapshot = Context.snapshot
+    Broadcast(Context, refresh and Context.pull ~= nil)
+    local view = YHUD.RaidView
+    if refresh and not Context.pull and snapshot == Context.snapshot and view and view.RetryPrewarm then
+        view:RetryPrewarm()
+    end
+end
+
+local function ScheduledRecheck(owner, key)
+    YHUD:GuardRaidCall(Recheck, owner, key)
+end
+
+local function Schedule(room, key, delay)
+    if room ~= Context.room or Context.faulted then return end
+    local owner = room
+    if key == "raid.regen" then
+        owner = Context.pull or Context.unknown or room
+        if owner == room and not (YHUD.RaidView and YHUD.RaidView.prewarmPending) then return end
+    end
+    if YUI.Monitor and YUI.Monitor.ScheduleTask then
+        if YUI.Monitor:ScheduleTask(owner, key, API.Now() + delay, ScheduledRecheck) then return end
+    end
+    if key ~= "raid.restriction" then Recheck(owner, key) end
+end
+
+local function InstanceEvent(room, event)
+    if Context.room ~= room then return end
+    if event == "PLAYER_REGEN_ENABLED" then
+        Schedule(room, "raid.regen", 0.35)
+    elseif event == "INSTANCE_ENCOUNTER_ENGAGE_UNIT" then
+        if not Context.pull then Schedule(room, "raid.recover", 0.2) end
+    elseif event == "PLAYER_DEAD" or event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
+        local pull = Context.pull
+        if pull then
+            pull.dead = event == "PLAYER_DEAD" or API.Dead()
+            if Context.capture then Context:Trace("dead", nil, pull.dead and 1 or 0) end
+            if pull.dead and YHUD.RaidView then YHUD.RaidView:Reset() end
+        end
+        Broadcast(Context, true)
+    else
+        -- Revoke a lost or unreadable rank before another cue can be queued.
+        -- Ordinary members and tank scans wait for the first pending deadline.
+        local snapshot = Context.snapshot
+        if snapshot and snapshot.rank then UpdateRank(snapshot, API.PlayerRank()) end
+        local pull = Context.pull
+        if pull and pull.swapObserver and event ~= "ADDON_RESTRICTION_STATE_CHANGED" then
+            local token = pull.swapObserver.token
+            if token and not API.IsOtherTank(token) then Context:ClearTank(pull.swapObserver, 32) end
+        end
+        if event == "ADDON_RESTRICTION_STATE_CHANGED" then
+            Schedule(room, "raid.restriction", 0.10)
+        elseif not room.rosterPending then
+            room.rosterPending = true
+            Schedule(room, "raid.roster", 0.12)
+        end
+    end
+end
+
+local roomEvents = {
+    "GROUP_ROSTER_UPDATE", "PARTY_LEADER_CHANGED", "PLAYER_ROLES_ASSIGNED", "ROLE_CHANGED_INFORM", "PLAYER_REGEN_ENABLED",
+    "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "INSTANCE_ENCOUNTER_ENGAGE_UNIT",
+    "ADDON_RESTRICTION_STATE_CHANGED",
+}
+
+function Context:Leave()
+    if not self.room then return end
+    EndUnknown("left")
+    self:EndPull(true)
+    Unbind(self.room)
+    self.room, self.snapshot = nil, nil
+    self.epoch = self.epoch + 1
+    Publish(nil)
+end
+
+-- Nonpersistent, manual and bounded. Do not assume that a low-level
+-- dungeon sends ENCOUNTER_START or exposes a boss unit.
+local function IsStockade(map, kind)
+    return map == 34 and kind == "party" and Catalog.StockadeEnabled and Catalog:StockadeEnabled()
+end
+
+function Context:StockadeAction()
+    if not self.monitoring or self.faulted or self.loading then return end
+    local map, _, kind = API.Map()
+    if not IsStockade(map, kind) then return end
+    if self.pull and self.pull.boss.practice then return "testStop" end
+    if not self.room and not API.Dead() then return "testRun" end
+end
+
+local function FinishTest(room)
+    if room ~= Context.room or not room.raid.practice then return end
+    pcall(FinishCapture, "test")
+    Context:Leave()
+    TestLabel("test")
+    local feedback = YHUD.RaidFeedback
+    if feedback and feedback.RefreshTest then pcall(feedback.RefreshTest, feedback) end
+end
+
+local function TestDeadline(room)
+    YHUD:GuardRaidCall(FinishTest, room)
+end
+
+local function ArmTest(room)
+    local deadline = API.Now() + 90
+    if YUI.Monitor and YUI.Monitor.ScheduleTask and
+        YUI.Monitor:ScheduleTask(room, "raid.stockade", deadline, TestDeadline) then
+        room.testDeadline = deadline
+        return true
+    end
+end
+
+local function TestEncounter(pull, id, name, size)
+    if not id or pull.encounter == id then return end
+    Context:Trace("testEncounter", id, API.Number(size))
+    local room = Context.room
+    for _, encounter in pairs(pull.boss.creatures) do
+        if id == encounter then
+            if pull.encounter and Context.ResetTestCasts then Context:ResetTestCasts(pull) end
+            pull.encounter = id
+            name = API.Public(name)
+            pull.encounterName = type(name)=="string" and name~="" and name or nil
+            -- Replace the same owned deadline once. A late pull gets a full
+            -- observation window, but repeated starts cannot keep it alive.
+            if not room.extended and ArmTest(room) then
+                room.extended = true
+                Context:Trace("testWindow", id, 90)
+            end
+            TestLabel("testLive")
+            if Context.CheckStockadeBuff then Context:CheckStockadeBuff(pull) end
+            return
+        end
+    end
+end
+
+function Context:RunStockadeAction(action)
+    if not action or self:StockadeAction() ~= action then return end
+    if action == "testStop" then FinishTest(self.room); return true end
+    local map, difficulty = API.Map()
+    local raid = Catalog:Stockade()
+    local room = { map = map, difficulty = difficulty, raid = raid }
+    if not ArmTest(room) then return end
+    self.room = room
+    On(room, "PLAYER_DEAD", TestDeadline)
+    self:BeginPull(raid.bosses[1].boss, false)
+    local pull = self.pull
+    if not pull then self:Leave(); return end
+    self:Trace("testSample")
+    self:Emit(pull.items.testStart, "derived", 3)
+    self:Emit(pull.items.testAura, "derived", 6, true)
+    TestLabel("testListen")
+    if self.CheckStockadeBuff then self:CheckStockadeBuff(pull) end
+    return true
+end
+
+function Context:Reconcile(reopening)
+    if not self.monitoring or self.loading then return end
+    local map, difficulty, kind = API.Map()
+    if self.room and self.room.map == map and self.room.difficulty == difficulty then
+        Broadcast(self, false)
+        return
+    end
+    self:Leave()
+    local raid = map and Catalog:GetRaid(map)
+    -- The Stockade launcher starts the test and stays available for export
+    -- after its temporary room has ended. A normal raid lasts between pulls.
+    local supported = raid and not raid.practice or IsStockade(map, kind)
+    SetFeedbackMap(supported and map or false)
+    if not raid or raid.practice then return end
+    self.epoch = self.epoch + 1
+    local room = { map = map, difficulty = difficulty, raid = raid }
+    self.room = room
+    for _, event in ipairs(roomEvents) do On(room, event, InstanceEvent) end
+    -- BeginPull already publishes the full snapshot on a confirmed recovery.
+    if reopening then Recover(room) end
+    if self.room == room and not self.pull then
+        Broadcast(self, true)
+        Schedule(room, "raid.recover", 0.35)
+    end
+end
+
+function Context:World(event, raw, name, difficulty, size)
+    if event == "PLAYER_LEAVING_WORLD" then
+        self.loading = true
+        SetFeedbackMap(false)
+        self:Leave()
+        return
+    end
+    if event == "PLAYER_ENTERING_WORLD" then self.loading = false end
+    self:Reconcile()
+    if event == "ENCOUNTER_START" then
+        if self.pull and self.pull.boss.practice then
+            TestEncounter(self.pull, API.Number(raw), name, size)
+        else
+            self:BeginPull(API.Number(raw), false, size)
+        end
+    end
+end
+
+-- While muted only the settings listener remains. Keep the catalog available
+-- to both editors, and use the normal recovery rules for an in-progress fight.
+local function ApplyEnabled()
+    if not Context.active then return end
+    local sound = YUI.Sound
+    local enabled = sound and sound.IsRaidMonitorEnabled and sound:IsRaidMonitorEnabled() == true or false
+    local previous = Context.monitoring
+    if previous == enabled then return end
+    Context.monitoring, Context.loading = enabled, false
+    if enabled then
+        On(Context, "PLAYER_ENTERING_WORLD", "World")
+        On(Context, "PLAYER_LEAVING_WORLD", "World")
+        On(Context, "ZONE_CHANGED_NEW_AREA", "World")
+        On(Context, "ENCOUNTER_START", "World")
+        Context:Reconcile(previous == false)
+    else
+        SetFeedbackMap(false)
+        Context:Leave()
+        Unbind(Context)
+    end
+    return true
+end
+
+function Context:RefreshSettings()
+    if self.active and not ApplyEnabled() and self.room then
+        if self.capture then self.capture.configured = false end
+        if self.pull then
+            Timeline:ReadLeads()
+            local view = YHUD.RaidView
+            if view and view.RetryPrewarm then view.prewarmPending = true end
+        end
+        Broadcast(self, true)
+    end
+end
+
+function Context:Enable()
+    if self.faulted or self.active or not YUI.Event then return end
+    self:RegisterProvider()
+    if self.faulted then return end
+    self.active = true
+    On(preferences, "YUI_SOUND_PREFERENCES_CHANGED", ApplyEnabled)
+    ApplyEnabled()
+end
+
+function Context:Stop()
+    self.active, self.monitoring = false, nil
+    SetFeedbackMap(false)
+    Unbind(preferences)
+    self:Leave()
+    Unbind(self)
+    local sound = Sound()
+    if sound then sound:StopPreview(); sound:SetProvider(nil) end
+    if YHUD.RaidView then YHUD.RaidView:Stop() end
+end
+
+-- 海山采样只消费当前遭遇已有的公开观察。S 行与 E/I 明细分开计量，
+-- 按观察项及变化类型各留首末例，后续只改末例和累计值。关联键仅存活一场。
+do
+    local MAX, LIMIT, UNKNOWN = 2147483647, 256, -2147483647
+    local secret = _G.issecretvalue
+    local phases = {
+        [3345]={1263086}, [3341]={1271351,1271352,1270650,1286114,1271632,1288388,1270651,1293989},
+        [3342]={1293889,1288548}, [3343]={1294274,1294270,1285990},
+        [3347]={1289145,1289129,1289137,1289136}, [3348]={1315237,1270643,1270648},
+    }
+    local auras = {
+        [3346]={1289435,1289434}, [3341]={1271351,1271414,1271352,1294914},
+        [3344]={1258572}, [3348]={1315237,1270810}, [3339]={1313330,1291383}, [3349]={1269603},
+    }
+    local casts = {
+        [3338]={1306438,1271848}, [3346]={1269546,1270498,1289434}, [3341]={1271414,1294914},
+        [3342]={1289916,1286043}, [3347]={1289129,1280472,1280634}, [3348]={1270643,1270648},
+        [3339]={1291107,1291088,1291080,1291019,1291383},
+    }
+    local competition = { [3346]=1269546, [3342]=1289916, [3347]=1289129, [3339]=1291107 }
+    local targets = { [3338]=1271848, [3342]=1289916 }
+    local events = { UNIT_SPELLCAST_START=11, UNIT_SPELLCAST_CHANNEL_START=12,
+        UNIT_SPELLCAST_SUCCEEDED=13, UNIT_SPELLCAST_FAILED=14, UNIT_SPELLCAST_INTERRUPTED=15,
+        UNIT_SPELLCAST_STOP=16, UNIT_SPELLCAST_CHANNEL_STOP=17 }
+    local units, peers, plates = {target=6,softenemy=7,focus=8,targettarget=9}, {}, {}
+    for i=1,5 do units["boss"..i]=i end
+    for i=1,40 do peers["raid"..i],plates["nameplate"..i]=i,true end
+    local function index(groups)
+        for boss, ids in pairs(groups) do
+            local set = {}
+            for _,id in ipairs(ids) do set[id] = true end
+            groups[boss] = set
+        end
+    end
+    index(phases)
+    index(auras)
+    index(casts)
+
+    local function public(v)
+        if secret and secret(v) then return nil end
+        return v
+    end
+    local function integer(v)
+        local n = Numeric(v)
+        if n and n >= 0 and n <= MAX and n%1 == 0 then return n end
+    end
+    local function field(v)
+        if secret and secret(v) then return -1 end
+        return integer(v) or -2
+    end
+    local function state(v)
+        if secret and secret(v) then return -1 end
+        if v == true or v == 1 then return 1 end
+        if v == false or v == 0 then return 0 end
+        return v == -1 and -1 or -2
+    end
+    local function millis(v)
+        local n = Numeric(v)
+        return n and math.abs(n) <= 7200 and math.floor(n*1000+.5) or UNKNOWN
+    end
+    -- 只保留最近的关联键。序号单调递增，淘汰后不会将旧序号分给新施法。
+    local function ordinal(keys, v)
+        v = public(v)
+        if (type(v) ~= "string" or #v == 0 or #v > 128) and not integer(v) then return -2 end
+        local byKey = keys.byKey
+        if byKey[v] then return byKey[v] end
+        local slot = keys.n%128+1
+        if keys[slot] then byKey[keys[slot]] = nil end
+        keys.n = keys.n + 1
+        keys[slot],byKey[v] = v,keys.n
+        return keys.n
+    end
+    local function actor(s, guid)
+        guid = public(guid)
+        if type(guid) ~= "string" or not guid:match("^Creature%-") then return -2 end
+        return ordinal(s.actors, guid)
+    end
+    local function session(c)
+        if not c.study then
+            c.study = { groups={}, slots={}, auras={}, actors={n=0,byKey={}}, tokens={n=0,byKey={}}, pending={}, npc={}, targets={} }
+            c.run.samples = {}
+        end
+        return c.study
+    end
+    -- S,1,相对毫秒,观察编号,类型,累计次数,九个按类型定义的整数。序号只表示本场相等。
+    local function save(c, ms, id, code, lane, v1,v2,v3,v4,v5,v6,v7,v8,v9)
+        local rows, groups = c.run.samples, c.study.groups
+        local key = (id*100+code)*100+(lane or 0)
+        local row = groups[key]
+        local n = row and row[4]+1 or 1
+        -- 后 64 格留给新状态。没有第二格时原位更新，不能在首例冻结累计值。
+        if not row or n == 2 and #rows < LIMIT-64 then
+            local slot = #rows+1
+            if #rows >= LIMIT then
+                c.run.overflow = math.min(MAX,(c.run.overflow or 0)+1)
+                -- 极端多种状态轮换末段，回收旧索引，不让新来源永久失采。
+                local study = c.study
+                study.tail = (study.tail or 0)%64+1
+                slot = LIMIT-64+study.tail
+                local old = study.slots[slot]
+                if groups[old] == rows[slot] then groups[old] = nil end
+                row = rows[slot]
+            else
+                row = {}
+            end
+            rows[slot],groups[key],c.study.slots[slot] = row,row,key
+        end
+        row[1],row[2],row[3],row[4] = math.min(ms,7200000),id,code,math.min(n,65535)
+        row[5],row[6],row[7],row[8],row[9] = v1 or -2,v2 or -2,v3 or -2,v4 or -2,v5 or -2
+        row[10],row[11],row[12],row[13] = v6 or -2,v7 or -2,v8 or -2,v9 or -2
+    end
+    local function record(fn,...)
+        local c = Context.capture
+        if not c or not Context.monitoring or not Context.pull or not Context.pull.boss or Context.faulted or c.unmatched
+            or type(c.run) ~= "table"
+            or c.run.map ~= 2981 or c.run.boss ~= Context.pull.boss.boss then return end
+        if not pcall(fn,c,c.run.boss,...) then c.run.invalid = math.min((Numeric(c.run.invalid) or 0)+1,65535) end
+    end
+    local function phase(c,boss,id,code,value)
+        id,code = integer(id),integer(code)
+        if not phases[boss] or not phases[boss][id] or not code or code < 1 or code > 6 then return end
+        session(c)
+        save(c,Elapsed(c),id,code,nil,millis(value))
+    end
+    function Context:PhaseSample(...) record(phase,...) end
+    local clock = {forecast=7,timeHit=8,timeStale=9}
+    local function timing(c,boss,tag,id,value,round)
+        session(c)
+        save(c,Elapsed(c),id,clock[tag],nil,millis(value),field(round))
+    end
+    function SampleTimeline(tag,id,value,round)
+        if clock[tag] then record(timing,tag,id,value,round) end
+    end
+
+    -- 对公开中断分开累计有无可配对的开读。缺号时只在同一怪物、同一条
+    -- 得到互证后列为配对样本，不回填原事件法术号，也不修改机制状态。
+    local interruptible = { [3346]=1269546, [3347]=1280634 }
+    local function interrupt(c,s,ms,id,topic,edge,slot,who,token,bar,raw)
+        if edge == 11 or edge == 12 then
+            if topic ~= id then return end
+            local start = s.opening
+            if not start then start = {}; s.opening = start end
+            start.ms,start.actor,start.token,start.bar,start.slot = ms,who,token,bar,slot
+        elseif edge%10 == 5 then
+            local start = s.opening
+            local hasToken = start and token > 0 and start.token > 0
+            local hasBar = start and bar >= 0 and start.bar >= 0
+            local match = start and who > 0 and start.actor == who and ms-start.ms <= 30000
+                and (hasToken or hasBar) and (not hasToken or token == start.token)
+                and (not hasBar or bar == start.bar) and (raw <= 0 or raw == id)
+            if match or topic == id then
+                save(c,ms,id,match and 19 or 20,nil,raw,who,token,bar,match and start.ms,match and start.slot)
+            end
+        end
+    end
+    local function cast(c,boss,event,unit,id,token,bar,guid,readID,readBar,length,retry,target,interrupted)
+        unit = public(unit)
+        local edge,slot = events[public(event)],units[unit]
+        if not slot and plates[unit] then slot = 10 + tonumber(unit:sub(10)) end
+        local tracked = casts[boss]
+        if not tracked or not edge or not slot then return end
+        local raw,read,original,current = field(id),field(readID),field(bar),field(readBar)
+        local topic = tracked[raw] and raw or tracked[read] and read
+        if public(retry) then edge=18
+        elseif state(interrupted)==1 then edge=15 end
+        if not topic then
+            topic = competition[boss]
+            if not topic then return end
+            -- 未知条、其他公开条分别保留，绝不把观察项当作读条身份。
+            edge = edge + ((raw > 0 or read > 0) and 20 or 10)
+        end
+        local s,ms = session(c),Elapsed(c)
+        local who,castKey = actor(s,guid),ordinal(s.tokens,token)
+        if interruptible[boss] and (who > 0 or edge%10 == 5) then
+            interrupt(c,s,ms,interruptible[boss],topic,edge,slot,who,castKey,original,raw)
+        end
+        -- 延迟复核分别保留同条、条号变化、无法核对三种结果。
+        local lane = 0
+        if edge%10 == 8 then lane = (original < 0 or current < 0) and 1 or original == current and 2 or 3 end
+        -- 匿名姓名板、目标和首领栏各自累计，观察槽位只标来源，不代表怪物身份。
+        if who < 0 then lane = lane + (slot > 10 and 12 or slot > 5 and 8 or 4) end
+        save(c,ms,topic,edge,lane,raw,who,castKey,original,
+            read,current,millis(length),state(target),slot)
+    end
+    function Context:SampleCast(...) record(cast,...) end
+    -- 同波只表示五秒内同时观察到。先看到姓名板时仅在内存中短暂保留候选，
+    -- 不落盘玩家、单位名或 GUID，也不把本人的荆棘作为救人证据。
+    local function paired(c,s,ms,npc,which)
+        local lane = npc < 0 and 17 or s.npc[npc]
+        if not lane then
+            s.kinds = (s.kinds or 0)+1
+            lane = math.min(s.kinds,16)
+            if lane < 16 then s.npc[npc] = lane end
+        end
+        save(c,ms,1271000,56,lane,npc,which,s.wave,ms-s.waveAt,lane == 16 and 1 or 0)
+    end
+    local function trapped(c,s,ms)
+        if not s.waveAt or ms-s.waveAt > 5000 then
+            s.wave, s.waveAt = (s.wave or 0)+1, ms
+            for _,p in ipairs(s.pending) do
+                if ms-p[1] <= 5000 then paired(c,s,p[1],p[2],p[3]) end
+                p[1] = -6000
+            end
+        end
+        save(c,ms,1271000,55,nil,s.wave)
+    end
+    local function aura(c,boss,unit,id,verdict,data)
+        unit,id = public(unit),integer(id)
+        local peer = boss == 3348 and id == 1271000 and peers[unit]
+        if not peer and (unit ~= "player" or not auras[boss] or not auras[boss][id]) then return end
+        local s, status = session(c),state(verdict)
+        local key = peer or id
+        local old = s.auras[key]
+        data = public(data)
+        local stacks,expiry,instance = -2
+        if status == 1 and type(data) == "table" then
+            stacks,expiry,instance = field(data.applications),Numeric(data.expirationTime),integer(data.auraInstanceID)
+        end
+        if old and old.status == status and old.stacks == stacks and old.expiry == expiry and old.instance == instance then return end
+        local code
+        if status < 0 then code = status == -1 and 47 or 48
+        elseif status == 0 then code = old and old.status == 1 and 45 or 49
+        elseif not old or old.status ~= 1 then code = 40
+        elseif instance and old.instance and old.instance ~= instance then code = 46
+        elseif stacks < 0 or old.stacks < 0 then code = 44
+        elseif stacks > old.stacks then code = 41
+        elseif stacks < old.stacks then code = 42
+        elseif expiry and old.expiry and expiry > old.expiry then code = 43
+        else code = 44 end
+        if peer then
+            if code == 40 or code == 46 then trapped(c,s,Elapsed(c))
+            elseif code == 47 or code == 48 then save(c,Elapsed(c),id,code,nil) end
+        else
+            local ms = Elapsed(c)
+            save(c,ms,id,code,nil,stacks,old and old.stacks,
+                expiry and expiry > 0 and millis(expiry-c.start-ms/1000) or UNKNOWN,old and old.status)
+        end
+        if not old then old = {}; s.auras[key] = old end
+        old.status, old.stacks, old.expiry, old.instance = status,stacks,expiry,instance
+    end
+    function Context:SampleAura(...) record(aura,...) end
+
+    local function signal(c,boss,kind,unit,value,guid)
+        kind,unit,guid = public(kind),public(unit),public(guid)
+        local slot = units[unit]
+        if kind == "plate" and boss == 3348 and plates[unit] then
+            local npc = field(value)
+            if npc == 0 or guid and (type(guid) ~= "string" or not guid:match("^Creature%-")) then return end
+            local s,ms = session(c),Elapsed(c)
+            local which = actor(s,guid)
+            if s.waveAt and ms-s.waveAt <= 5000 then paired(c,s,ms,npc,which)
+            else
+                s.nextPlate = (s.nextPlate or 0)%16+1
+                local p = s.pending[s.nextPlate]
+                if not p then p = {}; s.pending[s.nextPlate] = p end
+                p[1],p[2],p[3] = ms,npc,which
+            end
+        elseif slot and slot <= 5 then
+            if kind == "target" and targets[boss] then
+                local s,v = session(c),state(value)
+                local who = actor(s,guid)
+                local old = s.targets[slot]
+                if old and old.who == who and old.v == v then return end
+                if not old then old = {}; s.targets[slot] = old end
+                local prior = old.who == who and old.v or -2
+                old.who,old.v = who,v
+                save(c,Elapsed(c),targets[boss],v == 1 and 50 or v == 0 and 51 or 52,
+                    prior == 1 and 1 or 0,prior,who,slot,v)
+            elseif kind == "model" and boss == 3348 then
+                local s = session(c)
+                save(c,Elapsed(c),1270643,53,nil,slot,actor(s,guid))
+            elseif kind == "phase" and competition[boss] then
+                local s = session(c)
+                save(c,Elapsed(c),competition[boss],54,nil,field(value),actor(s,guid),slot)
+            end
+        end
+    end
+    function Context:SampleSignal(...) record(signal,...) end
+
+    -- 深穴和黑龙使用单独的 S,2 行。编号是观察项，包含关联效果和 NPC，
+    -- 不据此匹配机制。0 只收匿名施法，不能挂到某个已知技能上。
+    local topics = {
+        [3489]={1292328,1308194,1292327,1308207,259902,271308},
+        [3486]={1301177,1298801,1302496,1302131},
+        [3491]={1302882,1302770,1302987,1305105,1304936,1302623,1302609,1302766,1305338},
+        [3483]={1293537,1293400,1293401,1293569,1293599,1311134},
+        [3484]={1303673,1305127,1305867,1322304,1304518},
+        [3487]={1295651,1295752,1298674,1296873,1296945,1297898,1297966,1297971},
+        [3485]={1292397,1292407,1292375,1292376,1293180,1292465},
+        [1084]={1297517,1298428,267197,18392,22686,18431,18435,1298427,1298437,18500},
+    }
+    index(topics)
+    local function encounterTopics(map,boss)
+        if map == (boss == 1084 and 249 or 3052) then return topics[boss] end
+    end
+    -- 仅在采集边界转换缺失和受限值。调用方的 -1 按各字段的语义保留。
+    local function observation(v)
+        if secret and secret(v) then return -3 end
+        if v == nil then return -2 end
+        if type(v) == "number" and v >= -1 and v <= MAX and v%1 == 0 then return v end
+    end
+    local kinds = {edge=1, aura=2, target=3, proof=4}
+    local function allowed(set,id,kind,a,b,d)
+        if not (set and (set[id] or id == 0) and kinds[kind] and a and b and d)
+            or a < -3 or b < -3 or d < -3 then return false end
+        if kind == "edge" then
+            -- 中断共用 5，缺少公开编号时也只进入未分类。
+            return a ~= 0 and a <= 9 and (id == 0 and a >= 5 or id ~= 0 and a <= 5)
+                and b <= 600000 and d ~= 0 and d <= 4
+        end
+        if id == 0 then return false end
+        if kind == "aura" then return a ~= 0 and a <= 3 and b <= 1 and d <= 600000 end
+        if kind == "target" then return a <= 1 and b <= 1 and d <= 1 end
+        if a == 16 or a == 17 then
+            if b < 1 or b > 6 or d > 600000 then return false end
+            if a == 16 then return id == 1298428 or id == 267197 and b == 6 end
+            return id == (b <= 4 and 1298428 or 267197)
+        end
+        return a ~= 0 and a <= 15 and b <= MAX and d <= 600000
+    end
+
+    -- 合计最多 240 条。各类后半容量留给新状态，匿名流量不占已知施法额度。
+    -- 组键只用有界枚举，不按毫秒、层数或新单位编号建索引。每组最多四例，
+    -- 优先保留开头和最近一例，150 ms 内合并。计数达到上限后明示丢弃。
+    local quotas = {anonymous=24, edge=56, aura=48, target=32, proof=80}
+    local ENCOUNTER_LIMIT = quotas.anonymous+quotas.edge+quotas.aura+quotas.target+quotas.proof
+    local function critical(id,a,b)
+        return a == 16 or a == 17 or id == 1298428 and a == 11 and b >= 0 and b <= 4
+            or id == 1297517 and (a == 2 or a == 10 and (b == 0 or b == 1))
+    end
+    -- 仅在证据额度用满且首次遇到一种守卫/表情结果时，回收普通证据的一格。
+    -- 组索引始终指向末例，先换掉不再用于累计的旧例。
+    local function reserveProof(study,rows)
+        local fallback
+        for i,r in ipairs(rows) do
+            if r[3] == "proof" and not critical(r[2],r[5],r[6]) then
+                if not study.latest[r] then return i end
+                fallback = fallback or i
+            end
+        end
+        if fallback then
+            local r = rows[fallback]
+            study.groups[study.latest[r]],study.latest[r] = nil,nil
+        end
+        return fallback
+    end
+    local function encounter(c,run,id,kind,value,extra,third)
+        local set = encounterTopics(run.map,run.boss)
+        id,kind = integer(id),public(kind)
+        if not set or not id or not kinds[kind] then return end
+        local a,b,d = observation(value),observation(extra),observation(third)
+        if not allowed(set,id,kind,a,b,d) then return end
+        local study = c.encounter
+        if not study then
+            study = {groups={},latest={}}
+            c.encounter,run.samples,run.sampleStats = study,{}, {merged=0,dropped=0}
+        end
+        local rows,stats = run.samples,run.sampleStats
+        local bucket = id == 0 and "anonymous" or kind
+        local used,quota = study[bucket] or 0,quotas[bucket]
+        -- 复查和首发、光环状态、已知施法来源分别累计，避免把多路输入算给末次来源。
+        local lane = kind == "target" and (b+3)*5+d+3 or kind == "aura" and b+3
+            or kind == "edge" and d+3 or 0
+        if run.boss == 3486 and kind == "proof" and id == 1298801 and a == 2 and b >= 1 and b <= 8 then
+            lane = b -- 召唤、复苏、组合与独立证据分开计数，沿用全场额度。
+        elseif run.boss == 1084 and kind == "proof" then
+            -- 区分每种表情和距离结果。保留前 16 次同编号咆哮的间隔，仍受全场额度限制。
+            if id == 1297517 and a == 10 and (b == 0 or b == 1) then lane = b + 1
+            elseif id == 1298428 and a == 11 and b >= 0 and b <= 4 then lane = b + 1
+            elseif a == 16 or a == 17 then lane = b
+            elseif (id == 22686 or id == 18431) and a == 12 and b > 0 then lane = math.min(b, 17) end
+        end
+        local key = ((id*5+kinds[kind])*32+a+3)*25+lane
+        local group = study.groups[key]
+        local row = group and group.row
+        local count = row and row[4]+1 or 1
+        local slot
+        if not group and used >= quota and run.boss == 1084 and kind == "proof" and critical(id,a,b) then
+            slot = reserveProof(study,rows)
+        end
+        if count > 65535 or not group and used >= quota then
+            stats.dropped = math.min(MAX,stats.dropped+1)
+            if row then
+                -- 计数已封顶也要保留末波时间和观测值。
+                row[1],row[6],row[7] = math.min(Elapsed(c),7200000),b,d
+            end
+            if not slot then return end
+        end
+        local ms = math.min(Elapsed(c),7200000)
+        local changed = row and (row[6] ~= b or row[7] ~= d)
+        -- 未分类的五种边缘 × 四种来源都有位置，额外四格才允许保留重复例。
+        local extraLimit = bucket == "anonymous" and 5 or quota/2
+        local rolling = kind == "edge" or kind == "proof" and critical(id,a,b)
+        if not group or used < extraLimit and group.size < 4 and (ms-row[1] >= 150 or group.size == 1 and changed) then
+            if not group then
+                group = {size=0}
+                study.groups[key] = group
+            end
+            if rolling and group.size >= 2 then group.older,group.previous = group.previous,row end
+            row = {ms,id,kind,count,a,b,d}
+            if kind == "proof" then
+                if group.row then study.latest[group.row] = nil end
+                study.latest[row] = key
+            end
+            rows[slot or #rows+1],group.row,group.size,study[bucket] = row,row,group.size+1,slot and used or used+1
+        else
+            stats.merged = math.min(MAX,stats.merged+1)
+            -- 首例不动，已有的其余格位滚动保留最近几波。只搬字段，不新增样本或关联键。
+            if group.previous and ms-row[1] >= 150 then
+                local older,previous = group.older,group.previous
+                if older then older[1],older[4],older[6],older[7] = previous[1],previous[4],previous[6],previous[7] end
+                previous[1],previous[4],previous[6],previous[7] = row[1],row[4],row[6],row[7]
+            end
+            row[4] = count
+            if changed or ms-row[1] >= 150 then
+                row[1],row[6],row[7] = ms,b,d
+            end
+        end
+    end
+    function Context:SampleEncounter(id,kind,value,extra,third)
+        local c,pull = self.capture,self.pull
+        if not c or not self.monitoring or self.faulted or c.unmatched or not pull or not pull.boss then return end
+        local run = c.run
+        if type(run) ~= "table" or run.boss ~= pull.boss.boss
+            or pull.boss.map and run.map ~= pull.boss.map or self.room and run.map ~= self.room.map then return end
+        if not pcall(encounter,c,run,id,kind,value,extra,third) then
+            run.invalid = math.min((Numeric(run.invalid) or 0)+1,65535)
+        end
+    end
+
+    -- 导出只允许定长行、固定枚举和整数。单条坏样本不能破坏整场反馈。
+    local function plain(t)
+        if not public(t) or type(t) ~= "table" or getmetatable(t) ~= nil then return false end
+        local security = YUI.API and YUI.API.Security
+        return not (security and security.CanAccessTable) or security.CanAccessTable(t) ~= false
+    end
+    -- S,2,stats,合并次数,限额丢弃次数,导出异常数
+    -- S,2,相对毫秒,观察编号,类别,组内累计次数,value,extra,third
+    local function encounterLine(set,r)
+        if not plain(r) or #r ~= 7 then return end
+        local ms,id,kind,n = integer(r[1]),integer(r[2]),public(r[3]),integer(r[4])
+        local a,b,d = Numeric(r[5]),Numeric(r[6]),Numeric(r[7])
+        if not ms or ms > 7200000 or not n or n < 1 or n > 65535 or not allowed(set,id,kind,a,b,d)
+            or a%1 ~= 0 or b%1 ~= 0 or d%1 ~= 0 then return end
+        return string.format("S,2,%d,%d,%s,%d,%d,%d,%d",ms,id,kind,n,a,b,d)
+    end
+    local function exportEncounter(run,lines,set,rows)
+        local stats = rawget(run,"sampleStats")
+        if not plain(stats) then stats = {} end
+        local merged,dropped = integer(stats.merged),integer(stats.dropped)
+        local failed = merged and dropped and 0 or 1
+        local count = #rows
+        for i=ENCOUNTER_LIMIT,count+1,-1 do
+            if (secret and secret(rows[i])) or rows[i] ~= nil then count = i; break end
+        end
+        local header = #lines+1
+        lines[header] = "S,2,stats,0,0,1"
+        for i=1,math.min(count,ENCOUNTER_LIMIT) do
+            local ok,line = pcall(encounterLine,set,rows[i])
+            if ok and line then lines[#lines+1] = line else failed = failed+1 end
+        end
+        lines[header] = string.format("S,2,stats,%d,%d,%d",merged or 0,dropped or 0,
+            math.min(MAX,failed+math.max(0,count-ENCOUNTER_LIMIT)))
+    end
+    local function export(run,lines)
+        local rows = rawget(run,"samples")
+        if not plain(rows) then return end
+        local map = Numeric(run.map)
+        if map ~= 2981 then
+            local set = encounterTopics(map,integer(run.boss))
+            if set then exportEncounter(run,lines,set,rows) end
+            return
+        end
+        local cells = {}
+        for i=1,math.min(#rows,LIMIT) do
+            local r = rows[i]
+            if plain(r) then
+                local valid = true
+                for k=1,13 do
+                    local n = Numeric(r[k])
+                    if not n or n%1 ~= 0 or math.abs(n) > MAX then valid=false; break end
+                    cells[k] = n
+                end
+                if valid and cells[1] >= 0 and cells[1] <= 7200000 and cells[2] > 0
+                    and cells[3] >= 1 and cells[3] <= 56 and cells[4] >= 1 and cells[4] <= 65535 then
+                    lines[#lines+1] = "S,1,"..table.concat(cells,",")
+                end
+            end
+        end
+    end
+    -- L,1,略去的专项行数,按 I 行顺序的公开等级（0 为未记录）。不改变旧版 I
+    -- 的宽度、骷髅标志或个体序号。只写敌对读条，损坏的级别绝不原样导出。
+    local function append(run,lines)
+        local before = #lines
+        export(run,lines)
+        local v = rawget(run,"visibility")
+        local rows = plain(v) and rawget(v,"rows")
+        local count = plain(rows) and math.min(128,#rows) or 0
+        local levels
+        for i=1,count do
+            local row = rows[i]
+            if plain(row) then
+                local level = integer(rawget(row,"level"))
+                if level and level > 0 and level <= 255 and integer(row[14]) == 1 and integer(row[15]) == 0
+                    and integer(row[3]) and row[3] <= 50 and row[3] ~= 10 and integer(row[2]) ~= 8 then
+                    if not levels then levels = {} end
+                    levels[i] = level
+                end
+            end
+        end
+        -- 先给随后写入的 V/I 留足空间。极端长数值才压缩专项明细，保留首尾和统计头。
+        local remaining = 65536 - 64 - 128*132 - 528
+        for i=1,#lines do remaining = remaining - #lines[i]-1 end
+        local omitted = 0
+        while remaining < 0 and #lines > before+1 do
+            local line = table.remove(lines, before+1+math.floor((#lines-before)/2))
+            remaining,omitted = remaining+#line+1,omitted+1
+        end
+        if levels or omitted > 0 then
+            levels = levels or {}
+            for i=1,count do levels[i] = levels[i] or 0 end
+            lines[#lines+1] = "L,1,"..omitted..(count > 0 and ","..table.concat(levels,",") or "")
+        end
+    end
+    function Context:AppendSamples(run,lines) pcall(append,run,lines) end
+end

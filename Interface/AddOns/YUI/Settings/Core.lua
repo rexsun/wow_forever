@@ -64,18 +64,24 @@ function S:GetVisibleScaleOwner()
 end
 
 function S:RegisterScaleWindow(frame)
-    if not frame then return end
+    if not frame or frame.gui2Released then return end
     settingsScaleWindows[frame] = true
     frame.yuiSettingsScaleRoot = true
     frame:SetScale(self:GetWindowScale())
 end
 
+function S:UnregisterScaleWindow(frame)
+    if not frame or not settingsScaleWindows[frame] then return end
+    settingsScaleWindows[frame] = nil
+    frame.yuiSettingsScaleRoot = nil
+end
+
 function S:SyncOwnedWindowScale(frame, owner)
+    if not frame or frame.gui2Released then return end
     if self:IsScaleOwner(owner) then
         self:RegisterScaleWindow(frame)
     elseif settingsScaleWindows[frame] then
-        settingsScaleWindows[frame] = nil
-        frame.yuiSettingsScaleRoot = nil
+        self:UnregisterScaleWindow(frame)
         frame:SetScale(1)
     end
 end
@@ -86,7 +92,11 @@ function S:SetWindowScale(value)
     if db then db.settingsWindowScale = value end
     if GUI2.CloseDropdown then GUI2:CloseDropdown(true) end
     for frame in pairs(settingsScaleWindows) do
-        frame:SetScale(value)
+        if frame.gui2Released then
+            self:UnregisterScaleWindow(frame)
+        else
+            frame:SetScale(value)
+        end
     end
     local main = Elements.frame
     if main and main.GetLeft and main.GetEffectiveScale then
@@ -153,12 +163,13 @@ local function PlaySettingsClose(frame)
     S:Close({ immediate = true })
 end
 
-local function PlaySettingsPopup(frame, key)
+local function PlaySettingsPopup(frame, key, fromAlpha)
     if frame and GUI2 and GUI2.SlideIn then
         GUI2:SlideIn(frame, {
             owner = S,
             key = key or "settings-popup",
             from = "bottom",
+            fromAlpha = fromAlpha,
             distance = 14,
             duration = SETTINGS_POPUP_DURATION,
         })
@@ -178,6 +189,23 @@ S.CreateColorPicker = function(_, ...) return GUI2:CreateColorPicker(...) end
 S.SkinCheckBox = function(_, ...) return GUI2:SkinCheckBox(...) end
 S.SkinEditBox = function(_, ...) return GUI2:SkinEditBox(...) end
 S.CreateCloseButton = function(_, ...) return GUI2:CreateCloseButton(...) end
+
+-- 模态遮罩可能在设置窗口、设计器和全屏间复用，只继承宿主的圆角设置。
+function S:SyncModalShadeCorners(frame, host)
+    local shade = frame and (frame.gui2ModalShade or frame.shade)
+    if not shade or not GUI2.InitTextureCorners then return end
+    local kind = host and host ~= UIParent and host.gui2CornerKind
+    local radius, corners
+    if kind == "panel" or kind == "control" then
+        radius, corners = host.gui2CornerRadius, host.gui2CornerBits
+    else
+        if not frame.gui2CornerTexture then return end
+        kind, radius = "panel", 0
+    end
+    if frame.gui2CornerTexture == shade and frame.gui2CornerKind == kind
+        and frame.gui2CornerRadius == radius and frame.gui2CornerBits == corners then return end
+    GUI2:InitTextureCorners(frame, shade, { border = false, radius = radius, corners = corners }, kind)
+end
 
 local function ColorByte(value)
     value = tonumber(value) or 1
@@ -395,12 +423,13 @@ function S:CreateTextureSelector(parent, config)
     local previewParent = dropdown.bg or dropdown
     local preview = GUI2:CreateTexture(previewParent, { layer = "ARTWORK" })
     preview:SetAllPoints(previewParent)
+    if GUI2.AddCornerLayer then GUI2:AddCornerLayer(previewParent, preview) end
     preview:SetVertexColor(1, 1, 1)
     dropdown.bgPreview = preview
     
     -- 调整文字颜色和阴影，确保在亮色纹理上可见
     if dropdown.text then
-        dropdown.text:SetTextColor(1, 1, 1) 
+        dropdown:RefreshTheme()
         dropdown.text:SetShadowColor(0, 0, 0, 1)
         dropdown.text:SetShadowOffset(1, -1)
         dropdown.text:SetDrawLayer("OVERLAY", 7) -- 确保文字在最上层
@@ -837,11 +866,21 @@ end
 function S:InvalidateModuleFrames()
     self:ClearRightPreview()
     self:CloseSpecMultiSelectDropdown()
+    local discarded = {}
     for _, module in ipairs(S.modules or {}) do
         if module.frame then
             module.frame:Hide()
+            if module.frame.gui2ReleaseConfigChildren then
+                discarded[#discarded + 1] = module.frame
+            end
             module.frame = nil
         end
+    end
+    if #discarded > 0 then
+        GUI2:ReleaseWidgetTrees(discarded)
+        -- Detach before clearing the rest of the scroll child. These pages
+        -- already ran their OnHide callbacks before the batch was retired.
+        for _, frame in ipairs(discarded) do frame:SetParent(nil) end
     end
     if Elements.scrollChild then
         S:ClearConfig(Elements.scrollChild)
@@ -1020,9 +1059,7 @@ function S:CloseTransientUI()
     if S.SocialFrame then
         S.SocialFrame:Hide()
     end
-    if S.ConfirmFrame then
-        S.ConfirmFrame:Hide()
-    end
+    if S.ConfirmFrame then S:HideConfirmPopup() end
     if S.ConfigSetPicker and S.ConfigSetPicker.Close then
         S.ConfigSetPicker:Close()
     end
@@ -1700,6 +1737,7 @@ local function ClearConfirmPopupCallbacks(frame)
     frame.confirmOwner = nil
     frame.confirmOwnerFrame = nil
     frame.confirmDismissWithOwner = nil
+    frame.confirmScrim = nil
     for _, button in ipairs(frame.confirmButtons or {}) do
         button.confirmCallback = nil
     end
@@ -1708,11 +1746,9 @@ end
 local function HideConfirmPopup(frame)
     if not frame then return end
     StopConfirmPopupMotion(frame)
-    if frame:IsShown() then
-        frame:Hide()
-    else
-        ClearConfirmPopupCallbacks(frame)
-    end
+    if frame:IsShown() then frame:Hide() end
+    -- 父界面隐藏期间主动关闭不会再次触发 OnHide。不要清理回调中替换的新弹框。
+    if not frame:IsShown() then ClearConfirmPopupCallbacks(frame) end
 end
 
 local function GetConfirmOptionValue(frame)
@@ -1801,11 +1837,12 @@ function S:ShowConfirmPopup(text, onAccept, options)
 
     if not S.ConfirmFrame then
         local f = GUI2:CreatePanel(UIParent, { name = "YUI_ConfirmFrame", width = 400, height = 150, surface = "color.surface.popup", border = "color.popup.border", shadow = true })
+        f:Hide()
         f:SetSize(400, 150)
         f:SetPoint("CENTER")
         f:SetFrameStrata("FULLSCREEN_DIALOG")
         f:SetFrameLevel(CONFIRM_BASE_SCRIM_LEVEL + CONFIRM_PANEL_OFFSET)
-        f:EnableMouse(true)
+        f:EnableMouse(false)
         f:SetBackdrop({
             bgFile = "Interface\\Buttons\\WHITE8x8",
             edgeFile = "Interface\\Buttons\\WHITE8x8",
@@ -1886,11 +1923,28 @@ function S:ShowConfirmPopup(text, onAccept, options)
         f.btnCancel = f.confirmButtons[2]
         f.btnExtra = f.confirmButtons[3]
 
+        f:HookScript("OnShow", function(frame)
+            frame:SetAlpha(1)
+            frame:EnableMouse(true)
+            if GUI2.ShowModalScrim and frame.confirmScrim then
+                GUI2:ShowModalScrim(S.ConfirmFrame, frame.confirmScrim)
+            end
+        end)
         f:HookScript("OnHide", function(frame)
+            frame:EnableMouse(false)
+            frame:EnableKeyboard(false)
+            -- 开场动画等只隐藏 UIParent 时，自身仍处于打开状态。完成位移并保留待确认操作。
+            if frame:IsShown() then
+                if YUI.Animation and YUI.Animation.StopTarget then
+                    YUI.Animation:StopTarget(frame, "settings-confirm-popup", true)
+                end
+                return
+            end
             StopConfirmPopupMotion(frame)
             ClearConfirmPopupCallbacks(frame)
         end)
         GUI2:EnableEscapeClose(f, DismissConfirmPopup)
+        f:EnableKeyboard(false) -- 等实际触发 OnShow 后由 Escape 处理器启用
         
         S.ConfirmFrame = f
     end
@@ -2069,17 +2123,16 @@ function S:ShowConfirmPopup(text, onAccept, options)
             button:Hide()
         end
     end
-    if GUI2.ShowModalScrim then
-        GUI2:ShowModalScrim(S.ConfirmFrame, {
-            duration = 0.20,
-            key = "settings-confirm-scrim",
-            frameLevel = scrimLevel,
-            alpha = scrimAlpha,
-        })
-    end
+    S.ConfirmFrame.confirmScrim = {
+        duration = 0.20,
+        key = "settings-confirm-scrim",
+        frameLevel = scrimLevel,
+        alpha = scrimAlpha,
+    }
     S.ConfirmFrame:Show()
     if foreground then S.ConfirmFrame:Raise() end
-    PlaySettingsPopup(S.ConfirmFrame, "settings-confirm-popup")
+    -- 模态框从第一帧就必须可见。父界面尚未显示时直接等待 OnShow。
+    if S.ConfirmFrame:IsVisible() then PlaySettingsPopup(S.ConfirmFrame, "settings-confirm-popup", 1) end
 end
 
 local function GetProductLogo(product, preferSmall)
@@ -2495,6 +2548,7 @@ function S:CreateMainFrame()
         1
     )
     backgroundArt:SetAlpha(SETTINGS_BACKGROUND_ALPHA)
+    if GUI2.AddCornerLayer then GUI2:AddCornerLayer(f, backgroundArt) end
     Elements.backgroundArt = backgroundArt
     S:RefreshSettingsBackground()
     
@@ -2831,17 +2885,32 @@ function S:ClearConfig(parent)
     if not parent then return end
     if self.Search and not self.Search.pending then self.Search:CancelLocation() end
     local children = {parent:GetChildren()}
+    -- Some pages park or reuse detached widgets. Only opt in containers
+    -- whose renderer owns their disposable contents, never the parent itself.
+    local discarded = parent.gui2ReleaseConfigChildren and {}
     for _, child in ipairs(children) do
         child:Hide()
-        child:SetParent(nil)
+        if not discarded then
+            child:SetParent(nil)
+        elseif not child.gui2RetainOnClear then
+            discarded[#discarded + 1] = child
+        end
     end
     -- Also clear Regions (FontStrings, Textures)
     local regions = {parent:GetRegions()}
     for _, region in ipairs(regions) do
         if region:IsObjectType("FontString") or region:IsObjectType("Texture") then
             region:Hide()
-            region:SetParent(nil)
+            if discarded then
+                discarded[#discarded + 1] = region
+            else
+                region:SetParent(nil)
+            end
         end
+    end
+    if discarded and #discarded > 0 then
+        GUI2:ReleaseWidgetTrees(discarded)
+        for _, object in ipairs(discarded) do object:SetParent(nil) end
     end
 end
 
@@ -3816,7 +3885,7 @@ local function RenderSpecToggle(parent, spec, x, y, width, height, selected, onC
     if label then
         label:SetWordWrap(false)
         if spec.classInfo and spec.classInfo.token then
-            label:SetTextColor(GetSpecClassColor(spec.classInfo.token))
+            button:SetTextColor(GetSpecClassColor(spec.classInfo.token))
         end
     end
 
@@ -5251,6 +5320,7 @@ function S:RefreshNav()
                 NAV_WIDTH - 20,
                 NAV_BUTTON_HEIGHT,
                 {
+                    shape = "theme",
                     crop = module.navIconCrop,
                     size = module.navIconSize,
                     columnWidth = iconColumnWidth,

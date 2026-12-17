@@ -405,9 +405,16 @@ function View:ApplyMonitorGlow(
             tracksRemaining and (runtime and runtime.frame:IsShown() == true or false),
             compiled and compiled.kind == "simulated-aura" and slot._yhudView == "icon" and slot:IsShown()
         )
-        if slot._yhudDesignProjection == true and self.designGlowPreviewAppearance
-            and (slot._yhudLogicalMonitorId or slot._yhudMonitorId) == self.designGlowPreviewMonitorId then
-            kind, appearance, rule = "custom-rule", self.designGlowPreviewAppearance, nil
+        -- ClearDesignSlot passes no monitor while the outgoing slot still has its ID.
+        if slot._yhudDesignProjection == true and monitor then
+            local id = slot._yhudLogicalMonitorId or slot._yhudMonitorId
+            if self.designGlowPreviewAppearance and id == self.designGlowPreviewMonitorId then
+                kind, appearance, rule = "custom-rule", self.designGlowPreviewAppearance, nil
+            elseif slot._yhudView == "bar" and I.MatchesBarCornerPreview(
+                id, slot._yhudGroupId, self.designBarCornerPreviewId, self.designBarCornerPreviewGroupId
+            ) then
+                kind, appearance, rule = nil, nil, nil
+            end
         end
     end
     if remainingDueAt or slot._yhudGlowDueAt then

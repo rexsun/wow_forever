@@ -9,7 +9,8 @@ local Tooltip, Value = YUI.ProfessionAssistantTooltip, YUI.ProfessionAssistantDi
 local L = YUI.Locale:Get("ProfessionAssistant")
 local PRODUCT = YUI:GetAddonProductId(ADDON_NAME, "suite") or "suite"
 local KEY, MODULE = "ProfessionAssistant", "component.professionassistant"
-local DEFAULTS = { themeStyle = "auto", bagnonEntry = true, showDisenchantValue = true }
+local DEFAULTS = { themeStyle = "auto", bagnonEntry = true, showDisenchantValue = true,
+    resultAnimation = true, resultSound = true }
 local function GetConfig()
     return Components:EnsureConfig("ProfessionAssistant_Config", DEFAULTS, PRODUCT)
 end
@@ -21,7 +22,7 @@ end
 local owner, cleanupOwner = {}, {}
 local active, batch, driver = false, false, false
 local state, items, byGUID, filtered, protectedItems = M.New(), {}, {}, {}, {}
-local view, pending, timeout, attempt
+local view, pending, timeout, attempt, newResult
 local previewItems, savedState
 local entries, bagHooks = {}, setmetatable({}, { __mode = "k" })
 local eventCount, refreshCount, listeners = 0, 0, 0
@@ -41,8 +42,10 @@ local function EndAttempt(consumed)
     CancelTimer(timeout); timeout = nil
     if attempt and attempt.succeeded and (consumed or not API.Exists(attempt.guid)) then
         local loot = attempt.loot
-        local lootValue = attempt.lootComplete and Value.GetLootTotal(loot) or nil
-        M.Complete(state, attempt.guid, loot, lootValue)
+        local lootValue, estimate
+        if attempt.lootComplete then lootValue, estimate = Value.GetLootTotal(loot, attempt.item) end
+        local completed, index = M.Complete(state, attempt.guid, loot, lootValue, estimate)
+        if batch and completed and state.slots[index].comparison then newResult = index end
     end
     attempt = nil
 end
@@ -50,6 +53,11 @@ Close = function()
     batch = false
     CancelTimer(pending); pending = nil
     EndAttempt()
+    newResult = nil
+    if view then
+        view.feedback:Stop()
+        if view.confirm then view.confirm:Hide() end
+    end
     if savedState then state = savedState end
     previewItems, savedState = nil, nil
     GameTooltip:Hide()
@@ -59,16 +67,21 @@ Close = function()
     end
 end
 
-local function BeforeCast(host, item)
+local function BeforeCast(host, entry)
     if API.InCombat() then return end
     host:SetAttribute("type1", nil)
     host:SetAttribute("target-bag", nil)
     host:SetAttribute("target-slot", nil)
+    local item = entry and entry.item
     if not active or not API.Known() or attempt or not item or item.preview or previewItems
-        or state.protected[item.guid] then return end
+        or M.IsProtected(state, item) then return end
     if GetNumLootItems() > 0 or UnitCastingInfo("player") or UnitChannelInfo("player") then return end
     local live = API.Read(item.bag, item.slot)
-    if not live or live.guid ~= item.guid then Schedule(); Message("changed"); return end
+    if not live or live.guid ~= item.guid or M.IsProtected(state, live) then Schedule(); Message("changed"); return end
+    if not M.Approved(live, entry.approved) then
+        Schedule()
+        return
+    end
     host:SetAttribute("spell1", API.spellID)
     host:SetAttribute("target-bag", live.bag)
     host:SetAttribute("target-slot", live.slot)
@@ -85,7 +98,14 @@ end
 
 Render = function()
     if view and batch and not API.InCombat() then
+        local index = newResult
+        newResult = nil
         View.Render(view, state, state.protectedOnly and protectedItems or filtered, attempt ~= nil, #protectedItems)
+        -- 只消费结算后的首次可见刷新。重绘、换皮肤和重新打开不重放。
+        local entry = index and state.slots[index]
+        if entry and entry.comparison then
+            view.feedback:Play(view.queue[index].materials[1], entry.comparison, GetConfig())
+        end
     end
 end
 local function Refilter(resetOffset)
@@ -94,17 +114,26 @@ local function Refilter(resetOffset)
     Render()
 end
 local function ToggleProtection(item)
-    if not batch or attempt or API.InCombat() or not byGUID[item.guid] then return end
-    M.SetProtected(state, item.guid, not state.protected[item.guid])
+    local live = byGUID[item.guid]
+    if not batch or attempt or API.InCombat() or not live then return end
+    M.SetProtected(state, live.guid, not M.IsProtected(state, live), live.defaultProtected)
     Refilter()
 end
+local function ConfirmItem(approved)
+    if not approved or not batch or attempt or API.InCombat() or state.protectedOnly then return end
+    local live = byGUID[approved.guid]
+    if not live or not M.Approved(live, approved) then Message("changed"); return end
+    if M.Add(state, live, approved) then Render() end
+end
 local function ToggleItem(item)
-    if attempt or API.InCombat() then return end
-    if state.protectedOnly or state.protected[item.guid] then return end
+    if not batch or attempt or API.InCombat() then return end
+    if state.protectedOnly or M.IsProtected(state, item) then return end
     local index = M.Contains(state, item.guid)
     if index then state.slots[index] = nil; Render(); return end
     local live = byGUID[item.guid]
-    if live and M.Add(state, live) then Render() end
+    if not live or M.Capacity(state) == 0 then return end
+    if not M.Approved(live) then View.Confirm(view, live, ConfirmItem); return end
+    if M.Add(state, live) then Render() end
 end
 local function EnsureView()
     if view then return end
@@ -131,17 +160,17 @@ local function EnsureView()
         end,
         clear = function()
             if attempt or API.InCombat() then return end
-            for i = 1, 9 do state.slots[i] = nil end
+            M.Clear(state)
             Render()
         end,
         addBatch = function()
             if attempt or API.InCombat() or state.protectedOnly then return end
-            for _, item in ipairs(filtered) do if M.Capacity(state) == 0 then break end; M.Add(state, item) end
+            M.Batch(state, filtered, true)
             Render()
         end,
         cast = function(host)
             local entry = batch and M.Next(state)
-            BeforeCast(host, entry and entry.item)
+            BeforeCast(host, entry)
         end,
     })
 end
@@ -197,8 +226,11 @@ Refresh = function()
     if previewItems then
         items, byGUID = previewItems, {}
         for _, item in ipairs(items) do byGUID[item.guid] = item end
-    else items, byGUID = API.Scan() end
-    M.Reconcile(state, byGUID)
+    else
+        items, byGUID = API.Scan()
+        Value.UpdateVendorHints(items, GetConfig().showDisenchantValue ~= false)
+    end
+    if M.Reconcile(state, byGUID) then Message("risk.changed") end
     AttachBags()
     Refilter()
 end
@@ -350,6 +382,7 @@ local function Toggle(enabled)
     Event:OffOwner(cleanupOwner)
     local events = { "ADDON_LOADED", "SPELLS_CHANGED", "SKILL_LINES_CHANGED", "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
         "BAG_UPDATE_DELAYED", "ITEM_LOCK_CHANGED", "GET_ITEM_INFO_RECEIVED", "LOOT_READY", "LOOT_OPENED", "LOOT_CLOSED",
+        "EQUIPMENT_SETS_CHANGED", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP",
         "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED" }
     for _, event in ipairs(events) do
         Event:On(event, OnEvent, owner, event:match("^UNIT_") and { unit = "player" } or nil)
@@ -397,6 +430,22 @@ function Feature:GetOptions()
             set = function(value)
                 GetConfig().showDisenchantValue = value == true
                 UpdateTooltip()
+                if batch and not previewItems then
+                    Value.UpdateVendorHints(items, value == true)
+                    Render()
+                end
+            end },
+        { type = "checkbox", text = L["result.animation"], tooltip = L["result.animationHint"],
+            get = function() return GetConfig().resultAnimation ~= false end,
+            set = function(value)
+                GetConfig().resultAnimation = value == true
+                if not value and view then view.feedback:StopAnimation() end
+            end },
+        { type = "checkbox", text = L["result.sound"], tooltip = L["result.soundHint"],
+            get = function() return GetConfig().resultSound ~= false end,
+            set = function(value)
+                GetConfig().resultSound = value == true
+                if not value and view then view.feedback:StopSound() end
             end },
     }
     if YUI.IsDev == true then
@@ -407,6 +456,7 @@ end
 function Feature:GetStats()
     return { active = active, listeners = listeners, timers = (pending and 1 or 0) + (timeout and 1 or 0),
         events = eventCount, refreshes = refreshCount, pending = pending ~= nil, casting = attempt ~= nil,
+        resultPlays = view and view.feedback.plays or 0, resultAnimating = view and view.feedback.handle ~= nil or false,
         queueCapacity = 9, inventoryPool = view and 25 or 0, idleTickers = 0, tooltip = Tooltip.GetStats() }
 end
 YUI.Module:Register({ id = MODULE, owner = owner, product = PRODUCT,

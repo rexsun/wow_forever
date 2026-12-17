@@ -16,7 +16,9 @@ end
 function Info.Create(self, parent)
     local frame = YBar:CreateBarItem(parent, { variant = "bare", width = 80, height = 20,
         clickable = true, hoverable = true, showIcon = false, text = false, value = false })
-    frame.iconSlot, frame.icon = YBar:CreateIconSlot(frame, { size = 16, icon = self.defaultIcon or 134400, padding = 0 })
+    frame.iconSlot, frame.icon = YBar:CreateIconSlot(frame, {
+        size = 16, icon = self.defaultIcon or 134400, padding = 0, shape = "theme",
+    })
     frame.iconSlot:SetPoint("LEFT", frame, "LEFT", 0, 0)
     frame.statusText, frame.text = YBar:CreateStatusText(frame, { variant = "single", value = "", width = 80,
         height = 20, justifyH = "LEFT", colorKey = "color.ybar.text" })
@@ -24,7 +26,7 @@ function Info.Create(self, parent)
     frame.text:SetPoint("LEFT", frame.iconSlot, "RIGHT", 4, 0)
     frame.text:SetWordWrap(false)
     if self.preserveValueColor then frame.text.ybarOwnsValueColor = true end
-    if not self.preserveTextColorOnHover then YBar:RegisterBarItemHoverText(frame, frame.text) end
+    YBar:RegisterBarItemHoverText(frame, frame.text)
     frame:RegisterForClicks("AnyUp")
     frame:SetScript("OnClick", function(f, button)
         if button=="LeftButton" and IsAltKeyDown and IsAltKeyDown() then
@@ -47,7 +49,7 @@ function Info.Create(self, parent)
     return frame
 end
 
-function Info.Display(self, text, icon, label, labelGap)
+function Info.Display(self, text, icon, label, labelGap, iconData)
     if not self.frame then return end
     local db = self.GetDisplayDB and self:GetDisplayDB() or Info.DB(self)
     local f, root = self.frame, self.instanceContext and self.instanceContext:GetRoot()
@@ -59,7 +61,7 @@ function Info.Display(self, text, icon, label, labelGap)
     local iconGap = tonumber(db.iconGap) or 4
     if label and not f.label then
         f.label = YBar:CreateThemedText(f, {text="", colorKey="color.ybar.text", wordWrap=false})
-        if not self.preserveTextColorOnHover then YBar:RegisterBarItemHoverText(f, f.label) end
+        YBar:RegisterBarItemHoverText(f, f.label)
         self.font, self.shadow, self.colorR = nil, nil, nil
     end
     labelGap = label and (labelGap or 4) or 0
@@ -96,10 +98,23 @@ function Info.Display(self, text, icon, label, labelGap)
         end
         self.shadow = shadow
     end
-    if self.chrome ~= (db.iconBackground ~= false) then
-        self.chrome = db.iconBackground ~= false
-        YBar:SetIconSlotChromeVisible(f.iconSlot, self.chrome)
+    -- 单独更新图标。文字、字号或倒计时变化不应重设图集、底座和遮罩。
+    local slot, source = f.iconSlot, icon or self.defaultIcon or 134400
+    local custom = iconData and iconData.custom == true
+    local setId = custom and (iconData.setId or iconData.texture or iconData.atlas) or false
+    local chrome = not custom and db.iconBackground ~= false
+    if slot.ybarIconSource ~= source or slot.ybarIconSet ~= setId then
+        if custom then
+            YBar:SetIconSlotIcon(slot, iconData, source)
+        else
+            local atlas = type(source) == "string" and source:match("^atlas:(.+)$")
+            YBar:SetIconSlotTexture(slot, source, atlas, nil, chrome)
+        end
+        slot.ybarIconSource, slot.ybarIconSet = source, setId
+    elseif self.chrome ~= chrome then
+        YBar:SetIconSlotChromeVisible(slot, chrome)
     end
+    self.chrome = chrome
     text = tostring(text or "")
     local showIcon, showText = db.display ~= "text", db.display ~= "icon"
     local maxWidth = tonumber(db.maxWidth) or 180
@@ -120,13 +135,9 @@ function Info.Display(self, text, icon, label, labelGap)
     f.iconSlot:SetShown(showIcon)
     f.text:SetShown(showText)
     if f.label then f.label:SetShown(showText and label ~= nil) end
-    local iconSource = icon or self.defaultIcon or 134400
-    local atlas = type(iconSource) == "string" and iconSource:match("^atlas:(.+)$")
-    YBar:SetIconSlotTexture(f.iconSlot, iconSource, atlas)
-    YBar:SetIconSlotChromeVisible(f.iconSlot, self.chrome)
     f.text:ClearAllPoints()
     f.text:SetWidth(0)
-    f.text:SetText(text)
+    YBar:SetBarItemText(f.text, text)
     local prefixWidth = 0
     local textOffset = showIcon and iconSize + iconGap or 0
     if label and showText then
@@ -146,7 +157,7 @@ function Info.Display(self, text, icon, label, labelGap)
     f.text:SetPoint("LEFT", f, "LEFT", textOffset + prefixWidth, 0)
     if showText and self.FitBarText then
         local fitted = self:FitBarText(text, f.text, maxWidth - prefixWidth)
-        if fitted ~= text then f.text:SetText(fitted) end
+        if fitted ~= text then YBar:SetBarItemText(f.text, fitted) end
     end
     local measured=0
     if showText then

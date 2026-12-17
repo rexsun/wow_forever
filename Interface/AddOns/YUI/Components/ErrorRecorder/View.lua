@@ -276,6 +276,7 @@ function E:EnsureView()
     for i = 1, POOL_SIZE do
         local row = GUI:CreateButtonFrame(self.list.child, { width = 240, height = ROW_HEIGHT - 2, template = "BackdropTemplate" })
         GUI:ApplyBackdrop(row, "color.surface.panel")
+        if GUI.InitStaticCorners then GUI:InitStaticCorners(row, {}, "control") end
         row.addon = GUI:CreateText(row, "", "font.size.md", "color.text.heading")
         row.addon:SetPoint("TOPLEFT", 8, -7); row.addon:SetWidth(188); row.addon:SetWordWrap(false); row.addon:SetJustifyH("LEFT")
         row.count = GUI:CreateText(row, "", "font.size.sm", "color.text.secondary")

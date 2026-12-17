@@ -15,6 +15,7 @@ local function firstLine(tt)
 end
 
 local function addNote(tt, name)
+    if ns.db and ns.db.ui and ns.db.ui.spellTip == false then return end
     if tt.__gifDone then return end
     if ns.Secret(name) then return end
     name = name or firstLine(tt)

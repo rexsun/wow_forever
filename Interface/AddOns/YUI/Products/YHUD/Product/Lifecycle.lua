@@ -439,6 +439,7 @@ end
 function YHUD:Initialize()
     local db = self:EnsureDB()
     self:LoadConsolePreferences()
+    if self.RaidContext then self:GuardRaidCall(self.RaidContext.RegisterProvider, self.RaidContext) end
     if self.BlizzardSettings and self.BlizzardSettings.Initialize then
         self.BlizzardSettings:Initialize(db and db.enabled == true)
     end
@@ -515,6 +516,9 @@ function YHUD:Refresh(reason, preparedCanonical, preparedSpecKey, stageStats)
         self.Sources:ApplyConfig(profile)
         self.Sources:Refresh(reason or "yhud-refresh", true)
         RecordStageElapsed(stageStats, "sourcesMS", startedAt)
+    end
+    if self.RaidContext and self.RaidContext.active then
+        self:GuardRaidCall(self.RaidContext.RefreshSettings, self.RaidContext)
     end
     return true
 end
@@ -953,6 +957,7 @@ function YHUD:ActivateLifecycleRuntime(specKey, resourceOnly)
         return nil, refreshCode
     end
     self.runtimeMode = resourceOnly and "resource-only" or "full"
+    if self.RaidContext then self:GuardRaidCall(self.RaidContext.Enable, self.RaidContext) end
     self.startupState = "active"
     self.startupRecoveryPending = false
     self.startupPendingReason = nil
@@ -1092,6 +1097,8 @@ function YHUD:OnLifecycleDisable(keepConflict)
     if self.DesignerUI and self.DesignerUI.active then
         self.DesignerUI:ForceClose("designer-product-disabled")
     end
+    if self.RaidPanel and self.GuardRaidCall then self:GuardRaidCall(self.RaidPanel.Close, self.RaidPanel) end
+    if self.RaidContext then self:GuardRaidCall(self.RaidContext.Stop, self.RaidContext) end
     if self.Skyriding then self.Skyriding:Disable() end
     if self.NativeBridge then self.NativeBridge:Disable() end
     if self.CDMCatalog and self.CDMCatalog.UnregisterCallbacks then
@@ -1173,6 +1180,11 @@ end
 local function RegisterCommands()
     if not (YUI.Commands and YUI.Commands.Register) then return end
     local function HandleCommand(message)
+        local feedback = YHUD.RaidFeedback
+        if feedback and type(message) == "string" and message:lower():match("^%s*feedback%s*$") then
+            pcall(feedback.OpenHistory, feedback)
+            return
+        end
         if YHUD.KeybindResolver
             and YHUD.KeybindResolver:HandleCommand(message) then
             return

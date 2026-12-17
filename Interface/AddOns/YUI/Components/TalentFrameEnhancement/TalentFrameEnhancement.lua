@@ -162,7 +162,10 @@ end
 
 local function CreateText(parent, text, sizeKey, colorKey, justifyH)
     if GUI2 and type(GUI2.CreateText) == "function" then
-        return GUI2:CreateText(parent, text, sizeKey, colorKey, justifyH)
+        -- 此入口只创建天赋、专精和雕文面板自行染色的文字。
+        local label = GUI2:CreateText(parent, text, sizeKey, colorKey, justifyH)
+        label.gui2ColorKey = nil
+        return label
     end
 
     local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -1666,6 +1669,7 @@ local function StyleActionButton(button, palette)
         local fill = button:CreateTexture(nil, "BACKGROUND")
         fill:SetPoint("TOPLEFT", 1, -1)
         fill:SetPoint("BOTTOMRIGHT", -1, 1)
+        if GUI2 and GUI2.AddCornerLayer then GUI2:AddCornerLayer(button, fill) end
         button.yuiActionButtonFill = fill
     end
 

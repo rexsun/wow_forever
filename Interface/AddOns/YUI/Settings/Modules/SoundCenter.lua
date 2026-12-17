@@ -46,9 +46,27 @@ function Center:ReviewTransfer(prepared, accept, cancel, owner, profileName)
             YUI.YHUD.Sharing:AppendGraphicalPreviewLines(lines,snapshot)
         elseif entry.id=='core.sound' then
             local counts=snapshot.counts
+            local raid=snapshot.raidCounts
             lines[#lines+1]=snapshot.mode=='replace'
-                and string.format(labels['sound.share.replace_effect'],counts.removed or 0) or labels['sound.share.incremental_effect']
-            lines[#lines+1]=string.format(labels['sound.share.counts'],counts.added or 0,counts.updated or 0,counts.preserved or 0,counts.unchanged or 0)
+                and string.format(labels['sound.share.replace_effect'],(counts.removed or 0)+(raid and #raid.reset or 0))
+                or labels['sound.share.incremental_effect']
+            local general=string.format(labels['sound.share.counts'],counts.added or 0,counts.updated or 0,counts.preserved or 0,counts.unchanged or 0)
+            if raid then
+                local hud=YUI.YHUD
+                local regularTitle=hud and hud.T and hud:T('raid.panel.general',labels['sound.center.general']) or labels['sound.center.general']
+                local raidTitle=hud and hud.T and hud:T('raid.panel.category',labels['chatbar.channel.raid']) or labels['chatbar.channel.raid']
+                lines[#lines+1]=regularTitle..' · '..general
+                lines[#lines+1]=raidTitle..' · '..string.format(labels['sound.share.counts'],raid.added,raid.updated,raid.preserved,raid.unchanged)
+                if #raid.reset>0 then
+                    local names={}
+                    local catalog=YUI.Sound.RaidRules and YUI.Sound.RaidRules.provider
+                    for i,uid in ipairs(raid.reset) do
+                        local item=catalog and catalog:Get(uid)
+                        names[i]=item and item.name or uid
+                    end
+                    lines[#lines+1]=raidTitle..' · '..labels['info_output.settings.reset']..' ('..#names..') · '..table.concat(names,', ')
+                end
+            else lines[#lines+1]=general end
             lines[#lines+1]=labels[(snapshot.scope.kind=='profile' or snapshot.scope.includeGeneral) and 'sound.share.has_general' or 'sound.share.no_general']
         else
             local label=owner and owner.moduleLabels and owner.moduleLabels[entry.id] or entry.id
@@ -315,6 +333,8 @@ function Center:CloseDesignerWindow()
 end
 
 function Center:HandleDesignerEscape()
+    local raid = YUI.YHUD and YUI.YHUD.RaidPanel
+    if raid and raid.HandleEscape and raid:HandleEscape() then return true end
     local host=self.designerWindow
     if not host or not host:IsShown() then return false end
     local specOwner=Settings.Elements.specMultiSelectOwner
@@ -569,6 +589,7 @@ function Center:ShowSoundExport()
     frame:RefreshCount();frame:Show()
     local scrim=GUI:ShowModalScrim(frame)
     if scrim then scrim:SetParent(parent);scrim:ClearAllPoints();scrim:SetAllPoints(parent) end
+    if Settings.SyncModalShadeCorners then Settings:SyncModalShadeCorners(scrim, parent) end
 end
 
 function Center:CreatePreferences(view)
@@ -623,7 +644,7 @@ function Center:CreatePreferences(view)
         if not preview then
             preview=GUI:CreatePanel(UIParent,{width=32,height=32,surface='color.surface.popup',border='color.border.accent'})
             preview:EnableMouse(false);preview:SetFrameStrata('TOOLTIP');preview:SetFrameLevel(100)
-            preview.icon=GUI:CreateIcon(preview,{width=30,height=30})
+            preview.icon=GUI:CreateIcon(preview,{shape="theme",width=30,height=30})
             preview.icon:SetPoint('CENTER');self.dragPreview=preview
         end
         preview.icon:SetTexture(card.icon.icon:GetTexture())
@@ -1077,6 +1098,34 @@ function Center:OpenLegacyRecovery()
     panel:Refresh(); panel:Show()
     local scrim = GUI:ShowModalScrim(panel)
     if scrim then scrim:SetParent(parent); scrim:ClearAllPoints(); scrim:SetAllPoints(parent) end
+    if Settings.SyncModalShadeCorners then Settings:SyncModalShadeCorners(scrim, parent) end
+end
+
+function Center:EnsureRaidTabs(view)
+    if view.raidTabs then return end
+    local hud = YUI.IsForever and YUI.YHUD
+    local panel = hud and hud.RaidPanel
+    if not (panel and panel.Open and hud.RaidCatalog and YUI.Sound and YUI.Sound.RaidRules
+        and Form.CreateUnderlineTabs) then return end
+    view.raidTabs = Form:CreateUnderlineTabs(view.main, {
+        width=244, height=28, gap=6, equalWidth=true, value='general',
+        items={{value='general',text=hud:T('raid.panel.general')},
+            {value='raid',text=hud:T('raid.panel.category')}},
+        set=function(value)
+            if value~='raid' then return end
+            if not panel:Open('sound',nil,nil,view.main) then view.raidTabs:SetValue('general',true); return end
+            if view.searchInput then view.searchInput:ClearFocus() end
+            if YUI.Sound.StopPreview then YUI.Sound:StopPreview() end
+            self.raidOwner = view
+            if self.raidFrame~=panel.frame then
+                self.raidFrame = panel.frame
+                panel.frame:HookScript('OnHide', function()
+                    local owner = self.raidOwner
+                    if owner then owner.raidTabs:SetValue('general',true); self.raidOwner=nil end
+                end)
+            end
+        end,
+    })
 end
 
 function Center:Create(parent,width,height)
@@ -1257,7 +1306,7 @@ function Center:Create(parent,width,height)
         end)
         local function HideRowTooltip(owner) if GameTooltip and GameTooltip:IsOwned(owner) then GameTooltip:Hide() end end
         row:SetScript('OnLeave',HideRowTooltip); row:SetScript('OnHide',HideRowTooltip)
-        row.icon=GUI:CreateIcon(row,{width=32,height=32,texture=134400}); row.icon:SetPoint('TOPLEFT',8,-8)
+        row.icon=GUI:CreateIcon(row,{shape="theme",width=32,height=32,texture=134400}); row.icon:SetPoint('TOPLEFT',8,-8)
         row.name=Text(row,'','font.size.md'); row.name:SetPoint('TOPLEFT',row.icon,'TOPRIGHT',8,0); row.name:SetWordWrap(false)
         row.kind=Text(row,'','font.size.md','color.text.secondary'); row.kind:SetPoint('BOTTOMLEFT',row.icon,'BOTTOMRIGHT',8,0)
         row.when=Text(row,'','font.size.md'); row.when:SetWordWrap(false)
@@ -1287,7 +1336,7 @@ function Center:Create(parent,width,height)
         row.noticeLink:HookScript('OnLeave',function() if row.noticeLink.underline then row.noticeLink.underline:Hide() end; HideRowTooltip(row) end)
 
         row.specIcons={}
-        for i=1,4 do row.specIcons[i]=GUI:CreateIcon(row,{width=16,height=16,texture=134400}) end
+        for i=1,4 do row.specIcons[i]=GUI:CreateIcon(row,{shape="theme",width=16,height=16,texture=134400}) end
         row.delete=IconButton(row,'delete','trash-2',function()
             local store=YUI.Sound.RuleStore; local before=store:BeginEdit()
             local ok,code=YUI.Sound.EditorModel:Change(row.index,'delete')
@@ -1389,12 +1438,15 @@ function Center:Create(parent,width,height)
         end)
         spec:RefreshOptions(); spec:SetValue(self.designSpec,true)
         self.filteredRows=rows
+        Center:EnsureRaidTabs(self)
         local w=self:GetWidth()-18
         local roomyFilters=w>=720
         local compactHeader=self.designerHost and w>=900
         local tightHeader=not self.designerHost and w>=640 and not legacy:IsShown()
         local stackedActions=YUI.Sound.Presets and w<610
         self.headerY=self.designerHost and (compactHeader and 142 or 176) or (tightHeader and 86 or 130)
+        local tabHeight=self.raidTabs and 34 or 0
+        self.headerY=self.headerY+tabHeight
         if stackedActions then self.headerY=self.headerY+44 end
         self.listTop=self.headerY+22
         self.rowHeight=w>600 and 64 or 100
@@ -1407,6 +1459,10 @@ function Center:Create(parent,width,height)
         local maxScroll=math.max(0,list:GetHeight()-mainScroll:GetHeight())
         mainScroll:SetVerticalScroll(math.min(mainScroll:GetVerticalScroll() or 0,maxScroll))
         local filterY=self.designerHost and (compactHeader and 98 or 132) or (tightHeader and 40 or 84)
+        if self.raidTabs then
+            self.raidTabs:ClearAllPoints(); self.raidTabs:SetPoint('TOPLEFT',0,-filterY)
+            filterY=filterY+tabHeight
+        end
         pack:ClearAllPoints();pack:SetPoint('TOPRIGHT',compactHeader and (YUI.Sound.Presets and -240 or -120) or 0,compactHeader and -filterY or (self.designerHost and -90 or -42))
         packSummary:SetWidth(compactHeader and 140 or math.max(90,w-50))
         if tightHeader then
@@ -1592,6 +1648,7 @@ function Center:Create(parent,width,height)
         view:Refresh()
     end)
     view:SetScript('OnHide',function()
+        if Center.raidOwner==view then Center.raidFrame:Hide() end
         if view.preferences then view.preferences:ClearPreviewFloats() end
         Center:CloseSpecDropdown(spec)
         YUI.Event:OffOwner(view); if YUI.Monitor then YUI.Monitor:CancelTasks(view) end; YUI.Sound:StopPreview(); search:ClearFocus()

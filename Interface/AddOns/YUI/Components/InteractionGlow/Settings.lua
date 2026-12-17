@@ -95,6 +95,7 @@ local function CreatePage(container)
     end
     scene:SetPoint("TOPLEFT", stage, "TOPLEFT", STAGE_BORDER, -STAGE_BORDER)
     scene:SetPoint("BOTTOMRIGHT", stage, "BOTTOMRIGHT", -STAGE_BORDER, STAGE_BORDER)
+    if GUI.AddCornerLayer then GUI:AddCornerLayer(stage, scene) end
     local previewStyle = GUI:CreateText(preview, "", "font.size.sm", "color.text.accent")
     previewStyle:SetPoint("BOTTOMLEFT", preview, "BOTTOMLEFT", 10, 8)
     local previewColor = GUI:CreateText(preview, "", "font.size.sm", "color.text.secondary")

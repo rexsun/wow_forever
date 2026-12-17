@@ -20,9 +20,14 @@ local L = function(a, b) return ns.L(a, b) end
 local DL = {}
 R.DL = DL
 DL.MAX, DL.WIN, DL.CAP, DL.SESSION = 25, 10, 40, 10
-local members, cur, fr, CLEU = {}, nil, nil, nil
+local members, cur, lastCur, fr, CLEU = {}, nil, nil, nil, nil
+local seenRecap, pendingDM, dmFights, dmRetry = {}, {}, {}, nil
 DL.members = members
 DL.fights = {}
+
+local function sec(v) return v ~= nil and ns.Secret and ns.Secret(v) end
+local function num(v) if sec(v) or type(v) ~= "number" then return nil end return v end
+local function str(v) if sec(v) or type(v) ~= "string" or v == "" then return nil end return v end
 
 function DL.DB() local d = ns.db.raidDeath; if type(d) ~= "table" then d = {}; ns.db.raidDeath = d end; return d end
 function DL.On() return DL.DB().on ~= false end
@@ -51,13 +56,14 @@ DL.Wrath = wrath
 
 -- 团队成员表（GUID → 成员）：进团本 / GROUP_ROSTER_UPDATE 重建；同一个 GUID 沿用原来那张表（缓冲不丢）
 local function add(new, u)
-    local g = UnitGUID and UnitGUID(u)
+    local ok, g = pcall(UnitGUID or error, u)
+    g = ok and str(g) or nil
     if not g or new[g] then return end
     local m = members[g] or { b = {}, h = 0, k = 0 }
     m.u = u
     m.n = uname(u) or m.n or "?"
-    local _, c = UnitClass(u)
-    m.c = c or m.c
+    local ok2, _, c = pcall(UnitClass or error, u)
+    m.c = (ok2 and str(c)) or m.c
     new[g] = m
 end
 function DL.Roster()
@@ -74,10 +80,12 @@ end
 
 local function hp(u)
     if not (u and UnitHealthMax and UnitHealth) then return nil end
-    local mx = UnitHealthMax(u)
-    if type(mx) ~= "number" or mx <= 0 then return nil end
-    local h = UnitHealth(u)
-    if type(h) ~= "number" then return nil end
+    local ok1, mx = pcall(UnitHealthMax, u)
+    mx = ok1 and num(mx) or nil
+    if not mx or mx <= 0 then return nil end
+    local ok2, h = pcall(UnitHealth, u)
+    h = ok2 and num(h) or nil
+    if not h then return nil end
     return math.floor(h * 100 / mx + 0.5)
 end
 -- 写一条：槽位表复用（满 25 条转回第 1 格覆盖最旧的）
@@ -150,6 +158,19 @@ function DL.Save()
     DL.DB().fights = out
 end
 
+local function attachDeath(f, d)
+    if #f.d >= DL.CAP then f.more = (f.more or 0) + 1; return nil end
+    table.insert(f.d, 1, d)
+    if f.d[1] == d and #f.d == 1 then
+        local seen
+        for _, x in ipairs(DL.fights) do if x == f then seen = true end end
+        if not seen then table.insert(DL.fights, 1, f) end
+    end
+    DL.Save()
+    if DL.UI and DL.UI.OnNew then pcall(DL.UI.OnNew, f, d) end
+    return d
+end
+
 -- 死了：缓冲快照成一条死亡记录（f = 记进哪一场；模拟时传进来）
 function DL.Snap(m, T, f)
     local ev, kb, dm, hl, wr = {}, nil, 0, 0, m.wrOn and true or (m.wrOff and T - m.wrOff <= 1.5) or false
@@ -167,16 +188,199 @@ function DL.Snap(m, T, f)
     local d = { at = API.now(), ft = math.max(0, math.floor(T - (f.t0 or T) + 0.5)), n = m.n, c = m.c, dm = dm, hl = hl, wr = wr or nil, ev = ev }
     if kb then d.kb = { kb[3], kb[4], kb[5], kb[6] } end
     m.h, m.k, m.wrOn, m.wrOff = 0, 0, nil, nil
-    if #f.d >= DL.CAP then f.more = (f.more or 0) + 1; return nil end
-    table.insert(f.d, 1, d)
-    if f.d[1] == d and #f.d == 1 then
-        local seen
-        for _, x in ipairs(DL.fights) do if x == f then seen = true end end
-        if not seen then table.insert(DL.fights, 1, f) end
+    return attachDeath(f, d)
+end
+
+-- 12-17 GI-484：《无限》（16001 / 12.0 引擎）COMBAT_LOG_EVENT_UNFILTERED 对插件受限，正常打永远收不到 CLEU。
+--   改用暴雪官方 12.0 接口 C_DamageMeter（Enum.DamageMeterType.Deaths）+ C_DeathRecap.GetRecapEvents(deathRecapID)：
+--   · deathRecapID 战斗中也非机密、每条死亡唯一 → 按 rid 去重，同一人战复/复生再死也能两条都记；
+--   · 战斗中若回放事件/名字/时间返回机密值 → 暂存 pendingDM，脱战（ENCOUNTER_END / PLAYER_REGEN_ENABLED + 延迟补拉）或打开页面时解出明文写入。
+local function inCombat() return InCombatLockdown and InCombatLockdown() and true or false end
+local function cleuAllowed()
+    if not CLEU then return false end
+    if C_EventUtils and C_EventUtils.IsEventRestricted then
+        local ok, r = pcall(C_EventUtils.IsEventRestricted, "COMBAT_LOG_EVENT_UNFILTERED")
+        if ok and r then return false end
     end
-    DL.Save()
-    if DL.UI and DL.UI.OnNew then pcall(DL.UI.OnNew, f, d) end
-    return d
+    return true
+end
+local function dmReady()
+    return C_DamageMeter and Enum and Enum.DamageMeterType and Enum.DamageMeterType.Deaths
+        and (C_DamageMeter.GetCombatSessionFromType or C_DamageMeter.GetCombatSessionFromID) and true or false
+end
+local function recapToDeath(rid, info, force)
+    local raw, secretHit
+    if C_DeathRecap and C_DeathRecap.GetRecapEvents then
+        local ok, r = pcall(C_DeathRecap.GetRecapEvents, rid)
+        if ok and type(r) == "table" and #r > 0 then raw = r end
+    end
+    if not raw then
+        if not force then return nil, "empty" end
+    else
+        for i = 1, #raw do
+            local e = raw[i]
+            if type(e) == "table" and (sec(e.event) or sec(e.amount) or sec(e.spellName) or sec(e.timestamp)) then
+                secretHit = true; break
+            end
+        end
+        if secretHit and not force then return nil, "secret" end
+    end
+    local maxHP
+    if C_DeathRecap and C_DeathRecap.GetRecapMaxHealth then
+        local ok, mh = pcall(C_DeathRecap.GetRecapMaxHealth, rid)
+        maxHP = ok and num(mh) or nil
+        if maxHP and maxHP <= 0 then maxHP = nil end
+    end
+    local ev, kb, dm, hl, wr = {}, nil, 0, 0, false
+    if raw then
+        local deathT
+        for i = 1, #raw do
+            local et = type(raw[i]) == "table" and num(raw[i].timestamp)
+            if et and (not deathT or et > deathT) then deathT = et end
+        end
+        for i = #raw, 1, -1 do
+            local e = raw[i]
+            if type(e) == "table" then
+                local et = num(e.timestamp)
+                if not (et and deathT and et < deathT - DL.WIN) then
+                    local evType = str(e.event) or ""
+                    local isHeal = HEAL[evType] and true or false
+                    local dt = (et and deathT) and (math.floor((et - deathT) * 10 + 0.5) / 10) or 0
+                    if dt > 0 then dt = 0 end
+                    local sN = str(e.sourceName)
+                    local spId = num(e.spellId)
+                    local spName = str(e.spellName)
+                    if not spName then
+                        if evType == "SWING_DAMAGE" then spName = MELEE
+                        elseif evType == "ENVIRONMENTAL_DAMAGE" then
+                            local ex = ENV[str(e.environmentalType) or ""]
+                            spName = ex and L(ex[1], ex[2]) or L("环境", "Environment")
+                            sN = sN or spName
+                        elseif spId and ns.SpellNameRaw then
+                            spName = str(ns.SpellNameRaw(spId))
+                        end
+                    end
+                    spName = spName or (isHeal and L("治疗", "Heal") or L("未知", "Unknown"))
+                    local amt = num(e.amount) or 0
+                    local okVal = isHeal and over(num(e.overhealing)) or over(num(e.overkill))
+                    local crit = (not sec(e.critical) and e.critical) and true or nil
+                    local sch = num(e.school)
+                    local chp = num(e.currentHP)
+                    local hpPct = (chp and maxHP) and math.min(100, math.max(0, math.floor(chp * 100 / maxHP + 0.5))) or nil
+                    local row = { dt, isHeal and 2 or 1, sN, spName, amt, okVal, crit, sch, hpPct }
+                    ev[#ev + 1] = row
+                    if isHeal then
+                        hl = hl + math.max(0, amt - (okVal or 0))
+                    else
+                        dm = dm + amt
+                        kb = row
+                        if wrath(spName, spId) then wr = true end
+                    end
+                end
+            end
+        end
+    end
+    local f = info.f or cur or lastCur
+    if not f then f = newFight(false); cur = f end
+    local T = now()
+    local ft = info.dt or math.max(0, math.floor((info.seenAt or T) - (f.t0 or T) + 0.5))
+    local d = { at = info.at or API.now(), ft = math.max(0, math.floor(ft + 0.5)), n = info.n or "?", c = info.c, dm = dm, hl = hl, wr = wr or nil, ev = ev }
+    if kb then d.kb = { kb[3], kb[4], kb[5], kb[6] } end
+    seenRecap[rid] = true
+    pendingDM[rid] = nil
+    return attachDeath(f, d)
+end
+local function ingestDM(session, f, sid)
+    if type(session) ~= "table" or type(session.combatSources) ~= "table" then return end
+    local combat = inCombat()
+    for _, src in ipairs(session.combatSources) do
+        if type(src) == "table" then
+            local rid = num(src.deathRecapID)
+            if rid and rid > 0 and not seenRecap[rid] then
+                local g = str(src.sourceGUID)
+                local m = g and members[g]
+                local isFeign = m and feign(m)
+                if not isFeign then
+                    local nm = str(src.name)
+                    nm = (nm and R.Short(nm)) or (m and m.n)
+                    local cls = str(src.classFilename) or (m and m.c)
+                    local dt = num(src.deathTimeSeconds)
+                    local info = pendingDM[rid] or { f = f, sid = sid, seenAt = now(), at = API.now(), tries = 0 }
+                    if nm then info.n = nm end
+                    if cls then info.c = cls end
+                    if dt then info.dt = dt end
+                    if f and not info.f then info.f = f end
+                    pendingDM[rid] = info
+                    if info.n and not combat then
+                        recapToDeath(rid, info, false)
+                    end
+                end
+            end
+        end
+    end
+end
+function DL.PullDM(reason)
+    if not (DL.active and dmReady()) then return end
+    local dt = Enum.DamageMeterType.Deaths
+    local combat = inCombat()
+    -- 1. 当前战斗会话
+    if C_DamageMeter.GetCombatSessionFromType and Enum.DamageMeterSessionType and Enum.DamageMeterSessionType.Current ~= nil then
+        local ok, s = pcall(C_DamageMeter.GetCombatSessionFromType, Enum.DamageMeterSessionType.Current, dt)
+        if ok and s then ingestDM(s, cur or lastCur, nil) end
+    end
+    -- 2. 脱战后扫历史会话（补齐战斗中漏掉或重载前未解的死亡）
+    if not combat and C_DamageMeter.GetAvailableCombatSessions and C_DamageMeter.GetCombatSessionFromID then
+        local ok, list = pcall(C_DamageMeter.GetAvailableCombatSessions)
+        if ok and type(list) == "table" then
+            local n = #list
+            for i = math.max(1, n - DL.SESSION + 1), n do
+                local meta = list[i]
+                local sid = type(meta) == "table" and num(meta.sessionID)
+                if sid then
+                    local ok2, s = pcall(C_DamageMeter.GetCombatSessionFromID, sid, dt)
+                    if ok2 and type(s) == "table" and type(s.combatSources) == "table" and #s.combatSources > 0 then
+                        local f = dmFights[sid]
+                        if not f then
+                            local nm = str(meta.name)
+                            if lastCur and lastCur.boss and (not nm or nm == lastCur.b) and not lastCur._sid then
+                                f = lastCur; f._sid = sid
+                            else
+                                f = newFight(nm ~= nil, nm or L("团本战斗", "Raid fight"))
+                                f._sid = sid
+                            end
+                            dmFights[sid] = f
+                        end
+                        ingestDM(s, f, sid)
+                    end
+                end
+            end
+        end
+    end
+    -- 3. 脱战后解出所有待决 pendingDM（最多重试 4 次，超过后即使回放拿不到也照样记下死亡行）
+    if not combat then
+        local rem = {}
+        for rid, info in pairs(pendingDM) do rem[#rem + 1] = { rid, info } end
+        for _, pair in ipairs(rem) do
+            local rid, info = pair[1], pair[2]
+            if not seenRecap[rid] then
+                info.tries = (info.tries or 0) + 1
+                if info.n or info.tries >= 4 then
+                    recapToDeath(rid, info, info.tries >= 4)
+                end
+            end
+        end
+    end
+end
+local function scheduleDM()
+    if dmRetry or not (C_Timer and C_Timer.After) then return end
+    dmRetry = true
+    C_Timer.After(0.8, function()
+        dmRetry = nil
+        if DL.active then pcall(DL.PullDM, "delay1") end
+        if next(pendingDM) and C_Timer and C_Timer.After then
+            C_Timer.After(2.0, function() if DL.active then pcall(DL.PullDM, "delay2") end end)
+        end
+    end)
 end
 
 local function died(g)
@@ -238,8 +442,8 @@ function DL.Unsub(fn)
 end
 function DL.SubCount() return nsub end
 
--- 进出团本 / 开关改了：团本里才注册 CLEU 和分场事件
-local EVS = { "COMBAT_LOG_EVENT_UNFILTERED", "GROUP_ROSTER_UPDATE", "ENCOUNTER_START", "ENCOUNTER_END", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED" }
+-- 进出团本 / 开关改了：团本里才注册战斗统计 / 分场事件（CLEU 仅在未受限客户端注册）
+local EVS = { "GROUP_ROSTER_UPDATE", "ENCOUNTER_START", "ENCOUNTER_END", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "DAMAGE_METER_COMBAT_SESSION_UPDATED" }
 function DL.Zone()
     if not fr then return end
     local on = DL.On() and DL.InRaid() and true or false
@@ -247,7 +451,8 @@ function DL.Zone()
     DL.active = on
     local f = on and fr.RegisterEvent or fr.UnregisterEvent
     for _, e in ipairs(EVS) do pcall(f, fr, e) end
-    if on then DL.Roster() else members = {}; DL.members = members; cur = nil end
+    if not on or cleuAllowed() then pcall(f, fr, "COMBAT_LOG_EVENT_UNFILTERED") end
+    if on then DL.Roster(); pcall(DL.PullDM, "zone") else members = {}; DL.members = members; cur = nil; lastCur = nil end
     DL.subOnly = nil
     DL.SyncSub()
 end
@@ -260,15 +465,21 @@ local function onEvent(_, e, a, b, _, _, x)
     end
     if e == "PLAYER_ENTERING_WORLD" or e == "ZONE_CHANGED_NEW_AREA" then DL.Zone() return end
     if not DL.active then return end
-    if e == "GROUP_ROSTER_UPDATE" then DL.Roster()
-    elseif e == "ENCOUNTER_START" then cur = newFight(true, type(b) == "string" and b ~= "" and b or L("首领", "Boss"), a)
+    if e == "DAMAGE_METER_COMBAT_SESSION_UPDATED" then pcall(DL.PullDM, "dm")
+    elseif e == "GROUP_ROSTER_UPDATE" then DL.Roster()
+    elseif e == "ENCOUNTER_START" then
+        cur = newFight(true, type(b) == "string" and b ~= "" and b or L("首领", "Boss"), a)
+        lastCur = cur
     elseif e == "ENCOUNTER_END" then
         if cur and cur.boss then cur.ok = x == 1 or x == true; DL.Save() end
+        lastCur = cur or lastCur
         cur = nil
-    elseif e == "PLAYER_REGEN_DISABLED" then if not cur then cur = newFight(false) end
+        pcall(DL.PullDM, "enc_end"); scheduleDM()
+    elseif e == "PLAYER_REGEN_DISABLED" then if not cur then cur = newFight(false); lastCur = cur end
     elseif e == "PLAYER_REGEN_ENABLED" then
         local dead = UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")
-        if cur and not cur.boss and not dead then cur = nil end
+        if cur and not cur.boss and not dead then lastCur = cur; cur = nil end
+        pcall(DL.PullDM, "regen"); scheduleDM()
     end
 end
 function DL.Cur() return cur end
@@ -276,6 +487,7 @@ function DL.Cur() return cur end
 function DL.Clear()
     DL.fights = {}
     DL.DB().fights = {}
+    pendingDM = {}; dmFights = {}; lastCur = nil
     if DL.UI and DL.UI.OnNew then pcall(DL.UI.OnNew) end
 end
 
@@ -313,7 +525,7 @@ function DL.Init()
     if type(d.fights) == "table" then for _, f in ipairs(d.fights) do if type(f) == "table" and type(f.d) == "table" then DL.fights[#DL.fights + 1] = f end end end
     DL.Save()
     CLEU = CombatLogGetCurrentEventInfo
-    if not CLEU then return end
+    if not CLEU and not dmReady() then return end
     fr = CreateFrame("Frame")
     DL.frame = fr
     API.regEvents(fr, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA" })

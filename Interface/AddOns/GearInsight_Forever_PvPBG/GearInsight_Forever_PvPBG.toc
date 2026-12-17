@@ -1,0 +1,21 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Battleground helper
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 战场助手
+## Notes: GearInsight Forever battleground helper: enemy frames (class color, health when seen, target / focus, dead; click to target), flag carriers with hold time (click to target), base / tower capture timers. Loaded only inside battlegrounds by the Group beacon
+## Notes-zhCN: GearInsight 无限版战场助手：敌方框体（职业色、看到时的血量、目标 / 焦点、死亡，点一下选中）、扛旗提示（谁拿着旗 + 持旗时间，点一下选中）、据点 / 烧塔计时；只在战场里由组队信标加载
+## Author: GearInsight
+## Version: 1.14.18
+## Dependencies: GearInsight_Forever
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\INV_BannerPVP_02
+
+# 12-16 用户「敌方框体和扛旗提示做进GI的PvP模块」「烧塔模块呢」：
+#   触发钩子是组队信标 _Group 的 PvPBGHook.lua（进 pvp 实例 + 至少一项开着 → LoadAddOn；出战场收起）；不在 MERGED / LAZY / MANIFEST_KEYS
+#   奥山专属提醒在另一个子插件 GearInsight_Forever_PvPAV（只在奥山由这里 LoadAddOn）
+#   设置存主插件账号级存档 ns.db.pvpbg（不另开 SavedVariables）
+#   ⛔ 不自动发言；⛔ 不读战斗日志；⛔ 不读任何第三方插件的数据 / 代码
+#   整个子插件 HOLD（_hold.txt）：发版脚本整个文件夹不进包（gi_forever_pack.WHOLE_HOLD_OK）；游戏里实测过、用户说「发版」才解除
+#   ⛔ 这里的文件都晚于主插件加载：文件头一律 ns = _G.GearInsightForever or ns
+PvPBGText.lua
+PvPBG.lua
+PvPBGUI.lua

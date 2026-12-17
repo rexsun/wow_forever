@@ -21,26 +21,39 @@ local function ReadBoolean(frame, method)
     return value
 end
 
-local function CanAccess(frame)
-    return frame and ReadBoolean(frame, "IsForbidden") == false
+function TooltipFade.CanAccess(frame)
+    return not Security.IsSecretValue(frame) and frame and ReadBoolean(frame, "IsForbidden") == false
         and ReadBoolean(frame, "IsProtected") == false
 end
 
-local function OnFadeOut(frame)
-    if not enabled or hiding or frame ~= _G.GameTooltip or not hooked[frame] then return end
-    if not CanAccess(frame) or ReadBoolean(frame, "IsShown") ~= true then return end
-    -- Keep native FadeOut intact; only collapse the pending fade after it returns.
+-- 两种隐藏策略共用重入保护。跳过时返回 nil，只有确认隐藏后才返回 true。
+function TooltipFade.HideIfShown(frame, hide)
+    if hiding or not TooltipFade.CanAccess(frame) or frame ~= _G.GameTooltip
+        or ReadBoolean(frame, "IsShown") ~= true then return end
     hiding = true
-    -- Native frame methods come from a metatable; securecallmethod uses raw lookup.
-    local ok = Security.SafeMethod("MouseEnhancement:tooltip-hide", frame, "Hide")
+    local ok
+    if hide then
+        ok = hide(frame)
+    else
+        ok = Security.SafeMethod("MouseEnhancement:tooltip-hide", frame, "Hide")
+    end
     local shown = ok and ReadBoolean(frame, "IsShown")
     hiding = false
-    if ok and shown == false then
+    if not ok then return false, "hide-failed" end
+    if shown ~= false then return false, shown == true and "hide-not-effective" or "hide-state-unavailable" end
+    return true
+end
+
+local function OnFadeOut(frame)
+    if not enabled or frame ~= _G.GameTooltip or not hooked[frame] then return end
+    local hidden, failure = TooltipFade.HideIfShown(frame)
+    if hidden == nil then return end
+    if hidden then
         hideCount = hideCount + 1
         reason = nil
     else
         failureCount = failureCount + 1
-        reason = not ok and "hide-failed" or (shown == true and "hide-not-effective" or "hide-state-unavailable")
+        reason = failure
     end
 end
 
@@ -57,7 +70,7 @@ function TooltipFade.Configure(db, featureEnabled)
     enabled = featureEnabled == true and db.tooltipInstantHide == true
     if not enabled then reason = "disabled"; return true end
     local frame = _G.GameTooltip
-    if not CanAccess(frame) or type(frame.FadeOut) ~= "function" or type(frame.Hide) ~= "function" then
+    if not TooltipFade.CanAccess(frame) or type(frame.FadeOut) ~= "function" or type(frame.Hide) ~= "function" then
         enabled, reason = false, "unsupported-tooltip"
         return false, reason
     end

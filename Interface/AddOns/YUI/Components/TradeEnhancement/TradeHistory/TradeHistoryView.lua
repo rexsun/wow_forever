@@ -450,6 +450,9 @@ function View:ShowCopy(name)
         local shade = GUI:CreateTexture(overlay, { paint = "color.surface.base", layer = "BACKGROUND" })
         shade:SetAllPoints(overlay)
         shade:SetAlpha(0.55)
+        if GUI.InitTextureCorners then
+            GUI:InitTextureCorners(overlay, shade, { border = false, radius = self.skin == "native" and 0 or nil }, "panel")
+        end
         local dialog = GUI:CreatePanel(overlay, { width = 400, height = 112, surface = "color.surface.popup", shadow = true })
         dialog:SetPoint("CENTER", overlay)
         Label(dialog, L["party.copy"], 15, "color.text.heading", 14, 11, 372)
@@ -769,7 +772,10 @@ function View:EnsureNativeUI()
     local title = Label(chrome, L["title"], 14, "color.text.heading", 24, 6, WIDTH - 48, "CENTER")
     Appearance:ApplyFont(title, context)
     local gold = _G.NORMAL_FONT_COLOR
-    if gold then title:SetTextColor(gold.r, gold.g, gold.b) end
+    if gold then
+        title.gui2ColorKey = nil
+        title:SetTextColor(gold.r, gold.g, gold.b)
+    end
     local close = GUI:CreateButtonFrame(chrome, {
         template = "UIPanelCloseButton", width = 22, height = 22, clicks = "LeftButtonUp",
     })
@@ -781,6 +787,7 @@ function View:EnsureNativeUI()
     search:SetPoint("RIGHT", self.search, "RIGHT", -4, 0)
     search:SetAutoFocus(false)
     search.hint = Label(search, L["filter.items"], 12, "color.text.secondary", 0, 9, SEARCH_WIDTH - 16)
+    search.hint.gui2ColorKey = nil
     search.hint:SetTextColor(unpack(NATIVE_TEXT["color.text.secondary"]))
     Appearance:ApplyFont(search.hint, context)
     search:SetScript("OnTextChanged", function(field)
@@ -860,6 +867,12 @@ function View:RefreshAppearance()
     self.search:ClearFocus()
     if self.nativeSearch then self.nativeSearch:ClearFocus() end
     self.darkShell:SetShown(not native)
+    -- 表头和复制遮罩在两种外观间复用，原生外观保留原来的矩形。
+    if previous ~= self.skin then
+        local radius = native and 0 or nil
+        if self.list.SetCornerRadius then self.list:SetCornerRadius(radius, 3) end
+        if self.copyOverlay and self.copyOverlay.SetCornerRadius then self.copyOverlay:SetCornerRadius(radius) end
+    end
     if self.nativeChrome then
         self.nativeShell:SetShown(native)
         self.nativeChrome:SetShown(native)
@@ -879,6 +892,7 @@ function View:RefreshAppearance()
     for label, tone in pairs(self.labels) do
         Appearance:ApplyFont(label, context)
         if native then
+            label.gui2ColorKey, label.gui2ColorFallback = nil, nil
             label:SetTextColor(unpack(NATIVE_TEXT[tone]))
             label:SetShadowOffset(0, 0)
             label:SetShadowColor(0, 0, 0, 0)
@@ -934,7 +948,8 @@ function View:EnsureUI()
     shell:SetAllPoints(window)
     shell:SetFrameLevel(window:GetFrameLevel())
     self.darkShell = shell
-    Fill(shell, "color.surface.header", WIDTH - 2, 40, 1, 1)
+    local titleFill = Fill(shell, "color.surface.header", WIDTH - 2, 40, 1, 1)
+    if GUI.AddCornerLayer then GUI:AddCornerLayer(shell, titleFill) end
     Fill(shell, "color.border.subtle", WIDTH - 2, GUI.mult or 1, 1, 41, 2)
     local drag = GUI:CreateFrame(window, { width = WIDTH - 48, height = 40, mouse = true, drag = "LeftButton",
         onDragStart = function() window:Raise(); window:StartMoving() end,
@@ -1007,6 +1022,7 @@ function View:EnsureUI()
     list:EnableMouseWheel(true)
     list:SetScript("OnMouseWheel", function(_, delta) View:ChangePage(delta > 0 and -1 or 1) end)
     local header = Fill(list, "color.surface.header", LIST_WIDTH - 2, LIST_HEADER - 1, 1, 1)
+    if GUI.InitTextureCorners then GUI:InitTextureCorners(list, header, { border = false, corners = 3 }, "panel") end
     self.paints[header] = "color.surface.header"
     ListLabel(list, L["column.time"] .. " ↓", 12, "color.text.secondary", TIME_X + 1, 8, 54)
     ListLabel(list, L["column.party"], 12, "color.text.secondary", PARTY_X + 1, 8, PARTY_WIDTH)

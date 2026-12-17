@@ -197,12 +197,14 @@ end
 
 function Module:EnsureProfessionMenu()
     if not self.professionMenu then
-        local menu = GUI2:CreatePanel(UIParent, {template = "BackdropTemplate,SecureHandlerStateTemplate",
-            width = MENU_MIN_WIDTH, height = 40, surface = "color.surface.popup", border = "color.popup.border", shadow = true})
+        -- Keep combat visibility on the secure host and theme only its visual backdrop.
+        local menu = GUI2:CreateFrame(UIParent, {template = "SecureHandlerStateTemplate",
+            width = MENU_MIN_WIDTH, height = 40})
         self.professionMenu = menu
         menu.buttons = {}
         menu:SetFrameStrata("FULLSCREEN_DIALOG")
         menu:SetClampedToScreen(true)
+        GUI2:CreateBackdrop(menu, {surface = "color.surface.popup", border = "color.popup.border", shadow = true})
         menu:SetAttribute("_onstate-visibility", [[if newstate == "hide" then self:Hide() end]])
         menu.divider = YBar:CreateThemedTexture(menu, {colorKey = "color.border.subtle"})
         menu.divider:SetSize(MENU_MIN_WIDTH - 20, 1)
@@ -230,10 +232,11 @@ function Module:EnsureProfessionMenu()
 end
 
 function Module:CreateProfessionMenuRow(menu)
-    local button = GUI2:CreateFrame(menu, {template = "BackdropTemplate"})
-    GUI2:ApplyBackdrop(button, "color.surface.popup")
-    GUI2:CreateBorder(button, "color.border.subtle")
-    button.iconSlot, button.icon = YBar:CreateIconSlot(button, {size = 28, padding = 0, shape = "square", variant = "surface"})
+    local button = GUI2:CreateFrame(menu, {
+        template = "BackdropTemplate", cornerKind = "control",
+        surface = "color.surface.popup", border = "color.border.subtle",
+    })
+    button.iconSlot, button.icon = YBar:CreateIconSlot(button, {size = 28, padding = 0, shape = "theme", variant = "surface"})
     button.iconSlot:EnableMouse(false)
     button.iconSlot:SetPoint("LEFT", button, "LEFT", 5, 0)
     button.text = YBar:CreateThemedText(button, {fontPath = DEFAULT_FONT, fontSize = 16, wordWrap = false, colorKey = "color.text.primary", justifyH = "LEFT"})
@@ -485,15 +488,14 @@ local function ProfessionButtonOnEnter(host, owner)
         GameTooltip:Show()
     end
 
-    -- 文本高亮为当前 GUI2 accent token
-    if owner.text then YBar:SetThemedTextAccent(owner.text) end
+    YBar:ApplyBarItemHover(owner)
 end
 
 local function ProfessionButtonOnLeave(host, owner)
     owner = owner or host
     if YBar and YBar.OnModuleLeave then YBar:OnModuleLeave(owner:GetParent()) end
     YUI.HideGameTooltip()
-    if owner.text then YBar:RestoreThemedTextColor(owner.text, "color.ybar.text") end
+    YBar:RestoreBarItemHover(owner)
 end
 
 local function CreateProfessionButton(parent, index)
@@ -507,10 +509,9 @@ local function CreateProfessionButton(parent, index)
         height = size + 6,
         showIcon = true,
         iconSize = iconSize,
-        iconShape = "square",
+        iconShape = "theme",
         iconPadding = 0,
         iconLeftPadding = 0,
-        hoverIcon = false,
         text = "",
         value = false,
         textColorKey = "color.ybar.text",

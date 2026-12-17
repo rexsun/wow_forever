@@ -10,7 +10,7 @@ local K = ns.Keys
 local R = {}
 ns.KeysRot = R
 
-local S = { last = {}, dots = {}, buffs = {}, stacks = {}, cp = 0, fight = { n = 0, hit = 0 }, streak = 0, cdLearn = {} }
+local S = { last = {}, lastId = {}, dots = {}, buffs = {}, stacks = {}, cp = 0, fight = { n = 0, hit = 0 }, streak = 0, cdLearn = {} }   -- 12-16 lastId：按施法 ID 记（猎人陷阱 / 照明弹分等级算持续）
 R.S = S
 
 local function now() return GetTime and GetTime() or 0 end
@@ -145,7 +145,9 @@ local function remain(t) if not t then return 0 end; return math.max(0, t - now(
 --   tauntSeal = "愤怒圣印"（这个圣印下审判会嘲讽）· flags = { jc = { cast = "审判", seal = "十字军圣印" } }（本场战斗标记）·
 --   twist = { main =, alt =, fast = { main =, alt = } }（圣印舞成败复盘）
 -- 设置开关（规则里写 "opt:键"）：ns.db.rotOpt[键]，nil = 用 R.OPT_DEF 的默认；待验证的默认关
-R.OPT_DEF = { twist = true, crusader = false, wspeed = false, rfury = false, pwisdom = false, tauntguard = true }
+R.OPT_DEF = { twist = true, crusader = false, wspeed = false, rfury = false, pwisdom = false, tauntguard = true,
+    -- 12-16 猎人（KeysRotHunter.lua）：爆发技转好就开 / 猎人印记 / 多目标乱射 默认开（WCL 前排都这么打）；胁迫只 10/44 场用 → 默认关
+    hburst = true, hmark = true, haoe = true, intim = false }
 function R.Opt(k)
     local o
     if ns.db and type(ns.db.rotOpt) == "table" then o = ns.db.rotOpt[k] end
@@ -205,6 +207,16 @@ local function tanking()
     if not ok or t == nil or secret(t) then return nil end
     return t and true or false
 end
+-- 12-16 猎人：宠物在不在 → "up" / "dead" / "none"；读不到 / 保密 nil（条件按「不满足」处理，不乱推召唤宠物）
+local function petState()
+    local ok, ex = pcall(UnitExists or error, "pet")
+    if not ok or ex == nil or secret(ex) then return nil end
+    if not ex then return "none" end
+    local ok2, dead = pcall(UnitIsDead or error, "pet")
+    if ok2 and dead == true then return "dead" end
+    return "up"
+end
+R.PetState = petState
 local function fastWeapon()
     local sw = R.Swing()
     return R.Opt("wspeed") and sw >= 2.55 and sw < 3.3
@@ -304,6 +316,11 @@ local function test(T, cls, r, sp, w, tk)
         ok = tanking() == false
     elseif w == "tank" then      -- 读得到：正在坦当前目标
         ok = tanking() == true
+    elseif w == "combat" then    -- 12-16 猎人爆发技：只在战斗中推（脱战不推急速射击 / 狂野怒火）
+        ok = (InCombatLockdown and InCombatLockdown()) and true or false
+    elseif cond == "pet" then    -- 12-16 猎人：pet:none = 读得到「宠物没在身边」；pet:dead = 宠物尸体还在
+        local st = petState()
+        ok = st ~= nil and st == arg:sub(2)
     end
     if neg then ok = not ok end
     return ok, est
@@ -355,8 +372,12 @@ end
 
 local function onCast(spellID)
     if not spellID or secret(spellID) then return end
+    -- 12-16 猎人：自动射击每 2 秒触发一次施法成功 → 不算「按了技能」（不进空转 / 一致率 / 复盘），只记时间给仪表盘的自动射击计时条
+    if spellID == 75 then R.autoAt = now(); return end
+    S.lastId[spellID] = now()
     local nm = K.SpellName(spellID)
     if not nm then return end
+    if nm == K.SpellName(75) then R.autoAt = now(); return end
     local T, cls = R.Current()
     -- 本地名 → 规则里的中文键（规则按数据里的中文名写；英文客户端靠 resolve 缓存反查）
     local key = nm

@@ -17,6 +17,7 @@ local DEFAULT_APPEARANCE = {
         motionStrength = "standard",
         density = "standard",
         iconShape = "rounded",
+        rounded = false,
         settingsBackground = "artwork",
     },
     tokenOverrides = {},
@@ -127,12 +128,24 @@ function Appearance:PeekDB()
     return nil
 end
 
+local function NotifyMotionChanged()
+    if YUI.Event and YUI.Event.Emit then YUI.Event:Emit("YUI_GUI2_MOTION_CHANGED") end
+end
+
 function Appearance:ApplyStoredPreset()
     local db = self:PeekDB()
-    GUI2:RefreshUIIconEffects()
+    local options = db and db.userOptions
+    local previous = GUI2.roundedEnabled
+    -- 先切换形状，已有配色时由 SetPreset 一并刷新。空档也要清掉上一个配置的圆角。
+    GUI2.roundedEnabled = type(options) == "table" and options.rounded == true
+    NotifyMotionChanged()
+    if GUI2.RefreshUIIconEffects then GUI2:RefreshUIIconEffects() end
     if type(db) == "table" and db.basePreset then
         GUI2:SetPreset(db.basePreset)
         return true
+    end
+    if previous ~= GUI2.roundedEnabled and GUI2.RefreshThemeObjects then
+        GUI2:RefreshThemeObjects()
     end
     return false
 end
@@ -154,20 +167,61 @@ function Appearance:SetBasePreset(presetId, skipRender)
     local db = self:GetDB()
     if not db then return end
     db.basePreset = presetId or DEFAULT_APPEARANCE.basePreset
+    GUI2.roundedEnabled = db.userOptions.rounded == true
     GUI2:SetPreset(db.basePreset)
-    if GUI2.Lab and GUI2.Lab.RefreshTheme then
-        GUI2.Lab:RefreshTheme()
-    end
     if not skipRender then
         self:Render()
     end
 end
 
 function Appearance:SetUserOption(key, value)
+    if key == "rounded" then return self:SetRoundedEnabled(value) end
     local db = self:GetDB()
     if not db then return end
+    local motionChanged = key == "motionStrength" and db.userOptions[key] ~= value
     db.userOptions[key] = value
+    if motionChanged then NotifyMotionChanged() end
     self:RenderPreview()
+end
+
+function Appearance:GetRoundedEnabled()
+    return GUI2.roundedEnabled == true
+end
+
+function Appearance:SetRoundedEnabled(enabled)
+    local db = self:GetDB()
+    if not db then return end
+    enabled = enabled == true
+    db.userOptions.rounded = enabled
+    if GUI2.roundedEnabled == enabled then return end
+    GUI2.roundedEnabled = enabled
+    if GUI2.RefreshThemeObjects then GUI2:RefreshThemeObjects() end
+end
+
+function Appearance:CreateRoundedCheckbox(parent, width)
+    local locale = YUI.Locale:Get("Core")
+    local checkbox = GUI2.Form:CreateCheckbox(parent, {
+        width = width,
+        text = locale["settings.appearance.rounded"],
+        tooltip = locale["settings.appearance.rounded.tooltip"],
+        checked = self:GetRoundedEnabled(),
+        set = function(value) self:SetRoundedEnabled(value) end,
+    })
+    local lang = YUI.Locale.Current and YUI.Locale:Current()
+    local suffix = (lang == "zhCN" or lang == "zhTW") and "（%s）" or " (%s)"
+    checkbox.text:SetWidth(0)
+    local beta = GUI2:CreateText(checkbox, suffix:format(locale["settings.general.beta.label"]),
+        "font.size.sm", "color.text.heading")
+    beta:SetPoint("LEFT", checkbox.text, "RIGHT", 0, 0)
+    beta:SetWordWrap(false)
+    checkbox.betaLabel = beta
+    -- 复用表单已有的主题注册，其他入口和配置切换只回显，不回写。
+    local refresh = checkbox.RefreshTheme
+    function checkbox:RefreshTheme()
+        self:SetChecked(Appearance:GetRoundedEnabled(), true)
+        if refresh then refresh(self) end
+    end
+    return checkbox
 end
 
 function Appearance:GetUIIconEffectsEnabled()
@@ -180,8 +234,9 @@ function Appearance:SetUIIconEffectsEnabled()
 end
 
 function Appearance:GetSettingsBackgroundMode()
-    local db = self:GetDB()
-    local mode = db and db.userOptions and db.userOptions.settingsBackground
+    local db = self:PeekDB()
+    local options = db and db.userOptions
+    local mode = type(options) == "table" and options.settingsBackground
     if mode == "solid" then
         return "solid"
     end
@@ -205,8 +260,7 @@ function Appearance:ResetCurrentPreset()
     db.userOptions = CopyDefaults(DEFAULT_APPEARANCE.userOptions)
     db.tokenOverrides = {}
     db.basePreset = preset
-    GUI2:RefreshUIIconEffects()
-    GUI2:SetPreset(preset)
+    self:ApplyStoredPreset()
     self:Render()
 end
 

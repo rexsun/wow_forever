@@ -16,6 +16,7 @@
     <Script file="Keybinds.lua"/>
     <Script file="KeybindMode.lua"/>
     <Script file="BarManager.lua"/>
+    <Script file="VisibilityShortcut.lua"/>
     <Script file="ReorderDrag.lua"/>
     <Script file="ConsumableData.lua"/>
     <Script file="ItemBarEquipment.lua"/>

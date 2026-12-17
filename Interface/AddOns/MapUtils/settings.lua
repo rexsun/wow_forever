@@ -14,7 +14,7 @@ local ADDED_1019 = "2026-10-19"
 local ADDED_1022 = "2026-10-22"
 local ADDED_1104 = "2026-11-04"
 local ADDED_1202 = "2026-12-02"
-local SHARED_KEYS = {"DUNGEONWORLDMAPPINS", "MEETINGSTONEWORLDMAPPINS", "DUNGEONMINIMAPPINS", "MEETINGSTONEMINIMAPPINS", "INSTANCEPINS_BOSS", "INSTANCEPINS_PATROL", "INSTANCEPINS_ITEM", "INSTANCEPINS_QUEST", "INSTANCEPINS_ENTRANCE", "INSTANCEPINS_LEVEL", "INSTANCEPLAYERPOS", "INSTANCEGROUPPOS", "BOSSDRAGONS", "BOSSRAREDRAGONS", "RAREALERT_DUNGEON", "RAREALERT_WORLD"}
+local SHARED_KEYS = {"DUNGEONWORLDMAPPINS", "MEETINGSTONEWORLDMAPPINS", "DUNGEONMINIMAPPINS", "MEETINGSTONEMINIMAPPINS", "INSTANCEMAPTOOLBAR", "INSTANCEMAPGROUPLIST", "INSTANCEPINS_BOSS", "INSTANCEPINS_PATROL", "INSTANCEPINS_ITEM", "INSTANCEPINS_QUEST", "INSTANCEPINS_ENTRANCE", "INSTANCEPINS_LEVEL", "INSTANCEPLAYERPOS", "INSTANCEGROUPPOS", "BOSSDRAGONS", "BOSSRAREDRAGONS", "RAREALERT_DUNGEON", "RAREALERT_WORLD"}
 local function SharedDefault(key)
 	if key == "DESIGN" then return "modern" end
 
@@ -824,11 +824,11 @@ local function Requires(control, key)
 	return maset:AddDependency(control, function() return type(MAUTTAB) == "table" and MAUTTAB[key] == true end)
 end
 
-local function AddCheckbox(key, default, func, label, added, icon)
+local function AddCheckbox(key, default, func, label, added, icon, suffixFunc)
 	local labelKey = label or ("LID_" .. key)
 	optionCheckboxes[key] = maset:AddCheckbox({
 		["label"] = labelKey,
-		["textFunc"] = icon ~= nil and function()
+		["textFunc"] = (icon ~= nil or suffixFunc ~= nil) and function()
 			local prefix
 			if type(icon) == "table" then
 				local atlas = icon.atlas
@@ -837,13 +837,18 @@ local function AddCheckbox(key, default, func, label, added, icon)
 				elseif icon.fallback ~= nil then
 					prefix = format("|T%s:16:16:0:0|t", icon.fallback)
 				end
-			else
+			elseif icon ~= nil then
 				prefix = format("|T%s:16:16:0:0|t", icon)
 			end
 
-			if prefix ~= nil then return prefix .. " " .. MapUtils:Trans(labelKey) end
+			local text = MapUtils:Trans(labelKey)
+			if prefix ~= nil then text = prefix .. " " .. text end
+			if suffixFunc ~= nil then
+				local suffix = suffixFunc()
+				if suffix ~= nil and suffix ~= "" then text = text .. " " .. suffix end
+			end
 
-			return MapUtils:Trans(labelKey)
+			return text
 		end or nil,
 		["search"] = key,
 		["added"] = added,
@@ -1132,6 +1137,26 @@ function MapUtils:InitSetting()
 	})
 
 	MAUTTAB.WHATSNEW = MAUTTAB.WHATSNEW or {}
+	if type(MAUTTAB.WHATSNEW.seen) == "table" then
+		local seen = MAUTTAB.WHATSNEW.seen
+		local oldPrefix = "LID_MAPICONS:LID_QUESTS:2026-12-03:"
+		local migrated = false
+		local staleKeys = {}
+		for key, value in pairs(seen) do
+			if value and type(key) == "string" and key:sub(1, #oldPrefix) == oldPrefix and key:sub(#oldPrefix + 1, #oldPrefix + 4) ~= "LID_" then
+				migrated = true
+				tinsert(staleKeys, key)
+			end
+		end
+
+		if migrated then
+			seen[oldPrefix .. "LID_QUESTNAMEPLATES"] = true
+			for _, key in ipairs(staleKeys) do
+				seen[key] = nil
+			end
+		end
+	end
+
 	MapUtils.WhatsNew = MapUtils:CreateUIWhatsNew({
 		["name"] = "MapUtilsWhatsNew",
 		["title"] = format("|T%d:16:16:0:0|t MapUtils v%s", ICON, MapUtils:GetAddonVersion()),
@@ -1379,13 +1404,13 @@ function MapUtils:InitSetting()
 	AddCategory("MAPWINDOW", 1, "LID_MODMAPBEHAVIOR", ADDED_0927, "LID_MODMAPBEHAVIORDESC", MakeModuleToggle("MAPWINDOW"))
 	AddCategory("MAPWINDOWOPTS", 2, "LID_MAPWINDOW", ADDED_0927)
 	local mover = MapUtils:GetWorldMapMover()
+	local moverSuffix = mover and function() return "|cffff8000(" .. MapUtils:Trans("LID_HANDLEDBYADDON", nil, mover) .. ")|r" end or nil
 	for _, key in ipairs({"WORLDMAPMOVE", "WORLDMAPSCALE"}) do
-		local label = nil
-		if mover then label = MapUtils:Trans("LID_" .. key) .. " |cffff8000(" .. MapUtils:Trans("LID_HANDLEDBYADDON", nil, mover) .. ")|r" end
-		local checkbox = AddCheckbox(key, true, function() MapUtils:RefreshWorldMapFrame() end, label, ADDED_0927)
+		local checkbox = AddCheckbox(key, true, function() MapUtils:RefreshWorldMapFrame() end, nil, ADDED_0927, nil, moverSuffix)
 		if mover then maset:AddDependency(checkbox, function() return false end, 0) end
 	end
 
+	if MapUtils.FullscreenButton ~= nil then AddTooltip(AddCheckbox("WORLDMAPFULLSCREEN", true, function() MapUtils:RefreshWorldMapFrame() end, nil, "2026-12-17"), "LID_WORLDMAPFULLSCREEN", "LID_WORLDMAPFULLSCREENDESC") end
 	if wheelZoomAvailable then AddCheckbox("WORLDMAPZOOM", true, nil, nil, "2026-10-08") end
 	MapUtils:GetMapViewMode()
 	AddTooltip(
@@ -1474,9 +1499,8 @@ function MapUtils:InitSetting()
 	if MapUtils:HasRevealData() or (MapUtils.HasDiscoveryAreas ~= nil and MapUtils:HasDiscoveryAreas()) then
 		AddCategory("REVEAL", 2, nil, ADDED_0928)
 		if MapUtils:HasRevealData() then
-			local revealLabel = nil
-			if MapUtils:IsRevealedByLeatrix() then revealLabel = MapUtils:Trans("LID_REVEALMAP") .. " |cffff8000(" .. MapUtils:Trans("LID_REVEALLEATRIX") .. ")|r" end
-			AddCheckbox("REVEALMAP", true, function() MapUtils:RefreshReveal() MapUtils:RefreshZoneDetail() end, revealLabel, ADDED_0928)
+			local revealSuffix = MapUtils:IsRevealedByLeatrix() and function() return "|cffff8000(" .. MapUtils:Trans("LID_REVEALLEATRIX") .. ")|r" end or nil
+			AddCheckbox("REVEALMAP", true, function() MapUtils:RefreshReveal() MapUtils:RefreshZoneDetail() end, nil, ADDED_0928, nil, revealSuffix)
 			local tint = AddDropdown("REVEALTINT", "BLUE", MapUtils:GetRevealTintChoices(), function() MapUtils:RefreshReveal() MapUtils:RefreshZoneDetail() end, nil, ADDED_0928)
 			maset:AddDependency(tint, function() return type(MAUTTAB) == "table" and (MAUTTAB["REVEALMAP"] == true or MAUTTAB["MAPSTYLE"] ~= "MAP" or (MAUTTAB["CITYMAPSTYLE"] or MAUTTAB["MAPSTYLE"]) ~= "MAP") end, 0)
 		end
@@ -1586,6 +1610,7 @@ function MapUtils:InitSetting()
 	if MapUtils.RefreshAreaPOIs ~= nil then
 		AddCategory("AREAPOIS", 2, nil, "2026-10-28", "LID_SUBAREAPOISDESC", MakeModuleToggle("AREAPOIS"), true)
 		AddPinEnabled("TOWNPOIS", function() MapUtils:RefreshAreaPOIs() end, "LID_TOWNPOIS", "2026-10-28")
+		AddTooltip(Requires(AddCheckbox("TOWNPOISEXTENDED", false, function() MapUtils:RefreshAreaPOIs() end, nil, "2026-12-17"), "TOWNPOIS_ENABLED"), "LID_TOWNPOISEXTENDED", "LID_TOWNPOISEXTENDEDDESC")
 		AddTooltip(Requires(AddCheckbox("TOWNPOISOPPOSITEFACTION", false, function() MapUtils:RefreshAreaPOIs() end, nil, "2026-12-12"), "TOWNPOIS_ENABLED"), "LID_TOWNPOISOPPOSITEFACTION", "LID_TOWNPOISOPPOSITEFACTIONDESC")
 		AddPinEnabled("CAPITALPOIS", function() MapUtils:RefreshAreaPOIs() end, "LID_CAPITALPOIS", "2026-10-28")
 		AddTooltip(Requires(AddCheckbox("CAPITALPOISOPPOSITEFACTION", false, function() MapUtils:RefreshAreaPOIs() end, nil, "2026-12-12"), "CAPITALPOIS_ENABLED"), "LID_CAPITALPOISOPPOSITEFACTION", "LID_CAPITALPOISOPPOSITEFACTIONDESC")
@@ -1661,9 +1686,8 @@ function MapUtils:InitSetting()
 				return maset:AddDependency(control, function() return owner == nil and type(MAUTTAB) == "table" and MAUTTAB["QUESTNAMEPLATES"] == true end)
 			end
 
-			local nameplateLabel = nil
-			if owner then nameplateLabel = MapUtils:Trans("LID_QUESTNAMEPLATES") .. " |cffff8000(" .. MapUtils:Trans("LID_HANDLEDBYADDON", nil, owner) .. ")|r" end
-			local nameplates = AddCheckbox("QUESTNAMEPLATES", false, RefreshNameplates, nameplateLabel, "2026-12-03", "Interface\\Cursor\\Attack")
+			local nameplateSuffix = owner and function() return "|cffff8000(" .. MapUtils:Trans("LID_HANDLEDBYADDON", nil, owner) .. ")|r" end or nil
+			local nameplates = AddCheckbox("QUESTNAMEPLATES", false, RefreshNameplates, nil, "2026-12-03", "Interface\\Cursor\\Attack", nameplateSuffix)
 			AddTooltip(nameplates, "LID_QUESTNAMEPLATES", "LID_QUESTNAMEPLATESDESC")
 			if owner then maset:AddDependency(nameplates, function() return false end, 0) end
 			AddTooltip(RequiresNameplates(AddCheckbox("QUESTNAMEPLATESTARTERS", true, RefreshNameplates, nil, "2026-12-10", "Interface\\AddOns\\MapUtils\\media\\quest_item_start")), "LID_QUESTNAMEPLATESTARTERS", "LID_QUESTNAMEPLATESTARTERSDESC")
@@ -1730,6 +1754,8 @@ function MapUtils:InitSetting()
 			})
 			maset:AddDependency(pinScale, function() return type(MAUTTAB) ~= "table" or MAUTTAB["INSTANCEPLAYERPOS"] ~= false or MAUTTAB["INSTANCEGROUPPOS"] ~= false end, 0)
 		end
+		AddTooltip(AddSharedCheckbox("INSTANCEMAPTOOLBAR", "LID_INSTANCEMAPTOOLBAR", "2026-12-17"), "LID_INSTANCEMAPTOOLBAR", "LID_INSTANCEMAPTOOLBARDESC")
+		AddTooltip(AddSharedCheckbox("INSTANCEMAPGROUPLIST", "LID_INSTANCEMAPGROUPLIST", "2026-12-17"), "LID_INSTANCEMAPGROUPLIST", "LID_INSTANCEMAPGROUPLISTDESC")
 		AddSharedCheckbox("INSTANCEPINS_BOSS", "LID_SHOWBOSSPINS", ADDED_1004)
 		AddTooltip(AddSharedCheckbox("INSTANCEPINS_PATROL", "LID_ANIMATEPATROLBOSSES", "2026-12-11"), "LID_ANIMATEPATROLBOSSES", "LID_ANIMATEPATROLBOSSESDESC")
 		AddTooltip(AddSharedCheckbox("BOSSDRAGONS", "LID_BOSSDRAGONS", "2026-11-30"), "LID_BOSSDRAGONS", "LID_BOSSDRAGONSDESC")
@@ -1762,6 +1788,7 @@ function MapUtils:InitSetting()
 		local refreshParty = function() MapUtils:RefreshPartyMembers() end
 		AddTooltip(AddPinEnabled("PARTYMEMBERPINS", refreshParty, "LID_PARTYMEMBERPINS", "2026-11-28"), "LID_PARTYMEMBERPINS", "LID_PARTYMEMBERPINSDESC")
 		AddPinSize("PARTYMEMBERPINS", refreshParty, ADDED_1202)
+		AddTooltip(AddCheckbox("GROUPTOOLTIPCLASSCOLOR", true, nil, nil, "2026-12-17"), "LID_GROUPTOOLTIPCLASSCOLOR", "LID_GROUPTOOLTIPCLASSCOLORDESC")
 	end
 	if MapUtils.RefreshGuildMembers then
 		AddCategory("SOCIALGUILD", 2, "LID_GUILDMEMBERS", "2026-10-29")

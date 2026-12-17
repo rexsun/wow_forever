@@ -1,6 +1,38 @@
 -- Generated from Docs/Products/YUI_YActionBar/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("yactionbar", {
+-- YUI-Notes-Record: yactionbar-126|forever|760c975bee41bb25f24251a589edecdf71c900bb50b298be246b747d4c5949da
+    {
+        version = "yactionbar-126",
+        date = "2026-12-17",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "新增：动作条 可用快捷键隐藏选中的动作条，再按恢复原有显示规则，战斗中也能切换。",
+                "新增：主题外观 支持为面板、按钮和进度条启用圆角（测试版）。",
+            },
+            enUS = {
+                "Added: Action Bars Toggle selected bars with a hotkey, even in combat. Press again to restore their visibility rules.",
+                "Added: Theme Rounded corners for panels, buttons and bars (beta).",
+            },
+        },
+    },
+-- YUI-Notes-Record: yactionbar-126|mainline|086942ed6d2fb7498e313da8d1227c6fea0474dbe0aebfacab85208b5378c198
+    {
+        version = "yactionbar-126",
+        date = "2026-12-17",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "新增：动作条 可用快捷键隐藏选中的动作条，再按恢复原有显示规则，战斗中也能切换。",
+                "新增：主题外观 支持为面板、按钮和进度条启用圆角（测试版）。",
+            },
+            enUS = {
+                "Added: Action Bars Toggle selected bars with a hotkey, even in combat. Press again to restore their visibility rules.",
+                "Added: Theme Rounded corners for panels, buttons and bars (beta).",
+            },
+        },
+    },
 -- YUI-Notes-Record: yactionbar-125|forever|69958d64d5a8d9c007d19967f9870ae5a6f06b33fc29d7718df6496253fd72d4
     {
         version = "yactionbar-125",
@@ -286,44 +318,6 @@ CL:Register("yactionbar", {
             },
             enUS = {
                 "Fixed hidden buttons still taking up space in special action-bar groups.",
-                "Updated compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: yactionbar-116|forever|5044dd4de9ff1e3cffbc1e2603080e9de7eed17ffda5d93fd3fbed8be8b8106b
-    {
-        version = "yactionbar-116",
-        date = "2026-11-12",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "营火工具新增睡袋，可查看增益层数与剩余时间。",
-                "修复德鲁伊重复变形后，动作条翻页与按键可能不同步。",
-                "修复法师智力与护甲增益计时在战斗中消失或误报缺失。",
-                "修复营火工具首次显示时冷却未及时更新。",
-                "修复特殊动作条分组中，已隐藏按钮仍占用空间。",
-            },
-            enUS = {
-                "Added a sleeping bag to camp tools, with buff stacks and remaining time.",
-                "Fixed action-bar pages and keybindings sometimes becoming unsynchronized after repeated Druid shapeshifts.",
-                "Fixed Mage Intellect and armor buff timers disappearing or incorrectly reporting missing buffs in combat.",
-                "Fixed camp-tool cooldowns not updating promptly when first shown.",
-                "Fixed hidden buttons still taking up space in special action-bar groups.",
-            },
-        },
-    },
--- YUI-Notes-Record: yactionbar-115|mainline|d14833809ef49b55e3423b600d88c391e2f0392648716753304e026fe887b462
-    {
-        version = "yactionbar-115",
-        date = "2026-11-11",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "修复姿态按钮在公共冷却时错误变灰。",
-                "适配新版 YUI 系列插件。",
-            },
-            enUS = {
-                "Fixed stance icons turning gray during the global cooldown.",
                 "Updated compatibility with newer YUI addons.",
             },
         },

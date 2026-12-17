@@ -1,0 +1,3221 @@
+-- The unrestricted display sink is reserved for explicit developer practice.
+local YUI = _G.YUI
+local HUD = YUI and YUI.YHUD
+local Context, API = HUD and HUD.RaidContext, HUD and HUD.RaidAPI
+if not Context or not API or YUI.IsForever ~= true or Context.AttachMechanics then return end
+
+local Timeline = HUD.RaidTimeline
+local bossUnits, observedUnits = {}, { target = "inTarget", softenemy = "inSoft", focus = "inOther", targettarget = "inOther" }
+local peers = {}
+for n = 1, 5 do
+    local unit = "boss" .. n
+    bossUnits[unit], observedUnits[unit] = true, "inBoss"
+end
+for n = 1, 40 do
+    observedUnits["nameplate" .. n] = "inPlate"
+    peers["raid" .. n] = true
+end
+
+local castEvents = {
+    "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_CHANNEL_START", "UNIT_SPELLCAST_SUCCEEDED",
+    "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_STOP",
+    "UNIT_SPELLCAST_CHANNEL_STOP",
+}
+local messages = { CHAT_MSG_MONSTER_EMOTE = 1, CHAT_MSG_RAID_BOSS_EMOTE = 2, CHAT_MSG_SYSTEM = 3 }
+local riskKeys = { [3337]="treants", [3344]="putrefaction", [3343]="wind", [3345]="scream", [3491]="squall", [1084]="breath" }
+local function UniqueChannel(item)
+    return item.key == "treants" or item.key == "putrefaction" or item.key == "squall"
+end
+local starts = { UNIT_SPELLCAST_START = "castStart", UNIT_SPELLCAST_CHANNEL_START = "castChannel",
+    UNIT_SPELLCAST_SUCCEEDED = "castSuccess" }
+local function Count(key)
+    local capture = Context.capture
+    local routes = capture and capture.run.routes
+    if type(routes) == "table" then routes[key] = math.min(65535, (routes[key] or 0) + 1) end
+end
+local function Trace(tag, id, value, extra)
+    if Context.Trace then Context:Trace(tag, id, value, extra) end
+end
+
+-- R1 input sample. Keep raw equality keys ONLY in the short-lived capture.
+-- The persistent array consists of 16 small integers. Missing and unreadable
+-- data must not acquire a spell identity from a catalog match or a timer.
+local Deep = {}
+local CaptureCast, CaptureRead, ReadAura
+do
+    local edges, units = {}, {target=6, softenemy=7, focus=8, targettarget=9, player=10}
+    for i, event in ipairs(castEvents) do edges[event] = i end
+    for i = 1, 5 do units["boss"..i] = i end
+    for i = 1, 40 do units["nameplate"..i], units["raid"..i] = 10+i, 50+i end
+    local secret = _G.issecretvalue
+    local function field(v, missing)
+        if secret and secret(v) then return -1 end
+        if v == nil then return missing or 0 end
+        if type(v) == "number" and v >= 0 and v <= 2147483647 and v == math.floor(v) then return v end
+        return -3
+    end
+    local function span(ms, now, direction)
+        if secret and secret(ms) then return -1 end
+        if type(ms) ~= "number" then return -2 end
+        local delta = (ms - now * 1000) * direction
+        if delta >= -.5 and delta <= 7200000 then return math.max(0,math.floor(delta+.5))+1 end
+        return -2
+    end
+    local function ordinal(keys, raw, index)
+        if secret and secret(raw) then return -1 end
+        if raw == nil then return 0 end
+        if type(raw) ~= "number" and type(raw) ~= "string" then return -3 end
+        if raw == "" then return 0 end
+        if not keys[raw] then
+            if not index then return -2 end
+            keys[raw] = index
+        end
+        return keys[raw]
+    end
+    local function skipped(v, reason)
+        v.skipped = math.min(v.skipped+1,65535)
+        Count(reason)
+    end
+    -- 来源可借用空闲容量，满后从超额最多的来源换出。原始行仍按时间排序，
+    -- 关联序号只在首次填充时分配，替换样本绝不复用已发出的身份。
+    local reserve = { 24, 18, 18, 10, 18, 24, 16 } -- 首领、目标、姓名板、其他、光环、守卫、关键条
+    local function lane(c, row)
+        local edge, unit = row[2], row[3]
+        if edge == 8 then return 5 end
+        if c.run.boss == 1084 and (row[13] == 267197 or row[13] <= 0 and row.level == 61
+            or row[4] == 1298428 or row[4] == 1298437) then return 6 end
+        if edge == 5 or edge == 7 or edge > 8 or edge <= 2 and row[4] > 0
+            and Context.pull and Context.pull.casts and Context.pull.casts[row[4]] then return 7 end
+        return unit <= 5 and 1 or unit == 6 and 2 or unit > 10 and 3 or 4
+    end
+    local function keep(c, rows, row)
+        local sizes, sources = c.inputSizes,c.inputSources
+        if not sizes then
+            sizes,sources = {},{}
+            c.inputSizes,c.inputSources = sizes,sources
+        end
+        local source = lane(c,row)
+        sources[row] = source
+        sizes[source] = (sizes[source] or 0)+1
+        if #rows == 128 then
+            local donor, excess = source, sizes[source]-reserve[source]
+            for i=1,#reserve do
+                local surplus = (sizes[i] or 0)-reserve[i]
+                if surplus > excess then donor, excess = i, surplus end
+            end
+            local victim
+            -- 同一来源的开场突发保留最初 96 条；长战斗分时段保留首例，
+            -- 优先替换相同时段的普通成功事件，再替换其他重复项。
+            if row[1]-rows[1][1] < 15000 and sources[rows[97]] == donor then
+                victim = 97
+            else
+                local first, duplicate, window
+                -- 稀疏来源的末几波可能恰好落在同一时间段，不能作为重复项换出。
+                local remaining = sizes[donor] - (source == donor and 1 or 0)
+                for i=1,128 do
+                    local old = rows[i]
+                    if sources[old] == donor then
+                        if remaining <= 4 then break end
+                        remaining = remaining - 1
+                        local slice = math.floor(old[1]/45000)
+                        if window then first = first or i end
+                        if slice == window then
+                            duplicate = duplicate or i
+                            if old[2] == 3 then victim = i; break end
+                        end
+                        window = slice
+                    end
+                end
+                victim = victim or duplicate or first
+            end
+            local old = table.remove(rows, victim)
+            sizes[donor] = sizes[donor]-1
+            sources[old],c.reuseInput = nil,old
+            skipped(c.run.visibility,"sampleFull")
+        end
+        rows[#rows+1] = row
+    end
+    local function accept(c, edge, unit, now)
+        local v, code = c.run.visibility, units[unit]
+        local rows = v.rows
+        if not code then skipped(v,"sampleOther"); return end
+        local ms = math.max(0,math.floor((now-c.start)*1000+.5))
+        if code == 9 then
+            if not c.secondaryAt or ms-c.secondaryAt >= 1000 then c.secondaryAt,c.secondary = ms,0 end
+            if c.secondary >= 4 then skipped(v,"sampleSecondary"); return end
+            c.secondary = c.secondary+1
+        end
+        -- 成功和光环突发不能耗尽开读、复查、打断的采样机会。独立滑窗不依赖被换出的行。
+        local rate = edge == 8 and 8 or edge == 3 and 12 or 16
+        local times = c.inputTimes
+        if not times then times = {}; c.inputTimes = times end
+        local n = c.inputCount or 0
+        if ms > 7200000 or n >= rate and ms-times[(n-rate)%16+1] < 1000 then
+            skipped(v,"sampleRate"); return
+        end
+        times[n%16+1],c.inputCount = ms,n+1
+        local index = #rows+1
+        if index > 128 then index = nil end
+        local row = c.reuseInput or {}
+        c.reuseInput = nil
+        row[1],row[2],row[3],row.level = ms,edge,code,nil
+        for i=4,16 do row[i] = -2 end
+        if code ~= 10 and code <= 50 then
+            local level
+            row[13],row[14],row[15],row[16],level = API.VisibilityActor(unit,c.actors,index)
+            if not row[16] then row[16] = -2 end
+            if edge ~= 8 and row[14] == 1 and row[15] == 0 then
+                if not (secret and secret(level)) and level == nil and API.Level then level = API.Level(unit) end
+                level = field(level)
+                if level > 0 and level <= 255 then row.level = level end
+            end
+        end
+        return row, index
+    end
+    local function input(c, event, unit, token, id, fourth, fifth, retry)
+        local edge = edges[event]
+        if not edge then return end
+        if retry then edge = edge+8 end
+        local row, index = accept(c, edge, unit, API.Now())
+        if not row then return end
+        local rows = c.run.visibility.rows
+        row[4],row[5] = field(id),ordinal(c.tokens,token,index)
+        if edge == 5 or edge == 7 then
+            row[6] = field(fifth)
+            if secret and secret(fourth) then row[7] = -1
+            else row[7] = API.IsClearInterrupt(fourth) and 0 or 1 end
+        else
+            row[6] = field(fourth)
+        end
+        keep(c,rows,row)
+        -- 常规专项入口只接首领槽和骷髅首领。匿名敌对小怪的施法另留观察，
+        -- 不补猜 NPC、法术或持续时间，也不将样本送入机制分流。
+        local pull = Context.pull
+        if not pull or row[3] <= 5 or row[14] ~= 1 or row[15] == 1 or row[13] > 0 then return row end
+        if c.run.boss == 1084 and edge == 1 and row[4] <= 0 and not row.level
+            and pull.deep and pull.deep.collect and pull.deep.flying ~= false and Context.SampleEncounter then
+            Context:SampleEncounter(267197,"proof",16,6,-1)
+        elseif pull.castSurvey and Context.SampleCast then
+            local stopped = edge == 5 or edge == 7
+            local bar = fourth
+            if stopped then bar = fifth end
+            Context:SampleCast(event,unit,id,token,bar,nil,nil,nil,nil,retry,nil,stopped and row[7] == 1)
+        end
+        return row
+    end
+    local function read(c, row, info)
+        local now = c.start + row[1]/1000
+        -- Core can filter timing values before this call. A filtered nil is
+        -- unknown, never proof of a secret. Display-only raw fields are tested
+        -- for secrecy but never persisted.
+        row[8] = secret and secret(info.spellIDRaw) and -1 or field(info.spellID,-2)
+        row[9] = field(info.castBarID,-2)
+        row[10], row[11] = span(info.startTimeMS,now,-1), span(info.endTimeMS,now,1)
+        if secret and (secret(info.nameRaw) or secret(info.name)) then row[12] = -1
+        elseif type(info.name) == "string" and info.name ~= "" then
+            local names = Context.pull and Context.pull.castNames
+            row[12] = names and names[info.name] or -3
+        end
+    end
+    local function aura(c, unit, id, verdict, data)
+        local v, code = c.run.visibility, units[unit]
+        if not code then skipped(v,"sampleOther"); return end
+        local key = id*100+code
+        local old = c.lastAura[key]
+        local stacks, instance, expiry = -2,nil,nil
+        if data then
+            stacks = field(data.applications)
+            instance = API.Number(data.auraInstanceID)
+            expiry = API.Number(data.expirationTime)
+        end
+        if old and old.verdict == verdict and old.stacks == stacks
+            and old.instance == instance and old.expiry == expiry then
+            v.collapsed = math.min(v.collapsed+1,65535)
+            return
+        end
+        local now = API.Now()
+        local row, index = accept(c,8,unit,now)
+        if not row then return end
+        row[4],row[5],row[6] = id,verdict,stacks
+        if data then
+            row[7] = ordinal(c.instances,data.auraInstanceID,index)
+            if secret and secret(data.expirationTime) then row[11] = -1
+            elseif expiry and expiry > 0 then row[11] = span(expiry*1000,now,1) end
+        end
+        c.lastAura[key] = {verdict=verdict,stacks=stacks,instance=instance,expiry=expiry}
+        keep(c,v.rows,row)
+    end
+    local function record(fn,...)
+        local c = Context.capture
+        if not c or not c.tokens or Context.monitoring == false or Context.faulted then return end
+        local ok, row = pcall(fn,c,...)
+        if ok then return row end
+        -- A broken diagnostic channel must not enter the raid fault handler.
+        c.tokens = nil
+        if type(c.run.visibility) == "table" then c.run.visibility.failed = 1 end
+    end
+    function CaptureCast(...) return record(input,...) end
+    function CaptureRead(...) record(read,...) end
+    local function captureAura(unit, id, verdict, data)
+        local pull = Context.pull
+        if pull and pull.deep then
+            Deep.aura(pull, unit, id, verdict, data)
+        elseif pull and pull.playerSamples and Context.capture and Context.SampleAura then
+            Context:SampleAura(unit, id, verdict, data)
+        end
+        record(aura, unit, id, verdict, data)
+    end
+    Context.CaptureAura = captureAura
+    function ReadAura(unit, ids)
+        return API.Aura(unit,ids,Context.capture and captureAura or nil)
+    end
+end
+
+-- Only attach to an unmatched encounter on a supported raid map. No
+-- gameplay handlers, guessed spell mappings or time predictions here.
+local function UnknownCast(owner, event, rawUnit, token, id, fourth, fifth)
+    if Context.unknown ~= owner or not Context.capture then return end
+    local unit = API.Public(rawUnit)
+    if not observedUnits[unit] then
+        if starts[event] then Count(unit and "inSkip" or "inHidden") end
+        return
+    end
+    if starts[event] then
+        Count(observedUnits[unit])
+        Count(starts[event])
+        Count(API.Number(id) and "publicID" or "opaqueID")
+    end
+    local row = CaptureCast(event,unit,token,id,fourth,fifth)
+    -- Reuse the accepted input row. Only pull public timing on an actual
+    -- cast/channel start, never on successes, stops or discarded events.
+    if row and Context.capture.run.map == 3052 and row[2] <= 2 and API.Cast
+        and (bossUnits[unit] or row[14] == 1 and (unit == "target" or row[15] == 1)) then
+        local ok = pcall(API.Cast, unit, row[2] == 2, CaptureRead, row)
+        if not ok then Context.capture.run.visibility.failed = 1 end
+    end
+end
+function Context:ObserveUnknownCasts(owner, on)
+    for _,name in ipairs(castEvents) do on(owner,name,UnknownCast) end
+end
+
+local function Index(pull, id, item)
+    if not id then return end
+    local list = pull.casts[id]
+    if not list then list = {}; pull.casts[id] = list end
+    if not item then return end
+    for i = 1, #list do if list[i] == item then return end end
+    list[#list + 1] = item
+end
+
+-- UNIT_SPELLCAST_* can report the same event on several unit tokens.
+-- Keep one bounded correlation record per listed spell, not a history of cast GUIDs.
+local function SameCast(record, token, bar, now)
+    if not record then return false end
+    if token and record.token then return token == record.token end
+    if bar and record.bar and bar == record.bar then
+        return not record.done and not record.success and now - record.at < 15 or now - record.at < .2
+    end
+    return now - record.at < 0.2
+end
+
+-- Only carry a verified start forward. A new start on this unit, even
+-- an unrelated spell, severs the association before any spell filtering.
+local function KnownCompletion(pull, unit, token, bar, now, read, npc, guid)
+    local r = pull.units[unit]
+    if not r or not bar or not r.confirmed or r.done or r.success or r.channel
+        or r.bars[unit] ~= bar or pull.latest[r.id] ~= r
+        or token and r.token and r.token ~= token or now <= r.at
+        or (r.ends and math.abs(now - r.ends) > .6) or (not r.ends and now - r.at > 10) then return end
+    if not read then npc, guid = API.NPC(unit) end
+    if r.actor and r.actor ~= guid or not r.actor and not bossUnits[unit] and not (token and token == r.token) then return end
+    if pull.boss.boss == 3341 and npc and npc ~= pull.boss.npc then return end
+    Trace("castRead", r.id, now - r.at, 2)
+    return r.id, npc, guid
+end
+
+local function VisualKind(item)
+    local visual = HUD.RaidSettings and HUD.RaidSettings:Visual(item, false)
+    return visual and visual.view or item.kind
+end
+
+local function MovementCast(id)
+    return id == 1286114 or id == 1285990
+end
+
+-- Do not let one member of a multi-caster encounter mask another's volley.
+-- Without an actor ID group only the public spell, never guess a direction.
+local function FirstThrow(pull, guid, now)
+    local waves = pull.throws
+    if not waves then waves = {}; pull.throws = waves end
+    local slot
+    for i = 1, 5 do
+        local wave = waves[i]
+        if not wave or now - wave.at >= 6 then
+            slot = slot or i
+        elseif not guid or not wave.guid or wave.guid == guid then
+            return false
+        end
+    end
+    if not slot then return false end
+    waves[slot] = {guid=guid, at=now}
+    return true
+end
+
+-- 只合并同批救人和苏醒的语音。窗口立即显示，队友光环仍只查事件给出的单位。
+local function CancelWakeVoice(pull)
+    if not pull.wakeVoiceAt then return end
+    pull.wakeVoiceAt = nil
+    YUI.Monitor:CancelTask(pull, "raid.wake-voice")
+end
+
+local function WakeVoice(pull)
+    local at = pull.wakeVoiceAt
+    pull.wakeVoiceAt = nil
+    if at and Context.pull == pull and not pull.dead and API.Now() - at < .5 then
+        Context:Emit(pull.items.wake, "bossAura", nil, false, true)
+    end
+end
+
+local function WakeDeadline(pull)
+    HUD:GuardRaidCall(WakeVoice, pull)
+end
+
+local function RescuePriority(pull, item, now)
+    local sound = YUI.Sound and YUI.Sound.RaidRules
+    local rescue = pull.items.rescue
+    if not (rescue and sound and sound.WantsEvent and sound:WantsEvent(rescue)) then return end
+    if item == rescue then
+        CancelWakeVoice(pull)
+        pull.rescueUntil = now + (rescue.duration or 3)
+    elseif sound:WantsEvent(item) then
+        if pull.rescueUntil and now < pull.rescueUntil then return true end
+        local monitor = YUI.Monitor
+        if monitor and monitor.ScheduleTask and monitor.CancelTask
+            and monitor:ScheduleTask(pull, "raid.wake-voice", now + .15, WakeDeadline) then
+            pull.wakeVoiceAt = now
+            return true
+        end
+    end
+end
+
+local function Signal(pull, item, edge, seconds, now, visualOnly, evidence)
+    if not item or pull ~= Context.pull then return end
+    local last = pull.signals[item.key]
+    local dedupe = item.dedupe or (item.key == "breath" and item.boss == 1084 and 4)
+        or (UniqueChannel(item) and 12)
+        -- 读条由 record.shown 去重，夺魂由实例去重。中断后立即重读仍要显示。
+        or ((item.groupFirstOnly or item == pull.items.soul or MovementCast(item.id)) and 0)
+        or (item.edge == "otherAuraAdded" and 1.5) or 0.2
+    if last and now - last < dedupe then
+        Context.duplicates = Context.duplicates + 1
+        return
+    end
+    pull.signals[item.key] = now
+    if pull.deep then
+        if item.key == "cocoon" and pull.deep.hints[item] then Context:Hide(item) end
+        pull.deep.hints[item] = nil
+        if item.id and item.source ~= "aura" then Deep.proof(pull, item.id, 2, evidence) end
+    end
+    if item.boss == 3348 and not pull.dead and not visualOnly and (item == pull.items.wake or item == pull.items.rescue) then
+        visualOnly = RescuePriority(pull, item, now)
+    end
+    Context:Emit(item, edge, seconds, visualOnly)
+    return true
+end
+
+local function OnFinish(pull, unit, id, token, bar, now, canceled, channel)
+    local record = pull.units[unit]
+    if not record or record.done or pull.latest[record.id] ~= record
+        or record.channel ~= channel and not canceled then return end
+    local knownBar = record.bars[unit]
+    local knownToken = record.tokens and record.tokens[unit] or record.token
+    if record.firstUnit == unit and bar and bar == record.bar then
+        knownBar, knownToken = record.bar, record.token
+    end
+    if id and id ~= record.id or token and knownToken and token ~= knownToken then return end
+    if bar and knownBar and bar ~= knownBar then return end
+    if not id and not (bar and knownBar == bar) and not (token and token == knownToken) then return end
+    record.done = true
+    if record.id == 1288388 and record.channel and knownBar and knownBar == bar and not canceled
+        and record.ends and math.abs(now - record.ends) < .6 then
+        local npc, guid = API.NPC(unit)
+        Timeline:Phase(pull, "stop", record.id, now, Deep.phaseActor(pull, unit, npc, guid))
+    elseif canceled and (record.id == 1270643 or record.id == 1288388 or record.id == 1263726) then
+        Timeline:Phase(pull, "cancel", record.id, now)
+    end
+    Trace(canceled and "cancel" or "stop", record.id, now - record.at, record.channel and 1 or 0)
+    if canceled then Timeline:Interrupted(record.id, now) end
+    for _, item in ipairs(pull.casts[record.id]) do
+        if record.shown[item.key] then
+            local kind = VisualKind(item)
+            -- The channel ends before impact. Leave the original deadline in
+            -- place only for a natural stop, never after an early interruption.
+            local impact = item.impactDelay and record.channel and not canceled
+                and record.ends and math.abs(now - record.ends) < .4
+            if not impact and (kind == "ring" or kind == "cast" or MovementCast(record.id)
+                or canceled and item.key == "snowball") then
+                Context:Hide(item)
+            end
+        end
+    end
+end
+
+-- One outstanding read on the encounter's boss. A public bar identifies
+-- the same cast across frames, never the ability or its target.
+local OnCast
+local function Recheck(pull)
+    if Context.pull ~= pull or not pull.checkBar then return end
+    local event, bar, id, unit = pull.checkEvent, pull.checkBar, pull.checkID, pull.checkUnit
+    pull.checkBar, pull.checkUnit = nil, nil
+    OnCast(pull, event, unit, nil, id, bar, nil, true)
+end
+
+local function Retry(pull)
+    HUD:GuardRaidCall(Recheck, pull)
+end
+
+local function Defer(pull, unit, event, id, bar, now)
+    local monitor = YUI.Monitor
+    if not bar or not monitor or not monitor.ScheduleTask then return end
+    if pull.checkBar and pull.checkUnit ~= unit and unit ~= "boss1" then return end
+    Count("retryBar")
+    pull.checkEvent, pull.checkBar, pull.checkID, pull.checkUnit = event, bar, id, unit
+    if not monitor:ScheduleTask(pull, "raid.cast-check", now + 0.15, Retry) then pull.checkBar = nil end
+end
+
+local function ClearCheck(pull)
+    pull.checkBar, pull.checkUnit = nil, nil
+    if YUI.Monitor and YUI.Monitor.CancelTask then YUI.Monitor:CancelTask(pull, "raid.cast-check") end
+end
+
+local function PracticeCaster(pull, unit, spell)
+    local npc = API.NPC(unit)
+    local allowed = pull.boss.creatures
+    if npc then
+        if not allowed[npc] or pull.encounter and allowed[npc] ~= pull.encounter then return nil, -1 end
+        return npc, 1
+    end
+    if not pull.encounter then return nil, 0 end
+    local name = API.Name(unit)
+    if pull.encounterName and name and pull.encounterName ~= name then return nil, -1 end
+    local named = pull.encounterName and name == pull.encounterName
+    if not named and not API.Hostile(unit) then return nil, 0 end
+    local expected = pull.casts[spell]
+    -- A public encounter and exact spell can survive loss of unit identity.
+    -- Never infer the spell from the encounter, or accept a contradictory NPC.
+    if API.IsTarget(unit) and not named and expected and expected[1]
+        and allowed[expected[1].npc] == pull.encounter then
+        return expected[1].npc, 3
+    end
+    if named or unit == "boss1" then
+        for creature, encounter in pairs(allowed) do
+            if encounter == pull.encounter then return creature, 2 end
+        end
+    end
+    return nil, 0
+end
+
+function Context:ResetTestCasts(pull)
+    if pull.checkBar then ClearCheck(pull) end
+    pull.buffState, pull.paintAt, pull.lastStartBar = nil, nil, nil
+    pull.targetEncounter, pull.targetMode = nil, nil
+    for _, item in ipairs(pull.boss.items) do
+        if item.npc then
+            pull.signals[item.key], pull.latest[item.id] = nil, nil
+        end
+    end
+end
+
+-- -2 no verified unit, -1 inaccessible, 0 no public match, 1 confirmed.
+-- A spell success and an aura change may be seconds apart and on different
+-- tokens. Both paths share the same per-test signal, never a health guess.
+local function RecordPracticeBuff(pull, item, state)
+    if pull.buffState ~= state then
+        pull.buffState = state
+        Trace("testBuff", item.id, state)
+    end
+end
+
+local function ProbePracticeBuff(pull, item, unit)
+    if PracticeCaster(pull, unit, item.id) ~= item.npc then return end
+    local present = ReadAura(unit, item.ids)
+    RecordPracticeBuff(pull, item, present == nil and -1 or present and 1 or 0)
+    if present and not pull.signals[item.key] then
+        Signal(pull, item, "bossAura", 3, API.Now())
+    end
+    return true
+end
+
+function Context:CheckStockadeBuff(pull)
+    if pull ~= self.pull then return end
+    local item, view = pull.boss.practiceBuffs[pull.encounter], HUD.RaidView
+    if not item then return end
+    local npc, mode = PracticeCaster(pull, "target", item.id)
+    local enabled = npc == item.npc and not pull.signals[item.key]
+    if view and view.SetPracticeTarget then pcall(view.SetPracticeTarget, view, enabled, item.id) end
+    if mode ~= pull.targetMode or pull.targetEncounter ~= pull.encounter then
+        pull.targetMode, pull.targetEncounter = mode, pull.encounter
+        Trace("testTarget", pull.encounter, mode, API.Hostile("target") and 1 or 0)
+    end
+    if pull.buffState == 1 then return end
+    if not (ProbePracticeBuff(pull, item, "target") or ProbePracticeBuff(pull, item, "boss1")
+        or ProbePracticeBuff(pull, item, "focus")) then
+        RecordPracticeBuff(pull, item, -2)
+    end
+end
+
+local function PracticeAura(pull, event, rawUnit)
+    if pull ~= Context.pull or pull.dead then return end
+    if event == "PLAYER_TARGET_CHANGED" or event == "INSTANCE_ENCOUNTER_ENGAGE_UNIT" then
+        Context:CheckStockadeBuff(pull)
+    else
+        local unit = API.Public(rawUnit)
+        if event == "UNIT_AURA" and unit == "target" then pull.targetUpdates = (pull.targetUpdates or 0) + 1 end
+        local item = pull.boss.practiceBuffs[pull.encounter]
+        if item and pull.buffState ~= 1 and observedUnits[unit] then ProbePracticeBuff(pull, item, unit) end
+    end
+end
+
+-- A display request is neither an identification nor a trigger. No mechanic,
+-- deadline, sound, or personal target can be inferred from what was painted.
+local function Generic(pull, unit, rawID, bar, success, seconds, now, practiceNPC)
+    if pull.dead or not pull.genericCast or not (_G.issecretvalue and _G.issecretvalue(rawID)) then return end
+    if not pull.boss.practice or not pull.encounter or not (practiceNPC or API.IsTarget(unit)) then return end
+    if success and bar and bar == pull.lastStartBar or pull.paintAt and now - pull.paintAt < 1.25 then
+        Count("paintLimited")
+        return
+    end
+    local view = HUD.RaidView
+    if not (view and view.ShowGenericCast) then return end
+    pull.paintAt = now
+    local ok, shown = pcall(view.ShowGenericCast, view, rawID, math.min(6, math.max(1, seconds or 2)))
+    local painted = ok and shown == true
+    Count(painted and "paintOK" or "paintFailed")
+    Trace("castPaint", nil, painted and 1 or 0, success and 1 or 0)
+end
+
+-- Late identification may align the clock, never replay a missed voice.
+local timings = {
+    [3338] = {1315307}, [3341] = {1286114}, [3343] = {1285990},
+    [3345] = {1263086}, [3347] = {1289129}, [3348] = {1270643, 1315237},
+}
+
+-- Narrow observation sets keep unrelated units and encounters off the extra
+-- path. 1289916 and 1280634 remain survey evidence, not alert items.
+-- 1289916 also corroborates the crystal phase after a yell.
+local castSurveys = {
+    [3337] = { [1250316]=true },
+    [3338] = { [1306438]=true, [1271848]=true },
+    [3345] = { [1263086]=true, [1263726]=true },
+    [3346] = { [1270498]=true, [1269546]=true, [1289434]=true },
+    [3341] = { [1271414]=true, [1294914]=true },
+    [3342] = { [1289916]=true, [1286043]=true },
+    [3347] = { [1289129]=true, [1280472]=true, [1280634]=true },
+    [3348] = { [1270643]=true, [1270648]=true },
+    [3339] = { [1291107]=true, [1291080]=true, [1291088]=true, [1291019]=true, [1291383]=true },
+    [3349] = { [1269904]=true },
+}
+local phaseSpells = {
+    [3345] = { [1263726]=true, [1263086]=true },
+    [3341] = { [1271632]=true, [1288388]=true },
+    [3342] = { [1286043]=true, [1289916]=true, [1293889]=true },
+    [3343] = { [1288850]=true, [1288961]=true, [1285990]=true, [1294274]=true, [1294270]=true },
+    [3347] = { [1289137]=true, [1289136]=true },
+    [3348] = { [1270643]=true, [1270648]=true },
+}
+
+local function SurveyCast(pull, event, unit, id, token, bar, guid, read, current, seconds, retry, interrupted)
+    local target
+    local boss = pull.boss.boss
+    if boss == 3342 or boss == 3338 or boss == 3339 then target = API.TargetPresent(unit) end
+    Context:SampleCast(event, unit, id, token, bar, guid, read, current, seconds, retry, target, interrupted)
+end
+
+-- 碎魂在束缚引导约 5 秒后出现。只安排一次静音提示，实际转火口令仍等新碎魂。
+local function SoulDue(pull)
+    local due, now = pull.soulDue, API.Now()
+    pull.soulDue = nil
+    if Context.pull ~= pull or pull.dead or not due or now < due - .05 or now > due + .8 then return end
+    local item = pull.items.souls
+    if not pull.display[item] or not pull.tetherAt or pull.signals.souls and pull.signals.souls >= pull.tetherAt then return end
+    Trace("castShape", item.id, now - pull.tetherAt, 8)
+    Context:Emit(item, "candidate", 2.5, true)
+end
+
+local function SoulWake(pull)
+    HUD:GuardRaidCall(SoulDue, pull)
+end
+
+local function Tether(pull, unit, bar, at, estimated)
+    if pull.dead or not pull.items.souls then return end
+    if pull.tetherAt and math.abs(at - pull.tetherAt) < 20 then
+        if not estimated and pull.soulDue and math.abs(at - pull.tetherAt) < 1 then
+            pull.tetherUnit, pull.tetherBar = unit, bar
+        end
+        return
+    end
+    pull.tetherAt, pull.tetherUnit, pull.tetherBar = at, unit, bar
+    local monitor = YUI.Monitor
+    if pull.display[pull.items.souls] and monitor and monitor.ScheduleTask and monitor.CancelTask
+        and monitor:ScheduleTask(pull, "raid.souls", at + 5, SoulWake) then pull.soulDue = at + 5 end
+end
+
+-- Record a delayed observation of an ambiguous cast without feeding it back to
+-- OnCast. Replacing the sample invalidates both the bar and the scheduled work.
+local function SurveyCheck(pull)
+    pull.surveyCheck = nil
+    local s = pull.sample
+    if Context.pull ~= pull or pull.dead or not s or not s.survey then return end
+    local elapsed = API.Now() - s.at
+    if elapsed > 2.85 then return end
+    local _, guid = API.NPC(s.unit)
+    if guid ~= s.guid or not API.HostileBoss(s.unit) then return end
+    local id, ends, bar, name, length = API.Cast(s.unit, false)
+    if Context.capture then
+        SurveyCast(pull, "UNIT_SPELLCAST_START", s.unit, nil, s.token, s.bar, guid, id, bar, length, true)
+    end
+    if pull.items.souls and elapsed >= 2.3 and bar == s.bar and (not id or id == 1270498)
+        and (not name or name == "" or id == 1270498 or pull.castNames[name] == 1270498)
+        and (not length or math.abs(length - 3) <= .2) and (not ends or math.abs(ends - s.at - 3) <= .25) then
+        Trace("castShape", 1270498, elapsed, 10)
+        Tether(pull, s.unit, s.bar, s.at + 3, true)
+    end
+end
+local function SurveyWake(pull)
+    HUD:GuardRaidCall(SurveyCheck, pull)
+end
+
+local function ClearSample(pull)
+    local s = pull.sample
+    if s and s.hint then Context:Hide(s.hint) end
+    if pull.surveyCheck then
+        YUI.Monitor:CancelTask(pull, "raid.observe-cast")
+        pull.surveyCheck = nil
+    end
+    if pull.windCheck then
+        YUI.Monitor:CancelTask(pull, "raid.wind-check")
+        pull.windCheck = nil
+    end
+    pull.sample = nil
+end
+
+-- 仅在本次战斗内关联阶段；匿名身份只允许稳定的首领槽，绝不冒充 GUID 写进采样。
+function Deep.phaseActor(pull, unit, npc, guid, exactSpell)
+    local boss = pull.boss.boss
+    if guid then
+        if npc and (npc == pull.boss.npc or boss == 3347 or boss == 3339) then return guid end
+        return
+    end
+    if not npc and (unit == "boss1" or bossUnits[unit] and (boss == 3347 or boss == 3339)) then
+        -- 明确法术允许等级不可读，公开的普通等级仍然是反证。
+        if exactSpell then
+            local level = API.Level(unit)
+            if not level or level == -1 then return unit end
+        elseif API.HostileBoss(unit) then return unit end
+    end
+end
+
+-- 单首领的临时目标只用于同条复核，不作跨读条、跨单位的稳定身份。
+local function MatchesBoss(pull, unit, npc, current)
+    if pull.boss.boss == 3347 then
+        local actor = Deep.phaseActor(pull, unit, npc, current)
+        return actor and actor == pull.hurricaneActor
+    end
+    if npc then return npc == pull.boss.npc end
+    return not current and (unit == "boss1" or not bossUnits[unit])
+end
+
+local function ActorMatches(pull, unit, guid)
+    if not API.HostileBoss(unit) then return false end
+    local npc, current = API.NPC(unit)
+    if guid and current ~= guid then return false end
+    return MatchesBoss(pull, unit, npc, current), current
+end
+
+local function WindCheck(pull)
+    local s = pull.sample
+    pull.windCheck = nil
+    if Context.pull ~= pull or not s or s.id ~= 1285990 or pull.dead then return end
+    local now, clock = API.Now(), Timeline:Candidate(pull, s.id)
+    local left = s.at + s.span - now
+    if not clock or clock.origin ~= s.phase or clock.anchor ~= 1294274 or left < .45 or left > .9
+        or not ActorMatches(pull, s.unit, s.guid) then return end
+    local snapshot = CaptureCast("UNIT_SPELLCAST_START",s.unit,nil,nil,s.bar,nil,true)
+    local id, finish, bar, name, length = API.Cast(s.unit, false, CaptureRead, snapshot)
+    if bar ~= s.bar or id and id ~= s.id or name and name ~= "" and name ~= pull.riskName
+        or length and math.abs(length - s.span) > .12
+        or finish and math.abs(finish - s.at - s.span) > .35 then
+        ClearSample(pull)
+        return
+    end
+    -- The bar has outlasted the short casts. Give a visual cue only, with
+    -- the remaining time. A completed measurement is still required to align.
+    Trace("castShape", s.id, now - s.at, 3)
+    if clock.sentVisual and clock.alert then Context:Hide(clock.alert) end
+    if Signal(pull, pull.risk, "cast", left, now, true) then s.hint = pull.risk end
+end
+
+local function WindRetry(pull)
+    HUD:GuardRaidCall(WindCheck, pull)
+end
+
+-- 军团最多五个首领槽并发。复核任务与槽绑定，离开战斗由 pull 一并取消。
+local legionKeys, legionUnits = {}, {}
+for unit in pairs(bossUnits) do
+    local key = "raid.legion." .. unit
+    legionKeys[unit], legionUnits[key] = key, unit
+end
+
+function Deep.retireHyjal(pull, unit, bar)
+    local slots = pull.hyjalBars
+    local row = slots and slots[unit]
+    if not row or bar and bar ~= row.bar then return end
+    slots[unit] = nil
+    if row.pending then
+        row.pending = nil
+        YUI.Monitor:CancelTask(pull, legionKeys[unit])
+    end
+    if pull.throwHint == row then
+        pull.throwHint = nil
+        Context:Hide(pull.items.boulder)
+    end
+end
+
+local function CheckLegion(pull, key)
+    local unit = legionUnits[key]
+    local row = pull.hyjalBars and pull.hyjalBars[unit]
+    if not row or not row.pending or Context.pull ~= pull then return end
+    row.pending = nil
+    local now = API.Now()
+    if pull.dead or now < row.at + row.delay - .02 or now - row.at > row.delay + .4
+        or not API.HostileBoss(unit) then return Deep.retireHyjal(pull, unit) end
+    local npc, guid = API.NPC(unit)
+    if guid ~= row.guid or guid and not npc then return Deep.retireHyjal(pull, unit) end
+    local snap = CaptureCast("UNIT_SPELLCAST_START",unit,nil,nil,row.bar,nil,true)
+    local id, finish, current, name, length = API.Cast(unit, false, CaptureRead, snap)
+    local target = API.TargetPresent(unit)
+    if pull.castSurvey and Context.capture then
+        Context:SampleCast("UNIT_SPELLCAST_START",unit,nil,row.token,row.bar,guid,id,current,length,true,target)
+    end
+    -- 目标存在只作佐证，不据此点名。长条仅采样，禁止把时长直接映射成雪崩。
+    if current ~= row.bar or id or name and name ~= "" then return Deep.retireHyjal(pull, unit) end
+    if not row.expected or not target
+        or not length or math.abs(length - 2) > .12 or not finish or math.abs(finish - row.at - 2) > .25
+        or finish - now < .5 or not pull.display[pull.items.boulder] then return end
+    local last = pull.signals.boulder
+    if last and now - last < 6 or pull.lastThrowHint and now - pull.lastThrowHint < 6 then return end
+    pull.throwHint, pull.lastThrowHint = row, now
+    Trace("castShape", 1291080, length, 9)
+    Context:Emit(pull.items.boulder, "candidate", finish - now, true)
+end
+
+local function LegionWake(pull, key)
+    HUD:GuardRaidCall(CheckLegion, pull, key)
+end
+
+local function WatchLegion(pull, unit, token, bar, now, length)
+    if not bossUnits[unit] or not API.HostileBoss(unit) then return end
+    local monitor = YUI.Monitor
+    if not (monitor and monitor.ScheduleTask and monitor.CancelTask) then return end
+    local npc, guid = API.NPC(unit)
+    if guid and not npc then return end
+    -- 首轮也能复核。只把有目标、同一首领槽且仍在读的两秒条当作静音候选。
+    local expected = pull.display[pull.items.boulder]
+        and (not length or math.abs(length - 2) <= .12)
+    if not expected and not (pull.castSurvey and Context.capture) then return end
+    local slots = pull.hyjalBars
+    if not slots then slots = {}; pull.hyjalBars = slots end
+    if slots[unit] and slots[unit].bar == bar then return end
+    Deep.retireHyjal(pull, unit)
+    local delay = (expected or not length or length <= 2.2) and .25 or 1.65
+    local row = { at=now, delay=delay, guid=guid, token=token, bar=bar, expected=expected }
+    slots[unit] = row
+    row.pending = monitor:ScheduleTask(pull, legionKeys[unit], now + delay, LegionWake)
+    if not row.pending then slots[unit] = nil end
+end
+
+local function StartSample(pull, unit, token, bar, now, finish, length)
+    if pull.dead or not bar and not (pull.items.souls and unit == "boss1") then return end
+    if pull.boss.boss == 3339 then return WatchLegion(pull, unit, token, bar, now, length) end
+    if pull.sample then return end
+    if pull.items.scream and pull.phaseEvidence then
+        local s = pull.phaseEvidence
+        if s.away or s.spitUntil and now < s.spitUntil then
+            if Context.capture and Context.PhaseSample then Context:PhaseSample(1263086, 4) end
+            return
+        end
+    end
+    local options = timings[pull.boss.boss]
+    if not options then
+        -- Keep ambiguous long casts observational until they can be separated
+        -- from other spells. A measured duration never issues a dodge call.
+        local tether = pull.items.souls
+        if not (tether or pull.castSurvey and pull.boss.boss == 3342) then return end
+        if not API.HostileBoss(unit) then return end
+        local npc, guid = API.NPC(unit)
+        if not MatchesBoss(pull, unit, npc, guid) then return end
+        pull.sample = {unit=unit, token=token, guid=guid, bar=bar, at=now, span=tether and 3 or 10, survey=true}
+        local monitor = YUI.Monitor
+        if monitor and monitor.ScheduleTask and monitor.CancelTask and (not tether
+            or bar and pull.display[tether] and (not length or math.abs(length - 3) <= .2)) then
+            pull.surveyCheck = monitor:ScheduleTask(pull, "raid.observe-cast", now + (tether and 2.35 or 1.65), SurveyWake)
+        end
+        return
+    end
+    local selected, phase, span
+    for _, id in ipairs(options) do
+        local r, window, seconds = Timeline:Candidate(pull, id)
+        if r and window and seconds and math.abs(r.due - now - seconds) <= window
+            and (not finish or math.abs(finish - now - seconds) < .35)
+            and (not length or math.abs(length - seconds) <= .12)
+            and (id ~= 1285990 or r.anchor == 1294274 and now - r.origin < 46) then
+            if selected then return end
+            selected, phase, span = id, r.origin, seconds
+        end
+    end
+    if not selected then return end
+    local matched, guid = ActorMatches(pull, unit)
+    if not matched then return end
+    local s = {unit=unit, token=token, guid=guid, bar=bar, at=now, id=selected, span=span, phase=phase}
+    pull.sample = s
+    local monitor = YUI.Monitor
+    if selected == 1263086 and pull.display[pull.items.scream] then
+        local tide = pull.phaseEvidence
+        local last = pull.signals.scream
+        -- 首轮/回船时间窗之外不猜。时间受限时必须另有同一首领的喷吐作锚。
+        local spit = tide and tide.spitUntil and tide.spitActor and tide.spitActor == (guid or unit)
+            and math.abs(now + span - (tide.spitUntil - 3) - (tide.gap or 6)) <= 1
+        if (finish and length or spit) and (not last or now - last > span)
+            and (not finish or finish - now > .2) then
+            s.hint = pull.items.scream
+            Trace("castShape", selected, length, 3)
+            Context:Emit(s.hint, "candidate", finish and finish - now or span, true)
+        end
+    end
+    if s.id == 1285990 and monitor and monitor.ScheduleTask and monitor.CancelTask then
+        pull.windCheck = monitor:ScheduleTask(pull, "raid.wind-check", now + 2.2, WindRetry)
+    end
+end
+
+local function MistWave(pull, now)
+    if pull.mistCast and pull.horrorAt and math.abs(pull.mistCast - pull.horrorAt) <= 1.25 then
+        Trace("castShape", 1315307, now - pull.mistCast, 4)
+        Timeline:Calibrate(pull, 1315307, pull.mistStart, pull.mistCast)
+        pull.mistCast, pull.horrorAt = nil, nil
+        return true
+    end
+end
+
+local function SampleEvent(pull, unit, token, bar, id, event)
+    if pull.hyjalBars then
+        local row = pull.hyjalBars[unit]
+        if row then
+            local opening = event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START"
+            local same = bar and bar == row.bar and (not token or not row.token or token == row.token)
+                or not bar and token and token == row.token
+            if opening and (not same or id or event == "UNIT_SPELLCAST_CHANNEL_START") or not opening and same then
+                if pull.checkUnit == unit and pull.checkBar == row.bar then ClearCheck(pull) end
+                if same and bar and not id and event == "UNIT_SPELLCAST_SUCCEEDED" then
+                    Trace("castShape", nil, API.Now() - row.at, 7)
+                end
+                Deep.retireHyjal(pull, unit)
+            end
+        end
+        return
+    end
+    local s = pull.sample
+    if not s then return end
+    local now = API.Now()
+    if s.unit ~= unit then
+        if now - s.at > s.span + .4 or id and id == s.id then ClearSample(pull) end
+        return
+    end
+    if bar and s.bar and bar ~= s.bar and not starts[event] then return end
+    if event == "UNIT_SPELLCAST_START" and bar == s.bar and not id and now - s.at < .1 then return end
+    ClearSample(pull)
+    if s.survey then
+        local _, guid = API.NPC(unit)
+        if not API.HostileBoss(unit) or guid ~= s.guid then return end
+        local elapsed = now - s.at
+        if pull.items.souls and math.abs(elapsed - 3) <= .2 then
+            if event == "UNIT_SPELLCAST_CHANNEL_START" and (not id or id == 1270498) then
+                Tether(pull, unit, bar, now)
+                Trace("castShape", 1270498, elapsed, 5)
+            elseif bar == s.bar and (not token or not s.token or token == s.token)
+                and (event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_SPELLCAST_STOP")
+                and (not id or id == 1270498) then
+                pull.sample = s
+            end
+        elseif not id and event == "UNIT_SPELLCAST_SUCCEEDED" and bar == s.bar
+            and (not token or not s.token or token == s.token) and elapsed >= 1.5 and elapsed <= 10 then
+            Trace("castShape", nil, elapsed, pull.thornsDown and 6 or 7)
+        end
+        return
+    end
+    if event ~= "UNIT_SPELLCAST_SUCCEEDED" or id or not bar or bar ~= s.bar
+        or token and s.token and token ~= s.token or not ActorMatches(pull, unit, s.guid) then return end
+    if s.id == 1263086 and pull.phaseEvidence then
+        local p = pull.phaseEvidence
+        if p.away or p.spitUntil and s.at < p.spitUntil then return end
+    end
+    local elapsed = now - s.at
+    Trace("castShape", s.id, elapsed, 2)
+    if math.abs(elapsed - s.span) > .12 then return end
+    local index = Timeline.pull == pull and Timeline.byID[s.id]
+    local r = index and index[1]
+    if not r or r.origin ~= s.phase or r.native or r.canceled or r.adjusted then return end
+    if s.id == 1315307 then
+        pull.mistStart, pull.mistCast = s.at, now
+        MistWave(pull, now)
+    else
+        return Timeline:Calibrate(pull, s.id, s.at, now)
+    end
+end
+
+-- Only encounter-specific channels have a unique signature. An anonymous
+-- cast of the right length can enter StartSample, never the cast/voice path.
+local function ChannelSignature(pull, unit, bar, currentBar, name, finish, length, now)
+    local item = pull.risk
+    if not UniqueChannel(item) then return end
+    if name and name ~= "" and name ~= pull.riskName then return end
+    if finish and finish <= now then return end
+    if not API.HostileBoss(unit) then return end
+    local npc = API.NPC(unit)
+    if npc and pull.boss.npc and npc ~= pull.boss.npc then return end
+    if item.key == "putrefaction" and not npc and unit ~= "boss1"
+        and (not bar or currentBar ~= bar) then return end
+    -- A restarted channel may expose only its remaining duration.
+    local r = pull.latest[item.id]
+    local rest = r and r.channel and not r.done and r.ends and r.ends - now
+    if item.key == "treants" then
+        if not bar or currentBar ~= bar then return end
+    elseif length and math.abs(length - item.duration) > .35
+        and not (rest and math.abs(length - rest) < .35) then return end
+    if item.duration and finish and finish - now > item.duration + .35 then return end
+    Count("shapeHit")
+    Trace("castShape", item.id, length, 1)
+    return item.id
+end
+
+-- Supplemental paths are pull-local. They share the dispatch's cast read;
+-- predictions have no access to the sound path or to confirmed signal timestamps.
+do
+    local observed = {
+        [3489] = { [1292327]=true, [1308194]=true, [1308207]=true, [1292328]=true },
+        [3486] = { [1298801]=true, [1302496]=true, [1302131]=true, [1301177]=true },
+        [3491] = { [1302882]=true, [1302770]=true, [1302766]=true, [1302987]=true, [1305105]=true,
+            [1304936]=true, [1302623]=true },
+        [3483] = { [1293400]=true, [1293401]=true, [1293569]=true, [1293599]=true, [1311134]=true },
+        [3484] = { [1305127]=true, [1305867]=true, [1322304]=true, [1304518]=true },
+        [3487] = { [1295752]=true, [1296873]=true, [1296945]=true, [1297898]=true, [1297966]=true, [1297971]=true },
+        [3485] = { [1293180]=true, [1292465]=true, [1292397]=true, [1292407]=true, [1292375]=true, [1292376]=true },
+        [1084] = { [1297517]=true, [1298428]=true, [18392]=true, [22686]=true,
+            [18431]=true, [18435]=true, [1298427]=true, [1298437]=true, [18500]=true },
+    }
+    local own = { [3489]={{1292328}}, [3486]={{1301177}}, [3491]={{1302609},{1305338}}, [3483]={{1293537}}, [3484]={{1303673}},
+        [3487]={{1295651},{1298674}}, [3485]={{1292397,1292407},{1292375,1292376}}, [1084]={{22686}} }
+    local function sample(pull, id, kind, a, b, c)
+        if pull.deep and pull.deep.collect and Context.capture then
+            Context:SampleEncounter(id, kind, a, b, c)
+        end
+    end
+    Deep.sample = sample
+    local function ms(span)
+        return span and span >= 0 and math.floor(span * 1000 + .5) or -1
+    end
+    local function proof(pull, id, code, value, span)
+        sample(pull, id, "proof", code, value or -1, ms(span))
+    end
+    Deep.proof = proof
+
+    function Deep.aura(pull, unit, id, verdict, data)
+        local d = pull.deep
+        if id == 22686 and unit == "player" and d.collect then
+            if verdict == 1 and not d.feared then proof(pull, id, 14, 1) end
+            if verdict >= 0 then d.feared = verdict == 1 end
+            return
+        end
+        if not d.collect or not (id == 1293537 or id == 1302609 or id == 1305338 or id == 1292328
+            or id == 1301177 or id == 1303673 or id == 1295651 or id == 1298674
+            or id == 1292397 or id == 1292407 or id == 1292375 or id == 1292376) then return end
+        local who = unit == "player" and 1 or id == 1303673 and 3 or 2
+        local stacks = data and API.Number(data.applications) or -1
+        local state = verdict < 0 and -1 or verdict
+        -- Retain only transitions per token. Do not store names, GUIDs or roster slots.
+        local v = state == 1 and stacks + 3 or state
+        local key = unit == "player" and id or unit
+        if d.auraStates[key] == v then return end
+        d.auraStates[key] = v
+        sample(pull, id, "aura", who, state, stacks)
+    end
+
+    local function edge(pull, unit, id, code, span)
+        local d = pull.deep
+        if not d.collect or id and not d.allowed[id] then return end
+        local source = bossUnits[unit] and 1 or unit == "target" and 2 or observedUnits[unit] == "inPlate" and 3 or 4
+        sample(pull, id or 0, "edge", code, ms(span), source)
+    end
+    Deep.edge = edge
+    local function clock(pull, id, started, at, kind)
+        if not Timeline.DeepEvidence then return end
+        local applied, resolved = Timeline:DeepEvidence(pull, id, started, at, kind)
+        if applied then
+            proof(pull, resolved or id, 5, nil, at - started)
+            if kind == "batch" and Timeline.deep and Timeline.deep.earlyBatch == at then
+                proof(pull, id, 13, 1)
+            end
+            return true, resolved
+        end
+    end
+
+    local function withdraw(pull, row)
+        local d = pull.deep
+        local item = row and row.hint
+        if item and d.hints[item] == row then
+            d.hints[item] = nil
+            Context:Hide(item)
+            proof(pull, item.id or 267197, 3)
+        end
+    end
+    local function suggest(pull, row, item, now, duration)
+        if not item or not pull.display[item] or duration <= .2 or pull.dead then return end
+        local d = pull.deep
+        if pull.signals[item.key] and now - pull.signals[item.key] < (item.duration or 4) then return end
+        local active = d.hints[item]
+        if active and active.expires > now then return end
+        row.hint, row.expires = item, now + duration
+        d.hints[item] = row
+        proof(pull, item.id or 267197, 1, nil, duration)
+        Context:Emit(item, "candidate", duration, true)
+    end
+
+    local function air(pull, flying)
+        local d = pull.deep
+        if d.flying ~= flying then
+            proof(pull, 1297517, 7, flying and 1 or 0)
+            d.flying = flying
+            if not flying then
+                withdraw(pull, d.hints[pull.items.breath])
+                withdraw(pull, d.hints[pull.items.nova])
+            end
+        end
+    end
+
+    local function actor(pull, unit, npc)
+        if npc then return npc == pull.boss.npc end
+        return unit == "boss1" and API.HostileBoss(unit)
+    end
+
+    function Deep.emote(pull, restricted)
+        local d = pull.deep
+        if restricted then proof(pull, 1297517, 9, d.flying and 1 or 0) end
+        if pull.dead or d.flying == false then return end
+        d.breathSeen = true
+        local breath = pull.items.breath
+        if breath and Signal(pull, breath, "phase", breath.duration or 5, API.Now()) then
+            proof(pull, 1297517, 10, restricted and 1 or 0)
+        end
+    end
+
+    -- Record the two cast identities separately. The first roar is never
+    -- its own landing anchor. Merge aliases before computing intervals.
+    local function dragonCast(pull, id, now)
+        local d = pull.deep
+        if id == 18392 or id == 1297517 then
+            if d.flying ~= false then air(pull, true) end
+        elseif id == 18435 and (d.flying or d.flying == nil and d.breathSeen) then
+            d.landingAt = now
+            air(pull, false)
+        elseif id == 22686 or id == 18431 then
+            if id == 22686 then air(pull, false) end
+            if not d.collect then return end
+            local previous = d[id]
+            if previous and now - previous.at < 1 then return end
+            if not previous then
+                previous = {count=0}
+                d[id] = previous
+                if d.landingAt then proof(pull, id, 13, 18435, now - d.landingAt) end
+            end
+            previous.count = previous.count + 1
+            proof(pull, id, 12, previous.count, previous.at and now - previous.at)
+            previous.at = now
+        end
+    end
+
+    -- A public NPC/name confirms the guard. An anonymous 61 only qualifies
+    -- for a second observation, never a spoken instruction by itself.
+    function Deep.guardKind(pull, unit, npc)
+        if pull.deep.flying == false or not unit or unit == "targettarget" then return end
+        if npc then return npc == 267197 and 2 or nil end
+        local level = API.Level and API.Level(unit)
+        if level and level ~= 61 then return end
+        local name = pull.add and API.Name(unit)
+        if name and name ~= "" then
+            for _, expected in ipairs(pull.add.npcNames) do
+                if name == expected then return 2 end
+            end
+            return
+        end
+        if level == 61 then return 1 end
+    end
+
+    local function novaBusy(pull, now)
+        local last = pull.signals.nova
+        return last and now - last < 5
+    end
+
+    -- Unidentified casts are never promoted to a spell ID. A confirmed
+    -- guard with an independently measured full bar is the one exception
+    -- for speech. Otherwise a near, still-running cast may only chime.
+    local function guardCue(pull, r, left, now, range)
+        local d, item = pull.deep, pull.items.nova
+        if not item or left <= .2 or range == 2 or novaBusy(pull, now) then return end
+        if r.strong or r.filtered then
+            if Signal(pull, item, "cast", left, now) then
+                if r.filtered then r.filtered.shown[item.key] = true end
+                r.hint, r.expires, d.hints[item] = item, now + left, r
+            end
+            return
+        end
+        if not d.novaHintUntil or d.novaHintUntil <= now then
+            d.novaHintUntil = now + left
+            d.novaChimed = nil
+        end
+        local chime = range == 1 and not d.novaChimed
+        local owner = d.hints[item]
+        if owner and owner.expires > now and not chime then return end
+        if chime then d.novaChimed = true end
+        proof(pull, item.id, 17, chime and 2 or 3, left)
+        if owner and owner.expires > now and chime then
+            Context:Emit(item, "novaTone", left, false, true)
+            return
+        end
+        r.hint, r.expires, d.hints[item] = item, now + left, r
+        proof(pull, item.id, 1, nil, left)
+        Context:Emit(item, chime and "novaTone" or "candidate", left, not chime)
+    end
+
+    -- Only one delayed read per anonymous guard or cocoon cast. Bind the
+    -- callback to the pull, and validate both the public actor and bar again.
+    local function verify(pull, key)
+        if Context.pull ~= pull or pull.dead then return end
+        local d = pull.deep
+        local r = d.pending[key]
+        d.pending[key] = nil
+        if not r or d.open[r.unit] ~= r then return end
+        local now = API.Now()
+        if now >= r.ends or now < r.at + 2 or not API.Hostile(r.unit) then
+            if r.guard then proof(pull, 1298428, 16, 2) end
+            return
+        end
+        local npc, guid = API.NPC(r.unit)
+        if r.guard then
+            local kind = Deep.guardKind(pull, r.unit, npc)
+            if not kind or r.guid and guid ~= r.guid or r.guard == 2 and kind ~= 2 then
+                proof(pull, 1298428, 16, 3)
+                return
+            end
+        elseif guid ~= r.guid or npc ~= r.npc
+            or r.spider and (d.spiders[r.unit] ~= r.spider or not npc and not API.HostileBoss(r.unit)) then return end
+        local id, finish, bar, name = API.Cast(r.unit, false)
+        local item = r.guard and pull.items.nova or pull.items.cocoon
+        if d[259902] or API.ConfirmedDead(r.unit) or not item or bar ~= r.bar or finish and math.abs(r.ends - finish) > .25
+            or id and id ~= item.id or name and name ~= "" and pull.castNames[name] ~= item.id then
+            if r.guard then proof(pull, 1298428, 16, bar ~= r.bar and 2 or 4)
+            else proof(pull, r.candidate, 4) end
+            return
+        end
+        local left = (finish or r.ends) - now
+        if r.guard then
+            local range = API.GuardRange(r.unit)
+            if r.filtered then
+                proof(pull, item.id, 11, range == 2 and 3 or 4)
+                if r.filtered.done or r.filtered.shown[item.key] then return end
+                local latest = pull.latest[item.id]
+                if latest and latest ~= r.filtered and not latest.done and latest.shown[item.key]
+                    and (latest.ends or latest.at + item.duration) > now then return end
+            else
+                proof(pull, item.id, 11, range)
+            end
+            return guardCue(pull, r, left, now, range)
+        end
+        suggest(pull, r, item, now, left)
+    end
+    local function delayed(pull, key)
+        HUD:GuardRaidCall(verify, pull, key)
+    end
+    local function schedule(pull, r)
+        -- Aliases of a creature share one pending verification. Prefer a
+        -- stable boss/plate token to a mutable selection.
+        for key, old in pairs(pull.deep.pending) do
+            if old.guid == r.guid and (r.guid or old.bar == r.bar and not r.guard) and math.abs(r.at - old.at) < .25 then
+                if old.filtered and not r.filtered then return end
+                if bossUnits[r.unit] or observedUnits[r.unit] == "inPlate" then
+                    old.key, r.key, pull.deep.pending[key] = nil, key, r
+                end
+                return
+            end
+        end
+        local key = "raid.verify." .. r.unit
+        local monitor = YUI.Monitor
+        if monitor and monitor.ScheduleTask and monitor:ScheduleTask(pull, key, r.at + 2.4, delayed) then
+            r.key, pull.deep.pending[key] = key, r
+        end
+    end
+
+    function Deep.filterNova(pull, unit, record, now, npc)
+        local d = pull.deep
+        local r = d.open[unit]
+        if record.range == nil then
+            local guard = r and r.guard or not r and Deep.guardKind(pull, unit, npc)
+            record.range = guard and API.GuardRange(unit) or 0
+            proof(pull, 1298428, 11, record.range)
+        end
+        if record.range ~= 2 then return novaBusy(pull, now) end
+        if r and r.id == 1298428 and r.guard and not r.filtered then
+            r.candidate, r.filtered, r.ends = 1298428, record, r.ends or now + 5
+            if r.ends > now + 2.4 then schedule(pull, r) end
+        end
+        return true
+    end
+
+    local function retire(pull, r)
+        local d = pull.deep
+        if r.key and d.pending[r.key] == r then
+            if r.guard then proof(pull, 1298428, 16, 5, API.Now() - r.at) end
+            d.pending[r.key] = nil
+            if YUI.Monitor and YUI.Monitor.CancelTask then YUI.Monitor:CancelTask(pull, r.key) end
+        end
+        d.open[r.unit] = nil
+        withdraw(pull, r)
+    end
+    Deep.retire = retire
+
+    -- 仅双首领场次接纳第二个成员和第二个首领槽。
+    local function deepsActor(pull, unit, npc)
+        local pair = pull.boss.boss == 3485
+        if npc then return npc == pull.boss.npc or pair and npc == 259906 end
+        return (unit == "boss1" or pair and unit == "boss2" or unit == "target" or unit == "focus" or observedUnits[unit] == "inPlate")
+            and API.HostileBoss(unit)
+    end
+    Deep.deepsActor = deepsActor
+
+    local function deepsTimer(pull, id)
+        local records = Timeline.pull == pull and Timeline.byID and Timeline.byID[id]
+        local timer = records and records[1]
+        if timer and not (timer.canceled or timer.paused or timer.unboundDue) then return timer end
+    end
+
+    local function nearSlot(timer, at, margin)
+        if not timer then return false end
+        return timer.due and math.abs(at - timer.due) <= margin
+            or timer.lastDue and math.abs(at - timer.lastDue) <= margin
+                and not (timer.lastObservation and timer.lastObservation >= timer.lastDue - margin)
+    end
+
+    function Deep.finish(pull, unit, id, token, bar, canceled, success)
+        local d = pull.deep
+        local r = d.open[unit]
+        if r and pull.boss.map == 3052 and token and r.token and token ~= r.token then return end
+        if r and r.sustained and not bar then
+            -- 无公开条号时，STOP/中断可撤销候选，不能把成功事件当成身份或校时依据。
+            if not success then
+                edge(pull, unit, nil, canceled and 5 or 7, API.Now() - r.at)
+                retire(pull, r)
+            end
+            return
+        end
+        if not r or not bar or r.bar ~= bar then
+            if r and canceled and not bar then retire(pull, r) end
+            if id and not success then edge(pull, unit, id, canceled and 5 or 4) end
+            return
+        end
+        local at = API.Now()
+        local elapsed = at - r.at
+        local known = id or r.id
+        if not success then edge(pull, unit, known, canceled and 5 or known and 4 or 7, elapsed) end
+        if success and r.channel then return end
+        retire(pull, r)
+        if pull.dead or id and r.id and id ~= r.id or token and r.token and r.token ~= token then return end
+        -- A chase ending early can be exactly what precedes a cocoon. Its
+        -- stop is context only, never proof that the next cast succeeded.
+        if r.gaze then
+            local s = r.spider
+            if s and d.spiders[unit] == s and s.gazeAt == r.at then
+                s.gazeAt = nil
+                if elapsed >= 0 and elapsed <= 20.5 and (not id or id == 1308207) then s.ended = at end
+            end
+            return
+        end
+        if canceled or elapsed <= 0 or elapsed > 15 or r.ends and math.abs(at - r.ends) > .36 then return end
+        if not r.clock then return end
+        local npc, guid = API.NPC(unit)
+        if guid ~= r.guid or npc ~= r.npc or API.ConfirmedDead(unit)
+            or not npc and not API.HostileBoss(unit)
+            or r.paired and (d[259902] or not r.paired.small or d.spiders[r.paired.unit] ~= r.paired) then return end
+        if r.clock == "well" then
+            if elapsed < .4 then return end
+            if known == 1293569 or not known and r.floodWindow and math.abs(elapsed - 2) <= .15 then
+                d.floodAt = r.at
+            elseif not known and nearSlot(deepsTimer(pull, 1311134), r.at, 1.5) then
+                -- An observed opener in the empower window is context only.
+                d.powerBar = r.at
+            end
+            return
+        end
+        if not known then
+            local candidate = r.clock
+            if candidate == "crystal" then
+                if math.abs(elapsed - 1) <= .12 then candidate = 1322304
+                elseif math.abs(elapsed - 1.9) <= .17 then candidate = 1305867
+                elseif math.abs(elapsed - 3) <= .17 then candidate = 0
+                else return end
+            end
+            -- A delayed STOP must not turn a different public duration into a match.
+            if r.length then
+                local expected = candidate == 1322304 and 1 or candidate == 1305867 and 1.9 or candidate == 1292327 and 2 or 3
+                if math.abs(r.length - expected) > .17 or math.abs(elapsed - r.length) > .32 then return end
+            end
+            local applied, resolved = clock(pull, candidate, r.at, at, "measured")
+            if applied and r.spider then
+                r.spider.large = true
+            elseif applied and resolved == 1304518 and success and (not d.moveAt or at - d.moveAt >= 3) then
+                -- 有前序脉冲、同条成功、时长与调谐窗口四项依据才补静音小字。
+                local item = pull.items.attunement
+                d.moveAt = at
+                if item and pull.display[item] then Context:Emit(item, "moveHint", 2.5, true) end
+            end
+        end
+    end
+
+    local function floodWindow(pull, at)
+        local d = pull.deep
+        local power = deepsTimer(pull, 1311134)
+        -- Exclude the two other scheduled casts, even if their IDs are hidden.
+        if nearSlot(power, at, 1.6) or nearSlot(deepsTimer(pull, 1293400), at, 2) then return false end
+        if d.floodAt then
+            local since = at - d.floodAt
+            if since < 22 then return false end
+            if since <= 32 then return true end
+        end
+        local prior = power and power.lastObservation or d.powerBar
+        return prior and at - prior >= 10 and at - prior <= 16
+    end
+
+    local function crystalHint(pull, at, span)
+        local s = Timeline.pull == pull and Timeline.deep
+        if not s or not s[1304518] then return end
+        -- The two transitions both take three seconds. Only a pulse in this
+        -- half, followed by a distinct long cast near its split, can be attune.
+        if (not span or math.abs(span - 3) <= .17) and s.phase == 1305867 and s.previous == s.phase
+            and s.previousAt and at >= s.previousAt and at + 3 - s.previousAt <= 17
+            and nearSlot(deepsTimer(pull, 1304518), at + 3, 2)
+            and not nearSlot(deepsTimer(pull, 1305127), at + 3, 3) then
+            return pull.items.attunement, .4
+        end
+        if not span or math.abs(span - 1.9) <= .17 then
+            if Timeline:DeepDue(pull, 1305867, at + 1.9) then return pull.items.pulse, .38 end
+        end
+        if not span or math.abs(span - 1) <= .12 then
+            if Timeline:DeepDue(pull, 1322304, at + 1) then return pull.items.breaker, .25 end
+            -- A measured split can support the projected first punch only.
+            -- It must not promote a phase, advance a timer or arm early audio.
+            local b = deepsTimer(pull, 1322304)
+            if not s.phase and s.phaseAt and s[1304518].estimateAt == s.phaseAt
+                and b and b.origin == s.phaseAt and b.index == 1 and b.due
+                and math.abs(at + 1 - b.due) <= 1.5 then return pull.items.breaker, .25 end
+        end
+    end
+
+    local function snowWindow(pull, at)
+        local toss = pull.deep.tossAt
+        return toss and math.abs(at - toss) <= .35
+            or nearSlot(deepsTimer(pull, 1302770), at, 1.2)
+                and not nearSlot(deepsTimer(pull, 1302623), at, 1)
+    end
+
+    -- One cancellable re-read per pull, shared by aliases of the active
+    -- short cast. A public bar must still exist even when both times are hidden.
+    local followKey = "raid.deeps.follow"
+    local function follow(pull)
+        if Context.pull ~= pull then return end
+        local d = pull.deep
+        local r = d.pending[followKey]
+        d.pending[followKey] = nil
+        if not r or pull.dead or d.open[r.unit] ~= r then return end
+        local now, item, unit = API.Now(), r.followItem, r.unit
+        local elapsed = now - r.at
+        if elapsed < r.delay or elapsed >= item.duration - .2 or not pull.display[item] then return end
+        local npc, guid = API.NPC(unit)
+        if r.guid ~= guid or r.npc ~= npc or API.ConfirmedDead(unit)
+            or r.paired and (d[259902] or not r.paired.small or d.spiders[r.paired.unit] ~= r.paired)
+            or r.spider and (d[271308] or d.spiders[unit] ~= r.spider or r.spider.small
+                or not npc and not API.HostileBoss(unit))
+            or not r.spider and not deepsActor(pull, unit, npc) then
+            proof(pull, item.id, 4, npc, elapsed)
+            return
+        end
+        local id, finish, bar, name, length, casting = API.Cast(unit, false)
+        if r.sustained and not casting or bar ~= r.bar or id and id ~= item.id or name and name ~= "" and pull.castNames[name] ~= item.id
+            or length and math.abs(length - item.duration) > .17
+            or finish and math.abs(finish - r.at - item.duration) > .2
+            or item == pull.items.flood and not floodWindow(pull, r.at)
+            or item == pull.items.pierce and not Timeline:DeepDue(pull, item.id, r.at + 2)
+            or pull.boss.boss == 3484 and crystalHint(pull, r.at, length) ~= item then
+            proof(pull, item.id, 4, nil, elapsed)
+            retire(pull, r)
+            return
+        end
+        local left = (finish or r.ends or r.at + item.duration) - now
+        if item == pull.items.snowball then
+            -- 预计窗口外，只在同条持续超过猛击时长后给静音小字。不能据此点名或改轴。
+            if r.delay > 1 then
+                if not r.turned and not (d.hints[item] and d.hints[item].expires > now)
+                    and Deep.snowHint(pull, now, left) then
+                    r.hint, r.expires, d.hints[item] = item, now + left, r
+                    proof(pull, item.id, 1, 1, elapsed)
+                end
+                return
+            end
+            if r.turned or not snowWindow(pull, r.at) then return end
+            local mine, known = API.TargetsPlayer(unit)
+            sample(pull, item.id, "target", mine and 1 or known and 0 or -1, 1, 0)
+            if not mine then return end
+        end
+        suggest(pull, r, item, now, left)
+    end
+    local function runFollow(pull)
+        HUD:GuardRaidCall(follow, pull)
+    end
+    local function checkLater(pull, row, item, delay)
+        if not item or not pull.display[item] or not item.duration or row.ends
+            and math.abs(row.ends - row.at - item.duration) > .2 then return end
+        local d, monitor = pull.deep, YUI.Monitor
+        local old = d.pending[followKey]
+        if old and (bossUnits[old.unit] or not bossUnits[row.unit]) then return end
+        if monitor and monitor.ScheduleTask and monitor:ScheduleTask(pull, followKey, row.at + delay, runFollow) then
+            row.key, row.followItem, row.delay = followKey, item, delay
+            d.pending[followKey] = row
+        end
+    end
+
+    -- Reuse this start's snapshot. An anonymous bar can paint a tentative cue,
+    -- never identify a spell for voice, timing or a later completion.
+    local function castHint(pull, row, boss, pierce, now)
+        local span = row.length
+        if boss == 3483 then
+            row.floodWindow = floodWindow(pull, row.at)
+            if span and not row.floodWindow and (nearSlot(deepsTimer(pull, 1311134), row.at, 1.6)
+                or nearSlot(deepsTimer(pull, 1293400), row.at, 2)) then return end
+        end
+        if not span or not row.ends then
+            if boss == 3484 then
+                local item, delay = crystalHint(pull, row.at, span)
+                checkLater(pull, row, item, delay)
+            elseif boss == 3483 and row.floodWindow then
+                checkLater(pull, row, pull.items.flood, 1.1)
+            elseif boss == 3491 and snowWindow(pull, row.at) then
+                checkLater(pull, row, pull.items.snowball, .32)
+            elseif boss == 3491 and not row.channel and (not span or math.abs(span - 1.5) <= .12) then
+                checkLater(pull, row, pull.items.snowball, 1.12)
+            end
+            return
+        end
+        local left = row.ends - now
+        if left <= .2 or left > span + .1 or span - left > .4 then return end
+        local item
+        if pierce and math.abs(span - 2) <= .17 then
+            item = pull.items.pierce
+        elseif boss == 3484 then
+            suggest(pull, row, crystalHint(pull, row.at, span), now, left)
+        elseif boss == 3483 and math.abs(span - 2) <= .15 then
+            suggest(pull, row, pull.items.flood, now, left)
+        elseif boss == 3491 and math.abs(span - 1.5) <= .12 and pull.display[pull.items.snowball] then
+            local mine, known = API.TargetsPlayer(row.unit)
+            sample(pull, 1302770, "target", mine and 1 or known and 0 or -1, row.targetPending and 1 or 0, 0)
+            row.targetPending = not known and not row.targetPending
+            if mine then
+                suggest(pull, row, pull.items.snowball, now, left)
+            elseif not known and (row.targetPending == false or pull.deep.tossAt and math.abs(row.at - pull.deep.tossAt) <= .35) then
+                local d, snow = pull.deep, pull.items.snowball
+                local previous = d.snowHintAt
+                Deep.snowHint(pull, now, left)
+                if d.snowHintAt ~= previous then
+                    row.hint, row.expires, d.hints[snow] = snow, row.ends, row
+                end
+            end
+        end
+        if item and pull.display[item] and Timeline.DeepDue and Timeline:DeepDue(pull, item.id, row.ends) then
+            suggest(pull, row, item, now, left)
+        end
+    end
+
+    local function gazeTarget(pull, unit, now)
+        local d, view, item = pull.deep, HUD.RaidView, pull.items.fixate
+        if pull.display[item] and view and view.ShowGazeTarget and (not d.gazeNotice or now - d.gazeNotice >= 3) then
+            if view:ShowGazeTarget(item, unit) then d.gazeNotice = now end
+        end
+    end
+
+    -- Keep behavior on a single unit for this pull. Only two distinct
+    -- boss slots or two different plates can establish the opposite spider.
+    local function spiderCast(pull, r, currentBar)
+        local d, unit, now, id = pull.deep, r.unit, r.at, r.id
+        local npc = r.npc
+        local group = observedUnits[unit]
+        local s = d.spiders[unit]
+        if not s or s.guid ~= r.guid then
+            s = { guid = r.guid, unit = unit }
+            d.spiders[unit] = s
+        end
+        r.spider = s
+        if npc == 271308 or id == 1292327 or id == 1292328 then
+            s.large, s.small, s.gazeAt, s.ended = true, nil, nil, nil
+        elseif npc == 259902 or id == 1308207 or id == 1308194 then
+            s.large, s.small = nil, true
+        end
+        if r.channel then
+            if d[259902] or s.large or id and id ~= 1308207 or not id and currentBar ~= r.bar then return end
+            r.gaze, s.small, s.gazeAt, s.ended = true, true, now, nil
+            if group == "inBoss" or group == "inPlate" then d.smallByGroup[group] = unit end
+            if not id then clock(pull, 1308207, now, now, "gaze") end
+            gazeTarget(pull, unit, now)
+            return
+        end
+        if s.small then
+            local chasing = s.gazeAt and now - s.gazeAt <= 20.5 or s.ended and now - s.ended < 3
+            s.gazeAt, s.ended = nil, nil
+            if d[259902] or not pull.display[pull.items.cocoon] then return end
+            if id == 1308194 then
+                suggest(pull, r, pull.items.cocoon, now, r.ends and r.ends - now or 4)
+            elseif not id and chasing and (not r.length or math.abs(r.length - 4) <= .35) then
+                r.ends, r.candidate = r.ends or now + 4, 1308194
+                schedule(pull, r)
+            end
+            return
+        end
+        if id or d[271308] or currentBar ~= r.bar then return end
+        local other = d.smallByGroup[group]
+        local paired = not d[259902] and other and other ~= unit and d.spiders[other] and d.spiders[other].small
+        if r.length and math.abs(r.length - 2) > .17 then return end
+        if not (s.large or paired or r.length) then return end
+        if not s.large and not r.length then r.paired = d.spiders[other] end
+        r.clock = 1292327
+        if r.ends and r.length then
+            castHint(pull, r, 3489, true, now)
+        elseif (s.large or paired) and Timeline.DeepDue and Timeline:DeepDue(pull, 1292327, r.ends or now + 2) then
+            -- A chase on the opposite unit narrows the actor. When there
+            -- is no duration, also require a second sighting of this bar.
+            checkLater(pull, r, pull.items.pierce, .35)
+        end
+    end
+
+    function Deep.start(pull, unit, id, token, bar, currentBar, channel, now, finish, length, name, npc, guid, retry)
+        local d, boss = pull.deep, pull.boss.boss
+        local existing = d.open[unit]
+        if existing and existing.bar == bar and existing.guid == guid and (not id or existing.id == id) then
+            -- Reuse the normal delayed cast read for a late spell target.
+            if retry and existing.targetPending and not id and bar == currentBar and not pull.dead
+                and existing.npc == npc and (not name or name == "") then
+                castHint(pull, existing, boss, false, now)
+            end
+            return
+        end
+        if existing then retire(pull, existing) end
+        if id and not d.allowed[id] or pull.dead then return end
+        local guard
+        if boss == 1084 and not channel and (not id or id == 1298428 or id == 1298437) then
+            guard = Deep.guardKind(pull, unit, npc)
+        end
+        if guard and API.ConfirmedDead(unit) then return end
+        if guard and not bar then proof(pull, 1298428, 16, 1) end
+        local spiders = d.spiders
+        if spiders and (npc and npc ~= 259902 and npc ~= 271308 or guid and not npc) then return end
+        local main
+        if not spiders then
+            if pull.boss.map == 3052 then
+                main = not (guid and not npc) and deepsActor(pull, unit, npc)
+            else
+                main = actor(pull, unit, npc)
+            end
+        end
+        if not (main or guard or spiders or bossUnits[unit]) then return end
+        edge(pull, unit, id, id and (channel and 2 or 1) or (channel and 8 or 6), length)
+        if guard and not retry then Deep.guard(pull, unit, npc, guid, guard, true) end
+        if boss == 1084 and main and id and not channel then dragonCast(pull, id, now) end
+        if spiders then
+            if channel and id == 1308207 and not bar and not d[259902] then gazeTarget(pull, unit, now) end
+            if unit == "softenemy" or unit == "targettarget" or not npc and not id
+                and (not bar or currentBar ~= bar or not API.HostileBoss(unit)) then return end
+        end
+        if d.sustained and not id then
+            -- 两场均有无条号、无技能 ID 的开读。只允许敌对首领的普通读条，
+            -- 用一次延迟复查排除瞬发、转引导与短暂切目标。候选只画静音估计。
+            local item = d.sustained
+            -- 歌木收尾另有五秒传送门。缺少时长时只在实测的前三分钟内推断。
+            if boss == 3487 and not length and not finish
+                and (not pull.clockOrigin or now - pull.clockOrigin > 180) then return end
+            if not main or retry or channel or not pull.display[item] or name and name ~= ""
+                or bar ~= currentBar or length and math.abs(length - item.duration) > .17
+                or finish and math.abs(finish - now - item.duration) > .2
+                or API.ConfirmedDead(unit) then return end
+            local active = d.hints[item]
+            if active and active.expires > now or d.pending[followKey] then return end
+            local row = {unit=unit, bar=bar, token=token, npc=npc, guid=guid, at=now,
+                ends=finish, length=length, sustained=true}
+            checkLater(pull, row, item, boss == 3485 and .70 or .25)
+            if row.key then d.open[unit] = row end
+            return
+        end
+        if not bar or not id and (retry or currentBar and currentBar ~= bar or name and name ~= "") then return end
+        if pull.boss.map == 3052 and not id and API.ConfirmedDead(unit) then return end
+        if not id and not (guard or main or spiders) then return end
+        local r = { unit=unit, bar=bar, token=token, id=id, npc=npc, guid=guid, at=now, ends=finish,
+            length=length, channel=channel }
+        r.guard = guard
+        d.open[unit] = r
+        if spiders then return spiderCast(pull, r, currentBar) end
+        if main and boss == 3483 and not channel and (not id or id == 1293569) then r.clock = "well" end
+        if channel or id or retry then return end
+        if main and bar == currentBar and (pull.boss.map == 3052 or finish and length) then
+            castHint(pull, r, boss, false, now)
+        end
+        if main and boss == 3486 and pull.clockOrigin and now - pull.clockOrigin <= 7 then r.clock = 1302131
+        elseif main and boss == 3484 then r.clock = "crystal"
+        elseif guard and d.flying ~= false and (not length or math.abs(length - 5) <= .35) then
+            if not pull.items.nova or not Context:Observes(pull.items.nova) then return end
+            r.ends, r.candidate = finish or now + 5, 1298428
+            if guard == 2 and length and finish and bar == currentBar and math.abs(finish - now - length) < .35 then
+                r.strong = true
+                local range = API.GuardRange(unit)
+                proof(pull, 1298428, 17, 4, length)
+                proof(pull, 1298428, 11, range)
+                if range ~= 2 then return guardCue(pull, r, finish - now, now, range) end
+            else
+                proof(pull, 1298428, 17, 1)
+            end
+            schedule(pull, r)
+        end
+    end
+
+    function Deep.remember(pull, guid)
+        local index = (pull.addSlot or 0) % 64 + 1
+        local expired = pull.addOrder[index]
+        if expired then pull.seenAdds[expired] = nil end
+        pull.addSlot, pull.addOrder[index], pull.seenAdds[guid] = index, guid, true
+    end
+
+    function Deep.guard(pull, unit, npc, guid, kind, casting)
+        local item, d = pull.add, pull.deep
+        if not item or d.flying == false or guid and pull.seenAdds[guid] then return end
+        if not API.Hostile(unit) or API.ConfirmedDead(unit) then return end
+        kind = kind or Deep.guardKind(pull, unit, npc)
+        if not kind then return end
+        local now = API.Now()
+        if kind == 1 then
+            -- A lone level-61 plate is not a spawn. A cast or a second
+            -- distinct new plate supports a quiet sighting before first breath.
+            if d.weakGuardAt and (casting or now - d.weakGuardAt < 25) then return end
+            if not casting then
+                if observedUnits[unit] ~= "inPlate" then return end
+                if not d.flying and not d.breathSeen and not (d.plateAt and d.plateUnit ~= unit and now - d.plateAt < 5) then
+                    d.plateAt, d.plateUnit = now, unit
+                    return
+                end
+            end
+            d.weakGuardAt = now
+            proof(pull, 267197, 17, casting and 5 or 6)
+        else
+            if guid then Deep.remember(pull, guid) end
+            proof(pull, 267197, 6, npc)
+        end
+        suggest(pull, {}, item, now, 2)
+    end
+
+    -- 仅长者战斗订阅十人团队槽位。不要读取伤害量，不保存名字或 GUID。
+    local waterUnits = { moduleId=HUD.PRODUCT_ID, traceName="YHUD.Raid",
+        units={"raid1","raid2","raid3","raid4","raid5","raid6","raid7","raid8","raid9","raid10"} }
+    function Deep.rescue(pull, unit, frost)
+        local d, item, now = pull.deep, pull.items.rescue, API.Now()
+        local prior = d.water[unit]
+        -- 每 1.5 秒一跳，实测吸收后相邻伤害最多隔约 4.5 秒。与光环共用本次受困。
+        d.water[unit] = now
+        if prior and now - prior < 7 then return end
+        if Context:Observes(item) then
+            Signal(pull, item, "derived", item.duration, now, false, frost and 2 or 1)
+        end
+    end
+    local function waterHit(pull, _, unit, action, flags, amount, school)
+        if Context.pull ~= pull or pull.dead then return end
+        local d = pull.deep
+        if d.collect and not d.combatSeen then
+            d.combatSeen = true
+            proof(pull, 1301177, 12, API.Number(school) and 1 or 0)
+        end
+        if API.Number(school) ~= 16 or API.Public(action) ~= "WOUND" then return end
+        unit = API.Public(unit)
+        if not peers[unit] or not API.IsPeer(unit) then return end
+        if not d.frostSeen then
+            d.frostSeen = true
+            proof(pull, 1301177, 7, 16)
+        end
+        Deep.rescue(pull, unit, true)
+    end
+
+    local totemNPC = { [267484]=true, [267487]=true, [267488]=true, [267489]=true }
+    local function wave(pull, now)
+        local d = pull.deep
+        local item = pull.items.totems
+        if not item or not d.cluster or now - d.cluster > 2.5 then return end
+        local paired = d.shoutPair and math.abs(d.shoutPair - d.cluster) <= 2.5
+        if pull.signals.totems and now - pull.signals.totems < item.dedupe then return end
+        if not paired and not d.namedPair then
+            -- A single yell is weaker than the normal pair. Require two
+            -- distinct near-simultaneous plates and a corroborated slot.
+            local timer = deepsTimer(pull, 1298801)
+            local state = Timeline.pull == pull and Timeline.deep
+            if d.shout and math.abs(d.shout - d.cluster) <= 1 and d.cluster - d.batch <= .4
+                and timer and (timer.native or timer.lastObservation or state and state.opener)
+                and nearSlot(timer, d.cluster, 1.5) then
+                suggest(pull, {}, item, now, item.duration)
+            end
+            return
+        end
+        -- 两种明确图腾同时出现足以确认补召，只有窗内证据可以移动下一轮。
+        local timed = clock(pull, 1298801, d.cluster, now, "wave")
+        if timed or d.namedPair or paired and d.identified then
+            local evidence = not paired and (timed and 3 or 8) or d.identified and 4 or 5
+            d.shoutPair, d.cluster, d.namedPair = nil, nil, nil
+            Signal(pull, item, "cast", item.duration, now, false, evidence)
+        end
+    end
+
+    local function independentWave(pull, now, source)
+        local d, item = pull.deep, pull.items.totems
+        local last = pull.signals.totems
+        if not item or last and now - last < (source == 6 and 35 or 4.6) then return end
+        d.shoutPair, d.shout, d.cluster, d.namedPair, d.idleUnit = nil, nil, nil, nil, nil
+        clock(pull, 1298801, now, now, source == 7 and "batch" or "wave")
+        Signal(pull, item, "cast", item.duration, now, false, source)
+    end
+
+    local function shout(pull)
+        if pull ~= Context.pull or pull.dead then return end
+        local d, now = pull.deep, API.Now()
+        proof(pull, 1298801, 8, nil, d.shout and now - d.shout)
+        local gap = d.shout and now - d.shout
+        if gap and gap >= .3 and gap <= 1.8 then
+            d.shoutPair, d.shout = now, nil
+            wave(pull, now)
+            -- 开场台词和紧邻上轮的喊话不能单独报。保留较宽的组合窗口处理补召。
+            if gap >= .4 and gap <= 1.5 and now - d.listenFrom >= 10 then
+                independentWave(pull, now, 6)
+            end
+        else
+            d.shout = now
+            if d.cluster then wave(pull, now) end
+        end
+    end
+
+    -- The three adds and the summon success can arrive in either order.
+    -- After a reload, existing plates cannot establish a fresh summon.
+    function Deep.tears(pull, now, fromPlate)
+        local item, last = pull.items.tears, pull.signals.tears
+        if not item or fromPlate and pull.recovered and not last then return end
+        -- A late first sighting can belong to the same summon. Reserve the
+        -- last 10 s of the 40 s cycle for fresh plates. A real success wins sooner.
+        if fromPlate and last and now - last < 30 then return end
+        if last and now - last < (item.dedupe or 8) then return end
+        Timeline:Observe(1293400, now, "success")
+        Signal(pull, item, "cast", item.duration, now)
+    end
+
+    -- Never promote a level or even a cluster of plates to a summon
+    -- success. The exact event can still notify the tank and reset the clock.
+    local function tearPlate(pull, unit, now)
+        local d, last = pull.deep, pull.signals.tears
+        if pull.recovered and not last or last and now - last < 30 or API.Level(unit) ~= 62 then return end
+        if not d.batch or now - d.batch > 1 then
+            d.batch, d.firstPlate, d.secondPlate, d.cluster = now, unit, nil, nil
+        elseif d.cluster or d.firstPlate == unit or d.secondPlate == unit then
+            return
+        elseif not d.secondPlate then
+            d.secondPlate = unit
+        else
+            d.cluster = now
+        end
+        proof(pull, 1293400, 6, nil, now - d.batch)
+        if d.cluster and nearSlot(deepsTimer(pull, 1293400), now, 3) then
+            suggest(pull, {}, pull.items.tears, now, 2)
+        end
+    end
+
+    local function plate(pull, _, raw)
+        local unit = API.Public(raw)
+        if pull ~= Context.pull or pull.dead or observedUnits[unit] ~= "inPlate" or not API.Hostile(unit) then return end
+        local npc, guid = API.NPC(unit)
+        local d = pull.deep
+        local elder = d.plates == 1298801
+        if npc == pull.boss.npc or guid and d.seen[guid] or API.ConfirmedDead(unit) then return end
+        if not npc and guid then return end
+        if not npc and not elder then return tearPlate(pull, unit, API.Now()) end
+        if not elder and npc ~= 264891 then
+            -- Keep unrelated sightings diagnostic-only, outside the tear GUID ring.
+            if d.collect then proof(pull, d.plates, 6, npc, d.batch and API.Now() - d.batch) end
+            return
+        end
+        if guid then
+            local slot = (d.next or 0) % 48 + 1
+            local old = d.order[slot]
+            if old then d.seen[old] = nil end
+            d.seen[guid], d.next, d.order[slot] = true, slot, guid
+        end
+        local now = API.Now()
+        if not guid and d.batch and now - d.batch <= 1.6
+            and (unit == d.firstPlate or unit == d.secondPlate or not elder and d.cluster) then return end
+        proof(pull, d.plates, 6, npc, d.batch and now - d.batch)
+        if not elder then
+            if not d.batch or now - d.batch > 1.6 then d.batch = now end
+            Deep.tears(pull, now, true)
+            return
+        end
+        if npc and not totemNPC[npc] then return end
+        -- 进战状态不公开时仍可走喊话或实名分支。首领、已进战的召唤物不进独立计数。
+        if (not pull.signals.totems or now - pull.signals.totems >= 4.6) and API.IdleAdd(unit) then
+            if d.idleUnit and d.idleUnit ~= unit and now - d.idleAt <= .3 then
+                independentWave(pull, now, 7)
+                return
+            end
+            d.idleUnit, d.idleAt = unit, now
+        end
+        if not d.batch or now - d.batch > 1.6 then
+            d.batch, d.firstPlate, d.identified = now, unit, npc
+            d.namedPair, d.cluster, d.secondPlate = nil, nil, nil
+        elseif unit ~= d.firstPlate and not d.cluster then
+            d.namedPair = npc and d.identified and npc ~= d.identified and now - d.batch <= .4
+            d.identified, d.cluster, d.secondPlate = d.identified or npc, now, unit
+            wave(pull, now)
+        end
+    end
+
+    -- A public throw with no readable target may request a single quiet
+    -- dodge cue. Do not consume the personal trigger or its voice throttle.
+    function Deep.snowHint(pull, now, left)
+        local d, item = pull.deep, pull.items.snowball
+        if not item or not pull.display[item] or pull.dead or left <= .2
+            or d.snowHintAt and now - d.snowHintAt < 3
+            or d.turnAt and now - d.turnAt < 3
+            or pull.signals.snowball and now - pull.signals.snowball < 3 then return end
+        d.snowHintAt = now
+        Context:Emit(item, "snowHint", left, true)
+        return true
+    end
+
+    -- Only a target change during the same live cast may drive the native
+    -- visual. The selected unit alone never confirms a victim or plays audio.
+    local function snowTurn(pull, _, raw)
+        if Context.pull ~= pull or pull.dead then return end
+        local unit, d = API.Public(raw), pull.deep
+        local r = unit and d.open[unit]
+        if not r or r.turned or r.channel or r.id and r.id ~= 1302770 then return end
+        local now, item = API.Now(), pull.items.snowball
+        local elapsed = now - r.at
+        if not item or elapsed < .05 or elapsed > 1.25 or d.turnAt and now - d.turnAt < 3
+            or pull.signals.snowball and now - pull.signals.snowball < 3 then return end
+        if not r.id and (r.length and math.abs(r.length - 1.5) > .12
+            or not r.length and not snowWindow(pull, r.at)) then return end
+        local npc, guid = API.NPC(unit)
+        if r.guid ~= guid or not deepsActor(pull, unit, npc) then return end
+        local id, finish, bar, name, length = API.Cast(unit, false)
+        finish = finish or r.ends or r.at + 1.5
+        if not bar or bar ~= r.bar or finish - now <= .2 or math.abs(finish - r.at - 1.5) > .2
+            or id and id ~= item.id or name and name ~= "" and not id and pull.castNames[name] ~= item.id
+            or length and math.abs(length - 1.5) > .12 or r.ends and math.abs(finish-r.ends) > .2 then return end
+        local left = finish - now
+        r.turned, d.turnAt = true, now
+        local mine, known = API.TargetsPlayer(unit)
+        sample(pull, item.id, "target", mine and 1 or known and 0 or -1, 0, 1)
+        if mine and (r.id or id) then
+            Signal(pull, item, "cast", left, now)
+        elseif mine then
+            suggest(pull, r, item, now, left)
+        elseif not known and pull.display[item] and not (d.hints[item] and d.hints[item].expires > now) then
+            local view = HUD.RaidView
+            local ok, painted = false, false
+            if view and view.ShowSnowballTarget then
+                ok, painted = pcall(view.ShowSnowballTarget, view, item, unit, left)
+            end
+            if ok and painted then
+                r.hint, r.expires, d.hints[item] = item, finish, r
+                if Context.capture then Context:Trace("candidate", item.id, left, Context.capture.indices[item]) end
+            else
+                d.turnAt = nil
+                if r.id or id then Deep.snowHint(pull, now, left) end
+            end
+        end
+    end
+
+    local function recover(pull, event, raw)
+        if pull ~= Context.pull or pull.dead then return end
+        local d, now = pull.deep, API.Now()
+        if event == "PLAYER_TARGET_CHANGED" then
+            if pull.checkUnit == "target" then ClearCheck(pull) end
+            if d.open.target then retire(pull, d.open.target) end
+        end
+        local unit = event == "PLAYER_TARGET_CHANGED" and "target"
+            or event == "INSTANCE_ENCOUNTER_ENGAGE_UNIT" and "boss1" or API.Public(raw)
+        if not observedUnits[unit] then return end
+        local r = pull.latest[1302882]
+        if r and r.channel and now - r.at < 12 then return end
+        if d.nextProbe and now < d.nextProbe then return end
+        local npc, guid = API.NPC(unit)
+        if npc and npc ~= pull.boss.npc or not API.HostileBoss(unit) then return end
+        d.nextProbe = now + .2
+        local id, finish, bar, name, length = API.Cast(unit, true)
+        local item = pull.items.squall
+        if not item or not bar or not finish or finish <= now or finish - now >= item.duration - .1
+            or id and id ~= item.id or name and name ~= "" and name ~= pull.riskName then return end
+        if not id and not (name and name == pull.riskName) and (not length or math.abs(length - item.duration) > .3) then return end
+        -- A late observation never invents a new start or plays the opener.
+        r = { id=item.id, at=now, bar=bar, bars={[unit]=bar}, tokens={}, firstUnit=unit, channel=true,
+            ends=finish, actor=guid, shown={squall=true}, observedChannel=true }
+        pull.latest[item.id], pull.units[unit] = r, r
+        proof(pull, item.id, 12, npc, finish - now)
+        Context:Emit(item, "channel", finish - now + (item.impactDelay or 0), true)
+    end
+
+    local function focus(pull)
+        if Context.pull ~= pull or pull.dead then return end
+        local r = pull.deep.open.focus
+        if r then retire(pull, r) end
+        local npc, guid = API.NPC("focus")
+        Deep.guard(pull, "focus", npc, guid)
+    end
+
+    local function removed(pull, _, raw)
+        if Context.pull ~= pull then return end
+        local unit = API.Public(raw)
+        if unit and pull.deep.plateUnit == unit then pull.deep.plateUnit, pull.deep.plateAt = nil, nil end
+        if unit and pull.deep.spiders then
+            if pull.checkUnit == unit then ClearCheck(pull) end
+            pull.deep.spiders[unit] = nil
+        end
+        local r = pull.deep.open[unit]
+        if r then retire(pull, r) end
+    end
+
+    local function changed(pull, event)
+        if Context.pull ~= pull then return end
+        local unit = event == "PLAYER_FOCUS_CHANGED" and "focus" or "target"
+        local r = pull.deep.open[unit]
+        if pull.checkUnit == unit then ClearCheck(pull) end
+        pull.deep.spiders[unit] = nil
+        if r then retire(pull, r) end
+    end
+
+    local function checkWell(pull)
+        if pull ~= Context.pull or not Context.capture or pull.dead then return end
+        local d = pull.deep
+        local npc = API.NPC("boss1")
+        local visible = npc == pull.boss.npc or not npc and API.HostileBoss("boss1")
+        if d.visible ~= visible then
+            d.visible = visible
+            proof(pull, 1293569, visible and 12 or 10, npc)
+        end
+    end
+
+    local function forgetDeepsUnit(pull, event, raw)
+        if pull ~= Context.pull then return end
+        local d = pull.deep
+        local unit = event == "PLAYER_TARGET_CHANGED" and "target"
+            or event == "PLAYER_FOCUS_CHANGED" and "focus" or API.Public(raw)
+        if not unit then return end
+        if pull.checkUnit == unit then ClearCheck(pull) end
+        if d.open[unit] then retire(pull, d.open[unit]) end
+        if d.idleUnit == unit then d.idleUnit = nil end
+        if d.plates and (d.firstPlate == unit or d.secondPlate == unit) then
+            d.batch, d.cluster, d.firstPlate, d.secondPlate, d.identified, d.namedPair = nil, nil, nil, nil, nil, nil
+        end
+    end
+
+    function Deep.attach(pull, on)
+        local boss = pull.boss.boss
+        local allowed = observed[boss]
+        if not allowed or pull.boss.practice then return end
+        local d = { allowed=allowed, open={}, hints={}, pending={}, collect=Context.capture and Context.SampleEncounter ~= nil }
+        pull.deep = d
+        if boss == 3487 then d.sustained = pull.items.orb
+        elseif boss == 3485 then d.sustained = pull.items.passion end
+        if d.collect then
+            d.auraStates, d.lastPeer = {}, {}
+            pull.playerSamples = own[boss]
+            if pull.playerSamples then pull.personalReads = {} end
+            if boss == 3483 then
+                on(pull, "INSTANCE_ENCOUNTER_ENGAGE_UNIT", checkWell)
+                checkWell(pull)
+            end
+        end
+        if pull.boss.map == 3052 and boss ~= 3489 then
+            on(pull, "NAME_PLATE_UNIT_REMOVED", forgetDeepsUnit)
+            on(pull, "PLAYER_FOCUS_CHANGED", forgetDeepsUnit)
+            if boss ~= 3491 then on(pull, "PLAYER_TARGET_CHANGED", forgetDeepsUnit) end
+        end
+        if boss == 3486 or boss == 3483 then
+            d.plates, d.order, d.seen = boss == 3483 and 1293400 or 1298801, {}, {}
+            on(pull, "NAME_PLATE_UNIT_ADDED", plate)
+            if boss == 3486 then
+                d.listenFrom = pull.clockOrigin or API.Now()
+                if pull.items.rescue then
+                    d.water = {}
+                    on(pull, "UNIT_COMBAT", waterHit, waterUnits)
+                end
+                Index(pull, 1302131) -- opening calibration only
+                on(pull, "CHAT_MSG_MONSTER_YELL", shout)
+            else
+                Index(pull, 1311134) -- timing only, never the personal aura
+            end
+        elseif boss == 3491 then
+            Index(pull, 1302766)
+            on(pull, "UNIT_TARGET", snowTurn)
+            on(pull, "INSTANCE_ENCOUNTER_ENGAGE_UNIT", recover)
+            on(pull, "PLAYER_TARGET_CHANGED", recover)
+            on(pull, "NAME_PLATE_UNIT_ADDED", recover)
+        elseif boss == 3489 then
+            d.spiders, d.smallByGroup = {}, {}
+            Index(pull, 1308207)
+            Index(pull, 1292328)
+            on(pull, "PLAYER_TARGET_CHANGED", changed)
+            on(pull, "PLAYER_FOCUS_CHANGED", changed)
+        elseif boss == 1084 then
+            on(pull, "PLAYER_FOCUS_CHANGED", focus)
+        end
+        if boss == 3489 or boss == 1084 then on(pull, "NAME_PLATE_UNIT_REMOVED", removed) end
+    end
+
+    function Deep.initial(pull)
+        if pull.boss.boss == 3491 and pull.recovered then recover(pull, "INSTANCE_ENCOUNTER_ENGAGE_UNIT") end
+    end
+
+    function Deep.spiderDeath(pull, unit)
+        local d = pull.deep
+        local npc, guid = API.NPC(unit)
+        if not npc and not guid then
+            -- UNIT_HEALTH already established death. Only a learned identity
+            -- on this very slot can stop its forecasts. Never infer a death
+            -- from a disappearing plate, slot number or the other slot alone.
+            local self = d.spiders[unit]
+            if not self then return end
+            local other = d.spiders[unit == "boss1" and "boss2" or "boss1"]
+            if self.small and not (other and other.small) then npc = 259902
+            elseif self.large and not (other and other.large) then npc = 271308 end
+        end
+        if (npc ~= 259902 and npc ~= 271308) or d[npc] then return end
+        d[npc] = true
+        for _, r in pairs(d.open) do
+            if r.npc == npc or npc == 259902 and r.spider and r.spider.small
+                or npc == 271308 and r.clock == 1292327 then retire(pull, r) end
+        end
+        local now = API.Now()
+        clock(pull, npc, now, now, "death")
+        if npc == 259902 then
+            withdraw(pull, d.hints[pull.items.cocoon])
+        else
+            withdraw(pull, d.hints[pull.items.pierce])
+        end
+    end
+end
+
+OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry)
+    if Context.pull ~= pull then return end
+    local unit = API.Public(rawUnit)
+    local publicID = observedUnits[unit] and API.Number(rawID)
+    local input = starts[event]
+    if input and not retry and Context.capture then
+        Count(observedUnits[unit] or (unit and "inSkip" or "inHidden"))
+        if observedUnits[unit] then
+            Count(input)
+            Count(publicID and "publicID" or "opaqueID")
+        end
+    end
+    if not observedUnits[unit] then
+        if not unit then Trace("unitMiss") end
+        return
+    end
+    local snapshot = CaptureCast(event,unit,rawToken,rawID,fourth,fifth,retry)
+    local id, token = publicID, API.Public(rawToken)
+    if type(token) ~= "string" or token == "" then token = nil end
+    local channelStop = event == "UNIT_SPELLCAST_CHANNEL_STOP"
+    local interrupted = event == "UNIT_SPELLCAST_INTERRUPTED"
+    local bar
+    if channelStop or interrupted then bar = API.Bar(fifth) else bar = API.Bar(fourth) end
+    if pull.soulDue and unit == pull.tetherUnit and not retry then
+        local same = not bar or not pull.tetherBar or bar == pull.tetherBar
+        if same and (interrupted or channelStop or event == "UNIT_SPELLCAST_FAILED"
+            or event == "UNIT_SPELLCAST_STOP" and API.Now() < pull.tetherAt - .2)
+            or event == "UNIT_SPELLCAST_CHANNEL_START" and id and id ~= 1270498
+            or event == "UNIT_SPELLCAST_START" and not same then
+            YUI.Monitor:CancelTask(pull, "raid.souls")
+            pull.soulDue, pull.tetherAt = nil, nil
+        end
+    end
+    local survey = pull.castSurvey and Context.capture and (not id and pull.boss.boss ~= 3341 or pull.castSurvey[id])
+        and (bossUnits[unit] or API.HostileBoss(unit))
+    local npc, guid, actorRead
+    if survey then
+        npc, guid = API.NPC(unit)
+        actorRead = true
+        if not starts[event] or event == "UNIT_SPELLCAST_SUCCEEDED" or id and not pull.casts[id] then
+            SurveyCast(pull, event, unit, id, token, bar, guid, nil, nil, nil, retry, interrupted)
+        end
+    end
+    if (pull.sample or pull.hyjalBars) and not retry and SampleEvent(pull, unit, token, bar, id, event) then return end
+    if channelStop or interrupted or event == "UNIT_SPELLCAST_STOP" or event == "UNIT_SPELLCAST_FAILED" then
+        if unit == pull.checkUnit and pull.checkBar and (not bar or pull.checkBar == bar) then ClearCheck(pull) end
+        local cancel = interrupted or event == "UNIT_SPELLCAST_FAILED"
+            or (channelStop and not API.IsClearInterrupt(fourth))
+        if pull.deep then
+            local d = pull.deep
+            if cancel and d.snowHintAt and d.open[unit] and d.open[unit].bar == bar
+                and d.open[unit].id == 1302770 and d.snowHintAt >= d.open[unit].at then
+                Context:Hide(pull.items.snowball)
+                d.snowHintAt = nil
+            end
+            Deep.finish(pull, unit, id, token, bar, cancel, false)
+        end
+        if pull.units[unit] then
+            OnFinish(pull, unit, id, token, bar, API.Now(), cancel, channelStop)
+        end
+        return
+    end
+    local success, channel = event == "UNIT_SPELLCAST_SUCCEEDED", event == "UNIT_SPELLCAST_CHANNEL_START"
+    local deep = pull.deep
+    if deep and not retry then
+        local r = deep.open[unit]
+        if not success and r and (r.sustained or r.bar ~= bar or id and id ~= r.id or token and r.token and token ~= r.token) then
+            Deep.retire(pull, r)
+        end
+        if id and not pull.casts[id] and deep.allowed[id] and (bossUnits[unit] or API.Hostile(unit)) then
+            Deep.edge(pull, unit, id, success and 3 or channel and 2 or 1)
+            if id == 1298427 or id == 1298437 then
+                npc, guid = API.NPC(unit)
+                Deep.guard(pull, unit, npc, guid)
+            end
+        end
+        if success and r then Deep.finish(pull, unit, id, token, bar, false, true) end
+    end
+    if not pull.boss.practice and not retry then
+        local running = pull.units[unit]
+        if running and not running.channel and (not success or not MovementCast(running.id) and bar and bar == running.bars[unit]
+            and (id and id ~= running.id or token and running.token and token ~= running.token)) then
+            if not success and not running.done and MovementCast(running.id)
+                and (id and id ~= running.id or bar and bar ~= running.bars[unit]
+                    or token and running.token and token ~= running.token) then
+                -- 同单位换条时旧 STOP 可能迟到，先收起旧圆环，不能让它关闭新一轮。
+                OnFinish(pull, unit, running.id, running.token, running.bars[unit], API.Now(), true, false)
+            end
+            if running.id == 1270643 and (id and id ~= running.id or bar and bar ~= running.bars[unit]) then
+                Timeline:Phase(pull, "cancel", running.id, API.Now())
+            end
+            pull.units[unit] = nil
+        end
+    end
+    if unit == pull.checkUnit and pull.checkBar and (not success or pull.checkBar == bar) then ClearCheck(pull) end
+    if success and unit == "boss1" and pull.items.mycosis and id == 1258747 then
+        Trace("fungusCast", id)
+    end
+    local practiceNPC, mode
+    if pull.boss.practice then
+        if unit == "target" and success then
+            pull.targetCasts = (pull.targetCasts or 0) + 1
+            if id then pull.targetPublic = (pull.targetPublic or 0) + 1 end
+        end
+        practiceNPC, mode = PracticeCaster(pull, unit, id)
+        if not practiceNPC and (mode == -1 or id or not pull.encounter or not API.Hostile(unit)) then
+            if id and pull.casts[id] then Trace("testUnverified", id) end
+            Count("dropActor")
+            return
+        end
+        if id and practiceNPC then Trace("testSpell", id, practiceNPC, success and 1 or 0) end
+    end
+    if id and not pull.casts[id] then
+        if not success and pull.phaseEvidence and pull.phaseEvidence.away and API.Hostile(unit) then
+            local source, identity = API.NPC(unit)
+            local actor = Deep.phaseActor(pull, unit, source, identity)
+            if actor == pull.phaseEvidence.away then Timeline:Phase(pull, "start", id, API.Now(), actor) end
+        end
+        Count("dropSpell")
+        return
+    end
+    if not practiceNPC and not bossUnits[unit] and not API.Hostile(unit) then
+        Count("dropActor"); return
+    end
+    local now, ends, confirmed = API.Now()
+    -- Identity belongs to this dispatch only. A later completion or retry
+    -- must check the actor again, even for the same unit and cast bar.
+    if success and not id and not pull.boss.practice then
+        id, npc, guid = KnownCompletion(pull, unit, token, bar, now, actorRead, npc, guid)
+        actorRead = id ~= nil
+    end
+    if deep and success and (id or bossUnits[unit]) then
+        Deep.edge(pull, unit, id, id and 3 or 9)
+        if deep.spiders and id then
+            if not actorRead then npc, guid = API.NPC(unit); actorRead = true end
+            local caster = (id == 1292327 or id == 1292328) and 271308 or 259902
+            if deep[caster] or npc and npc ~= caster then
+                Deep.proof(pull, id, 4, npc)
+                Count("dropActor")
+                return
+            end
+        elseif id == 1298801 or id == 1302496 or id == 1302131 or id == 1304518 or id == 1305127 or id == 1293400
+            or id == 1302766 or id == 1302770 or id == 1302623 then
+            if not actorRead then npc, guid = API.NPC(unit); actorRead = true end
+            if npc and npc ~= pull.boss.npc then
+                Deep.proof(pull, id, 4, npc)
+                Count("dropActor")
+                return
+            end
+        end
+    end
+    if not success and bar and (unit == "boss1" or unit == "target" or unit == "softenemy") then
+        pull.lastStartBar = bar
+    end
+    if not success then
+        local observed, finish, currentBar, name, length = API.Cast(unit, channel, CaptureRead, snapshot)
+        if survey then SurveyCast(pull, event, unit, id, token, bar, guid, observed, currentBar, length, retry) end
+        local sample = retry and pull.sample
+        local legion = pull.hyjalBars and pull.hyjalBars[unit]
+        if legion and legion.bar == bar and (observed or name and name ~= "" or currentBar and currentBar ~= bar
+            or finish and finish <= now or legion.expected and length and math.abs(length - 2) > .12) then
+            Deep.retireHyjal(pull, unit, bar)
+        end
+        local pending = retry and deep and deep.open[unit]
+        if pending and pending.bar == bar and not pending.id and (pending.hint or pending.targetPending)
+            and (currentBar and currentBar ~= bar or observed or name and name ~= ""
+                or length and pending.length and math.abs(length - pending.length) > .12
+                or finish and pending.ends and math.abs(finish - pending.ends) > .35) then
+            -- Withdraw before the early stale/unknown-spell exits. A recognized
+            -- spell below may replace this cue once, under its own rule.
+            Deep.retire(pull, pending)
+        end
+        if sample and unit == sample.unit and bar == sample.bar and (currentBar and currentBar ~= bar
+            or observed and observed ~= sample.id or name and name ~= "" and pull.castNames[name] ~= sample.id
+            or length and math.abs(length - sample.span) > .12
+            or finish and math.abs(finish - sample.at - sample.span) > .35) then
+            ClearSample(pull)
+        end
+        if observed and id and observed ~= id or bar and currentBar and bar ~= currentBar
+            or finish and finish <= now
+            or retry and (currentBar ~= bar or not finish or finish <= now) then
+            Count("dropStale")
+            Trace("castStale", id, channel and 1 or 0)
+            return
+        end
+        local risk = pull.risk
+        if not id and observed and (not bar or currentBar ~= bar) then
+            Count("dropStale")
+            Trace("castStale", nil, channel and 1 or 0)
+            return
+        end
+        if not id and not observed and not pull.boss.practice then
+            local named = name and pull.castNames[name]
+            if named == 1298428 and deep and pull.boss.boss == 1084 and not channel and bar and currentBar == bar and finish then
+                if not actorRead then npc, guid = API.NPC(unit); actorRead = true end
+                if Deep.guardKind(pull, unit, npc) then
+                    id = named
+                    Trace("castName", id, finish - now, 0)
+                end
+            elseif named and bar and currentBar == bar and finish and (unit == "boss1" or API.HostileBoss(unit))
+                and (not risk or named ~= risk.id or channel == UniqueChannel(risk)) then
+                if risk and named == risk.id and pull.boss.map == 2981 then
+                    if not actorRead then npc, guid = API.NPC(unit) end
+                    actorRead = true
+                    if npc and npc ~= pull.boss.npc then Count("dropActor"); return end
+                end
+                id = named
+                Trace("castName", id, finish - now, channel and 1 or 0)
+            elseif risk and channel then
+                id = ChannelSignature(pull, unit, bar, currentBar, name, finish, length, now)
+            end
+            if pull.items.souls and not id and not retry and not channel and unit == "boss1"
+                and (not name or name == "") and not (bar and currentBar) then
+                -- 没有公开条号时只等同槽的三秒读条转引导，不能按单条存活时间推断。
+                StartSample(pull, unit, token, nil, now, finish, length)
+            end
+            if not id and not retry and bar and not named and (not name or name == "")
+                and not (deep and deep.sustained)
+                and (unit == "boss1" or API.HostileBoss(unit)) then
+                if Timeline.Candidate and not channel and currentBar == bar then StartSample(pull, unit, token, bar, now, finish, length) end
+                Defer(pull, unit, event, nil, bar, now)
+            end
+        end
+        if not id and observed and pull.casts[observed] then
+            Count("readBack")
+            Trace("castRead", observed, retry and 1 or 0)
+            if pull.boss.practice then practiceNPC = PracticeCaster(pull, unit, observed) end
+        end
+        confirmed = observed or publicID or name and pull.castNames[name] == id
+        id, bar, ends = id or observed, bar or currentBar, finish
+        if deep and (not id or deep.allowed[id]) then
+            if not actorRead then npc, guid = API.NPC(unit); actorRead = true end
+            if deep.sustained and id == deep.sustained.id and (channel or guid and not npc
+                or not Deep.deepsActor(pull, unit, npc)) then
+                Count("dropActor")
+                return
+            end
+            if npc and ((id == 1292327 or id == 1292328) and npc ~= 271308
+                or (id == 1308194 or id == 1308207) and npc ~= 259902
+                or id == 1298428 and npc ~= 267197 or id == 1297517 and npc ~= 10184
+                or (id == 1305127 or id == 1304518 or id == 1305867 or id == 1302131 or id == 1302882
+                    or id == 1302770 or id == 1302623 or id == 1302766 or id == 1311134
+                    or id == 1293400 or id == 1322304)
+                    and npc ~= pull.boss.npc) then
+                Deep.proof(pull, id, 4, npc)
+                Count("dropActor")
+                return
+            end
+            Deep.start(pull, unit, id, token, bar, currentBar, channel, now, finish, length, name, npc, guid, retry)
+        end
+    end
+    if not id then
+        Count("dropUnknown")
+        if bossUnits[unit] or unit == "target" or unit == "softenemy" then
+            Trace("castMiss", nil, success and 2 or channel and 1 or 0, bar and 1 or 0)
+        end
+        if not retry and pull.boss.practice then Generic(pull, unit, rawID, bar, success, ends and ends - now, now, practiceNPC) end
+        Context.ignored = Context.ignored + 1
+        return
+    end
+    local list = id and pull.casts[id]
+    if not list then Count("dropSpell"); Context.ignored = Context.ignored + 1; return end
+    if pull.sample and pull.sample.unit == unit and pull.sample.bar == bar then ClearSample(pull) end
+    local crystal = id == 1293889 and pull.boss.boss == 3342
+    local wake = id == 1270648 and pull.items.wake
+    local movement = MovementCast(id)
+    if movement and channel then return end
+    local boulder = id == 1291080 and pull.items.boulder and not success
+    local hurricane = id == 1289129 and pull.boss.boss == 3347
+    local phase = pull.phaseSpells and pull.phaseSpells[id]
+    local hyjal = pull.boss.map == 2981
+    local singleCast = hyjal and (id == 1269546 or id == 1269904 or id == 1250316 or id == 1263086)
+    if not actorRead and (crystal or wake or boulder or hurricane or phase or singleCast or movement and not success) then
+        npc, guid = API.NPC(unit)
+        actorRead = true
+    end
+    local phaseActor = (phase or hurricane or singleCast or crystal or wake)
+        and Deep.phaseActor(pull, unit, npc, guid, true)
+    -- 出梦会触发团队爆发；无稳定槽的临时目标不能凭一次成功事件开启窗口。
+    if (wake or crystal) and not phaseActor then Count("dropActor"); return end
+    if (hurricane or phase and pull.boss.boss == 3347) and not phaseActor then Count("dropActor"); return end
+    if singleCast or crystal or wake or phase and pull.boss.boss ~= 3347 then
+        if npc and npc ~= pull.boss.npc or not npc and (guid or not (phaseActor or API.HostileBoss(unit))) then
+            Count("dropActor")
+            return
+        end
+    end
+    -- 公开施法号或同条回读才允许闪电链；完成/中断仅用于观察。非引导技能不接受引导边沿。
+    if hyjal and (id == 1269904 and not success and confirmed ~= id
+        or channel and (id == 1269546 or id == 1269904 or id == 1291107 or id == 1263086 or id == 1263726)) then return end
+    if movement and npc and pull.boss.npc and npc ~= pull.boss.npc then Count("dropActor"); return end
+    if phase and pull.boss.boss == 3345 then
+        if pull.phaseEvidence and pull.phaseEvidence.away
+            and (phaseActor ~= pull.phaseEvidence.away or not API.Hostile(unit)) then return end
+        if id == 1263726 and not success and pull.sample then ClearSample(pull) end
+    end
+    if hurricane and phaseActor then pull.hurricaneActor = phaseActor end
+    if boulder then
+        if channel or not FirstThrow(pull, guid, now) then return end
+        -- 新一轮明确施法已经接管，旧条的迟到结束不能收起新提醒。
+        pull.throwHint = nil
+    end
+    if id == 1293889 and success then pull.thornsDown = true end
+    if id == 1270498 and channel then Tether(pull, unit, bar, now) end
+    if pull.boss.practice and (not practiceNPC or not list[1] or list[1].npc ~= practiceNPC) then Count("dropActor"); return end
+    local record = pull.latest[id]
+    local pooled = pull.risk and pull.risk.id == id and UniqueChannel(pull.risk)
+    if pooled and record and record.channel and now - record.at < 12 then
+        -- Only one channel per wave. Alias changes cannot move its deadline
+        -- or clear a cancellation. Keep the original as well as the current bar.
+        if channel and not record.done then
+            pull.units[unit], record.bars[unit], record.tokens[unit] = record, bar, token
+        end
+        Count("dropRepeat")
+        Context.duplicates = Context.duplicates + 1
+        return
+    end
+    local same = (success or id ~= 1291080) and SameCast(record, token, bar, now)
+    if movement and record and bar and record.bar and bar ~= record.bar and not (token and token == record.token) then
+        if success and not record.done then return end
+        if record.done then same = false end
+    end
+    if id == 1298428 and same and not success and guid and record.actor and guid ~= record.actor then same = false end
+    if success and record and not (token and record.token and token ~= record.token)
+        and not (bar and record.bar and bar ~= record.bar)
+        and record.ends and math.abs(now - record.ends) < 0.5 then same = true end
+    -- 迟到的成功事件不能覆盖仍在等 STOP / INTERRUPTED 的新一轮读条。
+    if movement and success and not same and record and record.start and not record.done then return end
+    if not same then
+        record = { id = id, at = now, token = token, bar = bar, bars = {}, shown = {} }
+        pull.latest[id] = record
+    end
+    if not success then
+        if record.done or movement and record.success then return end
+        pull.units[unit], record.bars[unit] = record, bar
+        record.channel, record.ends = channel, ends or record.ends
+        if pooled and channel then
+            record.firstUnit, record.tokens = unit, { [unit] = token }
+        elseif confirmed and not channel and bar and not pull.boss.practice then
+            if not actorRead then npc, guid = API.NPC(unit) end
+            record.confirmed, record.actor = true, guid
+        end
+    end
+    local edge = success and "success" or (channel and "channel" or "start")
+    local observedEdge = channel and "observedChannel" or edge
+    if not record[observedEdge] then
+        Trace(edge, id, ends and ends - now, bar and 1 or 0)
+        if survey and id == 1270498 and channel and Context.SampleSignal then
+            Context:SampleSignal("phase", unit, id, guid)
+        end
+        if phase and phaseActor then
+            if id ~= 1270643 or success or bar and ends and math.abs(ends - now - 5) < .4 then
+                Timeline:Phase(pull, edge, id, now, phaseActor)
+            end
+        end
+        if deep and id == 1293400 and pull.boss.boss == 3483 then
+            if success then
+                record.shown.tears = true
+                Deep.tears(pull, now, false)
+            end
+        elseif deep and id == 1302766 and success and pull.boss.boss == 3491 then
+            -- The precursor calibrates the launch only. It has no personal target.
+            deep.tossAt = now
+            Timeline:Observe(1302770, now, "start")
+        else
+            Timeline:Observe(id, now, edge, ends)
+        end
+        record[observedEdge] = true
+        if deep and id == 1304518 and success and not pull.dead and not record.done
+            and (not deep.moveAt or now - deep.moveAt >= 3) then
+            local item = pull.items.attunement
+            deep.moveAt = now
+            if item and pull.display[item] then
+                Context:Emit(item, "moveHint", 2.5, true)
+            end
+        end
+    end
+    if movement and success and same and pull.units[unit] == record then
+        OnFinish(pull, unit, id, token, bar, now, false, false)
+    end
+    for _, item in ipairs(list) do
+        local onSuccess = item.edge == "success"
+        local qualifies = onSuccess and success or not onSuccess and not success
+        if practiceNPC and item.testTargetAura and (pull.boss.practiceBuffs[pull.encounter] ~= item
+            or pull.signals[item.key]) then qualifies = false end
+        if (item.key == "putrefaction" or item.edge == "channel") and not channel then qualifies = false end
+        if qualifies and not record.shown[item.key] and id == 1298428 and deep then
+            qualifies = not Deep.filterNova(pull, unit, record, now, npc)
+        end
+        if qualifies and not record.shown[item.key] and item.personal then
+            local mine, known = API.TargetsPlayer(unit)
+            qualifies = mine
+            if deep and id == 1302770 then
+                Deep.sample(pull, id, "target", mine and 1 or known and 0 or -1, retry and 1 or 0, 0)
+            end
+            Trace("target", id, mine and 1 or known and 0 or -1)
+            if not known and not retry and not success and bar and (unit == "boss1" or API.HostileBoss(unit)) then
+                Defer(pull, unit, event, id, bar, now)
+            elseif known and pull.checkBar and pull.checkBar == bar then ClearCheck(pull) end
+            if deep and id == 1302770 and not known and (retry or not pull.checkBar) then
+                Deep.snowHint(pull, now, ends and ends - now or item.duration)
+            end
+        end
+        if qualifies and not record.shown[item.key] then
+            record.shown[item.key] = true
+            if item.key == "putrefaction" then
+                local first = pull.signals.putrefaction
+                if first and now - first < 12 then ends = math.min(ends or first + 8, first + 8) end
+            end
+            local duration = ends and ends > now and ends - now or item.duration
+            if channel and duration then
+                record.ends = now + duration
+                if item.impactDelay then duration = duration + item.impactDelay end
+            end
+            local evidence = id == 1298801 and 1 or id == 1302496 and 2 or nil
+            local warned = id == 1322304 and edge == "start" and Timeline:BreakerWarned(pull, now) == true
+            Signal(pull, item, "cast", duration, now, warned, evidence)
+        end
+    end
+    if same then Count("dropRepeat"); Context.duplicates = Context.duplicates + 1 end
+end
+
+local function CheckAura(pull, observer, unit, actor)
+    local item = observer.item
+    local selfAura = observer.personal
+    if selfAura and VisualKind(item) == "aura" then return end
+    local present, expiry, stacks, instance = ReadAura(unit, observer.ids)
+    if selfAura and pull.gainSpells then Context:ObserveGain(pull, item.id, present, pull.attaching) end
+    local soul = selfAura and item == pull.items.soul
+    if present == nil then
+        if not observer.unknown then
+            Trace("auraMiss", item.id, selfAura and 1 or 0)
+            -- 共享槽不能延续个人点名。保留原截止时间，未知不记作移除。
+            if soul and observer.present then Context:Hide(item) end
+        end
+        observer.unknown = true
+        return
+    end
+    local resume = soul and observer.unknown
+    observer.unknown = nil
+    if item.stacks and present then
+        if not stacks then return end
+        present = stacks >= item.stacks
+    end
+    local burst = item == pull.items.wake or item == pull.items.crystal
+    local now
+    if present and (soul or burst) and expiry and expiry > 0 then
+        now = API.Now()
+        if expiry <= now then present = false end
+    end
+    -- 同一首领可能先由目标命中，再由 boss1 报告移除。跨单位必须核对公开身份。
+    if not present and observer.unit ~= unit and not (burst and actor and actor == observer.actor) then return end
+    local same = present and observer.present and (not instance or observer.instance == instance
+        or soul and not observer.instance)
+    if same then
+        if not soul then return end
+        -- 补齐刚公开的身份或更短的截止时间，不把恢复可读记成新一轮。
+        if instance and not observer.instance then observer.instance = instance end
+        if expiry and expiry > 0 and expiry < observer.ends then
+            observer.ends = expiry
+        elseif not resume then return end
+        local left = observer.ends - (now or API.Now())
+        if left > 0 and pull.display[item] and HUD.RaidView then HUD.RaidView:Show(item, item.kind, left) end
+        return
+    end
+    now = now or API.Now()
+    if present then
+        local seconds = expiry and expiry > now and expiry - now or item.duration
+        if soul then
+            seconds = math.min(seconds, item.duration)
+            expiry = now + seconds
+        end
+        Trace("auraOn", item.id, expiry and expiry - now, selfAura and 1 or 0)
+        if item.key == "crystal" then pull.thornsDown = true end
+        if burst then
+            observer.actor = actor
+            Timeline:Phase(pull, "bossAura", item.id, now, actor)
+        end
+        observer.unit, observer.ends, observer.instance, observer.at = unit, expiry, instance, now
+        Signal(pull, item, selfAura and "aura" or "bossAura", seconds, now, selfAura)
+        if not selfAura then Timeline:Observe(item.id, now, "auraAdded", expiry) end
+    elseif observer.present then
+        Trace("auraOff", item.id, now - observer.at, selfAura and 1 or 0)
+        if item == pull.items.wake then CancelWakeVoice(pull) end
+        if not resume then Context:Hide(item) end
+        observer.unit, observer.ends, observer.instance, observer.actor = nil, nil, nil, nil
+    end
+    observer.present = present
+end
+
+local function TankRoute(obs, code)
+    local c = Context.capture
+    if c and c.tankRoute ~= code and Context.RecordTankRoute then pcall(Context.RecordTankRoute, Context, obs.item, code) end
+end
+local function TankHost(obs, token)
+    local view = HUD.RaidView
+    if view and view.SetTankFallback then return view:SetTankFallback(obs.item, token) end
+    return 16
+end
+
+function Context:ClearTank(obs, reason)
+    if obs.token then TankHost(obs) end
+    if next(obs.seen) then
+        for unit in pairs(obs.seen) do obs.seen[unit] = nil end
+        self:Hide(obs.item)
+    end
+    obs.token, obs.unknown = nil, nil
+    if reason then TankRoute(obs, reason) end
+end
+
+local function CheckTank(pull, obs, unit)
+    if not API.IsOtherTank(unit) then
+        if obs.token == unit then Context:ClearTank(obs, 32) end
+        return
+    end
+    local item = obs.item
+    local present, expiry, _, key, _, why = ReadAura(unit, item.ids)
+    if why and item.id == 1303673 and pull.deep then Deep.aura(pull, unit, item.id, -1) end
+    if present == nil then
+        -- Do not leave a stale exact alert over a generic native lane.
+        -- Unknown is not a removal and must not re-arm the same instance.
+        if obs.token == unit then
+            if obs.seen[unit] and not obs.unknown then Context:Hide(item) end
+            obs.unknown = true
+            if why == "notVisible" then
+                TankHost(obs)
+                TankRoute(obs, 64)
+            elseif obs.aura then
+                TankRoute(obs, TankHost(obs, unit))
+            else
+                TankRoute(obs, 128)
+            end
+        else
+            TankRoute(obs, 32)
+        end
+        return
+    end
+    local resume = obs.unknown
+    if resume then TankHost(obs); obs.unknown = nil end
+    if not present then
+        if obs.seen[unit] then
+            obs.seen[unit] = nil
+            if not next(obs.seen) then Context:Hide(item) end
+        end
+        TankRoute(obs, 2)
+        return
+    end
+    local previous = obs.seen[unit]
+    TankRoute(obs, 1)
+    if previous and not resume and (not key or key == previous) then return end
+    local now = API.Now()
+    if expiry and expiry > 0 and expiry <= now then return end
+    local duration = expiry and expiry > now and expiry - now or item.duration or 3
+    if not previous or key and key ~= previous then
+        obs.seen[unit] = key or true
+        -- Instance identity already deduplicates these events. A second
+        -- confirmed application must not be swallowed by cast throttling.
+        if pull == Context.pull then Context:Emit(item, "derived", duration, true) end
+    elseif resume and HUD.RaidView then
+        HUD.RaidView:Show(item, item.kind, duration)
+    end
+end
+
+-- Sample at attachment and after an actual context change. Subsequent
+-- notifications reuse the same verdict for capture, display and fallback.
+function Context:RefreshTank(pull)
+    local obs, snapshot = pull.swapObserver, self.snapshot
+    local tanks = snapshot.otherTanks
+    local token = #tanks == 1 and tanks[1] or nil
+    local view = VisualKind(obs.item)
+    local profile = HUD.RaidSettings and HUD.RaidSettings.Read and HUD.RaidSettings:Read(false)
+    local layout = profile and profile.layout and profile.layout[view]
+    obs.enabled = not pull.dead and snapshot.role == "T" and pull.display[obs.item]
+        and (not layout or layout.show) and #tanks > 0
+    if not obs.enabled then
+        self:ClearTank(obs, snapshot.role == "T" and #tanks == 0 and 32 or 128)
+        return
+    end
+    if not token or token ~= obs.token or obs.aura ~= (view == "aura") then
+        self:ClearTank(obs)
+    end
+    obs.token, obs.aura = token, view == "aura"
+    for _, unit in ipairs(tanks) do CheckTank(pull, obs, unit) end
+end
+
+local function CheckPeers(pull, unit)
+    for _, obs in ipairs(pull.peerAuras) do
+        local item = obs.item
+        if item.source == "otherTank" then
+            if obs.enabled then
+                for _, tank in ipairs(Context.snapshot.otherTanks) do
+                    if unit == tank then CheckTank(pull, obs, unit); break end
+                end
+            end
+        else
+            local wants = Context:Observes(item)
+            local collect = pull.deep and pull.deep.collect and Context.capture
+            if (wants or collect or pull.playerSamples and Context.capture and item.key == "rescue") and API.IsPeer(unit) then
+                if collect and not wants then
+                    local now = API.Now()
+                    if now < (pull.deep.lastPeer[unit] or 0) then return end
+                    pull.deep.lastPeer[unit] = now + .35
+                end
+                local present, expiry, _, key, _, reason = ReadAura(unit, item.peerAuraIDs or item.ids)
+                if collect and reason then Deep.aura(pull,unit,item.id,-1) end
+                if present and wants and (not obs.seen[unit] or key and key ~= obs.seen[unit]) then
+                    local now = API.Now()
+                    if expiry and expiry > 0 and expiry <= now then return end
+                    obs.seen[unit] = key or true
+                    if pull.deep and pull.deep.water and item == pull.items.rescue then
+                        Deep.rescue(pull, unit, false)
+                    else
+                        Signal(pull, item, "derived", item.duration, now, false)
+                    end
+                elseif present == false then
+                    obs.seen[unit] = nil
+                end
+            end
+        end
+    end
+end
+
+-- 匿名锚点只接受同一首领槽上连续的可读有→无。换目标、身份变化或中间不可读均断链。
+local function CheckAnchors(pull, unit, actor, guid)
+    for _, obs in ipairs(pull.auraAnchors) do
+        if not obs.done then
+            if obs.seen[unit] ~= actor then obs.seen[unit] = nil end
+            if actor then
+                local present = ReadAura(unit, obs.ids)
+                if present then
+                    obs.seen[unit] = actor
+                elseif present == nil and not guid then
+                    obs.seen[unit] = nil
+                elseif present == false and obs.seen[unit] then
+                    pull.thornsDown = true
+                    if pull.castSurvey and Context.SampleSignal then
+                        Context:SampleSignal("phase", unit, obs.ids[1], guid)
+                    end
+                    if guid then
+                        Timeline:Observe(obs.ids[1], API.Now(), "auraRemoved")
+                    else
+                        Timeline:Phase(pull, "slotRemoved", obs.ids[1], API.Now(), actor)
+                    end
+                    obs.done = true
+                end
+            end
+        end
+    end
+end
+
+-- The personal alert remains native. Sample only public presence transitions
+-- during a capture. Failure to read the aura never constitutes removal.
+local function SampleFungus(pull, present, expiry, now)
+    if present == nil then
+        if not pull.fungusUnknown then Trace("auraMiss", pull.fungusIDs[1], 1) end
+        pull.fungusUnknown, pull.sampleAfter = true, now + 1
+        return
+    end
+    pull.fungusUnknown, pull.sampleAfter = nil, nil
+    if present ~= pull.fungusPresent then
+        if present or pull.fungusPresent then
+            Trace(present and "auraOn" or "auraOff", pull.fungusIDs[1],
+                present and expiry and expiry - now or not present and pull.fungusAt and now - pull.fungusAt or nil, 1)
+        end
+        pull.fungusPresent, pull.fungusAt = present, now
+    end
+end
+
+-- One producer per player spell. The public view delivers its own result
+-- synchronously, regardless of listener order. Never cache by time or frame.
+function Context:ObservePlayerAura(pull, obs)
+    if pull ~= self.pull or pull.dead then return end
+    local present, expiry
+    if obs and not obs.unknown then
+        present, expiry = obs.present, obs.ends
+    end
+    if pull.fungusIDs and self.capture then
+        local now = API.Now()
+        if not obs then
+            if pull.sampleAfter and now < pull.sampleAfter then return end
+            present, expiry = ReadAura("player", pull.fungusIDs)
+        end
+        SampleFungus(pull, present, expiry, now)
+    end
+end
+
+-- Only gain edges after a known absence are evidence. A profile refresh,
+-- a hidden aura or attaching mid-fight never creates a gain.
+local gainSpells = { [3341]={ [1271351]=true, [1271352]=true }, [3348]={ [1270810]=true } }
+local playerSamples = {
+    [3346]={{1289435},{1289434}}, [3341]={{1271351},{1271352},{1271414},{1294914}},
+    [3344]={{1258572}}, [3348]={{1315237},{1270810}}, [3339]={{1313330},{1291383}},
+    [3349]={{1269603}},
+}
+local gainOnly = { [3341]={{1271351},{1271352}}, [3348]={{1270810}} }
+
+function Context:ObserveGain(pull, id, present, initial)
+    if pull ~= self.pull or pull.dead or not pull.gainSpells or not pull.gainSpells[id] then return end
+    local old = pull.gains[id]
+    pull.gains[id] = present
+    if not initial and old == false and present == true then
+        Timeline:Phase(pull, "gain", id, API.Now())
+    end
+end
+
+local function ObservePlayer(pull, initial)
+    local view = HUD.RaidView
+    for _, ids in ipairs(pull.playerSamples) do
+        local id = ids[1]
+        if not pull.personalReads[id] then
+            local obs = view and view.PlayerAuraSource and view:PlayerAuraSource(Context.snapshot, id)
+            if not obs then
+                local present = ReadAura("player", ids)
+                if pull.gainSpells then Context:ObserveGain(pull, id, present, initial) end
+            elseif initial and pull.gainSpells and not obs.unknown then
+                Context:ObserveGain(pull, id, obs.present, true)
+            end
+        end
+    end
+end
+
+local bearAura, catAura = {1289137}, {1289136}
+-- 只看本场首领槽。形态光环可能比模型事件晚到，持续存在或刷新不重开计时。
+local function FormGain(pull, unit)
+    local state = pull.phaseEvidence
+    if state and bossUnits[state.member] and state.member ~= unit then return end
+    local npc, guid = API.NPC(unit)
+    if state and state.member and state.member ~= (guid or unit) then return end
+    -- 当前形态仍在时只查一次。切换瞬间两种光环重叠也不会来回重开。
+    local current = state and state.form
+    local cat = current == 1289136 and ReadAura(unit, catAura)
+    if cat then return end
+    local bear = ReadAura(unit, bearAura)
+    if bear and current == 1289137 then return end
+    local form = bear and 1289137 or current ~= 1289136 and ReadAura(unit, catAura) and 1289136
+    if not form then return end
+    local actor = Deep.phaseActor(pull, unit, npc, guid, true)
+    if not actor or not API.Hostile(unit) then return end
+    -- 中途重载时已有的光环没有可靠起点。
+    if pull.recovered and not current then
+        if not pull.initialForm then pull.initialForm = form end
+        if pull.initialForm == form then return end
+    end
+    Trace("castShape", form, 0, 12)
+    Timeline:Phase(pull, "formAura", form, API.Now(), actor)
+end
+
+local function PhaseEvent(pull, event, raw)
+    if pull ~= Context.pull or pull.dead then return end
+    if event == "CHAT_MSG_MONSTER_YELL" then
+        -- Never inspect or retain chat arguments.
+        Timeline:Phase(pull, "yell", nil, API.Now())
+        return
+    end
+    local unit = API.Public(raw)
+    if not observedUnits[unit] then return end
+    local boss = pull.boss.boss
+    if event == "UNIT_TARGET" then
+        if Context.capture and bossUnits[unit] and API.Hostile(unit) then
+            local npc, guid = API.NPC(unit)
+            if not npc or npc == pull.boss.npc then Context:SampleSignal("target", unit, API.TargetPresent(unit), guid) end
+        end
+        return
+    end
+    local npc, guid = API.NPC(unit)
+    if event == "UNIT_TARGETABLE_CHANGED" then
+        local actor = guid and npc == pull.boss.npc and guid
+        if not actor and not guid and not npc and unit == "boss1" and API.Level(unit) == -1 then
+            actor = unit
+        end
+        if not actor then return end
+        local attackable = API.Attackable(unit)
+        if attackable == false then
+            ClearSample(pull)
+            ClearCheck(pull)
+            Timeline:Phase(pull, "away", nil, API.Now(), actor)
+        elseif attackable then
+            Timeline:Phase(pull, "return", nil, API.Now(), actor)
+        end
+        return
+    end
+    if not API.HostileBoss(unit) then return end
+    local actor = Deep.phaseActor(pull, unit, npc, guid)
+    if not actor then return end
+    local now = API.Now()
+    if boss == 3347 then
+        if pull.phaseEvidence and pull.phaseEvidence.member and pull.phaseEvidence.member ~= actor then return end
+        if pull.lastModel == actor and now - pull.lastModelAt < .5 then return end
+        pull.lastModel, pull.lastModelAt = actor, now
+        local bear = ReadAura(unit, bearAura)
+        local form = bear and 1289137 or ReadAura(unit, catAura) and 1289136
+        Timeline:Phase(pull, "model", form, now, actor)
+    else
+        if Context.capture and Context.SampleSignal then Context:SampleSignal("model", unit, nil, guid) end
+        Timeline:Phase(pull, "model", nil, now, actor)
+    end
+end
+
+local function OnAura(pull, event, rawUnit)
+    if Context.pull ~= pull then return end
+    local unit = API.Public(rawUnit)
+    local list, actor
+    if unit == "player" then
+        if pull.dead then return end
+        if pull.playerSamples then ObservePlayer(pull, not event) end
+        if pull.fungusIDs then
+            local view = HUD.RaidView
+            local obs = pull.sharedAuraID and view and view.PlayerAuraSource and view:PlayerAuraSource(Context.snapshot, pull.sharedAuraID)
+            if not obs or not event then Context:ObservePlayerAura(pull, obs) end
+        end
+        list = pull.playerAuras
+    elseif pull.boss.boss == 3347 and bossUnits[unit] and not pull.dead and pull.phaseSpells then
+        FormGain(pull, unit)
+    elseif peers[unit] and pull.deep and pull.deep.spiders and pull.deep.collect and Context.capture and not pull.dead then
+        -- Diagnostic transitions only. A peer's poison must never trigger a personal warning.
+        local d, now = pull.deep, API.Now()
+        if now >= (d.lastPeer[unit] or 0) and API.IsPeer(unit) then
+            d.lastPeer[unit] = now + .35
+            local _, _, _, _, _, reason = ReadAura(unit, pull.playerSamples[1])
+            if reason then Deep.aura(pull, unit, 1292328, -1) end
+        end
+    elseif peers[unit] and pull.deep and pull.deep.collect and Context.capture and pull.items.wounds and not pull.dead
+        and not (pull.swapObserver and pull.swapObserver.enabled) then
+        -- An enabled swap already samples the same unit in CheckTank.
+        local tanks = Context.snapshot.otherTanks
+        if tanks and #tanks == 1 and unit == tanks[1] and API.IsOtherTank(unit) then
+            local _, _, _, _, _, reason = ReadAura(unit, pull.items.wounds.ids)
+            if reason then Deep.aura(pull, unit, 1303673, -1) end
+        end
+    elseif #pull.peerAuras > 0 and peers[unit] and not pull.dead then
+        CheckPeers(pull, unit)
+    elseif (#pull.bossAuras > 0 or #pull.auraAnchors > 0) and (bossUnits[unit] or
+        unit == "target" or unit == "focus" or unit == "softenemy") then
+        local npc, guid = API.NPC(unit)
+        local exact = npc and npc == pull.boss.npc
+        local allowed = exact
+        if not npc then
+            if pull.items.crystal then
+                -- 读取明确晶化光环。允许等级保密，公开的错误等级和其他成员仍拒绝。
+                local level = not guid and API.Level(unit)
+                allowed = not guid and (not level or level == -1) and API.Hostile(unit)
+                    and (unit == "boss1" or not bossUnits[unit] and API.SameBoss(unit))
+            elseif pull.items.wake then
+                allowed = not guid and unit == "boss1"
+            else
+                allowed = unit == "boss1" or pull.boss.name and API.Name(unit) == pull.boss.name
+            end
+        end
+        if not bossUnits[unit] and (npc or not pull.items.crystal) and not API.Hostile(unit) then allowed = false end
+        actor = allowed and (exact and guid or unit == "boss1" and unit) or nil
+        if #pull.auraAnchors > 0 then CheckAnchors(pull, unit, actor, guid) end
+        if allowed and pull.items.crystal and not actor then actor = "boss1" end
+        if allowed then list = pull.bossAuras end
+    end
+    if list then
+        for _, observer in ipairs(list) do CheckAura(pull, observer, unit, actor) end
+    end
+end
+
+local function OnHealth(pull, _, rawUnit)
+    if Context.pull ~= pull or pull.dead then return end
+    local unit = API.Public(rawUnit)
+    if unit ~= "boss1" and unit ~= "boss2" then return end
+    if pull.deep and API.ConfirmedDead(unit) then Deep.spiderDeath(pull, unit) end
+end
+
+local function Includes(ids, value)
+    if ids and value then
+        for i = 1, #ids do if ids[i] == value then return true end end
+    end
+end
+
+local function OnAdd(pull, event, rawUnit)
+    if Context.pull ~= pull or pull.dead then return end
+    local unit = event == "PLAYER_TARGET_CHANGED" and "target" or API.Public(rawUnit)
+    if pull.deep and unit == "target" and pull.deep.open.target then Deep.retire(pull, pull.deep.open.target) end
+    if not observedUnits[unit] or not API.Hostile(unit) then return end
+    local item = pull.add
+    local npc, guid = API.NPC(unit)
+    if pull.boss.boss == 3348 then
+        if npc ~= pull.boss.npc and Context.capture and Context.SampleSignal then
+            Context:SampleSignal("plate", unit, npc, guid)
+        end
+        return
+    end
+    if not item then
+        -- The enemy becomes visible near the end of Beseech. Re-selecting
+        -- a surviving add cannot validate another cast.
+        if event == "NAME_PLATE_UNIT_ADDED" and npc == 257495 and guid and not pull.seenAdds[guid] then
+            Deep.remember(pull, guid)
+            if API.ConfirmedDead(unit) then return end
+            local now = API.Now()
+            pull.horrorAt = now
+            if not MistWave(pull, now) and Timeline:Calibrate(pull, 1315307, nil, now, "newHorror") then
+                Trace("castShape", 1315307, 0, 11)
+                pull.horrorAt = nil
+            end
+        elseif event == "NAME_PLATE_UNIT_ADDED" and pull.items.mist and not guid and not npc then
+            local now, s = API.Now(), pull.sample
+            local anchor = s and s.id == 1315307 and s.at + s.span or pull.mistCast
+            if not anchor or math.abs(now - anchor) > 1.25 then return end
+            local level = API.Level(unit)
+            if (not level or level > 0) and not API.ConfirmedDead(unit) then
+                pull.horrorAt = now
+                MistWave(pull, now)
+            end
+        end
+        return
+    end
+    if item.key == "guard" and pull.deep and event == "PLAYER_TARGET_CHANGED" then
+        -- Selecting a surviving guard says nothing about its spawn time.
+        return Deep.guard(pull, unit, npc, guid)
+    end
+    if not (Includes(item.npcIDs, npc) or not npc and Includes(item.npcNames, API.Name(unit))) then
+        if not npc and item.key == "guard" and pull.deep and event == "NAME_PLATE_UNIT_ADDED" then
+            Deep.guard(pull, unit, npc, guid)
+        end
+        return
+    end
+    if guid and pull.seenAdds[guid] then return end
+    if pull.deep and (pull.deep.flying == false or API.ConfirmedDead(unit)) then return end
+    if pull.deep then Deep.proof(pull, 267197, 6, npc) end
+    if guid then
+        -- Only retain the most recent 64 distinct spawns in this pull.
+        Deep.remember(pull, guid)
+    end
+    local now = API.Now()
+    local previous = pull.signals[item.key]
+    if item.key == "souls" and pull.tetherAt and now - pull.tetherAt <= 25 then
+        if previous and previous >= pull.tetherAt then return end
+        if pull.soulDue then
+            YUI.Monitor:CancelTask(pull, "raid.souls")
+            pull.soulDue = nil
+        end
+        Trace("castShape", item.id, now - pull.tetherAt, 8)
+    end
+    if previous and (item.key == "souls" or not guid) and now - previous < 5 then return end
+    Signal(pull, item, "derived", item.duration, now)
+end
+
+local function OnMessage(pull, event, raw, sender)
+    if Context.pull ~= pull or pull.boss.boss ~= 1084 then return end
+    local text, breath = API.Public(raw), pull.items.breath
+    local readable = type(text) == "string" and text ~= ""
+    local actor = API.Public(sender)
+    Trace("onyMsg", messages[event], readable and 1 or 0, type(actor) == "string" and actor ~= "" and 1 or 0)
+    if not breath or pull.dead then return end
+    local boss = pull.boss.name
+    if not boss or boss == "" then return end
+    if actor and actor ~= "" and actor ~= boss then return end
+    if not readable then
+        if event == "CHAT_MSG_MONSTER_EMOTE" and _G.issecretvalue and _G.issecretvalue(raw) then
+            Deep.emote(pull, true)
+        end
+        return
+    end
+    if pull.deep.flying == false then return end
+    local named = actor == boss or text:sub(1, #boss) == boss
+    local system = event == "CHAT_MSG_SYSTEM"
+    local link = text:find("|Hspell:", 1, true)
+    if link then
+        -- Match identity and both delimiters in the same hyperlink. Generic
+        -- system traffic additionally needs an independently named actor.
+        local id, fields = text:match("^|Hspell:(%d+)([^|]*)|h[^|]+|h", link)
+        if id ~= tostring(breath.id) or fields ~= "" and fields:sub(1, 1) ~= ":" then return end
+        if system and not named then return end
+    else
+        local action = text:sub(1, #boss) == boss and text:sub(#boss + 1) or text
+        action = action:gsub("^%%s%s*", ""):gsub("^%s+", ""):gsub("[%.!]+$", ""):gsub("！$", ""):gsub("。$", "")
+        action = action:gsub("……$", ""):gsub("…$", "")
+        if action ~= "深深地吸了一口气" and action ~= "深深地吸了一口氣"
+            and action:lower() ~= "takes in a deep breath"
+            and (system or not named or action == "" or action ~= breath.name) then return end
+        if not named and system then return end
+    end
+    Trace("onyMatch", breath.id, messages[event], link and 1 or 0)
+    Deep.emote(pull, false)
+end
+
+function Context:AttachMechanics(pull, on)
+    pull.units, pull.latest, pull.casts, pull.signals = {}, {}, {}, {}
+    pull.risk = pull.items[riskKeys[pull.boss.boss]]
+    pull.castNames = {}
+    local boss = pull.boss.boss
+    Deep.attach(pull, on)
+    if pull.boss.map == 2981 and not pull.boss.practice then
+        pull.castSurvey = self.capture and self.SampleCast and castSurveys[boss]
+        pull.playerSamples = self.capture and self.SampleAura and playerSamples[boss] or gainOnly[boss]
+        if pull.playerSamples then pull.personalReads = {} end
+        if Timeline.pull == pull and Timeline.Phase then
+            pull.phaseSpells, pull.gainSpells = phaseSpells[boss], gainSpells[boss]
+            if pull.gainSpells then pull.gains = {} end
+            if boss == 3345 then on(pull, "UNIT_TARGETABLE_CHANGED", PhaseEvent)
+            elseif boss == 3342 then on(pull, "CHAT_MSG_MONSTER_YELL", PhaseEvent)
+            elseif boss == 3347 or boss == 3348 then on(pull, "UNIT_MODEL_CHANGED", PhaseEvent) end
+        end
+        if self.capture and self.SampleSignal then
+            if boss == 3338 or boss == 3342 then on(pull, "UNIT_TARGET", PhaseEvent) end
+            if boss == 3348 then on(pull, "NAME_PLATE_UNIT_ADDED", OnAdd) end
+        end
+    end
+    local fungus = pull.items.mycosis
+    if fungus and VisualKind(fungus) == "aura" then pull.fungusIDs = fungus.ids or { fungus.id } end
+    pull.playerAuras, pull.bossAuras, pull.peerAuras, pull.auraAnchors = {}, {}, {}, {}
+    for _, item in ipairs(pull.boss.items) do
+        local source = item.source
+        if source == "cast" or item.castIDs and source ~= "unavailable" then
+            local ids = item.castIDs or item.ids or { item.id }
+            for _, id in ipairs(ids) do
+                local target = item
+                if source == "aura" or source == "timeline" or source == "timer" then target = nil end
+                Index(pull, id, target)
+            end
+        end
+        if source == "bossAura" or source == "aura" and VisualKind(item) ~= "aura" then
+            local group = source == "aura" and pull.playerAuras or pull.bossAuras
+            if source == "aura" and pull.personalReads then pull.personalReads[item.id] = true end
+            group[#group + 1] = { item = item, ids = item.ids or { item.id }, personal = source == "aura" }
+        elseif source == "otherTank" or item.peerAuraIDs then
+            local obs = { item = item, seen = {} }
+            pull.peerAuras[#pull.peerAuras + 1] = obs
+            if source == "otherTank" then pull.swapObserver = obs end
+        elseif source == "derived" then
+            if item.edge == "addPresent" then pull.add, pull.seenAdds, pull.addOrder = item, {}, {} end
+        end
+    end
+    if pull.items.souls then Index(pull, pull.items.souls.id) end
+    if pull.phaseSpells then
+        for id in pairs(pull.phaseSpells) do if not pull.casts[id] then Index(pull, id) end end
+    end
+    if pull.items.putrefaction then
+        Index(pull, 1258974, pull.items.putrefaction)
+    end
+    if pull.boss.boss == 1084 then
+        Index(pull, 1297517, pull.items.breath)
+        -- Internal phase / timing observations have no alert or sound rows.
+        Index(pull, 18392)
+        Index(pull, 18435)
+        Index(pull, 22686)
+        Index(pull, 18431)
+        for name in pairs(messages) do on(pull, name, OnMessage) end
+    end
+    if Timeline.pull == pull then
+        for id in pairs(Timeline.byID) do Index(pull, id) end
+        for id, records in pairs(Timeline.byAnchor) do
+            for _, record in ipairs(records) do
+                if record.spec.anchorEdge == "auraRemoved" then
+                    pull.auraAnchors[#pull.auraAnchors + 1] = { ids = { id }, seen = {} }
+                else
+                    Index(pull, id)
+                end
+            end
+        end
+        for id in pairs(Timeline.byCancel) do Index(pull, id) end
+    end
+    if next(pull.casts) then
+        -- Ambiguous names cannot select a mechanic. Do not cache event data.
+        for id in pairs(pull.casts) do
+            local name = API.SpellName(id)
+            if pull.risk and id == pull.risk.id then pull.riskName = name end
+            if name then
+                if pull.castNames[name] == nil then pull.castNames[name] = id else pull.castNames[name] = false end
+            end
+        end
+        for _, name in ipairs(castEvents) do on(pull, name, OnCast) end
+    end
+    if pull.boss.practice and pull.boss.practiceBuffs then
+        on(pull, "UNIT_AURA", PracticeAura)
+        on(pull, "PLAYER_TARGET_CHANGED", PracticeAura)
+        on(pull, "INSTANCE_ENCOUNTER_ENGAGE_UNIT", PracticeAura)
+        on(pull, "NAME_PLATE_UNIT_ADDED", PracticeAura)
+    end
+    local sharedIDs = pull.fungusIDs
+    pull.sharedAuraID = sharedIDs and #sharedIDs == 1 and sharedIDs[1] or nil
+    if sharedIDs or pull.playerSamples or #pull.bossAuras > 0 or #pull.playerAuras > 0 or #pull.peerAuras > 0 or #pull.auraAnchors > 0
+        or boss == 3347 and pull.phaseSpells then
+        on(pull, "UNIT_AURA", OnAura)
+        pull.attaching = true
+        OnAura(pull, nil, "player")
+        pull.attaching = nil
+        if pull.swapObserver then self:RefreshTank(pull) end
+        if #pull.bossAuras > 0 or #pull.auraAnchors > 0 then OnAura(pull, nil, "boss1") end
+    end
+    if boss == 3489 then on(pull, "UNIT_HEALTH", OnHealth) end
+    if pull.items.mist then
+        pull.seenAdds, pull.addOrder = {}, {}
+        on(pull, "NAME_PLATE_UNIT_ADDED", OnAdd)
+    end
+    if pull.add then
+        on(pull, "NAME_PLATE_UNIT_ADDED", OnAdd)
+        on(pull, "PLAYER_TARGET_CHANGED", OnAdd)
+    end
+    if pull.deep then Deep.initial(pull) end
+end

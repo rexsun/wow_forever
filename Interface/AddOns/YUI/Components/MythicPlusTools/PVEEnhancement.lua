@@ -2347,6 +2347,7 @@ function PVEEnhancement.PartyKeystonePanel.Create()
     panel:EnableMouse(true)
 
     panel.title = GUI2:CreateText(panel, T("pve.keystone.title", "队伍钥石"), state.titleFontSize, "color.text.accent", "LEFT")
+    panel.title.gui2ColorKey = nil
     panel.title:SetPoint("TOPLEFT", panel, "TOPLEFT", state.padding, -7)
     panel.title:SetSize(state.width - (state.padding * 2) - state.buttonWidth - 6, 17)
     if panel.title.SetWordWrap then panel.title:SetWordWrap(false) end
@@ -2377,12 +2378,14 @@ function PVEEnhancement.PartyKeystonePanel.Create()
         row:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -state.padding, yOffset)
 
         row.nameText = GUI2:CreateText(row, "", state.rowFontSize, "color.text.primary", "LEFT")
+        row.nameText.gui2ColorKey = nil
         row.nameText:SetPoint("LEFT", row, "LEFT", 0, 0)
         row.nameText:SetSize(state.nameWidth, state.rowHeight)
         if row.nameText.SetWordWrap then row.nameText:SetWordWrap(false) end
         if row.nameText.SetMaxLines then row.nameText:SetMaxLines(1) end
 
         row.keyText = GUI2:CreateText(row, "", state.rowFontSize, "color.text.secondary", "RIGHT")
+        row.keyText.gui2ColorKey = nil
         row.keyText:SetPoint("LEFT", row.nameText, "RIGHT", 5, 0)
         row.keyText:SetPoint("RIGHT", row, "RIGHT", 0, 0)
         row.keyText:SetHeight(state.rowHeight)

@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever group window (loads when you open the Group tab)
 ## Notes-zhCN: GearInsight 无限版的组队窗口（任务组队列表 / 副本组队）：点右侧「组队」页签时才加载
 ## Author: GearInsight
-## Version: 1.14.15
+## Version: 1.14.18
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\inv_misc_map_01
@@ -13,6 +13,7 @@
 
 QuestMatesUI.lua
 # 11-18 任务组队「频道消息」一段（HOLD）：排在 QuestMatesUI.lua 后面（Render 里调 QM.RenderChan）
+QuestMatesChanUI.lua
 # 11-13 招人顺带挂集合石（HOLD）：排在 DungeonChat.lua 前面，招人页一建好就有 ns.LfgListAuto
 DungeonChat.lua
 # 12-12 副本组队加团本（HOLD）：排在 DungeonChat.lua 后面（包它的 DC.Dungeons / Parse / FitsLevel / 选副本，_GroupRec 加载后改人数上限）

@@ -1,6 +1,46 @@
 -- Generated from Docs/Products/YUI_NovaToolbox/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("toolbox", {
+-- YUI-Notes-Record: nova-150|forever|935c044d305b9de2dd97a3c4ae8a0ddc1112c1c45c3dc5c952d99cc7c1bd068a
+    {
+        version = "nova-150",
+        date = "2026-12-17",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "新增：信标集合石 可用快捷键打开窗口，在悬浮窗查看招募进度。",
+                "新增：姓名板 可分别设置进城后隐藏友方玩家和 NPC 姓名板，出城后恢复。",
+                "新增：鼠标增强 可在战斗中隐藏鼠标提示，默认只隐藏跟随鼠标的提示。",
+                "优化：分解助手 可对比本轮产出与预估价值，批量入队时跳过装备方案中的物品。",
+                "优化：商人 精简配方名称，方便浏览商品。",
+            },
+            enUS = {
+                "Added: Beacon Open with a hotkey and track recruitment in a floating window.",
+                "Added: Nameplates Hide friendly player and NPC nameplates separately in cities and restore them on exit.",
+                "Added: Mouse Enhancement Hide tooltips in combat, limited to cursor tooltips by default.",
+                "Improved: Disenchanting Compare each batch with its estimated value. Bulk selection skips items in equipment sets.",
+                "Improved: Vendors Shorter recipe names make listings easier to scan.",
+            },
+        },
+    },
+-- YUI-Notes-Record: nova-150|mainline|7d6ba6715307c14b8f8a98b3e9925c912ff8f2d62598a1645dc8ab7ff93c26dc
+    {
+        version = "nova-150",
+        date = "2026-12-17",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "新增：主题外观 支持为面板、按钮和进度条启用圆角（测试版）。",
+                "新增：鼠标增强 可在战斗中隐藏鼠标提示，默认只隐藏跟随鼠标的提示。",
+                "优化：关于 可复制官网地址。",
+            },
+            enUS = {
+                "Added: Theme Rounded corners for panels, buttons and bars (beta).",
+                "Added: Mouse Enhancement Hide tooltips in combat, limited to cursor tooltips by default.",
+                "Improved: About Copy the website address from the About page.",
+            },
+        },
+    },
 -- YUI-Notes-Record: nova-149|forever|45634015c66368bd026959ba7b93f172a02c9c3c02f9038108b30cbb515eb5ff
     {
         version = "nova-149",
@@ -350,11 +390,10 @@ CL:Register("toolbox", {
         },
     },
 -- YUI-Notes-Record: nova-140|mainline|3962d014bb9bab0af0084f796e0f4f08fc96a2f42119c178a624346452e42d7a
--- YUI-Notes-Record: nova-140|forever|0590cfb27b58b81f5d8d6a4d837dce468e7a3fd2a430996190a8934a7713657c
     {
         version = "nova-140",
         date = "2026-11-13",
-        clients = { "Retail", "Forever" },
+        clients = { "Retail" },
         content = {
             zhCN = {
                 "修复插件助手原生样式的标题装饰被裁剪。",
@@ -362,24 +401,6 @@ CL:Register("toolbox", {
             },
             enUS = {
                 "Fixed clipped title decorations in Addon Assistant's native style.",
-                "Updated compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: nova-139|mainline|ea92e38bfb69f5389bbd90ef28e6695d8991a02ebbd26fa8bb8b632dc2cb9f14
-    {
-        version = "nova-139",
-        date = "2026-11-12",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "优化购物助手原生边框和标题按钮位置。",
-                "优化插件助手与其他插件管理器的共存，避免重复自动切换方案。",
-                "适配新版 YUI 系列插件。",
-            },
-            enUS = {
-                "Improved Auction Helper's native borders and header button placement.",
-                "Prevented competing addon managers from automatically switching profiles at the same time.",
                 "Updated compatibility with newer YUI addons.",
             },
         },

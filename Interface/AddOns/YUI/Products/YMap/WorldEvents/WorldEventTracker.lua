@@ -642,9 +642,31 @@ local function OnRowClick(row, button)
     end
 end
 
+-- The native progress bar owns its fill. Keep its anchors inside the card's
+-- lower corners without touching the timer or its moving texture.
+local function LayoutEventProgress(row)
+    local left, right = 1, 1
+    if GUI2.ResolveCorners then
+        local radius, bits = GUI2:ResolveCorners(row)
+        if bits % 8 >= 4 then left = math.max(1, radius) end
+        if bits >= 8 then right = math.max(1, radius) end
+    end
+    if row.progressLeft == left and row.progressRight == right then return end
+    if row.progressLeft then row.progress:ClearAllPoints() end
+    row.progressLeft, row.progressRight = left, right
+    row.progress:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", left, 1)
+    row.progress:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -right, 1)
+end
+
+local function RefreshEventRowTheme(row)
+    GUI2:RefreshPrimitive(row)
+    LayoutEventProgress(row)
+end
+
 local function CreateEventRow(parent, compact)
     local row = GUI2:CreateButtonFrame(parent, {
         template = "BackdropTemplate",
+        cornerKind = "panel",
         height = compact and SUMMARY_ROW_HEIGHT or SCHEDULE_ROW_HEIGHT,
         surface = "color.surface.raised",
         border = "color.border.subtle",
@@ -670,8 +692,8 @@ local function CreateEventRow(parent, compact)
     row.timeSecondary:SetPoint("TOPRIGHT", row, "RIGHT", -8, -1)
     row.timeSecondary:SetWidth(timeColumnWidth)
     row.progress = GUI2:CreateFrame(row, { type = "StatusBar", height = 3 })
-    row.progress:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 1, 1)
-    row.progress:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -1, 1)
+    LayoutEventProgress(row)
+    if GUI2.RefreshPrimitive and GUI2.ResolveCorners and not row.RefreshTheme then row.RefreshTheme = RefreshEventRowTheme end
     row.progress:SetStatusBarTexture("Interface\\Buttons\\WHITE8x8")
     row.progress:SetStatusBarColor(GUI2:GetColor("color.state.success"))
     row.progress:Hide()
@@ -748,6 +770,7 @@ local function SetSeasonCurrencyTextColor(text, colorQuality, quantity)
         end
     end
     if r and g and b and type(text.SetTextColor) == "function" then
+        text.gui2ColorKey, text.gui2ColorFallback = nil, nil
         text:SetTextColor(r, g, b, 1)
     elseif type(GUI2.SetTextColorKey) == "function" then
         GUI2:SetTextColorKey(text, "color.text.primary")
@@ -916,6 +939,7 @@ local function BuildFrames(map)
     frame.summary = GUI2:CreateFrame(map, {
         name = "YUIWorldEventTrackerSummary",
         template = "BackdropTemplate",
+        cornerKind = "panel",
         height = 86,
         surface = "color.surface.panel",
         border = "color.border.default",
@@ -943,6 +967,7 @@ local function BuildFrames(map)
     frame.schedule = GUI2:CreateFrame(map, {
         name = "YUIWorldEventTrackerSchedule",
         template = "BackdropTemplate",
+        cornerKind = "panel",
         surface = "color.surface.popup",
         border = "color.border.default",
         shadow = true,

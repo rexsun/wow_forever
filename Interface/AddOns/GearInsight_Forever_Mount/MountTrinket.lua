@@ -164,6 +164,35 @@ function MT.SetSlot(slot, v)
     r[slot] = v
     MT.SaveRec(r)
 end
+-- 12-17 下马未换回兜底：按角色 + 槽位记住上次被我们换下来的原装（换回后也留着，记录意外丢了时按它兜底换回）
+function MT.Last(slot)
+    local t = ns.db and ns.db.mtLast
+    local c = type(t) == "table" and t[me()]
+    if type(c) == "table" and c[slot] ~= nil then return c[slot] end
+    if (slot == 13 or slot == 14) and ns.db and type(ns.db.aspTr) == "table" and type(ns.db.aspTr.last) == "table" then
+        return ns.db.aspTr.last[me()]
+    end
+end
+function MT.SetLast(slot, o)
+    if not ns.db or not o then return end
+    local t = type(ns.db.mtLast) == "table" and ns.db.mtLast or {}
+    ns.db.mtLast = t
+    local c = type(t[me()]) == "table" and t[me()] or {}
+    t[me()] = c
+    c[slot] = o
+end
+local function invReady()
+    for _, sl in ipairs({ 1, 5, 7, 8, 10, 13, 14, 15, 16 }) do if inv(sl) ~= nil then return true end end
+    return false
+end
+local function bagReady()
+    local num = cfn("GetContainerNumSlots")
+    if not num then return false end
+    for bag = 0, tonumber(NUM_BAG_SLOTS) or 4 do
+        for s = 1, tonumber(num(bag)) or 0 do if slotID(bag, s) ~= nil then return true end end
+    end
+    return false
+end
 -- 「实测无效」记录 ns.db.mtBad[角色] = { [物品号 / e附魔号 / 物品号@地区 / pl@地区] = true }
 function MT.BadT(make)
     if not ns.db then return nil end
@@ -406,6 +435,13 @@ function MT.Busy()
     if InCombatLockdown and InCombatLockdown() then return true end
     if UnitIsDeadOrGhost and UnitIsDeadOrGhost("player") then return true end
     if CursorHasItem and CursorHasItem() then return true end   -- 玩家手上拿着东西：别把它放错地方
+    -- 12-16 GI-482（走头，法师）「放技能十次九次弹『GearInsight_Forever_Mount 已被禁用，该功能只对暴雪 UI 开放』」：
+    --   光标在「选目标」状态（法术等着点目标 / 地面施法圈 / 磨刀石·武器油点装备）时去拿背包格 / 点装备栏 = 把那个法术施在物品上，
+    --   那是只给暴雪 UI 的受保护操作 → 整个子插件被判；光标上拿着法术 / 宏 / 动作条按钮（GetCursorInfo 非空）同样不碰
+    local st = rawget(_G, "SpellIsTargeting")
+    if st then local ok, v = pcall(st); if ok and v then return true end end
+    local gc = rawget(_G, "GetCursorInfo")
+    if gc then local ok, v = pcall(gc); if ok and v ~= nil then return true end end
     for _, f in ipairs({ UnitCastingInfo or false, UnitChannelInfo or false }) do   -- ⛔ 别放 nil：ipairs 遇到 nil 就停
         if f then
             local ok, v = pcall(function() return f("player") ~= nil end)   -- 12.0 引擎的秘密值只许判空，出错当没在读条
@@ -500,7 +536,14 @@ function MT.Do(a)
         end
         if o then
             local b, s = MT.FindOrig(o)
-            if not b then   -- 原装已经不在背包（卖了 / 进银行）：放弃
+            if not b then
+                -- 12-17 过图 / 进出战场首帧背包缓存还没就绪时，绝不立刻抹掉记录：留着等 MT.Later 重试
+                if not bagReady() then
+                    MT.Log("背包未就绪，暂留记录 " .. (SLOTN[sl] or { tostring(sl) })[1])
+                    return false
+                end
+                -- 原装已经不在背包（卖了 / 进银行）：记录日志后放弃
+                MT.Log("原装不在背包，放弃换回 " .. (SLOTN[sl] or { tostring(sl) })[1] .. " " .. tostring(o))
                 if r.z then MT.Note("msg", MT.Name(o) .. L(" 不在背包里，委任徽章没换回", " is not in your bags - Commission left on")) end
                 MT.SetSlot(sl, nil)
                 return false
@@ -531,6 +574,7 @@ function MT.Do(a)
     if not MT.Any() then MT.base = MT.Speed() end   -- 这一轮第一件之前的骑速：图标「+N%」的基准
     local orig = r and r[1]
     if orig == nil then orig = invLink(sl) or inv(sl) or false end
+    if orig and not a.z and not catOf(idOf(orig), type(orig) == "string" and orig or nil) then MT.SetLast(sl, orig) end
     MT.SetSlot(sl, a.z ~= false and { orig, e.id, z = a.z, e = enchOf(e.link) or 0 } or nil)   -- 先记再换：换到一半 /reload 也换得回（z = "ad"：委任徽章那格，只由区域逻辑换回；z = false：出区摘黎明饰品换上的，不记）
     local s0 = a.keys and a.m and MT.Speed()
     put(e.b, e.s, sl)
@@ -585,10 +629,24 @@ function MT.Step()
         if not ok and not p.retry then p.retry = true; MT.pend = p; MT.stepping = true; after(MT.RETRY, MT.Step); return true end   -- 异步：再等一会儿确认，还不是就重换
     end
     -- 玩家自己换过的那一格（不是我们换上的那件了）：不归我们管，清记录
+    -- 12-17 防过图首帧装备栏 / 链接缓存未就绪（返回 nil）导致误清记录或瞎换：未就绪直接排队退出，不动装备栏
     local r = MT.Rec()
     if r then
-        for _, sl in ipairs(WATCH) do if r[sl] and not wearing(sl, r[sl][2], r[sl].e) then if MT.AC then MT.AC.Lost(r[sl]) end; r[sl] = nil end end
+        local ready, defer = invReady(), false
+        for _, sl in ipairs(WATCH) do
+            if r[sl] then
+                local cur = inv(sl)
+                if (cur == nil and not ready) or (cur == r[sl][2] and r[sl].e and r[sl].e ~= 0 and invLink(sl) == nil) then
+                    defer = true
+                elseif not wearing(sl, r[sl][2], r[sl].e) then
+                    MT.Log("清记录（已不在该格）" .. (SLOTN[sl] or { tostring(sl) })[1] .. " 现=" .. tostring(cur) .. " 记=" .. tostring(r[sl][2]))
+                    if MT.AC then MT.AC.Lost(r[sl]) end
+                    r[sl] = nil
+                end
+            end
+        end
         MT.SaveRec(r)
+        if defer then MT.wait = true; MT.Later(); return false end
     end
     local acts
     if mounted() and not MT.Off() and not MT.hold and not MT.Paused() then
@@ -596,6 +654,26 @@ function MT.Step()
     else
         acts = {}
         for _, sl in ipairs(WATCH) do local x = (MT.Rec() or {})[sl]; if x and not x.z then acts[#acts + 1] = { slot = sl, back = true } end end   -- 委任徽章那格不跟着下马换回
+        -- 12-17 兜底：没骑马、记录意外丢了、身上却还戴着坐骑提速装（胡萝卜 / 马刺靴 / 骑乘手套）且上次原装在背包里 → 自动换回（每格本次上线最多兜底一次，不抢玩家主动穿的）
+        if #acts == 0 and not MT.Off() and not MT.hold and MT.fb then
+            MT.fb = nil
+            MT.fbUsed = MT.fbUsed or {}
+            for _, sl in ipairs(WATCH) do
+                if not MT.fbUsed[sl] and not (MT.AC and MT.AC.Lock(sl)) and not ((MT.Rec() or {})[sl]) then
+                    local cid, clk = inv(sl), invLink(sl)
+                    local c = cid and catOf(cid, clk)
+                    if c and c ~= "pl" and MT.Opt(c) then
+                        local o = MT.Last(sl)
+                        if o and not catOf(idOf(o), type(o) == "string" and o or nil) and MT.FindOrig(o) then
+                            MT.fbUsed[sl] = true
+                            MT.SetSlot(sl, { o, cid, e = enchOf(clk) or 0 })
+                            MT.Log("兜底换回 " .. (SLOTN[sl] or { tostring(sl) })[1] .. " " .. tostring(o))
+                            acts[#acts + 1] = { slot = sl, back = true }
+                        end
+                    end
+                end
+            end
+        end
     end
     if MT.AC then   -- 11-24 委任徽章（MountCommission.lua）：骑不骑马都做，排在最前面（先定徽章占哪格，胡萝卜再换另一格）
         local okA, ad = pcall(MT.AC.Acts)
@@ -616,7 +694,7 @@ end
 function MT.Sync()
     local m = mounted()
     if m == MT.was and not MT.wait then return false end
-    if m ~= MT.was then MT.tries, MT.hold = nil, nil; if MT.logM ~= m then MT.logM = m; MT.Log((m and "上马" or "下马") .. (MT.Busy() and "（战斗 / 读条中，稍后再换）" or "")) end end   -- 上下马一次：重试次数 /「立即换回」清零
+    if m ~= MT.was then MT.tries, MT.hold = nil, nil; if not m then MT.fb = true end; if MT.logM ~= m then MT.logM = m; MT.Log((m and "上马" or "下马") .. (MT.Busy() and "（战斗 / 读条中，稍后再换）" or "")) end end   -- 上下马一次：重试次数 /「立即换回」清零
     if MT.Busy() then if MT.AC then pcall(MT.AC.Want, true) end; MT.wait = true; MT.Later(); pcall(MT.BtnUpdate); return false end
     MT.was, MT.wait = m, nil
     if MT.stepping then return false end   -- 正在一步步换：那条链自己会按新状态走
@@ -1190,7 +1268,7 @@ do
     if type(old) == "table" and old[1] and not MT.Any() and inv(old[1]) == old[3] then MT.SaveRec({ v = 2, [old[1]] = { old[2] or false, old[3] } }) end
     -- 11-24 角色键：服务器名读到空串时是「名字-」（如「枫叶海狸-」）。这次键里没有、但「名字-」/「名字-?」下有记录 → 认领过来，不丢换装 / 无效记录
     local nm = (UnitName and UnitName("player")) or "?"
-    for _, tk in ipairs({ "mtSwaps", "mtBad" }) do
+    for _, tk in ipairs({ "mtSwaps", "mtBad", "mtLast" }) do
         local t = ns.db and ns.db[tk]
         if type(t) == "table" and t[me()] == nil then
             for _, alt in ipairs({ nm .. "-", nm .. "-?" }) do
@@ -1216,6 +1294,13 @@ do
 end
 if ns.db then pcall(MT.Btn) end
 
+-- 12-16 GI-482：施法 / 光环事件只排一轮延后的 Sync（同一时间只排一个）
+local SOON = { UNIT_AURA = true, UNIT_SPELLCAST_STOP = true, UNIT_SPELLCAST_CHANNEL_STOP = true, UNIT_SPELLCAST_INTERRUPTED = true }
+function MT.Soon()
+    if MT.soon then return end
+    MT.soon = true
+    after(0.2, function() MT.soon = nil; pcall(MT.Sync) end)
+end
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_MOUNT_DISPLAY_CHANGED", "PLAYER_REGEN_ENABLED", "PLAYER_ALIVE", "PLAYER_UNGHOST", "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "BAG_UPDATE_DELAYED", "PLAYER_EQUIPMENT_CHANGED" }) do
     pcall(ev.RegisterEvent, ev, e)   -- ⛔ 容错注册：客户端没有的事件名会报错
@@ -1231,7 +1316,13 @@ ev:SetScript("OnEvent", function(_, e)
     end
     if e == "BAG_UPDATE_DELAYED" or e == "PLAYER_EQUIPMENT_CHANGED" then if MT.btn then pcall(MT.BtnUpdate) else pcall(MT.Btn) end return end   -- 有没有提速装备变了：图标出 / 收
     -- 脱战 / 传送 / 进出副本 / 换地区（冬泉谷 / 瘟疫之地 / 沙漠）：不管上下马状态记没记错，都按现在补做一遍
-    if e == "PLAYER_REGEN_ENABLED" or e == "PLAYER_ENTERING_WORLD" or e == "ZONE_CHANGED_NEW_AREA" then MT.wait = true; pcall(MT.Paused) end   -- GI-464：进 / 出战场当场记下（战斗中也记，玩家之后动总开关才认得出）
+    if e == "PLAYER_REGEN_ENABLED" or e == "PLAYER_ENTERING_WORLD" or e == "ZONE_CHANGED_NEW_AREA" then MT.wait = true; if not mounted() then MT.fb = true end; pcall(MT.Paused) end   -- GI-464：进 / 出战场当场记下（战斗中也记，玩家之后动总开关才认得出）
+    -- 12-16 GI-482：施法 / 光环事件（法师放一个技能来好几个）不在事件里当场换装：没要做的直接不管；要做的排到 0.2 秒后单独一轮
+    --   （离开施法这一刻的执行，光标选目标 / 读条状态也落定了，MT.Busy 再看一眼）
+    if SOON[e] then
+        if mounted() ~= MT.was or MT.wait then MT.Soon() end
+        return
+    end
     pcall(MT.Sync)
 end)
 MT.ev = ev   -- 测试用

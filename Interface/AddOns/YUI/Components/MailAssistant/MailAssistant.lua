@@ -1799,10 +1799,7 @@ local function SetEditorFeedback(message, colorKey)
     local editor = runtime.contactEditor
     if not (editor and editor.feedback) then return end
     editor.feedback:SetText(message or "")
-    if GUI2 and type(GUI2.GetColor) == "function" then
-        local r, g, b = GUI2:GetColor(colorKey or "color.text.secondary")
-        editor.feedback:SetTextColor(r or 1, g or 1, b or 1, 1)
-    end
+    GUI2:SetTextColorKey(editor.feedback, colorKey or "color.text.secondary")
 end
 
 local function GetContactEditorPageSize(category)
@@ -2138,6 +2135,7 @@ function MailAssistant:ConstructContactEditor()
         local row = GUI2:CreateFrame(editor, { width = EDITOR_WIDTH - 32, height = 26 })
         row:SetPoint("TOPLEFT", editor, "TOPLEFT", 16, -271 - ((index - 1) * 28))
         local name = GUI2:CreateText(row, "", "font.size.md", "color.text.primary")
+        name.gui2ColorKey = nil
         name:SetPoint("LEFT", row, "LEFT", 4, 0)
         name:SetPoint("RIGHT", row, "RIGHT", -126, 0)
         name:SetJustifyH("LEFT")
@@ -2696,6 +2694,15 @@ local function GetPanelAccent(context)
     return 1, 0.82, 0
 end
 
+local function SetPanelTitleColor(title, context, r, g, b)
+    if context and context.source == "dark" then
+        GUI2:SetTextColorKey(title, "color.text.accent")
+    else
+        title.gui2ColorKey, title.gui2ColorFallback = nil, nil
+        title:SetTextColor(r, g, b, 1)
+    end
+end
+
 local function LayoutEqualTabs(tabs, width)
     if not tabs then return end
     tabs:SetWidth(width)
@@ -2814,7 +2821,7 @@ function MailAssistant:ApplyPanelAppearance(_, context)
         if Appearance and type(Appearance.ApplyFont) == "function" then
             Appearance:ApplyFont(runtime.title, context)
         end
-        runtime.title:SetTextColor(r, g, b, 1)
+        SetPanelTitleColor(runtime.title, context, r, g, b)
     end
 
     if Appearance and type(Appearance.ApplyFont) == "function" then
@@ -2864,7 +2871,7 @@ function MailAssistant:ApplyContactEditorAppearance(_, context)
     SetColorTable(editor.tabIndicatorColor, r, g, b, 1)
     SetColorTable(editor.tabHoverColor, r, g, b, 1)
     if editor.tabs and editor.tabs.RefreshTheme then editor.tabs:RefreshTheme() end
-    if editor.title then editor.title:SetTextColor(r, g, b, 1) end
+    if editor.title then SetPanelTitleColor(editor.title, context, r, g, b) end
     if editor.add and editor.add.SetTextColor then editor.add:SetTextColor(r, g, b, 1) end
     if editor.previous then editor.previous:SetAccent(r, g, b) end
     if editor.next then editor.next:SetAccent(r, g, b) end

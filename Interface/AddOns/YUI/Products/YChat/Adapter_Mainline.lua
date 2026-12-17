@@ -83,6 +83,37 @@ function Backend:ReadInstanceState()
     return inInstance, instanceType, nil
 end
 
+-- 只在无限服启用及区域变化时读取，综合频道的本地序号可以被玩家调整。
+function Adapter:ReadTradeAdContext()
+    if not YUI.IsForever or Backend:ReadInstanceState() ~= false then return end
+    local map = _G.C_Map
+    if not map or type(map.GetBestMapForUnit) ~= "function" then return end
+    local ok, mapID = pcall(map.GetBestMapForUnit, "player")
+    if not ok or not self:IsExplicitlySafeValue(mapID) then return end
+    -- 切区时地图可能暂缺。第三个返回值只标记可复查的空结果，副本和受限值直接放行。
+    if mapID == nil then return nil, nil, true end
+    if type(mapID) ~= "number" then return end
+    if chatAPI and type(chatAPI.GetGeneralChannelID) == "function" then
+        local known, channelID = pcall(chatAPI.GetGeneralChannelID)
+        if known and self:IsExplicitlySafeValue(channelID)
+            and type(channelID) == "number" and channelID > 0 then
+            return mapID, channelID
+        end
+    end
+    return mapID
+end
+
+-- 频道过滤先于原生分窗路由。仅遇到跨频道同文时，核对这个窗口能否收到前一条。
+function Adapter:ReceivesCityChannel(frame, source)
+    local channels
+    if type(source) == "number" then channels = frame.zoneChannelList else channels = frame.channelList end
+    if not self:IsExplicitlySafeValue(channels) or type(channels) ~= "table" then return false end
+    for _, channel in pairs(channels) do
+        if self:IsExplicitlySafeValue(channel) and channel == source then return true end
+    end
+    return false
+end
+
 local function NamesEqual(left, right)
     if type(left) ~= "string" or left == ""
         or type(right) ~= "string" or right == ""

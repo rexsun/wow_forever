@@ -1745,6 +1745,7 @@ function Bars:ReleaseRecord(record)
     if manager.ResetMouseoverProxy then manager:ResetMouseoverProxy(record) end
     record.holder:Hide()
     record.mover:Hide()
+    if YAB.VisibilityShortcut then YAB.VisibilityShortcut:Detach(record.id) end
     YAB.LayoutBridge:Unregister(record.id, true)
     record.enabled, record.editing, record.configSnapshot, record.appliedEditing = false, false, nil, nil
     record.specialText, record.config, record.db = nil, nil, nil

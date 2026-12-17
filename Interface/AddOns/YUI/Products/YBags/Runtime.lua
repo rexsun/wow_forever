@@ -121,6 +121,10 @@ local function FlushQueued()
         if A.BankWindowShown("bank") then OpenBankSession() end
     end
     B:Flush(nil,true)
+    if Runtime.combatRecoveryPending then
+        Runtime.combatRecoveryPending=nil
+        if B.active and not A.InCombat() then B.View:RecoverCombatLayout() end
+    end
     local opener=Runtime.bankBagOpenPending
     if opener and A.BankWindowShown("bank") and BankBagsReady() then Runtime:PresentBags(false,opener) end
     if Runtime.bankPurchaseBlocked then B.BankView:RefreshFirstBankActivation(true) end
@@ -1272,7 +1276,17 @@ local function OnRegen()
         FinishBankPanelClose()
         B.Model.combatArrivals=nil
         if Runtime.bankPresentation~="bank" or BankBagsReady() then Runtime:CloseNativeBags() end
-        B.Appearance:RefreshIconStyle();B.View:Invalidate(true);B:RefreshVisible(true)
+        B.Appearance:RefreshIconStyle()
+        if YUI.IsForever then
+            B.Actions:CancelDelete()
+            if badgeStylesDeferred then B.View:RefreshItemText() end
+            -- A final BAG_UPDATE may still be waiting for the existing zero-delay flush.
+            Runtime.combatRecoveryPending=Runtime.timer and next(Runtime.dirty)~=nil or nil
+            if Runtime.combatRecoveryPending then B.View:RefreshItemInputs()
+            else B.View:RecoverCombatLayout() end
+        else
+            B.View:Invalidate(true);B:RefreshVisible(true)
+        end
         B.View:QueueNativeSlotLockReads()
         if B.guildOpen then B.Deposit:UpdateGuildAccess();B.View:RefreshGuildBagRoute() end
         if Runtime.bankPresentation or Runtime.bankPurchaseBlocked then B:QueueFlush() end
@@ -1618,6 +1632,7 @@ function B:OnLifecycleDisable()
     self:CancelChargeChecks()
     if self.CloseBadgeSettings then self:CloseBadgeSettings() end
     self.deferredBadgeStyles=nil
+    Runtime.combatRecoveryPending=nil
     self.pendingEnable=nil
     self.openBagsOnEnable=nil
     Runtime.recentBaseline=nil

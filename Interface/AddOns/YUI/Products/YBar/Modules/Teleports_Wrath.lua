@@ -535,7 +535,6 @@ function Module:CreateBarItem(parent)
         width = 10,
         height = 20,
         showIcon = false,
-        hoverIcon = false,
         text = false,
         value = false,
     })
@@ -546,7 +545,7 @@ function Module:CreateBarItem(parent)
     frame.iconSlot, frame.icon = YBar:CreateIconSlot(frame, {
         size = 14,
         icon = self:GetHearthstoneIcon(self:GetCurrentHearthstone()),
-        shape = "square",
+        shape = "theme",
         padding = 0,
     })
     if frame.iconSlot then
@@ -569,6 +568,7 @@ function Module:CreateBarItem(parent)
     frame.text:SetPoint("LEFT", frame.iconSlot or frame.icon, "RIGHT", 4, 0)
 
     frame.secure = secure
+    YBar:RegisterBarItemHoverText(frame, frame.text)
     self.frame = frame
 
     self:UpdateClassAction(frame)
@@ -576,14 +576,12 @@ function Module:CreateBarItem(parent)
         onEnter = function()
             if YBar and YBar.OnModuleEnter then YBar:OnModuleEnter(frame) end
             Module:OnEnter(frame)
-            YBar:SetThemedTextAccent(frame.text)
         end,
         onLeave = function()
             if YBar and YBar.OnModuleLeave then YBar:OnModuleLeave(frame) end
             YUI.HideGameTooltip()
             Module:CancelTooltipTimer()
             Module:StartHideTimer()
-            YBar:RestoreThemedTextColor(frame.text, "color.ybar.text")
         end,
     })
 
@@ -756,7 +754,7 @@ function Module:UpdateHearthstoneCooldown(frame)
     if not hsID then
         local bindLocation = frame.defaultText or GetBindLocation() or ""
         frame.text:SetText(bindLocation)
-        frame.text:SetTextColor(1, 1, 1)
+        YBar:SetThemedTextRawColor(frame.text, 1, 1, 1, 1)
         if not inCombat then
             frame.text:ClearAllPoints()
             frame.text:SetPoint("LEFT", frame.iconSlot or frame.icon, "RIGHT", iconSpacing, 0)
@@ -769,7 +767,7 @@ function Module:UpdateHearthstoneCooldown(frame)
         local remain = duration - (CombatAPI.GetTime() - start)
         if remain > 0 then
             frame.text:SetText(FormatTime(remain))
-            frame.text:SetTextColor(1, 0, 0)
+            YBar:SetThemedTextRawColor(frame.text, 1, 0, 0, 1)
 
             -- Center text during cooldown
             if not inCombat then
@@ -782,7 +780,7 @@ function Module:UpdateHearthstoneCooldown(frame)
 
     local bindLocation = frame.defaultText or GetBindLocation() or ""
     frame.text:SetText(bindLocation)
-    frame.text:SetTextColor(1, 1, 1)
+    YBar:SetThemedTextRawColor(frame.text, 1, 1, 1, 1)
 
     -- Restore text position when not on cooldown
     if not inCombat then
@@ -1074,7 +1072,7 @@ function Module:CreateSpellButton(parent, spellID, size, displayName)
     btn.iconSlot, btn.icon = YBar:CreateIconSlot(btn, {
         size = size,
         icon = SpellAPI.GetTexture(spellID),
-        shape = "square",
+        shape = "theme",
         padding = 0,
     })
     local iconFrame = btn.iconSlot or btn.icon
@@ -1171,7 +1169,7 @@ function Module:CreateReagentFrame(parent, itemID, size)
     frame.iconSlot, frame.icon = YBar:CreateIconSlot(frame, {
         size = size,
         icon = ItemAPI.GetIcon(itemID),
-        shape = "square",
+        shape = "theme",
         padding = 0,
     })
     local iconFrame = frame.iconSlot or frame.icon

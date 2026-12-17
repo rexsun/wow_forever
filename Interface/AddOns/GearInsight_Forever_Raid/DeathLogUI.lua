@@ -172,7 +172,7 @@ function U.Refresh()
 end
 -- 新记了一条 / 清空：页开着就重画
 function U.OnNew() if page and page:IsShown() then U.Refresh() end end
-function U.Show(host) build(host):Show(); U.confirm = nil; U.Refresh() end
+function U.Show(host) build(host):Show(); U.confirm = nil; if DL.PullDM then pcall(DL.PullDM, "ui") end; U.Refresh() end
 function U.Hide() if page then page:Hide() end end
 U.EvText = evText
 U.RowText = rowText

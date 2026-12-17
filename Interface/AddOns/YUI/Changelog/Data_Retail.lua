@@ -1,6 +1,44 @@
 -- Generated from Docs/Products/YUI/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("suite", {
+-- YUI-Notes-Record: v379|mainline|c7b4ff81e299f86b4362b9d876309181b60e923cb18d9744c53d09d580b450ab
+    {
+        version = "v379",
+        date = "2026-12-17",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "修复：主题外观 刷新进度条样式时可能报错。",
+            },
+            enUS = {
+                "Fixed: Theme Refreshing progress bar styles could cause errors.",
+            },
+        },
+    },
+-- YUI-Notes-Record: v378|mainline|0c3c5c8c3a21e2455c082d33ab7857839aa78b5430ca093d95c26c44c906aae0
+    {
+        version = "v378",
+        date = "2026-12-17",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "新增：主题外观 支持为面板、按钮和进度条启用圆角（测试版）。",
+                "新增：动作条 可用快捷键隐藏选中的动作条，再按恢复原有显示规则。",
+                "新增：聊天增强 按住 Alt 左键点击角色名或战网好友昵称即可邀请组队。",
+                "新增：鼠标增强 可在战斗中隐藏鼠标提示，默认只隐藏跟随鼠标的提示。",
+                "优化：购物助手 开启背包库存提示后，悬停购物清单物品或配方材料可查看库存。",
+                "修复：声音提醒 能量灌注在公共冷却期间就绪时偶尔漏播。",
+            },
+            enUS = {
+                "Added: Theme Rounded corners for panels, buttons and bars (beta).",
+                "Added: Action Bars Hide selected bars with a hotkey. Press again to restore their visibility rules.",
+                "Added: Chat Alt-click a player or Battle.net friend to invite them to your group.",
+                "Added: Mouse Enhancement Hide tooltips in combat, limited to cursor tooltips by default.",
+                "Improved: Shopping Assistant Bag stock tooltips now cover shopping lists and recipe materials.",
+                "Fixed: Voice Alerts Power Infusion ready alerts could be missed during the global cooldown.",
+            },
+        },
+    },
 -- YUI-Notes-Record: v377|mainline|58dcdbf8cc80ee86f941fa32ec4368ebf8cd46f95a32650466a87d025fc60ad7
     {
         version = "v377",
@@ -150,44 +188,6 @@ CL:Register("suite", {
                 "Restored the sounds for opening and closing the backpack.",
                 "Friends and Guild popups start at the top when reopened.",
                 "Settings sidebar module toggles are locked in combat.",
-            },
-        },
-    },
--- YUI-Notes-Record: v370|mainline|8a1b2dd831c3dc8b97b8fcdaed9a3144a5edfcc16b0015eb7dcccd1c591d1b33
-    {
-        version = "v370",
-        date = "2026-11-29",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "邮箱收发记录可收藏联系人、复制角色名。",
-                "插件助手补充了更细的功能标签。",
-                "Flare 键位设置移到设置顶栏。",
-                "经验条可标出交任务升级后的预计进度。",
-                "修复 Orbit 悬停图标时的层级异常。",
-            },
-            enUS = {
-                "You can favorite contacts and copy character names from mail history.",
-                "Addon Assistant has more detailed feature tags.",
-                "Flare keybindings are now in the settings header.",
-                "The XP bar now marks projected progress past the level-up point.",
-                "Fixed Orbit icon layering when hovering.",
-            },
-        },
-    },
--- YUI-Notes-Record: v366|mainline|8a4778a810356834d8c4915228d1396403a02a915856f01b59661914371eafa4
-    {
-        version = "v366",
-        date = "2026-11-24",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "Orbit 好友提示显示魔兽角色等级，好友和公会弹层不再遮挡中文选字框。",
-                "修复 Flare 载具退出按钮偏离设定位置。",
-            },
-            enUS = {
-                "Orbit’s friends tooltip shows WoW character levels. Friends and guild popups stay clear of Chinese input suggestions.",
-                "Fixed Flare’s Leave Vehicle button moving away from its set position.",
             },
         },
     },

@@ -18,6 +18,7 @@
     <Script file="GUI2_FeatureSettings.lua"/>
     <Script file="GUI2_Visibility.lua"/>
     <Script file="GUI2_Data.lua"/>
+    <Script file="GUI2_BarCorners.lua"/>
     <Script file="GUI2_Overlay.lua"/>
     <Script file="GUI2_Tooltip.lua"/>
     <Script file="GUI2_ResourcePoints.lua"/>
@@ -27,6 +28,7 @@
     <Script file="GUI2_VoicePicker.lua"/>
     <Script file="GUI2_NotificationSound.lua"/>
     <Script file="GUI2_Secure.lua"/>
+    <Script file="GUI2_KeyBinding.lua"/>
     <Script file="GUI2_Animation.lua"/>
     <Script file="GUI2_Appearance.lua"/>
     <Script file="GUI2_WindowAppearance.lua"/>

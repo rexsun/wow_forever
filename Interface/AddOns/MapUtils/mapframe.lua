@@ -1004,12 +1004,17 @@ end
 
 function MapUtils:RefreshWorldMapFrame()
 	MapUtils:SyncWorldMapMover()
+	if MapUtils.RefreshFullscreenButton ~= nil then MapUtils:RefreshFullscreenButton() end
 	Apply()
 	if fader ~= nil then fader:Reset() end
 end
 
 function MapUtils:IsWorldMapFullscreen()
 	return fullscreenWasMaximized ~= nil and IsMaximized()
+end
+
+function MapUtils:IsWorldMapFullscreenButtonShown()
+	return MapUtils.FullscreenButton ~= nil and IsEnabled("WORLDMAPFULLSCREEN")
 end
 
 function MapUtils:IsClassicWorldMapSkinned()
@@ -1219,17 +1224,40 @@ local function CreateFullscreenButton()
 		GameTooltip:Show()
 	end
 
+	local function ExitFullscreen()
+		if fullscreenWasMaximized == nil or IsLocked() then return end
+		local wasMaximized = fullscreenWasMaximized
+		fullscreenWasMaximized = nil
+		if wasMaximized then
+			if frame.UpdateMaximizedSize ~= nil then
+				frame:UpdateMaximizedSize()
+			else
+				frame:SynchronizeDisplayState()
+			end
+		else
+			arrow:Minimize()
+		end
+	end
+
 	local function RefreshArtwork()
+		local enabled = IsEnabled("WORLDMAPFULLSCREEN")
+		if not (InCombatLockdown() and button:IsProtected()) then button:SetShown(enabled) end
 		local fullscreen = MapUtils:IsWorldMapFullscreen()
 		local classic = MapUtils:IsClassicWorldMapSkinned()
 		local daylight = MapUtils:IsWorldMapByDaylight()
-		if classic or classicSkin or daylight or daylightSkin or frame.MiniBorderFrame ~= nil then MapUtils:LayoutWorldMapFullscreenButton() end
-		if classicSkin ~= classic or daylightSkin ~= daylight then
+		if enabled and (classic or classicSkin or daylight or daylightSkin or frame.MiniBorderFrame ~= nil) then MapUtils:LayoutWorldMapFullscreenButton() end
+		local skinChanged = classicSkin ~= classic or daylightSkin ~= daylight
+		if skinChanged then
 			if daylightSkin ~= daylight then ApplyDaylight(daylight) end
 			classicSkin = classic
 			daylightSkin = daylight
 			LayoutCorners(daylight and "daylight" or classic and "classic" or nil)
-			if MapUtils.LayoutMapMenuButton ~= nil then MapUtils:LayoutMapMenuButton() end
+		end
+		if (skinChanged or (not enabled and (daylight or frame.MiniBorderFrame ~= nil))) and MapUtils.LayoutMapMenuButton ~= nil then MapUtils:LayoutMapMenuButton() end
+		if not enabled then
+			if GameTooltip:IsOwned(button) then GameTooltip:Hide() end
+
+			return
 		end
 
 		MapUtils:SetNativeBox(button, daylight, pressed)
@@ -1248,6 +1276,24 @@ local function CreateFullscreenButton()
 		end
 		dash:SetShown(fullscreen and (plain or not hasNativeDash))
 		if GameTooltip:IsOwned(button) then ShowTooltip() end
+	end
+
+	function MapUtils:RefreshFullscreenButton()
+		local enabled = IsEnabled("WORLDMAPFULLSCREEN")
+		if not enabled and fullscreenWasMaximized ~= nil then
+			ExitFullscreen()
+			Apply()
+			MAP_SIZE.LayoutBorder()
+		end
+		if not (InCombatLockdown() and button:IsProtected()) then button:SetShown(enabled) end
+		if enabled then
+			MapUtils:LayoutWorldMapFullscreenButton()
+			RefreshArtwork()
+		elseif GameTooltip:IsOwned(button) then
+			GameTooltip:Hide()
+		end
+		if MapUtils.LayoutMapMenuButton ~= nil then MapUtils:LayoutMapMenuButton() end
+		if MapUtils.IsSimpleMapFrameActive ~= nil and MapUtils:IsSimpleMapFrameActive() and MapUtils.RefreshSimpleMapFrame ~= nil then MapUtils:RefreshSimpleMapFrame() end
 	end
 
 	button:SetScript("OnEnter", function(self)
@@ -1288,17 +1334,7 @@ local function CreateFullscreenButton()
 	button:SetScript("OnClick", function()
 		if IsLocked() then return end
 		if fullscreenWasMaximized ~= nil then
-			local wasMaximized = fullscreenWasMaximized
-			fullscreenWasMaximized = nil
-			if wasMaximized then
-				if frame.UpdateMaximizedSize ~= nil then
-					frame:UpdateMaximizedSize()
-				else
-					frame:SynchronizeDisplayState()
-				end
-			else
-				arrow:Minimize()
-			end
+			ExitFullscreen()
 		else
 			fullscreenWasMaximized = IsMaximized()
 			if not fullscreenWasMaximized then arrow:Maximize() end
@@ -1395,6 +1431,7 @@ if frame ~= nil then
 			if frame.BorderFrame ~= nil then HookDrag(frame.BorderFrame.TitleContainer) end
 			HookDrag(WorldMapTitleButton)
 			MapUtils:SyncWorldMapMover()
+			if MapUtils.RefreshFullscreenButton ~= nil then MapUtils:RefreshFullscreenButton() end
 			ready = true
 			if frame:IsShown() then Apply() end
 		end
@@ -1865,11 +1902,99 @@ function SmoothZoom.WidenExtents(container)
 	cache[1], cache[2], cache[3], cache[4] = container.scrollXExtentsMin, container.scrollXExtentsMax, container.scrollYExtentsMin, container.scrollYExtentsMax
 end
 
+SmoothZoom.layerProxyScroll = {
+	["GetCanvasScale"] = function() return SmoothZoom.layerProxyScale end,
+	["GetNormalizedZoom"] = function() return SmoothZoom.layerProxyZoom end,
+}
+SmoothZoom.layerProxyMap = {
+	["ScrollContainer"] = SmoothZoom.layerProxyScroll,
+	["GetCanvas"] = function() return SmoothZoom.layerProxyCanvas end,
+	["GetCanvasScale"] = function() return SmoothZoom.layerProxyScale end,
+	["GetCanvasZoomPercent"] = function() return SmoothZoom.layerProxyZoom end,
+	["GetGlobalPinScale"] = function() return SmoothZoom.layerProxyGlobalScale end,
+	["GetMapID"] = function() return frame ~= nil and frame:GetMapID() or nil end,
+}
+SmoothZoom.layerProxyPin = {
+	["GetMap"] = function() return SmoothZoom.layerProxyMap end,
+}
+
+function SmoothZoom.IsCanvasLayerPin(pin)
+	if pin == nil or pin.normalizedX ~= nil or pin.normalizedY ~= nil or pin.x ~= nil or pin.y ~= nil then return false end
+	local apply = pin.ApplyCurrentScale
+	if type(apply) ~= "function" then return false end
+	local baseApply = MapCanvasPinMixin and MapCanvasPinMixin.ApplyCurrentScale
+	if baseApply ~= nil and apply == baseApply then return false end
+
+	return true
+end
+
+SmoothZoom.hookedPins = setmetatable({}, {__mode = "k"})
+SmoothZoom.hookedShadowMaps = setmetatable({}, {__mode = "k"})
+
+function SmoothZoom.HookPinScale(pin, isExternal)
+	if not SmoothZoom.taintFree or pin == nil or pin.SetScale == nil or SmoothZoom.hookedPins[pin] then return end
+	if pin.IsForbidden ~= nil and pin:IsForbidden() then return end
+	SmoothZoom.hookedPins[pin] = true
+	hooksecurefunc(pin, "SetScale", function(self)
+		if SmoothZoom.rescalingPin then return end
+		local container = WheelZoom.container
+		local view = SmoothZoom.GetActiveView(container)
+		if view == nil then return end
+		if InCombatLockdown() and self.IsProtected ~= nil and self:IsProtected() then return end
+		if type(self.startScale) ~= "number" or type(self.endScale) ~= "number" or self.insetIndex ~= nil then return end
+		if isExternal then
+			SmoothZoom.RescaleSingleExternalPin(container, self, view.scale)
+		else
+			SmoothZoom.RescaleSingleBlizzardPin(container, self, view.scale)
+		end
+	end)
+end
+
+function SmoothZoom.HookShadowMap(owner)
+	if not SmoothZoom.taintFree or type(owner) ~= "table" or owner == frame or SmoothZoom.hookedShadowMaps[owner] then return end
+	if owner.IsForbidden ~= nil and owner:IsForbidden() then return end
+	SmoothZoom.hookedShadowMaps[owner] = true
+	local function OnShadowPin(_, pin)
+		if SmoothZoom.rescalingPin or pin == nil then return end
+		if pin.IsForbidden ~= nil and pin:IsForbidden() then return end
+		if pin.SetScale ~= nil and not SmoothZoom.hookedPins[pin] then
+			SmoothZoom.externalChildCount = nil
+			SmoothZoom.HookPinScale(pin, true)
+		end
+
+		local container = WheelZoom.container
+		local view = SmoothZoom.GetActiveView(container)
+		if view == nil then return end
+		SmoothZoom.RescaleSingleExternalPin(container, pin, view.scale)
+	end
+
+	if type(owner.RegisterPin) == "function" then hooksecurefunc(owner, "RegisterPin", OnShadowPin) end
+	if type(owner.ApplyPinPosition) == "function" then hooksecurefunc(owner, "ApplyPinPosition", OnShadowPin) end
+end
+
+function SmoothZoom.RescaleCanvasLayerPin(pin, container, canvas, scale, zoomPercent, globalPinScale)
+	if math.abs((pin:GetScale() or 1) - 1) > 0.0005 then
+		SmoothZoom.rescalingPin = true
+		pin:SetScale(1)
+		SmoothZoom.rescalingPin = false
+	end
+
+	SmoothZoom.layerProxyScroll.zoomLevels = container ~= nil and container.zoomLevels or nil
+	SmoothZoom.layerProxyCanvas = canvas
+	SmoothZoom.layerProxyScale = scale
+	SmoothZoom.layerProxyZoom = zoomPercent
+	SmoothZoom.layerProxyGlobalScale = globalPinScale
+	pcall(pin.ApplyCurrentScale, SmoothZoom.layerProxyPin)
+end
+
 function SmoothZoom.RescalePin(pin, canvas, canvasW, canvasH, scale, zoomPercent, globalPinScale)
+	SmoothZoom.HookPinScale(pin)
 	local pinScale = (1 / scale) * Lerp(pin.startScale, pin.endScale, Clamp((pin.scaleFactor or 1) * zoomPercent, 0, 1))
 	if not (pin.IsIgnoringGlobalPinScale ~= nil and pin:IsIgnoringGlobalPinScale()) then pinScale = pinScale * globalPinScale end
 	if pinScale <= 0 or math.abs((pin:GetScale() or 0) - pinScale) <= 0.0005 then return end
+	SmoothZoom.rescalingPin = true
 	pin:SetScale(pinScale)
+	SmoothZoom.rescalingPin = false
 	if pin.normalizedX == nil or pin.normalizedY == nil then return end
 	local px, py = pin.normalizedX, pin.normalizedY
 	if pin.GetNudgeVector ~= nil then
@@ -2044,6 +2169,17 @@ function SmoothZoom.InstallUnitPinGuard(container)
 				end
 			end)
 		end
+
+		if frame.AcquirePin ~= nil then
+			hooksecurefunc(frame, "AcquirePin", function(_, pinTemplate)
+				if SmoothZoom.rescalingCanvasPins or pinTemplate == nil or frame.pinPools == nil then return end
+				local pool = frame.pinPools[pinTemplate]
+				if pool == nil or pool.EnumerateActive == nil then return end
+				local view = SmoothZoom.GetActiveView(container)
+				if view == nil then return end
+				SmoothZoom.RescalePinPool(container, pool, view.scale)
+			end)
+		end
 	end
 	if frame.OnCanvasScaleChanged ~= nil then
 		hooksecurefunc(frame, "OnCanvasScaleChanged", function()
@@ -2205,11 +2341,20 @@ function SmoothZoom.RestoreQuestBlobs(container)
 	SmoothZoom.SetQuestBlobAlpha(container, 1)
 end
 
-function SmoothZoom.RescaleExternalPin(pin, parent, parentW, parentH, scale, zoomPercent, globalPinScale)
+function SmoothZoom.RescaleExternalPin(pin, parent, parentW, parentH, scale, zoomPercent, globalPinScale, container)
+	if SmoothZoom.IsCanvasLayerPin(pin) then
+		SmoothZoom.RescaleCanvasLayerPin(pin, container, parent, scale, zoomPercent, globalPinScale)
+
+		return
+	end
+
+	SmoothZoom.HookPinScale(pin, true)
 	local pinScale = (1 / scale) * Lerp(pin.startScale, pin.endScale, Clamp((pin.scaleFactor or 1) * zoomPercent, 0, 1))
 	if pin.IsIgnoringGlobalPinScale ~= nil and not pin:IsIgnoringGlobalPinScale() then pinScale = pinScale * globalPinScale end
 	if pinScale <= 0 or math.abs((pin:GetScale() or 0) - pinScale) <= 0.0005 then return end
+	SmoothZoom.rescalingPin = true
 	pin:SetScale(pinScale)
+	SmoothZoom.rescalingPin = false
 	local px, py = pin.normalizedX, pin.normalizedY
 	if px == nil or py == nil then px, py = pin.x, pin.y end
 	if type(px) ~= "number" or type(py) ~= "number" then return end
@@ -2242,7 +2387,8 @@ function SmoothZoom.ScanExternalChildren(canvas)
 	local children = {canvas:GetChildren()}
 	for i = 1, #children do
 		local child = children[i]
-		if child ~= nil and child.owningMap == nil and not (child.IsForbidden ~= nil and child:IsForbidden()) then
+		if child ~= nil and child.owningMap ~= frame and not (child.IsForbidden ~= nil and child:IsForbidden()) then
+			if child.owningMap ~= nil then SmoothZoom.HookShadowMap(child.owningMap) end
 			if type(child.startScale) == "number" and type(child.endScale) == "number" and child.insetIndex == nil then
 				pins[#pins + 1] = child
 			elseif child.startScale == nil and child.GetObjectType ~= nil and child:GetObjectType() == "Frame" and child.GetNumChildren ~= nil then
@@ -2252,26 +2398,26 @@ function SmoothZoom.ScanExternalChildren(canvas)
 	end
 end
 
-function SmoothZoom.RescaleContainerPins(parent, scale, zoomPercent, globalPinScale, inCombat)
+function SmoothZoom.RescaleContainerPins(parent, scale, zoomPercent, globalPinScale, inCombat, container)
 	local parentW, parentH = parent:GetSize()
 	if parentW == nil or parentW <= 0 or parentH == nil or parentH <= 0 then return end
 	local children = {parent:GetChildren()}
 	for i = 1, #children do
 		local pin = children[i]
 		if pin ~= nil and pin:IsShown() and not (pin.IsForbidden ~= nil and pin:IsForbidden()) and (not inCombat or pin.IsProtected == nil or not pin:IsProtected()) and type(pin.startScale) == "number" and type(pin.endScale) == "number" and pin.insetIndex == nil then
-			SmoothZoom.RescaleExternalPin(pin, parent, parentW, parentH, scale, zoomPercent, globalPinScale)
+			SmoothZoom.RescaleExternalPin(pin, parent, parentW, parentH, scale, zoomPercent, globalPinScale, container)
 		end
 	end
 end
 
-function SmoothZoom.RescaleExternalPins(canvas, canvasW, canvasH, scale, zoomPercent, globalPinScale, inCombat)
+function SmoothZoom.RescaleExternalPins(canvas, canvasW, canvasH, scale, zoomPercent, globalPinScale, inCombat, container)
 	SmoothZoom.ScanExternalChildren(canvas)
 	local pins = SmoothZoom.externalPins
 	if pins ~= nil then
 		for i = 1, #pins do
 			local pin = pins[i]
 			if pin:IsShown() and (not inCombat or pin.IsProtected == nil or not pin:IsProtected()) and type(pin.startScale) == "number" and type(pin.endScale) == "number" and pin.insetIndex == nil then
-				SmoothZoom.RescaleExternalPin(pin, canvas, canvasW, canvasH, scale, zoomPercent, globalPinScale)
+				SmoothZoom.RescaleExternalPin(pin, canvas, canvasW, canvasH, scale, zoomPercent, globalPinScale, container)
 			end
 		end
 	end
@@ -2279,9 +2425,9 @@ function SmoothZoom.RescaleExternalPins(canvas, canvasW, canvasH, scale, zoomPer
 	local containers = SmoothZoom.externalContainers
 	if containers ~= nil then
 		for i = 1, #containers do
-			local container = containers[i]
-			if container:IsShown() and not (container.IsForbidden ~= nil and container:IsForbidden()) and container:GetNumChildren() > 0 then
-				SmoothZoom.RescaleContainerPins(container, scale, zoomPercent, globalPinScale, inCombat)
+			local externalContainer = containers[i]
+			if externalContainer:IsShown() and not (externalContainer.IsForbidden ~= nil and externalContainer:IsForbidden()) and externalContainer:GetNumChildren() > 0 then
+				SmoothZoom.RescaleContainerPins(externalContainer, scale, zoomPercent, globalPinScale, inCombat, container)
 			end
 		end
 	end
@@ -2303,12 +2449,55 @@ function SmoothZoom.RescaleBlizzardPins(container, scale)
 			if pin.SetPinSize ~= nil then
 				SmoothZoom.RescaleUnitPin(pin, scale)
 			elseif (not inCombat or pin.IsProtected == nil or not pin:IsProtected()) and pin.startScale ~= nil and pin.endScale ~= nil and pin.insetIndex == nil then
-				SmoothZoom.RescalePin(pin, canvas, canvasW, canvasH, scale, zoomPercent, globalPinScale)
+				if SmoothZoom.IsCanvasLayerPin(pin) then
+					SmoothZoom.RescaleCanvasLayerPin(pin, container, canvas, scale, zoomPercent, globalPinScale)
+				else
+					SmoothZoom.RescalePin(pin, canvas, canvasW, canvasH, scale, zoomPercent, globalPinScale)
+				end
 			end
 		end
 	end
 
-	SmoothZoom.RescaleExternalPins(canvas, canvasW, canvasH, scale, zoomPercent, globalPinScale, inCombat)
+	SmoothZoom.RescaleExternalPins(canvas, canvasW, canvasH, scale, zoomPercent, globalPinScale, inCombat, container)
+end
+
+function SmoothZoom.RescalePinPool(container, pool, scale)
+	if frame == nil or container == nil or pool == nil or pool.EnumerateActive == nil or scale == nil or scale <= 0 then return end
+	local canvas = container.Child
+	if canvas == nil then return end
+	local canvasW, canvasH = canvas:GetSize()
+	if canvasW == nil or canvasW <= 0 or canvasH == nil or canvasH <= 0 then return end
+	local minScale = container.GetScaleForMinZoom and container:GetScaleForMinZoom() or scale
+	local maxScale = container.GetScaleForMaxZoom and container:GetScaleForMaxZoom() or scale
+	local zoomPercent = maxScale > minScale and Clamp((scale - minScale) / (maxScale - minScale), 0, 1) or 0
+	local globalPinScale = frame.GetGlobalPinScale and frame:GetGlobalPinScale() or 1
+	local inCombat = InCombatLockdown()
+	for pin in pool:EnumerateActive() do
+		if pin.SetPinSize ~= nil then
+			SmoothZoom.RescaleUnitPin(pin, scale)
+		elseif (not inCombat or pin.IsProtected == nil or not pin:IsProtected()) and pin.startScale ~= nil and pin.endScale ~= nil and pin.insetIndex == nil then
+			if SmoothZoom.IsCanvasLayerPin(pin) then
+				SmoothZoom.RescaleCanvasLayerPin(pin, container, canvas, scale, zoomPercent, globalPinScale)
+			else
+				SmoothZoom.RescalePin(pin, canvas, canvasW, canvasH, scale, zoomPercent, globalPinScale)
+			end
+		end
+	end
+end
+
+function SmoothZoom.RescaleSingleExternalPin(container, pin, scale)
+	if frame == nil or container == nil or pin == nil or scale == nil or scale <= 0 then return end
+	local parent = pin.GetParent ~= nil and pin:GetParent() or container.Child
+	if parent == nil then return end
+	local parentW, parentH = parent:GetSize()
+	if parentW == nil or parentW <= 0 or parentH == nil or parentH <= 0 then return end
+	if InCombatLockdown() and pin.IsProtected ~= nil and pin:IsProtected() then return end
+	if type(pin.startScale) ~= "number" or type(pin.endScale) ~= "number" or pin.insetIndex ~= nil then return end
+	local minScale = container.GetScaleForMinZoom and container:GetScaleForMinZoom() or scale
+	local maxScale = container.GetScaleForMaxZoom and container:GetScaleForMaxZoom() or scale
+	local zoomPercent = maxScale > minScale and Clamp((scale - minScale) / (maxScale - minScale), 0, 1) or 0
+	local globalPinScale = frame.GetGlobalPinScale and frame:GetGlobalPinScale() or 1
+	SmoothZoom.RescaleExternalPin(pin, parent, parentW, parentH, scale, zoomPercent, globalPinScale, container)
 end
 
 function SmoothZoom.RescaleSingleBlizzardPin(container, pin, scale)
@@ -2323,7 +2512,11 @@ function SmoothZoom.RescaleSingleBlizzardPin(container, pin, scale)
 	local maxScale = container.GetScaleForMaxZoom and container:GetScaleForMaxZoom() or scale
 	local zoomPercent = maxScale > minScale and Clamp((scale - minScale) / (maxScale - minScale), 0, 1) or 0
 	local globalPinScale = frame.GetGlobalPinScale and frame:GetGlobalPinScale() or 1
-	SmoothZoom.RescalePin(pin, canvas, canvasW, canvasH, scale, zoomPercent, globalPinScale)
+	if SmoothZoom.IsCanvasLayerPin(pin) then
+		SmoothZoom.RescaleCanvasLayerPin(pin, container, canvas, scale, zoomPercent, globalPinScale)
+	else
+		SmoothZoom.RescalePin(pin, canvas, canvasW, canvasH, scale, zoomPercent, globalPinScale)
+	end
 end
 
 function SmoothZoom.GetActiveView(container)

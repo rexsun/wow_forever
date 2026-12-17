@@ -172,7 +172,8 @@ local function CreateMoveStepper(parent, canMoveUp, canMoveDown, onMoveUp, onMov
         height = YBAR_MOVE_STEPPER_HEIGHT,
         surface = "color.control.bg",
         border = "color.border.subtle",
-        radiusKey = "layout.radius.icon",
+        radiusKey = "layout.radius.control",
+        cornerKind = "control",
     })
     stepper.gui2Surface = "color.control.bg"
     stepper.RefreshTheme = function(frame)
@@ -1098,7 +1099,7 @@ local function RenderOrbitIntroduction(parent)
                 local kind=kinds[(rowIndex-1)*8+i]
                 local card=GUI2:CreatePanel(row,{height=64,surface="color.surface.popup",border="color.border.subtle"})
                 card:EnableMouse(false)
-                local icon=GUI2:CreateIcon(card,{icon=L_Icons[kind],atlas=kind=="DungeonLockout" and "dungeon" or nil,size=28,crop=true})
+                local icon=GUI2:CreateIcon(card,{shape="theme",icon=L_Icons[kind],atlas=kind=="DungeonLockout" and "dungeon" or nil,size=28,crop=true})
                 icon:SetPoint("LEFT",10,0)
                 local label=GUI2:CreateText(card,L[MODULE_LABEL_KEYS[kind]],14,"color.text.primary")
                 label:SetPoint("LEFT",icon,"RIGHT",8,0);label:SetPoint("RIGHT",-8,0)

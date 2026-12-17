@@ -23,8 +23,11 @@ end
 local GRID_STEPS = { 64, 32, 16 }
 local GRID_LABELS = { 'grid_sparse', 'grid_medium', 'grid_dense' }
 local function ToolbarIcon(name)
+    if name == 'eye' then return GUI:GetSettingsIcon(name) end
+    if name == 'raid-portal' then return YUI.Assets:Product('yhud', 'gui\\raid-portal.png') end
     return GUI:GetUIIcon(name == 'cooldown' and 'timer' or name, 16)
 end
+local BADGE_GAP = 5
 
 local function StyleToolbarAction(button, kind)
     local refresh = button.RefreshTheme
@@ -419,9 +422,18 @@ function UI:LayoutToolbar()
     local bar=self.toolbar; if not bar then return end
     local available=UIParent:GetWidth()-40
     local actions={self.globalSettingsButton,self.globalSoundButton,self.libraryButton,self.layoutButton,self.blizzardCooldownButton}
+    if self.raidSettingsButton then table.insert(actions, 3, self.raidSettingsButton) end
     local actionWidths,actionsWidth={},12
     for index,control in ipairs(actions) do
         local contentInsets=control==self.globalSettingsButton and 42 or 38
+        if control==self.raidSettingsButton and control.newFeatureBadge then
+            local extra=BADGE_GAP+control.newFeatureBadge:GetWidth()
+            contentInsets=contentInsets+extra
+            if control.gui2TextRightPadding~=8+extra then
+                control.gui2TextRightPadding=8+extra
+                control:SetText(HUD:T("designer.raid.mode"))
+            end
+        end
         actionWidths[index]=math.max(96,control.text:GetStringWidth()+contentInsets)
         actionsWidth=actionsWidth+actionWidths[index]+8
     end
@@ -432,7 +444,9 @@ function UI:LayoutToolbar()
     local specX=profileX+188
     local warningX=specX+232
     local rightWidth=saveWidth+8+cancelWidth
-    local width=math.max(940,actionsWidth+rightWidth+36,warningX+20+32+rightWidth+8)
+    local toolGap=math.floor((rightWidth-168)/4+0.5)
+    local extraTool=self.otherMonitorsButton and (28+toolGap) or 0
+    local width=math.max(940,actionsWidth+rightWidth+extraTool+36,warningX+20+32+rightWidth+8)
     local rightX=width-rightWidth-8
     bar:SetSize(width,80); bar:SetScale(math.min(1,available/width))
     -- Include the separately anchored mode tabs in the screen boundary.
@@ -453,7 +467,7 @@ function UI:LayoutToolbar()
         Place(control,x,-44,actionWidth)
         x=x+actionWidth+8
     end
-    local toolGap=math.floor((rightWidth-168)/4+0.5)
+    if self.otherMonitorsButton then Place(self.otherMonitorsButton,rightX-extraTool,-44,28) end
     Place(self.spellAlertPreviewButton,rightX,-44,28); Place(self.backgroundButton,rightX+28+toolGap,-44,28)
     Place(self.gridButton,rightX+56+toolGap*2,-44,56); Place(self.creditsButton,rightX+112+toolGap*3,-44,28)
     Place(self.tutorialButton,rightX+rightWidth-28,-44,28)
@@ -461,9 +475,10 @@ function UI:LayoutToolbar()
     local pixel=GUI.mult or 1
     local line=self.toolbarDividers[1]; line:ClearAllPoints(); line:SetPoint('TOPLEFT',bar,'TOPLEFT',168,-8); line:SetSize(pixel,28)
     line=self.toolbarDividers[2]; line:ClearAllPoints(); line:SetPoint('TOPLEFT',bar,'TOPLEFT',1,-40); line:SetSize(width-2,pixel)
-    line=self.toolbarDividers[3]; line:ClearAllPoints(); line:SetPoint('TOPLEFT',bar,'TOPLEFT',rightX-16,-44); line:SetSize(pixel,28)
+    line=self.toolbarDividers[3]; line:ClearAllPoints(); line:SetPoint('TOPLEFT',bar,'TOPLEFT',rightX-extraTool-16,-44); line:SetSize(pixel,28)
     self:RefreshToolbarView()
     self:RefreshSpellAlertPreview()
+    if self.SizeRaidEditor then self:SizeRaidEditor() end
 end
 
 function UI:CreateDesignerToolbar()
@@ -490,7 +505,7 @@ function UI:CreateDesignerToolbar()
     warningHit:SetScript('OnEnter',function(frame) Tip(frame,self.toolbarWarningText) end); warningHit:SetScript('OnLeave',HideTip)
     local function Button(text,callback,tone,icon)
         return GUI.Form:CreateButton(bar,{text=text,width=120,height=28,tone=tone or 'default',onClick=callback,
-            icon=icon and ToolbarIcon(icon),iconSize=16,crop=false,iconGap=6})
+            icon=icon and ToolbarIcon(icon),iconSize=16,crop=false,iconGap=6,preserveIconColor=icon=='raid-portal'})
     end
     self.configSetManagerButton=GUI.Form:CreateButton(bar,{text=T('manage'),width=80,height=28,tone='default',textLeftPadding=4,textRightPadding=4,onClick=function()
         if self.busyKind then return end
@@ -525,6 +540,10 @@ function UI:CreateDesignerToolbar()
     self.globalSoundButton=Button(T('sound'),function()
         self:HideSchemePicker(); self:HideSpecializationPicker(); self:HideGlobalSettings()
         if self.recommendedLibrary then self.recommendedLibrary:Hide() end
+        if self.designerMode == "raid" and HUD.RaidPanel and HUD.RaidPanel.Open then
+            HUD.RaidPanel:Open("sound", self.raidBoss, self.raidUid)
+            return
+        end
         if HUD.Client and HUD.Client.soundReminders == false then
             Settings:ShowConfirmPopup(T('sound_unavailable'), nil, {
                 owner = HUD.PRODUCT_ID,
@@ -537,6 +556,19 @@ function UI:CreateDesignerToolbar()
         end
         if Settings.SoundCenter then Settings.SoundCenter:OpenFromDesigner() end
     end,nil,'sound')
+    if HUD.RaidSettings and self.OpenRaidSettings then
+        local button = Button(HUD:T("designer.raid.mode"), function() self:OpenRaidSettings() end, nil, 'raid-portal')
+        self.raidSettingsButton = button
+        StyleToolbarAction(button, 'tool')
+        if GUI.Data and GUI.Data.CreateNewFeatureBadge then
+            local contour = YUI.Assets and YUI.Assets:Product("yhud", "gui\\bar-corners\\mask-8-15.tga")
+            local badge = GUI.Data:CreateNewFeatureBadge(button, HUD:T("designer.raid.new"), contour)
+            if badge then
+                button.newFeatureBadge = badge
+                badge:SetPoint("LEFT", button.text, "RIGHT", BADGE_GAP, 1)
+            end
+        end
+    end
     self.libraryButton=Button(T('library'),function() self:HideSchemePicker(); self:HideGlobalSettings(); self:ToggleRecommendedLibrary() end,nil,'library')
     self.layoutButton=Button(T('anchors'),function() self:HideGlobalSettings(); self:OpenLayoutMode() end,nil,'anchors')
     self.blizzardCooldownButton=Button(T('blizzard'),function() self:HideGlobalSettings(); self:OpenBlizzardCooldownSettings() end,nil,'cooldown')
@@ -554,7 +586,22 @@ function UI:CreateDesignerToolbar()
         StyleToolbarAction(button,'tool')
         return button
     end
-    self.spellAlertPreviewButton=Utility('spell-alert',function() self:ToggleSpellAlertPreview() end,function()
+    if HUD.RaidSettings and self.ToggleOtherMonitors then
+        self.otherMonitorsButton=Utility('eye',function()
+            if HUD.GuardRaidCall then HUD:GuardRaidCall(self.ToggleOtherMonitors,self)
+            else self:ToggleOtherMonitors() end
+        end,function()
+            local enabled=HUD:GetConsolePreference("showOtherMonitors")==true
+            return HUD:T("designer.raid.ghost") .. '  ' .. StateText(enabled and 'state_on' or 'state_off',enabled)
+        end)
+        self.otherMonitorsButton:Hide()
+    end
+    self.spellAlertPreviewButton=Utility('spell-alert',function()
+        if self.designerMode == "raid" then self:ToggleRaidAnimation() else self:ToggleSpellAlertPreview() end
+    end,function()
+        if self.designerMode == "raid" then
+            return HUD:T(self.raidAnimating and "designer.raid.pause" or "designer.raid.animate")
+        end
         return T('spell_alert_tip',StateText(self.spellAlertPreviewEnabled and 'state_on' or 'state_off',self.spellAlertPreviewEnabled))
             .. '\n' .. self:GetSpellAlertPreviewSourceText()
     end)
@@ -591,7 +638,7 @@ function UI:CreateDesignerToolbar()
     bar:SetScript('OnHide',function()
         self:HideSpellAlertPreview()
         local preferences=self:GetToolbarViewPreferences()
-        preferences.background,preferences.gridDensity=true,0
+        if not self.raidFullPreview then preferences.background,preferences.gridDensity=true,0 end
         self:RefreshToolbarView()
         self:HideToolbarNotice()
         HideTip()

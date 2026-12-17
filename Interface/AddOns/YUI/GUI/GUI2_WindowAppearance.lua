@@ -624,6 +624,11 @@ local function CreateBorder(frame, state)
 end
 
 local function ApplyNativeShellLayout(state)
+    local clip = state.nativeClip
+    local clipsChildren = state.options.nativeBorderOverflow ~= true
+    if clip and state.clipsChildren ~= clipsChildren and type(clip.SetClipsChildren) == "function" then
+        if pcall(clip.SetClipsChildren, clip, clipsChildren) then state.clipsChildren = clipsChildren end
+    end
     local layout = state.options.nativeLayout == "Dialog" and "Dialog" or "ButtonFrameTemplateNoPortrait"
     if state.nativeLayout == layout then return end
     local native = state.nativeFrame
@@ -665,9 +670,6 @@ local function CreateNativeShell(frame, state)
     clip:SetAllPoints(frame)
     if type(clip.SetFrameLevel) == "function" and type(frame.GetFrameLevel) == "function" then
         clip:SetFrameLevel(math.max(0, frame:GetFrameLevel() - 2))
-    end
-    if type(clip.SetClipsChildren) == "function" then
-        pcall(clip.SetClipsChildren, clip, state.options.nativeBorderOverflow ~= true)
     end
     state.nativeClip = clip
 
@@ -712,6 +714,83 @@ local function EnsureState(frame)
     end
     CreateBorder(frame, state)
     return state
+end
+
+-- Only registered, ordinary windows own their chrome. External shells can
+-- also have gui2Borders, but their provider owns the frame and its layout.
+local function CanStyleWindow(frame)
+    if not REGISTERED_FRAMES[frame] or EXTERNAL_SHELL_STATES[frame] then return false end
+    if type(frame.CanBeAccessedInContext) == "function" then
+        local ok, allowed = pcall(frame.CanBeAccessedInContext, frame)
+        if not ok or IsShellShadowSecret(allowed) or allowed ~= true then return false end
+    end
+    if type(frame.IsProtected) == "function" then
+        local ok, protected = pcall(frame.IsProtected, frame)
+        if not ok or IsShellShadowSecret(protected) or protected ~= false then return false end
+    end
+    return not (frame.gui2NativeFrameBorder or frame.gui2RoundedBackdrop or frame.gui2NativeDropdown)
+end
+
+local function PrepareWindowCorners(frame, state)
+    local initialized
+    if not state.cornerLayers then
+        if not GUI2.AddCornerLayer or not state.background then return end
+        if not frame.gui2RefreshStaticCorners then
+            if frame.Center or frame.gui2CornerRefresh or not GUI2.InitTextureCorners then return end
+            local opts = state.options
+            GUI2:InitTextureCorners(frame, state.background, {
+                radius = opts.radius, corners = opts.corners, ignoreTheme = true,
+            }, "panel")
+            if not frame.gui2RefreshStaticCorners then return end
+            initialized = true
+        elseif frame.Center then
+            -- CreatePanel already owns the centre, radius, shadow and pixel hooks.
+            GUI2:AddCornerLayer(frame, state.background)
+        else
+            return
+        end
+        GUI2:AddCornerLayer(frame, state.overlay)
+        GUI2:AddCornerLayer(frame, state.topBar)
+        GUI2:AddCornerLayer(frame, state.contentShade)
+        state.cornerLayers = true
+    end
+    if state.finish and state.finish.title and not state.cornerTitle then
+        GUI2:AddCornerLayer(frame, state.finish.title)
+        state.cornerTitle = true
+    end
+    if state.updateCorners then
+        frame:SetCornerRadius(state.options.radius, state.options.corners)
+    elseif state.cornersPaused then
+        frame:SetCornerRadius(state.savedRadius, state.savedBits)
+    elseif not initialized then
+        frame:gui2RefreshStaticCorners()
+    end
+    state.cornersPaused, state.updateCorners = nil, nil
+end
+
+-- Native dialogs and provider artwork reuse these same textures. An explicit
+-- square also keeps subsequent pixel refreshes from reattaching their masks.
+local function PauseWindowCorners(frame, state)
+    if state.cornersPaused or not frame.SetCornerRadius then return end
+    -- A panel may start in the native skin before it ever owns dark shell layers.
+    if not state.cornerLayers and not (frame.Center and frame.gui2RefreshStaticCorners) then return end
+    state.savedRadius, state.savedBits = frame.gui2CornerRadius, frame.gui2CornerBits
+    state.cornersPaused = true
+    frame:SetCornerRadius(0)
+end
+
+local function PaintWindowBorder(frame, state, color)
+    if state.windowBorder then
+        GUI2:SetBorderColor(frame, unpack(color))
+        GUI2:SetBorderShown(frame, true)
+    end
+    for _, line in ipairs(state.border or {}) do
+        SetAlpha(line, 1)
+        if not state.windowBorder then
+            SetColor(line, color)
+            SafeShow(line)
+        end
+    end
 end
 
 local function HideShell(state)
@@ -791,11 +870,7 @@ local function ApplyCleanBorderAtlas(frame, state, context)
         return false
     end
     record.lastAppliedAlpha = 0
-    for _, line in ipairs(state.border or {}) do
-        SetColor(line, context.border or FALLBACK.border)
-        SetAlpha(line, 1)
-        SafeShow(line)
-    end
+    PaintWindowBorder(frame, state, context.border or FALLBACK.border)
     return true
 end
 
@@ -984,14 +1059,14 @@ local function ApplyCustomShell(frame, state, context)
         SafeHide(state.topBar)
         SafeHide(state.contentShade)
     end
-    for _, line in ipairs(state.border or {}) do
-        SetColor(line, context.shellFinish and context.shellFinish.border or context.border or FALLBACK.border)
-        SetAlpha(line, 1)
-        SafeShow(line)
+    if context.source == "dark" and state.windowBorder then
+        PrepareWindowCorners(frame, state)
     end
+    PaintWindowBorder(frame, state, context.shellFinish and context.shellFinish.border or context.border or FALLBACK.border)
 end
 
-local function ApplyUniformNativeShell(state)
+local UNIFORM_NATIVE_BORDER = { 0.34, 0.34, 0.34, 1 }
+local function ApplyUniformNativeShell(frame, state)
     if ApplyTexture(state.background, NATIVE_TEXTURE) then
         if type(state.background.SetTexCoord) == "function" then
             state.background:SetTexCoord(0, 1, 0, 1)
@@ -1009,10 +1084,7 @@ local function ApplyUniformNativeShell(state)
         SetColor(state.topBar, { 0, 0, 0, 0.36 })
         SafeShow(state.topBar)
     end
-    for _, line in ipairs(state.border or {}) do
-        SetColor(line, { 0.34, 0.34, 0.34, 1 })
-        SafeShow(line)
-    end
+    PaintWindowBorder(frame, state, UNIFORM_NATIVE_BORDER)
 end
 
 function Appearance:GetAccentColor(context)
@@ -1084,10 +1156,20 @@ function Appearance:ApplyAccent(region, context)
     local r, g, b = self:GetAccentColor(context)
     if not region or not r or type(region.SetTextColor) ~= "function" then return false end
     local ok, applied = pcall(region.SetTextColor, region, r, g, b, 1)
+    if ok and applied ~= false and region.gui2ColorKey then
+        region.gui2ColorKey, region.gui2ColorFallback = nil, nil
+    end
     return ok and applied ~= false
 end
 
 local function ApplyResolvedShell(self, frame, state, context, themeStyle)
+    state.uniformNative = nil
+    state.windowBorder = state.standardPixelBorder and GUI2.SetBorderShown and GUI2.SetBorderColor
+        and CanStyleWindow(frame)
+    if state.windowBorder then
+        if context.source ~= "dark" then PauseWindowCorners(frame, state) end
+        GUI2:SetBorderShown(frame, false)
+    end
     ClearOfficialShell(frame, state, context)
     ClearNDuiShell(frame, state, context)
     HideShell(state)
@@ -1111,7 +1193,8 @@ local function ApplyResolvedShell(self, frame, state, context, themeStyle)
     if context.source == "native" then
         local role = state.options.role
         if role == "editor" or role == "item-editor" or role == "dialog" then
-            ApplyUniformNativeShell(state)
+            state.uniformNative = true
+            ApplyUniformNativeShell(frame, state)
         else
             local native = CreateNativeShell(frame, state)
             if native then
@@ -1160,6 +1243,21 @@ function Appearance:GetContext(frame)
     return state and state.context or nil
 end
 
+-- Restore shell colors after the primitive pass without probing providers again.
+function Appearance:RefreshCornerWindows()
+    for frame in pairs(REGISTERED_FRAMES) do
+        local state = FRAME_STATES[frame]
+        if state and state.windowBorder and state.uniformNative and CanStyleWindow(frame) then
+            PaintWindowBorder(frame, state, UNIFORM_NATIVE_BORDER)
+        elseif state and state.windowBorder and state.cornerLayers and state.context and state.context.source == "dark"
+            and CanStyleWindow(frame) then
+            if frame.gui2CornerManualTheme then frame:gui2RefreshStaticCorners(true) end
+            local context = state.context
+            PaintWindowBorder(frame, state, context.shellFinish and context.shellFinish.border or context.border or FALLBACK.border)
+        end
+    end
+end
+
 function Appearance:RefreshAll()
     if self._refreshing then
         self._refreshQueued = true
@@ -1187,7 +1285,15 @@ function Appearance:Register(frame, options)
     local state = EnsureState(frame)
     REGISTERED_FRAMES[frame] = true
     options = options or {}
+    local radius = options.radius
+    if radius == nil and type(frame.gui2RadiusKey) == "number" then radius = frame.gui2RadiusKey end
+    if state.cornerLayers and frame.gui2CornerTexture == state.background
+        and (radius ~= state.options.radius or options.corners ~= state.options.corners) then
+        state.updateCorners = true
+    end
     state.options = {
+        radius = radius,
+        corners = options.corners,
         themeProvider = options.themeProvider,
         blizzardWindow = options.blizzardWindow,
         headings = options.headings or (options.heading and { options.heading }) or {},
@@ -1219,6 +1325,10 @@ end
 function Appearance:ApplyExternalShell(frame, context)
     if not frame or not context then return false end
     local state = EXTERNAL_SHELL_STATES[frame] or EnsureState(frame)
+    if state.windowBorder then
+        PauseWindowCorners(frame, state)
+        state.windowBorder = nil
+    end
     EXTERNAL_SHELL_STATES[frame] = state
 
     if context.source == "ellesmere" and context.facade and context.customShell ~= true then

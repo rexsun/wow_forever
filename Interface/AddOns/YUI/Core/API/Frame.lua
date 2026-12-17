@@ -562,6 +562,7 @@ end
 
 function Frame.TogglePVEFrame()
     if YUI.IsForever and type(ToggleGroupFinderFrame) == "function" then
+        if type(rawget(_G, "YUI_ErrorCollector")) == "table" then rawset(Frame, "lfgToggleObserved", true) end
         return ToggleGroupFinderFrame()
     end
 

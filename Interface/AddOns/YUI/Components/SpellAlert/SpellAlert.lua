@@ -1451,6 +1451,17 @@ local function ConfigureAlphaEdit(edit, getValue, setValue, refresh)
     local showingPlaceholder = false
     local suppressCommit = false
 
+    local refreshTheme = edit.RefreshTheme
+    function edit:RefreshTheme()
+        refreshTheme(self)
+        if self.gui2Disabled then return end
+        if showingPlaceholder then
+            SetEditTextColor(self, "color.text.disabled")
+        else
+            self:SetTextColor(1, 1, 1, 1)
+        end
+    end
+
     local function Display()
         local saved = ClampPercent(getValue and getValue(), nil)
         isSettingText = true
@@ -1539,7 +1550,7 @@ local function RenderAlphaCell(parent, x, y, width, entry, refresh)
         size = ALPHA_ICON_SIZE,
         icon = entry.icon or DEFAULT_ICON,
         texCoords = entry.iconTexCoord,
-        shape = "square",
+        shape = "theme",
         variant = "surface",
         padding = entry.specID and 2 or 0,
     })
@@ -1558,6 +1569,7 @@ local function RenderAlphaCell(parent, x, y, width, entry, refresh)
     end
 
     local label = GUI2:CreateText(frame, entry.label or "", "font.size.md", "color.text.primary")
+    label.gui2ColorKey = nil
     label:SetPoint("LEFT", icon, "RIGHT", 8, 0)
     label:SetPoint("RIGHT", edit, "LEFT", -8, 0)
     label:SetJustifyH("LEFT")

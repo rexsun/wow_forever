@@ -4,10 +4,12 @@ if not YUI.IsForever then return end
 local Model = { Limit = 2, Window = 60 * 60 }
 YUI.YBar.DungeonLockoutModel = Model
 
-local RESET_WINDOW = 10 * 60
+-- A group may reset immediately and wait at the portal until a slot frees.
+local RESET_WINDOW = Model.Window
 local KEEP = 24 * 60 * 60
 local MAX_RECORDS = 200
 local MAX_PREVIOUS_IDENTITIES = 4
+local COUNTED = { entry = true, reset = true, confirmed = true }
 -- These maps can contain separately entered dungeon wings.
 local SHARED_MAPS = { [229] = true, [329] = true, [429] = true }
 
@@ -23,6 +25,62 @@ function Model.GetRecountDeadline(store, now)
     if type(deadline) == "number" and deadline > now and deadline < math.huge then return deadline end
 end
 
+-- An open run uses a slot without a deadline. Older ledgers only have base,
+-- so let those estimates expire normally instead of guessing a past exit.
+function Model.IsActive(row, now)
+    return not row.void and row.at <= now and (row.inside and COUNTED[row.reason]
+        or row.base and row.base + Model.Window > now)
+end
+
+-- Replay the bounded ledger only when the details change. Keep the two
+-- longest uses on overflow, as in Occupancy. Never renumber the surviving
+-- ticket when the other one expires, is undone or drops out of history.
+function Model.CollectTickets(store, now, tickets, endings, pending)
+    wipe(tickets)
+    wipe(endings)
+    wipe(pending)
+    for _, row in ipairs(store.records) do
+        if not row.void and row.at <= now then
+            local character = row.character
+            if character and row.source == "enter" and row.reason ~= "ghost" then
+                pending[character] = row.base and row or nil
+            elseif character and (row.source == "exit" or row.source == "reset") then
+                local visit = pending[character]
+                if visit and visit.name == row.name and visit.base == row.at then
+                    endings[row] = visit
+                    endings[visit] = row
+                    pending[character] = nil
+                end
+            end
+            if row.base or (row.inside and COUNTED[row.reason]) then
+                local a, b = tickets[1], tickets[2]
+                if a and not Model.IsActive(a, row.at) then a, tickets[1] = nil, nil end
+                if b and not Model.IsActive(b, row.at) then b, tickets[2] = nil, nil end
+                local slot = row.ticket == 2 and 2 or 1
+                if a and b then
+                    slot = (a.base or math.huge) <= (b.base or math.huge) and 1 or 2
+                    if (row.base or math.huge) < (tickets[slot].base or math.huge) then slot = nil end
+                elseif tickets[slot] then
+                    slot = 3 - slot
+                end
+                if slot then tickets[slot] = row end
+            end
+        end
+    end
+    wipe(pending)
+    local first, second = tickets[1], tickets[2]
+    if first and not Model.IsActive(first, now) then first = nil end
+    if second and not Model.IsActive(second, now) then second = nil end
+    -- A late confirmation can insert an older use ahead of a visible one.
+    -- Honor the existing number after selecting the two surviving uses.
+    if (first and first.ticket == 2) or (second and second.ticket == 1) then
+        first, second = second, first
+    end
+    tickets[1], tickets[2] = first, second
+    if first and first.ticket ~= 1 then first.ticket = 1 end
+    if second and second.ticket ~= 2 then second.ticket = 2 end
+end
+
 function Model.Prune(store, now)
     local records = store.records
     while records[1] and records[1].at < now - KEEP do
@@ -31,7 +89,7 @@ function Model.Prune(store, now)
     while #records > MAX_RECORDS do
         local discard = 1
         for index, row in ipairs(records) do
-            if not row.base or row.void or row.base + Model.Window <= now then
+            if not row.inside and not Model.IsActive(row, now) then
                 discard = index
                 break
             end
@@ -42,6 +100,40 @@ function Model.Prune(store, now)
         if reset.at < now - RESET_WINDOW then store.resets[key] = nil end
     end
     if store.denial and store.denial.at < now - KEEP then store.denial = nil end
+end
+
+local function OpenVisit(store, character)
+    for i = #store.records, 1, -1 do
+        local row = store.records[i]
+        if row.character == character and row.inside then return row end
+    end
+end
+
+local function Finish(row, now)
+    row.inside = nil
+    if row.reason == "review" then
+        row.endedAt = now
+    elseif COUNTED[row.reason] then
+        row.base = now
+    end
+end
+
+-- A character can log out inside a run without an exit event. Only a new
+-- counted visit on the account gives us a fallback end time for that run.
+local function FinishOtherCharacters(store, visit)
+    for _, row in ipairs(store.records) do
+        if row.inside and row.character ~= visit.character and row.at <= visit.at then
+            Finish(row, visit.at)
+        end
+    end
+end
+
+function Model.FinishVisit(store, character, now, name)
+    local row = OpenVisit(store, character)
+    if row and (not name or row.name == name) then
+        Finish(row, now)
+        return true
+    end
 end
 
 local function Append(store, row)
@@ -62,7 +154,8 @@ function Model.Reset(store, character, name, now)
         if row.source == "reset" and row.character == character and row.name == name then return end
     end
     store.resets[key] = { at = now }
-    return Append(store, { character = character, name = name, at = now, source = "reset", reason = "reset_success" })
+    local ended = Model.FinishVisit(store, character, now, name)
+    return Append(store, { character = character, name = name, at = now, source = "reset", reason = "reset_success" }), ended
 end
 
 local function MatchesIdentity(identity, dungeon)
@@ -108,8 +201,10 @@ local function FindRecentVisit(store, character, dungeon, now, restoring, visitP
     local related
     for i = #store.records, 1, -1 do
         local row = store.records[i]
-        if not restoring and row.at <= now - Model.Window then break end
-        if row.character == character and row.source == "enter" and (row.reason ~= "ghost" or restoreDuringRecount) then
+        -- Exit order can differ from entry order. A long run can still be
+        -- cooling down even when its entry predates the entire window.
+        if row.character == character and row.source == "enter" and (row.reason ~= "ghost" or restoreDuringRecount)
+            and (restoring or row.inside or (row.base or row.endedAt or row.at) > now - Model.Window) then
             if MatchesDungeon(row, dungeon) then return row, related end
             if not related and sharedMap and row.name ~= dungeon.name and visitParties[row] ~= nil
                 and MatchesIdentity(row, dungeon) then
@@ -120,8 +215,18 @@ local function FindRecentVisit(store, character, dungeon, now, restoring, visitP
     return nil, related
 end
 
-function Model.Enter(store, character, dungeon, now, restoring, ghost, visitParties, party)
+function Model.Enter(store, character, dungeon, now, restoring, ghost, visitParties, party, reviving)
     local records = store.records
+    local open = OpenVisit(store, character)
+    if open and not ghost then
+        -- No living exit was seen. A corpse run or reload can publish a
+        -- different map/difficulty before the same dungeon settles again.
+        if open.name == dungeon.name then
+            Model.UpdateVisitIdentity(open, dungeon)
+            return open
+        end
+        Finish(open, now)
+    end
     local recent, related = FindRecentVisit(store, character, dungeon, now, restoring, visitParties)
     -- Keep an instance already occupied at reload out of the new ledger unless it has a tracked visit.
     if restoring and not recent and Model.GetRecountDeadline(store, now) then return end
@@ -136,27 +241,38 @@ function Model.Enter(store, character, dungeon, now, restoring, ghost, visitPart
         row.reason = "ghost"
     elseif restoring then
         -- Logging in inside an existing dungeon does not establish a fresh entry.
+        -- A ghost-only record cannot stand in for a living visit after reload.
+        if recent and recent.reason == "ghost" then recent = nil end
+        if recent and recent == records[#records] then return recent end
         row.reason = recent and "resumed" or "review"
-        local previous = records[#records]
-        if previous and previous.character == character and previous.source == "enter"
-            and MatchesDungeon(previous, dungeon) then return previous end
     elseif reset and reset.at <= now and now - reset.at <= RESET_WINDOW then
-        row.reason, row.base = "reset", reset.at
+        row.reason = "reset"
         store.resets[resetKey] = nil
     elseif recent then
         local previousParty = visitParties and visitParties[recent]
         row.reason = party and previousParty ~= nil and previousParty ~= party and "review" or "reentry"
         if previousParty == (party or false) then samePartyVisit = recent end
-    elseif related then
+    elseif related or reviving then
+        -- A ghost portal followed by a resurrection doesn't prove a new run.
         row.reason = "review"
     else
-        row.reason, row.base = "entry", now
+        row.reason = "entry"
     end
-    if row.base then store.denial = nil end
-    return Append(store, row), samePartyVisit
+    -- Track even an uncounted return until it ends. A later wipe must not
+    -- turn it into a fresh run when the original cooldown has since expired.
+    if not ghost then row.inside = true end
+    local change
+    if COUNTED[row.reason] then
+        FinishOtherCharacters(store, row)
+        store.denial, change = nil, "entry"
+    elseif row.reason == "review" then
+        change = "review"
+    end
+    return Append(store, row), samePartyVisit, change
 end
 
 function Model.Leave(store, character, dungeon, now)
+    Model.FinishVisit(store, character, now, dungeon.name)
     return Append(store, { character = character, name = dungeon.name, map = dungeon.map,
         difficulty = dungeon.difficulty, at = now, source = "exit" })
 end
@@ -171,9 +287,12 @@ function Model.CanConfirm(row, now)
         and row.at <= now and now < row.at + Model.Window
 end
 
-function Model.Confirm(row, now)
+function Model.Confirm(store, row, now)
     if Model.CanConfirm(row, now) then
-        row.base, row.reason = row.at, "confirmed"
+        FinishOtherCharacters(store, row)
+        if not row.inside then row.base = row.endedAt or row.at end
+        row.reason = "confirmed"
+        row.endedAt = nil
         return true
     end
     return false
@@ -183,10 +302,6 @@ function Model.KeepPreviousVisit(row, now)
     if not Model.CanConfirm(row, now) then return false end
     row.reason = "same_visit"
     return true
-end
-
-function Model.IsActive(row, now)
-    return row.base and not row.void and row.base <= now and row.base + Model.Window > now
 end
 
 function Model.Undo(store, now)
@@ -204,9 +319,11 @@ local function Occupancy(store, now)
     local used, first, latest, second = 0, nil, nil, nil
     for _, row in ipairs(store.records) do
         if Model.IsActive(row, now) then
-            local deadline = row.base + Model.Window
+            -- A running dungeon sorts after all known expiries, but must
+            -- never schedule a wake or display a fabricated return time.
+            local deadline = row.inside and math.huge or row.base + Model.Window
             used = used + 1
-            first = not first and deadline or math.min(first, deadline)
+            if not row.inside then first = not first and deadline or math.min(first, deadline) end
             -- With a limit of two, the second-latest expiry frees a slot even
             -- when the local ledger contains more than two counted uses.
             if not latest or deadline >= latest then
@@ -219,6 +336,7 @@ local function Occupancy(store, now)
             first = not first and deadline or math.min(first, deadline)
         end
     end
+    if second == math.huge then second = nil end
     return used, first, second
 end
 

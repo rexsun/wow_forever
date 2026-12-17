@@ -18,6 +18,11 @@ local foreverCategoryAtlas = {
     [120] = "questlog-questtypeicon-group",
 }
 
+local function MarkLFGAction(key)
+    -- Only touch our own table here. The optional recorder reads these flags on a warning.
+    if type(rawget(_G, "YUI_ErrorCollector")) == "table" then rawset(API, key, true) end
+end
+
 local function Public(value, kind)
     if not Security.IsSecretValue(value) and type(value) == kind then return value end
 end
@@ -77,6 +82,15 @@ function API.CanBrowse()
         and type(api.GetSearchResultInfo) == "function"
         and type(api.GetFilteredSearchResults) == "function"
         and type(api.Search) == "function"
+end
+
+-- Forever 1.60.1.71427: Blizzard_LFGVanilla_ParentFrame.lua:137 and Blizzard_LFGVanilla_Minimap.lua:27.
+function API.GetPremadeGroupAccess()
+    local check = _G.C_LFGInfo and _G.C_LFGInfo.CanPlayerUsePremadeGroup
+    if type(check) ~= "function" then return end
+    local ok, allowed, reason = pcall(check)
+    if not ok then return end
+    return Public(allowed, "boolean"), Public(reason, "string")
 end
 
 function API.IsPlayerModelReady()
@@ -153,7 +167,7 @@ function API.GetPlayerLevelCap()
         or Integer((Read(_G.GetMaxPlayerLevel))) or (YUI.IsForever and 60 or nil)
 end
 
-local function NormalizeLevelColor(raw)
+local function NormalizeColor(raw)
     raw = Table(raw)
     if not raw then return end
     local r, g, b = Public(raw.r, "number"), Public(raw.g, "number"), Public(raw.b, "number")
@@ -166,8 +180,14 @@ function API.GetLevelColor(level, effectiveLevel)
     level, effectiveLevel = Integer(level), Integer(effectiveLevel)
     if not level or not effectiveLevel then return end
     local raw = Read(_G.GetRelativeDifficultyColor, effectiveLevel, level)
-    local ok, color = pcall(NormalizeLevelColor, raw)
+    local ok, color = pcall(NormalizeColor, raw)
     if ok then return color end
+end
+
+-- Forever 1.60.1.71427, Blizzard_ChatFrameBase/Shared/ChatFrameUtil.lua:919.
+function API.GetWhisperColor()
+    local types = Table(_G.ChatTypeInfo)
+    if types then return NormalizeColor(types.WHISPER) end
 end
 
 local function UnitLeader(unit)
@@ -316,6 +336,50 @@ function API.GetResult(id, withRoster)
     return entry
 end
 
+-- The collapsed listing never needs character, comment or roster data.
+local function ActiveActivityIDs(raw)
+    local entry = Table(raw)
+    if entry then return IDs(entry.activityIDs) end
+end
+
+function API.GetOwnActivityIDs()
+    if API.IsRestricted() then return end
+    local entry = Read(LFG().GetActiveEntryInfo)
+    local ok, ids = pcall(ActiveActivityIDs, entry)
+    if ok and ids and #ids > 0 then return ids end
+end
+
+function API.GetListingSize()
+    if API.IsRestricted() then return end
+    local value = Read(GetNumGroupMembers, _G.LE_PARTY_CATEGORY_HOME)
+    local count = Integer(value, 0)
+    if count then return math.max(1, count) end
+end
+
+local function SoloRoles()
+    local raw = Read(_G.C_LFGListRoles and _G.C_LFGListRoles.GetRoles)
+    local ok, roles = pcall(NormalizeRoles, raw)
+    if ok then return roles end
+end
+
+-- Hover only. Avoid fetching names, levels and classes or retaining a roster.
+function API.GetListingRoles(count)
+    if API.IsRestricted() or not count or count > 40 then return end
+    if count == 1 then return SoloRoles() end
+    local raid = Public(Read(IsInRaid, _G.LE_PARTY_CATEGORY_HOME), "boolean")
+    if raid == nil or (not raid and count > 5) then return end
+    local tank, healer, damage = 0, 0, 0
+    for index = 1, count do
+        local unit = raid and ("raid" .. index) or index == 1 and "player" or ("party" .. (index - 1))
+        local role = Public(Read(UnitGroupRolesAssigned, unit), "string")
+        if role == "TANK" then tank = tank + 1
+        elseif role == "HEALER" then healer = healer + 1
+        elseif role == "DAMAGER" then damage = damage + 1
+        else return end
+    end
+    return { tank = tank, healer = healer, damage = damage }
+end
+
 function API.GetOwn()
     if API.IsRestricted() then return nil, "restricted" end
     local entry = Entry(LFG().GetActiveEntryInfo, false)
@@ -327,9 +391,7 @@ function API.GetOwn()
     entry.isLeader = playerLeader
     entry.roster = {}
     if count == 1 then
-        local raw = Read(_G.C_LFGListRoles and _G.C_LFGListRoles.GetRoles)
-        local ok, roles = pcall(NormalizeRoles, raw)
-        if ok then entry.roles = roles end
+        entry.roles = SoloRoles()
     elseif count <= 10 then
         local raidFlag = Read(IsInRaid)
         local inRaid = Public(raidFlag, "boolean")
@@ -375,6 +437,7 @@ function API.SetQueueToggleRoute(open)
     -- The eye passes true for its group finder toggle. The other queue actions stay in OnClick.
     local function toggleFinder(owner, toggle, ...)
         if open and owner == button and Public(toggle, "boolean") == true and CanInteract() and open() then return end
+        MarkLFGAction("lfgEyeObserved")
         return Security.SecureCallFunction(native, owner, toggle, ...)
     end
     button.ShowLFGFrame = toggleFinder
@@ -412,6 +475,13 @@ function API.RouteQueueView(canOpen, open)
     return true
 end
 
+local function MarkSearchSource(collector, source)
+    if getmetatable(collector) ~= nil or rawget(collector, "lfgSearchHooked") ~= true then return end
+    local previous = rawget(collector, "lfgSearchSource")
+    collector.lfgSearchSource = source
+    return true, previous
+end
+
 local function Search(category, activities, source)
     if not CanInteract() or Security.IsSecretValue(activities) then return false end
     local id = Integer(category)
@@ -421,15 +491,14 @@ local function Search(category, activities, source)
     local retailFilters = YUI.IsRetail and Enum and Enum.LFGListFilter
     local filter = id == 2 and retailFilters and Integer(retailFilters.Recommended) or 0
     -- Scope the diagnostic marker to this call, including synchronous callbacks.
-    local collector = YUI.IsForever and _G.YUI_ErrorCollector
-    local tracing = collector and collector.lfgSearchHooked
-    local previousSource
-    if tracing then
-        previousSource = collector.lfgSearchSource
-        collector.lfgSearchSource = source or "signal-manual"
+    local collector = YUI.IsForever and rawget(_G, "YUI_ErrorCollector")
+    local tracing, previousSource
+    if type(collector) == "table" then
+        local marked, active, previous = pcall(MarkSearchSource, collector, source or "signal-manual")
+        if marked and active then tracing, previousSource = true, previous end
     end
     local ok, result = pcall(search, id, filter, 0, nil, nil, nil, selected)
-    if tracing then collector.lfgSearchSource = previousSource end
+    if tracing then pcall(rawset, collector, "lfgSearchSource", previousSource) end
     return ok and Public(result, "boolean") ~= false
 end
 
@@ -498,7 +567,10 @@ end
 local function CanOpenNativeListing()
     if not CanInteract() then return false end
     local lfgInfo = _G.C_LFGInfo or {}
-    local check = YUI.IsForever and lfgInfo.CanPlayerUsePremadeGroup or lfgInfo.CanPlayerUseGroupFinder
+    if YUI.IsForever and lfgInfo.CanPlayerUsePremadeGroup then
+        return API.GetPremadeGroupAccess() == true
+    end
+    local check = lfgInfo.CanPlayerUseGroupFinder
     if type(check) == "function" then
         local allowed = Read(check)
         if Public(allowed, "boolean") ~= true then return false end
@@ -510,6 +582,7 @@ function API.OpenNativeListing()
     if not CanOpenNativeListing() then return false end
     local ok, frame, content
     if YUI.IsForever and type(_G.LFGVanilla_ShowFrame) == "function" then
+        MarkLFGAction("lfgListingObserved")
         ok = pcall(_G.LFGVanilla_ShowFrame, 1)
         frame, content = _G.LFGParentFrame, _G.LFGListingFrame
     elseif YUI.IsRetail and type(_G.PVEFrame_ShowFrame) == "function" and _G.LFGListPVEStub then
@@ -906,6 +979,7 @@ local function PrepareCompactPublisher(session, draft, slots)
     session.unmanaged, session.clamped, session.parkedAlpha = true, frame:IsClampedToScreen(), alpha
     ParkCompactPublisher(frame)
     -- Run native OnShow initialization off-screen without registering a UIPanel.
+    MarkLFGAction("lfgCompactObserved")
     _G.LFGParentFrameTab1_OnClick()
     frame:Show()
     return frame:IsShown() and session.content:IsVisible() and OpenCompactPublisher(session, draft, slots)

@@ -1,5 +1,5 @@
 -- 自动生成：scripts/gi_forever_whatsnew.py（⛔ 别手改；发版前重跑）
 local _, ns = ...
-ns.WhatsNewData = { v = "1.14.15", date = "2026-12-16",
-    zh = "【改进】\n- 60 级 BiS 全专精换外网推荐：分「团本毕业 / 开荒前」两套（BiS 页下拉切换），出处写到副本 · 首领，T1 兑换件写清兑换物谁掉。\n- BiS 页不再一直「读取中」；悬停提示精简，详细说明在设置「BiS 页 / 前 5 悬停显示详细说明」可开；「拍卖比商店」默认隐藏，设置可开。\n- 吃药转盘小点改宝珠样式；武器上已有任一临时附魔时，其余武器油 / 磨刀石不再报缺。\n- 手法仪表盘：复盘默认只在团本首领战后弹（GI-477）；背景默认最透明；开着时自动隐藏 EllesmereUI 资源条等；萨满图腾进持续轴；顶栏加「设置」「X」。\n【修复】\n- 手法仪表盘按了技能不走 CD；驱散面板标题对齐；「发给队长」按钮位置。",
-    en = "[Improved]\n- Level 60 BiS for every spec now follows community picks, in two sets \"Raid BiS / Pre-raid\" (dropdown on the BiS page); sources show Instance · Boss, T1 pieces show who drops the token.\n- BiS page no longer stuck on \"Loading…\"; shorter hover tooltips (details in Settings); \"AH vs vendor\" hidden by default.\n- Consumable wheel orb style; no more \"missing\" weapon oils / stones when the weapon already has a temporary enchant.\n- Rotation dashboard: review after raid bosses only by default (GI-477); most transparent background by default; hides EllesmereUI bars while on; shaman totems on the Duration track; Settings / X buttons on the top bar.\n[Fixed]\n- Dashboard cooldowns not starting after a key press; dispel panel title alignment; \"Send to leader\" button position." }
+ns.WhatsNewData = { v = "1.14.18", date = "2026-12-17",
+    zh = "- 修复上马换装下马偶发未换回装备（防过图/进出战场首帧误清记录，并增加原装自动兜底换回）\n- 修复团本里猎人「强化追踪」提醒不生效（跨重载保留天赋与追踪状态，小地图单条保密自动跳过并降级识别）",
+    en = "- Fixed mount gear swap occasionally failing to restore original gear on dismount (zoning cache guard + fallback restore)\n- Fixed Hunter Improved Tracking reminder not triggering in raids (persists talent/tracking across /reload + secret-safe fallback)" }

@@ -233,6 +233,7 @@ local function ApplyVisualState(button, state)
     SetSurface(button, surface)
     GUI2:SetBorderColor(button, border)
     if button.text then
+        button.text.gui2ColorKey = text
         button.text:SetTextColor(GUI2:GetColor(text))
     end
     if button.icon then

@@ -470,12 +470,28 @@ local function ApplyPanelBackgroundLayer()
     end)
 end
 
+-- 倒计时在独立层上。仅在布局或主题变化时给背景下沿的圆角留空。
+local function LayoutTimerBar()
+    if not timerBar then return end
+    if not panelVisualRect.visible then timerBar:Hide(); return end
+    local left, right = 0, 0
+    if GUI2.ResolveCorners and panelBackgroundFrame:IsShown() then
+        local radius, bits = GUI2:ResolveCorners(panelBackgroundFrame)
+        if bits % 8 >= 4 then left = radius end
+        if bits >= 8 then right = radius end
+    end
+    panelVisualRect.timerWidth = panelVisualRect.width - left - right
+    timerBar:ClearAllPoints()
+    timerBar:SetPoint("BOTTOMLEFT", container, "TOPLEFT", panelVisualRect.x + left, panelVisualRect.y - panelVisualRect.height)
+end
+
 local function UpdatePanelBackground()
     if not panelBackgroundFrame or not panelBackground then return end
 
     local mode = GetDB().panelBackground or "none"
     if mode == "none" or not panelVisualRect.visible then
         panelBackgroundFrame:Hide()
+        LayoutTimerBar()
         return
     end
 
@@ -486,6 +502,7 @@ local function UpdatePanelBackground()
     ApplyPanelBackgroundLayer()
     panelBackground:SetVertexColor(0, 0, 0, alpha)
     panelBackgroundFrame:Show()
+    LayoutTimerBar()
 end
 
 local function RaiseCapturedButton(btn)
@@ -566,10 +583,6 @@ local function UpdateLayout()
             SetPanelPoint()
         end
 
-        if timerBar then
-            timerBar:SetWidth(panelVisualRect.visible and panelVisualRect.width or math.max(containerWidth - padding * 2, 1))
-        end
-
         return panelHeight
     end
     
@@ -633,11 +646,6 @@ local function UpdateLayout()
     UpdatePanelBackground()
     if container:IsShown() and SetPanelPoint then
         SetPanelPoint()
-    end
-    
-    -- 更新进度条宽度
-    if timerBar then
-        timerBar:SetWidth(panelVisualRect.visible and panelVisualRect.width or (panelWidth - padding * 2))
     end
     
     return containerHeight
@@ -1425,14 +1433,11 @@ local function UpdateTimerBar(progress)
         progress = 1
     end
 
-    local width = panelVisualRect.width * progress
+    local width = panelVisualRect.timerWidth * progress
     
     if width <= 0 then
         timerBar:Hide()
     else
-        timerBar:ClearAllPoints()
-        timerBar:SetPoint("BOTTOMLEFT", container, "TOPLEFT", panelVisualRect.x, panelVisualRect.y - panelVisualRect.height)
-        timerBar:SetHeight(2)
         timerBar:SetWidth(width)
         timerBar:Show()
     end
@@ -1787,6 +1792,15 @@ local function InitUI()
     panelBackground = GUI2:CreateTexture(panelBackgroundFrame, { layer = "BACKGROUND", texture = "Interface\\Buttons\\WHITE8x8" })
     panelBackground:SetAllPoints()
     GUI2:CreateBorder(panelBackgroundFrame, "color.border.default")
+    if GUI2.InitTextureCorners then
+        GUI2:InitTextureCorners(panelBackgroundFrame, panelBackground, {}, "panel")
+        if GUI2.RefreshPrimitive then
+            panelBackgroundFrame.RefreshTheme = function(owner)
+                GUI2:RefreshPrimitive(owner)
+                LayoutTimerBar()
+            end
+        end
+    end
     
     -- 倒计时进度条
     timerBarFrame = GUI2:CreateFrame(container, { name = "YUI_MinimapCollectionTimerBar", frameStrata = container:GetFrameStrata(), frameLevel = (container:GetFrameLevel() or PANEL_FRAME_LEVEL) + PANEL_TIMER_FRAME_LEVEL_OFFSET })

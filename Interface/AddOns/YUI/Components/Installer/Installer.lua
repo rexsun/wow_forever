@@ -1230,6 +1230,7 @@ table.insert(steps, {
             
             -- 版本状态文本
             local statusText = GUI2:CreateText(content, "", 12)
+            statusText.gui2ColorKey = nil
             statusText:SetPoint("TOP", icon, "BOTTOM", 0, -5)
             
             local installedVer = installedVersions[specName]
@@ -1613,6 +1614,7 @@ table.insert(steps, {
             if btn.text then btn.text:SetText("") end
             
             local nameText = GUI2:CreateText(btn, opt.name, 20)
+            nameText.gui2ColorKey = nil
             nameText:SetPoint("TOP", 0, -15)
             nameText:SetTextColor(1, 0.82, 0)
 
@@ -1742,9 +1744,7 @@ UpdateInstallerUI = function()
     Frame.stepTitle:SetText(string.format(LC["installer.text.088"], currentStep,
                                           #steps, LC[stepData.titleKey]))
     Frame.stepDesc:SetText(LC[stepData.descKey])
-    local descColorKey = stepData.descColorKey or "color.text.primary"
-    Frame.stepDesc.gui2ColorKey = descColorKey
-    Frame.stepDesc:SetTextColor(GUI2:GetColor(descColorKey))
+    GUI2:SetTextColorKey(Frame.stepDesc, stepData.descColorKey or "color.text.primary")
 
     -- 对最后一步的文字进行特殊处理（放大）
     if currentStep == #steps then
@@ -2136,6 +2136,7 @@ local function CreateInstallerFrame()
     Frame.logo = logo
 
     local stepTitle = GUI2:CreateText(Frame, "", 18)
+    stepTitle.gui2ColorKey = nil
     stepTitle:SetFont(STANDARD_TEXT_FONT, 18, "OUTLINE")
     stepTitle:SetPoint("TOPRIGHT", -20, -25)
     stepTitle:SetTextColor(0.8, 0.8, 0.8)
@@ -2162,6 +2163,7 @@ local function CreateInstallerFrame()
 
     -- 状态行
     local statusText = GUI2:CreateText(Frame, "", 14)
+    statusText.gui2ColorKey = nil
     statusText:SetFont(STANDARD_TEXT_FONT, 14)
     statusText:SetPoint("BOTTOM", 0, 65)
     statusText:SetTextColor(0.8, 0.8, 0.8)

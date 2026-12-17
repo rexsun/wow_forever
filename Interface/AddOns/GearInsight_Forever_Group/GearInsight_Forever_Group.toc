@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever group beacon (shares your quest progress; loaded at login by the main addon)
 ## Notes-zhCN: GearInsight 无限版的组队信标：共享任务进度 / 回别人的进度 / 解散道谢，主插件登录时加载（设置里可改成点了才加载）
 ## Author: GearInsight
-## Version: 1.14.15
+## Version: 1.14.18
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\inv_misc_map_01
@@ -14,6 +14,7 @@
 
 QuestMates.lua
 # 11-18 任务组队扫描聊天频道（HOLD）：读频道里提到我任务的人；排在 QuestMates.lua 后面（用它的 QM._b / IsMe / 斜杠）
+QuestMatesChan.lua
 DungeonChatCore.lua
 GroupParts.lua
 # 11-15 要 BUFF（HOLD）：野外碰到能给 BUFF 的人弹框（点了才密）+ 副本里看队伍配置缺了自动要；排在 GroupParts.lua 后面（包它的 ns.GroupSync）
@@ -35,3 +36,5 @@ DispelHook.lua
 GearApplyHook.lua
 # 12-15 爆本监控 _Lockout 的开关 + 登录触发 + /gi 爆本（1.14.11 和 _Lockout 一起解除 HOLD）：开关默认开 → 登录 LoadAddOn，挂在登录就加载的信标里（内核卡上限）
 LockoutHook.lua
+# 12-16 战场助手（敌方框体 / 扛旗提示 / 据点·烧塔计时 / 奥山提醒）的开关 + 进战场触发（HOLD）
+PvPBGHook.lua

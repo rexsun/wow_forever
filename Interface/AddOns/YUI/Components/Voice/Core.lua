@@ -478,10 +478,11 @@ function S:GetSoundChoices(options)
             local key = self.systemSoundOrder[index]
             local definition = self.systemSounds[key]
             if definition then
+                -- 先加载的单体可能缺少新音效词条。避免把语言键显示给玩家。
+                local label = definition.labelKey and YUI.Locale and YUI.Locale:Get("Core")[definition.labelKey]
                 Add({
                     value = "system:" .. key,
-                    text = definition.labelKey and YUI.Locale and YUI.Locale:Get("Core")[definition.labelKey]
-                        or definition.label or key,
+                    text = label ~= definition.labelKey and label or definition.label or key,
                     source = "system",
                     available = definition.file ~= nil or ResolveSystemKit(definition) ~= nil,
                 })

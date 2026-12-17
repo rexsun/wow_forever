@@ -5,7 +5,7 @@
 ## Notes-zhCN: YUI 整合界面插件。
 ## Notes-zhTW: YUI 整合介面插件。
 ## Author: Ayan
-## Version: v377
+## Version: v379
 ## SavedVariables: YUI_DB, YUI_CPUDiagnostics
 ## Interface: 38001
 ## OptionalDeps: Masque, NDUI, ElvUI, Details, !Pig, ExtendedVendorFrame_YUI, BugSack
@@ -41,6 +41,7 @@ Core\API\Item.lua
 Core\API\PaperDoll.lua
 Core\API\Profession.lua
 Core\API\Security.lua
+Core\API\KeyBindings.lua
 Core\CharacterMoney.lua
 Core\API\Quest.lua
 Core\API\ChatInput.lua

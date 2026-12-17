@@ -52,6 +52,8 @@ local function Register(name, title, fixed, context)
                     function cell:UpdateBarItem() end
                     Info.Create(cell,self.frame)
                     cell.frame:EnableMouse(false)
+                    -- The parent receives mouse events for all visible currency cells.
+                    cell.frame.text.ybarHoverIconSlot = cell.frame.iconSlot
                     YBar:RegisterBarItemHoverText(self.frame,cell.frame.text)
                     self.cells[count] = cell
                 end

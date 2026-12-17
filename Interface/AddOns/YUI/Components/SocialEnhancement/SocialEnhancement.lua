@@ -29,6 +29,7 @@ local legacyPreviousOnUpdate
 local legacyOnUpdateWrapper
 local settingsOwner = {}
 local Feature = {}
+local InviteGuard = YUI.IsForever and addonTable and addonTable.InviteGuard
 
 local function T(key, fallback)
     return type(L) == "table" and L[key] or fallback or key
@@ -396,6 +397,7 @@ local function GetOptions()
             hidden = function() return not HasMainlineMenuConflict() end,
         }
     end
+    if InviteGuard then InviteGuard:AddOptions(options, RefreshSettings) end
     return options
 end
 
@@ -404,10 +406,12 @@ local function SetEnabled(enabled)
     GetDB()
     RefreshTabOwner()
     RefreshRightClick()
+    if InviteGuard then InviteGuard:SetEnabled(featureEnabled, PRODUCT_ID) end
 end
 
 Feature.name = T("feature.name", "Social Enhancement")
-Feature.description = YUI.IsForever and T("settings.right_click.tooltip", "Adds friend and guild-invite actions to supported player menus.")
+Feature.description = InviteGuard and T("invite.description")
+    or YUI.IsForever and T("settings.right_click.tooltip", "Adds friend and guild-invite actions to supported player menus.")
     or T("feature.description", "Tab target switching and optional player-menu social actions.")
 Feature.default = true
 Feature.product = PRODUCT_ID

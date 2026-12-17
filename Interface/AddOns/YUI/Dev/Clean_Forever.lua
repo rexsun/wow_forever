@@ -50,7 +50,9 @@ function YUI:HandleSlashCommand(message)
         if self.Dev.HandleBagSortSlash and self.Dev:HandleBagSortSlash(args) then return true end
         args = args:lower()
         if args == "" or args == "help" then
-            Print("/yui dev bagsort | changelog | addons | effects | skins | skins56 | rounded | tradehistory | clean")
+            Print("/yui dev bagsort | changelog | addons | effects | skins | skins56 | tradehistory | clean")
+            local preview = self.Dev.RoundedPreview
+            if preview and preview.usage then Print(preview.usage) end
             return true
         end
         if self.Dev.HandleNoticePreview and self.Dev:HandleNoticePreview(args) then return true end

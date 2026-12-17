@@ -124,7 +124,7 @@ local function GetSelectedPresetId()
         return "midnight"
     end
 
-    local db = GUI2.Appearance.GetDB and GUI2.Appearance:GetDB() or nil
+    local db = GUI2.Appearance.PeekDB and GUI2.Appearance:PeekDB() or nil
     local presetId = db and db.basePreset or GUI2.activePresetId or "midnight"
     return GUI2.ResolvePresetId and GUI2:ResolvePresetId(presetId) or presetId
 end
@@ -157,37 +157,38 @@ local function CreateFlatSection(parent, width, height, label)
 end
 
 local function CreatePreview(parent, width)
-    local panel = CreateFlatSection(parent, width, 174, LC["settings.appearance.preview_title"])
+    local panel = CreateFlatSection(parent, width, 130, LC["settings.appearance.preview_title"])
+    local cell = math.floor((width - 24) / 3)
 
     local samplePanel = GUI2:CreatePanel(panel, {
-        width = 176,
-        height = 72,
+        width = cell,
+        height = 48,
         surface = "color.surface.panel",
         border = "color.border.default",
     })
-    samplePanel:SetPoint("TOPLEFT", 14, -SECTION_HEADER_HEIGHT)
+    samplePanel:SetPoint("TOPLEFT", 0, -SECTION_HEADER_HEIGHT)
     GUI2:CreateText(samplePanel, LC["settings.appearance.preview_panel"], "font.size.md", "color.text.primary"):SetPoint("CENTER")
 
     local popupPanel = GUI2:CreatePanel(panel, {
-        width = 176,
-        height = 72,
+        width = cell,
+        height = 48,
         surface = "color.surface.popup",
         border = "color.popup.border",
         shadow = true,
     })
-    popupPanel:SetPoint("LEFT", samplePanel, "RIGHT", 14, 0)
+    popupPanel:SetPoint("LEFT", samplePanel, "RIGHT", 12, 0)
     GUI2:CreateText(popupPanel, LC["settings.appearance.preview_popup"], "font.size.md", "color.text.accent"):SetPoint("CENTER")
 
     local tooltipPanel = GUI2:CreatePanel(panel, {
-        width = width - 410,
-        height = 72,
+        width = width - 2 * cell - 24,
+        height = 48,
         surface = "color.surface.popup",
         border = "color.popup.border",
         nativeFrameBorder = true,
         nativeFrameBorderStyle = "tooltip",
         shadow = true,
     })
-    tooltipPanel:SetPoint("LEFT", popupPanel, "RIGHT", 14, 0)
+    tooltipPanel:SetPoint("LEFT", popupPanel, "RIGHT", 12, 0)
 
     -- Native tooltip borders render on a child frame above the panel fill.
     local tooltipContentLevel = tooltipPanel:GetFrameLevel() + 2
@@ -202,40 +203,36 @@ local function CreatePreview(parent, width)
     })
     GUI2:CreateText(tooltipContent, LC["settings.appearance.preview_tooltip"], "font.size.md", "color.text.primary"):SetPoint("CENTER")
 
+    local itemWidth = math.floor((width - 36) / 4)
     local normal = GUI2.Form:CreateButton(panel, {
-        width = 132,
+        width = itemWidth, height = 28,
         text = LC["settings.appearance.preview_button"],
     })
-    normal:SetPoint("TOPLEFT", samplePanel, "BOTTOMLEFT", 0, -18)
+    normal:SetPoint("TOPLEFT", samplePanel, "BOTTOMLEFT", 0, -10)
 
     local selected = GUI2.Form:CreateButton(panel, {
-        width = 132,
+        width = itemWidth, height = 28,
         text = LC["settings.appearance.preview_selected"],
         state = "selected",
     })
     selected:SetPoint("LEFT", normal, "RIGHT", 12, 0)
 
-    local accent = GUI2:CreateSwatch(panel, LC["settings.appearance.preview_accent"], "color.accent.primary", 156, 38)
-    accent:SetPoint("LEFT", selected, "RIGHT", 18, 0)
+    local accent = GUI2:CreateSwatch(panel, LC["settings.appearance.preview_accent"], "color.accent.primary", itemWidth, 28)
+    accent:SetPoint("LEFT", selected, "RIGHT", 12, 0)
 
-    local border = GUI2:CreateSwatch(panel, LC["settings.appearance.preview_border"], "color.border.default", 156, 38)
+    local border = GUI2:CreateSwatch(panel, LC["settings.appearance.preview_border"], "color.border.default", width - 3 * itemWidth - 36, 28)
     border:SetPoint("LEFT", accent, "RIGHT", 12, 0)
 
     return panel
 end
 
-local function CreateSettingsBackgroundSection(parent, anchor, width)
-    local section = CreateFlatSection(
-        parent,
-        width,
-        86,
-        LC["settings.appearance.background_title"]
-    )
-    section:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -16)
-
+local function CreateSettingsBackgroundSection(parent, anchor, width, selectorWidth)
+    local section = CreateFlatSection(parent, width, 42, LC["settings.appearance.background_title"])
+    section:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -12)
     local Appearance = GUI2.Appearance
     local selector = GUI2.Form:CreateSegmentedControl(section, {
-        width = 310,
+        width = selectorWidth,
+        showIndicator = false,
         value = Appearance:GetSettingsBackgroundMode(),
         items = {
             {
@@ -251,27 +248,58 @@ local function CreateSettingsBackgroundSection(parent, anchor, width)
             Appearance:SetSettingsBackgroundMode(value)
         end,
     })
-    selector:SetPoint("TOPLEFT", section, "TOPLEFT", 14, -44)
-
+    selector:SetPoint("TOPRIGHT", -14, 0)
+    parent.backgroundSelector = selector
     return section
+end
+
+local function CreateCornerExperiment(parent, anchor, width, selectorWidth)
+    local panel = GUI2:CreatePanel(parent, {
+        width = width, height = 68,
+        surface = "color.settings.experiment.surface", border = "color.settings.experiment.border",
+    })
+    panel:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -12)
+    local title = GUI2:CreateText(panel, LC["settings.appearance.rounded.title"], "font.size.md", "color.settings.experiment.title")
+    title:SetPoint("TOPLEFT", 14, -12)
+    local hint = GUI2:CreateText(panel, LC["settings.appearance.rounded.hint"], "font.size.sm", "color.text.secondary")
+    hint:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -6)
+    hint:SetWidth(width - selectorWidth - 44)
+    hint:SetJustifyH("LEFT")
+    hint:SetWordWrap(true)
+    local height = math.max(68, 46 + math.ceil(hint:GetStringHeight()))
+    panel:SetHeight(height)
+    local selector = GUI2.Form:CreateSegmentedControl(panel, {
+        width = selectorWidth,
+        showIndicator = false,
+        value = GUI2.Appearance:GetRoundedEnabled() and "rounded" or "square",
+        items = {
+            { text = LC["settings.appearance.rounded.square"], value = "square" },
+            { text = LC["settings.appearance.rounded.beta"], value = "rounded" },
+        },
+        onChange = function(_, value)
+            GUI2.Appearance:SetRoundedEnabled(value == "rounded")
+        end,
+    })
+    selector:SetPoint("RIGHT", -14, 0)
+    parent.cornerSelector = selector
+    return panel, height
 end
 
 local function RefreshPresetCard(card)
     if not card then return end
+    if card.gui2PresetId and GUI2.activePresetId then
+        card.gui2Selected = card.gui2PresetId == GUI2.activePresetId
+    end
 
     local surface = card.gui2Disabled and "color.control.disabled" or (card.gui2Selected and "color.control.active" or "color.surface.panel")
     local border = card.gui2Disabled and "color.border.subtle" or (card.gui2Selected and "color.border.accent" or "color.border.default")
     local text = card.gui2Disabled and "color.text.disabled" or (card.gui2Selected and "color.text.accent" or "color.text.primary")
-    local marker = card.gui2Disabled and "color.border.subtle" or (card.gui2Selected and "color.accent.primary" or "color.border.default")
 
     card.gui2Surface = surface
     GUI2:ApplyBackdrop(card, surface)
     GUI2:SetBorderColor(card, border)
     if card.title then
         GUI2:SetTextColorKey(card.title, text)
-    end
-    if card.marker then
-        GUI2:SetTexturePaintKey(card.marker, marker)
     end
 end
 
@@ -280,7 +308,7 @@ local function CreatePresetCard(parent, opts)
 
     local card = GUI2:CreateButtonFrame(parent, {
         width = opts.width,
-        height = opts.height or 76,
+        height = opts.height or 58,
         template = "BackdropTemplate",
         surface = "color.surface.panel",
         border = "color.border.default",
@@ -296,11 +324,22 @@ local function CreatePresetCard(parent, opts)
     title:SetWordWrap(false)
     card.title = title
 
-    local marker = GUI2:CreateTexture(card, { layer = "ARTWORK" })
-    marker:SetHeight(2)
-    marker:SetPoint("BOTTOMLEFT", 12, 10)
-    marker:SetPoint("BOTTOMRIGHT", -12, 10)
-    card.marker = marker
+    -- Sample a preset only when constructing the card. A theme refresh must
+    -- not repaint every sample with the currently selected accent.
+    if opts.preset and opts.preset.buildTokens then
+        local tokens = opts.preset.buildTokens()
+        local span = opts.width - 28
+        local x = 14
+        for i, key in ipairs({ "color.accent.primary", "color.text.heading", "color.border.strong" }) do
+            local band = GUI2:CreateTexture(card, { layer = "ARTWORK" })
+            local w = i == 1 and math.floor(span / 2) or i == 2 and math.floor(span / 4) or opts.width - 14 - x
+            band:SetSize(w, 5)
+            band:SetPoint("BOTTOMLEFT", x, 10)
+            local color = tokens[key].value
+            band:SetColorTexture(color[1], color[2], color[3], 1)
+            x = x + w
+        end
+    end
 
     if card.gui2Disabled then
         card:EnableMouse(false)
@@ -319,8 +358,10 @@ local function CreatePresetCard(parent, opts)
     end
 
     card.RefreshTheme = RefreshPresetCard
+    if GUI2.InitStaticCorners then GUI2:InitStaticCorners(card, opts, "panel") end
     GUI2:RegisterThemeObject(card)
     RefreshPresetCard(card)
+    card.gui2PresetId = opts.presetId
     return card
 end
 
@@ -518,16 +559,15 @@ local function IsTabAvailable(tab)
     return tab == nil or tab == "" or tab == "skin"
 end
 
-local function CreateTabs(parent, width)
+local function CreateTabs(parent, header, width, icons, plugins)
     local items = { { text = LC["settings.appearance.tab.skin"], value = "skin" } }
-    if IsTabAvailable("icons") then
+    if icons then
         items[#items + 1] = { text = LC["settings.appearance.tab.icons"], value = "icons" }
     end
-    if IsTabAvailable("pluginSkins") then
+    if plugins then
         items[#items + 1] = { text = LC["settings.appearance.tab.plugin_skins"], value = "pluginSkins" }
     end
-    if not IsTabAvailable(activeTab) then activeTab = "skin" end
-    local tabs = GUI2.Form:CreateUnderlineTabs(parent, {
+    local tabs = GUI2.Form:CreateUnderlineTabs(header, {
         width = width,
         value = activeTab,
         fontSizeKey = "font.size.lg",
@@ -613,6 +653,7 @@ local function RenderPluginSkinTabSelector(parent, anchor, width, tabs)
     end
 
     local selector = GUI2.Form:CreateSegmentedControl(parent, {
+        showIndicator = false,
         width = math.min(width, math.max(190, #items * 190)),
         value = activePluginSkinTab,
         items = items,
@@ -681,51 +722,74 @@ local function RenderPluginSkinTab(parent, tabs, width)
     parent:SetHeight(math.max(240, panelHeight + 116))
 end
 
-local function RenderSkinTab(parent, tabs, width)
+local function SyncSkinOptions(content)
+    content.backgroundSelector:SetValue(GUI2.Appearance:GetSettingsBackgroundMode(), true)
+    content.cornerSelector:SetValue(GUI2.Appearance:GetRoundedEnabled() and "rounded" or "square", true)
+end
+
+local function CreateSkinContent(parent, width)
+    local content = GUI2:CreateFrame(parent, { width = width })
     local selectedPresetId = GetSelectedPresetId()
-
-    local presets = CreateFlatSection(parent, width, 122, LC["settings.appearance.preset_title"])
-    presets:SetPoint("TOPLEFT", tabs, "BOTTOMLEFT", 0, -18)
-
-    local cardCount = 5
-    local cardGap = 10
-    local cardInset = 14
-    local cardWidth = math.floor((width - (cardInset * 2) - ((cardCount - 1) * cardGap)) / cardCount)
-    if cardWidth < 112 then
-        cardWidth = 112
-    end
-
+    local presets = CreateFlatSection(content, width, 102, LC["settings.appearance.preset_title"])
+    presets:SetPoint("TOPLEFT")
     local presetList = GUI2:GetPresets()
+    local count, gap = math.max(1, #presetList), 12
+    local cardWidth = math.floor((width - (count - 1) * gap) / count)
     for i, preset in ipairs(presetList) do
+        local x = (i - 1) * (cardWidth + gap)
         local card = CreatePresetCard(presets, {
-            width = cardWidth,
+            width = i == count and width - x or cardWidth,
             text = GUI2:GetPresetDisplayName(preset),
+            presetId = preset.id,
+            preset = preset,
             selected = preset.id == selectedPresetId,
             onClick = function()
+                if preset.id == GUI2.activePresetId then return end
                 GUI2.Appearance:SetBasePreset(preset.id, true)
-                ClearAndRender(parent)
-                Render(parent)
             end,
         })
-        card:SetPoint("TOPLEFT", cardInset + ((i - 1) * (cardWidth + cardGap)), -SECTION_HEADER_HEIGHT)
+        card:SetPoint("TOPLEFT", x, -SECTION_HEADER_HEIGHT)
     end
+    local selectorWidth = math.min(320, 2 * math.floor(width / 4))
+    local background = CreateSettingsBackgroundSection(content, presets, width, selectorWidth)
+    local experiment, experimentHeight = CreateCornerExperiment(content, background, width, selectorWidth)
+    local preview = CreatePreview(content, width)
+    preview:SetPoint("TOPLEFT", experiment, "BOTTOMLEFT", 0, -12)
+    content.skinWidth = width
+    content.skinHeight = 102 + 42 + experimentHeight + 130 + 3 * 12
+    content:SetHeight(content.skinHeight)
+    content.presets, content.background, content.experiment = presets, background, experiment
+    content.RefreshTheme = SyncSkinOptions
+    GUI2:RegisterThemeObject(content)
+    return content
+end
 
-    local placeholderCount = cardCount - #presetList
-    for i = 1, placeholderCount do
-        local slot = #presetList + i
-        local comingSoon = CreatePresetCard(presets, {
-            width = cardWidth,
-            text = LC["settings.appearance.preset.coming_soon"],
-            disabled = true,
-        })
-        comingSoon:SetPoint("TOPLEFT", cardInset + ((slot - 1) * (cardWidth + cardGap)), -SECTION_HEADER_HEIGHT)
+local function RetireCachedContent(content)
+    if not content then return end
+    content:Hide()
+    GUI2:ReleaseWidgetTree(content)
+    content:SetParent(nil)
+end
+
+local function RenderSkinTab(parent, tabs, width)
+    local content = parent.appearanceSkin
+    if content and content.skinWidth == width then
+        content:ClearAllPoints()
+        SyncSkinOptions(content)
+        content:Show()
+    else
+        RetireCachedContent(content)
+        content = CreateSkinContent(parent, width)
+        content.gui2RetainOnClear = true
+        parent.appearanceSkin = content
     end
-
-    local preview = CreatePreview(parent, width)
-    preview:SetPoint("TOPLEFT", presets, "BOTTOMLEFT", 0, -16)
-    CreateSettingsBackgroundSection(parent, preview, width)
-
-    parent:SetHeight(548)
+    content:SetPoint("TOPLEFT", tabs, "BOTTOMLEFT", 0, -12)
+    if S.Search and S.Search.pending then
+        S.Search:Bind({ searchKey = "settings.appearance.preset_title" }, content.presets)
+        S.Search:Bind({ searchKey = "settings.appearance.background_title" }, content.background)
+        S.Search:Bind({ searchKey = "settings.appearance.rounded.title" }, content.experiment)
+    end
+    parent:SetHeight(PAGE_TABS_TOP + tabs:GetHeight() + 12 + content.skinHeight + SECTION_BOTTOM_PADDING)
 end
 
 local function RenderSpecPreviewCell(parent, x, y, width, entry, Icons)
@@ -742,15 +806,18 @@ local function RenderSpecPreviewCell(parent, x, y, width, entry, Icons)
         height = SPEC_PREVIEW_ICON_SIZE,
         surface = "color.control.bg",
         border = "color.border.subtle",
+        pixelOutline = true,
     })
     iconBg:SetPoint("LEFT", frame, "LEFT", 10, 0)
 
-    local texture = iconBg:CreateTexture(nil, "ARTWORK")
+    local texture = GUI2:CreateTexture(iconBg, { layer = "ARTWORK" })
     texture:SetPoint("TOPLEFT", 2, -2)
     texture:SetPoint("BOTTOMRIGHT", -2, 2)
     local icon
     if entry.useNativeIcon and entry.nativeIcon and Icons and Icons.GetSpecIconByNativeTexture then
         icon = Icons.GetSpecIconByNativeTexture(entry.nativeIcon)
+    elseif Icons and Icons.GetScopedSpecIcon then
+        icon = Icons.GetScopedSpecIcon(entry.specID, entry.nativeIcon)
     elseif Icons and Icons.GetSpecIcon then
         icon = Icons.GetSpecIcon(entry.specID)
     end
@@ -763,12 +830,15 @@ local function RenderSpecPreviewCell(parent, x, y, width, entry, Icons)
         texture:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark")
         texture:SetTexCoord(0, 1, 0, 1)
     end
+    -- The inset icon has its own UVs. Keep the sliced backdrop on the panel.
+    if GUI2.InitThemeIconTexture then GUI2:InitThemeIconTexture(texture) end
 
     local label = GUI2:CreateText(frame, (entry.classInfo.name or entry.classInfo.token or "") .. " · " .. (entry.name or ""), "font.size.md", "color.text.primary")
     label:SetPoint("LEFT", iconBg, "RIGHT", 8, 0)
     label:SetPoint("RIGHT", frame, "RIGHT", -10, 0)
     label:SetJustifyH("LEFT")
     label:SetWordWrap(false)
+    label.gui2ColorKey = nil
     label:SetTextColor(GetClassColor(entry.classInfo))
 
     return frame
@@ -954,7 +1024,42 @@ local function HasInfoOutputSource()
     return false
 end
 
+-- Keep the header and skin attached but hidden between tabs. A page
+-- invalidation can then retire the entire tree, including both caches.
+local function RenderHeader(parent, width)
+    local icons, plugins = not not IsTabAvailable("icons"), not not IsTabAvailable("pluginSkins")
+    local info = YUI.InfoOutput and YUI.InfoOutput.OpenSettings and HasInfoOutputSource()
+    if not IsTabAvailable(activeTab) then activeTab = "skin" end
+    local header = parent.appearanceHeader
+    if header and header.pageWidth == width and header.icons == icons and header.plugins == plugins then
+        header:ClearAllPoints()
+        header:SetPoint("TOPLEFT")
+        header.tabs:SetValue(activeTab, true)
+        header:Show()
+    else
+        RetireCachedContent(header)
+        header = GUI2:CreateFrame(parent, { width = width + PAGE_INSET * 2, height = PAGE_TABS_TOP + 30 })
+        header.gui2RetainOnClear = true
+        header:SetPoint("TOPLEFT")
+        header.pageWidth, header.icons, header.plugins = width, icons, plugins
+        local title = GUI2:CreateText(header, LC["settings.appearance.title"], "font.size.title", "color.text.heading")
+        title:SetPoint("TOPLEFT", PAGE_INSET, -PAGE_TITLE_TOP)
+        header.tabs = CreateTabs(parent, header, width, icons, plugins)
+        parent.appearanceHeader = header
+    end
+    if info and not header.infoOutput then
+        header.infoOutput = GUI2.Form:CreateButton(header, {
+            text = LC["info_output.name"], width = 160,
+            onClick = function() YUI.InfoOutput:OpenSettings() end,
+        })
+        header.infoOutput:SetPoint("TOPRIGHT", -PAGE_INSET, -12)
+    end
+    if header.infoOutput then header.infoOutput:SetShown(info == true) end
+    return header.tabs
+end
+
 Render = function(parent)
+    parent.gui2ReleaseConfigChildren = true
     if not GUI2 or not GUI2.Appearance or not GUI2.Form or not GUI2.Form.CreateUnderlineTabs then
         S:RenderConfig(parent, {
             { type = "header", label = LC["settings.appearance.title"] },
@@ -964,24 +1069,15 @@ Render = function(parent)
     end
 
     local width = parent:GetWidth()
-    if not width or width < 620 then
+    if width and width > 0 and activeTab == "skin" then
+        width = math.max(440, width - PAGE_INSET * 2)
+    elseif not width or width < 620 then
         width = 700
     else
         width = width - 40
     end
 
-    local title = GUI2:CreateText(parent, LC["settings.appearance.title"], "font.size.title", "color.text.heading")
-    title:SetPoint("TOPLEFT", PAGE_INSET, -PAGE_TITLE_TOP)
-
-    if YUI.InfoOutput and YUI.InfoOutput.OpenSettings and HasInfoOutputSource() then
-        local infoOutput = GUI2.Form:CreateButton(parent, {
-            text = LC["info_output.name"], width = 160,
-            onClick = function() YUI.InfoOutput:OpenSettings() end,
-        })
-        infoOutput:SetPoint("TOPRIGHT", -PAGE_INSET, -12)
-    end
-
-    local tabs = CreateTabs(parent, width)
+    local tabs = RenderHeader(parent, width)
     if S.Search and S.Search.pending then S.Search:Bind({ label = LC["settings.appearance.tab." .. (activeTab == "pluginSkins" and "plugin_skins" or activeTab)] }, tabs) end
     if activeTab == "icons" then
         RenderIconTab(parent, tabs, width)

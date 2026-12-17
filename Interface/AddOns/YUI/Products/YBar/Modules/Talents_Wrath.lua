@@ -79,10 +79,9 @@ function Module:CreateBarItem(parent)
         height = 20,
         showIcon = true,
         iconSize = 14,
-        iconShape = "square",
+        iconShape = "theme",
         iconPadding = 0,
         iconLeftPadding = 0,
-        hoverIcon = false,
         text = "",
         value = false,
         textColorKey = "color.ybar.text",
@@ -107,7 +106,7 @@ function Module:CreateBarItem(parent)
     
     btn:SetScript("OnEnter", function(self)
         if YBar and YBar.OnModuleEnter then YBar:OnModuleEnter(self:GetParent()) end
-        if self.text then YBar:SetThemedTextAccent(self.text) end
+        YBar:ApplyBarItemHover(self)
         if self.tooltipFunc then
             local anchor, yOffset = F:GetTooltipAnchor(self)
             GameTooltip:SetOwner(self, anchor, 0, yOffset)
@@ -119,7 +118,7 @@ function Module:CreateBarItem(parent)
     btn:SetScript("OnLeave", function(self)
         if YBar and YBar.OnModuleLeave then YBar:OnModuleLeave(self:GetParent()) end
         YUI.HideGameTooltip()
-        if self.text then YBar:RestoreThemedTextColor(self.text, "color.ybar.text") end
+        YBar:RestoreBarItemHover(self)
     end)
     
     -- 点击行为说明

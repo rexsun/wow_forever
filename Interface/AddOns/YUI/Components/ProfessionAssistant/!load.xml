@@ -1,5 +1,7 @@
 <Ui xmlns="http://www.blizzard.com/wow/ui/">
     <Include file="Locales/!load.xml"/>
+    <Script file="Result.lua"/>
+    <Script file="ResultFeedback.lua"/>
     <Script file="Model.lua"/>
     <Script file="API_Forever.lua"/>
     <Script file="View.lua"/>

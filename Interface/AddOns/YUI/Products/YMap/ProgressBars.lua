@@ -412,7 +412,11 @@ local function ApplyBarVisual(visual, config, fillColor)
     input.borderColor = CopyColor(input.borderColor, config.borderColor, DEFAULT_BORDER_COLOR)
     visual.style = GUI2:CompileStatusBarStyle(input, visual.style)
     visual.style.borderThickness = config.borderWidth
-    return GUI2:ApplyStatusBarChrome(visual.chrome, visual.style) or 0
+    local writes = GUI2:ApplyStatusBarChrome(visual.chrome, visual.style) or 0
+    if visual.projection and visual.projection.barWidth then
+        GUI2:SetExternalBarCorners(visual.projection, nil, visual.style)
+    end
+    return writes
 end
 
 local function RefreshTextVisibility(visual)
@@ -494,6 +498,14 @@ local function EnsureBar(kind, parent)
         },
         style = {},
     }
+    -- Keep the native fill driver and attach the fixed outline to the full
+    -- track. Bind on layout/style changes only, never on XP ticks.
+    if GUI2.SetExternalBarCorners and border then
+        visual.projection = {
+            track = host, gui2ProjectedTrackTexture = track, gui2ProjectedFill = true,
+            nativeVisibleStatusBar = statusBar, nativeBorderOverlay = statusBar, nativeBorderEdges = border,
+        }
+    end
     host:SetScript("OnEnter", function() SetHovered(kind, true) end)
     host:SetScript("OnLeave", function() SetHovered(kind, false) end)
     host.RefreshTheme = function()
@@ -556,6 +568,11 @@ end
 
 local function HideBar(visual)
     if not visual then return end
+    local projection = visual.projection
+    if projection and projection.barWidth then
+        GUI2:SetExternalBarCorners(projection, false, visual.style)
+        projection.barWidth, projection.barHeight = nil, nil
+    end
     visual.hovered = false
     if visual.text then visual.text:Hide() end
     visual.host:Hide()
@@ -605,6 +622,9 @@ local function ConfigureBarLayout(visual, anchor, point, relativePoint, x, y, wi
     visual.host:ClearAllPoints()
     visual.host:SetPoint(point, anchor, relativePoint, x, y)
     visual.host:SetSize(width, height)
+    if visual.projection then
+        visual.projection.barWidth, visual.projection.barHeight = width, height
+    end
     visual.statusBar:SetOrientation(vertical and "VERTICAL" or "HORIZONTAL")
     ApplyFont(visual, vertical and width or height, vertical, vertical and height or width)
 end

@@ -696,6 +696,7 @@ local function EnsureWidget()
     end
 
     local text = GUI2:CreateText(textLayer or frame, "", DEFAULT_FONT_SIZE, "color.text.primary", "CENTER")
+    text.gui2ColorKey = nil
     text:SetPoint("CENTER", textLayer or frame, "CENTER", 0, 0)
     text:SetShadowColor(0, 0, 0, 0.9)
     text:SetShadowOffset(1, -1)

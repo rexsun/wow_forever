@@ -305,7 +305,6 @@ function Module:CreateBarItem(parent)
         width = 10,
         height = 20,
         showIcon = false,
-        hoverIcon = false,
         text = false,
         value = false,
     })
@@ -316,18 +315,16 @@ function Module:CreateBarItem(parent)
         onEnter = function(_, owner)
             if YBar and YBar.OnModuleEnter then YBar:OnModuleEnter(frame) end
             Module:OnEnter(owner)
-            YBar:SetThemedTextAccent(owner.text)
         end,
         onLeave = function(_, owner)
             if YBar and YBar.OnModuleLeave then YBar:OnModuleLeave(frame) end
             YUI.HideGameTooltip()
-            YBar:RestoreThemedTextColor(owner.text, "color.ybar.text")
         end,
     })
 
     frame.iconSlot, frame.icon = YBar:CreateIconSlot(secure, {
         size = DEFAULT_ICON_SIZE,
-        shape = "square",
+        shape = "theme",
         padding = 0,
     })
     if frame.iconSlot then
@@ -442,7 +439,7 @@ function Module:UpdateBarItem(frame, parent)
             end
             textStr = format("%s (|cffffffff%d|r)", textStr, free)
         end
-        if frame.text:GetText() ~= textStr then frame.text:SetText(textStr) end
+        if frame.text.ybarDisplayText ~= textStr then YBar:SetBarItemText(frame.text, textStr) end
         frame.text:Show()
     else
         frame.text:Hide()

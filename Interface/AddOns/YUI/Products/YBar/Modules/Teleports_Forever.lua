@@ -68,7 +68,7 @@ function Module:RefreshCooldown(forceDisplay)
         self.cooling = cooling
         self.frame.text:SetJustifyH(cooling and "CENTER" or "LEFT")
     end
-    if self.renderedText ~= text then self.frame.text:SetText(text); self.renderedText = text end
+    if self.renderedText ~= text then YBar:SetBarItemText(self.frame.text, text); self.renderedText = text end
     if self.hovered then self:OnEnter(self.frame.actionHost or self.frame) end
     if active and cooling then
         if not self.cooldownTimer then self.cooldownTimer = C_Timer.NewTimer(1, self.cooldownCallback) end
@@ -181,7 +181,7 @@ local function CreateMageIcon(parent)
     local button = GUI:CreateButtonFrame(parent)
     button:SetSize(MAGE_ICON_SIZE, MAGE_ICON_SIZE)
     button.iconSlot, button.icon = YBar:CreateIconSlot(button, {
-        size = MAGE_ICON_SIZE, shape = "square", padding = 0,
+        size = MAGE_ICON_SIZE, shape = "theme", padding = 0,
     })
     local iconFrame = button.iconSlot or button.icon
     iconFrame:SetAllPoints()

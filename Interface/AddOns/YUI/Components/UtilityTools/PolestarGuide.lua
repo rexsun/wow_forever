@@ -13,7 +13,7 @@ local button, badge, badgeText, binding
 local manualHidden, waitingForWindow = false, false
 local instanceHandled, autoChanging = false, false
 local restoreBinding
-local Sync, Stop, Run
+local Sync, Stop, Run, RestoreDesign
 local bindings = setmetatable({}, { __mode = "k" })
 local expandedTip, collapsedTip
 
@@ -107,6 +107,11 @@ function Feature:Disable()
     Event:OffOwner(self)
     self.listeners = 0
     Unsubscribe()
+    -- 禁用也要归还本次设计借用的显隐状态，清理异常不能再次进入 Disable。
+    if binding and binding.restoreDesign and not pcall(RestoreDesign) then
+        self.failures = self.failures + 1
+        self.blockedReason = "interface-error"
+    end
     HideControls()
     if binding and Security.InCombatLockdown() then
         self.pending = true
@@ -155,7 +160,7 @@ local function WindowPaused()
 end
 
 Sync = function()
-    if not (Feature.enabled and Feature.attached and binding) then return end
+    if not (Feature.enabled and Feature.attached and binding) or binding.designActive then return end
     PaintButton()
     local frame = binding.frame
     local hidden = binding.hidden and Security.SafeBoolean(binding.hidden()) == true
@@ -189,6 +194,42 @@ local function SetAutoShown(shown)
     Sync()
 end
 
+RestoreDesign = function()
+    local current = binding
+    if not (current and current.restoreDesign) then return end
+    current.restoreDesign = nil
+    if not ContentShown() then SetAutoShown(true) end
+end
+
+local function SetDesignActive(active)
+    local current = binding
+    if not (Feature.enabled and Feature.attached and current) or current.designActive == active then return end
+    if active then
+        current.designActive = true
+        HideControls()
+        -- 整体隐藏独立于窗口关闭、暂停和副本临时显示。旧接口只收起实际打开的窗口。
+        if ContentShown() and (current.setHidden or Security.SafeBoolean(current.frame:IsShown()) == true) then
+            current.restoreDesign = true
+            SetAutoShown(false)
+        end
+    else
+        RestoreDesign()
+        -- 父层可见时 Show 会同步触发 OnShow，等按钮复位后统一刷新一次。
+        button:Show()
+        current.designActive = false
+        Sync()
+    end
+end
+
+function Feature:OnDesignerActive(_, active)
+    Run(SetDesignActive, active == true)
+end
+
+function Feature:OnLogout()
+    -- 整体隐藏接口会保存角色状态，重载和登出不一定先关闭设计器。
+    Run(RestoreDesign)
+end
+
 local function OpenInside(current)
     -- GuideWindowOn 区分副本临时隐藏与战斗隐藏，避免反向关闭已为本次副本打开的窗口。
     if current.toggleInside and Security.SafeBoolean(current.frame:IsShown()) == false
@@ -200,7 +241,7 @@ local function OpenInside(current)
 end
 
 local function OnClick(control, mouseButton)
-    if mouseButton ~= "LeftButton" or not Feature.enabled or not Feature.attached then return end
+    if mouseButton ~= "LeftButton" or not Feature.enabled or not Feature.attached or binding.designActive then return end
     Run(function()
         restoreBinding = nil
         local current = binding
@@ -272,7 +313,7 @@ local function Attach(addon, guide)
         menuPoint = point, originalLayout = guide.Layout, toggle = addon.ToggleHidden or addon.Bindings.Toggle,
         toggleFrame = addon.Bindings.Toggle, hidden = addon.Hidden, setHidden = addon.SetHidden,
         pauseHides = type(addon.PauseHides) == "function" and addon.PauseHides or nil,
-        get = addon.Get, set = addon.Set, off = addon.Off, handles = {} }
+        get = addon.Get, set = addon.Set, off = addon.Off, handles = {}, designActive = false }
     if type(guide.ToggleInside) == "function" and type(addon.GuideWindowOn) == "function" then
         current.toggleInside, current.guideWindowOn = guide.ToggleInside, addon.GuideWindowOn
     end
@@ -293,11 +334,15 @@ local function Attach(addon, guide)
     button:SetScript("OnHide", function(control) HideTip(control); Run(Sync) end)
     guide.Layout = current.wrapper
     current.handles[1] = addon.On("SETTING_CHANGED", function(path)
-        if not autoChanging and (path == "" or path == "ui" or path == "ui.shown") then restoreBinding = nil end
+        if not autoChanging and (path == "" or path == "ui" or path == "ui.shown") then
+            restoreBinding = nil
+            if not current.hidden and path == "ui.shown" then current.restoreDesign = nil end
+        end
         if path == "" or path == "ui" or (type(path) == "string" and path:sub(1, 3) == "ui.") then Run(Sync) end
     end)
     current.handles[2] = addon.On("TOGGLE_FRAME", function()
         restoreBinding = nil
+        if not current.hidden then current.restoreDesign = nil end
         manualHidden = not frame:IsShown()
         Run(Sync)
     end)
@@ -305,7 +350,9 @@ local function Attach(addon, guide)
         current.hiddenState = Security.SafeBoolean(current.hidden())
         current.handles[3] = addon.On("POLESTAR_HIDDEN", function()
             local hidden = Security.SafeBoolean(current.hidden())
-            if not autoChanging and hidden ~= current.hiddenState then restoreBinding = nil end
+            if not autoChanging and hidden ~= current.hiddenState then
+                restoreBinding, current.restoreDesign = nil, nil
+            end
             current.hiddenState = hidden
             Run(Sync)
         end)
@@ -330,12 +377,16 @@ local function RefreshInstance()
         -- 恢复前释放归属，避免设置回调或重复通知再次展开。
         restoreBinding = nil
         if previous ~= binding then return end
+        -- 副本与设计重叠时只交接恢复责任，不先展开再收起。
+        if binding.designActive then binding.restoreDesign = true; return end
         if not ContentShown() then SetAutoShown(true) end
         return
     end
     if inInstance ~= true or instanceHandled then return end
     instanceHandled = true
-    if ContentShown() then
+    if binding.restoreDesign then
+        binding.restoreDesign, restoreBinding = nil, binding
+    elseif ContentShown() then
         restoreBinding = binding
         SetAutoShown(false)
     end
@@ -348,7 +399,12 @@ function Feature:Refresh()
         if Security.InCombatLockdown() then self.pending = true; return end
         if binding then Detach() end
         local addon, guide = FindTarget()
-        if addon then Attach(addon, guide); RefreshInstance() elseif guide ~= "waiting" then Stop(guide) end
+        if addon then
+            Attach(addon, guide)
+            RefreshInstance()
+            local designer = YUI.YHUD and YUI.YHUD.DesignerUI
+            if designer and designer.active == true then SetDesignActive(true) end
+        elseif guide ~= "waiting" then Stop(guide) end
     end)
 end
 
@@ -373,7 +429,9 @@ function Feature:Enable()
     Event:On("YUI_LOGIN_READY", "Refresh", self)
     Event:On("PLAYER_ENTERING_WORLD", "Refresh", self)
     Event:On("PLAYER_REGEN_ENABLED", "Refresh", self)
-    self.listeners = 4
+    Event:On("YUI_YHUD_DESIGNER_ACTIVE_CHANGED", "OnDesignerActive", self)
+    Event:On("PLAYER_LOGOUT", "OnLogout", self)
+    self.listeners = 6
     self:Refresh()
 end
 

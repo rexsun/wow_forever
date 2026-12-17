@@ -340,6 +340,27 @@ local function ReadSocialActionName(value)
     return NonEmptyString(value)
 end
 
+-- 手动邀请只排除自己和已有成员。权限、容量和转团确认由原生邀请处理。
+-- nil 表示无法安全确认，不把未知值当作未入队。
+function Social.IsSelfOrGroupMember(name)
+    name = ReadSocialActionName(name)
+    local unit = YUI.API.Unit
+    if not name or not unit or not unit.GetCharacterName then return nil end
+    local player = unit.GetCharacterName("player")
+    if not player then return nil end
+    if name == player then return true end
+    if name:find("-", 1, true) and unit.GetKnownRealmName then
+        local realm = unit.GetKnownRealmName()
+        if realm and name == player .. "-" .. realm then return true end
+    end
+    local partyOK, party = pcall(_G.UnitInParty, name)
+    if not partyOK or not IsPlainSocialValue(party) then return nil end
+    if party then return true end
+    local raidOK, raid = pcall(_G.UnitInRaid, name)
+    if not raidOK or not IsPlainSocialValue(raid) then return nil end
+    return not not raid
+end
+
 function Social.GetForeverMenuPlayerName(contextData)
     if YUI.IsForever ~= true or type(contextData) ~= "table" then return nil end
     local util = _G.UnitPopupSharedUtil
@@ -748,6 +769,59 @@ function Social.IsFriend(name)
         end
     end
     return false
+end
+
+-- 战网聊天链接保存好友账号 ID，邀请接口需要当前在线的游戏账号 ID。
+-- 只在玩家点击时查询该好友，不按昵称匹配，也不自动改为请求加入对方队伍。
+local function InviteLinkedFriend(accountID)
+    local api = _G.C_BattleNet
+    local util = _G.FriendsListUtil
+    local restrictions = _G.BattleNetFriendPartyInviteRestrictionType
+    if not api or not util or not restrictions or restrictions.None == nil then return false end
+    local friend = BNIsFriend(accountID)
+    if not IsPlainSocialValue(friend) or friend ~= true then return false end
+    local index = BNGetFriendIndex(accountID)
+    if not IsPlainSocialValue(index) or type(index) ~= "number" or index < 1 then return false end
+    local account = api.GetFriendAccountInfo(index)
+    if not IsPlainSocialValue(account) or type(account) ~= "table"
+        or not IsPlainSocialValue(account.bnetAccountID) or account.bnetAccountID ~= accountID
+    then return false end
+
+    local count = api.GetFriendNumGameAccounts(index)
+    if not IsPlainSocialValue(count) or type(count) ~= "number" then return false end
+    local target, guid
+    for i = 1, count do
+        local game = api.GetFriendGameAccountInfo(index, i)
+        if not IsPlainSocialValue(game) or type(game) ~= "table"
+            or not IsPlainSocialValue(game.isOnline) then return false end
+        if game.isOnline then
+            local restriction = util.GetGameAccountPartyInviteRestriction(game)
+            if not IsPlainSocialValue(restriction) then return false end
+            if restriction == restrictions.None then
+                local id, player = game.gameAccountID, game.playerGuid
+                if not IsPlainSocialValue(id) or type(id) ~= "number" or id <= 0
+                    or not IsPlainSocialValue(player) or type(player) ~= "string" or player == ""
+                then return false end
+                if target and target ~= id then
+                    FriendsFrame_SetupTravelPassDropdown(index, nil)
+                    return true
+                end
+                target, guid = id, player
+            end
+        end
+    end
+    if not target then return false end
+    local grouped = C_PartyInfo.IsGUIDInGroup(guid)
+    if not IsPlainSocialValue(grouped) or type(grouped) ~= "boolean" then return false end
+    if not grouped then api.InviteFriend(target) end
+    return true
+end
+
+function Social.InviteLinkedBNetFriend(accountID)
+    if not IsPlainSocialValue(accountID) or type(accountID) ~= "number"
+        or accountID <= 0 or accountID % 1 ~= 0 then return false end
+    local ok, handled = pcall(InviteLinkedFriend, accountID)
+    return ok and handled == true
 end
 
 function Social.InviteBNet(friendIndex, bnetID)

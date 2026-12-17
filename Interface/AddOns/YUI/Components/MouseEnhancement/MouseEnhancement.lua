@@ -177,6 +177,7 @@ local DEFAULTS = {
     tooltipItemLevelEnabled = YUI.IsForever == true,
     itemSpellIDEnabled = true,
     tooltipInstantHide = true,
+    tooltipCombatHide = "cursor",
     tooltipCursorEnabled = false,
     tooltipCursorPosition = "TOPRIGHT",
     tooltipCursorOffsetX = 0,
@@ -1694,6 +1695,7 @@ end
 
 local function CanMutateTooltip(tt)
     if IsSecretValue(tt) or not tt then return false end
+    if State.SkipCombatTooltipExtras(tt) then return false end
     if type(tt.IsForbidden) == "function" then
         local ok, forbidden = pcall(tt.IsForbidden, tt)
         if not ok or IsSecretValue(forbidden) or forbidden ~= false then return false end
@@ -2214,6 +2216,7 @@ end
 
 State.ProcessPlayerTooltip = function(tt, data)
     if not State.featureEnabled or tt ~= _G.GameTooltip then return end
+    if State.SkipCombatTooltipExtras(tt) then return end
     local playerTooltip = YUI._MouseEnhancementPlayerTooltip
     if not (playerTooltip and type(playerTooltip.Process) == "function") then
         return
@@ -2715,11 +2718,113 @@ local function GetMotionScaleMaxOptions()
     }
 end
 
+-- 旧客户端的原生提示不一定调用 Lua 的 Show。只观察自有子框体的可见性，
+-- 不改共享提示框脚本，脱战时子框体保持隐藏。
+do
+    local combat = { active = false, hideCount = 0, failureCount = 0 }
+    local observer
+    local security = YUI.API and YUI.API.Security
+
+    function State.CombatTooltipMode(value)
+        if not IsSecretValue(value) and (value == "cursor" or value == "always") then return value end
+        return "never"
+    end
+
+    local function MatchesMode(tooltip)
+        if combat.mode == "always" then return true end
+        local cursor = YUI._MouseEnhancementTooltipCursor
+        return cursor and cursor.IsFollowing(tooltip)
+    end
+
+    -- ID 附加行会提前调用 Show；跳过即将隐藏的提示，避免打断原生内容填充。
+    function State.SkipCombatTooltipExtras(tooltip)
+        return combat.active and tooltip == _G.GameTooltip and MatchesMode(tooltip)
+            and YUI._MouseEnhancementTooltipFade.CanAccess(tooltip)
+    end
+
+    local function OnTooltipVisible()
+        local tooltip = _G.GameTooltip
+        if not combat.active or not MatchesMode(tooltip) then return end
+        local hidden = YUI._MouseEnhancementTooltipFade.HideIfShown(tooltip, security.HideTooltip)
+        if hidden then
+            combat.hideCount = combat.hideCount + 1
+        elseif hidden == false then
+            combat.failureCount = combat.failureCount + 1
+        end
+    end
+
+    local function EnterCombat()
+        if not combat.mode then return end
+        local cursor = YUI._MouseEnhancementTooltipCursor
+        if cursor then cursor.onFollow = combat.mode == "cursor" and OnTooltipVisible or nil end
+        if combat.active then
+            OnTooltipVisible()
+            return
+        end
+        combat.active = true
+        -- 父框体已显示时 Show 同步触发 OnShow，进战不用等下一次悬停。
+        observer:Show()
+    end
+
+    local function LeaveCombat()
+        if not combat.active then return end
+        combat.active = false
+        local cursor = YUI._MouseEnhancementTooltipCursor
+        if cursor then cursor.onFollow = nil end
+        observer:Hide()
+    end
+
+    local function SyncCombat()
+        local inCombat = security.InCombatLockdown()
+        if not security.IsSecretValue(inCombat) and inCombat == true then
+            EnterCombat()
+        else
+            LeaveCombat()
+        end
+    end
+
+    function State.ConfigureCombatTooltip(db, enabled)
+        local mode = State.CombatTooltipMode(db.tooltipCombatHide)
+        db.tooltipCombatHide = mode
+        if not enabled or mode == "never" or (mode == "cursor" and not db.tooltipCursorEnabled) then
+            if combat.mode then
+                combat.mode = nil
+                LeaveCombat()
+                YUI.Event:OffOwner(combat)
+            end
+            return
+        end
+        if combat.mode == mode then return end
+        if not observer then
+            local fade = YUI._MouseEnhancementTooltipFade
+            if not (YUI.Event and security and fade and fade.CanAccess(_G.GameTooltip)) then return end
+            observer = CreateFrame("Frame", nil, _G.GameTooltip)
+            observer:Hide()
+            observer:SetScript("OnShow", OnTooltipVisible)
+        end
+        if not combat.mode then
+            YUI.Event:On("PLAYER_REGEN_DISABLED", EnterCombat, combat)
+            YUI.Event:On("PLAYER_REGEN_ENABLED", LeaveCombat, combat)
+            YUI.Event:On("PLAYER_ENTERING_WORLD", SyncCombat, combat)
+        end
+        combat.mode = mode
+        if combat.active then EnterCombat() else SyncCombat() end
+    end
+
+    function State.CombatTooltipStats()
+        return {
+            mode = combat.mode, active = combat.active, frameCount = observer and 1 or 0,
+            hideCount = combat.hideCount, failureCount = combat.failureCount,
+        }
+    end
+end
+
 function State.ConfigureTooltips(db, enabled)
     local tooltipCursor = YUI._MouseEnhancementTooltipCursor
     if tooltipCursor then tooltipCursor.Configure(db, enabled) end
     local tooltipFade = YUI._MouseEnhancementTooltipFade
     if tooltipFade then tooltipFade.Configure(db, enabled) end
+    State.ConfigureCombatTooltip(db, enabled)
     local itemTooltip = YUI._MouseEnhancementItemTooltip
     if itemTooltip then itemTooltip.Configure(db, enabled) end
     local unitTooltip = YUI._MouseEnhancementUnitTooltip
@@ -2931,6 +3036,23 @@ local function GetOptions(feature)
                             T("settings.tooltip_unit_target_help")),
                         State.UnitTooltipOption(db, feature, "tooltipUnitTargetHealth", T("settings.tooltip_unit_target_health", "显示目标血量")),
                         State.UnitTooltipOption(db, feature, "tooltipCompactPlayer", T("settings.tooltip_compact_player", "紧凑玩家资料")),
+                        {
+                            type = "dropdown",
+                            label = T("settings.tooltip_combat_hide"),
+                            tooltip = T("settings.tooltip_combat_hide_help"),
+                            layoutPreset = "inlineSelector",
+                            default = DEFAULTS.tooltipCombatHide,
+                            options = {
+                                { text = T("settings.tooltip_combat_never"), value = "never" },
+                                { text = T("settings.tooltip_combat_cursor"), value = "cursor" },
+                                { text = T("settings.tooltip_combat_always"), value = "always" },
+                            },
+                            get = function() return State.CombatTooltipMode(db.tooltipCombatHide) end,
+                            set = function(value)
+                                db.tooltipCombatHide = value
+                                State.ConfigureCombatTooltip(db, State.featureEnabled)
+                            end,
+                        },
                         {
                             type = "checkbox",
                             label = T("settings.player_mythic_plus", "大秘境信息"),
@@ -3483,6 +3605,7 @@ Components:RegisterFeature(FEATURE_KEY, {
         return {
             tooltipCursor = tooltipCursor and tooltipCursor.GetDiagnostics() or nil,
             tooltipFade = tooltipFade and tooltipFade.GetDiagnostics() or nil,
+            tooltipCombat = State.CombatTooltipStats(),
             itemTooltip = YUI._MouseEnhancementItemTooltip and YUI._MouseEnhancementItemTooltip.GetDiagnostics() or nil,
             unitTooltip = YUI._MouseEnhancementUnitTooltip and YUI._MouseEnhancementUnitTooltip.GetDiagnostics() or nil,
         }

@@ -967,7 +967,6 @@ function Module:CreateBarItem(parent)
         width = 10,
         height = 20,
         showIcon = false,
-        hoverIcon = false,
         text = false,
         value = false,
     })
@@ -977,7 +976,7 @@ function Module:CreateBarItem(parent)
 
     secure.iconSlot, secure.icon = YBar:CreateIconSlot(secure, {
         size = iconSize,
-        shape = "square",
+        shape = "theme",
         padding = 0,
     })
     if secure.iconSlot then
@@ -1007,6 +1006,7 @@ function Module:CreateBarItem(parent)
     frame.statusText = secure.statusText
     frame.text = secure.text
     frame.secure = secure
+    YBar:RegisterBarItemHoverText(frame, frame.text)
 
     self.frame = frame
     self.secure = secure
@@ -1015,13 +1015,11 @@ function Module:CreateBarItem(parent)
         onEnter = function(_, owner)
             if YBar and YBar.OnModuleEnter then YBar:OnModuleEnter(frame) end
             self:OnEnter(frame)
-            YBar:SetThemedTextAccent(frame.text)
         end,
         onLeave = function(_, owner)
             if YBar and YBar.OnModuleLeave then YBar:OnModuleLeave(frame) end
             self:CancelTooltipTimer()
             YUI.HideGameTooltip()
-            YBar:RestoreThemedTextColor(frame.text, "color.ybar.text")
         end,
     })
 
@@ -1204,7 +1202,7 @@ function Module:StartCooldownMonitor(frame, hsID)
         -- No Cooldown, reset text
         if frame.defaultText then
             frame.text:SetText(frame.defaultText)
-            frame.text:SetTextColor(1, 1, 1) -- White
+            YBar:SetThemedTextRawColor(frame.text, 1, 1, 1, 1) -- White
         end
     end
 end
@@ -1217,7 +1215,7 @@ function Module:UpdateCooldownText(frame, start, duration)
     if not start or not duration or not now then
         if frame.defaultText then
             frame.text:SetText(frame.defaultText)
-            frame.text:SetTextColor(1, 1, 1)
+            YBar:SetThemedTextRawColor(frame.text, 1, 1, 1, 1)
         end
         self:CancelCooldownTimer()
         return
@@ -1229,7 +1227,7 @@ function Module:UpdateCooldownText(frame, start, duration)
         -- Cooldown finished
         if frame.defaultText then
             frame.text:SetText(frame.defaultText)
-            frame.text:SetTextColor(1, 1, 1)
+            YBar:SetThemedTextRawColor(frame.text, 1, 1, 1, 1)
         end
         self:CancelCooldownTimer()
         return
@@ -1238,7 +1236,7 @@ function Module:UpdateCooldownText(frame, start, duration)
     -- Format Time
     local timeText = FormatTime(remain)
     frame.text:SetText(timeText)
-    frame.text:SetTextColor(1, 0, 0) -- Red for cooldown
+    YBar:SetThemedTextRawColor(frame.text, 1, 0, 0, 1) -- Red for cooldown
 
     -- Schedule next update
     local delay = 1
@@ -1621,7 +1619,7 @@ function Module:CreateMenuButton(parent, text, icon, itemData, hasSubMenu, subMe
         size = iconSize,
         icon = icon,
         variant = (style == "grid_icon" or style == "grid_icon_overlay") and "bare" or nil,
-        shape = (style == "grid_icon" or style == "grid_icon_overlay") and "rounded" or "square",
+        shape = (style == "grid_icon" or style == "grid_icon_overlay") and "rounded" or "theme",
         padding = 0,
     })
     local iconFrame = btn.iconSlot or btn.icon
@@ -1728,7 +1726,6 @@ function Module:CreateMenuButton(parent, text, icon, itemData, hasSubMenu, subMe
             end
             btn.iconSlot:SetIconAppearance({
                 size = iconSize,
-                shape = btn.iconSlot.gui2Shape,
                 border = (style == "grid_icon" or style == "grid_icon_overlay") and "medium" or "thin",
                 zoom = btn.iconSlot.gui2IconZoom,
             })

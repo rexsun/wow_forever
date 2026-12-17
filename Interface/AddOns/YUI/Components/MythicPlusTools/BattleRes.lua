@@ -389,7 +389,6 @@ local function ApplyBattleResSize()
         BattleResWidget.countText:SetPoint("BOTTOMRIGHT", BattleResWidget.countTextLayer or frame, "BOTTOMRIGHT", db.countTextOffsetX, db.countTextOffsetY)
         if textStyles then
             GUI2.FontStyle.ApplyConfigFont(BattleResWidget.countText, textStyles[2], db)
-            BattleResWidget.countText.gui2ColorKey = nil
             BattleResWidget.countText:SetTextColor(GUI2.FontStyle.ConfigColor(textStyles[2], db, DEFAULT_COUNT_TEXT_COLOR))
         else
             SetFontSize(BattleResWidget.countText, db.countTextSize, "OUTLINE")
@@ -405,7 +404,6 @@ local function ApplyBattleResSize()
         BattleResWidget.timerText:SetPoint("CENTER", BattleResWidget.timerTextLayer or frame, "CENTER", db.timerTextOffsetX, db.timerTextOffsetY)
         if textStyles then
             GUI2.FontStyle.ApplyConfigFont(BattleResWidget.timerText, textStyles[1], db)
-            BattleResWidget.timerText.gui2ColorKey = nil
             BattleResWidget.timerText:SetTextColor(GUI2.FontStyle.ConfigColor(textStyles[1], db, DEFAULT_TIMER_TEXT_COLOR))
         else
             SetFontSize(BattleResWidget.timerText, db.timerTextSize, "OUTLINE")
@@ -672,6 +670,7 @@ local function EnsureBattleResWidget()
 
     local countText = CreateText(countTextLayer or frame, "", BattleRes.defaults.countTextSize, "color.text.primary", "RIGHT")
     if countText then
+        countText.gui2ColorKey = nil
         SetTextColor(countText, DEFAULT_COUNT_TEXT_COLOR)
         countText:SetShadowColor(0, 0, 0, 0.9)
         countText:SetShadowOffset(1, -1)
@@ -680,6 +679,7 @@ local function EnsureBattleResWidget()
 
     local timerText = CreateText(timerTextLayer or frame, "", BattleRes.defaults.timerTextSize, "color.text.primary", "CENTER")
     if timerText then
+        timerText.gui2ColorKey = nil
         SetTextColor(timerText, DEFAULT_TIMER_TEXT_COLOR)
         timerText:SetShadowColor(0, 0, 0, 0.9)
         timerText:SetShadowOffset(1, -1)

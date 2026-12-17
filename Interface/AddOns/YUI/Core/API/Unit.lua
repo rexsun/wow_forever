@@ -445,6 +445,16 @@ function Unit.GetGroupRosterName(unit)
     return name
 end
 
+-- Roster boundaries only. A hidden leader flag cannot establish an assistant,
+-- even when the client also reports assistant privileges for the leader.
+function Unit.GetPlayerRaidRank()
+    if YUI.IsForever ~= true or SafeValue(IsInRaid) ~= true then return nil end
+    local leader = SafeValue(UnitIsGroupLeader, "player")
+    if leader == true then return "leader" end
+    if leader == false and SafeValue(UnitIsGroupAssistant, "player") == true then return "assistant" end
+    return nil
+end
+
 function Unit.ReadRaidMembers()
     if InCombatLockdown and InCombatLockdown() then return nil end
     local security = YUI.API.Security
@@ -2994,19 +3004,37 @@ function Unit.CreateAuraDurationTextColor(r, g, b, a)
     return ok and result or nil
 end
 
+-- Native Aura children may become inaccessible after initialization.
+-- This checks object access only. It never authorizes event-list changes.
+local function CheckAuraRegionAccess(region)
+    local check = region.CanBeAccessedInContext
+    if check == nil then return true end
+    local allowed = check(region)
+    return not IsSecretValue(allowed) and allowed == true
+end
+
+function Unit.CanAccessAuraRegion(region)
+    if IsSecretValue(region) or not region then return false end
+    local ok, allowed = pcall(CheckAuraRegionAccess, region)
+    return ok and allowed == true
+end
+
+local function UpdateAuraDurationText(frame, options, skipUnbound)
+    if not CheckAuraRegionAccess(frame) then return false end
+    local text = frame:GetDurationText()
+    if IsSecretValue(text) then return false end
+    if not text then return skipUnbound == true end
+    if not CheckAuraRegionAccess(text) then return false end
+    frame:SetDurationText(text, options)
+    return true
+end
+
 function Unit.SetFilteredAuraDurationTextOptions(handle, options, skipUnbound)
     if type(handle) ~= 'table' or handle.released then return false end
     local applied = true
     for _, frame in ipairs(handle.frames or {}) do
-        local ok = pcall(function()
-            local text = frame:GetDurationText()
-            if not text then
-                if skipUnbound then return end
-                error('duration-text-unavailable')
-            end
-            frame:SetDurationText(text, options)
-        end)
-        if not ok then
+        local ok, updated = pcall(UpdateAuraDurationText, frame, options, skipUnbound)
+        if not ok or not updated then
             if not skipUnbound then return false end
             applied = false
         end
@@ -3324,11 +3352,13 @@ function Unit.CreateFilteredAuraDisplay(parent, spec)
 
     local function BuildInitializer(initializeFrame, bindings, index)
         return function(auraFrame)
+            if handle.released then return end
             handle.frames[#handle.frames + 1] = auraFrame
             local resolvedBindings = bindings
             if type(initializeFrame) == "function" then
                 resolvedBindings = initializeFrame(auraFrame, index, handle)
                     or resolvedBindings
+                if handle.released then return end
             elseif auraFrame.SetAllPoints then
                 auraFrame:SetAllPoints(container)
             end
@@ -3355,9 +3385,14 @@ function Unit.CreateFilteredAuraDisplay(parent, spec)
 
     for index = 1, #slots do
         local slot = type(slots[index]) == "table" and slots[index] or {}
-        local candidateFilters = BuildCandidateFilters(
-            slot.spellIDs or slot.spellID or spec.spellIDs or spec.spellID
-        )
+        local ids = slot.spellIDs or slot.spellID or spec.spellIDs or spec.spellID
+        local candidateFilters = BuildCandidateFilters(ids)
+        -- An explicitly requested target buff slot shows the engine's own
+        -- name/icon. An invalid or restricted spell list must still fail.
+        if not candidateFilters and unit == "target" and spec.showTargetBuff == true
+            and spec.filter == "HELPFUL" and slot == spec and not IsSecretValue(ids) and ids == nil then
+            candidateFilters = {}
+        end
         if not candidateFilters then
             Unit.ReleaseFilteredAuraDisplay(handle)
             return nil, "invalid-spell"
@@ -3473,7 +3508,9 @@ function Unit.CreateFilteredAuraDisplay(parent, spec)
             Unit.RefreshFilteredAuraDisplay(handle)
         end)
     end
-    if unit == "target" and proxy.RegisterEvent and proxy.SetScript then
+    -- An owner with its own bounded target listener can park and reuse the
+    -- display without keeping proxy event registrations between sessions.
+    if unit == "target" and spec.ownerRefreshesTarget ~= true and proxy.RegisterEvent and proxy.SetScript then
         handle.contextEvent = "PLAYER_TARGET_CHANGED"
         handle.contextUnitEvent = "UNIT_FACTION"
         proxy:RegisterEvent(handle.contextEvent)
@@ -3496,6 +3533,185 @@ function Unit.CreateFilteredAuraDisplay(parent, spec)
     end
     proxy:Show()
     return handle
+end
+
+-- Only the native container evaluates player debuffs. Category filters must
+-- omit includeSpellIDs entirely, even an empty set rejects restricted auras.
+function Unit.CanReadPlayerRaidAura(spellIDs)
+    if not IsPublicAuraTable(spellIDs) or #spellIDs == 0 then return false end
+    local public = CanConfirmPublicPlayerAuraAbsence()
+    for _, id in ipairs(spellIDs) do
+        if IsSecretValue(id) or not IsValidAuraSpellID(id)
+            or not CanConfirmPlayerSpellAuraAbsence(id, public) then return false end
+    end
+    return true
+end
+
+local function PlayerHarmfulFilters(spec)
+    if not IsPublicAuraTable(spec) or IsSecretValue(spec.mode) then return end
+    if spec.mode == "exact" then
+        local filters = BuildCandidateFilters(spec.spellIDs, true)
+        if not filters or not next(filters.includeSpellIDs) then return end
+        for id in next, filters.includeSpellIDs do
+            if not Unit.IsAuraNeverSecret(id) then return end
+        end
+        return filters
+    end
+    if spec.mode == "boss" then return { isBossAura = true } end
+    if spec.mode == "all" then return {} end
+    if spec.mode ~= "dispel" or not IsPublicAuraTable(spec.dispelTypes) then return end
+    local types = {}
+    for name, enabled in next, spec.dispelTypes do
+        if IsSecretValue(name) or IsSecretValue(enabled) or enabled ~= true
+            or (name ~= "Disease" and name ~= "Poison" and name ~= "Magic"
+                and name ~= "Curse" and name ~= "Bleed") then return end
+        types[name] = true
+    end
+    if next(types) then return { includeDispelTypes = types } end
+end
+
+-- Cold, Forever only. Returns an opaque display handle or nil, reason.
+-- The caller owns parent visibility and releases via ReleaseFilteredAuraDisplay.
+-- Only hide the proxy on failure. The intrinsic AuraContainer owns all
+-- event registrations and drops dynamic unit events when hidden.
+-- Initializers run once before sealing. Never retain or inspect the buttons.
+local function CreateHarmfulGroup(parent, spec, token)
+    if YUI.IsForever ~= true or not parent then
+        return nil, "player-harmful-unavailable"
+    end
+    local security = YUI.API.Security
+    if (security and security.InCombatLockdown and security.InCombatLockdown())
+        or Unit.IsAuraRestricted() ~= false then
+        return nil, "player-harmful-restricted"
+    end
+    if not Unit.EnsureFilteredAuraDisplay() then return nil, "player-harmful-unavailable" end
+    local filters
+    if token ~= "player" and IsPublicAuraTable(spec) and not IsSecretValue(spec.mode) and spec.mode == "role" then
+        filters = { isBossOrRoleAura = true }
+    else
+        filters = PlayerHarmfulFilters(spec)
+    end
+    if not filters or type(spec.initializeFrame) ~= "function" then
+        return nil, "player-harmful-invalid-spec"
+    end
+    -- The native schema has no getter for identity filters. A successful
+    -- AddAuraGroup alone cannot establish that an older client honors them.
+    if spec.mode ~= "exact" and spec.excludeSpellIDs and _G.GetBuildInfo then
+        local _, build = _G.GetBuildInfo()
+        if tonumber(build) == 71346 then
+            local excluded = BuildCandidateFilters(spec.excludeSpellIDs, true)
+            if not excluded then return nil, "player-harmful-invalid-spec" end
+            for id in pairs(excluded.includeSpellIDs) do
+                if not Unit.IsAuraNeverSecret(id) then return nil, "player-harmful-invalid-spec" end
+            end
+            if next(excluded.includeSpellIDs) then filters.excludeSpellIDs = excluded.includeSpellIDs end
+        end
+    end
+    local capacity = SafeNumberValue(spec.maxFrameCount) or 4
+    if capacity < 1 or capacity > 8 or capacity ~= math.floor(capacity) then
+        return nil, "player-harmful-invalid-capacity"
+    end
+    -- The stable parent and spec are owned by one display. Reuse its sealed
+    -- native frame pool across enable/disable cycles without reinitializing it.
+    local parked = spec.parked
+    if parked and parked.released and parked.parent == parent and parked.spec == spec
+        and not parked.bindingFailed then
+        -- Only rebind a hidden, released proxy outside restrictions. Keep one
+        -- sealed pool per filter rather than a pool per former raid slot.
+        if parked.unit ~= token then
+            if not pcall(parked.container.SetUnit, parked.container, token) then
+                return nil, "raid-harmful-rebind-failed"
+            end
+            parked.unit = token
+        end
+        parked.released, parked.active = false, true
+        parked.proxy:Show()
+        if not parked.bindingFailed then return parked end
+        Unit.ReleaseFilteredAuraDisplay(parked)
+        return nil, "player-harmful-bind-failed"
+    end
+    local proxy = _G.CreateFrame("Frame", nil, parent)
+    proxy:Hide()
+    proxy:SetAllPoints(parent)
+    local ok, container = pcall(_G.CreateFrame, "AuraContainer", nil, proxy,
+        "CustomAuraContainerTemplate")
+    if not ok or not container then return nil, "player-harmful-create-failed" end
+    local handle = { proxy = proxy, container = container, unit = token,
+        hasHarmfulFilter = true, active = false, released = false, parent = parent, spec = spec }
+    local function Initialize(button)
+        if handle.released then return end
+        button:EnableMouse(false)
+        if button.SetMouseClickEnabled then button:SetMouseClickEnabled(false) end
+        if button.SetMouseMotionEnabled then button:SetMouseMotionEnabled(false) end
+        local bindings = spec.initializeFrame(button)
+        if not bindings or not bindings.icon or type(button.SetIcon) ~= "function"
+            or (bindings.durationText and type(button.SetDurationText) ~= "function")
+            or (bindings.durationCooldown and type(button.SetDurationCooldown) ~= "function")
+            or (bindings.applicationCount and type(button.SetApplicationCount) ~= "function")
+            or not ApplyFilteredAuraBindings(button, bindings) then
+            error("player-harmful-bind-failed")
+        end
+    end
+    local function InitializeSafely(button)
+        -- The provider may provision its batch lazily, after AddAuraGroup.
+        if handle.released or handle.bindingFailed then return end
+        if not pcall(Initialize, button) then
+            handle.initializerFailureCode = "player-harmful-bind-failed"
+            handle.bindingFailed = true
+            proxy:Hide()
+            if handle.active and spec.onBindingFailed then spec.onBindingFailed(handle) end
+        end
+    end
+    local function Configure()
+        container:SetPoint("TOPLEFT", proxy, "TOPLEFT")
+        container:SetSize(1, 1)
+        if not ApplyFilteredAuraContainerLayout(container, spec.layout) then return false end
+        local key = token == "player" and "yui-player-harmful" or "yui-raid-harmful"
+        local options = {
+            candidateFilters = filters, maxFrameCount = capacity,
+            layout = spec.groupLayout or {}, initializeFrame = InitializeSafely,
+        }
+        if filters.excludeSpellIDs then
+            local added = pcall(container.AddAuraGroup, container, key, FILTERED_AURA_FILTER_HARMFUL, options)
+            if added and container:HasAuraGroup(key) then
+                handle.excludedSpellIDs = filters.excludeSpellIDs
+            elseif not container:HasAuraGroup(key) then
+                filters.excludeSpellIDs = nil
+                container:AddAuraGroup(key, FILTERED_AURA_FILTER_HARMFUL, options)
+            else
+                return false
+            end
+        else
+            container:AddAuraGroup(key, FILTERED_AURA_FILTER_HARMFUL, options)
+        end
+        if not container:HasAuraGroup(key) then return false end
+        container:SetUnit(token)
+        proxy:Show()
+        return not handle.initializerFailureCode
+    end
+    local configured, success = pcall(Configure)
+    if not configured or not success then
+        local code = handle.initializerFailureCode or "player-harmful-configure-failed"
+        Unit.ReleaseFilteredAuraDisplay(handle)
+        return nil, code
+    end
+    handle.active = true
+    return handle
+end
+
+function Unit.CreatePlayerHarmfulGroup(parent, spec)
+    return CreateHarmfulGroup(parent, spec, "player")
+end
+
+-- Same display-only contract. The caller validates role and roster membership
+-- before binding and again before revealing a prewarmed raid slot.
+function Unit.CreateRaidHarmfulGroup(parent, spec, token)
+    if IsSecretValue(token) or type(token) ~= "string" or not token:match("^raid[1-9]%d?$")
+        or tonumber(token:sub(5)) > 40 or not IsPublicAuraTable(spec) or IsSecretValue(spec.mode)
+        or (spec.mode ~= "exact" and spec.mode ~= "role") then
+        return nil, "raid-harmful-invalid-spec"
+    end
+    return CreateHarmfulGroup(parent, spec, token)
 end
 
 function Unit.CreateFilteredAuraDurationDisplay(parent, unit, spellID, options)

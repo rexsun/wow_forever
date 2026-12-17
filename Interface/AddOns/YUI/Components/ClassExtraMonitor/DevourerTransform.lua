@@ -613,10 +613,12 @@ local function EnsureWidget()
     Widget.iconTextLayer = iconTextLayer
 
     local iconCount = GUI2:CreateText(iconTextLayer, "", 20, "color.text.primary", "CENTER")
+    iconCount.gui2ColorKey = nil
     SetTextColor(iconCount, DEFAULT_COUNT_COLOR)
     Widget.iconCount = iconCount
 
     local iconTimer = GUI2:CreateText(iconTextLayer, "", 28, "color.text.primary", "CENTER")
+    iconTimer.gui2ColorKey = nil
     iconTimer:SetPoint("CENTER", iconFrame, "CENTER", 0, 0)
     SetTextColor(iconTimer, DEFAULT_TIMER_COLOR)
     Widget.iconTimer = iconTimer
@@ -649,9 +651,11 @@ local function EnsureWidget()
     end
     Widget.barTextLayer = barTextLayer
     local barCount = GUI2:CreateText(barTextLayer, "", 18, "color.text.primary", "CENTER")
+    barCount.gui2ColorKey = nil
     SetTextColor(barCount, DEFAULT_COUNT_COLOR)
     Widget.barCount = barCount
     local barTimer = GUI2:CreateText(barTextLayer, "", 22, "color.text.primary", "RIGHT")
+    barTimer.gui2ColorKey = nil
     SetTextColor(barTimer, DEFAULT_TIMER_COLOR)
     Widget.barTimer = barTimer
 
@@ -660,12 +664,14 @@ local function EnsureWidget()
     local textCountSlot = GUI2:CreateFrame(textGroup, { width = 112, height = 30, mouse = false })
     Widget.textCountSlot = textCountSlot
     local textCount = GUI2:CreateText(textCountSlot, "", 20, "color.text.primary", "CENTER")
+    textCount.gui2ColorKey = nil
     textCount:SetPoint("CENTER", textCountSlot, "CENTER", 0, 0)
     SetTextColor(textCount, DEFAULT_COUNT_COLOR)
     Widget.textCount = textCount
     local textTimerSlot = GUI2:CreateFrame(textGroup, { width = 112, height = 24, mouse = false })
     Widget.textTimerSlot = textTimerSlot
     local textTimer = GUI2:CreateText(textTimerSlot, "", 32, "color.text.primary", "CENTER")
+    textTimer.gui2ColorKey = nil
     textTimer:SetPoint("CENTER", textTimerSlot, "CENTER", 0, 0)
     SetTextColor(textTimer, DEFAULT_TIMER_COLOR)
     Widget.textTimer = textTimer

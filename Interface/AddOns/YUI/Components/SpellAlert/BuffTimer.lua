@@ -160,7 +160,11 @@ local function Display(r)
             r.handle.container:SetAuraSlotCandidateFilters(SLOT, { includeSpellIDs = { [r.buffID] = true } })
             r.boundID = r.buffID
         end
-        if r.revision ~= revision then
+        -- Keep the current native style until the existing restriction
+        -- notification permits updating both the button and its bound text.
+        local canAccess = Unit.CanAccessAuraRegion
+        if r.revision ~= revision and (not canAccess or
+            (canAccess(r.text) and canAccess(r.handle.frames and r.handle.frames[1]))) then
             Style(r.text, settings)
             assert(Unit.SetFilteredAuraDurationTextOptions(r.handle, durationOptions), "duration-options-unavailable")
             r.revision = revision
@@ -298,7 +302,12 @@ end
 local function Retry()
     if not running then return end
     PrepareNativeOptions()
-    for _, r in ipairs(pool) do if r.active and (r.failed or not r.displaying) then r.failed = false; Display(r) end end
+    for _, r in ipairs(pool) do
+        if r.active and (r.failed or not r.displaying or r.revision ~= revision) then
+            r.failed = false
+            Display(r)
+        end
+    end
 end
 local function SpecChanged()
     if not running then return end
@@ -361,6 +370,7 @@ function Timer.Preview(button, side, c, parent)
         host:SetPoint("CENTER", button, "CENTER")
         host:SetFrameLevel(button:GetFrameLevel() + 1)
         text = GUI:CreateText(host, "", c.size, "color.text.primary")
+        text.gui2ColorKey = nil
         button.yuiBuffTimerPreviewHost = host
         button.yuiBuffTimerPreview = text
     end

@@ -2435,6 +2435,7 @@ local function CreateTextPairLine(parent, options)
     line.label:SetPoint("LEFT", line, "LEFT", 0, 0)
     line.label:SetJustifyH("LEFT")
     line.value = GUI2:CreateText(line, "", "font.size.md", "color.text.primary")
+    line.label.gui2ColorKey, line.value.gui2ColorKey = nil, nil
     line.value:SetPoint("RIGHT", line, "RIGHT", 0, 0)
     line.value:SetJustifyH("RIGHT")
     return line

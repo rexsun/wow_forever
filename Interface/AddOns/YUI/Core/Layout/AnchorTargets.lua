@@ -202,6 +202,7 @@ local function CreatePlaceholderFrame(value)
     local label
     if GUI2 and GUI2.CreateText then
         label = GUI2:CreateText(frame, AnchorTargetDisplayText(value), "font.size.md", "color.text.primary")
+        label.gui2ColorKey = nil
     else
         label = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     end

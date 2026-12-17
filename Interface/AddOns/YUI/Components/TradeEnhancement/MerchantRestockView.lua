@@ -776,7 +776,9 @@ local function PaintEditorText(text, native)
     end
     if text.restockHeadingKey then
         local color = native and _G.NORMAL_FONT_COLOR
-        if color then text:SetTextColor(color.r, color.g, color.b, 1)
+        if color then
+            text.gui2ColorKey, text.gui2ColorFallback = nil, nil
+            text:SetTextColor(color.r, color.g, color.b, 1)
         else gui:SetTextColorKey(text, text.restockHeadingKey) end
     end
 end

@@ -33,6 +33,9 @@ local function EnsureLockoutRow(gui, tooltip, index)
         panel.rows = {}
         panel.activeRows = 0
         lockoutPanels[tooltip] = panel
+    elseif index == 1 then
+        -- Native cleanup only hides the panel. Detach the old tooltip line before measuring.
+        panel:ClearAllPoints()
     end
 
     local row = panel.rows[index]
@@ -734,8 +737,8 @@ local function LayoutLockoutRows(panel, count, nameWidth, progressWidth, resetWi
     end
     panel.activeRows = count
     panel:SetSize(width, offset)
-    -- The native insert helper also reads these dimensions for its own layout.
-    return LockoutDimension(panel:GetWidth()) ~= nil and LockoutDimension(panel:GetHeight()) ~= nil
+    if not LockoutDimension(panel:GetWidth()) or not LockoutDimension(panel:GetHeight()) then return end
+    return width, offset
 end
 
 local function AddLockoutHeading(tooltip)
@@ -743,15 +746,36 @@ local function AddLockoutHeading(tooltip)
     tooltip:AddLine(L["clock.tooltip.saved_instances"])
 end
 
+local function InsertLockoutPanel(tooltip, panel, width, height, lineHeight)
+    -- 挂到提示行后 GetWidth() 可能受限。先用公开尺寸完成计算，再一次性写入。
+    local minimum = LockoutDimension(tooltip:GetMinimumWidth())
+    local currentLine = LockoutDimension(tooltip:NumLines())
+    local spacing = tooltip:GetCustomLineSpacing()
+    if not minimum or not currentLine or SecurityAPI.IsSecretValue(spacing) then return false end
+    local step = math.floor(lineHeight + 0.5) + (spacing or 2)
+    if step <= 0 then return false end
+
+    AddLockoutHeading(tooltip)
+    GameTooltip_AddBlankLinesToTooltip(tooltip, math.ceil(height / step))
+    if minimum < width then tooltip:SetMinimumWidth(width) end
+    -- 标题占两行，面板已由当前提示框创建，沿用原生 insertedFrames 清理。
+    panel:SetPoint("TOPLEFT", tooltip:GetLeftLine(currentLine + 3), "TOPLEFT", 0, 0)
+    tooltip.insertedFrames = tooltip.insertedFrames or {}
+    table.insert(tooltip.insertedFrames, panel)
+    panel:Show()
+    return true
+end
+
 local function AddSavedInstanceRows(tooltip, numSaved, modern, useColumns)
     local count, nameWidth, progressWidth, resetWidth = 0, 0, LOCKOUT_MIN_PROGRESS_WIDTH, 0
-    local font, size, flags
+    local font, size, flags, textHeight
     if useColumns then
         if tooltip.IsAnchoringSecret and SecurityAPI.SafeBoolean(tooltip:IsAnchoringSecret()) ~= false then
             return false
         end
         local fontLine = tooltip:GetLeftLine(2)
-        if not fontLine or not LockoutDimension(fontLine:GetLineHeight()) then return false end
+        textHeight = fontLine and LockoutDimension(fontLine:GetLineHeight())
+        if not textHeight then return false end
         font, size, flags = fontLine:GetFont()
         if SecurityAPI.IsSecretValue(font) or SecurityAPI.IsSecretValue(size) or SecurityAPI.IsSecretValue(flags) then
             return false
@@ -808,9 +832,9 @@ local function AddSavedInstanceRows(tooltip, numSaved, modern, useColumns)
     end
     if useColumns and count > 0 then
         local panel = lockoutPanels[tooltip]
-        if not LayoutLockoutRows(panel, count, nameWidth, progressWidth, resetWidth) then return false end
-        AddLockoutHeading(tooltip)
-        GameTooltip_InsertFrame(tooltip, panel)
+        local width, height = LayoutLockoutRows(panel, count, nameWidth, progressWidth, resetWidth)
+        if not width then return false end
+        return InsertLockoutPanel(tooltip, panel, width, height, textHeight)
     end
     return true
 end
@@ -820,7 +844,7 @@ local function AddSavedInstances(tooltip)
     if numSaved == 0 then return end
 
     local modern = YUI.IsRetail or YUI.IsForever
-    if modern and type(GameTooltip_InsertFrame) == "function" and AddSavedInstanceRows(tooltip, numSaved, modern, true) then
+    if modern and type(GameTooltip_AddBlankLinesToTooltip) == "function" and AddSavedInstanceRows(tooltip, numSaved, modern, true) then
         return
     end
     -- The column pass adds nothing to the tooltip until all dimensions are usable.
@@ -852,15 +876,6 @@ function Module:CreateBarItem(parent)
         if not self.lastRaidInfoRequest or (now - self.lastRaidInfoRequest) > 10 then
             self.lastRaidInfoRequest = now
             RequestRaidInfo()
-        end
-
-        local db = GetYBarDB() and GetYBarDB().Clock or {}
-        if Module:ShouldShowCombatTime(db) then
-            Module:ApplyTextColors(self, db)
-        else
-            YBar:SetThemedTextAccent(self.textH)
-            YBar:SetThemedTextAccent(self.textM)
-            YBar:SetThemedTextAccent(self.textSep)
         end
 
         local tooltipAnchor = "ANCHOR_TOP"
@@ -898,9 +913,6 @@ function Module:CreateBarItem(parent)
         if GameTooltip:GetOwner() == self then
             YUI.HideGameTooltip()
         end
-        YBar:RestoreThemedTextColor(self.textH)
-        YBar:RestoreThemedTextColor(self.textM)
-        YBar:RestoreThemedTextColor(self.textSep)
         Module:UpdateTimeText(self)
     end)
     
@@ -988,6 +1000,7 @@ function Module:CreateBarItem(parent)
     content.textH = textH
     content.textSep = textSep
     content.textM = textM
+    YBar:RegisterBarItemHoverText(frame, textH, textSep, textM)
     
     -- 兼容旧引用 (外部可能通过 Module.frame 访问)
     frame.content = content

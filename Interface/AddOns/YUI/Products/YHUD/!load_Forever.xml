@@ -1,5 +1,16 @@
 <Ui xmlns="http://www.blizzard.com/wow/ui/">
     <Script file="Client\Forever.lua"/>
+    <Script file="Client\RaidAPI_Forever.lua"/>
+    <Script file="Locales\RaidCatalog_enUS.lua"/>
+    <Script file="Locales\RaidCatalog_zhCN.lua"/>
+    <Script file="Locales\RaidCatalog_zhTW.lua"/>
+    <Script file="Locales\RaidView_enUS.lua"/>
+    <Script file="Locales\RaidView_zhCN.lua"/>
+    <Script file="Locales\RaidView_zhTW.lua"/>
+    <Script file="Locales\RaidPanel_enUS.lua"/>
+    <Script file="Locales\RaidPanel_zhCN.lua"/>
+    <Script file="Locales\RaidPanel_zhTW.lua"/>
+    <Script file="Catalog\Forever\RaidCatalog.lua"/>
     <Script file="Catalog\Forever\DefaultProfile.lua"/>
     <Script file="Product\Defaults.lua"/>
     <Script file="Product\StorageBudget.lua"/>
@@ -17,5 +28,14 @@
     <Script file="Runtime\QueuedAttack_Forever.lua"/>
     <Script file="View\ManaRegen_Forever.lua"/>
     <Script file="Runtime\Sound.lua"/>
+    <Script file="Settings\RaidSettings.lua"/>
+    <Script file="Runtime\RaidTimeline_Forever.lua"/>
+    <Script file="Runtime\RaidContext_Forever.lua"/>
+    <Script file="Runtime\RaidMechanics_Forever.lua"/>
+    <Script file="View\RaidView.lua"/>
+    <Script file="Settings\UI\RaidPortrait.lua"/>
+    <Script file="Settings\UI\RaidDesigner.lua"/>
+    <Script file="Settings\UI\RaidPanel.lua"/>
+    <Script file="Settings\UI\RaidFeedback.lua"/>
     <Script file="Product\Lifecycle.lua"/>
 </Ui>

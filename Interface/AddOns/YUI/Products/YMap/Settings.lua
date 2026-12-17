@@ -745,6 +745,7 @@ local function RenderDifficultyStylePreview(parent, x, y, width, textStyle)
         local meaning = T("difficulty.meaning." .. style.id)
 
         local code = GUI2:CreateText(preview, label, "font.size.lg", "color.text.primary")
+        code.gui2ColorKey = nil
         YMap.Minimap:ApplyDifficultyTextStyle(code)
         code:SetPoint("TOPLEFT", preview, "TOPLEFT", left, top)
         code:SetWidth(54)

@@ -3490,6 +3490,7 @@ function Manager:SetNameFontStringColor(fontString, data)
 
     local color = self:GetConversationNameColor(data)
     if color then
+        fontString.gui2ColorKey, fontString.gui2ColorFallback = nil, nil
         SetFontStringColor(fontString, color)
     else
         SetTextColor(fontString, "color.text.primary")
@@ -4005,6 +4006,7 @@ function Manager:ShowFallbackContextMenu(anchor, data)
         menu = GUI2:CreateFrame(UIParent, {
             name = "YUI_WhisperManagerContextMenu",
             template = "BackdropTemplate",
+            cornerKind = "panel",
             surface = "color.surface.popup",
             border = "color.popup.border",
             shadow = true,
@@ -4736,6 +4738,7 @@ function Manager:CreateListFrame()
     local frame = GUI2:CreateFrame(UIParent, {
         name = "YUI_WhisperManagerListFrame",
         template = "BackdropTemplate",
+        cornerKind = "panel",
         width = width,
         height = height,
         surface = "color.surface.panel",
@@ -4785,6 +4788,7 @@ function Manager:CreateListFrame()
 
     local listPanel = GUI2:CreateFrame(frame, {
         template = "BackdropTemplate",
+        cornerKind = "panel",
         width = LIST_PANEL_WIDTH,
         surface = "color.surface.raised",
         border = "color.border.subtle",
@@ -4863,6 +4867,7 @@ function Manager:CreateListFrame()
             GUI2:ApplyTexturePixelPolicy(unreadBg, { snapToPixelGrid = false, texelSnappingBias = 0 })
         end
         SetTextureColor(unreadBg, UNREAD_ROW_BG_COLOR)
+        if GUI2.AddCornerLayer then GUI2:AddCornerLayer(row, unreadBg) end
         unreadBg:Hide()
         row.unreadBg = unreadBg
 
@@ -4887,6 +4892,7 @@ function Manager:CreateListFrame()
         row.nameText = nameText
 
         local unreadDot = GUI2:CreateText(row, "", "font.size.sm", "color.state.danger")
+        unreadDot.gui2ColorKey = nil
         unreadDot:SetSize(LIST_ROW_UNREAD_DOT_WIDTH, 18)
         unreadDot:SetJustifyH("CENTER")
         unreadDot:Hide()
@@ -4980,6 +4986,7 @@ function Manager:CreateDetailFrame()
     local frame = GUI2:CreateFrame(UIParent, {
         name = "YUI_WhisperManagerDetailFrame",
         template = "BackdropTemplate",
+        cornerKind = "panel",
         width = DETAIL_WINDOW_WIDTH,
         height = WINDOW_HEIGHT,
         surface = "color.surface.panel",
@@ -5015,6 +5022,7 @@ function Manager:CreateDetailFrame()
 
     local messagePanel = GUI2:CreateFrame(frame, {
         template = "BackdropTemplate",
+        cornerKind = "panel",
         surface = "color.surface.raised",
         border = "color.border.subtle",
         mouse = true,
@@ -5037,7 +5045,7 @@ function Manager:CreateDetailFrame()
     local conversationTitleRaceIcon = GUI2:CreateIconSlot(frame, {
         size = TITLE_ICON_SIZE,
         variant = "bare",
-        shape = "square",
+        shape = "theme",
         padding = 0,
     })
     conversationTitleRaceIcon:SetPoint("LEFT", conversationTitlePrefix, "RIGHT", TITLE_GAP, 0)
@@ -5079,6 +5087,7 @@ function Manager:CreateDetailFrame()
     frame.conversationLevelTag = conversationLevelTag
 
     local conversationStatusTag = GUI2:CreateText(frame, "", "font.size.sm", "color.text.secondary")
+    conversationStatusTag.gui2ColorKey = nil
     conversationStatusTag:SetSize(TITLE_STATUS_WIDTH, 24)
     conversationStatusTag:SetPoint("LEFT", conversationLevelTag, "RIGHT", TITLE_GAP, 0)
     conversationStatusTag:SetJustifyH("LEFT")
@@ -5086,6 +5095,7 @@ function Manager:CreateDetailFrame()
     frame.conversationStatusTag = conversationStatusTag
 
     local conversationTag = GUI2:CreateText(frame, "", "font.size.sm", "color.state.warning")
+    conversationTag.gui2ColorKey = nil
     conversationTag:SetSize(TITLE_RELATION_WIDTH, 24)
     conversationTag:SetPoint("BOTTOMRIGHT", messagePanel, "TOPRIGHT", 0, 6)
     conversationTag:SetJustifyH("RIGHT")

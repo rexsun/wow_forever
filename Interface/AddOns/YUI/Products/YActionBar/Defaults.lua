@@ -1208,7 +1208,8 @@ for _, config in pairs(YAB.Defaults.bars or {}) do
 end
 
 ApplyOverrides(YAB.Defaults, {
-    interaction = { formPagingSpecs = {} },
+    -- 空范围跟随已启用的普通动作条，按键和临时隐藏状态不属于配置方案。
+    interaction = { formPagingSpecs = {}, visibilityShortcutBars = {} },
     appearance = {
         assistedHighlight = false,
         showActionState = true,
@@ -1375,7 +1376,13 @@ function YAB:MergeDefaults(db)
     end
     if self.ClassTools then self.ClassTools:InitializeDB(db) end
     if self.MageTools then self.MageTools:InitializeDB(db) end
+    if type(db.interaction) ~= "table" then db.interaction = {} end
     FillDefaults(db, self.Defaults)
+    local mask = db.interaction.visibilityShortcutBars
+    if self.ConfigSets and self.ConfigSets.NormalizeVisibilityShortcutBars
+        and (type(mask) ~= "table" or next(mask) ~= nil) then
+        db.interaction.visibilityShortcutBars = self.ConfigSets:NormalizeVisibilityShortcutBars(mask)
+    end
     if Client.itemBars == true then
         for _, id in ipairs({ "equipmentTools", "consumables" }) do
             local config = db.specialBars[id]

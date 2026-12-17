@@ -30,7 +30,7 @@ function ns.RotDoneText()
             local trees = {}
             for i = 1, 3 do if type(T[i]) == "table" then trees[#trees + 1] = ns.L(T[i].name[1], T[i].name[2]) end end
             local nm = ns.L(CLS_CN[c][1], CLS_CN[c][2])
-            out[#out + 1] = (c == "Paladin" and #trees > 0) and (nm .. "（" .. table.concat(trees, " / ") .. "）") or nm
+            out[#out + 1] = ((c == "Paladin" or c == "Hunter") and #trees > 0) and (nm .. "（" .. table.concat(trees, " / ") .. "）") or nm
         end
     end
     return ns.L("已做：", "Done: ") .. table.concat(out, " / ")
@@ -42,7 +42,7 @@ function ns.RotMissingText()
     if R and R.Current then R.Current() end
     if R and R.unknown and R.UnknownText then return R.UnknownText() end   -- 12-15 判不出天赋系：说原因，不套别的专精
     if R and R.Status and R.Status(cls, tree) == "skip" then
-        local nm = { [1] = { "神圣", "Holy" } }
+        local nm = ({ Paladin = { [1] = { "神圣", "Holy" } }, Hunter = { [3] = { "生存", "Survival" } } })[cls] or {}   -- 12-16 猎人生存暂不做
         local t = nm[tree] or { "这一系", "this tree" }
         return string.format(ns.L("%s · %s 的手法还没做（暂时不做）", "%s %s rotation isn't done yet"), ns.L((CLS_CN[cls] or { cls })[1], (CLS_CN[cls] or { cls, cls })[2]), ns.L(t[1], t[2]))
     end
@@ -93,6 +93,10 @@ condText = function(w)
     if w == "tank" then return ns.L("读得到：怪在你身上", "readable: you are tanking") end
     if w == "nobuff" then return ns.L("身上没有这个增益", "the buff is missing") end
     if cond == "opt" then return ns.L("设置开着", "setting on") end
+    -- 12-16 猎人
+    if w == "combat" then return ns.L("在战斗中", "in combat") end
+    if w == "pet:none" then return ns.L("宠物没在身边", "no pet out") end
+    if w == "pet:dead" then return ns.L("宠物死了", "pet is dead") end
     return w
 end
 

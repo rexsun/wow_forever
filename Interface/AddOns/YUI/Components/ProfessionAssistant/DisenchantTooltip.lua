@@ -76,15 +76,15 @@ local function ReadReference(tooltip, data, processing, getterName, filteredID)
     end
     local linkID = link and tonumber(link:match("^item:(%d+):") or link:match("^item:(%d+)$")
         or link:match("|Hitem:(%d+)[:|]"))
-    if linkID and linkID > 0 and (not itemID or itemID == linkID) then return link, overrideLevel end
+    if linkID and linkID > 0 and (not itemID or itemID == linkID) then return link, overrideLevel, linkID end
     if getterName == "GetItemKey" and PublicTable(processing.getterArgs) then
         local key = processing.getterArgs[1]
         if not PublicTable(key) then return end
         local keyID, keyLevel = PositiveInteger(key.itemID), PositiveInteger(key.itemLevel)
-        if keyID and keyLevel and (not itemID or itemID == keyID) then return keyID, overrideLevel or keyLevel end
+        if keyID and keyLevel and (not itemID or itemID == keyID) then return keyID, overrideLevel or keyLevel, keyID end
     end
     -- Only a catalog preview can stand on the base item data alone.
-    if catalogGetters[getterName] then return itemID, overrideLevel end
+    if catalogGetters[getterName] then return itemID, overrideLevel, itemID end
 end
 
 local function ReadFilteredProfessionItem(tooltip, processing, data, getterName)
@@ -107,17 +107,7 @@ local function ComparisonOwner(tooltip)
     if ok and not Security.IsSecretValue(anchor) and anchor == parent then return parent end
 end
 
-local function AllowsDisenchant(data)
-    if not PublicTable(data.lines) then return false end
-    local blocked = ITEM_DISENCHANT_NOT_DISENCHANTABLE
-    for _, line in ipairs(data.lines) do
-        if not PublicTable(line) or Security.IsSecretValue(line.leftText) then return false end
-        if blocked and line.leftText == blocked then return false end
-    end
-    return true
-end
-
-local function GetResults(record, reference, getterName, overrideLevel)
+local function GetResults(record, reference, getterName, overrideLevel, itemID)
     local recipeOutput = getterName == "GetRecipeResultItem"
     if reference ~= record.reference or getterName ~= record.getter then
         record.reference, record.getter = reference, getterName
@@ -142,13 +132,13 @@ local function GetResults(record, reference, getterName, overrideLevel)
         end
     end
     if not record.quality then return end
-    if overrideLevel then return Data.Find(record.quality, record.class, overrideLevel) end
+    if overrideLevel then return Data.Find(record.quality, record.class, overrideLevel, itemID) end
     -- The profession output rebuilds every frame with the same item until the preview changes.
     if recipeOutput and record.recipeResolved then return record.recipeResults end
     local ok, level = pcall(Item.GetLevel, reference)
     level = ok and Security.SafeNumber(level)
     if level and level > 0 and level < math.huge then
-        local results = Data.Find(record.quality, record.class, level)
+        local results = Data.Find(record.quality, record.class, level, itemID)
         if recipeOutput then record.recipeResolved, record.recipeResults = true, results end
         return results
     end
@@ -181,22 +171,22 @@ local function GetRows(results)
     local ready, highest = true, 0
     for _, result in ipairs(results) do
         if not GetMaterial(result.itemID) then ready = false end
-        highest = math.max(highest, result.probability)
+        highest = math.max(highest, result.probability or 0)
     end
     if not ready then return end
     rows = {}
     for index, result in ipairs(results) do
-        local quantity = result.min == result.max and L["tooltip.quantity"]:format(result.min)
-            or L["tooltip.quantityRange"]:format(result.min, result.max)
-        local probability = ("%.12g%%"):format(result.probability)
-        if #results > 1 then
-            local color = result.probability == highest and MAIN_PROBABILITY_COLOR or SECONDARY_PROBABILITY_COLOR
-            probability = color .. probability .. "|r"
+        local left, right = materials[result.itemID], L["tooltip.unconfirmed"]
+        if not results.unconfirmed then
+            local quantity = result.min == result.max and L["tooltip.quantity"]:format(result.min)
+                or L["tooltip.quantityRange"]:format(result.min, result.max)
+            left, right = left .. " " .. quantity, ("%.12g%%"):format(result.probability)
+            if #results > 1 then
+                local color = result.probability == highest and MAIN_PROBABILITY_COLOR or SECONDARY_PROBABILITY_COLOR
+                right = color .. right .. "|r"
+            end
         end
-        rows[index] = {
-            left = materials[result.itemID] .. " " .. quantity,
-            right = probability,
-        }
+        rows[index] = { left = left, right = right }
     end
     rowsByBand[results] = rows
     return rows
@@ -210,7 +200,7 @@ local function PriceEstimate(record)
 end
 
 local function DrawPrice(tooltip, record, labelKey)
-    if not showPrices or record.valueDrawn then return end
+    if not showPrices or record.valueDrawn or record.results.unconfirmed then return end
     local estimate = PriceEstimate(record)
     if not estimate then return end
     local label = L[labelKey]
@@ -295,9 +285,9 @@ local function Prepare(tooltip, data, processing, preserveCurrent)
         filteredID = ReadFilteredProfessionItem(tooltip, processing, data, getterName)
         if not filteredID then return end
     end
-    local reference, overrideLevel = ReadReference(tooltip, data, processing, getterName, filteredID)
-    local results = reference and GetResults(record, reference, getterName, overrideLevel)
-    if not results or not AllowsDisenchant(data) then return end
+    local reference, overrideLevel, itemID = ReadReference(tooltip, data, processing, getterName, filteredID)
+    local results = reference and GetResults(record, reference, getterName, overrideLevel, itemID)
+    if not results or not Data.AllowsTooltip(data) then return end
     record.parent, record.results = parent, results
     return record
 end

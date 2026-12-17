@@ -6,6 +6,8 @@
 --   信标被设成「点了才加载」（功能中心关了「组队」）= 登录没有转盘，等信标加载才出来（同饰品小窗口，已知限制）
 --   ⛔ 排在 TrinketWinHook.lua 后面（信标最后一个文件）
 local _, ns = ...; ns = _G.GearInsightForever or ns
+-- 12-16 用户「设置里搜「驱散」搜不到」：开关 + 登录触发已挪到内核 GroupHookStub.lua（_Group 点了才加载时也登记 / 拉起）→ 内核有桩就整个跳过；下面只在旧内核 + 新信标混装时才跑
+if ns._wheelStub then return end
 local function L(cn, en) return ns.L and ns.L(cn, en) or cn end
 -- 12-15 用户拍板「吃药转盘默认开」：一次性迁移（存档 wheel.v = 2；参照自动发言改默认的做法，只迁一次，之后完全听存档）
 --   · 没有 wheel 段（新账号 / 从没碰过）或者是空表 → 开

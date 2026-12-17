@@ -49,6 +49,7 @@ local defaults = {
     tradeWhisper = true,
     autoBag = true,
     merchantFrame = true,
+    shortRecipeNames = YUI.IsForever and true or nil,
     knownItemTint = true,
     knownItemColor = KnownItems.defaultColor,
     autoDelete = true,
@@ -899,6 +900,56 @@ local function ApplyMerchantExtraItemSkin(index)
     end
 end
 
+function MerchantSkinCompat:PrepareForeverGrid()
+    -- 购买和购回复用同一批商品格。先检查整页，避免混用两种行高。
+    if self:GetMode() then return false end
+    for index = 1, MERCHANT_EXPANDED_ITEMS_PER_PAGE do
+        local item = GetMerchantItem(index)
+        if not item or self.IsForbiddenObject(item) or item.__YUITradeSkin
+            or not item.ItemButton or self.IsForbiddenObject(item.ItemButton)
+            or not item.Name or not _G["MerchantItem" .. index .. "SlotTexture"]
+            or not _G["MerchantItem" .. index .. "NameFrame"]
+        then
+            return false
+        end
+    end
+
+    for index = 1, MERCHANT_EXPANDED_ITEMS_PER_PAGE do
+        local item = GetMerchantItem(index)
+        local button, name = item.ItemButton, item.Name
+        local slot = _G["MerchantItem" .. index .. "SlotTexture"]
+        local label = _G["MerchantItem" .. index .. "NameFrame"]
+        item:SetHeight(54)
+        button:SetScale(0.875)
+        button:ClearAllPoints()
+        button:SetPoint("LEFT", item, "LEFT", 0, 0)
+        slot:SetSize(56, 56)
+        slot:ClearAllPoints()
+        slot:SetPoint("CENTER", button, "CENTER", 0, 0)
+
+        -- 原生价格锚在底图下沿往上 31 处，底图含透明留白。
+        -- 将价格区留在距格顶 39–52 的位置，混合支付仍由原生逻辑拼接。
+        label:SetSize(137, 84)
+        label:ClearAllPoints()
+        label:SetPoint("TOPLEFT", item, "TOPLEFT", 36, 1)
+        name:ClearAllPoints()
+        name:SetPoint("TOPLEFT", item, "TOPLEFT", 40, -1)
+        name:SetSize(112, 36)
+        name:SetWordWrap(true)
+        name:SetNonSpaceWrap(true)
+        name:SetMaxLines(2)
+        local font, size, flags = name:GetFont()
+        if font and size and size > 10 then
+            name:SetFont(font, math.max(10, size - 1), flags or "")
+        end
+    end
+    if self.LocalizeMerchantTooltip and GameTooltip and type(GameTooltip.SetMerchantItem) == "function"
+        and type(hooksecurefunc) == "function" then
+        hooksecurefunc(GameTooltip, "SetMerchantItem", self.LocalizeMerchantTooltip)
+    end
+    return true
+end
+
 local function EnsureMerchantExtraItems()
     if not MerchantFrame or not CreateFrame then
         return
@@ -918,6 +969,10 @@ local function EnsureMerchantExtraItems()
         end
 
         ApplyMerchantExtraItemSkin(index)
+    end
+
+    if YUI.IsForever and MerchantSkinCompat.foreverGridReady == nil then
+        MerchantSkinCompat.foreverGridReady = MerchantSkinCompat:PrepareForeverGrid()
     end
 end
 
@@ -1936,18 +1991,18 @@ local function SetBatchBuyItemNameColor(text, quality)
     quality = tonumber(quality)
     if quality then
         local itemAPI = YUI.API and YUI.API.Item
+        local r, g, b
         if itemAPI and type(itemAPI.GetQualityColor) == "function" then
-            local r, g, b = itemAPI.GetQualityColor(quality)
-            if r then
-                text:SetTextColor(r, g, b, 1)
-                return
-            end
+            r, g, b = itemAPI.GetQualityColor(quality)
         elseif type(GetItemQualityColor) == "function" then
-            local r, g, b = GetItemQualityColor(quality)
-            if r then
-                text:SetTextColor(r, g, b, 1)
-                return
+            r, g, b = GetItemQualityColor(quality)
+        end
+        if r then
+            if text.gui2ColorKey or text.gui2ColorFallback then
+                text.gui2ColorKey, text.gui2ColorFallback = nil, nil
             end
+            text:SetTextColor(r, g, b, 1)
+            return
         end
     end
 
@@ -2304,6 +2359,7 @@ local function CreateBatchBuyIconSlot(parent)
     local slot
     if GUI2 and type(GUI2.CreateIconSlot) == "function" then
         slot = GUI2:CreateIconSlot(parent, {
+            shape = "theme",
             name = "YUITradeBatchBuyItemIcon",
             size = BATCH_BUY_ICON_SIZE,
             icon = "Interface\\Icons\\INV_Misc_QuestionMark",
@@ -2857,6 +2913,149 @@ local function InstallBatchBuyHooks()
     batchBuyHooksInstalled = true
 end
 
+if YUI.IsForever then
+    -- 物品名随客户端语言变化，部分本地化条目仍使用英文。手册仅限急救子类。
+    local locale = YUI.Locale.GetClientLocale and YUI.Locale:GetClientLocale() or "enUS"
+    local firstAid = 7
+    local english = { Formula = true, Recipe = true, Pattern = true, Plans = true, Schematic = true, Manual = firstAid }
+    local prefixes = ({
+        zhCN = { ["公式"]=true, ["配方"]=true, ["图样"]=true, ["设计图"]=true, ["结构图"]=true, ["食谱"]=true, ["手册"]=firstAid },
+        zhTW = { ["公式"]=true, ["配方"]=true, ["圖樣"]=true, ["設計圖"]=true, ["結構圖"]=true, ["食譜"]=true, ["手冊"]=firstAid },
+        deDE = { Formel=true, Rezept=true, Muster=true, ["Pläne"]=true, Bauplan=true, Schema=true, Handbuch=firstAid },
+        frFR = { Formule=true, Recette=true, Patron=true, Plans=true, ["Schéma"]=true, Manuel=firstAid },
+        esES = { ["Fórmula"]=true, Receta=true, ["Patrón"]=true, ["Diseño"]=true, Esquema=true, Manual=firstAid },
+        ptBR = { ["Fórmula"]=true, Receita=true, Molde=true, ["Instruções"]=true, Diagrama=true, Manual=firstAid },
+        koKR = { ["주문식"]=true, ["조리법"]=true, ["조제법"]=true, ["도안"]=true, ["도면"]=true, ["설계도"]=true,
+            ["설명서"]=firstAid, ["처방전"]=firstAid },
+        ruRU = { ["Формула"]=true, ["Рецепт"]=true, ["Выкройка"]=true, ["Чертеж"]=true, ["Схема"]=true,
+            ["Учебник"]=firstAid, ["Инструкция"]=firstAid },
+    })[locale == "esMX" and "esES" or locale] or english
+
+    -- 1.60.1.71427 的设施蓝图与专业配方可能同类且同前缀（如德语 Bauplan）。
+    local blueprints = {
+        [273085]=true, [273086]=true, [273087]=true, [273092]=true, [273096]=true, [273097]=true,
+        [273098]=true, [273099]=true, [273101]=true, [273102]=true, [273103]=true, [273105]=true,
+        [273106]=true, [273109]=true, [273112]=true, [273113]=true, [273115]=true, [273116]=true,
+        [273117]=true, [273118]=true, [273119]=true, [273120]=true, [273121]=true, [273122]=true,
+        [273124]=true, [273141]=true,
+    }
+    local security = YUI.API and YUI.API.Security
+    local function IsSecret(value)
+        return security and security.IsSecretValue(value)
+    end
+
+    -- 1.60.1.71427 简繁客户端均缺这六个物品名。核对英文原名和物品 ID，客户端补译后自动让出。
+    local missingFormulas = (locale == "zhCN" or locale == "zhTW") and {
+        ["Formula: Enchant 2H Weapon - Lesser Agility"] = 249511,
+        ["Formula: Enchant 2H Weapon - Lesser Strength"] = 249513,
+        ["Formula: Enchant 2H Weapon - Strength"] = 249523,
+        ["Formula: Enchant 2H Weapon - Mighty Spell Power"] = 249525,
+        ["Formula: Enchant 2H Weapon - Mighty Healing Power"] = 249526,
+        ["Formula: Enchant 2H Weapon - Spellblasting"] = 274394,
+    }
+
+    -- false 表示保持全名，nil 表示分类暂不可用，等下一次原生刷新再试。
+    local function ResolveRecipe(name, link)
+        if not name:find(":", 1, true) and not name:find("：", 1, true) then return false end
+        -- 法语冒号两侧可能有不换行空格。等字节替换用于定位，正文仍从原名截取。
+        local text = name:gsub("\194\160", "  "):gsub("\226\128\175", "   ")
+        local prefix, start = text:match("^([^:]-)%s*：%s*()")
+        if not prefix then prefix, start = text:match("^(.-)%s*:%s*()") end
+        local rule = prefixes[prefix] or english[prefix]
+        if not rule or start > #name then return false end
+
+        local api = YUI.API and YUI.API.Item
+        if not link or not api or not api.GetInfoInstant then return nil end
+        local ok, id, _, _, _, _, class, subclass = pcall(api.GetInfoInstant, link)
+        if not ok or IsSecret(id) or IsSecret(class) or IsSecret(subclass)
+            or not id or not class or not subclass then return nil end
+        if class ~= 9 or blueprints[id] or (rule ~= true and subclass ~= rule) then return false end
+        if missingFormulas and missingFormulas[name] == id and YUI.Locale.Resolve then
+            local full = YUI.Locale:Resolve("Core", "trade_enhancement.merchant.item." .. id, locale)
+            local short = full and full:match("^公式：(.+)$")
+            if short then return short, id, full end
+        end
+        return name:sub(start), id
+    end
+
+    local slots, used = {}, {}
+    local active = false
+    function MerchantSkinCompat.ClearRecipeLabels()
+        active = false
+        wipe(used)
+        for i = 1, #slots do wipe(slots[i]) end
+    end
+
+    function MerchantSkinCompat.UpdateRecipeLabels(count, enabled)
+        if not enabled and not active and not missingFormulas then return end
+        active = enabled
+        -- 全名也占用名称，避免配方与成品或另一专业的配方显示成同一件商品。
+        wipe(used)
+        for i = 1, count do
+            local button = GetMerchantItem(i).ItemButton
+            local name, link = button.name, button.link
+            local slot = slots[i]
+            if not slot then
+                slot = {}
+                slots[i] = slot
+            end
+            if IsSecret(name) or type(name) ~= "string" then
+                wipe(slot)
+            else
+                if IsSecret(link) then link = nil end
+                if slot.name ~= name or slot.link ~= link then
+                    -- 链接暂缺时分类失效，但仍需还原当前商品已经显示的短名。
+                    if slot.name ~= name then slot.applied = nil end
+                    slot.name, slot.link, slot.short, slot.id, slot.localized = name, link, nil, nil, nil
+                end
+                if slot.short == nil and (enabled or (missingFormulas and missingFormulas[name])) then
+                    slot.short, slot.id, slot.localized = ResolveRecipe(name, link)
+                end
+                if enabled then used[slot.localized or name] = true end
+                if enabled and slot.short then
+                    local previous = used[slot.short]
+                    if previous and previous ~= slot.id then
+                        used[slot.short] = true
+                    else
+                        used[slot.short] = slot.id
+                    end
+                end
+            end
+        end
+        for i = 1, count do
+            local slot = slots[i]
+            if (enabled and slot.short) or slot.localized or slot.applied then
+                local label = GetMerchantItem(i).Name
+                local current = MerchantSkinCompat.ReadRegion(label, "GetText")
+                if current == slot.name or (slot.applied and current == slot.applied) then
+                    local short = enabled and slot.short and used[slot.short] == slot.id
+                    local desired = short and slot.short or slot.localized or slot.name
+                    if current ~= desired then label:SetText(desired) end
+                    slot.applied = desired ~= slot.name and desired or nil
+                end
+            end
+        end
+        if not enabled and not missingFormulas then MerchantSkinCompat.ClearRecipeLabels() end
+    end
+
+    if missingFormulas then
+        -- 原生按钮悬停和提示刷新都会调用 SetMerchantItem。仅替换当前商品尚未被改写的首行。
+        function MerchantSkinCompat.LocalizeMerchantTooltip(tooltip, index)
+            if IsSecret(index) or type(index) ~= "number" or not IsMerchantFrameVisible() or not IsMerchantBuyTabActive() then return end
+            local i = index - GetMerchantIndexForSlot(1) + 1
+            local slot = slots[i]
+            if not slot or not slot.localized or not IsMerchantFrameEnabled() then return end
+            local item = GetMerchantItem(i)
+            local title = GameTooltipTextLeft1
+            if not item or not title or MerchantSkinCompat.IsForbiddenObject(tooltip) or MerchantSkinCompat.IsForbiddenObject(title) then return end
+            if MerchantSkinCompat.ReadRegion(tooltip, "GetOwner") == item.ItemButton
+                and MerchantSkinCompat.ReadRegion(title, "GetText") == slot.name then
+                title:SetText(slot.localized)
+            end
+        end
+    end
+end
+
 local function SyncMerchantItemPurchaseData(slot, isVisible)
     local item = GetMerchantItem(slot)
     local itemButton = (item and item.ItemButton) or GetMerchantItemButton(slot)
@@ -3078,33 +3277,37 @@ local function ApplyRetailMerchantPageLayout()
 
     local rightPanelX = GetMerchantRightPanelX()
     local visibleCount = GetVisibleMerchantItemCount()
+    local rowOffset = MerchantSkinCompat.foreverGridReady and -4 or -8
 
     SetMerchantItemPoint(1, nil, nil, 11, -69)
     SetMerchantItemPoint(2, 1, "TOPRIGHT", 12, 0)
-    SetMerchantItemPoint(3, 1, "BOTTOMLEFT", 0, -8)
+    SetMerchantItemPoint(3, 1, "BOTTOMLEFT", 0, rowOffset)
     SetMerchantItemPoint(4, 3, "TOPRIGHT", 12, 0)
-    SetMerchantItemPoint(5, 3, "BOTTOMLEFT", 0, -8)
+    SetMerchantItemPoint(5, 3, "BOTTOMLEFT", 0, rowOffset)
     SetMerchantItemPoint(6, 5, "TOPRIGHT", 12, 0)
-    SetMerchantItemPoint(7, 5, "BOTTOMLEFT", 0, -8)
+    SetMerchantItemPoint(7, 5, "BOTTOMLEFT", 0, rowOffset)
     SetMerchantItemPoint(8, 7, "TOPRIGHT", 12, 0)
-    SetMerchantItemPoint(9, 7, "BOTTOMLEFT", 0, -8)
+    SetMerchantItemPoint(9, 7, "BOTTOMLEFT", 0, rowOffset)
     SetMerchantItemPoint(10, 9, "TOPRIGHT", 12, 0)
 
     SetMerchantItemPoint(11, nil, nil, rightPanelX, -69)
     SetMerchantItemPoint(12, 11, "TOPRIGHT", 12, 0)
-    SetMerchantItemPoint(13, 11, "BOTTOMLEFT", 0, -8)
+    SetMerchantItemPoint(13, 11, "BOTTOMLEFT", 0, rowOffset)
     SetMerchantItemPoint(14, 13, "TOPRIGHT", 12, 0)
-    SetMerchantItemPoint(15, 13, "BOTTOMLEFT", 0, -8)
+    SetMerchantItemPoint(15, 13, "BOTTOMLEFT", 0, rowOffset)
     SetMerchantItemPoint(16, 15, "TOPRIGHT", 12, 0)
-    SetMerchantItemPoint(17, 15, "BOTTOMLEFT", 0, -8)
+    SetMerchantItemPoint(17, 15, "BOTTOMLEFT", 0, rowOffset)
     SetMerchantItemPoint(18, 17, "TOPRIGHT", 12, 0)
-    SetMerchantItemPoint(19, 17, "BOTTOMLEFT", 0, -8)
+    SetMerchantItemPoint(19, 17, "BOTTOMLEFT", 0, rowOffset)
     SetMerchantItemPoint(20, 19, "TOPRIGHT", 12, 0)
 
     for index = 1, MERCHANT_EXPANDED_ITEMS_PER_PAGE do
         local isVisible = index <= visibleCount
         SyncMerchantItemPurchaseData(index, isVisible)
         ShowFrame(GetMerchantItem(index), true)
+    end
+    if MerchantSkinCompat.foreverGridReady then
+        MerchantSkinCompat.UpdateRecipeLabels(visibleCount, GetDB().shortRecipeNames)
     end
 
     ShowFrame(BuybackBG, false)
@@ -4062,6 +4265,7 @@ local function OnMerchantEvent(event)
 end
 
 local function OnMerchantClosed()
+    if YUI.IsForever then MerchantSkinCompat.ClearRecipeLabels() end
     if Components.MerchantRestock then Components.MerchantRestock:Close() end
     JunkSeller:Stop()
     KnownItems:InvalidateCache()
@@ -4355,6 +4559,7 @@ local function OnEnable(enable)
         end
     else
         if Components.MerchantRestock then Components.MerchantRestock:Close(true) end
+        if YUI.IsForever then MerchantSkinCompat.ClearRecipeLabels() end
         JunkSeller:Stop()
         KnownItems:InvalidateCache()
         DetachBatchBuyFrameEvents()
@@ -4532,6 +4737,21 @@ local Feature = {
                         })
                         gear:SetPoint("LEFT", checkbox, "RIGHT", 4, 0)
                         return optionWidth, 32, row
+                    end,
+                }
+            end
+            if YUI.IsForever then
+                thirdRow[#thirdRow + 1] = {
+                    type = "checkbox",
+                    label = T("settings.general.feature.trade_enhancement.short_recipes.label"),
+                    tooltip = T("settings.general.feature.trade_enhancement.short_recipes.tooltip"),
+                    width = sectionWidth - 2 * (optionWidth + optionGap),
+                    get = function() return db.shortRecipeNames end,
+                    set = function(value)
+                        db.shortRecipeNames = value == true
+                        if not MerchantSkinCompat.foreverGridReady or not IsMerchantFrameVisible()
+                            or not IsMerchantBuyTabActive() or not IsMerchantFrameEnabled() then return end
+                        MerchantSkinCompat.UpdateRecipeLabels(GetVisibleMerchantItemCount(), db.shortRecipeNames)
                     end,
                 }
             end

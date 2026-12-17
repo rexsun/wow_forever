@@ -288,6 +288,9 @@ local function NormalizeMessageFilter(config)
         )
     end
     config.enabled = config.enabled ~= false
+    config.smartAds = config.smartAds ~= false
+    config.filterBuffRequests = config.filterBuffRequests ~= false
+    config.mergeRepeats = config.mergeRepeats ~= false
     if not config.prefixesCustomized and not ListsEqual(prefixes, defaults) then
         prefixes = NormalizeTextList(defaults, nil, true)
     end
@@ -427,6 +430,7 @@ local function NormalizeDB(db)
     db.channelInput.tabCycle = db.channelInput.tabCycle == true
     db.channelInput.hidePlayerRealm = db.channelInput.hidePlayerRealm == true
 
+    db.altClickInvite = db.altClickInvite ~= false
     if type(db.autoInvite) ~= "table" then db.autoInvite = {} end
     local autoInviteDefaults = YChat.Defaults.autoInvite
     local autoInvite = db.autoInvite
@@ -1011,6 +1015,17 @@ function YChat:ResetChannelAliases(style)
     return RequestRefresh("channel-input-custom-reset"), true
 end
 
+function YChat:SetAltClickInviteEnabled(value)
+    if type(value) ~= "boolean" then return false, "invalid-alt-click-invite-value" end
+    local db = self:GetDB()
+    if db.altClickInvite == value then return true, false end
+    db.altClickInvite = value
+    if self.runtimeEnabled and self.AltClickInvite then
+        self.AltClickInvite:SetEnabled(value)
+    end
+    return true, true
+end
+
 function YChat:GetAutoInvite()
     local db = self:GetDB()
     return db and db.autoInvite or nil
@@ -1074,12 +1089,31 @@ function YChat:GetMessageFilter()
     return self:GetDB().messageFilter
 end
 
-function YChat:SetMessageFilterEnabled(value)
+local function SetMessageFilterFlag(self, key, value)
     if type(value) ~= "boolean" then return false, "invalid-message-filter-value" end
     local config = self:GetMessageFilter()
-    if config.enabled == value then return true, false end
-    config.enabled = value
+    if config[key] == value then return true, false end
+    config[key] = value
     return RequestRefresh("message-filter-enabled"), true
+end
+
+function YChat:SetMessageFilterEnabled(value)
+    return SetMessageFilterFlag(self, "enabled", value)
+end
+
+function YChat:SetSmartAdsEnabled(value)
+    if YUI.IsForever ~= true then return false, "unsupported-client" end
+    return SetMessageFilterFlag(self, "smartAds", value)
+end
+
+function YChat:SetBuffRequestFilterEnabled(value)
+    if YUI.IsForever ~= true then return false, "unsupported-client" end
+    return SetMessageFilterFlag(self, "filterBuffRequests", value)
+end
+
+function YChat:SetMergeRepeatsEnabled(value)
+    if YUI.IsForever ~= true then return false, "unsupported-client" end
+    return SetMessageFilterFlag(self, "mergeRepeats", value)
 end
 
 function YChat:SetMessageFilterPrefixes(values)

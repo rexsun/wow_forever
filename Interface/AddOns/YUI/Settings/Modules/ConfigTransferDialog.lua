@@ -1737,4 +1737,5 @@ function S:ShowConfigTransferReview(lines, accept, cancel, owner)
     panel:Show()
     local scrim = GUI2:ShowModalScrim(panel)
     if scrim then scrim:SetParent(owner); scrim:ClearAllPoints(); scrim:SetAllPoints(owner) end
+    if S.SyncModalShadeCorners then S:SyncModalShadeCorners(scrim, owner) end
 end

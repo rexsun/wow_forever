@@ -29,8 +29,10 @@
 --   · 没装插件的圣骑士：读队友身上的光环，同类祝福已经是别人加的（来源不是我）→ 这个人换替补；替补都被占 = 跳过（不覆盖别人的）
 --   · 用自己已学的最高级；经典里高等级祝福给低等级目标有限制（目标等级 ≥ 法术学习等级 − 10），按目标等级降级；
 --     游戏报「目标等级太低」时把这个人这一级记下来，下次再降一级（规则没在无限实测，以报错自动校正）
---   · 52 级起强效祝福：在队伍里、同职业 ≥ 2 个都要同一种祝福、而且这个职业每个人分到的都是这种（没有单独指定成别的）、
+--   · 52 级起强效祝福：在队伍里、学会了、这个职业每个人分到的都是这种（没有单独指定成别的）、
 --     背包有王者印记、强效那一级对这个职业最低等级的人也能上 → 点一下用强效（一次给整个职业）；设置里可关
+--     12-16 GI-480：去掉「同职业 ≥ 2 人」（小队里每个职业常常只有 1 个，勾了也永远单体）；用不了时点按钮提示一次原因
+--     （王者印记无限仍要：wago SpellReagents 1.60.1.70862 里 25782/25916/25894/25918/25898 都是 21177 × 1）
 --
 -- ④ 一键流程：
 --   · 一个 SecureActionButton（type = spell / spell = 法术 id / unit = 队友），每点一下（硬件事件）给「下一个」施放分给他的祝福
@@ -58,7 +60,7 @@ PB.SOON = 60          -- 我加的祝福剩余少于这么多秒 = 快到期，�
 PB.INFLIGHT = 1.5     -- 刚点完：这么久内不再挑同一个人（光环还没到）
 PB.BLOCK = 8          -- 报「视线受阻 / 距离太远」后这么久不挑他
 PB.LOWLV = 10         -- 目标等级 ≥ 法术学习等级 − 10 才能上（经典规则；无限没实测，报错自动校正）
-PB.GREATER_MIN = 2    -- 同职业几个人起用强效
+PB.GREATER_MIN = 1    -- 同职业几个人起用强效（12-16 GI-480：原来 2，5 人小队勾了强效也永远是单体 → 改 1）
 PB.SYMBOL = 21177     -- 王者印记（强效祝福的材料）
 PB.BTN = "GearInsightForeverPallyBlessBtn"   -- 绑键目标（悬浮框里的安全按钮）
 
@@ -220,10 +222,61 @@ function PB.SpellFor(t, lv, cap)
     if not d then return nil end
     return (pickRank(d.ranks, lv, cap))
 end
+-- 12-16 GI-480「防骑一键祝福，没办法直接加强效祝福，勾选了也一样还是加低级的」：按 id 问不到时按名字再问一次法术书
+--   （⛔ 名字只用客户端自己回的本地化名 GetSpellName(id)，回不出来才用技能书 DB2 里核过的中 / 英文名；
+--    法术书里查到的 id 不在我们表里 = 无限改了 id → 用客户端回的 id 施放，并登记进 BY_ID 让读光环 / 记施放认得它）
+local function spellName(id)
+    if C_Spell and C_Spell.GetSpellName then local n = call(C_Spell.GetSpellName, id); if type(n) == "string" and n ~= "" then return n end end
+    if GetSpellInfo then local n = call(GetSpellInfo, id); if type(n) == "string" and n ~= "" then return n end end
+    return nil
+end
+local function bookIdByName(name)
+    if type(name) ~= "string" or name == "" then return nil end
+    if C_Spell and C_Spell.GetSpellInfo then
+        local info = call(C_Spell.GetSpellInfo, name)
+        local sid = type(info) == "table" and tonumber(unsecret(info.spellID)) or nil
+        if sid then return sid end
+    end
+    if GetSpellInfo then
+        local ok, n, _, _, _, _, _, sid = pcall(GetSpellInfo, name)
+        sid = ok and n and tonumber(unsecret(sid)) or nil
+        if sid then return sid end
+    end
+    return nil
+end
+local function anyKnown(list)
+    for _, r in ipairs(list) do if known(r[1]) then return true end end
+    return false
+end
+function PB.GreaterByName(t)
+    local d = PB.TYPES[t]
+    if not d then return nil end
+    local top = d.greater[#d.greater][1]
+    local names = { d.gcn, d.gen }   -- ⛔ 别写成 { spellName(top), ... }：第一个是 nil 时 ipairs 一个都不走
+    local cn = spellName(top)
+    if cn then table.insert(names, 1, cn) end
+    for _, nm in ipairs(names) do
+        local sid = bookIdByName(nm)
+        if sid and sid > 0 then
+            local info = PB.BY_ID[sid]
+            if not info then PB.BY_ID[sid] = { t = t, lv = d.greater[1][2], greater = true, byName = true }; return sid end
+            if info.t == t and info.greater and (info.byName or known(sid)) then return sid end
+        end
+    end
+    return nil
+end
+function PB.KnowsGreater(t)
+    local d = PB.TYPES[t]
+    if not d then return false end
+    return anyKnown(d.greater) or PB.GreaterByName(t) ~= nil
+end
 function PB.GreaterFor(t, lv, cap)
     local d = PB.TYPES[t]
     if not d then return nil end
-    return (pickRank(d.greater, lv, cap))
+    local id = pickRank(d.greater, lv, cap)
+    if id then return id end
+    if anyKnown(d.greater) then return nil end   -- 会，只是等级不够：不走名字兜底
+    return PB.GreaterByName(t)
 end
 local function hasSymbol()
     local f = (C_Item and C_Item.GetItemCount) or GetItemCount
@@ -482,19 +535,62 @@ function PB.Eval()
     return list
 end
 
--- 强效：这个职业在队里的人 ≥ 2 个都要同一种、每个人分到的都是它、有王者印记、强效那一级对最低等级的也能上
+-- 强效：在队伍里、学会了这种强效、这个职业在队里的人都要同一种（没有单独指定成别的）、有王者印记、强效那一级对最低等级的也能上
+--   → id, nil；用不了 → nil, 原因（"solo" 不在队伍 · "unlearned" 没学会 · "mixed" 同职业有人指定了别的 · "nosymbol" 没王者印记 · "lowlv" 有人等级太低）
+--   12-16 GI-480：原来要「同职业 ≥ 2 人」才用强效，5 人小队通常每个职业只有 1 个 → 勾了也永远是单体，而且一句提示都没有。
+--     现在勾了就用（同职业 1 人也用，强效 40 码、后进队的同职业也吃得到）；用不了时把原因带回去，点按钮时提示一次
 function PB.GreaterPick(e, list)
-    if not (PB.GreaterOn() and inGroup() and e and e.t and e.cls) then return nil end
+    if not (PB.GreaterOn() and e and e.t and e.cls) then return nil, nil end
+    if not inGroup() then return nil, "solo" end
+    if not PB.KnowsGreater(e.t) then
+        -- 还没到学习等级（练级中的圣骑士默认开着强效）：不提示，免得每次点都刷一句
+        local need = PB.TYPES[e.t].greater[1][2]
+        if (tonumber(call(UnitLevel, "player")) or 0) < need then return nil, nil end
+        return nil, "unlearned"
+    end
     local want, minLv = 0, e.lv
     for _, x in ipairs(list) do
         if x.cls == e.cls and x.st ~= "offline" and x.st ~= "dead" then
-            if x.t ~= e.t then return nil end
+            if x.t ~= e.t then return nil, "mixed" end
             if x.st == "need" or x.st == "soon" or x.st == "far" or x.st == "blocked" then want = want + 1 end
             if x.lv and x.lv > 0 and (not minLv or minLv <= 0 or x.lv < minLv) then minLv = x.lv end
         end
     end
-    if want < PB.GREATER_MIN or not hasSymbol() then return nil end
-    return PB.GreaterFor(e.t, minLv, capFor(e.guid, e.lv))
+    if want < PB.GREATER_MIN then return nil, nil end
+    if not hasSymbol() then return nil, "nosymbol" end
+    local id = PB.GreaterFor(e.t, minLv, capFor(e.guid, e.lv))
+    if not id then return nil, "lowlv" end
+    return id, nil
+end
+-- 强效用不了的原因 → 一句话（本地提示 / 鼠标提示用）
+function PB.GreaterWhyText(why, e)
+    local g = PB.TypeName(e and e.t, true)
+    local cls = PB.ClassName(e and e.cls)
+    if why == "solo" then
+        return L("强效祝福只对小队 / 团队里的队友生效，现在不在队伍里（路人也不行），先用单体",
+            "Greater blessings only work on party / raid members - you're not in a group (strangers can't get them), using the single blessing")
+    elseif why == "unlearned" then
+        return string.format(L("你还没学会%s（找圣骑士训练师学：强效力量 52 级、强效智慧 54 级、强效王者 60 级），先用单体",
+            "You haven't learned %s yet (paladin trainer: Might 52, Wisdom 54, Kings 60) - using the single blessing"), g)
+    elseif why == "nosymbol" then
+        return L("背包里没有「王者印记」（强效祝福每次消耗 1 个，施法材料商有卖），先用单体",
+            "No Symbol of Kings in your bags (each Greater blessing uses one; reagent vendors sell them) - using the single blessing")
+    elseif why == "mixed" then
+        return string.format(L("队里的%s有人单独指定了别的祝福，强效会盖掉他的，先用单体", "A %s in the group is set to a different blessing; Greater would overwrite it - using the single blessing"), cls)
+    elseif why == "lowlv" then
+        return string.format(L("队里的%s有人等级太低，%s上不了，先用单体", "A %s in the group is too low level for %s - using the single blessing"), cls, g)
+    end
+    return ""
+end
+PB.GREATER_HINT_GAP = 600   -- 同一个原因多久内只提示一次（秒）
+PB.greaterHint = nil        -- { why, at }
+function PB.GreaterHint(nx)
+    if not (nx and not nx.greater and nx.gwhy) then return false end
+    local h = PB.greaterHint
+    if h and h.why == nx.gwhy and now() - h.at < PB.GREATER_HINT_GAP then return false end
+    PB.greaterHint = { why = nx.gwhy, at = now() }
+    ns.Print(L("一键祝福：", "Blessings: ") .. PB.GreaterWhyText(nx.gwhy, nx.e))
+    return true
 end
 
 -- 下一个：先挑缺的（队伍顺序），再挑快到期的（剩得最少的先）→ { e, id, greater, missing = 还缺几个 }，没有 = nil, missing
@@ -508,8 +604,8 @@ function PB.Next(list)
     end
     local e = first or soonest
     if not e then return nil, missing end
-    local g = PB.GreaterPick(e, list)
-    return { e = e, id = g or e.id, greater = g ~= nil, missing = missing }, missing
+    local g, gwhy = PB.GreaterPick(e, list)
+    return { e = e, id = g or e.id, greater = g ~= nil, gwhy = gwhy, missing = missing }, missing
 end
 
 -- ---------- 安全按钮 ----------
@@ -561,6 +657,7 @@ local function secureBtn(name, parent, w, h)
             return
         end
         PB.inflight = { guid = nx.e.guid, cls = nx.e.cls, t = nx.e.t, id = nx.id, lv = nx.e.lv, at = now(), greater = nx.greater }
+        PB.GreaterHint(nx)   -- 12-16 GI-480：勾了强效却放的单体 → 说一次为什么
         if C_Timer and C_Timer.After then C_Timer.After(0.3, PB.Refresh) end
     end)
     b:SetScript("OnEnter", function(self)
@@ -570,6 +667,8 @@ local function secureBtn(name, parent, w, h)
         GameTooltip:AddLine(PB.NextText(), 1, 1, 1, true)
         local why = PB.WhyText()
         if why ~= "" then GameTooltip:AddLine(why, 1, 0.6, 0.4, true) end
+        local nx = rawget(self, "_pbNext")
+        if nx and not nx.greater and nx.gwhy then GameTooltip:AddLine(PB.GreaterWhyText(nx.gwhy, nx.e), 1, 0.82, 0.4, true) end
         GameTooltip:AddLine(L("每点一下给一个人（暴雪规定每次施法都要按一下）；战斗中暂停", "One player per click (each cast needs a key press); paused in combat"), 0.75, 0.75, 0.75, true)
         GameTooltip:Show()
     end)

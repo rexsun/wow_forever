@@ -100,7 +100,7 @@ local function ApplyItemNameQualityColor(label, quality, loaded)
     if loaded and quality ~= nil and ItemAPI and ItemAPI.GetQualityColor then
         local r, g, b = ItemAPI.GetQualityColor(quality)
         if r then
-            label.gui2ColorKey = nil
+            label.gui2ColorKey, label.gui2ColorFallback = nil, nil
             label:SetTextColor(r, g, b)
             return
         end
@@ -109,6 +109,7 @@ local function ApplyItemNameQualityColor(label, quality, loaded)
 end
 
 local function StyleItemTag(label)
+    label.gui2ColorKey = nil
     if label.SetFont and GUI2.Fonts and GUI2.Fonts.normal then
         label:SetFont(GUI2.Fonts.normal, 12, "OUTLINE")
     end
@@ -243,16 +244,18 @@ local function CreateTreeRow(parent, opts)
     selectedRail:SetPoint("TOPLEFT", 0, 0)
     selectedRail:SetPoint("BOTTOMLEFT", 0, 0)
     selectedRail:SetWidth(2)
-    SetTextureColor(selectedRail, "color.border.accent")
-    selectedRail:SetShown(opts.selected == true)
+    row.selectedRail = selectedRail
+    if GUI2.InitTextureCorners then
+        GUI2:InitTextureCorners(row, background, { border = false }, "control")
+        if GUI2.AddCornerLayer then GUI2:AddCornerLayer(row, selectedRail) end
+    end
 
     local labelLeft = opts.level == 1 and 38 or 42
     if opts.level == 1 then
-        local color = HexToColor(opts.color)
         local marker = GUI2:CreateTexture(row, { layer = "ARTWORK" })
         marker:SetSize(3, 14)
         marker:SetPoint("LEFT", 27, 0)
-        marker:SetColorTexture(color[1], color[2], color[3], 1)
+        row.marker = marker
     else
         local chevronButton = GUI2:CreateButtonFrame(row)
         chevronButton:SetSize(20, opts.height or 26)
@@ -260,17 +263,7 @@ local function CreateTreeRow(parent, opts)
         local chevron = GUI2:CreateTexture(chevronButton, { layer = "ARTWORK" })
         chevron:SetSize(10, 10)
         chevron:SetPoint("CENTER")
-        chevron:SetAtlas(opts.expanded and "uitools-icon-chevron-down" or "uitools-icon-chevron-right")
-        chevron:SetVertexColor(GUI2:GetColor("color.text.secondary"))
-        chevronButton:SetScript("OnClick", opts.onToggle)
-
-        local preset = Profiles:GetIconPreset(opts.icon)
-        if preset and preset.atlas then
-            local icon = GUI2:CreateTexture(row, { layer = "ARTWORK" })
-            icon:SetSize(16, 16)
-            icon:SetPoint("LEFT", 23, 0)
-            icon:SetAtlas(preset.atlas, false)
-        end
+        row.chevronButton, row.chevron = chevronButton, chevron
     end
 
     local text = CreateText(
@@ -285,7 +278,7 @@ local function CreateTreeRow(parent, opts)
     row.text = text
 
     local function RefreshBackground(hovered)
-        if opts.selected then
+        if row.selected then
             SetTextureColor(background, "color.control.active")
             background:Show()
         elseif hovered then
@@ -295,10 +288,49 @@ local function CreateTreeRow(parent, opts)
             background:Hide()
         end
     end
-    RefreshBackground(false)
+    row.RefreshBackground = RefreshBackground
     row:SetScript("OnEnter", function() RefreshBackground(true) end)
     row:SetScript("OnLeave", function() RefreshBackground(false) end)
+    return row
+end
+
+-- 页签和分类的高度及子控件不同，分别复用，避免每次选择都重建整棵树的遮罩。
+local function BindTreeRow(parent, pool, index, opts)
+    local row = pool[index]
+    if not row then
+        row = CreateTreeRow(parent, opts)
+        pool[index] = row
+    else
+        row:ClearAllPoints()
+        row.text:SetText(opts.text or "")
+        GUI2:SetTextColorKey(row.text, opts.selected and "color.text.accent" or "color.text.primary")
+    end
+    row.selected = opts.selected == true
+    SetTextureColor(row.selectedRail, "color.border.accent")
+    row.selectedRail:SetShown(row.selected)
+    if row.marker then
+        local color = HexToColor(opts.color)
+        row.marker:SetColorTexture(color[1], color[2], color[3], 1)
+    else
+        row.chevron:SetAtlas(opts.expanded and "uitools-icon-chevron-down" or "uitools-icon-chevron-right")
+        row.chevron:SetVertexColor(GUI2:GetColor("color.text.secondary"))
+        row.chevronButton:SetScript("OnClick", opts.onToggle)
+        local preset = Profiles:GetIconPreset(opts.icon)
+        if preset and preset.atlas then
+            if not row.icon then
+                row.icon = GUI2:CreateTexture(row, { layer = "ARTWORK" })
+                row.icon:SetSize(16, 16)
+                row.icon:SetPoint("LEFT", 23, 0)
+            end
+            row.icon:SetAtlas(preset.atlas, false)
+            row.icon:Show()
+        elseif row.icon then
+            row.icon:Hide()
+        end
+    end
+    row.RefreshBackground(false)
     row:SetScript("OnClick", opts.onClick)
+    row:Show()
     return row
 end
 
@@ -1062,6 +1094,7 @@ function Editor:OpenItemDialog(category, selection)
     })
     previewPanel:SetPoint("TOPLEFT", 0, 0)
     local previewButton = GUI2:CreateIconSlot(previewPanel, {
+        shape = "theme",
         size = ITEM_ICON_SIZE,
         icon = QUESTION_ICON,
         padding = 2,
@@ -1156,6 +1189,7 @@ function Editor:OpenItemDialog(category, selection)
         for index, itemID in ipairs(previewIDs) do
             local texture = ResolveItemIcon(itemID)
             local slot = GUI2:CreateIconSlot(otherPreview, {
+                shape = "theme",
                 size = ITEM_ICON_SIZE,
                 icon = texture,
                 padding = 2,
@@ -1247,13 +1281,15 @@ end
 
 function Editor:RefreshTree()
     local child = self.treeChild
-    DestroyChildren(child)
+    child.tabRows = child.tabRows or {}
+    child.categoryRows = child.categoryRows or {}
+    local categoryCount = 0
     self.expandedTabs = self.expandedTabs or {}
     local y = -2
     for tabIndex, tab in ipairs(self.draft.tabs) do
         local currentTabIndex = tabIndex
         local expanded = self.expandedTabs[tabIndex] == true
-        local tabButton = CreateTreeRow(child, {
+        local tabButton = BindTreeRow(child, child.tabRows, tabIndex, {
             width = 172,
             height = 29,
             level = 0,
@@ -1278,7 +1314,8 @@ function Editor:RefreshTree()
         if expanded then
             for categoryIndex, category in ipairs(tab.categories) do
                 local currentCategoryIndex = categoryIndex
-                local categoryButton = CreateTreeRow(child, {
+                categoryCount = categoryCount + 1
+                local categoryButton = BindTreeRow(child, child.categoryRows, categoryCount, {
                     width = 172,
                     height = 25,
                     level = 1,
@@ -1299,6 +1336,8 @@ function Editor:RefreshTree()
             y = y - 3
         end
     end
+    for i = #self.draft.tabs + 1, #child.tabRows do child.tabRows[i]:Hide() end
+    for i = categoryCount + 1, #child.categoryRows do child.categoryRows[i]:Hide() end
     child:SetHeight(math.max(410, -y + 8))
 end
 
@@ -1597,6 +1636,7 @@ function Editor:RefreshRight()
         for itemIndex, item in ipairs(row) do
             local currentItemIndex = itemIndex
             local button = GUI2:CreateIconSlot(grid, {
+                shape = "theme",
                 size = ITEM_ICON_SIZE,
                 icon = GetItemIcon(item.ids[1]),
                 padding = 2,

@@ -115,6 +115,25 @@ OSG.policy = {
     label = "YUI: Auction house shopping panel", when = { "YUI", "Auctionator" },
     reason = "Auctionator owns auction shopping lists and searches; YUI must not dock a second shopping panel.",
   },
+  -- v378 on Forever: in capitals it sets nameplateShowFriendlyPlayers to 0 and back, apart from the linked
+  -- friendly nameplates above.
+  {
+    id = "yui.cityplates", adapter = "YUI", key = "CityNameplates",
+    label = "YUI: Hide friendly nameplates in capitals", when = { "YUI", "EllesmereUINameplates" },
+    reason = "EllesmereUI owns friendly nameplate visibility; YUI must not switch its console setting on entering a capital.",
+  },
+  -- v378: on characters up to level 10 it declines party and guild invites from strangers without a click.
+  {
+    id = "yui.inviteguard", adapter = "YUI", key = "InviteGuard",
+    label = "YUI: Invite filter that declines strangers' invites", when = { "YUI", "GearInsight_Forever" },
+    reason = "Invites stay with the normal accept dialog; GearInsight's layer network invites come from players you do not know.",
+  },
+  -- v378: posts the lockout count to party chat without a click; inert until the module is placed on a bar.
+  {
+    id = "yui.lockoutannounce", adapter = "YUI", key = "LockoutAnnounce",
+    label = "YUI: Dungeon Lockout auto-announce to party", when = { "YUI" },
+    reason = "Party chat posts stay manual; the module's Announce button still posts on click.",
+  },
   -- v374: on by default, priced from Auctionator by wrapping Auctionator's own tooltip function.
   {
     id = "yui.disenchantvalue", adapter = "YUI", key = "DisenchantValue",
@@ -213,6 +232,9 @@ local gearInsightGroup = {
   -- 1.14.13: Hunters with Improved Tracking get an icon, message and sound.
   { id = "trackremind", key = "TrackRemind", label = "Hunter tracking reminder icon, message and sound",
     reason = "YUI's class-tools bar owns Hunter tracking and aspects." },
+  -- 1.14.18: grouped Warlocks get a bar, centre text, chat line and sound at each instance entry.
+  { id = "soulstone", key = "Soulstone", label = "Warlock soulstone reminder: bar, centre text, chat line and sound in group instances",
+    reason = "YUI's class-tools bar owns the Warlock soulstone; GearInsight's soulstone tracker stays available." },
 }
 
 -- Early, because each is read when its window, tooltip or button first appears after login.
@@ -235,6 +257,9 @@ local gearInsightOwned = {
     reason = "DBM owns boss warnings and timers." },
   { id = "raidcmd", key = "RaidCmd", owner = "DBM-Core", label = "Raid command boss alerts, boss panel, entrance tip and recap card",
     reason = "DBM owns boss warnings and timers; the leader tools stay available." },
+  -- 1.14.16: also loads the Raid module at every raid entry, past the raid switches above.
+  { id = "wostears", key = "WosTears", owner = "DBM-Core", label = "Corrupted Tears wave timer, alert and sound (Well of Sorrow)",
+    reason = "DBM owns boss warnings and timers." },
   { id = "bagbuttons", key = "BagButtons", owner = "YUI", label = "Clean-up and sell-junk buttons on bag windows",
     reason = "YUI Bags owns the bag windows and YUI owns junk selling; GearInsight's Bag page stays available." },
 }

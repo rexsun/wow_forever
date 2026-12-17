@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever trinket window: your two trinkets (left-click to use, right-click to swap), swap animation, auto-swap toggles. Loaded at login by the Group beacon
 ## Notes-zhCN: GearInsight 无限版的饰品小窗口：当前两个饰品（左键使用、右键换饰品）、换的时候有动画、自动换饰品开关；组队信标登录时加载
 ## Author: GearInsight
-## Version: 1.14.15
+## Version: 1.14.18
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\INV_Jewelry_Talisman_07

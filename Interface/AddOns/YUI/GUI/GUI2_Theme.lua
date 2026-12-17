@@ -10,6 +10,8 @@ local GetLocale = GetLocale
 local STANDARD_TEXT_FONT = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
 
 GUI2.version = "5C-Lab"
+-- 圆角跟随当前配置，切换配色时不改写旧版 layout.radius.*。
+GUI2.roundedEnabled = GUI2.roundedEnabled == true
 
 local BLIZZARD_GOLD = { 1.00, 0.82, 0.00, 1 }
 local YUI_BLUE = { 0.00, 0.60, 1.00, 1 }
@@ -205,6 +207,9 @@ local function AddCommonTokens(tokens)
     tokens["color.settings.panel"] = WithAlpha(tokens["color.surface.panel"], 0.78)
     tokens["color.settings.raised"] = WithAlpha(tokens["color.surface.raised"], 0.84)
     tokens["color.settings.navItem"] = WithAlpha(tokens["color.surface.nav"], 0.56)
+    tokens["color.settings.experiment.surface"] = Color(0.035, 0.145, 0.155, 0.96)
+    tokens["color.settings.experiment.border"] = Color(0.145, 0.490, 0.465, 1)
+    tokens["color.settings.experiment.title"] = Color(0.420, 0.950, 0.825, 1)
     tokens["color.voice.textIcon"] = Color(0.025, 0.065, 0.115, 1)
     tokens["color.voice.textIconText"] = Color(1, 0.78, 0.28, 1)
 

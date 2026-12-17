@@ -458,7 +458,7 @@ function Designer:RenderPanelTitle(panel)
     panel.close:ClearAllPoints();panel.close:SetPoint("TOPRIGHT",panel,"TOPRIGHT",-12,-16)
     panel.heading:ClearAllPoints();panel.heading:SetPoint("LEFT",panel,"TOPLEFT",42,-24)
     if not panel.titleIcon then
-        panel.titleIcon=self.gui:CreateIconSlot(panel,{size=20,padding=0,icon=134400})
+        panel.titleIcon=self.gui:CreateIconSlot(panel,{shape="theme",size=20,padding=0,icon=134400})
         panel.titleIcon:SetPoint("TOPLEFT",14,-14)
         panel.titleBadge=self.gui:CreateFrame(panel,{width=18,height=18})
         panel.titleBadge:SetPoint("TOPLEFT",14,-15)
@@ -614,7 +614,8 @@ function Designer:RefreshLibrary()
             card:RegisterForClicks("LeftButtonUp")
             self.gui:CreateBorder(card,"color.border.subtle")
             card.background=self:Paint(card,"color.surface.raised","BACKGROUND");card.background:SetAllPoints(card)
-            card.icon=self.gui:CreateIconSlot(card,{size=32,padding=0,icon=134400});card.icon:SetPoint("TOP",0,-8)
+            if self.gui.InitTextureCorners then self.gui:InitTextureCorners(card,card.background,{},"panel") end
+            card.icon=self.gui:CreateIconSlot(card,{shape="theme",size=32,padding=0,icon=134400});card.icon:SetPoint("TOP",0,-8)
             card.text=self.gui:CreateText(card,"","font.size.md","color.text.heading")
             card.text:SetPoint("TOP",0,-40);card.text:SetWidth(132);card.text:SetHeight(24);card.text:SetWordWrap(true);card.text:SetJustifyH("CENTER")
             card.badge=self.gui:CreateFrame(card,{width=14,height=14});card.badge:SetPoint("TOPLEFT",8,-65)
@@ -659,12 +660,12 @@ function Designer:RefreshLibrary()
             card.badge:ClearAllPoints();card.badge:SetPoint("TOPLEFT",(148-19-textWidth)/2,-65)
             card.status:SetPoint("LEFT",card.badge,"RIGHT",5,0);card.status:SetWidth(textWidth);card.status:SetJustifyH("LEFT")
         else card.status:SetPoint("TOP",0,-64);card.status:SetWidth(132);card.status:SetJustifyH("CENTER")end
-        if card.status.SetTextColor then card.status:SetTextColor(self.gui:GetColor(status==self:T("unplaced") and "color.state.success" or "color.text.secondary"))end
+        self.gui:SetTextColorKey(card.status,status==self:T("unplaced") and "color.state.success" or "color.text.secondary")
         local module=self.bridge.ybar.RegisteredModules[kind]
         card.icon:SetIcon(module and module.GetSettingsIcon and module:GetSettingsIcon() or icons[kind] or 134063)
         card.actionColor=barId and "color.border.accent" or "color.state.success"
         card.actionText:SetText(self:T(barId and "move_here" or not id and self.bridge.adapters[kind].multi and "new_instance" or "add_short"))
-        if card.actionText.SetTextColor then card.actionText:SetTextColor(self.gui:GetColor(card.actionColor))end
+        self.gui:SetTextColorKey(card.actionText,card.actionColor)
         local helpKey=kind:sub(1,7)=="Broker:" and "broker" or labels[kind] or "generic"
         card.description=self:T("card_help."..helpKey)
         card.action=function()self:InsertModule(kind,id)end
@@ -1268,7 +1269,7 @@ function Designer:StartModuleDrag(id,source)
     if not self.ghost then
         self.ghost=self.gui:CreatePanel(UIParent,{width=170,height=40,surface="color.surface.popup",border="color.popup.border"})
         self.ghost:SetFrameStrata("FULLSCREEN_DIALOG");self.ghost:EnableMouse(false)
-        self.ghost.icon=self.gui:CreateIconSlot(UIParent,{size=30,padding=0,icon=134400})
+        self.ghost.icon=self.gui:CreateIconSlot(UIParent,{shape="theme",size=30,padding=0,icon=134400})
         self.ghost.icon:SetFrameStrata("FULLSCREEN_DIALOG");self.ghost.icon:EnableMouse(false)
         self.ghost.text=self.gui:CreateText(self.ghost,"",13);self.ghost.text:SetPoint("TOPLEFT",6,-5)
         self.ghost.text:SetWidth(224);self.ghost.text:SetJustifyH("LEFT");self.ghost.text:SetWordWrap(false)

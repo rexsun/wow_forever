@@ -50,12 +50,22 @@ local function ColorValue(color)
         math.floor(color[3]*255+.5), math.floor((color[4] or 1)*255+.5))
 end
 local function ClassMarker(chip)
-    local mark = GUI:CreateFrame(chip, {width=8,height=8})
-    mark:SetPoint("TOPRIGHT", -1, -1); mark:EnableMouse(false)
-    GUI:ApplyBackdrop(mark, "color.control.bg")
+    local base = GUI:CreateTexture(chip, "color.control.bg", "OVERLAY")
+    base:SetPoint("TOPRIGHT", -1, -1); base:SetSize(8, 8)
+    local mark = { base }
     for row = 0, 5 do
-        local stripe = GUI:CreateTexture(mark, "color.text.primary", "OVERLAY")
-        stripe:SetPoint("TOPRIGHT", -1, -row-1); stripe:SetSize(6-row, 1)
+        local stripe = GUI:CreateTexture(chip, { paint = "color.text.primary", layer = "OVERLAY", subLevel = 1 })
+        stripe:SetPoint("TOPRIGHT", base, "TOPRIGHT", -1, -row-1); stripe:SetSize(6-row, 1)
+        mark[#mark + 1] = stripe
+    end
+    if GUI.AddCornerLayer then
+        for _, layer in ipairs(mark) do GUI:AddCornerLayer(chip, layer) end
+    end
+    function mark:IsShown() return base:IsShown() end
+    function mark:SetShown(shown)
+        if self.shown == shown then return end
+        self.shown = shown
+        for _, layer in ipairs(self) do layer:SetShown(shown) end
     end
     return mark
 end
@@ -244,6 +254,7 @@ function Style:IsEditing(parent)
 end
 function GUI.Form:CreateFontStyle(parent, opts)
     local frame = GUI.Form:CreateButton(parent, { text = "", width = math.max(opts.width or 183, Style.MIN_CONTROL_WIDTH), height = 26,
+        radius = opts.radius, corners = opts.corners,
         tone = "default", textLeftPadding = 8, textRightPadding = 62, justifyH = "LEFT" })
     frame:SetScript("OnClick", function() Style:OpenEditor(opts.key, frame) end)
     frame.text:SetPoint("LEFT", 8, 0)
@@ -256,6 +267,12 @@ function GUI.Form:CreateFontStyle(parent, opts)
     GUI:ApplyBackdrop(frame.colorChip, "color.control.bg"); GUI:CreateBorder(frame.colorChip, "color.border.default")
     frame.colorChip.fill = GUI:CreateTexture(frame.colorChip, nil, "ARTWORK")
     frame.colorChip.fill:SetPoint("TOPLEFT", 2, -2); frame.colorChip.fill:SetPoint("BOTTOMRIGHT", -2, 2)
+    if frame.colorChip.Center then
+        if GUI.AddCornerLayer then GUI:AddCornerLayer(frame.colorChip, frame.colorChip.fill) end
+        if GUI.InitStaticCorners then GUI:InitStaticCorners(frame.colorChip, opts, "control") end
+    elseif GUI.InitTextureCorners then
+        GUI:InitTextureCorners(frame.colorChip, frame.colorChip.fill, opts, "control")
+    end
     frame.colorChip.unknown = GUI:CreateText(frame.colorChip, "?", "font.size.sm", "color.text.secondary")
     frame.colorChip.unknown:SetPoint("CENTER")
     frame.colorChip.classMark = ClassMarker(frame.colorChip)

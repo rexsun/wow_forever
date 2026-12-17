@@ -1530,6 +1530,12 @@ local function ConfigureResourceAppearance(
             or preset.segmentCountFallback or preset.previewMax
         local source = presentation and presentation.display or {}
         local bindings = presentation and presentation.bindings or {}
+        -- SetResourceDisplayConfig flushes geometry before binding filtered
+        -- timers. Seed the final preference so the first handle is usable.
+        if projectionOnly ~= true and (bindings.auraDurationSpellID or bindings.auraDurationSpellIDs)
+            and GUI2.PrepareBarCornerStyle then
+            GUI2:PrepareBarCornerStyle(slot, style.barCorners, snapshot)
+        end
         local auraApplicationVariants = projectionOnly ~= true
             and ResolveResourceAuraApplicationVariants(bindings, segmentCount)
             or nil
@@ -1652,6 +1658,15 @@ local function ConfigureResourceAppearance(
         slot._yhudResourceStatusRuntime = { statusBarStyle = snapshot }
         ApplySharedStatusBarStyle(slot, slot._yhudResourceStatusRuntime, true)
     end
+    if GUI2.SetBarCornerStyle then
+        local corners = style.barCorners
+        -- Previews omit native bindings. Use the actual provider to keep
+        -- independently drawn layers square on both sides of the preview.
+        local bindings = presentation and presentation.bindings
+        if bindings and not GUI2:CanRoundResourceBar(bindings) then corners = false end
+        slot._yhudResourceCorners = corners
+        GUI2:SetBarCornerStyle(slot, corners, snapshot)
+    end
 end
 
 I.SetSlotIcon = SetSlotIcon
@@ -1687,12 +1702,35 @@ function View:ReapplySlotVisual(slot)
             slot._yhudResourceStatusRuntime or runtime,
             true
         )
+        if slot.gui2BarCorners and GUI2.RefreshBarCorners then GUI2:RefreshBarCorners(slot, true) end
     else
         self:ConfigureSlot(
             slot,
             runtime,
             desiredMonitors and desiredMonitors[slot._yhudMonitorId]
         )
+    end
+    return true
+end
+
+-- Radius drags affect only inheriting bars in the designer. Keep the current
+-- projection, including its selection, timers and per-monitor colour edits.
+function View:ReapplyDesignBarCorners(groupId, corners)
+    local projection = self.designMode and self.designProjection
+    local runtime = projection and not projection.releasing and projection.groups[groupId]
+    if not runtime then return false end
+    runtime.barCorners = corners
+    for id, slot in pairs(projection.byMonitor) do
+        if slot._yhudGroupId == groupId and slot._yhudDesignProjection then
+            local monitor = projection.desiredMonitors[id]
+            local appearance = monitor and monitor.appearanceOverride
+            if monitor and not (appearance and appearance.barCorners) then
+                self:ReapplySlotVisual(slot)
+                if slot._yhudBarProgress and self.ApplyDesignDurationPreview then
+                    self:ApplyDesignDurationPreview(slot)
+                end
+            end
+        end
     end
     return true
 end
@@ -1959,7 +1997,9 @@ function View:ConfigureSlot(slot, runtime, monitor)
         end
         ApplySharedIconStyle(slot, runtime)
         local statusRuntime = runtime
-        if appearance and GUI2.CompileStatusBarStyle then
+        -- Corner and progress overrides keep the compiled group border, which
+        -- can differ from the icon border in profiles predating barBorder.
+        if appearance and (appearance.fillColor or appearance.trackColor) and GUI2.CompileStatusBarStyle then
             local compiled = GUI2:CompileStatusBarStyle({
                 fillTexture = runtime.fillTexture,
                 fillColor = fillColor,
@@ -1999,6 +2039,18 @@ function View:ConfigureSlot(slot, runtime, monitor)
                 slot.barWidth or runtime.barWidth or runtime.itemWidth or 1)
         end
         if self.LayoutBarTicks then self:LayoutBarTicks(slot, runtime, slot._yhudBarMaximum) end
+        local corners = appearance and appearance.barCorners or runtime.barCorners
+        if GUI2.SetBarCornerStyle then
+            if slot._yhudNativeBarProgress or slot._yhudFilteredAuraGlow
+                or not YHUD:CanUseBarCorners(entry, monitor) then corners = false end
+            GUI2:SetBarCornerStyle(slot, corners, statusRuntime.statusBarStyle)
+        elseif (type(corners) == "table" or slot.gui2BarCorners) and GUI2.SetProjectedBarCorners then
+            if type(corners) ~= "table" then corners = nil end
+            local enabled = corners and not slot._yhudNativeBarProgress and not slot._yhudFilteredAuraGlow
+                and YHUD:CanUseBarCorners(entry, monitor)
+            GUI2:SetProjectedBarCorners(slot, enabled and corners, statusRuntime.statusBarStyle,
+                enabled and YUI.Assets:Product("yhud", "gui\\bar-corners\\"))
+        end
         if self.ApplySlotIconSkin then self:ApplySlotIconSkin(slot, runtime, monitor) end
         return
     end
@@ -2099,6 +2151,7 @@ function View:CreateFilteredAuraSlot(parent, runtime, monitor, nativeTooltip, ab
     local slot
     if runtime.view == "bar" and App.CreateDurationBar then
         slot = App:CreateDurationBar(parent, {
+            radius = 0,
             width = runtime.itemWidth,
             height = runtime.itemHeight,
             orientation = runtime.orientation,
@@ -2439,6 +2492,7 @@ function View:AcquireSlot(monitorId, runtime)
         elseif App.CreateResourceBar then
             local width, height = I.ResolveResourceSize(runtime, runtime.resourceWidth, runtime.resourceHeight)
             slot = App:CreateResourceBar(runtime.frame, {
+                radius = 0,
                 width = width,
                 height = height,
                 orientation = runtime.orientation,
@@ -2469,6 +2523,7 @@ function View:AcquireSlot(monitorId, runtime)
             AddMonitorStat("poolFree", -1)
         elseif App.CreateDurationBar then
             slot = App:CreateDurationBar(runtime.frame, {
+                radius = 0,
                 width = runtime.itemWidth,
                 height = runtime.itemHeight,
                 orientation = runtime.orientation,
@@ -2740,6 +2795,20 @@ function View:ReleaseSlot(monitorId)
     slot._yhudBarStackBaseColor = nil
     slot._yhudBarStackInputs = nil
     slot._yhudBarStackPreviewCount = nil
+    if slot.gui2CornerKind == "bar" and GUI2.SetBarCornerStyle then
+        -- A pooled timer keeps its sealed display. Do not rebuild it as a
+        -- square just to hide it, then rebuild the same curve on acquisition.
+        if not slot.gui2FilteredAuraDurationDisplay then
+            GUI2:SetBarCornerStyle(slot, false)
+        elseif slot.gui2CornerRadius == nil and GUI2.ResolveCorners then
+            -- Freeze inheritance while pooled. The next configuration seeds
+            -- the current preference before registering the timer again.
+            slot.gui2CornerRadius = GUI2:ResolveCorners(slot)
+        end
+        slot._yhudResourceCorners = nil
+    elseif slot.gui2BarCorners then
+        GUI2:SetProjectedBarCorners(slot, nil)
+    end
     local view = slot._yhudView
     local filteredAuraChainSlot =
         slot._yhudFilteredAuraChainCompatible == true

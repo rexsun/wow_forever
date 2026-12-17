@@ -20,7 +20,7 @@ local LABEL = "MouseEnhancement:unit-tooltip"
 local GOLD = "|cffffd43d"
 local WHITE = "|cfffff2e5"
 local RACE_COLOR = "|cffdce3ee"
-local TALENT_ICON_GAP = "\226\128\138" -- U+200A hair space
+local TALENT_ICON_GAP = " " -- Some custom fonts render U+200A as a box.
 local TALENT_RIGHT_PADDING = "\194\160\194\160" -- Non-breaking spaces reserve room after the closing parenthesis.
 local SECRET_TEXT_ASPECT = _G.Enum and _G.Enum.SecretAspect and _G.Enum.SecretAspect.Text
 local stats = { inspectRequests = 0, inspectCompletions = 0, inspectTimeouts = 0,

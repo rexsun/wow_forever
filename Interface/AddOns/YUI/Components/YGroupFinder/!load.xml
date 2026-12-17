@@ -4,5 +4,6 @@
     <Script file="Dungeons.lua"/>
     <Script file="Runtime.lua"/>
     <Script file="View.lua"/>
+    <Script file="Floating.lua"/>
     <Script file="YGroupFinder.lua"/>
 </Ui>

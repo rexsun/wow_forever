@@ -243,6 +243,11 @@ local function Acquire(button, left, flyout, weapon)
     record.level = GUI:CreateText(frame, "", 12, "color.text.primary", left and "RIGHT" or "LEFT")
     record.enchant = GUI:CreateText(frame, "", 10, "color.text.primary", left and "RIGHT" or "LEFT")
     record.durability = GUI:CreateText(frame, "", 11, "color.text.primary", "CENTER")
+    -- ApplyTextStyle caches the last RGB. A theme repaint must not overwrite
+    -- these values behind the cache, including on inspect and flyout buttons.
+    record.level.gui2ColorKey = nil
+    record.enchant.gui2ColorKey = nil
+    record.durability.gui2ColorKey = nil
     record.enchant:SetWordWrap(false)
     if record.enchant.SetMaxLines then record.enchant:SetMaxLines(1) end
     record.enchant:SetWidth(0)

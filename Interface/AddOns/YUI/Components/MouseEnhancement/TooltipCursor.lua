@@ -209,6 +209,8 @@ local function OnDefaultAnchor(tooltip, owner)
     State.tooltip = tooltip
     if not StartDriver() then Release(false); return end
     AttachTooltip(tooltip)
+    -- 同一提示框可能保持可见并切换定位，此时不会再次触发显隐事件。
+    if State.tooltip == tooltip and TooltipCursor.onFollow then TooltipCursor.onFollow() end
 end
 
 local function OnOwnerOrPointChanged(tooltip)
@@ -252,6 +254,10 @@ function TooltipCursor.Configure(db, featureEnabled)
     State.offsetX = position[2] + db.tooltipCursorOffsetX
     State.offsetY = position[3] + db.tooltipCursorOffsetY
     if State.tooltip and Usable(State.tooltip) then AttachTooltip(State.tooltip) end
+end
+
+function TooltipCursor.IsFollowing(tooltip)
+    return State.enabled and State.tooltip ~= nil and State.tooltip == tooltip
 end
 
 function TooltipCursor.GetDiagnostics()

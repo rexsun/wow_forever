@@ -692,6 +692,7 @@ function Tools:SetIndependent(id, independent)
         YAB.LayoutBridge:Register(id, record, nil, self:GetConfig(id, db))
     end
     if YAB.ClassBars then YAB.ClassBars:SyncEnabled(id) end
+    if YAB.VisibilityShortcut and id == self:GetPlayerBarId() then YAB.VisibilityShortcut:Sync(true) end
     if YAB.ConfigSets then YAB.ConfigSets:SaveActive("class-tools-mode", self) end
     return true
 end

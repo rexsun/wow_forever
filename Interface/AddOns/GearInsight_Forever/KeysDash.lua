@@ -3,7 +3,8 @@
 --   开方刻度 0 / 2 / 5 / 10 / 20 秒、金线 = 现在，图标按「还要几秒」落在轴上、越近越靠金线；图标 1 像素描边 + 冷却扇形 + 左上倒计时 +
 --   右下金边键帽 + 右上层数；主推大图标金边外发光。
 -- 屏幕上只留一套：它开着时代替旧钉板（KeysRot.lua 的 R.Toggle 转到这里）和旧决策 HUD（KeysHud.lua 的开关 = 这里的分轴显不显示）。
--- 数据全部来自现有手法引擎 KeysRot（规则表 KeysRotData / KeysRotPaladin）：这里不另做推算，只画。
+-- 数据全部来自现有手法引擎 KeysRot（规则表 KeysRotData / KeysRotPaladin / KeysRotHunter）：这里不另做推算，只画。
+-- 12-16 猎人：持续轴加 守护 / 强击光环（读法跟 _ClassHunter 的两个提醒一致，提醒仍归它们）/ 宠物 / 毒蛇钉刺 / 照明弹 / 陷阱；决策区下面的细条 = 自动射击计时。
 -- 同一个文件里还有：战后复盘小窗（只看自己）· 触发 BUFF 显示在玩家头像上 · 自动隐藏其他监控（可选，默认关）· 设置组。
 -- 原 _Dash 子插件（12-15 第一期）撤掉，它的复盘 / 圣印舞 / 法力条 / 头像触发 / 挥击计时都并到这里。
 -- ⛔ 没有安全按钮：战斗中显示 / 隐藏 / 刷新都安全。⛔ 不发任何聊天 / 频道消息。⛔ 不改别的插件的存档；隐藏别人的监控只改透明度、关掉立刻还原。
@@ -17,7 +18,7 @@ ns.KeysDash = D
 
 -- ---------- 设置 ----------
 -- 待验证的默认关（swing）；自动隐藏其他监控照正式服 HideBlizz「可选，默认全关」：总开关默认关，开了以后暴雪增益框 / 施法条一起藏，WeakAuras 另勾
-D.DEF = { on = true, fade = true, procs = true, swing = false, hide = true, hideBuff = true, hideCast = true, hideWA = false, hideEUI = true, totems = true }   -- 12-16 用户截图（EllesmereUI 的资源条 / 冷却条 / 增益条和仪表盘重复）「上仪表盘的时候，这些应该自动隐藏」：hide 默认开 + 新增 hideEUI 默认开
+D.DEF = { on = true, fade = true, procs = true, swing = false, hide = true, hideBuff = true, hideCast = true, hideWA = false, hideEUI = true, totems = true, autoshot = true, flare = true, traps = true }   -- 12-16 用户截图（EllesmereUI 的资源条 / 冷却条 / 增益条和仪表盘重复）「上仪表盘的时候，这些应该自动隐藏」：hide 默认开 + 新增 hideEUI 默认开
 function D.DB()
     if not ns.db then return {} end
     if type(ns.db.rotDash) ~= "table" then ns.db.rotDash = {} end
@@ -504,6 +505,140 @@ local function paladinAura()
     return 1, ic, (sid and not secret(sid)) and sid or nil
 end
 
+-- ---------- 12-16 猎人 照明弹 / 陷阱计时（用户「猎人增加照明弹和陷阱计时到仪表盘」）----------
+-- 数字全部来自《无限》客户端 DB2（1.60.1.71139 SpellMisc→SpellDuration / 71427 SpellEffect；SpellCooldowns / SpellCategories 取自 wago.tools 1.60.1.71427）：
+--   照明弹 1543：照亮 30 秒、冷却 15 秒；魔化照明弹 1221404：30 秒、冷却 30 秒（两个同属「Flare」冷却类）
+--   陷阱（施放 = 放下一个陷阱，武装 60 秒；四种同属「Hunter Traps」冷却类，共享 30 秒冷却；生存天赋缩短的冷却按游戏读到的为准）：
+--   冰冻 1499 / 14310 / 14311 → 冰冻效果 3355 / 14308 / 14309 = 10 / 15 / 20 秒 · 献祭 13795 / 14302~14305 → 效果 13797 / 14298~14301 = 15 秒 ·
+--   冰霜 13809 → 冰霜区域 13810 = 30 秒 · 爆炸 13813 / 14316 / 14317 → 效果 13812 / 14314 / 14315 = 20 秒（灵巧陷阱 +30% 只在读得到光环时体现）
+-- 「触发了没有」：《无限》战斗日志对插件关闭 → 不注册战斗记录；改为扫 目标 / 焦点 / 姓名板 身上「我施放的」减益，读到陷阱效果就切到效果剩余；
+--   读不到（保密）就按武装 60 秒显示，提示里写明。冷却按技能名查（对到已学最高级，别踩 1 级 ID 的坑）。
+local FLARE = { { cast = "照明弹", ids = { 1543 }, dur = 30 }, { cast = "魔化照明弹", ids = { 1221404 }, dur = 30 } }
+local TRAPS = {
+    { cast = "冰冻陷阱", ids = { [1499] = 10, [14310] = 15, [14311] = 20 }, fx = { [3355] = true, [14308] = true, [14309] = true, [1324500] = true, [1324501] = true, [1324502] = true }, dur = 20 },   -- 1324500~2 = 《无限》新增同名冰冻（10 / 15 / 20 秒）
+    { cast = "献祭陷阱", ids = { [13795] = 15, [14302] = 15, [14303] = 15, [14304] = 15, [14305] = 15 }, fx = { [13797] = true, [14298] = true, [14299] = true, [14300] = true, [14301] = true }, dur = 15 },
+    { cast = "冰霜陷阱", ids = { [13809] = 30 }, fx = { [13810] = true }, dur = 30 },
+    { cast = "爆炸陷阱", ids = { [13813] = 20, [14316] = 20, [14317] = 20 }, fx = { [13812] = true, [14314] = true, [14315] = true }, dur = 20 },
+}
+D.TRAP_ARM, D.FLARE, D.TRAPS = 60, FLARE, TRAPS
+-- 这一种技能最近一次施放：按施法 ID（各等级）记的 + 按名字记的，取晚的 → 时间, 施放的 ID
+local function lastCast(cls, cast, ids)
+    local t, id = nil, nil
+    local L = R.S.lastId or {}
+    for k, v in pairs(ids) do
+        local sid = type(k) == "number" and k or v
+        local at = L[sid]
+        if at and (not t or at > t) then t, id = at, sid end
+    end
+    local sp = spellOf(cls, cast)
+    local byName = R.S.last[cast] or (sp and sp.name and R.S.last[sp.name])
+    if byName and (not t or byName > t + 0.05) then t, id = byName, nil end
+    return t, id
+end
+-- 陷阱效果在谁身上（我施放的）：读到 → 剩余秒；读不到 / 保密 → nil；读得到但没有 → false。0.5 秒扫一次
+local fxScan = { at = -1 }
+local function trapFx(fx)
+    if now() - fxScan.at < 0.5 then return fxScan.r end
+    fxScan.at = now()
+    local get = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
+    if not get then fxScan.r = nil; return nil end
+    local units = { "target", "focus" }
+    for i = 1, 20 do units[#units + 1] = "nameplate" .. i end
+    local readable, best = false, nil
+    for _, u in ipairs(units) do
+        local okE, ex = pcall(UnitExists or error, u)
+        if okE and ex == true then
+            for i = 1, 40 do
+                local ok, a = pcall(get, u, i, "HARMFUL|PLAYER")
+                if not ok or secret(a) then break end
+                if type(a) ~= "table" then readable = true; break end
+                local sid = a.spellId
+                if secret(sid) then break end
+                readable = true
+                if sid and fx[sid] then
+                    local exp = num(a.expirationTime)
+                    local left = (exp and exp > 0) and math.max(0, exp - now()) or 0
+                    if not best or left > best then best = left end
+                end
+            end
+        end
+    end
+    if best then fxScan.r = best elseif readable then fxScan.r = false else fxScan.r = nil end
+    return fxScan.r
+end
+D._trapFxReset = function() fxScan.at = -1 end   -- 测试用
+local function flareItem(i, cls)
+    local best
+    for _, fl in ipairs(FLARE) do
+        local sp = spellOf(cls, fl.cast)
+        if sp and sp.known then
+            local t = lastCast(cls, fl.cast, fl.ids)
+            local up = t and (t + fl.dur - now()) or 0
+            local cdl, cdd = cdLeft(fl.cast, sp)
+            local it = { order = i, tex = texOf(sp), name = sp.name, id = sp.id }
+            if up > 0 then
+                it.left, it.st, it.timer = math.min(up, SPAN), "on", fmtLeft(up)
+                it.tip = { string.format(ns.L("照明弹还亮 %s 秒（施放时间 + 30 秒）", "Flare lit for %ss more (cast + 30s)"), fmtLeft(up)),
+                    cdl > 0.05 and string.format(ns.L("冷却还要 %s 秒", "Cooldown %ss"), fmtLeft(cdl)) or ns.L("冷却好了", "Cooldown ready") }
+            elseif cdl > 0.05 then
+                it.left, it.dur, it.swipe, it.st = cdl, cdd, true, "cd"
+                it.tip = { string.format(ns.L("照明弹冷却还要 %s 秒", "Flare ready in %ss"), fmtLeft(cdl)) }
+            else
+                it.left, it.st, it.timer = SPAN, "off", ""
+                it.tip = { ns.L("照明弹就绪（照出潜行 / 隐形，照亮 30 秒）", "Flare ready (reveals stealth, 30s)") }
+            end
+            if not best or (best.st == "off" and it.st ~= "off") then best = it end
+        end
+    end
+    return best
+end
+local function trapItem(i, cls)
+    local known, cdl, cdd, last, lastT, lastId, icon = {}, 0, nil, nil, nil, nil, nil
+    for _, tp in ipairs(TRAPS) do
+        local sp = spellOf(cls, tp.cast)
+        if sp and sp.known then
+            known[#known + 1] = sp.name
+            icon = icon or texOf(sp)
+            local l, d = cdLeft(tp.cast, sp)   -- 共享冷却：哪个读到的长用哪个
+            if l > cdl then cdl, cdd = l, d end
+            local t, sid = lastCast(cls, tp.cast, tp.ids)
+            if t and (not lastT or t > lastT) then last, lastT, lastId = { tp = tp, sp = sp }, t, sid end
+        end
+    end
+    if #known == 0 then return nil end
+    local it = { order = i, name = ns.L("陷阱", "Trap"), tex = icon }
+    local armed = lastT and (lastT + D.TRAP_ARM - now()) or 0
+    if last then
+        local tp, sp = last.tp, last.sp
+        local fxDur = (lastId and tp.ids[lastId]) or tp.dur
+        local fx = nil   -- 别写成 a and trapFx() or nil：读到「没有」（false）会被吞成 nil
+        if armed > -fxDur then fx = trapFx(tp.fx) end
+        if fx and fx > 0 then
+            it.left, it.st, it.timer, it.tex, it.name, it.c = math.min(fx, SPAN), "on", fmtLeft(fx), texOf(sp), sp.name, C.proc
+            it.tip = { string.format(ns.L("%s已触发：效果还剩 %s 秒（读到的）", "%s triggered: %ss left (read)"), sp.name, fmtLeft(fx)) }
+            fxScan.trig = lastT
+        elseif fxScan.trig == lastT and fx == false then
+            fxScan.done = lastT   -- 读得到、效果已经没了：这只陷阱用掉了（不再回到「武装」）
+        elseif armed > 0 and fxScan.trig ~= lastT and fxScan.done ~= lastT then
+            it.left, it.st, it.timer, it.tex, it.name = math.min(armed, SPAN), "ready", fmtLeft(armed), texOf(sp), sp.name
+            it.tip = { string.format(ns.L("%s已放下：还能等 %s 秒（武装 60 秒，按施放时间算）", "%s armed: %ss left (60s, from your cast)"), sp.name, fmtLeft(armed)),
+                fx == nil and ns.L("触发读不到（光环保密）：触发后仍按武装时间显示", "Trigger unreadable (secret auras): still shown as armed") or
+                    string.format(ns.L("触发后显示效果剩余（%s 秒）", "Shows effect time once triggered (%ss)"), fxDur) }
+        end
+    end
+    if not it.st then
+        if cdl > 0.05 then
+            it.left, it.dur, it.swipe, it.st = cdl, cdd, true, "cd"
+            it.tip = { string.format(ns.L("陷阱共享冷却还要 %s 秒", "Traps ready in %ss (shared cooldown)"), fmtLeft(cdl)) }
+        else
+            it.left, it.st, it.timer = SPAN, "off", ""
+            it.tip = { ns.L("陷阱就绪：", "Traps ready: ") .. table.concat(known, " / ") }
+        end
+    end
+    return it
+end
+D._flareItem, D._trapItem = flareItem, trapItem   -- 测试用
+
 local function maintItems(T, cls)
     local out = {}
     local tk
@@ -543,6 +678,72 @@ local function maintItems(T, cls)
                 out[#out + 1] = { order = i, left = full and 0 or SPAN, st = full and "on" or (n and "ready" or "off"), c = C.proc, tex = ic or texOf({ id = ids[1], icon = (spellOf(cls, k) or {}).icon }),
                     name = ns.L("回响", "Echo"), count = n and tostring(n) or "?",
                     tip = { n and string.format(ns.L("回响 %d 层（满 3 层换圣印）", "Echo %d stacks (twist at 3)"), n) or ns.L("战斗中读不到层数，按平砍推算", "Stacks unreadable in combat: estimated from swings") } }
+            end
+        elseif m.kind == "aspect" then   -- 12-16 猎人守护：读法同 _ClassHunter 守护提醒（AspectRemind）；提醒 / 浮标仍归它，这里只画状态
+            local A = ns.AspectRemind
+            if A and A.Known and A.Known() then
+                local k, ic = A.Aura()
+                if k == nil then k = A.cur end
+                local inC = InCombatLockdown and InCombatLockdown()
+                local st, tip = "ready", ns.L("守护开着", "Aspect is on")
+                if k == nil then st, tip = "off", ns.L("战斗中读不到守护", "Aspect unreadable in combat")
+                elseif k == false then st, tip = "bad", ns.L("没开守护：开雄鹰守护（前排 44/44 场都开着雄鹰：快速射击触发每场都有）", "No aspect: Aspect of the Hawk (on in 44/44 top logs)")
+                elseif k > 0 and inC then st, tip = "bad", ns.L("打怪还开着猎豹 / 豹群守护：挨打会眩晕，换雄鹰守护", "Cheetah / Pack in combat: you'll be dazed, switch to Hawk") end
+                out[#out + 1] = { order = i, left = st == "bad" and 0 or SPAN, st = st, tex = (ic and not secret(ic)) and ic or (A.ICON or "Interface\\Icons\\Spell_Nature_RavenForm"),
+                    name = ns.L("守护", "Aspect"), tip = { tip } }
+            end
+        elseif m.kind == "trueshot" then   -- 12-16 强击光环（30 分钟增益）：读法同 _ClassHunter 强击光环提醒；没点天赋不显示
+            local TS = ns.TrueshotRemind
+            if TS and TS.Known and TS.Known() then
+                local has, exp = TS.Aura()
+                if has == nil then
+                    has, exp = TS.lastHas ~= false, TS.lastExp
+                    if exp and exp <= now() then has = false end
+                end
+                local left = (has and exp) and math.max(0, exp - now()) or nil
+                local low = left and left < 120
+                local sp = spellOf(cls, "强击光环")
+                out[#out + 1] = { order = i, left = has and ((left and left < SPAN) and left or SPAN) or 0, st = (not has or low) and "bad" or "ready",
+                    tex = sp and texOf(sp) or (TS.ICON or "Interface\\Icons\\Ability_TrueShot"), name = sp and sp.name or ns.L("强击光环", "Trueshot Aura"),
+                    timer = low and fmtLeft(left) or "", tip = { (not has) and ns.L("强击光环没开", "Trueshot Aura is off") or (low and ns.L("强击光环快到期了", "Trueshot Aura expiring") or ns.L("强击光环开着", "Trueshot Aura is on")) } }
+            end
+        elseif m.kind == "pet" then   -- 12-16 猎人宠物：在不在 / 血量 / 快乐度；兽王必须带（WCL 44/44 场），射击可不带（28/44 场独来独往）
+            local ps = R.PetState and R.PetState()
+            if ps ~= nil then
+                local lone = m.mode == "opt"
+                local it = { order = i, name = ns.L("宠物", "Pet"), tex = "Interface\\Icons\\Ability_Hunter_BeastCall", left = SPAN }
+                if ps == "up" then
+                    local okh, h = pcall(UnitHealth or error, "pet")
+                    local okm, hm = pcall(UnitHealthMax or error, "pet")
+                    h, hm = okh and num(h), okm and num(hm)
+                    local pct = (h and hm and hm > 0) and (h / hm * 100) or nil
+                    local okp, hap = pcall(GetPetHappiness or error)
+                    hap = okp and num(hap) or nil
+                    it.st = ((pct and pct < 35) or hap == 1) and "bad" or "ready"
+                    it.timer = pct and string.format("%d%%", pct + 0.5) or ""
+                    local t = { pct and string.format(ns.L("宠物血量 %d%%", "Pet health %d%%"), pct + 0.5) or ns.L("宠物在身边", "Pet is out") }
+                    if hap == 1 then t[#t + 1] = ns.L("宠物不高兴：喂养宠物（伤害会降低）", "Pet is unhappy: Feed Pet (less damage)") end
+                    if lone then t[#t + 1] = ns.L("射击带着宠物时独来独往不生效（前排 28/44 场不带宠物）", "MM: Lone Wolf is off while a pet is out (28/44 top logs go petless)") end
+                    it.tip = t
+                elseif lone then
+                    it.st, it.tip = "off", { ns.L("没带宠物（射击前排 28/44 场不带，吃独来独往 +20%）", "No pet (28/44 top MM logs go petless for Lone Wolf +20%)") }
+                else
+                    it.st, it.left = "bad", 0
+                    it.tip = { ps == "dead" and ns.L("宠物死了：复活宠物", "Pet is dead: Revive Pet") or ns.L("宠物没在身边：召唤宠物（兽王约 26% 伤害来自宠物）", "No pet: Call Pet (~26% of BM damage)") }
+                end
+                out[#out + 1] = it
+            end
+        elseif m.kind == "flare" then   -- 12-16 照明弹：照亮剩余 / 冷却
+            if D.Opt("flare") then local it = flareItem(i, cls); if it then out[#out + 1] = it end end
+        elseif m.kind == "trap" then    -- 12-16 陷阱：放下（武装）剩余 → 触发后效果剩余 → 共享冷却
+            if D.Opt("traps") then local it = trapItem(i, cls); if it then out[#out + 1] = it end end
+        elseif m.kind == "dot" then   -- 12-16 目标身上的持续伤害（毒蛇钉刺）：施法记账 + 规则里的 dur
+            local sp = spellOf(cls, m.cast)
+            if sp and sp.known then
+                local exp = R.S.dots[tk] and R.S.dots[tk][m.cast]
+                local left = exp and math.max(0, exp - now()) or 0
+                out[#out + 1] = { order = i, left = left, st = (left < 3) and "bad" or "ready", tex = texOf(sp), name = sp.name, timer = left > 0 and fmtLeft(left) or "",
+                    tip = { left > 0 and string.format(ns.L("还剩 %s 秒（按施法记账）", "%ss left (from your casts)"), fmtLeft(left)) or ns.L("没挂上", "Not up") } }
             end
         elseif m.kind == "buff" then
             if not m.opt or R.Opt(m.opt) then
@@ -687,10 +888,31 @@ function D.Render(f)
         f.why:SetText(T and ns.L("等冷却 / 平砍；选中敌人或进战斗后跟着变", "Waiting on cooldowns; follows your target and combat") or (ns.RotDoneText and ns.RotDoneText() or ""))
         color(f.why, C.ink2); f.basis:SetText("")
     end
+    -- 12-16 猎人：同一根细条 = 自动射击计时（自动射击施法成功 → R.autoAt；速度读 UnitRangedDamage，读不到按最近两发的间隔）
+    --   WCL：前排读条 / 瞬发技能在两发之间均匀分布、不卡节奏 → 这条只是显示，不改推荐；最近没在射就藏
+    local hunt = T and T.autoshot and D.Opt("autoshot")
+    if hunt then
+        local at = R.autoAt
+        if at and at ~= D._autoLast then
+            if D._autoLast and at - D._autoLast > 0.5 and at - D._autoLast < 5 then D._autoGap = at - D._autoLast end
+            D._autoLast = at
+        end
+        local okr, rs = pcall(UnitRangedDamage or error, "player")
+        rs = okr and num(rs) or nil
+        local spd = (rs and rs > 0.5) and rs or D._autoGap or 2.2
+        local on = at ~= nil and (now() - at) < spd * 1.6
+        f.swing:SetShown(on and true or false)
+        if on then
+            local p = math.min(1, (now() - at) / spd)
+            f.swing:SetValue(p)
+            local c = p >= 0.85 and C.ok or C.gold
+            f.swing:SetStatusBarColor(c[1], c[2], c[3], 1)
+        end
+    end
     -- 挥击计时（待验证）
     local sw = D.Opt("swing") and T and T.echo
-    f.swing:SetShown(sw and true or false)
-    if sw then
+    if not hunt then f.swing:SetShown(sw and true or false) end
+    if sw and not hunt then
         local at, spd = D.swingAt, R.Swing()
         if at and now() - at < spd * 3 then
             f.swing:SetValue(((now() - at) % spd) / spd)
@@ -1099,9 +1321,10 @@ end
 ns.ExtraSlash["手法探针"] = ns.ExtraSlash.rotprobe
 
 -- ---------- 设置（手法页右上「本页设置」+ 设置页；中 / 英，繁体走 ZhTW）----------
-local KEYS = "仪表盘 手法 多轴 钉板 决策 HUD 复盘 圣印舞 惩戒 防护 圣骑士 隐藏 监控 WeakAuras dashboard rotation twist review hide"
+local KEYS = "仪表盘 手法 多轴 钉板 决策 HUD 复盘 圣印舞 惩戒 防护 圣骑士 猎人 射击 兽王 野兽控制 自动射击 隐藏 监控 WeakAuras dashboard rotation twist review hide hunter"
 local function pal() return ns.MyClass() == "Paladin" end
 local function sham() return ns.MyClass() == "Shaman" end
+local function hunt() return ns.MyClass() == "Hunter" end
 local function chk(id, get, set, zh, en, indent, avail)
     return { type = "check", id = "rotdash." .. id, keys = KEYS, indent = indent, avail = avail, text = function() return ns.L(zh, en) end, get = get, set = set }
 end
@@ -1134,6 +1357,14 @@ if ns.RegisterSettings then
     g, s = rOpt("rfury"); add(chk("rfury", g, s, "防护：提醒开正义之怒（攻略要求，前排日志 29 场只有 3 场开；待验证）", "Prot: remind Righteous Fury (guides; only 3/29 top logs; unverified)", 18, pal))
     g, s = rOpt("pwisdom"); add(chk("pwisdom", g, s, "防护：开场先审判智慧圣印（回蓝减益归你挂时；待验证）", "Prot: opener judges Seal of Wisdom (unverified)", 18, pal))
     g, s = rOpt("tauntguard"); add(chk("tauntguard", g, s, "防护：读得到「不是你在坦」时不推审判（愤怒圣印的审判会嘲讽）", "Prot: no Judgement while off-tanking under Seal of Fury (it taunts)", 18, pal))
+    -- 12-16 猎人（射击 / 野兽控制，WCL 团本前排 44 + 44 场）
+    g, s = dOpt("autoshot"); add(chk("autoshot", g, s, "猎人：决策区下面的细条显示自动射击计时（快射出时变绿；只显示，不影响推荐）", "Hunter: Auto Shot timer strip under the suggestion (turns green just before the shot; display only)", 18, hunt))
+    g, s = dOpt("flare"); add(chk("flare", g, s, "猎人：「持续」轴显示照明弹计时（照亮剩余 / 冷却）", "Hunter: Flare timer on the Upkeep lane (lit time / cooldown)", 18, hunt))
+    g, s = dOpt("traps"); add(chk("traps", g, s, "猎人：「持续」轴显示陷阱计时（放下后武装剩余 → 触发后效果剩余 → 共享冷却）", "Hunter: trap timer on the Upkeep lane (armed time, then effect time, then shared cooldown)", 18, hunt))
+    g, s = rOpt("hburst"); add(chk("hburst", g, s, "猎人：推荐里带急速射击 / 狂野怒火（前排开场第 6 秒前后开、之后转好就开）", "Hunter: suggest Rapid Fire / Bestial Wrath (top logs ~6s in, then on cooldown)", 18, hunt))
+    g, s = rOpt("haoe"); add(chk("haoe", g, s, "猎人：三个以上敌人推乱射（目标数按姓名板数）", "Hunter: suggest Volley on 3+ enemies (counted from nameplates)", 18, hunt))
+    g, s = rOpt("hmark"); add(chk("hmark", g, s, "猎人：猎人印记没挂时提醒补（团里别的猎人负责就关掉）", "Hunter: remind Hunter's Mark (turn off if another hunter keeps it up)", 18, hunt))
+    g, s = rOpt("intim"); add(chk("intim", g, s, "兽王：推荐里带胁迫（前排 44 场只有 10 场用；默认关）", "BM: suggest Intimidation (only 10/44 top logs; off by default)", 18, hunt))
     g, s = dOpt("hide"); add(chk("hide", g, s, "仪表盘开着时自动隐藏其他监控（关掉 / 仪表盘藏起来立刻还原）", "Auto-hide other monitors while the dashboard is shown (restored when off)"))
     g, s = dOpt("hideBuff"); add(chk("hideBuff", g, s, "暴雪自身增益 / 减益框", "Blizzard player buff / debuff frames", 18))
     g, s = dOpt("hideCast"); add(chk("hideCast", g, s, "暴雪玩家施法条", "Blizzard player cast bar", 18))

@@ -461,11 +461,16 @@ function V:LoadProfile()
     end
     self:ApplySkin()
 end
-function V:Invalidate(keepSplits)
-    for _,w in pairs(self.windows) do
+local function InvalidateWindow(w,keepSplits)
+    if YUI.IsForever and w.id=="player" and w.prepared and A.InCombat() then
+        w.deferred=true
+    else
         w.nodes={};w.pinnedSlots={};w.expandedItems={};w.reflowStacks=nil;w.cols=0;w.layoutKey=nil;w.prepared=false
-        if not keepSplits then w.splitPlacements,w.splitAnchors={},{} end
     end
+    if not keepSplits then w.splitPlacements,w.splitAnchors={},{} end
+end
+function V:Invalidate(keepSplits)
+    for _,w in pairs(self.windows) do InvalidateWindow(w,keepSplits) end
     B.Actions:CancelDelete()
 end
 function V:ResetSortLayout(bank,keepSplits,force)
@@ -1033,7 +1038,7 @@ function V:Layout(w,force,transferLayout)
     RestoreTradeSlots(self,w)
     RestoreCombinedPool(w)
     if w.combatLoot then self:HideCombatLoot(w) end
-    w.deferred=nil
+    w.deferred,w.combatPaintPending=nil,nil
     force=force or w.id=="player" and (B.Actions.nativeSort==true or B.Actions.kind=="sort")
         or w.liveBank=="bank" and B.Actions:IsSortingBank()
     local previousReady=w.readyPages
@@ -1072,6 +1077,7 @@ function V:Layout(w,force,transferLayout)
     end
     w.effectiveLayout,w.slotSize=config.layout,(personalBank or guildView) and config.slotSize or nil
     if YUI.IsForever and w.id=="player" then
+        w.preparedSkin=profile.skin
         w.combinedConfig=config.layout=="single" and config.emptyMode=="one" and
             {layout="single",emptyMode="one",slotSize=config.slotSize,
                 combinedWrapSpecialBags=config.combinedWrapSpecialBags,combinedWrapJunk=config.combinedWrapJunk} or nil
@@ -1082,6 +1088,8 @@ function V:Layout(w,force,transferLayout)
     local grouping=self:Grouping(w,physicalStacks)
     if (B.Actions.queue or GroupingCursorBusy(w)) and w.grouping~=nil then
         grouping,physicalStacks=w.grouping,w.physicalStacks
+    elseif YUI.IsForever then
+        w.pendingGrouping=nil
     end
     if w.grouping~=grouping or w.physicalStacks~=physicalStacks then force=true end
     w.grouping,w.physicalStacks=grouping,physicalStacks
@@ -1781,7 +1789,9 @@ function V:RecipeTint(w,item)
     local inBank=w.liveBank~=nil
     local states=inBank and self.bankRecipeStates or self.recipeStates
     local state=states[item.link]
-    if state==nil and not A.InCombat() then
+    if state==nil and A.InCombat() then
+        if YUI.IsForever then w.combatPaintPending=true end
+    elseif state==nil then
         local ReadState=YUI.API.Item.RecipeLearningState
         state=ReadState and ReadState(item.link,inBank)
         -- Late tooltip data is retried on the next item/profession update or reopen.
@@ -2802,6 +2812,8 @@ function V:Paint(w,transferLayout)
     end
     if YUI.IsForever and w.id=="player" and w.effectiveLayout=="category" and B:GetConfig().showRecentItems~=false then
         PrepareCombatLoot(self,w,slotSize)
+    elseif w.combatLootItems then
+        w.combatLootItems,w.combatLootNodes=nil,nil
     end
     if w.combinedConfig then PrepareCombinedSlots(self,w) end
 end
@@ -2983,6 +2995,7 @@ function V:Patch(w,structural)
         return
     end
     local inCombat=A.InCombat()
+    if inCombat and YUI.IsForever then w.combatPaintPending=true end
     if RefreshTradeSlots(self,w) then return end
     if inCombat and structural and RefreshCombinedSlots(self,w) then return end
     for index,button in ipairs(w.pool) do
@@ -3030,7 +3043,48 @@ function V:Refresh(structural,splitDisplay)
                     end
                 end
             end
-        elseif w.id=="player" and not w.prepared and not A.InCombat() then self:PreparePlayer()
+        elseif w.id=="player" then
+            -- Keep the protected page usable until it is safe to replace its bindings.
+            if YUI.IsForever and (structural or splitDisplay) then w.deferred=true end
+            if not w.prepared and not A.InCombat() then self:PreparePlayer() end
+        end
+    end
+end
+local function NeedsCombatLayout(view,w)
+    if w.deferred or w.liveBank then return true end
+    if w.id~="player" then return false end
+    if not w.prepared or w.pendingGrouping or w.tradeSlots and w.tradeSlots.normalPool
+        or w.combinedSlots and w.combinedSlots.normalPool then return true end
+    -- An interaction can end while the prepared page is hidden.
+    if w.physicalStacks and not view:InteractionStacks(w) then return true end
+    local config,profile=w.carryLayoutConfig,B:GetConfig()
+    if not config or config.layout~=(w.layout or profile.layout) or w.preparedSkin~=profile.skin then return true end
+    return config.layout=="single" and (config.combinedWrapSpecialBags~=(profile.combinedWrapSpecialBags==true)
+        or config.combinedWrapJunk~=(profile.combinedWrapJunk==true))
+end
+function V:RecoverCombatLayout()
+    if A.InCombat() then return end
+    for _,w in pairs(self.windows) do
+        local player=w.id=="player"
+        if player or w.open then
+            if NeedsCombatLayout(self,w) then
+                InvalidateWindow(w,true)
+                if w.open then self:Layout(w,true) else self:PreparePlayer() end
+            elseif w.open then
+                if player and not w.capacitySockets then
+                    self:RenderCapacity(w)
+                    if w.showBags then self:RenderBagBar(w) end
+                    if self:RenderCurrencies(w,w.scroll:GetWidth())~=w.footerHeight then self:Layout(w,false) end
+                end
+                if w.combatPaintPending then
+                    w.combatPaintPending=nil
+                    self:Paint(w)
+                else
+                    local cursor=A.CursorBusy()
+                    RefreshWindowItemInputs(self,w,cursor,cursor and A.CursorKind()=="merchant")
+                end
+                if w.questCleanup then self:RefreshQuestCleanup() end
+            end
         end
     end
 end
@@ -3043,7 +3097,9 @@ function V:RefreshRecentLayout(show)
     local inCombat=A.InCombat()
     if not inCombat then player.combatLootItems,player.combatLootNodes=nil,nil end
     if not player.open then
-        if not inCombat then
+        if inCombat then
+            if YUI.IsForever then player.deferred=true end
+        else
             player.prepared=false
             self:PreparePlayer()
         end

@@ -790,6 +790,13 @@ local function CreateCustomMusicRow(db, index)
                 end,
             })
             editbox:SetPoint("LEFT", row, "LEFT", prefixWidth + prefixGap, 0)
+            local refreshTheme = editbox.RefreshTheme
+            function editbox:RefreshTheme()
+                refreshTheme(self)
+                if not self.gui2Disabled and customPathStates[index] then
+                    SetCustomPathEditState(self, customPathStates[index])
+                end
+            end
             SetCustomPathEditState(editbox, customPathStates[index])
 
             local testButton = CreatePlayButton(row, function()

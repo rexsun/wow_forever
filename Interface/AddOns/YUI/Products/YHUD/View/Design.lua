@@ -175,6 +175,11 @@ function View:EnsureDesignSelectionOutline(slot)
         hidden = true,
     })
     RecordDesignCreate("slot")
+    -- Bar slots have a separate pool and only need the two end arrows.
+    if slot._yhudView == "bar" then
+        slot._yhudDesignSelectionOutline = outline
+        return outline
+    end
     if GUI2.CreateBorder then
         GUI2:CreateBorder(outline, "color.state.warning")
         if outline.gui2Borders then
@@ -250,6 +255,7 @@ function View:RefreshDesignSelectionOutline(slot)
     AddPerformanceStat("designOutlineRefreshes")
     local isRing = slot._yhudView == "ring"
     local isResource = slot._yhudView == "resource"
+    local useArrows = isResource or slot._yhudView == "bar"
     local selected = slot._yhudDesignSelected == true
     local highlightPixels = selected
         and DESIGN_SELECTION_PIXELS or DESIGN_HOVER_PIXELS
@@ -265,7 +271,7 @@ function View:RefreshDesignSelectionOutline(slot)
             or (slot.GetFrameStrata and slot:GetFrameStrata() or "DIALOG"))
     end
     local arrows = outline._yhudDesignResourceArrows
-    if isResource then
+    if useArrows then
         if not arrows then
             arrows = {}
             for index = 1, 2 do
@@ -275,7 +281,7 @@ function View:RefreshDesignSelectionOutline(slot)
             end
             outline._yhudDesignResourceArrows = arrows
         end
-        local vertical = slot.gui2ResourceOrientation == "vertical"
+        local vertical = (isResource and slot.gui2ResourceOrientation or slot.orientation) == "vertical"
         local pixel = GUI2.GetPixelSize and GUI2:GetPixelSize(slot, 1, 1) or 1
         local size = 10 * pixel
         local depth = 6 * pixel
@@ -330,8 +336,8 @@ function View:RefreshDesignSelectionOutline(slot)
     if shapeOutline and shapePath then
         shapeOutline:SetTexture(shapePath)
     end
-    SetBorderShown(outline, not isResource and not isRing and shapePath == nil)
-    SetShown(shapeOutline, not isResource and not isRing and shapePath ~= nil)
+    SetBorderShown(outline, not useArrows and not isRing and shapePath == nil)
+    SetShown(shapeOutline, not useArrows and not isRing and shapePath ~= nil)
     local corners = outline._yhudDesignCorners
     if corners then
         local thicknessPixels = selected
@@ -943,6 +949,12 @@ local function FinishDesignGroupDrag(runtime, cancel)
     return true
 end
 
+function View:CancelDesignerDrags()
+    if self.activeMonitorDrag then self:CancelMonitorDrag() end
+    FinishDesignGroupDrag(self.activeDesignGroupDrag, true)
+    if I.CancelDesignTooltip then I.CancelDesignTooltip() end
+end
+
 function View:EnsureDesignChrome(runtime)
     if runtime.designHeader and runtime.designMover then
         return runtime.designHeader
@@ -981,7 +993,7 @@ function View:EnsureDesignChrome(runtime)
             groupButton:RegisterForDrag("LeftButton")
         end
         groupButton:SetScript("OnDragStart", function()
-            if not View.designMode then return end
+            if not View.designMode or (View.designClassLayer and not runtime.runtimeOwned) then return end
             if View.designSelect and View.selectedGroupId ~= runtime.id then
                 View.designSelect(runtime.id)
             end
@@ -1085,9 +1097,13 @@ function View:RefreshDesignChromeGeometry(runtime)
     return true
 end
 
+local function DesignGroupOutlineAlpha(view, groupId)
+    return (groupId == view.designGlowPreviewGroupId or groupId == view.designBarCornerPreviewGroupId) and 0 or 1
+end
+
 function View:EnsureDesignOutline(runtime)
     if runtime.designOutline then
-        runtime.designOutline:SetAlpha(runtime.id == self.designGlowPreviewGroupId and 0 or 1)
+        runtime.designOutline:SetAlpha(DesignGroupOutlineAlpha(self, runtime.id))
         return runtime.designOutline
     end
     local outline = GUI2:CreateFrame(runtime.frame, {
@@ -1101,8 +1117,38 @@ function View:EnsureDesignOutline(runtime)
         GUI2:CreateBorder(outline, "color.border.accent")
     end
     runtime.designOutline = outline
-    outline:SetAlpha(runtime.id == self.designGlowPreviewGroupId and 0 or 1)
+    outline:SetAlpha(DesignGroupOutlineAlpha(self, runtime.id))
     return outline
+end
+
+function I.MatchesBarCornerPreview(id, slotGroupId, monitorId, groupId)
+    if monitorId then return id == monitorId end
+    return groupId ~= nil and slotGroupId == groupId
+end
+
+-- Changing the inspector target only affects preview slots. Keep the external
+-- selection arrows, the group header and drag hit areas available.
+function View:SetDesignBarCornerPreview(monitorId, groupId)
+    local projection = self.designProjection
+    if not self.designMode or not projection then monitorId, groupId = nil, nil end
+    local previous, previousGroup = self.designBarCornerPreviewId, self.designBarCornerPreviewGroupId
+    if previous == monitorId and previousGroup == groupId then return end
+    self.designBarCornerPreviewId, self.designBarCornerPreviewGroupId = monitorId, groupId
+    if not projection or projection.releasing then return end
+    if previousGroup ~= groupId then
+        local old = projection.groups[previousGroup]
+        local current = projection.groups[groupId]
+        if old and old.designOutline then old.designOutline:SetAlpha(DesignGroupOutlineAlpha(self, previousGroup)) end
+        if current and current.designOutline then current.designOutline:SetAlpha(DesignGroupOutlineAlpha(self, groupId)) end
+    end
+    for physicalId, slot in pairs(projection.byMonitor) do
+        local id = slot._yhudLogicalMonitorId or physicalId
+        if slot._yhudView == "bar"
+            and I.MatchesBarCornerPreview(id, slot._yhudGroupId, previous, previousGroup)
+                ~= I.MatchesBarCornerPreview(id, slot._yhudGroupId, monitorId, groupId) then
+            self:ApplyMonitorGlow(slot, projection.desiredMonitors[physicalId], nil)
+        end
+    end
 end
 
 function View:SetDesignGlowPreview(monitorId, groupId, appearance)
@@ -1116,7 +1162,9 @@ function View:SetDesignGlowPreview(monitorId, groupId, appearance)
     local groups = projection and projection.groups or self.groups
     if identityChanged then
         for id, runtime in pairs(groups or {}) do
-            if runtime.designOutline then runtime.designOutline:SetAlpha(id == groupId and 0 or 1) end
+            if runtime.designOutline and id ~= self.designBarCornerPreviewGroupId then
+                runtime.designOutline:SetAlpha(id == groupId and 0 or 1)
+            end
         end
     end
     for _, slot in pairs(slots or {}) do
@@ -3048,6 +3096,9 @@ function View:ClearResourcePreviewSlot(slot)
     local preview = slot and slot._yhudDesignResourcePreview
     if not preview then return false end
     preview:Hide()
+    if preview.gui2CornerKind == "bar" and GUI2.SetBarCornerStyle then
+        GUI2:SetBarCornerStyle(preview, false)
+    end
     if slot._yhudDesignResourceTrackAlpha ~= nil then
         slot.track:SetAlpha(slot._yhudDesignResourceTrackAlpha)
         slot._yhudDesignResourceTrackAlpha = nil
@@ -3071,6 +3122,11 @@ function View:ClearDesignSlot(slot)
     if not slot then return end
     ClearDesignProgressSample(slot)
     if YHUD.ClassExtra then YHUD.ClassExtra:ClearDesignPreview(slot) end
+    if slot._yhudDesignProjection and slot.gui2CornerKind == "bar" and GUI2.SetBarCornerStyle then
+        GUI2:SetBarCornerStyle(slot, false)
+    elseif slot._yhudDesignProjection and slot.gui2BarCorners then
+        GUI2:SetProjectedBarCorners(slot, nil)
+    end
     if slot._yhudDesignProjection == true and self.ApplyMonitorGlow then
         slot._yhudGlowRuntime = nil
         self:ApplyMonitorGlow(slot, nil, nil)
@@ -3157,7 +3213,7 @@ function View:SetDesignSlotSelected(slot, selected)
     slot._yhudDesignSelected = selected
     local shown = (selected or slot._yhudDesignHovered == true)
         and slot._yhudDragBundleActive ~= true
-        and not self.designLayoutMode
+        and not self.designLayoutMode and not self.designClassLayer
     local outline = shown
         and self:EnsureDesignSelectionOutline(slot)
         or slot._yhudDesignSelectionOutline
@@ -3172,13 +3228,13 @@ function View:SetDesignSlotHovered(slot, hovered)
     if not slot then return false end
     if self.designMode ~= true then return false end
     AddPerformanceStat("designHoverEvents")
-    hovered = hovered == true
+    hovered = hovered == true and not self.designClassLayer
     local changed = slot._yhudDesignHovered ~= hovered
     if not changed then return false end
     slot._yhudDesignHovered = hovered
     local shown = (slot._yhudDesignSelected == true or hovered)
         and slot._yhudDragBundleActive ~= true
-        and not self.designLayoutMode
+        and not self.designLayoutMode and not self.designClassLayer
     local outline = shown
         and self:EnsureDesignSelectionOutline(slot)
         or slot._yhudDesignSelectionOutline
@@ -3210,10 +3266,16 @@ function View:ConfigureDesignSlotInteraction(slot)
         or (self.designProjection and slot._yhudDesignProjection ~= true)
         or (slot._yhudSynthetic == true and not resource) then
         self:ClearDesignSlot(slot)
+        if self.designClassLayer and slot._yhudDesignProjection then
+            I.SetSlotMouseInput(slot, false, false)
+        end
         return false
     end
     slot._yhudDesignResourceId = resource and resource.id or nil
-    if self.designLayoutMode then
+    if self.designLayoutMode or self.designClassLayer then
+        if self.designClassLayer and slot._yhudTooltipShown and I.CancelDesignTooltip then
+            I.CancelDesignTooltip(slot)
+        end
         I.SetSlotMouseInput(slot, false, false)
         self:SetDesignSlotHovered(slot, false)
         SetShown(slot._yhudDesignSelectionOutline, false)
@@ -3257,6 +3319,7 @@ function View:ConfigureDesignSlotInteraction(slot)
 
     if not slot._yhudDesignMouseDown then
         slot._yhudDesignMouseDown = function(frame, button)
+            if View.designClassLayer then return end
             if button == "LeftButton" and View.designSelectMonitor then
                 if frame._yhudDesignResourceId then
                     View.designSelectMonitor(
@@ -3272,7 +3335,7 @@ function View:ConfigureDesignSlotInteraction(slot)
             end
         end
         slot._yhudDesignDragStart = function(frame)
-            if not View.designMode then return end
+            if not View.designMode or View.designClassLayer then return end
             if frame._yhudReadOnlyPreview == true then return end
             if not frame._yhudDesignResourceId
                 and View.designSelectMonitor
@@ -3488,6 +3551,9 @@ local function SyncDesignResourcePreviewAppearance(slot, preview)
     if preview.SetResourceTextAppearance then
         preview:SetResourceTextAppearance(slot.gui2ResourceTextAppearance)
     end
+    if GUI2 and GUI2.SetBarCornerStyle then
+        GUI2:SetBarCornerStyle(preview, slot._yhudResourceCorners, slot._yhudResourceCompiledStyle)
+    end
     ApplyDesignResourcePreviewColor(slot, preview)
     -- Reconfiguration can reset native fills without changing the sample.
     preview._yhudPreviewResourceId = nil
@@ -3506,6 +3572,7 @@ local function EnsureDesignResourcePreview(slot)
         local height = slot.GetHeight and slot:GetHeight()
             or slot.gui2ResourceHeight or 16
         preview = App:CreateResourceBar(slot, {
+            radius = 0,
             width = width,
             height = height,
             orientation = slot.gui2ResourceOrientation,
@@ -3704,6 +3771,10 @@ function View:ClearDesignResourceValuePreview()
 end
 
 local function RefreshDesignGroupSelection(groupId, runtime, selectedGroupId)
+        if View.designClassLayer and runtime._yhudDesignProjection then
+            View:RefreshDesignProjectionVisibility(runtime)
+            return
+        end
         local selected = not View.designLayoutMode and groupId == selectedGroupId
         local stateAllowed = runtime.designerStateAllowed ~= false
         local empty = not View.designLayoutMode and runtime.monitorCount == 0
@@ -3941,7 +4012,7 @@ function View:RefreshDesignDurationPreview(tickOnly)
 end
 
 function View:SetDesignDurationPreviewEnabled(enabled)
-    enabled = enabled == true
+    enabled = enabled == true and not self.designClassLayer
     if self.designDurationPreviewEnabled == enabled then
         return enabled and self:RefreshDesignDurationPreview() or false
     end
@@ -4236,7 +4307,7 @@ function View:SetDesignLayoutMode(enabled)
         self:ApplyGroupDisplayLayers(projection.profile, projection)
     end
     for _, runtime in pairs(projection and projection.groups or {}) do
-        runtime.frame:EnableMouse(not enabled)
+        runtime.frame:EnableMouse(not enabled and not self.designClassLayer)
         if enabled then
             if runtime.designHeader then runtime.designHeader:Hide() end
             if runtime.designMover then runtime.designMover:Hide() end
@@ -4348,6 +4419,7 @@ end
 local function CreateProjectionSlot(runtime, view)
     if view == "bar" and App.CreateDurationBar then
         return App:CreateDurationBar(runtime.frame, {
+            radius = 0,
             width = runtime.itemWidth,
             height = runtime.itemHeight,
             orientation = runtime.orientation,
@@ -4381,6 +4453,7 @@ local function CreateProjectionSlot(runtime, view)
     if view == "resource" and App.CreateResourceBar then
         local width, height = I.ResolveResourceSize(runtime, runtime.resourceWidth, runtime.resourceHeight)
         return App:CreateResourceBar(runtime.frame, {
+            radius = 0,
             width = width,
             height = height,
             orientation = runtime.orientation,
@@ -5139,8 +5212,11 @@ function View:ReleaseDesignProjection(preserveLiveState)
     end
     -- Stop while the projection still owns the preview slots. After release,
     -- ForEachDesignSlot falls back to the live slot registry.
-    if preserveLiveState ~= true then self:SetDesignDurationPreviewEnabled(false) end
-    if preserveLiveState ~= true then self:SetDesignGlowPreview(nil, nil, nil) end
+    if preserveLiveState ~= true then
+        self:SetDesignDurationPreviewEnabled(false)
+        self.designBarCornerPreviewId, self.designBarCornerPreviewGroupId = nil, nil
+        self:SetDesignGlowPreview(nil, nil, nil)
+    end
     self:CancelMonitorDrag()
     if preserveLiveState ~= true then
         for groupId, state in pairs(projection.liveStates or {}) do
@@ -5301,14 +5377,40 @@ function View:RefreshDesignProjectionVisibility(runtime)
     local ready = self.designReadyGroups and self.designReadyGroups[runtime.id] == true
     local visible = self.designMode and ready and runtime.enabled == true
         and runtime.visibilityAllowed ~= false and allowed
+        and self.designClassLayer ~= "hidden"
     SetShown(runtime.frame, visible == true)
-    local selected = not self.designLayoutMode and runtime.id == self.selectedGroupId
-    local empty = not self.designLayoutMode and runtime.monitorCount == 0 and runtime.designContent ~= true
+    local editable = not self.designLayoutMode and not self.designClassLayer
+    local selected = editable and runtime.id == self.selectedGroupId
+    local empty = editable and runtime.monitorCount == 0 and runtime.designContent ~= true
     if runtime.designHeader then SetShown(runtime.designHeader, visible and selected) end
     if runtime.designOutline then SetShown(runtime.designOutline, visible and selected) end
     if runtime.designMover then SetShown(runtime.designMover, visible and empty) end
     if runtime.designMoverLabel then SetShown(runtime.designMoverLabel, visible and empty and not selected) end
     if YHUD.ClassExtra then YHUD.ClassExtra:RefreshClockDriver() end
+end
+
+-- 切分类只切换独立的设计投影。保留组内布局、计时策略及实时框体的原始透明度。
+function View:SetDesignerClassLayer(active, ghost)
+    local layer
+    if not active then layer = ghost and "ghost" or "hidden" end
+    if self.designClassLayer == layer then return false end
+    self:CancelDesignerDrags()
+    self.designClassLayer = layer
+    local projection = self.designProjection
+    if not (self.designMode and projection) then return true end
+    if layer then self:SetDesignDurationPreviewEnabled(false) end
+    if self.ApplyGroupDisplayLayers then self:ApplyGroupDisplayLayers(projection.profile, projection) end
+    for id, runtime in pairs(projection.groups) do
+        if layer then self:FinishStagedDesignGroup(id) end
+        runtime.frame:SetAlpha(layer == "ghost" and 0.25 or 1)
+        runtime.frame:EnableMouse(not layer and not self.designLayoutMode)
+        self:RefreshDesignProjectionVisibility(runtime)
+    end
+    for _, slot in pairs(projection.byMonitor) do
+        self:ConfigureDesignSlotInteraction(slot)
+    end
+    if not layer and not self.designLayoutMode then self:SetDesignDurationPreviewEnabled(true) end
+    return true
 end
 
 function View:EnterStagedDesignGroup(groupId, animationOwner)
@@ -5328,13 +5430,13 @@ function View:EnterStagedDesignGroup(groupId, animationOwner)
         runtime.designAlpha = frame.GetAlpha and frame:GetAlpha() or 1
     end
     if frame.SetAlpha then
-        frame:SetAlpha(animationOwner and 0 or 1)
+        frame:SetAlpha(self.designClassLayer == "ghost" and 0.25 or (animationOwner and 0 or 1))
     end
-    frame:EnableMouse(not self.designLayoutMode)
+    frame:EnableMouse(not self.designLayoutMode and not self.designClassLayer)
     if not runtime.designClick then
         local runtimeRef = runtime
         runtime.designClick = function(_, button)
-            if button == "LeftButton" and View.designSelect then
+            if not View.designClassLayer and button == "LeftButton" and View.designSelect then
                 View.designSelect(runtimeRef.id)
             end
         end
@@ -5387,6 +5489,10 @@ function View:EnterStagedDesignGroup(groupId, animationOwner)
         end
     end
     self.designReadyGroups[groupId] = true
+    if self.designClassLayer then
+        self:RefreshDesignProjectionVisibility(runtime)
+        return true
+    end
     if YHUD.ClassExtra then YHUD.ClassExtra:RefreshClockDriver() end
 
     local fadeDuration = 0.2
@@ -5474,6 +5580,7 @@ function View:PrepareDesignMode(
     if enabled and YHUD.PressFeedback and YHUD.PressFeedback.active then YHUD.PressFeedback:Clear() end
     local wasEnabled = self.designMode == true
     if not enabled then
+        self.designClassLayer = nil
         self:SetDesignGlowPreview(nil, nil, nil)
         self:SetDesignDurationPreviewEnabled(false)
         FinishDesignGroupDrag(self.activeDesignGroupDrag)

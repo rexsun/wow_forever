@@ -2124,7 +2124,7 @@ local function RenderRangeSpellCell(parent, x, y, width, spec, db, refresh)
         size = RANGE_SPELL_ICON_SIZE,
         icon = (spec and spec.icon) or SPEC_DEFAULT_ICON,
         texCoords = spec and spec.iconTexCoord,
-        shape = "square",
+        shape = "theme",
         variant = "bare",
         padding = 0,
     })

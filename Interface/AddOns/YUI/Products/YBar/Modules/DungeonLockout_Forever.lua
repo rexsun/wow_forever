@@ -7,7 +7,6 @@ local Info, Model = YBar.InfoModule, YBar.DungeonLockoutModel
 local L = YUI.Locale:Get("YBar")
 local Module = YBar.Module:New("DungeonLockout")
 Module.defaultIcon = "atlas:dungeon"
-Module.preserveTextColorOnHover = true
 Module.preserveValueColor = true
 Module.CreateBarItem = Info.Create
 
@@ -94,13 +93,21 @@ function Module:GetStatusText(now)
     return L["lockout.bar.normal"], ("%d/%d"):format(math.min(self.used or 0, Model.Limit), Model.Limit)
 end
 
-function Module:GetSummary(now)
-    if self.deadline then
-        return L["lockout.summary.estimate"]:format(date("%H:%M", self.deadline), Clock(self.deadline - now))
+local function FormatSummary(now, state, used, deadline, recounting)
+    if deadline then
+        local seconds = math.max(0, math.ceil(deadline - now))
+        local status = state == "denied" and L["lockout.summary.denied"] or L["lockout.summary.full"]
+        return L["lockout.summary.estimate"]:format(status, date("%H:%M", deadline),
+            math.floor(seconds / 60), seconds % 60)
     end
-    if self.state == "unknown" or self.state == "retry" then return L["lockout.summary." .. self.state] end
-    if self.recounting then return L["lockout.recounting"] end
-    return L["lockout.summary.normal"]:format(Model.Limit - math.min(self.used or 0, Model.Limit))
+    if state == "unknown" or state == "full" then return L["lockout.summary." .. state] end
+    if recounting then return L["lockout.summary.recount"] end
+    local text = state == "retry" and L["lockout.summary.retry"] or L["lockout.summary.normal"]
+    return text:format(Model.Limit - math.min(used or 0, Model.Limit))
+end
+
+function Module:GetSummary(now, recovered)
+    return FormatSummary(now, recovered and "retry" or self.state, self.used, self.deadline, self.recounting)
 end
 
 function Module:GetReservedTextWidth(font, size, flags)
@@ -214,7 +221,7 @@ function Module:Draw(now, changed)
             local _, value = self:GetStatusText(now)
             if self.text ~= value then
                 self.text = value
-                self.frame.text:SetText(value)
+                YBar:SetBarItemText(self.frame.text, value)
             end
         else
             self:RenderBar(now)
@@ -239,11 +246,18 @@ function Module:Refresh(now, cause)
     self:Schedule(now)
     if cause == "denial" then
         self:Notify("denial", now)
+        self:Announce("limit")
+    elseif cause == "exit" and self.state == "full" then
+        self:Announce("limit")
     elseif (cause == "entry" or confirmed) and previous ~= "full" and self.state == "full" then
         self:Notify("full", now)
     elseif cause == "clock" and (previous == "denied" or previous == "full")
         and (self.state == "normal" or self.state == "retry") then
         self:Notify("recovered", now)
+        self:Announce("recovered")
+    end
+    if self.state == "normal" or self.state == "retry" then
+        self.announcedParties, self.store.warnedCharacter = nil, nil
     end
 end
 
@@ -258,7 +272,14 @@ function Module:SyncZone()
     local inInstance
     if kind == "none" then
         inInstance = Visibility.Read("instance")
-        if inInstance == true then return end
+        if inInstance ~= false then return end
+    end
+    local ghost = Unit.IsDead("player")
+    if not ghost and _G.UnitIsDeadOrGhost then
+        local ok, dead = pcall(_G.UnitIsDeadOrGhost, "player")
+        if not ok then return end
+        ghost = Security.SafeBoolean(dead)
+        if ghost == nil then return end
     end
     local fromOutside = self.outside
     self.outside = kind == "none" and inInstance == false
@@ -271,16 +292,22 @@ function Module:SyncZone()
         self.skipTrackedExit = counted
         return
     end
-    local ghost = Unit.IsDead("player")
-    if counted and not ghost and _G.UnitIsDeadOrGhost then
-        local ok, dead = pcall(_G.UnitIsDeadOrGhost, "player")
-        if ok then ghost = Security.SafeBoolean(dead) == true end
-    end
     local dungeon, now = self.dungeon, Now()
-    local left
+    local left, finishedRun
+    -- Release at the graveyard is not a completed run. Keep its open record
+    -- across the loading screen (and reloads), even when it lasts over an hour.
+    if not counted and ghost then
+        self.corpseRun = true
+    elseif not ghost then
+        if not counted and not dungeon and (baseline == "restore" or self.corpseRun) then
+            left = Model.FinishVisit(self.store, character, now)
+        end
+        self.corpseRun = nil
+    end
     if dungeon and (not counted or dungeon.name ~= name) then
         if self.outside then self:SuspendVisitConfirmation() else self:CloseVisitConfirmation() end
-        if not self.skipTrackedExit then
+        if not self.skipTrackedExit and not ghost then
+            finishedRun = self.outside and not baseline and self.visit and self.visit.inside and Model.IsActive(self.visit, now)
             Model.Leave(self.store, character, dungeon, now)
             left = true
         end
@@ -296,36 +323,70 @@ function Module:SyncZone()
         end
     end
     if counted and (not dungeon or (self.enteredAsGhost and not ghost)) then
+        local reviving = self.enteredAsGhost and not ghost
         self.dungeon = dungeon or { map = map, name = name, difficulty = difficulty }
         self.enteredAsGhost = ghost
         local restoring = baseline == "restore"
         local visitParties = fromOutside and not dungeon and not restoring and not ghost and self.visitParties or nil
-        local visit, previousVisit = Model.Enter(self.store, character, self.dungeon, now, restoring, ghost, visitParties, self.party)
+        local visit, previousVisit, change = Model.Enter(self.store, character, self.dungeon, now,
+            restoring, ghost, visitParties, self.party, reviving)
         local suspended = self.suspendedConfirmation
-        self.suspendedConfirmation = nil
+        if not ghost then self.suspendedConfirmation = nil end
         self.visit = visit
         if visit then
             self.visitParties[visit] = self.party or false
-            self:Refresh(now, visit.base and not restoring and "entry" or nil)
-            if visitParties and visit.reason == "review" then
-                self:ShowVisitConfirmation(visit)
-            elseif previousVisit and suspended and suspended.previousVisit == previousVisit
+            self:Refresh(now, change)
+            if suspended and (suspended.visit == visit or previousVisit and suspended.previousVisit == previousVisit)
                 and Model.CanConfirm(suspended.visit, now) then
                 self:ShowVisitConfirmation(suspended.visit, suspended.deadline)
+            elseif visitParties and change == "review" then
+                self:ShowVisitConfirmation(visit)
             end
             return
         end
         self.skipTrackedExit, self.enteredAsGhost = true, nil
     end
-    if left then self:Refresh(now) end
+    if left then self:Refresh(now, finishedRun and "exit" or nil) end
+end
+
+-- A roster can be published before GROUP_JOINED supplies the home party ID.
+-- Count the first five-person roster once, even if a member is later replaced.
+function Module:CheckPartyFilled(baseline)
+    if self.partyFilled or self.party == false or not GetNumGroupMembers then return end
+    if Security.SafeNumber(GetNumGroupMembers(LE_PARTY_CATEGORY_HOME)) ~= 5 or not self:CanAnnounce() then return end
+    self.partyFilled = true
+    if not baseline and (self.state == "full" or self.state == "denied") then
+        -- The roster can arrive before PLAYER_ENTERING_WORLD restores the warning.
+        if self.store.warnedCharacter and self.store.warnedCharacter == self.character then return end
+        self:Announce("limit")
+    end
 end
 
 function Module:OnEvent(event, first, second)
+    if event == "GROUP_ROSTER_UPDATE" then
+        self:CheckPartyFilled()
+        return
+    end
     if event == "GROUP_JOINED" or event == "GROUP_FORMED" or event == "GROUP_LEFT" then
         local category = Security.SafeNumber(first)
         if category and category == _G.LE_PARTY_CATEGORY_HOME and IsPublicString(second) then
-            if event ~= "GROUP_LEFT" then self.party = second
-            elseif self.party == second then self.party = nil end
+            local sent = self.announcedParties
+            if not self.party and sent and sent[true] then
+                sent[second], sent[true] = true, nil
+            end
+            if event == "GROUP_LEFT" then
+                if not self.party or self.party == second then
+                    -- Wait for the new ID before trusting a late five-person roster.
+                    self.party, self.partyFilled, self.store.warnedCharacter = false, nil, nil
+                end
+            else
+                if self.party ~= nil and self.party ~= second then
+                    self.partyFilled = nil
+                    self.store.warnedCharacter = sent and sent[second] and self.character or nil
+                end
+                self.party = second
+                self:CheckPartyFilled()
+            end
         end
         return
     end
@@ -340,8 +401,10 @@ function Module:OnEvent(event, first, second)
             local name = ResetName(message)
             if name and name ~= "" then
                 local now = Now()
-                if Model.Reset(self.store, self.character, name, now)
-                    and self.details and self.details:IsShown() and self.details.history then
+                local record, ended = Model.Reset(self.store, self.character, name, now)
+                if ended then
+                    self:Refresh(now)
+                elseif record and self.details and self.details:IsShown() and self.details.history then
                     self:RefreshDetails(now)
                 end
             end
@@ -353,11 +416,21 @@ function Module:OnEvent(event, first, second)
         local login, reload = Security.SafeBoolean(first), Security.SafeBoolean(second)
         if login or reload then
             self:CloseVisitConfirmation()
+            self:CheckPartyFilled(true)
             self.zoneBaseline = self.zoneBaseline or "restore"
         elseif login == false and reload == false then
             self.zoneBaseline = nil
         end
         self:SyncZone()
+        -- Only a UI reload can resume a warning. Never save a party GUID or
+        -- inherit another character's warning on a fresh login.
+        -- The roster may still be loading. Check chat eligibility only at send time.
+        if reload and self.character and self.store.warnedCharacter == self.character then
+            self.announcedParties = self.announcedParties or {}
+            self.announcedParties[self.party or true] = true
+        elseif login then
+            self.store.warnedCharacter = nil
+        end
     elseif event == "PLAYER_REGEN_ENABLED" then
         if self.reservedWidthPending then self:UpdateBarItem() end
     elseif not self.zoneTimer then
@@ -380,7 +453,8 @@ function Module:AttachRuntime()
     local now = Now()
     Model.Prune(self.store, now)
     for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_ALIVE", "PLAYER_UNGHOST",
-        "CHAT_MSG_SYSTEM", "UI_ERROR_MESSAGE", "PLAYER_REGEN_ENABLED", "GROUP_JOINED", "GROUP_FORMED", "GROUP_LEFT" }) do
+        "CHAT_MSG_SYSTEM", "UI_ERROR_MESSAGE", "PLAYER_REGEN_ENABLED", "GROUP_JOINED", "GROUP_FORMED", "GROUP_LEFT",
+        "GROUP_ROSTER_UPDATE" }) do
         YUI.Event:On(event, "OnEvent", self)
     end
     if not self.visibilityHooked then
@@ -396,14 +470,16 @@ function Module:AttachRuntime()
         end)
     end
     self.zoneBaseline = "restore"
+    self:CheckPartyFilled(true)
     self:SyncZone()
     self:Refresh(now)
 end
 
 function Module:DetachRuntime()
     self.active, self.dungeon, self.enteredAsGhost, self.character = nil, nil, nil, nil
-    self.store, self.visit, self.skipTrackedExit = nil, nil, nil
+    self.store, self.visit, self.skipTrackedExit, self.corpseRun = nil, nil, nil, nil
     self.visitParties, self.party, self.outside = nil, nil, nil
+    self.partyFilled, self.announcedParties = nil, nil
     self.zoneBaseline = nil
     self.state, self.used, self.deadline, self.nextChange = nil, nil, nil, nil
     self.recounting = nil
@@ -434,10 +510,11 @@ function Module:ClearHistory(recount)
     if not self.active then return true end
 
     self.store = store
+    self.announcedParties = nil
     self:CancelTimer("zoneTimer")
     self:ClearNotices()
     self:CloseVisitConfirmation()
-    self.visit, self.enteredAsGhost = nil, nil
+    self.visit, self.enteredAsGhost, self.corpseRun = nil, nil, nil
     wipe(self.visitParties)
     self.skipTrackedExit = self.dungeon ~= nil
     -- Treat the already occupied instance as a baseline, including when a zone event was queued.
@@ -465,7 +542,7 @@ end
 function Module:Confirm(row)
     if not self.active then return end
     local now = Now()
-    if Model.Confirm(row, now) then
+    if Model.Confirm(self.store, row, now) then
         self:CloseVisitConfirmation(row)
         self:Refresh(now, "confirmed_entry")
     end
@@ -478,15 +555,56 @@ function Module:KeepPreviousVisit(row)
 end
 
 function Module:CanAnnounce()
-    return self.active and IsInGroup and IsInRaid and Security.SafeBoolean(IsInGroup()) == true
-        and Security.SafeBoolean(IsInRaid()) == false
+    return self.active and IsInGroup and IsInRaid and Security.SafeBoolean(IsInGroup(LE_PARTY_CATEGORY_HOME)) == true
+        and Security.SafeBoolean(IsInRaid()) == false and Security.SafeBoolean(IsInRaid(LE_PARTY_CATEGORY_HOME)) == false
 end
 
-function Module:Announce()
+local function AnnouncementPrefix(db)
+    return db.announcePrefix == false and "" or "[YUI] "
+end
+
+function Module:PreviewAnnouncements()
+    local now = Now()
+    local deadline = now + 28 * 60 + 30
+    local prefix = AnnouncementPrefix(Info.DB(self))
+    local chat = _G.DEFAULT_CHAT_FRAME
+    local color = _G.ChatTypeInfo and _G.ChatTypeInfo.PARTY
+    -- Only render sample text locally. Never touch the live ledger or delivery state.
+    local function Show(state, used, ready)
+        local message = L["lockout.preview.line"]:format(prefix .. FormatSummary(now, state, used, ready))
+        if chat and chat.AddMessage then
+            chat:AddMessage(message, color and color.r, color and color.g, color and color.b)
+        else
+            print(message)
+        end
+    end
+    Show("full", Model.Limit, deadline)
+    Show("denied", Model.Limit, deadline)
+    Show("unknown")
+    Show("retry", Model.Limit - 1)
+end
+
+function Module:Announce(reason)
     if not self:CanAnnounce() then return end
+    local db = Info.DB(self)
+    local party = self.party or true
+    local warned = self.announcedParties and self.announcedParties[party]
+    local recovered = reason == "recovered"
+    local now = Now()
+    if reason then
+        if db.autoAnnounce == false or self.party == false then return end
+        if (recovered and not warned) or (not recovered and warned) then return end
+        if self.deadline and self.deadline <= now then return end
+    end
     local send = C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage
-    if send then
-        pcall(send, "[YUI] " .. L["ybar.module.dungeon_lockout"] .. " " .. self:GetSummary(Now()), "PARTY")
+    if not send then return end
+    local ok, result = pcall(send, AnnouncementPrefix(db) .. self:GetSummary(now, recovered), "PARTY")
+    if ok and Security.SafeBoolean(result) ~= false
+        and (self.state == "full" or self.state == "denied" or self.state == "unknown") then
+        -- A manual warning also covers the next automatic trigger for this party.
+        self.announcedParties = self.announcedParties or {}
+        self.announcedParties[party] = true
+        self.store.warnedCharacter = self.character
     end
 end
 
@@ -505,13 +623,17 @@ function Module:GetOptions()
         get = function() return Info.DB(self).transparentDetails == true end,
         set = function(value) self:SetDetailsTransparent(value) end,
     }
-    for _, key in ipairs({ "full", "recovered", "sound" }) do
+    for _, key in ipairs({ "full", "recovered", "sound", "autoAnnounce", "announcePrefix" }) do
         options[#options + 1] = {
             type = "checkbox", label = L["lockout.option." .. key],
             get = function() return Info.DB(self)[key] ~= false end,
             set = function(value) Info.DB(self)[key] = value end,
         }
     end
+    options[#options + 1] = {
+        type = "button", label = L["lockout.preview.action"], width = 180, transient = true,
+        onClick = function() self:PreviewAnnouncements() end,
+    }
     options[#options + 1] = {
         type = "button", label = L["lockout.clear.action"], width = 144, tone = "danger", transient = true,
         onClick = function(button) self:ConfirmClearHistory(button) end,

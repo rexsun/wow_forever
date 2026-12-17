@@ -13,6 +13,7 @@ ButtonDrawer.itemBackings = ButtonDrawer.itemBackings
     or setmetatable({}, { __mode = "k" })
 ButtonDrawer.itemBorders = ButtonDrawer.itemBorders
     or setmetatable({}, { __mode = "k" })
+ButtonDrawer.itemCorners = ButtonDrawer.itemCorners or setmetatable({}, { __mode = "k" })
 
 local DEFAULTS = {
     enabled = true,
@@ -675,16 +676,37 @@ local function StopCloseProgress()
     end
 end
 
+-- The close animation scales a separate frame above the adopted buttons.
+local function LayoutCloseProgress()
+    local _, width = CallMethod(background, "GetWidth")
+    width = math.max(tonumber(width) or 1, 1)
+    local left, right = 0, 0
+    if GUI2.InitTextureCorners and GUI2.ResolveCorners and background:IsShown() then
+        local radius, bits = GUI2:ResolveCorners(background)
+        radius = math.min(radius, math.max(0, math.floor((math.min(width, background:GetHeight()) - 1) / 2)))
+        if bits % 8 >= 4 then left = radius end
+        if bits >= 8 then right = radius end
+    end
+    local span = width - left - right
+    if closeProgress.inset == left and closeProgress.span == span then return end
+    closeProgress.inset, closeProgress.span = left, span
+    closeProgress:ClearAllPoints()
+    closeProgress:SetPoint("BOTTOMLEFT", background, "BOTTOMLEFT", left, 0)
+    closeProgress:SetSize(span, CLOSE_PROGRESS_HEIGHT)
+end
+
+local function RefreshDrawerBackground(frame)
+    GUI2:RefreshPrimitive(frame)
+    if frame == background and active then ButtonDrawer:_RefreshItemCorners() end
+    if frame == background and closeProgress and closeProgress:IsShown() then LayoutCloseProgress() end
+end
+
 local function StartCloseProgress()
     if not closeProgress or not background or not ShouldAnimate(closeProgress) then return end
     StopCloseProgress()
     progressToken = progressToken + 1
     local token = progressToken
-    local _, width = CallMethod(background, "GetWidth")
-    width = tonumber(width) or 1
-    closeProgress:ClearAllPoints()
-    closeProgress:SetPoint("BOTTOMLEFT", background, "BOTTOMLEFT", 0, 0)
-    closeProgress:SetSize(math.max(width, 1), CLOSE_PROGRESS_HEIGHT)
+    LayoutCloseProgress()
     closeProgress:SetScale(1)
     closeProgress:SetAlpha(1)
     closeProgress:Show()
@@ -1068,7 +1090,9 @@ local QueueRecovery
 local QueueForCombat
 
 local function OnExternalEnter(button)
-    if active and captured[button] == ownershipToken and IsHoverMode() then
+    if not active or captured[button] ~= ownershipToken then return end
+    if snapshots[button] then snapshots[button].hovered = true end
+    if IsHoverMode() then
         CancelHoverClose()
         SetPanelShown(true)
     end
@@ -1077,6 +1101,7 @@ end
 
 local function OnExternalLeave(button)
     if not active or captured[button] ~= ownershipToken then return end
+    if snapshots[button] then snapshots[button].hovered = nil end
     ButtonDrawer:_SetItemBorderColor(button, "color.border.default")
     ScheduleHoverClose()
 end
@@ -1091,7 +1116,9 @@ local function OnExternalVisibilityChanged(button)
     local snapshot = snapshots[button]
     if snapshot then
         snapshot.shown = IsFrameShown(button)
-        if snapshot.shown ~= true then snapshot.slot = nil end
+        if snapshot.shown ~= true then
+            snapshot.slot, snapshot.hovered = nil, nil
+        end
     end
     if landingRefreshGuard then return end
     if snapshot and snapshot.landingRole == "replacement" then
@@ -1496,6 +1523,12 @@ function ButtonDrawer:_CaptureLegacyRegionGroups(button, state)
     if not button or type(button.GetRegions) ~= "function" then return state end
 
     local seen = {}
+    -- A released launcher can be discovered again. Our own persistent art
+    -- must never be captured as part of the launcher's original texture set.
+    local backing, border, corners = self.itemBackings[button], self.itemBorders[button], self.itemCorners[button]
+    if backing then seen[backing] = true end
+    if border then for _, edge in pairs(border) do seen[edge] = true end end
+    if corners then seen[corners.rim] = true; seen[corners.mask] = true end
     for _, key in ipairs({ "icon", "border", "background", "highlight" }) do
         local regionState = state[key]
         if regionState and regionState.region then seen[regionState.region] = true end
@@ -2576,6 +2609,98 @@ function ButtonDrawer:_HideItemBacking(frame)
     if backing then backing:Hide() end
 end
 
+-- Do not install GUI2 fields or theme handlers on borrowed buttons.
+-- Only detach the exact mask we added, even if the launcher swapped icons.
+function ButtonDrawer:_ReleaseItemCorners(frame)
+    local state = self.itemCorners[frame]
+    if not state then return end
+    for texture in pairs(state.bound) do
+        CallMethod(texture, "RemoveMaskTexture", state.mask)
+        state.bound[texture] = nil
+    end
+    state.rim:Hide()
+    state.active = false
+end
+
+function ButtonDrawer:_BindItemTexture(frame, state, texture)
+    if not texture or state.bound[texture] then return true end
+    if not texture.RemoveMaskTexture then return false end
+    local ok, parent = CallMethod(texture, "GetParent")
+    if not ok or parent ~= frame then return false end
+    local bound, result = CallMethod(texture, "AddMaskTexture", state.mask)
+    if not bound or result == false then return false end
+    state.bound[texture] = true
+    return true
+end
+
+function ButtonDrawer:_RoundItem(frame, pixel)
+    local special = snapshots[frame] and snapshots[frame].special
+    if not (GUI2.roundedEnabled and GUI2.ApplyControlSlice and GUI2.GetIconAppearanceMask
+        and frame.CreateMaskTexture and special and self.itemBackings[frame]) then return false end
+    -- Check borrowed art before binding anything, including on reuse. A
+    -- replaced icon must not cause repeated backing mask attach/rollback.
+    local icon = special.kind == "layered-logo" and special.background or special.icon
+    if special.kind == "landing-page" then
+        if (special.normal and not RegionIdentityMatches(frame, special.normal))
+            or (special.pushed and not RegionIdentityMatches(frame, special.pushed))
+            or (special.highlight and not RegionIdentityMatches(frame, special.highlight)) then return false end
+    elseif icon and not RegionIdentityMatches(frame, icon) then
+        return false
+    end
+    local state = self.itemCorners[frame]
+    if not state then
+        local ok, mask = CallMethod(frame, "CreateMaskTexture")
+        if not ok or not mask then return false end
+        local rim = GUI2:CreateTexture(frame, {layer="OVERLAY", subLevel=7})
+        rim:Hide()
+        rim:SetAllPoints(frame)
+        mask:SetAllPoints(frame)
+        state = { mask=mask, rim=rim, bound={} }
+        self.itemCorners[frame] = state
+    end
+    if not state.ready then
+        local path = GUI2:GetIconAppearanceMask("roundedSquare", "none")
+        if not path or state.mask:SetTexture(path, "CLAMP", "CLAMP", "LINEAR") == false then return false end
+        state.ready = true
+    end
+    local radius = math.max(2, math.min(16, math.floor(frame:GetWidth() / pixel * (24 / 128) + 0.5)))
+    if state.pixel ~= pixel or state.radius ~= radius then
+        if not GUI2:ApplyControlSlice(state.rim, "ring", radius, pixel) then return false end
+        state.pixel, state.radius = pixel, radius
+    end
+    if state.active then return true end
+    if not self:_BindItemTexture(frame, state, self.itemBackings[frame]) then return false end
+    if special.kind == "landing-page" then
+        if not self:_BindItemTexture(frame, state, special.normal and special.normal.region)
+            or not self:_BindItemTexture(frame, state, special.pushed and special.pushed.region)
+            or not self:_BindItemTexture(frame, state, special.highlight and special.highlight.region) then return false end
+    else
+        if icon and not self:_BindItemTexture(frame, state, icon.region) then return false end
+        if special.extraIcons then
+            for i = 1, #special.extraIcons do
+                if not self:_BindItemTexture(frame, state, special.extraIcons[i].region) then return false end
+            end
+        end
+    end
+    state.active = true
+    state.rim:Show()
+    return true
+end
+
+function ButtonDrawer:_RefreshItemCorners()
+    if IsInCombat() then
+        if not pendingAction then QueueForCombat("refresh", "corner-theme") end
+        return
+    end
+    for index = 1, #externalButtons do
+        local frame = externalButtons[index]
+        if captured[frame] == ownershipToken and snapshots[frame] and snapshots[frame].visualApplied
+            and not frame.yuiDrawerBorderless and self.itemBorders[frame] then
+            self:_EnsureItemBorder(frame)
+        end
+    end
+end
+
 function ButtonDrawer:_EnsureItemBorder(frame)
     if not frame or not GUI2 or type(GUI2.CreateTexture) ~= "function" then return nil end
     local border = self.itemBorders[frame]
@@ -2608,8 +2733,13 @@ function ButtonDrawer:_EnsureItemBorder(frame)
     border.bottom:SetHeight(size)
     border.left:SetWidth(size)
     border.right:SetWidth(size)
-    for _, texture in pairs(border) do texture:Show() end
-    self:_SetItemBorderColor(frame, "color.border.default")
+    local rounded = self:_RoundItem(frame, size)
+    if not rounded then self:_ReleaseItemCorners(frame) end
+    for _, texture in pairs(border) do
+        if rounded then texture:Hide() else texture:Show() end
+    end
+    local hovered = snapshots[frame] and snapshots[frame].hovered
+    self:_SetItemBorderColor(frame, hovered and "color.border.accent" or "color.border.default")
     return border
 end
 
@@ -2623,10 +2753,16 @@ function ButtonDrawer:_SetItemBorderColor(frame, colorKey)
             r, g, b, a = cr, cg, cb, ca or 1
         end
     end
-    for _, texture in pairs(border) do texture:SetVertexColor(r, g, b, a) end
+    local corners = self.itemCorners[frame]
+    if corners and corners.active then
+        corners.rim:SetVertexColor(r, g, b, a)
+    else
+        for _, texture in pairs(border) do texture:SetVertexColor(r, g, b, a) end
+    end
 end
 
 function ButtonDrawer:_HideItemSurface(frame)
+    self:_ReleaseItemCorners(frame)
     self:_HideItemBacking(frame)
     local border = frame and self.itemBorders[frame]
     if border then
@@ -2634,7 +2770,7 @@ function ButtonDrawer:_HideItemSurface(frame)
     end
 end
 
-local function PlaceItem(frame, index, rows, columns, direction, config, panelPadding)
+local function PlaceItem(frame, index, rows, columns, direction, config, panelPadding, deferSurface)
     local iconSize = ClampNumber(config.iconSize, DEFAULTS.iconSize, 16, 64)
     local spacingX = ClampNumber(config.spacingX, DEFAULTS.spacingX, 0, 32)
     local spacingY = ClampNumber(config.spacingY, DEFAULTS.spacingY, 0, 32)
@@ -2677,7 +2813,13 @@ local function PlaceItem(frame, index, rows, columns, direction, config, panelPa
     CallMethod(frame, "SetFrameLevel", panel:GetFrameLevel() + 3)
     ButtonDrawer:_WriteMouseState(frame, ButtonDrawer:_IsPanelInputEnabled(), true)
     buttonWriteGuard = false
-    if frame.yuiDrawerBorderless == true then
+    -- Visibility and panel toggles can run another layout before the
+    -- deferred theme refresh. Leave borrowed icon masks alone until regen.
+    if deferSurface then
+        if not pendingAction and not frame.yuiDrawerBorderless and not ButtonDrawer.itemBorders[frame] then
+            QueueForCombat("refresh", "item-surface")
+        end
+    elseif frame.yuiDrawerBorderless == true then
         ButtonDrawer:_HideItemSurface(frame)
     else
         ButtonDrawer:_EnsureItemBacking(frame)
@@ -2760,12 +2902,13 @@ LayoutPanel = function()
     end
     background:SetAllPoints(panel)
 
+    local deferSurface = IsInCombat()
     local itemIndex = 0
     for index = 1, #externalButtons do
         local button = externalButtons[index]
         if captured[button] == ownershipToken and IsFrameShown(button) then
             itemIndex = itemIndex + 1
-            PlaceItem(button, itemIndex, rows, columns, direction, config, panelPadding)
+            PlaceItem(button, itemIndex, rows, columns, direction, config, panelPadding, deferSurface)
         end
     end
     for index = itemIndex + 1, #slotFrames do
@@ -3041,6 +3184,10 @@ local function CreateUI()
     if type(GUI2.CreateBorder) == "function" then
         GUI2:CreateBorder(background, "color.border.default")
     end
+    if GUI2.InitTextureCorners then
+        GUI2:InitTextureCorners(background, backgroundTexture, {}, "panel")
+        if GUI2.RefreshPrimitive then background.RefreshTheme = RefreshDrawerBackground end
+    end
 
     ButtonDrawer.panelHotspot = GUI2:CreateFrame(_G.UIParent, {
         name = "YUI_YMap_ButtonDrawerPanelHotspot",
@@ -3126,6 +3273,10 @@ local function CreateUI()
         if highlight then
             highlight:SetVertexColor(1, 1, 1, 0.2)
             highlight:SetBlendMode("ADD")
+            -- The bag atlas is inset. Only the full-size highlight reaches the corners.
+            if GUI2.InitTextureCorners then
+                GUI2:InitTextureCorners(trigger, highlight, { border = false }, "control")
+            end
         end
     end
     trigger:SetFrameStrata(DRAWER_FRAME_STRATA)

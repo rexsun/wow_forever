@@ -34,7 +34,8 @@ function Appearance:Text(text,color)
             state.stripped=type(raw)=="string" and raw:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r","") or raw
             if raw~=state.stripped then text:SetText(state.stripped) end
         end
-        if r~=color[1] or g~=color[2] or b~=color[3] or a~=(color[4] or 1) then
+        -- Equal RGB can still be owned by a theme token on first assignment.
+        if (not state.customR and state.key) or r~=color[1] or g~=color[2] or b~=color[3] or a~=(color[4] or 1) then
             if self.bridge.ybar.SetThemedTextRawColor then
                 self.bridge.ybar:SetThemedTextRawColor(text,color[1],color[2],color[3],color[4] or 1)
             else text:SetTextColor(color[1],color[2],color[3],color[4] or 1) end
@@ -53,9 +54,14 @@ function Appearance:Text(text,color)
 end
 function Appearance:Paint(frame,color)
     if not frame then return end
-    -- BarItem state/theme refreshes own a second text-color write path.
-    -- Decorate only these ordinary widgets and retain their hover highlight.
-    if frame.gui2Component=="BarItem" then self:Wrap(frame,"SetState",true) end
+    -- The metric formatter owns the highlighted inline colour. Its next
+    -- Update, or a BarItem's SetState on leave, reapplies the instance style.
+    if frame.isHovered then return end
+    if frame.gui2Component=="BarItem" then
+        self:Wrap(frame,"SetState",true)
+        -- A background refresh must never save the hover tint as the base.
+        if frame.gui2State=="hover" or frame.ybarHoverActive then return end
+    end
     for _,key in ipairs(textKeys) do self:Text(frame[key],color) end
 end
 -- Cold display metadata only. Mixed/secret text cannot be represented by one

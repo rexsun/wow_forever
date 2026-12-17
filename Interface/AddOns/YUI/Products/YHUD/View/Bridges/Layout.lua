@@ -7,6 +7,7 @@ YHUD.LayoutBridge = LayoutBridge
 
 local GROUP_LAYOUT_PREFIX = "yui.product.yhud.group."
 local PROJECTION_LAYOUT_PREFIX = "yui.product.yhud.projection."
+local RAID_LAYOUT_PREFIX = "yui.product.yhud.raid."
 
 LayoutBridge.registeredGroups = LayoutBridge.registeredGroups or {}
 LayoutBridge.designProjectionGroups = LayoutBridge.designProjectionGroups or {}
@@ -54,6 +55,7 @@ end
 local function IsYHUDLayoutId(id)
     return id == YHUD.LAYOUT_TRINKETS_ID
         or (type(id) == "string" and id:sub(1, #GROUP_LAYOUT_PREFIX) == GROUP_LAYOUT_PREFIX)
+        or (type(id) == "string" and id:sub(1, #RAID_LAYOUT_PREFIX) == RAID_LAYOUT_PREFIX)
         or (type(id) == "string" and id:sub(1, #PROJECTION_LAYOUT_PREFIX) == PROJECTION_LAYOUT_PREFIX)
 end
 
@@ -366,6 +368,7 @@ local function RecordPlacementCommitFailure(groupId, code, detail)
 end
 
 function LayoutBridge:OnGroupPlacementCommitted(groupId, placement, reason)
+    if self.raidLayout then return false, "raid-layout-active" end
     if type(groupId) ~= "string" or type(placement) ~= "table" then
         return false, "invalid-placement"
     end
@@ -498,7 +501,9 @@ function LayoutBridge:RegisterGroup(groupId, group, frame, designProjection)
             end
             return nil
         end,
-        isEditModeEnabled = function() return LayoutBridge.designLayoutProjection == nil end,
+        isEditModeEnabled = function()
+            return LayoutBridge.designLayoutProjection == nil and LayoutBridge.raidLayout == nil
+        end,
         isEnabled = function()
             if not YHUD:IsEnabled() then return false end
             local Designer = YHUD.Designer
@@ -716,6 +721,271 @@ function LayoutBridge:SyncDesignProjection(projection)
     return true
 end
 
+-- 副本画布以屏幕百分比保存中心，Layout 在 UIParent 坐标系内编辑。
+-- 只移动不缩放的外框。预览、实战及原生减益各自保留内容缩放和输入策略。
+local RAID_KINDS = { "alert", "aura", "ring", "cast", "timeline" }
+local RAID_NAME = "YUI_YHUD_Raid_"
+local RAID_PREVIEW_NAME = "YUI_YHUD_RaidPreview_"
+local raidFrames = {}
+
+local function RaidScreenPlacement(row)
+    return {
+        version = 2,
+        anchor = { point = "CENTER", relative = "UIParent", relativePoint = "CENTER" },
+        offset = {
+            x = (row.x - 50) * UIParent:GetWidth() / 100,
+            y = (50 - row.y) * UIParent:GetHeight() / 100,
+        },
+    }
+end
+
+local function SizeRaidAnchor(group, content)
+    local scale = content:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    local width, height = content:GetWidth() * scale, content:GetHeight() * scale
+    if width > 0 and height > 0 and (width ~= group.width or height ~= group.height) then
+        group.width, group.height = width, height
+        group.frame:SetSize(width, height)
+    end
+end
+
+-- Place 和 PositionNative 只取已经准备好的外框。未绑定、待解析时仍使用原百分比。
+function LayoutBridge:GetRaidAnchor(kind, cfg, frame)
+    local preview = frame and frame.raidKind
+    local scene = preview and self.raidLayout or self.raidRuntime
+    local group = scene and scene.groups[kind]
+    if not group then return end
+    if preview and not self.raidLayout then
+        -- 实战内容可能尚未生成，或与当前条形/轴向预览尺寸不同。
+        -- 两边对齐同一个锚点，预览不改实战外框的尺寸和位置。
+        if not cfg.placement or not ValuesEqual(cfg.placement, group.row.placement) then return end
+        local state = YUI.Layout:GetPlacementState(group.layoutId)
+        if state == "pending" then return end
+        local placement = state == "fallback" and (cfg.placement.fallback or group.default) or cfg.placement
+        return group.frame, placement.anchor.point
+    elseif frame then
+        SizeRaidAnchor(group, frame)
+    end
+    if YUI.Layout:GetPlacementState(group.layoutId) ~= "pending" then return group.frame end
+end
+
+local function RaidAnchorTargets()
+    local scene = LayoutBridge.raidLayout
+    if not scene then return {} end
+    if scene.targets then return scene.targets end
+    local targets = BuildAnchorTargets()
+    for _, kind in ipairs(RAID_KINDS) do
+        local group = scene.groups[kind]
+        targets[#targets + 1] = { name = group.name, label = group.title }
+    end
+    scene.targets = targets
+    return targets
+end
+
+local function CanWriteRaidLayout(scene)
+    local session = scene.session
+    local ui = YHUD.DesignerUI
+    local combat = YUI.API and YUI.API.Combat
+    return ui.active and not ui.saving and not ui.busyKind and not session.saving
+        and not (combat and combat.InCombatLockdown and combat.InCombatLockdown())
+        and session.draft == scene.draft and YHUD.Designer:GetSession() == session
+end
+
+local function CommitRaidPlacement(scene, group, placement)
+    local cx, cy = group.frame:GetCenter()
+    local w, h = UIParent:GetWidth(), UIParent:GetHeight()
+    if not cx or not cy or w <= 0 or h <= 0 then return false end
+    local anchor = placement.anchor
+    local screen = anchor.relative == "UIParent" and anchor.point == "CENTER" and anchor.relativePoint == "CENTER"
+    local ok, code = YHUD.RaidSettings:PatchLayout(group.kind, {
+        x = (cx - UIParent:GetLeft()) * 100 / w,
+        y = (UIParent:GetTop() - cy) * 100 / h,
+        placement = not screen and TranslateProjectionPlacement(placement, scene.logicalNames) or nil,
+    })
+    if ok then group.cx, group.cy = cx, cy end
+    return ok == true, code
+end
+
+-- 目标也可能是最后移动的框体。只更新跟随它移动的组，供普通画布按百分比回显。
+local function SyncRaidScreenPositions(scene)
+    local Layout = YUI.Layout
+    for _, group in pairs(scene.groups) do
+        local cx, cy = group.frame:GetCenter()
+        if group.cx and (cx ~= group.cx or cy ~= group.cy) and Layout:GetPlacementState(group.layoutId) == "ready" then
+            -- 关闭时未松手的拖动只有临时坐标。先从 Layout 已提交的位置恢复。
+            Layout:RefreshFrame(group.layoutId)
+        end
+    end
+    for _, group in pairs(scene.groups) do
+        local placement = group.storage.value
+        if placement.anchor.relative ~= "UIParent" and group.cx and Layout:GetPlacementState(group.layoutId) == "ready" then
+            local cx, cy = group.frame:GetCenter()
+            if (cx ~= group.cx or cy ~= group.cy) and CanWriteRaidLayout(scene) then
+                CommitRaidPlacement(scene, group, placement)
+            end
+        end
+    end
+end
+
+local function ReleaseRaidLayout(scene)
+    if not scene then return end
+    local Layout = YUI.Layout
+    -- 先释放依赖者，避免目标注销时把仍登记的子项放进 Layout 的待解析队列。
+    local function Unregister(group)
+        if not group.registered then return end
+        group.registered = nil
+        for _, other in pairs(scene.groups) do
+            local placement = other.storage and other.storage.value
+            if placement and placement.anchor.relative == group.name then Unregister(other) end
+        end
+        if Layout:GetPlacementState(group.layoutId) ~= "ready" then
+            Layout:SetPlacement(group.layoutId, group.default, true)
+        end
+        Layout:UnregisterFrame(group.layoutId)
+    end
+    for _, group in pairs(scene.groups) do
+        Unregister(group)
+        if group.sample then
+            group.sample:Hide()
+            group.sample:ClearAllPoints()
+            group.sample = nil
+        end
+        group.frame:Hide()
+        group.frame:ClearAllPoints()
+    end
+end
+
+local function RegisterRaidGroup(group, editing)
+    local entry = YUI.Layout:RegisterFrame(group.layoutId, {
+        frame = group.frame,
+        title = group.title,
+        category = "product",
+        editModeFilterGroup = "monitor.cooldown",
+        isEditModeEnabled = editing,
+        showOnlyInEditMode = editing,
+        movable = editing,
+        exactMoverBounds = true,
+        placementStorage = group.storage,
+        defaultPlacement = editing and (group.resetPlacement or group.default) or group.storage.value,
+        fallbackPlacement = group.default,
+        anchorTargets = editing and RaidAnchorTargets or nil,
+        captureAnchorSnapshotGuard = function() return function() return false end end,
+        onEditModeFilterChanged = editing and function(_, visible)
+            if group.sample then group.sample:SetShown(visible) end
+        end or nil,
+        onPlacementCommitted = editing and function(_, placement)
+            local scene = LayoutBridge.raidLayout
+            if not scene or scene.groups[group.kind] ~= group or not YUI.Layout:IsEditing()
+                or not CanWriteRaidLayout(scene) then return false end
+            return CommitRaidPlacement(scene, group, placement)
+        end or nil,
+    })
+    group.registered = not not entry
+    if editing and entry then
+        if YUI.Layout:GetPlacementState(group.layoutId) == "pending" then
+            -- 未加载的目标会被 Layout 跳过。仅让本次投影回到屏幕位置，原锚点留在草稿。
+            return YUI.Layout:SetPlacement(group.layoutId, RaidScreenPlacement(group.row), true)
+        end
+        group.cx, group.cy = group.frame:GetCenter()
+    end
+    return group.registered
+end
+
+local function PrepareRaidLayout(scene, rows, needed)
+    local editing = scene.session ~= nil
+    local defaults = editing and YHUD:NormalizeRaidMonitorSettings().layout
+    local names, byName = {}, {}
+    for _, kind in ipairs(RAID_KINDS) do
+        if editing or needed[kind] then
+            local name = (editing and RAID_PREVIEW_NAME or RAID_NAME) .. kind
+            local frame = raidFrames[name]
+            if not frame then
+                frame = YUI.GUI2:CreateFrame(UIParent, {
+                    name = name, mouse = false, hidden = true, width = 1, height = 1,
+                })
+                raidFrames[name] = frame
+            end
+            local group = {
+                kind = kind, row = rows[kind], frame = frame, name = name,
+                layoutId = (editing and PROJECTION_LAYOUT_PREFIX .. "raid." or RAID_LAYOUT_PREFIX) .. kind,
+                title = YHUD:T("raid.view." .. kind),
+                resetPlacement = editing and defaults[kind].placement or nil,
+                default = RaidScreenPlacement(editing and defaults[kind] or rows[kind]),
+            }
+            scene.groups[kind], byName[name] = group, group
+            if editing then
+                names[RAID_NAME .. kind], scene.logicalNames[name] = name, RAID_NAME .. kind
+                local sample = YHUD.RaidView:GetDesignerFrame(kind)
+                if sample and sample:IsShown() then
+                    SizeRaidAnchor(group, sample)
+                    group.sample = sample
+                    sample:ClearAllPoints()
+                    sample:SetPoint("CENTER", frame, "CENTER", 0, 0)
+                end
+                -- 样例尚未生成时仍提供可拖动的标题区域，不复用上一轮内容尺寸。
+                if not group.width then frame:SetSize(160, 42) end
+            end
+        end
+    end
+    -- 先布置目标，再布置依赖者。损坏的循环配置不能把物理框体互相挂接。
+    local function Register(group)
+        if group.registered then return true end
+        if group.storage then return false end
+        local row = group.row
+        local placement = row.placement and TranslateProjectionPlacement(row.placement, names)
+            or RaidScreenPlacement(row)
+        group.storage = CreateProjectionStorage(placement)
+        local target = byName[placement.anchor.relative]
+        if target and not Register(target) then return false end
+        return RegisterRaidGroup(group, editing)
+    end
+    for _, kind in ipairs(RAID_KINDS) do
+        local group = scene.groups[kind]
+        if group and not Register(group) then return false end
+    end
+    return true
+end
+
+function LayoutBridge:BeginRaidLayout(session)
+    local Layout, view = YUI.Layout, YHUD.RaidView
+    if not (session and session.draft and view and view.GetDesignerFrame and YHUD.RaidSettings
+        and Layout and Layout.RegisterFrame and Layout.UnregisterFrame and Layout.GetPlacementState
+        and Layout.SetPlacement and Layout.RefreshFrame and Layout.IsEditing
+        and YUI.GUI2 and YUI.GUI2.CreateFrame) or Layout:IsEditing() or self.raidLayout then return false end
+    local scene = { session = session, draft = session.draft, groups = {}, logicalNames = {} }
+    self.raidLayout = scene
+    YHUD.DesignerUI:BlockRaidEditor(true)
+    if not PrepareRaidLayout(scene, YHUD.RaidSettings:Read(true).layout) then
+        self:EndDesignLayout()
+        return false
+    end
+    return true
+end
+
+-- 只有已保存的相对锚点需要运行时外框。按配置边界准备，不在战斗刷新时注册。
+function LayoutBridge:SyncRaidAnchors(profile)
+    local rows = profile and profile.raidMonitor and profile.raidMonitor.layout
+    if not YHUD.RaidSettings or (self.raidRuntime and self.raidRuntime.rows == rows) then return end
+    ReleaseRaidLayout(self.raidRuntime)
+    self.raidRuntime = nil
+    if not rows then return end
+    local needed
+    for kind, row in pairs(rows) do
+        if row.placement then
+            needed = needed or {}
+            needed[kind] = true
+            local target = row.placement.anchor.relative:match("^YUI_YHUD_Raid_(%a+)$")
+            if target then needed[target] = true end
+        end
+    end
+    if not needed then return end
+    local scene = { rows = rows, groups = {} }
+    if PrepareRaidLayout(scene, rows, needed) then
+        self.raidRuntime = scene
+    else
+        ReleaseRaidLayout(scene)
+    end
+end
+
 function LayoutBridge:BeginDesignLayout(projection)
     local Layout = YUI.Layout
     if not (projection and Layout and not Layout:IsEditing()) then return false end
@@ -728,10 +998,17 @@ function LayoutBridge:BeginDesignLayout(projection)
     return true
 end
 
-function LayoutBridge:EndDesignLayout(closeEditor)
-    if not self.designLayoutProjection then return false end
+function LayoutBridge:EndDesignLayout(closeEditor, returnToRaid)
+    if not self.designLayoutProjection and not self.raidLayout then return false end
     if closeEditor and YUI.Layout and YUI.Layout:IsEditing() then
         YUI.Layout:CloseEditMode()
+        if not self.designLayoutProjection and not self.raidLayout then return true end
+    end
+    if self.raidLayout then
+        if returnToRaid then SyncRaidScreenPositions(self.raidLayout) end
+        ReleaseRaidLayout(self.raidLayout)
+        self.raidLayout = nil
+        return true
     end
     self.designLayoutProjection = nil
     if YHUD.View then YHUD.View:SetDesignLayoutMode(false) end
@@ -879,6 +1156,9 @@ function LayoutBridge:Sync(profile)
         self:UnregisterGroup(stale[index])
     end
     self.registered = next(self.registeredGroups) ~= nil
+    if YHUD.RaidSettings and View.profile == profile then
+        self:SyncRaidAnchors(GetLayoutProfileOwner(profile))
+    end
     return self.registered
 end
 
@@ -889,7 +1169,10 @@ end
 function LayoutBridge:Open(source)
     local Layout = YUI.Layout
     if not (Layout and Layout.OpenEditMode) then return false end
-    return Layout:OpenEditMode(source or "yhud-settings")
+    local opened = Layout:OpenEditMode(source or "yhud-settings")
+    local group = self.raidLayout and self.raidLayout.groups[YHUD.DesignerUI.raidKind]
+    if opened and group and Layout.SelectFrame then Layout:SelectFrame(group.layoutId, false) end
+    return opened
 end
 
 function LayoutBridge:CommitGroupPosition(groupId, sourceFrame)
@@ -1041,6 +1324,8 @@ end
 
 function LayoutBridge:Unregister()
     self:EndDesignLayout(true)
+    ReleaseRaidLayout(self.raidRuntime)
+    self.raidRuntime = nil
     local projectionIds = {}
     for groupId in pairs(self.designProjectionGroups) do projectionIds[#projectionIds + 1] = groupId end
     for _, groupId in ipairs(projectionIds) do self:UnregisterDesignProjectionGroup(groupId) end

@@ -139,6 +139,9 @@ function UI:RefreshBarShadowControls(profile, group, page)
     local style = group.layout == "resource" and H:GetResourceGroupStyle(profile, group.id)
         or H:GetDurationGroupStyle(profile, group.id)
     local y = group.layout == "bars" and 340 or math.max(0, (self.v2InspectorContentHeight or 130) - 20)
+    if group.layout == "bars" and self.groupBarCornerPanel and self.groupBarCornerPanel:IsShown() then
+        y = y + self.groupBarCornerPanel:GetHeight()
+    end
     box:ClearAllPoints()
     box:SetPoint("TOPLEFT", self.groupInspectorBody, "TOPLEFT", 0, -y)
     SyncControls(box, style)

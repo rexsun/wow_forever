@@ -789,7 +789,8 @@ O.Win = {
     state = function()
         -- 12-15 GI-469：功能关着写「已关」，第一个按钮就是「打开位面功能」（这一行不会因为关了就消失）
         if not LY.DB().on then return L("已关（位面功能关着）", "Off (layer features are off)") end
-        if not O.Shown() then return L("没显示（默认不显示）", "Not shown (off by default)") end
+        if not O.Shown() then return L("没显示（隐藏过，点「显示」找回）", "Not shown (hidden - click Show)") end
+        if LY.InInstance() then return L("副本 / 战场里不显示（出去自动出来）", "Hidden inside instances (shows once you leave)") end   -- 12-16 GI-479：别让人以为点了没用
         return L("显示中（左键换层、右键菜单、按住拖动）", "Shown (left-click to switch, right-click menu, drag to move)")
     end,
     actions = function()

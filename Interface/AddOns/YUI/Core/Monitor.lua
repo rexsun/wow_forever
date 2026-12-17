@@ -1442,7 +1442,12 @@ local function CreateGenericTextSlot(gui, parent, width, height, fontSize, color
         if frame.text and frame.text.SetText then frame.text:SetText(tostring(value or "")) end
     end
     slot.SetTextColor = function(frame, r, g, b, a)
-        if frame.text and frame.text.SetTextColor then frame.text:SetTextColor(r, g, b, a or 1) end
+        if r then
+            if frame.text.gui2ColorKey then frame.text.gui2ColorKey = nil end
+            frame.text:SetTextColor(r, g, b, a or 1)
+        elseif not frame.text.gui2ColorKey then
+            gui:SetTextColorKey(frame.text, colorKey)
+        end
     end
     return slot
 end
@@ -1644,7 +1649,7 @@ local function UpdateGenericPresenter(instance)
     if visual.text then
         visual.text:SetText(tostring(ResolveAppearanceValue(instance, "base.text", base.text, "")))
         local r, g, b, a = CopyColor(ResolveAppearanceValue(instance, "base.color", base.color or base.textColor, nil))
-        if r then visual.text:SetTextColor(r, g, b, a or 1) end
+        visual.text:SetTextColor(r, g, b, a)
     end
 
     for index, overlay in ipairs(visual.overlays) do
@@ -1655,7 +1660,7 @@ local function UpdateGenericPresenter(instance)
         elseif overlay.SetText then
             overlay:SetText(tostring(ResolveAppearanceValue(instance, "overlay[" .. index .. "].text", overlayDef.text, "")))
             local r, g, b, a = CopyColor(ResolveAppearanceValue(instance, "overlay[" .. index .. "].color", overlayDef.color, nil))
-            if r then overlay:SetTextColor(r, g, b, a or 1) end
+            overlay:SetTextColor(r, g, b, a)
         end
         local overlayVisible = ResolveAppearanceValue(instance, "overlay[" .. index .. "].visible", overlayDef.visible, nil)
         if overlayVisible ~= nil then

@@ -1619,9 +1619,10 @@ local function CreateUI()
                 ResolveEntryText(cat, "name", "nameKey"),
                 14
             )
+            catTitle.gui2ColorKey = nil
+            catTitle:SetTextColor(1, 1, 1)
             
             if db.categoryStyle == "background" then
-                catTitle:SetTextColor(1, 1, 1)
                 catTitle:SetPoint("TOPLEFT", categoryEdgeInset, -yOffset - 2)
                 catTitle:SetWidth(itemGridWidth)
                 catTitle:SetJustifyH("CENTER")
@@ -1642,7 +1643,6 @@ local function CreateUI()
                 catTitle.bg = titleBg
             else
                 catTitle:SetPoint("TOPLEFT", xOffset_1st, -yOffset)
-                catTitle:SetTextColor(1, 1, 1)
             end
             
             yOffset = yOffset + 24
@@ -1664,8 +1664,11 @@ local function CreateUI()
                     
                     local icon = GUI2:CreateTexture(btn, { layer = "ARTWORK" })
                     icon:SetAllPoints()
+                    local texture = GetItemIcon(primaryID)
+                    icon:SetTexture(texture)
                     icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
                     btn.icon = icon
+                    if GUI2.InitTextureCorners then GUI2:InitTextureCorners(btn, icon, nil, "menuIcon") end
                     
                     if item.tag or item.tagKey then
                         local tagKey = item.tagKey
@@ -1679,6 +1682,7 @@ local function CreateUI()
                         end
 
                         local tag = GUI2:CreateText(btn, tagText, 12)
+                        tag.gui2ColorKey = nil
                         tag:SetFont(GUI2.Fonts.normal, 12, "OUTLINE")
                         ApplyItemFont(tag, db.tagFont, 12)
                         tag:SetPoint("TOP", 0, -2)
@@ -1706,15 +1710,16 @@ local function CreateUI()
                     btn.primaryID = primaryID
                     table.insert(allItemButtons, btn)
                     
-                    local texture = GetItemIcon(primaryID)
-                    icon:SetTexture(texture)
-                    
                     btn:SetScript("OnEnter", function(self)
                         GUI2:SetBorderColor(self, "color.border.accent")
                         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
                         GameTooltip:SetItemByID(self.primaryID)
                         GameTooltip:AddLine(OWNED_LABEL .. " " .. (self.ownedCount or 0), 1, 1, 1)
                         search:AddTooltip(self, GameTooltip)
+                        local bags = ns.YBags
+                        if bags and type(bags.AppendInventoryTooltip) == "function" then
+                            bags:AppendInventoryTooltip(GameTooltip, self.primaryID)
+                        end
                         GameTooltip:Show()
                     end)
                     

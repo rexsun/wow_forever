@@ -30,7 +30,7 @@ YUI.ForeverFactoryProfile = {
         classSpecIconSet = "blizzard",
         skins = { lightMode = false, noise = true, shadow = true },
         tokenOverrides = {},
-        userOptions = { density = "standard", iconShape = "rounded", motionStrength = "standard", settingsBackground = "artwork" },
+        userOptions = { density = "standard", iconShape = "rounded", motionStrength = "standard", rounded = false, settingsBackground = "artwork" },
     },
     AutoRepair = { mode = "guild", notify = true, skipLowLevel = true, minLevel = 10 },
     Components = {

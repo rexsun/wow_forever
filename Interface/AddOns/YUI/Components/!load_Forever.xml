@@ -56,6 +56,10 @@
     <Script file="MouseEnhancement\UnitTooltip_Forever.lua"/>
     <Script file="MouseEnhancement\MouseEnhancement.lua"/>
     <Include file="SocialEnhancement\Locales\!load.xml"/>
+    <Script file="SocialEnhancement\InviteAPI_Forever.lua"/>
+    <Script file="SocialEnhancement\InviteGuard_Forever.lua"/>
+    <Script file="SocialEnhancement\InvitePopup_Forever.lua"/>
+    <Script file="SocialEnhancement\InviteSettings_Forever.lua"/>
     <Script file="SocialEnhancement\SocialEnhancement.lua"/>
     <Include file="CombatEnhancement\Locales\!load.xml"/>
     <Script file="CombatEnhancement\CombatEnhancement.lua"/>

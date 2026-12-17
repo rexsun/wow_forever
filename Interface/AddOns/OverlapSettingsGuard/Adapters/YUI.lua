@@ -447,13 +447,171 @@ local function RevertFeature(key)
   return true, false, names
 end
 
+-- v379 on Forever fills hideFriendlyPlayersInCities = true while unset, after carrying over the old
+-- hideFriendlyInCities; the NPC switch defaults off.
+local CITY = { players = "hideFriendlyPlayersInCities", npcs = "hideFriendlyNPCsInCities" }
+
+local function CityOn(store, key)
+  local config = type(store.UtilityTools_Config) == "table" and store.UtilityTools_Config or {}
+  local value = config[CITY[key]]
+  if value == nil and key == "players" then
+    if config.hideFriendlyInCities ~= nil then return config.hideFriendlyInCities == true end
+    return true
+  end
+  return value == true
+end
+
+local function CityState()
+  local live, problem = LiveProfile()
+  if not live then return nil, problem end
+  local runtime = _G.YUI.UtilityToolsNameplates
+  if not (type(runtime) == "table" and type(runtime.GetCitySetting) == "function"
+    and type(runtime.SetCitySetting) == "function") then
+    return nil, "YUI city nameplate API is unavailable"
+  end
+  local configs = {}
+  for _, profile in ipairs(Profiles(live)) do
+    local store = profile.store.Components
+    if type(store) == "table" then
+      configs[#configs + 1] = { name = profile.name, store = store }
+    end
+  end
+  return { runtime = runtime, configs = configs }
+end
+
+local function ReadCity()
+  local state, problem = CityState()
+  if not state then return nil, problem end
+  for key in pairs(CITY) do
+    if state.runtime:GetCitySetting(key) == true then return true end
+  end
+  for _, entry in ipairs(state.configs) do
+    for key in pairs(CITY) do if CityOn(entry.store, key) then return true end end
+  end
+  return false
+end
+
+-- SetCitySetting reconfigures the city runtime, which hands back the friendly-nameplate CVar it
+-- changed on entering a capital; it is called before the stored profiles are written so the live
+-- profile still reads on.
+local function RevertCity()
+  local state, problem = CityState()
+  if not state then return false, problem end
+  for key in pairs(CITY) do
+    if state.runtime:GetCitySetting(key) == true then state.runtime:SetCitySetting(key, false) end
+  end
+  local names = {}
+  for _, entry in ipairs(state.configs) do
+    local changed = false
+    for key, field in pairs(CITY) do
+      if CityOn(entry.store, key) then
+        Ensure(entry.store, "UtilityTools_Config")[field] = false
+        changed = true
+      end
+    end
+    if changed and entry.name ~= "active profile" then names[#names + 1] = entry.name end
+  end
+  table.sort(names)
+  return true, false, names
+end
+
+-- Account-wide; a missing or unknown mode reads as "smart". Refresh stops the running filter.
+local INVITE_KINDS = { "party", "guild" }
+
+local function InviteConfig()
+  local yui = _G.YUI
+  if not (type(yui) == "table" and type(yui.DB) == "table" and type(yui.DB.GetGlobal) == "function") then
+    return nil, "YUI global settings API is unavailable"
+  end
+  local global = yui.DB:GetGlobal("suite")
+  if type(global) ~= "table" then return nil, "YUI has not finished loading" end
+  return global
+end
+
+local function ReadInvite()
+  local global, problem = InviteConfig()
+  if not global then return nil, problem end
+  if _G.YUI.InviteGuard ~= nil then return true end
+  local config = global.InviteGuard
+  if type(config) ~= "table" then return true end
+  for _, kind in ipairs(INVITE_KINDS) do
+    if config[kind] ~= "off" then return true end
+  end
+  return false
+end
+
+local function RevertInvite()
+  local global, problem = InviteConfig()
+  if not global then return false, problem end
+  local config = Ensure(global, "InviteGuard")
+  for _, kind in ipairs(INVITE_KINDS) do config[kind] = "off" end
+  local running = _G.YUI.InviteGuard
+  if type(running) == "table" and type(running.Refresh) == "function" then running:Refresh() end
+  return true, false
+end
+
+-- The lockout module keeps its options in its bar instance's config (or, before the layout
+-- migration, a DungeonLockout root); autoAnnounce reads on unless false. Placing the module
+-- creates an instance, which the periodic check then catches.
+local LOCKOUT = "DungeonLockout"
+
+local function LockoutConfigs(node, found, seen)
+  if type(node) ~= "table" or seen[node] then return end
+  seen[node] = true
+  if node.moduleType == LOCKOUT and type(node.config) == "table" then
+    found[#found + 1] = node.config
+    return
+  end
+  for key, child in pairs(node) do
+    if key == LOCKOUT and type(child) == "table" and child.moduleType == nil then
+      found[#found + 1] = child
+    else
+      LockoutConfigs(child, found, seen)
+    end
+  end
+end
+
+local function LockoutState()
+  local live, problem = LiveProfile()
+  if not live then return nil, problem end
+  local found, seen = {}, {}
+  for _, profile in ipairs(Profiles(live)) do LockoutConfigs(profile.store.YBar, found, seen) end
+  local ybar = _G.YUI.YBar
+  local module = type(ybar) == "table" and type(ybar.GetModule) == "function" and ybar:GetModule(LOCKOUT)
+  if type(module) == "table" and type(module.db) == "table" then found[#found + 1] = module.db end
+  return found
+end
+
+local function ReadLockout()
+  local configs, problem = LockoutState()
+  if not configs then return nil, problem end
+  for _, config in ipairs(configs) do
+    if config.autoAnnounce ~= false then return true end
+  end
+  return false
+end
+
+local function RevertLockout()
+  local configs, problem = LockoutState()
+  if not configs then return false, problem end
+  for _, config in ipairs(configs) do config.autoAnnounce = false end
+  return true, false
+end
+
+local OWN = {
+  CityNameplates = { read = ReadCity, revert = RevertCity },
+  InviteGuard = { read = ReadInvite, revert = RevertInvite },
+  LockoutAnnounce = { read = ReadLockout, revert = RevertLockout },
+}
+
 function adapter.Knows(key)
   return UTILITY[key] ~= nil or PLAYER_RESOURCES[key] ~= nil
     or key == "ChatKeywordFilter" or MARKERS[key] ~= nil or key == "MapReveal"
-    or key == "DisenchantValue" or FEATURES[key] ~= nil
+    or key == "DisenchantValue" or FEATURES[key] ~= nil or OWN[key] ~= nil
 end
 
 function adapter.Read(key)
+  if OWN[key] then return OWN[key].read() end
   if FEATURES[key] then return ReadFeature(key) end
   if key == "ChatKeywordFilter" then return ReadChatFilter() end
   if MARKERS[key] then return ReadMarkers(key) end
@@ -480,6 +638,7 @@ function adapter.Read(key)
 end
 
 function adapter.Revert(key)
+  if OWN[key] then return OWN[key].revert() end
   if FEATURES[key] then return RevertFeature(key) end
   if key == "ChatKeywordFilter" then return RevertChatFilter() end
   if MARKERS[key] then return RevertMarkers(key) end
@@ -552,5 +711,9 @@ function adapter.Watch(onChange)
   local tooltip = _G.YUI and _G.YUI.ProfessionAssistantTooltip
   if type(tooltip) == "table" and type(tooltip.Configure) == "function" then
     hooksecurefunc(tooltip, "Configure", onChange)
+  end
+  local plates = _G.YUI and _G.YUI.UtilityToolsNameplates
+  if type(plates) == "table" and type(plates.SetCitySetting) == "function" then
+    hooksecurefunc(plates, "SetCitySetting", onChange)
   end
 end

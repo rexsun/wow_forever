@@ -123,7 +123,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     local pa = addons .. "YUI/Components/ProfessionAssistant/"
     ok(ReadFile(pa .. "!load.xml"):find('<Script file="DisenchantTooltip.lua"/>', 1, true), "YUI loads the tooltip")
     local main = ReadFile(pa .. "ProfessionAssistant.lua")
-    ok(main:find("local DEFAULTS = { themeStyle = \"auto\", bagnonEntry = true, showDisenchantValue = true }", 1, true),
+    ok(main:find("local DEFAULTS = { themeStyle = \"auto\", bagnonEntry = true, showDisenchantValue = true,", 1, true),
       "the value line is on by default")
     ok(main:find('Components:EnsureConfig("ProfessionAssistant_Config", DEFAULTS, PRODUCT)', 1, true),
       "settings live in the Components store")

@@ -370,6 +370,7 @@ local function EnsureOperationDialog(self)
     scrim:SetAllPoints(self.panel)
     local shade = GUI2:CreateTexture(scrim,{layer="BACKGROUND",colorKey="color.overlay.shadow"})
     shade:SetAllPoints(scrim)
+    if GUI2.InitTextureCorners then GUI2:InitTextureCorners(scrim, shade, {border=false}, "panel") end
     scrim:SetScript("OnMouseDown",function()self:ClearResourceOperation(true)end)
     scrim:Hide()
     frame:HookScript("OnHide",function()

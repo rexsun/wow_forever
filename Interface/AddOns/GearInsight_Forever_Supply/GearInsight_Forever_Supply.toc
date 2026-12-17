@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever raid supplies: what top players of your spec bring to the new raids (WCL), what you already have, what's missing, AH prices. Loads only with the Auction House
 ## Notes-zhCN: GearInsight 无限版团本物资：新团本高手同专精带什么（WCL 排行）、你已有多少、还缺多少、拍卖价；只在打开拍卖行时加载
 ## Author: GearInsight
-## Version: 1.14.15
+## Version: 1.14.18
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## LoadWith: Blizzard_AuctionHouseUI, Blizzard_AuctionUI

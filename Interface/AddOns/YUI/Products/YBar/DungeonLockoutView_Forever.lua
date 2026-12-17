@@ -17,6 +17,23 @@ local COLUMNS = {
     { key = "ready", x = 166, width = 64, field = "ready" },
     { key = "reason", x = 238, width = CONTENT_WIDTH - 238, field = "reason" },
 }
+local TICKET_COLUMNS = {
+    { key = "ticket", x = 0, width = 46, field = "number", align = "CENTER" },
+    { key = "dungeon", x = 54, width = 102, field = "name" },
+    { key = "entered", x = 162, width = 58, field = "at" },
+    { key = "left", x = 226, width = 58, field = "left" },
+    { key = "ready", x = 290, width = CONTENT_WIDTH - 290, field = "ready" },
+}
+local TICKET_COLORS = {
+    { key = "color.ybar.dungeonTicket1", fallback = { 0x66 / 255, 0xCC / 255, 1, 1 } },
+    { key = "color.ybar.dungeonTicket2", fallback = { 0xC6 / 255, 0x9B / 255, 1, 1 } },
+}
+local TICKET_HEIGHT = 20 + Model.Limit * ROW_HEIGHT
+local function TicketColor(label, slot, other)
+    local color = TICKET_COLORS[slot]
+    GUI:SetTextColorKey(label, color and color.key or other or "color.text.muted", color and color.fallback)
+end
+
 local REASON_COLORS = {
     entry = "color.state.success",
     reset = "color.text.rewardHeading",
@@ -240,6 +257,10 @@ function Module:EnsureVisitConfirmation()
             paint = "color.accent.primary", layer = "OVERLAY", width = CONFIRMATION_PROGRESS_WIDTH, height = 3,
         })
         popup.progress:SetPoint("BOTTOMLEFT", track, "BOTTOMLEFT")
+        if GUI.AddCornerLayer then
+            GUI:AddCornerLayer(popup, track)
+            GUI:AddCornerLayer(popup, popup.progress)
+        end
     end
     return popup
 end
@@ -305,6 +326,7 @@ function Module:EnsureDetails()
     local popup = GUI:CreateFrame(UIParent, { name = FRAME_NAME, width = WIDTH, height = 300 })
     self.details = popup
     popup.detailTexts = {}
+    popup.tickets, popup.endings, popup.pendingEnds = {}, {}, {}
     local function TrackText(text)
         if text then popup.detailTexts[#popup.detailTexts + 1] = text end
         return text
@@ -325,6 +347,8 @@ function Module:EnsureDetails()
         end
         self:FinishDetailsDrag(false)
         for _, row in ipairs(popup.rows) do row.record = nil end
+        wipe(popup.tickets)
+        wipe(popup.endings)
         YUI.Event:OffOwner(popup)
     end)
     popup:SetScript("OnShow", function()
@@ -372,7 +396,7 @@ function Module:EnsureDetails()
     summary:SetPoint("TOPLEFT", INSET, -42)
     local statusX = 156
     local statusWidth = CONTENT_WIDTH - statusX - 11
-    DetailText(summary, L["lockout.details.used"], 11, -8, 132, "color.text.secondary")
+    DetailText(summary, L["lockout.ticket.remaining"], 11, -8, 132, "color.text.secondary")
     popup.usage = TrackText(GUI:CreateText(summary, "", "font.size.title", "color.text.primary", "LEFT"))
     popup.usage:SetPoint("TOPLEFT", 11, -25)
     local estimateHint = TrackText(GUI:CreateText(summary, L["lockout.details.estimate_hint"], "font.size.sm",
@@ -384,7 +408,7 @@ function Module:EnsureDetails()
     retry:SetPoint("TOPRIGHT", -11, -29)
     popup.retry = retry
     popup.retryTime = TrackText(GUI:CreateText(retry, "", "font.size.title", "color.text.rewardHeading"))
-    local prefix, suffix = L["lockout.details.ready"]:match("^(.-)%s*%%s%s*(.*)$")
+    local prefix, suffix = L["lockout.ticket.recovery"]:match("^(.-)%s*%%s%s*(.*)$")
     if suffix and suffix ~= "" then
         local label = TrackText(GUI:CreateText(retry, suffix, "font.size.sm", "color.text.secondary"))
         label:SetPoint("RIGHT")
@@ -414,17 +438,38 @@ function Module:EnsureDetails()
     local tabRule = GUI:CreateDivider(popup, { width = CONTENT_WIDTH, height = 1 })
     tabRule:SetPoint("TOPLEFT", INSET, -136)
 
-    popup.empty = DetailText(popup, "", INSET, -154, CONTENT_WIDTH, "color.text.secondary", nil, "CENTER")
+    local ticketPanel = GUI:CreateFrame(popup, { width = CONTENT_WIDTH, height = TICKET_HEIGHT })
+    ticketPanel:SetPoint("TOPLEFT", INSET, -143)
+    popup.ticketPanel, popup.ticketRows = ticketPanel, {}
+    for _, column in ipairs(TICKET_COLUMNS) do
+        DetailText(ticketPanel, L["lockout.column." .. column.key], column.x, 0, column.width,
+            "color.text.secondary", RECORD_FONT, column.align)
+    end
+    for slot = 1, Model.Limit do
+        local row = {}
+        local y = -25 - (slot - 1) * ROW_HEIGHT
+        for _, column in ipairs(TICKET_COLUMNS) do
+            row[column.field] = DetailText(ticketPanel, "", column.x, y, column.width, nil, RECORD_FONT, column.align)
+        end
+        row.number:SetText(slot == 1 and "①" or "②")
+        TicketColor(row.number, slot)
+        popup.ticketRows[slot] = row
+    end
+
+    -- Keep the existing confirmation buttons accessible below the two tickets.
+    local recordsPanel = GUI:CreateFrame(popup, { width = CONTENT_WIDTH, height = 20 + ROWS * ROW_HEIGHT })
+    popup.recordsPanel = recordsPanel
+    popup.empty = DetailText(popup, L["lockout.empty"], INSET, -154, CONTENT_WIDTH, "color.text.secondary", nil, "CENTER")
     popup.headers = {}
     for index, column in ipairs(COLUMNS) do
-        popup.headers[index] = DetailText(popup, L["lockout.column." .. column.key], INSET + column.x, -143,
+        popup.headers[index] = DetailText(recordsPanel, L["lockout.column." .. column.key], column.x, 0,
             column.width, "color.text.secondary", RECORD_FONT)
     end
     popup.rows = {}
     local reasonColumn = COLUMNS[4]
     for index = 1, ROWS do
-        local row = GUI:CreateFrame(popup, { width = CONTENT_WIDTH, height = ROW_HEIGHT })
-        row:SetPoint("TOPLEFT", INSET, -163 - (index - 1) * ROW_HEIGHT)
+        local row = GUI:CreateFrame(recordsPanel, { width = CONTENT_WIDTH, height = ROW_HEIGHT })
+        row:SetPoint("TOPLEFT", 0, -20 - (index - 1) * ROW_HEIGHT)
         for _, column in ipairs(COLUMNS) do
             row[column.field] = DetailText(row, "", column.x, -5, column.width, nil, RECORD_FONT)
         end
@@ -486,10 +531,54 @@ function Module:EnsureDetails()
     return popup
 end
 
+local function DrawTicket(row, slot, visit, ending, uncertain)
+    if not visit then
+        row.name:SetText(uncertain and L["lockout.ticket.unknown"] or L["lockout.ticket.available"])
+        row.at:SetText("—")
+        row.left:SetText("—")
+        row.ready:SetText(uncertain and "—" or L["lockout.ticket.ready"])
+        TicketColor(row.at)
+        TicketColor(row.left)
+        TicketColor(row.ready, nil, not uncertain and "color.state.success" or nil)
+        return
+    end
+    local manual = visit.source == "manual"
+    row.name:SetText(visit.name or L["lockout.reason.manual"])
+    row.at:SetText(manual and "—" or date("%H:%M", visit.at))
+    TicketColor(row.at, not manual and slot)
+    if visit.inside then
+        row.left:SetText(L["lockout.details.inside"])
+        TicketColor(row.left, slot)
+    elseif manual or (not ending and visit.base == visit.at) then
+        -- Manual corrections and old entry-based estimates do not prove an exit.
+        row.left:SetText("—")
+        TicketColor(row.left)
+    else
+        row.left:SetText(date("%H:%M", visit.base))
+        TicketColor(row.left, slot)
+    end
+    row.ready:SetText(visit.base and date("%H:%M", visit.base + Model.Window) or "—")
+    TicketColor(row.ready, visit.base and slot)
+end
+
+local function DrawHistoryTimes(popup, row, record)
+    local visit = record
+    if record.source == "exit" or record.source == "reset" then visit = popup.endings[record] end
+    local slot = visit and visit.ticket
+    if not slot or popup.tickets[slot] ~= visit then slot = nil end
+    row.at:SetText(date("%H:%M", record.at))
+    TicketColor(row.at, slot)
+    local base = record.source ~= "enter" and visit and visit.base
+    row.ready:SetText(base and date("%H:%M", base + Model.Window) or "—")
+    TicketColor(row.ready, base and slot)
+end
+
 function Module:RefreshDetails(now)
     local popup = self.details
     local used = self.used or 0
-    local text = L["lockout.details.available"]:format(math.max(0, Model.Limit - used))
+    local remaining = math.max(0, Model.Limit - used)
+    local uncertain = self.state == "unknown" or self.state == "denied" or self.recounting
+    local text = L["lockout.details.available"]:format(remaining)
     local tone = used == 0 and "color.state.success" or "color.state.warning"
     if self.state == "denied" or self.state == "unknown" then
         text, tone = L["lockout.notice.denial"], "color.state.error"
@@ -500,12 +589,22 @@ function Module:RefreshDetails(now)
     elseif self.recounting then
         text, tone = L["lockout.recounting"], "color.text.secondary"
     end
-    popup.usage:SetText(("%d/%d"):format(used, Model.Limit))
+    popup.usage:SetText(("%s/%d"):format(uncertain and remaining > 0 and "?" or remaining, Model.Limit))
     popup.status:SetText(text)
     GUI:SetTextColorKey(popup.usage, tone)
     GUI:SetTextColorKey(popup.status, tone)
+    Model.CollectTickets(self.store, now, popup.tickets, popup.endings, popup.pendingEnds)
+    local nextSlot
+    for slot = 1, Model.Limit do
+        local visit = popup.tickets[slot]
+        if not nextSlot and visit and visit.base and self.deadline == visit.base + Model.Window then nextSlot = slot end
+        if not popup.history then
+            DrawTicket(popup.ticketRows[slot], slot, visit, popup.endings[visit], uncertain)
+        end
+    end
     Shown(popup.retry, self.deadline ~= nil)
     popup.retryTime:SetText(self.deadline and date("%H:%M", self.deadline) or "")
+    TicketColor(popup.retryTime, nextSlot, "color.text.rewardHeading")
     popup.estimate:SetText(self.state == "unknown" and L["lockout.bar.unknown"] or "")
     popup.add:SetDisabled(not self.character or used >= Model.Limit)
     popup.undo:SetDisabled(used == 0)
@@ -514,16 +613,14 @@ function Module:RefreshDetails(now)
     local first = (popup.page - 1) * ROWS + 1
     for index = #records, 1, -1 do
         local record = records[index]
-        local active = Model.IsActive(record, now)
         local pending = Model.CanConfirm(record, now)
-        if not record.void and (popup.history or active or pending) then
+        if not record.void and (popup.history or pending) then
             count = count + 1
             local row = popup.rows[count - first + 1]
             if row then
                 row.record = record
                 row.name:SetText(record.name or "—")
-                row.at:SetText(date("%H:%M", record.at))
-                row.ready:SetText(active and date("%H:%M", record.base + Model.Window) or "—")
+                DrawHistoryTimes(popup, row, record)
                 local reason = record.reason or record.source
                 row.reason:SetText(L["lockout.reason." .. reason])
                 GUI:SetTextColorKey(row.reason, REASON_COLORS[reason] or "color.text.secondary")
@@ -543,8 +640,9 @@ function Module:RefreshDetails(now)
         row.record = nil
         row:Hide()
     end
-    popup.empty:SetText(L[popup.history and "lockout.empty" or "lockout.empty_current"])
-    Shown(popup.empty, count == 0)
+    Shown(popup.ticketPanel, not popup.history)
+    Shown(popup.empty, popup.history and count == 0)
+    Shown(popup.recordsPanel, count > 0)
     for _, header in ipairs(popup.headers) do Shown(header, count > 0) end
     local pages = math.max(1, math.ceil(count / ROWS))
     local paged = pages > 1
@@ -554,7 +652,16 @@ function Module:RefreshDetails(now)
     popup.previous:SetDisabled(popup.page == 1)
     popup.next:SetDisabled(popup.page >= pages)
     if paged then popup.pageText:SetText(("%d/%d"):format(popup.page, pages)) end
-    popup:SetHeight(count == 0 and 219 or 218 + math.min(ROWS, count - first + 1) * ROW_HEIGHT)
+    local offset = popup.history and 0 or TICKET_HEIGHT + 8
+    if count > 0 then
+        popup.recordsPanel:ClearAllPoints()
+        popup.recordsPanel:SetPoint("TOPLEFT", INSET, -143 - offset)
+        local visibleRows = math.min(ROWS, count - first + 1)
+        popup.recordsPanel:SetHeight(20 + visibleRows * ROW_HEIGHT)
+        popup:SetHeight(218 + offset + visibleRows * ROW_HEIGHT)
+    else
+        popup:SetHeight(popup.history and 219 or 198 + TICKET_HEIGHT)
+    end
 end
 
 function Module:OnClick(frame, button)

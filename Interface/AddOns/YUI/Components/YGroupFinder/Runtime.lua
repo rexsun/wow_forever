@@ -26,6 +26,7 @@ local dungeonCatalog, dungeonRecommendations, dungeonRecommendationIDs
 local pendingCategory, readyCategory, failedCategory, coverage, earlyOutcome, terminalBeforeRefresh, localBatch
 local lastSearchAt, requestUntil, overlappingSearch
 local deferredCategory, statusText, queuedSearch
+local autoSearchOnOpen
 local closedSearch
 local closedSearchOwner = {}
 local publishSearchCategory
@@ -38,6 +39,7 @@ local WatchSearchWait, WatchSearch
 local DisplayChanged
 local restricted, unreadableBatch, actionable, canInvite = false, false, false, false
 local SEARCH_TIMEOUT = 30
+local SEARCH_HINT_DELAY = 10
 local SEARCH_INTERVAL = 2
 local ACTIVITY_SEARCH_DELAY = .4
 local SEARCH_FEEDBACK_DURATION = .35
@@ -492,6 +494,11 @@ local function MarkCompactPublisherUnavailable(draft)
     draft.unavailable = true
 end
 
+local function IsSlowSearch()
+    return state.searchStatus == "loading" and pendingCategory ~= nil and pendingCategory == state.categoryID
+        and GetTime() >= lastSearchAt + SEARCH_HINT_DELAY
+end
+
 local function Render()
     state.searchStatus = Status()
     if publishSearchCategory and publishSearchCategory == state.categoryID
@@ -513,7 +520,10 @@ local function Render()
         and state.searchStatus ~= "ready" and state.searchStatus ~= "restricted" and not activitySearchAt
     state.queuedSearchKind = queued and queuedSearch.kind or nil
     state.searchWaitSeconds = nil
-    if state.searchFailed or refreshDeferred or (state.searchDeferred and (not cache or queued)) then
+    -- Manual opens respect the shared interval without queuing a request or showing a snapshot.
+    local manualWait = not autoSearchOnOpen and state.browseSupported and state.searchStatus == "idle"
+        and not state.searchDeferred
+    if manualWait or state.searchFailed or refreshDeferred or (state.searchDeferred and (not cache or queued)) then
         state.searchWaitSeconds = WatchSearchWait()
     end
     state.waitingForSearch = state.searchStatus == "loading" or state.searchWaitSeconds ~= nil
@@ -556,6 +566,7 @@ local function Render()
         state.teams, state.players, limitedTeams, limitedPlayers = Model.Filter(rows, subset, RequestedActivities(), state.style, state.query,
             filters, canFilterTeamComposition, canFilterPlayerComposition, state.player, sort, hiddenLeaders)
     end
+    state.slowSearch = IsSlowSearch()
     state.queryMayMissNotes = (state.scope ~= "player" and limitedTeams) or (state.scope ~= "team" and limitedPlayers)
     state.hasLocalFilters = next(state.selected) ~= nil or state.style ~= nil or state.query:find("%S") ~= nil
         or (state.scope ~= "player" and teamCount > 0) or (state.scope ~= "team" and playerCount > 0)
@@ -766,6 +777,9 @@ local function Update()
     if actionsChanged and not batchDirty then
         for _, row in pairs(rows) do SetRowActions(row) end
     end
+    if Finder.floatingWanted and (ownDirty or batchDirty and not state.own) then
+        Finder:RenderFloatingListing(state.own)
+    end
     for id in pairs(rosterUpdates) do rosterUpdates[id] = nil end
     catalogDirty, ownDirty, batchDirty, renderQueued, levelColorsDirty = false, false, false, false, false
     levelRangeDirty, dungeonProgressDirty, dungeonLayoutDirty = false, false, false
@@ -871,6 +885,10 @@ local function SearchTimerElapsed()
         renderQueued = true
     elseif pendingCategory then
         WatchSearch()
+        if not state.slowSearch and IsSlowSearch() then
+            state.slowSearch = true
+            Finder.View:UpdateSearchHint()
+        end
         return
     end
     Queue()
@@ -893,7 +911,10 @@ WatchSearchWait = function(now)
 end
 
 WatchSearch = function()
-    if pendingCategory and searchTimerAt ~= requestUntil then WatchSearchAt(GetTime(), requestUntil) end
+    if not pendingCategory then return end
+    -- The hint and timeout share the original request clock, including after reopening.
+    local now, hintAt = GetTime(), lastSearchAt + SEARCH_HINT_DELAY
+    WatchSearchAt(now, now < hintAt and hintAt or requestUntil)
 end
 
 local function TrackUnobservedSearch(now)
@@ -949,7 +970,7 @@ local function OnSearchEvent(event, id)
             -- A search abandoned on close or lockdown can still complete after reopening.
             if not overlappingSearch then
                 requestUntil = nil
-                if deferredCategory then
+                if deferredCategory or state.searchWaitSeconds then
                     CancelSearchTimeout()
                     renderQueued = true
                 end
@@ -1097,9 +1118,22 @@ local function BuildStyles()
     return styles
 end
 
+function Finder:GetOpenListing()
+    return state.own
+end
+
+function Finder:IsSearchOnOpenEnabled()
+    local profile = YUI.DB and YUI.DB:GetProfile(PRODUCT_ID)
+    return not profile or profile.groupFinderSearchOnOpen ~= false
+end
+
 function Finder:Open()
     if not self.enabled or self.open then return end
+    local reason = self:GetOpenBlockReason()
+    if reason then return false, reason end
     self.open = true
+    autoSearchOnOpen = self:IsSearchOnOpenEnabled()
+    if self.floatingActive then self:StopFloatingWatch() end
     if YUI.IsForever then
         hiddenLeaders = HiddenLeaderStore()
         local preferences = BrowsePreferences()
@@ -1170,6 +1204,7 @@ function Finder:Close(forgetSnapshots)
     state.queuedSearchKind = nil
     state.searchFailed = nil
     self.View:Hide()
+    if self.floatingWanted then self:SyncFloating() end
 end
 
 local function ChangeCategory(id)
@@ -1593,6 +1628,7 @@ function Finder:Search()
 end
 
 function Finder:SearchOnOpen()
+    if not autoSearchOnOpen then return end
     if YUI.IsForever and state.browseSupported and not restricted and not YUI.API.Security.InCombatLockdown() then
         if Status() == "ready" then return end
         if pendingCategory or GetTime() < SearchAvailableAt() then
@@ -1799,6 +1835,9 @@ function Finder:Publish()
         canChooseRoles = not inGroup, unavailable = true,
     }
     state.publishDraft = draft
+    if type(rawget(_G, "YUI_ErrorCollector")) == "table" then
+        rawset(Finder, draft.editing and "lfgEditObserved" or "lfgPublishObserved", true)
+    end
     Render()
     if not draft.unavailable then
         local view = self.View
@@ -1819,28 +1858,43 @@ local function ResultActionFailed(id, reason)
     end
 end
 
-local function BuildWhisperDraft()
-    if not Finder:IsWhisperTemplateEnabled() then return end
-    local player = API.GetPlayer()
-    local levelCap = API.GetPlayerLevelCap()
-    local atMaxLevel = player.level ~= nil and levelCap ~= nil and player.level >= levelCap
-    local template = Finder:GetWhisperTemplate(atMaxLevel):gsub("[\r\n]+", " ")
-    local itemLevel
-    if template:find("{ilvl}", 1, true) then
-        local equipped = YUI.API.PaperDoll.ReadAverageItemLevel("player").equipped
-        if not YUI.API.Security.IsSecretValue(equipped) and type(equipped) == "number" then
-            itemLevel = math.floor(equipped + 0.5)
-        end
-    end
+local function ReadWhisperTalents(player)
+    local talent = YUI.API.Talent
+    local read = talent and talent.GetCurrentConfigurationSpecializationInfo
+    local isSecret = YUI.API.Security.IsSecretValue
+    player.spec, player.talents = false, false
+    if not read then return end
+    local info = read()
+    if isSecret(info) or type(info) ~= "table" then return end
+    if not isSecret(info.name) and type(info.name) == "string" then player.spec = info.name end
+    local a, b, c = info.points1, info.points2, info.points3
+    if isSecret(a) or isSecret(b) or isSecret(c)
+        or type(a) ~= "number" or type(b) ~= "number" or type(c) ~= "number" then return end
+    player.talents = string.format("%d/%d/%d", a, b, c)
+    if a + b + c == 0 then player.spec = Finder.L["whisper.unassigned"] end
+end
+
+-- 预览在一次编辑中复用角色快照，实际密语始终以点击时的角色为准。
+function Finder:FormatWhisperTemplate(template, player)
+    if YUI.API.Security.IsSecretValue(template) or type(template) ~= "string" then return end
+    template = template:gsub("[\r\n]+", " ")
     local missing
     local draft = template:gsub("{([%a]+)}", function(tag)
         local value
         if tag == "level" then
             value = player.level
         elseif tag == "ilvl" then
-            value = itemLevel
+            if player.ilvl == nil then
+                local equipped = YUI.API.PaperDoll.ReadAverageItemLevel("player").equipped
+                player.ilvl = not YUI.API.Security.IsSecretValue(equipped) and type(equipped) == "number"
+                    and math.floor(equipped + 0.5) or false
+            end
+            value = player.ilvl
         elseif tag == "class" then
             value = player.className
+        elseif tag == "spec" or tag == "talents" then
+            if player.spec == nil then ReadWhisperTalents(player) end
+            value = player[tag]
         else
             return
         end
@@ -1848,6 +1902,14 @@ local function BuildWhisperDraft()
         return value
     end)
     if not missing then return draft end
+end
+
+local function BuildWhisperDraft()
+    if not Finder:IsWhisperTemplateEnabled() then return end
+    local player = API.GetPlayer()
+    local levelCap = API.GetPlayerLevelCap()
+    local atMaxLevel = player.level ~= nil and levelCap ~= nil and player.level >= levelCap
+    return Finder:FormatWhisperTemplate(Finder:GetWhisperTemplate(atMaxLevel), player)
 end
 
 function Finder:Whisper(id, displayedName)
@@ -1943,6 +2005,7 @@ function Finder:ReplaceHiddenLeaders(leaders)
 end
 
 function Finder:RefreshTransferredSettings()
+    self:SyncFloating()
     if not self.open then return end
     state.skin = self:GetSkin()
     state.displayOptions = self:GetDisplayOptions()

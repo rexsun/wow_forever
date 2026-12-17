@@ -298,6 +298,7 @@ local function UpdateListenerGauge()
         (Adapter.listenerCount or 0)
             + (Adapter.tooltipListenerCount or 0)
             + (YChat.lifecycleListenerCount or 0)
+            + (YChat.AltClickInvite and YChat.AltClickInvite.enabled and 1 or 0)
     )
 end
 
@@ -2847,6 +2848,8 @@ local function HyperlinkEnter(
     boundsWidth,
     boundsHeight
 )
+    local invite = YChat.AltClickInvite
+    if invite and invite.enabled then invite:OnEnter(frame, link) end
     if not Adapter.tooltipEnabled
         or not IsTooltipInteractionState(Adapter.restrictionState)
         or not Adapter:IsTrustedSupportedFrame(frame)
@@ -2942,8 +2945,7 @@ local function HyperlinkEnter(
 end
 
 local function HyperlinkLeave(_, frame)
-    local hidden, hideReason = HideOwnedTooltip(frame)
-    if not hidden then RecordTooltipCleanupFailure(hideReason) end
+    Adapter:ClearHyperlinkTooltip(frame)
 end
 
 function Adapter:SetHyperlinkTooltipEnabled(enabled, anchor)
@@ -2957,6 +2959,7 @@ function Adapter:SetHyperlinkTooltipEnabled(enabled, anchor)
 
     if not enabled then
         self.tooltipEnabled = false
+        if YChat.AltClickInvite then YChat.AltClickInvite:ClearHover() end
         local cleanupReason
         local activeFrame = self.activeTooltipFrame
         if activeFrame then
@@ -3051,6 +3054,7 @@ function Adapter:SetHyperlinkTooltipEnabled(enabled, anchor)
 end
 
 function Adapter:ClearHyperlinkTooltip(frame)
+    if YChat.AltClickInvite then YChat.AltClickInvite:ClearHover(frame) end
     local hidden
     local reason
     if frame ~= nil then

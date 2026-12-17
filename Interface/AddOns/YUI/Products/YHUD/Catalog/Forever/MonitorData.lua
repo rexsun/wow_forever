@@ -44,6 +44,14 @@ YHUD.COLD_POWER_PRESET = COLD_POWER_PRESET
 YHUD.BLOODLUST_PRESET = nil
 YHUD.BLOOD_BOIL_WINDOW_PRESET = nil
 YHUD.MonitorPresets = {
+    -- 仅排除种族技能组中的追踪、无冷却牧师技能和采集技能，按主法术 ID 覆盖各等级。
+    excludedRacialSpells = {
+        [2481] = true,    -- 寻找财宝
+        [19266] = true,   -- 虚弱之触
+        [19285] = true,   -- 虚弱妖术
+        [19312] = true,   -- 暗影守卫
+        [1312643] = true, -- 栽培
+    },
     quickItems = {
         {
             itemID = 5512,

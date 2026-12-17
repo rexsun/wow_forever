@@ -12,7 +12,9 @@
     <Script file="ChannelInput.lua"/>
     <Script file="InputSkin.lua"/>
     <Script file="AutoInvite.lua"/>
+    <Script file="AltClickInvite.lua"/>
     <Script file="History.lua"/>
+    <Script file="TradeAds.lua"/>
     <Script file="SafeMessage.lua"/>
     <Script file="ItemLinks.lua"/>
     <Script file="Shadow.lua"/>
@@ -20,6 +22,7 @@
     <Script file="ElementFade.lua"/>
     <Script file="CombatLog.lua"/>
     <Script file="CopyViewer.lua"/>
+    <Script file="TradeAdViewer.lua"/>
     <Script file="Layout.lua"/>
     <Script file="BNetToastLayout.lua"/>
     <Script file="DevPanel.lua"/>

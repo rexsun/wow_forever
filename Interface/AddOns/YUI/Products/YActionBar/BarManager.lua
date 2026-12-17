@@ -4516,6 +4516,7 @@ function BarManager:RefreshDynamicSpecialLayoutsForEditMode(reason)
 end
 
 function BarManager:OnLayoutEditModeChanged(event)
+    if YAB.VisibilityShortcut then YAB.VisibilityShortcut:UpdateEditing() end
     if self.runtimeActive ~= true or not self:IsSpecialGroupingActive() then return false end
     local reason = event == "YUI_LAYOUT_EDIT_MODE_OPENED"
         and "layout edit mode opened"
@@ -5138,6 +5139,7 @@ function BarManager:DeactivateBar(barId, options)
     end
     if record.holder then record.holder:Hide() end
     if record.mover then record.mover:Hide() end
+    if YAB.VisibilityShortcut then YAB.VisibilityShortcut:Detach(barId) end
     if YAB.LayoutBridge and YAB.LayoutBridge.Unregister then
         YAB.LayoutBridge:Unregister(barId, externalSpecial)
     end
@@ -7633,6 +7635,7 @@ function BarManager:CreateRuntime()
     if YAB.QuestItems then YAB.QuestItems:SyncEnabled() end
     if YAB.ClassBars then YAB.ClassBars:SyncEnabled() end
     if YAB.ItemBars then YAB.ItemBars:SyncEnabled(true) end
+    if YAB.VisibilityShortcut then YAB.VisibilityShortcut:Start() end
     return true
 end
 
@@ -7646,6 +7649,7 @@ function BarManager:ShutdownRuntime()
     if InCombat() then
         return false, "combat lockdown"
     end
+    if YAB.VisibilityShortcut then YAB.VisibilityShortcut:Stop() end
     if YAB.ItemBars then YAB.ItemBars:Stop() end
     if YUI.Layout and type(YUI.Layout.ReleaseNativeEditModeOwner) == "function" then
         YUI.Layout:ReleaseNativeEditModeOwner(self)
@@ -7926,6 +7930,7 @@ function BarManager:OnEvent(event, ...)
         return
     end
     if event == "PLAYER_REGEN_ENABLED" then
+        if YAB.VisibilityShortcut then YAB.VisibilityShortcut:OnEvent(event) end
         if self.mainPagingPending or (YAB.Adapter and YAB.Adapter.UsesFormAuraPaging
             and YAB.Adapter:UsesFormAuraPaging() == true) then self:RefreshMainPaging() end
         if YAB.Keybinds and YAB.Keybinds.RefreshHeldBindings then
@@ -8028,6 +8033,7 @@ function BarManager:OnEvent(event, ...)
         if timingDomain then HotDiagnostics:Finish(timingDomain, started) end
         return
     elseif event == "UPDATE_BINDINGS" then
+        if YAB.VisibilityShortcut then YAB.VisibilityShortcut:OnEvent(event) end
         if YAB.Keybinds then
             YAB.Keybinds:ApplyRuntimeBindings()
         end
@@ -8674,6 +8680,7 @@ function BarManager:OnVisibilityDisposition(_, _, record)
 end
 
 function BarManager:ApplyRecordVisibility(record)
+    if YAB.VisibilityShortcut and YAB.VisibilityShortcut.bound then YAB.VisibilityShortcut:Attach(record) end
     local service = YUI.Visibility
     local rule = record.configSnapshot and record.configSnapshot.visibilityRule
     if not (service and rule) then
@@ -9545,6 +9552,7 @@ function BarManager:SetBindPresentation(active, reason)
     end
     local previousActive = self.bindPresentationActive == true
     self.bindPresentationActive = active
+    if YAB.VisibilityShortcut then YAB.VisibilityShortcut:UpdateEditing() end
     self.bindPresentationReason = reason or (active and "keybind enter" or "keybind exit")
 
     if InCombat() then

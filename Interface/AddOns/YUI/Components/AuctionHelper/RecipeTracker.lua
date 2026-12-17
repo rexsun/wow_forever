@@ -451,11 +451,11 @@ function Tracker:Create(config)
         local button = GUI2:CreateButtonFrame(parent)
         button:SetSize(16, 16)
         button.text = config.createText(button, text, 14)
+        button.text.gui2ColorKey = nil
         button.text:SetPoint("CENTER")
         button.ResetColor = function()
             button.text:SetTextColor(0.7, 0.7, 0.7)
         end
-        button.text.RefreshTheme = button.ResetColor
         button.ResetColor()
         button:HookScript("OnShow", button.ResetColor)
         button:SetScript("OnClick", function()
@@ -546,7 +546,7 @@ function Tracker:Create(config)
         block.header = GUI2:CreateFrame(block)
         block.header:SetSize(190, 20)
         block.header:SetPoint("TOPLEFT")
-        block.iconSlot = GUI2:CreateIconSlot(block.header, { size = 20, shape = "square", animate = false })
+        block.iconSlot = GUI2:CreateIconSlot(block.header, { size = 20, shape = "theme", animate = false })
         block.iconSlot:SetPoint("LEFT", block.header, "LEFT", 0, 0)
         block.icon = block.iconSlot.icon
         block.name = config.createText(block.header, "", 14)
@@ -574,7 +574,7 @@ function Tracker:Create(config)
 
     function self:NewMaterial(block)
         local button = GUI2:CreateIconSlot(block, {
-            size = config.itemSize, shape = "square", animate = false,
+            size = config.itemSize, shape = "theme", animate = false,
             onClick = function(slot) if slot.itemID then self:Search(slot.itemID, false, slot.materialSlot) end end,
         })
         -- IconSlot.count 属于 GUI2 状态着色；需求数量独立管理，避免 hover 覆盖。
@@ -602,6 +602,10 @@ function Tracker:Create(config)
                 GameTooltip:SetText(button.label or L["tracker.loading"])
             end
             self:AppendMaterialTooltip(button.materialSlot)
+            local bags = ns.YBags
+            if button.itemID and bags and type(bags.AppendInventoryTooltip) == "function" then
+                bags:AppendInventoryTooltip(GameTooltip, button.itemID)
+            end
             GameTooltip:Show()
         end)
         button:HookScript("OnLeave", function()

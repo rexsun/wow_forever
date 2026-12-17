@@ -2721,6 +2721,7 @@ local function EnsureCustomButtonEditor()
     editor.preview:SetPoint("TOPRIGHT", editor, "TOPRIGHT", -24, -46)
     editor.preview:EnableMouse(false)
     editor.previewText = GUI2:CreateText(editor.preview, "", "font.size.md", "color.text.primary")
+    editor.previewText.gui2ColorKey = nil
     editor.previewText:SetPoint("CENTER")
 
     editor.enabled = GUI2.Form:CreateCheckbox(editor, {

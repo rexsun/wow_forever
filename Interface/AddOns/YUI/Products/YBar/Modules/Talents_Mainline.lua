@@ -178,10 +178,9 @@ local function CreateTalentButton(parent, index)
         height = size + 6,
         showIcon = true,
         iconSize = iconSize,
-        iconShape = "square",
+        iconShape = "theme",
         iconPadding = 0,
         iconLeftPadding = 0,
-        hoverIcon = false,
         text = "",
         value = false,
         textColorKey = "color.ybar.text",
@@ -211,7 +210,7 @@ local function CreateTalentButton(parent, index)
 
     btn:SetScript("OnEnter", function(self)
         if YBar and YBar.OnModuleEnter then YBar:OnModuleEnter(self:GetParent()) end
-        if self.text then YBar:SetThemedTextAccent(self.text) end
+        YBar:ApplyBarItemHover(self)
         local tooltipAnchor = "ANCHOR_TOP"
         local bar = Module.parent
 
@@ -233,7 +232,7 @@ local function CreateTalentButton(parent, index)
     btn:SetScript("OnLeave", function(self)
         if YBar and YBar.OnModuleLeave then YBar:OnModuleLeave(self:GetParent()) end
         YUI.HideGameTooltip()
-        if self.text then YBar:RestoreThemedTextColor(self.text, "color.ybar.text") end
+        YBar:RestoreBarItemHover(self)
     end)
 
     YBar:CreateActionHost(btn, {
@@ -487,7 +486,7 @@ local function HandleSpecButtonClick(self, button)
                         onClick = function() API.SetSpecialization(i) end
                     })
                 end
-                YBar:CreatePopIconMenu(self, menuData, {columns = 1, colWidth = 160, iconSize = 24, iconVariant = "surface", iconShape = "square", iconPadding = 2, fontSize = 16, itemHeight = 32, gui2 = true})
+                YBar:CreatePopIconMenu(self, menuData, {columns = 1, colWidth = 160, iconSize = 24, iconVariant = "surface", iconShape = "theme", iconPadding = 2, fontSize = 16, itemHeight = 32, gui2 = true})
             end
         end
     end
@@ -607,7 +606,7 @@ function Module:UpdateTalents(skipLayout)
                     })
                 end
 
-                YBar:CreatePopIconMenu(self, menuData, {columns = 1, colWidth = 160, iconSize = 24, iconVariant = "surface", iconShape = "square", iconPadding = 2, fontSize = 16, itemHeight = 32, gui2 = true})
+                YBar:CreatePopIconMenu(self, menuData, {columns = 1, colWidth = 160, iconSize = 24, iconVariant = "surface", iconShape = "theme", iconPadding = 2, fontSize = 16, itemHeight = 32, gui2 = true})
             end
         end
         if lootBtn.actionHost then

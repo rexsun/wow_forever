@@ -757,6 +757,54 @@ SetNativeProgressFillShown = function(frame, shown)
     end
 end
 
+-- Keep the material at the original fill level, below the border and any
+-- following icon. Only a plain ProgressBar borrows this projection.
+local PROGRESS_CORNER_LAYERS = { clipFrameLevelOffset = 1, visibleFrameLevelOffset = 1 }
+
+function GUI2:SetProgressCornerProjection(frame, enabled)
+    if not frame then return false end
+    local visible = frame.nativeVisibleStatusBar
+    if frame.gui2ProjectedFill or visible then
+        if enabled or not visible or visible ~= frame.gui2ProgressCornerBar then
+            return frame.gui2ProjectedFill == true and visible ~= nil
+        end
+    elseif not enabled then
+        return false
+    end
+
+    local driver, track, style = frame.nativeStatusBar, frame.track, frame.gui2NativeFillStyle
+    if not (driver and track and style and self.ApplyNativeStatusBarStyle
+        and track.SetClipsChildren and driver.SetReverseFill and driver.GetStatusBarTexture
+        and frame.nativeBorderOverlay and frame.nativeBorderEdges) then return false end
+
+    local shown = frame.gui2ProjectedFillShown ~= false
+    if enabled then
+        local statusBar = frame.statusBar
+        frame.nativeFillClip, frame.nativeVisibleStatusBar = frame.gui2ProgressCornerClip, frame.gui2ProgressCornerBar
+        frame.gui2ProjectedValueMode = true
+        self:EnsureProjectedStatusBarFill(frame, track, driver, PROGRESS_CORNER_LAYERS)
+        frame.statusBar = statusBar
+        visible = frame.nativeVisibleStatusBar
+        frame.gui2ProgressCornerClip, frame.gui2ProgressCornerBar = frame.nativeFillClip, visible
+        self:ApplyNativeStatusBarStyle(visible, style, frame.orientation, frame.fillDirection)
+        ApplyProjectedVisibleTextureLayer(frame)
+    else
+        self:ReleaseProjectedStatusBarFill(frame)
+        frame.nativeFillClip:ClearAllPoints()
+        frame.nativeFillClip, frame.nativeVisibleStatusBar = nil, nil
+        frame.gui2ProjectedFill, frame.gui2ProjectedDriverTexture = nil, nil
+        frame.gui2ProjectedValueMode, frame.gui2ProjectedValueReverse = nil, nil
+        frame.gui2ProjectedFillDrawLayer, frame.gui2ProjectedFillSubLevel = nil, nil
+        frame.gui2ProjectedVisibleTexture, frame.gui2InverseFill = nil, nil
+        frame.gui2ProjectedAppliedDrawLayer, frame.gui2ProjectedAppliedDrawSubLevel = nil, nil
+        -- Restore fill style even when the material is also WHITE8x8. The
+        -- value driver pinned SetReverseFill separately from the style cache.
+        self:ApplyNativeStatusBarStyle(driver, style, frame.orientation, frame.fillDirection, true)
+    end
+    SetNativeProgressFillShown(frame, shown)
+    return frame.gui2ProjectedFill == true and frame.nativeVisibleStatusBar ~= nil
+end
+
 local function ApplyProgressFillStyle(frame)
     if frame and frame.nativeStatusBar
         and GUI2.ApplyNativeStatusBarStyle then
@@ -861,9 +909,34 @@ local SOLID_BADGE_SURFACES = {
     purple = "color.badge.purple",
 }
 
+-- 入口提供四角均为 8 纹素的白色轮廓。单张切片保留边缘覆盖率，随字宽只拉伸中段。
+local function CreateFeatureBadgeSurface(parent, contour, surface)
+    local stretched = Enum and Enum.UITextureSliceMode and Enum.UITextureSliceMode.Stretched
+    if not stretched then return nil end
+
+    local frame = GUI2:CreateFrame(parent)
+    local fill = GUI2:CreateTexture(frame, nil, "BACKGROUND")
+    if not (fill.SetTextureSliceMargins and fill.SetTextureSliceMode and fill.SetScale)
+        or fill:SetTexture(contour, "CLAMP", "CLAMP", "LINEAR") == false then
+        frame:Hide()
+        return nil
+    end
+    GUI2:ApplyTexturePixelPolicy(fill)
+    fill:SetScale(5 / 8)
+    fill:SetTextureSliceMargins(8, 8, 8, 8)
+    fill:SetTextureSliceMode(stretched)
+    fill:SetAllPoints(frame)
+    frame.RefreshTheme = function()
+        fill:SetVertexColor(GUI2:GetColor(surface))
+    end
+    frame:RefreshTheme()
+    GUI2:RegisterThemeObject(frame)
+    return frame
+end
+
 -- table options support flat/solid reusable borderless filled badges.
 -- Legacy (parent, text, tone) calls keep the original bordered appearance.
-function GUI2.Data:CreateBadge(parent, text, tone)
+local function CreateBadge(parent, text, tone, featureContour)
     local opts
     local legacy = type(text) ~= "table"
     if legacy then
@@ -916,9 +989,9 @@ function GUI2.Data:CreateBadge(parent, text, tone)
         radiusKey = "layout.radius.badge"
     end
 
-    local frame
+    local frame = featureContour and CreateFeatureBadgeSurface(parent, featureContour, surface)
     if customFill then
-        frame = GUI2:CreateSolidRoundedSurface(parent, {
+        frame = frame or GUI2:CreateSolidRoundedSurface(parent, {
             width = configuredWidth,
             height = height,
             surface = surface,
@@ -986,6 +1059,21 @@ function GUI2.Data:CreateBadge(parent, text, tone)
     return frame
 end
 
+function GUI2.Data:CreateBadge(parent, text, tone)
+    return CreateBadge(parent, text, tone)
+end
+
+-- 由入口传入已本地化的短标签，角标不占用按钮的点击或悬停区域。
+function GUI2.Data:CreateNewFeatureBadge(parent, text, contour)
+    if not parent or type(text) ~= "string" or text == "" then return nil end
+    local badge = CreateBadge(parent, {
+        text = text, variant = "solid", tone = "orange", textColor = "color.surface.base",
+        fontSizeKey = "font.size.md", height = 18, minWidth = 22, paddingX = 3, radiusPixels = 6,
+    }, nil, contour)
+    badge:EnableMouse(false)
+    return badge
+end
+
 function GUI2.Data:CreateTag(parent, text, tone)
     local frame = self:CreateBadge(parent, text or "Tag", tone)
     frame.gui2BadgeWidth = 66
@@ -1010,6 +1098,7 @@ end
 function GUI2.Data:CreateStatBlock(parent, opts)
     opts = opts or {}
     local frame = GUI2:CreatePanel(parent, {
+        radius = opts.radius, corners = opts.corners,
         width = opts.width or 136,
         height = opts.height or 76,
         surface = "color.surface.panel",
@@ -1027,6 +1116,7 @@ end
 function GUI2.Data:CreateEmptyState(parent, opts)
     opts = opts or {}
     local frame = GUI2:CreatePanel(parent, {
+        radius = opts.radius, corners = opts.corners,
         width = opts.width or 250,
         height = opts.height or 104,
         surface = "color.surface.sunken",
@@ -1046,6 +1136,7 @@ end
 function GUI2.Data:CreateList(parent, opts)
     opts = opts or {}
     local frame = GUI2:CreatePanel(parent, {
+        radius = opts.radius, corners = opts.corners,
         width = opts.width or 260,
         height = opts.height or 120,
         surface = "color.surface.panel",
@@ -1054,6 +1145,7 @@ function GUI2.Data:CreateList(parent, opts)
     local items = opts.items or { "Item one", "Item two", "Item three" }
     for i, item in ipairs(items) do
         local row = GUI2:CreatePanel(frame, {
+            radius = opts.radius, corners = opts.corners,
             width = (opts.width or 260) - 16,
             height = 26,
             surface = i == 2 and "color.control.active" or "color.surface.raised",
@@ -1076,6 +1168,7 @@ function GUI2.Data:CreateTable(parent, opts)
     local columns = opts.columns or { "Name", "State", "Value" }
     local columnStep = math_floor((width - 20) / math_max(#columns, 1))
     local frame = GUI2:CreatePanel(parent, {
+        radius = opts.radius, corners = opts.corners,
         width = width,
         height = opts.height or 132,
         surface = "color.surface.panel",
@@ -1103,7 +1196,7 @@ function GUI2.Data:CreateTable(parent, opts)
     return frame
 end
 
-local function ApplyProgressFill(frame)
+local function ApplyProgressFill(frame, layoutOnly)
     if not frame then return end
     local value = frame.value or 0
     if value < 0 then value = 0 end
@@ -1111,7 +1204,7 @@ local function ApplyProgressFill(frame)
 
     local track = frame.track or frame
     local clip = frame.fillClip
-    if frame.nativeStatusBar then
+    if frame.nativeStatusBar and not layoutOnly then
         frame.nativeStatusBar:SetMinMaxValues(0, 1)
         frame.nativeStatusBar:SetValue(value)
         SetNativeProgressFillShown(frame, value > 0)
@@ -1231,14 +1324,14 @@ local function ApplyProgressBorderCollapse(frame)
     local borders = frame and frame.nativeBorderEdges or trackBorders
     if not borders then return end
 
-    if frame.nativeBorderEdges and trackBorders then
+    if (frame.nativeBorderEdges or frame.resourceBorderEdges) and trackBorders then
         SetBorderTextureVisible(trackBorders.left, false)
         SetBorderTextureVisible(trackBorders.right, false)
         SetBorderTextureVisible(trackBorders.top, false)
         SetBorderTextureVisible(trackBorders.bottom, false)
     end
 
-    if frame.gui2UseStatusBarBorder == true then
+    if frame.resourceBorderEdges or frame.gui2UseStatusBarBorder == true then
         return
     end
 
@@ -1259,6 +1352,20 @@ local function ApplyProgressBorderCollapse(frame)
         SetBorderTextureVisible(borders.top, false)
     elseif frame.iconPosition == "bottom" or frame.iconPosition == "down" then
         SetBorderTextureVisible(borders.bottom, false)
+    end
+end
+
+function GUI2:RestoreProgressCornerEdges(frame)
+    if frame and not frame.resourceBorderEdges then
+        ApplyProgressBorderCollapse(frame)
+    end
+end
+
+local function RefreshProgressCorners(frame, restyled)
+    if GUI2.RefreshBarCorners and frame.gui2CornerKind == "bar" then
+        GUI2:RefreshBarCorners(frame, restyled)
+    elseif frame.gui2BarCorners and GUI2.RefreshProjectedBarCorners then
+        GUI2:RefreshProjectedBarCorners(frame, restyled)
     end
 end
 
@@ -1318,7 +1425,7 @@ local function ResolveProgressGeometry(
         iconSize
 end
 
-local function LayoutProgressBar(frame)
+local function LayoutProgressBar(frame, deferBarCorners)
     if not (frame and frame.track) then return end
 
     local iconPosition = frame.iconPosition
@@ -1401,10 +1508,10 @@ local function LayoutProgressBar(frame)
         -- mirrored in frame.value. Resizing must only recompute the clip;
         -- replaying the public value path would overwrite that driver with 0.
         ApplyProjectedDriverStyle(frame)
-    else
-        ApplyProgressFill(frame)
     end
+    if frame.fill or frame.icon then ApplyProgressFill(frame, true) end
     ApplyProgressBorderCollapse(frame)
+    if not deferBarCorners then RefreshProgressCorners(frame, true) end
 end
 
 function GUI2.Data:CreateProgressBar(parent, opts)
@@ -1442,19 +1549,15 @@ function GUI2.Data:CreateProgressBar(parent, opts)
     local track = GUI2:CreatePanel(frame, {
         width = barWidth,
         height = barHeight,
+        radius = 0,
         surface = "color.control.track",
         border = "color.border.default",
     })
     frame.track = track
-    local baseTrackRefreshTheme = track.RefreshTheme
-    track.RefreshTheme = function(trackFrame)
-        if baseTrackRefreshTheme then
-            baseTrackRefreshTheme(trackFrame)
-        elseif GUI2.RefreshPrimitive then
-            GUI2:RefreshPrimitive(trackFrame)
-        end
-        RefreshProgressBorderOverlay(frame)
-        ApplyProgressBorderCollapse(frame)
+    track.gui2ProgressOwner = frame
+    track.RefreshTheme = function()
+        -- 全局刷新由父条统一处理背景、边框和圆角，单独刷新轨道也走同一路径。
+        if not GUI2.gui2RefreshingTheme then frame:RefreshTheme() end
     end
     InheritMotion(track, frame)
     frame.orientation = vertical and "vertical" or "horizontal"
@@ -1549,6 +1652,7 @@ function GUI2.Data:CreateProgressBar(parent, opts)
     frame.SetFillTexture = function(self, texture)
         self.gui2FillTexture = type(texture) == "string" and texture ~= "" and texture or nil
         ApplyProgressFillStyle(self)
+        RefreshProgressCorners(self)
     end
     frame.SetFillColor = function(self, r, g, b, a)
         self.gui2FillColor = NormalizeFillColor(r, g, b, a) or "color.accent.primary"
@@ -1557,8 +1661,7 @@ function GUI2.Data:CreateProgressBar(parent, opts)
     frame.SetFillDirection = function(self, direction)
         self.fillDirection = direction or (self.orientation == "vertical" and "up" or "left")
         ApplyProgressFillStyle(self)
-        LayoutProjectedProgressFill(self)
-        ApplyProgressFill(self)
+        if self.fill then ApplyProgressFill(self, true) end
     end
     frame.SetNativeFillShown = function(self, shown)
         SetNativeProgressFillShown(self, shown)
@@ -1566,31 +1669,32 @@ function GUI2.Data:CreateProgressBar(parent, opts)
     frame.RefreshProjectedDriverStyle = function(self, force)
         return ApplyProjectedDriverStyle(self, force)
     end
-    frame.SetBarSize = function(self, width, height, nextIconSize)
+    frame.SetBarSize = function(self, width, height, nextIconSize, deferBarCorners)
         self.outerWidth = math_max(1, tonumber(width) or self.outerWidth or 1)
         self.outerHeight = math_max(1, tonumber(height) or self.outerHeight or 1)
         if nextIconSize ~= nil then
             self.iconSize = math_max(1, tonumber(nextIconSize) or self.iconSize or 1)
         end
-        LayoutProgressBar(self)
+        LayoutProgressBar(self, deferBarCorners)
     end
     frame.SetIcon = function(self, texture)
         if self.icon and self.icon.SetIcon then
             self.icon:SetIcon(texture)
         end
     end
-    frame.RefreshTheme = function(self)
+    frame.RefreshTheme = function(self, deferBarCorners)
         if self.track and GUI2.RefreshPrimitive then
-            GUI2:RefreshPrimitive(self.track)
+            if GUI2:RefreshPrimitive(self.track) == false then return false end
         end
         ApplyProgressFillStyle(self)
-        LayoutProjectedProgressFill(self)
         RefreshProgressBorderOverlay(self)
         if self.icon and self.icon.RefreshTheme then
             self.icon:RefreshTheme()
         end
-        ApplyProgressFill(self)
+        -- The native driver may own a timer or opaque value absent from self.value.
+        if self.fill then ApplyProgressFill(self, true) end
         ApplyProgressBorderCollapse(self)
+        if not deferBarCorners then RefreshProgressCorners(self, true) end
     end
     GUI2:RegisterThemeObject(frame)
     LayoutProgressBar(frame)
@@ -1624,6 +1728,9 @@ function GUI2.Data:CreateProgressBar(parent, opts)
         self.gui2ValueInitialized = true
     end
     frame:SetValue(opts.value or 0.5, true)
+    if not opts.deferBarCorners and GUI2.InitBarCorners then
+        GUI2:InitBarCorners(frame, opts)
+    end
     return frame
 end
 

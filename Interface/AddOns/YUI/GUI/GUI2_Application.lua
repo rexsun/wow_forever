@@ -297,6 +297,12 @@ local function CreateCenteredMotionOverlay(parent, width, height)
     return overlay
 end
 
+local function RefreshModSwitchCorners(frame)
+    local active = frame:gui2RefreshStaticCorners(true)
+    frame.motionOverlay:SetCornerRadius(frame.gui2CornerRadius, frame.gui2CornerBits)
+    return active
+end
+
 local function PlayCenteredMotionOverlay(parent, key)
     local overlay = parent and parent.motionOverlay
     if not overlay or not GUI2.PlayControlMotion then
@@ -306,6 +312,11 @@ local function PlayCenteredMotionOverlay(parent, key)
     local width = overlay.gui2MotionWidth or (parent.GetWidth and parent:GetWidth()) or 1
     local height = overlay.gui2MotionHeight or (parent.GetHeight and parent:GetHeight()) or 1
     overlay:SetSize(width, height)
+    -- Hidden cards need no second set of masks until the first rounded animation.
+    if not overlay.gui2RefreshStaticCorners and parent.gui2StaticCorners and parent.gui2StaticCorners.active then
+        GUI2:InitStaticCorners(overlay, {radius = parent.gui2CornerRadius, corners = parent.gui2CornerBits}, "panel")
+        if overlay.SetCornerRadius then parent.gui2CornerRefresh = RefreshModSwitchCorners end
+    end
     overlay:SetAlpha(0.12)
     overlay:Show()
 
@@ -418,14 +429,16 @@ function App:CreateStatusText(parent, opts)
     end
     frame.SetTone = function(self, tone)
         self.gui2Tone = tone
-        self.value:SetTextColor(GUI2:GetColor(ToneColorKey(tone, self.gui2ValueColorKey or "color.text.primary"), self.gui2ValueColorFallback))
+        local key = ToneColorKey(tone, self.gui2ValueColorKey)
+        self.value.gui2ColorKey, self.value.gui2ColorFallback = key, self.gui2ValueColorFallback
+        self.value:SetTextColor(GUI2:GetColor(key, self.gui2ValueColorFallback))
     end
     frame.RefreshTheme = function(self)
         if self.label then
             self.label:SetTextColor(GUI2:GetColor(self.gui2LabelColorKey or "color.text.secondary"))
         end
         if self.value then
-            self.value:SetTextColor(GUI2:GetColor(ToneColorKey(self.gui2Tone, self.gui2ValueColorKey or "color.text.primary"), self.gui2ValueColorFallback))
+            self:SetTone(self.gui2Tone)
         end
     end
     frame:SetTone(opts.tone)
@@ -1219,6 +1232,7 @@ function App:CreateCastBar(parent, opts)
         fillColor = opts.fillColor or opts.barColor or "color.accent.primary",
         fillDirection = opts.fillDirection or "left",
         projectedFill = true,
+        deferBarCorners = true,
         collapseAdjacentBorder = true,
         animate = false,
         motion = false,
@@ -1766,9 +1780,7 @@ function App:CreateCastBar(parent, opts)
         self:SetValue(value, { silent = true, motion = false })
     end
     frame.RefreshTheme = function(self)
-        if baseRefreshTheme then
-            baseRefreshTheme(self)
-        end
+        if baseRefreshTheme and baseRefreshTheme(self, true) == false then return end
         ApplyCastStatusBarTexture(self, self.gui2CastBarTexture)
         if self.gui2CastBarConditionalActive then
             if self.gui2CastBarConditionalMode == "cooldown" then
@@ -1794,6 +1806,7 @@ function App:CreateCastBar(parent, opts)
         if self.gui2TargetNameColor then
             self:SetTargetNameColor(self.gui2TargetNameColor)
         end
+        if GUI2.RefreshBarCorners and self.gui2CornerKind == "bar" then GUI2:RefreshBarCorners(self, true) end
     end
 
     frame.gui2TextFontPath = NormalizeCastBarFontPath(opts.textFontPath)
@@ -1803,6 +1816,9 @@ function App:CreateCastBar(parent, opts)
     frame:SetTargetNameTextSize(opts.targetFontSize)
     frame:SetMarkerColor(opts.markerColor or { 0.1, 1, 0.2, 1 })
     frame:SetCastBarSize(barWidth, height)
+    if not opts.deferBarCorners and GUI2.InitBarCorners then
+        GUI2:InitBarCorners(frame, opts)
+    end
     return frame
 end
 
@@ -2096,6 +2112,7 @@ do
                 and (opts.reverse == true and "down" or "up")
                 or (opts.reverse == true and "right" or "left"),
             projectedFill = true,
+            deferBarCorners = true,
             collapseAdjacentBorder = true,
             iconVariant = "bare",
             countSink = opts.countSink,
@@ -2304,6 +2321,7 @@ do
                 end
                 local color = type(appearance.color) == "table"
                     and appearance.color or { 1, 1, 1, 1 }
+                self.durationCountText.gui2ColorKey = nil
                 self.durationCountText:SetTextColor(
                     color.r or color[1] or 1,
                     color.g or color[2] or 1,
@@ -2373,6 +2391,11 @@ do
             style.textureV0 = tonumber(v0) or 0
             style.textureV1 = tonumber(v1) or 1
             ApplyCastStatusBarTexture(self, texture)
+            if GUI2.RefreshBarCorners and self.gui2CornerKind == "bar" then
+                GUI2:RefreshBarCorners(self)
+            elseif self.gui2BarCorners and GUI2.RefreshProjectedBarCorners then
+                GUI2:RefreshProjectedBarCorners(self)
+            end
         end
         frame.SetDurationSmoothProgress = function(self, enabled)
             enabled = enabled == true
@@ -2569,9 +2592,14 @@ do
             end
         end
         frame.RefreshTheme = function(self)
-            if baseRefreshTheme then baseRefreshTheme(self) end
+            if baseRefreshTheme and baseRefreshTheme(self, true) == false then return end
             ApplyCastStatusBarTexture(self, self.gui2DurationFillTexture)
             ApplyCastStatusBarColor(self, self.gui2DurationFillColor)
+            if GUI2.RefreshBarCorners and self.gui2CornerKind == "bar" then
+                GUI2:RefreshBarCorners(self, true)
+            elseif self.gui2BarCorners and GUI2.RefreshProjectedBarCorners then
+                GUI2:RefreshProjectedBarCorners(self, true)
+            end
             ApplyDurationTextAppearance(
                 self,
                 self.gui2DurationTextAppearance
@@ -2596,6 +2624,9 @@ do
             outline = "outline",
             anchor = "icon-bottom-right",
         })
+        if not opts.deferBarCorners and GUI2.InitBarCorners then
+            GUI2:InitBarCorners(frame, opts)
+        end
         return frame
     end
 
@@ -4160,6 +4191,9 @@ do
                 GUI2:ApplyTexturePixelPolicy(line)
             end
             frame.resourceLines[index] = line
+            if frame.gui2BarCorners and GUI2.BindResourceCornerLines then
+                GUI2:BindResourceCornerLines(frame)
+            end
         end
         return line
     end
@@ -4841,6 +4875,7 @@ do
         if FilteredAuraApplicationOwnsFill(frame, config) then
             HideNativeApplicationFills(frame, cellsMode)
         end
+        if GUI2.RefreshBarCorners and frame.gui2CornerKind == "bar" then GUI2:RefreshBarCorners(frame, true) end
         if GUI2.RefreshBarShadow then GUI2:RefreshBarShadow(frame) end
     end
 
@@ -5170,6 +5205,7 @@ do
                 and (reverse and "down" or "up")
                 or (reverse and "right" or "left"),
             projectedFill = true,
+            deferBarCorners = true,
             nativeBorder = false,
             animate = false,
             motion = false,
@@ -5310,6 +5346,7 @@ do
             orientation == "vertical" and "CENTER" or "LEFT"
         )
         nameText:SetWordWrap(false)
+        nameText.gui2ColorKey = nil
         frame.resourceNameText = nameText
 
         local valueText = GUI2:CreateText(
@@ -5320,6 +5357,7 @@ do
             orientation == "vertical" and "CENTER" or "RIGHT"
         )
         valueText:SetWordWrap(false)
+        valueText.gui2ColorKey = nil
         frame.resourceValueText = valueText
         frame.resourceValueText2 = GUI2:CreateText(overlay, "", "font.size.sm", "color.text.primary", "RIGHT")
         frame.resourceValueText2:SetWordWrap(false)
@@ -5481,7 +5519,8 @@ do
             )
             self:SetBarSize(
                 self.gui2ResourceWidth,
-                self.gui2ResourceHeight
+                self.gui2ResourceHeight,
+                nil, true -- LayoutResourceCells applies the final border, including batched layouts.
             )
             ResourceTextHelpers.Position(self)
             LayoutResourceCells(self)
@@ -5660,14 +5699,7 @@ do
             return #result > 0 and result or nil
         end
 
-        local function ReleaseFilteredAuraDurationDisplay(self)
-            local handle = self.gui2FilteredAuraDurationDisplay
-            self.gui2FilteredAuraDurationDisplay = nil
-            self.gui2FilteredAuraDurationSpellID = nil
-            self.gui2FilteredAuraDurationSignature = nil
-            -- The public proxy owns the restricted projection's lifetime.
-            -- Never touch its native clip after the Aura initializer returns.
-            self.gui2InverseAuraProjection = nil
+        local function RetireDurationHandle(handle)
             local unitAPI = YUI.API and YUI.API.Unit
             if handle and unitAPI and unitAPI.ReleaseFilteredAuraDisplay then
                 unitAPI.ReleaseFilteredAuraDisplay(handle)
@@ -5676,13 +5708,66 @@ do
             end
         end
 
+        local function ReleaseFilteredAuraDurationDisplay(self)
+            local handle = self.gui2FilteredAuraDurationDisplay
+            local spare = self.gui2DurationCornerSpare
+            self.gui2DurationCornerSpare, self.gui2DurationCornerKey = nil, nil
+            self.gui2FilteredAuraDurationDisplay = nil
+            self.gui2FilteredAuraDurationSpellID = nil
+            self.gui2FilteredAuraDurationSignature = nil
+            self.gui2DurationCornerConfig, self.gui2DurationCornerRevision = nil, nil
+            -- The public proxy owns the restricted projection's lifetime.
+            -- Never touch its native clip after the Aura initializer returns.
+            self.gui2InverseAuraProjection = nil
+            RetireDurationHandle(handle)
+            if spare then RetireDurationHandle(spare.handle) end
+        end
+
+        -- Only the public proxy may hide/show a sealed timer. A hidden player
+        -- container drops dynamic events; target proxies retain their own
+        -- listeners and must be retired. Keep at most one opposite contour.
+        local function SelectDurationHandle(self, signature, key)
+            local current = self.gui2FilteredAuraDurationDisplay
+            if not current then return end
+            local previous = self.gui2DurationCornerKey
+            if self.gui2FilteredAuraDurationSignature ~= signature then
+                ReleaseFilteredAuraDurationDisplay(self)
+                return
+            end
+            if previous == key then return current end
+            local unitAPI = YUI.API and YUI.API.Unit
+            local suppress = unitAPI and unitAPI.SetFilteredAuraDisplayIdentitySuppressed
+            if not suppress or not IsPlayerHelpfulFilteredAuraHandle(current)
+                or current.contextEvent or current.contextUnitEvent or (previous and key) then
+                ReleaseFilteredAuraDurationDisplay(self)
+                return
+            end
+            suppress(current, true)
+            if not current.identitySuppressed or current.proxy:IsShown() then
+                ReleaseFilteredAuraDurationDisplay(self)
+                return
+            end
+            local spare = self.gui2DurationCornerSpare or {}
+            local nextHandle, projection = spare.handle, spare.projection
+            if nextHandle and spare.key ~= key then
+                RetireDurationHandle(nextHandle)
+                nextHandle, projection = nil, nil
+            end
+            spare.handle, spare.projection, spare.key = current, self.gui2InverseAuraProjection, previous
+            self.gui2DurationCornerSpare = spare
+            self.gui2FilteredAuraDurationDisplay, self.gui2InverseAuraProjection = nextHandle, projection
+            if nextHandle then
+                suppress(nextHandle, self.gui2FilteredAuraIdentitySuppressed == true)
+            end
+            return nextHandle
+        end
+
         local function EnsureFilteredAuraDurationDisplay(self, config)
             local spellIDs = FilteredAuraSpellIDs(config.auraDurationSpellIDs or config.auraDurationSpellID)
             local spellID = spellIDs and spellIDs[1]
             local filter = config.auraDurationFilter or "HELPFUL"
             local direction = config.auraDurationDirection == "elapsed"
                 and "elapsed" or "remaining"
-            local existing = self.gui2FilteredAuraDurationDisplay
             if not spellID then
                 ReleaseFilteredAuraDurationDisplay(self)
                 return false
@@ -5729,8 +5814,18 @@ do
                 textOffsetX = textOffsetX + (textPoint == "LEFT" and 5
                     or (textPoint == "RIGHT" and -5 or 0))
             end
+            local shape = self.gui2BarCorners
+            local revision = shape and shape.active and shape.revision or 0
+            -- Revisions change on every rebind, even when returning to the
+            -- same slice. Compare only the fixed mask inputs across toggles.
+            local key = revision > 0 and table.concat({
+                shape.root, shape.radius, shape.bits, shape.inset, shape.wrap, shape.pixel,
+            }, ":") or nil
             local signature = table.concat({
                 table.concat(spellIDs, ","),
+                tostring(self.gui2ResourceDurationDecimalThreshold or 3),
+                tostring(self.gui2ResourceTextLevel), tostring(self.gui2ResourceTextStrata),
+                tostring(self.gui2ResourceFillStyleRevision),
                 tostring(config.auraDurationUnit or "player"),
                 tostring(config.auraDurationRequirePlayerSource == true),
                 tostring(filter),
@@ -5762,11 +5857,11 @@ do
                     borderA
                 ),
             }, ":")
-            if existing and self.gui2FilteredAuraDurationSignature == signature then
+            local existing = SelectDurationHandle(self, signature, key)
+            if existing then
                 ShowFilteredAuraHandle(self, existing)
             else
                 local unitAPI = YUI.API and YUI.API.Unit
-                ReleaseFilteredAuraDurationDisplay(self)
                 local handle = unitAPI
                     and unitAPI.CreateFilteredAuraDisplay
                     and unitAPI.CreateFilteredAuraDisplay(self.track, {
@@ -5835,6 +5930,13 @@ do
                                 EnsureResourceStatusBarFillStyle(self, statusBar, true)
                                 SetResourceStatusBarColor(statusBar, fillR, fillG, fillB, fillA)
                             end
+                            if revision > 0 then
+                                local visible = GetVisibleNativeStatusBar(statusBar)
+                                if not GUI2:BindResourceDurationCorners(self, visible) then
+                                    -- Keep the timer usable if a material cannot be masked.
+                                    GUI2:SetProjectedBarCorners(self, nil, shape.style)
+                                end
+                            end
                             local bindings = {
                                 durationBar = {
                                     target = statusBar,
@@ -5860,8 +5962,13 @@ do
                         end,
                     })
                 if not handle then
-                    self.gui2InverseAuraProjection = nil
+                    ReleaseFilteredAuraDurationDisplay(self)
                     return false
+                end
+                if key and not shape.active then
+                    local spare = self.gui2DurationCornerSpare
+                    if spare then RetireDurationHandle(spare.handle) end
+                    self.gui2DurationCornerSpare, key, revision = nil, nil, 0
                 end
                 self.gui2FilteredAuraDurationDisplay = handle
                 self.gui2FilteredAuraDurationSpellID = spellID
@@ -5869,12 +5976,27 @@ do
                 existing = handle
                 ApplyFilteredAuraIdentitySuppression(self, existing)
             end
+            self.gui2DurationCornerKey = key
+            self.gui2DurationCornerConfig, self.gui2DurationCornerRevision = config, revision
             if self.SetNativeFillShown then self:SetNativeFillShown(false) end
             if self.resourceValueText then self.resourceValueText:Hide() end
             if self.resourceDurationCountdown then
                 self.resourceDurationCountdown:Hide()
             end
             return true
+        end
+
+        -- A bound aura's children can become forbidden. Reconfigure via its
+        -- public proxy only on a shape change, never on timer ticks. A new
+        -- display config already performs this step after the layout flush.
+        local function RefreshResourceDurationCorners(self)
+            local config = self.gui2ResourceDisplayConfig
+            if config ~= self.gui2DurationCornerConfig then return end
+            local shape = self.gui2BarCorners
+            local revision = shape and shape.active and shape.revision or 0
+            if revision ~= self.gui2DurationCornerRevision then
+                EnsureFilteredAuraDurationDisplay(self, config)
+            end
         end
 
         local function FilteredAuraApplicationVariants(config, fallbackMax)
@@ -6812,6 +6934,15 @@ do
                     borders.left:SetVertexColor(r, g, b, a)
                     borders.right:SetVertexColor(r, g, b, a)
                 end
+                -- Colour picks may also change the alpha and the required
+                -- clipping. Keep the compiled group style immutable.
+                local state = self.gui2BarCorners
+                if state and state.active and GUI2.RefreshProjectedBarCorners then
+                    local preview = state.previewColor or {}
+                    state.previewColor = preview
+                    preview[1], preview[2], preview[3], preview[4] = r, g, b, a
+                    GUI2:RefreshProjectedBarCorners(self, true, preview)
+                end
                 for index = 1, self.gui2ResourceActiveCellCount or 0 do
                     local cell = self.resourceCells[index]
                     if cell then
@@ -6975,7 +7106,12 @@ do
                 self.gui2ResourceFillStyleRevision =
                     (self.gui2ResourceFillStyleRevision or 0) + 1
             end
-            return self:RefreshResourceFillStyle(changed)
+            local applied = self:RefreshResourceFillStyle(changed)
+            if (changed or applied) and GUI2.RefreshBarCorners and self.gui2CornerKind == "bar"
+                and not self.gui2ResourceLayoutPending then
+                GUI2:RefreshBarCorners(self)
+            end
+            return applied
         end
         frame.SetResourceFillTexture = function(self, texture)
             return self:SetResourceFillStyle({
@@ -7436,6 +7572,7 @@ do
             end
             return applied
         end
+        frame.RefreshResourceDurationCorners = RefreshResourceDurationCorners
         frame.SetResourcePreviewTimerMarkers = SetResourcePreviewTimerMarkers
 
         frame.SetResourceValues = function(
@@ -7745,7 +7882,7 @@ do
             return true
         end
         frame.RefreshTheme = function(self)
-            if baseRefreshTheme then baseRefreshTheme(self) end
+            if baseRefreshTheme and baseRefreshTheme(self, true) == false then return end
             self:RefreshResourceFillStyle(true)
             ApplyResourceBaseColor(self)
             LayoutResourceCells(self)
@@ -7765,6 +7902,9 @@ do
         frame:SetResourceTextAppearance(
             frame.gui2ResourceTextAppearance
         )
+        if not opts.deferBarCorners and GUI2.InitBarCorners then
+            GUI2:InitBarCorners(frame, opts)
+        end
         return frame
     end
 
@@ -8428,6 +8568,7 @@ do
             end
             local color = type(appearance.color) == "table"
                 and appearance.color or { 1, 1, 1, 1 }
+            text.gui2ColorKey = nil
             text:SetTextColor(
                 color.r or color[1] or 1,
                 color.g or color[2] or 1,
@@ -8806,6 +8947,7 @@ function App:CreateActionList(parent, opts)
     local rowHeight = opts.rowHeight or 30
     local height = opts.height or ((#items * rowHeight) + 18)
     local frame = GUI2:CreatePanel(parent, {
+        radius = opts.radius, corners = opts.corners,
         width = width,
         height = height,
         surface = "color.surface.panel",
@@ -8815,7 +8957,10 @@ function App:CreateActionList(parent, opts)
     frame.rows = {}
 
     for i, item in ipairs(items) do
+        local radius, corners = item.radius, item.corners
+        if radius == nil and corners == nil then radius, corners = opts.radius, opts.corners end
         local row = GUI2:CreatePanel(frame, {
+            radius = radius, corners = corners,
             width = width - 16,
             height = rowHeight - 4,
             surface = item.selected and "color.control.active" or "color.surface.raised",
@@ -8874,6 +9019,7 @@ function App:CreateBarItem(parent, opts)
 
     button.gui2Component = "BarItem"
     button.gui2Variant = variant
+    if variant ~= "bare" and GUI2.InitStaticCorners then GUI2:InitStaticCorners(button, opts, "control") end
     ConfigureMotion(button, opts)
     button.gui2TextColorKey = opts.textColorKey or "color.text.primary"
     button.gui2ValueColorKey = ToneColorKey(opts.tone, opts.valueColorKey or "color.text.secondary")
@@ -8955,9 +9101,11 @@ function App:CreateBarItem(parent, opts)
             GUI2:SetBorderColor(self, border)
         end
         if self.gui2OwnText and self.text then
+            self.text.gui2ColorKey = textColor
             self.text:SetTextColor(GUI2:GetColor(textColor))
         end
         if self.gui2OwnValue and self.value then
+            self.value.gui2ColorKey = valueColor
             self.value:SetTextColor(GUI2:GetColor(valueColor))
         end
         if self.iconSlot and self.iconSlot.SetState and self.gui2HoverIcon then
@@ -9081,6 +9229,13 @@ function App:CreateModSwitch(parent, item)
         imageShade:SetColorTexture(0, 0, 0, 0.12)
         container.imageShade = imageShade
         InheritMotion(imageShade, container)
+        if GUI2.AddCornerLayer then
+            GUI2:AddCornerLayer(container, image)
+            GUI2:AddCornerLayer(container, imageShade)
+        end
+    end
+    if GUI2.InitStaticCorners then
+        GUI2:InitStaticCorners(container, item, "panel")
     end
 
     local title = GUI2:CreateText(container, item.label or item.name or "", "font.size.md", "color.text.heading")
@@ -9301,6 +9456,7 @@ function App:CreateModSwitch(parent, item)
 
     container.RefreshTheme = function(frame)
         frame:RefreshState()
+        if frame.gui2RefreshStaticCorners then frame:gui2RefreshStaticCorners() end
     end
 
     container:SetScript("OnClick", function(frame, button)
@@ -9793,6 +9949,7 @@ function App:CreateIconPicker(parent, opts)
     local width = opts.width or 820
     local height = opts.height or 560
     local picker = GUI2:CreatePanel(parent, {
+        radius = opts.radius, corners = opts.corners,
         width = width,
         height = height,
         surface = "color.surface.popup",
@@ -9885,6 +10042,7 @@ function App:CreateIconPicker(parent, opts)
         local row = math_floor((slotIndex - 1) / picker.columns)
         local col = (slotIndex - 1) % picker.columns
         local slot = GUI2:CreateIconSlot(picker.resultsPanel, {
+            shape = "theme",
             size = slotSize,
             icon = DEFAULT_ICON_PICKER_ICON,
             fallbackIcon = DEFAULT_ICON_PICKER_ICON,
@@ -9922,6 +10080,7 @@ function App:CreateIconPicker(parent, opts)
     picker.groupLabel:SetSize(540, 20)
 
     picker.preview = GUI2:CreateIconSlot(picker, {
+        shape = "theme",
         size = 126,
         icon = picker.currentValue,
         fallbackIcon = DEFAULT_ICON_PICKER_ICON,
@@ -10401,6 +10560,7 @@ function App:CreatePopIconMenu(parent, opts)
     local height = opts.height or minHeight
     if height < minHeight then height = minHeight end
     local frame = GUI2:CreatePanel(parent, {
+        radius = opts.radius, corners = opts.corners,
         width = width,
         height = height,
         surface = "color.surface.popup",
@@ -10415,6 +10575,8 @@ function App:CreatePopIconMenu(parent, opts)
     frame.title = title
 
     local grid = GUI2:CreateIconGrid(frame, {
+        iconShape = opts.iconShape or "theme",
+        radius = opts.radius, corners = opts.corners,
         columns = columns,
         itemSize = itemSize,
         spacing = 8,

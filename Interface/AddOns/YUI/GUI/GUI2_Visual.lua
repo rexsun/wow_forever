@@ -2374,11 +2374,15 @@ function GUI2:ApplyTextStyle(target, snapshot, state)
     local green = ColorComponent(color, "g", 2, DEFAULT_COLOR[2])
     local blue = ColorComponent(color, "b", 3, DEFAULT_COLOR[3])
     local alpha = ColorComponent(color, "a", 4, DEFAULT_COLOR[4])
-    if target.SetTextColor and not (state.color
+    -- 显式样式接管颜色后，主题刷新不应绕过颜色缓存改写文字。
+    if target.SetTextColor and (target.gui2ColorKey or not (state.color
         and state.color[1] == red
         and state.color[2] == green
         and state.color[3] == blue
-        and state.color[4] == alpha) then
+        and state.color[4] == alpha)) then
+        if target.gui2ColorKey then
+            target.gui2ColorKey, target.gui2ColorFallback = nil, nil
+        end
         target:SetTextColor(red, green, blue, alpha)
         state.color = state.color or {}
         state.color[1], state.color[2] = red, green

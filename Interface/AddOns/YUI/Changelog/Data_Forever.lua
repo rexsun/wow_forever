@@ -1,6 +1,52 @@
 -- Generated from Docs/Products/YUI/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("suite", {
+-- YUI-Notes-Record: v379|forever|85cd831ba1d95be1d929468e5de8a98192979d6c3761dcc09c482509f8b64075
+    {
+        version = "v379",
+        date = "2026-12-17",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "新增：副本监控 补充深穴德利纳尔·歌木、拉弗斯与达莉莎的机制提醒。",
+                "优化：首领时间轴 改善图标排列，减少重叠和跳动。",
+                "优化：背包 减少脱离战斗时不必要的布局刷新。",
+                "修改：社交增强 公会和组队邀请过滤仅对 1～10 级角色生效。",
+                "修复：主题外观 刷新进度条样式时可能报错。",
+            },
+            enUS = {
+                "Added: Raid Monitors Alerts for Delinar Songwood and Ravus and Darlissa in The Barrow Deeps.",
+                "Improved: Boss Timeline Reduced icon overlap and sudden movement.",
+                "Improved: Bags Reduced unnecessary layout refreshes when leaving combat.",
+                "Changed: Social Enhancement Guild and group invite filtering now applies only to characters at levels 1–10.",
+                "Fixed: Theme Refreshing progress bar styles could cause errors.",
+            },
+        },
+    },
+-- YUI-Notes-Record: v378|forever|2c64a3c0461e8754c495326a36e91a95256715103b80521e0a987b6c65cc8de7
+    {
+        version = "v378",
+        date = "2026-12-17",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "新增：副本监控 测试版提供团本机制提醒、语音和首领时间轴，默认关闭，需在监控台开启。",
+                "新增：信标集合石 可用快捷键打开窗口，在悬浮窗查看招募进度。",
+                "新增：聊天增强 可过滤主城广告和求增益消息，并可搜索近期广告。",
+                "新增：社交增强 可分别过滤公会和组队邀请，1～10 级可静音被拦截的陌生人邀请。",
+                "新增：动作条 可用快捷键隐藏选中的动作条，再按恢复原有显示规则。",
+                "优化：爆本统计 用挑战券显示剩余次数，按离本时间估算恢复时间，可自动向小队播报。",
+            },
+            enUS = {
+                "Added: Raid Monitors Enable beta boss alerts, voice cues and timelines in Halo.",
+                "Added: Beacon Open with a hotkey and track recruitment in a floating window.",
+                "Added: Chat Filter city ads and buff requests, and search recent ads.",
+                "Added: Social Enhancement Filter guild and group invites separately. Mute blocked invites from strangers at levels 1–10.",
+                "Added: Action Bars Hide selected bars with a hotkey. Press again to restore their visibility rules.",
+                "Improved: Dungeon Lockout View entries as tickets, estimate recovery from exit times and notify your party automatically.",
+            },
+        },
+    },
 -- YUI-Notes-Record: v377|forever|31fa77037222cd881da0264e4304dd342adb5dd4944fef16544de9c28bfca894
     {
         version = "v377",
@@ -196,62 +242,6 @@ CL:Register("suite", {
             },
             enUS = {
                 "Fixed an issue where the Trinkets and Equipment bar still took up horizontal space when empty.",
-            },
-        },
-    },
--- YUI-Notes-Record: v370.1|forever|0af6d82c890b56c8091211f1062cb67347d0b442e0f9e60d2dd68509832fa2b0
-    {
-        version = "v370.1",
-        date = "2026-11-29",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "修复启用 YUI 任务追踪后，原生任务列表仍可能重叠显示的问题。",
-            },
-            enUS = {
-                "Fixed an issue where Blizzard’s quest tracker could overlap the YUI quest tracker.",
-            },
-        },
-    },
--- YUI-Notes-Record: v370|forever|1c228b58dd103fd4474a81b77fcb54b2a2269e672fc9d312db35e3d030cb8bcd
-    {
-        version = "v370",
-        date = "2026-11-29",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "新增任务追踪。",
-                "Flare 新增消耗品条和饰品与装备管理条。",
-                "新增商人自动补货。",
-                "背包角标支持自定义和预览。",
-                "自定义分类可组合多个条件，并预览匹配的物品。",
-                "「最近物品」分类可以关闭。",
-                "整理背包后，可以自动把最近物品放回对应分类。",
-                "整合布局中，灰色物品另起一行。",
-                "可阅读的灰色物品恢复右键阅读。",
-                "背包设置可在 YUI 的统一入口导入和导出。",
-                "Flare 键位设置移到设置顶栏。",
-                "经验条可标出交任务升级后的预计进度。",
-                "快速安装前会自动下马。",
-                "登录时提示插件冲突并提供处理选项。",
-                "邮箱收发记录可收藏联系人、复制角色名。",
-            },
-            enUS = {
-                "Added a quest tracker.",
-                "Flare adds Consumables and Trinkets & Gear bars.",
-                "Added automatic restocking at merchants.",
-                "Bag badges can be customized and previewed.",
-                "Custom category rules can combine multiple conditions and preview matching items.",
-                "The Recent Items category can be turned off.",
-                "Sorting bags can automatically file recent items into their categories.",
-                "Junk items get their own row in the combined bag layout.",
-                "Readable junk items can be opened with a right-click again.",
-                "Bag settings can be imported and exported through YUI’s shared settings interface.",
-                "Moved Flare’s keybinding controls to the top of Settings.",
-                "The XP bar shows projected progress past the level-up point when turning in quests.",
-                "Quick Setup now dismounts you before applying settings.",
-                "Login checks flag addon conflicts and offer ways to resolve them.",
-                "You can favorite contacts and copy character names from mail history.",
             },
         },
     },

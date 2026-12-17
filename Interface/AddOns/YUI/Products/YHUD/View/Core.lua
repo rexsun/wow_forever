@@ -237,7 +237,9 @@ local function GetDurationLayout(profile, groupId, layoutType)
         and YHUD:GetDurationGroupLayout(profile, groupId, layoutType) or {}
     local style = YHUD.GetDurationGroupStyle
         and YHUD:GetDurationGroupStyle(profile, groupId) or {}
-    local barBorder = style.iconBorder or "thin"
+    -- Older groups used the stored icon border for the base bar and the
+    -- resolved skin for per-monitor overrides. Keep both until explicitly set.
+    local legacyBarBorder = style.iconBorder or "thin"
     if layoutType ~= "rings" and GUI2.IconSkins then GUI2.IconSkins:ApplyRecipe(style, "Halo") end
     local columnSpacing = type(layout.columnSpacing) == "number"
         and layout.columnSpacing or DEFAULT_SPACING
@@ -256,7 +258,8 @@ local function GetDurationLayout(profile, groupId, layoutType)
     local result = {
         layoutType = layoutType,
         skinId = layoutType ~= "rings" and style.skinId or nil,
-        barBorder = barBorder,
+        barBorder = layoutType == "bars" and style.barBorder or nil,
+        barCorners = layoutType == "bars" and style.barCorners or nil,
         skinGroupId = groupId,
         skinGroupLabel = group and GroupName(group) or groupId,
         view = LAYOUT_VIEWS[layoutType],
@@ -393,7 +396,7 @@ local function GetDurationLayout(profile, groupId, layoutType)
             fillTexture = result.fillTexture,
             fillColor = result.fillColor,
             trackColor = result.trackColor,
-            border = result.barBorder or result.border,
+            border = result.barBorder or legacyBarBorder,
             borderColor = result.borderColor,
             showIcon = result.showIcon,
             nameText = {
@@ -527,6 +530,7 @@ local function GetResourceLayout(profile, groupId)
         layoutType = "resource",
         view = "resource",
         smoothProgress = style.smoothProgress == true,
+        barCorners = style.barCorners,
         barShadowMode = style.barShadowMode or "none",
         barShadowThickness = style.barShadowThickness or 4,
         barShadowColor = style.barShadowColor,
@@ -762,6 +766,7 @@ local RUNTIME_LAYOUT_FIELDS = {
     "fillDirection",
     "shape",
     "border",
+    "barBorder",
     "iconZoom",
     "iconShadow",
     "fillTexture",
@@ -854,7 +859,7 @@ local function ApplyRuntimeLayout(runtime, layout, replace)
         local field = RUNTIME_LAYOUT_FIELDS[index]
         local value = layout[field]
         -- 皮肤身份随完整组配置同步；旧方案没有 ID 时也必须清掉前一方案的接管状态。
-        if replace or value ~= nil or field == "skinId" or field == "skinGroupId"
+        if replace or value ~= nil or field == "barBorder" or field == "skinId" or field == "skinGroupId"
             or field == "skinGroupLabel" then
             if runtime[field] ~= value then changed = true end
             runtime[field] = value
@@ -879,6 +884,18 @@ local function ApplyRuntimeLayout(runtime, layout, replace)
     elseif replace and runtime.iconStyle ~= nil then
         changed = true
         runtime.iconStyle = nil
+    end
+    -- Group styles are normalized into fresh tables. Compare the values and
+    -- clear a previous group's corners even on a non-replacing live refresh.
+    local corners, current = layout.barCorners, runtime.barCorners
+    if type(corners) == "table" then
+        if type(current) ~= "table" or current.radius ~= corners.radius or current.bits ~= corners.bits then
+            runtime.barCorners = { radius = corners.radius, bits = corners.bits }
+            changed = true
+        end
+    elseif current ~= corners then
+        runtime.barCorners = corners
+        changed = true
     end
     if layout.statusBarStyle then
         if not SameStatusBarStyle(

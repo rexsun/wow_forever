@@ -344,6 +344,18 @@ function ProfileModel:SetPlayerCastSettings(draft, patch)
     return YHUD:CopyValue(draft.root.playerCast)
 end
 
+function ProfileModel:SetRaidMonitorSettings(draft, settings)
+    local open, code = EnsureOpenDraft(draft)
+    if not open then return nil, code end
+    if type(settings) ~= "table" then return nil, "invalid-settings" end
+    local current = draft.root.raidMonitor or YHUD:NormalizeRaidMonitorSettings()
+    local candidate = YHUD:NormalizeRaidMonitorSettings(settings)
+    if ValuesEqual(current, candidate) then return true, nil, false end
+    draft.root.raidMonitor = candidate
+    MarkChanged(draft)
+    return true, nil, true
+end
+
 function ProfileModel:SetSkyridingSettings(draft, patch)
     local open, code = EnsureOpenDraft(draft)
     if not open then return nil, code end
@@ -484,6 +496,7 @@ function ProfileModel:NormalizeMonitorAppearanceForLayout(value, layout)
             rechargeColor = layout == "bars" and appearance.rechargeColor or nil,
             stackThresholds = layout == "bars" and appearance.stackThresholds or nil,
             barProgress = layout == "bars" and appearance.barProgress or nil,
+            barCorners = layout == "bars" and appearance.barCorners or nil,
         })
     end
     return nil
@@ -1266,6 +1279,8 @@ function ProfileModel:SetGroupDurationStyle(draft, groupId, patch)
     local allowed = {
         smoothProgress = true,
         skinId = true,
+        barBorder = group.layout == "bars",
+        barCorners = group.layout == "bars",
         barShadowMode = true,
         barShadowThickness = true,
         barShadowColor = true,
@@ -1332,6 +1347,9 @@ function ProfileModel:SetGroupDurationStyle(draft, groupId, patch)
     PrepareLegacySkinPatch(nextStyle, patch)
     for key, value in pairs(patch) do
         if not allowed[key] then return nil, "invalid-style-field" end
+        if key == "barCorners" and value ~= false and not YHUD:IsBarCorners(value) then
+            return nil, "invalid-style"
+        end
         nextStyle[key] = YHUD:CopyValue(value)
     end
     nextStyle = YHUD:NormalizeDurationGroupStyle(nextStyle)
@@ -1391,6 +1409,7 @@ function ProfileModel:SetGroupResourceStyle(draft, groupId, patch)
     local allowed = {
         smoothProgress = true,
         border = true,
+        barCorners = true,
         barShadowMode = true,
         barShadowThickness = true,
         barShadowColor = true,
@@ -1408,6 +1427,9 @@ function ProfileModel:SetGroupResourceStyle(draft, groupId, patch)
     local nextStyle = YHUD:GetResourceGroupStyle(profile, groupId)
     for key, value in pairs(patch) do
         if not allowed[key] then return nil, "invalid-style-field" end
+        if key == "barCorners" and value ~= false and not YHUD:IsBarCorners(value) then
+            return nil, "invalid-style"
+        end
         nextStyle[key] = YHUD:CopyValue(value)
     end
     nextStyle = YHUD:NormalizeResourceGroupStyle(nextStyle)
@@ -1546,31 +1568,37 @@ function ProfileModel:SetResourceAppearanceOverride(
     local setting
     setting, code = GetKnownResourceSetting(draft.profile, resourceId, groupId)
     if not setting then return nil, code end
+    local override = setting.appearanceOverride or {}
     if enabled ~= true then
-        setting.appearanceOverride = nil
+        -- 外观开关仅控制原有四项，圆角通过 barCorners = false 单独恢复跟随。
+        setting.appearanceOverride = override.barCorners and { barCorners = override.barCorners } or nil
     else
-        local global = YHUD:GetResourceGroupStyle(
-            draft.profile,
-            groupId
-        )
-        local override = setting.appearanceOverride or {
-            border = global.border,
-            borderColor = YHUD:CopyValue(global.borderColor),
-            fillTexture = global.fillTexture,
-            backgroundColor = YHUD:CopyValue(global.backgroundColor),
+        local fields = {
+            border = true,
+            borderColor = true,
+            fillTexture = true,
+            backgroundColor = true,
         }
+        local hadAppearance = override.border ~= nil
+        local enableAppearance = type(patch) ~= "table" or patch.barCorners == nil
         if type(patch) == "table" then
-            local allowed = {
-                border = true,
-                borderColor = true,
-                fillTexture = true,
-                backgroundColor = true,
-            }
             for key, value in pairs(patch) do
-                if not allowed[key] then
+                if key == "barCorners" then
+                    if value ~= false and not YHUD:IsBarCorners(value) then
+                        return nil, "invalid-appearance-override"
+                    end
+                elseif fields[key] then
+                    enableAppearance = true
+                else
                     return nil, "invalid-appearance-override-field"
                 end
                 override[key] = YHUD:CopyValue(value)
+            end
+        end
+        if enableAppearance and not hadAppearance then
+            local global = YHUD:GetResourceGroupStyle(draft.profile, groupId)
+            for key in pairs(fields) do
+                if override[key] == nil then override[key] = global[key] end
             end
         end
         setting.appearanceOverride = override
@@ -2630,6 +2658,19 @@ function ProfileModel:SetMonitorAppearanceOverride(
     end
     local current = type(monitor.appearanceOverride) == "table"
         and YHUD:CopyValue(monitor.appearanceOverride) or {}
+    local corners = patch.barCorners
+    if corners ~= nil then
+        if group.layout ~= "bars" then return nil, "invalid-monitor-appearance" end
+        if corners == false then
+            current.barCorners = nil
+        elseif corners == "square" then
+            current.barCorners = "square"
+        elseif YHUD:IsBarCorners(corners, true) then
+            current.barCorners = corners.radius > 0 and corners.bits > 0 and corners or nil
+        else
+            return nil, "invalid-monitor-appearance"
+        end
+    end
     if group.layout == "icons" then
         local mode = patch.cooldownSwipeMode
         if mode == "inherit" then
@@ -2654,8 +2695,7 @@ function ProfileModel:SetMonitorAppearanceOverride(
             current.barProgress = patch.barProgress
         end
     end
-    monitor.appearanceOverride =
-        YHUD:NormalizeMonitorAppearanceOverride(current)
+    monitor.appearanceOverride = YHUD:NormalizeMonitorAppearanceOverride(current, group.layout)
     MarkDirty(draft, monitor.groupId, true)
     return YHUD:CopyValue(monitor.appearanceOverride)
 end
@@ -3969,6 +4009,7 @@ end
 
 local function ValidateDurationGroupStyle(style)
     if not ValidateIconGroupStyle(style) then return false end
+    if style.barBorder ~= nil and not YHUD:IsBarBorder(style.barBorder) then return false end
     if not ValidateBarShadow(style) then return false end
     if type(style.nameText) ~= "boolean" then return false end
     if type(style.nameTextFormat) ~= "string"
@@ -4145,6 +4186,13 @@ end
 
 local function ValidateResourceAppearanceOverride(override)
     if type(override) ~= "table" then return override == nil end
+    if override.barCorners ~= nil then
+        if not YHUD:IsBarCorners(override.barCorners) then return false end
+        if override.border == nil then
+            return override.borderColor == nil and override.fillTexture == nil
+                and override.backgroundColor == nil
+        end
+    end
     return type(override.border) == "number"
         and override.border % 1 == 0
         and override.border >= 0
@@ -4442,10 +4490,13 @@ function ProfileModel:Validate(profile)
             ) then
             return nil, "invalid-group-layout"
         end
-        if group.layout == "icons"
-            and not ValidateIconGroupStyle(
-                profile.style.groups[groupId]
-            ) then
+        local groupStyle = profile.style.groups[groupId]
+        if type(groupStyle) == "table" and groupStyle.barCorners ~= nil
+            and ((group.layout ~= "bars" and group.layout ~= "resource")
+                or not YHUD:IsBarCorners(groupStyle.barCorners)) then
+            return nil, "invalid-group-style"
+        end
+        if group.layout == "icons" and not ValidateIconGroupStyle(groupStyle) then
             return nil, "invalid-group-style"
         end
         if (group.layout == "bars" or group.layout == "rings")
@@ -4456,9 +4507,7 @@ function ProfileModel:Validate(profile)
             return nil, "invalid-group-layout"
         end
         if (group.layout == "bars" or group.layout == "rings")
-            and not ValidateDurationGroupStyle(
-                profile.style.groups[groupId]
-            ) then
+            and not ValidateDurationGroupStyle(groupStyle) then
             return nil, "invalid-group-style"
         end
         if group.layout == "resource"
@@ -4467,10 +4516,7 @@ function ProfileModel:Validate(profile)
             ) then
             return nil, "invalid-group-layout"
         end
-        if group.layout == "resource"
-            and not ValidateResourceGroupStyle(
-                profile.style.groups[groupId]
-            ) then
+        if group.layout == "resource" and not ValidateResourceGroupStyle(groupStyle) then
             return nil, "invalid-group-style"
         end
         if group.fixedEnabled and group.enabled ~= true then
@@ -4610,12 +4656,9 @@ function ProfileModel:Validate(profile)
                             and ValidateUnitColor(value)
                         or group.layout == "bars" and key == "rechargeColor"
                             and ValidateUnitColor(value)
-                        or group.layout == "bars" and key == "stackThresholds"
-                            and type(value) == "table"
-                            and ValuesEqual(value, normalized.stackThresholds)
-                        or group.layout == "bars" and key == "barProgress"
-                            and type(value) == "table"
-                            and ValuesEqual(value, normalized.barProgress)
+                        or group.layout == "bars"
+                            and (key == "stackThresholds" or key == "barProgress" or key == "barCorners")
+                            and ValuesEqual(value, normalized[key])
                     if not valid or normalized[key] == nil then
                         return nil, "invalid-monitor-appearance"
                     end

@@ -7,6 +7,7 @@ local product = YUI.GetAddonProductId and YUI:GetAddonProductId(addonName, "suit
 local root = "Interface\\AddOns\\" .. addonName
 if product ~= "suite" then root = root .. "\\CoreEmbed" end
 Assets:RegisterBundleRoot("sfx-default", root .. "\\Media\\Bundles\\sfx-default")
+Assets:RegisterBundleRoot("sfx-coins", root .. "\\Media\\Bundles\\sfx-coins")
 S:RegisterSystemSounds("yui.sfx.default", {
     ["sfx-gunshot-dry"] = { label = "Gunshot - Dry", labelKey = "sound.effect.gunshot-dry", file = Assets:Bundle("sfx-default", "gunshot-dry.ogg") },
     ["sfx-gunshot-deep"] = { label = "Gunshot - Deep", labelKey = "sound.effect.gunshot-deep", file = Assets:Bundle("sfx-default", "gunshot-deep.ogg") },
@@ -28,4 +29,6 @@ S:RegisterSystemSounds("yui.sfx.default", {
     ["sfx-fire-burst"] = { label = "Fire - Burst", labelKey = "sound.effect.fire-burst", file = Assets:Bundle("sfx-default", "fire-burst.ogg") },
     ["sfx-guitar-short"] = { label = "Acoustic Guitar - Short", labelKey = "sound.effect.guitar-short", file = Assets:Bundle("sfx-default", "guitar-short.ogg") },
     ["sfx-glass-short"] = { label = "Glass - Short", labelKey = "sound.effect.glass-short", file = Assets:Bundle("sfx-default", "glass-short.ogg") },
+    ["sfx-coin-lucky"] = { label = "Coins - Lucky", labelKey = "sound.effect.coin-lucky", file = Assets:Bundle("sfx-coins", "ResultLucky.ogg") },
+    ["sfx-coin-jackpot"] = { label = "Coins - Jackpot", labelKey = "sound.effect.coin-jackpot", file = Assets:Bundle("sfx-coins", "ResultJackpot.ogg") },
 })

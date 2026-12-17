@@ -23,6 +23,9 @@ YChat.Defaults = {
     itemLinks = { enabled = false, cropIcons = true },
     messageFilter = {
         enabled = true,
+        smartAds = true,
+        filterBuffRequests = true,
+        mergeRepeats = true,
         prefixes = { "[GearInsight 无限版]", "白云飞整合插件任务指南", "[GearInsight插件]" },
     },
     channelInput = {
@@ -33,6 +36,7 @@ YChat.Defaults = {
         showNumber = true,
         tabCycle = false,
     },
+    altClickInvite = true,
     autoInvite = {
         enabled = false,
         matchMode = "exact",

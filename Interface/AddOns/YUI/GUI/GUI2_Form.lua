@@ -193,6 +193,7 @@ do
         frame.binding = opts
         frame.summary = GUI2.Form:CreateButton(frame, {
             width = 144, height = 26, tone = "default",
+            radius = opts.radius, corners = opts.corners,
             fontSizeKey = "font.size.md", contentAlign = "left",
             textLeftPadding = 8, textRightPadding = 32, justifyH = "LEFT",
             onClick = function() frame:TogglePopover() end,
@@ -915,7 +916,7 @@ end
 
 local function LayoutButtonHairlineRelief(frame)
     local edges = frame and frame.gui2HairlineEdges
-    if not edges then return end
+    if not edges or frame.gui2CurvedRelief then return end
     local pixel = GUI2.GetPixelSize and GUI2:GetPixelSize(frame, 1, 1) or 1
 
     edges.top:ClearAllPoints()
@@ -955,6 +956,13 @@ local function PaintButtonHairlineRelief(frame, state)
         highlightAlpha, shadowAlpha = 0.08, 0.15
     end
 
+    if frame.gui2CurvedRelief then
+        edges.top:SetVertexColor(GUI2:GetColor(highlightKey))
+        edges.bottom:SetVertexColor(GUI2:GetColor(shadowKey))
+        edges.top:SetAlpha(highlightAlpha)
+        edges.bottom:SetAlpha(shadowAlpha)
+        return
+    end
     GUI2:SetTexturePaintKey(edges.top, highlightKey)
     GUI2:SetTexturePaintKey(edges.left, highlightKey)
     GUI2:SetTexturePaintKey(edges.bottom, shadowKey)
@@ -963,6 +971,36 @@ local function PaintButtonHairlineRelief(frame, state)
     edges.left:SetAlpha(highlightAlpha)
     edges.bottom:SetAlpha(shadowAlpha)
     edges.right:SetAlpha(shadowAlpha)
+end
+
+local function RefreshButtonHairlineRelief(frame)
+    local edges, corners = frame.gui2HairlineEdges, frame.gui2StaticCorners
+    if not edges then return end
+    local enabled = frame.gui2Relief == "hairline"
+    local curved = enabled and corners and corners.active and corners.pixelRadius
+        and GUI2:ApplyControlSlice(edges.top, "light", corners.pixelRadius, corners.pixel)
+        and GUI2:ApplyControlSlice(edges.bottom, "shade", corners.pixelRadius, corners.pixel)
+    -- Reuse two of the four original strips. Each texture contains a
+    -- complete curved half of the inner bevel, including the diagonal fade.
+    frame.gui2CurvedRelief = curved or nil
+    for i=1,2 do
+        local edge = i == 1 and edges.top or edges.bottom
+        if edge.ClearTextureSlice and not curved then
+            edge:ClearTextureSlice()
+            edge:SetScale(1)
+            edge:SetVertexColor(1, 1, 1, 1)
+        end
+        if curved then
+            edge.gui2PaintKey = nil
+            edge:ClearAllPoints()
+            edge:SetAllPoints(corners.bounds)
+        end
+        edge:SetShown(enabled)
+    end
+    edges.left:SetShown(enabled and not curved)
+    edges.right:SetShown(enabled and not curved)
+    LayoutButtonHairlineRelief(frame)
+    PaintButtonHairlineRelief(frame, frame.gui2State or "normal")
 end
 
 local function EnsureButtonHairlineRelief(frame)
@@ -980,13 +1018,17 @@ local function EnsureButtonHairlineRelief(frame)
         left = CreateEdge(),
         right = CreateEdge(),
     }
+    if GUI2.AddCornerLayer then
+        for _, edge in pairs(frame.gui2HairlineEdges) do GUI2:AddCornerLayer(frame, edge) end
+    end
     frame.UpdateGUI2PixelLayout = LayoutButtonHairlineRelief
+    frame.gui2RefreshRelief = RefreshButtonHairlineRelief
     LayoutButtonHairlineRelief(frame)
 end
 
 local function ApplyControlState(frame, state)
     if not frame then return end
-    state = state or frame.gui2State or "normal"
+    state = frame.gui2Disabled and "disabled" or state or frame.gui2State or "normal"
     frame.gui2State = state
 
     local surface, border, text = StateTokens(frame, state)
@@ -997,6 +1039,7 @@ local function ApplyControlState(frame, state)
     GUI2:SetBorderColor(frame, border)
     if frame.text then
         if frame.gui2CustomTextColor and state == "normal" then
+            frame.text.gui2ColorKey = nil
             frame.text:SetTextColor(unpack(frame.gui2CustomTextColor))
         elseif type(text) == "table" then
             frame.text.gui2ColorKey = nil
@@ -1133,8 +1176,10 @@ function GUI2.Form:CreateButton(parent, opts)
     button.gui2SelectedBorderToken = opts.selectedBorder
     button.gui2SelectedTextColorKey = opts.selectedTextColorKey
     button.gui2Relief = opts.relief
+    button.gui2PixelOutline = opts.pixelOutline ~= false
+    button.gui2Borderless = opts.border == false
     GUI2:ApplyBackdrop(button, "color.control.bg")
-    GUI2:CreateBorder(button, "color.border.default")
+    if not button.gui2Borderless then GUI2:CreateBorder(button, "color.border.default") end
     if opts.relief == "hairline" then
         EnsureButtonHairlineRelief(button)
     end
@@ -1211,21 +1256,24 @@ function GUI2.Form:CreateButton(parent, opts)
     end
     function button:SetTextColor(r, g, b, a)
         self.gui2CustomTextColor = { r, g, b, a == nil and 1 or a }
-        if self.text then self.text:SetTextColor(r, g, b, a == nil and 1 or a) end
+        if self.text then
+            self.text.gui2ColorKey = nil
+            self.text:SetTextColor(r, g, b, a == nil and 1 or a)
+        end
     end
     function button:RefreshTheme()
-        ApplyControlState(self, self.gui2Disabled and "disabled" or GetButtonRestingState(self))
+        ApplyControlState(self, self.gui2State or GetButtonRestingState(self))
+        if self.gui2RefreshStaticCorners then self:gui2RefreshStaticCorners() end
     end
     function button:SetRelief(relief)
+        if self.gui2Relief == relief then return end
         self.gui2Relief = relief
         if relief == "hairline" then
             EnsureButtonHairlineRelief(self)
-            for _, edge in pairs(self.gui2HairlineEdges) do edge:Show() end
-            LayoutButtonHairlineRelief(self)
-            PaintButtonHairlineRelief(self, self.gui2State or "normal")
-        elseif self.gui2HairlineEdges then
-            for _, edge in pairs(self.gui2HairlineEdges) do edge:Hide() end
         end
+        local prior = self.gui2CurvedRelief
+        if self.gui2RefreshStaticCorners then self:gui2RefreshStaticCorners() end
+        if prior == self.gui2CurvedRelief then RefreshButtonHairlineRelief(self) end
     end
 
     WireButtonStates(button)
@@ -1233,6 +1281,7 @@ function GUI2.Form:CreateButton(parent, opts)
     AddTooltip(button, opts)
     button:SetState(opts.state or "normal")
     button:SetDisabled(opts.disabled or opts.state == "disabled")
+    if GUI2.InitStaticCorners then GUI2:InitStaticCorners(button, opts, "control") end
     GUI2:RegisterThemeObject(button)
     return button
 end
@@ -1247,8 +1296,14 @@ function GUI2.Form:SetButtonRelief(button, relief)
 end
 
 -- Opt-in primary action styling for wizard and transfer footers.
+local primaryRoundedBorders = {
+    ["color.border.default"] = "color.border.accent",
+    ["color.border.strong"] = "color.accent.fill",
+}
+
 function GUI2.Form:StyleDialogPrimary(button)
     button:SetHeight(34)
+    button.gui2RoundedBorderTokens = primaryRoundedBorders
     button.gui2SurfaceToken = 'color.accent.fill'
     button.gui2HoverSurfaceToken = 'color.accent.primary'
     button.gui2PressedSurfaceToken = 'color.accent.strong'
@@ -1331,6 +1386,9 @@ function GUI2.Form:CreateIconButton(parent, opts)
     local button = self:CreateButton(parent, {
         width = size,
         height = size,
+        radius = opts.radius,
+        corners = opts.corners,
+        pixelOutline = opts.pixelOutline,
         text = "",
         tone = opts.tone or "default",
         state = opts.state,
@@ -1368,12 +1426,16 @@ function GUI2.Form:CreateCheckbox(parent, opts)
     frame.gui2Disabled = opts.disabled and true or false
     ConfigureMotion(frame, opts)
 
-    local box = GUI2:CreatePanel(frame, { width = 18, height = 18, surface = "color.control.bg", border = "color.border.default" })
+    local box = GUI2:CreatePanel(frame, { width = 18, height = 18, radiusKey = "layout.radius.control",
+        radius = opts.radius, corners = opts.corners, surface = "color.control.bg", border = "color.border.default" })
     box:SetPoint("LEFT", 0, 0)
     frame.box = box
     InheritMotion(box, frame)
     frame.boxMotion = CreateMotionOverlay(box, "color.accent.primary")
     InheritMotion(frame.boxMotion, frame)
+    -- The animated tint is on a different frame. Give it a mask only
+    -- when the animation first plays, and reuse it on later clicks.
+    frame.boxMotion.Center = frame.boxMotion.texture
 
     frame.fill = box
     frame.mark = box
@@ -1412,7 +1474,12 @@ function GUI2.Form:CreateCheckbox(parent, opts)
         GUI2:SetBorderColor(self.box, showSelection and "color.border.accent" or (self.gui2Disabled and "color.border.subtle" or "color.border.default"))
         self.disabledCheck:SetShown(self.gui2Disabled and self.gui2Checked)
         self.disabledCheck:SetVertexColor(GUI2:GetColor("color.text.primary"))
-        if animate and previous ~= nil and previous ~= self.gui2Checked and not self.gui2Disabled then
+        local play = animate and previous ~= nil and previous ~= self.gui2Checked and not self.gui2Disabled
+        if GUI2.PlayControlMotion and GUI2.ApplyStaticCorners and (play or self.boxMotion.gui2StaticCorners) then
+            local shape = self.box.gui2StaticCorners
+            GUI2:ApplyStaticCorners(self.boxMotion, shape and shape.active and shape.radius or 0, shape and shape.bits)
+        end
+        if play then
             PlayMotionOverlay(self.boxMotion, self, "checkbox-check")
         end
         self.gui2ValueInitialized = true
@@ -1526,6 +1593,42 @@ function GUI2.Form:CreateStepper(parent, opts)
     return group
 end
 
+-- Measure both states on the actual, unconstrained font string. The thumb
+-- must not change size when the two labels have different advance widths.
+local function SwitchLabelWidth(label, onText, offText)
+    local measure = label.GetUnboundedStringWidth or label.GetStringWidth
+    if not measure then return 0 end
+    label:SetText(onText)
+    local onWidth = measure(label) or 0
+    label:SetText(offText)
+    return math.ceil(math_max(onWidth, measure(label) or 0))
+end
+
+local function SwitchThumbSize(width, height, rounded, textWidth)
+    if rounded then
+        -- Four units at the thumb end, three at the text end and two between.
+        local side = math_max(8, math_min(18, height - 8, width - 9 - math_max(19, textWidth)))
+        return side, side, 4
+    end
+    return math_max(8, math_min(20, width - 8 - textWidth)), height - 6, 3
+end
+
+local function RefreshSwitchSize(frame)
+    if not frame.gui2ValueInitialized then return end
+    local width, height = frame:GetWidth(), frame:GetHeight()
+    if width == frame.width and height == frame.height then return end
+    if width <= 0 or height <= 0 then return end
+    frame.width, frame.height = width, height
+    frame:SetValue(frame.gui2Value, { silent = true, force = true })
+end
+
+local function RefreshSwitchCorners(frame)
+    local active = frame:gui2RefreshStaticCorners(true)
+    frame.thumb:SetCornerRadius(frame.gui2CornerRadius, frame.gui2CornerBits)
+    frame:SetValue(frame.gui2Value, { silent = true, force = true })
+    return active
+end
+
 function GUI2.Form:CreateSwitch(parent, opts)
     opts = opts or {}
     BindItem(opts)
@@ -1555,6 +1658,7 @@ function GUI2.Form:CreateSwitch(parent, opts)
     frame.height = height
     frame.gui2Disabled = opts.disabled and true or false
     frame.gui2SwitchVariant = variant
+    frame.gui2PixelOutline = true
     frame.gui2OffValue = offValue
     frame.gui2OnValue = onValue
     frame.gui2OffColor = opts.offColor or opts.leftColor
@@ -1566,9 +1670,14 @@ function GUI2.Form:CreateSwitch(parent, opts)
     ConfigureMotion(frame, opts)
     GUI2:ApplyBackdrop(frame, "color.control.track")
     GUI2:CreateBorder(frame, "color.border.default")
+    if GUI2.InitStaticCorners then GUI2:InitStaticCorners(frame, opts, "control") end
 
+    local automatic = not isCompact and not isChoiceVariant and not opts.thumbWidth
     local thumbWidth = isCompact and math.max(6, math.min(height - 6, width - 12)) or opts.thumbWidth or 20
-    local thumb = GUI2:CreatePanel(frame, { width = thumbWidth, height = height - 6, surface = "color.control.thumb", border = "color.border.subtle" })
+    local thumbHeight, inset = height - 6, 3
+    local thumb = GUI2:CreatePanel(frame, { width = thumbWidth, height = thumbHeight, radiusKey = "layout.radius.control",
+        radius = opts.radius, corners = opts.corners, roundedFillOnly = true,
+        surface = "color.control.thumb", border = "color.border.subtle" })
     frame.thumb = thumb
     if thumb.EnableMouse then thumb:EnableMouse(false) end
     InheritMotion(thumb, frame)
@@ -1595,21 +1704,33 @@ function GUI2.Form:CreateSwitch(parent, opts)
             if not isSilent then CommitValue(opts, self, normalizedValue) end
             return false
         end
-        local oldLeft = previousChecked and (self.width - thumbWidth - 3) or 3
-        local newLeft = checked and (self.width - thumbWidth - 3) or 3
+        local oldLeft = previousChecked and (self.width - thumbWidth - inset) or inset
         self.gui2Value = normalizedValue
         self.gui2Checked = checked
         self.thumb:ClearAllPoints()
         self.text:ClearAllPoints()
+        local resized = false
+        if automatic then
+            self.gui2SwitchTextWidth = self.gui2SwitchTextWidth or SwitchLabelWidth(self.text, onText, offText)
+            local corners = self.thumb.gui2StaticCorners
+            local w, h, pad = SwitchThumbSize(self.width, self.height, corners and corners.active, self.gui2SwitchTextWidth)
+            resized = w ~= thumbWidth or h ~= thumbHeight or pad ~= inset
+            if resized then
+                thumbWidth, thumbHeight, inset = w, h, pad
+                self.thumb:SetSize(w, h)
+            end
+        end
+        local newLeft = checked and (self.width - thumbWidth - inset) or inset
         if checked then
             self.gui2Surface = isChoiceVariant and self.gui2ChoiceRightColorKey or "color.control.active"
-            self.thumb:SetPoint("RIGHT", -3, 0)
+            self.thumb:SetPoint("RIGHT", -inset, 0)
             self.text:SetPoint("LEFT", self, "LEFT", 3, 0)
             self.text:SetPoint("RIGHT", self.thumb, "LEFT", -2, 0)
             self.text:SetText(onText)
             if opts.onTextColorKey or opts.rightTextColorKey then
                 GUI2:SetTextColorKey(self.text, opts.onTextColorKey or opts.rightTextColorKey)
             elseif opts.onTextColor or opts.rightTextColor then
+                self.text.gui2ColorKey = nil
                 self.text:SetTextColor(unpack(opts.onTextColor or opts.rightTextColor))
             else
                 GUI2:SetTextColorKey(self.text, "color.text.primary")
@@ -1617,13 +1738,14 @@ function GUI2.Form:CreateSwitch(parent, opts)
             GUI2:SetBorderColor(self, isChoiceVariant and "color.border.default" or "color.border.accent")
         else
             self.gui2Surface = isChoiceVariant and self.gui2ChoiceLeftColorKey or "color.control.track"
-            self.thumb:SetPoint("LEFT", 3, 0)
+            self.thumb:SetPoint("LEFT", inset, 0)
             self.text:SetPoint("LEFT", self.thumb, "RIGHT", 2, 0)
             self.text:SetPoint("RIGHT", self, "RIGHT", -3, 0)
             self.text:SetText(offText)
             if opts.offTextColorKey or opts.leftTextColorKey then
                 GUI2:SetTextColorKey(self.text, opts.offTextColorKey or opts.leftTextColorKey)
             elseif opts.offTextColor or opts.leftTextColor then
+                self.text.gui2ColorKey = nil
                 self.text:SetTextColor(unpack(opts.offTextColor or opts.leftTextColor))
             else
                 GUI2:SetTextColorKey(self.text, isChoiceVariant and "color.text.primary" or "color.text.secondary")
@@ -1646,6 +1768,11 @@ function GUI2.Form:CreateSwitch(parent, opts)
             self:SetBackdropColor(unpack(color))
         else
             self:SetBackdropColor(GUI2:GetColor(self.gui2Surface))
+        end
+        -- Moving between anchors can change the fractional pixel origin
+        -- even though the thumb keeps its size. Snap only at the endpoint.
+        if (resized or previousChecked ~= checked) and self.thumb.gui2StaticCorners and self.thumb.gui2StaticCorners.active then
+            self.thumb:gui2RefreshStaticCorners()
         end
         if animate and previousChecked ~= nil and previousChecked ~= checked and not self.gui2Disabled and GUI2.PlayControlMotion then
             GUI2:PlayControlMotion(self.thumb, "switch-thumb", {
@@ -1687,8 +1814,9 @@ function GUI2.Form:CreateSwitch(parent, opts)
     end
     function frame:RefreshTheme()
         GUI2:ApplyBackdrop(self, self.gui2Surface or "color.control.track")
-        self:SetDisabled(self.gui2Disabled, true)
         if self.thumb then GUI2:RefreshPrimitive(self.thumb) end
+        self.gui2SwitchTextWidth = nil
+        self:SetDisabled(self.gui2Disabled, true)
     end
     function frame:Toggle()
         if self.gui2Disabled then return end
@@ -1713,12 +1841,24 @@ function GUI2.Form:CreateSwitch(parent, opts)
     end)
 
     AddTooltip(frame, opts)
+    -- Reuse the border's size hooks when a designer row changes width.
+    frame.UpdateGUI2PixelLayout = RefreshSwitchSize
+    if frame.gui2RefreshStaticCorners and thumb.SetCornerRadius then frame.gui2CornerRefresh = RefreshSwitchCorners end
     local value = GetValue(opts)
     if value ~= onValue and value ~= offValue then value = offValue end
     frame:SetValue(value, true)
     frame:SetDisabled(opts.disabled)
     GUI2:RegisterThemeObject(frame)
     return frame
+end
+
+local function RefreshChoiceIndicator(indicator)
+    if GUI2.roundedEnabled then
+        indicator:Hide()
+    else
+        indicator.texture:SetColorTexture(GUI2:GetColor("color.border.accent"))
+        indicator:Show()
+    end
 end
 
 function GUI2.Form:CreateBinaryChoice(parent, opts)
@@ -1735,17 +1875,19 @@ function GUI2.Form:CreateBinaryChoice(parent, opts)
     ConfigureMotion(frame, opts)
 
     local eachWidth = math_floor(width / math_max(#values, 1))
-    local indicator = CreateFrame("Frame", nil, frame)
-    indicator:SetSize(math_max(eachWidth - 8, 1), 2)
-    indicator:SetPoint("BOTTOMLEFT", 4, 1)
-    if indicator.SetFrameLevel and frame.GetFrameLevel then
-        indicator:SetFrameLevel(frame:GetFrameLevel() + 8)
+    local indicator
+    if opts.showIndicator ~= false then
+        indicator = CreateFrame("Frame", nil, frame)
+        indicator:SetSize(math_max(eachWidth - 8, 1), 2)
+        indicator:SetPoint("BOTTOMLEFT", 4, 1)
+        indicator.texture = GUI2:CreateTexture(indicator, { layer = "ARTWORK" })
+        indicator.texture:SetAllPoints(indicator)
+        indicator.RefreshTheme = RefreshChoiceIndicator
+        indicator:RefreshTheme()
+        GUI2:RegisterThemeObject(indicator)
+        frame.indicator = indicator
+        InheritMotion(indicator, frame)
     end
-    local indicatorTexture = GUI2:CreateTexture(indicator, "color.border.accent", "ARTWORK")
-    indicatorTexture:SetAllPoints(indicator)
-    indicator.texture = indicatorTexture
-    frame.indicator = indicator
-    InheritMotion(indicator, frame)
 
     function frame:SetValue(value, silent)
         local isSilent, animate, setOptions = ParseSetOptions(silent)
@@ -1773,7 +1915,7 @@ function GUI2.Form:CreateBinaryChoice(parent, opts)
         if self.indicator then
             self.indicator:ClearAllPoints()
             self.indicator:SetPoint("BOTTOMLEFT", 4 + ((newIndex - 1) * eachWidth), 1)
-            if animate and oldIndex and oldIndex ~= newIndex and GUI2.PlayControlMotion then
+            if not GUI2.roundedEnabled and animate and oldIndex and oldIndex ~= newIndex and GUI2.PlayControlMotion then
                 GUI2:PlayControlMotion(self.indicator, "segmented-indicator", {
                     owner = self,
                     durationKey = "medium",
@@ -1814,8 +1956,14 @@ function GUI2.Form:CreateBinaryChoice(parent, opts)
         return false
     end
 
+    -- Only the two outside ends are rounded. A single option owns both ends.
+    local radius, left, right = 0, 0, 0
+    if GUI2.GetSegmentCorners then radius, left, right = GUI2:GetSegmentCorners(opts) end
     for i, data in ipairs(values) do
-        local button = self:CreateButton(frame, { text = data.text, width = eachWidth, height = height, tone = "default" })
+        local button = self:CreateButton(frame, {
+            text = data.text, width = eachWidth, height = height, tone = "default",
+            radius = radius, corners = (i == 1 and left or 0) + (i == #values and right or 0),
+        })
         button:SetPoint("LEFT", (i - 1) * eachWidth, 0)
         button:SetScript("OnClick", function()
             if data.disabled == true then return end
@@ -1826,7 +1974,7 @@ function GUI2.Form:CreateBinaryChoice(parent, opts)
         end
         frame.buttons[i] = button
     end
-    if indicator.SetFrameLevel then
+    if indicator and indicator.SetFrameLevel then
         local level = frame.GetFrameLevel and frame:GetFrameLevel() or 0
         for _, button in ipairs(frame.buttons) do
             if button.GetFrameLevel then
@@ -2073,6 +2221,7 @@ function GUI2.Form:CreateUnderlineTabs(parent, opts)
             literalColor = literalHoverColor
         end
         if literalColor then
+            button.text.gui2ColorKey = nil
             button.text:SetTextColor(unpack(literalColor))
         else
             GUI2:SetTextColorKey(button.text, colorKey)
@@ -2548,12 +2697,14 @@ function GUI2.Form:CreateSlider(parent, opts)
     local thumb = slider:CreateTexture(nil, "ARTWORK")
     thumb:SetSize(8, 14)
     slider:SetThumbTexture(thumb)
-    GUI2:SkinSlider(slider)
+    GUI2:SkinSlider(slider, opts)
     InheritMotion(slider, container)
     InheritMotion(thumb, container)
     if slider.gui2Thumb then InheritMotion(slider.gui2Thumb, container) end
 
-    local input = self:CreateEditBox(container, { width = inputWidth, height = 18, text = "" })
+    local input = self:CreateEditBox(container, {
+        width = inputWidth, height = 18, text = "", radius = opts.radius, corners = opts.corners,
+    })
     input:SetJustifyH("CENTER")
     InheritMotion(input, container)
     if input.gui2Bg then InheritMotion(input.gui2Bg, container) end
@@ -2944,7 +3095,10 @@ function GUI2.Form:CreateEditBox(parent, opts)
     edit:SetText(tostring(GetValue(opts) or opts.text or ""))
     ConfigureMotion(edit, opts)
 
-    local bg = GUI2:CreatePanel(edit, { surface = "color.control.bg", border = opts.focus and "color.border.focus" or "color.border.default" })
+    local bg = GUI2:CreatePanel(edit, {
+        radiusKey = "layout.radius.control", radius = opts.radius, corners = opts.corners,
+        surface = "color.control.bg", border = opts.focus and "color.border.focus" or "color.border.default",
+    })
     bg:SetPoint("TOPLEFT", 0, 0)
     bg:SetPoint("BOTTOMRIGHT", 0, 0)
     bg:SetFrameLevel(edit:GetFrameLevel() > 0 and edit:GetFrameLevel() - 1 or 0)
@@ -3047,6 +3201,8 @@ function GUI2.Form:CreateSpellIDInput(parent, opts)
     local input = self:CreateEditBox(frame, {
         width = inputWidth,
         height = height,
+        radius = opts.radius,
+        corners = opts.corners,
         autoFocus = opts.autoFocus == true,
         text = opts.value or opts.text or GetValue(opts) or "",
         tooltip = opts.tooltip,
@@ -3058,6 +3214,7 @@ function GUI2.Form:CreateSpellIDInput(parent, opts)
 
     local icon = GUI2:CreateIcon(frame, {
         icon = fallbackIcon,
+        shape = "theme",
         size = iconSize,
         crop = false,
     })
@@ -3224,7 +3381,7 @@ function GUI2.Form:CreateDropdown(parent, opts)
     frame.width = width
     frame.height = height
     ConfigureMotion(frame, opts)
-    GUI2:SkinDropdownButton(frame)
+    GUI2:SkinDropdownButton(frame, opts)
     if frame.arrow then InheritMotion(frame.arrow, frame) end
     local textInsetLeft, textInsetRight = 8, 24
 
@@ -3325,7 +3482,7 @@ function GUI2.Form:CreateDropdown(parent, opts)
         dropdown.text:ClearAllPoints()
         if HasOptionIcon(option) then
             if not dropdown.selectionIcon then
-                dropdown.selectionIcon = GUI2:CreateTexture(dropdown, { layer = "ARTWORK" })
+                dropdown.selectionIcon = GUI2:CreateTexture(dropdown, { layer = "ARTWORK", shape = "theme" })
             end
             dropdown.selectionIcon:SetSize(option.iconSize or 18, option.iconSize or 18)
             dropdown.selectionIcon:ClearAllPoints()
@@ -3394,6 +3551,7 @@ function GUI2.Form:CreateDropdown(parent, opts)
         end
         self.gui2Disabled = disabled
         if self.gui2Disabled then
+            self.gui2Hovered = nil
             if self.Disable then self:Disable() end
         else
             if self.Enable then self:Enable() end
@@ -3406,9 +3564,17 @@ function GUI2.Form:CreateDropdown(parent, opts)
         if self.bg then
             self.bg.gui2Surface = self.gui2Disabled and "color.control.disabled" or "color.control.bg"
             GUI2:RefreshPrimitive(self.bg)
-            GUI2:SetBorderColor(self.bg, self.gui2Disabled and "color.border.subtle" or "color.border.default")
+            GUI2:SetBorderColor(self.bg, self.gui2Disabled and "color.border.subtle"
+                or self.gui2Hovered and "color.border.accent" or "color.border.default")
         end
-        if self.text then GUI2:SetTextColorKey(self.text, self.gui2Disabled and "color.text.disabled" or "color.text.primary") end
+        if self.text then
+            if self.bgPreview and not self.gui2Disabled then
+                self.text.gui2ColorKey = nil
+                self.text:SetTextColor(1, 1, 1)
+            else
+                GUI2:SetTextColorKey(self.text, self.gui2Disabled and "color.text.disabled" or "color.text.primary")
+            end
+        end
         if self.selectionIcon then self.selectionIcon:SetAlpha(self.gui2Disabled and 0.35 or 1) end
         if self.arrow then GUI2:SetDropdownGlyphColor(self.arrow, self.gui2Disabled and "color.text.disabled" or "color.accent.primary") end
     end
@@ -3483,6 +3649,7 @@ function GUI2.Form:CreateDropdown(parent, opts)
     end)
     frame:SetScript("OnEnter", function(self)
         if self.gui2Disabled then return end
+        self.gui2Hovered = true
         if self.bg then GUI2:SetBorderColor(self.bg, "color.border.accent") end
         if self.arrow then GUI2:SetDropdownGlyphColor(self.arrow, "color.accent.primary") end
         if GameTooltip and self.text and self.gui2FullText and self.gui2FullText ~= "" then
@@ -3496,6 +3663,7 @@ function GUI2.Form:CreateDropdown(parent, opts)
         end
     end)
     frame:SetScript("OnLeave", function(self)
+        self.gui2Hovered = nil
         self:RefreshTheme()
         if GameTooltip and GameTooltip:IsOwned(self) then
             YUI.HideGameTooltip()
@@ -3808,6 +3976,7 @@ function GUI2.Form:CreateSoundPreviewButton(parent, opts)
     local size = opts.size or SOUND_PREVIEW_BUTTON_SIZE
     local button = self:CreateButton(parent, {
         text = "",
+        radius = opts.radius, corners = opts.corners,
         width = size,
         height = size,
         tone = opts.tone or "default",
@@ -4014,6 +4183,8 @@ function GUI2.Form:CreateLSMSoundDropdown(parent, opts)
     dropdown = self:CreateDropdown(frame, {
         width = dropdownWidth,
         height = height,
+        radius = opts.radius,
+        corners = opts.corners,
         menuWidth = opts.menuWidth or math_max(width, 240),
         placeholder = opts.placeholder,
         default = opts.default or "None",
@@ -4031,6 +4202,7 @@ function GUI2.Form:CreateLSMSoundDropdown(parent, opts)
     if hasPreviewButton then
         previewButton = self:CreateSoundPreviewButton(frame, {
             size = buttonSize,
+            radius = opts.radius, corners = opts.corners,
             tooltip = opts.previewTooltip or GetCoreText("common.preview_sound", "Preview sound"),
             getPath = function()
                 return FetchLSMSoundPath(CurrentValue())
@@ -4231,6 +4403,12 @@ function GUI2.Form:CreateRaceDropdown(parent, opts)
     return dropdown
 end
 
+local function RefreshColorChipCorners(chip)
+    local active = chip:gui2RefreshStaticCorners(true)
+    chip.gui2ChipMotion:SetCornerRadius(chip.gui2CornerRadius, chip.gui2CornerBits)
+    return active
+end
+
 function GUI2.Form:CreateColorPicker(parent, opts)
     opts = opts or {}
     BindItem(opts)
@@ -4256,11 +4434,16 @@ function GUI2.Form:CreateColorPicker(parent, opts)
     frame.height = height
     ConfigureMotion(frame, opts)
 
-    local chipBg = GUI2:CreatePanel(frame, { width = fieldWidth, height = height - 6, surface = "color.control.bg", border = "color.border.default" })
+    local chipBg = GUI2:CreatePanel(frame, {
+        width = fieldWidth, height = height - 6, radiusKey = "layout.radius.control",
+        pixelOutline = true,
+        radius = opts.radius, corners = opts.corners, surface = "color.control.bg", border = "color.border.default",
+    })
     frame.chipBg = chipBg
     if chipBg.EnableMouse then chipBg:EnableMouse(false) end
     InheritMotion(chipBg, frame)
     local chip = chipBg:CreateTexture(nil, "ARTWORK")
+    if GUI2.AddCornerLayer then GUI2:AddCornerLayer(chipBg, chip) end
     frame.chip = chip
     InheritMotion(chip, frame)
     frame.chipMotion = CreateMotionOverlay(chipBg, "color.accent.primary", { inset = true, scale = false })
@@ -4268,9 +4451,11 @@ function GUI2.Form:CreateColorPicker(parent, opts)
 
     local function RefreshColorChipPixelLayout()
         local inset = GetHairlineInset(chipBg)
-        SetRegionInsideBorder(chip, chipBg, inset)
+        -- A rounded panel snaps its painted centre independently of its hit box.
+        local bounds = chipBg.Center or chipBg
+        SetRegionInsideBorder(chip, bounds, inset)
         if frame.chipMotion then
-            SetRegionInsideBorder(frame.chipMotion, chipBg, inset)
+            SetRegionInsideBorder(frame.chipMotion, bounds, inset)
             if frame.chipMotion.texture then
                 frame.chipMotion.texture:ClearAllPoints()
                 frame.chipMotion.texture:SetAllPoints(frame.chipMotion)
@@ -4387,6 +4572,17 @@ function GUI2.Form:CreateColorPicker(parent, opts)
         if not isSilent then CommitValue(opts, self, value) end
         UpdateChip()
         if animate and not self.gui2Disabled then
+            -- The inset animation has its own parent. Initialize it only on first use.
+            local motion, bg = self.chipMotion, self.chipBg
+            if GUI2.PlayControlMotion and GUI2.InitTextureCorners and not motion.gui2CornerTexture
+                and bg.gui2StaticCorners and bg.gui2StaticCorners.active then
+                GUI2:InitTextureCorners(motion, motion.texture, {
+                    radius = bg.gui2CornerRadius, corners = bg.gui2CornerBits,
+                }, "control")
+                if motion.SetCornerRadius then
+                    bg.gui2ChipMotion, bg.gui2CornerRefresh = motion, RefreshColorChipCorners
+                end
+            end
             PlayMotionOverlay(self.chipMotion, self, "color-chip")
         end
         self.gui2ValueInitialized = true
@@ -4740,6 +4936,7 @@ function GUI2.Form:CreateGlowOptions(parent, opts)
     local dropdown = self:CreateDropdown(frame, {
         width = dropdownWidth,
         height = controlHeight,
+        radius = opts.radius, corners = opts.corners,
         options = opts.styleOptions or opts.options,
         get = function() return value.style end,
         set = function(style)
@@ -4766,6 +4963,7 @@ function GUI2.Form:CreateGlowOptions(parent, opts)
 
     local settingsButton = self:CreateIconButton(frame, {
         size = buttonSize,
+        radius = opts.radius, corners = opts.corners,
         icon = opts.settingsIcon or (GUI2.GetSettingsIcon and GUI2:GetSettingsIcon("settings")) or "Interface\\Icons\\INV_Misc_Gear_01",
         atlas = opts.settingsAtlas,
         texCoords = opts.settingsTexCoords or opts.settingsTexCoord,
@@ -4802,6 +5000,7 @@ function GUI2.Form:CreateGlowOptions(parent, opts)
         local panel = GUI2:CreatePanel(frame, {
             width = panelWidth,
             height = panelHeight,
+            radius = opts.radius, corners = opts.corners,
             surface = "color.surface.sunken",
             border = "color.border.subtle",
         })
@@ -4816,6 +5015,7 @@ function GUI2.Form:CreateGlowOptions(parent, opts)
         local control
         if field.type == "color" then
             control = self:CreateColorPicker(fieldParent, {
+                radius = opts.radius, corners = opts.corners,
                 label = field.label,
                 width = sliderWidth,
                 labelWidth = fieldLabelWidth,
@@ -4834,6 +5034,7 @@ function GUI2.Form:CreateGlowOptions(parent, opts)
             })
         else
             control = self:CreateSlider(fieldParent, {
+                radius = opts.radius, corners = opts.corners,
                 label = field.label,
                 inline = true,
                 width = sliderWidth,
@@ -4862,6 +5063,7 @@ function GUI2.Form:CreateGlowOptions(parent, opts)
     if expanded and hasParameters then
         local resetButtonWidth = opts.resetButtonWidth or 76
         local resetButton = self:CreateButton(fieldParent, {
+            radius = opts.radius, corners = opts.corners,
             text = labels.reset or "重置",
             width = resetButtonWidth,
             height = rowHeight,
@@ -5063,6 +5265,7 @@ end
 function GUI2.Form:CreateSaveChangesDialog(parent, opts)
     local L=opts.locale
     local frame=GUI2:CreatePanel(parent,{name=opts.name,width=430,height=186,
+        radius=opts.radius,corners=opts.corners,
         surface="color.surface.popup",border="color.popup.border",shadow=true})
     frame:SetFrameStrata("FULLSCREEN_DIALOG");frame:SetFrameLevel(opts.level or 710)
     frame:EnableMouse(true);frame:Hide()

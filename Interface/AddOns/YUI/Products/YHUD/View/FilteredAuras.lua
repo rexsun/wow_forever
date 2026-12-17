@@ -535,6 +535,33 @@ local function GetDurationBarOptions(runtime)
     }
 end
 
+-- Older embedded cores lack the Aura-region helper. Keep their access check
+-- for identity recovery and use the same boundary on normal combat edges.
+local function QueryGlowAccess(object)
+    local check = object.CanBeAccessedInContext
+    if type(check) ~= "function" then return true end
+    local allowed = check(object)
+    return not (_G.issecretvalue and _G.issecretvalue(allowed)) and allowed == true
+end
+
+local function CanAccessGlowObject(object)
+    if not object then return true end
+    if Unit and Unit.CanAccessAuraRegion then return Unit.CanAccessAuraRegion(object) end
+    local ok, accessible = pcall(QueryGlowAccess, object)
+    return ok and accessible == true
+end
+
+local function CanRefreshLiveGlow(slot)
+    if not CanAccessGlowObject(slot) or not CanAccessGlowObject(slot.gui2Glow) then return false end
+    local stackSet = slot._yhudAuraStackSet
+    if stackSet and stackSet.pieces then
+        for _, piece in ipairs(stackSet.pieces) do
+            if not CanAccessGlowObject(piece.glow) then return false end
+        end
+    end
+    return true
+end
+
 local function ApplyLiveGlow(record, slot, monitor)
     -- Native AuraFrame visibility selects the currently bound aura.
     local present = record.present == true
@@ -562,7 +589,7 @@ local function ApplyGlowRecord(record, initializing)
             true
         )
     end
-    if suppressed and not initializing then return false end
+    if not initializing and (suppressed or not CanRefreshLiveGlow(slot)) then return false end
     return ApplyLiveGlow(record, slot, monitor)
 end
 
@@ -577,17 +604,6 @@ local function RefreshDisplayGlow(display)
     return changed
 end
 
-local function QueryGlowAccess(object)
-    local check = object.CanBeAccessedInContext
-    return type(check) ~= "function" or check(object) == true
-end
-
-local function CanAccessGlowObject(object)
-    if not object then return true end
-    local ok, accessible = pcall(QueryGlowAccess, object)
-    return ok and accessible == true
-end
-
 local function RestoreLiveGlows(display)
     local inCombat = View.inCombat == true
     for _, record in ipairs(display.glowRecords or {}) do
@@ -596,11 +612,7 @@ local function RestoreLiveGlows(display)
             local monitor = View.desiredMonitors[record.monitorId]
             local compiled = slot and monitor and (slot._yhudGlowRuntime or monitor._yhudGlowRuntime)
             if compiled and compiled.hasCombatOnly then
-                if not CanAccessGlowObject(slot) or not CanAccessGlowObject(slot.gui2Glow) then return false end
-                local stackSet = slot._yhudAuraStackSet
-                for _, piece in ipairs(stackSet and stackSet.pieces or {}) do
-                    if not CanAccessGlowObject(piece.glow) then return false end
-                end
+                if not CanRefreshLiveGlow(slot) then return false end
                 ApplyLiveGlow(record, slot, monitor)
             end
         end

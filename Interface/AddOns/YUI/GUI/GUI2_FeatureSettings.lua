@@ -75,7 +75,9 @@ function GUI2:CreateFeatureSettingsLayout(parent, opts)
                 row.icon:SetTexCoord(0, 1, 0, 1)
             end
         end
-        row.icon:SetShown(applied == true or section.atlas ~= nil or section.icon ~= nil)
+        local visible = applied == true or section.atlas ~= nil or section.icon ~= nil
+        if visible and GUI2.InitThemeIconTexture then GUI2:InitThemeIconTexture(row.icon) end
+        row.icon:SetShown(visible)
     end
 
     function root:RefreshSpecIcons()
@@ -226,6 +228,9 @@ function GUI2:CreateFeatureSettingsLayout(parent, opts)
                 row.background:SetPoint("TOPLEFT", -rowInset, 0)
                 row.background:SetPoint("BOTTOMRIGHT", 0, 0)
                 GUI2:SetTexturePaintKey(row.background, "color.interaction.soft")
+                if GUI2.InitTextureCorners then
+                    GUI2:InitTextureCorners(row, row.background, nextOptions, "control")
+                end
                 row.accent = GUI2:CreateTexture(row, { layer = "ARTWORK" })
                 row.accent:SetSize(2 * (GUI2.mult or 1), rowHeight - 12)
                 row.accent:SetPoint("LEFT", -rowInset, 0)

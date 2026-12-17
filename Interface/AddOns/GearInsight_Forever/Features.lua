@@ -343,6 +343,11 @@ F({ key = "autobuff", cat = "class", zh = "一键给路人上BUFF", en = "One-ke
     end,
     dzh = "法师 / 牧师 / 德鲁伊：屏幕上一个按钮，自动挑附近缺你 BUFF 的玩家，按一下（或快捷键）给他上一个", den = "Mage / Priest / Druid: a button that picks nearby players missing your buff; press to buff one" })
 
+-- 12-16 用户「设置里搜「驱散」搜不到」：驱散面板进功能中心（功能页搜索找得到）。开关复用内核 GroupHookStub.lua 登记的 dispel.on（职业专属 + 没装 _Dispel 不登记 → 不显示）
+F({ key = "dispel", cat = "class", zh = "驱散面板", en = "Dispel panel", sw = "dispel.on", def = false,
+    avail = function() return (ns._SettingsItems or {})["dispel.on"] ~= nil end,
+    dzh = "牧师 / 骑士 / 萨满 / 德鲁伊 / 法师：小队伍框，队友中了你能驱的减益才亮，点格子直接驱散（战斗中可用）", den = "Priest / Paladin / Shaman / Druid / Mage: a small group frame that lights up when you can dispel someone; click to dispel" })
+
 -- ---------- 专业 ----------
 F({ key = "prof", cat = "prof", zh = "专业助手", en = "Profession helper", pageFeat = true, page = "prof", def = true,
     dzh = "每个专业最省材料的冲级路线、材料清单", den = "Cheapest leveling route and shopping list per profession" })
@@ -364,6 +369,10 @@ F({ key = "selljunk", cat = "bag", zh = "卖垃圾", en = "Sell junk", sw = "sel
 F({ key = "bagbuttons", cat = "bag", zh = "背包按钮", en = "Bag buttons", sw = "bagbtn.gen", def = true, files = { "BagButtons.lua" }, page = "trash",
     avail = function() return ns.BagButtons ~= nil end,
     dzh = "背包窗口上放「清背包」「卖垃圾」两个小按钮", den = "Bag cleanup / Sell junk buttons on your bag window" })
+-- 12-16 吃药转盘进功能中心（同驱散面板）：开关复用内核 GroupHookStub.lua 登记的 wheel.on（12-15 起默认开）
+F({ key = "wheel", cat = "bag", zh = "快速吃药转盘", en = "Consumable wheel", sw = "wheel.on", def = true,
+    avail = function() return (ns._SettingsItems or {})["wheel.on"] ~= nil end,
+    dzh = "屏幕上常驻一圈背包里的消耗品（药水 / 合剂 / 食物），点哪格用哪格，战斗中可用", den = "A ring of your bag consumables on screen; click one to use it (works in combat)" })
 
 -- ---------- 社交 ----------
 F({ key = "group", cat = "social", zh = "组队（附近任务）", en = "Group up (nearby quests)", sw = "group.load", def = true, mod = "group",

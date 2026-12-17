@@ -19,6 +19,7 @@ local BAR_IDS = YAB.BAR_ORDER or {
 local SPECIAL_BAR_IDS = YAB.SPECIAL_BAR_ORDER or {
     "pet", "stance", "possess", "extraAction", "zoneAbility", "vehicleExit",
 }
+local CLASS_BAR_IDS = YAB.ClassTools and YAB.ClassTools.ids or { "aspects", "totems", "mageTools" }
 local ITEM_BAR_IDS = { "equipmentTools", "consumables" }
 local SPECIAL_GROUP_ID = YAB.SPECIAL_GROUP_ID or "specialActionsGroup"
 
@@ -982,6 +983,40 @@ local function CapturePlacement(layout, layoutId)
     return type(placement) == "table" and CopyValue(placement) or nil
 end
 
+-- 只按客户端定义筛选，不依赖当前职业、启用状态或已创建的运行时框体。
+local VISIBILITY_SHORTCUT_BAR_IDS = MakeSet(BAR_IDS)
+VISIBILITY_SHORTCUT_BAR_IDS.pet = true
+VISIBILITY_SHORTCUT_BAR_IDS.stance = true
+if Client.questItems == true then VISIBILITY_SHORTCUT_BAR_IDS.questItems = true end
+if Client.classBars == true then
+    VISIBILITY_SHORTCUT_BAR_IDS.classTools = true
+    for _, id in ipairs(CLASS_BAR_IDS) do VISIBILITY_SHORTCUT_BAR_IDS[id] = true end
+end
+if Client.itemBars == true then
+    for _, id in ipairs(ITEM_BAR_IDS) do VISIBILITY_SHORTCUT_BAR_IDS[id] = true end
+end
+
+local function NormalizeVisibilityShortcutBars(mask, repair)
+    if mask == nil then return {} end
+    if type(mask) ~= "table" then
+        if repair then return {} end
+        return nil, "visibilityShortcutBars: expected table"
+    end
+    local result = {}
+    for id, selected in pairs(mask) do
+        if VISIBILITY_SHORTCUT_BAR_IDS[id] and selected == true then
+            result[id] = true
+        elseif not repair then
+            return nil, "visibilityShortcutBars: invalid bar selection"
+        end
+    end
+    return result
+end
+
+function ConfigSets:NormalizeVisibilityShortcutBars(mask)
+    return NormalizeVisibilityShortcutBars(mask, true)
+end
+
 function ConfigSets:Capture(scopeIds, context)
     local db = YAB.GetDB and YAB:GetDB() or nil
     if type(db) ~= "table" then return nil, "missing-db" end
@@ -1024,6 +1059,9 @@ function ConfigSets:Capture(scopeIds, context)
             interaction = {
                 tooltipMode = db.interaction and db.interaction.tooltipMode == "outOfCombat" and "outOfCombat" or "always",
                 formPagingSpecs = CopyValue(db.interaction and db.interaction.formPagingSpecs or {}),
+                visibilityShortcutBars = self:NormalizeVisibilityShortcutBars(
+                    db.interaction and db.interaction.visibilityShortcutBars
+                ),
             },
             specialGrouping = {
                 mode = YAB.NormalizeSpecialGroupingMode
@@ -1232,7 +1270,9 @@ local function NormalizeGlobalBucket(source)
         result.appearance = { pressedEffect = value, assistedHighlight = highlight ~= false, showActionState = showActionState ~= false }
     end
     if source.interaction ~= nil then
-        ok, err = ValidateKeys(source.interaction, { tooltipMode = true, autoRankUpgrade = true, formPagingSpecs = true }, "global.interaction")
+        ok, err = ValidateKeys(source.interaction, {
+            tooltipMode = true, autoRankUpgrade = true, formPagingSpecs = true, visibilityShortcutBars = true,
+        }, "global.interaction")
         if not ok then return nil, err end
         local value = source.interaction.tooltipMode
         if not VALID_TOOLTIP_MODE[value] then return nil, "global.interaction.tooltipMode: invalid value" end
@@ -1240,6 +1280,9 @@ local function NormalizeGlobalBucket(source)
         local mask, maskError = NormalizeFormPagingSpecs(source.interaction.formPagingSpecs)
         if not mask then return nil, maskError end
         result.interaction.formPagingSpecs = mask
+        mask, maskError = NormalizeVisibilityShortcutBars(source.interaction.visibilityShortcutBars)
+        if not mask then return nil, maskError end
+        result.interaction.visibilityShortcutBars = mask
         local upgrade = source.interaction.autoRankUpgrade
         if upgrade ~= nil and type(upgrade) ~= "boolean" then
             return nil, "global.interaction.autoRankUpgrade: invalid value"
@@ -1456,6 +1499,9 @@ local function BuildBaseline(supports, defaults, defaultPlacements)
                 and defaults.interaction.tooltipMode
                 or "always",
             formPagingSpecs = CopyValue(defaults.interaction and defaults.interaction.formPagingSpecs or {}),
+            visibilityShortcutBars = ConfigSets:NormalizeVisibilityShortcutBars(
+                defaults.interaction and defaults.interaction.visibilityShortcutBars
+            ),
         },
         specialGrouping = {
             mode = defaults.specialGrouping and defaults.specialGrouping.mode or "independent",
@@ -1523,7 +1569,7 @@ local FROZEN_BASELINE = BuildBaseline(function(kind, id, field)
 end, schemaBaselineDefaults)
 -- Adding an optional client-specific bar must not change existing sparse hashes.
 local optionalBarIds = { "questItems", "classTools" }
-for _, id in ipairs(YAB.ClassTools and YAB.ClassTools.ids or { "aspects", "totems", "mageTools" }) do
+for _, id in ipairs(CLASS_BAR_IDS) do
     optionalBarIds[#optionalBarIds + 1] = id
 end
 for _, id in ipairs(ITEM_BAR_IDS) do optionalBarIds[#optionalBarIds + 1] = id end
@@ -1537,6 +1583,7 @@ end
 FROZEN_BASELINE.global.appearance.assistedHighlight = nil
 FROZEN_BASELINE.global.appearance.showActionState = nil
 FROZEN_BASELINE.global.interaction.formPagingSpecs = nil
+FROZEN_BASELINE.global.interaction.visibilityShortcutBars = nil
 local runtimeBaselineDefaults = schemaBaselineDefaults
 if Client.questItems == true or Client.classBars == true or Client.itemBars == true then
     runtimeBaselineDefaults = CopyValue(schemaBaselineDefaults)
@@ -1724,6 +1771,7 @@ local GLOBAL_PATHS = {
     ["appearance.showActionState"] = true,
     ["interaction.tooltipMode"] = true,
     ["interaction.formPagingSpecs"] = true,
+    ["interaction.visibilityShortcutBars"] = true,
     ["specialGrouping.mode"] = true,
 }
 if Client.rankUpgrade == true then GLOBAL_PATHS["interaction.autoRankUpgrade"] = true end
@@ -1735,7 +1783,9 @@ local function GetGlobalPathValue(bucket, path)
         if value == nil and Client.rankUpgrade == true and path == "interaction.autoRankUpgrade" then return true end
         if value == nil and path == "appearance.assistedHighlight" then return true end
         if value == nil and path == "appearance.showActionState" then return true end
-        if value == nil and path == "interaction.formPagingSpecs" then return {} end
+        if value == nil and (path == "interaction.formPagingSpecs" or path == "interaction.visibilityShortcutBars") then
+            return {}
+        end
         return value
     end
 end
@@ -1749,9 +1799,14 @@ local function NormalizeSparseGlobalBucket(source)
             local err
             value, err = NormalizeFormPagingSpecs(value)
             if not value then return nil, err end
+        elseif path == "interaction.visibilityShortcutBars" then
+            local err
+            value, err = NormalizeVisibilityShortcutBars(value)
+            if not value then return nil, err end
         end
         local valid = path == "appearance.pressedEffect" and VALID_PRESSED_EFFECT[value]
             or path == "interaction.formPagingSpecs" and type(value) == "table"
+            or path == "interaction.visibilityShortcutBars" and type(value) == "table"
             or path == "interaction.tooltipMode" and VALID_TOOLTIP_MODE[value]
             or path == "specialGrouping.mode" and VALID_GROUPING_MODE[value]
             or path == "interaction.autoRankUpgrade" and type(value) == "boolean"
@@ -1934,6 +1989,7 @@ function ConfigSets:MaterializeSparse(data, scopeIds)
                 if target.appearance.assistedHighlight == nil then target.appearance.assistedHighlight = true end
                 if target.appearance.showActionState == nil then target.appearance.showActionState = true end
                 target.interaction.formPagingSpecs = {}
+                target.interaction.visibilityShortcutBars = {}
                 for path, value in pairs(normalized.global) do
                     local section, field = path:match("^([%w_]+)%.([%w_]+)$")
                     target[section][field] = CopyValue(value)
@@ -2129,6 +2185,12 @@ local function ApplyGlobalScope(db, bucket, result)
             db.interaction.formPagingSpecs = CopyValue(mask)
             result.changed = true
             result.formPagingSpecsChanged = true
+        end
+        local bars = bucket.interaction.visibilityShortcutBars or {}
+        if not ValuesEqual(db.interaction.visibilityShortcutBars or {}, bars) then
+            db.interaction.visibilityShortcutBars = CopyValue(bars)
+            result.changed = true
+            result.visibilityShortcutBarsChanged = true
         end
     end
     if bucket.appearance then
@@ -2661,6 +2723,7 @@ function ConfigSets:ApplyBuiltinDirect(id, context)
         scopeIds = CopyValue(builtin.scopeIds),
         id = builtin.id,
     }
+    if YAB.VisibilityShortcut then YAB.VisibilityShortcut:Sync(true) end
     return true, result
 end
 
@@ -2676,6 +2739,7 @@ function ConfigSets:UndoDirect(context)
     refreshed, err = self:Refresh("config-set-undo:" .. tostring(undo.id), result, context)
     if refreshed == false then return false, err end
     self.directUndo = nil
+    if YAB.VisibilityShortcut then YAB.VisibilityShortcut:Sync(true) end
     return true, result
 end
 
@@ -2846,6 +2910,7 @@ function ConfigSets:SaveActiveSetting(barId, field, value, reason, owner)
 end
 
 function ConfigSets:SaveActiveGlobalSetting(section, field, value, reason, owner)
+    if section == "interaction" and field == "visibilityShortcutBars" and value == nil then value = {} end
     if type(section) ~= "string" or type(field) ~= "string" or value == nil then
         return nil, "invalid-settings"
     end

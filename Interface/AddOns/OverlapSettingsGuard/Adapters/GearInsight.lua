@@ -66,6 +66,11 @@ local SETTINGS = {
   -- v = 2 marks WheelHook's one-time migration as done, which would otherwise switch the wheel on.
   Wheel = { values = { wheel = { on = false, v = 2 } }, apply = function(gi) Call(gi.Wheel, "Disable") end },
   TrackRemind = { values = { trkRemind = { on = false } } },
+  -- 1.14.16: WosTearsStub loads the Raid module at raid entry unless on is false; Zone stops a running timer.
+  WosTears = { values = { raidTears = { on = false, sound = false } },
+    apply = function(gi) if type(gi.Raid) == "table" then Call(gi.Raid.WT, "Zone") end end },
+  -- 1.14.18: ClassStub loads it for a grouped Warlock in an instance unless on is false; Refresh hides it.
+  Soulstone = { values = { soulstone = { on = false, sound = false } }, apply = function(gi) Call(gi.Soulstone, "Refresh") end },
   -- Prep lives in the load-on-demand Xp module.
   XpPrep = { values = { xpcheck = { prep = false } },
     apply = function(gi) Call(type(gi.XpCheck) == "table" and gi.XpCheck.Prep, "Hide") end },

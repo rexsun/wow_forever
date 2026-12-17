@@ -152,6 +152,7 @@ local function EventFrameOnEvent(_, event, arg1, arg2)
     then
         InvokeAppearance("OnWindowsChanged", arg1)
     elseif RETAIL_PRODUCT and event == "PLAYER_REGEN_ENABLED" then
+        if YChat.AltClickInvite then YChat.AltClickInvite:RetryRestore() end
         if type(YChat.RetryPendingVisualDomains) == "function" then
             YChat:RetryPendingVisualDomains("player-regen-enabled")
         end
@@ -306,7 +307,8 @@ function YChat:RefreshRuntimeGauges()
         historyGaugeScratch.historyStoredMessages = 0
     end
 
-    stats:Set("listeners", (self.lifecycleListenerCount or 0) + (adapterGaugeScratch.listeners or 0))
+    stats:Set("listeners", (self.lifecycleListenerCount or 0) + (adapterGaugeScratch.listeners or 0)
+        + (self.AltClickInvite and self.AltClickInvite.enabled and 1 or 0))
     stats:Set("messageHooks", adapterGaugeScratch.messageHooks or 0)
     stats:Set("restrictionState", adapterGaugeScratch.restrictionState or "UNKNOWN")
     stats:Set("supportedFrames", adapterGaugeScratch.supportedFrames or 0)
@@ -724,6 +726,7 @@ function YChat:OnLifecycleEnable()
 end
 
 function YChat:OnLifecycleDisable()
+    InvokeRuntimeModule("AltClickInvite", "SetEnabled", false)
     self.enableAfterRestore = false
     self.runtimeBlocked = false
     self.runtimeBlockedReason = nil
@@ -914,6 +917,8 @@ function YChat:ApplyRetailTimestamp(source)
     local safeMessageOK, safeMessageReason =
         InvokeRuntimeModule("SafeMessage", "SetEnabled", true, source or "retail-runtime")
     local itemLinksOK, itemLinksReason = InvokeRuntimeModule("ItemLinks", "SetEnabled", true)
+    local clickOK, clickReason = InvokeRuntimeModule("AltClickInvite", "SetEnabled",
+        self.db and self.db.altClickInvite == true, source)
     local allReady = probeOK
         and appearanceReady
         and autoInviteOK
@@ -924,6 +929,7 @@ function YChat:ApplyRetailTimestamp(source)
         and timestampConfigOK
         and safeMessageOK
         and itemLinksOK
+        and clickOK
     if allReady then
         self.productionPendingReason = nil
     else
@@ -938,6 +944,7 @@ function YChat:ApplyRetailTimestamp(source)
             or timestampConfigReason
             or safeMessageReason
             or itemLinksReason
+            or clickReason
             or (
                 type(self.Appearance) == "table"
                 and self.Appearance.tooltipReason
@@ -1030,6 +1037,7 @@ end
 
 function YChat:OnRestrictionStateChanged(state)
     if not RETAIL_PRODUCT then return true end
+    if state == "OPEN" and self.AltClickInvite then self.AltClickInvite:RetryRestore() end
     local channelInput = self.ChannelInput
     if channelInput and type(channelInput.OnRestrictionStateChanged) == "function" then
         pcall(channelInput.OnRestrictionStateChanged, channelInput, state)

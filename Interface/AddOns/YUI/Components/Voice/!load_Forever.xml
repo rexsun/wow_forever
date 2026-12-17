@@ -10,5 +10,7 @@
     <Script file="EventAPI.lua"/>
     <Script file="EventRuntime.lua"/>
     <Script file="Service.lua"/>
+    <Script file="RaidClips.lua"/>
+    <Script file="RaidRules.lua"/>
     <Script file="Transfer.lua"/>
 </Ui>

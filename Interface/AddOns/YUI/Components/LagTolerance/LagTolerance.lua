@@ -732,17 +732,17 @@ local function GetSpecsForClass(classInfo)
     return specs
 end
 
-local function SetEditTextColor(edit, key, fallback)
-    if not edit then return end
-    local r, g, b, a
-    if key and GUI2 and GUI2.GetColor then
-        r, g, b, a = GUI2:GetColor(key, fallback)
-    elseif fallback then
-        r, g, b, a = fallback[1], fallback[2], fallback[3], fallback[4] or 1
+local function ApplyValueEditColor(edit)
+    if edit.gui2Disabled or edit.yuiLagPlaceholder then
+        edit:SetTextColor(GUI2:GetColor("color.text.disabled"))
     else
-        r, g, b, a = 1, 1, 1, 1
+        edit:SetTextColor(1, 1, 1, 1)
     end
-    edit:SetTextColor(r or 1, g or 1, b or 1, a or 1)
+end
+
+local function RefreshValueEditTheme(edit)
+    edit.yuiLagRefreshTheme(edit)
+    if not edit.gui2Disabled then ApplyValueEditColor(edit) end
 end
 
 local function ConfigureValueEdit(edit, defaultValue, getValue, setValue, refresh)
@@ -750,23 +750,18 @@ local function ConfigureValueEdit(edit, defaultValue, getValue, setValue, refres
     if edit.SetMaxLetters then edit:SetMaxLetters(VALUE_MAX_LETTERS) end
     if edit.SetTextInsets then edit:SetTextInsets(8, 8, 0, 0) end
     edit:SetJustifyH("CENTER")
+    edit.yuiLagRefreshTheme = edit.RefreshTheme
+    edit.RefreshTheme = RefreshValueEditTheme
 
     local isSettingText = false
-    local showingPlaceholder = false
     local suppressCommit = false
 
     local function Display()
         local saved = NormalizeSavedValue(getValue and getValue())
         isSettingText = true
-        if saved == nil then
-            showingPlaceholder = true
-            edit:SetText(tostring(defaultValue))
-            SetEditTextColor(edit, "color.text.disabled", { 0.45, 0.45, 0.45, 1 })
-        else
-            showingPlaceholder = false
-            edit:SetText(tostring(saved))
-            edit:SetTextColor(1, 1, 1, 1)
-        end
+        edit.yuiLagPlaceholder = saved == nil
+        edit:SetText(tostring(saved or defaultValue))
+        ApplyValueEditColor(edit)
         if edit.HighlightText then edit:HighlightText(0, 0) end
         if edit.SetCursorPosition then edit:SetCursorPosition(0) end
         isSettingText = false
@@ -774,7 +769,7 @@ local function ConfigureValueEdit(edit, defaultValue, getValue, setValue, refres
 
     local function Commit()
         local text = edit:GetText()
-        if showingPlaceholder then text = "" end
+        if edit.yuiLagPlaceholder then text = "" end
         local value = NormalizeSavedValue(text)
         if setValue then setValue(value) end
         ApplyAndRefreshTicker()
@@ -783,15 +778,15 @@ local function ConfigureValueEdit(edit, defaultValue, getValue, setValue, refres
 
     edit:SetScript("OnEditFocusGained", function(self)
         if self.gui2Bg then GUI2:SetBorderColor(self.gui2Bg, "color.border.focus") end
-        if showingPlaceholder then
+        if self.yuiLagPlaceholder then
             isSettingText = true
             self:SetText("")
             isSettingText = false
-            showingPlaceholder = false
+            self.yuiLagPlaceholder = false
         elseif self.HighlightText then
             self:HighlightText()
         end
-        self:SetTextColor(1, 1, 1, 1)
+        ApplyValueEditColor(self)
     end)
 
     edit:SetScript("OnEditFocusLost", function(self)
@@ -816,8 +811,8 @@ local function ConfigureValueEdit(edit, defaultValue, getValue, setValue, refres
     edit:SetScript("OnTextChanged", function(self)
         if isSettingText then return end
         if self:HasFocus() then
-            showingPlaceholder = false
-            self:SetTextColor(1, 1, 1, 1)
+            self.yuiLagPlaceholder = false
+            ApplyValueEditColor(self)
         end
     end)
 
@@ -875,7 +870,7 @@ local function RenderValueCell(parent, x, y, width, entry, defaultValue, refresh
         size = VALUE_ICON_SIZE,
         icon = entry.icon or DEFAULT_ICON,
         texCoords = entry.iconTexCoord,
-        shape = "square",
+        shape = "theme",
         variant = "surface",
         padding = entry.specID and 2 or 0,
     })
@@ -894,6 +889,7 @@ local function RenderValueCell(parent, x, y, width, entry, defaultValue, refresh
     end
 
     local label = GUI2:CreateText(frame, entry.label or "", "font.size.md", "color.text.primary")
+    label.gui2ColorKey = nil
     label:SetPoint("LEFT", icon, "RIGHT", 8, 0)
     label:SetPoint("RIGHT", edit, "LEFT", -8, 0)
     label:SetJustifyH("LEFT")

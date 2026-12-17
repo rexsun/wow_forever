@@ -120,6 +120,132 @@ local function CreateGameMenuButton(parent, text, iconPath, onClick, tooltipTitl
     return btn
 end
 
+local function NameplateActionBlocked()
+    local security = YUI.API and YUI.API.Security
+    local inCombat = security and security.InCombatLockdown or InCombatLockdown
+    if inCombat and inCombat() then
+        YUI:Print(LC["game_menu.text.001"])
+        return true
+    end
+    return not featureEnabled
+end
+
+local function OpenNameplateSettings()
+    if not CloseGameMenu() then return end
+    YUI.WOW_API.RunSlashCmd("/platy")
+end
+
+local function CreateNameplatePanel(button, runtime, L)
+    local panel = GUI2:CreatePanel(button, { width = 228, height = 178 })
+    panel:Hide()
+    panel:SetPoint("TOPLEFT", button, "TOPRIGHT", 6, 0)
+    panel:SetClampedToScreen(true)
+    panel:EnableMouse(true)
+    local title = GUI2:CreateText(panel, L["settings.nameplates"], "font.size.md", "color.state.warning")
+    title:SetPoint("TOPLEFT", 12, -11)
+    local function Action(label, width, handler, tooltip)
+        return GUI2.Form:CreateButton(panel, {
+            text = label, width = width, height = 28, tooltip = tooltip, onClick = handler, tone = "default",
+            selectedSurface = "color.interaction.fill", selectedBorder = "color.interaction.border",
+            selectedTextColorKey = "color.text.primary",
+        })
+    end
+    local function PrimaryAction(label, width, handler)
+        local action = Action(label, width, handler)
+        GUI2.Form:StyleDialogPrimary(action)
+        action:SetHeight(28)
+        return action
+    end
+    local function SetChoice(action, selected)
+        action.gui2HoverSurfaceToken = selected and "color.interaction.primary" or "color.interaction.hover"
+        action.gui2PressedSurfaceToken = selected and "color.interaction.primaryPressed" or "color.control.pressed"
+        action:SetSelected(selected)
+    end
+    local function CityCheckbox(key, y)
+        local checkbox = GUI2.Form:CreateCheckbox(panel, {
+            text = L["settings.city_" .. key], tooltip = L["settings.city_" .. key .. ".tooltip"],
+            width = 204, height = 28,
+            onChange = function(widget, value)
+                local checked, active = runtime:GetCitySetting(key)
+                if not active or NameplateActionBlocked() then
+                    widget:SetChecked(checked, true)
+                    return
+                end
+                runtime:SetCitySetting(key, value, true)
+            end,
+        })
+        checkbox:SetPoint("TOPLEFT", 12, y)
+        return checkbox
+    end
+    panel.players = CityCheckbox("players", -34)
+    panel.npcs = CityCheckbox("npcs", -62)
+    local function RefreshCity(key)
+        local checked, active = runtime:GetCitySetting(key)
+        panel[key]:SetChecked(checked, true)
+        panel[key]:SetDisabled(not active)
+    end
+    local function Refresh()
+        RefreshCity("players")
+        RefreshCity("npcs")
+        local current = runtime:GetProfileChoice()
+        panel.round:SetShown(current ~= nil)
+        panel.square:SetShown(current ~= nil)
+        SetChoice(panel.round, current == "round")
+        SetChoice(panel.square, current == "square")
+        panel.confirm:Hide()
+        panel.cancel:Hide()
+        panel.pending = nil
+        panel:SetHeight(current and 178 or 142)
+    end
+    local function Choose(choice)
+        if NameplateActionBlocked() then return end
+        local current = runtime:GetProfileChoice()
+        if not current or current == choice then Refresh(); return end
+        panel.pending = choice
+        panel.round:Hide()
+        panel.square:Hide()
+        panel.confirm:SetText(string.format(L["nameplates.reload"], L["nameplates." .. choice]))
+        panel.confirm:Show()
+        panel.cancel:Show()
+    end
+    panel.round = Action(L["nameplates.round"], 99, function() Choose("round") end, L["nameplates.profile.tooltip"])
+    panel.square = Action(L["nameplates.square"], 99, function() Choose("square") end, L["nameplates.profile.tooltip"])
+    panel.round:SetPoint("TOPLEFT", 12, -94)
+    panel.square:SetPoint("TOPRIGHT", -12, -94)
+    panel.confirm = PrimaryAction("", 144, function()
+        if not panel.pending or NameplateActionBlocked() then return end
+        runtime:SwitchProfile(panel.pending)
+        Refresh()
+    end)
+    panel.cancel = Action(LC["common.cancel"], 54, Refresh)
+    panel.confirm:SetPoint("TOPLEFT", 12, -94)
+    panel.cancel:SetPoint("TOPRIGHT", -12, -94)
+    panel.open = PrimaryAction(L["nameplates.open"], 204, OpenNameplateSettings)
+    panel.open:SetPoint("BOTTOM", 0, 12)
+    button:HookScript("OnHide", function() panel:Hide() end)
+    panel:HookScript("OnHide", function() panel.pending = nil end)
+    panel.Refresh = Refresh
+    return panel
+end
+
+local function ToggleNameplatePanel(button)
+    local runtime = YUI.UtilityToolsNameplates
+    if not runtime or not runtime.GetCitySetting then return OpenNameplateSettings() end
+    local panel = button.nameplatePanel
+    YUI.HideGameTooltip()
+    if panel and panel:IsShown() then
+        panel:Hide()
+        return
+    end
+    if NameplateActionBlocked() then return end
+    if not panel then
+        panel = CreateNameplatePanel(button, runtime, YUI.Locale:Get("UtilityTools"))
+        button.nameplatePanel = panel
+    end
+    panel:Refresh()
+    panel:Show()
+end
+
 local function CreateBlizzardCooldownButton(parent, anchor)
     local button = CreateGameMenuButton(parent, LC["game_menu.short.cooldowns"],
         Assets:Core("images\\icons\\ycolor\\cooldown_manager_g12_128.png"),
@@ -355,11 +481,8 @@ local function InitGameMenu()
         if C_AddOns and C_AddOns.IsAddOnLoaded("Platynator") then
             local platyBtn = CreateGameMenuButton(rightFrame, LC["game_menu.short.nameplates"],
                 "Interface\\AddOns\\Platynator\\Assets\\logo.tga",
-                function()
-                    if not CloseGameMenu() then return end
-                    YUI.WOW_API.RunSlashCmd("/platy")
-                end,
-                LC["game_menu.text.021"], LC["game_menu.text.022"], 36, 36, 0
+                ToggleNameplatePanel,
+                LC["game_menu.text.021"], YUI.Locale:Get("UtilityTools")["nameplates.menu.tooltip"], 36, 36, 0, "ANCHOR_LEFT"
             )
             platyBtn:SetPoint("TOP", cdBtn, "BOTTOM", 0, -10)
             lastRightBtn = platyBtn

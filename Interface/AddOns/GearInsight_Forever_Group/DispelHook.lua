@@ -6,6 +6,8 @@
 --   关掉 = 收起面板，下次登录不再加载。信标被设成「点了才加载」= 登录没有面板，等信标加载才出来（同吃药转盘，已知限制）
 --   ⛔ 排在 WheelHook.lua 后面（信标最后一个文件）
 local _, ns = ...; ns = _G.GearInsightForever or ns
+-- 12-16 用户「设置里搜「驱散」搜不到」：开关 + 登录触发已挪到内核 GroupHookStub.lua（_Group 点了才加载时也登记 / 拉起）→ 内核有桩就整个跳过；下面只在旧内核 + 新信标混装时才跑
+if ns._dispelStub then return end
 local DISPEL_CLASS = { PRIEST = true, PALADIN = true, SHAMAN = true, DRUID = true, MAGE = true }
 local _, cls = UnitClass("player")
 if not DISPEL_CLASS[cls or ""] then return end

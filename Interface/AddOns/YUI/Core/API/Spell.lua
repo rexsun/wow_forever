@@ -1455,17 +1455,16 @@ function Spell.GetChargeDurationObject(spellID)
     return nil
 end
 
+local function CallDurationObjectMethod(durationObject, methodName)
+    local method = durationObject[methodName]
+    if type(method) == "function" then return method(durationObject) end
+end
+
 local function ReadDurationObjectMethod(durationObject, methodName)
     if durationObject == nil or type(methodName) ~= "string" then
         return nil, false
     end
-    local ok, value = pcall(function()
-        local method = durationObject[methodName]
-        if type(method) ~= "function" then
-            return nil
-        end
-        return method(durationObject)
-    end)
+    local ok, value = pcall(CallDurationObjectMethod, durationObject, methodName)
     if ok then
         return value, true
     end
@@ -1718,13 +1717,18 @@ function Spell.ReadCooldownReadyIgnoringGCD(spellID)
 end
 
 -- Optional evidence reuses the caller's state; no extra API read or allocation.
--- It is written only for a confirmed public, non-GCD start. Return values stay unchanged.
-function Spell.ReadCooldownRuleState(spellID, evidence)
+-- It is written only for a confirmed public, non-GCD start. Only an expiry
+-- check opts into a third result: a missing sample or GCD flag can be retried.
+function Spell.ReadCooldownRuleState(spellID, evidence, forExpiry)
     spellID = SafeNumberValue(spellID)
     if not (spellID and (YUI.IsForever or YUI.IsRetail)) then return false, false end
 
     local info = ReadRetailCooldownInfo(spellID)
-    if not info or IsSecretValue(info) then return false, false end
+    if IsSecretValue(info) then return false, false end
+    if not info then
+        if forExpiry then return false, false, true end
+        return false, false
+    end
 
     local isActive = info.isActive
     if IsSecretValue(isActive) or type(isActive) ~= "boolean" then
@@ -1736,7 +1740,9 @@ function Spell.ReadCooldownRuleState(spellID, evidence)
     if isActive == false then return false, true end
 
     local isOnGCD = info.isOnGCD
-    if IsSecretValue(isOnGCD) or type(isOnGCD) ~= "boolean" then
+    if IsSecretValue(isOnGCD) then return false, false end
+    if type(isOnGCD) ~= "boolean" then
+        if forExpiry and isOnGCD == nil then return false, false, true end
         return false, false
     end
 
@@ -2333,7 +2339,8 @@ local function ReadCooldownDisplayFull(
     spellID,
     chargeSpellID,
     target,
-    hasCharges
+    hasCharges,
+    afterCompletion
 )
     local info = Spell.GetInfo(spellID)
     local icon = Spell.GetTexture(spellID)
@@ -2412,6 +2419,20 @@ local function ReadCooldownDisplayFull(
     if durationObject == nil and (cooldownActive or cooldownStateSecret) then
         durationObject = Spell.GetCooldownDurationObject(spellID, true)
         if durationObject ~= nil then durationMode = "cooldown" end
+    end
+
+    -- A slot's natural expiry can overlap the next GCD. Reuse the newly
+    -- fetched ignore-GCD clock only on this boundary. A positive, missing or
+    -- restricted remaining time cannot override a running spell.
+    if afterCompletion and (YUI.IsRetail or YUI.IsForever)
+        and cooldownActive and not hasCharges and not hasChargesHint
+        and not cooldownGCDResolved and not IsSecretValue(cooldownInfo.isOnGCD)
+        and cooldownInfo.isOnGCD == nil and durationMode == "cooldown"
+        and not IsSecretValue(durationObject) then
+        local remaining = SafeNumberValue(ReadDurationObjectMethod(durationObject, "GetRemainingDuration"))
+        if remaining and remaining <= 0 then
+            cooldownActive, durationMode, durationObject = false, "none", nil
+        end
     end
 
     local changed = target.cooldownDisplayInitialized ~= true
@@ -2524,7 +2545,8 @@ function Spell.ReadCooldownDisplay(
         spellID,
         chargeSpellID,
         target,
-        hasCharges
+        hasCharges,
+        reason == "cooldown-done"
     )
 end
 

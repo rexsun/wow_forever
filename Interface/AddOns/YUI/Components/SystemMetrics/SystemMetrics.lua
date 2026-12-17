@@ -1078,6 +1078,13 @@ local function HidePinnedMetricTexts(row)
     if row.count then row.count:Hide() end
 end
 
+local function CreateMetricText(parent, justify)
+    local text = GUI2:CreateText(parent, "", PINNED_TOOLTIP_FONT_SIZE, "color.text.primary", justify)
+    text.gui2ColorKey = nil
+    text:SetWordWrap(false)
+    return text
+end
+
 local function AcquirePinnedTooltipRow(frame)
     frame.usedRows = (frame.usedRows or 0) + 1
     local index = frame.usedRows
@@ -1085,10 +1092,8 @@ local function AcquirePinnedTooltipRow(frame)
     local row = rows[index]
     if not row then
         row = {}
-        row.left = GUI2:CreateText(frame, "", PINNED_TOOLTIP_FONT_SIZE, "color.text.primary", "LEFT")
-        row.left:SetWordWrap(false)
-        row.right = GUI2:CreateText(frame, "", PINNED_TOOLTIP_FONT_SIZE, "color.text.primary", "RIGHT")
-        row.right:SetWordWrap(false)
+        row.left = CreateMetricText(frame, "LEFT")
+        row.right = CreateMetricText(frame, "RIGHT")
         rows[index] = row
     end
 
@@ -1131,20 +1136,17 @@ local function AddPinnedTooltipDoubleLine(frame, left, right, lr, lg, lb, rr, rg
     row.right:Show()
 end
 
-local function EnsurePinnedMetricTexts(frame, row)
+local function EnsureMetricTexts(frame, row)
     if row.current then return end
-    row.current = GUI2:CreateText(frame, "", PINNED_TOOLTIP_FONT_SIZE, "color.text.primary", "RIGHT")
-    row.peak = GUI2:CreateText(frame, "", PINNED_TOOLTIP_FONT_SIZE, "color.text.primary", "RIGHT")
-    row.count = GUI2:CreateText(frame, "", PINNED_TOOLTIP_FONT_SIZE, "color.text.primary", "RIGHT")
-    row.current:SetWordWrap(false)
-    row.peak:SetWordWrap(false)
-    row.count:SetWordWrap(false)
+    row.current = CreateMetricText(frame, "RIGHT")
+    row.peak = CreateMetricText(frame, "RIGHT")
+    row.count = CreateMetricText(frame, "RIGHT")
 end
 
 local function AddPinnedTooltipMetricRow(frame, left, current, peak, count,
     lr, lg, lb, vr, vg, vb)
     local row = AcquirePinnedTooltipRow(frame)
-    EnsurePinnedMetricTexts(frame, row)
+    EnsureMetricTexts(frame, row)
     row.right:Hide()
 
     local y = -PINNED_TOOLTIP_PADDING - ((frame.usedRows - 1) * PINNED_TOOLTIP_ROW_HEIGHT)
@@ -1258,17 +1260,8 @@ end
 local function AcquireGameTooltipMetricRow(writer, index, rightLine)
     local row = writer.metricRows[index]
     if not row then
-        row = {
-            current = GUI2:CreateText(GameTooltip, "", PINNED_TOOLTIP_FONT_SIZE,
-                "color.text.primary", "RIGHT"),
-            peak = GUI2:CreateText(GameTooltip, "", PINNED_TOOLTIP_FONT_SIZE,
-                "color.text.primary", "RIGHT"),
-            count = GUI2:CreateText(GameTooltip, "", PINNED_TOOLTIP_FONT_SIZE,
-                "color.text.primary", "RIGHT"),
-        }
-        row.current:SetWordWrap(false)
-        row.peak:SetWordWrap(false)
-        row.count:SetWordWrap(false)
+        row = {}
+        EnsureMetricTexts(GameTooltip, row)
         writer.metricRows[index] = row
     end
 

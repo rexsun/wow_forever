@@ -93,6 +93,19 @@ function Backend:ParkAura(element)
     element.container:SetEnabled(false)
 end
 
+-- A configuration change may arrive after the native provider has sealed
+-- the button. Keep its old style intact until the next permitted refresh.
+local function CanRestyleAura(regions)
+    local access = YUI.API.Unit and YUI.API.Unit.CanAccessAuraRegion
+    if not access then return true end
+    if not (access(regions.owner) and access(regions.count)
+        and access(regions.duration) and access(regions.cooldown)) then return false end
+    for _, edge in ipairs(regions.edges) do
+        if not access(edge) then return false end
+    end
+    return true
+end
+
 function Backend:ConfigureAura(element, record)
     local config = element.config
     if not element.container then
@@ -128,8 +141,10 @@ function Backend:ConfigureAura(element, record)
     container:SetAuraGroupMaxFrameCount("main", config.count)
     container:SetAuraGroupLayout("main", { elementWidth = 32, elementHeight = 32, elementSpacing = mainSpacing / scale, lineSpacing = lineSpacing / scale })
     for _, regions in ipairs(element.auraRegions) do
-        UF.View:StyleAuraRegions(regions, config, scale)
-        regions.owner:SetApplicationCount(regions.count, StackOptions(config))
+        if CanRestyleAura(regions) then
+            UF.View:StyleAuraRegions(regions, config, scale)
+            regions.owner:SetApplicationCount(regions.count, StackOptions(config))
+        end
     end
     container:SetUnit(record.unit)
     container:SetEnabled(true)

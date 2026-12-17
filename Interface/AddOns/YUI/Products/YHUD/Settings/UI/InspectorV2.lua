@@ -392,6 +392,7 @@ local function ShowControls(controls)
 end
 
 local function HideAppearancePageVariants(self)
+    if self.groupBarCornerPanel then self.groupBarCornerPanel:Hide() end
     local seen = {}
     HideControls(self.iconAppearanceControls, seen)
     HideControls(self.durationAppearanceControls, seen)
@@ -492,6 +493,7 @@ end
 
 local function HideMonitorDetailVariants(self)
     if YHUD.ClassExtra then YHUD.ClassExtra:HideSettings(self) end
+    if self.barCornerPanel then self.barCornerPanel:Hide() end
     HideControls(self.monitorStackThresholdControls)
     HideControls(self.monitorBarProgressControls)
     HideMonitorEffectsPage(self)
@@ -2044,6 +2046,265 @@ local function BuildNumericSliders(self)
     self.resourceWidthModeDropdown = resourceWidthModeDropdown
     for _, slider in pairs(sliders) do slider:Hide() end
     self.v2Sliders = sliders
+end
+
+function I.CanEditBarCorners(entry, monitor)
+    return GUI2.SetProjectedBarCorners ~= nil and YHUD:CanUseBarCorners(entry, monitor)
+end
+
+function I.CanEditResourceCorners(profile, groupId, id, setting, definition)
+    if not setting or not GUI2.CanRoundResourceBar then return false end
+    if id == "cast" then return true end
+    definition = definition or ResourceCatalog and ResourceCatalog:GetDefinition(id, profile, groupId)
+    if not definition then return false end
+    local kind = definition.provider and definition.provider.kind
+    if definition.providerBySpec then
+        local _, specID = Designer:GetResourcePreviewContext()
+        local provider = definition.providerBySpec[specID]
+        kind = provider and provider.kind or kind
+    end
+    -- Custom definitions use monitor-value for both stacks and charges.
+    if (kind == "monitor-value" or kind == "monitor-time") and YHUD.ResourceManager then
+        local custom = YHUD.ResourceManager:GetCustom(profile, groupId, id)
+        if not custom then return false end
+        if kind == "monitor-value" then
+            kind = custom.progress and custom.progress.source
+        elseif not (YHUD.IsSummonHawkEntry and YHUD:IsSummonHawkEntry(custom.entry))
+            and YHUD:CanUseBarAuraProgress(custom.entry, { view = "bar" }) then
+            kind = "aura-duration"
+        end
+    end
+    -- Check the live layers as well as the selected shape. The design preview
+    -- may omit live bindings for the very same resource.
+    return GUI2:CanRoundResourceBar({
+        mode = setting.displayMode,
+        independentCells = kind == "rune-cooldowns",
+        rechargeProgress = kind == "spell-charges",
+        partialRecharge = kind == "unit-power-partial",
+        auraApplicationSpellIDs = kind == "unit-aura-stacks" or kind == "adaptive-aura-stacks" or kind == "aura-stacks",
+        auraDurationSpellID = kind == "aura-duration",
+        rangedWindup = setting.rangedWindup,
+        thresholdColorEnabled = setting.thresholdColorEnabled,
+        thresholdMode = setting.thresholdMode,
+    })
+end
+
+function I.SyncBarCornerPreview(self)
+    local groupPanel = self.groupBarCornerPanel
+    local panel = groupPanel and groupPanel:IsVisible() and groupPanel or self.barCornerPanel or groupPanel
+    if panel then panel:SyncPreview() end
+end
+
+function I.CreateBarCornerPanel(body, reapply, finish, mode)
+    local resourceMode = mode == "resourceGroup" or mode == "resource"
+    local groupMode = mode == "group" or mode == "resourceGroup"
+    local panel = GUI2:CreateFrame(body, { width = CONTENT_WIDTH, height = 34, hidden = true })
+    local fieldX = resourceMode and FIELD_LABEL_WIDTH or FIELD_LABEL_WIDTH + 8
+    local fieldWidth = COLUMN_WIDTH - fieldX
+    local hitWidth, hitHeight = 22, 13
+    local tileLeft = SECOND_COLUMN_X + fieldX + fieldWidth / 2 - hitWidth
+    local tiles = {}
+    local inherit
+    local function CurrentTarget()
+        if DesignerUI.v2Refreshing or not panel:IsVisible() then return end
+        local session = Designer:GetSession()
+        local profile = Designer:GetProfile()
+        if not (session and session == panel.session and profile and session.selectedGroupId == panel.groupId
+            and DesignerUI.propertyPage == panel.page) then return end
+        local group = profile.groups.items[panel.groupId]
+        if not group or group ~= panel.group then return end
+        if resourceMode then
+            if group.layout ~= "resource" or DesignerUI.resourceStyleResourceId ~= panel.resourceId then return end
+            if groupMode or I.CanEditResourceCorners(profile, group.id, panel.resourceId,
+                YHUD:GetResourceSetting(profile, panel.resourceId, group.id)) then return group end
+            return
+        end
+        if group.layout ~= "bars" then return end
+        if groupMode then return group end
+        local monitor = profile.monitors[session.selectedMonitorId]
+        if monitor and monitor == panel.monitor and monitor.groupId == panel.groupId
+            and I.CanEditBarCorners(profile.entries[monitor.entryKey], monitor) then
+            return monitor
+        end
+    end
+    local function PaintTile(tile)
+        local rounded = panel.radius > 0 and panel.bits % (tile.flag * 2) >= tile.flag
+        -- Each quadrant samples an existing single-corner silhouette. Its
+        -- centre is opaque, so a square needs no additional texture.
+        local inset = rounded and 0 or 0.4
+        tile.shape:SetTexCoord(inset, 1 - inset, inset, 1 - inset)
+        tile.shape:SetVertexColor(GUI2:GetColor(tile.hovered and "color.text.primary"
+            or rounded and "color.accent.primary" or "color.text.disabled"))
+    end
+    local function UpdateTiles(radius, bits)
+        local paint = (panel.radius == 0) ~= (radius == 0) or panel.bits ~= bits
+        panel.radius, panel.bits = radius, bits
+        if paint then
+            for _, tile in ipairs(tiles) do PaintTile(tile) end
+        end
+    end
+    local function Radius(corners)
+        if corners == nil and GUI2.GetThemeCornerRadius then return GUI2:GetThemeCornerRadius("bar") end
+        return type(corners) == "table" and corners.radius or 0
+    end
+    local function ShowInheritance(custom)
+        if panel.custom == custom then return end
+        panel.custom = custom
+        if groupMode then
+            inherit:SetText(custom and T("designer.bar.corner_restore_theme") or T("designer.bar.corner_theme"))
+        else
+            inherit:SetText(custom and T("designer.bar.corner_restore") or T("designer.bar.corner_inherit"))
+        end
+        inherit:SetDisabled(not custom)
+    end
+    local function SetCorners(radius, bits, dragging)
+        local target = CurrentTarget()
+        if not target then return end
+        -- An omitted radius restores inheritance. Zero must opt out of a rounded parent.
+        local corners = false
+        if radius and radius > 0 and bits > 0 then
+            corners = { radius = radius, bits = bits }
+        elseif radius and Radius(panel.groupCorners) > 0 then
+            corners = "square"
+        end
+        local patch = { barCorners = corners }
+        local result, code
+        if mode == "resourceGroup" then
+            result, code = Designer:SetGroupResourceStyle(target.id, patch)
+        elseif mode == "resource" then
+            result, code = Designer:SetResourceAppearanceOverride(panel.resourceId, true, patch)
+        elseif groupMode then
+            result, code = Designer:SetGroupDurationStyle(target.id, patch)
+        else
+            result, code = Designer:SetMonitorAppearanceOverride(target.id, patch)
+        end
+        if code or (mode and not result) then return end
+        if radius then UpdateTiles(radius, bits) end
+        ShowInheritance(corners ~= false)
+        if resourceMode then
+            if dragging then reapply(result, mode == "resource" and panel.resourceId or nil)
+            else finish(result) end
+        elseif groupMode then
+            local view = YHUD.View
+            if not (view and view.ReapplyDesignBarCorners and view:ReapplyDesignBarCorners(target.id, result.barCorners))
+                and not DesignerUI:PreviewSelectedGroup() then
+                DesignerUI:ApplyPreview()
+            end
+            if not dragging then DesignerUI:Refresh(false, false) end
+        elseif dragging then
+            reapply(target.id, result or {})
+        else
+            -- Clearing the last exception also clears the designer's projection.
+            finish(nil, target.id, result or {})
+        end
+    end
+    local label = resourceMode and T(groupMode and "designer.resource.corner_group" or "designer.resource.corner_item")
+        or T("designer.bar.corner_radius", "圆角半径")
+    local radiusLabel = GUI2:CreateText(panel, label,
+        "font.size.md", "color.text.primary", "LEFT")
+    Place(radiusLabel, panel, 0, -5, fieldX - 8)
+    inherit = GUI2.Form:CreateButton(panel, {
+        text = T(groupMode and "designer.bar.corner_theme" or "designer.bar.corner_inherit"),
+        width = FIELD_LABEL_WIDTH, height = 26,
+        onClick = function() SetCorners() end,
+    })
+    Place(inherit, panel, SECOND_COLUMN_X, 0)
+    local slider = GUI2.Form:CreateSlider(panel, {
+        inline = true, tooltip = T(resourceMode and "designer.resource.corner_hint" or "designer.bar.corner_input_hint"),
+        min = 0, max = 16, step = 1, precision = 0,
+        set = function(value) SetCorners(value, panel.bits, true) end,
+        onCommit = function()
+            if not CurrentTarget() then return end
+            if resourceMode then DesignerUI:CommitV2SliderPreview() end
+            DesignerUI:Refresh(false, false)
+        end,
+    })
+    slider:SetCompactMode(true, fieldWidth)
+    Place(slider, panel, fieldX, -1)
+    local function ToggleCorner(tile)
+        if panel.radius == 0 then
+            SetCorners(8, tile.flag)
+        else
+            local enabled = panel.bits % (tile.flag * 2) >= tile.flag
+            SetCorners(panel.radius, panel.bits + (enabled and -tile.flag or tile.flag))
+        end
+    end
+    local function EnterTile(tile)
+        tile.hovered = true
+        PaintTile(tile)
+        if GameTooltip then
+            GameTooltip:SetOwner(tile, "ANCHOR_RIGHT")
+            GameTooltip:SetText(tile.title)
+            GameTooltip:AddLine(T("designer.bar.corner_hint"), 1, 1, 1, true)
+            GameTooltip:Show()
+        end
+    end
+    local function LeaveTile(tile)
+        tile.hovered = nil
+        PaintTile(tile)
+        YUI.HideGameTooltip()
+    end
+    local root = GUI2.GetCornerRoot and GUI2:GetCornerRoot() or YUI.Assets:Product("yhud", "gui\\bar-corners\\")
+    for index, name in ipairs({ "top_left", "top_right", "bottom_left", "bottom_right" }) do
+        local left, top = index % 2 == 1, index <= 2
+        local tile = GUI2:CreateButtonFrame(panel, {
+            width = hitWidth, height = hitHeight, clicks = "LeftButtonUp", onClick = ToggleCorner,
+        })
+        tiles[index] = tile
+        tile.flag = 2 ^ (index - 1)
+        tile.title = T("designer.text_position." .. name)
+        tile.shape = tile:CreateTexture(nil, "ARTWORK")
+        -- Keep the click targets contiguous around the small two-pixel cross.
+        tile.shape:SetSize(16, 10)
+        tile.shape:SetPoint("CENTER", tile, "CENTER", left and 2 or -2, top and -0.5 or 0.5)
+        tile.shape:SetTexture(root .. ("mask-16-%d.tga"):format(tile.flag))
+        tile:SetScript("OnEnter", EnterTile)
+        tile:SetScript("OnLeave", LeaveTile)
+        Place(tile, panel, left and tileLeft or tileLeft + hitWidth, top and 0 or -hitHeight)
+    end
+    function panel:SyncPreview()
+        local view = YHUD.View
+        if DesignerUI.v2Refreshing or not (view and view.SetDesignBarCornerPreview) then return end
+        local target = CurrentTarget()
+        view:SetDesignBarCornerPreview(not groupMode and target and target.id or nil, target and self.groupId)
+    end
+    if not resourceMode then
+        panel:SetScript("OnShow", panel.SyncPreview)
+        panel:SetScript("OnHide", panel.SyncPreview)
+    end
+    function panel:RefreshTheme()
+        if not self:IsVisible() then return end
+        if not self.custom and self.groupCorners == nil then
+            UpdateTiles(Radius(nil), 15)
+            slider:SetValue(self.radius, true)
+        end
+        for _, tile in ipairs(tiles) do PaintTile(tile) end
+    end
+    if GUI2.RegisterThemeObject then GUI2:RegisterThemeObject(panel) end
+    function panel:Bind(target, top, groupCorners, resourceId, setting)
+        local profile = Designer:GetProfile()
+        self.session, self.page = Designer:GetSession(), DesignerUI.propertyPage
+        self.groupId = (groupMode or resourceMode) and target.id or target.groupId
+        self.group = profile.groups.items[self.groupId]
+        self.resourceId = resourceId
+        local corners = groupCorners
+        if groupMode then
+            ShowInheritance(groupCorners ~= nil)
+        else
+            if not resourceMode then self.monitor = profile.monitors[target.id] end
+            self.groupCorners = groupCorners
+            local item = setting or target
+            local override = item.appearanceOverride and item.appearanceOverride.barCorners
+            ShowInheritance(override ~= nil)
+            if override ~= nil then corners = override end
+        end
+        UpdateTiles(Radius(corners), type(corners) == "table" and corners.bits or 15)
+        slider:SetValue(self.radius, true)
+        Place(self, body, 0, -top)
+        self:Show()
+        return top + self:GetHeight()
+    end
+    return panel
 end
 
 local function BuildMonitorBrowser(self)
@@ -4307,6 +4568,9 @@ local function BuildMonitorBrowser(self)
         end,
     })
     BindMonitorAppearanceTarget(appearanceTrack)
+    self.CreateBarCornerPanel = function()
+        return I.CreateBarCornerPanel(body, ReapplyMonitorAppearance, FinishMonitorAppearanceSession)
+    end
     if I.BuildBarProgressUI then
         I.BuildBarProgressUI(self, CONTENT_WIDTH, {
             resolveTarget = ResolveMonitorAppearanceTarget,
@@ -7482,6 +7746,8 @@ end
 
 local function HideAllPageControls(self)
     for _, page in pairs(self.playerCastPages or {}) do HideControls(page.controls) end
+    if self.groupBarCornerPanel then self.groupBarCornerPanel:Hide() end
+    if self.barCornerPanel then self.barCornerPanel:Hide() end
     HideControls(self.monitorStackThresholdControls)
     HideControls(self.monitorBarProgressControls)
     HideControls(self.barWidthControls)
@@ -8314,6 +8580,18 @@ DesignerUI.resourceAppearanceExtensions.severity = {
     end,
 }
 
+function I.PlaceResourceCorners(self, group, y, groupCorners, resourceId, setting)
+    local key = setting and "resourceItemCornerPanel" or "resourceGroupCornerPanel"
+    local panel = self[key]
+    if not panel then
+        panel = I.CreateBarCornerPanel(self.groupInspectorBody, RefreshResourceSliderMutation,
+            RefreshResourceMutation, setting and "resource" or "resourceGroup")
+        self[key] = panel
+        self.resourceV2Controls[#self.resourceV2Controls + 1] = panel
+    end
+    return -panel:Bind(group, -y, groupCorners, resourceId, setting)
+end
+
 local function RefreshResourceAppearancePage(self, profile, group)
     if self.resourceV2Appearance and self.resourceV2Appearance.windup then
         HideControls(self.resourceV2Appearance.windup.controls)
@@ -8330,6 +8608,7 @@ local function RefreshResourceAppearancePage(self, profile, group)
     local style = YHUD:GetResourceGroupStyle(profile, group.id)
     local resourceId, setting = EnsureResourceStyleSelection(self, profile)
     if not resourceId and self.ShowEmptyResourceSelection then return self:ShowEmptyResourceSelection("appearance") end
+    local corners = GUI2 and GUI2.CanRoundResourceBar
     if resourceId == "cast" then
         for _, control in ipairs({ self.resourceBorderDropdown, ui.height }) do
             if control.gui2CompactSlider then control:SetCompactMode(false) end
@@ -8353,6 +8632,7 @@ local function RefreshResourceAppearancePage(self, profile, group)
         self.resourceBackgroundPicker:SetValue(style.backgroundColor, true)
         self.resourceTextureDropdown:SetValue(style.fillTexture, true)
         self.resourceBorderColorPicker:SetValue(style.borderColor, true)
+        if corners then y = I.PlaceResourceCorners(self, group, y, style.barCorners, resourceId) end
         if mixed then
             PlaceSection(ui.itemDivider, body, y)
             y = y - 28
@@ -8365,6 +8645,7 @@ local function RefreshResourceAppearancePage(self, profile, group)
         ShowControls({ ui.fillColorLabel, ui.fillColor })
         PlaceResourceField(ui.fillColorLabel, ui.fillColor, body, SECOND_COLUMN_X, y + 64)
         ui.fillColor:SetValue(setting.fillColor, true)
+        if corners then y = I.PlaceResourceCorners(self, group, y, style.barCorners, resourceId, setting) end
         if group.contentPolicy ~= "cast-only" then
             ShowControls({ ui.heightOverrideLabel, ui.heightOverride, ui.heightLabel, ui.height })
             PlaceResourceSwitch(ui.heightOverrideLabel, ui.heightOverride, body, 0, y)
@@ -8384,7 +8665,8 @@ local function RefreshResourceAppearancePage(self, profile, group)
         return
     end
     local override = setting and setting.appearanceOverride
-    local effective = override or style
+    local hasAppearance = override ~= nil and override.border ~= nil
+    local effective = hasAppearance and override or style
     self.resourceBorderDropdown:SetValue(style.border, true)
     self.resourceBackgroundPicker:SetValue(style.backgroundColor, true)
     self.resourceTextureDropdown:SetValue(style.fillTexture, true)
@@ -8440,6 +8722,7 @@ local function RefreshResourceAppearancePage(self, profile, group)
         { global[2], global[4], "color" }, { global[11], global[12], "color" })
     y = I.PlaceResourceAppearanceRow(body, y,
         { global[1], global[3], "number" }, { nil, ui.restoreDefaults, "button" })
+    if corners then y = I.PlaceResourceCorners(self, group, y, style.barCorners, resourceId) end
     PlaceSection(ui.itemDivider, body, y - 4)
     y = y - 32
 
@@ -8510,6 +8793,9 @@ local function RefreshResourceAppearancePage(self, profile, group)
         { ui.heightOverrideLabel, ui.heightOverride, "switch" },
         { ui.heightLabel, ui.height, "number" })
     SetDisabled(ui.height, not heightOverridden)
+    if corners and I.CanEditResourceCorners(profile, group.id, resourceId, setting, definition) then
+        y = I.PlaceResourceCorners(self, group, y, style.barCorners, resourceId, setting)
+    end
     if not nativePoints then
         y = I.PlaceResourceAppearanceRow(body, y,
             { ui.overrideLabel, ui.override, "switch" },
@@ -8519,7 +8805,7 @@ local function RefreshResourceAppearancePage(self, profile, group)
         ui.borderLabel, ui.border, ui.backgroundLabel, ui.background,
         ui.textureLabel, ui.texture, ui.borderColorLabel, ui.borderColor,
     }
-    if override and not nativePoints then
+    if hasAppearance and not nativePoints then
         y = I.PlaceResourceAppearanceRow(body, y,
             { ui.textureLabel, ui.texture, "select" }, { ui.backgroundLabel, ui.background, "color" })
         y = I.PlaceResourceAppearanceRow(body, y,
@@ -8600,7 +8886,7 @@ local function RefreshResourceAppearancePage(self, profile, group)
     local extension = not nativePoints and definition and self.resourceAppearanceExtensions[definition.appearanceExtension]
     if extension then nextY = extension:Refresh(self, body, ui, setting, extensionY) end
     SetControlValue(ui.resource, resourceId)
-    ui.override:SetValue(setting and setting.appearanceOverride ~= nil, true)
+    ui.override:SetValue(hasAppearance, true)
     ui.heightOverride:SetValue(heightOverridden, true)
     ui.height:SetValue(
         heightOverridden and setting.heightOverride or groupLayout.height,
@@ -8779,14 +9065,26 @@ local function RefreshAppearancePage(self, profile, group)
         Place(self.fillColorPicker, body, 0, -140, COLUMN_WIDTH)
         Place(self.trackColorPicker, body, SECOND_COLUMN_X, -140, COLUMN_WIDTH)
         Place(self.fillTextureLabel, body, 0, -182)
-        Place(self.fillTextureDropdown, body, 0, -202, CONTENT_WIDTH)
+        Place(self.fillTextureDropdown, body, 0, -202, COLUMN_WIDTH)
+        Place(self.borderLabel, body, SECOND_COLUMN_X, -182)
+        Place(self.borderDropdown, body, SECOND_COLUMN_X, -202, COLUMN_WIDTH)
+        self.borderLabel:Show()
+        self.borderDropdown:Show()
+        self.borderDropdown:SetValue(style.barBorder
+            or (YHUD:IsBarBorder(style.iconBorder) and style.iconBorder or "thin"), true)
         self.pandemicGlowSwitch:SetValue(
             not (profile.style and profile.style.pandemicGlow == false),
             true
         )
-        Place(self.pandemicGlowDivider, body, 0, -254, CONTENT_WIDTH)
-        Place(self.pandemicGlowLabel, body, 0, -292)
-        Place(self.pandemicGlowSwitch, body, SWITCH_X, -288)
+        local offset = 0
+        if group.layout == "bars" and GUI2.SetProjectedBarCorners then
+            self.groupBarCornerPanel = self.groupBarCornerPanel or I.CreateBarCornerPanel(body, nil, nil, "group")
+            self.groupBarCornerPanel:Bind(group, 246, style.barCorners)
+            offset = self.groupBarCornerPanel:GetHeight()
+        end
+        Place(self.pandemicGlowDivider, body, 0, -254 - offset, CONTENT_WIDTH)
+        Place(self.pandemicGlowLabel, body, 0, -292 - offset)
+        Place(self.pandemicGlowSwitch, body, SWITCH_X, -288 - offset)
         self.pandemicGlowDivider:Show()
         self.pandemicGlowLabel:Show()
         self.pandemicGlowSwitch:Show()
@@ -9723,10 +10021,16 @@ local function PlaceMonitorAppearanceOverride(
         true
     )
     self.monitorResetAppearance:SetDisabled(override == nil
-        or not (override.fillColor or override.trackColor or override.stackThresholds or override.rechargeColor))
+        or not (override.fillColor or override.trackColor or override.stackThresholds
+            or override.rechargeColor or override.barCorners))
     local actionTop = top + 66
     if group.layout == "bars" and I.PlaceBarRechargeAppearanceUI then
         actionTop = I.PlaceBarRechargeAppearanceUI(self, monitor, style, actionTop, CONTENT_WIDTH)
+    end
+    if group.layout == "bars" and self.CreateBarCornerPanel
+        and I.CanEditBarCorners(profile.entries[monitor.entryKey], monitor) then
+        self.barCornerPanel = self.barCornerPanel or self.CreateBarCornerPanel()
+        actionTop = self.barCornerPanel:Bind(monitor, actionTop, style.barCorners)
     end
     Place(self.monitorResetAppearance, body, SECOND_COLUMN_X + FIELD_LABEL_WIDTH + 8,
         -actionTop, COLUMN_WIDTH - FIELD_LABEL_WIDTH - 8)
@@ -10693,6 +10997,7 @@ function DesignerUI:FinishV2CorePageRefresh(animate, rebuildPreview)
         self:ApplyPreview()
     end
     self:PositionInspector(animate)
+    I.SyncBarCornerPreview(self)
     self:RefreshGlowEditor(false)
     self:PositionGlowEditor()
     return true
@@ -10710,7 +11015,7 @@ function DesignerUI:BeginStagedInspectorRefresh(animate, rebuildPreview)
     if self.stagedInspectorRefresh then
         return nil, "staged-refresh-active"
     end
-    if self.designerMode == "skyriding" then
+    if self.designerMode == "skyriding" or self.designerMode == "raid" then
         local ready, code = self:Refresh(animate, rebuildPreview)
         if not ready then return ready, code end
         self.stagedInspectorRefresh = { skip = true }
@@ -10773,6 +11078,7 @@ function DesignerUI:AbortStagedInspectorRefresh()
     self.stagedInspectorRefresh = nil
     self.v2CoreRefreshContext = nil
     self.v2Refreshing = false
+    I.SyncBarCornerPreview(self)
     return true
 end
 
@@ -10781,8 +11087,9 @@ function DesignerUI:Refresh(animate, rebuildPreview)
         local ready, code = self:EnsureUI()
         if not ready then return ready, code end
     end
-    if self.designerMode == "skyriding" then
+    if self.designerMode == "skyriding" or self.designerMode == "raid" then
         self:RefreshDesignerGeometry()
+        if self.designerMode == "raid" and rebuildPreview ~= false then self:ApplyPreview() end
         if self.panel then self.panel:Hide() end
         if self.SyncDesignerModePresentation then
             self:SyncDesignerModePresentation()

@@ -1,6 +1,34 @@
 -- Generated from Docs/Products/YUI_AuctionHelper/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("auction_helper", {
+-- YUI-Notes-Record: yah-139|forever|b60ccf6b3c37b4c2f171fab9563ac68cf8b609828c3b0ed98378056a4640e295
+    {
+        version = "yah-139",
+        date = "2026-12-17",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "优化：购物助手 改善与新版 Halo、Flare 等插件同时使用时的兼容性。",
+            },
+            enUS = {
+                "Improved: Shopping Assistant Updated shared components for compatibility with the latest Halo and Flare releases.",
+            },
+        },
+    },
+-- YUI-Notes-Record: yah-139|mainline|4cb1d72a5de507eeaea5bafc84f80edb9dffd412eb6d0fe323c807ce24d46e4b
+    {
+        version = "yah-139",
+        date = "2026-12-17",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "优化：购物助手 改善与新版 Halo、Flare 等插件同时使用时的兼容性。",
+            },
+            enUS = {
+                "Improved: Shopping Assistant Updated shared components for compatibility with the latest Halo and Flare releases.",
+            },
+        },
+    },
 -- YUI-Notes-Record: yah-138|forever|4c8a967fff937fafdbb8472f5146ea7a3b355de57eae7d0a8adacab48f00bb71
     {
         version = "yah-138",
@@ -202,20 +230,6 @@ CL:Register("auction_helper", {
     {
         version = "yah-129",
         date = "2026-11-09",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "同步共享核心，兼容新版 YUI 系列插件。",
-            },
-            enUS = {
-                "Updated the shared core for compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: yah-128|mainline|8c86238e1a3dbce7bdb3dbb9cc60c68cc254241bec5da514bf79aa7796b1cb6e
-    {
-        version = "yah-128",
-        date = "2026-11-05",
         clients = { "Retail" },
         content = {
             zhCN = {

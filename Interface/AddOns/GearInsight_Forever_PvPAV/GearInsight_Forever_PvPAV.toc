@@ -1,0 +1,17 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Alterac Valley alerts
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 奥山提醒
+## Notes: GearInsight Forever Alterac Valley alerts: general / captain / summon / mine / air notices, boss health when seen, quest items to turn in, reinforcements if shown. Loaded only inside Alterac Valley by the battleground helper
+## Notes-zhCN: GearInsight 无限版奥山提醒：将军被攻击 / 阵亡、队长阵亡、伊弗斯 / 洛克霍拉降临、矿洞易主、空军，看到时的首领血量、背包任务物品够数提醒、界面有增援数时显示；只在奥山由战场助手加载
+## Author: GearInsight
+## Version: 1.14.18
+## Dependencies: GearInsight_Forever, GearInsight_Forever_PvPBG
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\INV_Jewelry_Necklace_21
+
+# 12-16 用户「调研并集合所有实用的奥特兰克山谷的提醒能力进入PVP战场模块」：
+#   战场助手 _PvPBG 认出奥山才 LoadAddOn（别的战场 / 野外 / 登录都不加载）；塔楼碉堡墓地计时在 _PvPBG（所有战场共用）
+#   开关登记在组队信标 _Group 的 PvPBGHook.lua（设置 → 战场 → 奥特兰克山谷）；⛔ 不自动发言；⛔ 不读战斗日志 / 第三方插件
+#   整个子插件 HOLD（_hold.txt）：发版脚本整个文件夹不进包（gi_forever_pack.WHOLE_HOLD_OK）；网易DD 包不带（gi_forever_pack.BG_ONLY）
+#   ⛔ 这里的文件都晚于主插件加载：文件头一律 ns = _G.GearInsightForever or ns
+PvPAV.lua

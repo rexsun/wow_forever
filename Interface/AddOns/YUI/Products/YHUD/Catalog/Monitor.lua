@@ -138,7 +138,15 @@ local function GetPlayerRaceContext()
     return lookupToken, string.lower(lookupToken), presets
 end
 
+local function GetRacialMemberSpellID(member)
+    return IsPositiveInteger(
+        type(member) == "table" and member.spellID or member
+    )
+end
+
 local function RacialEntryAllowed(entry, classToken)
+    local excluded = PRESETS.excludedRacialSpells
+    if excluded and excluded[GetRacialMemberSpellID(entry)] then return false end
     if type(entry) ~= "table" then return true end
     if entry.class and entry.class ~= classToken then return false end
     if entry.notClass and entry.notClass == classToken then return false end
@@ -150,12 +158,6 @@ local function IsKnownSpell(spellID)
     return api
         and api.IsKnownOrInSpellBook
         and api.IsKnownOrInSpellBook(spellID) == true
-end
-
-local function GetRacialMemberSpellID(member)
-    return IsPositiveInteger(
-        type(member) == "table" and member.spellID or member
-    )
 end
 
 local function CollectRacialFamilySpellIDs(member)

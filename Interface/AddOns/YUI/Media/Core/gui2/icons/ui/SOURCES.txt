@@ -39,3 +39,7 @@ list: List
 list-checks: ListChecks
 globe: Globe
 map-pin: MapPin
+copy: Copy
+funnel: Funnel
+eye: Eye
+arrow-down-to-line: ArrowDownToLine

@@ -213,6 +213,29 @@ function Security.IsSecretValue(value)
     return false
 end
 
+-- For optional event handoffs on public frames only. Intrinsic AuraContainer
+-- event lists are never addon-owned, regardless of this capability check.
+local function CheckEventAccess(frame)
+    if frame.CanBeAccessedInContext then
+        local allowed = frame:CanBeAccessedInContext()
+        if Security.IsSecretValue(allowed) or allowed ~= true then return false end
+    elseif frame.IsForbidden then
+        local blocked = frame:IsForbidden()
+        if Security.IsSecretValue(blocked) or blocked ~= false then return false end
+    end
+    local aspect = Enum and Enum.ForbiddenAspect and Enum.ForbiddenAspect.EventRegistrations
+    if not aspect then return true end
+    if not frame.HasAnyForbiddenAspects then return false end
+    local blocked = frame:HasAnyForbiddenAspects(aspect)
+    return not Security.IsSecretValue(blocked) and blocked == false
+end
+
+function Security.CanAccessEventRegistrations(frame)
+    if Security.IsSecretValue(frame) or not frame then return false end
+    local ok, allowed = pcall(CheckEventAccess, frame)
+    return ok and allowed == true
+end
+
 function Security.ClassifyValue(value)
     if value == nil then
         return "nil"

@@ -794,7 +794,7 @@ function View:ApplyGroupDisplayLayers(profile, projection)
     for index = 1, #ordered do
         local runtime = ordered[index].runtime
         local targetStrata = self.designMode
-            and (projection and self.designLayoutMode
+            and (projection and (self.designLayoutMode or self.designClassLayer)
                 and DESIGN_LAYOUT_DISPLAY_STRATA or DESIGN_DISPLAY_STRATA)
             or runtime.baseFrameStrata
         local nextCursor = I.AssignRuntimeDisplayLayers(

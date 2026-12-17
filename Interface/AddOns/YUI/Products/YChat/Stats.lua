@@ -80,6 +80,7 @@ local values = {
     safeMessageFilters = 0,
     safeMessagePrefixCount = 0,
     safeMessagePrefixBlocked = 0,
+    safeMessageAdsBlocked = 0,
     safeMessageQueueDepth = 0,
     safeMessageQueueDrops = 0,
     safeMessageFilterCalls = 0,
@@ -154,6 +155,7 @@ local values = {
 
 local counterDefaults = {
     safeMessagePrefixBlocked = 0,
+    safeMessageAdsBlocked = 0,
     events = 0,
     metadataAppends = 0,
     dirtyRequests = 0,

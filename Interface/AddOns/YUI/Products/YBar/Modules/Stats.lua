@@ -312,7 +312,7 @@ local function SetTextIfChanged(fontString, value)
     value = value or ""
     if fontString._yuiStatsText == value then return false end
     fontString._yuiStatsText = value
-    fontString:SetText(value)
+    YBar:SetBarItemText(fontString, value)
     return true
 end
 
@@ -675,13 +675,11 @@ function Module:CreateBarItem(parent)
 
     self.frame:SetScript("OnEnter", function(frame)
         if YBar.OnModuleEnter then YBar:OnModuleEnter(frame) end
-        YBar:SetThemedTextAccent(frame.text)
         self:ShowTooltip(frame)
     end)
     self.frame:SetScript("OnLeave", function(frame)
         if YBar.OnModuleLeave then YBar:OnModuleLeave(frame) end
         YUI.HideGameTooltip()
-        YBar:RestoreThemedTextColor(frame.text, "color.ybar.text")
     end)
 
     local actionHost = YBar:CreateActionHost(self.frame, {

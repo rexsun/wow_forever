@@ -79,7 +79,10 @@ local function PrepareQuotes()
     return true
 end
 
-function Value.GetLootTotal(loot)
+local Estimate
+
+-- 同一次结算只打开一次报价缓存，跨过缓存过期点也不会混用两套单价。
+function Value.GetLootTotal(loot, item)
     if not loot or #loot == 0 or not PrepareQuotes() then return end
     local total = 0
     for _, material in ipairs(loot) do
@@ -93,21 +96,44 @@ function Value.GetLootTotal(loot)
         if not quote then return end
         total = total + quote.price * count
     end
-    if total > 0 and total < math.huge then return math.floor(total + 0.5) end
+    if not (total > 0 and total < math.huge) then return end
+    local actual = math.floor(total + 0.5)
+    local level = item and Security.SafeNumber(item.level)
+    local data = YUI.ProfessionAssistantDisenchantData
+    -- 产出表只用于估算原装备的预期，已确认的拾取按全部材料的实际价值参与比较。
+    local results = level and data and data.Find(Security.SafeNumber(item.quality),
+        Security.SafeNumber(item.classID), level, Security.SafeNumber(item.itemID))
+    local estimate = results and not results.unconfirmed and Estimate(results)
+    if estimate and estimate.expected then return actual, estimate end
+    return actual
 end
 
-function Value.Get(results)
-    if not PrepareQuotes() then return end
+Estimate = function(results)
     local cached = estimateByBand[results]
     if cached then return cached end
 
+    -- 团本掉落的概率和数量未知，只为 Shift 提示提供材料单价。
+    if results.unconfirmed then
+        local prices = {}
+        for index, result in ipairs(results) do
+            local quote = GetQuote(result.itemID)
+            if quote then prices[index] = quote.price end
+        end
+        local estimate = { unitPrices = next(prices) and prices }
+        estimateByBand[results] = estimate
+        return estimate
+    end
+
     local total, priced, oldest, unknownAge = 0, 0, 0, false
+    local lowest, highest = math.huge, 0
     local unitPrices = {}
     for index, result in ipairs(results) do
         local quote = GetQuote(result.itemID)
         if quote then
             unitPrices[index] = quote.price
             total = total + result.probability * (result.min + result.max) * quote.price / 200
+            lowest = math.min(lowest, result.min * quote.price)
+            highest = math.max(highest, result.max * quote.price)
             priced = priced + 1
             if quote.days then oldest = math.max(oldest, quote.days) else unknownAge = true end
         end
@@ -120,6 +146,12 @@ function Value.Get(results)
         estimate.money = FormatMoney(total)
         estimate.unitPrices = unitPrices
         estimate.partial = priced < #results
+        if not estimate.partial and total > 0 and highest < math.huge then
+            estimate.expected = math.floor(total + .5)
+            estimate.minimum = math.floor(lowest + .5)
+            estimate.maximum = math.floor(highest + .5)
+            estimate.fresh = not unknownAge and oldest < OLD_PRICE_DAYS
+        end
         if oldest >= OLD_PRICE_DAYS then
             local ageKey = unknownAge and "tooltip.knownOldest" or "tooltip.oldest"
             estimate.note = L[ageKey]:format(oldest)
@@ -129,6 +161,26 @@ function Value.Get(results)
     end
     estimateByBand[results] = estimate
     return estimate
+end
+
+function Value.Get(results)
+    if PrepareQuotes() then return Estimate(results) end
+end
+
+-- 与提示共用同一批报价。缺价、日期未知或过期时不建议卖店。
+function Value.UpdateVendorHints(items, enabled)
+    local data = enabled and #items > 0 and PrepareQuotes() and YUI.ProfessionAssistantDisenchantData
+    for _, item in ipairs(items) do
+        item.vendorGain = nil
+        local price = item.sellPrice
+        if data and price and price > 0 and price < math.huge then
+            local results = data.Find(item.quality, item.classID, item.level, item.itemID)
+            local estimate = results and not results.unconfirmed and Estimate(results)
+            if estimate and estimate.fresh and price > estimate.expected then
+                item.vendorGain = price - estimate.expected
+            end
+        end
+    end
 end
 
 YUI.ProfessionAssistantDisenchantValue = Value

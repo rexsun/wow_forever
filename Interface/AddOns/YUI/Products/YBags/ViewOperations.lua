@@ -24,19 +24,21 @@ local function CompactIconRows(rows)
     end
     return hasIcon
 end
-local function StyleRowHighlight(highlight,native)
-    if native then
+local function StyleRowHighlight(row,skin)
+    local highlight=row.menuHighlight or row.rowHighlight
+    if skin=="native" then
         highlight:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
         highlight:SetBlendMode("ADD")
     else
         highlight:SetColorTexture(G:GetColor("color.control.hover"))
         highlight:SetBlendMode("BLEND")
     end
+    B.Appearance:ApplyRowCorners(row,highlight,row.stripe,skin)
 end
 local function RefreshMenuHighlights(menu)
-    local native=B:GetConfig().skin=="native"
+    local skin=B:GetConfig().skin
     for n=1,menu.rowCount or 0 do
-        StyleRowHighlight(menu.rows[n].menuHighlight,native)
+        StyleRowHighlight(menu.rows[n],skin)
     end
 end
 local function MenuRowEnter(button)
@@ -224,7 +226,7 @@ function V:Directory(owner)
             tab:SetPoint("TOPLEFT",12+(n-1)*67,-32)
             tab.text=G:CreateText(tab,B:T("directory."..kind),12,"color.text.secondary");tab.text:SetAllPoints()
             tab.line=G:CreateTexture(tab,"color.text.heading","OVERLAY");tab.line:SetHeight(2);tab.line:SetPoint("BOTTOMLEFT",3,0);tab.line:SetPoint("BOTTOMRIGHT",-3,0)
-            B.Appearance:Hover(tab)
+            tab.rowHighlight=B.Appearance:Hover(tab)
             tab:SetScript("OnClick",function(button) panel.kind=button.kind;panel.first=1;self:RenderDirectory() end)
         end
         panel:SetScript("OnShow",function()
@@ -242,8 +244,9 @@ function V:Directory(owner)
         self:RegisterEscape(panel)
         G.WindowAppearance:Register(panel,{themeProvider=function() return B:GetConfig().skin=="native" and "native" or "dark" end,
             heading=panel.title,role="helper",noTopBar=true,nativeBorderOverflow=true,onRefresh=function(frame)
-                local native=B:GetConfig().skin=="native"
-                for _,row in ipairs(frame.rows) do StyleRowHighlight(row.rowHighlight,native) end
+                local skin=B:GetConfig().skin
+                for _,tab in ipairs(frame.tabs) do B.Appearance:ApplyRowCorners(tab,tab.rowHighlight,tab.line,skin) end
+                for _,row in ipairs(frame.rows) do StyleRowHighlight(row,skin) end
             end})
     end
     local panel=self.directoryPanel;panel.owner=owner;panel.first=1;panel:ClearAllPoints()
@@ -303,7 +306,7 @@ function V:PaintDirectory()
             row.check=G:CreateTexture(row,nil,"OVERLAY");row.check:SetTexture("Interface\\Buttons\\UI-CheckBox-Check");row.check:SetSize(16,16);row.check:SetPoint("RIGHT",-4,0)
             row.rowHighlight=G:CreateTexture(row,nil,"BORDER")
             row.rowHighlight:SetAllPoints(row);row.rowHighlight:Hide()
-            StyleRowHighlight(row.rowHighlight,B:GetConfig().skin=="native")
+            StyleRowHighlight(row,B:GetConfig().skin)
             row:SetScript("OnEnter",function(button)
                 button.rowHighlight:Show()
                 if button.name.IsTruncated and button.name:IsTruncated() then
@@ -1002,7 +1005,6 @@ function V:DepositMenu(owner,selectedKind,page)
     self:Menu(owner,rows)
 end
 local cleanupStatuses={"clear","keep","unknown"}
-local cleanupToggleWidth=28
 local cleanupHeadingHeight=30
 local cleanupGroupHeight=28
 local cleanupColors=B.Appearance.questCleanupColors
@@ -1390,7 +1392,7 @@ local function EnsureQuestCleanupToggle(w)
     local backend=B.QuestCleanup
     if not (YUI.IsForever and backend and backend.enabled) then return end
     if w.questCleanupToggle then return w.questCleanupToggle end
-    local button=B.Appearance:Icon(w.root,{asset=132281,iconSize=20,command="toolbar"})
+    local button=B.Appearance:Icon(w.toolbarHost,{asset=132281,command="toolbar"})
     button:RegisterForClicks("LeftButtonUp")
     button:SetScript("OnClick",function() V:SetQuestCleanup(w,not w.questCleanup) end)
     button:SetScript("OnEnter",function(owner)
@@ -1430,8 +1432,6 @@ end
 local function EnsureTradeHistoryButton(w)
     if w.tradeHistoryButton then return w.tradeHistoryButton end
     local button=B.Appearance:Icon(w.toolbarHost,{asset=tradeHistoryIcon,command="toolbar"})
-    button:SetWidth(B.Appearance.toolbarStep)
-    button:SetPoint("RIGHT",w.search,"LEFT",-4,0)
     button:RegisterForClicks("LeftButtonUp")
     button:SetScript("OnClick",ToggleTradeHistory)
     button:SetScript("OnEnter",function(owner)
@@ -1493,12 +1493,12 @@ function V:Toolbar(w,width)
     width=width or w.root:GetWidth()
     local m=B.Appearance:Metrics()
     local toggle=EnsureQuestCleanupToggle(w)
-    if w.questCleanupToggle then w.questCleanupToggle:SetShown(toggle~=nil) end
-    local inner=width-m.left-m.right-(toggle and cleanupToggleWidth or 0)
+    if not toggle and w.questCleanupToggle then w.questCleanupToggle:Hide() end
+    local inner=width-m.left-m.right
     local capacityWidth=width>=440 and 115 or 72
     local step=B.Appearance.toolbarStep
     local headerStep=18
-    local toolsWidth=inner-45-capacityWidth-78
+    local toolsWidth=inner-45-capacityWidth-78-(toggle and step or 0)
     local limit=YUI.IsForever and math.max(1,math.min(7,math.floor(toolsWidth/step)))
         or math.max(4,math.min(7,math.floor((width-180)/26)))
     local hasKeyring=KEYRING_CONTAINER and B.Model.bags[KEYRING_CONTAINER]
@@ -1534,9 +1534,8 @@ function V:Toolbar(w,width)
     w.extensions=w.extensions or {}
     local remaining={}
     local tradeTitle=w.tradeHistoryTitle
-    local tradeWidth=step+4
-    local showTrade=tradeTitle and #shown+#actions<limit and (#shown+#actions)*step+tradeWidth<=toolsWidth
-    local overflow=not YUI.IsForever or #shown+#actions+(tradeTitle and 1 or 0)>limit
+    local overflow=not YUI.IsForever or #actions+(tradeTitle and 1 or 0)>limit
+    local showTrade=tradeTitle and not overflow
     local nextExtension=0
     for _,entry in ipairs(actions) do
         if #shown>=limit-(overflow and 1 or 0) then
@@ -1576,22 +1575,20 @@ function V:Toolbar(w,width)
         w.overflow=remaining;shown[#shown+1]=w.more
     elseif w.more then w.more:Hide() end
     if YUI.IsForever then
-        local buttonSpace=#shown*step+(showTrade and tradeWidth or 0)
+        if toggle then shown[#shown+1]=toggle end
+        if showTrade then shown[#shown+1]=EnsureTradeHistoryButton(w)
+        elseif w.tradeHistoryButton and w.tradeHistoryButton:IsShown() then w.tradeHistoryButton:Hide() end
+        local buttonSpace=#shown*step
         w.search:SetWidth(math.min(150,math.max(78,inner-45-capacityWidth-buttonSpace)))
         w.capacity:SetWidth(inner-45-w.search:GetWidth()-buttonSpace);w.capacity:SetWordWrap(false)
-        local nextToSearch=w.search
-        if showTrade then
-            local button=EnsureTradeHistoryButton(w)
-            if not button:IsShown() then button:Show() end
-            nextToSearch=button
-        elseif w.tradeHistoryButton and w.tradeHistoryButton:IsShown() then w.tradeHistoryButton:Hide() end
-        if toggle and toggle.toolbarNeighbor~=nextToSearch then
-            toggle.toolbarNeighbor=nextToSearch
-            toggle:ClearAllPoints();toggle:SetPoint("RIGHT",nextToSearch,"LEFT",-4,0)
-        end
         for n,button in ipairs(shown) do
-            button:SetWidth(step)
-            button:ClearAllPoints();button:SetPoint("RIGHT",toggle or nextToSearch,"LEFT",-6-(#shown-n)*step,0);button:Show()
+            local offset=-4-(#shown-n)*step
+            if button.toolbarOffset~=offset then
+                button.toolbarOffset=offset
+                button:SetSize(step,step)
+                button:ClearAllPoints();button:SetPoint("RIGHT",w.search,"LEFT",offset,0)
+            end
+            if not button:IsShown() then button:Show() end
         end
         local titleWidth=width-2*math.max(54,m.left+#headerButtons*headerStep+4)
         w.title:SetWidth(titleWidth)

@@ -1992,6 +1992,25 @@ function YHUD:IsOfficialNativeView(category, view, entry)
         and not self:GetOfficialAuraFallbackSpellID(entry)
 end
 
+-- The native tracked bar has its own projected fill and track. A tracked
+-- buff moved to a bar in the editor changes native category only on save.
+function YHUD:CanUseBarCorners(entry, monitor)
+    if not entry or not monitor or monitor.view ~= "bar" then return false end
+    local appearance = monitor.appearanceOverride
+    local progress = appearance and appearance.barProgress
+    if progress and progress.source ~= "time" then return false end
+    if appearance and appearance.stackThresholds and appearance.stackThresholds.enabled then return false end
+    if self:IsLogicalEquipmentAuraParent(entry, monitor) or entry.bundleKind == "externalBuff" then return false end
+    if entry.origin == "official-cdm" then
+        local category = self:GetOfficialNativeCategoryTarget(entry, monitor)
+            or entry.displayCategory or entry.officialCategory
+        if category == "trackedBar" and self:IsOfficialNativeView(category, monitor.view, entry) then
+            return true
+        end
+    end
+    return not self:IsFilteredAuraMonitor(entry, monitor)
+end
+
 function YHUD:NormalizeGroupContentPolicy(group)
     if type(group) ~= "table" then return nil end
     local policyId = DEFAULT_GROUP_POLICY[group.id]

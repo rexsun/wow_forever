@@ -141,6 +141,9 @@ function DesignerUI:SetBusyInteractionBlocked(blocked)
         self.creditsButton or false,
         self.tutorialButton or false,
         self.spellAlertPreviewButton or false,
+        self.raidSettingsButton or false,
+        self.modeSwitcher or false,
+        self.otherMonitorsButton or false,
     }
     for index = 1, #controls do
         local control = controls[index]
@@ -150,6 +153,7 @@ function DesignerUI:SetBusyInteractionBlocked(blocked)
     end
     if blocked and self.HideGlobalSettings then self:HideGlobalSettings() end
     if blocked and self.HideToolbarNotice then self:HideToolbarNotice() end
+    if self.BlockRaidEditor and not self.layoutListener then self:BlockRaidEditor(blocked) end
 end
 
 function DesignerUI:ShowBusyOperation(kind, generation, cancelable)
@@ -376,6 +380,7 @@ function DesignerUI:SetInspectorSuppressedForGroupDrag(suppressed)
 end
 
 local function SelectDesignGroup(groupId)
+    if DesignerUI.designerMode == "raid" then return false end
     local View = YHUD.View
     local runtime = View and View.groups and View.groups[groupId]
     if runtime and runtime.runtimeOwned == true
@@ -386,6 +391,7 @@ local function SelectDesignGroup(groupId)
 end
 
 local function AddDesignMonitor(groupId)
+    if DesignerUI.designerMode == "raid" then return false end
     local activeProfile = Designer:GetProfile()
     local group = activeProfile
         and activeProfile.groups
@@ -398,6 +404,7 @@ local function AddDesignMonitor(groupId)
 end
 
 local function SelectDesignMonitor(monitorId, resourceId, groupId)
+    if DesignerUI.designerMode == "raid" then return false end
     if resourceId then
         return DesignerUI:SelectResourceBar(groupId, resourceId) == true
     end
@@ -444,6 +451,7 @@ local function ReorderDesignMonitor(
 end
 
 local function GetDesignMonitorTargets(monitorId)
+    if DesignerUI.designerMode == "raid" then return {} end
     return Designer:ListMonitorDropTargets(monitorId)
 end
 
@@ -1027,6 +1035,15 @@ local function ShowPreparedWorkspace(self, operation)
     end
 end
 
+-- 位置设置等临时收起仍属于同一次设计会话。
+local function SetDesignerActive(self, active)
+    if self.active == active then return end
+    self.active = active
+    if YUI.Event and YUI.Event.Emit then
+        YUI.Event:Emit("YUI_YHUD_DESIGNER_ACTIVE_CHANGED", active)
+    end
+end
+
 function DesignerUI:AbortEnter(reason, userCancelled)
     local operation = self.designOperation
     if not operation then
@@ -1069,7 +1086,7 @@ function DesignerUI:AbortEnter(reason, userCancelled)
     if self.HideWorkspace and self.panel then self:HideWorkspace() end
     if self.enteringSurface then self.enteringSurface:Hide() end
     self:SetBusyInteractionBlocked(false)
-    self.active = false
+    SetDesignerActive(self, false)
 
     local session = Designer:GetSession()
     local edited = session and session.draft
@@ -1131,7 +1148,7 @@ function DesignerUI:StartStagedEnter(session, source)
     self.designOperation = operation
     self.designEnterState = "preparing"
     self.source = source
-    self.active = true
+    SetDesignerActive(self, true)
     self.toolbarResetPending = true
     self.manualPanel = false
     self.previewRuntimeDirty = false
@@ -1503,7 +1520,13 @@ function DesignerUI:RestoreRuntimeView(reason, runtimeAlreadyApplied)
     return true
 end
 
-function DesignerUI:HideWorkspace()
+function DesignerUI:HideWorkspace(raidLayout)
+    if raidLayout then
+        -- 暂停面板和演示，保留首领、选择、播放状态及草稿。
+        self:CloseRaidTransientUI()
+    elseif self.HideRaidWorkspace then
+        self:HideRaidWorkspace()
+    end
     local soundPicker = GUI2 and GUI2.SoundPicker
     if soundPicker and soundPicker.Close then soundPicker:Close() end
     self:HideMonitorPicker()
@@ -1552,7 +1575,7 @@ function DesignerUI:ShowWorkspace()
         if switcher then switcher:Show() end
     end
     local session = Designer:GetSession()
-    if session and session.selectedGroupId then
+    if self.designerMode ~= "raid" and session and session.selectedGroupId then
         self.panel:Show()
         self:Refresh(false)
     else
@@ -1574,6 +1597,9 @@ function DesignerUI:HandleEscape()
         return true
     end
     if not self.active then return false end
+    local beta = self.raidEditor and self.raidEditor.raidBetaDialog
+    if beta and beta:IsShown() then beta:Hide(); return true end
+    if self.raidFullPreview then return self:SetRaidFullPreview(false) end
     local specPanel = S.Elements and S.Elements.specMultiSelectPanel
     if specPanel and specPanel:IsShown() then
         S:CloseSpecMultiSelectDropdown(nil, "escape")
@@ -1636,6 +1662,9 @@ function DesignerUI:HandleEscape()
         self:HideGlowEditor()
         return true
     end
+    if self.designerMode == "raid" and self.raidKind then
+        return self:SelectRaidComponent(nil)
+    end
     if self.panel and self.panel:IsShown() then
         return self:CloseInspector()
     end
@@ -1674,6 +1703,29 @@ function DesignerUI:ClearLayoutListener()
     end
 end
 
+local function ReturnFromRaidLayout(session, source)
+    if not DesignerUI.active or not Designer:IsOpen() or Designer:GetSession() ~= session then return end
+    if source == "combat" or InCombat() then
+        -- Layout 进战自动关闭。只保留草稿，先把实战显示还给运行时。
+        YHUD.RaidView:SetDesigner(false, false)
+        ExitViewDesignMode(YHUD.View, true)
+        local listener
+        listener = YUI.Event:Once("PLAYER_REGEN_ENABLED", function()
+            if DesignerUI.layoutListener ~= listener then return end
+            DesignerUI.layoutListener = nil
+            if not DesignerUI.active or InCombat() or not Designer:IsOpen()
+                or Designer:GetSession() ~= session then return end
+            DesignerUI.raidEditorBlocked = nil
+            DesignerUI:ApplyPreview()
+            DesignerUI:ShowWorkspace()
+        end, DesignerUI, { moduleId = YHUD.PRODUCT_ID, traceName = "YHUD:RaidLayoutResume" })
+        DesignerUI.layoutListener = listener
+        return
+    end
+    DesignerUI.raidEditorBlocked = nil
+    DesignerUI:ShowWorkspace()
+end
+
 function DesignerUI:OpenLayoutMode()
     if InCombat() then
         self:SetStatus(T("designer.error_combat", "战斗中不能进入位置设置。"))
@@ -1683,24 +1735,45 @@ function DesignerUI:OpenLayoutMode()
         self:SetStatus(T("designer.error_layout_disabled", "请先启用冷却监控，再设置位置。"))
         return false
     end
-    if not (YUI.Event and YUI.Event.Once and YHUD.LayoutBridge) then
+    local bridge = YHUD.LayoutBridge
+    local raid = self.designerMode == "raid"
+    if raid and YHUD.RaidSettings and not YHUD.RaidSettings:IsEnabled() then
+        self:SetStatus(YHUD:T("raid.panel.moduleOff"))
+        return false
+    end
+    if self.layoutListener or self.saving or self.busyKind or self.designOperation then return false end
+    if not (YUI.Event and YUI.Event.Once and bridge and bridge.Open)
+        or raid and not (self.active and not self.raidFullPreview and self.BlockRaidEditor
+            and self.CloseRaidTransientUI and bridge.BeginRaidLayout) then
         self:SetStatus(T("designer.error_layout", "位置设置当前不可用。"))
         return false
     end
 
     self:ClearLayoutListener()
     local projection = YHUD.View and YHUD.View.designProjection
-    if not (YHUD.LayoutBridge.BeginDesignLayout
-        and YHUD.LayoutBridge:BeginDesignLayout(projection)) then
+    local session, ready
+    if raid then
+        session = Designer:GetSession()
+        if not session or self.raidEditorBlocked then return false end
+        self:HideWorkspace(true)
+        ready = bridge:BeginRaidLayout(session)
+    else
+        ready = bridge.BeginDesignLayout and bridge:BeginDesignLayout(projection)
+        if ready then self:HideWorkspace() end
+    end
+    if not ready then
+        if raid then ReturnFromRaidLayout(session) end
         self:SetStatus(T("designer.error_layout", "位置设置当前不可用。"))
         return false
     end
-    self:HideWorkspace()
-    self.layoutListener = YUI.Event:Once(
+    local listener
+    listener = YUI.Event:Once(
         "YUI_LAYOUT_EDIT_MODE_CLOSED",
-        function()
+        function(_, source)
+            if DesignerUI.layoutListener ~= listener then return end
             DesignerUI.layoutListener = nil
-            YHUD.LayoutBridge:EndDesignLayout()
+            bridge:EndDesignLayout(false, raid and source ~= "combat" and not InCombat())
+            if raid then return ReturnFromRaidLayout(session, source) end
             if not Designer:IsOpen() or projection.releasing then return end
             DesignerUI.active = true
             DesignerUI:ShowWorkspace()
@@ -1712,11 +1785,15 @@ function DesignerUI:OpenLayoutMode()
             traceName = "YHUD:DesignerLayoutReturn",
         }
     )
-    local opened = YHUD.LayoutBridge:Open("yhud-content")
-    if not opened then
+    self.layoutListener = listener
+    if not listener or not bridge:Open("yhud-content") then
         self:ClearLayoutListener()
-        self:ShowWorkspace()
-        self:ApplyPreview()
+        if raid then
+            ReturnFromRaidLayout(session)
+        else
+            self:ShowWorkspace()
+            self:ApplyPreview()
+        end
         self:SetStatus(T("designer.error_layout", "位置设置当前不可用。"))
         return false
     end
@@ -1733,7 +1810,7 @@ function DesignerUI:FinishClose(reason, reopenSettings, runtimeAlreadyApplied)
         self.lastDesignOperation.animationStoppedAt = DesignerNowMS()
     end
     self:ClearBusyOperation()
-    self.active = false
+    SetDesignerActive(self, false)
     self.saving = false
     if self.finishButton and self.finishButton.SetDisabled then
         self.finishButton:SetDisabled(false)

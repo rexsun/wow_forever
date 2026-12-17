@@ -35,8 +35,8 @@ local function Hex(c)
 end
 
 local function Same(a, b, hasAlpha)
-    return Hex(a) == Hex(b) and (hasAlpha == false
-        or floor(a[4] * 100 + 0.5) == floor(b[4] * 100 + 0.5))
+    return Byte(a[1]) == Byte(b[1]) and Byte(a[2]) == Byte(b[2]) and Byte(a[3]) == Byte(b[3])
+        and (hasAlpha == false or floor(a[4] * 100 + 0.5) == floor(b[4] * 100 + 0.5))
 end
 
 local function RGBToHSV(r, g, b, previousHue)
@@ -244,26 +244,35 @@ local function Gradient(texture, direction, r1, g1, b1, a1, r2, g2, b2, a2)
     texture:SetGradient(direction, CreateColor(r1, g1, b1, a1), CreateColor(r2, g2, b2, a2))
 end
 
--- A language-independent symbol for a known dynamic color rule, not a sample
--- RGBA. Allocate only when needed; all quadrants follow the existing chip bounds.
+local quadrants = {
+    {"TOPLEFT", "CENTER", 0}, {"TOP", "RIGHT", 1/6},
+    {"LEFT", "BOTTOM", 1/2}, {"CENTER", "BOTTOMRIGHT", 2/3},
+}
+
+local function SymbolShown(mark)
+    return mark[1]:IsShown()
+end
+
+-- Use the fill's own mask and draw under its rim. A full red backing would
+-- tint the other three corners wherever the mask has fractional coverage.
 function GUI2:SetDynamicColorSwatch(parent, region, shown)
     local mark = parent.gui2DynamicColorSwatch
-    if shown and not mark then
-        mark = self:CreateFrame(parent)
-        mark:SetAllPoints(region)
-        mark:EnableMouse(false)
+    if not mark then
+        if not shown then return end
+        mark = { IsShown = SymbolShown, shown = true }
         parent.gui2DynamicColorSwatch = mark
-        for _, quadrant in ipairs({
-            {"TOPLEFT", "CENTER", 0}, {"TOP", "RIGHT", 1/6},
-            {"LEFT", "BOTTOM", 1/2}, {"CENTER", "BOTTOMRIGHT", 2/3},
-        }) do
-            local texture = Texture(mark)
-            texture:SetPoint("TOPLEFT", mark, quadrant[1], 0, 0)
-            texture:SetPoint("BOTTOMRIGHT", mark, quadrant[2], 0, 0)
+        for i, quadrant in ipairs(quadrants) do
+            local texture = Texture(parent)
+            texture:SetPoint("TOPLEFT", region, quadrant[1], 0, 0)
+            texture:SetPoint("BOTTOMRIGHT", region, quadrant[2], 0, 0)
             texture:SetColorTexture(HSVToRGB(quadrant[3], 0.8, 1))
+            if self.AddCornerLayer then self:AddCornerLayer(parent, texture) end
+            mark[i] = texture
         end
     end
-    if mark then mark:SetShown(shown) end
+    if mark.shown == shown then return end
+    mark.shown = shown
+    for i = 1, #mark do mark[i]:SetShown(shown) end
 end
 
 local function Label(parent, text, x, y)
@@ -281,19 +290,84 @@ local function Hint(frame, key)
     frame:HookScript("OnLeave", function() GameTooltip:Hide() end)
 end
 
-local function Checker(parent, width, height)
+local function Checker(parent, width, height, bounds)
     local cells = {}
+    bounds = bounds or parent
     -- A fixed, bounded grid; created once and reused with the popup.
     for y = 0, math.ceil(height / 8) - 1 do
         for x = 0, math.ceil(width / 8) - 1 do
             local t = Texture(parent, "BACKGROUND")
-            t:SetPoint("TOPLEFT", x * 8, -y * 8)
-            t:SetSize(min(8, width - x * 8), min(8, height - y * 8))
+            t:SetPoint("TOPLEFT", bounds, "TOPLEFT", x * 8, -y * 8)
+            -- Only the last column/row absorbs the fractional pixel correction.
+            local x2, y2 = (x + 1) * 8, (y + 1) * 8
+            local right, bottom = x2 >= width, y2 >= height
+            local corner = bottom and (right and "BOTTOMRIGHT" or "BOTTOMLEFT")
+                or (right and "TOPRIGHT" or "TOPLEFT")
+            t:SetPoint("BOTTOMRIGHT", bounds, corner, right and 0 or x2, bottom and 0 or -y2)
             GUI2:SetTexturePaintKey(t, (x + y) % 2 == 0 and "color.control.bg" or "color.border.default")
             cells[#cells + 1] = t
         end
     end
     return cells
+end
+
+local function SetCheckerShown(sample, shown)
+    if sample.checkerShown == shown then return end
+    sample.checkerShown = shown
+    for _, cell in ipairs(sample.checker) do cell:SetShown(shown) end
+end
+
+-- Texture-backed corners keep the source anchors. Snap the shared reference
+-- for the mask, checker and one-pixel rim without changing mouse hit bounds.
+local function LayoutSwatch(sample)
+    local t = sample.texture
+    if GUI2:ResolveCorners(sample) <= 0 then
+        if sample.snapX then
+            t:ClearAllPoints()
+            t:SetAllPoints(sample)
+            sample.snapX = nil
+        end
+        return
+    end
+    local x, y = GUI2:GetPixelOriginCorrection(sample)
+    local scale = GUI2:GetPixelLayoutScale(sample)
+    local w, h = sample:GetWidth(), sample:GetHeight()
+    local right = x + GUI2:SnapLayoutBoundary(sample, w, scale) - w
+    local top = y + GUI2:SnapLayoutBoundary(sample, h, scale) - h
+    if sample.snapX == x and sample.snapY == y and sample.snapRight == right and sample.snapTop == top then return end
+    sample.snapX, sample.snapY, sample.snapRight, sample.snapTop = x, y, right, top
+    t:ClearAllPoints()
+    t:SetPoint("TOPLEFT", sample, "TOPLEFT", x, top)
+    t:SetPoint("BOTTOMRIGHT", sample, "BOTTOMRIGHT", right, y)
+end
+
+local function Swatch(parent, width, height)
+    parent.texture = Texture(parent)
+    parent.texture:SetAllPoints()
+    parent.checker = Checker(parent, width, height, parent.texture)
+    parent.checkerShown = true
+    if GUI2.InitTextureCorners then
+        parent.gui2PixelOutline = true
+        GUI2:InitTextureCorners(parent, parent.texture, nil, "control")
+        if GUI2.AddCornerLayer then
+            for _, cell in ipairs(parent.checker) do GUI2:AddCornerLayer(parent, cell) end
+        end
+        if parent.gui2CornerTexture then
+            parent.UpdateGUI2PixelLayout = LayoutSwatch
+            if not parent.gui2Borders then parent.RefreshTheme = LayoutSwatch end
+            LayoutSwatch(parent)
+        end
+    end
+end
+
+local function FinishMove(frame)
+    frame:StopMovingOrSizing()
+    if not (frame.current.gui2StaticCorners and frame.current.gui2StaticCorners.active) then return end
+    LayoutSwatch(frame.original)
+    LayoutSwatch(frame.current)
+    for _, row in pairs(frame.rows) do
+        for _, b in ipairs(row) do if b:IsShown() then LayoutSwatch(b) end end
+    end
 end
 
 local function Button(parent, text, x, y, width, callback, tone)
@@ -366,7 +440,7 @@ function Picker:GetFrame()
     title:SetPoint("TOPLEFT", 0, 0)
     title:RegisterForDrag("LeftButton")
     title:SetScript("OnDragStart", function() frame:StartMoving() end)
-    title:SetScript("OnDragStop", function() frame:StopMovingOrSizing() end)
+    title:SetScript("OnDragStop", function() FinishMove(frame) end)
     frame.title = GUI2:CreateText(title, T("color.picker.title"), "font.size.md", "color.text.accent")
     frame.title:SetPoint("TOPLEFT", 14, -10)
     frame.close = GUI2:CreateCloseButton(frame, function() self:Close("cancel") end)
@@ -440,9 +514,7 @@ function Picker:GetFrame()
     for index, x in ipairs({ 228, 290 }) do
         local sample = GUI2:CreateButtonFrame(frame, { width = 56, height = 34 })
         sample:SetPoint("TOPLEFT", x, -58)
-        Checker(sample, 56, 34)
-        sample.texture = Texture(sample)
-        sample.texture:SetAllPoints()
+        Swatch(sample, 56, 34)
         sample.unknown = GUI2:CreateText(sample, "?", "font.size.md", "color.text.secondary")
         sample.unknown:SetPoint("CENTER")
         if index == 1 then
@@ -493,9 +565,7 @@ function Picker:GetFrame()
             local b = GUI2:CreateButtonFrame(frame, { width = 26, height = 24 })
             GUI2:CreateBorder(b, "color.border.default")
             b:SetPoint("TOPLEFT", 14 + (i - 1) * 34, name == "favorites" and -264 or -314)
-            b.checker = Checker(b, 26, 24)
-            b.texture = Texture(b)
-            b.texture:SetAllPoints()
+            Swatch(b, 26, 24)
             b.selection = GUI2:CreateText(b, "+", "font.size.lg", "color.text.primary")
             b.selection:SetPoint("CENTER")
             b:SetScript("OnClick", function(_, mouseButton)
@@ -564,8 +634,6 @@ end
 function Picker:RefreshLibrary()
     local frame, db = self.frame, self:GetLibrary()
     if not frame or not db then return end
-    local already = false
-    for _, c in ipairs(db.favorites) do if Same(c, self.value, self.hasAlpha) then already = true end end
     for name, row in pairs(frame.rows) do
         local data, visible = db[name], 0
         local seen = {}
@@ -579,7 +647,7 @@ function Picker:RefreshLibrary()
                 b.texture:SetColorTexture(c[1], c[2], c[3], self.hasAlpha and c[4] or 1)
                 b.texture:Show()
                 b.selection:SetText("")
-                for _, cell in ipairs(b.checker) do cell:Show() end
+                SetCheckerShown(b, self.hasAlpha and c[4] < 1)
                 b:SetAlpha(1)
                 b:Enable()
                 b:Show()
@@ -590,10 +658,9 @@ function Picker:RefreshLibrary()
             local b = row[visible]
             b.add, b.color = true, nil
             b.texture:Hide()
-            for _, cell in ipairs(b.checker) do cell:Hide() end
+            SetCheckerShown(b, false)
             b.selection:SetText("+")
-            if already then b:Disable() else b:Enable() end
-            b:SetAlpha(already and 0.35 or 1)
+            b.addDisabled = nil
             b:Show()
         end
         for i = visible + 1, LIMIT do
@@ -607,24 +674,26 @@ function Picker:RefreshLibrary()
 end
 
 function Picker:RefreshSelection()
-    local frame, already = self.frame, false
-    for _, button in ipairs(frame.rows.favorites) do
-        if button.color and Same(button.color, self.value, self.hasAlpha) then already = true end
-    end
-    for _, row in pairs(frame.rows) do
+    local add, already
+    for name, row in pairs(self.frame.rows) do
         for _, button in ipairs(row) do
             if button:IsShown() then
-                if button.add then
-                    GUI2:SetBorderColor(button, "color.border.default")
-                    local disabled = already or self.mode and self.mode ~= "custom"
-                    if disabled then button:Disable() else button:Enable() end
-                    button:SetAlpha(disabled and 0.35 or 1)
-                else
-                    button.selection:SetText("")
-                    GUI2:SetBorderColor(button, button.color and Same(button.color, self.value, self.hasAlpha)
-                        and "color.text.primary" or "color.border.default")
+                local selected = button.color and Same(button.color, self.value, self.hasAlpha)
+                if selected and name == "favorites" then already = true end
+                if button.add then add = button end
+                local key = selected and "color.text.primary" or "color.border.default"
+                if not button.gui2Borders or button.gui2Borders.colorKey ~= key then
+                    GUI2:SetBorderColor(button, key)
                 end
             end
+        end
+    end
+    if add then
+        local disabled = already or (self.mode and self.mode ~= "custom") or false
+        if add.addDisabled ~= disabled then
+            add.addDisabled = disabled
+            if disabled then add:Disable() else add:Enable() end
+            add:SetAlpha(disabled and 0.35 or 1)
         end
     end
 end
@@ -649,6 +718,7 @@ end
 local function PaintSample(sample, color, unknown, dynamic)
     sample.texture:SetColorTexture(unpack(color))
     sample.texture:SetShown(not unknown)
+    SetCheckerShown(sample, (unknown and not dynamic) or (not unknown and color[4] < 1))
     sample.unknown:SetShown(unknown and not dynamic)
     GUI2:SetDynamicColorSwatch(sample, sample.texture, unknown and dynamic)
 end

@@ -81,10 +81,11 @@ end
 local function SetButtonSelected(button, selected)
     if not button then return end
     button.gui2Selected = selected
-    button:SetBackdropColor(GUI2:GetColor(selected and "color.control.active" or "color.control.bg"))
+    button.gui2Surface = selected and "color.control.active" or "color.control.bg"
+    button:SetBackdropColor(GUI2:GetColor(button.gui2Surface))
     GUI2:SetBorderColor(button, selected and "color.border.accent" or "color.border.default")
     if button.text then
-        button.text:SetTextColor(GUI2:GetColor(selected and "color.text.accent" or "color.text.primary"))
+        GUI2:SetTextColorKey(button.text, selected and "color.text.accent" or "color.text.primary")
     end
 end
 
@@ -147,6 +148,11 @@ function Lab:Create()
     close:SetPoint("TOPRIGHT", -14, -14)
     frame.close = close
 
+    if GUI2.Appearance and GUI2.Appearance.CreateRoundedCheckbox then
+        local rounded = GUI2.Appearance:CreateRoundedCheckbox(frame, 180)
+        rounded:SetPoint("RIGHT", close, "LEFT", -14, 0)
+    end
+
     local tabBar = CreateFrame("Frame", nil, frame)
     tabBar:SetPoint("TOPLEFT", 16, -70)
     tabBar:SetPoint("TOPRIGHT", -16, -70)
@@ -154,6 +160,7 @@ function Lab:Create()
     frame.tabBar = tabBar
 
     self.tabs = {}
+    self.pages = {}
     local x = 0
     for _, tab in ipairs(TAB_DEFS) do
         local button = CreateLabButton(tabBar, tab.label, tab.width or 118, function()
@@ -218,11 +225,22 @@ function Lab:SelectTab(id)
         id = "secure"
     end
 
+    if id == self.activeTab and id ~= "secure" then return end
     self.activeTab = id
     for tabId, button in pairs(self.tabs or {}) do
         SetButtonSelected(button, tabId == id)
     end
     self:RenderActiveTab()
+end
+
+local function RefreshPresetSelection(lab)
+    if not lab.presetMeta then return end
+    local preset = GUI2:GetActivePreset()
+    local skin = GUI2:GetActiveSkin()
+    lab.presetMeta:SetText("当前方案：" .. GUI2:GetPresetDisplayName(preset) .. "    当前皮肤：" .. (skin and skin.name or "未知"))
+    for id, button in pairs(lab.presetButtons) do
+        SetButtonSelected(button, id == preset.id)
+    end
 end
 
 function Lab:RefreshTheme()
@@ -250,7 +268,7 @@ function Lab:RefreshTheme()
         SetButtonSelected(button, tabId == self.activeTab)
     end
 
-    self:RenderActiveTab()
+    RefreshPresetSelection(self)
 end
 
 function Lab:RenderHeader(parent, title, description)
@@ -266,9 +284,8 @@ end
 
 function Lab:RenderComponentList(parent, title, items, x, y, width, height)
     local panel = self.frame and self.frame.componentListPanel
-    local content = self.frame and self.frame.componentListContent
+    local content = parent.gui2ComponentList
     if not panel or not content then return end
-    ClearFrame(content)
     GUI2:RefreshPrimitive(panel)
 
     local heading = GUI2:CreateText(content, title, "font.size.lg", "color.text.heading")
@@ -427,8 +444,6 @@ end
 
 function Lab:RenderPresets(parent)
     local width = GetUsableWidth(parent)
-    local preset = GUI2:GetActivePreset()
-    local skin = GUI2:GetActiveSkin()
     local afterHeader = self:RenderHeader(parent, "主题方案（Preset）", "切换 GUI2.0 的当前外观方案，集中检查背景、文字、边框、强调色、状态色和阴影。")
     self:RenderComponentList(parent, "主题清单（Preset List）", {
         "方案按钮（Preset Button）",
@@ -448,6 +463,7 @@ function Lab:RenderPresets(parent)
     selector:SetPoint("TOPLEFT", afterHeader, "BOTTOMLEFT", 0, -18)
     selector:SetSize(width - 36, 34)
 
+    self.presetButtons = {}
     local x = 0
     for _, item in ipairs(GUI2:GetPresets()) do
         local btn = CreateLabButton(selector, GUI2:GetPresetDisplayName(item), 190, function()
@@ -458,7 +474,7 @@ function Lab:RenderPresets(parent)
             end
         end)
         btn:SetPoint("LEFT", x, 0)
-        SetButtonSelected(btn, item.id == preset.id)
+        self.presetButtons[item.id] = btn
         x = x + 200
     end
 
@@ -469,8 +485,20 @@ function Lab:RenderPresets(parent)
         appearance:SetPoint("LEFT", x + 10, 0)
     end
 
-    local meta = GUI2:CreateText(parent, "当前方案：" .. GUI2:GetPresetDisplayName(preset) .. "    当前皮肤：" .. (skin and skin.name or "未知"), "font.size.md", "color.text.accent")
+    local meta = GUI2:CreateText(parent, "", "font.size.md", "color.text.accent")
     meta:SetPoint("TOPLEFT", selector, "BOTTOMLEFT", 0, -18)
+    self.presetMeta = meta
+    RefreshPresetSelection(self)
+
+    if GUI2.Form and GUI2.Form.CreateButton and GUI2.Data and GUI2.Data.CreateProgressBar then
+        local bar = GUI2.Data:CreateProgressBar(parent, { width = 180, height = 22, value = 0.65 })
+        bar:SetPoint("RIGHT", selector, "BOTTOMRIGHT", 0, -24)
+        local button = GUI2.Form:CreateButton(parent, {
+            text = YUI.Locale:Get("Core")["settings.appearance.preview_button"],
+            width = 112,
+        })
+        button:SetPoint("RIGHT", bar, "LEFT", -14, 0)
+    end
 
     local samplePanel = GUI2:CreatePanel(parent, {
         width = width - 36,
@@ -568,27 +596,48 @@ function Lab:RenderActiveTab()
         return
     end
 
+    -- 普通页与右侧清单各建一次。清理安全页时只处理样本，保留外层面板的边框和圆角。
+    local previous = self.currentPage
+    if previous then
+        previous:Hide()
+        previous.gui2ComponentList:Hide()
+        if content.gui2ContainsSecure then
+            ClearFrame(previous)
+            ClearFrame(previous.gui2ComponentList)
+        end
+    end
     content.gui2ContainsSecure = false
-    ClearFrame(content)
+    local page = self.pages[self.activeTab]
+    if page then
+        page:Show()
+        page.gui2ComponentList:Show()
+    else
+        page = GUI2:CreateFrame(content, { allPoints = true })
+        page.gui2ComponentList = GUI2:CreateFrame(self.frame.componentListContent, { allPoints = true })
+        self.pages[self.activeTab] = page
+    end
+    self.currentPage = page
+    if page.gui2Rendered then return end
 
     if self.activeTab == "presets" then
-        self:RenderPresets(content)
+        self:RenderPresets(page)
     elseif self.activeTab == "primitive" then
-        self:RenderPrimitive(content)
+        self:RenderPrimitive(page)
     elseif self.activeTab == "form" and GUI2.Form and GUI2.Form.RenderLab then
-        GUI2.Form:RenderLab(content, self)
+        GUI2.Form:RenderLab(page, self)
     elseif self.activeTab == "data" and GUI2.Data and GUI2.Data.RenderLab then
-        GUI2.Data:RenderLab(content, self)
+        GUI2.Data:RenderLab(page, self)
     elseif self.activeTab == "overlay" and GUI2.Overlay and GUI2.Overlay.RenderLab then
-        GUI2.Overlay:RenderLab(content, self)
+        GUI2.Overlay:RenderLab(page, self)
     elseif self.activeTab == "application" and GUI2.Application and GUI2.Application.RenderLab then
-        GUI2.Application:RenderLab(content, self)
+        GUI2.Application:RenderLab(page, self)
     elseif self.activeTab == "secure" and GUI2.Secure and GUI2.Secure.RenderLab then
-        GUI2.Secure:RenderLab(content, self)
+        GUI2.Secure:RenderLab(page, self)
         content.gui2ContainsSecure = true
     else
-        self:RenderPlaceholder(content, self.activeTab)
+        self:RenderPlaceholder(page, self.activeTab)
     end
+    page.gui2Rendered = not content.gui2ContainsSecure
 end
 
 local function RegisterSlash()

@@ -362,7 +362,6 @@ function Module:CreateBarItem(parent)
         width = 10,
         height = 20,
         showIcon = false,
-        hoverIcon = false,
         text = false,
         value = false,
     })
@@ -372,19 +371,17 @@ function Module:CreateBarItem(parent)
         onEnter = function(host, owner)
             if YBar and YBar.OnModuleEnter then YBar:OnModuleEnter(owner) end
             Module:OnEnter(host)
-            YBar:SetThemedTextAccent(owner.text)
         end,
         onLeave = function(_, owner)
             if YBar and YBar.OnModuleLeave then YBar:OnModuleLeave(owner) end
             YUI.HideGameTooltip()
-            YBar:RestoreThemedTextColor(owner.text, "color.ybar.text")
         end,
     })
     
     frame.iconSlot, frame.icon = YBar:CreateIconSlot(frame, {
         size = DEFAULT_ICON_SIZE,
         icon = "Interface\\Icons\\Trade_BlackSmithing",
-        shape = "square",
+        shape = "theme",
         padding = 0,
     })
     if frame.iconSlot then
@@ -499,8 +496,8 @@ function Module:UpdateBarItem(frame, parent, totalCurrent, totalMax, lowest, res
         r, g, b = GetDurabilityColor(displayPercent)
     end
     
-    frame.text:SetText(textStr)
-    frame.text:SetTextColor(r, g, b)
+    YBar:SetBarItemText(frame.text, textStr)
+    YBar:SetThemedTextRawColor(frame.text, r, g, b, 1)
     
     -- 图标可见性
     if db.showIcon then

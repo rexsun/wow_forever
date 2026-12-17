@@ -27,6 +27,7 @@
     <Script file="Core\API\PaperDoll.lua"/>
     <Script file="Core\API\Profession.lua"/>
     <Script file="Core\API\Security.lua"/>
+    <Script file="Core\API\KeyBindings.lua"/>
     <Script file="Core\CharacterMoney.lua"/>
     <Script file="Core\API\Bags.lua"/>
     <Script file="Core\API\Quest.lua"/>

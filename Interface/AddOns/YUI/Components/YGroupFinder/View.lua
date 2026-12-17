@@ -117,9 +117,18 @@ local function Label(parent, size, justify)
     return SingleLine(GUI():CreateText(parent, "", size or FONT_SIZE, nil, justify or "LEFT"))
 end
 
-local function SetText(label, value, color)
-    if label:GetText() ~= value then label:SetText(value) end
-    label:SetTextColor(Color(color or "text"))
+local function SetText(label, value, key)
+    -- 仅更新颜色时不读取备注等受限文字。
+    if value ~= nil and label:GetText() ~= value then label:SetText(value) end
+    key = key or "text"
+    local color = (View.native and NATIVE or DARK)[key] or key
+    if type(color) == "table" then
+        label.gui2ColorKey, label.gui2ColorFallback = nil, nil
+        if color.r then label:SetTextColor(color.r, color.g, color.b, 1)
+        else label:SetTextColor(unpack(color)) end
+    elseif label.gui2ColorKey ~= color then
+        GUI():SetTextColorKey(label, color)
+    end
 end
 
 local function Texture(parent, layer, subLevel)
@@ -304,7 +313,7 @@ end
 local function BindListingDetails(owner, entry)
     owner.finderEntry = entry
     owner.comment:SetText(entry and NoteText(entry) or "")
-    owner.comment:SetTextColor(Color("muted"))
+    SetText(owner.comment, nil, "muted")
 end
 
 local ListingTooltip
@@ -338,7 +347,7 @@ local function PaintButton(button)
     local kind = button.finderKind
     local filter = kind == "filter"
     local quiet = kind == "quiet"
-    local flat = quiet or kind == "tab" or kind == "activity" or kind == "scope"
+    local flat = quiet or kind == "header" or kind == "tab" or kind == "activity" or kind == "scope"
     local primary, emphasis = kind == "primary", button.finderEmphasis
     local useNative = View.native and button.finderNative ~= nil
     local fill = pressed and "well" or (selected and (not button.mark or button.finderHighlightCheck)) and "selected" or hover and "hover"
@@ -371,10 +380,11 @@ local function PaintButton(button)
     if button.mark then PaintCheckMark(button, selected, hover) end
     if button.icon then
         button.icon:SetShown(button.icon.finderArt ~= nil and not (useNative and kind == "close"))
+        if kind == "header" then button.icon:SetVertexColor(Color(hover and "accent" or "secondary")) end
     end
     local text = (selected or emphasis) and "accent" or primary and (View.native and "accent" or "color.accent.text")
         or quiet and hover and "accent" or (quiet or filter) and "secondary" or "text"
-    button.text:SetTextColor(Color(text))
+    SetText(button.text, nil, selected and button.finderRoleTint or text)
     if primary or kind == "secondary" then
         local offset = useNative and (pressed and -2 or -1) or 0
         if button.finderLabelOffset ~= offset then
@@ -388,7 +398,6 @@ local function PaintButton(button)
         local r, g, b = unpack(button.finderRoleTint)
         button.roleIcon:SetAlpha(selected and 1 or .80)
         if selected then
-            button.text:SetTextColor(r, g, b)
             button.fill:SetColorTexture(r * .19, g * .19, b * .19, 1)
             GUI():SetBorderColor(button, r, g, b, .80)
         end
@@ -435,7 +444,8 @@ local function MakeButton(parent, kind, callback, icon)
     button.text:SetPoint("RIGHT", -3, 0)
     if icon then
         button.icon = Texture(button, "OVERLAY")
-        button.icon:SetSize(14, 14)
+        local size = kind == "header" and 18 or 14
+        button.icon:SetSize(size, size)
         button.icon:SetPoint("CENTER")
         Atlas(button.icon, icon)
     end
@@ -472,6 +482,12 @@ local function MakeButton(parent, kind, callback, icon)
 end
 
 local function SetButton(button, label, enabled, selected, tooltip)
+    if button.finderKind == "header" then
+        if button.finderSkin == View.skin and button.finderDisabled == (not enabled)
+            and button.finderTooltip == tooltip then return end
+        button.finderSkin = View.skin
+        if not enabled then button.finderHover, button.finderDown = nil, nil end
+    end
     if button.finderDown and button.finderPressedID ~= nil then
         local target, name = ButtonTarget(button)
         if button.finderPressedID ~= target or button.finderPressedName ~= name then button.finderDown = nil end
@@ -618,7 +634,7 @@ local function PaintQueryField(query)
     local focused = query:HasFocus()
     query:SetTextColor(Color("text"))
     query.searchIcon:SetVertexColor(Color(focused and "accent" or "muted"))
-    if query.placeholder then query.placeholder:SetTextColor(Color("muted")) end
+    if query.placeholder then SetText(query.placeholder, nil, "muted") end
 end
 
 local function SetFieldFont(field)
@@ -871,8 +887,7 @@ end
 
 local function ClassText(label, name, class)
     local color = ClassColor(GetClassToken(class))
-    SetText(label, Display(name))
-    if color then label:SetTextColor(color.r, color.g, color.b, 1) end
+    SetText(label, Display(name), color)
 end
 
 local function TintText(text, r, g, b)
@@ -1370,7 +1385,7 @@ local function BindRow(row, entry, width, kind, striped)
     if withdrawn then SetText(row.name, Display(entry.name), muted) else ClassText(row.name, entry.name, entry.class) end
     SetText(row.level, Display(entry.level), muted or entry.levelColor or "secondary")
     BindListingDetails(row, entry)
-    if withdrawn then row.comment:SetTextColor(Color(muted)) end
+    if withdrawn then SetText(row.comment, nil, muted) end
     local styleLabel, styleColor = Style(entry)
     SetText(row.style, styleLabel, muted or styleColor)
     local whisper = L("action.whisper")
@@ -1729,6 +1744,100 @@ local function CreateHeader(parent, close)
     return header
 end
 
+local function SetBeaconPulse(mark, active)
+    if not mark then return end
+    local group = mark.pulse
+    if not active then
+        if group and group:IsPlaying() then group:Stop(); mark:SetAlpha(1) end
+        return
+    end
+    if not group then
+        group = mark:CreateAnimationGroup()
+        mark.pulse = group
+        group:SetLooping("REPEAT")
+        for order = 1, 2 do
+            local fade = group:CreateAnimation("Alpha")
+            fade:SetOrder(order)
+            fade:SetDuration(.9)
+            fade:SetFromAlpha(order == 1 and 1 or .78)
+            fade:SetToAlpha(order == 1 and .78 or 1)
+            fade:SetSmoothing("IN_OUT")
+        end
+    end
+    if not group:IsPlaying() then group:Play() end
+end
+
+local function BuildBeaconHeader(window)
+    local header, g = window.header, GUI()
+    header.glow = Texture(header, "BACKGROUND", 1)
+    header.glow:SetTexture(YUI.Assets:Component("YGroupFinder", "icons\\title-glow.png"))
+    header.glow:SetVertexColor(.16, .92, .89, .15)
+    header.mark = Texture(header)
+    header.mark:SetTexture(YUI.Assets:Component("YGroupFinder", "icons\\minimap.png"))
+    header.suffix = Label(header, FONT_SIZE + 1)
+    header.title:SetJustifyH("RIGHT")
+    local ornament = YUI.Assets:Component("YGroupFinder", "icons\\title-wing.png")
+    header.wings = {}
+    for i = 1, 2 do
+        local wing = Texture(header)
+        wing:SetTexture(ornament)
+        header.wings[i] = wing
+    end
+    window.binding = g:CreateKeyBinding(header, {
+        command = Finder.bindingCommand, title = L("action.toggle"), maxKeyWidth = 98,
+        beforeOpen = function()
+            CloseDropdown(window)
+            window.query:ClearFocus()
+            window.activityQuery:ClearFocus()
+            if window.levelRange then
+                window.levelRange.low:ClearFocus()
+                window.levelRange.high:ClearFocus()
+            end
+        end,
+    })
+    window.binding:SetPoint("LEFT", header, "LEFT", 6, 0)
+    window.hiddenListButton = MakeButton(header, "header", function() View:ToggleHiddenList(window) end, g:GetSettingsIcon("eye-off"))
+    window.settings = MakeButton(header, "header", function() Finder:OpenSettings() end, g:GetSettingsIcon("settings"))
+    header.divider = Texture(header)
+    header.divider:SetAlpha(.70)
+end
+
+local function DrawBeacon(header, width, height, inset)
+    local brand, suffix = L("title.brand"), L("title.function")
+    if header.brandWidth == width and header.brandInset == inset and header.brandSkin == View.skin
+        and header.brandName == brand and header.brandSuffix == suffix then return end
+    header.brandWidth, header.brandInset, header.brandSkin = width, inset, View.skin
+    header.brandName, header.brandSuffix = brand, suffix
+    local center = floor(width / 2)
+    local left, right = header.title, header.suffix
+    SetText(left, brand, "gold")
+    SetText(right, suffix)
+    -- The glow belongs to the mark, leaving both title words on a clean background.
+    local markY = floor((height - 24) / 2) - 1
+    Place(header.glow, header, center - 18, markY - 1, 36, 26)
+    Place(header.mark, header, center - 12, markY, 24, 24)
+    Place(header.divider, header, width - 55, floor(height / 2) - 7, 1, 14)
+    Paint(header.divider, "border")
+    local a = ceil(left.GetUnboundedStringWidth and left:GetUnboundedStringWidth() or left:GetStringWidth()) + 2
+    local b = ceil(right.GetUnboundedStringWidth and right:GetUnboundedStringWidth() or right:GetStringWidth()) + 2
+    local textOffset, wingGap, wingWidth = 20, 13, 112
+    Place(left, header, center - textOffset - a, 0, a, height)
+    Place(right, header, center + textOffset, 0, b, height)
+    -- Keep the gap relative to each word. Crop only the fading tail on narrow windows.
+    local offset = textOffset + wingGap
+    local length = min(wingWidth, center - inset - offset - max(a, b))
+    for i, wing in ipairs(header.wings) do
+        wing:SetShown(length >= 40)
+        if length >= 40 then
+            local x = i == 1 and center - offset - a - length or center + offset + b
+            local crop = 1 - length / wingWidth
+            Place(wing, header, x, floor(height / 2) - 7, length, 14)
+            wing:SetTexCoord(i == 1 and crop or 1, i == 1 and 1 or crop, 0, 1)
+            wing:SetVertexColor(Color("indicator"))
+        end
+    end
+end
+
 local function DrawHeader(header, width, height, label, tooltip, rightInset, leftInset)
     Paint(header.fill, "header")
     Paint(header.rule, "rule")
@@ -1738,9 +1847,13 @@ local function DrawHeader(header, width, height, label, tooltip, rightInset, lef
         rightInset = max(leftInset, rightInset)
         leftInset = rightInset
     end
-    Place(header.title, header, leftInset, 0, width - leftInset - rightInset, height)
-    header.title:SetJustifyH(View.native and "CENTER" or "LEFT")
-    SetText(header.title, label)
+    if header.mark then
+        DrawBeacon(header, width, height, max(leftInset, rightInset))
+    else
+        Place(header.title, header, leftInset, 0, width - leftInset - rightInset, height)
+        header.title:SetJustifyH(View.native and "CENTER" or "LEFT")
+        SetText(header.title, label)
+    end
     Place(header.close, header, width - 27, floor((height - 22) / 2), 22, 22)
     SetButton(header.close, "", true, false, tooltip)
 end
@@ -2156,9 +2269,6 @@ local function Build()
     window.sideSurface = Texture(window.side, "BACKGROUND")
     window.header = CreateHeader(window.main, function() Finder:Close() end)
     window.dungeonOpener = MakeButton(window.header, "control", function() Finder:ShowDungeons() end)
-    if YUI.IsForever then
-        window.hiddenListButton = MakeButton(window.header, "control", function() View:ToggleHiddenList(window) end)
-    end
     window.sideHeader = CreateHeader(window.side, function() Finder:DismissDungeons() end)
     window.header:EnableMouse(true)
     window.header:RegisterForDrag("LeftButton")
@@ -2173,19 +2283,23 @@ local function Build()
         window.dragging = nil
         ClampWindow(window, true)
     end)
-    local settingsAtlas = "Warfronts-BaseMapIcons-Empty-Workshop-Minimap"
-    local atlasInfo = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(settingsAtlas)
-    window.settings = g:CreateBlizzardIconButton(window.header, {
-        atlas = atlasInfo and settingsAtlas or nil, texture = g:GetSettingsIcon("settings"),
-        size = 22, crop = false, clicks = "LeftButtonUp", tooltip = L("action.settings"),
-        onClick = function() Finder:OpenSettings() end,
-    })
-    window.settings.icon:ClearAllPoints()
-    window.settings.icon:SetSize(16, 16)
-    window.settings.icon:SetPoint("CENTER", window.settings, "CENTER")
-    window.settings:HookScript("OnHide", function(button)
-        if GameTooltip and GameTooltip:IsOwned(button) then YUI.HideGameTooltip() end
-    end)
+    if YUI.IsForever then
+        BuildBeaconHeader(window)
+    else
+        local settingsAtlas = "Warfronts-BaseMapIcons-Empty-Workshop-Minimap"
+        local atlasInfo = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(settingsAtlas)
+        window.settings = g:CreateBlizzardIconButton(window.header, {
+            atlas = atlasInfo and settingsAtlas or nil, texture = g:GetSettingsIcon("settings"),
+            size = 22, crop = false, clicks = "LeftButtonUp", tooltip = L("action.settings"),
+            onClick = function() Finder:OpenSettings() end,
+        })
+        window.settings.icon:ClearAllPoints()
+        window.settings.icon:SetSize(16, 16)
+        window.settings.icon:SetPoint("CENTER", window.settings, "CENTER")
+        window.settings:HookScript("OnHide", function(button)
+            if GameTooltip and GameTooltip:IsOwned(button) then YUI.HideGameTooltip() end
+        end)
+    end
     window.publish = MakePublishButton(window.main, "primary")
     window.publisherSurface = g:CreateFrame(window.main, { mouse = true })
     window.publisherSurface:SetFrameLevel(window.main:GetFrameLevel() + 16)
@@ -2438,6 +2552,7 @@ local function Build()
     window.dungeonEmpty = Label(window.dungeonList, FONT_SIZE, "CENTER")
 
     root:SetScript("OnHide", function(frame)
+        SetBeaconPulse(window.header.mark, false)
         if window.hiddenList then window.hiddenList:Hide() end
         if window.dragging then
             root:StopMovingOrSizing()
@@ -2788,6 +2903,29 @@ local function SearchWaitText(state, seconds)
     return Format(key, seconds)
 end
 
+function View:UpdateSearchHint()
+    local state, window = self.state, self.window
+    if not window then return end
+    local empty = window.empty
+    local hint = empty.searchHint
+    if not state or not state.slowSearch or state.searchStatus ~= "loading" or state.publishing
+        or not empty:IsVisible() then
+        if hint then hint:Hide() end
+        return
+    end
+    if not hint then
+        hint = Label(empty, 12, "CENTER")
+        hint:SetPoint("TOP", empty, "BOTTOM", 0, -7)
+        hint:SetJustifyV("TOP")
+        hint:SetWordWrap(true)
+        if hint.SetMaxLines then hint:SetMaxLines(3) end
+        empty.searchHint = hint
+    end
+    hint:SetSize(min(460, window.results:GetWidth() - 16), 48)
+    SetText(hint, L("empty.slow_search"), "muted")
+    hint:Show()
+end
+
 local function DrawEmpty(window, status, scope, teams, players, width, height, filters, top, hasQuery)
     local empty = window.empty
     local show = #teams == 0 and #players == 0
@@ -2825,6 +2963,7 @@ local function DrawEmpty(window, status, scope, teams, players, width, height, f
         if View.state.queryMayMissNotes then message = message .. "\n" .. L("filter.query_limited") end
     end
     SetText(empty.text, message)
+    View:UpdateSearchHint()
     if showAction then
         local label = other and L("scope." .. other) or L("action." .. ((status == "failed" or status == "restricted") and "retry"
             or status == "idle" and "search" or "refresh"))
@@ -3158,24 +3297,29 @@ local function Apply(window, state)
     local settingsX = bodyWidth - 51
     local rightTitleInset = bodyWidth - settingsX + 8
     if window.hiddenListButton then
-        local label = L("action.hidden_list")
-        local width = ActivityControlWidth(window, label, 0, 16)
+        window.binding:SetNative(View.native)
+        local enabled = not state.publishing
+        if window.binding:IsEnabled() ~= enabled then window.binding:SetEnabled(enabled) end
+        local width = 24
         local x = settingsX - width - 8
         Place(window.hiddenListButton, window.header, x, floor((head - 22) / 2), width, 22)
-        SetButton(window.hiddenListButton, label, not state.publishing)
+        SetButton(window.hiddenListButton, "", not state.publishing, false, L("action.hidden_list"))
+        SetButton(window.settings, "", true, false, L("action.settings"))
         rightTitleInset = bodyWidth - x + 8
     end
     local dungeonTitle = L("dungeons.title")
     local showOpener = state.canShowDungeons == true and not showDungeons
-    local titleInset = 8
+    local titleInset = window.binding and (window.binding.prefixWidth + window.binding.maxKeyWidth + 32) or 8
     if showOpener then
         local width = ActivityControlWidth(window, dungeonTitle, 0, 16)
-        Place(window.dungeonOpener, window.header, 4, floor((head - 22) / 2), width, 22)
+        local x = window.binding and bodyWidth - rightTitleInset - width or 4
+        Place(window.dungeonOpener, window.header, x, floor((head - 22) / 2), width, 22)
         SetButton(window.dungeonOpener, dungeonTitle, true)
-        titleInset = 4 + width + 8
+        if window.binding then rightTitleInset = bodyWidth - x + 8 else titleInset = 4 + width + 8 end
     end
     window.dungeonOpener:SetShown(showOpener)
     DrawHeader(window.header, bodyWidth, head, Finder.title, L("action.close"), rightTitleInset, titleInset)
+    SetBeaconPulse(window.header.mark, state.activitySearchState == "searching" and g:ShouldAnimateControl(window.header))
     Place(window.settings, window.header, settingsX, floor((head - 22) / 2), 22, 22)
 
     local resetCategory = window.categoryID ~= state.categoryID

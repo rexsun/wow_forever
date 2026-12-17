@@ -95,8 +95,9 @@ local function PlayOverlayEnter(frame, key)
     end
 end
 
-local function Panel(parent, title, body, width, height, tone)
+local function Panel(parent, opts, title, body, width, height, tone)
     local frame = GUI2:CreatePanel(parent, {
+        radius = opts.radius, corners = opts.corners,
         width = width or 220,
         height = height or 96,
         surface = "color.surface.popup",
@@ -117,12 +118,12 @@ end
 
 function GUI2.Overlay:CreateTooltip(parent, opts)
     opts = opts or {}
-    return Panel(parent, opts.title or "提示说明", opts.body or "只读的上下文说明。", opts.width or 220, opts.height or 82)
+    return Panel(parent, opts, opts.title or "提示说明", opts.body or "只读的上下文说明。", opts.width or 220, opts.height or 82)
 end
 
 function GUI2.Overlay:CreatePopover(parent, opts)
     opts = opts or {}
-    local frame = Panel(parent, opts.title or "浮动面板", opts.body or "小型可交互浮层。", opts.width or 240, opts.height or 118)
+    local frame = Panel(parent, opts, opts.title or "浮动面板", opts.body or "小型可交互浮层。", opts.width or 240, opts.height or 118)
     local action = GUI2.Form:CreateButton(frame, { text = opts.actionText or "操作", width = 86 })
     action:SetPoint("BOTTOMRIGHT", -10, 10)
     return frame
@@ -130,7 +131,7 @@ end
 
 function GUI2.Overlay:CreatePopup(parent, opts)
     opts = opts or {}
-    local frame = Panel(parent, opts.title or "弹出窗口", opts.body or "带操作按钮的浮层容器。", opts.width or 260, opts.height or 132)
+    local frame = Panel(parent, opts, opts.title or "弹出窗口", opts.body or "带操作按钮的浮层容器。", opts.width or 260, opts.height or 132)
     local ok = GUI2.Form:CreateButton(frame, { text = opts.okText or "完成", width = 80, state = "selected" })
     ok:SetPoint("BOTTOMRIGHT", -10, 10)
     PlayOverlayEnter(frame, "overlay-popup")
@@ -142,6 +143,7 @@ function GUI2.Overlay:CreateConfirmDialog(parent, opts)
     local locale = YUI.Locale and YUI.Locale:Get("Core") or {}
     local width = opts.width or 460
     local frame = GUI2:CreatePanel(parent, {width=width, height=opts.height or 180,
+        radius=opts.radius, corners=opts.corners,
         surface="color.surface.popup", border="color.popup.border", shadow=true})
     frame:EnableMouse(true)
     frame.heading = GUI2:CreateText(frame, opts.title or locale["settings.confirm_title"] or "", "font.size.lg", "color.text.heading")
@@ -202,6 +204,11 @@ function GUI2.Overlay:CreateTimedNotice(parent, opts)
     frame.progress = GUI2:CreateTexture(frame,{layer="ARTWORK"})
     frame.progress:SetPoint("BOTTOMLEFT"); frame.progress:SetHeight(3)
     GUI2:SetTexturePaintKey(frame.progress,"color.accent.primary")
+    if GUI2.AddCornerLayer then
+        GUI2:AddCornerLayer(frame, frame.track)
+        GUI2:AddCornerLayer(frame, frame.progress)
+    end
+    if GUI2.InitStaticCorners then GUI2:InitStaticCorners(frame, opts, "panel") end
     frame:RegisterForClicks("LeftButtonUp","RightButtonUp")
     frame:SetScript("OnClick",function(self,button)
         if not self:IsActive() then return end
@@ -308,6 +315,7 @@ function GUI2.Overlay:CreateMenu(parent, opts)
     local frame = GUI2:CreatePanel(parent, {
         width = width,
         height = height,
+        radius = opts.radius, corners = opts.corners,
         surface = "color.surface.popup",
         border = "color.popup.border",
         shadow = true,
@@ -316,14 +324,15 @@ function GUI2.Overlay:CreateMenu(parent, opts)
     for i, item in ipairs(items) do
         local spec = type(item) == "table" and item or { text = item }
         local disabled = spec.disabled == true
+        local radius, corners = spec.radius, spec.corners
+        if radius == nil and corners == nil then radius, corners = opts.radius, opts.corners end
         local row = GUI2:CreateButtonFrame(frame, {
             template = "BackdropTemplate",
             width = width - 16,
             height = rowHeight,
+            surface = "color.surface.popup", border = "color.border.subtle",
+            cornerKind = "control", radius = radius, corners = corners,
         })
-        row.gui2Surface = "color.surface.popup"
-        GUI2:ApplyBackdrop(row, "color.surface.popup")
-        GUI2:CreateBorder(row, "color.border.subtle")
         row:SetPoint("TOPLEFT", 8, -8 - ((i - 1) * (rowHeight + gap)))
         local textColor = disabled and "color.text.disabled" or (spec.danger and "color.state.error" or "color.text.primary")
         local text = GUI2:CreateText(row, spec.text or "", "font.size.sm", textColor)
@@ -356,6 +365,7 @@ function GUI2.Overlay:CreateDropdownMenu(parent, opts)
     return self:CreateMenu(parent, {
         width = opts.width or 190,
         height = opts.height,
+        radius = opts.radius, corners = opts.corners,
         items = opts.items or { "午夜黑", "原生黑金" },
     })
 end
@@ -365,6 +375,7 @@ function GUI2.Overlay:CreateContextMenu(parent, opts)
     return self:CreateMenu(parent, {
         width = opts.width or 200,
         height = opts.height,
+        radius = opts.radius, corners = opts.corners,
         items = opts.items or { "打开设置", "移动到顶部栏", "重置模块" },
     })
 end
@@ -388,6 +399,7 @@ function GUI2.Overlay:CreateToast(parent, opts)
     local frame = GUI2:CreatePanel(parent, {
         width = width,
         height = opts.height or 54,
+        radius = opts.radius, corners = opts.corners,
         surface = "color.surface.popup",
         border = borderKey,
         shadow = true,

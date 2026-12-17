@@ -722,6 +722,10 @@ scaleItems[#scaleItems + 1] = { type = "check", id = "ui.minimap", text = functi
 scaleItems[#scaleItems + 1] = { type = "check", id = "ui.lootTip", keys = "掉落 掉落来源 首领 副本 心愿单 鼠标提示 物品提示 loot drop tooltip",
     text = function() return L("物品鼠标提示里显示掉落来源（「GI 掉落：副本 · 首领」和心愿单标记）", "Show drop source in item tooltips (\"GI Drops: dungeon · boss\" + wishlist mark)") end,
     get = function() return not (ns.db.ui and ns.db.ui.lootTip == false) end, set = function(v) ns.db.ui = ns.db.ui or {}; ns.db.ui.lootTip = false; if v then ns.db.ui.lootTip = nil end end }
+-- 12-17 群友截图「GI 无限 《无限》种族天赋：… 有人知道这个提示在哪关吗」：技能 / 天赋 / 种族天赋鼠标提示里的《无限》改动说明（Tooltip.lua addNote 读 ns.db.ui.spellTip：false = 关，nil = 开）
+scaleItems[#scaleItems + 1] = { type = "check", id = "ui.spellTip", keys = "技能 天赋 种族天赋 改动 改动说明 鼠标提示 提示 GI无限 spell talent racial change tooltip",
+    text = function() return L("技能 / 天赋 / 种族天赋鼠标提示里显示《无限》改动说明（「GI 无限 …」）", "Show Forever changes in spell / talent / racial tooltips (\"GI Forever ...\")") end,
+    get = function() return not (ns.db.ui and ns.db.ui.spellTip == false) end, set = function(v) ns.db.ui = ns.db.ui or {}; ns.db.ui.spellTip = false; if v then ns.db.ui.spellTip = nil end end }
 -- 12-15 用户截图「拍卖行右上角跟攻略插件重叠了，能不能调」：拍卖行上的「冲专业」「团本物资」按钮 Shift+拖动自己摆（ProfStub.lua ns.AHBtn），这里恢复默认 + 找回右键隐藏的「冲专业」
 scaleItems[#scaleItems + 1] = { type = "button", id = "ui.ahBtnReset", w = 230, keys = "拍卖行 按钮位置 小窗 恢复默认 冲专业 专业路线 团本物资 重叠 拖动 auction house button panel position reset",
     text = function() return L("拍卖行按钮和小窗位置：恢复默认", "AH buttons & panels: reset position") end, click = function() if ns.AHBtn then ns.AHBtn.Reset() end end }
@@ -1076,7 +1080,7 @@ ns.RegisterSettings({ key = "pally", order = 58.5, page = "pally", avail = funct
               "Warrior / Rogue = Might; Mage / Warlock / Priest / Hunter = Wisdom; Druid / Paladin / Shaman = Wisdom (change per class on the page)") end },
         { type = "check", id = "pally.allKings", text = function() return L("学会王者祝福后全给王者", "Give everyone Kings once learned") end,
           get = function() return pallyDB().allKings == true end, set = function(v) pallySet("allKings", v and true or nil) end },
-        { type = "check", id = "pally.greater", text = function() return L("52 级起同职业 ≥ 2 人时用强效祝福（一次给整个职业，需要王者印记）", "Use Greater blessings for 2+ of a class (level 52+, needs Symbol of Kings)") end,
+        { type = "check", id = "pally.greater", text = function() return L("52 级起用强效祝福（一次给队里整个职业，要学会 + 背包有王者印记；用不了时改单体并提示原因）", "Use Greater blessings (level 52+, whole class in your group; needs the spell + Symbol of Kings, otherwise single with a reason)") end,
           get = function() return pallyDB().greater ~= false end, set = function(v) if v then pallySet("greater", nil) else pallySet("greater", false) end end },
         { type = "button", id = "pally.reset", w = 140, text = function() return L("恢复默认分配", "Reset assignments") end,
           click = function() if ns.db and type(ns.db.pally) == "table" then ns.db.pally.by, ns.db.pally.who, ns.db.pally.allKings = nil, nil, nil end; classDo("PallyBless", function(PB) PB.ResetAssign() end) end },

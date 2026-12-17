@@ -37,6 +37,10 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     { id = "gi.lockout", values = { lockout = { on = false } }, owner = "YUI" },
     { id = "gi.wheel", values = { wheel = { on = false, v = 2 } }, owner = "YUI" },
     { id = "gi.trackremind", values = { trkRemind = { on = false } }, owner = "YUI" },
+    -- 1.14.16-1.14.18: a boss timer with alert and sound that loads the Raid module at every raid
+    -- entry, and a Warlock soulstone reminder with centre text, chat line and sound in group instances.
+    { id = "gi.wostears", values = { raidTears = { on = false, sound = false } }, owner = "DBM-Core" },
+    { id = "gi.soulstone", values = { soulstone = { on = false, sound = false } }, owner = "YUI" },
   }
   local BUFFASK = { buffAsk = { auto = false, field = false, dmode = "off", ss = false } }
 
@@ -74,7 +78,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       ui = { tradeReceiptGot = false, page = "tier" }, buffAsk = { whisper = true, dmode = "auto" },
       supply = { tier = 3, spec = { ["Ann-Realm"] = "fire" } }, raidCLog = { stop = true },
       raidCmd = { boss = "chillhowl", strip = true }, lockout = { shown = true }, wheel = { dockPos = { 1, 2 } },
-      raidScan = { aiWords = "zu" }, trkRemind = { snd = false } }
+      raidScan = { aiWords = "zu" }, trkRemind = { snd = false },
+      raidTears = { pos = 4 }, soulstone = { tell = false } }
   end
 
   local function Saved(db)
@@ -96,6 +101,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     gi.TradeReceipt = { SetOn = function(v) db.ui = db.ui or {}; db.ui.tradeReceipt2 = v and true or nil end }
     gi.Lockout = { Disable = count("lockout") }
     gi.Wheel = { Disable = count("wheel") }
+    gi.Soulstone = { Refresh = count("soulstone") }
+    gi.Raid = { WT = { Zone = count("tears") } }
     gi.MountTrinket = { Sync = count("mtSync"), BtnUpdate = count("mtBtn") }
     gi.AuraRemind = { SetOn = onSwitch("auraRemind", "on"), Refresh = count("aura") }
     gi.AmmoRemind = { SetOn = onSwitch("ammoRemind", "on"), Update = count("ammo") }
@@ -158,6 +165,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     eq(db.wheel.dockPos[2], 2, "wheel dock position kept")
     eq(db.raidScan.aiWords, "zu", "raid invite keywords kept")
     eq(db.trkRemind.snd, false, "tracking reminder sound choice kept")
+    eq(db.raidTears.pos, 4, "tears timer bar position kept")
+    eq(db.soulstone.tell, false, "soulstone whisper button choice kept")
     local gi = BuildGI(db)
     w.Login()
     for _, rule in ipairs(RULES) do eq(StatusOf(w.ns.Check(), rule.id), "off", rule.id) end
@@ -178,7 +187,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     local calls = gi.calls
     local before = { mtSync = calls.mtSync or 0, mtBtn = calls.mtBtn or 0, aura = calls.aura or 0, ammo = calls.ammo or 0,
       prep = calls.prep or 0, dnav = calls.dnav or 0, bags = calls.bags or 0, sync = calls.sync or 0,
-      trinketWin = calls.trinketWin or 0, lockout = calls.lockout or 0, wheel = calls.wheel or 0 }
+      trinketWin = calls.trinketWin or 0, lockout = calls.lockout or 0, wheel = calls.wheel or 0,
+      soulstone = calls.soulstone or 0, tears = calls.tears or 0 }
     gi.TradeReceipt.SetOn(true)
     w.RunTimers()
     eq(db.ui.tradeReceipt2, false, "trade receipt whisper is reverted")
@@ -225,12 +235,15 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     db.supply.auto = nil
     db.raidCLog.on, db.raidFungal.mark, db.raidWarn.on, db.raidCmd.alert, db.raidDeath.on = nil, true, true, true, nil
     db.raidScan.ai, db.lockout.on, db.wheel.on, db.trkRemind.on = true, nil, true, true
+    db.raidTears.on, db.raidTears.sound, db.soulstone.on = nil, true, nil
     w.Tick()
     for _, rule in ipairs(RULES) do AssertValues(db, rule.values, rule.id .. " after settings-page edits") end
     AssertValues(db, BUFFASK, "gi.buffask after settings-page edits")
     ok((calls.prep or 0) > before.prep, "an open departure checklist is closed")
     ok((calls.lockout or 0) > before.lockout, "a loaded instance cap tracker is stopped")
     ok((calls.wheel or 0) > before.wheel, "a shown consumable wheel is put away")
+    ok((calls.soulstone or 0) > before.soulstone, "a shown soulstone reminder is refreshed away")
+    ok((calls.tears or 0) > before.tears, "a running tears timer is stopped")
   end)
 
   test("GearInsight 1.4 rules are inactive without their owners", function()
@@ -351,10 +364,24 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     has("../GearInsight_Forever_Group/LockoutHook.lua", {
       "local function on() local d = ns.db and ns.db.lockout; return d == nil or d.on ~= false end" })
     has("../GearInsight_Forever_Lockout/Lockout.lua", { "ns.Lockout = Lk", "function Lk.Disable()" })
-    has("../GearInsight_Forever_Group/WheelHook.lua", {
+    -- 1.14.16 moved the wheel switch and its login load into the main addon; WheelHook.lua now returns at once.
+    has("GroupHookStub.lua", {
       "if type(w) ~= \"table\" then db.wheel = { on = true, v = 2 }; return end", "if w.v == 2 then return end",
-      "local function on() ns.WheelMigrate(); local w = ns.db and ns.db.wheel; return w ~= nil and w.on == true end" })
+      "local function wheelOn() ns.WheelMigrate(); local w = ns.db and ns.db.wheel; return w ~= nil and w.on == true end" })
+    has("../GearInsight_Forever_Group/WheelHook.lua", { "if ns._wheelStub then return end" })
     has("../GearInsight_Forever_Wheel/Wheel.lua", { "ns.Wheel = W", "function W.Disable()" })
+    -- 1.14.16: loads the Raid module at every raid entry unless raidTears.on is false, without RaidStub's checks.
+    has("WosTearsStub.lua", { "local t = ns.db.raidTears", "if t and t.on == false then return end",
+      'if v == nil then if t[k] == nil then return true end; return t[k] and true or false end',
+      'c("raid.wtsnd", "sound",' })
+    has("../GearInsight_Forever_Raid/WosTears.lua", { "R.WT = WT", "function WT.Sound()" })
+    -- 1.14.18: a grouped Warlock's instance entry loads it unless soulstone.on is false; sound is separate.
+    has("Soulstone.lua", { "ns.Soulstone = SS",
+      'function SS.On() return not (ns.db and type(ns.db.soulstone) == "table" and ns.db.soulstone.on == false) end',
+      'function SS.SoundOn() return not (ns.db and type(ns.db.soulstone) == "table" and ns.db.soulstone.sound == false) end' })
+    has("ClassStub.lua", { 'and not (type(db.soulstone) == "table" and db.soulstone.on == false)' })
+    local warlock = ReadFile(root .. "../YUI/Products/YActionBar/ClassToolData_Forever.lua")
+    ok(warlock:find("soulstone=693", 1, true), "YUI's Warlock class tools carry the soulstone")
     has("../GearInsight_Forever_ClassHunter/TrackRemind.lua", { "ns.TrackRemind = K",
       "function K.On() return ns.db ~= nil and K.DB().on ~= false end" })
     local hudDefaults = ReadFile(root .. "../YUI/Products/YHUD/Product/Defaults.lua")

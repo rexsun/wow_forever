@@ -230,6 +230,7 @@ function Guide(key)
     local fac = UnitFactionGroup and UnitFactionGroup("player")
     ns.Print(L("你没有银色黎明委任徽章：不戴它，瘟疫之地的天灾怪不掉天灾石（换银色黎明声望）。50 级可接，丢了找原 NPC 对话免费补：",
         "No Argent Dawn Commission: Scourge drop no Scourgestones without it. Quest at 50 (lost it? ask the NPC again):"))
+    AC.HookLink()
     for i, g in ipairs(AC.WAY) do
         if not g[1] or g[1] == fac then ns.Print(string.format("  %s：%s %.1f, %.1f  |cff33ff99|Haddon:GIFAD:%d|h[%s]|h|r", L(g[3], g[4]), L(g[8], g[9]), g[6], g[7], i, L("在地图上标出", "Map"))) end
     end
@@ -245,8 +246,15 @@ function Click(l)
     return MT.GNav({ n = { g[3], g[4] }, way = { g[5], g[6], g[7], { g[8], g[9] }, L(g[3], g[4]) } })
 end
 local function click(a, b) if not select(2, pcall(Click, a)) then pcall(Click, b) end end   -- SetItemRef(链接, …) / EventRegistry(主人, 链接)
-if EventRegistry and EventRegistry.RegisterCallback then pcall(EventRegistry.RegisterCallback, EventRegistry, "SetItemRef", click, AC) end
-if hooksecurefunc and SetItemRef then pcall(hooksecurefunc, "SetItemRef", click) end
+-- 12-16 GI-482：原来子插件一加载就往暴雪 EventRegistry 里登记回调 + 钩 SetItemRef（往暴雪的共享表里写东西 = 潜在污染源）；
+--   改成真在聊天框打出 [在地图上标出] 链接那一刻才登记（每次登录最多一次；没打出过链接的人一个字节都不往暴雪表里写）
+local hooked
+function AC.HookLink()
+    if hooked then return end
+    hooked = true
+    if EventRegistry and EventRegistry.RegisterCallback then pcall(EventRegistry.RegisterCallback, EventRegistry, "SetItemRef", click, AC) end
+    if hooksecurefunc and SetItemRef then pcall(hooksecurefunc, "SetItemRef", click) end
+end
 
 -- 状态小字（右键菜单那一行 / 图标悬停）→ 文字, 有没有（没有 = 菜单那行变灰）
 function State()

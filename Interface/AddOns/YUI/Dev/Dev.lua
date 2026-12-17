@@ -1004,7 +1004,7 @@ function Dev:PrintHelp()
     Print("/yui dev effects [on|off|play|stop]")
     Print("/yui dev skins [on|off|capture|shadow on|shadow off]")
     Print("/yui dev skins56 [play|replay|all|off]")
-    Print("/yui dev rounded [on|off|reset|check]")
+    if self.RoundedPreview and self.RoundedPreview.usage then Print(self.RoundedPreview.usage) end
     Print("/yui dev tool")
     Print("/yui dev monitor")
     Print("/yui dev monitor log on|off|clear")

@@ -43,7 +43,11 @@ end
 --   load(_, _, force)：事件钩子传进来的是 (框, 事件)，命令占位传 force = true（不管骑没骑马都加载）
 --   ⛔ 11-24 只认「没有事件名」时的 force：事件钩子的第 3 个参数是事件自带的（UNIT_AURA 的 "player"、PLAYER_ENTERING_WORLD 的 isInitialLogin），
 --      原来当成 force → 任何光环变化都加载子插件（不骑马也加载）
+-- 12-16 GI-482（法师放技能频繁弹「GearInsight_Forever_Mount 已被禁用」）：原来第一次光环变化（= 战斗里放技能）就当场 LoadAddOn，
+--   子插件的整段加载（建框体 / 注册事件 / 补做一轮换装）落在战斗里、施法事件里 → 战斗中一律不加载，记着脱战（PLAYER_REGEN_ENABLED）再加载
 local function load(_, e, force)
+    if ns.MountTrinket == nil and InCombatLockdown and InCombatLockdown() then ns._mtLate = true; return ns.MountTrinket end
+    if e == "PLAYER_REGEN_ENABLED" then if not ns._mtLate then return ns.MountTrinket end; ns._mtLate = nil end
     if ns.MountTrinket == nil and ns.db and ((force and not e) or ns.db.mtSwap or ns.db.mtSwaps or (IsMounted and IsMounted())) then
         ns.MountTrinket = false
         pcall((C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn, "GearInsight_Forever_Mount")   -- 加载完子插件 MountInit.lua 自己按现在骑没骑着补做一次
@@ -53,6 +57,7 @@ end
 local ev = ns._BagStubEv
 if ev then
     ev:RegisterEvent("PLAYER_MOUNT_DISPLAY_CHANGED")
+    ev:RegisterEvent("PLAYER_REGEN_ENABLED")   -- 12-16 GI-482：战斗里没加载的，脱战补加载
     pcall(ev.RegisterUnitEvent, ev, "UNIT_AURA", "player")   -- 上马 = 身上多一个光环：显示事件不来时兜底
     ev:HookScript("OnEvent", load)
 end

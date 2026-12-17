@@ -3,6 +3,7 @@ local YChat = YUI and YUI.YChat
 if not YChat or (YUI.IsForever or YUI.IsRetail) ~= true then return end
 
 local Adapter = YChat.Adapter
+local TradeAds = YChat.TradeAds
 local Security = YUI.API and YUI.API.Security
 local SafeMessage = {}
 YChat.SafeMessage = SafeMessage
@@ -145,8 +146,8 @@ local function IsSecret(value)
 end
 
 local function IsSafeOptionalScalar(value)
-    if value == nil then return true end
     if IsSecret(value) then return false end
+    if value == nil then return true end
     local valueType = type(value)
     return valueType == "string" or valueType == "number" or valueType == "boolean"
 end
@@ -227,6 +228,11 @@ local function QueueMessage(
     return true
 end
 
+local function WantsCityFilter(event)
+    return TradeAds and TradeAds.active
+        and (event == "CHAT_MSG_SAY" or event == "CHAT_MSG_YELL" or event == "CHAT_MSG_CHANNEL")
+end
+
 local function SafeMessageFilter(
     chatFrame,
     event,
@@ -259,7 +265,8 @@ local function SafeMessageFilter(
     local allowAutomation = automationWanted and restriction == "OPEN"
     local allowFiltering = prefixInterest and PREFIX_EVENTS[event]
         and (restriction == "OPEN" or restriction == "PAUSED")
-    if not SafeMessage.enabled or (not allowHistory and not allowAutomation and not allowFiltering)
+    local checkCity = restriction == "OPEN" and WantsCityFilter(event) and TradeAds.inCity
+    if not SafeMessage.enabled or (not allowHistory and not allowAutomation and not allowFiltering and not checkCity)
         or IsSecret(arg1)
         or IsSecret(arg2)
         or IsSecret(arg6)
@@ -287,30 +294,45 @@ local function SafeMessageFilter(
         StatIncrement("safeMessagePrefixBlocked")
         return true
     end
-    if not allowHistory and not allowAutomation then return false end
-    if not RememberLineID(arg11) then
-        SafeMessage.filterBypasses = SafeMessage.filterBypasses + 1
-        StatIncrement("safeMessageDuplicateBypasses")
-        return false
+    local compact
+    if checkCity and (event ~= "CHAT_MSG_CHANNEL" or TradeAds:IncludesChannel(arg7, arg9)) then
+        local ok, blocked, skipHistory, replacement = pcall(TradeAds.Filter, TradeAds, arg1, arg2, arg11, arg12,
+            chatFrame, event, arg7, arg9)
+        if ok then
+            if blocked then return true end
+            if skipHistory then allowHistory = false end
+            if replacement and IsSafeOptionalScalar(arg10) then compact = replacement end
+        end
     end
-    QueueMessage(
-        event,
-        arg1,
-        arg2,
-        arg3,
-        arg4,
-        arg5,
-        arg6,
-        arg7,
-        arg8,
-        arg9,
-        arg11,
-        arg12,
-        arg13,
-        (event == "CHAT_MSG_BN_WHISPER" or event == "CHAT_MSG_BN_WHISPER_INFORM")
-            and arg2 or nil,
-        allowAutomation
-    )
+    -- 入队按 lineID 去重，显示替换仍须逐窗返回；频道、玩家、语言等字段全部透传。
+    if allowHistory or allowAutomation then
+        if RememberLineID(arg11) then
+            QueueMessage(
+                event,
+                compact or arg1,
+                arg2,
+                arg3,
+                arg4,
+                arg5,
+                arg6,
+                arg7,
+                arg8,
+                arg9,
+                arg11,
+                arg12,
+                arg13,
+                (event == "CHAT_MSG_BN_WHISPER" or event == "CHAT_MSG_BN_WHISPER_INFORM")
+                    and arg2 or nil,
+                allowAutomation
+            )
+        else
+            SafeMessage.filterBypasses = SafeMessage.filterBypasses + 1
+            StatIncrement("safeMessageDuplicateBypasses")
+        end
+    end
+    if compact then
+        return false, compact, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14
+    end
     return false
 end
 
@@ -429,12 +451,21 @@ local function DeferredStep()
     end
     SafeMessage.drainedMessages = SafeMessage.drainedMessages + processed
     if processed > 0 then StatIncrement("safeMessageDrainFrames") end
-    if queueCount == 0 then Adapter:SetMessageDeferredDriverEnabled(false) end
+    if TradeAds and TradeAds.locationRetries then TradeAds:RetryLocation() end
+    if queueCount == 0 and not (TradeAds and TradeAds.locationRetries) then
+        Adapter:SetMessageDeferredDriverEnabled(false)
+    end
+    if TradeAds and TradeAds.pendingRecent then
+        local notify = TradeAds.pendingRecent
+        TradeAds.pendingRecent = nil
+        if Adapter:GetRestrictionState() == "OPEN" then notify() end
+    end
 end
 
 local function WantsEvent(event)
     local history = YChat.HistoryRuntime
     return prefixInterest and PREFIX_EVENTS[event] == true
+        or WantsCityFilter(event)
         or autoInterest
         and (event == "CHAT_MSG_WHISPER" or event == "CHAT_MSG_BN_WHISPER")
         or historyInterest and HISTORY_EVENTS[event] == true
@@ -588,8 +619,11 @@ local function ReconcileYUIPrintCapture()
     return removed, reason
 end
 
-function SafeMessage:RefreshInterests()
+function SafeMessage:RefreshInterests(reason)
     local filterConfig = YChat.GetMessageFilter and YChat:GetMessageFilter()
+    if TradeAds then
+        TradeAds:Configure(self.enabled and filterConfig, reason)
+    end
     local configuredPrefixes = filterConfig and filterConfig.prefixes or EMPTY_PREFIXES
     prefixInterest = filterConfig and filterConfig.enabled == true and #configuredPrefixes > 0 or false
     prefixes = EMPTY_PREFIXES
@@ -622,15 +656,17 @@ function SafeMessage:SetEnabled(enabled, reason)
             Adapter:SetMessageDeferredCallback(DeferredStep)
         if not callbackOK then return false, callbackReason end
         self.enabled = true
-        local refreshed, refreshReason = self:RefreshInterests()
+        local refreshed, refreshReason = self:RefreshInterests(reason)
         if not refreshed then
             self.enabled = false
+            if TradeAds then TradeAds:Configure(nil) end
             RemoveFilters()
             Adapter:SetMessageDeferredCallback(nil)
             return false, refreshReason
         end
     else
         self.enabled = false
+        if TradeAds then TradeAds:Configure(nil) end
         autoInterest = false
         historyInterest = false
         prefixInterest = false

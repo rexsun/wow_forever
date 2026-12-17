@@ -176,6 +176,8 @@ function R:NotifyWhisper(event)
     return true
 end
 function R:OnEvent(event,arg,...)
+    if event=='PARTY_INVITE_REQUEST' and YUI.IsForever and YUI.InviteGuard
+        and YUI.InviteGuard:MutePartyVoice(arg) then return end
     if direct[event] then self:Fire(direct[event]);return end
     if event=='CHAT_MSG_WHISPER' or event=='CHAT_MSG_BN_WHISPER' then
         local manager=YUI.WhisperManager

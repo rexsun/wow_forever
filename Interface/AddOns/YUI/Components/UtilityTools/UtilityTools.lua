@@ -54,6 +54,9 @@ local DEFAULTS = {
 }
 if IS_MAINLINE then
     DEFAULTS.EncounterJournalItemSets = true
+elseif YUI.IsForever then
+    DEFAULTS.hideFriendlyPlayersInCities = true
+    DEFAULTS.hideFriendlyNPCsInCities = false
 end
 
 local MACRO_UI_ADDON = "Blizzard_MacroUI"
@@ -254,6 +257,17 @@ local function NormalizeDB(config)
     end
 end
 
+local function FillUtilityDefaults(config)
+    -- 旧开关只沿用到玩家，NPC 默认不干预。摘要只处理配置快照。
+    if YUI.IsForever and config.hideFriendlyInCities ~= nil then
+        if config.hideFriendlyPlayersInCities == nil then
+            config.hideFriendlyPlayersInCities = config.hideFriendlyInCities == true
+        end
+        config.hideFriendlyInCities = nil
+    end
+    FillMissing(config, DEFAULTS)
+end
+
 local function GetDB()
     -- 先迁移旧设置，再补默认值，避免覆盖旧用户关闭项或新位置的显式选择。
     local config, store = Components:EnsureConfig(CONFIG_KEY, EMPTY_DEFAULTS, PRODUCT_ID)
@@ -267,7 +281,7 @@ local function GetDB()
         end
         legacy.EncounterJournalItemSets = nil
     end
-    FillMissing(config, DEFAULTS)
+    FillUtilityDefaults(config)
     NormalizeDB(config)
     if HAS_NAMEPLATE_SYNC and type(store) == "table" then
         if type(config._migrations) ~= "table" then config._migrations = {} end
@@ -437,31 +451,41 @@ local function TryDisplayMessage(self, messageType, message, r, g, b)
     end
 end
 
+local function CanManageEvents(frame)
+    return frame and (not Security or not Security.CanAccessEventRegistrations
+        or Security.CanAccessEventRegistrations(frame))
+end
+
+local function EventIsRegistered(frame, event)
+    local ok, registered = pcall(frame.IsEventRegistered, frame, event)
+    if ok and not (issecretvalue and issecretvalue(registered)) then return registered end
+end
+
+local function ChangeRegistration(frame, event, enable)
+    local method
+    if enable then method = frame.RegisterEvent else method = frame.UnregisterEvent end
+    local ok, changed = pcall(method, frame, event)
+    if not ok then return false end
+    if not (issecretvalue and issecretvalue(changed)) and changed == true then return true end
+    -- A call can return normally without changing the native listener.
+    return CanManageEvents(frame) and EventIsRegistered(frame, event) == enable
+end
+
 local function SetPingSystemErrorHidden(hidden)
-    if not UIParent then return end
+    if not UIParent or (YUI.IsForever and not CanManageEvents(UIParent)) then return end
 
     if hidden then
-        if UIParent.IsEventRegistered then
-            local ok, registered = pcall(UIParent.IsEventRegistered, UIParent, "PING_SYSTEM_ERROR")
-            if ok then
-                originalPingSystemErrorRegistered = registered == true
-            end
-        else
-            originalPingSystemErrorRegistered = true
+        if originalPingSystemErrorRegistered then return end
+        if EventIsRegistered(UIParent, "PING_SYSTEM_ERROR") == true then
+            originalPingSystemErrorRegistered = ChangeRegistration(UIParent, "PING_SYSTEM_ERROR", false)
         end
-
-        if UIParent.UnregisterEvent then
-            pcall(UIParent.UnregisterEvent, UIParent, "PING_SYSTEM_ERROR")
-        end
-    else
-        if originalPingSystemErrorRegistered and UIParent.RegisterEvent then
-            pcall(UIParent.RegisterEvent, UIParent, "PING_SYSTEM_ERROR")
-        end
+    elseif originalPingSystemErrorRegistered and ChangeRegistration(UIParent, "PING_SYSTEM_ERROR", true) then
         originalPingSystemErrorRegistered = nil
     end
 end
 
 local function OnErrorMessageEvent(event, ...)
+    if not originalErrorEvents[event] then return end
     local messageType, message = ...
     if event == "SYSMSG" then message, messageType = messageType, nil end
     if not (issecretvalue and (issecretvalue(messageType) or issecretvalue(message))) then
@@ -481,12 +505,39 @@ end
 
 local function StopErrorMessageEvents()
     if not errorEventFrame then return end
-    Event:OffOwner(errorEventOwner)
+    -- Keep forwarding unfiltered messages until the client can take them
+    -- back. Dropping the owner first would lose the original events.
+    if not CanManageEvents(errorEventFrame) then return end
+    local pending = false
     for _, event in ipairs(errorEvents) do
-        if originalErrorEvents[event] then errorEventFrame:RegisterEvent(event) end
-        originalErrorEvents[event] = nil
+        if originalErrorEvents[event] then
+            if ChangeRegistration(errorEventFrame, event, true) then
+                -- The relay remains subscribed but idle until all events are back.
+                originalErrorEvents[event] = false
+            else
+                pending = true
+            end
+        end
     end
+    if pending then return end
+    Event:OffOwner(errorEventOwner)
+    for _, event in ipairs(errorEvents) do originalErrorEvents[event] = nil end
     errorEventFrame, errorEventHandler = nil, nil
+end
+
+local errorRestoreOwner = {}
+local function NeedsEventRestore()
+    return (errorEventFrame and not (hideRedErrors or blockBetaDebugMessages))
+        or (originalPingSystemErrorRegistered and not hideRedErrors)
+end
+local function RetryErrorRestore()
+    if not (hideRedErrors or blockBetaDebugMessages) then StopErrorMessageEvents() end
+    if not hideRedErrors and originalPingSystemErrorRegistered then SetPingSystemErrorHidden(false) end
+    hideErrorsFiltering = errorEventFrame ~= nil
+    if not NeedsEventRestore() then
+        Event:OffOwner(errorRestoreOwner)
+        errorRestoreOwner.waiting = nil
+    end
 end
 
 local function ToggleForeverErrorFiltering(enable, blockDebugMessages)
@@ -495,18 +546,21 @@ local function ToggleForeverErrorFiltering(enable, blockDebugMessages)
         StopErrorMessageEvents()
     end
     if enable or blockDebugMessages then
-        if not (frame and type(frame.OnEvent) == "function" and frame.IsEventRegistered
+        if not (CanManageEvents(frame) and (not errorEventFrame or frame == errorEventFrame)
+            and type(frame.OnEvent) == "function" and frame.IsEventRegistered
             and frame.RegisterEvent and frame.UnregisterEvent and Event and Event.On and Event.OffOwner
             and Security and Security.SecureCallFunction and RED_FONT_COLOR and RED_FONT_COLOR.GetRGB) then
             StopErrorMessageEvents()
             enable, blockDebugMessages = false, false
-        elseif not errorEventFrame then
+        else
             errorEventFrame, errorEventHandler = frame, frame.OnEvent
             for _, event in ipairs(errorEvents) do
-                if frame:IsEventRegistered(event) then
+                if not originalErrorEvents[event] and EventIsRegistered(frame, event) == true
+                    and ChangeRegistration(frame, event, false) then
+                    if originalErrorEvents[event] == nil then
+                        Event:On(event, OnErrorMessageEvent, errorEventOwner)
+                    end
                     originalErrorEvents[event] = true
-                    Event:On(event, OnErrorMessageEvent, errorEventOwner)
-                    frame:UnregisterEvent(event)
                 end
             end
         end
@@ -515,6 +569,14 @@ local function ToggleForeverErrorFiltering(enable, blockDebugMessages)
     if enable ~= hideRedErrors then SetPingSystemErrorHidden(enable) end
     hideRedErrors, blockBetaDebugMessages = enable, blockDebugMessages
     hideErrorsFiltering = errorEventFrame ~= nil
+    local pending = NeedsEventRestore()
+    if pending and not errorRestoreOwner.waiting then
+        Event:On("ADDON_RESTRICTION_STATE_CHANGED", RetryErrorRestore, errorRestoreOwner)
+        errorRestoreOwner.waiting = true
+    elseif not pending and errorRestoreOwner.waiting then
+        Event:OffOwner(errorRestoreOwner)
+        errorRestoreOwner.waiting = nil
+    end
 end
 
 local function ToggleHideErrorsFiltering(enable, blockDebugMessages)
@@ -1468,8 +1530,18 @@ local function RefreshNameplateRuntime()
     if not HAS_NAMEPLATE_SYNC then return end
     local db = GetDB()
     if runtime then
+        local preserveFlags = false
+        if YUI.IsForever and runtime.ConfigureCities then
+            local ace = YUI.DB:GetAceDB(PRODUCT_ID)
+            local char = ace and ace.char
+            local players = featureEnabled and db.hideFriendlyPlayersInCities == true
+            local npcs = featureEnabled and db.hideFriendlyNPCsInCities == true
+            preserveFlags = players or npcs or (char and char.friendlyNameplateVisit ~= nil) or runtime:GetPreferences() ~= nil
+            runtime:ConfigureCities(players, npcs, char, featureEnabled)
+        end
         if featureEnabled and db.syncFriendlyNameplates == true then
-            runtime:Enable()
+            -- 登录时保留独立偏好，之后仍联动手动切换。
+            runtime:Enable(preserveFlags)
         else
             runtime:Disable()
         end
@@ -1480,6 +1552,26 @@ local function RefreshNameplateRuntime()
             outline:Enable()
         else
             outline:Disable()
+        end
+    end
+end
+
+local cityFields = { players = "hideFriendlyPlayersInCities", npcs = "hideFriendlyNPCsInCities" }
+if YUI.IsForever and YUI.UtilityToolsNameplates then
+    local runtime = YUI.UtilityToolsNameplates
+    function runtime:GetCitySetting(key)
+        return GetDB()[cityFields[key]] == true, featureEnabled
+    end
+
+    function runtime:SetCitySetting(key, value, fromMenu)
+        local field = cityFields[key]
+        if not field then return end
+        local db = GetDB()
+        db[field] = value == true
+        RefreshNameplateRuntime()
+        local feature = Components.features and Components.features[FEATURE_KEY]
+        if fromMenu and feature and feature.settingsVisible and feature.RefreshCurrentModule then
+            feature:RefreshCurrentModule()
         end
     end
 end
@@ -1681,11 +1773,15 @@ local function GetSubFeatureStates()
         local legacy = Components:CopyConfigSnapshot("LoginCheck_Config", EMPTY_DEFAULTS, PRODUCT_ID)
         db.EncounterJournalItemSets = not (legacy and legacy.EncounterJournalItemSets == false)
     end
-    FillMissing(db, DEFAULTS)
+    FillUtilityDefaults(db)
     local rows = {}
     if HAS_NAMEPLATE_SYNC then
         rows[#rows + 1] = { label = T("settings.sync_friendly_nameplates", "友方姓名板联动"), enabled = db.syncFriendlyNameplates == true }
         rows[#rows + 1] = { label = T("settings.nameplate_outline", "姓名板文字描边"), enabled = db.nameplateOutline == true }
+        if YUI.IsForever then
+            rows[#rows + 1] = { label = T("settings.city_players"), enabled = db.hideFriendlyPlayersInCities == true }
+            rows[#rows + 1] = { label = T("settings.city_npcs"), enabled = db.hideFriendlyNPCsInCities == true }
+        end
     end
     if IS_MAINLINE then
         rows[#rows + 1] = { label = T("settings.encounter_journal_item_sets.label"), enabled = db.EncounterJournalItemSets == true }
@@ -1699,6 +1795,24 @@ local function GetSubFeatureStates()
         rows[#rows + 1] = { label = T("settings.polestar_guide"), enabled = db.polestarGuide.enabled == true }
     end
     return rows
+end
+
+local function FriendlyPreferenceOption(runtime, key, label, width)
+    local function GetPreference()
+        local prefs = runtime:GetPreferences()
+        return prefs and prefs[key] == true or false
+    end
+    return {
+        type = "checkbox", width = width, text = T(label),
+        tooltip = T("settings.friendly_preference.tooltip"),
+        get = GetPreference,
+        set = function(value)
+            if not runtime:SetPreference(key, value) then
+                YUI:Print(T("settings.friendly_preference.blocked"))
+            end
+        end,
+        onChange = function(widget) widget:SetChecked(GetPreference(), true) end,
+    }
 end
 
 local function GetOptions(feature)
@@ -1905,7 +2019,7 @@ local function GetOptions(feature)
 
     if HAS_NAMEPLATE_SYNC then
         options[#options + 1] = CreateSectionDivider(feature, "nameplates", T("settings.nameplates", "姓名板"))
-        options[#options + 1] = {
+        local sync = {
             type = "checkbox",
             text = T("settings.sync_friendly_nameplates", "友方姓名板联动"),
             tooltip = T("settings.sync_friendly_nameplates.tooltip", "让友方 NPC 姓名板跟随友方玩家姓名板一起开关。"),
@@ -1916,7 +2030,7 @@ local function GetOptions(feature)
                 RefreshNameplateRuntime()
             end,
         }
-        options[#options + 1] = {
+        local outline = {
             type = "checkbox",
             text = T("settings.nameplate_outline", "姓名板文字描边"),
             tooltip = T("settings.nameplate_outline.tooltip", "为缺少描边的姓名板文字补上描边，保留当前字体、字号及已有粗描边。共享字体也可能影响敌方名字和部分血量文字；战斗中修改会在脱战后生效。"),
@@ -1927,6 +2041,30 @@ local function GetOptions(feature)
                 RefreshNameplateRuntime()
             end,
         }
+        local runtime = YUI.UtilityToolsNameplates
+        if YUI.IsForever and runtime then
+            local showPreferences = runtime.GetPreferences and runtime:GetPreferences()
+            local function AddRow(first, key, preference)
+                first.width = 194
+                local city = {
+                    type = "checkbox", width = 204,
+                    text = T("settings.city_" .. key), tooltip = T("settings.city_" .. key .. ".tooltip"),
+                    get = function() return db[cityFields[key]] == true end,
+                    set = function(value) runtime:SetCitySetting(key, value) end,
+                }
+                local children = { first, city }
+                if showPreferences then
+                    children[3] = FriendlyPreferenceOption(runtime, preference, "settings.friendly_" .. key, 190)
+                end
+                options[#options + 1] = { type = "row", gap = 16, hidden = CreateSectionHidden("nameplates"),
+                    children = children }
+            end
+            AddRow(sync, "players", "friendlyPlayer")
+            AddRow(outline, "npcs", "friendlyNPC")
+        else
+            options[#options + 1] = sync
+            options[#options + 1] = outline
+        end
     end
 
     if IS_MAINLINE then
@@ -1978,6 +2116,8 @@ Components:RegisterFeature(FEATURE_KEY, {
     storageKey = FEATURE_KEY,
     settingsMode = "inline",
     callback = ToggleFeature,
+    OnSettingsEnter = YUI.IsForever and function(self) self.settingsVisible = true end or nil,
+    OnSettingsLeave = YUI.IsForever and function(self) self.settingsVisible = nil end or nil,
     GetOptions = GetOptions,
     GetSubFeatureStates = GetSubFeatureStates,
 })

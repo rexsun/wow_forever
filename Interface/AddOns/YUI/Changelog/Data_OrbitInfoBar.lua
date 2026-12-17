@@ -1,6 +1,44 @@
 -- Generated from Docs/Products/YUI_OrbitInfoBar/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("ybar", {
+-- YUI-Notes-Record: orbit-144|forever|3a84420f089fe25f75b351f62dc912cec0cc87cd43e25400b76784ba6f01398a
+    {
+        version = "orbit-144",
+        date = "2026-12-17",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "优化：爆本统计 用挑战券显示剩余次数，按离本时间估算恢复时间，可自动向小队播报。",
+                "修复：时钟 查看副本进度时可能报错或出现列错位。",
+                "修复：标记条 战斗中可点击信息条上的标记条按钮展开或收起。",
+                "修复：微菜单 点击法术书有时会打开天赋页。",
+            },
+            enUS = {
+                "Improved: Dungeon Lockout View entries as tickets, estimate recovery from exit times and notify your party automatically.",
+                "Fixed: Clock Viewing instance progress could cause errors or misaligned columns.",
+                "Fixed: Raid Markers The info bar button now toggles the marker bar in combat.",
+                "Fixed: Micro Menu Clicking the spellbook could open talents instead.",
+            },
+        },
+    },
+-- YUI-Notes-Record: orbit-144|mainline|65966aefcff44dccf6a6e6fc21941adc0c33e18be42d729b5eb9f35eaf07dc1b
+    {
+        version = "orbit-144",
+        date = "2026-12-17",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "优化：信息条 鼠标悬停时只高亮当前项目，移开后恢复原有配色。",
+                "修复：标记条 战斗中可点击信息条上的标记条按钮展开或收起。",
+                "修复：微菜单 点击法术书有时会打开天赋页。",
+            },
+            enUS = {
+                "Improved: Info Bar Only the hovered item lights up, and its colors return when the cursor leaves.",
+                "Fixed: Raid Markers The info bar button now toggles the marker bar in combat.",
+                "Fixed: Micro Menu Clicking the spellbook could open talents instead.",
+            },
+        },
+    },
 -- YUI-Notes-Record: orbit-143|forever|e9da6d7e07bbbca259abcacbff53cc89c2273a9ee39f710c48a2fab828e704ac
     {
         version = "orbit-143",
@@ -223,24 +261,6 @@ CL:Register("ybar", {
             },
         },
     },
--- YUI-Notes-Record: orbit-134|forever|986cfbe456dac49b8e1f4772220be64267222002fc437b414de3e7dd6f181b9c
-    {
-        version = "orbit-134",
-        date = "2026-11-24",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "新增「主题外观」，修复跨服金币重复统计。",
-                "好友提示显示魔兽角色等级，好友和公会弹层不再遮挡中文选字框。",
-                "改善专业菜单兼容性，支持恢复符合条件的旧角色数据。",
-            },
-            enUS = {
-                "Added Theme & Appearance and fixed duplicate totals in cross-realm gold summaries.",
-                "Friends tooltips show WoW character levels, and friends and guild popups stay clear of Chinese input suggestions.",
-                "Improved profession menu compatibility and added recovery for eligible older character data.",
-            },
-        },
-    },
 -- YUI-Notes-Record: orbit-133|mainline|33618eaf52035c40b88cc18257d364c4e0c076d870542f1f2e7b98698f040f2f
     {
         version = "orbit-133",
@@ -279,26 +299,6 @@ CL:Register("ybar", {
                 "适配新版 YUI 系列插件。",
             },
             enUS = {
-                "Updated compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: orbit-130|mainline|72f533679af30d4dee05c1eef50308963f87e6f73b917f4ad717415a547fc83d
-    {
-        version = "orbit-130",
-        date = "2026-11-11",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "位面编号可调整间距，并按编号显示不同颜色。",
-                "修复切换小区域时，位面编号反复变为“待识别”。",
-                "修复时钟隐藏后，鼠标移入仍不显示。",
-                "适配新版 YUI 系列插件。",
-            },
-            enUS = {
-                "Shard IDs now support label spacing and ID-based colors.",
-                "Fixed shard IDs repeatedly becoming unknown when moving between subzones.",
-                "Fixed hidden clocks not reappearing on hover.",
                 "Updated compatibility with newer YUI addons.",
             },
         },

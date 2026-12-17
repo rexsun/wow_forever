@@ -1,14 +1,34 @@
 -- Generated from Docs/Products/YUI_GroupFinder/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("group_finder", {
--- YUI-Notes-Record: ygf-2|forever|cd6be0f341700944d75b8025ffef1ed84458d710396ac4df623103b800ae6fc1
+-- YUI-Notes-Record: ygf-3|forever|e786f76269b2a86177652c9502c54fcc99fc74ec41c387520a8ef4f2c9a1b1d3
+    {
+        version = "ygf-3",
+        date = "2026-12-17",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "新增：信标集合石 可设置开关窗口的快捷键，并在绑定时查看按键冲突。",
+                "新增：招募悬浮窗 可在可拖动的悬浮窗中查看求组状态和队伍人数。",
+                "新增：搜索 可选择打开窗口时自动搜索。",
+                "优化：密语模板 可点击插入专精和天赋点数，实时预览密语内容。",
+            },
+            enUS = {
+                "Added: Beacon Set a hotkey to toggle the window and check for conflicts when binding it.",
+                "Added: Recruitment Track your listing and group size in a movable window.",
+                "Added: Search Choose whether to search automatically when opening the window.",
+                "Improved: Whisper Templates Click to insert specialization and talent points and preview the message as you type.",
+            },
+        },
+    },
+-- YUI-Notes-Record: ygf-2|forever|91f19abd494b7d0de9e4872462daa8d2892759a843c7e2a477b753bf3d35019f
     {
         version = "ygf-2",
         date = "2026-12-12",
         clients = { "Forever" },
         content = {
             zhCN = {
-                "修改：集合石 更名为「信标 · 集合石」，切换分类后会按新分类搜索。",
+                "修改：集合石 更名为「信标集合石」，切换分类后会按新分类搜索。",
             },
             enUS = {
                 "Changed: Group Finder The add-on is now called Beacon and searches the selected category when you switch tabs.",

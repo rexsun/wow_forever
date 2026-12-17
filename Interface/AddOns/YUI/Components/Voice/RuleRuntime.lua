@@ -500,7 +500,7 @@ local function CompletionState(binding)
     if not (api and handle) then return nil end
     local getter=binding.completionMode=='charge' and api.GetChargeDurationObject or api.GetCooldownDurationObject
     local duration=getter and getter(binding.spellID or binding.rule.object.id,true)
-    if not duration then return nil end
+    if not duration then return nil,true end
     local active,resolved=api.ArmCooldownCompletion(handle,duration)
     if resolved==true then
         local value=Public(active)
@@ -532,9 +532,13 @@ local function RememberReadyArm(binding,state,captured,charges,completionActive,
     if captured then binding.readyEvidenceEnabled=Boolean(state.readyStartEnabled) end
 end
 
+local function ClearReadyPending(binding)
+    binding.readyPending,binding.readyRetry,binding.readyDelayed=nil,nil,nil
+end
+
 local function CancelReady(binding)
     if binding.readyPending then binding.runtime.monitor:CancelTask(binding,'ready-confirm') end
-    binding.readyPending=nil
+    ClearReadyPending(binding)
 end
 
 local function ResetReady(binding)
@@ -546,8 +550,13 @@ local function ResetReady(binding)
     binding.readyStartSequence=Number(source and source.state.readyStartSequence) or 0
 end
 
+-- Only an inconclusive expiry gets extra checks. Cover a normal GCD without
+-- ticking, using the same cancellable task as the next-frame confirmation.
+local readyRetryDelays={0.05,0.25,1.55}
+local QueueReady
 local function ConfirmReady(binding)
-    binding.readyPending=nil
+    local retry=binding.readyRetry or 0
+    ClearReadyPending(binding)
     local runtime=binding.runtime
     if runtime:IsReadySuppressed() then ResetReady(binding);return end
     if not binding.active or not runtime.enabled or binding.previous~=true then return end
@@ -566,12 +575,18 @@ local function ConfirmReady(binding)
         binding.previous=nil;binding.readyFallbackAt=nil;return
     end
     local reader=api and (binding.readyHasCharges and api.ReadChargeRuleState or api.ReadCooldownRuleState)
-    local active,resolved
-    if reader then active,resolved=reader(id) end
+    local active,resolved,retryable
+    if reader then
+        if binding.readyHasCharges then active,resolved=reader(id)
+        else active,resolved,retryable=reader(id,nil,true) end
+    end
     TraceBinding('ready-confirm',binding,active,resolved,binding.previous,id)
     if resolved~=true or type(active)~='boolean' then
-        -- An inconclusive recheck must not forget the verified running
-        -- cooldown. A later event/completion can retry without polling.
+        -- A retry must not age a short, unverified timer past the 1.6s filter.
+        if retryable and retry<#readyRetryDelays
+            and (not binding.readyFallbackAt or GetTime()-binding.readyFallbackAt>=1.6) then
+            QueueReady(binding,retry+1)
+        end
         runtime.stats.unknown=runtime.stats.unknown+1;return
     end
     -- The widget is only a wake-up signal. A fresh public running cooldown
@@ -603,20 +618,35 @@ local function ConfirmReady(binding)
     runtime.play(binding.rule,binding,nil,receipt)
 end
 
-local function QueueReady(binding)
+QueueReady=function(binding,retry)
     if binding.runtime:IsReadySuppressed() then ResetReady(binding);return end
-    if not binding.active or not binding.runtime.enabled or binding.previous~=true or binding.readyPending then return end
+    if not binding.active or not binding.runtime.enabled or binding.previous~=true then return end
+    -- Bring early checks forward on fresh signals, but reserve the last one
+    -- for the far side of a GCD even if duplicate callbacks arrive in bursts.
+    if binding.readyPending and (not binding.readyDelayed or binding.readyRetry==#readyRetryDelays) then return end
     -- GetTime is frame-stable. An epsilon keeps a scheduler flush in this
     -- frame from consuming the candidate; the next frame performs one read.
-    local ok,code=binding.runtime.monitor:ScheduleTask(binding,'ready-confirm',GetTime()+0.000001,ConfirmReady)
+    local delay=retry and readyRetryDelays[retry] or 0.000001
+    local ok,code=binding.runtime.monitor:ScheduleTask(binding,'ready-confirm',GetTime()+delay,ConfirmReady)
     TraceBinding('ready-queue',binding,ok,code,binding.previous)
-    if ok then binding.readyPending=true else binding.issue=code end
+    if ok then
+        binding.readyPending=true
+        binding.readyRetry=retry or binding.readyRetry
+        binding.readyDelayed=retry~=nil
+    else binding.issue=code end
 end
 
 local function CooldownCompleted(binding)
     if binding.runtime:IsReadyBinding(binding) and binding.runtime:IsReadySuppressed() then ResetReady(binding);return end
-    if not binding.active or CompletionState(binding)~=false then return end
-    if (YUI.IsRetail or YUI.IsForever) and binding.rule.object.kind=='spell' then QueueReady(binding);return end
+    if not binding.active then return end
+    local active,missingClock=CompletionState(binding)
+    if (YUI.IsRetail or YUI.IsForever) and binding.rule.object.kind=='spell' then
+        -- The finished clock can disappear before its callback. Wake the
+        -- existing check only; it still requires public readiness to play.
+        if active==false or (missingClock and binding.completionMode=='cooldown') then QueueReady(binding) end
+        return
+    end
+    if active~=false then return end
     local wasActive=binding.previous==true
     binding.previous=false
     if wasActive and binding.runtime.enabled then
@@ -839,6 +869,10 @@ local function Observe(binding,state,sourceKey,reason,forced,baseline)
                 and Number(state.readyStartSpellID)==identity
             binding.readyStartSequence=sequence
             local unverifiedStart=not charges and value==true and Public(state.cooldownGCDResolved)==false
+            if binding.readyRetry and value==true and (captured or completionActive==true
+                or Public(state.cooldownGCDResolved)==true) then
+                CancelReady(binding)
+            end
             local newCycle=binding.identity~=identity or binding.readyHasCharges~=charges or binding.previous~=true
             if (captured and not charges or value==true and (not unverifiedStart or completionActive==true))
                 and (newCycle or captured or binding.readyArmReason=='native-fallback' and Public(state.cooldownGCDResolved)==true) then
@@ -951,7 +985,7 @@ local function ReleaseBinding(self,binding)
         if binding.readyCaptureEnabled then source.readyConsumers=math.max(0,(source.readyConsumers or 1)-1) end
         binding.readyCaptureSource=nil
     end
-    binding.readyPending=nil
+    ClearReadyPending(binding)
     binding.readyFallbackAt=nil
     if binding.completionHandle then
         YUI.API.Spell.ReleaseCooldownCompletion(binding.completionHandle)
@@ -1143,7 +1177,7 @@ function Runtime:SetEnabled(enabled)
     if not self.enabled then
         for _,binding in ipairs(self.bindings) do
             self.monitor:CancelTasks(binding)
-            binding.readyPending=nil
+            ClearReadyPending(binding)
             binding.readyFallbackAt=nil
             if binding.readyCaptureSource then
                 binding.readyStartSequence=Number(binding.readyCaptureSource.state.readyStartSequence) or 0

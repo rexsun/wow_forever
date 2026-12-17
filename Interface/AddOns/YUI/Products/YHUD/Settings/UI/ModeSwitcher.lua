@@ -566,34 +566,50 @@ function View:SetDesignerSurfaceVisible(visible)
 end
 
 function DesignerUI:EnsureModeSwitcher()
-    if not SUPPORTS_SKYRIDING then return nil end
+    local raid = YHUD.RaidSettings and self.RefreshRaidPreview
+    if not SUPPORTS_SKYRIDING and not raid then return nil end
     if self.modeSwitcher then return self.modeSwitcher end
+    local items = {
+        { value = "cooldown", text = raid and T("designer.raid.class", "职业监控")
+            or "|A:Tormentors-Event:18:18|a " .. T("designer.mode.non_skyriding", "非驭龙术") },
+    }
+    if SUPPORTS_SKYRIDING then
+        items[#items + 1] = { value = "skyriding", text = "|A:dragon-rostrum:18:18|a " .. T("designer.mode.skyriding", "驭龙术") }
+    end
+    if raid then
+        items[#items + 1] = { value = "raid", text = T("designer.raid.mode", "副本监控") }
+    end
     local tabs = GUI2.Form:CreateUnderlineTabs(_G.UIParent, {
         name = "YUI_YHUD_DesignerModeSwitcher",
         width = 320,
         height = 34,
-        gap = 24,
+        gap = raid and 8 or 24,
         minItemWidth = 112,
         equalWidth = true,
         contentAlignment = "CENTER",
         showBaseline = true,
         indicatorHeight = 3,
         value = self.designerMode or "cooldown",
-        items = {
-            {
-                text = "|A:Tormentors-Event:18:18|a " .. T("designer.mode.non_skyriding", "非驭龙术"),
-                value = "cooldown",
-            },
-            {
-                text = "|A:dragon-rostrum:18:18|a " .. T("designer.mode.skyriding", "驭龙术"),
-                value = "skyriding",
-            },
-        },
+        items = items,
         set = function(value)
             DesignerUI:SetDesignerMode(value)
         end,
     })
     tabs:SetPoint("TOP", self.toolbar, "BOTTOM", 0, -6)
+    if raid then
+        local button = tabs.buttons and tabs.buttons[#items]
+        if button and GUI2.Data and GUI2.Data.CreateNewFeatureBadge then
+            local contour = YUI.Assets and YUI.Assets:Product("yhud", "gui\\bar-corners\\mask-8-15.tga")
+            local badge = GUI2.Data:CreateNewFeatureBadge(button, T("designer.raid.new"), contour)
+            if badge then
+                -- 等宽页签的标题始终居中，宽字体下仅缩小角标。
+                local gap = 5
+                local room = (button:GetWidth() - button.text:GetStringWidth()) / 2 - gap
+                if room > 0 and room < badge:GetWidth() then badge:SetScale(room / badge:GetWidth()) end
+                badge:SetPoint("LEFT", button.text, "RIGHT", gap, 1)
+            end
+        end
+    end
     tabs:SetFrameStrata("FULLSCREEN_DIALOG")
     tabs:SetFrameLevel(430)
     tabs:Hide()
@@ -602,9 +618,15 @@ function DesignerUI:EnsureModeSwitcher()
     return tabs
 end
 
+local function ResolveMode(mode)
+    if mode == "raid" and YHUD.RaidSettings and DesignerUI.RefreshRaidPreview
+        and not (YHUD.IsRaidFaulted and YHUD:IsRaidFaulted()) then return mode end
+    if mode == "skyriding" and SUPPORTS_SKYRIDING then return mode end
+    return "cooldown"
+end
+
 function DesignerUI:SyncDesignerModePresentation()
-    local mode = SUPPORTS_SKYRIDING and self.designerMode == "skyriding"
-        and "skyriding" or "cooldown"
+    local mode = ResolveMode(self.designerMode)
     self.designerMode = mode
     local skyriding = YHUD.Skyriding
     if self.modeSwitcher and self.modeSwitcher.SetValue then
@@ -612,6 +634,18 @@ function DesignerUI:SyncDesignerModePresentation()
     end
     if View.SetDesignerSkyridingState then
         View:SetDesignerSkyridingState(mode == "skyriding")
+    end
+    if self.RefreshRaidPreview then
+        if YHUD.GuardRaidCall then
+            if not YHUD:GuardRaidCall(self.RefreshRaidPreview, self) then mode = "cooldown" end
+        else self:RefreshRaidPreview() end
+    end
+    if mode == "raid" then
+        self:HideMonitorPicker()
+        self:HideGlowEditor()
+        if self.panel then self.panel:Hide() end
+        if self.skyridingSettingsPanel then self.skyridingSettingsPanel:Hide() end
+        return true
     end
     if mode == "skyriding" then
         self:HideMonitorPicker()
@@ -652,10 +686,16 @@ function DesignerUI:SyncDesignerModePresentation()
 end
 
 function DesignerUI:SetDesignerMode(mode)
-    mode = SUPPORTS_SKYRIDING and mode == "skyriding" and "skyriding" or "cooldown"
+    if self.busyKind or self.saving or self.designOperation then
+        if self.modeSwitcher then self.modeSwitcher:SetValue(self.designerMode or "cooldown", true) end
+        return false
+    end
+    mode = ResolveMode(mode)
     if self.designerMode == mode then
         return self:SyncDesignerModePresentation()
     end
+    local switchingRaid = mode == "raid" or self.designerMode == "raid"
+    if switchingRaid and self.CloseRaidTransientUI then self:CloseRaidTransientUI() end
     self.designerMode = mode
     self.manualPanel = false
     if self.StopResourceValuePreview then
@@ -663,7 +703,7 @@ function DesignerUI:SetDesignerMode(mode)
     end
     self:SyncDesignerModePresentation()
     if self.active then
-        self:ApplyPreview()
+        if not switchingRaid then self:ApplyPreview() end
         if mode == "cooldown" then self:Refresh(false, false) end
     end
     return true

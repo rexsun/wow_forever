@@ -5,8 +5,11 @@ local Cache = {}
 B.Cache = Cache
 local unpack=unpack or table.unpack
 Cache.tooltipBags=setmetatable({},{__mode="k"})
+local function CanShowItemTooltip(tooltip)
+    return B.active and tooltip==GameTooltip and not B.View:ItemTooltipBlocked()
+end
 local function OnItemTooltip(tooltip,tooltipData)
-    if not B.active or tooltip~=GameTooltip or B.View:ItemTooltipBlocked() then return end
+    if not CanShowItemTooltip(tooltip) then return end
     local info=tooltip.processingInfo
     if not info then return end
     local owner=tooltip:GetOwner()
@@ -16,7 +19,7 @@ local function OnItemTooltip(tooltip,tooltipData)
         if not info.excludeLines and not item.empty then Cache:AppendTooltip(item,tooltip,true) end
     elseif Cache.db then
         local itemID=YUI.API.Bags.GetProfessionTooltipItemID(tooltip,owner,info,tooltipData)
-        if itemID and B:GetConfig().showInventoryTooltip~=false then Cache:AppendProfessionTooltip(tooltip,itemID) end
+        if itemID then Cache:AppendCachedInventory(tooltip,itemID) end
     end
 end
 function Cache:InstallTooltip()
@@ -455,7 +458,14 @@ function professionTooltipLineBuffer:AddDoubleLine(...)
     self[#self+1]={true,...}
 end
 
-function Cache:AppendProfessionTooltip(tooltip,itemID)
+-- 供自行构建物品提示的组件调用，背包停用后不再展示保留的快照。
+function B:AppendInventoryTooltip(tooltip,itemID)
+    if itemID and Cache.db and CanShowItemTooltip(tooltip) then Cache:AppendCachedInventory(tooltip,itemID) end
+end
+
+function Cache:AppendCachedInventory(tooltip,itemID)
+    local config=B:GetConfig()
+    if not config or config.showInventoryTooltip==false then return end
     -- The native result tooltip can rebuild every frame while hovered.
     -- Recheck clock-based mail and auction expiry on the next second.
     if B.guildOpen then return AppendInventoryTooltip(self,itemID,tooltip) end

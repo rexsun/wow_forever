@@ -1,5 +1,5 @@
 local addonName, D4 = ...
-local VERSION = 27
+local VERSION = 30
 local ENABLED = true
 local AREAPOI_PIN = Enum and Enum.SuperTrackingMapPinType and Enum.SuperTrackingMapPinType.AreaPOI or 0
 local TAXI_PIN = Enum and Enum.SuperTrackingMapPinType and Enum.SuperTrackingMapPinType.TaxiNode or 2
@@ -93,6 +93,8 @@ if reg.pos == nil then
 		["blockedUntil"] = 0,
 		["stopAt"] = 0,
 		["elapsed"] = 0,
+		["pauseReason"] = nil,
+		["markerHidden"] = false,
 		["fix"] = {
 			["valid"] = false,
 			["confirmed"] = false,
@@ -2670,16 +2672,70 @@ function core.Step(now)
 	core.Hop(now)
 end
 
+function core.GetPauseReason()
+	local qmf = QuestMapFrame
+	if qmf == nil or qmf.IsVisible == nil or not qmf:IsVisible() then return nil end
+	local details = qmf.DetailsFrame
+	if details ~= nil and details.IsVisible ~= nil and details:IsVisible() then return "questdetails" end
+	if qmf.IsMouseOver ~= nil and qmf:IsMouseOver() then return "questlog" end
+	return nil
+end
+
+function core.ClearSuperTrack()
+	local st = C_SuperTrack
+	if st == nil then return end
+	if st.ClearAllSuperTracked ~= nil then
+		pcall(st.ClearAllSuperTracked)
+	else
+		if st.SetSuperTrackedUserWaypoint ~= nil then pcall(st.SetSuperTrackedUserWaypoint, false) end
+		if st.SetSuperTrackedQuestID ~= nil then pcall(st.SetSuperTrackedQuestID, 0) end
+	end
+end
+
+function core.EnterPause(reason)
+	local prev = POS.pauseReason
+	POS.pauseReason = reason
+	ST.waiting = false
+	ST.waitFrames = 0
+	if reason == "questlog" and (prev == nil or ST.saved ~= nil) then
+		core.Restore()
+		if POS.markerHidden then core.Marker(true) end
+	end
+end
+
+function core.ExitPause(now)
+	POS.pauseReason = nil
+	if ST.saved == nil then core.Save() end
+	core.ClearSuperTrack()
+	core.Marker(false)
+	wipe(ST.obs)
+	if ST.cobs ~= nil then wipe(ST.cobs) end
+	ST.burstCount = 0
+	ST.waiting = false
+	ST.waitFrames = 0
+	ST.silent = 0
+	ST.clampedStreak = 0
+	ST.prev = nil
+	if POS.phase == 3 then core.Wake(now) end
+end
+
 function core.Tick(_, elapsed)
 	DIAG.lastFrameMs = elapsed * 1000
 	POS.elapsed = (POS.elapsed or 0) + elapsed
-	local tick = (POS.phase == 3 and POS.stopAt == 0) and KF.tickNap or KF.tickActive
+	local tick = (POS.pauseReason ~= nil and POS.stopAt == 0) and 0.05 or ((POS.phase == 3 and POS.stopAt == 0) and KF.tickNap or KF.tickActive)
 	if tick > 0 and POS.elapsed < tick then return end
 	POS.elapsed = 0
 	local now = GetTime()
 	if POS.stopAt > 0 then
 		if now >= POS.stopAt then impl.Stop() end
 		return
+	end
+	local pauseReason = core.GetPauseReason()
+	if pauseReason ~= nil then
+		if POS.pauseReason ~= pauseReason then core.EnterPause(pauseReason) end
+		return
+	elseif POS.pauseReason ~= nil then
+		core.ExitPause(now)
 	end
 	pcall(core.DeadReckon, now)
 	if now < POS.blockedUntil then return end
@@ -2798,6 +2854,7 @@ function core.Restore()
 end
 
 function core.Marker(show)
+	POS.markerHidden = not show
 	local frame = SuperTrackedFrame
 	local states = Enum and Enum.NavigationState
 	if type(frame) ~= "table" or frame.SetTargetAlphaForState == nil or states == nil then return end
@@ -2879,14 +2936,16 @@ function impl.Start(instID)
 		return false
 	end
 	EnsureFrames()
-	core.Save()
-	if C_SuperTrack.ClearAllSuperTracked ~= nil then
-		pcall(C_SuperTrack.ClearAllSuperTracked)
+	local pauseReason = core.GetPauseReason()
+	POS.pauseReason = pauseReason
+	if pauseReason == nil then
+		core.Save()
+		core.ClearSuperTrack()
+		core.Marker(false)
 	else
-		if C_SuperTrack.SetSuperTrackedUserWaypoint ~= nil then pcall(C_SuperTrack.SetSuperTrackedUserWaypoint, false) end
-		if C_SuperTrack.SetSuperTrackedQuestID ~= nil then pcall(C_SuperTrack.SetSuperTrackedQuestID, 0) end
+		ST.saved = nil
+		POS.markerHidden = false
 	end
-	core.Marker(false)
 	local now = GetTime()
 	POS.active = true
 	POS.blockedUntil = 0
@@ -2922,6 +2981,7 @@ function impl.Stop()
 	POS.active = false
 	POS.instID = nil
 	POS.phase = 0
+	POS.pauseReason = nil
 	if reg.driver ~= nil then reg.driver:Hide() end
 	ST.on = false
 	ST.camOn = false
@@ -2934,8 +2994,12 @@ function impl.Stop()
 	POS.fix.valid = false
 	POS.fix.confirmed = false
 	POS.fix.headingTime = 0
-	core.Restore()
-	core.Marker(true)
+	if core.GetPauseReason() ~= "questdetails" then
+		core.Restore()
+	else
+		ST.saved = nil
+	end
+	if POS.markerHidden then core.Marker(true) end
 end
 
 function impl.Request(ownerKey, instID)
@@ -2991,6 +3055,66 @@ function impl.GetArtBounds(artKey)
 	return store.art[key]
 end
 
+function impl.GetFloorBand(artKey)
+	if artKey == nil then return nil end
+	local key = ExtractArtKey(artKey)
+	if key == nil then return nil end
+	local store = reg.data
+	if store == nil or store.floors == nil then return nil end
+	return store.floors[key]
+end
+
+function impl.EvalFloorBand(band, wx, wy, wz, padXY, padZ)
+	local boxes = band[5]
+	if boxes ~= nil then
+		local inside = false
+		local bestVol = 1e30
+		local bestDist2 = 1e30
+		for i = 1, #boxes do
+			local b = boxes[i]
+			if wx ~= nil and wy ~= nil and wx >= b[1] - padXY and wx <= b[2] + padXY and wy >= b[3] - padXY and wy <= b[4] + padXY and wz >= b[5] - padZ and wz <= b[6] + padZ then
+				local v = math.max(1, b[2] - b[1]) * math.max(1, b[4] - b[3]) * math.max(1, b[6] - b[5])
+				if not inside or v < bestVol then
+					inside = true
+					bestVol = v
+				end
+			elseif not inside then
+				local dx = 0
+				local dy = 0
+				if wx ~= nil then
+					if wx < b[1] then
+						dx = b[1] - wx
+					elseif wx > b[2] then
+						dx = wx - b[2]
+					end
+				end
+				if wy ~= nil then
+					if wy < b[3] then
+						dy = b[3] - wy
+					elseif wy > b[4] then
+						dy = wy - b[4]
+					end
+				end
+				local dz = 0
+				if wz < b[5] then
+					dz = b[5] - wz
+				elseif wz > b[6] then
+					dz = wz - b[6]
+				end
+				local d2 = dx * dx + dy * dy + dz * dz
+				if d2 < bestDist2 then bestDist2 = d2 end
+			end
+		end
+		if inside then return true, bestVol, 0 end
+		return false, 1e30, bestDist2
+	end
+	if wz >= band[2] - padZ and wz <= band[3] + padZ then
+		return true, 1e12, math.abs(wz - (band[2] + band[3]) * 0.5)
+	end
+	local dz = wz < band[2] and (band[2] - wz) or (wz - band[3])
+	return false, 1e30, dz * dz
+end
+
 function impl.GetLive(ownerKey, instID, enabled)
 	local curInst = GetCurrentInstanceID()
 	if not ENABLED or curInst == nil or instID == nil or curInst ~= instID or enabled == false then
@@ -3008,10 +3132,11 @@ function impl.GetLive(ownerKey, instID, enabled)
 	local wx, wy, wz, heading, age
 	local usedTrilateration = false
 	if UnitPosition ~= nil then
-		local nx, ny = UnitPosition("player")
+		local nx, ny, nz = UnitPosition("player")
 		if not IsSecret(nx) and not IsSecret(ny) and type(nx) == "number" and type(ny) == "number" then
 			impl.Release(ownerKey)
 			wx, wy, age = nx, ny, 0
+			if not IsSecret(nz) and type(nz) == "number" then wz = nz end
 		end
 	end
 	if wx == nil then
@@ -3761,7 +3886,12 @@ function D4:IsInstancePositionAvailable()
 end
 
 function D4:IsInstancePositionScanning()
-	return POS.active == true
+	return POS.active == true and POS.pauseReason == nil
+end
+
+function D4:GetInstancePositionPauseReason()
+	if POS.active ~= true then return nil, nil end
+	return POS.pauseReason, POS.instID
 end
 
 function D4:RequestInstancePosition(ownerKey, instID)
@@ -3792,6 +3922,144 @@ end
 
 function D4:GetLiveInstancePosition(ownerKey, instID, enabled)
 	return reg.impl.GetLive(ownerKey, instID, enabled)
+end
+
+function D4:GetDefaultInstanceFloorIndex(levels)
+	if type(levels) ~= "table" or #levels == 0 then return 1 end
+	local getBand = reg.impl and reg.impl.GetFloorBand
+	if getBand == nil then return 1 end
+	for i = 1, #levels do
+		local level = levels[i]
+		local band = level ~= nil and getBand(level.file or level.key) or nil
+		if band ~= nil and band[4] == true then return i end
+	end
+	return 1
+end
+
+function D4:FindInstanceFloorForPosition(levels, curIndex, wx, wy, wz, hyst)
+	if type(levels) ~= "table" or #levels < 2 or type(wz) ~= "number" then return nil end
+	local getBand = reg.impl and reg.impl.GetFloorBand
+	local evalBand = reg.impl and reg.impl.EvalFloorBand
+	if getBand == nil or evalBand == nil then return nil end
+	local instID = nil
+	local matched = 0
+	for i = 1, #levels do
+		local level = levels[i]
+		local band = level ~= nil and getBand(level.file or level.key) or nil
+		if band ~= nil then
+			if instID == nil then instID = band[1] end
+			if band[1] == instID then matched = matched + 1 end
+		end
+	end
+	if instID == nil or matched < 2 then return nil end
+	local bestIdx, bestInside, bestVol, bestDist = nil, false, 1e30, 1e30
+	for i = 1, #levels do
+		local level = levels[i]
+		local band = level ~= nil and getBand(level.file or level.key) or nil
+		if band ~= nil and band[1] == instID then
+			local inside, vol, dist = evalBand(band, wx, wy, wz, 0, 0)
+			local better = bestIdx == nil
+			if not better then
+				if inside ~= bestInside then
+					better = inside
+				elseif inside then
+					if vol ~= bestVol then
+						better = vol < bestVol
+					else
+						better = dist < bestDist
+					end
+				else
+					better = dist < bestDist
+				end
+			end
+			if better then
+				bestIdx, bestInside, bestVol, bestDist = i, inside, vol, dist
+			end
+		end
+	end
+	if bestIdx == nil then return nil end
+	local padZ = hyst or 2.0
+	if curIndex ~= nil and bestIdx ~= curIndex and levels[curIndex] ~= nil then
+		local curBand = getBand(levels[curIndex].file or levels[curIndex].key)
+		if curBand ~= nil and curBand[1] == instID then
+			local curInside, curVol = evalBand(curBand, wx, wy, wz, padZ * 1.5, padZ)
+			if curInside and not (bestInside and bestVol < curVol * 0.5) then
+				return curIndex
+			end
+		end
+	end
+	return bestIdx
+end
+
+function D4:ResetInstanceAutoFloor(state)
+	if type(state) ~= "table" then return end
+	state.instID = nil
+	state.lastAuto = nil
+	state.manual = false
+	state.cand = nil
+	state.candSince = nil
+end
+
+function D4:MarkInstanceFloorManual(state)
+	if type(state) ~= "table" then return end
+	state.manual = true
+	state.cand = nil
+	state.candSince = nil
+end
+
+function D4:UpdateInstanceAutoFloor(state, levels, curIndex, ownerKey, enabled)
+	if type(state) ~= "table" or type(levels) ~= "table" or #levels < 2 or enabled == false then return nil end
+	local getBand = reg.impl and reg.impl.GetFloorBand
+	if getBand == nil then return nil end
+	local instID = nil
+	local matched = 0
+	for i = 1, #levels do
+		local level = levels[i]
+		local band = level ~= nil and getBand(level.file or level.key) or nil
+		if band ~= nil then
+			if instID == nil then instID = band[1] end
+			if band[1] == instID then matched = matched + 1 end
+		end
+	end
+	if instID == nil or matched < 2 then return nil end
+	if GetCurrentInstanceID() ~= instID then
+		if state.instID ~= nil then D4:ResetInstanceAutoFloor(state) end
+		return nil
+	end
+	if state.instID ~= instID then
+		D4:ResetInstanceAutoFloor(state)
+		state.instID = instID
+	end
+	local wx, wy, wz = reg.impl.GetLive(ownerKey, instID, enabled)
+	if wx == nil or wy == nil or wz == nil then return nil end
+	local phys = D4:FindInstanceFloorForPosition(levels, state.lastAuto or curIndex, wx, wy, wz, 2.0)
+	if phys == nil then return nil end
+	local now = GetTime()
+	if state.lastAuto == nil then
+		state.lastAuto = phys
+		state.cand = nil
+		state.candSince = nil
+		if not state.manual and phys ~= curIndex then return phys end
+		return nil
+	end
+	if phys == state.lastAuto then
+		state.cand = nil
+		state.candSince = nil
+		if not state.manual and phys ~= curIndex then return phys end
+		return nil
+	end
+	if state.cand ~= phys then
+		state.cand = phys
+		state.candSince = now
+		return nil
+	end
+	if (now - (state.candSince or now)) < 0.6 then return nil end
+	state.lastAuto = phys
+	state.manual = false
+	state.cand = nil
+	state.candSince = nil
+	if phys ~= curIndex then return phys end
+	return nil
 end
 
 local playerRow = {}
@@ -4610,6 +4878,7 @@ function D4:PrintInstancePositionStatus()
 	local avail = reg.impl.IsAvailable()
 	local phaseNames = {[0] = "idle", [1] = "acquiring", [2] = "tracking", [3] = "sleeping"}
 	local pName = phaseNames[POS.phase] or tostring(POS.phase)
+	if POS.pauseReason ~= nil then pName = pName .. "(paused:" .. POS.pauseReason .. ")" end
 	local leaseList = {}
 	for k in pairs(reg.leases) do leaseList[#leaseList + 1] = k end
 	local peerCount = 0

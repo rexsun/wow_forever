@@ -4322,6 +4322,8 @@ function DesignerUI:SetSelectedGroupStyle(field, value)
     if group.layout == "icons" then
         return self:SetSelectedGroupIconStyle(field, value)
     end
+    -- The shared border dropdown must not edit the bar's icon skin.
+    if group.layout == "bars" and field == "iconBorder" then field = "barBorder" end
     return self:SetSelectedGroupDurationStyle(field, value)
 end
 

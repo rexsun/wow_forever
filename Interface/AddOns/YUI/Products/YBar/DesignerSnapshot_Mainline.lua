@@ -31,7 +31,15 @@ function Snapshot:Update(source)
                             if Public(font) and Public(size) then target:SetFont(font,size,Public(flags)) end
                             target:SetText(text);target:SetJustifyH(region:GetJustifyH())
                             local r,g,b,a=region:GetTextColor()
-                            if Public(r) and Public(g) and Public(b) and Public(a) then target:SetTextColor(r,g,b,a) end
+                            local key=Public(region.gui2ColorKey)
+                            if key then
+                                self.gui:SetTextColorKey(target,key,Public(region.gui2ColorFallback))
+                            elseif Public(r) and Public(g) and Public(b) and Public(a) then
+                                target.gui2ColorKey,target.gui2ColorFallback=nil,nil
+                                target:SetTextColor(r,g,b,a)
+                            else
+                                self.gui:SetTextColorKey(target,"color.text.primary")
+                            end
                             if region.GetShadowOffset and target.SetShadowOffset then
                                 local sx,sy=region:GetShadowOffset()
                                 if Public(sx) and Public(sy) then target:SetShadowOffset(sx,sy) end

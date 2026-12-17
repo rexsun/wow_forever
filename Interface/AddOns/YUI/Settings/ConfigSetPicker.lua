@@ -448,6 +448,7 @@ function Picker:BuildZoomOverlay(parent)
 
     local texture = GUI2:CreateTexture(previewPanel, { layer = "ARTWORK" })
     texture:SetAllPoints(previewPanel)
+    if GUI2.AddCornerLayer then GUI2:AddCornerLayer(previewPanel, texture) end
     texture:SetTexCoord(0, 1, 0, 1)
     texture:Hide()
     self.zoomTexture = texture
@@ -1022,17 +1023,7 @@ local function UnifiedSetShown(frame, shown)
 end
 
 local function UnifiedSetBorderShown(frame, shown)
-    local borders = frame and (frame.gui2Borders or frame.borders)
-    if type(borders) ~= "table" then return end
-    for _, border in pairs(borders) do
-        local borderType = type(border)
-        if (borderType == "table" or borderType == "userdata")
-            and type(border.Show) == "function"
-            and type(border.Hide) == "function"
-        then
-            UnifiedSetShown(border, shown)
-        end
-    end
+    if GUI2.SetBorderShown then GUI2:SetBorderShown(frame, shown) end
 end
 
 function Picker:ShowUnifiedRowContentTooltip(row, owner)
@@ -2304,6 +2295,7 @@ function Picker:EnsureUnifiedRows()
         row.poolIndex = index
         GUI2:ApplyBackdrop(row, "color.surface.panel")
         GUI2:CreateBorder(row, "color.border.subtle")
+        if GUI2.InitStaticCorners then GUI2:InitStaticCorners(row, {}, "panel") end
 
         local title = GUI2:CreateText(row, "", "font.size.md", "color.text.heading", "LEFT")
         title:SetWidth(UNIFIED_NAME_WIDTH - (UNIFIED_NAME_INSET * 2))
@@ -2442,6 +2434,7 @@ function Picker:EnsureUnifiedRows()
         row.assignmentIcons = {}
         for iconIndex = 1, UNIFIED_ASSIGNMENT_ICON_LIMIT do
             local icon = GUI2:CreateIcon(assignmentButton, {
+                shape = "theme",
                 size = UNIFIED_ASSIGNMENT_ICON_SIZE,
                 icon = UNIFIED_FALLBACK_ICON,
                 fallbackIcon = UNIFIED_FALLBACK_ICON,
@@ -4010,6 +4003,7 @@ function Picker:BuildUnifiedEditorDialog(parent)
     local previewShade = GUI2:CreateTexture(previewMask, nil, "BACKGROUND")
     GUI2:SetTexturePaintKey(previewShade, "color.overlay.shadow")
     previewShade:SetAllPoints()
+    previewMask.gui2ModalShade = previewShade
     local previewPanel = GUI2:CreatePanel(previewMask, {
         width = 512,
         height = 288,
@@ -4023,6 +4017,7 @@ function Picker:BuildUnifiedEditorDialog(parent)
     previewPanel:SetScript("OnMouseUp", function() end)
     local previewTexture = GUI2:CreateTexture(previewPanel, { layer = "ARTWORK" })
     previewTexture:SetAllPoints(previewPanel)
+    if GUI2.AddCornerLayer then GUI2:AddCornerLayer(previewPanel, previewTexture) end
     previewTexture:SetTexCoord(0, 1, 0, 1)
     previewTexture:Hide()
     local previewClose = GUI2:CreateCloseButton(previewPanel, function()
@@ -4432,6 +4427,7 @@ function Picker:RefreshUnifiedFrameLevels()
     local frame = self.frame
     if not frame then return end
     local host = frame:GetParent()
+    if S.SyncModalShadeCorners then S:SyncModalShadeCorners(frame, host) end
     local frameLevel = self.sessionFrameLevel
         or (((host and host.GetFrameLevel) and host:GetFrameLevel() or 0) + 60)
     local frameStrata = self.sessionFrameStrata
@@ -4453,6 +4449,7 @@ function Picker:RefreshUnifiedFrameLevels()
 
     local function RefreshModal(mask, panel)
         if not mask then return end
+        if S.SyncModalShadeCorners then S:SyncModalShadeCorners(mask, host) end
         if frameStrata and mask.SetFrameStrata then
             mask:SetFrameStrata(frameStrata)
         end
@@ -4478,6 +4475,7 @@ function Picker:RefreshUnifiedFrameLevels()
         self.editorDialog and self.editorDialog.panel
     )
     if self.editorDialog and self.editorDialog.previewMask then
+        if S.SyncModalShadeCorners then S:SyncModalShadeCorners(self.editorDialog.previewMask, host) end
         if frameStrata and self.editorDialog.previewMask.SetFrameStrata then
             self.editorDialog.previewMask:SetFrameStrata(frameStrata)
         end

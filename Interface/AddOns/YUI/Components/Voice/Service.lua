@@ -136,12 +136,89 @@ function S:GetPreferences()
     return prefs
 end
 
+-- These choices follow the character across profiles. The old caller switch
+-- was labelled for leaders. It must never grant an assistant a new opt-in.
+local function RaidCharacter()
+    local DB = YUI.DB
+    if not (DB and DB.IsReady and DB:IsReady() and DB.GetAceDB) then return end
+    local db = DB:GetAceDB(S.storageProductId)
+    local key = db and db.keys and db.keys.char
+    if type(key) ~= 'string' or key == '' then return end
+    local store = PreferenceStore(false)
+    local row = store and type(store.characters) == 'table' and store.characters[key]
+    if type(row) ~= 'table' then return nil, key end
+    if type(row.raidCaller) == 'boolean' then
+        if type(row.raidLeaderAll) ~= 'boolean' then row.raidLeaderAll = row.raidCaller end
+        row.raidCaller = nil
+    end
+    return row, key
+end
+
+local callerFields = { leader = 'raidLeaderAll', assistant = 'raidAssistantAll' }
+local function RaidEnabled(row, field)
+    if row and type(row[field]) == 'boolean' then return row[field] end
+    return field == 'raidLeaderAll'
+end
+
+-- Keep optional raid callbacks outside the ordinary skill service's failure path.
+function S:RunRaidCallback(fn, ...)
+    local hud = YUI.YHUD
+    if hud and hud.GuardRaidCall then return hud:GuardRaidCall(fn, ...) end
+    return pcall(fn, ...)
+end
+
+local function SetRaidPreference(field, value)
+    if not S.RaidRules or not field or type(value) ~= 'boolean' then return nil, 'invalid-preferences' end
+    local row, key = RaidCharacter()
+    if not key then return nil, 'db-not-ready' end
+    if RaidEnabled(row, field) == value then return true end
+    if not row then
+        local store = PreferenceStore(true)
+        if not store then return nil, 'db-not-ready' end
+        if type(store.characters) ~= 'table' then store.characters = {} end
+        row = {}
+        store.characters[key] = row
+    end
+    row[field] = value
+    -- Do not stop the shared service or rewrite the character's sound switch.
+    S:RunRaidCallback(S.RaidRules.Refresh, S.RaidRules, field ~= 'raidBetaOptIn')
+    if YUI.Event then YUI.Event:Emit('YUI_SOUND_PREFERENCES_CHANGED') end
+    return true
+end
+
+function S:IsRaidMonitorEnabled()
+    -- The pre-beta flag was on by default. Only a new per-character opt-in counts.
+    return not self.raidFaulted and RaidEnabled(RaidCharacter(), 'raidBetaOptIn')
+end
+
+function S:SetRaidMonitorEnabled(value)
+    if value and self.raidFaulted then return nil, 'raid-faulted' end
+    return SetRaidPreference('raidBetaOptIn', value)
+end
+
+function S:IsRaidCallerEnabled(kind)
+    local field = callerFields[kind]
+    return field ~= nil and RaidEnabled(RaidCharacter(), field)
+end
+
+function S:SetRaidCallerEnabled(kind, value)
+    return SetRaidPreference(callerFields[kind], value)
+end
+
+function S:IsRaidCaller()
+    local ctx = self.RaidRules and self.RaidRules.context
+    if not (ctx and self.RaidRules.caller) then return false end
+    return self:IsRaidMonitorEnabled() and self:IsRaidCallerEnabled(ctx.rank)
+end
+
 local function Options(prefs)
     return S:GetPlaybackOptions(prefs)
 end
 
 function Runtime:Resolve(sound, prefs)
-    if sound.kind == 'voice' then
+    if sound.kind == 'raidClip' and S.RaidRules then
+        return S.RaidRules:ResolveClip(sound.value)
+    elseif sound.kind == 'voice' then
         local options = Options(prefs)
         local resource, code = S:ResolveEntry(sound.value, options)
         if resource then resource.options = options end
@@ -823,6 +900,7 @@ function Runtime:Apply(rules, reason, plan, readNativeAuraEntries)
     end
     if not self.preferences.enabled then self.engine:Stop() end
     if self.auraPlayback then self.auraPlayback:Sync(self.engine.bindings,self.preferences) end
+    if S.RaidRules and S.RaidRules.resumePending and not dead then S:RunRaidCallback(S.RaidRules.Refresh, S.RaidRules) end
     if self.events then self.events:Apply(rules,self.active and self.preferences.enabled) end
     if S.DebugTiming and S.DebugTiming.enabled then
         local kept=0;for _ in pairs(retained) do kept=kept+1 end
@@ -990,7 +1068,7 @@ function Runtime:OnSpellContextChanged(event, unit, changed)
         if self.auraPlayback then self.auraPlayback:Sync(self.engine.bindings,self.preferences) end
         self.playback:ReleaseHold(self)
     else
-        self:Stop(event or 'spell-identity-changed')
+        self:Stop(event or 'spell-identity-changed', true)
     end
     self.spellContextPending=true
     if S.EditorModel and not YUI.IsForever then
@@ -1078,7 +1156,7 @@ function Runtime:OnVoicePackChanged(_,packId)
     if not self.active then return end
     local prefs=S:GetPreferences()
     if not prefs or not S:IsVoicePackEnabled(packId,prefs) then return end
-    self:Stop('voice-pack-changed')
+    self:Stop('voice-pack-changed', true)
     self:Refresh()
 end
 
@@ -1090,7 +1168,9 @@ function Runtime:OnProfileChanged(_, database)
     end
 end
 
-function Runtime:StopSkills(reason)
+function Runtime:StopSkills(reason, keepRaid)
+    self.playback:Hold(self)
+    if S.RaidRules and not keepRaid then S:RunRaidCallback(S.RaidRules.Suspend, S.RaidRules) end
     if S.DebugTiming and S.DebugTiming.enabled then S.DebugTiming:Record('context-stop',reason) end
     if S.LegacyMigration and S.LegacyMigration.Cancel then S.LegacyMigration:Cancel(self) end
     self.traitSnapshot = nil
@@ -1104,10 +1184,9 @@ function Runtime:StopSkills(reason)
     self.invalidatedSpells=nil
     if self.context.eligibility then self.context.eligibility:Reset() end
     if self.auraPlayback then
-        local ok,code=self.auraPlayback:Clear()
+        local ok,code=self.auraPlayback:Clear(keepRaid)
         if not ok then self.lastIssue=code end
     end
-    self.playback:Hold(self)
     self.forecast:CancelAll()
     for _,binding in ipairs(self.engine.bindings) do self.playback:CancelOwner(binding) end
     self.playback:CancelOwner(self.previewOwner)
@@ -1116,10 +1195,23 @@ function Runtime:StopSkills(reason)
     self.playback:ReleaseHold(self)
 end
 
-function Runtime:Stop(reason)
-    self:StopSkills(reason)
+function Runtime:Stop(reason, keepRaid)
+    local raid = keepRaid and S.RaidRules
+    self:StopSkills(reason, raid)
     if self.events then self.events:Stop() end
-    self.playback:CancelAll()
+    if raid and next(raid.active) then
+        -- Career refreshes retire ordinary playback owners. Encounter owners
+        -- and their queued edges still belong to the same pull.
+        local retained = {}
+        for _,owner in pairs(raid.active) do retained[owner]=true end
+        self.playback:Hold(self)
+        for owner in pairs(self.playback.pending) do
+            if not retained[owner] then self.playback:CancelOwner(owner) end
+        end
+        self.playback:ReleaseHold(self)
+    else
+        self.playback:CancelAll()
+    end
 end
 
 function S:SetPreferences(raw)
@@ -1149,7 +1241,8 @@ function S:SetPreferences(raw)
         if type(store.characters[characterKey]) ~= 'table' then store.characters[characterKey] = {} end
         store.characters[characterKey].enabled = prefs.enabled
     end
-    Runtime:Stop()
+    Runtime:Stop('preferences-changed', previous and previous.enabled and prefs.enabled
+        and previous.channel == prefs.channel)
     if Runtime.active then Runtime:Refresh() end
     if YUI.Event then YUI.Event:Emit('YUI_SOUND_PREFERENCES_CHANGED') end
     return true
@@ -1188,10 +1281,15 @@ function Runtime:BindEvents()
     end
     if YUI.IsRetail or YUI.IsForever then YUI.Event:On('TRAIT_CONFIG_UPDATED', 'OnSpellContextChanged', self, { moduleId = self.MODULE_ID }) end
     if YUI.IsForever then
+        YUI.Event:On('YUI_SOUND_RULES_CHANGED','OnRaidRulesChanged',self,{moduleId=self.MODULE_ID})
         for _,event in ipairs({'COOLDOWN_VIEWER_DATA_LOADED','COOLDOWN_VIEWER_SPELL_OVERRIDE_UPDATED','COOLDOWN_VIEWER_TABLE_HOTFIXED','SPELL_TEXT_UPDATE'}) do
             YUI.Event:On(event,'OnCatalogChanged',self,{moduleId=self.MODULE_ID})
         end
     end
+end
+
+function Runtime:OnRaidRulesChanged()
+    if S.RaidRules then S:RunRaidCallback(S.RaidRules.Refresh, S.RaidRules) end
 end
 
 function Runtime:UnbindEvents()

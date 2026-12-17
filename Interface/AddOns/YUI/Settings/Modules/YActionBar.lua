@@ -67,11 +67,10 @@ local editorState = {
     panY = 0,
     previewButtons = nil,
     previewFrame = nil,
+    previewContent = nil,
     previewParent = nil,
     previewDb = nil,
     previewBarId = nil,
-    previewX = nil,
-    previewY = nil,
     previewWidth = nil,
     previewOnRerender = nil,
     modePromptLabel = nil,
@@ -1395,38 +1394,48 @@ local function StopModePromptPulse()
     if group and group.Stop then
         group:Stop()
     end
-    if editorState.modePromptLabel and editorState.modePromptLabel.SetAlpha then
+    if group and editorState.modePromptLabel and editorState.modePromptLabel.SetAlpha then
         editorState.modePromptLabel:SetAlpha(1)
     end
     editorState.modePromptPulse = nil
     editorState.modePromptLabel = nil
 end
 
-local function ClearPreviewTransientState(preserveModePrompt)
-    if EffectPreview.Hide then EffectPreview:Hide() end
-    if not preserveModePrompt then
-        StopModePromptPulse()
-    end
-    if editorState.selectorMenu then editorState.selectorMenu:Hide() end
-    if editorState.copyMenu then editorState.copyMenu:Hide() end
-    if editorState.visibilityMenu then editorState.visibilityMenu:Hide() end
-    if GameTooltip then GameTooltip:Hide() end
-    editorState.selectorMenu = nil
-    editorState.copyMenu = nil
-    editorState.visibilityMenu = nil
+-- 仅用于本页不再复用的子树。先触发隐藏清理，再整体注销，遮罩和纹理始终同父。
+local function ReleaseEditorWidget(key, scaleWindow)
+    local root = editorState[key]
+    if not root then return end
+    editorState[key] = nil
+    if root.gui2Released then return end
+    if root:IsShown() then root:Hide() end
+    if scaleWindow and S.UnregisterScaleWindow then S:UnregisterScaleWindow(root) end
+    GUI2:ReleaseWidgetTree(root)
+    root:SetParent(nil)
 end
 
-local function CleanupPreviewEditor(owner, preserveState)
-    local mode = editorState.mode
-    ReleasePreviewButtons()
-    ClearPreviewTransientState()
-    if CloseTextSettingsPopover then CloseTextSettingsPopover(true) end
+local function ClearPreviewTransientState()
     if editorState.dragFrame and editorState.dragFrame.StopMovingOrSizing then
         editorState.dragFrame:StopMovingOrSizing()
     end
     editorState.dragFrame = nil
     editorState.dragging = nil
     editorState.dragContext = nil
+    StopModePromptPulse()
+    ReleasePreviewButtons()
+    if EffectPreview.Hide then EffectPreview:Hide() end
+    ReleaseEditorWidget("selectorMenu")
+    ReleaseEditorWidget("copyMenu")
+    if GameTooltip then GameTooltip:Hide() end
+end
+
+local function CleanupPreviewEditor(preserveState)
+    local mode = editorState.mode
+    -- 关闭编辑器可能回调刷新，先断开旧页的预览入口。整页由 ClearConfig 统一注销。
+    editorState.owner = nil
+    editorState.previewParent = nil
+    ClearPreviewTransientState()
+    ReleaseEditorWidget("copyPopup", true)
+    if CloseTextSettingsPopover then CloseTextSettingsPopover(true) end
     if preserveState then
         editorState.mode = mode or PREVIEW_MODE_PREVIEW
     else
@@ -1434,13 +1443,10 @@ local function CleanupPreviewEditor(owner, preserveState)
         editorState.panX = 0
         editorState.panY = 0
     end
-    editorState.owner = nil
     editorState.previewFrame = nil
-    editorState.previewParent = nil
+    editorState.previewContent = nil
     editorState.previewDb = nil
     editorState.previewBarId = nil
-    editorState.previewX = nil
-    editorState.previewY = nil
     editorState.previewWidth = nil
     editorState.previewOnRerender = nil
     return true
@@ -2413,14 +2419,17 @@ end
 
 function EffectPreview:Hide(owner)
     if GUI2.AssistedHighlightTooltip then GUI2.AssistedHighlightTooltip:Hide(owner) end
-    if owner and self.owner ~= owner then return end
+    if not self.owner or (owner and self.owner ~= owner) then return end
     self.owner = nil
     local yab = GetYAB()
     for _, button in ipairs(self.buttons or {}) do
         if yab and yab.Visuals then yab.Visuals:ReleaseButton(button) end
         button:Hide()
     end
-    if self.panel then self.panel:Hide() end
+    if self.panel then
+        if self.panel:IsShown() then self.panel:Hide() end
+        self.panel:ClearAllPoints()
+    end
 end
 
 function EffectPreview:Show(anchor, kind, db)
@@ -2457,7 +2466,6 @@ function EffectPreview:Show(anchor, kind, db)
         self.panel:HookScript("OnHide", function() if self.owner then self:Hide() end end)
     end
     self.owner = anchor
-    self.panel:ClearAllPoints()
     self.panel:SetPoint("BOTTOMLEFT", anchor, "TOPLEFT", 0, 10)
     self.title:SetText(T("settings.show_action_state"))
     self.footer:SetText("")
@@ -2769,11 +2777,9 @@ local function RenderActionBarPreview(parent, db, barId, cfg, viewport, onRerend
 end
 
 local function RenderSelectorMenu(anchor, db, onSelect)
-    if editorState.selectorMenu and editorState.selectorMenu:IsShown() then
-        editorState.selectorMenu:Hide()
-        return
-    end
-    if editorState.selectorMenu then editorState.selectorMenu:Hide() end
+    local wasOpen = editorState.selectorMenu and editorState.selectorMenu:IsShown()
+    ReleaseEditorWidget("selectorMenu")
+    if wasOpen then return end
 
     local yab = GetYAB()
     local menuWidth = 370
@@ -2883,11 +2889,9 @@ local function RenderBarSelector(parent, db, x, y, width, onSelect)
 end
 
 local function ShowCopyMenu(parent, db, barId, onRerender)
-    if editorState.copyMenu and editorState.copyMenu:IsShown() then
-        editorState.copyMenu:Hide()
-        return
-    end
-    if editorState.copyMenu then editorState.copyMenu:Hide() end
+    local wasOpen = editorState.copyMenu and editorState.copyMenu:IsShown()
+    ReleaseEditorWidget("copyMenu")
+    if wasOpen then return end
     local menu = GUI2:CreatePanel(parent, {
         width = 154,
         height = 64,
@@ -2900,12 +2904,12 @@ local function ShowCopyMenu(parent, db, barId, onRerender)
     editorState.copyMenu = menu
 
     local copyTo = CreateButton(menu, T("settings.copy_to_other_bars", "复制到其他条"), 132, function()
-        menu:Hide()
+        ReleaseEditorWidget("copyMenu")
         ShowCopyTargetsPopup(db, barId, onRerender)
     end, "default", 24, "copy")
     copyTo:SetPoint("TOP", 0, -6)
     local copyFrom = CreateButton(menu, T("settings.copy_from_other_bar", "从其他条复制"), 132, function()
-        menu:Hide()
+        ReleaseEditorWidget("copyMenu")
         ShowCopySourcePopup(db, barId, onRerender)
     end, "default", 24, "copy")
     copyFrom:SetPoint("TOP", 0, -34)
@@ -2949,6 +2953,7 @@ function SpecialSettings:OpenItemVisibilityPopup(anchor, cfg)
         popup:SetScript("OnHide", function(self)
             self.rules:ClosePanel()
             self.rules.binding = nil
+            self:ClearAllPoints()
             self.anchor, self.config = nil, nil
             blocker:Hide()
         end)
@@ -3123,6 +3128,7 @@ function SpecialSettings:RenderClassToolsPreview(frame, db, barId, onRerender)
             coords = { coords[1] + insetX, coords[2] - insetX, coords[3] + insetY, coords[4] - insetY }
         end
         local button = GUI2:CreateIconSlot(frame, {
+            shape = "theme",
             size = 26,
             icon = "Interface\\GLUES\\CHARACTERCREATE\\UI-CHARACTERCREATE-CLASSES",
             texCoords = coords,
@@ -3165,26 +3171,16 @@ function SpecialSettings:RenderClassToolsPreview(frame, db, barId, onRerender)
     end
 end
 
-local function RenderPreviewEditor(parent, db, barId, x, y, width, onRerender)
+local function RenderPreviewContent(panel, db, barId, width, onRerender)
     local cfg = GetBarConfig(db, barId)
-    local frame = GUI2:CreatePanel(parent, {
-        width = width,
-        height = 178,
-        surface = "color.settings.panel",
-        border = "color.border.default",
+    -- 普通容器只划分生命周期，沿用外框的坐标、层级和缩放。
+    local frame = GUI2:CreateFrame(panel, {
+        allPoints = true,
+        frameLevel = panel:GetFrameLevel(),
     })
-    frame:SetPoint("TOPLEFT", x, y)
-    frame:EnableMouse(true)
-    frame:SetScript("OnMouseUp", StopPreviewDrag)
-    editorState.owner = parent
-    editorState.previewFrame = frame
-    editorState.previewParent = parent
+    editorState.previewContent = frame
     editorState.previewDb = db
     editorState.previewBarId = barId
-    editorState.previewX = x
-    editorState.previewY = y
-    editorState.previewWidth = width
-    editorState.previewOnRerender = onRerender
 
     local label = GUI2:CreateText(frame, BuildModePromptText(), "font.size.md", "color.text.primary", "LEFT")
     label:SetPoint("TOPLEFT", 12, -18)
@@ -3229,6 +3225,7 @@ local function RenderPreviewEditor(parent, db, barId, x, y, width, onRerender)
         tooltip = T("settings.restore_default", "恢复默认"),
         onClick = function()
             local function ApplyReset()
+                if frame.gui2Released then return end
                 ResetSettingsToDefault(barId, cfg)
                 if onRerender then
                     onRerender()
@@ -3239,6 +3236,8 @@ local function RenderPreviewEditor(parent, db, barId, x, y, width, onRerender)
             if S.ShowConfirmPopup then
                 S:ShowConfirmPopup(T("settings.confirm_restore_default", "恢复当前动作条的设置默认值？"), ApplyReset, {
                     acceptTone = "danger",
+                    ownerFrame = frame,
+                    dismissWithOwner = true,
                 })
             else
                 ApplyReset()
@@ -3259,7 +3258,25 @@ local function RenderPreviewEditor(parent, db, barId, x, y, width, onRerender)
         label:Hide()
         SpecialSettings:RenderClassToolsPreview(frame, db, barId, onRerender)
     end
+end
 
+local function RenderPreviewEditor(parent, db, barId, x, y, width, onRerender)
+    local frame = GUI2:CreatePanel(parent, {
+        width = width,
+        height = 178,
+        surface = "color.settings.panel",
+        border = "color.border.default",
+        pixelOutline = true,
+    })
+    frame:SetPoint("TOPLEFT", x, y)
+    frame:EnableMouse(true)
+    frame:SetScript("OnMouseUp", StopPreviewDrag)
+    editorState.owner = parent
+    editorState.previewFrame = frame
+    editorState.previewParent = parent
+    editorState.previewWidth = width
+    editorState.previewOnRerender = onRerender
+    RenderPreviewContent(frame, db, barId, width, onRerender)
     return frame, 178
 end
 
@@ -3268,10 +3285,7 @@ RefreshPreviewOnly = function(reason)
     -- Rebuilding here destroys the open popup owner and interrupts multi-selection.
     if reason == "visibility" then return true end
     local parent = editorState.previewParent
-    local x = editorState.previewX
-    local y = editorState.previewY
-    local width = editorState.previewWidth
-    if editorState.refreshingPreview or not (parent and x and y and width and S.ClearConfig) then
+    if editorState.refreshingPreview or not parent or parent.gui2Released then
         return false
     end
     local db = GetDB() or editorState.previewDb
@@ -3299,19 +3313,35 @@ RefreshPreviewOnly = function(reason)
         return true
     end
 
+    local panel = editorState.previewFrame
+    if not panel or panel.gui2Released then return false end
     editorState.refreshingPreview = true
-    ReleasePreviewButtons()
-    ClearPreviewTransientState(editorState.mode ~= PREVIEW_MODE_PREVIEW)
-    local oldFrame = editorState.previewFrame
-    if oldFrame then
-        S:ClearConfig(oldFrame)
-        oldFrame:Hide()
-        oldFrame:SetParent(nil)
-    end
-    editorState.previewFrame = nil
-    RenderPreviewEditor(parent, db, barId, x, y, width, editorState.previewOnRerender)
+    ClearPreviewTransientState()
+    ReleaseEditorWidget("previewContent")
+    RenderPreviewContent(panel, db, barId, editorState.previewWidth, editorState.previewOnRerender)
     editorState.refreshingPreview = nil
     return true
+end
+
+local function CreateCopyPopup(width, height)
+    ReleaseEditorWidget("copyPopup", true)
+    local popup = GUI2:CreatePanel(UIParent, {
+        width = width,
+        height = height,
+        surface = "color.surface.popup",
+        border = "color.popup.border",
+        shadow = true,
+    })
+    editorState.copyPopup = popup
+    S:RegisterScaleWindow(popup)
+    popup:SetPoint("CENTER")
+    popup:SetFrameStrata("FULLSCREEN_DIALOG")
+    popup:SetFrameLevel(9999)
+    popup:EnableMouse(true)
+    local function Close()
+        if editorState.copyPopup == popup then ReleaseEditorWidget("copyPopup", true) end
+    end
+    return popup, Close
 end
 
 ShowCopySourcePopup = function(db, targetBarId, onComplete)
@@ -3319,26 +3349,11 @@ ShowCopySourcePopup = function(db, targetBarId, onComplete)
     local targetConfig, group, groupTable = GetBarConfig(db, targetBarId)
     if not targetConfig or not groupTable then return end
 
-    local popup = GUI2:CreatePanel(UIParent, {
-        width = 340,
-        height = 260,
-        surface = "color.surface.popup",
-        border = "color.popup.border",
-        shadow = true,
-    })
-    S:RegisterScaleWindow(popup)
-    popup:SetPoint("CENTER")
-    popup:SetFrameStrata("FULLSCREEN_DIALOG")
-    popup:SetFrameLevel(9999)
-    popup:EnableMouse(true)
-
+    local popup, Close = CreateCopyPopup(340, 260)
     local title = GUI2:CreateText(popup, T("settings.copy_source_title", "从其他条复制"), "font.size.lg", "color.text.heading")
     title:SetPoint("TOP", 0, -18)
 
-    local close = CreateButton(popup, T("settings.close", "关闭"), 82, function()
-        popup:Hide()
-        popup:SetParent(nil)
-    end, "default", nil, "x")
+    local close = CreateButton(popup, T("settings.close", "关闭"), 82, Close, "default", nil, "x")
     close:SetPoint("BOTTOM", 0, 18)
 
     local order = GetOrderForGroup(group)
@@ -3360,8 +3375,7 @@ ShowCopySourcePopup = function(db, targetBarId, onComplete)
                 CopySettings(groupTable[currentSource], targetConfig, targetBarId, currentSource)
                 ApplyStructuralRefresh(db, targetBarId, "settings:copy")
                 AutoSaveCurrentConfigSet("settings:copy")
-                popup:Hide()
-                popup:SetParent(nil)
+                Close()
                 if onComplete then onComplete() end
             end, "accent")
             button:SetPoint("TOPLEFT", popup, "TOP", startX + col * (itemWidth + gapX), -56 - row * (itemHeight + gapY))
@@ -3394,19 +3408,7 @@ ShowCopyTargetsPopup = function(db, sourceBarId, onComplete)
     local selectedTargets = {}
     local checkboxes = {}
 
-    local popup = GUI2:CreatePanel(UIParent, {
-        width = popupWidth,
-        height = popupHeight,
-        surface = "color.surface.popup",
-        border = "color.popup.border",
-        shadow = true,
-    })
-    S:RegisterScaleWindow(popup)
-    popup:SetPoint("CENTER")
-    popup:SetFrameStrata("FULLSCREEN_DIALOG")
-    popup:SetFrameLevel(9999)
-    popup:EnableMouse(true)
-
+    local popup, Close = CreateCopyPopup(popupWidth, popupHeight)
     local title = GUI2:CreateText(popup, T("settings.copy_targets_title", "复制到指定动作条"), "font.size.lg", "color.text.heading")
     title:SetPoint("TOP", 0, -18)
 
@@ -3478,16 +3480,12 @@ ShowCopyTargetsPopup = function(db, sourceBarId, onComplete)
             ApplyStructuralRefresh(db, changedBarId, "settings:copy")
         end
         AutoSaveCurrentConfigSet("settings:copy-targets")
-        popup:Hide()
-        popup:SetParent(nil)
+        Close()
         if onComplete then onComplete() end
     end, "accent", nil, "copy")
     copy:SetPoint("BOTTOM", popup, "BOTTOM", -62, 18)
 
-    local close = CreateButton(popup, T("settings.close", "关闭"), 104, function()
-        popup:Hide()
-        popup:SetParent(nil)
-    end, "default", nil, "x")
+    local close = CreateButton(popup, T("settings.close", "关闭"), 104, Close, "default", nil, "x")
     close:SetPoint("LEFT", copy, "RIGHT", 20, 0)
 
     popup:Show()
@@ -3695,10 +3693,8 @@ CloseTextSettingsPopover = function(suppressPreviewRefresh)
         GUI2.FontStyle:CloseForProvider("yactionbar")
         GUI2.FontStyle:CloseForProvider(SpecialSettings.textProviderId)
     end
-    -- A shared editor may already have been reused by another provider.
-    local popup = editorState.textSettingsPopover
-    if popup and popup ~= (GUI2.FontStyle and GUI2.FontStyle.editor) then popup:Hide() end
-    if editorState.textSettingsDismiss then editorState.textSettingsDismiss:Hide() end
+    -- 仅自建弹窗带有子级遮挡层，共享字体编辑器可能已被其他页面复用。
+    if editorState.textSettingsDismiss then ReleaseEditorWidget("textSettingsPopover", true) end
     editorState.textSettingsPopover = nil
     editorState.textSettingsDismiss = nil
     editorState.textSettingsType = nil
@@ -5318,7 +5314,305 @@ local function RenderSettingsBody(parent, db, onRerender)
     return bodyHeight
 end
 
+function SpecialSettings:ShortcutLocked()
+    local security = YUI.API and YUI.API.Security
+    if security and security.InCombatLockdown then return security.InCombatLockdown() end
+    return InCombatLockdown and InCombatLockdown()
+end
+
+-- 浮层只保留一份。勾选值是本次编辑的草稿，确认前不触碰配置或手动隐藏状态。
+function SpecialSettings:CreateShortcutPopup()
+    local width, inset = 424, 16
+    local dismiss = GUI2:CreateFrame(UIParent, { allPoints = true, mouse = true, hidden = true })
+    dismiss:SetFrameStrata("FULLSCREEN_DIALOG")
+    dismiss:SetFrameLevel(715)
+    local popup = GUI2:CreatePanel(UIParent, { width = width, height = 320,
+        surface = "color.surface.popup", border = "color.popup.border", shadow = true })
+    popup:Hide()
+    popup:SetFrameStrata("FULLSCREEN_DIALOG")
+    popup:SetFrameLevel(716)
+    popup:SetClampedToScreen(true)
+    popup:EnableMouse(true)
+    if S.RegisterScaleWindow then S:RegisterScaleWindow(popup) end
+    GUI2:EnableEscapeClose(popup)
+    local function Close() popup:Hide() end
+    dismiss:SetScript("OnMouseDown", Close)
+    popup:SetScript("OnHide", function()
+        dismiss:Hide()
+        popup:ClearAllPoints()
+        if popup.owner then popup.owner.restoreButton:SetShown(popup.owner.hiddenBars) end
+        popup.owner = nil
+    end)
+    local function Text(key, color)
+        return GUI2:CreateText(popup, key and T(key) or "", "font.size.md", color or "color.text.heading", "LEFT")
+    end
+    Text("settings.visibility_shortcut.label"):SetPoint("TOPLEFT", inset, -13)
+    local headerLine = GUI2:CreateTexture(popup, "color.border.default", "ARTWORK")
+    headerLine:SetSize(width - 2 * inset, 1)
+    headerLine:SetPoint("TOPLEFT", inset, -36)
+    local footerLine = GUI2:CreateTexture(popup, "color.border.default", "ARTWORK")
+    footerLine:SetSize(width - 2 * inset, 1)
+    footerLine:SetPoint("BOTTOMLEFT", inset, 49)
+    CreateButton(popup, "", 22, Close, "default", 22, "x"):SetPoint("TOPRIGHT", -inset, -9)
+    local status = Text(nil, "color.text.accent")
+    status:SetPoint("TOPLEFT", inset, -50)
+    local restore = CreateButton(popup, T("settings.visibility_shortcut.restore"), 166, function()
+        if popup.owner then popup.owner:RestoreBars() end
+    end, "default")
+    restore:SetPoint("TOPRIGHT", -inset, -44)
+    local hint = Text("settings.visibility_shortcut.hint", "color.text.secondary")
+    hint:SetWidth(width - inset * 2)
+    hint:SetWordWrap(true)
+    local count = Text(nil, "color.text.secondary")
+    count:SetPoint("BOTTOMLEFT", inset, 18)
+    CreateButton(popup, CT("common.cancel"), 78, Close, "default"):SetPoint("BOTTOMRIGHT", -108, 12)
+    local groups = {}
+    local apply = CreateButton(popup, CT("common.confirm"), 84, function()
+        local owner = popup.owner
+        if not owner or SpecialSettings:ShortcutLocked() then return end
+        local mask, changed = {}, false
+        for _, group in ipairs(groups) do
+            for i = 1, group.size do
+                local box = group.boxes[i]
+                local selected = box:GetChecked() and owner.shortcut:IsAvailable(box.barId) or false
+                if selected then mask[box.barId] = true end
+                if selected ~= box.initial then changed = true end
+            end
+        end
+        if not next(mask) then return end
+        if changed and owner.shortcut:SetScope(mask) == false then
+            count:SetText(T("settings.visibility_shortcut.failed"))
+            return
+        end
+        if popup.owner == owner then Close() end
+    end)
+    apply:SetPoint("BOTTOMRIGHT", -inset, 12)
+
+    local function UpdateDraft()
+        local total = 0
+        for _, group in ipairs(groups) do
+            local selected, available = 0, 0
+            for i = 1, group.size do
+                local box = group.boxes[i]
+                if box.available then
+                    available = available + 1
+                    if box:GetChecked() then selected = selected + 1 end
+                end
+            end
+            total = total + selected
+            group.all = available > 0 and selected == available
+            group.toggle:SetText(T(group.all and "settings.visibility_shortcut.none" or "settings.visibility_shortcut.all"))
+            group.toggle:SetDisabled(available == 0)
+        end
+        count:SetText(total > 0 and T("settings.visibility_shortcut.selected"):format(total)
+            or T("settings.visibility_shortcut.empty"))
+        apply:SetDisabled(total == 0)
+    end
+    local function Group(key, columns)
+        local group = { title = Text(key), columns = columns, boxes = {} }
+        group.toggle = CreateTextLink(popup, "", 122, function()
+            if not popup.owner or SpecialSettings:ShortcutLocked() then return end
+            for i = 1, group.size do
+                local box = group.boxes[i]
+                if box.available then box:SetChecked(not group.all, true) end
+            end
+            UpdateDraft()
+        end)
+        groups[#groups + 1] = group
+    end
+    Group("settings.selector.normal_bars", 4)
+    Group("settings.visibility_shortcut.utility", 3)
+
+    local function CreateBox()
+        local box = GUI2.Form:CreateCheckbox(popup, { width = 160, height = 28, onClick = UpdateDraft })
+        local disabled = GUI2:CreateFrame(box, { allPoints = true, mouse = true })
+        disabled:SetScript("OnEnter", function(frame)
+            GUI2.Tooltip:Show(frame, { title = box.text:GetText(), content = function(body)
+                body:AddLine(T("settings.visibility_shortcut.unavailable"))
+            end })
+        end)
+        local function HideTip(frame) GUI2.Tooltip:Hide(frame) end
+        disabled:SetScript("OnLeave", HideTip)
+        disabled:SetScript("OnHide", HideTip)
+        box.disabledHint = disabled
+        return box
+    end
+
+    function popup:Layout(hidden, selected)
+        status:SetShown(hidden)
+        restore:SetShown(hidden)
+        if hidden then status:SetText(T("settings.visibility_shortcut.hidden"):format(selected)) end
+        local top = hidden and 82 or 46
+        for _, group in ipairs(groups) do
+            group.title:ClearAllPoints()
+            group.title:SetPoint("TOPLEFT", inset, -top)
+            group.toggle:ClearAllPoints()
+            group.toggle:SetPoint("TOPRIGHT", -inset, -top + 4)
+            top = top + 22
+            local step = math.floor((width - 2 * inset) / group.cols)
+            for i = 1, group.size do
+                local box = group.boxes[i]
+                box:ClearAllPoints()
+                box:SetPoint("TOPLEFT", inset + ((i - 1) % group.cols) * step, -top - math.floor((i - 1) / group.cols) * 30)
+                box:SetWidth(step - 4)
+                box.text:SetWidth(step - 30)
+            end
+            top = top + math.ceil(group.size / group.cols) * 30 + 10
+        end
+        hint:ClearAllPoints()
+        hint:SetPoint("TOPLEFT", inset, -top)
+        self:SetHeight(top + hint:GetStringHeight() + 62)
+    end
+
+    -- 仅隐藏状态变化时保留草稿。外部切换范围或启停条时，丢弃旧草稿。
+    function popup:MatchesScope(normal, utility)
+        for index, group in ipairs(groups) do
+            local ids = index == 1 and normal or utility
+            if #ids ~= group.size then return false end
+            for i, id in ipairs(ids) do
+                local box = group.boxes[i]
+                if id ~= box.barId or box.available ~= (self.owner.shortcut:IsAvailable(id) == true)
+                    or box.initial ~= (self.owner.shortcut:IsSelected(id) == true) then return false end
+            end
+        end
+        return true
+    end
+
+    function popup:Open(owner)
+        self.owner = owner
+        owner.restoreButton:Hide()
+        local normal, utility = owner.shortcut:GetBarIds()
+        for index, group in ipairs(groups) do
+            local ids = index == 1 and normal or utility
+            group.size = #ids
+            local widest = 1
+            for i, id in ipairs(ids) do
+                local box = group.boxes[i] or CreateBox()
+                group.boxes[i] = box
+                box.barId = id
+                box.available = owner.shortcut:IsAvailable(id) == true
+                box.initial = box.available and owner.shortcut:IsSelected(id) == true
+                box.text:SetText(index == 1 and GetBarLabel(id) or T(SpecialSettings:GetBarLabelKey(id, true), GetBarLabel(id)))
+                local measure = box.text.GetUnboundedStringWidth or box.text.GetStringWidth
+                widest = math.max(widest, measure(box.text) + 30)
+                box:SetDisabled(not box.available)
+                box.disabledHint:SetShown(not box.available)
+                box:SetChecked(box.initial, true)
+                box:Show()
+            end
+            for i = #ids + 1, #group.boxes do group.boxes[i]:Hide() end
+            group.cols = math.max(1, math.min(group.columns, math.floor((width - 2 * inset) / widest)))
+        end
+        UpdateDraft()
+        self:Layout(owner.hiddenBars, owner.selectedCount)
+        self:SetPoint("TOPRIGHT", owner, "BOTTOMRIGHT", 0, -4)
+        dismiss:Show()
+        self:Show()
+    end
+    return popup
+end
+
+function SpecialSettings:RenderVisibilityShortcut(content, title, width, right)
+    local shortcut = GetYAB().VisibilityShortcut
+    if not shortcut or not GUI2.CreateKeyBinding then return 0 end
+    local command = shortcut:GetCommand()
+    if not command or command == "" then return 0 end
+    local range = GUI2:CreateButtonFrame(content, { template = "BackdropTemplate", width = 104, height = 24 })
+    GUI2:SkinDropdownButton(range)
+    if range.bg then
+        range.bg:Hide()
+        range:HookScript("OnEnter", function() range.bg:Show() end)
+        range:HookScript("OnLeave", function() range.bg:Hide() end)
+    end
+    range.shortcut = shortcut
+    local function CloseScope()
+        local popup = SpecialSettings.shortcutPopup
+        if popup and popup.owner == range then popup:Hide() end
+    end
+    range:SetScript("OnClick", function()
+        if SpecialSettings:ShortcutLocked() or not range:IsVisible() then return end
+        local popup = SpecialSettings.shortcutPopup or SpecialSettings:CreateShortcutPopup()
+        SpecialSettings.shortcutPopup = popup
+        if popup.owner == range then CloseScope(); return end
+        popup:Open(range)
+    end)
+    local maxKeyWidth = width < 390 and 66 or 100
+    local key = GUI2:CreateKeyBinding(content, {
+        command = command, title = T("settings.visibility_shortcut.command"), style = "key",
+        maxKeyWidth = maxKeyWidth, beforeOpen = CloseScope,
+    })
+    key:SetPoint("RIGHT", range, "LEFT", -18, 0)
+    local label = GUI2:CreateText(key, T("settings.visibility_shortcut.label"), "font.size.md", "color.text.primary")
+    label:SetPoint("RIGHT", key, "LEFT", -5, 0)
+    local icon = GUI2:CreateTexture(key, { layer = "ARTWORK", texture = GUI2:GetSettingsIcon("keyboard") })
+    icon:SetSize(18, 18)
+    icon:SetPoint("RIGHT", label, "LEFT", -6, 0)
+    local prefix = math.ceil(label:GetStringWidth()) + 29
+    key:SetHitRectInsets(-prefix, 0, 0, 0)
+    local divider = GUI2:CreateTexture(range, "color.border.default", "ARTWORK")
+    divider:SetSize(1, 16)
+    divider:SetPoint("RIGHT", range, "LEFT", -9, 0)
+    local offset = width < title:GetStringWidth() + prefix + maxKeyWidth + 154 and 28 or 0
+    range:SetPoint("TOPRIGHT", content, "TOPRIGHT", -right, -PAGE_TITLE_TOP + 3 - offset)
+
+    function range:RestoreBars()
+        if self:IsVisible() and not SpecialSettings:ShortcutLocked() and shortcut:IsHidden() then
+            shortcut:Restore()
+        end
+    end
+    local compact = width < 460
+    local restore = CreateButton(content, T("settings.visibility_shortcut.compact"), compact and 120 or 274,
+        function() range:RestoreBars() end, "default", 24)
+    restore:SetPoint("TOP", content, "TOPLEFT", 20 + math.min(width, 630) / 2, -PAGE_HEADER_TOP - offset - 42)
+    restore:SetFrameLevel(content:GetFrameLevel() + 10)
+    range.restoreButton = restore
+
+    function range:RefreshShortcut()
+        local locked = not not SpecialSettings:ShortcutLocked()
+        if locked then CloseScope() end
+        if self.locked ~= locked then
+            self.locked = locked
+            self:SetEnabled(not locked)
+            key:SetEnabled(not locked)
+            restore:SetDisabled(locked)
+            self:SetAlpha(locked and 0.55 or 1)
+            key:SetAlpha(locked and 0.55 or 1)
+        end
+        local normal, utility = shortcut:GetBarIds()
+        local popup = SpecialSettings.shortcutPopup
+        if popup and popup.owner == self and not popup:MatchesScope(normal, utility) then CloseScope() end
+        local n = 0
+        for _, id in ipairs(normal) do if shortcut:IsSelected(id) then n = n + 1 end end
+        for _, id in ipairs(utility) do if shortcut:IsSelected(id) then n = n + 1 end end
+        local hidden = shortcut:IsHidden() == true
+        if self.selectedCount == n and self.hiddenBars == hidden then return end
+        if self.selectedCount ~= n then self.text:SetText(T("settings.visibility_shortcut.scope"):format(n)) end
+        self.selectedCount, self.hiddenBars = n, hidden
+        restore:SetShown(hidden and not (popup and popup.owner == self))
+        if hidden and not compact then
+            restore:SetText(T("settings.visibility_shortcut.hidden"):format(n) .. "  ·  " .. T("settings.visibility_shortcut.compact"))
+        end
+        if popup and popup.owner == self then popup:Layout(hidden, n) end
+    end
+    local function Listen()
+        YUI.Event:OffOwner(range)
+        YUI.Event:On("YUI_YACTIONBAR_VISIBILITY_SHORTCUT_CHANGED", "RefreshShortcut", range)
+        YUI.Event:On("PLAYER_REGEN_DISABLED", "RefreshShortcut", range)
+        YUI.Event:On("PLAYER_REGEN_ENABLED", "RefreshShortcut", range)
+        range:RefreshShortcut()
+    end
+    range:HookScript("OnShow", Listen)
+    range:HookScript("OnHide", function()
+        YUI.Event:OffOwner(range)
+        CloseScope()
+        GUI2.Tooltip:Hide(key)
+    end)
+    if range:IsVisible() then Listen() end
+    return offset
+end
+
 local function Render(parent)
+    parent.gui2ReleaseConfigChildren = true
     local yab = GetYAB()
     local db = GetDB()
     if not yab or not db then
@@ -5337,7 +5631,7 @@ local function Render(parent)
         end
     end
     if yielded then
-        if CleanupPreviewEditor then CleanupPreviewEditor(parent, true) end
+        CleanupPreviewEditor(true)
         S:RenderConfig(parent, {
             { type = "text", label = S:FormatYieldNotice("actionbar", controller), colorKey = "color.text.primary" },
         })
@@ -5351,11 +5645,11 @@ local function Render(parent)
     if not parent.yabPreviewEditorHideHooked and parent.HookScript then
         parent.yabPreviewEditorHideHooked = true
         parent:HookScript("OnHide", function(frame)
-            CleanupPreviewEditor(frame)
+            CleanupPreviewEditor()
             frame.yabPreviewEditorNeedsRerender = true
         end)
         parent:HookScript("OnShow", function(frame)
-            if not frame.yabPreviewEditorNeedsRerender or frame.yabPreviewEditorRendering then
+            if frame.gui2Released or not frame.yabPreviewEditorNeedsRerender or frame.yabPreviewEditorRendering then
                 return
             end
             frame.yabPreviewEditorNeedsRerender = nil
@@ -5370,6 +5664,10 @@ local function Render(parent)
     parent.yabPreviewEditorNeedsRerender = nil
 
     local content = GUI2:CreateFrame(parent)
+    -- 外部刷新会直接替换内容，缓存的模块容器本身不会触发 OnHide。
+    content:SetScript("OnHide", function(frame)
+        if editorState.previewParent == frame then CleanupPreviewEditor(true) end
+    end)
     content:SetPoint("TOPLEFT", 0, 0)
     local viewportWidth = parent:GetWidth() or 820
     if viewportWidth <= 0 then viewportWidth = 820 end
@@ -5393,13 +5691,13 @@ local function Render(parent)
     title:SetPoint("TOPLEFT", innerX, -PAGE_TITLE_TOP)
 
     local function Rerender()
-        if not S.ClearConfig then return end
-        CleanupPreviewEditor(nil, true)
+        if content.gui2Released or parent.yabPreviewEditorNeedsRerender or not S.ClearConfig then return end
+        if editorState.previewParent == content then CleanupPreviewEditor(true) end
         S:ClearConfig(parent)
         Render(parent)
     end
 
-    local selectorY = -PAGE_HEADER_TOP
+    local selectorY = -PAGE_HEADER_TOP - SpecialSettings:RenderVisibilityShortcut(content, title, innerWidth, innerRight)
     local selectorWidth = 190
     local _, selectorHeight = RenderBarSelector(content, db, innerX, selectorY, selectorWidth, function()
         Rerender()
@@ -5461,9 +5759,11 @@ local function RerenderSettingsModule()
     local yab = GetYAB()
     local moduleId = yab and yab.SETTINGS_ENTRY or "yactionbar.settings"
     local module = S.modulesById and S.modulesById[moduleId]
-    if not (module and module.frame and module.frame.IsShown and module.frame:IsShown()) then
+    if not (module and module.frame and module.frame.IsShown and module.frame:IsShown())
+        or module.frame.gui2Released or module.frame.yabPreviewEditorNeedsRerender then
         return false
     end
+    if editorState.previewParent then CleanupPreviewEditor(true) end
     if S.ClearConfig then
         S:ClearConfig(module.frame)
     end

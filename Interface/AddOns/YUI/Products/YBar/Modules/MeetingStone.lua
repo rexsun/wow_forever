@@ -134,6 +134,8 @@ function Module:CreateBarItem(parent)
 
         -- 高亮效果
         if YBar and YBar.OnModuleEnter then YBar:OnModuleEnter(self) end
+        local finder = GetYUIGroupFinder()
+        if finder and finder.GetOpenBlockReason and finder:GetOpenBlockReason() then return end
         
         -- Tooltip
         local screenHeight = GetScreenHeight()
@@ -199,7 +201,6 @@ function Module:CreateBarItem(parent)
         local gold = "|cffFFD100"
         local openNative = T("meetingstone.action.open_group_finder", "打开游戏组队")
         local openAction
-        local finder = GetYUIGroupFinder()
         if finder then
             openAction = T("meetingstone.action.open_yui_group_finder", "打开%s", finder.title or GetModuleName())
         elseif YBar and YBar.GetMeetingHornLabels then

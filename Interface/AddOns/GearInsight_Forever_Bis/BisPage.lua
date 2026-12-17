@@ -841,6 +841,8 @@ function ns.Bis60Render(gp, tgt)
             for _, it in pairs(picks) do if type(it) == "table" and it.id then pcall(F.model.TryOn, F.model, "item:" .. it.id) end end
         end
     end
+    -- 12-16 GI-478 属性对比（BisStat.lua，HOLD 没进包 = 没有这个函数，什么都不做）
+    if ns.BisStatRender then pcall(ns.BisStatRender, F, cells, full, vw) end
     return true
 end
 

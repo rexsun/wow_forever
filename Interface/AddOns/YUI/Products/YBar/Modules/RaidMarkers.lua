@@ -124,6 +124,41 @@ local TargetToWorld = {
     [5] = 7, [6] = 1, [7] = 4, [8] = 8
 }
 
+local OPEN_MARKER_SETTINGS = {kind="custom", onClick=function() YUI:OpenYBarModuleSettings("RaidMarkers") end}
+
+-- The native click selects the configured key phase. Keep Alt for settings,
+-- including combinations which fall through to the wildcard left action.
+local TOGGLE_ACTION = {
+    kind = "secure",
+    type = "yuimarkers",
+    rawAttributes = {
+        ["*type1"] = "yuimarkers",
+        _yuimarkers = [[
+            if IsAltKeyDown() then return end
+            local bar = self:GetFrameRef("markers")
+            if bar then bar:RunAttribute("toggle-markers") end
+        ]],
+    },
+}
+
+-- A bare Show/Hide would be undone by the next visibility driver evaluation.
+local TOGGLE_MARKERS = [[
+    local mode = self:GetAttribute("marker-mode")
+    if mode ~= "AUTO" and mode ~= "MANUAL" then return end
+    local driver = self:IsShown() and "hide" or "show"
+    if mode == "AUTO" and driver == SecureCmdOptionParse("[group] show; hide") then
+        driver = "[group] show; hide"
+    end
+    RegisterStateDriver(self, "visibility", driver)
+    self:CallMethod("RememberMarkerVisibility", mode, driver)
+]]
+
+local function DisableMarkerVisibility(bar)
+    bar:SetAttribute("marker-mode", nil)
+    UnregisterStateDriver(bar, "visibility")
+    bar:Hide()
+end
+
 function Module:OnInitialize()
     self.db = GetYBarDB().RaidMarkers or {}
 
@@ -310,12 +345,11 @@ function Module:DetachRuntime()
     self:UnregisterButtonEvents()
 
     if self.bar then
-        UnregisterStateDriver(self.bar, "visibility")
+        DisableMarkerVisibility(self.bar)
         if self.visibilityHandle then
             YUI.Event:Off(self.visibilityHandle)
             self.visibilityHandle = nil
         end
-        self.bar:Hide()
     end
 
     if self.handle then
@@ -357,11 +391,8 @@ function Module:Update()
         end
         self:RegisterMarkerLayout()
         self:UpdateVisibility()
-    else
-        if self.bar then
-            UnregisterStateDriver(self.bar, "visibility")
-            self.bar:Hide()
-        end
+    elseif self.bar then
+        DisableMarkerVisibility(self.bar)
     end
 end
 
@@ -375,8 +406,7 @@ function Module:UpdateVisibility()
 
     -- Ensure module is active on YBar
     if not YBar:IsSubModuleEnabled(self.name) then
-        UnregisterStateDriver(self.bar, "visibility")
-        self.bar:Hide()
+        DisableMarkerVisibility(self.bar)
         return
     end
 
@@ -402,6 +432,7 @@ function Module:UpdateVisibility()
         driver = "show"
     end
 
+    self.bar:SetAttribute("marker-mode", not self._layoutPreview and self.db.displayMode or nil)
     RegisterStateDriver(self.bar, "visibility", driver)
 
     -- Handle Alpha for MouseOver
@@ -513,35 +544,16 @@ function Module:CreateBarItem(parent)
         end,
     })
     if actionHost then
+        if self.bar then SecureHandlerSetFrameRef(actionHost, "markers", self.bar) end
         actionHost:SetActions({
-            left = {
-                kind = "custom",
-                onClick = function()
-                    self:ToggleMarkerBar()
-                end,
-            },
-            altLeft = {
-                kind = "custom",
-                onClick = function()
-                    YUI:OpenYBarModuleSettings("RaidMarkers")
-                end,
-            },
-            altRight = {
-                kind = "custom",
-                onClick = function()
-                    YUI:OpenYBarModuleSettings("RaidMarkers")
-                end,
-            },
+            left = TOGGLE_ACTION,
+            altLeft = OPEN_MARKER_SETTINGS,
+            altRight = OPEN_MARKER_SETTINGS,
         })
     end
 
     self.frame = frame
     self:UpdateBarItem(frame)
-
-    -- Create the Marker Bar here or lazily
-    -- Handled by Update()
-    -- self:CreateMarkerBar()
-
     return frame
 end
 
@@ -795,6 +807,19 @@ function Module:CreateMarkerBar()
     bar:SetSize(200, 30) -- Initial size
     bar:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
     bar:Hide()
+    bar:SetAttribute("toggle-markers", TOGGLE_MARKERS)
+    -- Only mirror the secure decision here. Never rebind or lay out buttons on click.
+    bar.RememberMarkerVisibility = function(_, mode, driver)
+        if not self._runtimeAttached or self.db.displayMode ~= mode then return end
+        if mode == "MANUAL" then
+            self.db.isVisible = driver == "show"
+        else
+            self.tempState = (driver == "show" or driver == "hide") and driver or nil
+        end
+    end
+    if self.frame and self.frame.actionHost then
+        SecureHandlerSetFrameRef(self.frame.actionHost, "markers", bar)
+    end
 
     -- Drag Handle
     local handle = GUI2:CreateFrame(bar, {mouse=true, width=18})
@@ -967,8 +992,6 @@ function Module:ResetButtonFeedback()
         self:UpdateButtonFeedback(self.handle)
     end
 end
-
-local OPEN_MARKER_SETTINGS = {kind="custom", onClick=function() YUI:OpenYBarModuleSettings("RaidMarkers") end}
 
 local function AttachMarkerActionHost(btn, actions)
     actions.altLeft = OPEN_MARKER_SETTINGS
@@ -1544,55 +1567,9 @@ function Module:GetCombatLogTooltip()
 end
 
 function Module:ToggleMarkerBar()
-    if not self.bar then return end
-    if self._layoutPreview then return end
-
-    if SecurityAPI.InCombatLockdown() then
-        YUI:Print("|cffff0000战斗中无法切换标记条|r")
-        return
-    end
-
-    -- If display mode is MOUSEOVER, manual toggle is disabled to avoid conflict
-    -- If AUTO, toggle switches to MANUAL mode to allow hiding/showing
-    if self.db.displayMode == "MOUSEOVER" then
-        return
-    end
-
-    if self.db.displayMode == "AUTO" then
-        -- 自动模式下，切换为临时状态，不修改配置
-        local isShown = self.bar:IsShown()
-        local shouldShowAuto = IsInGroup()
-
-        if isShown then
-            -- 当前显示，用户想隐藏
-            if not shouldShowAuto then
-                -- 自动本来就是隐藏的（说明当前是强制显示），所以恢复自动即可
-                self.tempState = nil
-                YUI:Debug("恢复自动模式（隐藏）")
-            else
-                -- 自动本来是显示的，用户想强制隐藏
-                self.tempState = "hide"
-                YUI:Debug("已临时隐藏标记条")
-            end
-        else
-            -- 当前隐藏，用户想显示
-            if shouldShowAuto then
-                -- 自动本来就是显示的（说明当前是强制隐藏），所以恢复自动即可
-                self.tempState = nil
-                YUI:Debug("恢复自动模式（显示）")
-            else
-                -- 自动本来是隐藏的，用户想强制显示
-                self.tempState = "show"
-                YUI:Debug("已临时显示标记条")
-            end
-        end
-    else
-        -- MANUAL mode
-        self.db.isVisible = not self.db.isVisible
-    end
-
-    self:UpdateVisibility()
-    self:UpdateLayout()
+    -- Programmatic callers cannot perform a protected click in combat.
+    if not self.bar or self._layoutPreview or SecurityAPI.InCombatLockdown() then return end
+    self.bar:Execute([[self:RunAttribute("toggle-markers")]])
 end
 
 function Module:OnClick()

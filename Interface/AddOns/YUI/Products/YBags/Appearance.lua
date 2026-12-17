@@ -132,6 +132,7 @@ end
 function P:Hover(button)
     local highlight=G:CreateTexture(button,"color.control.hover","HIGHLIGHT");highlight:SetAllPoints()
     button:SetHighlightTexture(highlight)
+    return highlight
 end
 function P:OutlineHover(button,fill,alpha)
     local frame
@@ -196,13 +197,35 @@ local function CreateGuildPlate(tab)
     tab:HookScript("OnHide",Leave)
 end
 
+-- The same row can return with native artwork. Suspend the mask without
+-- baking the current theme radius into the next minimal appearance.
+function P:ApplyRowCorners(row,fill,detail,skin)
+    local minimal=skin=="minimal"
+    if row.ybagsMinimalCorners==minimal or not G.InitTextureCorners then return end
+    if row.ybagsMinimalCorners==nil then
+        if not minimal then return end
+        G:InitTextureCorners(row,fill,{border=false,radius=row.gui2CornerRadius,corners=row.gui2CornerBits},"control")
+        if detail and G.AddCornerLayer then G:AddCornerLayer(row,detail) end
+    elseif row.SetCornerRadius then
+        if minimal then
+            row:SetCornerRadius(row.ybagsRowRadius,row.ybagsRowBits)
+        else
+            row.ybagsRowRadius,row.ybagsRowBits=row.gui2CornerRadius,row.gui2CornerBits
+            row:SetCornerRadius(0)
+        end
+    end
+    row.ybagsMinimalCorners=minimal
+end
+
 function P:GuildTabSelection(tab,selected,enabled,overview)
-    local native=B:GetConfig().skin=="native"
+    local skin=B:GetConfig().skin
+    local native=skin=="native"
     local amber=native and tab.tabIcon~=nil
     if tab.nativeSelection~=native then
         tab.nativeSelection=native
         G:SetTexturePaintKey(tab.active,native and not amber and "color.text.heading" or "color.control.active")
         tab.active:SetAlpha(native and 1 or .85)
+        self:ApplyRowCorners(tab,tab.active,tab.underline,skin)
         if tab.tabIcon then
             tab.guildHovered=tab:IsMouseOver()
             tab.hoverFrame:SetShown(not native and tab.guildHovered and enabled)

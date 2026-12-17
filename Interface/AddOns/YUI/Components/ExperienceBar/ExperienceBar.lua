@@ -54,6 +54,7 @@ local rings = {
 local ringOrder = { "thin", "services", "portrait", "faceted", "medal", "stable", "journeys", "fineSilver", "islandRing", "challengeRing", "braid", "laurel", "runic", "arcane", "gear", "cross", "frost" }
 
 local layouts = { left = true, right = true, center = true, plain = true }
+local cornerBits = { left = 10, right = 5, center = 5, plain = 15 }
 local detailKeys = { "xp", "remaining", "rate", "rested", "completed", "incomplete", "projected", "levelTime", "sessionTime", "gained" }
 local owner, state = {}, {}
 local active, preview, pinned, hovering = false, false, false, false
@@ -70,6 +71,7 @@ local rows = {}
 local detailGroups = { { "xp", "remaining", "rested" }, { "completed", "incomplete", "projected" }, { "rate", "gained", "sessionTime", "levelTime" } }
 local separators = {}
 local joins = {}
+local trackPixel
 local db, pending, leaveTimer, timeTimer
 local restedNoticeEnabled, restedCheckPending, hadRestedXP = false, false, nil
 local enteredWorld = false
@@ -263,6 +265,73 @@ local function DefaultPlacement()
     return { version = 1, anchor = { point = "TOPLEFT", relative = "UIParent", relativePoint = "TOPLEFT" }, offset = { x = 2, y = -40 } }
 end
 
+local function FitCornerRadius(region, requested)
+    if requested < 1 then return 0 end
+    local short = math.min(region:GetWidth(), region:GetHeight())
+    -- GUI2 also caps the stroke at the pixel-rounded size. Use the smaller
+    -- limit before deriving the opening, especially for odd heights.
+    local snapped = math.floor(short / trackPixel + 0.5) * trackPixel
+    return math.max(0, math.floor(math.min(requested, (math.min(short, snapped) - 1) / 2)))
+end
+
+local function RefreshTrack(surface)
+    local second = surface == secondTrack
+    local bar, background = second and secondFill or fill, second and secondWell or well
+    local border = db.borderColor
+    GUI2:SetBorderColor(surface, border[1], border[2], border[3], border[4])
+    if not (GUI2.InitTextureCorners and GUI2.AddCornerLayer and GUI2.GetThemeCornerRadius) then return end
+
+    local radius = 0
+    if (active or preview or colorPreview) and (not second or db.layout == "center") and db.cornerMode ~= "square" then
+        radius = FitCornerRadius(surface, db.cornerMode == "rounded" and 4 or GUI2:GetThemeCornerRadius("bar"))
+    end
+    local join = joins[second and 2 or 1]
+    if radius > 0 and not join.outer then
+        -- The original well stays inset by one pixel and anchors the progress
+        -- and badge joins. Only the rounded background extends under the stroke.
+        join.outer = GUI2:CreateTexture(surface, { layer = "BACKGROUND" })
+        GUI2:ApplyTexturePixelPolicy(join.outer)
+        join.outer:SetAllPoints(surface)
+        join.outer:Hide()
+        GUI2:InitTextureCorners(surface, join.outer, { radius = 0, ignoreTheme = true }, "bar")
+        -- A moving StatusBar texture cannot define the mask bounds. Use a
+        -- stationary reference owned by the same bar as all seven materials.
+        local bounds = GUI2:CreateTexture(bar, { layer = "BACKGROUND" })
+        bounds:SetAllPoints(background)
+        bounds:Hide()
+        GUI2:InitTextureCorners(bar, bounds, { radius = 0, border = false, ignoreTheme = true }, "bar")
+        GUI2:AddCornerLayer(bar, bar:GetStatusBarTexture())
+        GUI2:AddCornerLayer(bar, second and secondPrediction or prediction)
+        GUI2:AddCornerLayer(bar, second and secondRestedOverlay or restedOverlay)
+        GUI2:AddCornerLayer(bar, second and secondQuestMarker or questMarker)
+        for _, texture in ipairs(join) do GUI2:AddCornerLayer(bar, texture) end
+    end
+    if not (join.outer and surface.SetCornerRadius and bar.SetCornerRadius) then return end
+    local bits = second and 10 or cornerBits[db.layout]
+    local rounded = surface:SetCornerRadius(radius, bits)
+    local inner = rounded and FitCornerRadius(background, radius - trackPixel) or 0
+    local clipped = bar:SetCornerRadius(inner, bits)
+    if radius > 0 and (not rounded or (inner > 0 and not clipped)) then
+        -- A later pixel refresh must not retry just one half of a failed pair.
+        surface:SetCornerRadius(0)
+        bar:SetCornerRadius(0)
+        rounded = false
+    end
+    if rounded then
+        local bg = db.backgroundColor
+        join.outer:SetColorTexture(bg[1], bg[2], bg[3], bg[4])
+    end
+    join.outer:SetShown(rounded)
+    background:SetShown(not rounded)
+end
+
+local function HideBar()
+    frame:Hide()
+    panel:Hide()
+    if joins[1].outer then RefreshTrack(track) end
+    if joins[2].outer then RefreshTrack(secondTrack) end
+end
+
 local function EnsureFrame()
     if frame then return end
     if not state.started then Model.Reset(state, Now()) end
@@ -312,6 +381,15 @@ local function EnsureFrame()
         for layer = 1, 3 do
             join[layer] = GUI2:CreateTexture(bar, { layer = "ARTWORK", subLevel = layer - 1 })
             GUI2:ApplyTexturePixelPolicy(join[layer])
+        end
+    end
+    -- CreateBorder already registers both tracks with GUI2. Keep profile
+    -- colours on theme changes and update both mask owners together.
+    track.RefreshTheme, secondTrack.RefreshTheme = RefreshTrack, RefreshTrack
+    track.UpdateGUI2PixelLayout = function()
+        if trackPixel and (active or preview or colorPreview) and trackPixel ~= GUI2:GetPixelSize(track, 1, 1) then
+            ApplyAppearance()
+            Render()
         end
     end
     badge = GUI2:CreateFrame(frame, { level = fill:GetFrameLevel() + 2 })
@@ -431,6 +509,7 @@ ApplyAppearance = function()
     local plain = db.layout == "plain"
     local asset = rings[db.ring]
     local pixel = GUI2:GetPixelSize(track, 1, 1)
+    trackPixel = pixel
     local diameter, center, start, width, secondStart = Model.JoinGeometry(db.layout, db.width, db.diameter, db.height, asset[7], pixel)
     frame:SetSize(db.width, plain and db.height or math.max(db.height, diameter))
     local split = db.layout == "center"
@@ -446,9 +525,6 @@ ApplyAppearance = function()
     local bg = db.backgroundColor
     well:SetColorTexture(bg[1], bg[2], bg[3], bg[4])
     secondWell:SetColorTexture(bg[1], bg[2], bg[3], bg[4])
-    local border = db.borderColor
-    GUI2:SetBorderColor(track, border[1], border[2], border[3], border[4])
-    GUI2:SetBorderColor(secondTrack, border[1], border[2], border[3], border[4])
     badge:ClearAllPoints()
     badge:SetPoint("CENTER", frame, "LEFT", center, 0)
     badge:SetSize(diameter, diameter)
@@ -459,12 +535,15 @@ ApplyAppearance = function()
     ring:SetTexture(asset[1])
     ring:SetTexCoord(asset[2], asset[3], asset[4], asset[5])
     local path = LSM and LSM:Fetch("statusbar", db.texture, true)
-    fill:SetStatusBarTexture(path or "Interface\\TargetingFrame\\UI-StatusBar")
-    secondFill:SetStatusBarTexture(path or "Interface\\TargetingFrame\\UI-StatusBar")
-    GUI2:ApplyTexturePixelPolicy(fill:GetStatusBarTexture())
-    GUI2:ApplyTexturePixelPolicy(secondFill:GetStatusBarTexture())
+    path = path or "Interface\\TargetingFrame\\UI-StatusBar"
+    for index, bar in ipairs({ fill, secondFill }) do
+        -- Keep the native region registered with the shared mask on material changes.
+        local texture = joins[index].outer and bar:GetStatusBarTexture()
+        if texture then texture:SetTexture(path) else bar:SetStatusBarTexture(path) end
+        GUI2:ApplyTexturePixelPolicy(bar:GetStatusBarTexture())
+    end
     for _, overlay in ipairs({ prediction, secondPrediction, restedOverlay, secondRestedOverlay }) do
-        overlay:SetTexture(path or "Interface\\TargetingFrame\\UI-StatusBar")
+        overlay:SetTexture(path)
         GUI2:ApplyTexturePixelPolicy(overlay)
     end
     local questColor = db.questColor
@@ -495,7 +574,7 @@ ApplyAppearance = function()
             texture:ClearAllPoints()
             texture:SetPoint("TOPLEFT", atLeft and background or bar, atLeft and "TOPLEFT" or "TOPRIGHT")
             texture:SetPoint("BOTTOMRIGHT", atLeft and bar or background, atLeft and "BOTTOMLEFT" or "BOTTOMRIGHT")
-            texture:SetTexture(path or "Interface\\TargetingFrame\\UI-StatusBar")
+            texture:SetTexture(path)
             local u = atLeft and 0 or 1
             texture:SetTexCoord(u, u, 0, 1)
             if layer == 1 then
@@ -506,6 +585,8 @@ ApplyAppearance = function()
             end
         end
     end
+    RefreshTrack(track)
+    RefreshTrack(secondTrack)
     percentText:ClearAllPoints()
     etaText:ClearAllPoints()
     local radius = diameter / 2
@@ -645,7 +726,7 @@ end
 
 Render = function()
     if not frame then return end
-    if not active and not preview and not colorPreview then frame:Hide(); panel:Hide(); return end
+    if not active and not preview and not colorPreview then HideBar(); return end
     local now = Now()
     local level = Model.ReadNumber(UnitLevel, "player")
     local xp = Model.ReadNumber(UnitXP, "player")
@@ -806,7 +887,7 @@ local function Toggle(enabled)
     else
         local store = SessionStore()
         if store then store.experienceBarSession = nil end
-        if frame then frame:Hide(); panel:Hide() end
+        if frame then HideBar() end
     end
     ApplyNative()
 end
@@ -850,7 +931,20 @@ function Feature:GetOptions()
         local field = extra or {}
         field.type, field.label, field.fontStyleSource = kind, L["setting." .. key], key
         field.get = function() return Config()[key] end
-        if key == "notifyRestedDepleted" then
+        if key == "cornerMode" then
+            field.get = function()
+                local mode = Config().cornerMode
+                return (mode == "square" or mode == "rounded") and mode or "theme"
+            end
+            field.set = function(value)
+                db = Config()
+                db.cornerMode = (value == "square" or value == "rounded") and value or nil
+                if frame and (active or preview or colorPreview) then
+                    RefreshTrack(track)
+                    RefreshTrack(secondTrack)
+                end
+            end
+        elseif key == "notifyRestedDepleted" then
             field.set = function(value)
                 Config()[key] = value
                 local notify = active and value == true
@@ -899,6 +993,7 @@ function Feature:GetOptions()
         Row(Field("slider", "width", { min = 300, max = 700, step = 1 }), Field("slider", "height", { min = 4, max = 64, step = 1 })),
         Row(Field("slider", "diameter", { min = 36, max = 80, step = 1, tooltip = L["setting.diameter.tooltip"], disabled = db.layout == "plain" })),
         Section("track"),
+        Row(Field("dropdown", "cornerMode", { options = Choices("corner.", { "theme", "square", "rounded" }) })),
         Row(Field("color", "backgroundColor", { hasAlpha = true }), Field("color", "borderColor", { hasAlpha = true })),
         Section("fill"),
         Row(Field("texture", "texture")),
@@ -939,6 +1034,7 @@ function Feature:GetOptions()
     options[#options + 1] = Row(Field("checkbox", "hideMax"), Field("checkbox", "hideNative"))
     options[#options + 1] = { type = "button", label = L["setting.reset"], onClick = function()
         local config = Config()
+        config.cornerMode = nil
         for key, value in pairs(defaults) do
             if type(value) == "table" then
                 config[key] = {}

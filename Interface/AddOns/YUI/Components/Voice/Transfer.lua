@@ -36,7 +36,8 @@ local function Scope(raw)
 end
 local function Normalize(payload)
     if type(payload)~='table' then return nil,'invalid-sound-payload' end
-    for key in pairs(payload) do if key~='rules' and key~='scope' and key~='voicePackSources' then return nil,'invalid-sound-payload' end end
+    for key in pairs(payload) do if key~='rules' and key~='scope' and key~='voicePackSources'
+        and key~='raid' then return nil,'invalid-sound-payload' end end
     local sources
     if payload.voicePackSources~=nil then
         sources=S.CopyVoicePackSources and S:CopyVoicePackSources(payload.voicePackSources)
@@ -44,15 +45,44 @@ local function Normalize(payload)
     end
     local scope,code=Scope(payload.scope); if not scope then return nil,code end
     local rules; rules,code=Model:NormalizeLibrary(payload.rules); if not rules then return nil,code end
+    local raid
+    if payload.raid~=nil then
+        if scope.kind~='profile' then return nil,'sound-outside-scope' end
+        raid,code=Model:NormalizeRaidOverrides(payload.raid,#rules,S.RaidRules and S.RaidRules.provider,'import')
+        if not raid then return nil,code end
+        -- 仅含过时规则的旧方案不应被当作主动清空全部团本声音。
+        if next(payload.raid) and not next(raid) then raid=nil end
+    end
     if scope.kind=='specs' then
         local clipped; clipped,code=Model:Export(rules,scope.specs,scope.includeGeneral)
         if not clipped or not Equal(clipped,rules) then return nil,code or 'sound-outside-scope' end
     end
-    return {rules=rules,scope=scope,voicePackSources=sources}
+    return {rules=rules,scope=scope,voicePackSources=sources,raid=raid}
 end
 local function Capture(rules,scope)
     local sources=S.CaptureVoicePackSources and S:CaptureVoicePackSources(rules)
     return {rules=rules,scope=scope,voicePackSources=sources and next(sources) and sources or nil}
+end
+-- Counts describe overrides, including those cleared back to catalog defaults.
+-- Older full exports and specialization exports carry no raid domain.
+local function RaidCounts(previous, incoming, mode)
+    -- The rollback snapshot retains dormant rows. Only show effective overrides.
+    if previous then previous=Model:NormalizeRaidOverrides(previous,nil,nil,true) end
+    if not (previous and next(previous) or incoming and next(incoming)) then return end
+    local counts={added=0,updated=0,unchanged=0,preserved=0,reset={}}
+    for uid,row in pairs(incoming or {}) do
+        local old=previous and previous[uid]
+        local key=not old and 'added' or Equal(old,row) and 'unchanged' or 'updated'
+        counts[key]=counts[key]+1
+    end
+    for uid in pairs(previous or {}) do
+        if not incoming or not incoming[uid] then
+            if incoming and mode=='replace' then counts.reset[#counts.reset+1]=uid
+            else counts.preserved=counts.preserved+1 end
+        end
+    end
+    table.sort(counts.reset)
+    return counts
 end
 S.SoundTransfer={Normalize=Normalize}
 Transfer:RegisterModule({id='core.sound',kind='core',schemaVersion=2,labelKey='sound.center.title',
@@ -75,7 +105,13 @@ Transfer:RegisterModule({id='core.sound',kind='core',schemaVersion=2,labelKey='s
             if not rules then return nil,code end
             return Capture(rules,scope)
         end
-        return Capture(rules,{kind='profile'})
+        local payload=Capture(rules,{kind='profile'})
+        if Store.ReadRaid then
+            local raid,why=Store:ReadRaid()
+            if not raid then return nil,why end
+            if S.RaidRules or next(raid) then payload.raid=raid end
+        end
+        return payload
     end,
     normalize=Normalize,
     migrate=function(payload,fromVersion,toVersion)
@@ -88,11 +124,17 @@ Transfer:RegisterModule({id='core.sound',kind='core',schemaVersion=2,labelKey='s
         if context and context.previewNewProfile then
             local rules, counts=Model:PrepareImport({},payload.rules,mode)
             if not rules then return nil,counts end
-            return {profileName=context.previewNewProfile,counts=counts,mode=mode,scope=Copy(payload.scope)}
+            if payload.raid~=nil then
+                local raid,code=Model:NormalizeRaidOverrides(payload.raid,#rules)
+                if not raid then return nil,code end
+            end
+            return {profileName=context.previewNewProfile,counts=counts,raidCounts=RaidCounts(nil,payload.raid,mode),
+                mode=mode,scope=Copy(payload.scope)}
         end
-        local plan,code=Store:PrepareImport(payload.rules,mode); if not plan then return nil,code end
+        local plan,code=Store:PrepareImport(payload.rules,mode,nil,payload.raid); if not plan then return nil,code end
         return {database=plan.context.database,profileName=plan.context.name,plan=plan,
-            counts=Copy(plan.counts),mode=mode,scope=Copy(payload.scope),
+            counts=Copy(plan.counts),raidCounts=RaidCounts(plan.before and plan.before.raid,payload.raid,mode),
+            mode=mode,scope=Copy(payload.scope),
             sources=Copy(payload.voicePackSources),previousSources=Copy(S.voicePackSources or {}),identityRevision=S.voicePackIdentityRevision}
     end,
     validateSnapshot=function(snapshot)

@@ -6,6 +6,90 @@ local M = {}
 YUI.Sound.RuleModel = M
 M.SCHEMA_VERSION = 2
 M.MAX_RULES = 512
+
+-- Sparse, profile-wide overrides. A raid identity must never enter the spell,
+-- talent or specialization paths. Only choices backed by the service are saved.
+local raidClips = { native=true, tone=true, bell=true, alarm=true, tts=true }
+-- Keep the same whitelist for dormant profile rows. Only the Forever service
+-- resolves these IDs to recordings, in this order.
+M.RAID_COMMON_CLIPS = {
+    'VC-0ec430f5', 'VC-e5c5028b', 'VC-22f7fd38', 'VC-b9d78dc8', 'VC-ceee2b0c', -- movement
+    'VC-fcf275ef', 'VC-95ae29fc', -- interrupt, adds
+    'VC-021c2534', 'VC-769bb619', 'VC-34231d5b', 'VC-9d592d2b', -- poison, disease, curse, magic
+}
+for _, id in ipairs(M.RAID_COMMON_CLIPS) do raidClips[id] = true end
+
+local audiences = { ALL=true, T=true, H=true, D=true, TH=true, TD=true, HD=true }
+-- Saved raid rows can be read before the Forever catalog is loaded.
+local increaseSources = {
+    ['2981.3343.swap']='otherTank', ['2981.3344.swap']='otherTank',
+    ['2981.3348.swap']='otherTank', ['2981.3349.swap']='otherTank',
+    ['2981.3344.breath']='aura', ['2981.3344.scar']='aura',
+}
+function M:CanChooseRaidTrigger(uid, item)
+    local source = increaseSources[uid]
+    return source ~= nil and (not item or item.source == source and not item.visualOnly)
+end
+
+function M:DefaultRaidTrigger(uid, item)
+    if not self:CanChooseRaidTrigger(uid, item) then return nil end
+    return uid == '2981.3344.breath' and 'auraAddedOrIncreased' or 'auraAdded'
+end
+
+function M:NormalizeRaidOverrides(raw, used, catalog, mode)
+    if type(raw)~='table' then return nil,'invalid-raid-rules' end
+    local stored = mode == true
+    catalog = catalog or (YUI.Sound.RaidRules and YUI.Sound.RaidRules.provider)
+    local out, count = {}, used or 0
+    for uid, row in pairs(raw) do
+        if type(uid)~='string' or #uid>96 or not uid:match('^[1-9]%d*%.[1-9]%d*%.[%a][%w_%-]*$') then
+            return nil,'invalid-raid-rule'
+        end
+        local item=catalog and catalog:Get(uid)
+        local silent = item and item.visualOnly == true
+        if silent and mode ~= 'import' then
+            -- 已保存的旧值不生效，直接提交的新增覆盖仍须拒绝。
+            if not stored then return nil,'invalid-raid-rule' end
+        else
+            if type(row)~='table' or not next(row) then return nil,'invalid-raid-rule' end
+            count=count+1
+            if count>self.MAX_RULES then return nil,'rule-budget-exceeded' end
+            local override, invalidTrigger = {}, false
+            for key, value in pairs(row) do
+                local nativeTTS = key=='clip' and value=='tts' and item
+                    and (item.source=='aura' or item.source=='otherTank')
+                local invalidGap = uid=='2981.3344.mycosis' and key=='throttle' and value~=0
+                local invalidRoles = key=='roles' and item and (item.source=='otherTank' or item.tankOnly) and value~='T'
+                if key=='trigger' then
+                    -- 已转纯视觉的留痕仍可校验旧导入值，随后整行丢弃。
+                    local default = self:DefaultRaidTrigger(uid, not silent and item or nil)
+                    if default and (value==default or value=='auraAdded' or value=='auraApplicationsIncreased') then
+                        override.trigger=value
+                    elseif stored then
+                        invalidTrigger=true
+                    else return nil,'invalid-raid-rule' end
+                elseif nativeTTS or invalidGap or invalidRoles or key=='lead' and item and item.source~='timer' then
+                    -- Old profiles and dormant cross-client rows can predate the
+                    -- catalog constraint. Drop only that field on read.
+                    if not stored then return nil,'invalid-raid-rule' end
+                elseif key=='enabled' and type(value)=='boolean'
+                    or key=='roles' and audiences[value]
+                    or key=='clip' and type(value)=='string' and raidClips[value]
+                    or key=='throttle' and type(value)=='number' and value>=0 and value<=5 then
+                    override[key]=value
+                elseif key=='lead' and type(value)=='number' and value>=0 and value<=60 and value%1==0 then
+                    override.lead=value
+                else return nil,'invalid-raid-rule' end
+            end
+            -- Never turn an unknown stored trigger into an audible Added rule.
+            if invalidTrigger then override.enabled=false end
+            -- 导入时仍校验字段和规则数量，只丢弃目录已改为纯视觉的声音覆盖。
+            if not silent and next(override) then out[uid]=override end
+        end
+    end
+    return out
+end
+
 M.COLD_POWER_AURA_ID = 1326891
 M.COLD_POWER_SPEC_IDS = {11582,11594,11601}
 

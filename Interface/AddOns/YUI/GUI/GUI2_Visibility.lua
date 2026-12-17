@@ -87,9 +87,9 @@ local function Anchor(panel, button)
     end
 end
 
-local function Dropdown(parent, width)
+local function Dropdown(parent, width, opts)
     local button = GUI2:CreateButtonFrame(parent, { width = width, height = 30, template = "BackdropTemplate" })
-    GUI2:SkinDropdownButton(button)
+    GUI2:SkinDropdownButton(button, opts)
     return button
 end
 
@@ -99,6 +99,7 @@ local function Option(parent, opts)
     -- Keep the hover fill behind the label and radio indicator.
     local hover = GUI2:CreateTexture(button, "color.control.hover", "BACKGROUND")
     hover:SetAllPoints(button)
+    if GUI2.InitTextureCorners then GUI2:InitTextureCorners(button, hover, opts, "control") end
     hover:Hide()
     local function SetHovered(self, hovered)
         if (self.gui2Hovered == true) == hovered then return end
@@ -330,7 +331,7 @@ function GUI2.Form:CreateVisibilityRuleEditor(parent, opts)
         else o.detail:Hide(); o.detailAnchor = nil; o:Refresh(); Anchor(o.main, button); o.main:EnableKeyboard(true); o.main:Show() end
     end
     if compact then
-        frame.button = Dropdown(frame, width)
+        frame.button = Dropdown(frame, width, opts)
         frame.button:SetAllPoints(frame)
         frame.button:SetScript("OnMouseUp", function()
             if frame:IsPanelOpen() then frame:ClosePanel() else Open(frame.button) end
@@ -342,7 +343,7 @@ function GUI2.Form:CreateVisibilityRuleEditor(parent, opts)
             local label = GUI2:CreateText(frame, T("branch." .. key), "font.size.md", "color.text.primary", "LEFT")
             label:SetPoint("TOPLEFT", 0, -8 - (index - 1) * 38)
             local labelWidth = opts.labelWidth or 84
-            local button = Dropdown(frame, math.min(opts.controlWidth or 280, width - labelWidth))
+            local button = Dropdown(frame, math.min(opts.controlWidth or 280, width - labelWidth), opts)
             button:SetPoint("TOPLEFT", labelWidth, -(index - 1) * 38)
             button:SetScript("OnMouseUp", function() Open(button, key) end)
             button:HookScript("OnEnter", function() Tooltip(button, frame.rule, key) end)

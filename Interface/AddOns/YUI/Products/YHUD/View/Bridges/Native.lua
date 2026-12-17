@@ -1976,6 +1976,15 @@ local function EnsureNativeStatusChrome(bar, styleState)
     if not (gui and gui.CreateTexture and bar) then return nil end
     local chrome = styleState.nativeStatusChrome
     if chrome then return chrome.target end
+    local pool = NativeBridge.releasedBarChrome
+    chrome = pool and pool[bar]
+    if chrome then
+        pool[bar] = nil
+        styleState.nativeStatusChrome = chrome
+        chrome.track:Show()
+        SetFrameLevelIfChanged(chrome.overlay, GetSafeFrameLevel(bar) + 2)
+        return chrome.target
+    end
     chrome = {}
     AddStat("statusChromeCreates")
     chrome.track = gui:CreateTexture(bar, {
@@ -3502,6 +3511,11 @@ local function RestoreNativeChrome(styleState)
         local gui = YUI.GUI2
         if gui and gui.ReleaseProjectedStatusBarFill
             and statusChrome.projection then
+            if gui.SetExternalBarCorners and statusChrome.projection.gui2CornerExternal then
+                gui:SetExternalBarCorners(statusChrome.projection, false)
+            elseif statusChrome.projection.gui2BarCorners then
+                gui:SetProjectedBarCorners(statusChrome.projection, nil)
+            end
             if YHUD.View and YHUD.View.ClearBarProgress then
                 YHUD.View:ClearBarProgress(statusChrome.projection, true)
             end
@@ -3511,6 +3525,14 @@ local function RestoreNativeChrome(styleState)
             gui:ReleaseProjectedStatusBarFill(
                 statusChrome.projection
             )
+            -- The masks belong to this bar's projection. Keep the detached
+            -- artwork across viewer restores, never the frame's binding state.
+            if statusChrome.projection.gui2BarCorners then
+                NativeBridge.releasedBarChrome = NativeBridge.releasedBarChrome
+                    or setmetatable({}, { __mode = "k" })
+                NativeBridge.releasedBarChrome[statusChrome.shadowOwner] = statusChrome
+                statusChrome.needsProjectionBind = true
+            end
         end
         if statusChrome.overlay then statusChrome.overlay:Hide() end
         if statusChrome.track then statusChrome.track:Hide() end
@@ -3680,11 +3702,18 @@ local function ApplySkillAuraDisplay(frame, reason)
                 or styleState.skillSpellTimerBinding ~= binding then
                 SetSkillSpellTimer(styleState)
             elseif styleState.skillSpellTimerEnded and display.durationMode == "none" and publicActive ~= nil then
-                -- A new public active edge invalidates the old completion even before its clock is available.
-                if publicActive and styleState.skillSpellTimerPublicActive ~= true then
-                    SetSkillSpellTimer(styleState)
-                else
-                    styleState.skillSpellTimerPublicActive = publicActive
+                -- Without a filtered clock, an unclassified active flag can be
+                -- just the next GCD. Keep the completion and the previous edge
+                -- until a real clock or an explicit non-GCD start replaces it.
+                if not publicActive then
+                    styleState.skillSpellTimerPublicActive = false
+                elseif styleState.skillSpellTimerPublicActive ~= true then
+                    local realStart = display.cooldownGCDResolved == true and display.isOnGCD == false
+                    if not realStart and SafeBoolean(cachedGCD) == false then
+                        local ok, actual = SafeField(frame, "isOnActualCooldown")
+                        realStart = ok and SafeBoolean(actual) == true
+                    end
+                    if realStart then SetSkillSpellTimer(styleState) end
                 end
             end
         end
@@ -5230,6 +5259,7 @@ local function ApplyBarVisualStyle(frame, runtime, binding, styleState)
         binding,
         styleState
     )
+    local chromeWrites
     NativeBridge:_InstallNativeBarDurationFormatter(frame, styleState, statusSnapshot and statusSnapshot.timeText)
     local iconChanged = NativeBridge:_ApplyNativeBarIconVisibility(
         frame,
@@ -5258,7 +5288,7 @@ local function ApplyBarVisualStyle(frame, runtime, binding, styleState)
                 projection = {}
                 chrome.projection = projection
             end
-            if not projection.nativeVisibleStatusBar then
+            if not projection.nativeVisibleStatusBar or chrome.needsProjectionBind then
                 gui:EnsureProjectedStatusBarFill(
                     projection,
                     bar,
@@ -5274,6 +5304,7 @@ local function ApplyBarVisualStyle(frame, runtime, binding, styleState)
                         fillDirection = runtime.fillDirection or "forward",
                     }
                 )
+                chrome.needsProjectionBind = nil
             else
                 gui:SetProjectedStatusBarDirection(
                     projection,
@@ -5312,7 +5343,7 @@ local function ApplyBarVisualStyle(frame, runtime, binding, styleState)
             styleState.statusTarget.fillDirection =
                 runtime.fillDirection or "forward"
         end
-        gui:ApplyStatusBarChrome(
+        chromeWrites = gui:ApplyStatusBarChrome(
             styleState.statusTarget,
             statusSnapshot,
             styleState.statusState
@@ -5395,6 +5426,26 @@ local function ApplyBarVisualStyle(frame, runtime, binding, styleState)
                 showIcon and (runtime.barWidth or 220) or (runtime.itemWidth or 244))
         end
         local chrome = styleState.nativeStatusChrome
+        local appearance = monitor and monitor.appearanceOverride
+        local corners = appearance and appearance.barCorners or runtime.barCorners
+        if gui.SetExternalBarCorners then
+            if not (entry and monitor and YHUD:CanUseBarCorners(entry, monitor)) then corners = false end
+            projection.gui2ProjectedTrackTexture = chrome.track
+            projection.nativeBorderEdges = chrome.edges
+            chrome.cornerRoot = chrome.cornerRoot or gui:GetCornerRoot()
+                or YUI.Assets:Product("yhud", "gui\\bar-corners\\")
+            gui:SetExternalBarCorners(projection, corners, statusSnapshot, chrome.cornerRoot, chromeWrites ~= 0)
+        elseif (type(corners) == "table" or projection.gui2BarCorners) and gui.SetProjectedBarCorners then
+            if type(corners) ~= "table" then corners = nil end
+            local enabled = corners and YHUD:CanUseBarCorners(entry, monitor)
+            if enabled then
+                projection.gui2ProjectedTrackTexture = chrome.track
+                projection.nativeBorderEdges = chrome.edges
+                chrome.cornerRoot = chrome.cornerRoot or YUI.Assets:Product("yhud", "gui\\bar-corners\\")
+            end
+            gui:SetProjectedBarCorners(projection, enabled and corners, statusSnapshot,
+                chrome.cornerRoot, chromeWrites ~= 0)
+        end
         if gui.RaiseAuraBarThresholdOverlay then
             gui:RaiseAuraBarThresholdOverlay(projection, chrome.overlay, 1)
             gui:RaiseAuraBarThresholdOverlay(projection, chrome.textOverlay, 2)

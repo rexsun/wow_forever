@@ -4,7 +4,7 @@
 ## Notes: WoW: Forever helper - talent planner, leveling plan, loot table and wishlist, Tier 1 sets, macros, news, change tooltips, beta data
 ## Notes-zhCN: 《无限》助手：天赋模拟 · 升级规划 · 掉落表与心愿单 · T1 套装 · 宏库 · 资讯 · 改动提示 · 公测数据
 ## Author: GearInsight
-## Version: 1.14.15
+## Version: 1.14.18
 ## SavedVariables: GearInsightForeverDB
 ## IconTexture: Interface\Icons\inv_misc_map_01
 ## AddonCompartmentFunc: GearInsightForever_OnAddonCompartmentClick
@@ -39,6 +39,7 @@ LevelShare.lua
 LevelMute.lua
 GuildChatLevel.lua
 # 11-19 公会内插件版本互报（GIVER1，HOLD）：登录报一次 + 应答 GuildInsight 的「检查」；展示在 GuildInsight 的「插件安装」页
+GuildVer.lua
 PvPShout.lua
 Card.lua
 Pack.lua
@@ -61,8 +62,11 @@ ReagentSrcData.lua
 ReagentSrc.lua
 ProfSeen.lua
 Obs.lua
+ObsProf.lua
+ObsVendor.lua
 ObsPet.lua
 PetSnap.lua
+ObsDungeon.lua
 TrainerData.lua
 Trainers.lua
 TrainNowData.lua
@@ -76,11 +80,13 @@ Settings.lua
 AutoBuffSet.lua
 PageData.lua
 Perf.lua
+PerfGuard.lua
 Board.lua
 InviteMenu.lua
 # 11-15 右键法师「找他要水」（HOLD）：排在 InviteMenu.lua 后面（用它的 IM.Target 拼全名、ns.MenuTitle）
 MageAskMenu.lua
 # 11-18 右键能给 BUFF 的人「找他要BUFF（耐力）」（HOLD）：排在 MageAskMenu.lua 后面（用它的 TargetClass / TargetLevel、InviteMenu 的 IM.Target、ns.MenuTitle）
+BuffAskMenu.lua
 BisCorner.lua
 GearPlanStub.lua
 ItemLevel.lua
@@ -115,6 +121,7 @@ DungeonNav.lua
 DungeonNavData.lua
 DungeonNavMap.lua
 # 11-21 GI-329 外服登录自动加入 Chinese 频道（HOLD）：排在 Settings.lua / Layer.lua 后面（登记设置项、认插件自己的频道）
+ChineseChan.lua
 # 11-24 发现稀有 → 弹框问要不要喊公会（HOLD，和 _Gate 的 RareCall.lua 一起解除）：认稀有 + 防打扰 + 设置项；排在 Settings.lua 后面（用 ns.RegisterSettings）
 RareCallStub.lua
 # 11-24 插件过期提醒（1.5.1 解除 HOLD）：排在 Layer.lua / Settings.lua 后面（往位面心跳加 v 字段、登记设置项）
@@ -128,6 +135,13 @@ LfgRaidSet.lua
 # 12-09 「团本」页签（HOLD，和 _Raid 子插件一起解除）：左栏占位页 + 设置总开关 + 进团本查高级战斗日志；排在 BagStub.lua（借它的事件框）/ Settings.lua 后面
 RaidStub.lua
 # 12-16 金团物价鼠标提示（HOLD）：读数据包 GIF_PACK.gp 加一行「金团均价」+ 设置 → 通用「团本」组一项；排在 RaidStub.lua 后面（往它的设置组里加）
+GoldPrice.lua
+# 12-16 深穴 · 悲伤之井「腐化之泪」出现倒计时的内核桩（和 _Raid 的 WosTears.lua 一起）：设置 → 通用「团本」组 3 项 + 进团本加载 _Raid；排在 RaidStub.lua 后面（往它的设置组里加）
+WosTearsStub.lua
+# 12-16 GI-478 BiS 页属性对比的设置项（和 _Bis 的 BisStat.lua 一起）：排在 Settings.lua 后面（往「bis」组里加一项）
+BisStatSet.lua
+# 12-16 驱散面板 / 吃药转盘的总开关 + 登录触发（从 _Group 的 DispelHook.lua / WheelHook.lua 挪来：_Group 点了才加载时设置里搜不到、开着也不拉起）；排在最后（Settings.lua 之后）
+GroupHookStub.lua
 # 合并打包：以下来自 GearInsight_Forever_Plan，这个包里和主插件一起登录加载
 BisData.lua
 SpecGearData.lua
@@ -135,6 +149,10 @@ SpecGear.lua
 ItemMissingData.lua
 DungeonQuestData.lua
 DungeonQuests.lua
+DungeonGuideData.lua
+DungeonGuide.lua
+ZoneQuestXpData.lua
+ZoneQuestXp.lua
 PagePlan.lua
 PageLoot.lua
 PageTier.lua
@@ -173,6 +191,7 @@ PallyBless.lua
 AuraRemind.lua
 AuraRemindProt.lua
 AutoBuff.lua
+Soulstone.lua
 PetData.lua
 PagePet.lua
 PetTameData.lua
@@ -184,6 +203,7 @@ Keys.lua
 KeysCdm.lua
 KeysRotData.lua
 KeysRotPaladin.lua
+KeysRotHunter.lua
 KeysRot.lua
 KeysCast.lua
 KeysHud.lua
@@ -197,6 +217,7 @@ ClassGuideLinks.lua
 PageClassGuide.lua
 ClassInit.lua
 # 合并打包：以下来自 GearInsight_Forever_Info，这个包里和主插件一起登录加载
+BindQR.lua
 NewsData.lua
 PageNews.lua
 PageAdvanced.lua
@@ -204,4 +225,8 @@ Supporters.lua
 Offsite.lua
 Report.lua
 PageBoard.lua
+DnavPortraitData.lua
+DnavRouteData.lua
+DnavZoom.lua
+DnavLoot.lua
 InfoInit.lua

@@ -1314,8 +1314,58 @@ local function BuildListEditor(parent, key, labelKey, labelFallback, placeholder
     }
 end
 
+local SMART_ADS_KEY = "settings.rules.smart_ads_enabled"
+local BUFF_REQUESTS_KEY = "settings.rules.buff_requests_enabled"
+local MERGE_REPEATS_KEY = "settings.rules.merge_repeats_enabled"
+
+if YUI.IsForever then
+    function YChat:OpenAdSettings()
+        local module = S.modulesById[self.SETTINGS_ENTRY]
+        if not module then return false end
+        -- 首次打开直接渲染规则页。设置窗口复用其他标签的内容时才需要刷新。
+        local previous = activePage
+        local refresh = module.frame and previous ~= "rules"
+        activePage = "rules"
+        local opened = S:OpenProduct(self.PRODUCT_ID, self.SETTINGS_ENTRY)
+        if opened ~= module or S:GetSelectedModule() ~= module or module.renderError
+            or (refresh and not S:RefreshSelectedModule()) then
+            activePage = previous
+            return false
+        end
+        return true
+    end
+end
+
 local function BuildRulesOptions(parent, options)
     AddSection(options, "settings.rules.filter", "Message filtering")
+    if YUI.IsForever == true then
+        options[#options + 1] = {
+            type = "checkbox",
+            labelPosition = "left",
+            ychatColumns = 1,
+            searchKey = SMART_ADS_KEY,
+            label = T(SMART_ADS_KEY, "Smart ad filter"),
+            tooltip = T("settings.rules.smart_ads_help", "In capital cities, hide ads for enchanting, mage water, cloth-for-bag trades, and bulk lockbox purchases in General, Trade, LocalDefense, World, Say, and Yell. Right-click the funnel to show ads for 10 minutes."),
+            get = function() return YChat:GetMessageFilter().smartAds end,
+            set = function(value) YChat:SetSmartAdsEnabled(value == true) end,
+        }
+        options[#options + 1] = {
+            type = "checkbox", labelPosition = "left", ychatColumns = 1,
+            searchKey = BUFF_REQUESTS_KEY,
+            label = T(BUFF_REQUESTS_KEY, "Hide buff requests"),
+            tooltip = T("settings.rules.buff_requests_help", "Hide direct requests for buffs in public chat in capital cities. These messages do not appear in recent ads."),
+            get = function() return YChat:GetMessageFilter().filterBuffRequests end,
+            set = function(value) YChat:SetBuffRequestFilterEnabled(value == true) end,
+        }
+        options[#options + 1] = {
+            type = "checkbox", labelPosition = "left", ychatColumns = 1,
+            searchKey = MERGE_REPEATS_KEY,
+            label = T(MERGE_REPEATS_KEY, "Condense chat spam"),
+            tooltip = T("settings.rules.merge_repeats_help", "In public city chat, shorten repeated endings and phrases. Keep the first clickable link when the same quest link or identical item request appears at least 3 times in a row. Each window shows the same player's repeated message once per 30 seconds across channels. Short replies are kept."),
+            get = function() return YChat:GetMessageFilter().mergeRepeats end,
+            set = function(value) YChat:SetMergeRepeatsEnabled(value == true) end,
+        }
+    end
     options[#options + 1] = {
         type = "checkbox",
         labelPosition = "left",
@@ -1335,12 +1385,23 @@ local function BuildRulesOptions(parent, options)
             remove = function(value) return YChat:RemoveMessageFilterPrefix(value) end,
         }
     )
-    AddSection(options, "settings.section.auto_invite", "Auto invite")
+    AddSection(options, "settings.section.auto_invite", "Group invites")
     options[#options + 1] = {
         type = "checkbox",
         labelPosition = "left",
+        ychatColumns = 1,
+        searchKey = "settings.rules.alt_click_invite_enabled",
+        label = T("settings.rules.alt_click_invite_enabled", "Alt + left-click to invite"),
+        tooltip = T("settings.rules.alt_click_invite_help", "Alt + left-click a character or Battle.net friend in chat to invite them. If several characters are eligible, choose one."),
+        get = function() return YChat:GetDB().altClickInvite ~= false end,
+        set = function(value) YChat:SetAltClickInviteEnabled(value == true) end,
+    }
+    options[#options + 1] = {
+        type = "checkbox",
+        labelPosition = "left",
+        ychatColumns = 1,
         searchKey = "settings.rules.auto_invite_enabled",
-        label = T("settings.rules.auto_invite_enabled", "Enable auto invite"),
+        label = T("settings.rules.auto_invite_enabled", "Whisper keyword invite"),
         get = function()
             return AutoInvite().enabled == true
         end,
@@ -1349,7 +1410,6 @@ local function BuildRulesOptions(parent, options)
             Rerender(parent)
         end,
     }
-    options[#options].ychatColumns = 1
     if AutoInvite().enabled ~= true then return end
     options[#options + 1] = {
         type = "dropdown",
@@ -1694,6 +1754,11 @@ S:RegisterModule("YChat", 2056011, Render, {
 
 if S.Search then
     S.Search:RegisterCatalog(YChat.SETTINGS_ENTRY, "YChat", "appearance", "settings.typography.text_style")
+    if YUI.IsForever then
+        S.Search:RegisterCatalog(YChat.SETTINGS_ENTRY, "YChat", "rules", SMART_ADS_KEY)
+        S.Search:RegisterCatalog(YChat.SETTINGS_ENTRY, "YChat", "rules", BUFF_REQUESTS_KEY)
+        S.Search:RegisterCatalog(YChat.SETTINGS_ENTRY, "YChat", "rules", MERGE_REPEATS_KEY)
+    end
     S.Search:RegisterRoute(YChat.SETTINGS_ENTRY, function(page)
         if page == "appearance" or page == "layout" or page == "channelInput" or page == "rules" or page == "records" then
             activePage = page

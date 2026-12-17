@@ -141,11 +141,17 @@ local function Read(context)
     if type(raw)~="table" or (raw.schemaVersion~=1 and raw.schemaVersion~=Model.SCHEMA_VERSION)
         or type(raw.revision)~="number" or raw.revision<0 or raw.revision%1~=0 then return nil,"invalid-rule-storage" end
     for key in pairs(raw) do
-        if key~='schemaVersion' and key~='revision' and key~='rules' and key~='familyMigrationVersion' then return nil,'invalid-rule-storage' end
+        if key~='schemaVersion' and key~='revision' and key~='rules' and key~='familyMigrationVersion'
+            and key~='raid' then return nil,'invalid-rule-storage' end
     end
     if raw.familyMigrationVersion~=nil and raw.familyMigrationVersion~=FAMILY_VERSION then return nil,'invalid-rule-storage' end
     local rules,code=Model:NormalizeLibrary(raw.rules)
     if not rules then return nil,code end
+    local raid
+    if raw.raid~=nil then
+        raid,code=Model:NormalizeRaidOverrides(raw.raid,#rules,nil,true)
+        if not raid then return nil,code end
+    end
     if YUI.IsRetail and S.EditorModel and S.EditorModel.SpellFamilyScopes then
         local cached=familyNotices[raw]
         if not cached or cached.revision~=raw.revision or cached.rules~=raw.rules then
@@ -157,14 +163,14 @@ local function Read(context)
                     stored={}
                     for index,rule in ipairs(raw.rules) do if not removed[index] then stored[#stored+1]=rule end end
                 end
-                raw={schemaVersion=raw.schemaVersion,revision=raw.revision+1,rules=stored,familyMigrationVersion=FAMILY_VERSION}
+                raw={schemaVersion=raw.schemaVersion,revision=raw.revision+1,rules=stored,raid=raw.raid,familyMigrationVersion=FAMILY_VERSION}
                 context.profile[KEY]=raw
                 rules=nextRules
             end
             familyNotices[raw]={revision=raw.revision,rules=raw.rules,notices=notices}
         end
     end
-    return rules,raw.revision
+    return rules,raw.revision,raid
 end
 
 function Store:HasFamilyNotice(rule)
@@ -176,7 +182,33 @@ end
 
 function Store:Read()
     local context,code=Context(); if not context then return nil,code end
-    return Read(context)
+    local rules,revision=Read(context)
+    return rules,revision
+end
+
+-- Row reads from a panel must not re-normalize the entire career library.
+-- Return independent values so callers cannot write through an edit guard.
+function Store:ReadRaid(uid)
+    local catalog=uid and S.RaidRules and S.RaidRules.provider
+    local item=catalog and catalog:Get(uid)
+    if item and item.visualOnly == true then return nil,'raid-source-unavailable' end
+    local context,code=Context()
+    if not context then return nil,code end
+    local raw=context.profile[KEY]
+    if raw==nil then return {},0 end
+    if type(raw)~='table' or (raw.schemaVersion~=1 and raw.schemaVersion~=Model.SCHEMA_VERSION)
+        or type(raw.rules)~='table' or type(raw.revision)~='number' or raw.revision<0 or raw.revision%1~=0
+        or raw.raid~=nil and type(raw.raid)~='table' then return nil,'invalid-rule-storage' end
+    if not raw.raid then return {},raw.revision end
+    if uid then
+        if raw.raid[uid]==nil then return {},raw.revision end
+        local rows,why=Model:NormalizeRaidOverrides({[uid]=raw.raid[uid]},nil,nil,true)
+        if not rows then return nil,why end
+        return rows[uid] or {},raw.revision
+    end
+    local rows,why=Model:NormalizeRaidOverrides(raw.raid,#raw.rules,nil,true)
+    if not rows then return nil,why end
+    return rows,raw.revision
 end
 
 -- The runtime owns this snapshot; editors continue to receive independent rules.
@@ -205,9 +237,10 @@ end
 
 function Store:BeginEdit()
     local context,code=Context(); if not context then return nil,code end
-    local rules,revision=Read(context); if not rules then return nil,revision end
-    local token={rules=Copy(rules)}
-    edits[token]={context=context,rules=rules,revision=revision}
+    local rules,revision,raid=Read(context); if not rules then return nil,revision end
+    local raw=context.profile[KEY]
+    local token={rules=Copy(rules),raid=raid}
+    edits[token]={context=context,rules=rules,raid=Copy(raw and raw.raid),revision=revision}
     return token
 end
 
@@ -217,23 +250,40 @@ function Store:CommitEdit(token,rules,runtime)
     if not guard or not context or context.database~=guard.context.database or context.profile~=guard.context.profile
         or context.name~=guard.context.name then return nil,'stale-editor' end
     local current,revision=Read(context)
-    if not current or revision~=guard.revision or not Same(current,guard.rules) then return nil,'stale-editor' end
-    local prepared; prepared,code=self:PrepareImport(rules,'replace')
+    local raw=context.profile[KEY]
+    if not current or revision~=guard.revision or not Same(current,guard.rules)
+        or not Same(raw and raw.raid,guard.raid) then return nil,'stale-editor' end
+    local prepared; prepared,code=self:PrepareImport(rules,'replace',nil,token.raid)
     if not prepared then return nil,code end
     local ok,detail,failure=self:Commit(prepared,runtime)
     if ok then edits[token]=nil end
     return ok,detail,failure
 end
 
-function Store:PrepareImport(incoming,mode,equivalent)
+function Store:PrepareImport(incoming,mode,equivalent,raid)
     local context,code=Context(); if not context then return nil,code end
-    local rules,revision=Read(context); if not rules then return nil,revision end
+    local rules,revision,previous=Read(context); if not rules then return nil,revision end
     local nextRules,counts,items=Model:PrepareImport(rules,incoming,mode,equivalent)
     if not nextRules then return nil,counts end
-    local prepared={context=context,before=Copy(context.profile[KEY]),rules=nextRules,
+    local raw=context.profile[KEY]
+    if raid~=nil then
+        raid,code=Model:NormalizeRaidOverrides(raid,#nextRules)
+        if not raid then return nil,code end
+        if mode=='incremental' and previous then
+            for uid,row in pairs(previous) do
+                if not raid[uid] then raid[uid]=Copy(row) end
+            end
+        end
+    else raid=previous end
+    if raid then
+        raid,code=Model:NormalizeRaidOverrides(raid,#nextRules)
+        if not raid then return nil,code end
+        if not next(raid) then raid=nil end
+    end
+    local prepared={context=context,before=Copy(raw),rules=nextRules,raid=raid,
         revision=revision,counts=counts,items=items,consumed=false}
     previews[prepared]={context={database=context.database,profile=context.profile,name=context.name},
-        before=Copy(prepared.before),rules=Copy(nextRules),revision=revision}
+        before=Copy(prepared.before),rules=Copy(nextRules),raid=Copy(raid),revision=revision}
     return prepared
 end
 
@@ -243,7 +293,8 @@ function Store:CheckPrepared(prepared)
     if not trusted or trusted.context.database~=prepared.context.database
         or trusted.context.profile~=prepared.context.profile or trusted.context.name~=prepared.context.name
         or trusted.revision~=prepared.revision
-        or not Same(trusted.rules,prepared.rules) or not Same(trusted.before,prepared.before) then return nil,"stale-preview" end
+        or not Same(trusted.rules,prepared.rules) or not Same(trusted.raid,prepared.raid)
+        or not Same(trusted.before,prepared.before) then return nil,"stale-preview" end
     local context,code=Context(); if not context then return nil,code end
     local source=prepared.context
     if context.database~=source.database or context.profile~=source.profile or context.name~=source.name
@@ -257,8 +308,13 @@ function Store:Commit(prepared,runtime)
     if self.busy then return nil,"busy" end
     local normalized,why=Model:NormalizeLibrary(prepared.rules)
     if not normalized then return nil,why end
+    -- A provider can become available between preview and confirmation.
+    if prepared.raid then
+        local valid,issue=Model:NormalizeRaidOverrides(prepared.raid,#normalized)
+        if not valid then return nil,issue end
+    end
     local old=prepared.context.profile[KEY]
-    local nextValue={schemaVersion=Model.SCHEMA_VERSION,revision=prepared.revision+1,rules=normalized}
+    local nextValue={schemaVersion=Model.SCHEMA_VERSION,revision=prepared.revision+1,rules=normalized,raid=Copy(prepared.raid)}
     nextValue.familyMigrationVersion=old and old.familyMigrationVersion
         or YUI.IsRetail and S.EditorModel and S.EditorModel.SpellFamilyScopes and FAMILY_VERSION or nil
     self.busy=true

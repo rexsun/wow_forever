@@ -216,6 +216,7 @@ function Layout:ShowControlPanel()
             panel:SetBackdropColor(0.04, 0.05, 0.07, 0.86)
         end
         if GUI2 and GUI2.CreateBorder then GUI2:CreateBorder(panel, "color.border.accent") end
+        if GUI2 and GUI2.InitStaticCorners then GUI2:InitStaticCorners(panel, {}, "panel") end
 
         local titlePlate = CreateFrame("Frame", nil, panel, "BackdropTemplate")
         titlePlate:SetSize(128, 34)
@@ -228,6 +229,7 @@ function Layout:ShowControlPanel()
             titlePlate:SetBackdropColor(0.04, 0.05, 0.07, 0.96)
         end
         if GUI2 and GUI2.CreateBorder then GUI2:CreateBorder(titlePlate, "color.border.default") end
+        if GUI2 and GUI2.InitStaticCorners then GUI2:InitStaticCorners(titlePlate, {}, "panel") end
         panel.titlePlate = titlePlate
 
         local title = GUI2:CreateText(titlePlate, LayoutPanelTitleText(), "font.size.md", "color.text.primary", "CENTER")
@@ -533,6 +535,7 @@ local function CreateAnchorPickerStatusFrame()
         frame:SetBackdropColor(0.04, 0.05, 0.07, 0.94)
     end
     if GUI2 and GUI2.CreateBorder then GUI2:CreateBorder(frame, SELECTED_BORDER) end
+    if GUI2 and GUI2.InitStaticCorners then GUI2:InitStaticCorners(frame, {}, "panel") end
 
     local text
     if GUI2 and GUI2.CreateText then
@@ -1218,6 +1221,7 @@ function Layout:CreateMoverPanel()
         panel:SetBackdropColor(0.06, 0.07, 0.09, 0.92)
     end
     if GUI2.CreateBorder then GUI2:CreateBorder(panel, SELECTED_BORDER) end
+    if GUI2.InitStaticCorners then GUI2:InitStaticCorners(panel, {}, "panel") end
 
     local widgets = self.moverPanelWidgets or {}
     self.moverPanelWidgets = widgets
@@ -1422,6 +1426,7 @@ function Layout:CreateAnchorPanel()
         panel:SetBackdropColor(0.05, 0.06, 0.08, 0.94)
     end
     if GUI2.CreateBorder then GUI2:CreateBorder(panel, SELECTED_BORDER) end
+    if GUI2.InitStaticCorners then GUI2:InitStaticCorners(panel, {}, "panel") end
 
     local widgets = self.moverPanelWidgets or {}
     self.moverPanelWidgets = widgets

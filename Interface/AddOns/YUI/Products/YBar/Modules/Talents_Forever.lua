@@ -320,13 +320,9 @@ function Module:UpdateBarItem(frame, parent)
     local active = Talent.GetActiveTalentGroup()
     local name, icon = L["talents.forever.unavailable"], 134400
     if active == 1 or active == 2 then name, icon = self:GetGroupDisplay(active, true) end
-    Info.Display(self, name, icon or 134400)
     local Icons = YUI.API.Icons
-    if self.frame.iconSlot and Icons and Icons.GetScopedSpecIcon then
-        local iconData = Icons.GetScopedSpecIcon(nil, icon, "ybar")
-        YBar:SetIconSlotIcon(self.frame.iconSlot, iconData, icon or 134400)
-        YBar:SetIconSlotChromeVisible(self.frame.iconSlot, self.chrome and not (iconData and iconData.custom))
-    end
+    local iconData = Icons and Icons.GetScopedSpecIcon and Icons.GetScopedSpecIcon(nil, icon, "ybar")
+    Info.Display(self, name, icon or 134400, nil, nil, iconData)
     if GameTooltip and GameTooltip.GetOwner and GameTooltip:GetOwner() == self.frame then self:OnEnter(self.frame) end
 end
 

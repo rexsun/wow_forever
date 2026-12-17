@@ -163,8 +163,12 @@ local function ApplyDeferredLayout()
     end
 end
 
+local function UsesNativeMicroButtons()
+    return YUI.IsRetail or YUI.IsForever
+end
+
 local function DeferProtectedLayout(updateVisibility)
-    if not YUI.IsForever or not SecurityAPI.InCombatLockdown() then return false end
+    if not UsesNativeMicroButtons() or not SecurityAPI.InCombatLockdown() then return false end
     if updateVisibility then Module.combatVisibilityPending = true end
     if not Module.combatLayoutHandle then
         Module.combatLayoutHandle = YUI.Event:Once("PLAYER_REGEN_ENABLED", ApplyDeferredLayout, Module)
@@ -1732,7 +1736,7 @@ local function CreateButton(parent, config)
             size = iconSize,
             icon = config.icon,
             variant = "bare",
-            shape = "rounded",
+            shape = "theme",
             padding = 0,
         })
         if btn.iconSlot then
@@ -2013,8 +2017,9 @@ local function CreateButton(parent, config)
 
     -- 初始尺寸
     local nativeClickButton = config.nativeClickButton
+    local nativeRightButton = config.nativeRightButton
     YBar:CreateActionHost(btn, {
-        secure = nativeClickButton ~= nil,
+        secure = nativeClickButton ~= nil or nativeRightButton ~= nil,
         onEnter = function(_, owner)
             local script = owner:GetScript("OnEnter")
             if script then script(owner) end
@@ -2024,36 +2029,37 @@ local function CreateButton(parent, config)
             if script then script(owner) end
         end,
     })
-    if nativeClickButton and btn.actionHost then
-        btn.actionHost:SetActions({
-            left = {
+    if btn.actionHost then
+        -- Bind each side independently. Only the native actions may open
+        -- protected panels in combat. Custom actions keep their own guards.
+        local actions = {}
+        if nativeClickButton then
+            actions.left = {
                 kind = "click",
                 clickbutton = nativeClickButton,
                 rawAttributes = { modifiers = "SHIFT" },
-            },
-            shiftLeft = { kind = "noop" },
-        })
-    elseif btn.actionHost then
-        btn.actionHost:SetActions({
-            left = {
+            }
+            actions.shiftLeft = { kind = "noop" }
+        else
+            actions.left = {
                 kind = "custom",
                 onClick = function(_, _, owner)
                     owner:ybarOnClick("LeftButton")
                 end,
-            },
-            right = {
+            }
+            actions.shiftLeft = actions.left
+        end
+        if nativeRightButton then
+            actions.right = { kind = "click", clickbutton = nativeRightButton }
+        elseif config.rightFunc or not nativeClickButton then
+            actions.right = {
                 kind = "custom",
                 onClick = function(_, _, owner)
                     owner:ybarOnClick("RightButton")
                 end,
-            },
-            shiftLeft = {
-                kind = "custom",
-                onClick = function(_, _, owner)
-                    owner:ybarOnClick("LeftButton")
-                end,
-            },
-        })
+            }
+        end
+        btn.actionHost:SetActions(actions)
     end
 
     btn:UpdateWidth(true) -- 初始化时跳过布局更新以避免递归
@@ -2074,6 +2080,7 @@ end
 
 -- 按钮定义
 local function GetButtons()
+    local useNative = UsesNativeMicroButtons()
     local buttons = {
         {
             name = "游戏菜单",
@@ -2094,6 +2101,7 @@ local function GetButtons()
             showCount = true,
             useInteractiveTooltip = "Guild",
             leftName = T("micromenu.action.guild_panel", "公会面板"),
+            nativeClickButton = useNative and _G.GuildMicroButton or nil,
             leftFunc = function() API.ToggleGuildFrame() end,
             updateFunc = function(btn, skipLayoutUpdate)
                 local _, numOnline, numOnlineAndMobile =
@@ -2128,6 +2136,7 @@ local function GetButtons()
             displayName = T("micromenu.button.group_finder", "队伍查找器"),
             icon = ICON_PATH .. "LFD.png",
             leftName = T("micromenu.action.finder", "查找器"),
+            nativeClickButton = useNative and _G.LFDMicroButton or nil,
             leftFunc = function() FrameAPI.TogglePVEFrame() end,
             rightName = function()
                 local name = YBar and YBar.GetMeetingHornLabels and YBar:GetMeetingHornLabels()
@@ -2143,7 +2152,7 @@ local function GetButtons()
             displayName = T("micromenu.button.character", "角色"),
             icon = ICON_PATH .. "Character.png",
             leftName = T("micromenu.action.character_panel", "角色面板"),
-            nativeClickButton = YUI.IsForever and _G.CharacterMicroButton or nil,
+            nativeClickButton = useNative and _G.CharacterMicroButton or nil,
             leftFunc = function()
                 local opened, reason = FrameAPI.ToggleCharacter("PaperDollFrame")
                 if opened == false and reason == "restricted_status_text" then
@@ -2157,14 +2166,18 @@ local function GetButtons()
             displayName = T("micromenu.button.spellbook_professions", "法术书和专业"),
             icon = ICON_PATH .. "PlayerSpells.png",
             leftName = T("micromenu.action.spellbook", "法术书"),
+            -- The combined spells/talents button can open a different tab.
+            nativeClickButton = useNative and _G.SpellbookMicroButton or nil,
             leftFunc = function() FrameAPI.ToggleSpellBook() end,
             rightName = T("micromenu.action.professions", "专业技能书"),
+            nativeRightButton = useNative and _G.ProfessionMicroButton or nil,
             rightFunc = function() ToggleProfessionsBook() end
         }, {
             name = "成就",
             displayName = T("micromenu.button.achievements", "成就"),
             icon = ICON_PATH .. "Achievement.png",
             leftName = T("micromenu.action.achievements", "成就"),
+            nativeClickButton = useNative and _G.AchievementMicroButton or nil,
             leftFunc = function() FrameAPI.ToggleAchievementFrame() end
         }, {
             name = "传承",
@@ -2172,6 +2185,7 @@ local function GetButtons()
             icon = ICON_PATH .. "Legacy.png",
             texCoord = {0, 1, 0, 1},
             leftName = T("micromenu.button.legacy", "传承"),
+            nativeClickButton = YUI.IsForever and _G.LegacyMicroButton or nil,
             leftFunc = function() FrameAPI.ToggleLegacySystemUI() end,
             initCondition = function() return YUI.IsForever end,
             isEnabled = function() return FrameAPI.IsLegacySystemUnlocked() end,
@@ -2186,12 +2200,14 @@ local function GetButtons()
             displayName = T("micromenu.button.quests", "任务"),
             icon = ICON_PATH .. "QuestLog.png",
             leftName = T("micromenu.action.quest_log", "任务日志"),
+            nativeClickButton = useNative and _G.QuestLogMicroButton or nil,
             leftFunc = function() FrameAPI.ToggleQuestLog() end
         }, {
             name = "藏品",
             displayName = T("micromenu.button.collections", "藏品"),
             icon = ICON_PATH .. "Collections.png",
             leftName = T("micromenu.action.warband_collections", "战团藏品"),
+            nativeClickButton = useNative and _G.CollectionsMicroButton or nil,
             leftFunc = function() FrameAPI.ToggleCollectionsJournal() end,
             rightName = T("micromenu.action.random_favorite_mount", "随机偏好坐骑"),
             rightFunc = function() C_MountJournal.SummonByID(0) end
@@ -2200,6 +2216,7 @@ local function GetButtons()
             displayName = T("micromenu.button.adventure_guide", "冒险指南"),
             icon = ICON_PATH .. "EJ.png",
             leftName = T("micromenu.action.adventure_guide", "冒险指南"),
+            nativeClickButton = YUI.IsRetail and _G.EJMicroButton or nil,
             leftFunc = function() FrameAPI.ToggleEncounterJournal() end,
             rightName = T("micromenu.action.great_vault", "宏伟宝库"),
             rightFunc = function()
@@ -2219,6 +2236,7 @@ local function GetButtons()
             displayName = T("micromenu.button.housing", "家宅"),
             icon = ICON_PATH .. "Housing.png",
             leftName = T("micromenu.action.housing", "家宅"),
+            nativeClickButton = YUI.IsRetail and _G.HousingMicroButton or nil,
             leftFunc = function()
                 if HousingFramesUtil and
                     HousingFramesUtil.ToggleHousingDashboard then

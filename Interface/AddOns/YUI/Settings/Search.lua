@@ -531,6 +531,7 @@ function Search:Create()
         row.fill = GUI:CreateTexture(row, { layer = "BACKGROUND" })
         GUI:SetTexturePaintKey(row.fill, "color.control.hover")
         row.fill:SetAllPoints(row); row.fill:Hide()
+        if GUI.InitTextureCorners then GUI:InitTextureCorners(row, row.fill, { border = false }, "control") end
         row.marker = GUI:CreateTexture(row, { width = 2, layer = "ARTWORK" })
         GUI:SetTexturePaintKey(row.marker, "color.state.warning")
         row.marker:SetPoint("TOPLEFT", 0, -5); row.marker:SetPoint("BOTTOMLEFT", 0, 5); row.marker:Hide()

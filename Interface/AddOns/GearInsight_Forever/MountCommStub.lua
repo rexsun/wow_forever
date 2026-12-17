@@ -20,7 +20,7 @@ ev:RegisterEvent("PLAYER_ENTERING_WORLD")
 local n = C_Item and C_Item.GetItemCount or GetItemCount   -- 11-25 《无限》客户端没有全局 GetItemCount（报 nil，徽章从没自动戴过）→ 新接口优先
 local q = C_Item and C_Item.IsEquippedItem or IsEquippedItem   -- 11-29 出区摘黎明饰品：人在区域外、身上戴着也加载（区域里登出 / 玩家自己戴的）
 ev:HookScript("OnEvent", function(_, e)
-    if (e == "ZONE_CHANGED_NEW_AREA" or e == "PLAYER_ENTERING_WORLD") and ns.MountTrinket == nil and ns.db and f() and UnitLevel("player") > 49
+    if (e == "ZONE_CHANGED_NEW_AREA" or e == "PLAYER_ENTERING_WORLD" or e == "PLAYER_REGEN_ENABLED") and ns.MountTrinket == nil and not (InCombatLockdown and InCombatLockdown()) and ns.db and f() and UnitLevel("player") > 49
         and n and (n(12846) or 0) + (n(13209) or 0) + (n(19812) or 0) > 0 then
         local i, m = select(8, GetInstanceInfo()), C_Map and C_Map.GetBestMapForUnit("player")
         if i == 329 or i == 289 or m == 1422 or m == 1423 or q and (q(12846) or q(13209) or q(19812)) then ns.MountTrinket = false; pcall((C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn, "GearInsight_Forever_Mount") end

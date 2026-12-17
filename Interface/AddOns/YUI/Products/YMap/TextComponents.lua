@@ -27,6 +27,9 @@ local function Capture(object)
     local state = states[object]
     if state then return state end
     state = { original={}, applied={}, methods={} }
+    if object ~= _G.TimeManagerClockTicker then
+        state.colorKey, state.colorFallback = object.gui2ColorKey, object.gui2ColorFallback
+    end
     for _, pair in ipairs({ {"GetFont","SetFont"}, {"GetTextColor","SetTextColor"},
         {"GetShadowColor","SetShadowColor"}, {"GetShadowOffset","SetShadowOffset"} }) do
         state.original[pair[2]] = { Read(object, pair[1]) }
@@ -76,7 +79,7 @@ function Text:Apply(object, config, size, color)
     if not object or not config then return false end
     local state = Capture(object)
     local original = state.original.SetFont
-    local font = object.gui2ColorKey and GUI2.GetFont and GUI2:GetFont("font.family.body") or original[1]
+    local font = state.colorKey and GUI2.GetFont and GUI2:GetFont("font.family.body") or original[1]
     if config.font and config.font ~= "inherit" then
         if config.font:find("\\", 1, true) or config.font:find("/", 1, true) then font = config.font
         elseif LSM then font = LSM:Fetch("font", config.font, true) or font end
@@ -91,15 +94,31 @@ function Text:Apply(object, config, size, color)
     if font and size then Write(object, state, "SetFont", font, size, flags or "") end
     local base = state.original.SetTextColor
     local r,g,b,a = base[1],base[2],base[3],base[4]
-    if object.gui2ColorKey and GUI2.GetColor then r,g,b,a = GUI2:GetColor(object.gui2ColorKey) end
     -- A false override leaves the base color neutral for text with inline value colors.
+    local custom
     if config.fontColor and Style and color ~= false then
         r,g,b,a = Style.ColorRGBA(config.fontColor)
+        custom = true
     elseif config.customColor and color ~= false then
         color = color or config.color
-        if color then r,g,b,a = color[1],color[2],color[3],color[4] end
+        if color then
+            r,g,b,a = color[1],color[2],color[3],color[4]
+            custom = true
+        end
     end
-    if r then Write(object, state, "SetTextColor", r,g,b,a or 1) end
+    -- Only owned labels have a token. Keep it for inheritance while a custom
+    -- color is active, without attaching any fields to the native clock.
+    if state.colorKey and not custom and not object.gui2ColorKey then
+        GUI2:SetTextColorKey(object,state.colorKey,state.colorFallback)
+        state.applied.SetTextColor = nil
+    else
+        if state.colorKey and custom and object.gui2ColorKey then
+            object.gui2ColorKey,object.gui2ColorFallback = nil,nil
+        elseif state.colorKey and not custom and GUI2.GetColor then
+            r,g,b,a = GUI2:GetColor(state.colorKey,state.colorFallback)
+        end
+        if r then Write(object, state, "SetTextColor", r,g,b,a or 1) end
+    end
     local combinedShadow = config.outline == "shadow" or config.outline == "outlineShadow"
     if type(config.fontShadow) == "boolean" then
         Write(object, state, "SetShadowColor", 0,0,0,config.fontShadow and 1 or 0)

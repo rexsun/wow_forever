@@ -1131,6 +1131,10 @@ function V:RowHover(row, hovered)
     row.lock:SetShown(hovered or row.locked==true)
 end
 
+local function RefreshIssueMark(mark)
+    mark:SetVertexColor(G:GetColor("color.text.primary"))
+end
+
 function V:NewRow()
     local row = G:CreateFrame(self.scroll.child, { width = WIDTH - 44, height = ROW })
     row.tint=painted(row,"color.addonAssistant.stripe"); row.tint:SetAllPoints()
@@ -1146,7 +1150,7 @@ function V:NewRow()
     issueSurface:SetAllPoints(row.check.box); issueSurface:Hide()
     local issueMark=G:CreateTexture(issueSurface,{layer="OVERLAY"})
     issueMark:SetTexture(G:GetSettingsIcon("check")); issueMark:SetSize(12,12); issueMark:SetPoint("CENTER")
-    issueMark.RefreshTheme=function(mark) mark:SetVertexColor(G:GetColor("color.text.primary")) end
+    issueMark.RefreshTheme=RefreshIssueMark
     issueMark:RefreshTheme(); G:RegisterThemeObject(issueMark)
     row.expand = smallIcon(row, "plus", function()
         if row.item then R.expanded[row.item.name] = not R.expanded[row.item.name]; self:FilterRows() end

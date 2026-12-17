@@ -41,6 +41,13 @@ end
 local function Tone(label,key)
     if label and label.gui2ColorKey~=key then G:SetTextColorKey(label,key) end
 end
+local function PaintMemberName(host)
+    local color=host.blessingClassColor
+    if not color then return end
+    local label=host.blessingVisual.text
+    label.gui2ColorKey,label.gui2ColorFallback=nil,nil
+    label:SetTextColor(color.r,color.g,color.b,1)
+end
 -- Standard Form visuals remain mouse-inert; the existing secure host owns all
 -- clicks, bindings and combat actions. Motion is off for protected parents.
 local function ButtonVisual(host,opts)
@@ -51,8 +58,7 @@ local function ButtonVisual(host,opts)
     host.blessingVisual=visual
     local function State(state)
         visual:SetState(state)
-        local color=host.blessingClassColor
-        if color then visual.text.gui2ColorKey=nil;visual.text:SetTextColor(color.r,color.g,color.b,1) end
+        PaintMemberName(host)
     end
     local function Rest() State(host.blessingSelected and "selected" or "normal") end
     host:HookScript("OnEnter",function() State("hover") end)
@@ -526,6 +532,12 @@ function B:Build(entry, record, config)
                     button:SetScript("OnEnter",Tooltip);button:SetScript("OnLeave",Leave)
                     local visual=ButtonVisual(button,{width=memberWidth,height=28,contentAlign="left",textLeftPadding=8,textRightPadding=8,justifyH="LEFT"})
                     button.memberText=visual.text
+                    -- Form repaints the caption in every state, including hover.
+                    local refresh=visual.RefreshTheme
+                    visual.RefreshTheme=function(frame)
+                        refresh(frame)
+                        PaintMemberName(button)
+                    end
                 end
                  if not button.blessingHeader then button.blessingHeader,button.blessingTarget=f:CreateBlessingTarget(record.holder) end
                  if entry.enabled and member.targetName then f:PrepareBlessingTarget(button.blessingHeader,member.targetName,member.unit)
@@ -541,8 +553,9 @@ function B:Build(entry, record, config)
                 button:SetParent(row.memberPanel);button:SetFrameRef("row",row.control);row.memberButtons[i]=button
                 button:SetSize(memberWidth,28);button:ClearAllPoints();button:SetPoint("TOPLEFT",((i-1)%columns)*(memberWidth+4),-math.floor((i-1)/columns)*L.memberStep)
                 ButtonCaption(button,member.name);button.memberText:SetWidth(memberWidth-16)
-                local color=Unit.GetClassColor(class);button.blessingClassColor=color
-                if color then button.blessingVisual:SetTextColor(color.r,color.g,color.b,1) end
+                button.blessingClassColor=Unit.GetClassColor(class)
+                if button.blessingClassColor then PaintMemberName(button)
+                else Tone(button.memberText,"color.text.primary") end
                 -- The native header resolves this fixed member to a current unit token.
                 button:SetAttribute("type1",entry.enabled and spell>0 and "spell" or "none")
                 button:SetAttribute("spell1",spell>0 and spell or nil);button:SetAttribute("unit1",member.unit)

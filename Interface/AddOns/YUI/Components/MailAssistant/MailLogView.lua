@@ -49,6 +49,7 @@ local function ListColor(label, tone, native)
     if native then
         local role = tone == "color.state.success" and "success" or tone == "color.state.warning" and "warning"
             or tone == "color.text.accent" and "accent" or tone == "color.text.secondary" and "secondary" or "primary"
+        label.gui2ColorKey, label.gui2ColorFallback = nil, nil
         label:SetTextColor(unpack(NATIVE_LIST[role]))
     else GUI:SetTextColorKey(label, tone or "color.text.primary") end
 end
@@ -64,6 +65,7 @@ local function ListFont(label, context)
 end
 
 local function AccentText(label, r, g, b)
+    label.gui2ColorKey, label.gui2ColorFallback = nil, nil
     label:SetTextColor(r, g, b, 1)
 end
 
@@ -75,8 +77,8 @@ end
 
 local function PartyColor(label, classFile, context)
     ListFont(label, context)
-    ListColor(label, "color.text.primary", context and context.source == "native")
-    if classFile then AccentText(label, Assistant:GetMailClassColor(classFile)) end
+    if classFile then AccentText(label, Assistant:GetMailClassColor(classFile))
+    else ListColor(label, "color.text.primary", context and context.source == "native") end
 end
 
 local function ItemColor(label, item, context)
@@ -438,8 +440,13 @@ function View:ApplyAppearance(context)
     self.search.modern:SetScript("OnEscapePressed", function() View:Hide() end)
     if self.search.native then self.search.native:SetScript("OnEscapePressed", function() View:Hide() end) end
     local r, g, b = GUI:GetColor("color.text.accent")
-    if native and _G.NORMAL_FONT_COLOR then local color = _G.NORMAL_FONT_COLOR; r, g, b = color.r, color.g, color.b end
-    self.title:SetTextColor(r, g, b)
+    if native and _G.NORMAL_FONT_COLOR then
+        local color = _G.NORMAL_FONT_COLOR
+        r, g, b = color.r, color.g, color.b
+        AccentText(self.title, r, g, b)
+    else
+        GUI:SetTextColorKey(self.title, "color.text.accent")
+    end
     self.reset:SetAccent(r, g, b)
     self.bodyBackground:SetTexCoord(0, 1, 0, 1)
     if native then

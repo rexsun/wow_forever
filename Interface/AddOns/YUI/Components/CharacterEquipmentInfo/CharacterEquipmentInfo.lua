@@ -350,6 +350,13 @@ local function SetTextColorKey(fontString, key)
     end
 end
 
+-- A reused row can alternate between theme fallback and actual item data.
+-- Only the fallback should be repainted by GUI2 when the preset changes.
+local function SetEquipmentTextColor(text, r, g, b, a)
+    text.gui2ColorKey, text.gui2ColorFallback = nil, nil
+    text:SetTextColor(r, g, b, a)
+end
+
 local function HideTooltip()
     if type(YUI.HideGameTooltip) == "function" then
         YUI.HideGameTooltip()
@@ -796,7 +803,7 @@ local function UpdateItemStatBadges(row, records, style)
             badge.record = record
             badge.solid:SetColorTexture(color[1], color[2], color[3], 1)
             if style == "text" then
-                badge.text:SetTextColor(color[1], color[2], color[3], 1)
+                SetEquipmentTextColor(badge.text, color[1], color[2], color[3], 1)
                 badge.text:Show()
             else
                 badge.outline:Show()
@@ -823,6 +830,9 @@ local function CreateStatRow(card, definition)
     row.value:SetWidth(100)
     row.value:SetWordWrap(false)
 
+    -- Both stat layouts colour the label and value from their definitions.
+    -- The comparison keeps its positive, negative or neutral theme key.
+    row.label.gui2ColorKey, row.value.gui2ColorKey = nil, nil
     row.comparison = CreateText(row, "", BODY_TEXT_SIZE, "color.text.muted", "LEFT", "number")
     row.label._equipmentHeightLimit = STAT_ROW_HEIGHT - 4
     row.value._equipmentHeightLimit = STAT_ROW_HEIGHT - 4
@@ -1045,7 +1055,7 @@ local function SetItemQualityColor(fontString, quality)
     if Item and type(Item.GetQualityColor) == "function" and quality ~= nil then
         local r, g, b = Item.GetQualityColor(quality)
         if type(r) == "number" and type(g) == "number" and type(b) == "number" then
-            fontString:SetTextColor(r, g, b, 1)
+            SetEquipmentTextColor(fontString, r, g, b, 1)
             return
         end
     end
@@ -1094,11 +1104,11 @@ end
 
 local function ApplyTrackColor(row, slot)
     local r, g, b, a = ResolveTrackColor(slot)
-    row.slotText:SetTextColor(r, g, b, a)
+    SetEquipmentTextColor(row.slotText, r, g, b, a)
     if YUI.IsForever then
         SetTextColorKey(row.levelText, "color.text.primary")
     else
-        row.levelText:SetTextColor(r, g, b, a)
+        SetEquipmentTextColor(row.levelText, r, g, b, a)
     end
     row.slotBadge.background:SetColorTexture(r, g, b, 0.16)
     for _, border in ipairs(row.slotBadge.borders) do
@@ -1611,7 +1621,8 @@ local function UpdateCard(card, unit, isInspect, comparisonTotals)
     card.classToken = identity.classToken
     card.title:SetText(identity.name)
     if identity.classColor then
-        card.title:SetTextColor(
+        SetEquipmentTextColor(
+            card.title,
             identity.classColor.r,
             identity.classColor.g,
             identity.classColor.b,
@@ -1619,7 +1630,9 @@ local function UpdateCard(card, unit, isInspect, comparisonTotals)
         )
     else
         local context = Appearance and Appearance.GetContext and Appearance:GetContext(card)
-        if not (Appearance and Appearance.ApplyAccent and Appearance:ApplyAccent(card.title, context)) then
+        if Appearance and Appearance.ApplyAccent and Appearance:ApplyAccent(card.title, context) then
+            card.title.gui2ColorKey, card.title.gui2ColorFallback = nil, nil
+        else
             SetTextColorKey(card.title, "color.text.heading")
         end
     end
@@ -2240,6 +2253,7 @@ function Feature:GetOptions()
             background:SetPoint("TOPLEFT", -34, 0)
             background:SetPoint("BOTTOMRIGHT", 0, 0)
             GUI2:SetTexturePaintKey(background, "color.interaction.soft")
+            if GUI2.InitTextureCorners then GUI2:InitTextureCorners(button, background, { border = false }, "control") end
             local accent = GUI2:CreateTexture(button, { layer = "ARTWORK" })
             accent:SetSize(2 * (GUI2.mult or 1), 24)
             accent:SetPoint("LEFT", -34, 0)

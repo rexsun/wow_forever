@@ -127,6 +127,7 @@ local function CreateThemeSurface(parent, width, height)
         surface = "color.control.bg",
         border = "color.border.default",
         radiusKey = "layout.radius.control",
+        cornerKind = "control",
     })
     surface.gui2Surface = "color.control.bg"
     surface.RefreshTheme = function(frame)

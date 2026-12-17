@@ -29,9 +29,9 @@ K.TALENT = { ["强化追踪"] = true, ["Improved Tracking"] = true }
 -- 目标类型（UnitCreatureType 给的是本地化文字：简中 / 英文 / 繁中）→ 追踪技能
 K.TYPES = {
     ["野兽"] = 1494, ["野獸"] = 1494, Beast = 1494,
-    ["人型生物"] = 19883, Humanoid = 19883,
+    ["人型生物"] = 19883, ["人形生物"] = 19883, Humanoid = 19883,
     ["亡灵"] = 19884, ["不死族"] = 19884, Undead = 19884,
-    ["元素生物"] = 19880, Elemental = 19880,
+    ["元素生物"] = 19880, ["元素"] = 19880, Elemental = 19880,
     ["恶魔"] = 19878, ["惡魔"] = 19878, Demon = 19878,
     ["巨人"] = 19882, Giant = 19882,
     ["龙类"] = 19879, ["龍類"] = 19879, Dragonkin = 19879,
@@ -53,7 +53,7 @@ local function call(f, ...)
 end
 local function yes(f, ...) return call(f, ...) and true or false end
 local function inCombat() return yes(InCombatLockdown) end
-local function spellName(id) return call(GetSpellInfo, id) or K.ZH[id] end
+local function spellName(id) return call(C_Spell and C_Spell.GetSpellName, id) or call(GetSpellInfo, id) or K.ZH[id] end
 local function spellIcon(id)
     return call(GetSpellTexture, id) or call(C_Spell and C_Spell.GetSpellTexture, id) or K.ICON
 end
@@ -82,7 +82,14 @@ function K.ReadTalent()
     local ok1, cells = pcall(ns.TraitCells)
     local ok2, trees = pcall(ns.TalentTrees, "Hunter")
     if not (ok1 and ok2 and type(cells) == "table" and type(trees) == "table") then
-        if spellOk then return false, true end   -- 5 级法术说没有、天赋格读不出：「软」的没点（之前读到过点了就沿用，1~4 级在战场里不丢）
+        if spellOk then return false, true end   -- 5 级法术说没有、天赋格读不出：「软」的没点（之前读到过点了就沿用，1~4 级在战场 / 团本里不丢）
+        return nil
+    end
+    -- 12-17 团本 / 重载首帧 C_Traits 可能返回空表（3 系都空 = 未就绪），绝不当成没点
+    local hasAny = false
+    for ti = 1, 3 do if type(cells[ti]) == "table" and next(cells[ti]) ~= nil then hasAny = true; break end end
+    if not hasAny then
+        if spellOk then return false, true end
         return nil
     end
     local found = nil
@@ -96,15 +103,22 @@ function K.ReadTalent()
             end
         end
     end
+    if found == nil and spellOk then return false, true end
     return found
 end
--- 结果记 30 秒（技能 / 天赋变了立刻重查）。读不到时沿用最后一次读到的（K.knSure：进战场前读到的带进去），从没读到过 = 当没点
+-- 结果记 30 秒（技能 / 天赋变了立刻重查）。读不到时沿用最后一次读到的（K.knSure；12-17 同步存 K.DB().kn 跨团本 /reload 不丢），从没读到过 = 当没点
 function K.Known(force)
     local t = now()
     if K.kn ~= nil and not force and K.knAt and t - K.knAt < 30 then return K.kn end
+    if K.knSure == nil and ns.db ~= nil and K.DB().kn == true then K.knSure = true end
     local got, soft = K.ReadTalent()
-    -- 软的没点只在战场 / 副本里让位给之前读到的（野外照常认，洗天赋能跟上）
-    if got == nil or (soft and K.knSure and (K.PvP() or yes(IsInInstance))) then got, K.knVia = K.knSure, "keep" else K.knSure, K.knVia = got, "read" end
+    -- 软的没点只在战场 / 副本 / 团本里让位给之前读到的（野外照常认，洗天赋能跟上）
+    if got == nil or (soft and K.knSure and (K.PvP() or K.InstPvE() or yes(IsInInstance))) then
+        got, K.knVia = K.knSure, "keep"
+    else
+        K.knSure, K.knVia = got, "read"
+        if ns.db ~= nil then K.DB().kn = got and true or false end
+    end
     got = got and true or false
     K.kn, K.knAt = got, t
     return got
@@ -122,7 +136,9 @@ function K.PvP()
     if type(p) ~= "table" then return false end
     return yes(p.IsBattleground) or yes(p.IsArena)
 end
-local function learned(id) return yes(IsPlayerSpell, id) or yes(IsSpellKnown, id) end
+local function learned(id)
+    return yes(IsPlayerSpell, id) or yes(IsSpellKnown, id) or yes(C_SpellBook and C_SpellBook.IsSpellKnown, id)
+end
 -- 在不在地下城 / 团本（GI-470：进本没开追踪也提醒）
 function K.InstPvE()
     if not IsInInstance then return false end
@@ -155,6 +171,7 @@ function K.Want()
     return nil
 end
 -- 现在追踪的 → 7 个追踪技能之一的 ID / false（没开追踪，或开的是别的，比如找矿）/ nil（读不到）
+-- 12-17 团本修复：单条追踪项保密只跳过该条、不整表放弃；若列表遇到保密且未命中，继续往下走 GetTrackingTexture → C_UnitAuras 兜底
 function K.Cur()
     local cm = C_Minimap
     local nf = (cm and cm.GetNumTrackingTypes) or GetNumTrackingTypes
@@ -162,33 +179,40 @@ function K.Cur()
     local n = nf and inf and tonumber(call(nf) or nil)
     if n and n > 0 then
         K.via = "list"
+        local sawSecret, listErr = false, false
         for i = 1, n do
             local r = { pcall(inf, i) }
-            if not r[1] then return nil end
-            local name, active, sid = r[2], r[4], r[7]
-            if type(r[2]) == "table" then
-                if ns.Secret and ns.Secret(r[2]) then return nil end
-                name, active, sid = r[2].name, r[2].active, r[2].spellID
+            if not r[1] then
+                listErr = true; break
             end
-            if ns.Secret and (ns.Secret(active) or ns.Secret(name) or ns.Secret(sid)) then return nil end
-            if active then
-                if sid and IS[sid] then return sid end
-                for _, id in ipairs(K.IDS) do
-                    if name ~= nil and name == spellName(id) then return id end
+            local name, tex, active, sid = r[2], r[3], r[4], r[7]
+            if type(r[2]) == "table" then
+                if ns.Secret and ns.Secret(r[2]) then sawSecret = true; active = nil
+                else name, tex, active, sid = r[2].name, r[2].texture, r[2].active, r[2].spellID end
+            end
+            if active ~= nil then
+                if ns.Secret and (ns.Secret(active) or ns.Secret(name) or ns.Secret(sid) or ns.Secret(tex)) then
+                    sawSecret = true
+                elseif active then
+                    if sid and IS[sid] then return sid end
+                    for _, id in ipairs(K.IDS) do
+                        if (name ~= nil and name == spellName(id)) or (tex ~= nil and tex == spellIcon(id)) then return id end
+                    end
                 end
             end
         end
-        return false
+        if not listErr and not sawSecret then return false end
     end
     if GetTrackingTexture then
         K.via = "tex"
         local ok, tex = pcall(GetTrackingTexture)
-        if not ok or (ns.Secret and ns.Secret(tex)) then return nil end
-        if tex == nil then return false end
-        for _, id in ipairs(K.IDS) do
-            if spellIcon(id) == tex then return id end
+        if ok and not (ns.Secret and ns.Secret(tex)) then
+            if tex == nil then return false end
+            for _, id in ipairs(K.IDS) do
+                if spellIcon(id) == tex then return id end
+            end
+            return false
         end
-        return false
     end
     local get = C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID
     K.via = get and "aura" or "none"
@@ -209,7 +233,14 @@ function K.State()
     -- 11-27 用户截图（奥山里追踪浮标没了）：战场 / 副本里追踪读不到时，原来只认「本次登录自己放过的追踪」，没放过就整局不提醒。
     --   现在读得到时也记一笔（K.last）：进战场前读到的追踪会带进去（追踪换图 / 死亡都不掉），之后自己再放的追踪覆盖它
     local cur = K.Cur()
-    if cur == nil then cur = K.last else K.last = cur; remember(cur) end
+    if cur == nil then
+        if K.last == nil and ns.db ~= nil and K.DB().last ~= nil then K.last = K.DB().last end
+        cur = K.last
+    else
+        K.last = cur
+        if ns.db ~= nil then K.DB().last = cur end
+        remember(cur)
+    end
     local want = K.Want()
     -- GI-470：地下城 / 团本里没选目标（或目标不在 7 类）、一个追踪都没开 → 提醒开上次用的追踪
     if not want and cur == false and K.InstPvE() then
@@ -402,7 +433,10 @@ end
 
 local ev = CreateFrame("Frame")
 K.ev = ev
-if ev.RegisterUnitEvent then pcall(ev.RegisterUnitEvent, ev, "UNIT_SPELLCAST_SUCCEEDED", "player") end
+if ev.RegisterUnitEvent then
+    pcall(ev.RegisterUnitEvent, ev, "UNIT_SPELLCAST_SUCCEEDED", "player")
+    pcall(ev.RegisterUnitEvent, ev, "UNIT_AURA", "player")
+end
 for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_TARGET_CHANGED", "MINIMAP_UPDATE_TRACKING", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
     "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "PLAYER_CONTROL_GAINED", "PLAYER_CONTROL_LOST", "SPELLS_CHANGED", "TRAIT_CONFIG_UPDATED", "ZONE_CHANGED_NEW_AREA" }) do
     pcall(ev.RegisterEvent, ev, e)
@@ -415,6 +449,7 @@ function K.OnEvent(e, unit, _, spell)
         local sid = clean(spell)
         if not (sid and IS[sid]) then return end
         K.last = sid
+        if ns.db ~= nil then K.DB().last = sid end
         remember(sid)
     end
     K.Check(e)
@@ -441,8 +476,10 @@ local function slash(rest)
     local st = K.Check("slash")
     if rest:find("diag") or rest:find("诊断") then
         local cur = K.Cur()
-        ns.Print("追踪诊断 天赋=" .. tostring(K.Known(true)) .. "(" .. tostring(K.knVia) .. ") 战场=" .. tostring(K.PvP()) .. " 目标类型=" .. tostring(call(UnitCreatureType, "target"))
-            .. " 该开=" .. tostring(K.Want()) .. "(" .. tostring(K.why) .. ") 现在=" .. tostring(cur) .. " 途径=" .. tostring(K.via) .. " 沿用=" .. tostring(K.last) .. " 状态=" .. tostring(st))
+        local wt = K.Want()
+        ns.Print("追踪诊断 天赋=" .. tostring(K.Known(true)) .. "(" .. tostring(K.knVia) .. ") 副本=" .. tostring(K.InstPvE()) .. " 战场=" .. tostring(K.PvP())
+            .. " 目标=" .. tostring(call(UnitCreatureType, "target")) .. "/打=" .. tostring(yes(UnitCanAttack, "player", "target"))
+            .. " 该开=" .. tostring(wt) .. "(" .. tostring(K.why) .. ") 现在=" .. tostring(cur) .. " 途径=" .. tostring(K.via) .. " 沿用=" .. tostring(K.last) .. " 状态=" .. tostring(st))
     end
     local pvp, say = K.PvP(), nil
     if not K.On() then say = L("已关", "off")

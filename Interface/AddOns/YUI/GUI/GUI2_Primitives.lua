@@ -448,35 +448,158 @@ function GUI2:LayoutPixelBorder(
     return pixelSize
 end
 
-local function CanRefreshObject(object, method)
-    if method then
-        return method(object) == true
-    end
-    if not object then return false end
-    method = object.CanBeAccessedInContext
-    if type(method) ~= "function" then return true end
+local CanRefreshObject
+local WidgetRefresh = { pendingBarThemes = setmetatable({}, { __mode = "k" }) }
+do
+    local IsSecret = YUI.API and YUI.API.Security and YUI.API.Security.IsSecretValue or _G.issecretvalue
+    local pendingBarThemes = WidgetRefresh.pendingBarThemes
 
-    local ok, allowed = pcall(CanRefreshObject, object, method)
-    return ok and allowed == true
+    -- Keep the comparison inside pcall as well as the method invocation.
+    local function ReadWidgetFlag(object, method)
+        local value = method(object)
+        if IsSecret and IsSecret(value) then return nil end
+        return value == true
+    end
+
+    CanRefreshObject = function(object)
+        if not object then return false end
+        local method = object.CanBeAccessedInContext
+        if type(method) == "function" then
+            local ok, allowed = pcall(ReadWidgetFlag, object, method)
+            if not ok or allowed ~= true then return false end
+        end
+        return object.gui2Released ~= true
+    end
+
+    local function ClearBarTheme(bar)
+        if not pendingBarThemes[bar] then return end
+        pendingBarThemes[bar] = nil
+        if not next(pendingBarThemes) and YUI.Event then YUI.Event:OffOwner(pendingBarThemes) end
+    end
+
+    local function RetryBarThemes()
+        for bar in pairs(pendingBarThemes) do
+            if bar.gui2Released or bar.track.gui2Released then
+                ClearBarTheme(bar)
+            elseif CanRefreshObject(bar) then
+                bar:RefreshTheme()
+            end
+        end
+    end
+
+    -- BackdropTemplate 即使不平铺也会用自身宽高和缩放计算坐标。可访问的条仍可能返回秘密尺寸。
+    local function HasPublicGeometry(track)
+        local width, height = track:GetWidth(), track:GetHeight()
+        local scale = track:GetEffectiveScale()
+        return not (IsSecret and (IsSecret(width) or IsSecret(height) or IsSecret(scale)))
+            and type(width) == "number" and type(height) == "number"
+            and type(scale) == "number"
+    end
+
+    function WidgetRefresh.CanRefreshBarBackdrop(track, bar)
+        if bar.gui2Released or track.gui2Released then return false end
+        if CanRefreshObject(track) then
+            local ok, readable = pcall(HasPublicGeometry, track)
+            if ok and readable then
+                ClearBarTheme(bar)
+                return true
+            end
+        end
+        if pendingBarThemes[bar] then return false end
+        if not next(pendingBarThemes) and YUI.Event then
+            YUI.Event:On("ADDON_RESTRICTION_STATE_CHANGED", RetryBarThemes, pendingBarThemes)
+            YUI.Event:On("PLAYER_REGEN_ENABLED", RetryBarThemes, pendingBarThemes)
+        end
+        pendingBarThemes[bar] = true
+        return false
+    end
+
+    -- Only for permanently discarded, owned trees. Hide, recycling and
+    -- temporary reparenting keep the original hooks and registrations.
+    local function CannotRetire(object, method)
+        if not method then return false end
+        local ok, restricted = pcall(ReadWidgetFlag, object, method)
+        return not ok or restricted ~= false
+    end
+
+    local function Retire(object, retired)
+        if not object or CannotRetire(object, object.IsForbidden)
+            or not CanRefreshObject(object) or object.gui2RestrictedParent == true
+            or CannotRetire(object, object.IsProtected) then return end
+        retired[object] = true
+        ClearBarTheme(object.gui2ProgressOwner or object)
+        object.gui2Released = true
+        object.gui2PixelRefreshQueued = nil
+        object.gui2ThemeRegistered = nil
+        if GUI2.ReleaseWidgetCorners and (object.gui2StaticCorners or object.gui2BarCorners or object.gui2ButtonCorners) then
+            GUI2:ReleaseWidgetCorners(object)
+        end
+        if object.GetChildren then
+            for _, child in ipairs({object:GetChildren()}) do Retire(child, retired) end
+        end
+        if object.GetRegions then
+            for _, region in ipairs({object:GetRegions()}) do Retire(region, retired) end
+        end
+    end
+
+    -- One stable pass per batch. If a refresh callback retires its own page,
+    -- let the active iterator finish on its original list without skipping peers.
+    local function Compact(objects, retired, refreshing)
+        local result, n = refreshing and {} or objects, 0
+        for i = 1, #objects do
+            local object = objects[i]
+            if object and not retired[object] then
+                n = n + 1
+                if refreshing or n ~= i then result[n] = object end
+            end
+        end
+        for i = n + 1, #result do result[i] = nil end
+        return result
+    end
+
+    function GUI2:ReleaseWidgetTrees(roots)
+        local retired = {}
+        for _, object in ipairs(roots) do Retire(object, retired) end
+        if not next(retired) then return end
+        self.PixelObjects = Compact(self.PixelObjects, retired, self.gui2RefreshingPixels)
+        self.ThemeObjects = Compact(self.ThemeObjects, retired, self.gui2RefreshingTheme)
+    end
+
+    function GUI2:ReleaseWidgetTree(root)
+        self:ReleaseWidgetTrees({root})
+    end
 end
 
-local function RefreshPixelObject(object)
+function WidgetRefresh.PixelObject(object)
     if not CanRefreshObject(object) then return end
+    local bar = object.gui2ProgressOwner
+    if bar and WidgetRefresh.pendingBarThemes[bar] then
+        if CanRefreshObject(bar) then bar:RefreshTheme() end
+        return
+    end
     if object.UpdatePixelScale then
         object:UpdatePixelScale()
+        if object.gui2Released then return end
     end
     if object.UpdateGUI2PixelLayout then
         object:UpdateGUI2PixelLayout()
+        if object.gui2Released then return end
+    end
+    -- A texture-only surface may already have its own scale handler.
+    if object.gui2RefreshStaticCorners and not object.gui2Borders
+        and object.UpdatePixelScale ~= object.gui2RefreshStaticCorners then
+        object:gui2RefreshStaticCorners()
     end
 end
 
 local function QueuePixelObjectRefresh(object)
-    if not object or object.gui2PixelRefreshQueued then return end
+    if not object or object.gui2Released or object.gui2PixelRefreshQueued then return end
     object.gui2PixelRefreshQueued = true
 
     local function Refresh()
+        if object.gui2Released then return end
         object.gui2PixelRefreshQueued = false
-        RefreshPixelObject(object)
+        WidgetRefresh.PixelObject(object)
     end
 
     if C_Timer and C_Timer.After then
@@ -498,9 +621,12 @@ function GUI2:UpdatePixelScale()
         self.mult = 1
     end
 
+    local refreshing = self.gui2RefreshingPixels
+    self.gui2RefreshingPixels = true
     for _, object in ipairs(self.PixelObjects) do
-        RefreshPixelObject(object)
+        WidgetRefresh.PixelObject(object)
     end
+    self.gui2RefreshingPixels = refreshing
 end
 
 function GUI2:QueuePixelRefresh()
@@ -603,6 +729,23 @@ end
 
 local function SetBorderTextureVisibility(frame, shown)
     if not frame or not frame.gui2Borders then return end
+    -- Button presses and backdrop refreshes can repaint the pixel border
+    -- independently of the icon's state. Keep just one outline visible.
+    if frame.gui2ThemeIcon and frame.gui2IconBorderFamily then shown = false end
+    local corners = frame.gui2StaticCorners
+    if corners and corners.active and frame.gui2CornerFillOnly and not corners.texture then shown = false end
+    if corners and corners.active and corners.edges == frame.gui2Borders then
+        if not corners.strips and not corners.partial then return end
+        shown = true
+    end
+    shown = shown and frame.gui2BorderShown ~= false
+    local sides = frame.gui2BorderSides
+    if sides and shown then
+        for side, visible in pairs(sides) do
+            if visible then frame.gui2Borders[side]:Show() else frame.gui2Borders[side]:Hide() end
+        end
+        return
+    end
     if shown then
         frame.gui2Borders.top:Show()
         frame.gui2Borders.bottom:Show()
@@ -614,6 +757,36 @@ local function SetBorderTextureVisibility(frame, shown)
         frame.gui2Borders.left:Hide()
         frame.gui2Borders.right:Hide()
     end
+end
+
+-- Only one representation owns the outline at a time. Remember visibility
+-- across theme changes, including rows which only paint a separator.
+function GUI2:RefreshBorderVisibility(frame)
+    if not frame or not frame.gui2Borders then return end
+    local state = frame.gui2StaticCorners
+    if state and state.active and state.edges == frame.gui2Borders and not state.strips and not state.partial then
+        if frame.gui2BorderShown == false then state.stroke:Hide() else state.stroke:Show() end
+        return
+    end
+    SetBorderTextureVisibility(frame, not frame.gui2RoundedBackdrop and not frame.gui2NativeBorderActive)
+end
+
+function GUI2:SetBorderShown(frame, shown)
+    frame.gui2BorderShown = shown and true or false
+    self:RefreshBorderVisibility(frame)
+end
+
+function GUI2:SetBorderSides(frame, top, bottom, left, right)
+    if top and bottom and left and right then
+        frame.gui2BorderSides = nil
+    else
+        local sides = frame.gui2BorderSides or {}
+        sides.top, sides.bottom = not not top, not not bottom
+        sides.left, sides.right = not not left, not not right
+        frame.gui2BorderSides = sides
+    end
+    if frame.gui2RefreshStaticCorners then frame:gui2RefreshStaticCorners() end
+    self:RefreshBorderVisibility(frame)
 end
 
 local function HideNativeFrameBorder(frame)
@@ -734,7 +907,7 @@ local function ApplyNativeBackdropBorder(frame, r, g, b, a)
 end
 
 function GUI2:RegisterThemeObject(object)
-    if not object or object.gui2ThemeRegistered then return object end
+    if not object or object.gui2Released or object.gui2ThemeRegistered then return object end
     object.gui2ThemeRegistered = true
     table_insert(self.ThemeObjects, object)
     return object
@@ -829,10 +1002,7 @@ function GUI2:SetDropdownGlyphColor(glyph, colorKey)
     end
 end
 
-function GUI2:RefreshThemeObjects()
-    local objects = self.ThemeObjects
-    if not objects then return end
-
+function WidgetRefresh.ThemeObjects(self, objects)
     for index = #objects, 1, -1 do
         local object = objects[index]
         if not object then
@@ -847,7 +1017,24 @@ function GUI2:RefreshThemeObjects()
             elseif object.gui2Surface or object.gui2Borders or object.gui2Shadow then
                 self:RefreshPrimitive(object)
             end
+            if not object.gui2Released and object.gui2RefreshStaticCorners and not object.gui2CornerManualTheme
+                and (object.gui2CornerTexture or object.gui2CornerTheme ~= self.roundedEnabled) then
+                object:gui2RefreshStaticCorners()
+            end
         end
+    end
+end
+
+function GUI2:RefreshThemeObjects()
+    local objects = self.ThemeObjects
+    if not objects then return end
+    local refreshing = self.gui2RefreshingTheme
+    self.gui2RefreshingTheme = true
+    local ok, err = pcall(WidgetRefresh.ThemeObjects, self, objects)
+    self.gui2RefreshingTheme = refreshing
+    if not ok then error(err, 0) end
+    if self.WindowAppearance and self.WindowAppearance.RefreshCornerWindows then
+        self.WindowAppearance:RefreshCornerWindows()
     end
 end
 
@@ -957,6 +1144,9 @@ function GUI2:CreateFrame(parent, opts)
     if opts.shadow then
         self:CreateShadow(frame, opts.shadowKey)
     end
+    if (opts.cornerKind or opts.radius ~= nil or opts.corners ~= nil) and frame.Center then
+        self:InitStaticCorners(frame, opts, opts.cornerKind or (frameType == "Button" and "control" or "panel"))
+    end
 
     frame.gui2FrameKind = opts.kind or frameType
     return frame
@@ -1062,11 +1252,13 @@ function GUI2:CreateScrollFrame(parent, opts)
 end
 
 function GUI2:ApplyBackdrop(frame, surfaceKey)
-    if not frame or not frame.SetBackdrop then return end
+    if not frame or frame.gui2Released or not frame.SetBackdrop then return end
+    local bar = frame.gui2ProgressOwner
+    if bar and not WidgetRefresh.CanRefreshBarBackdrop(frame, bar) then return false end
     frame.gui2Surface = surfaceKey or "color.surface.panel"
     local hasNativeFrameBorder = ApplyNativeFrameBorder(frame)
     frame:SetBackdrop(BuildBackdrop(frame))
-    frame:SetBackdropColor(self:GetColor(frame.gui2Surface))
+    frame:SetBackdropColor(ResolveColor(self, frame.gui2Surface))
     if frame.gui2RoundedBackdrop and frame.SetBackdropBorderColor then
         local roundedEdgeKey = frame.gui2Borderless
             and frame.gui2Surface
@@ -1077,11 +1269,12 @@ function GUI2:ApplyBackdrop(frame, surfaceKey)
         self:SetBorderColor(frame, frame.gui2Borders.colorKey)
         SetBorderTextureVisibility(frame, not frame.gui2RoundedBackdrop and not hasNativeFrameBorder)
     end
+    if frame.gui2RefreshStaticCorners then frame:gui2RefreshStaticCorners(true) end
     self:RegisterThemeObject(frame)
 end
 
-local function UpdateBorderPixelScale(self)
-    if not self.gui2Borders then return end
+local function UpdateBorderPixelScale(self, cornersCurrent)
+    if self.gui2Released or not self.gui2Borders then return end
     local desiredPixels = self.gui2Borders.widthPixels
         or GUI2:GetMetric(
             self.gui2Borders.widthKey or "border.width.hairline",
@@ -1092,6 +1285,10 @@ local function UpdateBorderPixelScale(self)
     self.gui2Borders.bottom:SetHeight(size)
     self.gui2Borders.left:SetWidth(size)
     self.gui2Borders.right:SetWidth(size)
+    if self.gui2RefreshStaticCorners and not cornersCurrent then self:gui2RefreshStaticCorners() end
+    if self.gui2ThemeIcon and self.gui2IconAppearanceBorder and GUI2.RefreshMenuIconStroke then
+        GUI2:RefreshMenuIconStroke(self)
+    end
 end
 
 local function HookPixelRefresh(frame, script)
@@ -1100,8 +1297,59 @@ local function HookPixelRefresh(frame, script)
     frame:HookScript(script, QueuePixelObjectRefresh)
 end
 
+do
+local function RegisterSurfacePixels(frame)
+    if frame.gui2Released or frame.gui2PixelRefreshHooks then return end
+    frame.gui2PixelRefreshHooks = true
+    table_insert(GUI2.PixelObjects, frame)
+    HookPixelRefresh(frame, "OnShow")
+    HookPixelRefresh(frame, "OnSizeChanged")
+end
+
+local function RefreshStaticCorners(frame, restyled)
+    if frame.gui2Released then return false end
+    frame.gui2CornerTheme = GUI2.roundedEnabled
+    local radius, bits = GUI2:ResolveCorners(frame)
+    if radius <= 0 and not frame.gui2StaticCorners then return false end
+    -- Borderless surfaces have no pixel hooks until a rounded shape is requested.
+    if radius > 0 and not frame.gui2Borders and not frame.gui2PixelRefreshHooks then
+        if not frame.UpdatePixelScale then frame.UpdatePixelScale = RefreshStaticCorners end
+        RegisterSurfacePixels(frame)
+    end
+    return GUI2:ApplyStaticCorners(frame, radius, bits, restyled)
+end
+
+function GUI2:InitStaticCorners(frame, opts, kind)
+    if frame.gui2Released or not (self.InitCorners and self.ResolveCorners and self.GetCornerRoot and self.ApplyStaticCorners)
+        or (frame.gui2NativeFrameBorder and frame.gui2NativeFrameBorderStyle ~= "tooltip")
+        or frame.gui2RoundedBackdrop
+        or (frame.gui2RadiusKey == "layout.radius.icon" and frame.gui2Component ~= "IconButton")
+        or frame.gui2RadiusKey == "layout.radius.badge"
+        or (opts and opts.template and opts.template ~= "BackdropTemplate") then return end
+    self:InitCorners(frame, opts, kind, RefreshStaticCorners)
+    if opts and opts.pixelOutline then frame.gui2PixelOutline = true end
+    if opts and opts.roundedFillOnly then frame.gui2CornerFillOnly = true end
+    frame.gui2RefreshStaticCorners = RefreshStaticCorners
+    RefreshStaticCorners(frame)
+end
+
+-- Texture-backed controls keep their original anchors, gradient and alpha.
+-- Restrict masks to regions owned by this control.
+function GUI2:InitTextureCorners(frame, texture, opts, kind)
+    if not (self.InitCorners and self.ApplyStaticCorners and frame and texture and texture.AddMaskTexture)
+        or frame.gui2Released or texture.gui2Released
+        or (texture.GetParent and texture:GetParent() ~= frame) then return end
+    frame.gui2CornerTexture = texture
+    frame.gui2CornerFillOnly = opts and opts.border == false
+    frame.gui2CornerManualTheme = opts and opts.ignoreTheme
+    self:InitCorners(frame, opts, kind or "control", RefreshStaticCorners)
+    frame.gui2RefreshStaticCorners = RefreshStaticCorners
+    if not frame.gui2CornerManualTheme then self:RegisterThemeObject(frame) end
+    RefreshStaticCorners(frame)
+end
+
 function GUI2:CreateBorder(frame, colorKey, g, b, a)
-    if not frame or frame.gui2Borders then return end
+    if not frame or frame.gui2Released or frame.gui2Borders then return end
     local r, g2, b2, a2, resolvedKey = ResolveColor(self, colorKey, g, b, a, "color.border.default")
     local widthKey = "border.width.hairline"
     local size = self:GetPixelSize(frame, self:GetMetric(widthKey, 1), 1)
@@ -1155,31 +1403,38 @@ function GUI2:CreateBorder(frame, colorKey, g, b, a)
 
     frame.UpdateGUI2PixelScale = UpdateBorderPixelScale
     frame.UpdatePixelScale = UpdateBorderPixelScale
-    table_insert(self.PixelObjects, frame)
-    if not frame.gui2PixelRefreshHooks then
-        frame.gui2PixelRefreshHooks = true
-        HookPixelRefresh(frame, "OnShow")
-        HookPixelRefresh(frame, "OnSizeChanged")
-    end
+    RegisterSurfacePixels(frame)
     ApplyNativeBackdropBorder(frame, r, g2, b2, a2)
     SetBorderTextureVisibility(frame, not frame.gui2RoundedBackdrop and not HasNativeFrameBorder(frame))
     self:RegisterThemeObject(frame)
     QueuePixelObjectRefresh(frame)
 end
+end
 
 function GUI2:SetBorderColor(frame, colorKey, g, b, a)
     if not frame or not frame.gui2Borders then return end
-    local r, g2, b2, a2, resolvedKey = ResolveColor(self, colorKey or frame.gui2Borders.colorKey, g, b, a, "color.border.default")
-    frame.gui2Borders.top:SetColorTexture(r, g2, b2, a2)
-    frame.gui2Borders.bottom:SetColorTexture(r, g2, b2, a2)
-    frame.gui2Borders.left:SetColorTexture(r, g2, b2, a2)
-    frame.gui2Borders.right:SetColorTexture(r, g2, b2, a2)
-    frame.gui2Borders.colorKey = resolvedKey or (type(colorKey) == "string" and colorKey or frame.gui2Borders.colorKey)
-    if type(colorKey) == "number" then
-        frame.gui2Borders.colorR = r
-        frame.gui2Borders.colorG = g2
-        frame.gui2Borders.colorB = b2
-        frame.gui2Borders.colorA = a2
+    local edges = frame.gui2Borders
+    local paint = colorKey or edges.colorKey
+    local r, g2, b2, a2, resolvedKey = ResolveColor(self, paint, g, b, a, "color.border.default")
+    edges.top:SetColorTexture(r, g2, b2, a2)
+    edges.bottom:SetColorTexture(r, g2, b2, a2)
+    edges.left:SetColorTexture(r, g2, b2, a2)
+    edges.right:SetColorTexture(r, g2, b2, a2)
+    edges.colorKey = resolvedKey or (type(colorKey) == "string" and colorKey or edges.colorKey)
+    local corners = frame.gui2StaticCorners
+    if type(colorKey) == "number" or frame.gui2RefreshStaticCorners or (corners and corners.active) then
+        -- A radius change can rebind the stroke without repainting the button.
+        -- Keep the four straight edges in their original theme colors.
+        local key = frame.gui2RoundedBorderTokens and type(paint) == "string" and frame.gui2RoundedBorderTokens[paint]
+        if key then
+            edges.colorR, edges.colorG, edges.colorB, edges.colorA = self:GetColor(key)
+        else
+            edges.colorR, edges.colorG, edges.colorB, edges.colorA = r, g2, b2, a2
+        end
+    end
+    if corners and corners.active and corners.edges == edges and not corners.strips and not corners.partial then
+        corners.stroke:SetVertexColor(edges.colorR, edges.colorG, edges.colorB, edges.colorA)
+        return
     end
     ApplyNativeBackdropBorder(frame, r, g2, b2, a2)
     SetBorderTextureVisibility(frame, not frame.gui2RoundedBackdrop and not HasNativeFrameBorder(frame))
@@ -1329,6 +1584,9 @@ function GUI2:CreateShadow(frame, shadowKey)
     shadow:SetBackdropBorderColor(self:GetColor("color.overlay.shadow"))
     frame.gui2Shadow = shadow
     frame.shadow = shadow
+    if frame.gui2RefreshStaticCorners and frame.gui2StaticCorners and frame.gui2StaticCorners.active then
+        frame:gui2RefreshStaticCorners(true)
+    end
     self:RegisterThemeObject(frame)
 end
 
@@ -1733,6 +1991,11 @@ local function EnsurePixelGlowEdges(glow)
 end
 
 local function SetPixelGlowEdgesShown(glow, shown)
+    if glow and glow.gui2RoundedPixel then
+        local rounded = shown and GUI2._ShapeGlow:UsesRoundedPixel(glow)
+        SetGlowTextureShown(glow.gui2RoundedPixel, rounded)
+        if rounded then shown = false end
+    end
     local edges = glow and glow.gui2PixelEdges
     if not edges then return end
     SetGlowTextureShown(edges.top, shown)
@@ -1752,11 +2015,47 @@ local function StopAnimationGroup(group)
     end
 end
 
--- Shape-only objects are lazy, bounded per glow and animated by the client.
+-- Shape-only objects are lazy and bounded per glow.
 GUI2._ShapeGlow = GUI2._ShapeGlow or {}
 
 function GUI2._ShapeGlow:Shape(glow)
     return glow.gui2GlowTargetShape or glow.gui2GlowShape
+end
+
+function GUI2._ShapeGlow:UsesRoundedPixel(glow)
+    return glow.gui2GlowRoundedPixel == true and glow.gui2GlowTargetShape == "roundedSquare"
+        and glow.gui2GlowStyle == "pixel" and glow.gui2RestrictedParent ~= true
+end
+
+function GUI2._ShapeGlow:LayoutRoundedPixel(glow, width, height, thickness, lines)
+    local strip = glow.gui2RoundedPixel
+    if not strip then
+        strip = glow:CreateTexture(nil, "OVERLAY", nil, 7)
+        PreparePixelTexture(strip)
+        strip:SetTexture(Assets:Core("gui2\\glow\\pixel-angular-atlas.tga"))
+        strip:SetBlendMode("BLEND")
+        strip:SetAllPoints(glow)
+        local mask = glow:CreateMaskTexture()
+        PreparePixelTexture(mask)
+        mask:SetAllPoints(glow)
+        strip.borderMask = mask
+        strip:SetVertexColor(glow.gui2GlowResolvedR or 1, glow.gui2GlowResolvedG or 1,
+            glow.gui2GlowResolvedB or 1, glow.gui2GlowResolvedAlpha or 1)
+        glow.gui2RoundedPixel = strip
+    end
+    -- The 128px masks have 2, 4, 6 or 8 texels of inset at the straight edges.
+    local index = math_max(1, math_min(4, math_floor(64 * thickness / math_min(width, height) + 0.5)))
+    if strip.borderIndex ~= index then
+        strip.borderMask:SetTexture(GUI2.IconAppearanceBorderTextures.rounded[index],
+            "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+        if not strip.borderIndex then strip:AddMaskTexture(strip.borderMask) end
+        strip.borderIndex = index
+    end
+    if strip.lines ~= lines then
+        strip.centerU = ((lines - 1) % 8 * 64 + 32) / 512
+        strip.centerV = (math_floor((lines - 1) / 8) * 64 + 32) / 256
+        strip.lines, strip.phase = lines, nil
+    end
 end
 
 function GUI2._ShapeGlow:UsesSoftContour(glow)
@@ -3809,6 +4108,22 @@ local PixelGlowDriver = {
 }
 
 function PixelGlowDriver:Draw(glow)
+    local strip = glow and glow.gui2RoundedPixel
+    if strip and GUI2._ShapeGlow:UsesRoundedPixel(glow) then
+        if not glow.gui2PixelGlowGeometryReady then return false end
+        local phase = glow.gui2GlowPhase or 0
+        if strip.phase == phase then return true end
+        -- Rotate only the sample in the 64px cell. 20.9 * sqrt(2) stays inside
+        -- its two-texel gutter. V uses twice the UV scale of U (512 x 256).
+        local angle = phase * (2 * math_pi)
+        local c, s = math_cos(angle), math_sin(angle)
+        local a, b = (c + s) * (20.9 / 512), (c - s) * (20.9 / 512)
+        local u, v = strip.centerU, strip.centerV
+        strip:SetTexCoord(u - a, v - 2 * b, u - b, v + 2 * a,
+            u + b, v - 2 * a, u + a, v + 2 * b)
+        strip.phase = phase
+        return true
+    end
     local edges = glow and glow.gui2PixelEdges
     local lines = glow and glow.gui2PixelGlowResolvedLines
     if not (edges and lines and glow.gui2PixelGlowGeometryReady == true) then
@@ -4307,6 +4622,18 @@ UpdatePixelGlowLayout = function(glow)
     local layoutWidth, layoutHeight = GUI2:_GetGlowLayoutSize(glow)
     local width = SnapGlowValue(glow, layoutWidth, pixel)
     local height = SnapGlowValue(glow, layoutHeight, pixel)
+    if GUI2._ShapeGlow:UsesRoundedPixel(glow) then
+        glow.gui2PixelGlowGeometryReady = width > 0 and height > 0
+        if not glow.gui2PixelGlowGeometryReady then
+            HidePixelGlowLines(glow)
+            return
+        end
+        glow.gui2PixelGlowResolvedThickness = thickness
+        glow.gui2PixelGlowResolvedLines = lineCount
+        GUI2._ShapeGlow:LayoutRoundedPixel(glow, width, height, thickness, lineCount)
+        PixelGlowDriver:Draw(glow)
+        return
+    end
     local diamond = GUI2._ShapeGlow:Shape(glow) == "diamond"
     if diamond then width, height = width / 2^0.5, height / 2^0.5 end
     local perimeter = (width + height) * 2
@@ -4443,6 +4770,11 @@ ApplyGlowColor = function(glow)
         if GUI2._ShapeGlow:Shape(glow) == "circle" then
             local ring = glow.gui2CirclePixel
             if ring then ring:SetVertexColor(r, g2, b2, alpha) end
+            return
+        end
+        if GUI2._ShapeGlow:UsesRoundedPixel(glow) then
+            local strip = glow.gui2RoundedPixel
+            if strip then strip:SetVertexColor(r, g2, b2, alpha) end
             return
         end
         local edges = EnsurePixelGlowEdges(glow)
@@ -4860,6 +5192,7 @@ function GUI2:CreateGlow(frame, opts)
     glow.SetGlowParams = function(object, params)
         params = type(params) == "table" and params or {}
         local previousStyle = object.gui2GlowStyle
+        if params.roundedPixel ~= nil then object.gui2GlowRoundedPixel = params.roundedPixel == true end
         if params.shape ~= nil then
             object.gui2GlowShape = params.shape
             if params.targetShape == nil then
@@ -5028,6 +5361,9 @@ function GUI2:CreatePanel(parent, opts)
     frame.gui2Surface = opts.surface or "color.surface.panel"
     frame.RefreshTheme = function(object)
         GUI2:RefreshPrimitive(object)
+    end
+    if self.InitStaticCorners then
+        self:InitStaticCorners(frame, opts, opts.radiusKey == "layout.radius.control" and "control" or "panel")
     end
     self:RegisterThemeObject(frame)
     return frame
@@ -5294,6 +5630,9 @@ function GUI2:CreateTexture(parent, paintKey, widthOrLayer, height, layer, isAtl
         texture:SetHeight(height)
     end
 
+    if opts and opts.shape == "theme" and not texture.gui2PaintKey then
+        self:InitThemeIconTexture(texture)
+    end
     return texture
 end
 
@@ -5345,6 +5684,7 @@ local UI_ICON_NAMES = {
     check=true, ["rotate-ccw"]=true, ["circle-slash"]=true, users=true, ["file-text"]=true, record=true,
     ["file-slash"]=true, ["grip-vertical"]=true, ["refresh-cw"]=true,
     list=true, ["list-checks"]=true, globe=true, ["map-pin"]=true,
+    copy=true, funnel=true, eye=true, ["arrow-down-to-line"]=true,
     ["raid-star"]=true, ["raid-circle"]=true, ["raid-diamond"]=true,
     ["raid-triangle"]=true, ["raid-moon"]=true, ["raid-square"]=true,
     ["raid-cross"]=true, ["raid-skull"]=true,
@@ -5758,6 +6098,7 @@ function GUI2:CreateIcon(parent, opts)
     if opts.vertexColor then
         icon:SetVertexColor(unpack(opts.vertexColor))
     end
+    if opts.shape == "theme" then self:InitThemeIconTexture(icon) end
     return icon
 end
 
@@ -5849,6 +6190,8 @@ function GUI2:CreateBackdrop(frame, opts)
     if shadow then
         self:CreateShadow(frame, shadowKey)
     end
+    frame.backdrop.gui2CornerShadow = frame.gui2Shadow
+    self:InitStaticCorners(frame.backdrop, type(opts) == "table" and opts or {}, "panel")
     return frame.backdrop
 end
 
@@ -5904,6 +6247,7 @@ local BUTTON_STYLE_FIELDS = {
     "gui2HoverSurfaceToken",
     "gui2PressedSurfaceToken",
     "gui2BorderToken",
+    "gui2RoundedBorderTokens",
     "gui2HoverBorderToken",
     "gui2PressedBorderToken",
     "gui2TextColorKey",
@@ -5948,6 +6292,7 @@ function GUI2:ApplyButtonStyle(button, styleName)
         button.gui2HoverSurfaceToken = style.hoverSurface or style.surface
         button.gui2PressedSurfaceToken = style.pressedSurface or style.surface
         button.gui2BorderToken = style.border
+        button.gui2RoundedBorderTokens = nil
         button.gui2HoverBorderToken = style.hoverBorder or style.border
         button.gui2PressedBorderToken = style.pressedBorder or style.border
         button.gui2TextColorKey = style.text
@@ -6023,6 +6368,7 @@ local function ApplyButtonTheme(button, state)
 
     if button.text then
         if button.gui2CustomTextColor and state == "normal" then
+            button.text.gui2ColorKey = nil
             button.text:SetTextColor(unpack(button.gui2CustomTextColor))
         else
             button.text:SetTextColor(GetButtonColor(text))
@@ -6047,7 +6393,7 @@ local function ApplyButtonCompatibility(button)
     button.SetSelected = function(self, selected)
         self.gui2Locked = false
         self.gui2Selected = selected and true or false
-        ApplyButtonTheme(self, self.gui2Selected and "selected" or "normal")
+        ApplyButtonTheme(self, self.gui2Disabled and "disabled" or GetButtonRestingState(self))
     end
     button.SetText = function(self, value)
         if self.text then
@@ -6060,11 +6406,15 @@ local function ApplyButtonCompatibility(button)
     button.SetTextColor = function(self, r, g, b, a)
         self.gui2CustomTextColor = { r, g, b, a == nil and 1 or a }
         if self.text then
+            self.text.gui2ColorKey = nil
             self.text:SetTextColor(r, g, b, a == nil and 1 or a)
         end
     end
     button.RefreshTheme = function(self)
-        ApplyButtonTheme(self, self.gui2Disabled and "disabled" or GetButtonRestingState(self))
+        local state = self.gui2State
+        local transient = state == "hover" or state == "pressed"
+        ApplyButtonTheme(self, self.gui2Disabled and "disabled" or transient and state or GetButtonRestingState(self))
+        if self.gui2RefreshStaticCorners then self:gui2RefreshStaticCorners(true) end
     end
 
     return button
@@ -6131,15 +6481,23 @@ local function SkinButton(button, opts)
     return button
 end
 
-function GUI2:CreateButton(parent, text, width, height)
+function GUI2:CreateButton(parent, text, width, height, opts)
     if not parent then return end
 
+    if type(text) == "table" then
+        opts = text
+        text, width, height = opts.text or opts.label, opts.width, opts.height
+    end
     local button
     if self.Form and self.Form.CreateButton then
         button = self.Form:CreateButton(parent, {
             text = text or "",
             width = width or 100,
             height = height or 24,
+            radius = opts and opts.radius,
+            corners = opts and opts.corners,
+            pixelOutline = opts and opts.pixelOutline,
+            border = opts and opts.border,
         })
     else
         button = self:CreateButtonFrame(parent, {
@@ -6149,10 +6507,14 @@ function GUI2:CreateButton(parent, text, width, height)
         })
         button.text = self:CreateText(button, text or "", "font.size.md", "color.text.accent")
         button.text:SetPoint("CENTER")
+        button.gui2PixelOutline = not opts or opts.pixelOutline ~= false
     end
 
     button:SetSize(width or button:GetWidth() or 100, height or button:GetHeight() or 24)
-    SkinButton(button, { textColor = "color.text.accent" })
+    SkinButton(button, { textColor = "color.text.accent", border = opts and opts.border })
+    if self.InitStaticCorners and not button.gui2RefreshStaticCorners then
+        self:InitStaticCorners(button, opts or {}, "control")
+    end
     return button
 end
 
@@ -6242,6 +6604,11 @@ function GUI2:CreateIconButton(parent, opts)
     end
     button.SetIconPadding = SetIconPadding
     SetIconPadding(button, opts.padding or 0)
+    local iconCorners = not button.gui2IconIsMicro and opts.radius ~= 0
+    self:InitStaticCorners(button, opts, iconCorners and "menuIcon" or "control")
+    if self.AddCornerLayer and iconCorners then
+        self:AddCornerLayer(button, button.icon)
+    end
 
     if opts.tooltip and button.HookScript then
         button:HookScript("OnEnter", function(frame)
@@ -6553,6 +6920,7 @@ GUI2.DurationRingTextures = {
 }
 
 local function NormalizeIconAppearanceShape(shape)
+    if shape == "theme" then return GUI2.roundedEnabled and "roundedSquare" or "square" end
     if shape == "rounded" then return "roundedSquare" end
     if GUI2.IconAppearancePresets[shape] then return shape end
     return "square"
@@ -6648,8 +7016,41 @@ local function AttachIconAppearanceMask(region, mask)
     if not (region and mask and region.AddMaskTexture) then return end
     if region.gui2IconAppearanceMask == mask then return end
     DetachIconAppearanceMask(region)
-    pcall(region.AddMaskTexture, region, mask)
-    region.gui2IconAppearanceMask = mask
+    if pcall(region.AddMaskTexture, region, mask) then
+        region.gui2IconAppearanceMask = mask
+    end
+end
+
+-- A standalone image has no slot. Anchor the mask to the image itself
+-- so changing a pooled row's icon size or atlas needs no extra refresh.
+function GUI2.RefreshThemedIconTexture(icon)
+    if not GUI2.roundedEnabled then
+        DetachIconAppearanceMask(icon)
+        return
+    end
+    local mask = icon.gui2ThemeMask
+    if mask == false then return end
+    if not mask then
+        local owner = icon:GetParent()
+        if not (owner and owner.CreateMaskTexture and icon.AddMaskTexture and icon.RemoveMaskTexture) then return end
+        local ok, created = pcall(owner.CreateMaskTexture, owner)
+        if not (ok and created) then return end
+        mask = created
+        mask:SetAllPoints(icon)
+        icon.gui2ThemeMask = mask
+        if mask:SetTexture(ICON_APPEARANCE_ROUNDED_MASK, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE") == false then
+            icon.gui2ThemeMask = false
+            return
+        end
+    end
+    AttachIconAppearanceMask(icon, mask)
+end
+
+function GUI2:InitThemeIconTexture(icon)
+    if icon.RefreshTheme or not icon.GetParent then return end
+    icon.RefreshTheme = GUI2.RefreshThemedIconTexture
+    self:RegisterThemeObject(icon)
+    icon:RefreshTheme()
 end
 
 local function EnsureIconAppearanceMask(slot)
@@ -6732,16 +7133,32 @@ local function ApplyIconAppearanceBorderState(slot, colorKey)
     end
 end
 
-function GUI2:ApplyIconAppearance(slot, opts)
+function GUI2:ApplyIconAppearance(slot, opts, themeRefresh)
     if not slot then return false end
     opts = opts or {}
     if opts.materialTint ~= nil then slot.gui2IconMaterialTint = opts.materialTint == true end
-    local preset, shape = self:GetIconAppearancePreset(
-        opts.shape or slot.gui2Shape
-    )
+    -- Keep the requested policy separate from the resolved shape used by
+    -- cooldowns, borders and effect consumers.
+    if opts.shape ~= nil then
+        if slot.gui2ThemeIcon and opts.shape ~= "theme" then DetachIconAppearanceMask(slot.Center) end
+        slot.gui2ThemeIcon = opts.shape == "theme" or nil
+    end
+    local preset, shape = self:GetIconAppearancePreset(slot.gui2ThemeIcon and "theme" or opts.shape or slot.gui2Shape)
     local border = opts.border or slot.gui2IconBorder or "thin"
     local thickness = self:GetIconBorderThickness(border)
     local appearanceMask = self:GetIconAppearanceMask(shape, border)
+    local mask = slot.gui2IconAppearanceMask
+    if appearanceMask or not slot.gui2ThemeIcon then mask = EnsureIconAppearanceMask(slot) end
+    if appearanceMask then
+        local loaded = mask and mask:SetTexture(
+            appearanceMask, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE"
+        )
+        -- 没有可用遮罩时保留原图，描边和冷却也沿用直角轮廓。
+        if slot.gui2ThemeIcon and (not mask or loaded == false) then
+            preset, shape = self:GetIconAppearancePreset("square")
+            appearanceMask = nil
+        end
+    end
     local size = tonumber(opts.size)
         or tonumber(slot.gui2IconBaseSize)
         or (slot.GetHeight and slot:GetHeight())
@@ -6756,7 +7173,7 @@ function GUI2:ApplyIconAppearance(slot, opts)
     slot.gui2IconBorder = border
     slot.gui2IconBorderThickness = thickness
     slot.gui2IconBorderFamily = self:GetIconBorderFamily(shape, border)
-    if zoom ~= nil then
+    if zoom ~= nil and not themeRefresh then
         slot.gui2IconZoom = zoom
         slot.gui2IconTexCoordState = slot.gui2IconTexCoordState or {}
         if self.ApplyIconTexCoord then
@@ -6768,33 +7185,29 @@ function GUI2:ApplyIconAppearance(slot, opts)
             )
         end
     end
-    if not self:SetPixelSnappedSize(slot, width, height, 1, 1) then
+    if not themeRefresh and not self:SetPixelSnappedSize(slot, width, height, 1, 1) then
         slot:SetSize(width, height)
     end
 
-    local mask = EnsureIconAppearanceMask(slot)
     if appearanceMask and mask then
-        mask:SetTexture(
-            appearanceMask,
-            "CLAMPTOBLACKADDITIVE",
-            "CLAMPTOBLACKADDITIVE"
-        )
         -- 内容设置使用 GUI2 预览槽，运行态官方监控使用 Blizzard Frame。
         -- 两类对象必须让 Mask 与形状边框覆盖同一完整目标矩形；整体收缩
         -- Mask 会真实减小内容直径，并在圆形四个切点产生被磨平的轮廓。
         LayoutIconAppearanceMask(slot, mask)
+        if slot.gui2ThemeIcon then AttachIconAppearanceMask(slot.Center, mask) end
         AttachIconAppearanceMask(slot.icon, mask)
         AttachIconAppearanceMask(slot.disabledOverlay, mask)
         AttachIconAppearanceMask(slot.cooldown, mask)
     else
         if mask then LayoutIconAppearanceMask(slot, mask) end
+        if slot.gui2ThemeIcon then DetachIconAppearanceMask(slot.Center) end
         DetachIconAppearanceMask(slot.icon)
         DetachIconAppearanceMask(slot.disabledOverlay)
         DetachIconAppearanceMask(slot.cooldown)
     end
 
     if slot.cooldown then
-        if self.ApplyIconCooldownLayout then
+        if self.ApplyIconCooldownLayout and not themeRefresh then
             self:ApplyIconCooldownLayout(slot.cooldown, slot.icon or slot,
                 shape, border, width, height)
         end
@@ -6822,7 +7235,7 @@ function GUI2:ApplyIconAppearance(slot, opts)
     end
     if slot.gui2Borders then
         slot.gui2Borders.widthPixels = math_max(thickness, 1)
-        if slot.UpdateGUI2PixelScale then
+        if slot.UpdateGUI2PixelScale and not themeRefresh then
             slot:UpdateGUI2PixelScale()
         end
     end
@@ -6834,8 +7247,10 @@ function GUI2:ApplyIconAppearance(slot, opts)
         shapeBorder = EnsureIconAppearanceBorder(slot)
     end
     local shapeBorderPath = familyTextures and familyTextures[thickness]
+    local sliced = shapeBorder and self.RefreshMenuIconStroke
+        and (slot.gui2ThemeIcon or shapeBorder.gui2RingRadius) and self:RefreshMenuIconStroke(slot)
     if shapeBorder and shapeBorderPath and thickness > 0 then
-        shapeBorder:SetTexture(shapeBorderPath)
+        if not sliced then shapeBorder:SetTexture(shapeBorderPath) end
         shapeBorder:Show()
     elseif shapeBorder then
         shapeBorder:Hide()
@@ -6902,6 +7317,9 @@ function GUI2:ApplyFontAppearance(fontString, opts)
     end
     local color = type(opts.color) == "table" and opts.color
     if color and fontString.SetTextColor then
+        if fontString.gui2ColorKey then
+            fontString.gui2ColorKey, fontString.gui2ColorFallback = nil, nil
+        end
         fontString:SetTextColor(
             tonumber(color.r or color[1]) or 1,
             tonumber(color.g or color[2]) or 1,
@@ -7008,7 +7426,9 @@ local function ApplyIconSlotState(slot, state)
     if slot.icon then
         slot.icon:SetAlpha(iconAlpha)
     end
-    if slot.count then
+    -- 层数也可能由监控的字体样式单独着色。
+    if slot.count and slot.count.gui2ColorKey then
+        slot.count.gui2ColorKey = textColor
         slot.count:SetTextColor(GUI2:GetColor(textColor))
     end
     if slot.disabledOverlay then
@@ -7038,6 +7458,7 @@ function GUI2:CreateIconSlot(parent, opts)
         end
         slot = self:CreateIconButton(parent, {
             name = opts.name,
+            radius = 0,
             size = size,
             icon = opts.icon or DEFAULT_ICON,
             fallbackIcon = opts.fallbackIcon or DEFAULT_ICON,
@@ -7051,6 +7472,7 @@ function GUI2:CreateIconSlot(parent, opts)
         })
     else
         slot = self:CreatePanel(parent, {
+            radius = 0,
             width = size,
             height = size,
             surface = "color.surface.sunken",
@@ -7162,13 +7584,22 @@ function GUI2:CreateIconSlot(parent, opts)
         ApplyIconSlotState(frame, frame.gui2Selected and "selected" or "normal")
     end
     slot.RefreshTheme = function(frame)
-        ApplyIconSlotState(frame, frame.gui2State)
-        GUI2:ApplyIconAppearance(frame, {
-            size = frame.gui2IconBaseSize,
-            shape = frame.gui2Shape,
-            border = frame.gui2IconBorder,
-            zoom = frame.gui2IconZoom,
-        })
+        if frame.gui2ThemeIcon then
+            -- Both theme shapes are square. Keep caller-owned atlas UVs,
+            -- snapped dimensions and protected anchors intact.
+            if frame.gui2Shape ~= NormalizeIconAppearanceShape("theme") then
+                GUI2:ApplyIconAppearance(frame, nil, true)
+            end
+            ApplyIconSlotState(frame, frame.gui2State)
+        else
+            ApplyIconSlotState(frame, frame.gui2State)
+            GUI2:ApplyIconAppearance(frame, {
+                size = frame.gui2IconBaseSize,
+                shape = frame.gui2Shape,
+                border = frame.gui2IconBorder,
+                zoom = frame.gui2IconZoom,
+            })
+        end
         if frame.gui2CooldownTextAppearance then
             GUI2:ApplyCooldownTextAppearance(
                 frame,
@@ -7196,7 +7627,7 @@ function GUI2:CreateIconSlot(parent, opts)
     end
     slot:SetIconAppearance({
         size = size,
-        shape = slot.gui2Shape,
+        shape = opts.shape or slot.gui2Shape,
         border = iconBorder,
         zoom = slot.gui2IconZoom,
         materialTint = opts.materialTint,
@@ -7222,7 +7653,11 @@ function GUI2:CreateIconGrid(parent, opts)
 
     local width = opts.width or ((columns * itemSize) + ((columns - 1) * spacing) + (padding * 2))
     local height = opts.height or ((rows * itemSize) + ((rows - 1) * spacing) + (padding * 2))
+    local gridRadius = 0
+    if opts.iconShape == "theme" then gridRadius = opts.radius end
     local grid = self:CreatePanel(parent, {
+        radius = gridRadius,
+        corners = opts.corners,
         width = width,
         height = height,
         surface = opts.surface or "color.surface.panel",
@@ -7238,7 +7673,7 @@ function GUI2:CreateIconGrid(parent, opts)
             fallbackIcon = item.fallbackIcon,
             texCoords = item.texCoords,
             crop = item.crop,
-            shape = item.shape,
+            shape = item.shape or (item.rounded == nil and opts.iconShape or nil),
             rounded = item.rounded,
             variant = item.variant,
             padding = item.padding,
@@ -7278,6 +7713,7 @@ function GUI2:CreateCloseButton(parent, onClick)
     button.gui2HoverBorderToken = borderColor
     button.gui2PressedSurfaceToken = pressedColor
     button.gui2PressedBorderToken = borderColor
+    self:InitStaticCorners(button, {}, "control")
     button:SetScript("OnClick", onClick)
     button:RefreshTheme()
     return button
@@ -7352,6 +7788,7 @@ function GUI2:CreateNavButton(parent, text, icon, width, height, iconOptions)
         local iconTex = self:CreateIcon(button, {
             icon = icon,
             size = ResolveIconSize(iconOptions),
+            shape = iconOptions.shape,
             crop = iconOptions.crop,
             texCoords = iconOptions.texCoords,
             fallbackIcon = iconOptions.fallbackIcon,
@@ -7432,6 +7869,12 @@ function GUI2:CreateNavButton(parent, text, icon, width, height, iconOptions)
     selBg:SetAlpha(0.55)
     selBg:Hide()
     button.selBg = selBg
+    if self.AddCornerLayer then
+        self:AddCornerLayer(button, hl)
+        self:AddCornerLayer(button, sel)
+        self:AddCornerLayer(button, selBg)
+        self:InitStaticCorners(button, iconOptions, "control")
+    end
 
     local function IsVisualDisabled(frame)
         return frame and frame.gui2VisualDisabled == true
@@ -7526,12 +7969,13 @@ function GUI2:CreateNavButton(parent, text, icon, width, height, iconOptions)
     end)
     button.RefreshTheme = function(frame)
         ApplyNavButtonVisualState(frame, frame.gui2Selected and "selected" or "normal")
+        if frame.gui2RefreshStaticCorners then frame:gui2RefreshStaticCorners() end
     end
     button:RefreshTheme()
     return button
 end
 
-function GUI2:SkinSlider(slider)
+function GUI2:SkinSlider(slider, opts)
     if not slider then return end
 
     if slider.SetBackdrop then
@@ -7551,6 +7995,8 @@ function GUI2:SkinSlider(slider)
 
     if not slider.gui2Bg then
         local bg = self:CreatePanel(slider, {
+            radiusKey = "layout.radius.control",
+            radius = opts and opts.radius, corners = opts and opts.corners,
             surface = "color.control.track",
             border = "color.border.default",
         })
@@ -7606,10 +8052,12 @@ function GUI2:CreateDropdownArrowGlyph(parent)
     return marker
 end
 
-function GUI2:SkinDropdownButton(button)
+function GUI2:SkinDropdownButton(button, opts)
     if not button then return end
     if not button.bg then
         button.bg = self:CreatePanel(button, {
+            radiusKey = "layout.radius.control",
+            radius = opts and opts.radius, corners = opts and opts.corners,
             surface = "color.control.bg",
             border = "color.border.default",
         })
@@ -7724,6 +8172,7 @@ local NATIVE_DROPDOWN_BACKDROP = {
 local function RefreshDropdownSurface(frame)
     if frame.gui2Shadow then frame.gui2Shadow:SetShown(not frame.gui2NativeDropdown) end
     if frame.gui2NativeDropdown then
+        if frame.gui2RefreshStaticCorners then frame:gui2RefreshStaticCorners() end
         frame:SetBackdrop(nil)
         SetBorderTextureVisibility(frame, false)
     else
@@ -7821,6 +8270,7 @@ function GUI2:OpenDropdown(parent, options, onSelect, selectedValue, width, conf
             row.optionIcon:ClearAllPoints()
             row.optionIcon:SetPoint("LEFT", checkColumnWidth + 2, 0)
             if ApplyOptionIcon(row.optionIcon, option) then
+                GUI2:InitThemeIconTexture(row.optionIcon)
                 textLeft = checkColumnWidth + 2 + size + optionIconGap
             end
         end
@@ -7849,6 +8299,8 @@ function GUI2:OpenDropdown(parent, options, onSelect, selectedValue, width, conf
                 action:SetPropagateMouseClicks(false)
             end
             action.bg = self:CreatePanel(action, {
+                radiusKey = "layout.radius.control",
+                radius = native and 0 or nil,
                 surface = "color.control.bg",
                 border = "color.border.default",
             })
@@ -7953,6 +8405,10 @@ function GUI2:OpenDropdown(parent, options, onSelect, selectedValue, width, conf
                 YUI.HideGameTooltip()
             end
         end)
+        if action.bg.SetCornerRadius and action.bg.gui2NativeDropdown ~= native then
+            action.bg.gui2NativeDropdown = native
+            action.bg:SetCornerRadius(native and 0 or nil)
+        end
         action:Show()
         return size + actionButtonGap + actionButtonInset
     end
@@ -8098,7 +8554,7 @@ function GUI2:OpenDropdown(parent, options, onSelect, selectedValue, width, conf
     local function LayoutDropdownPreview(row)
         if not HasDropdownPreview(row) then
             if row and row.gui2Borders then
-                SetBorderTextureVisibility(row, false)
+                GUI2:SetBorderShown(row, false)
             end
             return false
         end
@@ -8127,12 +8583,12 @@ function GUI2:OpenDropdown(parent, options, onSelect, selectedValue, width, conf
         end
         if state == "hover" then
             self:SetBorderColor(row, "color.border.focus")
-            SetBorderTextureVisibility(row, true)
+            GUI2:SetBorderShown(row, true)
         elseif row.gui2Selected then
             self:SetBorderColor(row, "color.border.accent")
-            SetBorderTextureVisibility(row, true)
+            GUI2:SetBorderShown(row, true)
         else
-            SetBorderTextureVisibility(row, false)
+            GUI2:SetBorderShown(row, false)
         end
         return true
     end
@@ -8257,6 +8713,16 @@ function GUI2:OpenDropdown(parent, options, onSelect, selectedValue, width, conf
             opt.render(button)
         end
         local isPreviewRow = SetDropdownPreviewState(button, button.gui2Selected and "selected" or "normal")
+        if self.InitTextureCorners then
+            button.gui2NativeDropdown = native
+            if not button.gui2CornerTexture then
+                self:InitTextureCorners(button, button.rowBg, nil, "control")
+                if self.AddCornerLayer then self:AddCornerLayer(button, button.selectedEdge) end
+            elseif button.gui2RefreshStaticCorners then
+                button:gui2RefreshStaticCorners()
+            end
+            if isPreviewRow and self.AddCornerLayer then self:AddCornerLayer(button, button.bgPreview) end
+        end
         PaintRow(button, false, isPreviewRow)
 
         button:SetScript("OnClick", function()
@@ -8453,7 +8919,7 @@ function GUI2:CreateDropdown(parent, item)
     end
 end
 
-function GUI2:SkinEditBox(editbox)
+function GUI2:SkinEditBox(editbox, opts)
     if not editbox then return end
 
     if editbox.SetBackdrop then
@@ -8474,6 +8940,8 @@ function GUI2:SkinEditBox(editbox)
 
     if not editbox.gui2Bg then
         local bg = self:CreatePanel(editbox, {
+            radiusKey = "layout.radius.control",
+            radius = opts and opts.radius, corners = opts and opts.corners,
             surface = "color.control.bg",
             border = "color.border.default",
         })
@@ -8530,7 +8998,7 @@ function GUI2:CreateColorPicker(parent, item)
     end
 end
 
-function GUI2:SkinCheckBox(cb)
+function GUI2:SkinCheckBox(cb, opts)
     if not cb then return end
 
     if cb.SetNormalTexture then cb:SetNormalTexture("") end
@@ -8540,6 +9008,8 @@ function GUI2:SkinCheckBox(cb)
 
     if not cb.bg then
         cb.bg = self:CreatePanel(cb, {
+            radiusKey = "layout.radius.control",
+            radius = opts and opts.radius, corners = opts and opts.corners,
             width = 16,
             height = 16,
             surface = "color.control.bg",
@@ -8903,8 +9373,10 @@ function GUI2:CreateSwitch(parent, item)
     switch:SetPoint(unpack(switchPoint))
     switch:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8" })
     self:CreateBorder(switch, "color.border.default")
+    self:InitStaticCorners(switch, item, "control")
 
     local thumb = self:CreatePanel(switch, {
+        radiusKey = "layout.radius.control", radius = item.radius, corners = item.corners,
         width = item.thumbWidth or 8,
         height = height - 6,
         surface = "color.control.thumb",
@@ -9005,6 +9477,7 @@ function GUI2:CreateTable(parent, item)
     local headerHeight = 24
 
     local container = self:CreatePanel(parent, {
+        radius = item.radius, corners = item.corners,
         width = width,
         height = height,
         surface = "color.surface.panel",
@@ -9012,6 +9485,8 @@ function GUI2:CreateTable(parent, item)
     })
 
     local header = self:CreatePanel(container, {
+        radius = container.gui2CornerRadius,
+        corners = (container.gui2CornerBits or 15) % 4,
         height = headerHeight,
         surface = "color.surface.header",
         border = "color.border.subtle",
@@ -9360,6 +9835,8 @@ function GUI2:CreateAccordion(parent, opts)
         if body.SetParent then body:SetParent(self) end
 
         local header = GUI2:CreatePanel(self, {
+            radiusKey = "layout.radius.control",
+            radius = opts.radius, corners = opts.corners,
             width = width,
             height = headerHeight,
             surface = "color.control.bg",
@@ -9500,6 +9977,7 @@ function GUI2:CreateSwatch(parent, label, paintKey, width, height)
     frame.gui2Swatch = chip
     frame.gui2SwatchKey = paintKey
     frame.gui2Label = text
+    self:InitStaticCorners(frame, {}, "control")
     return frame
 end
 
@@ -9630,16 +10108,24 @@ function GUI2:CreateAutoCastIndicator(parent, availableOverlay, availableTexture
 end
 
 function GUI2:RefreshPrimitive(frame)
-    if not frame then return end
-    if frame.gui2Surface and frame.SetBackdropColor then
-        self:ApplyBackdrop(frame, frame.gui2Surface)
-        frame:SetBackdropColor(self:GetColor(frame.gui2Surface))
+    if not frame or frame.gui2Released then return end
+    -- ApplyBackdrop already paints the fill, border and static corners.
+    local painted = frame.gui2Surface and frame.SetBackdropColor and frame.SetBackdrop
+    if painted then
+        if self:ApplyBackdrop(frame, frame.gui2Surface) == false then return false end
+    elseif frame.gui2Surface and frame.SetBackdropColor then
+        frame:SetBackdropColor(ResolveColor(self, frame.gui2Surface))
     end
     if frame.gui2Borders then
-        self:SetBorderColor(frame, frame.gui2Borders.colorKey)
-        RefreshPixelObject(frame)
+        if not painted then self:SetBorderColor(frame, frame.gui2Borders.colorKey) end
+        if painted and frame.UpdatePixelScale == UpdateBorderPixelScale and not frame.UpdateGUI2PixelLayout then
+            if CanRefreshObject(frame) then UpdateBorderPixelScale(frame, true) end
+        else
+            WidgetRefresh.PixelObject(frame)
+        end
     end
-    if frame.gui2Shadow and frame.gui2Shadow.SetBackdropBorderColor then
+    if frame.gui2Shadow and frame.gui2Shadow.SetBackdropBorderColor
+        and not frame.gui2Shadow.gui2CornerShadowActive then
         frame.gui2Shadow:SetBackdropBorderColor(self:GetColor("color.overlay.shadow"))
     end
     if frame.gui2Swatch and frame.gui2SwatchKey then

@@ -168,18 +168,18 @@ local function Summary(parent,styled)
     if styled then SetSoundSurface(card,true) end
     card:SetPoint('TOPLEFT'); card:SetPoint('TOPRIGHT')
     if styled then
-        card.iconSlot=GUI:CreateIconSlot(card,{size=44,icon=134400,animate=false})
+        card.iconSlot=GUI:CreateIconSlot(card,{shape="theme",size=44,icon=134400,animate=false})
         card.iconSlot:SetPoint('TOPLEFT',10,-10)
         card.icon=card.iconSlot.icon
     else
-        card.icon=GUI:CreateIcon(card,{width=36,height=36,texture=134400}); card.icon:SetPoint('TOPLEFT',0,-10)
+        card.icon=GUI:CreateIcon(card,{shape="theme",width=36,height=36,texture=134400}); card.icon:SetPoint('TOPLEFT',0,-10)
     end
     card.tooltipTarget=GUI:CreateFrame(card,{width=36,height=36,mouse=true}); card.tooltipTarget:SetPoint('TOPLEFT',card.icon,'TOPLEFT')
     if styled then card.tooltipTarget:ClearAllPoints(); card.tooltipTarget:SetAllPoints(card.iconSlot) end
     BindObjectTooltip(card.tooltipTarget)
     card.label=GUI:CreateText(card,'','font.size.md','color.text.primary','LEFT'); card.label:SetPoint('TOPLEFT',card.iconSlot or card.icon,'TOPRIGHT',12,0)
     card.detail=GUI:CreateText(card,'','font.size.md','color.text.secondary','LEFT'); card.detail:SetPoint('TOPLEFT',card.icon,'BOTTOMRIGHT',12,16); card.detail:SetHeight(16); card.detail:SetJustifyV('BOTTOM')
-    card.talentIcon=GUI:CreateIcon(card,{width=16,height=16,texture=134400});card.talentIcon:Hide()
+    card.talentIcon=GUI:CreateIcon(card,{shape="theme",width=16,height=16,texture=134400});card.talentIcon:Hide()
     card.talentName=GUI:CreateText(card,'','font.size.md','color.text.primary','LEFT');card.talentName:Hide()
     card.talentTooltip=GUI:CreateFrame(card,{width=250,height=16,mouse=true});card.talentTooltip:SetPoint('TOPLEFT',card.detail,'TOPLEFT');card.talentTooltip:Hide();BindObjectTooltip(card.talentTooltip)
     return card
@@ -266,8 +266,8 @@ function Center:OpenEditor(index,category,spec)
     SetSoundSurface(dialog,false)
     self.editor=dialog; dialog.pickerSpec=browseKey; dialog.edit=edit; dialog.step=startStep; dialog.reached=index and 3 or 1; dialog.query=''; dialog.offset=0; dialog.kind=sound.EditorModel:PickerKind(edit.rule.object,edit.rule.trigger.extension)
     dialog:SetPoint('CENTER'); dialog:SetFrameStrata(parent:GetFrameStrata()); dialog:SetFrameLevel(parent:GetFrameLevel()+20); dialog:EnableMouse(true)
-    local header=GUI:CreatePanel(dialog,{height=44,surface='color.surface.panel',border='color.border.subtle'}); header:SetPoint('TOPLEFT'); header:SetPoint('TOPRIGHT')
-    local footer=GUI:CreatePanel(dialog,{height=56,surface='color.surface.panel',border='color.border.subtle'}); footer:SetPoint('BOTTOMLEFT'); footer:SetPoint('BOTTOMRIGHT')
+    local header=GUI:CreatePanel(dialog,{height=44,surface='color.surface.panel',border='color.border.subtle',corners={topLeft=true,topRight=true}}); header:SetPoint('TOPLEFT'); header:SetPoint('TOPRIGHT')
+    local footer=GUI:CreatePanel(dialog,{height=56,surface='color.surface.panel',border='color.border.subtle',corners={bottomLeft=true,bottomRight=true}}); footer:SetPoint('BOTTOMLEFT'); footer:SetPoint('BOTTOMRIGHT')
     local title=Label(header,index and 'edit' or 'add',16); title:ClearAllPoints(); title:SetPoint('TOPLEFT',18,-16)
     local close=GUI:CreateCloseButton(header,function() dialog:Hide() end); close:SetPoint('TOPRIGHT',-14,-12)
     local pages={}
@@ -536,7 +536,7 @@ function Center:OpenEditor(index,category,spec)
         card.badge=GUI:CreateText(card,'','font.size.md','color.badge.orange','CENTER'); card.badge:SetPoint('BOTTOMLEFT',4,3); card.badge:SetHeight(14); card.badge:SetWordWrap(false)
         local badgeFont,badgeSize=card.badge:GetFont()
         GUI:ApplyFontAppearance(card.badge,{font=badgeFont,size=badgeSize,outline='outlineShadow'})
-        card.icon=GUI:CreateIcon(card,{width=32,height=32,texture=134400}); card.icon:SetPoint('LEFT',4,0); card.gui2PreserveIconColor=true
+        card.icon=GUI:CreateIcon(card,{shape="theme",width=32,height=32,texture=134400}); card.icon:SetPoint('LEFT',4,0); card.gui2PreserveIconColor=true
         card.label=GUI:CreateText(card,'','font.size.md','color.text.primary','CENTER')
         card.label:SetPoint('LEFT',card,'LEFT',44,0); card.label:SetHeight(34); card.label:SetJustifyH('CENTER'); card.label:SetJustifyV('MIDDLE'); card.label:SetWordWrap(true)
         card.label:SetNonSpaceWrap(true)
@@ -550,7 +550,7 @@ function Center:OpenEditor(index,category,spec)
     local RefreshManualPreview
     local custom=Form:CreateEditBox(idPanel,{width=484,height=40,placeholder=T('objectID'),onChange=function() if RefreshManualPreview then RefreshManualPreview() end end}); custom:SetPoint('TOPLEFT',18,-56)
     local idNote=Label(idPanel,'customIDNote',112); idNote:ClearAllPoints(); idNote:SetPoint('TOPLEFT',18,-192); idNote:SetWidth(484); idNote:SetHeight(88); idNote:SetWordWrap(true)
-    local idIcon=GUI:CreateIcon(idPanel,{width=32,height=32,texture=134400}); idIcon:SetPoint('TOPLEFT',18,-108)
+    local idIcon=GUI:CreateIcon(idPanel,{shape="theme",width=32,height=32,texture=134400}); idIcon:SetPoint('TOPLEFT',18,-108)
     local idName=GUI:CreateText(idPanel,'','font.size.md','color.text.primary','LEFT'); idName:SetPoint('LEFT',idIcon,'RIGHT',8,0)
     local idState=GUI:CreateText(idPanel,'','font.size.md','color.text.secondary','LEFT'); idState:SetPoint('TOPLEFT',18,-150); idState:SetWordWrap(true)
     local inputID=Form:CreateTextLink(picker,{text=T('inputID'),width=88,height=24,onClick=function()
@@ -558,6 +558,7 @@ function Center:OpenEditor(index,category,spec)
         idTitle:SetText(T(dialog.kind)..' ID'); custom:SetValue('',true); RefreshManualPreview()
         idPanel:Show(); local scrim=GUI:ShowModalScrim(idPanel)
         if scrim then scrim:SetParent(dialog); scrim:ClearAllPoints(); scrim:SetAllPoints(dialog) end
+        if Settings.SyncModalShadeCorners then Settings:SyncModalShadeCorners(scrim, dialog) end
     end}); inputID:SetPoint('TOPRIGHT',-18,-8)
     local useID=Button(idPanel,'useID',function()
         local id=tonumber(custom:GetText())
@@ -1292,6 +1293,7 @@ function Center:OpenEditor(index,category,spec)
     function dialog:ShowScrim()
         local scrim=GUI:ShowModalScrim(self)
         if scrim then scrim:SetParent(self:GetParent()); scrim:ClearAllPoints(); scrim:SetAllPoints(self:GetParent()) end
+        if Settings.SyncModalShadeCorners then Settings:SyncModalShadeCorners(scrim, self:GetParent()) end
     end
     function dialog:Refresh()
         if self.lastStep~=self.step then sound:StopPreview(); Settings:CloseSpecMultiSelectDropdown(self,'step-change'); self.lastStep=self.step end

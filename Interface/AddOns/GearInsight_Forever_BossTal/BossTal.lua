@@ -2,6 +2,8 @@
 --   正式服做法：WCL 天赋库按 BOSS 列顶尖玩家整套天赋、点一行复制导入串。《无限》照搬到 GIF2 配点码：
 --   选副本 → 选 BOSS → 本职业某专精在这个 BOSS 的顶尖配点（WCL 官方排行前 N 名里最常用的 1~3 套：使用率 / 人数 / 最好名次），
 --   每套：和我当前天赋差几点 ·「设为天赋计划」·「复制配点码」·「在模拟器里看」。
+--   12-16 用户「这里把绝对排序写上，就是所有天赋总排序」：每套再写「全职业总排名 #N」= 用这套最好那位在本首领全职业同档里第几名
+--   （输出专精按 DPS 混排 / 治疗按 HPS 混排 / 坦克按 DPS 混排；「#N+」= WCL 翻页上限内排不全，只是下限）；标题行写本专精榜首的全职业名次。
 --   ⛔《无限》插件不能替玩家点天赋：「导入」= 设成天赋计划（ns.ApplyTalentCode → ns.TalentPlanSet），天赋面板绿框 / 计划小窗按它提示下一点。
 --   数据 BossTalData.lua（scripts/gi_forever_boss_talents.py 从 data/forever_boss_talents.json 渲染，三端同一份）；只显示本职业。
 --   入口：天赋页右上角「BOSS 天赋」（PageTalent.lua，设置 → 职业 → 天赋「BOSS 天赋」开关，默认开）第一次点才 LoadAddOn 这个子插件。
@@ -19,7 +21,8 @@ end
 
 -- ---------------------------------------------------------------- 数据（按职业现解，缓存）
 local cache = {}
--- → { pool = { 码正文… }, specs = { { spec, cn, en, tree, bosses = { [enc] = { n, low, builds = { { body, n, pct, best } } } } } } } 或 nil
+-- → { pool = { 码正文… }, specs = { { spec, cn, en, tree, role, bosses = { [enc] = { n, low, r1all, r1plus, builds = { { body, n, pct, best, all, plus } } } } } } } 或 nil
+--   all / plus = 全职业名次 / 只是下限（12-16；旧数据没有这一列 = nil）
 function BT.Parse(cls)
     local D = ns.BossTalData
     if not (cls and type(D) == "table" and type(D.d) == "string") then return nil end
@@ -32,14 +35,19 @@ function BT.Parse(cls)
             if f[1] == "P" then
                 for b in (f[3] or ""):gmatch("[^;]+") do pool[#pool + 1] = b end
             elseif f[1] == "S" then
-                local s = { spec = f[3], cn = f[4], en = f[5], tree = tonumber(f[6]) or 1, bosses = {} }
+                local s = { spec = f[3], cn = f[4], en = f[5], tree = tonumber(f[6]) or 1, role = f[7] ~= "" and f[7] or nil, bosses = {} }
                 specs[#specs + 1] = s; byKey[f[3]] = s
             elseif f[1] == "B" and byKey[f[3]] then
                 local n = tonumber(f[5]) or 0
-                local e = { n = n, low = f[6] == "1", builds = {} }
-                for i, c, best in (f[7] or ""):gmatch("(%d+),(%d+),(%d+)") do
-                    c = tonumber(c)
-                    e.builds[#e.builds + 1] = { body = pool[tonumber(i)], n = c, pct = n > 0 and 100 * c / n or 0, best = tonumber(best) }
+                local ra, rp = (f[8] or ""):match("^(%d+)(%+?)$")
+                local e = { n = n, low = f[6] == "1", builds = {}, r1all = tonumber(ra), r1plus = rp == "+" }
+                for it in (f[7] or ""):gmatch("[^;]+") do
+                    local i, c, best, all, plus = it:match("^(%d+),(%d+),(%d+),?(%d*)(%+?)$")
+                    if i then
+                        c = tonumber(c)
+                        e.builds[#e.builds + 1] = { body = pool[tonumber(i)], n = c, pct = n > 0 and 100 * c / n or 0, best = tonumber(best),
+                            all = tonumber(all), plus = plus == "+" }
+                    end
                 end
                 byKey[f[3]].bosses[tonumber(f[4])] = e
             end
@@ -140,6 +148,15 @@ end
 
 local function bossName(b) return L(b[2], (b[3] ~= "" and b[3]) or b[2]) end
 
+-- 全职业名次文字：「#37」/「#2000+」
+local function rankNo(n, plus) return "#" .. tostring(n) .. (plus and "+" or "") end
+local ROLE_TXT = {
+    dps = function() return L("输出专精按 DPS 混排", "all DPS specs by DPS") end,
+    heal = function() return L("治疗专精按 HPS 混排", "all healers by HPS") end,
+    tank = function() return L("坦克专精按 DPS 混排", "all tanks by DPS") end,
+}
+function BT.RoleText(role) local fn = ROLE_TXT[role or "dps"] or ROLE_TXT.dps; return fn() end
+
 local function curBoss(r, s)
     local enc = sel().enc
     local first
@@ -189,6 +206,21 @@ local function buildCard(parent, k)
     end)
     c.sim:SetScript("OnLeave", tipHide)
     c.planTag = txt(c, "GameFontNormalSmall"); c.planTag:SetPoint("BOTTOMRIGHT", -10, 10)
+    -- 鼠标移到卡片上：讲清两个名次的口径
+    c:EnableMouse(true)
+    c:SetScript("OnEnter", function(self)
+        if not self.all then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine(L("全职业总排名", "Overall rank"), 1, 0.82, 0)
+        GameTooltip:AddLine(string.format(L("用这套的人里最好那位，在这个首领全职业排行里第 %s 名（%s；同一角色只算一次）。\n「最好名次」是他在本专精排行里的名次。",
+            "The best player using this build ranks %s on this boss across all classes (%s; each character once).\n\"Best rank\" is his rank within this spec."),
+            rankNo(self.all, self.plus), BT.RoleText(self.role)), 1, 1, 1, true)
+        if self.plus then
+            GameTooltip:AddLine(L("「+」：WCL 排行最多往下翻 2000 名，排不全，实际名次可能更靠后", "\"+\": WCL rankings only go 2000 deep per spec, so this is a lower bound"), 0.7, 0.7, 0.7, true)
+        end
+        GameTooltip:Show()
+    end)
+    c:SetScript("OnLeave", tipHide)
     c:SetPoint("TOPLEFT", parent, "TOPLEFT", LIST_W + 16, -112 - (k - 1) * CARD_H)
     return c
 end
@@ -309,7 +341,8 @@ function BT.Refresh()
         return
     end
     f.head2:SetText(string.format(L("排行前 %d 名里 %d 人的天赋", "Top %d on the rankings: %d players' talents"), D.top or 50, e.n)
-        .. (e.low and ("  |cffff9933" .. L("样本少，使用率仅供参考", "few samples - take percentages loosely") .. "|r") or ""))
+        .. (e.low and ("  |cffff9933" .. L("样本少，使用率仅供参考", "few samples - take percentages loosely") .. "|r") or "")
+        .. (e.r1all and ("  " .. string.format(L("本专精第 1 名 = 全职业 %s", "spec #1 = overall %s"), rankNo(e.r1all, e.r1plus))) or ""))
     local plan = ns.TalentPlanGet and ns.TalentPlanGet()
     for k, b in ipairs(e.builds) do
         local c = f.cards[k]
@@ -319,9 +352,11 @@ function BT.Refresh()
         for ti, row in ipairs(want and want.pts or {}) do local n = 0; for _, v in ipairs(row) do n = n + v end; sp[ti] = n end
         c.cls, c.body, c.label = cls, b.body, bossName(boss) .. "#" .. k
         c.head:SetText(string.format(L("第 %d 套　使用率 %.0f%%（%d 人）", "Build %d   %.0f%% (%d players)"), k, b.pct, b.n)
-            .. "  |cff9a9a9a" .. (b.best == 1 and ("|cffffd100" .. L("榜首在用", "used by #1") .. "|r")
-                or string.format(L("最好名次 #%d", "best rank #%d"), b.best or 0)) .. "|r")
-        c.l2:SetText(L("三系 ", "Trees ") .. table.concat(sp, " / "))
+            .. "  |cff9a9a9a" .. (b.best == 1 and ("|cffffd100" .. L("本专精榜首在用", "used by spec #1") .. "|r")
+                or string.format(L("本专精最好名次 #%d", "best spec rank #%d"), b.best or 0)) .. "|r")
+        c.all, c.plus, c.role = b.all, b.plus, s.role
+        c.l2:SetText(L("三系 ", "Trees ") .. table.concat(sp, " / ")
+            .. (b.all and ("    |cffffd100" .. L("全职业总排名 ", "Overall rank ") .. rankNo(b.all, b.plus) .. "|r") or ""))
         local add, extra = BT.Diff(cls, b.body)
         if not add then c.l3:SetText("|cff9a9a9a" .. L("读不到你当前的天赋", "Can't read your current talents") .. "|r")
         elseif add == 0 and extra == 0 then c.l3:SetText("|cff33ff66" .. L("和你当前天赋一模一样", "Same as your current talents") .. "|r")

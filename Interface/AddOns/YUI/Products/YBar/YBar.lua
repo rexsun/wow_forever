@@ -1007,13 +1007,18 @@ function YBar:CreateIconSlot(parent, opts)
         slot:EnableMouse(false)
     end
 
-    self.GUI2IconSlots = self.GUI2IconSlots or {}
-    table.insert(self.GUI2IconSlots, slot)
+    -- 主题图标由 GUI2 直接刷新。重复套用背景会盖回透明底座。
+    if not (slot.gui2ThemeIcon and slot.gui2ThemeRegistered and slot.RefreshTheme) then
+        self.GUI2IconSlots = self.GUI2IconSlots or {}
+        table.insert(self.GUI2IconSlots, slot)
+    end
     return slot, slot.icon
 end
 
 function YBar:SetIconSlotChromeVisible(slot, visible)
     if not slot then return end
+    visible = visible ~= false
+    if slot.gui2ThemeIcon and slot.gui2IconChromeVisible == visible then return end
 
     if slot.ybarDefaultIconSlotVariant == nil then
         slot.ybarDefaultIconSlotVariant = slot.gui2Variant or "surface"
@@ -1022,12 +1027,15 @@ function YBar:SetIconSlotChromeVisible(slot, visible)
         slot.ybarDefaultIconSlotSurface = slot.gui2Surface or "color.surface.sunken"
     end
 
-    visible = visible ~= false
     slot.ybarIconSlotChromeHidden = not visible
     slot.gui2IconChromeVisible = visible
     slot.gui2Variant = visible and slot.ybarDefaultIconSlotVariant or "bare"
 
-    if visible and slot.gui2Variant ~= "bare" then
+    if visible and slot.gui2ThemeIcon and slot.SetState then
+        -- 只恢复现有底座的状态，保留与图标共用遮罩的 Center。
+        slot:SetState(slot.gui2State or "normal")
+        return
+    elseif visible and slot.gui2Variant ~= "bare" then
         if GUI2 and GUI2.ApplyBackdrop and slot.SetBackdrop then
             GUI2:ApplyBackdrop(slot, slot.ybarDefaultIconSlotSurface)
         elseif slot.SetBackdropColor and GUI2 and GUI2.GetColor then
@@ -1046,15 +1054,16 @@ function YBar:SetIconSlotChromeVisible(slot, visible)
     end
 end
 
-function YBar:SetIconSlotTexture(slot, texture, atlas, texCoord)
+function YBar:SetIconSlotTexture(slot, texture, atlas, texCoord, chromeVisible)
     local icon = slot and slot.icon
     if not icon then return end
 
-    self:SetIconSlotChromeVisible(slot, true)
+    self:SetIconSlotChromeVisible(slot, chromeVisible)
 
     if atlas then
         icon:SetTexture(nil)
-        icon:SetAtlas(atlas)
+        icon:SetTexCoord(0, 1, 0, 1)
+        icon:SetAtlas(atlas, false)
         if texCoord then
             icon:SetTexCoord(unpack(texCoord))
         end
@@ -1171,6 +1180,16 @@ function YBar:RefreshGUI2IconSlots()
     end
 end
 
+-- GUI2 also refreshes registered labels directly when only corner settings
+-- change. A raw color has no token and stays in place until its owner updates it.
+local function RefreshBarText(text)
+    if text.ybarTextHoverColorActive then
+        YBar:SetThemedTextAccent(text)
+    elseif text.gui2ColorKey then
+        text:SetTextColor(GUI2:GetColor(text.gui2ColorKey, text.gui2ColorFallback))
+    end
+end
+
 function YBar:CreateStatusText(parent, opts)
     opts = opts or {}
     local app = GUI2 and GUI2.Application
@@ -1209,6 +1228,7 @@ function YBar:CreateStatusText(parent, opts)
     self.GUI2StatusTexts = self.GUI2StatusTexts or {}
     if status.value then
         status.value.gui2StatusOwner = status
+        status.value.RefreshTheme = RefreshBarText
     end
     table.insert(self.GUI2StatusTexts, status)
     return status, status.value
@@ -1230,7 +1250,12 @@ function YBar:RefreshGUI2StatusTexts()
             elseif status.SetTone then
                 status:SetTone(status.gui2Tone)
             end
-            if status.gui2ValueRawColor and status.value then
+            if status.value and status.gui2ValueRawColor then
+                status.value.gui2ColorKey, status.value.gui2ColorFallback = nil, nil
+            end
+            if status.value and status.value.ybarTextHoverColorActive then
+                self:SetThemedTextAccent(status.value)
+            elseif status.gui2ValueRawColor and status.value then
                 status.value:SetTextColor(unpack(status.gui2ValueRawColor))
             end
         end
@@ -1292,6 +1317,9 @@ local function ApplyTextureColor(texture, colorKey, fallback, mode)
 end
 
 local function ApplyFontStringColor(text, colorKey, fallback)
+    if text.ybarTextHoverColorActive then
+        colorKey, fallback = "color.baritem.hoverText", YBAR_ACCENT_FALLBACK
+    end
     if GUI2 and GUI2.GetColor then
         text:SetTextColor(GUI2:GetColor(colorKey, fallback))
     else
@@ -1305,7 +1333,12 @@ function YBar:SetStatusTextColor(status, colorKey, fallback)
     status.gui2ValueColorKey = colorKey or status.gui2ValueColorKey or "color.ybar.text"
     status.gui2ValueColorFallback = fallback or status.gui2ValueColorFallback
     if status.value then
-        ApplyFontStringColor(status.value, status.gui2ValueColorKey, status.gui2ValueColorFallback or { 1, 1, 1, 1 })
+        local base = status.gui2ValueColorFallback or YBAR_TEXT_FALLBACK
+        if status.value.ybarTextHoverColorActive then
+            status.value.gui2ColorKey, status.value.gui2ColorFallback = status.gui2ValueColorKey, base
+        else
+            GUI2:SetTextColorKey(status.value, status.gui2ValueColorKey, base)
+        end
     end
 end
 
@@ -1314,9 +1347,12 @@ function YBar:SetStatusTextRawColor(status, r, g, b, a)
 
     status.gui2ValueColorKey = nil
     status.gui2ValueColorFallback = nil
-    status.gui2ValueRawColor = { r or 1, g or 1, b or 1, a == nil and 1 or a }
+    local raw = status.gui2ValueRawColor or {}
+    raw[1], raw[2], raw[3], raw[4] = r or 1, g or 1, b or 1, a == nil and 1 or a
+    status.gui2ValueRawColor = raw
     if status.value then
-        status.value:SetTextColor(unpack(status.gui2ValueRawColor))
+        status.value.gui2ColorKey, status.value.gui2ColorFallback = nil, nil
+        if not status.value.ybarTextHoverColorActive then status.value:SetTextColor(unpack(raw)) end
     end
 end
 
@@ -1342,9 +1378,7 @@ function YBar:CreateThemedText(parent, opts)
         text:SetWordWrap(opts.wordWrap)
     end
 
-    text.RefreshTheme = function(self)
-        ApplyFontStringColor(self, self.gui2ColorKey or "color.ybar.text", self.gui2ColorFallback or { 1, 1, 1, 1 })
-    end
+    text.RefreshTheme = RefreshBarText
     text:RefreshTheme()
 
     self.GUI2ThemedTexts = self.GUI2ThemedTexts or {}
@@ -1377,78 +1411,68 @@ function YBar:SetThemedTextRawColor(text, r, g, b, a)
 
     text.gui2ColorKey = nil
     text.gui2ColorFallback = nil
-    text.gui2RawColor = { r or 1, g or 1, b or 1, a == nil and 1 or a }
-    text:SetTextColor(unpack(text.gui2RawColor))
+    local raw = text.gui2RawColor or {}
+    raw[1], raw[2], raw[3], raw[4] = r or 1, g or 1, b or 1, a == nil and 1 or a
+    text.gui2RawColor = raw
+    if not text.ybarTextHoverColorActive then text:SetTextColor(unpack(raw)) end
 end
 
+-- Inline colours override FontString colour. Keep the module's latest markup
+-- intact, including coin textures, and remove only colour tags while hovered.
+local function PaintBarItemText(text, value)
+    if text.ybarTextHoverColorActive and value:find("|c", 1, true) then
+        value = value:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    end
+    text:SetText(value)
+end
+
+function YBar:SetBarItemText(text, value)
+    text.ybarDisplayText = value
+    PaintBarItemText(text, value)
+end
+
+-- Hover is a paint override. A tick may still change the underlying status
+-- colour, so leaving must read the live state instead of a saved colour key.
 function YBar:SetThemedTextAccent(text)
     if not text then return end
-
     if not text.ybarTextHoverColorActive then
-        local status = text.gui2StatusOwner
         text.ybarTextHoverColorActive = true
-        text.ybarTextHoverStatus = status
-        text.ybarTextHoverColorKey = status and status.gui2ValueColorKey or text.gui2ColorKey
-        text.ybarTextHoverColorFallback = status and status.gui2ValueColorFallback or text.gui2ColorFallback
-        text.ybarTextHoverRawColor = status and status.gui2ValueRawColor or text.gui2RawColor
-        local r, g, b, a = text:GetTextColor()
-        text.ybarTextHoverR = r
-        text.ybarTextHoverG = g
-        text.ybarTextHoverB = b
-        text.ybarTextHoverA = a
+        local slot = text.ybarHoverIconSlot
+        if slot and slot.SetState then
+            slot.gui2HoverBorderColor = slot.gui2HoverBorderColor or "color.baritem.hoverBorder"
+            slot:SetState("hover")
+        end
+        if not text.gui2StatusOwner and not text.gui2ColorKey and not text.gui2RawColor then
+            text.ybarTextHoverR, text.ybarTextHoverG, text.ybarTextHoverB, text.ybarTextHoverA = text:GetTextColor()
+        end
+        if text.ybarDisplayText and text.ybarDisplayText:find("|c", 1, true) then
+            PaintBarItemText(text, text.ybarDisplayText)
+        end
     end
-
-    if text.gui2StatusOwner then
-        self:SetStatusTextColor(text.gui2StatusOwner, "color.baritem.hoverText", YBAR_ACCENT_FALLBACK)
-    else
-        self:SetThemedTextColor(text, "color.baritem.hoverText", YBAR_ACCENT_FALLBACK)
-    end
+    ApplyFontStringColor(text, "color.baritem.hoverText", YBAR_ACCENT_FALLBACK)
 end
 
 function YBar:RestoreThemedTextColor(text, defaultColorKey, defaultFallback)
-    if not text then return end
-
-    if text.ybarTextHoverColorActive then
-        local status = text.ybarTextHoverStatus or text.gui2StatusOwner
-        local colorKey = text.ybarTextHoverColorKey
-        local fallback = text.ybarTextHoverColorFallback
-        local rawColor = text.ybarTextHoverRawColor
-        local r = text.ybarTextHoverR
-        local g = text.ybarTextHoverG
-        local b = text.ybarTextHoverB
-        local a = text.ybarTextHoverA
-
-        text.ybarTextHoverColorActive = nil
-        text.ybarTextHoverStatus = nil
-        text.ybarTextHoverColorKey = nil
-        text.ybarTextHoverColorFallback = nil
-        text.ybarTextHoverRawColor = nil
-        text.ybarTextHoverR = nil
-        text.ybarTextHoverG = nil
-        text.ybarTextHoverB = nil
-        text.ybarTextHoverA = nil
-
-        if rawColor then
-            self:SetThemedTextRawColor(text, rawColor[1], rawColor[2], rawColor[3], rawColor[4])
-        elseif colorKey then
-            if status then
-                self:SetStatusTextColor(status, colorKey, fallback or defaultFallback or YBAR_TEXT_FALLBACK)
-            else
-                self:SetThemedTextColor(text, colorKey, fallback or defaultFallback or YBAR_TEXT_FALLBACK)
-            end
-        else
-            text:SetTextColor(r or 1, g or 1, b or 1, a or 1)
-        end
-        return
+    if not text or not text.ybarTextHoverColorActive then return end
+    text.ybarTextHoverColorActive = nil
+    local slot = text.ybarHoverIconSlot
+    if slot and slot.SetState then slot:SetState("normal") end
+    if text.ybarDisplayText and text.ybarDisplayText:find("|c", 1, true) then text:SetText(text.ybarDisplayText) end
+    local status = text.gui2StatusOwner
+    local raw, key, fallback = text.gui2RawColor, text.gui2ColorKey, text.gui2ColorFallback
+    if status then
+        raw, key, fallback = status.gui2ValueRawColor, status.gui2ValueColorKey, status.gui2ValueColorFallback
     end
-
-    if defaultColorKey then
-        if text.gui2StatusOwner then
-            self:SetStatusTextColor(text.gui2StatusOwner, defaultColorKey, defaultFallback or YBAR_TEXT_FALLBACK)
-        else
-            self:SetThemedTextColor(text, defaultColorKey, defaultFallback or YBAR_TEXT_FALLBACK)
-        end
+    if raw then
+        text:SetTextColor(unpack(raw))
+    elseif key then
+        ApplyFontStringColor(text, key, fallback or defaultFallback or YBAR_TEXT_FALLBACK)
+    elseif text.ybarTextHoverR then
+        text:SetTextColor(text.ybarTextHoverR, text.ybarTextHoverG, text.ybarTextHoverB, text.ybarTextHoverA)
+    elseif defaultColorKey then
+        ApplyFontStringColor(text, defaultColorKey, defaultFallback or YBAR_TEXT_FALLBACK)
     end
+    text.ybarTextHoverR, text.ybarTextHoverG, text.ybarTextHoverB, text.ybarTextHoverA = nil, nil, nil, nil
 end
 
 function YBar:RefreshGUI2ThemedTexts()
@@ -1460,7 +1484,7 @@ function YBar:RefreshGUI2ThemedTexts()
             table.remove(self.GUI2ThemedTexts, i)
         elseif text.RefreshTheme then
             text:RefreshTheme()
-            if text.gui2RawColor then
+            if text.gui2RawColor and not text.ybarTextHoverColorActive then
                 text:SetTextColor(unpack(text.gui2RawColor))
             end
         end
@@ -1671,15 +1695,22 @@ function YBar:RegisterBarItemHoverText(frame, ...)
             end
             if not exists then
                 table.insert(frame.ybarHoverTexts, text)
+                if frame.ybarHoverActive then self:SetThemedTextAccent(text) end
             end
         end
     end
 end
 
 function YBar:ApplyBarItemHover(frame)
-    if not frame then return end
+    if not frame or frame.ybarHoverActive then return end
+    frame.ybarHoverActive = true
 
     if frame.gui2Component == "BarItem" and frame.SetState then
+        -- Rounded slots draw their own rim. Use the same token as the square edges.
+        local slot = frame.iconSlot
+        if slot and frame.gui2HoverIcon and not slot.gui2HoverBorderColor then
+            slot.gui2HoverBorderColor = frame.gui2HoverBorderToken
+        end
         frame:SetState("hover")
     end
 
@@ -1696,7 +1727,8 @@ function YBar:ApplyBarItemHover(frame)
 end
 
 function YBar:RestoreBarItemHover(frame)
-    if not frame then return end
+    if not frame or not frame.ybarHoverActive then return end
+    frame.ybarHoverActive = nil
 
     local texts = frame.ybarHoverTexts
     if texts then
@@ -1713,6 +1745,10 @@ function YBar:RestoreBarItemHover(frame)
     if frame.gui2Component == "BarItem" and frame.SetState then
         frame:SetState(frame.gui2Selected and "selected" or "normal")
     end
+end
+
+local function ClearHiddenBarItemHover(frame)
+    if frame.ybarHoverActive then YBar:RestoreBarItemHover(frame) end
 end
 
 function YBar:CreateBarItem(parent, opts)
@@ -1772,6 +1808,7 @@ function YBar:CreateBarItem(parent, opts)
         item.icon = item.iconSlot.icon
     end
 
+    item:HookScript("OnHide", ClearHiddenBarItemHover)
     self.GUI2BarItems = self.GUI2BarItems or {}
     table.insert(self.GUI2BarItems, item)
     return item
@@ -2646,6 +2683,7 @@ function YBar:CreateGUI2PopIconMenu(anchor, data, options)
 
     local columns = options.columns or 1
     local iconSize = options.iconSize or 20
+    local iconShape = options.iconShape or "theme"
     local fontSize = options.fontSize or 12
     local itemHeight = options.itemHeight or 24
     local spacing = 5
@@ -2661,17 +2699,18 @@ function YBar:CreateGUI2PopIconMenu(anchor, data, options)
     for i, itemData in ipairs(data) do
         local button = menu.buttons[i]
         if not button then
-            button = GUI2:CreateFrame(menu, { template = "BackdropTemplate" })
-            GUI2:ApplyBackdrop(button, "color.surface.popup")
-            GUI2:CreateBorder(button, "color.border.subtle")
-            button.gui2Surface = "color.surface.popup"
+            button = GUI2:CreateFrame(menu, {
+                template = "BackdropTemplate", cornerKind = "control",
+                surface = "color.surface.popup", border = "color.border.subtle",
+            })
 
             button.iconSlot, button.icon = self:CreateIconSlot(button, {
                 size = iconSize,
                 variant = options.iconVariant or "surface",
-                shape = options.iconShape or "square",
+                shape = iconShape,
                 padding = options.iconPadding == nil and 2 or options.iconPadding,
             })
+            button.menuIconShape = iconShape
             if button.iconSlot then
                 button.iconSlot:EnableMouse(false)
             end
@@ -2729,6 +2768,10 @@ function YBar:CreateGUI2PopIconMenu(anchor, data, options)
 
         if (itemData.iconData or itemData.icon) and iconSize > 0 then
             if button.iconSlot then
+                if button.menuIconShape ~= iconShape then
+                    button.iconSlot:SetIconAppearance({shape = iconShape, size = iconSize})
+                    button.menuIconShape = iconShape
+                end
                 button.iconSlot:SetSize(iconSize, iconSize)
                 button.iconSlot:ClearAllPoints()
                 button.iconSlot:SetPoint("LEFT", button, "LEFT", 2, 0)
@@ -2836,11 +2879,10 @@ function YBar:CreatePopIconMenu(anchor, data, options)
         GUI2:CreateBackdrop(menu, {
             surface = "color.surface.popup",
             border = "color.popup.border",
-            shadow = false,
+            shadow = true,
             nativeFrameBorder = true,
             nativeFrameBorderStyle = "tooltip",
         })
-        GUI2:CreateShadow(menu)
         
         -- Closer (Full screen invisible button)
         local closer = GUI2:CreateButtonFrame(menu)

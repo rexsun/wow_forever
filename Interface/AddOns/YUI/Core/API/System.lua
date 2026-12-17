@@ -50,6 +50,15 @@ function System.GetCombatLogContext()
     return kind, difficulty, mapID, name
 end
 
+-- 切图时可能暂时取不到地图，调用方应保留上一次有效状态。
+function System.GetPlayerMapID()
+    local map = _G.C_Map
+    if not map or type(map.GetBestMapForUnit) ~= "function" then return nil end
+    local ok, id = pcall(map.GetBestMapForUnit, "player")
+    if not ok or (_G.issecretvalue and _G.issecretvalue(id)) then return nil end
+    if type(id) == "number" and id > 0 then return id end
+end
+
 function System.GetServerTime()
     if type(GetServerTime) ~= "function" then return nil end
     local ok, value = pcall(GetServerTime)

@@ -161,7 +161,6 @@ function Module:RefreshProviderDisplay(requestLayout, deferWidth)
     local text = tostring(provider.text or "0")
     local icon = provider.icon or DEFAULT_ICON
     local changed = false
-    local iconChanged = false
 
     if self.displayText ~= text then
         self.displayText = text
@@ -171,20 +170,14 @@ function Module:RefreshProviderDisplay(requestLayout, deferWidth)
 
     if self.displayIcon ~= icon then
         self.displayIcon = icon
-        iconChanged = true
         if frame.iconSlot then
-            YBar:SetIconSlotTexture(frame.iconSlot, icon)
+            local db = EnsureModuleDB(self)
+            local chrome = self.source ~= "yui" and (not db or db.iconBackground ~= false)
+            YBar:SetIconSlotTexture(frame.iconSlot, icon, nil, nil, chrome)
         else
             frame.icon:SetTexture(icon)
         end
         changed = true
-    end
-
-    if iconChanged then
-        local db = EnsureModuleDB(self)
-        if frame.iconSlot and (self.source == "yui" or db and db.iconBackground == false) then
-            YBar:SetIconSlotChromeVisible(frame.iconSlot, false)
-        end
     end
 
     if not changed then return false end
@@ -364,7 +357,6 @@ function Module:OnEnter(frame)
     if not IsFrameReady(frame) then return end
 
     if YBar.OnModuleEnter then YBar:OnModuleEnter(frame) end
-    YBar:SetThemedTextAccent(frame.text)
 
     local provider = self.provider
     if not GameTooltip or type(provider) ~= "table" or type(provider.OnTooltipShow) ~= "function" then return end
@@ -387,9 +379,6 @@ end
 
 function Module:OnLeave(frame)
     if YBar.OnModuleLeave then YBar:OnModuleLeave(frame) end
-    if frame and frame.text then
-        YBar:RestoreThemedTextColor(frame.text, "color.ybar.text")
-    end
     YUI.HideGameTooltip()
 end
 
@@ -408,7 +397,6 @@ function Module:CreateBarItem(parent)
         clickable = true,
         hoverable = true,
         showIcon = false,
-        hoverIcon = false,
         text = false,
         value = false,
     })
@@ -416,7 +404,7 @@ function Module:CreateBarItem(parent)
     frame.iconSlot, frame.icon = YBar:CreateIconSlot(frame, {
         size = DEFAULT_SIZE + 2,
         icon = DEFAULT_ICON,
-        shape = "square",
+        shape = "theme",
         padding = 0,
     })
     local iconAnchor = frame.iconSlot or frame.icon

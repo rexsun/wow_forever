@@ -917,6 +917,30 @@ local function GetNativeZoneHorizontalInset(zoneButton, borderTop)
     return 4
 end
 
+-- The native minimap accepts a full mask, not a nine-slice. Only the
+-- transparent reference texture and stroke belong to our overlay.
+function MinimapModule:SquareMask()
+    local border = self.border
+    self.roundedRequested = GUI2 and GUI2.roundedEnabled == true
+    if not (self.roundedRequested and border and GUI2.ApplyStaticCorners and GUI2.CreateTexture
+        and YUI.Assets and YUI.Assets.Component) then return SQUARE_MASK end
+    if not border.gui2CornerTexture then
+        local path = YUI.Assets:Component("ymap", "minimap-rounded.tga")
+        if not path then return SQUARE_MASK end
+        local bounds = GUI2:CreateTexture(border, { layer = "BACKGROUND" })
+        if not bounds then return SQUARE_MASK end
+        bounds:SetAlpha(0)
+        bounds:SetAllPoints(border)
+        border.gui2CornerTexture = bounds
+        border.gui2PixelOutline = true
+        border.mapMaskPath = path
+    end
+    if not border.mapMaskReady then
+        border.mapMaskReady = border.gui2CornerTexture:SetTexture(border.mapMaskPath) ~= false
+    end
+    return border.mapMaskReady and border.mapMaskPath or SQUARE_MASK
+end
+
 local function RefreshMinimapBorderAppearance(border)
     border = border or MinimapModule.border
     if not border then return end
@@ -953,6 +977,15 @@ local function RefreshMinimapBorderAppearance(border)
     local width = Clamp(appearance and appearance.borderWidth, 0, 8, 1)
     local borders = border.gui2Borders
     if borders then
+        if border.gui2CornerTexture and GUI2.ApplyStaticCorners then
+            borders.widthPixels = width
+            local radius = appliedMask == border.mapMaskPath and width > 0
+                and Clamp(config.size, 120, 400, 175) / 32 or 0
+            if GUI2:ApplyStaticCorners(border, radius, 15, true) then
+                border:Show()
+                return
+            end
+        end
         local size = GUI2 and GUI2.GetPixelSize and GUI2:GetPixelSize(border, width, 1) or width
         borders.top:SetHeight(size)
         borders.bottom:SetHeight(size)
@@ -1128,7 +1161,13 @@ local function EnsureHolder(config)
         })
         GUI2:CreateBorder(border, "color.border.default")
         border.RefreshTheme = function()
-            RefreshMinimapBorderAppearance()
+            if MinimapModule.active and MinimapModule.appliedStyle == "square"
+                and MinimapModule.roundedRequested ~= (GUI2.roundedEnabled == true) then
+                -- Use the ownership guard, edit mode and combat deferral.
+                MinimapModule:Refresh("corner-theme")
+            else
+                RefreshMinimapBorderAppearance()
+            end
             if YMap.TextComponents then YMap.TextComponents:RefreshTheme() end
         end
         border.UpdatePixelScale = RefreshMinimapBorderAppearance
@@ -2442,7 +2481,7 @@ local function ApplyBaseOwnership(config, style)
     if not ApplyBaseGeometry(config, style) then return false end
     if style == "square" then
         ApplyHousingOverlay(style)
-        EnsureMask(SQUARE_MASK)
+        if not EnsureMask(MinimapModule:SquareMask()) then EnsureMask(SQUARE_MASK) end
         MinimapModule:ApplyBlobRingScalars(style)
         InstallShapeWrapper()
         RefreshMinimapBorderAppearance(MinimapModule.border)
@@ -2614,6 +2653,7 @@ local function EnsureDifficultyText(difficulty)
     if MinimapModule.difficultyText then return MinimapModule.difficultyText end
     if not (difficulty and GUI2 and GUI2.CreateText) then return nil end
     local text = GUI2:CreateText(difficulty, "", "font.size.md", "color.text.heading")
+    text.gui2ColorKey = nil -- The difficulty tier owns this label's color.
     MinimapModule:ApplyDifficultyTextStyle(text)
     text:SetWordWrap(false)
     text:Hide()

@@ -3,17 +3,26 @@ YUI = _G.YUI or YUI
 local bootstrap = _G.YUI_CORE_EMBED_STATE and _G.YUI_CORE_EMBED_STATE[ADDON_NAME]
 if not YUI or not YUI.IsForever or (bootstrap and bootstrap.productEnabled == false) then return end
 local GUI, M = YUI.GUI2, YUI.ProfessionAssistantModel
+local Feedback = YUI.ProfessionResultFeedback
 local API, Bags = YUI.API.ProfessionAssistant, YUI.API.Bags
 local L = YUI.Locale:Get("ProfessionAssistant")
 local View = {}
 YUI.ProfessionAssistantView = View
 local hoverSlot, hoverGUID, hoverHint
+local hoverSet, hoverEquipped, hoverGain
+local marks = {
+    set = "|cffdfbbff" .. L["mark.set"] .. "|r",
+    wear = "|cff76fa9b" .. L["mark.wear"] .. "|r",
+    vendor = "|cfffee278" .. L["mark.vendor"] .. "|r",
+    protected = "|cfffee278" .. L["mark.protected"] .. "|r",
+}
 local function Color(quality)
     local c = ITEM_QUALITY_COLORS[quality or 2]
     return c.r, c.g, c.b
 end
 local function HideTooltip()
     hoverSlot, hoverGUID, hoverHint = nil, nil, nil
+    hoverSet, hoverEquipped, hoverGain = nil, nil, nil
     GameTooltip:Hide()
 end
 local GLASS_TEXTURE = YUI.Assets:Component("ProfessionAssistant", "BOEGlass.tga")
@@ -59,6 +68,17 @@ function View.ApplyControls(frame, context)
         control.native:SetShown(native)
         button:SetShown(not native)
         control:Feedback("normal")
+    end
+    local protection = frame.protection
+    if protection then
+        protection.gui2SurfaceToken = native and { .24, .15, .07, 1 } or background
+        protection.gui2BorderToken = native and { .73, .55, .27, 1 } or border
+        protection.gui2HoverSurfaceToken = native and { .36, .23, .10, 1 } or background
+        protection.gui2PressedSurfaceToken = background
+        protection.gui2HoverBorderToken, protection.gui2PressedBorderToken = accent, accent
+        protection.gui2TextColorKey, protection.gui2PressedTextColorKey = accent, accent
+        GUI.WindowAppearance:ApplyFont(protection.text, context)
+        protection:RefreshTheme()
     end
     frame.nativeClose:SetShown(native)
     frame.close:SetShown(not native)
@@ -125,6 +145,48 @@ function View.RefreshAppearance(view)
     GUI.WindowAppearance:Refresh(view.right)
 end
 
+local function QualityLevel(item)
+    local color = ITEM_QUALITY_COLORS[item.quality]
+    local name = _G["ITEM_QUALITY" .. item.quality .. "_DESC"] or ""
+    return (color and color.hex or "|cffffffff") .. name .. " " .. item.level .. "|r"
+end
+
+local function GearWarning(item)
+    local text
+    if item.gearSet then text = "|cffdfbbff" .. L["risk.set"]:format(item.gearSet) .. "|r" end
+    if item.equipped then
+        local wear = "|cff76fa9b" .. L["risk.wear"]:format(QualityLevel(item.equipped), QualityLevel(item)) .. "|r"
+        text = text and text .. "\n" .. wear or wear
+    end
+    return text
+end
+
+function View.Confirm(view, item, accept)
+    if not view.confirm then
+        local dialog = GUI.Overlay:CreateConfirmDialog(view.right, {
+            width = 320, title = L["risk.confirm"], confirmText = L["risk.once"],
+            onAccept = function(self) accept(self.item) end,
+        })
+        dialog:SetPoint("CENTER", view.right, "CENTER")
+        dialog:HookScript("OnHide", function(self) self.item = nil end)
+        view.confirm = dialog
+    end
+    local dialog = view.confirm
+    dialog.item = item
+    dialog:SetMessage(item.link .. "\n" .. GearWarning(item))
+    dialog:SetFrameStrata(view.right:GetFrameStrata())
+    dialog:SetFrameLevel(math.max(view.left:GetFrameLevel(), view.right:GetFrameLevel()) + 40)
+    dialog:Open()
+end
+
+local function InventoryHint(slot, protectedOnly)
+    if protectedOnly then return L[slot.item.defaultProtected and "protected.default" or "protected.remove"] end
+    if slot.selected then return L["added"] end
+    if not M.Approved(slot.item) then return L["risk.addHint"] end
+    if slot.item.vendorGain then return L["risk.vendorHint"] end
+    return L["addHint"]
+end
+
 function View.Tooltip(slot, hint)
     hoverSlot, hoverGUID, hoverHint = nil, nil, nil
     GameTooltip:SetOwner(slot, "ANCHOR_RIGHT")
@@ -134,20 +196,39 @@ function View.Tooltip(slot, hint)
             GameTooltip:SetText(item.name)
         else
             hoverSlot, hoverGUID, hoverHint = slot, item.guid, hint
+            hoverSet, hoverEquipped, hoverGain = item.gearSet, item.equipped, item.vendorGain
             local bag, bagSlot = API.GetTooltipBagSlot(item)
             if not bag or GameTooltip:SetBagItem(bag, bagSlot) == false then
                 GameTooltip:SetHyperlink(item.link)
             end
         end
+        local warning = GearWarning(item)
+        if warning then GameTooltip:AddLine(warning, 1, 1, 1, true) end
+        if item.vendorGain then
+            GameTooltip:AddLine(L["risk.vendor"]:format(Bags.MoneyText(item.vendorGain, 12)), 1, .87, .35, true)
+        end
         if hint then GameTooltip:AddLine(hint, 1, .82, 0, true) end
     elseif slot.result then
-        GameTooltip:SetText(L["done"])
+        GameTooltip:SetText(slot.resultName or L["done"])
         if #slot.result == 0 then GameTooltip:AddLine(L["noResult"], 1, .82, 0, true) end
         for _, material in ipairs(slot.result) do
             GameTooltip:AddLine(string.format("%s × %d", material.link, material.count), 1, 1, 1, true)
         end
         if slot.resultValue then
             GameTooltip:AddDoubleLine(L["result.value"], Bags.MoneyText(slot.resultValue, 12), 1, .82, 0, 1, 1, 1)
+            local c = slot.comparison
+            if c then
+                GameTooltip:AddDoubleLine(L["result.expected"], Bags.MoneyText(c.expected, 12), 1, .82, 0, 1, 1, 1)
+                GameTooltip:AddDoubleLine(L["result.delta"], Feedback.Delta(c.delta, 12), 1, .82, 0, 1, 1, 1)
+                GameTooltip:AddDoubleLine(Feedback.Label(c.grade), ("%+.1f%%"):format(100 * c.delta / c.expected), 1, 1, 1, 1, 1, 1)
+                local maximumLabel = slot.resultValue > c.maximum and "result.exceeded"
+                    or (c.best and "result.best" or "result.maximum")
+                GameTooltip:AddDoubleLine(L[maximumLabel], Bags.MoneyText(c.maximum, 12), 1, .82, 0, 1, 1, 1)
+            else
+                GameTooltip:AddLine(L["result.noEstimate"], .8, .8, .8, true)
+            end
+        elseif #slot.result > 0 then
+            GameTooltip:AddLine(L["result.incomplete"], .8, .8, .8, true)
         end
     end
     GameTooltip:Show()
@@ -201,6 +282,7 @@ local function Slot(parent, size, click)
     slot.glassWash:SetColorTexture(1, 1, 1, 1)
     slot.glassWash:SetGradient("VERTICAL", CreateColor(.55, .78, 1, 0), CreateColor(.75, .9, 1, .32))
     slot.ilvl = GUI:CreateText(slot, "", "font.size.md", "color.text.primary")
+    slot.ilvl.gui2ColorKey = nil
     slot.ilvl:SetDrawLayer("OVERLAY", 5)
     slot.ilvl:SetPoint("TOPRIGHT", -3, -3)
     local font = slot.ilvl:GetFont()
@@ -219,7 +301,20 @@ local function Slot(parent, size, click)
     slot.check:SetSize(size * .5, size * .5)
     slot.check:SetPoint("CENTER")
     slot.check:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
-    slot.shapeOverlays = { slot.glass, slot.glassWash, slot.shade, slot.hoverGlow }
+    slot.tagShade = slot:CreateTexture(nil, "OVERLAY", nil, 2)
+    slot.tagShade:SetPoint("BOTTOMLEFT", slot.icon, "BOTTOMLEFT")
+    slot.tagShade:SetPoint("BOTTOMRIGHT", slot.icon, "BOTTOMRIGHT")
+    slot.tagShade:SetHeight(size > 60 and 24 or 19)
+    slot.tagShade:SetColorTexture(1, 1, 1, 1)
+    slot.tagShade:SetGradient("VERTICAL", CreateColor(0, 0, 0, 1), CreateColor(0, 0, 0, .33))
+    slot.tagShade:Hide()
+    slot.tag = GUI:CreateText(slot, "", "font.size.sm", "color.text.primary", "CENTER")
+    slot.tag:SetDrawLayer("OVERLAY", 6)
+    slot.tag:SetWordWrap(false)
+    slot.tag:SetFont(font, size > 60 and 14 or 11, "OUTLINE")
+    slot.tag:SetShadowOffset(1, -1)
+    slot.tag:Hide()
+    slot.shapeOverlays = { slot.glass, slot.glassWash, slot.shade, slot.hoverGlow, slot.tagShade }
     slot:SetScript("OnLeave", ClearSlotHover)
     slot:SetScript("OnHide", ClearSlotHover)
     return slot
@@ -239,6 +334,8 @@ local function SetSlotAppearance(slot, shape, zoom, border, size)
         slot.overlayMask = mask
     end
     slot.ilvl:ClearAllPoints()
+    slot.tag:ClearAllPoints()
+    slot.tag:SetPoint("BOTTOM", slot.icon, "BOTTOM", 0, shape == "diamond" and 6 or shape == "circle" and 4 or 2)
     if shape == "circle" or shape == "diamond" then slot.ilvl:SetPoint("TOP", 0, -8)
     else slot.ilvl:SetPoint("TOPRIGHT", -3, -3) end
 end
@@ -250,7 +347,7 @@ local function BagIconStyle()
     return "square", .03
 end
 
-local function Paint(slot, item, selected, nextTarget, shape, zoom, result)
+local function Paint(slot, item, selected, nextTarget, shape, zoom, result, protectedOnly)
     if (slot.item and slot.item.guid) ~= (item and item.guid) or slot.result ~= result then ClearSlotHover(slot) end
     slot.item, slot.result = item, result
     slot:SetIcon(item and item.icon or nil)
@@ -268,10 +365,19 @@ local function Paint(slot, item, selected, nextTarget, shape, zoom, result)
     else slot:SetIconBorderColor("color.border.default") end
     slot.shade:SetShown(selected == true)
     slot.check:SetShown(selected == true)
+    local mark = item and (protectedOnly and "protected" or M.Mark(item))
+    if slot.mark ~= mark then
+        slot.mark = mark
+        slot.tag:SetText(marks[mark] or "")
+        slot.tag:SetShown(mark ~= nil)
+        slot.tagShade:SetShown(mark ~= nil)
+    end
 end
 
 local function LayoutResult(slot, shape, materialCount, hasValue)
-    if slot.resultShape == shape and slot.materialCount == materialCount and slot.materialsHaveValue == hasValue then
+    local grade = slot.comparison and slot.comparison.grade
+    if slot.resultShape == shape and slot.materialCount == materialCount and slot.materialsHaveValue == hasValue
+        and slot.resultGrade == grade then
         return slot.materialSize
     end
     slot.resultShape, slot.materialCount, slot.materialsHaveValue = shape, materialCount, hasValue
@@ -282,7 +388,8 @@ local function LayoutResult(slot, shape, materialCount, hasValue)
     slot.doneLabel:ClearAllPoints()
     slot.doneLabel:SetPoint("TOP", 0, -inset)
     slot.doneLabel:SetWidth(textWidth)
-    slot.doneLabel:SetText((diamond or circle) and L["result.doneShort"] or L["done"])
+    slot.resultGrade = grade
+    slot.doneLabel:SetText(grade and Feedback.Label(grade) or ((diamond or circle) and L["result.doneShort"] or L["done"]))
     slot.resultMoney:ClearAllPoints()
     slot.resultMoney:SetPoint("BOTTOM", 0, inset)
     slot.resultMoney:SetWidth(textWidth)
@@ -346,6 +453,63 @@ local function LevelOptions(bagLevels, selected)
     table.sort(levels)
     table.insert(levels, 1, { value = 0, text = L["level.any"] })
     return levels
+end
+
+local function ShowSummary(row)
+    local s = row.snapshot
+    if not s then return end
+    GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+    GameTooltip:SetText(L["round.title"]:format(s.count))
+    GameTooltip:AddDoubleLine(L["round.priced"]:format(s.priced), s.priced > 0 and Bags.MoneyText(s.total, 12) or "—",
+        1, .82, 0, 1, 1, 1)
+    GameTooltip:AddLine(L["round.compared"]:format(s.compared), .8, .8, .8)
+    if s.compared > 0 then
+        if s.priced ~= s.compared then
+            GameTooltip:AddDoubleLine(L["round.comparable"], Bags.MoneyText(s.expected + s.delta, 12), 1, .82, 0, 1, 1, 1)
+        end
+        GameTooltip:AddDoubleLine(L["round.expected"], Bags.MoneyText(s.expected, 12), 1, .82, 0, 1, 1, 1)
+        GameTooltip:AddDoubleLine(L["result.delta"], Feedback.Delta(s.delta, 12), 1, .82, 0, 1, 1, 1)
+    end
+    if s.compared < s.count then GameTooltip:AddLine(L["round.excluded"], .8, .8, .8, true) end
+    GameTooltip:Show()
+end
+
+local function CreateSummary(parent)
+    local row = GUI:CreateFrame(parent, { width = 292, height = 44, mouse = true, hidden = true })
+    row:SetPoint("BOTTOM", 0, 62)
+    local function Text(x, y, size, color)
+        local text = GUI:CreateText(row, "", size, color, "CENTER")
+        text:SetPoint("CENTER", x, y)
+        text:SetWidth(142)
+        text:SetWordWrap(false)
+        return text
+    end
+    row.totalTitle = Text(-73, 10, "font.size.sm", "color.text.secondary")
+    row.deltaTitle = Text(73, 10, "font.size.sm", "color.text.secondary")
+    row.total = Text(-73, -8, "font.size.md", "color.text.primary")
+    row.delta = Text(73, -8, "font.size.md", "color.text.primary")
+    local divider = GUI:CreateTexture(row, "color.border.default", "ARTWORK")
+    divider:SetSize(1, 31)
+    divider:SetPoint("CENTER")
+    row:SetScript("OnEnter", ShowSummary)
+    row:SetScript("OnLeave", HideTooltip)
+    row:SetScript("OnHide", function(self) if GameTooltip:GetOwner() == self then HideTooltip() end end)
+    return row
+end
+
+local function UpdateSummary(view, s)
+    local row = view.summary
+    if row.snapshot == s then return end
+    view.feedback:Stop()
+    row.snapshot = s
+    if not s then row:Hide(); return end
+    row.totalTitle:SetText(s.priced == s.count and L["round.title"]:format(s.count)
+        or L["round.known"]:format(s.priced, s.count))
+    row.deltaTitle:SetText(s.compared == s.count and L["result.delta"] or L["round.delta"]:format(s.compared))
+    row.total:SetText(s.priced > 0 and Bags.MoneyText(s.total, 11) or "—")
+    row.delta:SetText(s.compared > 0 and Feedback.Delta(s.delta, 11) or "—")
+    row:Show()
+    if GameTooltip:GetOwner() == row then ShowSummary(row) end
 end
 
 function View.Create(callbacks)
@@ -441,8 +605,11 @@ function View.Create(callbacks)
         end
         view.queue[i] = slot
     end
-    view.pendingCount = GUI:CreateText(view.left, "", "font.size.md", "color.text.primary")
+    view.pendingCount = GUI:CreateText(view.left, "", "font.size.md", "color.text.primary", "LEFT")
+    view.pendingCount:SetWidth(208)
     view.pendingCount:SetPoint("TOPLEFT", 26, -51)
+    view.summary = CreateSummary(view.left)
+    view.feedback = Feedback.New(view.left, view.pendingCount, view.summary.delta)
     view.left.labels = { view.pendingCount }
     view.clear = TextButton(view.left, L["queue.clear"], 80, "RIGHT", function() callbacks.clear(); HideTooltip() end)
     view.clear:SetPoint("TOPRIGHT", -25, -45)
@@ -453,8 +620,8 @@ function View.Create(callbacks)
     view.devAdd:SetShown(YUI.IsDev == true)
     view.inventoryCount = GUI:CreateText(view.right, "", "font.size.md", "color.text.primary")
     view.inventoryCount:SetPoint("TOPLEFT", 22, -51)
-    view.protection = TextButton(view.right, "", 145, "RIGHT", function() callbacks.showProtected(); HideTooltip() end)
-    view.protection:SetPoint("TOPRIGHT", -22, -45)
+    view.skipped = GUI:CreateText(view.right, "", "font.size.md", "color.text.secondary")
+    view.skipped:SetPoint("LEFT", view.right, "BOTTOMLEFT", 22, 32)
     local qualityLabel = GUI:CreateText(view.right, L["quality"], "font.size.lg", "color.text.primary")
     qualityLabel:SetPoint("TOPLEFT", 22, -76)
     local options = { { value = 0, text = L["quality.auto"] } }
@@ -504,9 +671,7 @@ function View.Create(callbacks)
         end)
         slot:SetPoint("CENTER", view.right, "TOPLEFT", 50 + ((i - 1) % 5) * 59, -157 - math.floor((i - 1) / 5) * 49)
         slot:SetScript("OnEnter", function(self)
-            if self.item then
-                ShowSlotTooltip(self, view.protectedOnly and L["protected.remove"] or (self.selected and L["added"] or L["addHint"]))
-            end
+            if self.item then ShowSlotTooltip(self, InventoryHint(self, view.protectedOnly)) end
         end)
         view.inventory[i] = slot
     end
@@ -539,6 +704,10 @@ function View.Create(callbacks)
         parent.controls[#parent.controls + 1] = button
         return button
     end
+    view.protection = GUI:CreateButton(view.right, "", 140, 26)
+    view.right.protection = view.protection
+    view.protection:SetPoint("TOPRIGHT", -22, -43)
+    view.protection:SetScript("OnClick", function() callbacks.showProtected(); HideTooltip() end)
     view.scroll = GUI:CreateVirtualScrollBar(view.right, { width = 12, height = 241,
         onFirstIndexChanged = function(firstRow)
             if InCombatLockdown() then return end
@@ -603,6 +772,7 @@ function View.Create(callbacks)
 end
 
 function View.Render(view, state, list, busy, protectedCount)
+    UpdateSummary(view, state.summary)
     local shape, zoom = BagIconStyle()
     view.devAdd:SetShown(YUI.IsDev == true)
     view.devAdd:SetEnabled(not busy)
@@ -617,6 +787,8 @@ function View.Render(view, state, list, busy, protectedCount)
         Paint(slot, entry and not done and entry.item or nil, false, entry ~= nil and entry == nextEntry, shape, zoom,
             done and entry.loot or nil)
         slot.doneLabel:SetShown(done)
+        slot.comparison = done and entry.comparison or nil
+        slot.resultName = done and entry.item.name or nil
         local resultValue = slot.result and entry.lootValue
         if slot.resultValue ~= resultValue then
             slot.resultValue = resultValue
@@ -646,11 +818,13 @@ function View.Render(view, state, list, busy, protectedCount)
     view.clear:RefreshTheme()
     view.pendingCount:SetText(L["queue.count"]:format(pendingCount))
     local protectedOnly = state.protectedOnly == true
-    view.protectedOnly = protectedOnly
+    if view.protectedOnly ~= protectedOnly then
+        view.protectedOnly = protectedOnly
+        view.right.heading:SetText(L[protectedOnly and "protected.title" or "inventory"])
+    end
     view.inventoryCount:SetText(L[protectedOnly and "protected.count" or "inventory.count"]:format(#list))
-    view.protection.text:SetText(protectedOnly and L["protected.back"] or L["protected.count"]:format(protectedCount or 0))
+    view.protection:SetText(protectedOnly and L["protected.back"] or L["protected.open"]:format(protectedCount or 0))
     view.protection:SetEnabled(not busy)
-    view.protection:RefreshTheme()
     view.protectionHint:SetShown(protectedOnly)
     for _, label in ipairs(view.right.labels) do label:SetShown(not protectedOnly) end
     for _, field in ipairs(view.right.fields) do field:SetShown(not protectedOnly) end
@@ -659,12 +833,10 @@ function View.Render(view, state, list, busy, protectedCount)
     view.maxOffset = math.max(0, math.ceil((#list - 25) / 5) * 5)
     view.offset = math.min(view.offset, view.maxOffset)
     view.scroll:SetScrollState(view.offset / 5 + 1, math.ceil(#list / 5), 5, true)
-    local available = 0
-    for _, item in ipairs(list) do if not M.Contains(state, item.guid) then available = available + 1 end end
     for i, slot in ipairs(view.inventory) do
         local item = list[i + view.offset]
         local selected = item and M.Contains(state, item.guid) ~= nil
-        Paint(slot, item, selected, false, shape, zoom)
+        Paint(slot, item, selected, false, shape, zoom, nil, protectedOnly)
         slot.selected = selected
         slot:SetShown(item ~= nil)
     end
@@ -672,12 +844,30 @@ function View.Render(view, state, list, busy, protectedCount)
     view.automaticQuality = state.quality
     view.quality:SetValue(state.qualityLimit, qualityChanged and { silent = true, force = true } or true)
     view.level:SetValue(state.maxLevel, true)
-    local count = math.min(available, M.Capacity(state))
-    view.add:SetText(string.format(L["addBatch"], count))
+    local count, skipped = M.Batch(state, list)
+    local showSkipped = skipped > 0
+    if view.showSkipped ~= showSkipped then
+        view.showSkipped = showSkipped
+        view.add:ClearAllPoints()
+        if showSkipped then view.add:SetPoint("BOTTOMRIGHT", -22, 16)
+        else view.add:SetPoint("BOTTOM", 0, 16) end
+    end
+    view.skipped:SetShown(showSkipped)
+    if showSkipped then view.skipped:SetText(L["risk.skipped"]:format(skipped)) end
+    view.add:SetText(count == 0 and showSkipped and L["risk.none"] or L["addBatch"]:format(count))
     view.add:SetShown(not protectedOnly)
     view.add:SetEnabled(count > 0 and not busy and not protectedOnly)
     view.cast:SetEnabled(M.Next(state) ~= nil and not busy and not state.preview)
     view.castHost:EnableMouse(M.Next(state) ~= nil and not busy and not state.preview)
+    -- 同一格的 GUID 不变时也可能换装、编辑方案或关闭估值。仅在提示内容变化时重建。
+    local hovered = hoverSlot and hoverSlot.item
+    if hovered and hovered.guid == hoverGUID and GameTooltip:GetOwner() == hoverSlot then
+        local hint = hoverSlot.surface and L["removeHint"] or InventoryHint(hoverSlot, protectedOnly)
+        if hint ~= hoverHint or hovered.gearSet ~= hoverSet or hovered.vendorGain ~= hoverGain
+            or not M.SameComparison(hovered.equipped, hoverEquipped) then
+            View.Tooltip(hoverSlot, hint)
+        end
+    end
 end
 
 function View.PlaceEntry(entry, parent, toolbar)

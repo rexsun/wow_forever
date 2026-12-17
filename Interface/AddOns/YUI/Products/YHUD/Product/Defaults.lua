@@ -1373,7 +1373,7 @@ local ICON_BORDERS = {
     shade = true,
 }
 
-local RESOURCE_BORDER_THICKNESS = {
+local BAR_BORDER_THICKNESS = {
     none = 0,
     thin = 1,
     medium = 2,
@@ -1381,9 +1381,13 @@ local RESOURCE_BORDER_THICKNESS = {
     extraThick = 4,
 }
 
+function YHUD:IsBarBorder(value)
+    return BAR_BORDER_THICKNESS[value] ~= nil
+end
+
 local function NormalizeResourceBorder(value, fallback)
-    value = RESOURCE_BORDER_THICKNESS[value] or value
-    fallback = RESOURCE_BORDER_THICKNESS[fallback] or fallback
+    value = BAR_BORDER_THICKNESS[value] or value
+    fallback = BAR_BORDER_THICKNESS[fallback] or fallback
     return ClampInteger(value, 0, 12, ClampInteger(fallback, 0, 12, 1))
 end
 
@@ -1724,7 +1728,27 @@ function YHUD:CanAlignBarWidth(profile, groupId, targetId)
     return false
 end
 
-function YHUD:NormalizeMonitorAppearanceOverride(value)
+-- TL = 1, TR = 2, BL = 4, BR = 8. Only monitor patches may use zero to clear.
+function YHUD:IsBarCorners(value, allowZero)
+    if value == "square" then return true end
+    if type(value) ~= "table" then return false end
+    local radius, bits = value.radius, value.bits
+    local minimum = allowZero and 0 or 1
+    if type(radius) ~= "number" or radius < minimum or radius > 16 or radius % 1 ~= 0
+        or type(bits) ~= "number" or bits < minimum or bits > 15 or bits % 1 ~= 0 then
+        return false
+    end
+    for key in pairs(value) do
+        if key ~= "radius" and key ~= "bits" then return false end
+    end
+    return true
+end
+
+local function NormalizeBarCorners(value)
+    if value and YHUD:IsBarCorners(value) then return CopyValue(value) end
+end
+
+function YHUD:NormalizeMonitorAppearanceOverride(value, layout)
     if type(value) ~= "table" then return nil end
     local result = {}
     if type(value.fillColor) == "table" then
@@ -1741,6 +1765,9 @@ function YHUD:NormalizeMonitorAppearanceOverride(value)
     end
     if type(value.barProgress) == "table" then
         result.barProgress = self:NormalizeBarProgress(value.barProgress)
+    end
+    if layout == nil or layout == "bars" then
+        result.barCorners = NormalizeBarCorners(value.barCorners)
     end
     if value.cooldownSwipeMode == "disabled"
         or value.cooldownSwipeMode == "forward"
@@ -2264,6 +2291,7 @@ end
 
 local function NormalizeIconGroupStyle(style, fallback)
     style = type(style) == "table" and style or {}
+    style.barCorners = nil
     fallback = type(fallback) == "table"
         and fallback or DEFAULT_ICON_GROUP_STYLE
 
@@ -2489,11 +2517,17 @@ local function NormalizeBarShadow(style, fallback)
         fallback.barShadowColor or DEFAULT_RESOURCE_GROUP_STYLE.barShadowColor)
 end
 
-local function NormalizeDurationGroupStyle(style, fallback)
+local function NormalizeDurationGroupStyle(style, fallback, layout)
     style = type(style) == "table" and style or {}
     fallback = type(fallback) == "table"
         and fallback or DEFAULT_DURATION_GROUP_STYLE
+    local corners = style.barCorners
     style = NormalizeIconGroupStyle(style, fallback)
+    if not YHUD:IsBarBorder(style.barBorder) then style.barBorder = nil end
+    -- 缺省跟随当前主题，不把主题或旧分组的半径写入配置。
+    if layout == nil or layout == "bars" then
+        style.barCorners = NormalizeBarCorners(corners)
+    end
     NormalizeBarShadow(style, fallback)
     style.smoothProgress = NormalizeBoolean(
         style.smoothProgress,
@@ -2695,6 +2729,7 @@ end
 
 local function NormalizeResourceGroupStyle(style, fallback)
     style = type(style) == "table" and style or {}
+    style.barCorners = NormalizeBarCorners(style.barCorners)
     fallback = type(fallback) == "table"
         and fallback or DEFAULT_RESOURCE_GROUP_STYLE
     NormalizeBarShadow(style, fallback)
@@ -2815,9 +2850,16 @@ end
 
 local function NormalizeResourceAppearanceOverride(override, fallback)
     if type(override) ~= "table" then return nil end
+    local corners = NormalizeBarCorners(override.barCorners)
+    -- 单条可以只覆盖圆角，颜色、边框和材质继续跟随分组。
+    if override.barCorners ~= nil and override.border == nil and override.borderColor == nil
+        and override.fillTexture == nil and override.backgroundColor == nil then
+        return corners and { barCorners = corners } or nil
+    end
     fallback = type(fallback) == "table"
         and fallback or DEFAULT_RESOURCE_GROUP_STYLE
     return {
+        barCorners = corners,
         border = NormalizeResourceBorder(override.border, fallback.border),
         borderColor = NormalizeColor(
             override.borderColor,
@@ -4482,7 +4524,7 @@ local function NormalizeContent(profile, content, scope, specKey)
         )
         monitor.appearanceOverride =
             YHUD:NormalizeMonitorAppearanceOverride(
-                monitor.appearanceOverride
+                monitor.appearanceOverride, groups[groupId].layout
             )
         monitor.skillAuraDisplayOverride = nil
         return true
@@ -4559,7 +4601,7 @@ local function NormalizeContent(profile, content, scope, specKey)
             )
             monitor.appearanceOverride =
                 YHUD:NormalizeMonitorAppearanceOverride(
-                    monitor.appearanceOverride
+                    monitor.appearanceOverride, groups[groupId].layout
                 )
             monitor.skillAuraDisplayOverride = nil
         end
@@ -5994,6 +6036,284 @@ function YHUD:NormalizeVisibilityRule(rule, groupId)
     return NormalizeVisibilityRule(CopyValue(rule), groupId)
 end
 
+-- 副本布局跨专精共享。旧方案不强行扩容，缺省值仅在读取或首次编辑时展开。
+do
+    local placements = {
+        aura = { 36, 48, "#aeeb65" },
+        alert = { 50, 30, "#ffd773" },
+        cast = { 50, 68.2, "#ffb755" },
+        ring = { 50, 50, "#ff3333" },
+        timeline = { 74.2, 49, "#67ddec" },
+    }
+    if YHUD.Client.id == "forever" then
+        placements.aura[1], placements.aura[2] = 37.18262035494262, 42.25259835728322
+        placements.cast[2] = placements.aura[2]
+        placements.timeline[1], placements.timeline[2] = 63.48389606629641, 50.45572918115391
+        placements.timeline.placement = {
+            version = 2,
+            anchor = { point = "BOTTOMLEFT", relative = "UIParent", relativePoint = "CENTER" },
+            offset = { x = 155, y = -60 },
+            fallback = {
+                version = 2,
+                anchor = { point = "CENTER", relative = "UIParent", relativePoint = "CENTER" },
+                offset = { x = 264, y = -5 },
+            },
+        }
+    end
+
+    local function Number(value, minimum, maximum, fallback)
+        if type(value) ~= "number" or value ~= value
+            or value == math.huge or value == -math.huge then return fallback end
+        return math.max(minimum, math.min(maximum, value))
+    end
+
+    local raidRoles = { ALL=true, T=true, H=true, D=true, TH=true, TD=true, HD=true }
+    function YHUD:IsRaidRoleSet(roles)
+        return raidRoles[roles] == true
+    end
+
+    function YHUD:IsRaidTextOutline(value)
+        return COOLDOWN_TEXT_OUTLINES[value] == true
+    end
+
+    local raidShapes = { square = true, roundedSquare = true, circle = true }
+    function YHUD:IsRaidIconShape(value) return raidShapes[value] == true end
+    function YHUD:IsRaidGlow(value) return MONITOR_GLOW_STYLES[value] == true end
+
+    -- 只接收 GUI2 的外观参数。形状、锚点和框体状态由渲染层决定。
+    local glowNumbers = { size=true, lines=true, thickness=true, length=true, speed=true,
+        alpha=true, falloff=true, offsetX=true, offsetY=true }
+    local function Finite(value)
+        return type(value) == "number" and value == value and math.abs(value) < math.huge
+    end
+    local textParts = {
+        aura = { "detail", "timer", "count" }, alert = { "title" },
+        cast = { "title", "timer" }, ring = { "timer", "detail" },
+        timeline = { "title", "timer" },
+    }
+    function YHUD:RaidTextParts(kind) return textParts[kind] end
+    function YHUD:RaidTextDefaultSize(kind, part, row)
+        if part == "timer" then
+            if kind == "ring" then return math.min(32, math.max(16, math.floor((row.diameter - 2*row.thickness)*.35))) end
+            if kind == "aura" then return math.min(22, math.max(11, math.floor(row.iconSize*.39))) end
+            if kind == "timeline" and row.mode == "axis" then return math.min(row.bold and 19 or 16, math.floor(row.axisSize*.49)) end
+            return 13
+        end
+        if kind == "alert" then return row.bold and 32 or 28 end
+        return kind == "aura" and 13 or 14
+    end
+    function YHUD:NormalizeRaidTexts(kind, source)
+        if type(source) ~= "table" or not textParts[kind] then return end
+        local result = {}
+        for key, value in pairs(source) do
+            local allowed = false
+            for _, part in ipairs(textParts[kind]) do if key == part then allowed = true end end
+            if not allowed or type(value) ~= "table" then return end
+            local row = {}
+            for field, v in pairs(value) do
+                if field == "size" and Finite(v) then
+                    row.size = ClampInteger(v, 8, 48, 14)
+                elseif field == "color" and type(v) == "string" and v:match("^#%x%x%x%x%x%x$") then
+                    row.color = v:lower()
+                elseif field == "font" and type(v) == "string" and #v > 0 and #v <= 160 then
+                    row.font = NormalizeFontChoice(v)
+                else return end
+            end
+            if next(row) then result[key] = row end
+        end
+        return result
+    end
+
+    -- 保存 GUI2 的参数，绘制只读取配置变更时展开的配方。旧版形状保留原来的边框和裁切。
+    local recipes = setmetatable({}, {__mode="k"})
+    function YHUD:NormalizeRaidSkin(skin)
+        local skins = YUI.GUI2 and YUI.GUI2.IconSkins
+        if not skins or type(skin) ~= "table" or not skins.definitions[skin.skinId] then return end
+        local options = skins:NormalizeOptions(skin.skinOptions)
+        if not options then return end
+        local clean = { skinId=skin.skinId, skinOptions=options }
+        recipes[clean] = skins:Resolve(clean, "Halo")
+        return clean
+    end
+    function YHUD:RaidIconRecipe(skin)
+        if type(skin) ~= "table" then return end
+        local recipe = recipes[skin]
+        if not recipe then
+            local clean = self:NormalizeRaidSkin(skin)
+            if clean then recipe = recipes[clean]; recipes[skin] = recipe end
+        end
+        return recipe
+    end
+    function YHUD:IsRaidGlowAppearance(value)
+        if type(value) ~= "table" or not self:IsRaidGlow(value.style) then return false end
+        for key, param in pairs(value) do
+            if key == "color" then
+                if type(param) ~= "table" then return false end
+                for channel, number in pairs(param) do
+                    if type(channel) ~= "number" or channel < 1 or channel > 4 or channel % 1 ~= 0
+                        or not Finite(number) then return false end
+                end
+            elseif key ~= "style" and (not glowNumbers[key] or not Finite(param)) then
+                return false
+            end
+        end
+        return true
+    end
+    function YHUD:NormalizeRaidGlowAppearance(value)
+        if not self:IsRaidGlowAppearance(value) then return nil end
+        local appearance = NormalizeMonitorGlowAppearance(value)
+        appearance.length = ClampInteger(value.length, 4, 128, 20)
+        appearance.falloff = ClampUnit(value.falloff, 0.3)
+        return appearance
+    end
+
+    -- 归一化、属性滑块与临时预览共用最小值、最大值和默认值。
+    local appearanceRanges = {
+        aura = {
+            iconSize = { 28, 72, 45 }, iconGap = { 0, 32, 10 },
+            rowGap = { 0, 24, 4 }, columns = { 1, 8, 4 },
+        },
+        alert = { iconSize = { 28, 72, 37 } },
+        cast = { rowHeight = { 18, 40, 25 }, barWidth = { 136, 360, 234 }, iconGap = { 0, 16, 4 } },
+        ring = { diameter = { 70, 200, 120 }, thickness = { 2, 12, 8 } },
+        timeline = {
+            barWidth = { 136, 360, 184 }, rowHeight = { 18, 40, 24 }, rowGap = { 0, 20, 6 },
+            iconGap = { 0, 16, 4 }, axisLength = { 180, 480, 240 },
+            axisWidth = { 90, 300, 148 }, axisSize = { 24, 48, 32 },
+        },
+    }
+    function YHUD:RaidAppearanceRange(kind, field)
+        local ranges = appearanceRanges[kind]
+        local spec = ranges and ranges[field]
+        if spec then return spec[1], spec[2], spec[3] end
+    end
+    function YHUD:RaidTimelineRange(field)
+        return self:RaidAppearanceRange("timeline", field)
+    end
+    local timelineTextures = { ["YUI Solid"] = "solid", ["YUI G1"] = "yui-g1", ["YUI G2"] = "yui-g2" }
+    function YHUD:NormalizeRaidTimelineTexture(value)
+        if type(value) ~= "string" or #value > 160 then return end
+        -- SharedMedia registers decorated names. Keep external keys intact
+        -- for lookup and use the built-in IDs for YUI texture cropping.
+        local name = value:gsub("|[cC]%x%x%x%x%x%x%x%x", ""):gsub("|[rR]", "")
+        if name:find("[/\\|%c]") or not name:find("%S") then return end
+        return timelineTextures[name:match("^%s*(.-)%s*$")] or value
+    end
+
+    -- 相对锚点只保存稳定框体名。x/y 始终保留为屏幕位置，不能导出临时投影。
+    function YHUD:NormalizeRaidPlacement(kind, value, layout)
+        if type(value) ~= "table" or value.version ~= 2 then return end
+        local anchor, offset = value.anchor, value.offset
+        if type(anchor) ~= "table" or type(offset) ~= "table"
+            or not GROUP_PLACEMENT_POINTS[anchor.point] or not GROUP_PLACEMENT_POINTS[anchor.relativePoint]
+            or not Number(offset.x, -2000, 2000) or not Number(offset.y, -2000, 2000) then return end
+        local name = anchor.relative
+        if type(name) ~= "string" or name == "" or #name > 160 or name:find("[%s%c|]")
+            or name:match("^YUI_YHUD_Design") or name:match("^YUI_YHUD_RaidPreview_")
+            or name:match("^YUI_LayoutOverlay_") then return end
+        local target = name:match("^YUI_YHUD_Raid_(.*)$")
+        if target then
+            -- 导入时按原始布局检查整条链，结果不依赖五组的遍历顺序。
+            for _ in pairs(placements) do
+                if target == kind or not placements[target] then return end
+                local row = layout and layout[target]
+                local link = type(row) == "table" and row.placement
+                local parent = type(link) == "table" and link.anchor
+                local relative = type(parent) == "table" and parent.relative
+                target = type(relative) == "string" and relative:match("^YUI_YHUD_Raid_(.*)$")
+                if not target then break end
+            end
+        end
+        local placement = NormalizeBasicGroupPlacement(value)
+        local fallback = value.fallback
+        if type(fallback) == "table" and type(fallback.anchor) == "table"
+            and fallback.anchor.relative == "UIParent" and type(fallback.offset) == "table"
+            and Number(fallback.offset.x, -2000, 2000) and Number(fallback.offset.y, -2000, 2000) then
+            placement.fallback = NormalizeBasicGroupPlacement(fallback)
+        end
+        return placement
+    end
+
+    function YHUD:NormalizeRaidMonitorSettings(settings)
+        settings = type(settings) == "table" and settings or {}
+        local layout = type(settings.layout) == "table" and settings.layout or {}
+        local result = { layout = {}, vis = {} }
+        for kind, defaults in pairs(placements) do
+            local row = type(layout[kind]) == "table" and layout[kind] or {}
+            -- 拖动会清除锚点并保存屏幕坐标。只有完全未设位置时才补默认锚点。
+            local placement = row.placement
+            if placement == nil and row.x == nil and row.y == nil then
+                placement = defaults.placement
+            end
+            result.layout[kind] = {
+                x = Number(row.x, 0, 100, defaults[1]),
+                y = Number(row.y, 0, 100, defaults[2]),
+                placement = self:NormalizeRaidPlacement(kind, placement, layout),
+                size = Number(row.size, 60, 160, 100),
+                opacity = Number(row.opacity, 20, 100, 100),
+                color = type(row.color) == "string" and row.color:match("^#%x%x%x%x%x%x$")
+                    and row.color:lower() or defaults[3],
+                outline = NormalizeChoice(row.outline, COOLDOWN_TEXT_OUTLINES, "outlineShadow"),
+                glow = NormalizeChoice(row.glow, MONITOR_GLOW_STYLES, "none"),
+                show = row.show ~= false,
+                bold = row.bold ~= false,
+            }
+            local target = result.layout[kind]
+            -- 旧版只有样式字符串，继续使用分组颜色，首次编辑参数时才保存独立外观。
+            if row.glowAppearance then
+                target.glowAppearance = self:NormalizeRaidGlowAppearance(row.glowAppearance)
+                if target.glowAppearance then target.glow = target.glowAppearance.style end
+            end
+            for field, spec in pairs(appearanceRanges[kind]) do
+                target[field] = math.floor(Number(row[field], spec[1], spec[2], spec[3]) + .5)
+            end
+            if kind ~= "ring" then
+                target.skin = self:NormalizeRaidSkin(row.skin)
+                local recipe = self:RaidIconRecipe(target.skin)
+                target.shape = recipe and recipe.shape or NormalizeChoice(row.shape, raidShapes, "roundedSquare")
+            end
+            local textSource = row.texts
+            if kind == "alert" then
+                -- 旧版副标题不能让主文字的字体、字号和颜色一起失效。
+                if type(textSource) == "table" and textSource.detail ~= nil then
+                    textSource = { title = textSource.title }
+                end
+            elseif kind ~= "timeline" then
+                target.detail = row.detail ~= false
+            elseif type(textSource) == "table" and textSource.heading ~= nil then
+                -- 旧方案的分组标题已停用，保留技能名和倒计时的自定义样式。
+                textSource = { title = textSource.title, timer = textSource.timer }
+            end
+            local texts = self:NormalizeRaidTexts(kind, textSource)
+            if texts and next(texts) then target.texts = texts end
+            if kind == "aura" then
+                target.colorByType = row.colorByType ~= false
+                target.linkGlow = row.linkGlow ~= false
+            elseif kind == "timeline" then
+                target.showType = row.showType ~= false
+                target.mode = row.mode == "axis" and "axis" or "bars"
+                target.axisSide = row.axisSide == "left" and "left" or "right"
+                target.fillTexture = self:NormalizeRaidTimelineTexture(row.fillTexture) or "solid"
+            end
+        end
+        -- 未加载目录也能往返有效身份。只接受视觉字段，禁止带入声音或演示数据。
+        if type(settings.vis) == "table" then
+            for uid, row in pairs(settings.vis) do
+                if type(uid) == "string" and #uid <= 160 and uid:match("^%d+%.%d+%.[%w_%-]+$")
+                    and type(row) == "table" then
+                    local override = {}
+                    if type(row.on) == "boolean" then override.on = row.on end
+                    if raidRoles[row.roles] then override.roles = row.roles end
+                    if placements[row.view] then override.view = row.view end
+                    override.lead = Number(row.lead, 0, 60)
+                    if next(override) then result.vis[uid] = override end
+                end
+            end
+        end
+        return result
+    end
+end
+
 function YHUD:NormalizeSkyridingSettings(settings)
     return NormalizeSkyridingSettings(CopyValue(settings))
 end
@@ -6140,7 +6460,8 @@ function YHUD:GetDurationGroupStyle(profile, groupId)
     end
     return NormalizeDurationGroupStyle(
         CopyValue(groups[groupId]),
-        fallback
+        fallback,
+        group and group.layout
     )
 end
 
@@ -6263,7 +6584,8 @@ function YHUD:GetEffectiveResourceStyle(profile, groupId, resourceId, specID)
     local setting = self:GetResourceSetting(profile, resourceId, groupId)
     local definition = self.ResourceCatalog and self.ResourceCatalog:GetDefinition(resourceId, profile, groupId)
     local text = setting.textOverride or global
-    local appearance = setting.appearanceOverride or global
+    local override = setting.appearanceOverride
+    local appearance = override and override.border ~= nil and override or global
     local fillColor = setting.fillColor
     local heightOverride = setting.heightOverride
     local group = profile and profile.groups and profile.groups.items[groupId]
@@ -6294,6 +6616,7 @@ function YHUD:GetEffectiveResourceStyle(profile, groupId, resourceId, specID)
         textColor = CopyValue(text.textColor),
         runeCooldownTextSize = setting.runeCooldownTextSize,
         runeCooldownTextMode = setting.runeCooldownTextMode,
+        barCorners = override and override.barCorners or global.barCorners,
         border = appearance.border,
         borderColor = CopyValue(appearance.borderColor),
         fillTexture = appearance.fillTexture,
@@ -6417,6 +6740,9 @@ function YHUD:NormalizeProfile(profile, specKey)
     end
     FillDefaults(profile, profileDefaults)
     profile.skyriding = NormalizeSkyridingSettings(profile.skyriding)
+    if profile.raidMonitor ~= nil then
+        profile.raidMonitor = self:NormalizeRaidMonitorSettings(profile.raidMonitor)
+    end
     if sourceResourceSettings then
         profile.resources.settingsByResource = sourceResourceSettings
     end
@@ -6820,7 +7146,8 @@ function YHUD:NormalizeProfile(profile, specKey)
             end
             style.groups[groupId] = NormalizeDurationGroupStyle(
                 style.groups[groupId],
-                fallback
+                fallback,
+                group.layout
             )
         elseif group.layout == "resource" then
             style.groups[groupId] = NormalizeResourceGroupStyle(
@@ -7043,6 +7370,7 @@ function YHUD:LoadConsolePreferences()
     preferences.soundEnabled = preferences.soundEnabled ~= false
     preferences.assistedHighlight = preferences.assistedHighlight == true
     preferences.pressFeedback = preferences.pressFeedback == true
+    preferences.showOtherMonitors = preferences.showOtherMonitors == true
     self.consolePreferences = preferences
     self.monitorSoundEnabled = self.Client.soundReminders ~= false and preferences.soundEnabled
     return preferences
@@ -7056,7 +7384,7 @@ function YHUD:GetConsolePreference(key)
         if sound then return sound.enabled end
     end
     local preferences = self.consolePreferences or self:LoadConsolePreferences()
-    if key == "assistedHighlight" or key == "pressFeedback" then
+    if key == "assistedHighlight" or key == "pressFeedback" or key == "showOtherMonitors" then
         return preferences and preferences[key] == true or false
     end
     return not preferences or preferences[key] ~= false
@@ -7072,7 +7400,7 @@ function YHUD:SetConsolePreference(key, value)
         return YUI.Sound:SetPreferences(sound)
     end
     if key ~= "autoHidePersonalResource" and key ~= "soundEnabled" and key ~= "assistedHighlight"
-        and key ~= "pressFeedback" then
+        and key ~= "pressFeedback" and key ~= "showOtherMonitors" then
         return false, "unknown-console-preference"
     end
     local preferences, code = self:LoadConsolePreferences()

@@ -165,8 +165,13 @@ local function GetLagToleranceTooltipSummary()
 end
 
 local function GetFormattedText(style, value, metricType, isHovered, classColorHex, db)
-    return YUI.SystemMetrics.Display:FormatText(style,metricType,value,db,
+    local text = YUI.SystemMetrics.Display:FormatText(style, metricType, value, db,
         isHovered and classColorHex or nil)
+    -- The metric formatter colours only the number. Include the prefix and unit.
+    if isHovered then
+        return "|c" .. classColorHex .. text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") .. "|r"
+    end
+    return text
 end
 
 -- 系统 Tooltip 逻辑
