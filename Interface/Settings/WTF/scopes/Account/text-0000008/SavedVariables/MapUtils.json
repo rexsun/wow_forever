@@ -1365,6 +1365,40 @@
               "$text": "text-0005386"
             },
             "value": true
+          },
+          {
+            "key": {
+              "$text": "text-0005749"
+            },
+            "value": {
+              "$number": "number-0000708"
+            }
+          },
+          {
+            "key": {
+              "$text": "text-0005750"
+            },
+            "value": {
+              "$number": "number-0000708"
+            }
+          },
+          {
+            "key": {
+              "$text": "text-0005751"
+            },
+            "value": true
+          },
+          {
+            "key": {
+              "$text": "text-0005752"
+            },
+            "value": true
+          },
+          {
+            "key": {
+              "$text": "text-0005753"
+            },
+            "value": true
           }
         ]
       }
