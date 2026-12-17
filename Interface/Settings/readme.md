@@ -115,7 +115,7 @@ The helper filters parsed data before assigning aliases:
 - MapUtils exports the top-level preferences of `MAUTTAB` only, such as `INSTANCEPLAYERPOS` (player position on dungeon maps). Every nested table is excluded: friends' transport sightings, per-character flight knowledge, captured and edited pins, What's New state and D4 shared-setting timestamps. Window size and position are excluded too.
 - Auctionator keeps its configuration, shopping lists and selling groups; its price database, posting history, vendor-price cache, recent searches and scan time are excluded.
 - Details keeps its profiles and options; per-character profile assignments, spell/NPC/item/keystone caches, encounter data, recent players, exit logs, backups and access timestamps are excluded.
-- GatherLite's node database, Lueur's learned quest objects and containers and Waypoint UI's last-loaded version are excluded. Lueur's backup of this machine's own CVars (`savedCVars`, `cvarsReturned`) stays local, so Lueur still returns the right values when it is switched off.
+- GatherLite's node database and Waypoint UI's last-loaded version are excluded.
 - DBM keeps its profiles, minimap button and module options; groupmates' keystones (`DBM_Keystones`), the times install reminders were dismissed (`DBM_AnnoyingPopupDisables`) and, in each profile, its last-run revision and the sound and break-timer state it restores after a fight are excluded.
 - Other installed addons are exported in full, apart from the AceDB character scopes above. When an addon is installed or updated, check its new file with Review and add any cache or history to `EXCLUDED_PATHS` in `tools/wtf_settings.py`.
 

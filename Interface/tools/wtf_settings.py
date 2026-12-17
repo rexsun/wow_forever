@@ -44,8 +44,6 @@ EXCLUDED_PATHS = {
         {('__details_backup',), ('__details_debug',), ('_detalhes_global', 'boss_mods_timers', 'latest_boss_mods_access')}
         | {('_detalhes_global', key) for key in DETAILS_RUNTIME}),
     'GatherLite.lua': frozenset({('GatherLiteSettings', 'global', 'nodes')}),
-    # savedCVars is Lueur's backup of this machine's own CVars, returned when it is disabled.
-    'Lueur.lua': frozenset(('LueurDB', key) for key in ('questObjects', 'containers', 'savedCVars', 'cvarsReturned')),
     'WaypointUI.lua': frozenset({('WaypointDB_Global', 'lastLoadedVersion')}),
     # Groupmates' keystones and the times install reminders were dismissed on this machine.
     'DBM-Core.lua': frozenset({('DBM_Keystones',), ('DBM_AnnoyingPopupDisables',)}),

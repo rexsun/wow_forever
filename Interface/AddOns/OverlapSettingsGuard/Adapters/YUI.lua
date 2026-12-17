@@ -20,7 +20,7 @@ local pendingRefresh = {}
 local MARKERS = { FlightMarkers = "travel.flight", CrossingMarkers = "travel.crossing" }
 local DISENCHANT_CONFIG, DISENCHANT_FIELD = "ProfessionAssistant_Config", "showDisenchantValue"
 -- YUI component features guarded through YUI's own switch, which runs their disable callback.
-local FEATURES = { AuctionHelper = "auction helper", InteractionGlow = "interaction glow" }
+local FEATURES = { AuctionHelper = "auction helper" }
 local PLAYER_RESOURCES = { PlayerHealth = { "health" }, PlayerCast = { "cast" } }
 
 local function LiveProfile()

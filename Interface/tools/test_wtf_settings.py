@@ -17,7 +17,7 @@ SPEC.loader.exec_module(MODULE)
 
 INSTALLED = (
     "YUI", "EllesmereUI", "EllesmereUINameplates", "EllesmereUIRaidFrames", "EllesmereUIUnitFrames",
-    "GearInsight_Forever", "MapUtils", "Auctionator", "Details", "GatherLite", "Lueur",
+    "GearInsight_Forever", "MapUtils", "Auctionator", "Details", "GatherLite",
     "WaypointUI", "Skinner", "!BugGrabber", "CharacterUIBaseline", "AuctionPriceFeed", "DBM-Core",
 )
 
@@ -63,20 +63,20 @@ class SettingsTests(unittest.TestCase):
         auctionator.write_text('AUCTIONATOR_CONFIG={undercut_percentage=5} AUCTIONATOR_SHOPPING_LISTS={{name="Herbs"}} AUCTIONATOR_PRICE_DATABASE={["PvE Horde"]={["123"]={m=500}}} AUCTIONATOR_RECENT_SEARCHES={"Secret Search"}')
         details = self.saved / "Details.lua"
         details.write_text('_detalhes_global={always_use_profile=true,__profiles={Main={row_height=14}},__char_profiles={Hero="Main"},boss_icon_cache={a=1},combat_id_global=8880} __details_backup={_exit_error={"boom"}}')
-        lueur = self.saved / "Lueur.lua"
-        lueur.write_text('LueurDB={size=120,savedCVars={SoftTargetInteract="3"},containers={[759]=true},questObjects={[1]=true}}')
         gather = self.saved / "GatherLite.lua"
         gather.write_text('GatherLiteSettings={global={nodes={herb={1}},controlsGuideSeen=true},char={Hero={x=1}},profiles={Default={}}}')
         self.export()
         readable = MODULE.readable_snapshot(self.output, self.state)
         for wanted in ("undercut_percentage", "Herbs", "row_height", "always_use_profile", "controlsGuideSeen"):
             self.assertIn(wanted, readable)
-        for unwanted in ("PRICE_DATABASE", "Secret Search", "__char_profiles", "boss_icon_cache", "combat_id_global", "__details_backup", "savedCVars", "containers", "questObjects", "nodes"):
+        for unwanted in ("PRICE_DATABASE", "Secret Search", "__char_profiles", "boss_icon_cache", "combat_id_global", "__details_backup", "nodes"):
             self.assertNotIn(unwanted, readable)
-        lueur.write_text('LueurDB={size=90,savedCVars={SoftTargetInteract="1"},containers={[1]=true}}')
+        gather.write_text('GatherLiteSettings={global={nodes={ore={2}},controlsGuideSeen=false}}')
         details.write_text('_detalhes_global={always_use_profile=false,__char_profiles={Alt="Other"},combat_id_global=9999}')
         MODULE.restore_settings(self.game, self.state)
-        self.assertEqual(MODULE.parse_lua(lueur.read_text()), {'LueurDB': {'size': 120, 'savedCVars': {'SoftTargetInteract': '1'}, 'containers': {1: True}}})
+        gathered = MODULE.parse_lua(gather.read_text())['GatherLiteSettings']['global']
+        self.assertEqual(gathered['nodes'], {'ore': {1: 2}})
+        self.assertTrue(gathered['controlsGuideSeen'])
         restored = MODULE.parse_lua(details.read_text())['_detalhes_global']
         self.assertEqual(restored['__char_profiles'], {'Alt': 'Other'})
         self.assertEqual(restored['combat_id_global'], 9999)

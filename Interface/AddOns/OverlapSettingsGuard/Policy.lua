@@ -98,12 +98,6 @@ OSG.policy = {
     label = "YUI: Auction house shopping panel", when = { "YUI", "Auctionator" },
     reason = "Auctionator owns auction shopping lists and searches; YUI must not dock a second shopping panel.",
   },
-  -- v375: off by default; it holds temporary values of the soft-target settings Lueur writes.
-  {
-    id = "yui.interactionglow", adapter = "YUI", key = "InteractionGlow",
-    label = "YUI: Interaction Glow on the object you would interact with", when = { "YUI", "Lueur" },
-    reason = "Lueur owns the in-world glow on ore, herbs, chests, quest objects and fishing bobbers; a second glow would mark the same object and change the same soft-target settings.",
-  },
   -- v374: on by default, priced from Auctionator by wrapping Auctionator's own tooltip function.
   {
     id = "yui.disenchantvalue", adapter = "YUI", key = "DisenchantValue",

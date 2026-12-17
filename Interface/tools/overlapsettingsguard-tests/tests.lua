@@ -88,18 +88,19 @@ test("the shipped policy has no errors", function()
   local w = Stubs.Fresh(ADDON_ROOT, {})
   local problems = w.ns.ValidatePolicy(w.ns.policy, w.ns.adapters)
   eq(#problems, 0, "policy problems: " .. table.concat(problems, "; "))
-  eq(#w.ns.policy, 84, "rule count")
+  eq(#w.ns.policy, 83, "rule count")
 end)
 
 test("no rule names an addon removed from the pack", function()
   local w = Stubs.Fresh(ADDON_ROOT, {})
-  local removed = { Skinner = true, YouDontNeedThis = true, Details_RaidCheck = true }
+  local removed = { Skinner = true, YouDontNeedThis = true, Details_RaidCheck = true, Lueur = true }
   for _, rule in ipairs(w.ns.policy) do
     for _, name in ipairs(rule.when) do
       ok(not removed[name], rule.id .. " still requires " .. name)
     end
   end
   ok(w.ns.adapters.Skinner == nil, "Skinner adapter is gone")
+  ok(not w.ns.adapters.YUI.Knows("InteractionGlow"), "YUI Interaction Glow is no longer guarded")
 end)
 
 test("ValidatePolicy reports bad rules", function()
@@ -674,7 +675,6 @@ end)
 assert(loadfile(TESTS_ROOT .. "gearinsight.lua"))()(test, eq, ok, Stubs, CurrentLoaded, StatusOf)
 assert(loadfile(TESTS_ROOT .. "forever_essentials.lua"))()(test, eq, ok, Stubs, CurrentLoaded, StatusOf)
 assert(loadfile(TESTS_ROOT .. "maputils.lua"))()(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
-assert(loadfile(TESTS_ROOT .. "lueur.lua"))()(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
 assert(loadfile(TESTS_ROOT .. "yui_auction.lua"))()(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
 assert(loadfile(TESTS_ROOT .. "auctionator_autoscan.lua"))()(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
 assert(loadfile(TESTS_ROOT .. "yui_lootroll.lua"))()(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
@@ -683,7 +683,6 @@ assert(loadfile(TESTS_ROOT .. "gearinsight_v14.lua"))()(test, eq, ok, Stubs, Cur
 assert(loadfile(TESTS_ROOT .. "eui_tooltip.lua"))()(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
 assert(loadfile(TESTS_ROOT .. "dbm.lua"))()(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
 assert(loadfile(TESTS_ROOT .. "yui_v374.lua"))()(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
-assert(loadfile(TESTS_ROOT .. "yui_interactionglow.lua"))()(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
 
 for _, t in ipairs(tests) do
   local passed, err = pcall(t.fn)

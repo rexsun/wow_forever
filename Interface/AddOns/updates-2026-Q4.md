@@ -2,6 +2,22 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-17 - Remove Lueur, turn on YUI Interaction Glow (OverlapSettingsGuard 0.47.0)
+
+- Remove Lueur 2.2.1 by the owner's decision after a feature review: YUI v377's Interaction Glow lights up the same objects (ore, herbs, quest objects, chests, fishing bobbers) and adds the 40 library books, with a color and one of ten effects (or Random) per category. Removed folder: `Lueur`; sixty-nine upstream addon folders plus three local addons remain.
+  - Same in both: soft-target interact at 15 yards in all directions, the NPC interact icon hidden, ore and herbs only with the profession (fixed in YUI), the effect cut out around the character, no glow in combat (fixed in YUI), and a dimmed glow on objects the game refuses for now.
+  - Lost with Lueur: the Other objects category, herb/ore tracking alternation, effect size, intensity, offset and second color, fading behind scenery, range and direction choices, hiding in instances, the ignore list and its key bindings, profiles, `/lueur` and its preview. None was in use: every character had Other objects and tracking alternation off, and the account settings were at their defaults.
+  - YUI writes its soft-target values as temporary CVars, so nothing is saved. Lueur had already given its own values back at the last logout (`cvarsReturned`).
+- Guard 0.47.0, 83 rules: removed `yui.interactionglow` and the YUI adapter's Interaction Glow feature entry. Tests: `lueur.lua` and `yui_interactionglow.lua` removed; the removed-addon test, failing first, now also names Lueur and checks that the YUI adapter no longer knows `InteractionGlow`.
+- Settings export: `tools/wtf_settings.py` no longer lists Lueur's caches and CVar backup; its test uses GatherLite's node database instead. The anonymous snapshot `Lueur.json` under `Settings/WTF` is removed.
+- Live WTF (not in Git): removed Lueur's line from all 15 characters' `AddOns.txt` and the `Lueur.lua` saved variables (and `.bak` copies) for the account and 5 characters; set `Components.InteractionGlow` to on in YUI's shared `Default` profile, keeping YUI's default effects and colors. Backup: `WoW Addon Backups/_forever_/remove-lueur-20261217-102856`.
+- Docs: `readme.md`, the guard readme, the CharacterUIBaseline readme and `Settings/readme.md` no longer describe Lueur; historical entries are unchanged.
+- Verification:
+  - 134 guard tests pass; the rule count is 83.
+  - 90 pytest tests (2 skipped) and the patch check (29 patches) pass.
+  - The CharacterUIBaseline, profile compatibility, adoption, sync (123), helper (3) and watcher (40) tests pass.
+  - Nothing was run in game or checked at the three supported resolutions.
+
 ## 2026-12-16 - Remove three addons (OverlapSettingsGuard 0.46.0)
 
 - Remove Skinner beta12.71139.2, You Don't Need This 0.6.1 and Details_RaidCheck (bundled with Details 15472.172), by the owner's decision after an overlap review. Removed folders: `Skinner`, `YouDontNeedThis`, `Details_RaidCheck`; seventy upstream addon folders plus three local addons remain.
