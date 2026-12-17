@@ -8,6 +8,7 @@ Quarterly logs:
 
 ## 2026 Q4
 
+- 2026-12-17 · **EllesmereUI 10.2**: [Update EllesmereUI to 10.2](AddOns/updates-2026-Q4.md#2026-12-17---update-ellesmereui-to-102)
 - 2026-12-17 · **YUI v379, GearInsight Forever 1.14.18, MapUtils 1.10.60, GatherLite 8.5.5, OverlapSettingsGuard 0.49.0**: [Update four addon packages (OverlapSettingsGuard 0.49.0)](AddOns/updates-2026-Q4.md#2026-12-17---update-four-addon-packages-overlapsettingsguard-0490)
 - 2026-12-17 · **EllesmereUI Blizzard Skins+ 10.1.8, OverlapSettingsGuard 0.48.0**: [Install EllesmereUI Blizzard Skins+ (OverlapSettingsGuard 0.48.0)](AddOns/updates-2026-Q4.md#2026-12-17---install-ellesmereui-blizzard-skins-overlapsettingsguard-0480)
 - 2026-12-17 · **DBM Voicepack VV 10.5.1**: [Install the VV DBM voice pack](AddOns/updates-2026-Q4.md#2026-12-17---install-the-vv-dbm-voice-pack)

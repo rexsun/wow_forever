@@ -2,6 +2,27 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-17 - Update EllesmereUI to 10.2
+
+- Update the eight installed EllesmereUI suite folders (`EllesmereUI`, `EllesmereUIUnitFrames`, `EllesmereUIRaidFrames`, `EllesmereUINameplates`, `EllesmereUIOptions`, `EllesmereUILocales`, `EllesmereUIForeverEssentials`, `EllesmereUIBlizzardSkin`) from 10.1.8 to 10.2 ([file 10376303](https://www.curseforge.com/wow/addons/ellesmereui/files/10376303), 2026-12-17). Interface 16001 unchanged. The new `EllesmereUISimpleLootCouncil` module is not installed, so it stays out of the pack like the other uninstalled suite modules. This applies the release held by the day's automatic update.
+- Simple Loot Council announcement (`EllesmereUI_SLCPopup.lua`, new): it opens once per account, at the first login of a guild master or officer above level 10, on an account that already has EllesmereUI profiles. Its only guard is the account-wide SavedVariable `EllesmereUIDB.slcIntroShown`. By the owner's decision it is stamped in the account's `EllesmereUI.lua` SavedVariables and exported into the settings bundle (`Settings/WTF`), instead of a `CharacterUIBaseline/QuietLogin.lua` change. The exporter keeps top-level `EllesmereUIDB` keys, so synced machines receive the stamp with their next restore. `/euislcintro` clears it for a preview. 10.2 also retires the 10.0 announcement (`release10IntroShown`) on every client.
+- Same export: Blizzard Skins+ `customTooltips` and `tooltipHideHealthStrip`, both false as the `euibs.tooltips` guard rule writes them, which the last session saved and no export had carried yet.
+- 10.2 review (no guard rule needed):
+  - Nameplates: enemy players and player-controlled pets no longer take PvE threat colours or Threat %; threat colours stay off in arenas and battlegrounds whose NPCs keep no threat (all but AV, IoC and Ashran); quest-mob answers are cached by GUID (up to 512) and a quest-log burst repaints plates four per frame.
+  - Raid frames: Buff Manager indicators get Cast By (Anyone, Me, Others; `othersOnly` beside `ownOnly`, which existing settings keep).
+  - Forever Essentials: the threat display ignores enemy players. Upstream's quieter Fishing Sounds preset and 40-pixel bobber indicator are undone by the existing local patches.
+  - Profiles: shared profile strings drop the Bags item-deleting switches (`bagShardTrim`, `bagShardKeep`, `bagShardOnOpen`, `bagConjuredCleanup`; Bags is not installed).
+  - Options: the module power-button confirm moves to `EllesmereUI.ConfirmModuleToggle`, which What's New cards can call too; What's New 10.2 adds a card offering to switch on Simple Loot Council. The panel opens only on demand. Blizzard Skins+ adds `EllesmereUI.CardlessWindowStyle` for Simple Loot Council's windows.
+  - No new chat posts, addon messages, CVar writes, bindings or marks. No TOC load-condition or SavedVariables declaration change; locales updated.
+- Local patches: 30, all at unchanged anchors (the four EllesmereUI ones reapplied to `EllesmereUIForeverEssentials_Fishing.lua`, `EUI_ForeverEssentials_General_Options.lua` and `zhTW.lua`).
+- Line endings: every replaced file keeps HEAD's line endings.
+- Verification:
+  - 3,414 Lua files under AddOns compile under Lua 5.1.
+  - 150 guard tests pass; the rule count stays 91.
+  - 93 pytest tests and the patch check (30 patches) pass.
+  - The adoption, sync (123), helper (3) and watcher (40) tests pass.
+  - Nothing was run in game or checked at the three supported resolutions.
+
 ## 2026-12-17 - Update four addon packages (OverlapSettingsGuard 0.49.0)
 
 - Update YUI v377 to v379 ([Forever source](https://www.wclbox.com/games/1/PluginItem/17520?version=9), 2026-12-17), GearInsight Forever 1.14.15 to 1.14.18 (beta channel, [file 10387416](https://www.curseforge.com/wow/addons/gearinsight-forever/files/10387416), 2026-12-17), MapUtils 1.10.54 to 1.10.60 (forever build, [file 10391712](https://www.curseforge.com/wow/addons/maputils/files/10391712), 2026-12-17) and GatherLite 8.5.4 to 8.5.5 ([file 10376911](https://www.curseforge.com/wow/addons/gatherlite/files/10376911), 2026-12-17). All but GearInsight are stable releases; GearInsight publishes only beta releases, which count for it. Replaced folders: `YUI` (its `!YUI_Error` stays uninstalled), the 44 installed GearInsight folders, `MapUtils` and `GatherLite`. GearInsight adds two load-on-demand folders, `GearInsight_Forever_PvPBG` and `GearInsight_Forever_PvPAV` (Interface 16001, 11507); seventy-three upstream addon folders plus three local addons are installed. Every other TOC still lists Interface 16001 and changes only its version line and file list; no game-type load condition, dependency or SavedVariables declaration changed. Auctionator, !BugGrabber, Details, Waypoint UI, DBM and the VV voice pack were already current.
