@@ -154,5 +154,5 @@ events:SetScript("OnEvent", function(_, event)
   end
 end)
 
--- Skinner can enable its UnitFrames module during PLAYER_LOGIN, before our handler.
+-- MapUtils applies its map settings during PLAYER_LOGIN, before our handler.
 OSG.Check(true)

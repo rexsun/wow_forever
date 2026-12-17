@@ -126,11 +126,6 @@ OSG.policy = {
     reason = "AuctionPriceFeed loads the hourly Battle.net price snapshot at each login. The background scan kept the Post button disabled until it finished, lost every price it had gathered when the auction house closed first, and could drop the price of an item searched meanwhile. The Full Scan button and item searches still update prices.",
   },
   {
-    id = "yui.questcleanup", adapter = "YUI", key = "QuestCleanup",
-    label = "YUI Bags: Quest item cleanup, red borders and quest-use tooltip lines", when = { "YUI", "YouDontNeedThis" },
-    reason = "You Don't Need This owns marking finished quest items in YUI Bags and naming their quests in item tooltips.",
-  },
-  {
     id = "dbm.autorespond", adapter = "DBM", key = "AutoRespond",
     label = "DBM: Automatic whisper replies during boss fights and kill/wipe stats", when = { "DBM-Core", "YUI" },
     reason = "YUI owns chat; DBM must not whisper on its own. On by default, DBM answers every whisper from a friend, guildmate or groupmate during a boss fight with the boss, its health and how many are alive, and answers \"status\" whispers the same way.",
@@ -307,31 +302,5 @@ for _, setting in ipairs(mapUtilsSettings) do
     id = "mu." .. setting.id, adapter = "MapUtils", key = setting.key,
     label = "MapUtils: " .. setting.label, reason = setting.reason,
     when = { "MapUtils", setting.owner or "YUI" }, early = true, needsReload = true,
-  }
-end
-
-local skinnerSettings = {
-  { key = "unitframes", namespace = "UnitFrames", fields = { "player", "target", "focus", "pet", "petlvl", "arena" }, owner = "EllesmereUIUnitFrames", label = "Individual unit frames", reason = "EllesmereUI owns individual unit frames." },
-  { key = "partyframes", namespace = "UnitFrames", fields = { "party" }, owner = "EllesmereUIRaidFrames", label = "Party unit frames", reason = "EllesmereUI owns party frames." },
-  { key = "castingbar", root = "CastingBar", fields = { "skin", "glaze" }, owner = "EllesmereUIUnitFrames", label = "Castbar skin and texture", reason = "EllesmereUI owns the player castbar." },
-  { key = "compactframes", root = "CompactFrames", fields = { "skin", "sbars" }, owner = "EllesmereUIRaidFrames", label = "Compact party/raid skins and bars", reason = "EllesmereUI owns party and raid frames." },
-  { key = "nameplates", fields = { "Nameplates" }, owner = "EllesmereUINameplates", label = "Nameplate skin", reason = "EllesmereUI owns nameplates." },
-  { key = "actionbars", root = "MainMenuBar", fields = { "skin", "glazesb", "altpowerbar", "actbtns", "extraab" }, owner = "YUI", label = "Action and status bar skins", reason = "YUI owns action bars and their supporting displays." },
-  { key = "minimap", fields = { "Minimap.skin", "Minimap.gloss", "MinimapButtons.skin", "MinimapButtons.style" }, owner = "YUI", label = "Minimap and button skins", reason = "YUI owns the minimap and its buttons." },
-  { key = "worldmap", root = "WorldMap", fields = { "skin" }, owner = "YUI", label = "World map skin", reason = "YUI owns the world map appearance and layout." },
-  { key = "chat", fields = { "ChatBubbles.skin", "ChatButtons", "ChatConfig", "ChatEditBox.skin", "ChatFrames", "ChatTabs", "ChatTabsFade", "CombatLogQBF" }, owner = "YUI", label = "Chat window, input, tab and bubble skins", reason = "YUI owns chat appearance and behavior." },
-  { key = "tooltips", root = "Tooltips", fields = { "skin", "glazesb" }, owner = "YUI", label = "Tooltip skin and health-bar texture", reason = "YUI retains tooltip appearance and behavior." },
-  { key = "cooldownviewer", root = "CooldownViewer", fields = { "buttons", "settings" }, owner = "YUI", label = "Cooldown Manager and its settings window", reason = "YUI's HUD takes over the Cooldown Manager viewers. Skinner's borders and bar textures on Blizzard's cooldown frames taint them, so Blizzard's cooldown and aura code fails on secret combat values." },
-  { key = "details", root = "DisabledSkins", fields = { "Details" }, value = true, owner = "Details", label = "Details skin", reason = "Details retains its own meter appearance." },
-  { key = "detailsframework", root = "DisabledSkins", fields = { "DetailsFramework-1.0 (Lib)" }, value = true, owner = "Details", label = "Details framework skin", reason = "Details retains its own framework widget appearance." },
-}
-
-for _, setting in ipairs(skinnerSettings) do
-  OSG.policy[#OSG.policy + 1] = {
-    id = "skinner." .. setting.key, adapter = "Skinner", key = setting.key,
-    label = "Skinner: " .. setting.label, reason = setting.reason,
-    when = { "Skinner", setting.owner }, early = true, needsReload = true,
-    namespace = setting.namespace, root = setting.root, fields = setting.fields,
-    value = setting.value == true,
   }
 end

@@ -84,14 +84,6 @@ class ApplyAddonPatchesTests(unittest.TestCase):
             stream.write(FISHING_SFX + "\n")
         self.assertTrue(any("both patched" in problem for problem in apply_patches(self.root, check=True)))
 
-    def test_installed_skinner_loads_forever_support_once_on_forever(self) -> None:
-        toc = (ADDONS / "Skinner/Skinner.toc").read_text(encoding="utf-8")
-        self.assertEqual(toc.count("Forever\\_Support.xml"), 1)
-        self.assertIn(
-            "Forever\\_Support.xml [AllowLoadGameType camelot] [ExcludeLoadGameType standard, classic]", toc
-        )
-        self.assertNotIn("[Game]\\_Support.xml", toc)
-
     def test_installed_details_guards_every_spec_icon_lookup(self) -> None:
         for relative in (
             "Details/classes/class_damage.lua",
@@ -160,59 +152,6 @@ class ApplyAddonPatchesTests(unittest.TestCase):
         self.assertGreater(toc.index(line), toc.index("Source\\Manifest.xml"))
         suffixes = (auctionator / "Data_Forever/Suffixes.lua").read_text(encoding="utf-8")
         self.assertIn("Auctionator.Utilities.SuffixesToLabel = {}", suffixes)
-
-    def test_installed_ydnt_marks_own_yui_bags_items_only(self) -> None:
-        try:
-            from lupa import LuaRuntime
-        except ImportError:
-            self.skipTest("needs lupa: uv run --with lupa")
-        lua = LuaRuntime()
-        lua.execute(
-            """
-            marks, onEvent = {}, nil
-            function hooksecurefunc(t, name, hook)
-              local original = t[name]
-              t[name] = function(...) local r = original(...); hook(...); return r end
-            end
-            function CreateFrame()
-              return { RegisterEvent = function() end, SetScript = function(_, _, f) onEvent = f end }
-            end
-            function LibStub() return nil end
-            local view = { buttonData = {} }
-            function view:Bind(button, w, item) self.buttonData[button] = { item = item, window = w } end
-            YUI = { YBags = { View = view, Cache = { playerKey = "me" } } }
-            ns = { refreshHooks = {}, loggedIn = true, unneeded = { [5] = true } }
-            function ns.SetMark(button, show) marks[button] = show end
-            function ns.ItemStatus(id) return ns.unneeded[id] == true end
-            function ns.DB() return { settings = { marks = true } } end
-            """
-        )
-        source = (ADDONS / "YouDontNeedThis/Integrations.lua").read_text(encoding="utf-8")
-        lua.execute(source, "YouDontNeedThis", lua.globals().ns)
-        lua.execute(
-            """
-            onEvent(nil, "PLAYER_LOGIN")
-            local function button() return { IsVisible = function() return true end } end
-            bag, other, alt, guild, empty, ownBank = button(), button(), button(), button(), button(), button()
-            local view = YUI.YBags.View
-            view:Bind(bag, { kind = "bags" }, { itemID = 5 })
-            view:Bind(other, { kind = "bags" }, { itemID = 6 })
-            view:Bind(alt, { kind = "bags", owner = "alt" }, { itemID = 5 })
-            view:Bind(guild, { kind = "guild", liveBank = "guild" }, { itemID = 5 })
-            view:Bind(empty, { kind = "bags" }, { itemID = 5, empty = true })
-            view:Bind(ownBank, { kind = "bank", owner = "me" }, { itemID = 5 })
-            """
-        )
-        marks = lua.globals().marks
-        bag, other, alt, guild, empty, own_bank = (
-            lua.globals()[name] for name in ("bag", "other", "alt", "guild", "empty", "ownBank")
-        )
-        self.assertEqual(
-            [marks[bag], marks[other], marks[alt], marks[guild], marks[empty], marks[own_bank]],
-            [True, False, False, False, False, True],
-        )
-        lua.execute("ns.unneeded = { [6] = true }; for _, hook in ipairs(ns.refreshHooks) do hook(true) end")
-        self.assertEqual([marks[bag], marks[other]], [False, True])
 
     def _lua(self):
         try:
@@ -289,6 +228,10 @@ class ApplyAddonPatchesTests(unittest.TestCase):
         self.assertNotIn("readyParts = AUCTIONATOR_PRICE_DATABASE[realm]", text)
         self.assertEqual(text.count("    readyParts = nil -- local patch: the live database holds AuctionPriceFeed's login merge\n"), 1)
         self.assertIn("PartsSerialize(realm)", text)
+
+    def test_no_patch_targets_an_addon_removed_from_the_pack(self) -> None:
+        removed = {"Skinner", "YouDontNeedThis", "Details_RaidCheck"}
+        self.assertEqual([p.file for p in PATCHES if p.file.split("/")[0] in removed], [])
 
     def test_installed_pack_is_patched(self) -> None:
         self.assertEqual(apply_patches(ADDONS, check=True), [])

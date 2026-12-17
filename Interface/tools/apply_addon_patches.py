@@ -16,45 +16,6 @@ from pathlib import Path
 
 ADDONS = Path(__file__).resolve().parents[1] / "AddOns"
 LSM_PREFIX = 'LSM:Register("font", " |cFFFF00FFY|r|cFFFF6666U|r|cFFFF9900I|r |CFFBA55D3'
-YDNT_ADIBAGS_SECTION = (
-    "------------------------------------------------------------------------\n"
-    "-- AdiBags plugins register while loading"
-)
-# View:Bind finishes every YUI Bags redraw and leaves the slot's item and window in buttonData.
-# Other characters' cached views and the guild bank are skipped: quest completion is only known
-# for this character.
-YDNT_YUI_BAGS = """------------------------------------------------------------------------
--- YUI Bags (local patch of this pack): mark its item buttons after each View:Bind redraw.
-------------------------------------------------------------------------
-local yuiDone = false
-
-local function SetupYUIBags()
-    local bags = not yuiDone and type(YUI) == "table" and type(YUI.YBags) == "table" and YUI.YBags
-    local view = bags and bags.View
-    if not (view and type(view.Bind) == "function" and type(view.buttonData) == "table") then return end
-    yuiDone = true
-
-    local function Mark(button)
-        local data = view.buttonData[button]
-        local item, w = data and data.item, data and data.window
-        local own = w and (not w.owner or (bags.Cache and w.owner == bags.Cache.playerKey))
-        local show = ns.loggedIn and MarksOn() and own and item and not item.empty
-            and w.kind ~= "guild" and w.liveBank ~= "guild" and Unneeded(item.itemID) or false
-        ns.SetMark(button, show)
-    end
-
-    hooksecurefunc(view, "Bind", function(_, button) Mark(button) end)
-
-    ns.refreshHooks[#ns.refreshHooks + 1] = function(changed)
-        if not changed then return end
-        for button in pairs(view.buttonData) do
-            if button:IsVisible() then Mark(button) end
-        end
-    end
-end
-
-"""
-
 # YHUD stores a group's icon order as a per-spec override whenever it differs from Blizzard's
 # Cooldown Manager, and reapplies it after every sync, so a reorder in Blizzard's settings never
 # reached the HUD. Blizzard icons of one category keep the slots they hold in a group (other
@@ -169,29 +130,6 @@ PATCHES = (
         "YUI/Components/TalentFrameEnhancement/TalentFrameEnhancement.lua",
         'local RANK_FONT = "Interface\\\\AddOns\\\\YUI\\\\Media\\\\Bundles\\\\sharedmedia-fonts\\\\YUI Inter Black.ttf"',
         'local RANK_FONT = "Fonts\\\\YUIInterBlack.ttf"',
-    ),
-    # Upstream's EUI skin switches Skinner to a profile with every Blizzard skin disabled
-    # and routes skinning through callbacks that only EllesmereUIBlizzardSkin delivers.
-    # That module is not in this pack and Skinner offers no setting to skip the file.
-    Patch(
-        "Skinner/AddonSkins/_AddonSkins.xml",
-        '<Script file="EllesmereUI.lua"/>',
-        '<!-- Script file="EllesmereUI.lua" excluded by this pack: see AddOns/readme.md -->',
-    ),
-    # beta12.70938.1 loads Forever support through [Game] and game type "forever"; every other
-    # addon here gates Forever on "camelot", which is proven on this client. If the Forever
-    # files do not load, SetupForever_* stay nil and OnInitialize aborts.
-    Patch(
-        "Skinner/Skinner.toc",
-        "[Game]\\_Support.xml [AllowLoadGameType forever] [ExcludeLoadGameType standard, classic]",
-        "Forever\\_Support.xml [AllowLoadGameType camelot] [ExcludeLoadGameType standard, classic]",
-    ),
-    # Auctionator 358's Info tab has no bug-report link; indexing it threw on every visit to the
-    # tab and skipped the rest of the skin (BugGrabber, 2026-12-04).
-    Patch(
-        "Skinner/AddonSkins/Auctionator.lua",
-        'aObj:skinObject("editbox", {obj=this.BugReportLink.InputBox})',
-        'if this.BugReportLink then aObj:skinObject("editbox", {obj=this.BugReportLink.InputBox}) end',
     ),
     # Auctionator 360 saves, at a logout without an auction house visit, the serialized copy it
     # loaded instead of the live database. AuctionPriceFeed merges prices into the live database
@@ -308,19 +246,6 @@ PATCHES = (
         '["isEnabled"] = function() return (MapUtils.IsModuleEnabled == nil or MapUtils:IsModuleEnabled("MAPWINDOW"))'
         ' and type(MAUTTAB) == "table" and MAUTTAB["WORLDMAPFADE"] ~= false end,',
     ),
-    # 0.6.0 marks Blizzard's, Bagnon's, Baganator's, AdiBags' and ArkInventory's bag buttons only;
-    # YUI Bags replaced Bagnon here, so its red X would vanish from the bags.
-    Patch(
-        "YouDontNeedThis/Integrations.lua",
-        YDNT_ADIBAGS_SECTION,
-        YDNT_YUI_BAGS + YDNT_ADIBAGS_SECTION,
-    ),
-    Patch(
-        "YouDontNeedThis/Integrations.lua",
-        '    if event == "PLAYER_LOGIN" or name == "ArkInventory" then SetupArkInventory() end\n',
-        '    if event == "PLAYER_LOGIN" or name == "ArkInventory" then SetupArkInventory() end\n'
-        '    if event == "PLAYER_LOGIN" or name == "YUI" then SetupYUIBags() end\n',
-    ),
     # YUI Bags handles PLAYER_REGEN_DISABLED through its queued dispatcher, so the lockdown is
     # already on when a protected item input changes route: the call is blocked, yet the route is
     # recorded and never retried. Leaving it unrecorded lets the post-combat repaint apply it.
@@ -330,13 +255,6 @@ PATCHES = (
         "    if previous==route then return end\n",
         "    if previous==route then return end\n"
         "    if inCombat and input:IsProtected() then return end\n",
-    ),
-    # Registering an event this client lacks throws once per login; MapUtils already wraps
-    # the same event in pcall.
-    Patch(
-        "YouDontNeedThis/Version.lua",
-        'f:RegisterEvent("PARTY_MEMBERS_CHANGED") -- older clients',
-        'pcall(f.RegisterEvent, f, "PARTY_MEMBERS_CHANGED") -- older clients; unknown on Forever',
     ),
     Patch(
         "YUI/Products/YHUD/Settings/ConfigSets.lua",
@@ -373,11 +291,6 @@ PATCHES = (
         '    if (type(overrides) ~= "table" or next(overrides) == nil)\n'
         "        and not (YHUD.HasNativeOrderDrift and YHUD:HasNativeOrderDrift(profile, specKey)) then\n"
         "        return profile, { changed = false }\n",
-    ),
-    Patch(
-        "YouDontNeedThis/YouDontNeedThis.toc",
-        "## OptionalDeps: QuestieDB, Questie, AdiBags, ArkInventory, Bagnon, Baganator",
-        "## OptionalDeps: QuestieDB, Questie, AdiBags, ArkInventory, Bagnon, Baganator, YUI",
     ),
 )
 
