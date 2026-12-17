@@ -2,6 +2,22 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-17 - Install EllesmereUI Blizzard Skins+ (OverlapSettingsGuard 0.48.0)
+
+- Install `EllesmereUIBlizzardSkin` (Blizzard Skins+) 10.1.8 from the installed EllesmereUI suite release ([file 10355263](https://www.curseforge.com/wow/addons/ellesmereui/files/10355263), 2026-12-16), byte-identical, by the owner's decision; it is also what AddOnSkins for EllesmereUI (DBM bar skins, not installed) requires. Interface 16001, depends on EllesmereUI only. Seventy-one upstream addon folders plus three local addons are installed.
+  - What it does here: EllesmereUI's look on Blizzard windows (one card per window in `/eui`, all on), popups and context menus, widget bars and the world refresh timer, which it also re-anchors to its own box with an Unlock Mode handle (no other installed addon moves that toast). Profession tabs add recipe rows, an Unlearned list and a "Most profitable" list priced through Auctionator. The character sheet makeover stays off on this account (`themedCharacterSheet=false`). It opens nothing at login (EllesmereUI's setup is done and `QuietLogin.lua` already holds its popups), writes no key bindings, sends no chat or addon messages, and sets `UberTooltips` to 1 at each login (the game's default).
+  - YUI works with it: YUI's own windows take its look through its skin API, YUI's `EllesmereUIEnhancement` (inert until now) refines each window it skins, the merchant expansion hands over its layout and adds YUI's known-item tint, and YUI's compact friends list and character bottom tabs step aside only for windows it restyles (the friends list is; the character sheet is not). Every EllesmereUI call YUI makes without a guard exists in 10.1.8; the missing `BlizzSkinPadStandDown` is guarded in YUI.
+- Guard 0.48.0, 86 rules: YUI keeps what Blizzard Skins+ would take over.
+  - `euibs.tooltips`: Blizzard Skins+'s tooltip master (`customTooltips`) and health-strip hiding off. With the master on it pins every tooltip to its own fixed anchor, overriding YUI's cursor anchor (on in this profile), adds its own tooltip lines and inspect requests, and hides the health bar. Early rule: the guard now loads after Blizzard Skins+ and writes it before Blizzard Skins+ reads it at login, so no reload.
+  - `euibs.bulkbuy` and `euibs.mailalts`: its opt-in merchant bulk buy and mail alt list stay off, because YUI's batch buy (on) and mail contacts panel (on) use the same click and the same edge.
+  - The EllesmereUI adapter gains these root switches. Tests: `eui_blizzardskin.lua` (6, written first and failing) covers the rules, the pre-login write, the post-login reload request, inactive and blocked states, and pins the installed source lines they rely on; 140 tests pass.
+- Live WTF (not in Git): `EllesmereUIBlizzardSkin: enabled` in all 15 characters' `AddOns.txt`; `customTooltips=false` and `tooltipHideHealthStrip=false` written at the root of `EllesmereUIDB`. Backup: `WoW Addon Backups/_forever_/eui-blizzardskin-install-20261217-124017`.
+- Known gaps, cosmetic: YUI's game menu styling checks only the Game Menu card's on/off switch, not its Blizzard Default style; YUI's window-move drag strip sits over Blizzard Skins+'s title bar.
+- Docs: `readme.md` gets a Blizzard Skins+ row and updated YUI notes; the guard readme lists the three rules.
+- Verification:
+  - 140 guard tests, 91 pytest tests (2 skipped), the patch check (30 patches), and the CharacterUIBaseline, profile compatibility, adoption, sync (123), helper (3) and watcher (40) tests pass.
+  - Nothing was run in game or checked at the three supported resolutions: check `/osg` shows the three rules locked off, tooltips still follow the cursor, the mail contacts panel and batch buy still work, and windows look right with the drag strip.
+
 ## 2026-12-17 - Install the VV DBM voice pack
 
 - Install DBM Voicepack VV 10.5.1 ([file 10370039](https://www.curseforge.com/wow/addons/dbm-voicepack-vv/files/10370039), `DBM-VPVV-10.5.1.zip`, 2026-12-17), a female Mandarin (普通话) voice pack tagged for Forever, chosen by the owner over Saha (Taiwanese male) and Taotao after a search for Chinese packs covering the Forever raids. New folder: `DBM-VPVV`; seventy upstream addon folders plus three local addons are installed.

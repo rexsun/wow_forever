@@ -16,7 +16,14 @@ local REFRESH = {
 local NAMEPLATE_FIELDS = { showClassPower = false }
 -- Account-wide switches at the root of EllesmereUIDB; profiles copy them only in exports.
 -- Unset means off. EllesmereUI reads each on every use, so no refresh or reload is needed.
-local ROOT_SWITCHES = { ItemLevelTooltip = "tooltipItemLevelItems" }
+local ROOT_SWITCHES = {
+  ItemLevelTooltip = "tooltipItemLevelItems",
+  BlizzSkinBulkBuy = "merchantBulkBuy",
+  BlizzSkinMailAlts = "mailAltList",
+}
+-- Root switches that count as on while unset. Blizzard Skins+ reads its tooltip master once at
+-- PLAYER_LOGIN, so a write after login needs a reload; its health-strip switch applies live.
+local ROOT_DEFAULT_ON = { BlizzSkinTooltips = { "customTooltips", "tooltipHideHealthStrip" } }
 
 local function NotNone(unset)
   return function(value)
@@ -97,10 +104,26 @@ local function Copies(db, key)
   return copies
 end
 
-function adapter.Knows(key) return OVERRIDE_PREFIX[key] ~= nil or ROOT_SWITCHES[key] ~= nil end
+function adapter.Knows(key)
+  return OVERRIDE_PREFIX[key] ~= nil or ROOT_SWITCHES[key] ~= nil or ROOT_DEFAULT_ON[key] ~= nil
+end
+
+local function DefaultOnDB()
+  local db = _G.EllesmereUIDB
+  if type(db) ~= "table" then return nil, "EllesmereUI settings are not loaded" end
+  return db
+end
 
 function adapter.Read(key)
   key = key or "NameplatePower"
+  if ROOT_DEFAULT_ON[key] then
+    local db, problem = DefaultOnDB()
+    if not db then return nil, problem end
+    for _, field in ipairs(ROOT_DEFAULT_ON[key]) do
+      if db[field] ~= false then return true end
+    end
+    return false
+  end
   if ROOT_SWITCHES[key] then
     local db = _G.EllesmereUIDB
     return type(db) == "table" and db[ROOT_SWITCHES[key]] == true
@@ -112,6 +135,16 @@ end
 
 function adapter.Revert(key)
   key = key or "NameplatePower"
+  if ROOT_DEFAULT_ON[key] then
+    local db, problem = DefaultOnDB()
+    if not db then return false, problem end
+    for _, field in ipairs(ROOT_DEFAULT_ON[key]) do db[field] = false end
+    local ui = _G.EllesmereUI
+    if type(ui) == "table" and type(ui._applyTooltipHealthStrip) == "function" then
+      pcall(ui._applyTooltipHealthStrip)
+    end
+    return true, IsLoggedIn() == true
+  end
   if ROOT_SWITCHES[key] then
     local db = _G.EllesmereUIDB
     if type(db) == "table" then db[ROOT_SWITCHES[key]] = false end

@@ -41,6 +41,23 @@ OSG.policy = {
     label = "EllesmereUI: Item level on item tooltips", when = { "EllesmereUI", "YUI" },
     reason = "YUI's item tooltips already show the item level.",
   },
+  -- Blizzard Skins+ (EllesmereUIBlizzardSkin, added 2026-12-17) keeps its window, popup and menu
+  -- skins; YUI keeps the tooltips and the two features Blizzard Skins+ only offers opt-in.
+  {
+    id = "euibs.tooltips", adapter = "EllesmereUI", key = "BlizzSkinTooltips", early = true, needsReload = true,
+    label = "EllesmereUI Blizzard Skins+: Tooltip handling", when = { "EllesmereUIBlizzardSkin", "YUI" },
+    reason = "YUI owns tooltips, including its cursor anchor; Blizzard Skins+ would pin them to its own fixed anchor and hide their health bar.",
+  },
+  {
+    id = "euibs.bulkbuy", adapter = "EllesmereUI", key = "BlizzSkinBulkBuy",
+    label = "EllesmereUI Blizzard Skins+: Merchant bulk buy", when = { "EllesmereUIBlizzardSkin", "YUI" },
+    reason = "YUI's merchant batch buy owns buying several stacks; both would open a quantity window on the same click.",
+  },
+  {
+    id = "euibs.mailalts", adapter = "EllesmereUI", key = "BlizzSkinMailAlts",
+    label = "EllesmereUI Blizzard Skins+: Mail alt list", when = { "EllesmereUIBlizzardSkin", "YUI" },
+    reason = "YUI's mail contacts panel owns the recipient list beside Send Mail; both would sit on the same edge.",
+  },
   {
     id = "gi.friendlynameplates", adapter = "GearInsight", key = "FriendlyNameplates",
     label = "GearInsight: Automatic friendly nameplates", when = { "GearInsight_Forever", "EllesmereUINameplates" },
