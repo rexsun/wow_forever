@@ -9645,6 +9645,24 @@
                 }
               ]
             }
+          },
+          {
+            "key": {
+              "$text": "text-0005801"
+            },
+            "value": false
+          },
+          {
+            "key": {
+              "$text": "text-0005802"
+            },
+            "value": false
+          },
+          {
+            "key": {
+              "$text": "text-0005803"
+            },
+            "value": true
           }
         ]
       }
