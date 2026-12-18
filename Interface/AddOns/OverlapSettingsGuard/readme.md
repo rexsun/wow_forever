@@ -1,6 +1,6 @@
 # OverlapSettingsGuard
 
-Version 0.50.0, for Interface 16001. This local addon keeps duplicate features switched off while all addons named in a rule are loaded. `/osg` lists every rule and its current status. It does not enable disabled addons or lock optional appearance choices on.
+Version 0.51.0, for Interface 16001. This local addon keeps duplicate features switched off while all addons named in a rule are loaded. `/osg` lists every rule and its current status. It does not enable disabled addons or lock optional appearance choices on.
 
 ## Policy
 
@@ -159,6 +159,15 @@ The values are applied once per session; zone transitions and the two-second ove
 Waypoint UI 1.7.4 was reviewed on update: it owns in-world navigation display, while YUI and GearInsight only set the super-tracked destination it displays. No installed addon registers its `/way`, `/waypoint` or `/wp` commands (EllesmereUIQoL, which has an optional `/way`, is absent), so no rule is added. Re-review if TomTom, EllesmereUIQoL or another navigation addon is installed.
 YUI Bags (YUI's `YBags`, switched on in the shared `Default` profile since Bagnon's removal on 2026-12-03) owns bag, bank and guild-bank windows. It stands down by itself when Baganator, Bagnon or EllesmereUIBags loads, so no rule is needed against those. Re-review if another bag addon is installed.
 
+## Battleground loader
+
+`gi.groupautoload` keeps GearInsight's Group module (`GearInsight_Forever_Group`) from loading at login, but that module's `PvPBGHook.lua` is the only trigger for GearInsight's battleground helper (`GearInsight_Forever_PvPBG`: enemy frames, flag carriers, base timers, the queue-ready bar and the Alterac Valley alerts). `PvPLoader.lua` (0.51.0) loads the Group module only for battlegrounds, on `PLAYER_ENTERING_WORLD`, `ZONE_CHANGED_NEW_AREA` and `UPDATE_BATTLEFIELD_STATUS`:
+
+- inside a battleground (`IsInInstance` type `pvp`), it loads the Group module and calls PvPBG's `Changed`, which applies GearInsight's own `pvpbg` switches, because the beacon missed the event that loaded it;
+- while a battleground queue is waiting it loads the Group module, whose own handler then shows the queue-ready bar when the queue pops; if the queue has already popped and `pvpbg.safeQueue` is on, it checks the queue-ready bar itself.
+
+It does nothing when GearInsight is not loaded or the Group module is already loaded, waits for `PLAYER_REGEN_ENABLED` in combat (PvPBG builds secure click buttons), and reports a module that cannot load once per session in chat. A loaded addon cannot be unloaded, so the Group module stays loaded until the next reload; the guard's other GearInsight rules (quest sharing, the thank-you popup, buff requests and the rest) keep its automatic traffic off as before. This is a loader, not a policy rule, so the rule count is unchanged.
+
 ## Maintenance and verification
 
 Add overlapping settings to `Policy.lua` and this table. Extend the relevant adapter and tests when needed; new adapters must be loaded by the TOC and test harness. Verify against installed source when updating addon versions. When an addon is removed, delete its obsolete policies, adapters, TOC dependencies, tests and current documentation.
@@ -167,6 +176,6 @@ Add overlapping settings to `Policy.lua` and this table. Extend the relevant ada
 uv run --no-project --with lupa python tools/overlapsettingsguard-tests/run_tests.py
 ```
 
-The 140 tests use Lua 5.1, game/addon stubs and installed source. They cover policy validation/dependencies, YUI profiles/HUD sets and druid forms, EUI spec overrides, combat deferral, reset detection, runtime refresh failures/retries, GearInsight upstream defaults, visible frames, owner conditions, safe return types and its actual bar-editor code. MapUtils coverage includes first-run creation, pre-login writes, preserved neighbouring settings, post-login reload requests, YUI flight filters across profiles and a check that every guarded key still exists in installed source. Tests verify preserved planning/wishlists/rotation advice and no action/binding writes through guarded editor methods. They also verify all eleven startup CVars, ordering and once-per-session behavior.
+The 158 tests use Lua 5.1, game/addon stubs and installed source. They cover policy validation/dependencies, YUI profiles/HUD sets and druid forms, EUI spec overrides, combat deferral, reset detection, runtime refresh failures/retries, GearInsight upstream defaults, visible frames, owner conditions, safe return types and its actual bar-editor code. MapUtils coverage includes first-run creation, pre-login writes, preserved neighbouring settings, post-login reload requests, YUI flight filters across profiles and a check that every guarded key still exists in installed source. Tests verify preserved planning/wishlists/rotation advice and no action/binding writes through guarded editor methods. They also verify all eleven startup CVars, ordering and once-per-session behavior.
 
 GearInsight 0.5.9 is the verified adapter baseline. Its translated tooltips enrich content rather than replacing YUI/EUI styling. Map destinations and the unique rotation board remain user choices. User-invoked graphics/camera macros can change startup CVars later, just like existing owner options. Layouts are unchanged; actual loading, secret-value handling and rendering at 1080p/1440p/4K still require in-game verification.

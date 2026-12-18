@@ -8,6 +8,9 @@ Quarterly logs:
 
 ## 2026 Q4
 
+- 2026-12-18 · **GearInsight Forever local patches**: [Anchor GearInsight's enemy list to the raid frames' edge and its base timers to the flag bar](AddOns/updates-2026-Q4.md#2026-12-18---anchor-gearinsights-enemy-list-to-the-raid-frames-edge-and-its-base-timers-to-the-flag-bar)
+- 2026-12-18 · **GearInsight Forever local patch**: [Place GearInsight's enemy list above the raid frames in Alterac Valley](AddOns/updates-2026-Q4.md#2026-12-18---place-gearinsights-enemy-list-above-the-raid-frames-in-alterac-valley)
+- 2026-12-18 · **OverlapSettingsGuard 0.51.0**: [Load GearInsight's battleground helper in battlegrounds (OverlapSettingsGuard 0.51.0)](AddOns/updates-2026-Q4.md#2026-12-18---load-gearinsights-battleground-helper-in-battlegrounds-overlapsettingsguard-0510)
 - 2026-12-18 · **YUI v380, GearInsight Forever 1.14.20, MapUtils 1.10.65, DBM-Raids-Forever r845, OverlapSettingsGuard 0.50.0**: [Update four addon packages (OverlapSettingsGuard 0.50.0)](AddOns/updates-2026-Q4.md#2026-12-18---update-four-addon-packages-overlapsettingsguard-0500)
 - 2026-12-17 · **EllesmereUI 10.2**: [Update EllesmereUI to 10.2](AddOns/updates-2026-Q4.md#2026-12-17---update-ellesmereui-to-102)
 - 2026-12-17 · **YUI v379, GearInsight Forever 1.14.18, MapUtils 1.10.60, GatherLite 8.5.5, OverlapSettingsGuard 0.49.0**: [Update four addon packages (OverlapSettingsGuard 0.49.0)](AddOns/updates-2026-Q4.md#2026-12-17---update-four-addon-packages-overlapsettingsguard-0490)

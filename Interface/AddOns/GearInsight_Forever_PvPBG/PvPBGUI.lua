@@ -14,7 +14,7 @@ local RW, RH = 172, 18          -- 敌方一行
 local FW, FH = 236, 22          -- 扛旗一行
 local TW, TH, GH = 276, 17, 16  -- 计时一行 / 据点分组标题（12-18 视觉升级：加宽不截断 + 兵力徽章 + 左色标）
 local TL, TS, TC = 48, 56, 26   -- 计时列 / 归属列 / 我方兵力列宽
-M.DEFPOS = { enemy = { "CENTER", -430, 160 }, flag = { "TOP", 0, -110 }, timer = { "CENTER", 430, 160 }, callout = { "BOTTOM", 0, 150 }, avmap = { "CENTER", 250, 160 } }
+M.DEFPOS = { enemy = { "TOPRIGHT", 627, -170, "TOPLEFT" }, flag = { "TOP", 0, -110 }, timer = { "TOP", 430, -110 }, timerCenter = { "TOP", 0, -110 }, callout = { "BOTTOM", 0, 150 }, avmap = { "CENTER", 250, 160 } }
 
 local function combat() return M.Combat() end
 local function fs(parent, tmpl, layer)
@@ -59,7 +59,11 @@ local function place(key)
     local s = boxScale(key)
     f:ClearAllPoints()
     if type(p) == "table" and p.x and p.y then f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", p.x / s, p.y / s)
-    else local d = M.DEFPOS[key]; f:SetPoint(d[1], UIParent, d[1], d[2] / s, d[3] / s) end
+    else
+        local d = M.DEFPOS[key]
+        if key == "timer" and not (M.boxes.flag and M.boxes.flag:IsShown()) then d = M.DEFPOS.timerCenter end
+        f:SetPoint(d[1], UIParent, d[4] or d[1], d[2] / s, d[3] / s)
+    end
 end
 function M.UIStopMoving()
     for key, f in pairs(M.boxes) do
@@ -343,7 +347,7 @@ local function layoutEnemy(show)
     for i = #M.btns + 1, pool do M.btns[i] = newRow(i) end
     local n = math.min(#list, 40)
     -- 一列最多 20 行（奥山 40 人 = 两列），免得框体比屏幕还高
-    local PER = 20
+    local PER = (M.map == "AV" and n <= 16) and 8 or 20
     local cols = math.max(1, math.ceil(math.max(1, n) / PER))
     for i, b in ipairs(M.btns) do
         local name = list[i]

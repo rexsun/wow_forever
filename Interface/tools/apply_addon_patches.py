@@ -299,6 +299,33 @@ PATCHES = (
         "        and not (YHUD.HasNativeOrderDrift and YHUD:HasNativeOrderDrift(profile, specKey)) then\n"
         "        return profile, { changed = false }\n",
     ),
+    # GearInsight's enemy list is one column of up to 20 rows, centred left of the screen centre.
+    # In Alterac Valley that column reached down into EllesmereUI's 40-man raid frames; two
+    # 8-row columns for up to 16 enemies keep it short enough to sit above them.
+    Patch(
+        "GearInsight_Forever_PvPBG/PvPBGUI.lua",
+        "    local PER = 20\n",
+        '    local PER = (M.map == "AV" and n <= 16) and 8 or 20\n',
+    ),
+    # Default frame places: the enemy list's top-right corner sits at x 627 (the right edge of
+    # EllesmereUI's raid frames at UI scale 0.64), 170 below the screen top; the base timer list's
+    # top lines up with the flag-carrier bar's, right of centre where that bar shows and in its
+    # place, centred, where it does not. d[4] is the screen point to anchor to, when it differs.
+    Patch(
+        "GearInsight_Forever_PvPBG/PvPBGUI.lua",
+        'M.DEFPOS = { enemy = { "CENTER", -430, 160 }, flag = { "TOP", 0, -110 }, timer = { "CENTER", 430, 160 },',
+        'M.DEFPOS = { enemy = { "TOPRIGHT", 627, -170, "TOPLEFT" }, flag = { "TOP", 0, -110 }, timer = { "TOP", 430, -110 }, timerCenter = { "TOP", 0, -110 },',
+    ),
+    # layoutFlag runs before layoutTimer in M.Layout, so the flag bar's visibility is current here.
+    Patch(
+        "GearInsight_Forever_PvPBG/PvPBGUI.lua",
+        "    else local d = M.DEFPOS[key]; f:SetPoint(d[1], UIParent, d[1], d[2] / s, d[3] / s) end\n",
+        "    else\n"
+        "        local d = M.DEFPOS[key]\n"
+        '        if key == "timer" and not (M.boxes.flag and M.boxes.flag:IsShown()) then d = M.DEFPOS.timerCenter end\n'
+        "        f:SetPoint(d[1], UIParent, d[4] or d[1], d[2] / s, d[3] / s)\n"
+        "    end\n",
+    ),
 )
 
 # Any other use of these markers means upstream added a reference the patches do not cover.

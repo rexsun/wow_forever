@@ -685,6 +685,7 @@ assert(loadfile(TESTS_ROOT .. "eui_blizzardskin.lua"))()(test, eq, ok, Stubs, Cu
 assert(loadfile(TESTS_ROOT .. "dbm.lua"))()(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
 assert(loadfile(TESTS_ROOT .. "yui_v374.lua"))()(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
 assert(loadfile(TESTS_ROOT .. "yui_v379.lua"))()(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
+assert(loadfile(TESTS_ROOT .. "gearinsight_pvploader.lua"))()(test, eq, ok, Stubs)
 
 for _, t in ipairs(tests) do
   local passed, err = pcall(t.fn)

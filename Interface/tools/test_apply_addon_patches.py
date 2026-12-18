@@ -234,6 +234,62 @@ class ApplyAddonPatchesTests(unittest.TestCase):
         interface = next(line for line in toc.splitlines() if line.startswith("## Interface:"))
         self.assertIn("16001", [part.strip() for part in interface.split(":", 1)[1].split(",")])
 
+    def test_installed_gi_pvpbg_av_enemy_list_uses_two_short_columns(self) -> None:
+        relative = "GearInsight_Forever_PvPBG/PvPBGUI.lua"
+        text = (ADDONS / relative).read_text(encoding="utf-8")
+        self.assertNotIn("    local PER = 20\n", text.replace("\r\n", "\n"))
+        self.assertEqual(text.count('local PER = (M.map == "AV" and n <= 16) and 8 or 20'), 1)
+        self.assertLess(text.index("local n = math.min(#list, 40)"), text.index('local PER = (M.map == "AV"'))
+        lua = self._lua()
+        parse_error = lua.eval('function(source, name) local _, error = load(source, name); return error or "" end')
+        self.assertEqual(parse_error(text, relative), "", relative)
+
+    def test_installed_gi_pvpbg_frames_anchor_beside_raid_frames_and_flag_bar(self) -> None:
+        text = (ADDONS / "GearInsight_Forever_PvPBG/PvPBGUI.lua").read_text(encoding="utf-8")
+        self.assertEqual(text.count('enemy = { "TOPRIGHT", 627, -170, "TOPLEFT" }'), 1)
+        self.assertEqual(text.count('timer = { "TOP", 430, -110 }, timerCenter = { "TOP", 0, -110 }'), 1)
+        self.assertEqual(text.count('flag = { "TOP", 0, -110 }'), 1)
+        self.assertEqual(text.count("f:SetPoint(d[1], UIParent, d[4] or d[1], d[2] / s, d[3] / s)"), 1)
+        self.assertNotIn("f:SetPoint(d[1], UIParent, d[1], d[2] / s, d[3] / s)", text)
+        self.assertEqual(text.count('if key == "timer" and not (M.boxes.flag and M.boxes.flag:IsShown()) then d = M.DEFPOS.timerCenter end'), 1)
+        self.assertLess(text.index("local function layoutFlag(show)"), text.index("local function layoutTimer(show)"))
+        self.assertLess(text.index("    layoutFlag(on and"), text.index("    layoutTimer(on and"))
+
+    def test_installed_gi_pvpbg_place_anchors_each_frame(self) -> None:
+        text = (ADDONS / "GearInsight_Forever_PvPBG/PvPBGUI.lua").read_text(encoding="utf-8").replace("\r\n", "\n")
+        defpos = next(line for line in text.splitlines() if line.startswith("M.DEFPOS = "))
+        start = text.index("local function boxScale(key)")
+        end = text.index("function M.UIStopMoving()")
+        lua = self._lua()
+        run = lua.eval(
+            """function(defpos, body)
+                local points, flagShown, saved = {}, false, nil
+                local function frame(name)
+                    return { name = name, ClearAllPoints = function() end,
+                        SetPoint = function(self, ...) points[self.name] = { ... } end,
+                        IsShown = function() return flagShown end }
+                end
+                local env = { UIParent = "UIParent", type = type, string = string }
+                env.M = { boxes = { enemy = frame("enemy"), timer = frame("timer"), flag = frame("flag") },
+                    Get = function() return nil end, Opt = function() return { pos = saved } end }
+                local chunk = assert(load(defpos .. "\\n" .. body .. "\\nreturn place", "place", "t", env))
+                local place = chunk()
+                local function at(key, flag, pos)
+                    flagShown, saved, points = flag, pos, {}
+                    place(key)
+                    local p = points[key]
+                    return string.format("%s %s %g %g", p[1], p[3], p[4], p[5])
+                end
+                return at("enemy", false), at("timer", true), at("timer", false),
+                    at("enemy", false, { enemy = { x = 10, y = 20 } })
+            end"""
+        )
+        enemy, timer_flag, timer_alone, dragged = run(defpos, text[start:end])
+        self.assertEqual(enemy, "TOPRIGHT TOPLEFT 627 -170")
+        self.assertEqual(timer_flag, "TOP TOP 430 -110")
+        self.assertEqual(timer_alone, "TOP TOP 0 -110")
+        self.assertEqual(dragged, "TOPLEFT BOTTOMLEFT 10 20")
+
     def test_no_patch_targets_an_addon_removed_from_the_pack(self) -> None:
         removed = {"Skinner", "YouDontNeedThis", "Details_RaidCheck"}
         self.assertEqual([p.file for p in PATCHES if p.file.split("/")[0] in removed], [])
