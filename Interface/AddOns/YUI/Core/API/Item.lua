@@ -181,22 +181,33 @@ local function GetSpellFromGlobal(itemInfo)
 end
 
 -- Carried bags only, in stable bag/slot order. Restricted fields are omitted.
-function Item.ReadCarriedSlots()
+-- With an ID set, only materialize matching slots (including their lock
+-- state). Clients without the ID-only reader keep the full-info fallback.
+function Item.ReadCarriedSlots(wanted)
     local api, security = C_Container, YUI.API.Security
     if not (api and api.GetContainerNumSlots and api.GetContainerItemInfo and security) then return nil end
+    local readID = wanted and api.GetContainerItemID
     local result = {}
     for bag = 0, 4 do
         local ok, slots = pcall(api.GetContainerNumSlots, bag)
         slots = ok and security.SafeNumber(slots) or nil
         if not slots or slots < 0 or slots > 200 then return nil end
         for slot = 1, slots do
-            local read, info = pcall(api.GetContainerItemInfo, bag, slot)
+            local read, info = true, nil
+            if readID then
+                local okID, id = pcall(readID, bag, slot)
+                if not okID or security.IsSecretValue(id) then return nil end
+                if id ~= nil and not security.SafeNumber(id) then return nil end
+                if id and wanted[id] then read, info = pcall(api.GetContainerItemInfo, bag, slot) end
+            else
+                read, info = pcall(api.GetContainerItemInfo, bag, slot)
+            end
             if not read or security.IsSecretValue(info) then return nil end
             if info ~= nil and not security.CanAccessTable(info) then return nil end
             if info ~= nil then
                 local id, count = security.SafeNumber(info.itemID), security.SafeNumber(info.stackCount)
                 if not id or not count then return nil end
-                if count > 0 then
+                if count > 0 and (not wanted or wanted[id]) then
                     result[#result + 1] = { bag = bag, slot = slot, itemID = id, count = count,
                         locked = security.SafeBoolean(info.isLocked) ~= false }
                 end

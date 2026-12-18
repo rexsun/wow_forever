@@ -217,7 +217,7 @@ end
 
 -- Pure selection: the displayed quantity never changes until the next bag snapshot.
 function Mage:SelectScrolls(slots, rank, level)
-    local result = { eligible = 0, locked = 0, decoded = {}, decodedCounts = {}, rank = rank, total = 0, available = true }
+    local result = { eligible = 0, locked = 0, decoded = {}, decodedCounts = {}, rank = rank, level = level, total = 0, available = true }
     local seen = {}
     for _, slot in ipairs(slots or {}) do
         local required = Data.untranslated[slot.itemID]
@@ -241,9 +241,15 @@ function Mage:SelectScrolls(slots, rank, level)
     return result
 end
 
+local scrollIDs
 function Mage:ReadInventory()
+    if not scrollIDs then
+        scrollIDs = {}
+        for id in pairs(Data.untranslated) do scrollIDs[id] = true end
+        for id in pairs(Data.decoded) do scrollIDs[id] = true end
+    end
     self.powder = Number(Item.GetCount(Data.powderItemID, false, false, false, false))
-    local slots = Item.ReadCarriedSlots and Item.ReadCarriedSlots()
+    local slots = Item.ReadCarriedSlots and Item.ReadCarriedSlots(scrollIDs)
     if not slots then self.inventory = { eligible = 0, locked = 0, decoded = {}, decodedCounts = {}, total = 0, available = false }; return end
     local profession = YUI.API.Profession
     local rank = profession and profession.GetSkillLineRank and profession.GetSkillLineRank(Data.skillLineID)
@@ -366,15 +372,100 @@ local function Click(button, mouse, down)
     end
 end
 
-function Mage:Build(record, config)
+-- Compare with the prepared secure actions. The live counts can also be
+-- refreshed by a cast receipt before the queued bag update runs.
+function Mage:CheckBagBindings(record)
+    self.inventoryDirty, self.bagDirty = nil, nil
+    self:ReadInventory()
+    local inventory, prepared = self.inventory, self.preparedInventory
+    self.lastBagAction = "rebuild"
+    if not prepared or not inventory.available or not prepared.available or not self.panel
+        or #prepared.decoded ~= self.panel.choiceCount then return true end
+    local target, old = inventory.target, prepared.target
+    local moved = (target == nil) ~= (old == nil) or target and old
+        and (target.bag ~= old.bag or target.slot ~= old.slot or target.itemID ~= old.itemID)
+    local changed = #inventory.decoded ~= #prepared.decoded
+    for i, id in ipairs(inventory.decoded) do
+        if prepared.decoded[i] ~= id then changed = true; break end
+    end
+    if not moved and not changed then self.lastBagAction = "unchanged"; return false end
+    if YAB.Adapter:InCombat() then self.lastBagAction = "deferred"; return true end
+    if not inventory.level or not inventory.rank or not record or record.classBarEditing
+        or YAB.ClassBars.pending or YAB.ClassBars.configDirty.mageTools then return true end
+    local reason = moved and (changed and "both" or "target") or "choices"
+    if not self:UpdateScrollBindings(record, reason) then return true end
+    self.preparedInventory, self.lastBagAction = inventory, reason
+    return false
+end
+
+local function ScrollPanelShown()
+    if YAB.ClassBars.active.mageTools then Mage:RefreshChoices() end
+end
+
+local function HasItemSpell(id)
+    local _, spellID = Item.GetSpell(id)
+    return Number(spellID) ~= nil
+end
+
+local function LayoutScrollChoices(self, snapshot)
+    YAB.ClassBars:LayoutFlyout(self.panel, self.pool.scroll, self.choices,
+        snapshot.size, snapshot.buttonHeight or snapshot.size, snapshot.spacing, snapshot.flyoutDirection, true)
+end
+
+-- Called only after a fresh bag read. The scroll panel and its choices form
+-- the prefix of classButtons; utility menus following them keep their hosts.
+function Mage:UpdateScrollBindings(record, reason)
+    local scroll, panel, manager = self.pool.scroll, self.panel, YAB.BarManager
+    local snapshot, buttons = record.configSnapshot, record.classButtons
+    if YAB.Adapter:InCombat() or not snapshot or not panel or not scroll or not scroll:IsShown()
+        or not buttons or buttons[1] ~= panel or manager.buttonConfigSnapshots[scroll] ~= snapshot
+        or manager.buttonsByKey["mageTools.scroll"] ~= scroll then return false end
+    local previous = panel.choiceCount
+    if reason ~= "target" then
+        for index = 1, previous do
+            local button = self.choices[index]
+            if not button or buttons[index + 1] ~= button or not button:IsShown()
+                or self.states[button].itemID ~= self.preparedInventory.decoded[index] then return false end
+        end
+        -- Let the full builder request missing item data and bind only valid choices.
+        for _, id in ipairs(self.inventory.decoded) do
+            if not HasItemSpell(id) then return false end
+        end
+    end
+    if reason ~= "choices" then
+        -- Use the same nocombat macro and Keybind suffix as initial creation.
+        YAB.SecureFactory:ConfigureMageTool(scroll, "scroll", YAB.ClassTools:GetConfig("mageTools"), self.inventory, false)
+        local action = Security.SafeString(scroll:GetAttribute("type1"))
+        local macro = Security.SafeString(scroll:GetAttribute("macrotext1"))
+        if action ~= Security.SafeString(scroll:GetAttribute("*type-Keybind"))
+            or macro ~= Security.SafeString(scroll:GetAttribute("*macrotext-Keybind"))
+            or (self.inventory.target and (action ~= "macro" or not macro))
+            or (not self.inventory.target and (action or macro)) then return false end
+    end
+    if reason ~= "target" then
+        panel:Hide()
+        if not self:BuildChoices(record, true) then return false end
+        if panel.choiceCount ~= previous then
+            LayoutScrollChoices(self, snapshot)
+            manager:ApplyMouseoverVisibility(record)
+        end
+    end
+    return true
+end
+
+function Mage:Build(record, config, inventoryRead)
     local manager, factory = YAB.BarManager, YAB.SecureFactory
     if record.classBarEditing then self:ClearComprehension() end
     for _, entry in pairs(self.states) do self:SetMissingGlow(entry, false) end
     self.armorLeft, self.armorRight = self:ResolveArmor(config.mageArmorLeft), self:ResolveArmor(config.mageArmorRight or "mage")
-    self.inventoryDirty, self.auraDirty = true, true
-    self:ReadInventory(); self.inventoryDirty = nil
+    self.auraDirty = true
+    if not inventoryRead then self:ReadInventory() end
+    self.inventoryDirty, self.bagDirty = nil, nil
     record.buttons, record.classButtons = {}, {}
-    if not self.panel then self.panel = factory:CreateMageScrollPanel(record.holder) end
+    if not self.panel then
+        self.panel = factory:CreateMageScrollPanel(record.holder)
+        self.panel:HookScript("OnShow", ScrollPanelShown)
+    end
     self.panel:Hide()
     for _, key in ipairs({ "scroll", "intellect", "armor" }) do
         local button = self.pool[key]
@@ -404,6 +495,7 @@ function Mage:Build(record, config)
     end
     for _, id in pairs(Data.armorSpells) do local name = Name(id); if name then self.auraNames[name] = "armor" end end
     self:BuildChoices(record)
+    self.preparedInventory = self.inventory
     if YAB.UtilityTools then YAB.UtilityTools:Build(record, config, true) end
     record.configSnapshot.buttons = math.max(#record.buttons, 1)
     record.classToolPrepared = YAB.ClassTools and YAB.ClassTools.GetLayoutButtons ~= nil
@@ -411,17 +503,15 @@ function Mage:Build(record, config)
     if YAB.UtilityTools then YAB.UtilityTools:Layout(record) end
     self:PrepareBuffTimers(record)
     self:PrepareMissingGlows(record, config)
-    local snapshot = record.configSnapshot
-    YAB.ClassBars:LayoutFlyout(self.panel, self.pool.scroll, self.choices,
-        snapshot.size, snapshot.buttonHeight or snapshot.size, snapshot.spacing, snapshot.flyoutDirection, true)
+    LayoutScrollChoices(self, record.configSnapshot)
 end
 
-function Mage:BuildChoices(record)
+function Mage:BuildChoices(record, partial)
     local factory, manager = YAB.SecureFactory, YAB.BarManager
+    local previous = partial and self.panel.choiceCount or 0
     local count = 0
     for _, itemID in ipairs(self.inventory.decoded) do
-        local _, spellID = Item.GetSpell(itemID)
-        if Number(spellID) then
+        if partial or HasItemSpell(itemID) then
             count = count + 1
             local button = self.choices[count]
             if not button then
@@ -429,23 +519,48 @@ function Mage:BuildChoices(record)
                 self.choices[count], self.states[button] = button, { visual = {}, cooldown = {} }
                 button:SetScript("OnEnter", Enter); button:SetScript("OnLeave", Leave)
             end
-            self.states[button].itemID = itemID
-            factory:SetSecureAttribute(button, "type", not record.classBarEditing and "item" or nil)
-            factory:SetSecureAttribute(button, "item", "item:" .. itemID)
-            manager.buttonConfigSnapshots[button] = record.configSnapshot
-            button:SetSize(record.configSnapshot.size, record.configSnapshot.size)
-            YAB.Skins:ApplyButton(button, YAB.Skins:Normalize("default"), { size = record.configSnapshot.size, snapshot = record.configSnapshot })
-            button:Show()
+            if GameTooltip:IsOwned(button) then GameTooltip:Hide() end
+            if not partial or count > previous or self.states[button].itemID ~= itemID then
+                local typed = factory:SetSecureAttribute(button, "type", not record.classBarEditing and "item" or nil)
+                local bound = factory:SetSecureAttribute(button, "item", "item:" .. itemID)
+                if partial and not (typed and bound) then return false end
+                self.states[button].itemID = itemID
+            end
+            if not partial or count > previous then
+                manager.buttonConfigSnapshots[button] = record.configSnapshot
+                button:SetSize(record.configSnapshot.size, record.configSnapshot.size)
+                YAB.Skins:ApplyButton(button, YAB.Skins:Normalize("default"), { size = record.configSnapshot.size, snapshot = record.configSnapshot })
+                button:Show()
+            end
         elseif Item.RequestLoadDataByID then Item.RequestLoadDataByID(itemID) end
     end
     record.classButtons[1] = self.panel
-    for index = 1, count do record.classButtons[#record.classButtons + 1] = self.choices[index] end
+    for index = previous, count + 1, -1 do table.remove(record.classButtons, index + 1) end
+    for index = previous + 1, count do table.insert(record.classButtons, index + 1, self.choices[index]) end
     self.panel.choiceCount = count
-    YAB.SecureFactory:SetSecureAttribute(self.pool.scroll, "scroll-count", record.classBarEditing and 0 or count)
-    for index = count + 1, #self.choices do self.choices[index]:Hide() end
+    self.choicesDirty = count > 0
+    if not partial or previous ~= count then
+        local ok = factory:SetSecureAttribute(self.pool.scroll, "scroll-count", record.classBarEditing and 0 or count)
+        if partial and not ok then return false end
+    end
+    for index = count + 1, partial and previous or #self.choices do
+        local button = self.choices[index]
+        if GameTooltip:IsOwned(button) then GameTooltip:Hide() end
+        if button:IsShown() then
+            button:Hide()
+            factory:SetSecureAttribute(button, "type", nil)
+            factory:SetSecureAttribute(button, "item", nil)
+        end
+        manager.buttonConfigSnapshots[button], manager.mouseoverRecords[button] = nil, nil
+    end
+    return true
 end
 
-function Mage:Refresh(record)
+function Mage:Refresh(record, usableOnly)
+    -- The scroll host reflects only the prepared inventory. Its open item
+    -- choices and owned tooltips still consume live usability changes.
+    local reuseScroll = usableOnly and not self.inventoryDirty and not self.bagDirty
+        and not self.choicesDirty and self.inventory and self.inventory.available
     local inventory = self.inventory or { eligible = 0, decoded = {} }
     if self.inventoryDirty then self:ReadInventory(); inventory = self.inventory; self.inventoryDirty = nil end
     local refreshAuras = self.auraDirty
@@ -466,7 +581,11 @@ function Mage:Refresh(record)
     end
     for _, button in ipairs(record.buttons) do
         local entry = self.states[button]
-        if entry then
+        -- Intellect and armor only render aura state. Bag and cooldown bursts
+        -- still update the scroll, its open choices and any owned tooltip.
+        if entry and not refreshAuras and (entry.key ~= "scroll" or reuseScroll) and entry.visual.hasAction then
+            if GameTooltip:IsOwned(button) then self:ShowTooltip(button) end
+        elseif entry then
         local state, key = entry.visual, entry.key
         local aura = self.auras and self.auras[key]
         local known = self.aurasReady == true and not (self.auraUnavailable and self.auraUnavailable[key])
@@ -505,15 +624,22 @@ function Mage:Refresh(record)
         if GameTooltip:IsOwned(button) then self:ShowTooltip(button) end
         end
     end
+    if (self.panel.choiceCount or 0) > 0 and (self.choicesDirty or self.panel:IsShown()) then self:RefreshChoices() end
+end
+
+-- Always read live counts and cooldowns on open, including while secure item
+-- bindings are frozen in combat. Only the existing visual regions are updated.
+function Mage:RefreshChoices()
+    self.choicesDirty = nil
     for index = 1, self.panel.choiceCount or 0 do
         local button = self.choices[index]
         local entry = self.states[button]
         local state = entry.visual
-        state.hasAction, state.texture = true, Item.GetIcon(entry.itemID)
+        local cooldown = Item.ReadItemCooldown(entry.itemID, entry.cooldown)
+        state.hasAction, state.texture = true, cooldown and cooldown.icon or Item.GetIcon(entry.itemID)
         state.usable = Security.SafeBoolean(Item.IsUsable(entry.itemID)) == true
         state.count = Number(Item.GetCount(entry.itemID, false, false, false, false))
         state.countText = state.count and state.count > 1 and tostring(state.count) or ""
-        local cooldown = Item.ReadItemCooldown(entry.itemID, entry.cooldown)
         state.cooldownStart, state.cooldownDuration = cooldown and cooldown.startTime or 0, cooldown and cooldown.duration or 0
         state.cooldownEnable = cooldown and cooldown.isEnabled == true or false
         YAB.Visuals:UpdateButton(button, state, "full")
@@ -528,10 +654,26 @@ function Mage:OnEvent(event, ...)
         or self.tooltipBuffRanksIncomplete and (event == "ADDON_RESTRICTION_STATE_CHANGED" or event == "PLAYER_REGEN_ENABLED") then
         self.tooltipBuffRanks, self.tooltipBuffRanksIncomplete = nil, nil
     end
-    if event == "GET_ITEM_INFO_RECEIVED" and not (Data.decoded[Number(itemID)] or itemID == Data.powderItemID) then return end
+    if event == "BAG_UPDATE_DELAYED" then
+        self.inventoryDirty, self.bagDirty = true, true
+        return
+    end
+    if event == "GET_ITEM_INFO_RECEIVED" then
+        itemID = Number(itemID)
+        if not Data.decoded[itemID] then
+            if itemID == Data.powderItemID then self.powder = Number(Item.GetCount(Data.powderItemID, false, false, false, false)) end
+            return
+        end
+        if Security.SafeBoolean((select(2, ...))) and HasItemSpell(itemID) then
+            -- Retry receipts and reconcile the current bag, even if this reply
+            -- arrived after the scroll was consumed or moved.
+            self.inventoryDirty, self.bagDirty, self.choicesDirty = true, true, true
+            return
+        end
+    end
     if event == "UNIT_AURA" or event == "SPELLS_CHANGED" or event == "PLAYER_ENTERING_WORLD"
         or event == "PLAYER_REGEN_ENABLED" or event == "ADDON_RESTRICTION_STATE_CHANGED" then self.auraDirty = true end
-    if event == "BAG_UPDATE_DELAYED" or event == "SKILL_LINES_CHANGED" or event == "GET_ITEM_INFO_RECEIVED"
+    if event == "SKILL_LINES_CHANGED" or event == "GET_ITEM_INFO_RECEIVED"
         or event == "SPELLS_CHANGED" or event == "PLAYER_LEVEL_UP" or event == "PLAYER_ENTERING_WORLD" then
         self.inventoryDirty = true
         YAB.ClassBars.configDirty.mageTools = true
@@ -556,6 +698,7 @@ function Mage:Stop()
         if GameTooltip:IsOwned(button) then GameTooltip:Hide() end
     end
     self.inventory, self.auras, self.powder, self.auraNames = nil, nil, nil, nil
+    self.preparedInventory, self.bagDirty, self.choicesDirty, self.lastBagAction = nil, nil, nil, nil
     self.tooltipBuffRanks, self.tooltipBuffRanksIncomplete = nil, nil
     self.aurasReady, self.auraUnavailable, self.armorLeft, self.armorRight = nil, nil, nil, nil
     self.inventoryDirty, self.auraDirty = true, true

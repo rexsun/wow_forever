@@ -1810,6 +1810,8 @@ local function PixelAlignedEntryNeedsRefresh(entry)
         false
 end
 
+P.PixelAlignedEntryNeedsRefresh = PixelAlignedEntryNeedsRefresh
+
 local function RefreshPixelAlignedEntryIfNeeded(entry, generation)
     if not IsPixelAlignedEntry(entry)
         or entry.pixelOriginRefreshGeneration == generation then

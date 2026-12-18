@@ -54,16 +54,56 @@ local function Release(def)
     end
     def.parentName, def.users = nil, nil
 end
-local function Notify(name)
+-- A ready live target already moves its dependents. Verify the actual point too:
+-- another owner may have moved the frame without notifying Layout during combat.
+local function LiveAnchorUnchanged(entry, name, placement)
+    local def = names[name]
+    local target = def and Layout.frames[def.id]
+    local frame = entry.frame
+    if not target or def.deferred or target.anchorTargetAvailable == false
+        or target.placementState ~= "ready" or not Usable(target.frame)
+        or entry.placementState ~= "ready" or entry.pendingPlacementCommitReason
+        or not frame or frame ~= entry.placementFrame or not frame.GetPoint
+        or entry.resolvedPlacementAnchorFrame ~= target.frame
+        or placement.anchor.relative ~= name or not P.IsStrictAnchorTargetAllowed(entry, name)
+        or (frame.IsForbidden and frame:IsForbidden()) then return false end
+    if frame.GetNumPoints then
+        local count = frame:GetNumPoints()
+        if (issecretvalue and issecretvalue(count)) or count ~= 1 then return false end
+    end
+    local point, relative, relativePoint, x, y = frame:GetPoint(1)
+    if issecretvalue and (issecretvalue(point) or issecretvalue(relative)
+        or issecretvalue(relativePoint) or issecretvalue(x) or issecretvalue(y)) then return false end
+    local anchor, offset = placement.anchor, placement.offset
+    if relative ~= target.frame or point ~= anchor.point or relativePoint ~= anchor.relativePoint
+        or type(x) ~= "number" or type(y) ~= "number"
+        or math.abs(x - offset.x - (entry.pixelOriginCorrectionX or 0)) > 0.0001
+        or math.abs(y - offset.y - (entry.pixelOriginCorrectionY or 0)) > 0.0001 then return false end
+    return P.ResolveSpecValue(entry, "pixelAlignOrigin", false) ~= true
+        or not P.PixelAlignedEntryNeedsRefresh(entry)
+end
+local function RefreshDependent(entry, name, regen, store)
+    -- RefreshFrame owns the latest protected request, including unsaved offsets.
+    if entry.combatDeferredPlacement then return end
+    local id = entry.id
+    if not regen or entry.spec.placementStorage then store = P.GetPlacementStorageIdentity(id) end
+    local sameStore = entry.placementStore == store
+    if regen and sameStore and Layout.pendingAnchors[id] then return end
+    local placement = (sameStore and entry.pendingPlacement) or P.GetSavedPlacement(id)
+        or P.ResolveDefaultPlacement(entry)
+    if regen and sameStore then
+        local ok, unchanged = pcall(LiveAnchorUnchanged, entry, name, placement)
+        if ok and unchanged then Perf("providerSkipped"); return end
+    end
+    P.ApplyPlacement(entry, placement, true)
+end
+local function Notify(name, regen, store)
     if notifying[name] then return end
     notifying[name] = true
     for id in pairs(dependents[name] or {}) do
         local entry = Layout.frames[id]
         if entry then
-            local ok = pcall(P.ApplyPlacement, entry,
-                (entry.placementStore == (P.GetPlacementStorageIdentity and P.GetPlacementStorageIdentity(id) or Store())
-                    and entry.pendingPlacement) or P.GetSavedPlacement(id)
-                or P.ResolveDefaultPlacement(entry), true)
+            local ok = pcall(RefreshDependent, entry, name, regen, store)
             if not ok then Perf("providerErrors") end
         end
     end
@@ -303,17 +343,22 @@ function P.CollectAnchorProxies()
         if def.mark ~= markGeneration then Release(def) end
     end
 end
-function Layout:RefreshAnchorProviders(deferNotify)
-    for id, def in pairs(definitions) do
+function Layout:RefreshAnchorProviders(deferNotify, regen)
+    local store = Store()
+    local collect = false
+    for _, def in pairs(definitions) do
+        -- Cold providers can read external geometry. Invalidate the full proxy
+        -- chain before resolving any consumer, even without an explicit signal.
         def.valid, def.store = nil, nil
-        if not def.resolve and def.snapshot and def.snapshot.store ~= Store() then
+        if def.proxy or def.parentName then collect = true end
+        if not def.resolve and def.snapshot and def.snapshot.store ~= store then
             def.snapshot = nil
         end
     end
     if deferNotify or P.InCombat() then return end
     for _, def in pairs(definitions) do
-        if dependents[def.name] then Notify(def.name) end
+        if dependents[def.name] then Notify(def.name, regen, store) end
         def.deferred = nil
     end
-    P.CollectAnchorProxies()
+    if collect or not regen then P.CollectAnchorProxies() end
 end

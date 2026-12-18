@@ -9,7 +9,9 @@ if not YHUD or YUI.IsForever ~= true or YHUD.RaidCatalog then return end
 -- 只在确认本次事件后外推一次。阶段信号可以替换开场估计。
 local raids = {
     { map = 3052, players = 10, bosses = {
-        { boss = 3489, items = {
+        -- 仅在已覆盖本人减益的实战日志均指向怪物来源时采用来源过滤。
+        -- 新增本人减益要一起复核。日志来源不保证与原生光环标记一致。
+        { boss = 3489, externalDebuffs = true, items = {
             { key = "blight", category = "debuff", id = 1292328, icon = 5764924, kind = "aura", source = "aura", who = "ALL",
               audio = true, visual = true, status = "base", level = "guide", throttle = 2 },
             { key = "fixate", category = "fixate", id = 1308207, icon = 841383, kind = "aura", source = "aura", who = "ALL",
@@ -44,7 +46,7 @@ local raids = {
               first = 14.4, duration = 0, observeEdge = "success", openingDelay = 5.5,
               period = 45.4, anchorIDs = { 1302496 }, anchorDelay = 61.5, waveTolerance = 10 },
         } },
-        { boss = 3491, items = {
+        { boss = 3491, externalDebuffs = true, items = {
             { key = "snowdrift", category = "ground", id = 1305338, icon = 135857, kind = "aura", source = "aura", who = "ALL",
               audio = true, visual = true, status = "base", level = "log", throttle = 3 },
             { key = "squall", category = "avoid", id = 1302882, icon = 136213, kind = "ring", source = "cast", who = "ALL",
@@ -115,7 +117,7 @@ local raids = {
               first = 64, duration = 3, offset = 3, observeEdge = "start",
               period = 60.7 },
         } },
-        { boss = 3487, items = {
+        { boss = 3487, externalDebuffs = true, items = {
             { key = "storm", category = "target", id = 1295651, icon = 135730, kind = "aura", source = "aura", who = "ALL",
               audio = true, visual = true, status = "add", level = "log", throttle = 2, relatedCastIDs = { 1296873 } },
             { key = "orb", category = "aoe", id = 1295752, icon = 135728, kind = "cast", source = "cast", who = "ALL",
@@ -147,6 +149,28 @@ local raids = {
             { key = "attraction", id = 1292375, icon = 135455, itemKey = "attraction",
               first = 25.6, period = 41, duration = 0, observeEdge = "success" },
         } },
+        { boss = 3490, isFinal = true, items = {
+            { key = "pool", category = "ground", id = 1305343, icon = 136163, kind = "aura", source = "aura", who = "ALL",
+              audio = true, visual = true, status = "add", level = "log", throttle = 2 },
+            { key = "strike", category = "debuff", id = 1292387, icon = 136168, kind = "aura", source = "aura", who = "ALL",
+              audio = false, visual = true, visualOnly = true, status = "add", level = "log", throttle = 0 },
+            { key = "raven", category = "debuff", id = 1310753, icon = 136203, kind = "aura", source = "aura", who = "ALL",
+              audio = true, visual = true, status = "add", level = "log", throttle = 2 },
+            { key = "veil", category = "aoe", id = 1292989, icon = 136163, kind = "cast", source = "cast", who = "ALL",
+              audio = false, visual = true, visualOnly = true, status = "add", level = "log", duration = 3 },
+            { key = "barrage", category = "avoid", id = 1305053, icon = 136197, kind = "cast", source = "cast", who = "ALL",
+              audio = false, visual = true, visualOnly = true, status = "add", level = "log", duration = 3 },
+            { key = "timeline", category = "timeline", icon = 134376, kind = "timeline", source = "timeline", who = "ALL",
+              audio = false, visual = true, status = "add", level = "log" },
+        }, timers = {
+            -- 两场都出现的首轮完成点。转阶段后不外推，雕像的三秒读条不续排弹幕。
+            { key = "fan", id = 1292396, icon = 236273, category = "aoe",
+              first = 21.4, times = { 21.4, 46.7 }, firstWindow = 1, window = 1, duration = .5, offset = .5, observeEdge = "start" },
+            { key = "veil", id = 1292989, icon = 136163, itemKey = "veil",
+              first = 52.9, firstWindow = 1.5, duration = 3, offset = 3, observeEdge = "start" },
+            { key = "barrage", id = 1305053, icon = 136197, itemKey = "barrage",
+              first = 60.2, times = { 60.2, 66.2, 72.3 }, firstWindow = 1.5, window = 1.5, duration = 3, offset = 3, observeEdge = "start" },
+        } },
     } },
     { map = 2981, players = 20, bosses = {
         { boss = 3337, items = {
@@ -155,7 +179,7 @@ local raids = {
             { key = "roots", category = "control", id = 1250381, icon = 136100, kind = "aura", source = "aura", who = "ALL",
               audio = false, visual = true, visualOnly = true, status = "base", level = "log", throttle = 2 },
             { key = "treants", category = "adds", id = 1250316, icon = 136062, kind = "cast", source = "cast", who = "D",
-              audio = true, visual = true, status = "add", level = "log", edge = "channel" },
+              audio = true, visual = true, status = "add", level = "log", edge = "channel", duration = 10 },
         }, timers = {
         } },
         { boss = 3338, items = {
@@ -396,7 +420,7 @@ YHUD.RaidCatalog = catalog
 -- expose other members, so a missing match alone never ends an encounter.
 local encounterNPCs = {
     [3491]=259867, [3486]=259904, [3489]=259902, [3483]=259866, [3484]=259907,
-    [3487]=259911, [3485]=259905,
+    [3487]=259911, [3485]=259905, [3490]=259912,
     [3337]=249790, [3344]=250076, [3340]=257638, [3338]=250070, [3345]=250075,
     [3346]=250077, [3341]=249787, [3342]=253861, [3343]=250074, [3347]=250082,
     [3348]=250078, [3349]=250079, [1084]=10184,
@@ -433,7 +457,7 @@ function catalog:Ensure()
             boss.name = YHUD:T("raid.catalog.boss." .. boss.boss)
             if boss.isFinal then boss.finalLabel = YHUD:T("raid.catalog.finalBoss") end
             local bossPrefix = raid.map .. "." .. boss.boss .. "."
-            local spell = (boss.boss == 3487 or boss.boss == 3485) and YUI.API and YUI.API.Spell
+            local spell = (boss.boss == 3487 or boss.boss == 3485 or boss.boss == 3490) and YUI.API and YUI.API.Spell
             local function ResolveIcon(entry)
                 if not (spell and spell.GetTexture and entry.id) then return end
                 local ok, icon = pcall(spell.GetTexture, entry.id)
@@ -482,6 +506,15 @@ end
 function catalog:GetBoss(encounterID)
     self:Ensure()
     return byBoss[encounterID]
+end
+
+-- 仅供设置入口选初始行。副本内保留同本选择，副本外沿用各入口原来的默认值。
+function catalog:DefaultBoss(previous)
+    local api = YHUD.RaidAPI
+    local map = api and api.Map and api.Map()
+    local raid = map and self:GetRaid(map)
+    if raid and (not previous or previous.map ~= map) then return raid.bosses[1] end
+    return previous
 end
 
 function catalog:Get(uid)

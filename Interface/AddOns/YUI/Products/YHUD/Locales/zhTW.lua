@@ -346,7 +346,7 @@ YUI.Locale:Register("YHUD", "zhTW", {
     ["designer.raid.timelineMode"] = "顯示方式",
     ["designer.raid.bars"] = "進度條",
     ["designer.raid.axis"] = "縱軸",
-    ["designer.raid.timelineHint"] = "示範秒數僅供預覽，實戰估算帶 ≈",
+    ["designer.raid.timelineHint"] = "示範秒數僅供預覽，實戰時間可能有偏差",
     ["designer.raid.barWidth"] = "條寬",
     ["designer.raid.rowHeight"] = "列高",
     ["designer.raid.rowGap"] = "列間距",

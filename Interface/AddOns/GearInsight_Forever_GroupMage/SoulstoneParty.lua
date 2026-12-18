@@ -59,6 +59,8 @@ end
 function P.Leader() return (ask(UnitIsGroupLeader, "player") or ask(UnitIsGroupAssistant, "player")) and true or false end
 function P.Want()
     if not ns.db or not ask(IsInGroup) then return false end
+    local okI, _, it = pcall(IsInInstance or none)
+    if okI and (it == "pvp" or it == "arena") then return false end
     local m = P.Mode()
     if m == "off" then return false end
     return m == "all" or P.Leader() or P.HasLock()

@@ -1675,13 +1675,14 @@ local function ComputeNativeCoreDesaturation(button, action, active, onGCD, dura
     if onGCD == true then return 0, true end
     local amount = GetCooldownDesaturation(button)
     if amount == 0 then return 0, true end
-    local useRealCurve = forceAnyCurve ~= true and ((maxCharges ~= nil and maxCharges > 1) or IsItemAction(action))
     local curveAny, curveReal, curveRecovery = EnsureNativeCoreCurves()
     if filterRecovery and curveRecovery and durationObject and durationObject.EvaluateTotalDuration then
         -- Total duration preserves a real cooldown's final seconds. Its native
         -- result goes directly to the texture; Lua never classifies that result.
         return durationObject:EvaluateTotalDuration(curveRecovery, 0), false
     end
+    -- The recovery curve above already resolved this spell or macro.
+    local useRealCurve = forceAnyCurve ~= true and ((maxCharges ~= nil and maxCharges > 1) or IsItemAction(action))
     if useRealCurve then
         if not (durationObject and durationObject.EvaluateRemainingDuration and curveReal) then return 0, true end
         return durationObject:EvaluateRemainingDuration(curveReal, 0), false
@@ -2028,8 +2029,8 @@ local function IsTrustedUnchangedSlotIdentity(state, probe)
         and state.procSpellID == state.actionID
         and state.flyoutID == nil
         and not IsSecretValue(state.texture)
-        and probe.texture ~= nil
         and not IsSecretValue(probe.texture)
+        and probe.texture ~= nil
 end
 
 function BarManager:TryRefreshUnchangedSlotIdentity(button, slot, probe, diagnostic)
@@ -2538,7 +2539,8 @@ local function ReadHotRecordMaxCharges(backend, action)
     return SafeCooldownNumber(maxCharges)
 end
 
-local function PopulateActionHotRecord(manager, record, button, holder, backend, actionOverride, snapshotOverride)
+local function PopulateActionHotRecord(manager, record, button, holder, backend, actionOverride, snapshotOverride, chargeRead, maxCharges)
+    record.cooldownTick = nil
     record.button = button
     record.holder = holder
     record.action = actionOverride or manager.buttonSlots[button] or GetButtonAction(button)
@@ -2557,8 +2559,8 @@ local function PopulateActionHotRecord(manager, record, button, holder, backend,
         record.hasAction = backend and backend.hasAction and backend.hasAction(record.action) == true or false
         record.actionType = state and state.actionType or nil
     end
-    local maxCharges, chargeUnknown
-    if record.hasAction then maxCharges, chargeUnknown = ReadHotRecordMaxCharges(backend, record.action) end
+    local chargeUnknown
+    if record.hasAction and not chargeRead then maxCharges, chargeUnknown = ReadHotRecordMaxCharges(backend, record.action) end
     record.maxCharges = maxCharges
     record.chargeUnknown = chargeUnknown
     record.hasMultipleCharges = maxCharges ~= nil and maxCharges > 1
@@ -2630,7 +2632,7 @@ local function SyncActionHotClassification(manager, record)
     end
 end
 
-function BarManager:RefreshActionHotRecord(button, action, snapshot, backend)
+function BarManager:RefreshActionHotRecord(button, action, snapshot, backend, chargeRead, maxCharges)
     if not button then return nil end
     backend = backend or self.actionHotBackend or self:PrepareActionHotBackend()
     local record = self.actionHotRecordsByButton[button]
@@ -2639,13 +2641,17 @@ function BarManager:RefreshActionHotRecord(button, action, snapshot, backend)
         self.actionHotRecordsByButton[button] = record
     end
     local holder
-    for index = 1, self.directActionButtonCount or 0 do
-        if self.directActionButtons[index] == button then
-            holder = self.directActionHolders[index]
-            break
+    if not self.directActionListDirty and not self.actionHotRecordsDirty and record.inActionIndex then
+        holder = record.holder
+    else
+        for index = 1, self.directActionButtonCount or 0 do
+            if self.directActionButtons[index] == button then
+                holder = self.directActionHolders[index]
+                break
+            end
         end
     end
-    PopulateActionHotRecord(self, record, button, holder, backend, action, snapshot)
+    PopulateActionHotRecord(self, record, button, holder, backend, action, snapshot, chargeRead, maxCharges)
     if self.actionHotRecordsDirty ~= true then
         SyncActionHotClassification(self, record)
     end
@@ -3416,6 +3422,21 @@ local SIMPLE_REFRESH_MODES = {
 local function MergeRefreshMode(current, mode)
     mode = mode or "full"
     if not current or current == mode then return mode end
+    if current == "restriction" or mode == "restriction" then
+        local other = current == "restriction" and mode or current
+        if other == "inventory" or other == "bagCooldown" or other == "cooldownMeta" then return "restriction" end
+        return "full"
+    end
+    if current == "bagCooldown" or mode == "bagCooldown" then
+        local other = current == "bagCooldown" and mode or current
+        if other == "inventory" or other == "cooldownMeta" then return "inventory" end
+        return "full"
+    end
+    -- Inventory already covers cooldown metadata. Any other mixed reason keeps the full pass.
+    if current == "inventory" or mode == "inventory" then
+        if current == "cooldownMeta" or mode == "cooldownMeta" then return "inventory" end
+        return "full"
+    end
     if current == "full" or mode == "full" or current == "identity" or mode == "identity" then
         return "full"
     end
@@ -3437,10 +3458,10 @@ local function RefreshModeHas(mode, key)
 end
 
 local function RefreshModeUpdatesActionIdentity(mode)
-    return mode == "identity" or mode == "full"
+    return mode == "identity" or mode == "full" or mode == "inventory" or mode == "bagCooldown" or mode == "restriction"
 end
 
-local function DirtySlotsUpdateActionIdentity(dirtySlots)
+function BarManager:DirtySlotsUpdateActionIdentity(dirtySlots)
     for _, mode in pairs(dirtySlots or {}) do
         if RefreshModeUpdatesActionIdentity(mode) then return true end
     end
@@ -3506,7 +3527,8 @@ end
 function BarManager:QueueActionRefresh(reason, mode)
     mode = mode or "full"
     if RefreshModeUpdatesActionIdentity(mode) then
-        self:InvalidateProcIndex(reason or "action refresh", "all")
+        local delta = mode == "inventory" or mode == "bagCooldown" or mode == "restriction"
+        self:InvalidateProcIndex(reason or "action refresh", delta and "delta" or "all")
     end
     self:MarkReason(reason, mode or "full")
     self.dirtyActionMode = MergeRefreshMode(self.dirtyActionMode, mode)
@@ -3563,7 +3585,7 @@ function BarManager:QueueCooldownMetaIfPending(reason)
     end
 end
 
-local function ApplyNativeCoreCooldownButton(manager, button, action, snapshot, backend, trustOnGCD, diagnostic, hotRecord, skipChargeRead, allowGCDDedup)
+local function ApplyNativeCoreCooldownButton(manager, button, action, snapshot, backend, trustOnGCD, diagnostic, hotRecord, skipChargeRead, allowGCDDedup, actionConfirmed)
     local state = hotRecord and hotRecord.nativeState or GetNativeCoreState(manager, button)
     local wasMainActive = state.mainActive == true
     local wasChargeActive = state.chargeActive == true
@@ -3573,7 +3595,7 @@ local function ApplyNativeCoreCooldownButton(manager, button, action, snapshot, 
         if hotRecord.hasAction ~= true then
             return ClearNativeCoreCooldownState(state, button)
         end
-    else
+    elseif not actionConfirmed then
         if diagnostic then diagnostic.backendReads = diagnostic.backendReads + 1 end
         if backend.hasAction(action) ~= true then
             return ClearNativeCoreCooldownState(state, button)
@@ -3593,6 +3615,8 @@ local function ApplyNativeCoreCooldownButton(manager, button, action, snapshot, 
 
     local mainActiveNow = false
     local chargeActiveNow = false
+    local cooldownReadComplete = false
+    local chargeRead, readMaxCharges
     local desaturation = 0
     local clearDesaturated = true
 
@@ -3611,6 +3635,7 @@ local function ApplyNativeCoreCooldownButton(manager, button, action, snapshot, 
         end
 
         local active = cooldownInfo.isActive == true and cooldownInfo.isEnabled ~= false
+        cooldownReadComplete = type(cooldownInfo.isActive) == "boolean"
         local onGCD = trustOnGCD == true and cooldownInfo.isOnGCD == true
         local durationObject
         if active then
@@ -3642,6 +3667,7 @@ local function ApplyNativeCoreCooldownButton(manager, button, action, snapshot, 
                     state.mainOnGCD = onGCD
                     state.mainApplyGeneration = (state.mainApplyGeneration or 0) + 1
                 else
+                    cooldownReadComplete = false
                     active = false
                     state.mainOnGCD = false
                     writes = writes + ClearCooldownCached(state, "mainActive", cooldown)
@@ -3668,6 +3694,9 @@ local function ApplyNativeCoreCooldownButton(manager, button, action, snapshot, 
                 chargeUnknown = maxCharges == nil
                 chargeActive = chargeInfo.isActive == true
             end
+            -- A nil result means no charges. An opaque/incomplete result still
+            -- requires the conservative classification read.
+            chargeRead, readMaxCharges = not chargeUnknown, maxCharges
         end
         if maxCharges ~= nil and maxCharges > 1 and chargeActive then
             if diagnostic then diagnostic.backendReads = diagnostic.backendReads + 1 end
@@ -3692,7 +3721,7 @@ local function ApplyNativeCoreCooldownButton(manager, button, action, snapshot, 
             and (maxCharges == nil or maxCharges <= 1)
             and (actionState.actionType == "spell" or actionState.actionType == "macro")
             and durationObject and durationObject.EvaluateTotalDuration ~= nil
-        if active and trustOnGCD ~= true and not filterRecovery then
+        if active and trustOnGCD ~= true and not filterRecovery and not (snapshot and snapshot.cooldownFade == false) then
             if diagnostic then diagnostic.backendReads = diagnostic.backendReads + 1 end
             desaturationDurationObject = backend.getCooldownDuration(action, true)
             forceAnyCurve = true
@@ -3783,7 +3812,7 @@ local function ApplyNativeCoreCooldownButton(manager, button, action, snapshot, 
     if (wasMainActive and not mainActiveNow) or (wasChargeActive and not chargeActiveNow) then
         writes = writes + ApplyNativeCoreUsable(button, action)
     end
-    return writes
+    return writes, cooldownReadComplete, chargeRead, readMaxCharges
 end
 
 local function ApplyPlainCooldownHot(record, backend, diagnostic)
@@ -3970,6 +3999,8 @@ function BarManager:HandleNativeCoreCooldownEvent(event, diagnostic)
     local extraButton = _G.ExtraActionButton1
     local extraHolder = _G.ExtraActionBarFrame
     local records, recordCount = self:GetActionHotRecords()
+    local tick = YAB.Client and YAB.Client.id == "forever" and backend and backend.mode == "retail-duration"
+        and GetTime and GetTime()
     recordCount = tonumber(recordCount) or 0
     for index = 1, recordCount do
         if diagnostic then diagnostic.candidates = diagnostic.candidates + 1 end
@@ -3984,7 +4015,11 @@ function BarManager:HandleNativeCoreCooldownEvent(event, diagnostic)
                 elseif record.isItem == true or record.isMacro == true or record.actionType == nil then
                     writes = ApplyItemOrUnknownCooldownHot(record, backend, diagnostic)
                 else
-                    writes = ApplyPlainCooldownHot(record, backend, diagnostic)
+                    local complete
+                    writes, complete = ApplyPlainCooldownHot(record, backend, diagnostic)
+                    if tick and record.actionType == "spell" and not record.chargeUnknown then
+                        record.cooldownTick = complete and tick or nil
+                    end
                 end
                 if diagnostic then diagnostic.writes = diagnostic.writes + (writes or 0) end
             end
@@ -4444,6 +4479,13 @@ function BarManager:QueueSpecialRefresh(kind, reason, mode)
     if self.runtimeActive ~= true or not kind then
         return false, "inactive"
     end
+    -- Partial requests coalesce only with the same mode or an already queued
+    -- full pass. A later structural, inventory or cooldown event must promote it.
+    local queued = self.dirtySpecialBars[kind]
+    if (queued == true or queued and queued == mode) and YAB.ClassBars and YAB.ClassBars.active
+        and YAB.ClassBars.active[kind] and self.refreshPending == true then
+        return true
+    end
     if EXTERNAL_SPECIAL_BARS[kind]
         and (self.externalSpecialApplyingAny == true
             or (self.externalSpecialApplying and self.externalSpecialApplying[kind] == true)) then
@@ -4583,6 +4625,7 @@ function BarManager:QueueSettingsRefresh(barId, scope)
 end
 
 function BarManager:ClearDirtyRefresh()
+    self.bagCooldownTick = nil
     self.assistedHighlightDirty = false
     self.assistedHighlightAliasesDirty = false
     ClearTable(self.dirtySlots)
@@ -7872,6 +7915,24 @@ end
 function BarManager:OnEvent(event, ...)
     if YAB.ClassBars and YAB.ClassBars:ConsumesEvent(event) then
         YAB.ClassBars:OnEvent(event, ...)
+        -- A restriction boundary can change the readability of every slot. Only
+        -- reuse mappings if the generation before this burst was complete.
+        if event == "ADDON_RESTRICTION_STATE_CHANGED" and YAB.Client and YAB.Client.id == "forever" then
+            local mapped = self.procIndexCompleteGeneration == self.actionIdentityGeneration
+                or (self.procIndexDeltaCompleteEligible and self.procIndexDeltaGeneration == self.actionIdentityGeneration)
+            self:QueueActionRefresh(event, mapped and "restriction" or "full")
+            return
+        end
+        if YAB.Client and YAB.Client.id == "forever" and (event == "BAG_UPDATE_DELAYED"
+            or event == "BAG_UPDATE_COOLDOWN" or event == "GET_ITEM_INFO_RECEIVED") then
+            if event == "BAG_UPDATE_COOLDOWN" then
+                self.bagCooldownTick = GetTime and GetTime()
+                self:QueueActionRefresh(event, "bagCooldown")
+            else
+                self:QueueActionRefresh(event, "inventory")
+            end
+            return
+        end
         if event == "SPELL_UPDATE_COOLDOWN" or event == "SPELL_UPDATE_USABLE"
             or event == "UPDATE_MULTI_CAST_ACTIONBAR" or event == "UNIT_HAPPINESS"
             or event == "UNIT_NAME_UPDATE" or YAB.ClassBars.mageCastEvents and YAB.ClassBars.mageCastEvents[event] then return end
@@ -8615,7 +8676,7 @@ function BarManager:ApplyMouseoverVisibility(record)
     return self:UpdateMouseoverAlpha(record)
 end
 
-function BarManager:ApplyEmptySlotVisibilityForButton(button, state, snapshot, forceShow)
+function BarManager:ApplyEmptySlotVisibilityForButton(button, state, snapshot, forceShow, inventoryPass)
     if not button then return false end
     snapshot = snapshot or GetButtonConfigSnapshot(self, button)
     local shouldShow = true
@@ -8627,6 +8688,12 @@ function BarManager:ApplyEmptySlotVisibilityForButton(button, state, snapshot, f
     end
     if forceShow ~= true and not bindPresentation and snapshot and snapshot.hideEmptySlots == true and (not state or state.hasAction ~= true) and self.emptySlotGridVisible ~= true then
         shouldShow = false
+    end
+    -- Do not query combat state for a verified no-op. Any actual change or
+    -- deferred visibility still goes through the protected-write guard below.
+    if inventoryPass and self.pendingEmptyButtonShown[button] == nil
+        and self.emptyButtonShown[button] == shouldShow and button.IsShown and button:IsShown() == shouldShow then
+        return true
     end
     if InCombat() then
         if self.emptyButtonShown[button] ~= shouldShow then
@@ -8759,7 +8826,61 @@ function BarManager:ApplyPendingEmptySlots()
     return true
 end
 
-function BarManager:RefreshActionButton(button, page, index, db, mode, diagnostic)
+-- Bag events have no action slot. Recheck each slot, including hidden bars and
+-- reagent spells. Item, macro, flyout and uncertain identities keep the full path.
+function BarManager:InventoryButtonMode(slot, state, backend, diagnostic)
+    if self.slotIdentityNarrowDisabled or not YAB.Adapter.ReadActionSafeIdentity
+        or state.assistedCombat or (state.hasAction and state.actionType ~= "spell") then return "full" end
+    local probe = self.slotIdentityScratch
+    YAB.Adapter:ReadActionSafeIdentity(slot, probe, backend)
+    if diagnostic then diagnostic.backendReads = diagnostic.backendReads + 3 end
+    -- The trusted spell check already rejects both secret textures.
+    if not IsTrustedUnchangedSlotIdentity(state, probe)
+        or (not state.hasAction and (IsSecretValue(state.texture) or IsSecretValue(probe.texture)))
+        or probe.texture ~= state.texture then return "full" end
+    if diagnostic then
+        diagnostic.backendReads = diagnostic.backendReads + 5
+        if not self:ValidateSlotIdentityProbe(slot, probe, backend) then
+            diagnostic.fallbacks = diagnostic.fallbacks + 1
+            return "full"
+        end
+    end
+    if state.hasAction ~= true then return probe.texture == nil and "empty" or "full" end
+    if YAB.Adapter:IsAssistedCombatAction(slot) then return "full" end
+    return ":cooldownMeta:usable:state:"
+end
+
+-- A stable spell still reads its live values. Reuse the skin only when both
+-- the painted state and the native count/checked caches agree with those reads.
+function BarManager:InventoryVisualMatches(button, state, snapshot, secretCount)
+    local visual = YAB.Visuals and YAB.Visuals.buttons and YAB.Visuals.buttons[button]
+    local native = self.nativeCoreState[button]
+    if not (visual and visual.isAction and visual.nativeChecked and visual.hasAction and native)
+        or visual.runtimeSnapshot ~= snapshot or visual.masqueActive or visual.rankUpgradeSpellID
+        or visual.nativeSpecial or visual.externalSpecial or visual.statusTimer or state.cooldownIsStatus
+        or visual.auraIconOverlay or state.auraIconOverlay or state.auraActive
+        or native.chargeActive then return false end
+    local outOfRange = (snapshot.rangeMode == "red" or visual.rangeMode == "red") and state.inRange == false
+    -- Secret text is always written directly by SetNativeCoreCountText below.
+    return (secretCount or (not native.countTextSecret and native.countText == state.countText)) and native.checked == state.checked
+        and visual.checked == state.checked and visual.usable == (state.usable ~= false)
+        and visual.noMana == (state.noMana == true) and visual.outOfRange == outOfRange
+end
+
+-- Check the regions the narrow identity/text paint would show or hide.
+-- A secret count always goes straight to the native text sink below.
+function BarManager:InventoryRegionsMatch(visual, state, previousName, previousHotkey, secretCount)
+    if not (visual.icon and visual.icon.IsShown and visual.icon:IsShown())
+        or IsSecretValue(previousName) or IsSecretValue(state.nameText)
+        or previousName ~= state.nameText or previousHotkey ~= state.hotkeyText then return false end
+    local border, name, hotkey, count = visual.assistedCombatBorder, visual.name, visual.hotkey, visual.count
+    return (not border or border.IsShown and not border:IsShown())
+        and (not name or name.IsShown and name:IsShown() == (state.nameText ~= ""))
+        and (not hotkey or hotkey.IsShown and hotkey:IsShown() == (state.hotkeyText ~= ""))
+        and (secretCount or not count or count.IsShown and count:IsShown() == (state.countText ~= ""))
+end
+
+function BarManager:RefreshActionButton(button, page, index, db, mode, diagnostic, pageBase)
     if diagnostic then
         diagnostic.candidates = diagnostic.candidates + 1
         diagnostic.buttons = diagnostic.buttons + 1
@@ -8769,8 +8890,8 @@ function BarManager:RefreshActionButton(button, page, index, db, mode, diagnosti
     local rangeEnabled = IsRangeSnapshotEnabled(snapshot)
     local meta = GetButtonMeta(button)
     local barId = meta and meta.barId
-    local slot = self:GetRecordButtonActionSlot(barId, button, page, index)
-    if not InCombat() and meta and meta.barId and meta.slot ~= slot and YAB.SecureFactory and YAB.SecureFactory.SyncActionButtonState then
+    local slot = pageBase and barId ~= "main" and pageBase + index or self:GetRecordButtonActionSlot(barId, button, page, index)
+    if meta and meta.barId and meta.slot ~= slot and not InCombat() and YAB.SecureFactory and YAB.SecureFactory.SyncActionButtonState then
         local record = barId and self.bars and self.bars[barId]
         local syncPage = page
         if barId == "main" then
@@ -8780,8 +8901,8 @@ function BarManager:RefreshActionButton(button, page, index, db, mode, diagnosti
         sync(YAB.SecureFactory, button, button:GetParent(), record and record.controller, barId, (meta and meta.index) or index, syncPage)
         meta = GetButtonMeta(button)
     end
-    self:MapButtonSlot(button, slot)
-    self:TrackRangeSlot(slot, snapshot)
+    if self.buttonSlots[button] ~= slot then self:MapButtonSlot(button, slot) end
+    if rangeEnabled and not (self.rangeSlots[slot] and self.rangeCheckEnabled[slot]) then self:TrackRangeSlot(slot, snapshot) end
 
     local state = self:GetButtonState(button)
     local hotBackend = self.actionHotBackend
@@ -8793,23 +8914,75 @@ function BarManager:RefreshActionButton(button, page, index, db, mode, diagnosti
     local displayText
     local displayAuthoritative = false
     local displaySecret = false
+    local inventorySpell = false
     mode = mode or "full"
-    if state.slot ~= slot or mode == "identity" or not state.identityReady then
+    local restriction = mode == "restriction"
+    local cooldownOnly = mode == "bagCooldown"
+    local inventoryPass = mode == "inventory" or cooldownOnly or restriction
+    if inventoryPass then
+        mode = state.slot == slot and state.identityReady
+            and self:InventoryButtonMode(slot, state, hotBackend, diagnostic) or "full"
+        if mode == "empty" then
+            self.inventoryEmptyButtons = (self.inventoryEmptyButtons or 0) + 1
+            self:ApplyEmptySlotVisibilityForButton(button, state, snapshot, nil, true)
+            return true
+        elseif mode == "full" then
+            self.inventoryFullButtons = (self.inventoryFullButtons or 0) + 1
+        else
+            inventorySpell = true
+            refreshNativeCooldown = true
+            self.inventorySpellButtons = (self.inventorySpellButtons or 0) + 1
+            if restriction then
+                -- Public spell identity was rechecked. Re-read restriction-sensitive
+                -- metadata and glow even when the icon and proc mapping are stable.
+                state.filterRecoveryCooldown = YAB.Client.CanFilterRecoveryCooldown ~= nil
+                    and YAB.Client.CanFilterRecoveryCooldown(state.actionSpellID) == true
+                self:ResyncButtonProcGlow(button, state)
+                mode = ":cooldownMeta:usable:state:aura:glow:"
+            end
+        end
+    elseif state.slot ~= slot or mode == "identity" or not state.identityReady then
         -- A partial pass that rebuilds identity must also paint every identity-owned region.
         mode = "full"
     end
     local identityRefreshed = false
+    local retainedHotkey, previousBagType, previousBagID, previousName, previousHotkey
     if mode == "full" or not state.identityReady then
         local previousIdentityReady = state.identityReady == true
         local previousSlot = state.slot
         local previouslyHadFlyout = state.flyoutID ~= nil
+        if inventoryPass and not restriction and previousIdentityReady and previousSlot == slot
+            and YAB.Client and YAB.Client.id == "forever" then
+            if state.actionType == "macro" or state.actionType == "item" then
+                previousBagType, previousBagID = state.actionType, state.actionID
+                previousName, previousHotkey = state.nameText, state.hotkeyText
+            end
+            -- Bindings belong to the button, not the macro/item it currently displays.
+            -- A queued hotkey change promotes the entire bag pass to full.
+            if snapshot.showHotkeys == true and state.hotkeyReady and meta and meta.barId and meta.index
+                and state.hotkeyBarId == meta.barId and state.hotkeyIndex == meta.index then
+                retainedHotkey = state.hotkeyText
+            end
+        end
         identityRefreshed = true
-        self:UnmapButtonProc(button, state)
+        -- A conditional macro can resolve to a different spell under the same
+        -- ID. Keep a verified singleton list only if the live key still agrees.
+        local oldProc = previousBagID and not self.slotIdentityNarrowDisabled and not state.flyoutID and state.procSpellID
+        local oldList = oldProc and self.procButtonsBySpellID[oldProc]
+        if not oldList or oldList[1] ~= button or oldList[2] then
+            oldProc = nil
+            self:UnmapButtonProc(button, state)
+        end
         ResetVisualState(state)
         state.slot = slot
         local maxDisplayCount = button and button.maxDisplayCount
         if diagnostic then diagnostic.backendReads = diagnostic.backendReads + 1 end
         YAB.Adapter:ReadActionIdentity(slot, state, maxDisplayCount, hotBackend)
+        if oldProc and (not state.hasAction or oldProc ~= state.procSpellID or state.flyoutID
+            or previousBagType ~= state.actionType or previousBagID ~= state.actionID) then
+            RemoveButtonFromListMap(self.procButtonsBySpellID, oldProc, button)
+            oldProc = nil
+        end
         local hasFlyout = state.flyoutID ~= nil
         if previousSlot == slot
             and (not previousIdentityReady or previouslyHadFlyout ~= hasFlyout)
@@ -8823,31 +8996,44 @@ function BarManager:RefreshActionButton(button, page, index, db, mode, diagnosti
         refreshNativeCooldown = true
         if diagnostic then diagnostic.backendReads = diagnostic.backendReads + 1 end
         YAB.Adapter:ReadActionUsable(slot, state)
-        if rangeEnabled then
+        if rangeEnabled and not (inventoryPass and self.rangeOut[slot] ~= nil) then
             if diagnostic then diagnostic.backendReads = diagnostic.backendReads + 1 end
             YAB.Adapter:ReadActionRange(slot, state)
         else
             state.inRange = nil
         end
-        if diagnostic then diagnostic.backendReads = diagnostic.backendReads + 2 end
+        if diagnostic then diagnostic.backendReads = diagnostic.backendReads + 1 end
         YAB.Adapter:ReadActionState(slot, state)
-        YAB.Adapter:ReadActionGlow(slot, state)
+        -- ResyncButtonProcGlow reads the same overlay for a resolved identity.
+        if not inventoryPass or not state.actionType or not state.actionID then
+            if diagnostic then diagnostic.backendReads = diagnostic.backendReads + 1 end
+            YAB.Adapter:ReadActionGlow(slot, state)
+        end
         state.identityReady = true
-        self:MapButtonProc(button, state)
+        if oldProc and self.procButtonsBySpellID[oldProc] == oldList and oldList[1] == button then
+            self.inventoryProcReused = (self.inventoryProcReused or 0) + 1
+        else
+            self:MapButtonProc(button, state)
+        end
         self:ResyncButtonProcGlow(button, state)
     else
-        local refreshCooldownState = RefreshModeHas(mode, "cooldown") or RefreshModeHas(mode, "cooldownMeta")
-        if refreshCooldownState or RefreshModeHas(mode, "text") then
+        if not inventorySpell then
+            refreshNativeCooldown = RefreshModeHas(mode, "cooldownMeta") or RefreshModeHas(mode, "cooldown")
+        end
+        if inventorySpell or refreshNativeCooldown or RefreshModeHas(mode, "text") then
             local maxDisplayCount = button and button.maxDisplayCount
             if diagnostic then diagnostic.backendReads = diagnostic.backendReads + 1 end
-            YAB.Adapter:ReadActionCounts(slot, state, maxDisplayCount, hotBackend)
+            if inventorySpell and hotBackend and hotBackend.mode == "retail-duration" then
+                state.count = 0 -- Display count is read once below, including reagent spells.
+            else
+                YAB.Adapter:ReadActionCounts(slot, state, maxDisplayCount, hotBackend)
+            end
             refreshCount = true
-            refreshNativeCooldown = refreshCooldownState
         end
-        if RefreshModeHas(mode, "usable") then
+        if inventorySpell or RefreshModeHas(mode, "usable") then
             if diagnostic then diagnostic.backendReads = diagnostic.backendReads + 1 end
             YAB.Adapter:ReadActionUsable(slot, state)
-            if rangeEnabled then
+            if rangeEnabled and not (inventorySpell and self.rangeOut[slot] ~= nil) then
                 if diagnostic then diagnostic.backendReads = diagnostic.backendReads + 1 end
                 YAB.Adapter:ReadActionRange(slot, state)
             else
@@ -8857,11 +9043,11 @@ function BarManager:RefreshActionButton(button, page, index, db, mode, diagnosti
             if diagnostic then diagnostic.backendReads = diagnostic.backendReads + 1 end
             YAB.Adapter:ReadActionRange(slot, state)
         end
-        if RefreshModeHas(mode, "state") then
+        if inventorySpell or RefreshModeHas(mode, "state") then
             if diagnostic then diagnostic.backendReads = diagnostic.backendReads + 1 end
             YAB.Adapter:ReadActionState(slot, state)
         end
-        if RefreshModeHas(mode, "glow") then
+        if not inventorySpell and RefreshModeHas(mode, "glow") then
             if diagnostic then diagnostic.backendReads = diagnostic.backendReads + 1 end
             YAB.Adapter:ReadActionGlow(slot, state)
             self:ResyncButtonProcGlow(button, state)
@@ -8895,27 +9081,33 @@ function BarManager:RefreshActionButton(button, page, index, db, mode, diagnosti
     elseif not rangeEnabled then
         state.inRange = nil
     end
-    if mode == "full" or RefreshModeHas(mode, "aura") then
+    if restriction or not inventorySpell and RefreshModeHas(mode, "aura") then
         state.auraActive = false
         state.auraStart = nil
         state.auraDuration = nil
         state.auraExpirationTime = nil
         self:ApplyAuraState(state, db)
     end
-    state.countText = BuildCountText(state, snapshot)
+    state.countText = (inventorySpell or previousBagID and state.hasAction) and displayAuthoritative
+        and not displaySecret and displayText or BuildCountText(state, snapshot)
     state.nameText = BuildNameText(state, snapshot)
     if snapshot.showHotkeys == true then
-        if mode == "full" or RefreshModeHas(mode, "hotkey") or not state.hotkeyReady then
+        if retainedHotkey ~= nil then
+            state.hotkeyText, state.hotkeyReady = retainedHotkey, true
+            self.inventoryHotkeyReused = (self.inventoryHotkeyReused or 0) + 1
+        elseif not state.hotkeyReady or not inventorySpell and RefreshModeHas(mode, "hotkey") then
             local key = nil
             if meta and meta.barId and meta.index then
                 key = YAB.Keybinds:GetBindingText(YAB.Keybinds:GetButtonKey(meta.barId, meta.index), db)
             end
             state.hotkeyText = key or ""
             state.hotkeyReady = true
+            state.hotkeyBarId, state.hotkeyIndex = meta and meta.barId, meta and meta.index
         end
     elseif state.hotkeyText ~= "" or not state.hotkeyReady then
         state.hotkeyText = ""
         state.hotkeyReady = true
+        state.hotkeyBarId, state.hotkeyIndex = nil, nil
     end
     if snapshot.cooldownFade == false then
         if diagnostic then
@@ -8924,7 +9116,49 @@ function BarManager:RefreshActionButton(button, page, index, db, mode, diagnosti
             ClearNativeCoreDesaturationState(self, button)
         end
     end
-    if diagnostic then
+    -- Check visibility after the live reads, immediately before painting.
+    if cooldownOnly and inventorySpell and self.bagCooldownTick and not self.actionHotRecordsDirty then
+        local record = self.actionHotRecordsByButton[button]
+        if record and record.cooldownTick == self.bagCooldownTick and record.action == slot
+            and record.state == state and record.snapshot == snapshot and record.hasAction
+            and not record.hasMultipleCharges and not record.chargeUnknown
+            and IsButtonVisible(button, record.holder) then
+            mode = ":text:usable:state:"
+            refreshNativeCooldown = false
+            self.bagCooldownReused = (self.bagCooldownReused or 0) + 1
+        end
+    end
+    local visualReused = inventorySpell and displayAuthoritative and self:InventoryVisualMatches(button, state, snapshot, displaySecret)
+    local countReused = visualReused and not displaySecret
+    -- The full identity read above remains mandatory for macros and items.
+    -- Leave both clocks to the live native pass. A changed label or hidden
+    -- region still needs the narrow paint, even under the very same macro ID.
+    if previousBagID and previousBagType == state.actionType and previousBagID == state.actionID
+        and state.hasAction and not state.assistedCombat and displayAuthoritative
+        and not IsSecretValue(state.texture) and state.texture
+        and self:InventoryVisualMatches(button, state, snapshot, displaySecret) then
+        local visual = YAB.Visuals.buttons[button]
+        if not IsSecretValue(visual.iconTexture) and visual.iconTexture == state.texture and not visual.assistedCombat
+            and not visual.campSwipeStyled and not visual.campTextHost then
+            if not self.slotIdentityNarrowDisabled and (not displaySecret or visual.count and YAB.Visuals.SetCountTextFast)
+                and self:InventoryRegionsMatch(visual, state, previousName, previousHotkey, displaySecret) then
+                visualReused = true
+                self.inventoryBagVisualReused = (self.inventoryBagVisualReused or 0) + 1
+            end
+            if not displaySecret then
+                mode = ":identity:text:glow:"
+                countReused = true
+                self.inventorySkinReused = (self.inventorySkinReused or 0) + 1
+            end
+        end
+    end
+    if visualReused then
+        if restriction or identityRefreshed then
+            local writes = self:SetButtonProcGlow(button, state.procGlow)
+            if diagnostic then diagnostic.writes = diagnostic.writes + (writes or 0) end
+        end
+        if inventorySpell then self.inventoryVisualReused = (self.inventoryVisualReused or 0) + 1 end
+    elseif diagnostic then
         diagnostic.writes = diagnostic.writes + (UpdateButtonVisual(button, state, mode) or 0)
     else
         UpdateButtonVisual(button, state, mode)
@@ -8941,14 +9175,16 @@ function BarManager:RefreshActionButton(button, page, index, db, mode, diagnosti
             and YAB.Visuals:ApplyProfessionQuality(button, qualityAtlas, snapshot) or 0
         if diagnostic then diagnostic.writes = diagnostic.writes + qualityWrites end
     end
+    local chargeRead, maxCharges
     if refreshNativeCooldown then
-        if diagnostic then
-            diagnostic.writes = diagnostic.writes + (ApplyNativeCoreCooldownButton(self, button, slot, snapshot, hotBackend, false, diagnostic) or 0)
-        else
-            ApplyNativeCoreCooldownButton(self, button, slot, snapshot, hotBackend, false)
-        end
+        local writes, _
+        writes, _, chargeRead, maxCharges = ApplyNativeCoreCooldownButton(self, button, slot, snapshot, hotBackend, false, diagnostic,
+            nil, nil, nil, inventoryPass and state.hasAction == true)
+        if diagnostic then diagnostic.writes = diagnostic.writes + (writes or 0) end
     end
-    if refreshCount then
+    -- The narrow item/macro paint already reconciled the public count and
+    -- InventoryVisualMatches verified the native count cache before that paint.
+    if refreshCount and not countReused then
         local nativeState = GetNativeCoreState(self, button)
         if diagnostic then
             if displayAuthoritative and displaySecret == true then
@@ -8964,9 +9200,18 @@ function BarManager:RefreshActionButton(button, page, index, db, mode, diagnosti
             end
         end
     end
-    self:ApplyEmptySlotVisibilityForButton(button, state, GetButtonConfigSnapshot(self, button))
-    if identityRefreshed then
-        self:RefreshActionHotRecord(button, slot, snapshot, hotBackend)
+    -- A paired native pass already verified IsShown. Only reuse that read
+    -- when no intervening paint, count write or deferred visibility is involved.
+    if inventorySpell and not refreshNativeCooldown and countReused and not self.bindPresentationActive
+        and self.emptyButtonShown[button] == true and self.pendingEmptyButtonShown[button] == nil then
+        self.inventoryVisibilityReused = (self.inventoryVisibilityReused or 0) + 1
+    else
+        self:ApplyEmptySlotVisibilityForButton(button, state, snapshot, nil, inventoryPass)
+    end
+    if identityRefreshed or restriction then
+        local reuseCharges = inventoryPass and chargeRead and state.hasAction and state.slot == slot and state.identityReady
+        self:RefreshActionHotRecord(button, slot, snapshot, hotBackend, reuseCharges, reuseCharges and maxCharges or nil)
+        if reuseCharges then self.inventoryChargeReused = (self.inventoryChargeReused or 0) + 1 end
     end
     return true
 end
@@ -9138,17 +9383,44 @@ end
 
 function BarManager:RefreshActionRecord(barId, record, config, db, pageState, mode, diagnostic)
     local page = self:GetActionPageForRecord(barId, record, config, pageState)
+    -- Non-main pages have consecutive slots. Resolve the page through the
+    -- adapter once, while the main bar always reads each secure action.
+    local pageBase
+    if (mode == "inventory" or mode == "bagCooldown") and barId ~= "main" and YAB.Adapter.GetActionSlot then
+        pageBase = YAB.Adapter:GetActionSlot(page, 1) - 1
+    end
     for index, button in ipairs(record.buttons or {}) do
-        self:RefreshActionButton(button, page, index, db, mode, diagnostic)
+        self:RefreshActionButton(button, page, index, db, mode, diagnostic, pageBase)
     end
     record.emptySlotReady = true
 end
 
-function BarManager:RefreshAllActionButtons(db, pageState, mode, diagnostic)
+function BarManager:RefreshAllActionButtons(db, pageState, mode, diagnostic, processingSlots)
+    if mode == "inventory" or mode == "bagCooldown" or mode == "restriction" then
+        self.inventoryEmptyButtons, self.inventorySpellButtons, self.inventoryFullButtons = 0, 0, 0
+        self.bagCooldownReused, self.inventoryVisualReused, self.inventoryChargeReused = 0, 0, 0
+        self.inventoryHotkeyReused, self.inventorySlotReused = 0, 0
+        self.inventorySkinReused = 0
+        self.inventoryBagVisualReused, self.inventoryProcReused, self.inventoryVisibilityReused = 0, 0, 0
+        if mode == "bagCooldown" and (not GetTime or self.bagCooldownTick ~= GetTime()) then
+            self.bagCooldownTick = nil
+        end
+    end
     for barId, record in pairs(self.bars) do
         if record.kind == "action" then
             local config = GetBarConfig(db, barId)
             self:RefreshActionRecord(barId, record, config, db, pageState, mode or "full", diagnostic)
+        end
+    end
+    if processingSlots and (mode == "inventory" or mode == "bagCooldown")
+        and YAB.Client and YAB.Client.id == "forever" then
+        -- Every mapped slot (including hidden buttons) was just identity-checked.
+        -- Only consume the processing buffer. Stronger and reentrant work survives.
+        for slot, slotMode in pairs(processingSlots) do
+            if slotMode == "identity" then
+                processingSlots[slot] = nil
+                self.inventorySlotReused = self.inventorySlotReused + 1
+            end
         end
     end
 end
@@ -9258,6 +9530,8 @@ function BarManager:RefreshDirtySpecialBars(db, dirtySpecialBars)
             self:RefreshExternalSpecialBar(kind, "queued external special", db)
         elseif kind == "aspects" and mode == "ammo" and YAB.ClassBars then
             YAB.ClassBars:Refresh(kind, true)
+        elseif kind == "mageTools" and mode == "usable" and YAB.ClassBars then
+            YAB.ClassBars:Refresh(kind, "usable")
         else
             self:RefreshSpecialRecord(kind, db)
         end
@@ -9383,6 +9657,9 @@ function BarManager:RefreshVisuals(reason, diagnostic)
     self.dirtyActionMode = nil
     local dirtyMainPageIdentity = self.dirtyMainPageIdentity == true
     self.dirtyMainPageIdentity = false
+    if dirtyMainPageIdentity and (dirtyActionMode == "inventory" or dirtyActionMode == "bagCooldown" or dirtyActionMode == "restriction") then
+        dirtyActionMode = "full"
+    end
     local dirtyGlobalIcon = self.dirtyGlobalIcon == true
     self.dirtyGlobalIcon = false
     local fullRefresh = self.fullRefreshPending == true
@@ -9420,9 +9697,11 @@ function BarManager:RefreshVisuals(reason, diagnostic)
     local identityPassKind
     if fullRefresh then
         identityPassKind = "full"
+    elseif dirtyActionMode == "inventory" or dirtyActionMode == "bagCooldown" or dirtyActionMode == "restriction" then
+        identityPassKind = "delta"
     elseif RefreshModeUpdatesActionIdentity(dirtyActionMode) then
         identityPassKind = "all"
-    elseif dirtyMainPageIdentity or DirtySlotsUpdateActionIdentity(dirtySlots) then
+    elseif dirtyMainPageIdentity or self:DirtySlotsUpdateActionIdentity(dirtySlots) then
         identityPassKind = "delta"
     end
     local identityDeltaEligible = identityPassKind == "delta"
@@ -9497,13 +9776,17 @@ function BarManager:RefreshVisuals(reason, diagnostic)
             end
         end
         if dirtyActionMode then
-            self:RefreshAllActionButtons(db, pageState, dirtyActionMode, diagnostic)
+            self:RefreshAllActionButtons(db, pageState, dirtyActionMode, diagnostic, next(dirtySlots) and dirtySlots)
         end
         if dirtyGlobalIcon then
             local iconWrites = self:RefreshGlobalVisibleIcons("SPELL_UPDATE_ICON")
             if diagnostic then diagnostic.writes = diagnostic.writes + (iconWrites or 0) end
         end
-        self:RefreshDirtySlots(db, pageState, dirtySlots, diagnostic)
+        -- All mapped action buttons have just been repainted from the same
+        -- page state. Keep any reentrant event in the other (pending) buffer.
+        if next(dirtySlots) ~= nil and (identityPassKind ~= "all" or not (YAB.Client and YAB.Client.id == "forever")) then
+            self:RefreshDirtySlots(db, pageState, dirtySlots, diagnostic)
+        end
         self:RefreshDirtySpecialBars(db, dirtySpecialBars)
     end
 
@@ -9538,7 +9821,7 @@ function BarManager:RefreshVisuals(reason, diagnostic)
             and self.fullRefreshPending ~= true
             and self.dirtyMainPageIdentity ~= true
             and not RefreshModeUpdatesActionIdentity(self.dirtyActionMode)
-            and not DirtySlotsUpdateActionIdentity(self.dirtySlots) then
+            and not self:DirtySlotsUpdateActionIdentity(self.dirtySlots) then
             self:MarkProcIndexComplete(identityPassGeneration)
         end
     end

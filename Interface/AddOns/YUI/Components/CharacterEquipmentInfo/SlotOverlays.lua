@@ -584,6 +584,14 @@ function Overlays:Preview(db)
     self:Refresh(db)
 end
 
+-- IsShown on PaperDollFrame remains true under a closed CharacterFrame.
+-- Its OnShow hook refreshes the slots when the parent becomes visible again.
+local function Visible(frame)
+    if not frame then return false end
+    if frame.IsVisible then return frame:IsVisible() end
+    return frame:IsShown()
+end
+
 function Overlays:Refresh(db)
     flyoutComparisonActive = false
     UpdateSettingsButton()
@@ -605,7 +613,7 @@ function Overlays:Refresh(db)
         local host = prefix == "Character" and _G.PaperDollFrame or _G.InspectFrame
         local unit = prefix == "Character" and "player" or (host and host.unit)
         local paperDoll = prefix == "Inspect" and _G.InspectPaperDollFrame or host
-        if not suppressed and host and host:IsShown() and paperDoll and paperDoll:IsShown() and unit then
+        if not suppressed and unit and Visible(host) and (paperDoll == host or Visible(paperDoll)) then
             local centerX
             if db.slotEnchant ~= false then
                 local model = _G.InspectModelFrame
@@ -633,7 +641,7 @@ function Overlays:Refresh(db)
         end
     end
     local flyout = _G.EquipmentFlyoutFrame
-    if db.slotFlyout ~= false and flyout and flyout:IsShown() then
+    if db.slotFlyout ~= false and Visible(flyout) then
         for _, slot in ipairs(slots) do
             if flyout.button and flyout.button == _G["Character" .. slot[1] .. "Slot"] then
                 API.ReadSlotDisplay("player", slot[2], nil, flyoutEquipped)

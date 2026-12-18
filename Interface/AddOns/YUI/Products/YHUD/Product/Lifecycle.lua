@@ -1179,10 +1179,13 @@ end
 
 local function RegisterCommands()
     if not (YUI.Commands and YUI.Commands.Register) then return end
-    local function HandleCommand(message)
+    local function OpenFeedback()
         local feedback = YHUD.RaidFeedback
-        if feedback and type(message) == "string" and message:lower():match("^%s*feedback%s*$") then
-            pcall(feedback.OpenHistory, feedback)
+        if feedback then pcall(feedback.OpenHistory, feedback) end
+    end
+    local function HandleCommand(message)
+        if YHUD.RaidFeedback and type(message) == "string" and message:lower():match("^%s*feedback%s*$") then
+            OpenFeedback()
             return
         end
         if YHUD.KeybindResolver
@@ -1192,12 +1195,21 @@ local function RegisterCommands()
         YHUD:OpenSettings()
     end
 
+    local productId = YUI.CoreMode == "suite" and "suite" or YHUD.PRODUCT_ID
     YUI.Commands:Register({
         id = "yhud",
-        productId = YUI.CoreMode == "suite" and "suite" or YHUD.PRODUCT_ID,
+        productId = productId,
         aliases = { "/halo", "/yhud" },
         handler = HandleCommand,
     })
+    if YHUD.RaidFeedback then
+        YUI.Commands:Register({
+            id = "yhud_raid_feedback",
+            productId = productId,
+            aliases = { "/yboss" },
+            handler = OpenFeedback,
+        })
+    end
     if not _G.SlashCmdList then return end
     local function Dispatch(message)
         if YUI.HandleSlashCommand and YUI:HandleSlashCommand(message) then

@@ -1345,7 +1345,7 @@ local function BuildRulesOptions(parent, options)
             ychatColumns = 1,
             searchKey = SMART_ADS_KEY,
             label = T(SMART_ADS_KEY, "Smart ad filter"),
-            tooltip = T("settings.rules.smart_ads_help", "In capital cities, hide ads for enchanting, mage water, cloth-for-bag trades, and bulk lockbox purchases in General, Trade, LocalDefense, World, Say, and Yell. Right-click the funnel to show ads for 10 minutes."),
+            tooltip = T("settings.rules.smart_ads_help", "On all maps, hide ads for enchanting, mage water, cloth-for-bag trades, and bulk lockbox purchases in General, Trade, LocalDefense, World, Say, and Yell. Right-click the funnel to show ads for 10 minutes."),
             get = function() return YChat:GetMessageFilter().smartAds end,
             set = function(value) YChat:SetSmartAdsEnabled(value == true) end,
         }
@@ -1361,7 +1361,7 @@ local function BuildRulesOptions(parent, options)
             type = "checkbox", labelPosition = "left", ychatColumns = 1,
             searchKey = MERGE_REPEATS_KEY,
             label = T(MERGE_REPEATS_KEY, "Condense chat spam"),
-            tooltip = T("settings.rules.merge_repeats_help", "In public city chat, shorten repeated endings and phrases. Keep the first clickable link when the same quest link or identical item request appears at least 3 times in a row. Each window shows the same player's repeated message once per 30 seconds across channels. Short replies are kept."),
+            tooltip = T("settings.rules.merge_repeats_help", "In public chat on all maps, shorten repeated endings and phrases. Keep the first clickable link when the same quest link or identical item request appears at least 3 times in a row. Each window shows the same player's repeated message once per 90 seconds across channels. Short replies are kept."),
             get = function() return YChat:GetMessageFilter().mergeRepeats end,
             set = function(value) YChat:SetMergeRepeatsEnabled(value == true) end,
         }

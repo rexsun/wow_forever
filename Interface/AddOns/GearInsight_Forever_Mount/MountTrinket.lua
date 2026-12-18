@@ -220,7 +220,7 @@ function MT.InBG()
 end
 function MT.Paused()
     local bg = MT.InBG()
-    local on = ns.db and ns.db.mtOpt and ns.db.mtOpt.bg == true
+    local on = not (ns.db and ns.db.mtOpt and ns.db.mtOpt.bg == false)
     if bg ~= MT.bgIn then
         MT.bgIn, MT.bgUser = bg, nil
         if on then MT.Log(bg and "进战场：暂停上马换装" or "出战场：恢复上马换装") end

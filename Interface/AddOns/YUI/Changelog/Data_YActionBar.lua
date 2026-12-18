@@ -1,35 +1,43 @@
 -- Generated from Docs/Products/YUI_YActionBar/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("yactionbar", {
--- YUI-Notes-Record: yactionbar-126|forever|760c975bee41bb25f24251a589edecdf71c900bb50b298be246b747d4c5949da
+-- YUI-Notes-Record: yactionbar-126|forever|753f065b6964eb7d282919c2d061d94ec2f91b627d13e056aa07e6ad78eee874
     {
         version = "yactionbar-126",
-        date = "2026-12-17",
+        date = "2026-12-18",
         clients = { "Forever" },
         content = {
             zhCN = {
                 "新增：动作条 可用快捷键隐藏选中的动作条，再按恢复原有显示规则，战斗中也能切换。",
                 "新增：主题外观 支持为面板、按钮和进度条启用圆角（测试版）。",
+                "优化：动作条 减少技能冷却和物品状态变化时的重复刷新。",
+                "修复：主题外观 刷新进度条样式时可能报错。",
             },
             enUS = {
                 "Added: Action Bars Toggle selected bars with a hotkey, even in combat. Press again to restore their visibility rules.",
-                "Added: Theme Rounded corners for panels, buttons and bars (beta).",
+                "Added: Theme Rounded corners for panels, buttons and progress bars (beta).",
+                "Improved: Action Bars Reduced redundant updates when cooldowns and item states change.",
+                "Fixed: Theme Refreshing progress bar styles could cause errors.",
             },
         },
     },
--- YUI-Notes-Record: yactionbar-126|mainline|086942ed6d2fb7498e313da8d1227c6fea0474dbe0aebfacab85208b5378c198
+-- YUI-Notes-Record: yactionbar-126|mainline|6bb1c94f8b7ee1568a1aa04704b73f4cde6587add39f2e8e765f4d96959398b7
     {
         version = "yactionbar-126",
-        date = "2026-12-17",
+        date = "2026-12-18",
         clients = { "Retail" },
         content = {
             zhCN = {
                 "新增：动作条 可用快捷键隐藏选中的动作条，再按恢复原有显示规则，战斗中也能切换。",
                 "新增：主题外观 支持为面板、按钮和进度条启用圆角（测试版）。",
+                "优化：动作条 减少技能冷却和物品状态变化时的重复刷新。",
+                "修复：主题外观 刷新进度条样式时可能报错。",
             },
             enUS = {
                 "Added: Action Bars Toggle selected bars with a hotkey, even in combat. Press again to restore their visibility rules.",
-                "Added: Theme Rounded corners for panels, buttons and bars (beta).",
+                "Added: Theme Rounded corners for panels, buttons and progress bars (beta).",
+                "Improved: Action Bars Reduced redundant updates when cooldowns and item states change.",
+                "Fixed: Theme Refreshing progress bar styles could cause errors.",
             },
         },
     },

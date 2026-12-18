@@ -1,41 +1,45 @@
 -- Generated from Docs/Products/YUI_OrbitInfoBar/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("ybar", {
--- YUI-Notes-Record: orbit-144|forever|3a84420f089fe25f75b351f62dc912cec0cc87cd43e25400b76784ba6f01398a
+-- YUI-Notes-Record: orbit-144|forever|dd9a92dca6b5fe80a2e7c8454add7481ee974034f2dc4bd28499ef4eac99d1e3
     {
         version = "orbit-144",
-        date = "2026-12-17",
+        date = "2026-12-18",
         clients = { "Forever" },
         content = {
             zhCN = {
-                "优化：爆本统计 用挑战券显示剩余次数，按离本时间估算恢复时间，可自动向小队播报。",
+                "优化：爆本统计 显示两张挑战券的剩余次数和恢复倒计时，支持自动向小队播报。",
+                "修复：爆本统计 重新进入相同进度不再重复扣券，恢复时间从最后一次正常离本开始计算。",
                 "修复：时钟 查看副本进度时可能报错或出现列错位。",
                 "修复：标记条 战斗中可点击信息条上的标记条按钮展开或收起。",
                 "修复：微菜单 点击法术书有时会打开天赋页。",
             },
             enUS = {
-                "Improved: Dungeon Lockout View entries as tickets, estimate recovery from exit times and notify your party automatically.",
+                "Improved: Dungeon Lockout View both tickets and their recovery timers, with optional automatic party announcements.",
+                "Fixed: Dungeon Lockout Returning to the same instance progress no longer consumes another ticket. Recovery starts from the last normal exit.",
                 "Fixed: Clock Viewing instance progress could cause errors or misaligned columns.",
                 "Fixed: Raid Markers The info bar button now toggles the marker bar in combat.",
                 "Fixed: Micro Menu Clicking the spellbook could open talents instead.",
             },
         },
     },
--- YUI-Notes-Record: orbit-144|mainline|65966aefcff44dccf6a6e6fc21941adc0c33e18be42d729b5eb9f35eaf07dc1b
+-- YUI-Notes-Record: orbit-144|mainline|b29192fe35522dc5da1f0c055348d226730621115e0e8802b2df81ab255cae18
     {
         version = "orbit-144",
-        date = "2026-12-17",
+        date = "2026-12-18",
         clients = { "Retail" },
         content = {
             zhCN = {
                 "优化：信息条 鼠标悬停时只高亮当前项目，移开后恢复原有配色。",
                 "修复：标记条 战斗中可点击信息条上的标记条按钮展开或收起。",
                 "修复：微菜单 点击法术书有时会打开天赋页。",
+                "修复：主题外观 刷新进度条样式时可能报错。",
             },
             enUS = {
                 "Improved: Info Bar Only the hovered item lights up, and its colors return when the cursor leaves.",
                 "Fixed: Raid Markers The info bar button now toggles the marker bar in combat.",
                 "Fixed: Micro Menu Clicking the spellbook could open talents instead.",
+                "Fixed: Theme Refreshing progress bar styles could cause errors.",
             },
         },
     },

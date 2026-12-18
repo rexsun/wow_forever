@@ -1,31 +1,31 @@
 -- Generated from Docs/Products/YUI_AuctionHelper/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("auction_helper", {
--- YUI-Notes-Record: yah-139|forever|b60ccf6b3c37b4c2f171fab9563ac68cf8b609828c3b0ed98378056a4640e295
+-- YUI-Notes-Record: yah-139|forever|48f88841218a649014fb1fa0bef8c75dba0e22de2b7a32be4e323c241e8b89bf
     {
         version = "yah-139",
-        date = "2026-12-17",
+        date = "2026-12-18",
         clients = { "Forever" },
         content = {
             zhCN = {
                 "优化：购物助手 改善与新版 Halo、Flare 等插件同时使用时的兼容性。",
             },
             enUS = {
-                "Improved: Shopping Assistant Updated shared components for compatibility with the latest Halo and Flare releases.",
+                "Improved: Shopping Assistant Improved compatibility with the latest versions of Halo, Flare and other YUI addons.",
             },
         },
     },
--- YUI-Notes-Record: yah-139|mainline|4cb1d72a5de507eeaea5bafc84f80edb9dffd412eb6d0fe323c807ce24d46e4b
+-- YUI-Notes-Record: yah-139|mainline|9d96a56362f0c677df27aec17df1f98e2e166fc8d718fe418350f787b3e85956
     {
         version = "yah-139",
-        date = "2026-12-17",
+        date = "2026-12-18",
         clients = { "Retail" },
         content = {
             zhCN = {
                 "优化：购物助手 改善与新版 Halo、Flare 等插件同时使用时的兼容性。",
             },
             enUS = {
-                "Improved: Shopping Assistant Updated shared components for compatibility with the latest Halo and Flare releases.",
+                "Improved: Shopping Assistant Improved compatibility with the latest versions of Halo, Flare and other YUI addons.",
             },
         },
     },

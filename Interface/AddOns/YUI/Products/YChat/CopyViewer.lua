@@ -484,10 +484,10 @@ local function ShowFilterTip(button)
         end
     end
     local action = GUI2.Tooltip:FormatAction({ button = "LeftButton", text = T("ads.view", "查看近期广告") })
-    local detail = Ads.inCity and GUI2.Tooltip:FormatAction({
+    local detail = GUI2.Tooltip:FormatAction({
         button = "RightButton",
         text = minutes > 0 and T("ads.resume", "恢复过滤") or T("ads.pause", "显示广告 10 分钟"),
-    }) or T("ads.outside", "仅在主城过滤公共聊天广告")
+    })
     ShowToolTip(button, heading, action, detail)
 end
 

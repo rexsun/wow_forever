@@ -1,5 +1,5 @@
 -- 自动生成：scripts/gi_forever_whatsnew.py（⛔ 别手改；发版前重跑）
 local _, ns = ...
-ns.WhatsNewData = { v = "1.14.18", date = "2026-12-17",
-    zh = "- 修复上马换装下马偶发未换回装备（防过图/进出战场首帧误清记录，并增加原装自动兜底换回）\n- 修复团本里猎人「强化追踪」提醒不生效（跨重载保留天赋与追踪状态，小地图单条保密自动跳过并降级识别）",
-    en = "- Fixed mount gear swap occasionally failing to restore original gear on dismount (zoning cache guard + fallback restore)\n- Fixed Hunter Improved Tracking reminder not triggering in raids (persists talent/tracking across /reload + secret-safe fallback)" }
+ns.WhatsNewData = { v = "1.14.20", date = "2026-12-18",
+    zh = "- 战场助手全面升级：全新磨砂 HUD、AI 战局分析与实时胜率、奥山 9×3 拓扑图、自动交物资与召唤进度、可拖动排场守护条、墓地 30 秒复活波、纯手动报点零污染复制框（适配 12.0 战场消息锁死）及荣誉/声望效率追踪\n- 战场修复与体验优化：修复奥山已毁哨塔卡在「争夺中」与 12.0 计分板保密值重载报错；敌方框体默认关闭；战场/竞技场内自动隐藏全队灵魂石框\n- 上马换装默认开启「进战场时暂停」，出战场自动恢复\n- 团本「开团」升级：支持一键清空与纯职业专精模板点选、按实时缺口一键喊话及可选密语自动组人（默认关闭）",
+    en = "- Major Battleground & AV overhaul: new HUD, AI win-rate & tactical analysis, 9x3 AV tactical map, auto turn-in, draggable SafeQueue bar, 30s GY res timer, zero-taint manual callout copy box (12.0 lockdown safe), and honor/rep tracker\n- BG fixes & polish: fixed destroyed AV towers stuck contested & 12.0 secret scoreboard reload error; enemy frames default off; Party Soulstone auto-hides in BGs/arenas\n- Mount gear swap now pauses in battlegrounds by default (resumes outside)\n- Raid Builder upgrade: pure class-spec template editing, live gap shout, and opt-in whisper auto-invite (off by default)" }

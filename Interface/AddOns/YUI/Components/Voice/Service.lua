@@ -710,7 +710,7 @@ local function SpellIdentity(id)
 end
 
 local maintenanceRefresh={PLAYER_REGEN_ENABLED=true,CVAR_UPDATE=true,YUI_MONITOR_SOURCE_STATUS_CHANGED=true,
-    ['cooldown-layout-changed']=true}
+    ['cooldown-layout-changed']=true,['spell-text-update']=true}
 local function PreservesBindings(reason)
     return maintenanceRefresh[reason]==true or reason=='spell-identity-changed'
         or YUI.IsForever and reason=='forever-catalog-changed'
@@ -915,6 +915,8 @@ function Runtime:Refresh()
     self.pendingRefreshReason=nil
     local spellContextChanged=self.spellContextPending
     self.spellContextPending=nil
+    local textUpdate=self.spellTextPending
+    self.spellTextPending=nil
     Monitor:CancelTask(self, 'context')
     local prefs, code = S:GetPreferences()
     if not prefs then self:Stop(); self.lastIssue = code; return nil, code end
@@ -936,20 +938,29 @@ function Runtime:Refresh()
     end
     self.suspended=nil
     if self.active then self:BindEvents() end
+    local forever=YUI.IsForever and S.ForeverCatalog
+    local catalogPending=forever and (spellContextChanged or forever.refreshPending)
     local layoutPending=self.cooldownLayoutPending
     local viewer=YUI.API and YUI.API.CooldownViewer
     local combat=YUI.API and YUI.API.Combat
-    if layoutPending and maintenanceRefresh[refreshReason]
-        and combat and combat.InCombatLockdown and combat.InCombatLockdown() then
-        return nil,'combat'
+    local reuseCandidate=forever and maintenanceRefresh[refreshReason] and not catalogPending and not layoutPending
+    local combatCheck=combat and combat.InCombatLockdown or forever and InCombatLockdown
+    local inCombat=(reuseCandidate or layoutPending and maintenanceRefresh[refreshReason]) and combatCheck and combatCheck()
+    if layoutPending and inCombat then return nil,'combat' end
+    local layoutSignature
+    if reuseCandidate and inCombat then
+        -- The raw directory cannot be rebuilt here. Keep its last public
+        -- baseline and compare the saved layout again when combat ends.
+        layoutSignature=self.cooldownLayoutSignature
+    else
+        layoutSignature=viewer and viewer.GetLayoutSignature and viewer:GetLayoutSignature()
     end
-    local layoutSignature=viewer and viewer.GetLayoutSignature and viewer:GetLayoutSignature()
     if layoutPending then
         local common=Monitor.CommonSources
         if common and common.RefreshNativeAuraBindings then common:RefreshNativeAuraBindings() end
         -- Dragging changes the native preview first. Retry unresolved rules once
         -- the persisted layout changes; hiding also rechecks visible native pools.
-        if refreshReason=='cooldown-layout-changed' and layoutSignature
+        if refreshReason=='cooldown-layout-changed' and layoutSignature and not catalogPending and not textUpdate
             and layoutSignature==self.cooldownLayoutSignature and #self.engine.issues==0 then
             self.cooldownLayoutPending=nil
             return true
@@ -974,6 +985,15 @@ function Runtime:Refresh()
     local refreshEditor=editor and (YUI.IsForever
         or spellContextChanged and refreshReason~='spell-identity-changed'
         or layoutPending and not unchangedLayout or not editor.currentCatalog)
+    -- A source status or CVar notification may win the debounce on either
+    -- combat edge. Always reconcile bindings, even on a directory cache hit.
+    if reuseCandidate and editor and layoutSignature and layoutSignature==self.cooldownLayoutSignature then
+        refreshEditor=not forever:ReuseForRegen(editor,self.context.spec,inCombat,textUpdate)
+    end
+    if forever and S.DebugTiming and S.DebugTiming.enabled then
+        S.DebugTiming:Record('context-catalog',refreshReason,refreshEditor and 'refresh' or 'reuse',
+            not not catalogPending,not not layoutPending,layoutSignature~=nil,layoutSignature==self.cooldownLayoutSignature)
+    end
     if layoutPending and unchangedLayout and not refreshEditor then editor.catalogDirty=true end
     local readNativeAuraEntries=NewCatalogReader(not refreshEditor)
     if refreshEditor then S.EditorModel:RefreshCatalog(readNativeAuraEntries) end
@@ -984,14 +1004,28 @@ function Runtime:Refresh()
         if layoutPending and YUI.Event then YUI.Event:Emit('YUI_SOUND_BINDING_STATUS_CHANGED') end
     end
     self.pendingSpellIdentities=nil
-    if ok and spellContextChanged then
+    if ok and (spellContextChanged or textUpdate) then
         if YUI.Event then YUI.Event:Emit('YUI_SOUND_CONTEXT_CHANGED') end
     end
     return ok,why
 end
 
-function Runtime:OnCatalogChanged(event)
+function Runtime:OnCatalogChanged(event,spellID)
     if self.spellContextPending then return end
+    if S.DebugTiming and S.DebugTiming.enabled then S.DebugTiming:Record('catalog-request',PublicIssue(event)) end
+    -- Text can complete a rank label, but does not change native cooldown IDs.
+    -- Keep this separate so a subsequent structural invalidation always wins.
+    if event=='SPELL_TEXT_UPDATE' and not (issecretvalue and issecretvalue(spellID))
+        and type(spellID)=='number' and spellID>0 and spellID%1==0 then
+        local pending=self.spellTextPending
+        if not pending then
+            self.spellTextPending=spellID
+            self:OnContextChanged('spell-text-update')
+        elseif pending~=spellID then
+            self.spellTextPending=true -- multiple IDs, recheck the rank book once
+        end
+        return
+    end
     self.spellContextPending=true
     self:OnContextChanged('forever-catalog-changed')
 end
@@ -1078,9 +1112,18 @@ function Runtime:OnSpellContextChanged(event, unit, changed)
     self:OnContextChanged(event or 'spell-identity-changed')
 end
 
-function Runtime:OnContextChanged(event)
+function Runtime:OnContextChanged(event, cvar)
     if self.active and not self.suspended then
         local reason=PublicIssue(event) or 'context-changed'
+        -- Preserve invalidations across coalescing. Source availability and
+        -- unrelated CVars affect bindings, not the raw spell directory.
+        if YUI.IsForever and S.ForeverCatalog then
+            local name=reason=='CVAR_UPDATE' and PublicIssue(cvar)
+            if not maintenanceRefresh[reason] or reason=='CVAR_UPDATE'
+                and (not name or name=='' or name:lower()=='cooldownviewerenabled') then
+                S.ForeverCatalog.refreshPending=true
+            end
+        end
         -- Coalescing may narrow preservation, never upgrade a world/full refresh
         -- to maintenance merely because a maintenance event arrived last.
         if not self.pendingRefreshReason or PreservesBindings(self.pendingRefreshReason)
@@ -1180,6 +1223,7 @@ function Runtime:StopSkills(reason, keepRaid)
     self.cooldownLayoutPending=nil
     self.cooldownLayoutSignature=nil
     self.spellContextPending=nil
+    self.spellTextPending=nil
     self.pendingSpellIdentities=nil
     self.invalidatedSpells=nil
     if self.context.eligibility then self.context.eligibility:Reset() end

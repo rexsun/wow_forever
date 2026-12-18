@@ -839,7 +839,7 @@ function B:Flush(initial,canPresentBank)
         local player=self.View.windows.player
         if splitDisplay and not sortRound and player and player.open then self.View:Layout(player,false) end
     elseif not sortRound and not (transferWindows and personalBatch) and (changed or structural or splitDisplay) then
-        self:RefreshVisible(structural,splitDisplay)
+        self:RefreshVisible(structural,splitDisplay,true)
     end
     if self.QuestCleanup and self.QuestCleanup.enabled and not sortRound and not carryBatch and not personalBatch then
         self.QuestCleanup:Refresh()
@@ -898,8 +898,8 @@ function B:Flush(initial,canPresentBank)
     end
     self.Diagnostics:Finish("inventory",started)
 end
-function B:RefreshVisible(structural,splitDisplay)
-    if self.View then self.View:Refresh(structural~=false,splitDisplay) end
+function B:RefreshVisible(structural,splitDisplay,inventoryOnly)
+    if self.View then self.View:Refresh(structural~=false,splitDisplay,inventoryOnly) end
 end
 function B:SetShowRecentItems(show)
     local config=self:GetConfig()

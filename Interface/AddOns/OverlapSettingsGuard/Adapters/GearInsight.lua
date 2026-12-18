@@ -71,6 +71,8 @@ local SETTINGS = {
     apply = function(gi) if type(gi.Raid) == "table" then Call(gi.Raid.WT, "Zone") end end },
   -- 1.14.18: ClassStub loads it for a grouped Warlock in an instance unless on is false; Refresh hides it.
   Soulstone = { values = { soulstone = { on = false, sound = false } }, apply = function(gi) Call(gi.Soulstone, "Refresh") end },
+  -- 1.14.20: the AV turn-in handlers read it through PvPBGGet at every gossip and quest page; nil reads as on.
+  AVTurnIn = { values = { pvpbg = { avTurnIn = false } } },
   -- Prep lives in the load-on-demand Xp module.
   XpPrep = { values = { xpcheck = { prep = false } },
     apply = function(gi) Call(type(gi.XpCheck) == "table" and gi.XpCheck.Prep, "Hide") end },

@@ -87,6 +87,9 @@ function F:RankBook(catalog)
             group.ranks[row.rank]=row.spellID;group.ids[#group.ids+1]=row.spellID
             if not row.lowRank then group.highestCount=group.highestCount+1;group.highest=row.spellID;group.highestRank=row.rank end
             byID[row.spellID]=group
+        elseif ID(row.spellID) and byID[row.spellID]==nil then
+            -- A player spell can be present before its rank text arrives.
+            byID[row.spellID]=false
         end
     end
     for _,group in pairs(groups) do
@@ -361,7 +364,38 @@ function F:Matches(catalog,spec)
     for _,id in ipairs(catalog.specs or {catalog.spec}) do if id==spec then return true end end
     return false
 end
+function F:ReuseForRegen(editor,contextSpec,inCombat,textUpdate)
+    local catalog=editor.currentCatalog
+    if self.refreshPending or not catalog or not catalog.castCapabilities or editor.catalogDirty then return false end
+    local spec,key=editor:CurrentSpec()
+    if not spec or spec~=catalog.spec or key~=contextSpec then return false end
+    -- Entry maintenance and a quick repull keep the last complete snapshot.
+    if inCombat then return not textUpdate end
+    if textUpdate then
+        -- Editor row caches key on catalog identity. Invalidate their display
+        -- text while retaining the complete native directory and its aliases.
+        local nextCatalog={}
+        for k,v in pairs(catalog) do nextCatalog[k]=v end
+        nextCatalog.castCapabilities={}
+        local book=catalog.rankBook
+        if textUpdate==true or not book or book[textUpdate]~=nil then
+            nextCatalog.rankBook=nil
+            self:IndexSpells(nextCatalog)
+        end
+        editor.currentCatalog=nextCatalog
+        return true
+    end
+    -- Cast eligibility can recover independently of the native directory.
+    for id in pairs(catalog.castCapabilities) do catalog.castCapabilities[id]=nil end
+    if catalog.rankBook==false then
+        catalog.rankBook=nil
+        if self:RankBook(catalog) then self:IndexSpells(catalog) end
+    end
+    return true
+end
 function F:Refresh(editor)
+    -- Combat and incomplete reads retain the old snapshot, but still owe a retry.
+    self.refreshPending=true
     local spec=editor:CurrentSpec()
     if editor.currentCatalog and not self:Matches(editor.currentCatalog,spec) then editor.currentCatalog=nil end
     if not spec or InCombatLockdown and InCombatLockdown() then return end
@@ -421,6 +455,8 @@ function F:Refresh(editor)
     editor.currentCatalog={spec=spec,specs=scopes,rows=rows,nativeAliases=aliases,nativeEntries=nativeEntries,
         castEntries=cooldowns,castCapabilities={}}
     self:IndexSpells(editor.currentCatalog)
+    self.refreshPending=nil
+    editor.catalogDirty=nil
 end
 
 -- Reuse the existing classic vocabulary and recordings without changing either

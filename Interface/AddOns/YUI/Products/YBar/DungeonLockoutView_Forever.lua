@@ -24,6 +24,7 @@ local TICKET_COLUMNS = {
     { key = "left", x = 226, width = 58, field = "left" },
     { key = "ready", x = 290, width = CONTENT_WIDTH - 290, field = "ready" },
 }
+local TICKET_NUMBERS = { "①", "②" }
 local TICKET_COLORS = {
     { key = "color.ybar.dungeonTicket1", fallback = { 0x66 / 255, 0xCC / 255, 1, 1 } },
     { key = "color.ybar.dungeonTicket2", fallback = { 0xC6 / 255, 0x9B / 255, 1, 1 } },
@@ -239,8 +240,8 @@ function Module:EnsureVisitConfirmation()
     popup.same = Button(popup, L["lockout.confirm_visit.same"], 119, function()
         local visit = popup.visit
         if not visit then return end
-        self:CloseVisitConfirmation(visit)
         self:KeepPreviousVisit(visit)
+        self:CloseVisitConfirmation(visit)
     end)
     popup.same.gui2SurfaceToken = "color.surface.popup"
     popup.same.gui2BorderToken = "color.surface.popup"
@@ -451,7 +452,7 @@ function Module:EnsureDetails()
         for _, column in ipairs(TICKET_COLUMNS) do
             row[column.field] = DetailText(ticketPanel, "", column.x, y, column.width, nil, RECORD_FONT, column.align)
         end
-        row.number:SetText(slot == 1 and "①" or "②")
+        row.number:SetText(TICKET_NUMBERS[slot])
         TicketColor(row.number, slot)
         popup.ticketRows[slot] = row
     end
@@ -685,19 +686,16 @@ function Module:OnClick(frame, button)
     popup:Show()
 end
 
-function Module:OnEnter(frame)
-    if not self.active or (self.details and self.details:IsShown()) then return end
-    self.hovered = true
-    local anchor = YUI.F:GetTooltipAnchor(frame)
-    GameTooltip:SetOwner(frame, anchor, 0, anchor == "ANCHOR_BOTTOM" and -20 or 20)
+local tooltipTickets = {}
+
+local function FillTicketTooltip(self, now)
+    local deadlines = self.tooltipDeadlines
+    wipe(deadlines)
     GameTooltip:ClearLines()
     GameTooltip:AddLine(L["ybar.module.dungeon_lockout"], 1, 0.82, 0)
     GameTooltip:AddLine(" ")
     local label, value
-    if self.deadline then
-        label = L["lockout.column.ready"]
-        value = date("%H:%M", self.deadline)
-    elseif self.state == "unknown" or self.state == "retry" then
+    if self.state == "unknown" or self.state == "retry" then
         label, value = L["lockout.tooltip.status"], L["lockout.bar." .. self.state]
     elseif self.recounting then
         label = L["lockout.details.used"]
@@ -707,19 +705,70 @@ function Module:OnEnter(frame)
         value = L["lockout.tooltip.uses"]:format(Model.Limit - math.min(self.used or 0, Model.Limit))
     end
     GameTooltip:AddDoubleLine(label, value, 1, 1, 1, 1, 0.82, 0)
+    GameTooltip:AddLine(" ")
+    Model.CollectTickets(self.store, now, tooltipTickets)
+    local uncertain = self.state == "unknown" or self.state == "denied" or self.recounting
+    for slot = 1, Model.Limit do
+        local visit, color = tooltipTickets[slot], TICKET_COLORS[slot]
+        local r, g, b = GUI:GetColor(color.key, color.fallback)
+        local left = TICKET_NUMBERS[slot] .. " " .. L["lockout.column.ticket"]
+        if visit then
+            local deadline = visit.base and visit.base + Model.Window
+            local right = deadline and Module.FormatCountdown(deadline - now) or L["lockout.tooltip.in_use"]
+            GameTooltip:AddDoubleLine(left, right, r, g, b, r, g, b)
+            if deadline then
+                local index = Security.SafeNumber(GameTooltip:NumLines())
+                if index then deadlines[index] = deadline end
+            end
+        else
+            local right = uncertain and L["lockout.ticket.unknown"] or L["lockout.ticket.available"]
+            local vr, vg, vb = GUI:GetColor(uncertain and "color.state.warning" or "color.state.success")
+            GameTooltip:AddDoubleLine(left, right, r, g, b, vr, vg, vb)
+        end
+        tooltipTickets[slot] = nil
+    end
+    GameTooltip:AddLine(" ")
     local warningRed, warningGreen, warningBlue = GUI:GetColor("color.state.warning")
     GameTooltip:AddLine(L[self.recounting and "lockout.tooltip.recounting" or "lockout.tooltip.estimate_warning"],
         warningRed, warningGreen, warningBlue, true)
     GameTooltip:AddLine(" ")
     GameTooltip:AddLine(("|cffffffff%s: |r|cffffd100%s|r"):format(LC["common.left_click"], L["lockout.details"]))
-    GameTooltip:AddLine(" ")
     GameTooltip:AddLine(("|cff808080%s: %s|r"):format(LC["common.alt_left_click"], LC["common.open_settings"]))
     GameTooltip:Show()
+end
+
+function Module:OnEnter(frame)
+    if not self.active or not self.store or (self.details and self.details:IsShown()) then return end
+    local now = System.GetServerTime() or time()
+    self.tooltipDeadlines = self.tooltipDeadlines or {}
+    self.hovered = true
+    local anchor = YUI.F:GetTooltipAnchor(frame)
+    GameTooltip:SetOwner(frame, anchor, 0, anchor == "ANCHOR_BOTTOM" and -20 or 20)
+    FillTicketTooltip(self, now)
+    self:Schedule(now)
+end
+
+function Module:UpdateTicketTooltip(now, changed)
+    if GameTooltip:GetOwner() ~= self.frame or not GameTooltip:IsShown() or self.frame:GetAlpha() <= 0 then
+        self:OnLeave()
+    elseif changed then
+        FillTicketTooltip(self, now)
+    else
+        -- The bar and tooltip share one wake. Never rebuild the ledger on a tick.
+        for index, deadline in pairs(self.tooltipDeadlines) do
+            local line = GameTooltip:GetRightLine(index)
+            if line then line:SetText(Module.FormatCountdown(deadline - now)) end
+        end
+    end
 end
 
 function Module:OnLeave()
     self.hovered = nil
     if GameTooltip and GameTooltip:GetOwner() == self.frame then YUI.HideGameTooltip() end
+    if self.tooltipDeadlines and next(self.tooltipDeadlines) then
+        wipe(self.tooltipDeadlines)
+        if self.active then self:Schedule(System.GetServerTime() or time()) end
+    end
 end
 
 local noticeColors = {

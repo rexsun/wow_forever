@@ -147,6 +147,8 @@ MinimapModule.pendingDisableKeepsConflict = false
 MinimapModule.conflictReason = nil
 MinimapModule.appliedStyle = nil
 MinimapModule.reconciles = MinimapModule.reconciles or 0
+MinimapModule.nativeLayoutSources = {}
+MinimapModule.nativeLayoutSkips = 0
 MinimapModule.restoreFailures = MinimapModule.restoreFailures or 0
 MinimapModule.writeFailures = MinimapModule.writeFailures or 0
 MinimapModule.shadowComparisons = MinimapModule.shadowComparisons or 0
@@ -515,7 +517,7 @@ local function EnsureScale(frame, scale)
     if not state then return false end
     local written = WriteMethod(frame, "SetScale", scale)
     if written then MarkApplied(state, "scale", scale) end
-    return written
+    return written, written
 end
 
 local function EnsureAlpha(frame, alpha)
@@ -616,10 +618,12 @@ local function EnsureFont(frame, font, size, flags)
     return written
 end
 
-local function PointMatches(frame, point, relative, relativePoint, x, y)
-    local ok, count = ReadMethod(frame, "GetNumPoints")
-    if not ok or count ~= 1 then return false end
-    local pointOK, currentPoint, currentRelative, currentRelativePoint, currentX, currentY = ReadMethod(frame, "GetPoint", 1)
+local function PointMatches(frame, point, relative, relativePoint, x, y, index)
+    if not index then
+        local ok, count = ReadMethod(frame, "GetNumPoints")
+        if not ok or count ~= 1 then return false end
+    end
+    local pointOK, currentPoint, currentRelative, currentRelativePoint, currentX, currentY = ReadMethod(frame, "GetPoint", index or 1)
     if not pointOK then return false end
     return currentPoint == point
         and currentRelative == relative
@@ -628,8 +632,7 @@ local function PointMatches(frame, point, relative, relativePoint, x, y)
         and NearlyEqual(currentY or 0, y or 0)
 end
 
-local function EnsurePoint(frame, point, relative, relativePoint, x, y)
-    if PointMatches(frame, point, relative, relativePoint, x, y) then return true end
+local function WritePoint(frame, point, relative, relativePoint, x, y)
     local state = Touch(frame, "points")
     if not state then return false end
     if frame.ClearAllPoints ~= state.methods.ClearAllPoints or frame.SetPoint ~= state.methods.SetPoint then
@@ -639,17 +642,23 @@ local function EnsurePoint(frame, point, relative, relativePoint, x, y)
     if not WriteMethod(frame, "ClearAllPoints") then return false end
     local written = WriteMethod(frame, "SetPoint", point, relative, relativePoint, x or 0, y or 0)
     if written then
-        MarkApplied(state, "points", {
-            {
-                point = point,
-                relative = relative,
-                relativePoint = relativePoint,
-                x = x or 0,
-                y = y or 0,
-            },
-        })
+        -- Native layout can re-anchor the same widget every frame. Reuse
+        -- the last applied point, never the original restoration snapshot.
+        local points = state.applied.points
+        if not points or #points ~= 1 then
+            points = { {} }
+            MarkApplied(state, "points", points)
+        end
+        local applied = points[1]
+        applied.point, applied.relative, applied.relativePoint = point, relative, relativePoint
+        applied.x, applied.y = x or 0, y or 0
     end
-    return written
+    return written, written
+end
+
+local function EnsurePoint(frame, point, relative, relativePoint, x, y)
+    if PointMatches(frame, point, relative, relativePoint, x, y) then return true end
+    return WritePoint(frame, point, relative, relativePoint, x, y)
 end
 
 local function EnsurePoints(frame, points)
@@ -941,10 +950,10 @@ function MinimapModule:SquareMask()
     return border.mapMaskReady and border.mapMaskPath or SQUARE_MASK
 end
 
-local function RefreshMinimapBorderAppearance(border)
+local function RefreshMinimapBorderAppearance(border, layoutConfig)
     border = border or MinimapModule.border
     if not border then return end
-    local config = GetConfig()
+    local config = layoutConfig or GetConfig()
     if MinimapModule.active ~= true
         or MinimapModule.appliedStyle ~= "square"
         or not config
@@ -956,12 +965,20 @@ local function RefreshMinimapBorderAppearance(border)
     local minimap = _G.Minimap
     if minimap then
         if border:GetParent() ~= minimap then border:SetParent(minimap) end
-        border:ClearAllPoints()
-        border:SetAllPoints(minimap)
+        if border:GetNumPoints() ~= 2
+            or not PointMatches(border, "TOPLEFT", minimap, "TOPLEFT", 0, 0, 1)
+            or not PointMatches(border, "BOTTOMRIGHT", minimap, "BOTTOMRIGHT", 0, 0, 2)
+        then
+            border:ClearAllPoints()
+            border:SetAllPoints(minimap)
+            layoutConfig = nil
+        end
         local strataOK, strata = ReadMethod(minimap, "GetFrameStrata")
-        if strataOK and strata then border:SetFrameStrata(strata) end
+        if strataOK and strata and border:GetFrameStrata() ~= strata then border:SetFrameStrata(strata) end
         local levelOK, level = ReadMethod(minimap, "GetFrameLevel")
-        if levelOK and type(level) == "number" then border:SetFrameLevel(level + 50) end
+        if levelOK and type(level) == "number" and border:GetFrameLevel() ~= level + 50 then
+            border:SetFrameLevel(level + 50)
+        end
     end
 
     local appearance = GetSquareAppearance(config)
@@ -970,17 +987,29 @@ local function RefreshMinimapBorderAppearance(border)
     local green = Clamp(color and (color[2] or color.g), 0, 1, DEFAULT_BORDER_GREEN)
     local blue = Clamp(color and (color[3] or color.b), 0, 1, DEFAULT_BORDER_BLUE)
     local alpha = Clamp(color and (color[4] or color.a), 0, 1, DEFAULT_BORDER_ALPHA)
+    local width = Clamp(appearance and appearance.borderWidth, 0, 8, 1)
+    local borders = border.gui2Borders
+    local radius = appliedMask == border.mapMaskPath and width > 0
+        and Clamp(config.size, 120, 400, 175) / 32 or 0
+    -- Reuse only a live GUI2 binding. Theme and pixel callbacks always repaint.
+    local corners = border.gui2StaticCorners
+    if layoutConfig and radius > 0 and borders and corners and corners.active
+        and corners.bounds == border.gui2CornerTexture and corners.edges == borders
+        and corners.radius == radius and corners.bits == 15 and corners.thickness == width
+        and borders.widthPixels == width and borders.colorR == red and borders.colorG == green
+        and borders.colorB == blue and borders.colorA == alpha
+        and corners.pixel == GUI2:GetPixelSize(border, 1, 1)
+    then
+        if not border:IsShown() then border:Show() end
+        return
+    end
     if GUI2 and GUI2.SetBorderColor then
         GUI2:SetBorderColor(border, red, green, blue, alpha)
     end
 
-    local width = Clamp(appearance and appearance.borderWidth, 0, 8, 1)
-    local borders = border.gui2Borders
     if borders then
         if border.gui2CornerTexture and GUI2.ApplyStaticCorners then
             borders.widthPixels = width
-            local radius = appliedMask == border.mapMaskPath and width > 0
-                and Clamp(config.size, 120, 400, 175) / 32 or 0
             if GUI2:ApplyStaticCorners(border, radius, 15, true) then
                 border:Show()
                 return
@@ -1372,6 +1401,7 @@ local function EnsureBelowWidgetHolder()
                 minHeight = 16,
                 getMoverBounds = GetBelowWidgetMoverBounds,
                 openPluginSettings = OpenBelowWidgetSettings,
+                onApply = YUI.IsForever and mutationOwner.OnBelowPlacement or nil,
             })
             MinimapModule.belowWidgetLayoutRegistered = entry and true or false
             if MinimapModule.belowWidgetLayoutRegistered then
@@ -1392,17 +1422,118 @@ local function ResolveBelowWidgetScale(widget, width)
     return Clamp(width / naturalWidth, 0.2, 2, 1), naturalWidth
 end
 
-local function SyncBelowWidgetHolder(widget, width, deferLayoutRefresh)
-    local holder = EnsureBelowWidgetHolder()
-    if not holder then return nil end
-
+function mutationOwner.BelowBounds(widget, width)
     width = Clamp(width, 120, 500, 200)
     local targetScale, naturalWidth = ResolveBelowWidgetScale(widget, width)
     local heightOK, height = ReadMethod(widget, "GetHeight")
     height = heightOK and tonumber(height) or nil
     local visualWidth = naturalWidth and naturalWidth * targetScale or width
     local visualHeight = math_max((height and height > 0 and height or 24) * targetScale, 16)
-    EnsureScale(widget, targetScale)
+    return targetScale, visualWidth, visualHeight
+end
+
+function mutationOwner.Count(key)
+    local counts = MinimapModule.nativeLayoutSources
+    counts[key] = (counts[key] or 0) + 1
+end
+
+-- A screen mover can put the same absolute TOP anchor back on the very
+-- next frame after each repair. Require three consecutive verified repairs,
+-- each followed by a single immediate external SetPoint and the same live
+-- screen point at drain. The native right column uses TOPRIGHT.
+function mutationOwner.ScreenAnchorContested(state, relativePoint, x, y, width)
+    mutationOwner.Count("belowScreenAnchors")
+    local now = _G.GetTime and _G.GetTime()
+    local layout = YUI.Layout
+    if not now or (state.placementUntil and now < state.placementUntil)
+        or (layout and layout.IsEditing and layout:IsEditing())
+    then
+        state.screenAnchor = nil
+        return false
+    end
+    local anchor = state.screenAnchor
+    if not anchor then
+        anchor = {}
+        state.screenAnchor = anchor
+    end
+    local same = anchor.relativePoint == relativePoint and anchor.x == x and anchor.y == y and anchor.width == width
+    if same and anchor.retryAt then
+        -- Never poll. The next change after the grace period retries the
+        -- user's placement, even if the competing point has not changed.
+        if now < anchor.retryAt then return true end
+        mutationOwner.Count("belowAnchorRetries")
+    end
+    if same and anchor.replied and now - anchor.writtenAt <= 0.2 then
+        anchor.replies = anchor.replies + 1
+        mutationOwner.Count("belowFastReclaims")
+    else
+        anchor.replies = 0
+    end
+    anchor.relativePoint, anchor.x, anchor.y, anchor.width = relativePoint, x, y, width
+    anchor.replied, anchor.writtenAt, anchor.retryAt = nil, nil, nil
+    if anchor.replies == 3 then
+        anchor.retryAt = now + 2
+        mutationOwner.Count("belowAnchorYields")
+        return true
+    end
+    return false
+end
+
+function mutationOwner.SyncBelowPoint(widget, holder, state, width)
+    if not YUI.IsForever or MinimapModule.applying or not state then
+        if state then state.screenAnchor = nil end
+        return EnsurePoint(widget, "TOP", holder, "TOP", 0, 0)
+    end
+
+    -- Read the coalesced final point once. Do not classify or retain a
+    -- transient setter argument, an unreadable anchor or a multi-point layout.
+    local count = widget:GetNumPoints()
+    local secret = Security and Security.IsSecretValue or _G.issecretvalue
+    if secret and secret(count) then
+        state.screenAnchor = nil
+        return true
+    end
+    if count == 1 then
+        local point, relative, relativePoint, x, y = widget:GetPoint(1)
+        if secret and (secret(point) or secret(relative) or secret(relativePoint) or secret(x) or secret(y)) then
+            state.screenAnchor = nil
+            return true
+        end
+        if point == "TOP" and relative == _G.UIParent and type(relativePoint) == "string"
+            and type(x) == "number" and type(y) == "number"
+        then
+            if mutationOwner.ScreenAnchorContested(state, relativePoint, x, y, width) then return true end
+        else
+            state.screenAnchor = nil
+            if point == "TOP" and relative == holder and relativePoint == "TOP"
+                and NearlyEqual(x or 0, 0) and NearlyEqual(y or 0, 0)
+            then return true end
+            if point == "TOPRIGHT" and _G.RightManagedFrameContainer
+                and (relative or widget:GetParent()) == _G.RightManagedFrameContainer
+            then mutationOwner.Count("belowManagedAnchors") end
+        end
+    else
+        state.screenAnchor = nil
+    end
+    return WritePoint(widget, "TOP", holder, "TOP", 0, 0)
+end
+
+local function SyncBelowWidgetHolder(widget, holder, width, deferLayoutRefresh)
+    if not IsUsableFrame(widget) or not IsUsableFrame(holder) then return "belowFallbackUnavailable" end
+    local state = snapshots[widget]
+    if state and (widget.ClearAllPoints ~= state.methods.ClearAllPoints
+        or widget.SetPoint ~= state.methods.SetPoint or widget.SetScale ~= state.methods.SetScale)
+    then return "belowFallbackMethods" end
+
+    mutationOwner.writingBelow = "belowSetPoint"
+    local pointOK, moved = mutationOwner.SyncBelowPoint(widget, holder, state, width)
+    mutationOwner.writingBelow = nil
+    if not pointOK then return "belowFallbackWrite" end
+    local targetScale, visualWidth, visualHeight = mutationOwner.BelowBounds(widget, width)
+    mutationOwner.writingBelow = "belowSetScale"
+    local scaleOK, scaled = EnsureScale(widget, targetScale)
+    mutationOwner.writingBelow = nil
+    if not scaleOK then return "belowFallbackWrite" end
 
     local changed = not NearlyEqual(holder:GetWidth(), visualWidth)
         or not NearlyEqual(holder:GetHeight(), visualHeight)
@@ -1415,9 +1546,16 @@ local function SyncBelowWidgetHolder(widget, width, deferLayoutRefresh)
         and layout
         and type(layout.RefreshFrame) == "function"
     then
-        layout:RefreshFrame(BELOW_WIDGET_LAYOUT_ID)
+        if layout:RefreshFrame(BELOW_WIDGET_LAYOUT_ID) == false then return "belowFallbackLayout" end
     end
-    return holder
+    if not moved and not scaled and not changed then return "belowSettled" end
+    if not MinimapModule.applying and ((moved and not PointMatches(widget, "TOP", holder, "TOP", 0, 0))
+        or (scaled and not NearlyEqual(widget:GetScale(), targetScale)))
+    then return "belowFallbackWrite" end
+    if moved and state and state.screenAnchor and _G.GetTime then
+        state.screenAnchor.writtenAt = _G.GetTime()
+    end
+    return "belowRepaired", moved, scaled, changed
 end
 
 local function UnregisterBelowWidgetLayout()
@@ -1468,13 +1606,13 @@ local function InstallShapeWrapper()
 end
 
 local function HookFrameMethod(frame, method, callback)
-    if not IsUsableFrame(frame) or type(frame[method]) ~= "function" then return false end
     local methods = hookedFrames[frame]
+    if methods and methods[method] then return true end
+    if not IsUsableFrame(frame) or type(frame[method]) ~= "function" then return false end
     if not methods then
         methods = {}
         hookedFrames[frame] = methods
     end
-    if methods[method] then return true end
 
     local ok
     if Security and Security.SafeHook then
@@ -1532,13 +1670,13 @@ local function EnsureNativeEditModeLayoutHook()
 end
 
 local function HookFrameScript(frame, script, callback)
-    if not IsUsableFrame(frame) or type(frame.HookScript) ~= "function" then return false end
     local scripts = hookedScripts[frame]
+    if scripts and scripts[script] then return true end
+    if not IsUsableFrame(frame) or type(frame.HookScript) ~= "function" then return false end
     if not scripts then
         scripts = {}
         hookedScripts[frame] = scripts
     end
-    if scripts[script] then return true end
 
     local ok = pcall(frame.HookScript, frame, script, callback)
     if ok then scripts[script] = true end
@@ -1555,12 +1693,143 @@ RestoreStateWrite = function(frame, state, method, ...)
     return RestoreWrite(frame, method, ...)
 end
 
+-- Only a batch consisting entirely of simple geometry setters can be redundant.
+-- Check the live final layout after coalescing, never the hook arguments (a
+-- native layout can temporarily measure at 1x1, then restore its old size).
+do
+    local function Centered(frame, parent, size)
+        if not IsUsableFrame(frame) or not PointMatches(frame, "CENTER", parent, "CENTER", 0, 0) then return false end
+        local ok, width, height = ReadMethod(frame, "GetSize")
+        return ok and NearlyEqual(width, size) and NearlyEqual(height, size)
+    end
+
+    local function CurrentConfig()
+        -- GetDB merges and normalizes the whole profile. Inspect the active
+        -- profile directly here; an identity change always takes the full path.
+        local profile = YMap.GetProfile and YMap:GetProfile()
+        local db = profile and profile[YMap.STORAGE_KEY] or nil
+        local config = db and db.minimap
+        local cluster, map = _G.MinimapCluster, _G.Minimap
+        local container = cluster and cluster.MinimapContainer
+        local anchor = MinimapModule.placementAnchor
+        if not config or config.enabled == false or config ~= mutationOwner.config then
+            return nil, "belowFallbackProfile"
+        end
+        if not anchor or not container or not map or cluster ~= mutationOwner.cluster
+            or container ~= mutationOwner.container or map ~= mutationOwner.map
+            or _G.MinimapBackdrop ~= mutationOwner.backdrop
+            or _G.UIWidgetBelowMinimapContainerFrame ~= mutationOwner.widget
+        then return nil, "belowFallbackIdentity" end
+        if MinimapModule.settingsPreviewKey then return nil, "belowFallbackPreview" end
+        local style = config.style == "native" and "native" or "square"
+        if style ~= MinimapModule.appliedStyle or config.size ~= mutationOwner.size
+            or maskOwnershipLost or (style == "square" and not shapeInstalled)
+        then return nil, "belowFallbackStyle" end
+        if not IsUsableFrame(map) or map:GetParent() ~= container or DetectConflict()
+            or (style == "square" and _G.GetMinimapShape ~= MinimapModule.shapeWrapper)
+        then return nil, "belowFallbackConflict" end
+        return config
+    end
+
+    -- The right-side native layout owns the widget's parent and natural
+    -- dimensions. Only repair the reversible anchor, scale and mover bounds.
+    -- Do not gate this on unrelated map geometry or repaint other elements.
+    function MinimapModule:RepairBelowWidget()
+        if not YUI.IsForever or not self.active or self.applying or self.pendingDisable then
+            return "belowFallbackUnavailable"
+        end
+        if self.editModeActive then return "belowFallbackEdit" end
+        if InCombat() then return "belowFallbackCombat" end
+        local config, failure = CurrentConfig()
+        if not config then return failure end
+        local holder, widget = self.belowWidgetHolder, mutationOwner.widget
+        if not widget or not holder or holder ~= mutationOwner.belowHolder
+            or not self.belowWidgetLayoutRegistered or not holder:IsShown()
+        then return "belowFallbackLayout" end
+        local width = config.belowWidget and config.belowWidget.width
+        return SyncBelowWidgetHolder(widget, holder, width)
+    end
+
+    function mutationOwner.Matches()
+        local config = CurrentConfig()
+        if not config or MinimapModule.appliedStyle ~= "square" then return false end
+        local cluster, map = mutationOwner.cluster, mutationOwner.map
+        local container, anchor = mutationOwner.container, MinimapModule.placementAnchor
+
+        local size = Clamp(config.size, 120, 400, 175)
+        if not NearlyEqual(anchor:GetWidth(), size) or not NearlyEqual(anchor:GetHeight(), size)
+            or not Centered(cluster, anchor, size) or not NearlyEqual(cluster:GetScale(), 1)
+            or not Centered(container, cluster, size) or not NearlyEqual(container:GetScale(), 1)
+            or not Centered(map, container, size)
+            or (mutationOwner.backdrop and not Centered(mutationOwner.backdrop, map, size))
+        then return false end
+
+        local widget = _G.UIWidgetBelowMinimapContainerFrame
+        if widget then
+            local holder = MinimapModule.belowWidgetHolder
+            if not IsUsableFrame(widget) or not holder or not holder:IsShown()
+                or not PointMatches(widget, "TOP", holder, "TOP", 0, 0)
+            then return false end
+            local scale, width, height = mutationOwner.BelowBounds(widget, config.belowWidget and config.belowWidget.width)
+            if not NearlyEqual(widget:GetScale(), scale) or not NearlyEqual(holder:GetWidth(), width)
+                or not NearlyEqual(holder:GetHeight(), height)
+            then return false end
+        end
+        return true
+    end
+end
+
 local function OnMutationRefresh(_, reason)
     mutationScheduled = false
+    local geometryOnly, below, deferred = mutationOwner.geometryOnly, mutationOwner.below, mutationOwner.deferred
+    mutationOwner.geometryOnly, mutationOwner.below, mutationOwner.deferred = false, false, false
     if MinimapModule.active ~= true or MinimapModule.pendingRefresh ~= true then return end
-    if baseGeometryMutationPending and InCombat() and RepairBaseGeometryInCombat then
+    local combat = InCombat()
+    local fallback
+    if below then
+        mutationOwner.Count("belowBatches")
+        if combat then fallback = "belowFallbackCombat"
+        elseif MinimapModule.editModeActive then fallback = "belowFallbackEdit"
+        elseif deferred then fallback = "belowFallbackPending"
+        elseif not geometryOnly or baseGeometryMutationPending or reason ~= "native-layout" then
+            fallback = "belowFallbackMixed"
+        else
+            -- Consume this batch first. Only suppress the widget's own setters:
+            -- other mutations during Layout:RefreshFrame still need a new batch.
+            MinimapModule.pendingRefresh = false
+            SetSharedStat("pendingRefresh", false)
+            local ok, outcome, moved, scaled, resized = pcall(MinimapModule.RepairBelowWidget, MinimapModule)
+            mutationOwner.writingBelow = nil
+            if ok and (outcome == "belowSettled" or outcome == "belowRepaired") then
+                mutationOwner.Count(outcome)
+                if moved then mutationOwner.Count("belowAnchorWrites") end
+                if scaled then mutationOwner.Count("belowScaleWrites") end
+                if resized then mutationOwner.Count("belowBoundsWrites") end
+                if outcome == "belowSettled" then
+                    MinimapModule.nativeLayoutSkips = MinimapModule.nativeLayoutSkips + 1
+                end
+                return
+            end
+            fallback = ok and outcome or "belowFallbackError"
+        end
+    end
+    if geometryOnly and baseGeometryMutationPending and not combat
+        and not MinimapModule.editModeActive and reason == "native-layout"
+    then
+        local ok, matches = pcall(mutationOwner.Matches)
+        if ok and matches then
+            baseGeometryMutationPending = false
+            MinimapModule.pendingRefresh = false
+            SetSharedStat("pendingRefresh", false)
+            MinimapModule.nativeLayoutSkips = MinimapModule.nativeLayoutSkips + 1
+            if below then mutationOwner.Count("belowMixedSettled") end
+            return
+        end
+    end
+    if fallback then mutationOwner.Count(fallback) end
+    if baseGeometryMutationPending and combat and RepairBaseGeometryInCombat then
         if RepairBaseGeometryInCombat() then baseGeometryMutationPending = false end
-    elseif not InCombat() then
+    elseif not combat then
         baseGeometryMutationPending = false
     end
     MinimapModule:Refresh(reason or "native-layout")
@@ -1576,8 +1845,7 @@ local function OnYUILayoutEditModeOpened()
     if holder and widget then
         local wasApplying = MinimapModule.applying
         MinimapModule.applying = true
-        EnsurePoint(widget, "TOP", holder, "TOP", 0, 0)
-        SyncBelowWidgetHolder(widget, width, true)
+        SyncBelowWidgetHolder(widget, holder, width, true)
         MinimapModule.applying = wasApplying
     end
     local layout = YUI.Layout
@@ -1602,17 +1870,33 @@ end
 local function DetachMutationQueue()
     mutationScheduled = false
     baseGeometryMutationPending = false
+    mutationOwner.retryAfterCombat = nil
+    mutationOwner.geometryOnly, mutationOwner.below, mutationOwner.deferred = false, false, false
+    mutationOwner.config, mutationOwner.cluster, mutationOwner.container = nil, nil, nil
+    mutationOwner.map, mutationOwner.backdrop, mutationOwner.widget = nil, nil, nil
+    mutationOwner.belowHolder, mutationOwner.size = nil, nil
     if Event and type(Event.OffOwner) == "function" then
         Event:OffOwner(mutationOwner)
     end
 end
 
-local function QueueMutationRefresh(reason, baseGeometry)
+local function QueueMutationRefresh(reason, baseGeometry, source, geometryOnly)
     if baseGeometry == true then baseGeometryMutationPending = true end
+    if source then mutationOwner.Count(source) end
+    if not mutationScheduled or not MinimapModule.pendingRefresh then
+        mutationOwner.deferred = MinimapModule.pendingRefresh
+        mutationOwner.geometryOnly = geometryOnly == true and not MinimapModule.pendingRefresh
+        mutationOwner.below = false
+    elseif not geometryOnly then
+        mutationOwner.geometryOnly = false
+    end
+    if YUI.IsForever and (source == "belowWidget" or source == "belowRecovery") then mutationOwner.below = true end
+    if not MinimapModule.pendingRefresh then
+        MinimapModule.pendingRefresh = true
+        SetSharedStat("pendingRefresh", true)
+    end
     if mutationScheduled then return end
     mutationScheduled = true
-    MinimapModule.pendingRefresh = true
-    SetSharedStat("pendingRefresh", true)
     if Event and type(Event.Emit) == "function" then
         Event:Emit(MUTATION_EVENT, reason)
     else
@@ -1620,14 +1904,70 @@ local function QueueMutationRefresh(reason, baseGeometry)
     end
 end
 
-local function OnStructureMutation()
-    if MinimapModule.active ~= true or MinimapModule.applying == true or MinimapModule.editModeActive == true then return end
-    QueueMutationRefresh("native-layout")
+-- Layout skips onApply for a bounds-only RefreshFrame. A placement applied
+-- by the user invalidates all previous evidence and can reclaim a yielded point.
+function mutationOwner.OnBelowPlacement(holder)
+    if not MinimapModule.active or MinimapModule.applying or holder ~= mutationOwner.belowHolder then return end
+    local state = snapshots[mutationOwner.widget]
+    if not state then return end
+    local yielded = state.screenAnchor and state.screenAnchor.retryAt
+    state.screenAnchor = nil
+    state.placementUntil = _G.GetTime and _G.GetTime() + 1
+    if yielded then QueueMutationRefresh("native-layout", false, "belowRecovery", true) end
 end
 
-local function OnBaseGeometryMutation()
+local function OnStructureMutation(frame)
     if MinimapModule.active ~= true or MinimapModule.applying == true or MinimapModule.editModeActive == true then return end
-    QueueMutationRefresh("native-layout", true)
+    local cluster = _G.MinimapCluster
+    local source = frame and frame == _G.QueueStatusButton and "queue"
+        or frame and frame == _G.Minimap and "mapLayer"
+        or frame and cluster and frame == cluster.InstanceDifficulty and "difficulty"
+        or frame and cluster and frame == cluster.IndicatorFrame and "indicator"
+        or "structure"
+    QueueMutationRefresh("native-layout", false, source)
+end
+
+-- Synchronous observation point for a bounded external diagnostic. Only
+-- count a reply inside one queue interval, before the next batch runs.
+function MinimapModule:OnBelowWidgetPoint()
+    mutationOwner.Count("belowSetPoint")
+    local state = snapshots[mutationOwner.widget]
+    local anchor = state and state.screenAnchor
+    if anchor and anchor.writtenAt then
+        local elapsed = _G.GetTime() - anchor.writtenAt
+        anchor.replied = anchor.replied == nil and elapsed >= 0 and elapsed <= 0.05 and not InCombat()
+    end
+    QueueMutationRefresh("native-layout", false, "belowWidget", true)
+end
+
+-- Fixed callbacks, built once. Never read or retain native setter arguments.
+do
+    local function BelowHook(key)
+        return function(frame)
+            if MinimapModule.active ~= true or MinimapModule.applying or MinimapModule.editModeActive then return end
+            if frame ~= _G.UIWidgetBelowMinimapContainerFrame then return OnStructureMutation(frame) end
+            if mutationOwner.writingBelow == key then return end
+            if YUI.IsForever and key == "belowSetPoint" then return MinimapModule:OnBelowWidgetPoint() end
+            if YUI.IsForever then mutationOwner.Count(key) end
+            QueueMutationRefresh("native-layout", false, "belowWidget", YUI.IsForever)
+        end
+    end
+    mutationOwner.OnBelowPoint = BelowHook("belowSetPoint")
+    mutationOwner.OnBelowScale = BelowHook("belowSetScale")
+    mutationOwner.OnBelowSize = BelowHook("belowSetSize")
+    mutationOwner.OnBelowWidth = BelowHook("belowSetWidth")
+    mutationOwner.OnBelowHeight = BelowHook("belowSetHeight")
+end
+
+local function OnBaseGeometryMutation(frame)
+    if MinimapModule.active ~= true or MinimapModule.applying == true or MinimapModule.editModeActive == true then return end
+    local source = frame == _G.MinimapCluster and "cluster" or frame == _G.Minimap and "map" or "container"
+    QueueMutationRefresh("native-layout", true, source, YUI.IsForever)
+end
+
+function mutationOwner.OnSystemMutation()
+    if MinimapModule.active ~= true or MinimapModule.applying == true or MinimapModule.editModeActive == true then return end
+    QueueMutationRefresh("native-layout", true, "system")
 end
 
 local function OnHousingOverlayMutation()
@@ -1999,10 +2339,10 @@ local function GetSquareZoneName()
     return ""
 end
 
-local function RefreshSquareZoneLabel()
+local function RefreshSquareZoneLabel(config)
     local label = MinimapModule.zoneLabel
     if not label then return end
-    local config = GetConfig()
+    config = config or GetConfig()
     local appearance = GetSquareAppearance(config)
     local fontSize = Clamp(appearance and appearance.zoneNameFontSize, 8, 24, 11)
     local fontOK, font, currentSize, flags = ReadMethod(label, "GetFont")
@@ -2053,9 +2393,10 @@ local function RefreshSquareClockVisibility()
     end
     local clock = _G.TimeManagerClockButton
     if not clock then return end
+    local wasApplying = MinimapModule.applying
     MinimapModule.applying = true
     EnsureShown(clock, SquareClockShouldShow(GetSquareAppearance(GetConfig())))
-    MinimapModule.applying = false
+    MinimapModule.applying = wasApplying
 end
 
 function MinimapModule:HideCoordinates()
@@ -2174,6 +2515,7 @@ function MinimapModule:RefreshCoordinateLayout(config)
 end
 
 function MinimapModule:RefreshCoordinateConsumer(config, style)
+    if YMap.MetricsWidget then YMap.MetricsWidget:Refresh() end
     local driver = YMap.CoordinateDriver
     if not (driver and type(driver.RegisterMinimapConsumer) == "function"
         and type(driver.SetMinimapActive) == "function")
@@ -2190,7 +2532,6 @@ function MinimapModule:RefreshCoordinateConsumer(config, style)
     end
 
     self:RefreshCoordinateLayout(config)
-    if YMap.MetricsWidget then YMap.MetricsWidget:Refresh() end
     local active = self:IsCoordinateDisplayActive(config, style)
     driver:SetMinimapActive(active)
     if not active then self:HideCoordinates() end
@@ -2312,14 +2653,14 @@ local function InstallHooks()
     HookFrameMethod(cluster, "SetPoint", OnBaseGeometryMutation)
     HookFrameMethod(cluster, "SetSize", OnBaseGeometryMutation)
     HookFrameMethod(cluster, "SetScale", OnBaseGeometryMutation)
-    HookFrameMethod(cluster, "SetEditModeScale", OnBaseGeometryMutation)
+    HookFrameMethod(cluster, "SetEditModeScale", mutationOwner.OnSystemMutation)
     if YUI.IsForever then
         HookFrameMethod(cluster.DielFrame, "SetPoint", OnStructureMutation)
         HookFrameMethod(cluster.DielFrame, "SetScale", OnStructureMutation)
         HookFrameMethod(cluster.DielFrame, "Show", OnStructureMutation)
         HookFrameMethod(container.PlayerCoords, "Show", OnStructureMutation)
     end
-    HookFrameMethod(cluster, "SetHeaderUnderneath", OnBaseGeometryMutation)
+    HookFrameMethod(cluster, "SetHeaderUnderneath", mutationOwner.OnSystemMutation)
     EnsureNativeMinimapSystemHook()
     HookFrameMethod(container, "SetPoint", OnBaseGeometryMutation)
     HookFrameMethod(container, "SetSize", OnBaseGeometryMutation)
@@ -2392,11 +2733,11 @@ local function InstallHooks()
     HookFrameMethod(queue, "UpdatePosition", OnStructureMutation)
 
     local belowWidget = _G.UIWidgetBelowMinimapContainerFrame
-    HookFrameMethod(belowWidget, "SetPoint", OnStructureMutation)
-    HookFrameMethod(belowWidget, "SetScale", OnStructureMutation)
-    HookFrameMethod(belowWidget, "SetSize", OnStructureMutation)
-    HookFrameMethod(belowWidget, "SetWidth", OnStructureMutation)
-    HookFrameMethod(belowWidget, "SetHeight", OnStructureMutation)
+    HookFrameMethod(belowWidget, "SetPoint", mutationOwner.OnBelowPoint)
+    HookFrameMethod(belowWidget, "SetScale", mutationOwner.OnBelowScale)
+    HookFrameMethod(belowWidget, "SetSize", mutationOwner.OnBelowSize)
+    HookFrameMethod(belowWidget, "SetWidth", mutationOwner.OnBelowWidth)
+    HookFrameMethod(belowWidget, "SetHeight", mutationOwner.OnBelowHeight)
 
     if not indicatorFunctionHooked and type(_G.MiniMapIndicatorFrame_UpdatePosition) == "function" and _G.hooksecurefunc then
         local ok = pcall(_G.hooksecurefunc, "MiniMapIndicatorFrame_UpdatePosition", OnStructureMutation)
@@ -2416,7 +2757,10 @@ local function ApplyBaseGeometry(config, style)
 
     CaptureNativeMetrics()
     local size = Clamp(config.size, 120, 400, 175)
-    placementAnchor:SetSize(size, size)
+    local width, height = placementAnchor:GetSize()
+    if not NearlyEqual(width, size) or not NearlyEqual(height, size) then
+        placementAnchor:SetSize(size, size)
+    end
 
     local applied = EnsureScale(container, 1)
     if style == "square" then
@@ -2484,7 +2828,7 @@ local function ApplyBaseOwnership(config, style)
         if not EnsureMask(MinimapModule:SquareMask()) then EnsureMask(SQUARE_MASK) end
         MinimapModule:ApplyBlobRingScalars(style)
         InstallShapeWrapper()
-        RefreshMinimapBorderAppearance(MinimapModule.border)
+        RefreshMinimapBorderAppearance(MinimapModule.border, config)
     else
         ApplyHousingOverlay(style)
         EnsureMask(nil, true)
@@ -2545,7 +2889,7 @@ local function ApplyZoneText(config, style)
     if style == "square" then
         EnsureAlpha(zoneButton, 0)
         EnsureMouse(zoneButton, false)
-        RefreshSquareZoneLabel()
+        RefreshSquareZoneLabel(config)
         return
     end
 
@@ -3128,8 +3472,7 @@ local function ApplyBelowWidget(config)
     if not holder then return end
     local widget = _G.UIWidgetBelowMinimapContainerFrame
     if not widget then return end
-    EnsurePoint(widget, "TOP", holder, "TOP", 0, 0)
-    SyncBelowWidgetHolder(widget, width)
+    SyncBelowWidgetHolder(widget, holder, width)
 end
 
 local function VerifyAppliedStyle(style)
@@ -3257,12 +3600,27 @@ function MinimapModule.OnEditModeExit(owner)
 end
 
 local function RuntimeOnEvent(_, event, arg1)
+    if event == "PLAYER_REGEN_DISABLED" then
+        local state = snapshots[mutationOwner.widget]
+        -- A competing mover may have stopped silently. Retry at the next
+        -- safe lifecycle edge even if it never calls SetPoint again.
+        if state and state.screenAnchor and state.screenAnchor.retryAt then
+            mutationOwner.retryAfterCombat = true
+            MinimapModule.eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+        end
+        if state then state.screenAnchor = nil end
+        return
+    end
     if event == "PLAYER_REGEN_ENABLED" then
         MinimapModule.eventFrame:UnregisterEvent("PLAYER_REGEN_ENABLED")
+        local retry = mutationOwner.retryAfterCombat
+        mutationOwner.retryAfterCombat = nil
         if MinimapModule.pendingDisable then
             MinimapModule:CompleteDisable(MinimapModule.pendingDisableKeepsConflict)
         elseif MinimapModule.pendingRefresh and MinimapModule.enabled then
             MinimapModule:Refresh("combat-ended")
+        elseif retry and MinimapModule.active then
+            QueueMutationRefresh("native-layout", false, "belowRecovery", true)
         end
         return
     end
@@ -3281,6 +3639,11 @@ local function RuntimeOnEvent(_, event, arg1)
         or event == "ZONE_CHANGED_NEW_AREA"
     then
         RefreshSquareZoneLabel()
+        local state = snapshots[mutationOwner.widget]
+        if state and state.screenAnchor and state.screenAnchor.retryAt and not InCombat() then
+            state.screenAnchor = nil
+            QueueMutationRefresh("native-layout", false, "belowRecovery", true)
+        end
     elseif event == "UPDATE_UI_WIDGET" then
         if DelvesAPI and type(DelvesAPI.IsTierWidgetUpdate) == "function"
             and DelvesAPI.IsTierWidgetUpdate(arg1)
@@ -3314,6 +3677,7 @@ end
 
 local function RegisterRuntimeEvents()
     local frame = EnsureEventFrame()
+    if YUI.IsForever then frame:RegisterEvent("PLAYER_REGEN_DISABLED") end
     frame:RegisterEvent("ADDON_LOADED")
     frame:RegisterEvent("PLAYER_ENTERING_WORLD")
     frame:RegisterEvent("ZONE_CHANGED")
@@ -3418,6 +3782,8 @@ end
 
 function MinimapModule:Refresh(reason)
     if self.active ~= true then return false, self.conflictReason or "inactive" end
+    mutationOwner.geometryOnly = false
+    mutationOwner.deferred = true
 
     local config = GetConfig()
     if not config or config.enabled == false then
@@ -3425,18 +3791,15 @@ function MinimapModule:Refresh(reason)
         return false, "disabled"
     end
 
-    MinimapModule.RefreshTrackingHint(config)
-    if YMap.MetricsWidget then YMap.MetricsWidget:Refresh() end
     local conflict, controller, snapshot = DetectConflict()
     if conflict then return BlockForConflict(conflict, controller, snapshot) end
-    if self.editModeActive == true then
+    if self.editModeActive == true or InCombat() then
+        -- ApplyCurrent normally synchronizes both after applying the layout.
+        MinimapModule.RefreshTrackingHint(config)
+        if YMap.MetricsWidget then YMap.MetricsWidget:Refresh() end
         self.pendingRefresh = true
         SetSharedStat("pendingRefresh", true)
-        return true, "edit-mode"
-    end
-    if InCombat() then
-        self.pendingRefresh = true
-        SetSharedStat("pendingRefresh", true)
+        if self.editModeActive == true then return true, "edit-mode" end
         EnsureEventFrame():RegisterEvent("PLAYER_REGEN_ENABLED")
         return true, "combat"
     end
@@ -3454,6 +3817,14 @@ function MinimapModule:Refresh(reason)
         return BlockForConflict("apply-error")
     end
 
+    if YUI.IsForever then
+        mutationOwner.config = config
+        mutationOwner.cluster = _G.MinimapCluster
+        mutationOwner.container = _G.MinimapCluster and _G.MinimapCluster.MinimapContainer
+        mutationOwner.map, mutationOwner.backdrop = _G.Minimap, _G.MinimapBackdrop
+        mutationOwner.widget = _G.UIWidgetBelowMinimapContainerFrame
+        mutationOwner.belowHolder, mutationOwner.size = self.belowWidgetHolder, config.size
+    end
     self.reconciles = self.reconciles + 1
     IncrementSharedStat("minimapReconciles", 1)
     SetSharedStat("minimapActive", true)
@@ -3600,6 +3971,10 @@ function MinimapModule:GetStats(target)
     target = type(target) == "table" and target or {}
     target.minimapActive = self.active == true
     target.minimapReconciles = self.reconciles
+    target.minimapNativeLayoutSkips = self.nativeLayoutSkips
+    local sources = {}
+    for source, count in pairs(self.nativeLayoutSources) do sources[source] = count end
+    target.minimapNativeLayoutSources = sources
     target.pendingRefresh = self.pendingRefresh == true or self.pendingDisable == true
     target.conflictBlocked = self.conflictReason ~= nil
     target.shadowComparisons = YMap.Stats and YMap.Stats.shadowComparisons or self.shadowComparisons

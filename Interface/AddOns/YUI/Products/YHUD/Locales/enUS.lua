@@ -346,7 +346,7 @@ YUI.Locale:Register("YHUD", "enUS", {
     ["designer.raid.timelineMode"] = "Display",
     ["designer.raid.bars"] = "Progress bars",
     ["designer.raid.axis"] = "Vertical axis",
-    ["designer.raid.timelineHint"] = "Demo times. ≈ means estimated in combat.",
+    ["designer.raid.timelineHint"] = "Preview only. Actual timings may vary.",
     ["designer.raid.barWidth"] = "Bar width",
     ["designer.raid.rowHeight"] = "Row height",
     ["designer.raid.rowGap"] = "Row gap",

@@ -10,11 +10,11 @@ if not M or M.Layout then return end
 local L = M.L
 local WHITE = "Interface\\Buttons\\WHITE8X8"
 local FLAG_TEX = { Alliance = "Interface\\WorldStateFrame\\AllianceFlag", Horde = "Interface\\WorldStateFrame\\HordeFlag", Neutral = "Interface\\WorldStateFrame\\NeutralFlag" }
-local RW, RH = 168, 18          -- 敌方一行
-local FW, FH = 230, 22          -- 扛旗一行
-local TW, TH, GH = 240, 15, 14  -- 计时一行 / 据点分组标题（12-16 据点全状态：加宽放「联盟在点」）
-local TL, TS = 44, 66           -- 计时列 / 归属列宽
-M.DEFPOS = { enemy = { "CENTER", -430, 160 }, flag = { "TOP", 0, -110 }, timer = { "CENTER", 430, 160 } }
+local RW, RH = 172, 18          -- 敌方一行
+local FW, FH = 236, 22          -- 扛旗一行
+local TW, TH, GH = 276, 17, 16  -- 计时一行 / 据点分组标题（12-18 视觉升级：加宽不截断 + 兵力徽章 + 左色标）
+local TL, TS, TC = 48, 56, 26   -- 计时列 / 归属列 / 我方兵力列宽
+M.DEFPOS = { enemy = { "CENTER", -430, 160 }, flag = { "TOP", 0, -110 }, timer = { "CENTER", 430, 160 }, callout = { "BOTTOM", 0, 150 }, avmap = { "CENTER", 250, 160 } }
 
 local function combat() return M.Combat() end
 local function fs(parent, tmpl, layer)
@@ -66,7 +66,7 @@ function M.UIStopMoving()
         if M.mv[key] then M.mv[key] = nil; f:StopMovingOrSizing(); savePos(key) end
     end
 end
-M.SETJUMP = { enemy = "pvpbg.enemy", flag = "pvpbg.flag", timer = "pvpbg.timer" }
+M.SETJUMP = { enemy = "pvpbg.enemy", flag = "pvpbg.flag", timer = "pvpbg.timer", callout = "pvpbg.callout", avmap = "pvpbg.avMap" }
 function M.OpenSettings(key)
     local id = M.SETJUMP[key] or "pvpbg"
     local ok, r = false, nil
@@ -89,19 +89,33 @@ local function box(key, title)
     f:SetSize(10, 10)
     f:Hide()
     M.boxes[key] = f
+    -- 12-18 视觉升级：深炭灰磨砂底板 + 1px 精致外框
+    if key == "timer" or key == "callout" or key == "avmap" then
+        local bd = tex(f, "BACKGROUND", 0.02, 0.03, 0.05, 0.88)
+        bd:SetPoint("TOPLEFT", f, "TOPLEFT", -2, 2)
+        bd:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 2, -2)
+        local bdt = tex(f, "BORDER", 0.28, 0.32, 0.40, 0.55)
+        bdt:SetPoint("TOPLEFT", bd, "TOPLEFT", 0, 0); bdt:SetPoint("TOPRIGHT", bd, "TOPRIGHT", 0, 0); bdt:SetHeight(1)
+        local bdb = tex(f, "BORDER", 0.28, 0.32, 0.40, 0.55)
+        bdb:SetPoint("BOTTOMLEFT", bd, "BOTTOMLEFT", 0, 0); bdb:SetPoint("BOTTOMRIGHT", bd, "BOTTOMRIGHT", 0, 0); bdb:SetHeight(1)
+        local bdl = tex(f, "BORDER", 0.28, 0.32, 0.40, 0.55)
+        bdl:SetPoint("TOPLEFT", bd, "TOPLEFT", 0, 0); bdl:SetPoint("BOTTOMLEFT", bd, "BOTTOMLEFT", 0, 0); bdl:SetWidth(1)
+        local bdr = tex(f, "BORDER", 0.28, 0.32, 0.40, 0.55)
+        bdr:SetPoint("TOPRIGHT", bd, "TOPRIGHT", 0, 0); bdr:SetPoint("BOTTOMRIGHT", bd, "BOTTOMRIGHT", 0, 0); bdr:SetWidth(1)
+    end
     local h = CreateFrame("Button", nil, f)
-    h:SetHeight(15)
-    h:SetPoint("BOTTOMLEFT", f, "TOPLEFT", 0, 1)
-    h:SetPoint("BOTTOMRIGHT", f, "TOPRIGHT", 0, 1)
-    local hb = tex(h, "BACKGROUND", 0.04, 0.04, 0.05, 0.8)
+    h:SetHeight(18)
+    h:SetPoint("BOTTOMLEFT", f, "TOPLEFT", -2, 2)
+    h:SetPoint("BOTTOMRIGHT", f, "TOPRIGHT", 2, 2)
+    local hb = tex(h, "BACKGROUND", 0.06, 0.07, 0.10, 0.94)
     hb:SetAllPoints(h)
-    local hl = tex(h, "BORDER", 1, 0.82, 0, 0.35)
+    local hl = tex(h, "BORDER", 0.95, 0.78, 0.22, 0.55)
     hl:SetPoint("BOTTOMLEFT", h, "BOTTOMLEFT", 0, 0)
     hl:SetPoint("BOTTOMRIGHT", h, "BOTTOMRIGHT", 0, 0)
     hl:SetHeight(1)
     local ht = fs(h, "GameFontNormalSmall")
-    ht:SetPoint("LEFT", h, "LEFT", 4, 0)
-    ht:SetPoint("RIGHT", h, "RIGHT", -4, 0)
+    ht:SetPoint("LEFT", h, "LEFT", 6, 0)
+    ht:SetPoint("RIGHT", h, "RIGHT", key == "timer" and -82 or -6, 0)
     ht:SetText(title)
     h:RegisterForDrag("LeftButton")
     -- 12-16 用户「右键可以打开编辑页面」：标题栏右键 = 打开 GI 设置「PvP · 战场」对应那项（战斗中打不开就脱战后打开）
@@ -129,8 +143,144 @@ local function box(key, title)
     end)
     h:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
     f.head, f.headText = h, ht
+    -- 12-18 据点面板标题栏 3 个超紧凑快捷按钮：[争](只看争夺) [图](拓扑图) [设](设置)
+    if key == "timer" then
+        local function miniBtn(rx, lb, tip, onClick)
+            local b = CreateFrame("Button", nil, h)
+            b:SetSize(17, 14)
+            b:SetPoint("RIGHT", h, "RIGHT", rx, 0)
+            local bg = tex(b, "BACKGROUND", 0.14, 0.16, 0.22, 0.85)
+            bg:SetAllPoints(b)
+            local t = fs(b, "GameFontHighlightSmall")
+            t:SetJustifyH("CENTER"); t:SetAllPoints(b); t:SetText(lb)
+            b.bg, b.t = bg, t
+            b:SetScript("OnClick", onClick)
+            b:SetScript("OnEnter", function(self)
+                if not GameTooltip then return end
+                GameTooltip:SetOwner(self, "ANCHOR_TOP")
+                GameTooltip:AddLine(tip, 1, 0.85, 0.3)
+                GameTooltip:Show()
+            end)
+            b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+            return b
+        end
+        f.bSet = miniBtn(-3, L("设", "S"), L("打开「PvP · 战场」设置", "Open Battleground settings"), function() M.OpenSettings("timer") end)
+        f.bMap = miniBtn(-22, L("图", "M"), L("切换奥山纵版战术拓扑图", "Toggle AV tactical map"), function()
+            M.Opt().avMap = not M.Get("avMap"); M.Changed()
+        end)
+        f.bHot = miniBtn(-41, L("争", "H"), L("一键切换：只显示争夺中 / 显示全部据点", "Toggle contested-only vs all bases"), function()
+            M.Opt().timerHot = not M.Get("timerHot"); if M.DrawTimer then M.DrawTimer() end
+        end)
+        f.bSend = miniBtn(-60, L("发", "C"), L("一键发 AI 战局与胜率到战场频道（带 [Gearinsight战场] 前缀）", "Send AI battle status & win-rate to BG chat"), function()
+            if M.AV and M.AV.ReportText then
+                local msg = M.AV.ReportText()
+                if msg then M.SendBG(msg); return end
+            end
+            if M.Util and M.Util.ABLine then
+                local ab = M.Util.ABLine()
+                if ab then M.SendBG((ab[1] or "") .. " " .. (ab[2] or "")); return end
+            end
+            M.Print(L("当前战场暂无可发送的战局摘要", "No battle summary available yet"))
+        end)
+        -- 零额外按钮开销的行内交互：鼠标悬停显示完整 GameTooltip（防省略看不到）；左键发战场频道；右键奥山地图导航
+        f:EnableMouse(true)
+        local function rowAtCursor(self)
+            if not (GetCursorPosition and self.GetTop) then return nil end
+            local _, cy = GetCursorPosition()
+            local sc = self.GetEffectiveScale and self:GetEffectiveScale() or 1
+            local top = self:GetTop()
+            if not (cy and top) then return nil end
+            local dy = top - (cy / sc)
+            for idx = 1, #M.trows do
+                local r = M.trows[idx]
+                if r and r.y and r.bg and r.bg:IsShown() and dy >= r.y and dy <= r.y + TH then return idx end
+            end
+            return nil
+        end
+        M.UpdateTimerTip = function()
+            if not (GameTooltip and f:IsShown() and f.IsMouseOver and f:IsMouseOver()) then
+                if M._tipOwner == f and GameTooltip then M._tipOwner = nil; GameTooltip:Hide() end
+                return
+            end
+            local idx = rowAtCursor(f)
+            if not idx then
+                if M._tipOwner == f then M._tipOwner = nil; GameTooltip:Hide() end
+                return
+            end
+            M._tipOwner = f
+            GameTooltip:SetOwner(f, "ANCHOR_LEFT")
+            local b = M.trowBase and M.trowBase[idx]
+            local sKind = M.trowSummary and M.trowSummary[idx]
+            if b then
+                GameTooltip:AddLine(b.name, 1, 0.85, 0.25)
+                local tm = M.BaseTimer and M.BaseTimer(b)
+                if tm then
+                    GameTooltip:AddLine(string.format(L("剩余倒计时：%s（%s在点）", "Time left: %s (%s)"), mmss(math.max(0, tm.endAt - M.Now())), M.FName(tm.by)), 1, 0.9, 0.4)
+                else
+                    local r = M.trows[idx]
+                    GameTooltip:AddLine(L("当前状态：", "Status: ") .. ((r and r.side and r.side:GetText()) or ""), 0.85, 0.9, 0.95)
+                end
+                local cnt = (M.AV and M.AV.forces and M.AV.forces[b.key]) or 0
+                if cnt > 0 then GameTooltip:AddLine(string.format(L("附近我方兵力：%d 人", "Nearby allies: %d"), cnt), 0.4, 1, 0.55) end
+                GameTooltip:AddLine(L("左键：一键发送到战场频道 · 右键：地图打标导航", "Left: send to BG chat · Right: set map pin"), 0.65, 0.65, 0.65)
+            elseif sKind == "av" and M.AV and M.AV.Analyze then
+                local ai = M.AV.Analyze()
+                if ai then
+                    GameTooltip:AddLine(string.format(L("AI 战局分析：%s（%s） · 胜率 %d%%", "AI Analysis: %s (%s) · Win %d%%"), ai.tier, ai.reason, ai.win), ai.r, ai.g, ai.b)
+                    GameTooltip:AddLine(ai.tip, 1, 1, 1, true)
+                end
+                if M.AV.ReportText then
+                    local rep = M.AV.ReportText()
+                    if rep then GameTooltip:AddLine(rep, 0.78, 0.86, 0.95, true) end
+                end
+                local full = M.trowFull and M.trowFull[idx]
+                if full and full ~= "" and not full:find("^AI") and (not ai or (full ~= ai.tip)) then
+                    GameTooltip:AddLine(full, 0.85, 0.85, 0.85, true)
+                end
+                GameTooltip:AddLine(L("左键：弹出复制框（Ctrl+C 复制，回车粘贴发战场）", "Left-click: open copy box (Ctrl+C -> paste in BG chat)"), 0.65, 0.65, 0.65)
+            else
+                local full = M.trowFull and M.trowFull[idx]
+                if full and full ~= "" then GameTooltip:AddLine(full, 1, 0.92, 0.6, true) end
+                GameTooltip:AddLine(L("左键：弹出复制框发战场", "Left-click: open copy box for BG chat"), 0.65, 0.65, 0.65)
+            end
+            GameTooltip:Show()
+        end
+        f:SetScript("OnEnter", function() if M.UpdateTimerTip then M.UpdateTimerTip() end end)
+        f:SetScript("OnLeave", function() if M._tipOwner == f and GameTooltip then M._tipOwner = nil; GameTooltip:Hide() end end)
+        f:SetScript("OnMouseUp", function(self, btn)
+            local idx = rowAtCursor(self)
+            if not idx then return end
+            if btn == "LeftButton" and M.trowSummary and M.trowSummary[idx] then
+                if M.trowSummary[idx] == "av" and M.AV and M.AV.ReportText then
+                    local msg = M.AV.ReportText()
+                    if msg then M.SendBG(msg); return end
+                else
+                    local full = M.trowFull and M.trowFull[idx]
+                    if full and full ~= "" then M.SendBG(full); return end
+                end
+            end
+            local b = M.trowBase and M.trowBase[idx]
+            if not b then return end
+            if btn == "RightButton" then
+                if M.AV and M.AV.NODES and M.AV.PinCoord then
+                    for _, nd in ipairs(M.AV.NODES) do
+                        if nd[1] == b.key then M.AV.PinCoord(b.px or nd[6], b.py or nd[7], b.name); return end
+                    end
+                end
+            elseif btn == "LeftButton" then
+                local tm = M.BaseTimer and M.BaseTimer(b)
+                local cnt = (M.AV and M.AV.forces and M.AV.forces[b.key]) or 0
+                local tail = cnt > 0 and string.format(L("（附近我方 %d 人）", " (%d allies)"), cnt) or ""
+                local msg = tm and string.format(L("%s 还有 %s%s，注意支援！", "%s %s left%s!"), b.name, mmss(math.max(0, tm.endAt - M.Now())), tail)
+                    or string.format(L("%s 请求支援%s！", "%s needs help%s!"), b.name, tail)
+                M.SendBG(msg)
+            end
+        end)
+    end
     return f
 end
+M.Box = box
+M.PlaceBox = place
 
 -- ---------- 敌方框体 ----------
 M.btns = {}
@@ -146,7 +296,8 @@ local function enemyTip(self)
     elseif e.pct then GameTooltip:AddLine(string.format(L("生命 %d%%（%d 秒前看到）", "Health %d%% (seen %d s ago)"), math.floor(e.pct * 100 + 0.5), math.floor(M.Now() - (e.at or 0))), 0.8, 0.8, 0.8)
     else GameTooltip:AddLine(L("血量：没人看到他（姓名板 / 目标 / 队友的目标碰到才读得到）", "Health: unknown until someone sees him (plates / targets)"), 0.6, 0.6, 0.6) end
     if (e.tgt or 0) > 0 then GameTooltip:AddLine(string.format(L("我方 %d 人正选着他", "%d of my team target him"), e.tgt), 1, 0.6, 0.3) end
-    GameTooltip:AddLine(L("点一下 = 选中他", "Click = target"), 0.6, 0.6, 0.6)
+    if e.healer then GameTooltip:AddLine(L("+ 疑似敌方治疗（计分板治疗量识别）", "+ Likely enemy healer (from scoreboard healing)"), 0.3, 1, 0.45) end
+    GameTooltip:AddLine(L("左键 = 选中 · 右键 = 设为焦点", "Left-click = target · Right-click = focus"), 0.6, 0.6, 0.6)
     GameTooltip:Show()
 end
 local function newRow(i)
@@ -186,19 +337,21 @@ end
 local function layoutEnemy(show)
     local f = box("enemy", L("敌方", "Enemies"))
     if not show then f:Hide(); return end
-    local list = M.list or {}
+    local list = (M.DisplayList and M.DisplayList()) or M.list or {}
     -- 预建按钮池：本场每边人数（10 / 15 / 40），名单比它多就按名单（封顶 40）
-    local pool = math.min(40, math.max(M.per or 15, #list))
+    local pool = math.min(40, math.max(M.Get("enemyNear") and not M.preview and 15 or (M.per or 15), #list))
     for i = #M.btns + 1, pool do M.btns[i] = newRow(i) end
     local n = math.min(#list, 40)
     -- 一列最多 20 行（奥山 40 人 = 两列），免得框体比屏幕还高
     local PER = 20
-    local cols = math.max(1, math.ceil(n / PER))
+    local cols = math.max(1, math.ceil(math.max(1, n) / PER))
     for i, b in ipairs(M.btns) do
         local name = list[i]
         if name and i <= n then
             b:SetAttribute("type", "macro")
             b:SetAttribute("macrotext", M.Macro(name))
+            b:SetAttribute("type2", "macro")
+            b:SetAttribute("macrotext2", M.FocusMacro and M.FocusMacro(name) or ("/focus " .. name))
             M.rowName[i] = name
             b:ClearAllPoints()
             local c, r = math.floor((i - 1) / PER), (i - 1) % PER
@@ -207,6 +360,8 @@ local function layoutEnemy(show)
         else
             b:SetAttribute("type", nil)
             b:SetAttribute("macrotext", nil)
+            b:SetAttribute("type2", nil)
+            b:SetAttribute("macrotext2", nil)
             M.rowName[i] = nil
             b:Hide()
         end
@@ -319,22 +474,46 @@ local function trow(i)
     local r = M.trows[i]
     if r then return r end
     r = {}
-    r.bg = tex(f, "BACKGROUND", 0.04, 0.04, 0.05, 0.75)
+    r.bg = tex(f, "BACKGROUND", 0.05, 0.06, 0.08, 0.80)
     r.bg:SetSize(TW, TH)
-    r.name = fs(f, "GameFontHighlightSmall")
-    r.name:SetPoint("LEFT", r.bg, "LEFT", 3, 0)
-    r.name:SetPoint("RIGHT", r.bg, "RIGHT", -(TL + TS + 2), 0)
-    r.side = fs(f, "GameFontHighlightSmall")
-    r.side:SetPoint("RIGHT", r.bg, "RIGHT", -TL, 0)
+    r.bar = CreateFrame("StatusBar", nil, f)
+    r.bar:SetAllPoints(r.bg)
+    r.bar:SetStatusBarTexture(WHITE)
+    r.bar:SetMinMaxValues(0, 1)
+    r.bar:SetValue(0)
+    if r.bar.EnableMouse then r.bar:EnableMouse(false) end
+    -- 左侧 3px 状态竖条色标（争夺中亮金、控制为阵营色、摧毁为暗灰）
+    r.accent = tex(r.bar, "ARTWORK", 0.35, 0.35, 0.4, 0.8)
+    r.accent:SetPoint("TOPLEFT", r.bg, "TOPLEFT", 0, 0)
+    r.accent:SetPoint("BOTTOMLEFT", r.bg, "BOTTOMLEFT", 0, 0)
+    r.accent:SetWidth(3)
+    r.name = fs(r.bar, "GameFontHighlightSmall")
+    r.name:SetPoint("LEFT", r.bg, "LEFT", 7, 0)
+    r.name:SetPoint("RIGHT", r.bg, "RIGHT", -(TL + TS + TC + 4), 0)
+    r.cnt = fs(r.bar, "GameFontHighlightSmall")
+    r.cnt:SetPoint("RIGHT", r.bg, "RIGHT", -(TL + TS + 2), 0)
+    r.cnt:SetJustifyH("RIGHT")
+    r.side = fs(r.bar, "GameFontHighlightSmall")
+    r.side:SetPoint("RIGHT", r.bg, "RIGHT", -(TL + 2), 0)
     r.side:SetJustifyH("RIGHT")
-    r.left = fs(f, "GameFontHighlightSmall")
-    r.left:SetPoint("RIGHT", r.bg, "RIGHT", -3, 0)
+    r.left = fs(r.bar, "GameFontHighlightSmall")
+    r.left:SetPoint("RIGHT", r.bg, "RIGHT", -4, 0)
     r.left:SetJustifyH("RIGHT")
     M.trows[i] = r
     return r
 end
 local function showRow(r, v)
-    for _, k in ipairs({ "bg", "name", "side", "left" }) do if v then r[k]:Show() else r[k]:Hide() end end
+    for _, k in ipairs({ "bg", "bar", "accent", "name", "cnt", "side", "left" }) do if v then r[k]:Show() else r[k]:Hide() end end
+    if not v then r.bar:SetValue(0) end
+end
+local function setRowWide(r, mode)
+    if r.wide == mode then return end
+    r.wide = mode
+    r.name:ClearAllPoints()
+    r.name:SetPoint("LEFT", r.bg, "LEFT", 7, 0)
+    -- mode: "full" = 右侧无字占满整行；true = 仅留右侧时间列；false = 据点全列
+    local pad = (mode == "full") and -6 or (mode and -(TL + 6) or -(TL + TS + TC + 4))
+    r.name:SetPoint("RIGHT", r.bg, "RIGHT", pad, 0)
 end
 -- 据点分组标题（普通按钮，战斗中也能点）：左键折叠 / 展开（折起来仍显示争夺中的那几行），右键打开设置
 M.ghdr, M.ghy = {}, {}
@@ -345,11 +524,13 @@ local function ghdr(g)
     local f = M.boxes.timer
     h = CreateFrame("Button", nil, f)
     h:SetSize(TW, GH)
-    local bg = tex(h, "BACKGROUND", 0.14, 0.11, 0.02, 0.85)
+    local bg = tex(h, "BACKGROUND", 0.11, 0.12, 0.16, 0.92)
     bg:SetAllPoints(h)
+    local gl = tex(h, "BORDER", 0.95, 0.78, 0.22, 0.28)
+    gl:SetPoint("BOTTOMLEFT", h, "BOTTOMLEFT", 0, 0); gl:SetPoint("BOTTOMRIGHT", h, "BOTTOMRIGHT", 0, 0); gl:SetHeight(1)
     local txt = fs(h, "GameFontNormalSmall")
-    txt:SetPoint("LEFT", h, "LEFT", 3, 0)
-    txt:SetPoint("RIGHT", h, "RIGHT", -3, 0)
+    txt:SetPoint("LEFT", h, "LEFT", 5, 0)
+    txt:SetPoint("RIGHT", h, "RIGHT", -5, 0)
     M.ghdr[g], M.ghdrText = h, M.ghdrText or {}
     M.ghdrText[g] = txt
     h:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -375,6 +556,8 @@ function M.Layout()
     layoutEnemy(on and M.Get("enemy"))
     layoutFlag(on and M.Get("flag") and (M.preview or FLAG_MAPS[M.map or "?"]) or false)
     layoutTimer(on and (M.Get("timer") or M.Get("avStart") or (M.AV ~= nil)) or false)
+    if M.Util and M.Util.LayoutCallout then M.Util.LayoutCallout(on and M.Get("callout") or false) end
+    if M.AV and M.AV.LayoutMap then M.AV.LayoutMap(on and M.map == "AV" and M.Get("avMap") or false) end
     M.Draw()
 end
 
@@ -433,7 +616,8 @@ local function drawEnemy()
                     b:SetAlpha(0.75)
                 end
                 local m = ""
-                if name == tgt then m = "|cffffffff>|r" end
+                if e.healer then m = "|cff44ff66+|r" end
+                if name == tgt then m = m .. "|cffffffff>|r" end
                 if name == foc then m = m .. "|cff66ccffF|r" end
                 b.mark:SetText(m)
                 if M.Get("enemyTgt") and (e.tgt or 0) > 0 then
@@ -452,10 +636,16 @@ local function drawEnemy()
     for name in pairs(M.E) do if not bound[name] then nE = nE + 1 end end
     local nShown = 0
     for i in pairs(M.rowName) do if M.rowName[i] then nShown = nShown + 1 end end
-    f.headText:SetText(string.format(L("敌方 %d 人", "Enemies %d"), (function() local c = 0; for _ in pairs(M.E) do c = c + 1 end; return c end)()))
+    local nTotal = 0
+    for _ in pairs(M.E) do nTotal = nTotal + 1 end
+    if M.Get("enemyNear") and not M.preview then
+        f.headText:SetText(string.format(L("敌方 活跃%d / 共%d", "Near %d / %d"), nShown, nTotal))
+    else
+        f.headText:SetText(string.format(L("敌方 %d 人", "Enemies %d"), nTotal))
+    end
     if M.foot then
-        if nE > 0 then M.foot:SetText(string.format(L("战斗中新来 %d 人：脱战后加入名单", "%d new enemies: added after combat"), nE))
-        elseif nShown == 0 then M.foot:SetText(L("等计分板……（按 H 或开局后自动读）", "Waiting for the scoreboard..."))
+        if nE > 0 and not M.Get("enemyNear") then M.foot:SetText(string.format(L("战斗中新来 %d 人：脱战后加入名单", "%d new enemies: added after combat"), nE))
+        elseif nShown == 0 then M.foot:SetText(M.Get("enemyNear") and L("附近暂无活跃敌人（脱战自动刷新）", "No nearby enemies yet") or L("等计分板……（按 H 或开局后自动读）", "Waiting for the scoreboard..."))
         else M.foot:SetText("") end
     end
     M.queued = nE
@@ -471,10 +661,12 @@ local function drawFlag()
             b.icon:SetTexture(FLAG_TEX[b.side] or FLAG_TEX.Neutral)
             local label = b.ours and L("我方旗", "Our flag") or (b.side == "Neutral" and L("旗子", "Flag") or L("敌方旗", "Enemy flag"))
             if st == "carried" and who then
-                -- 12-16 持旗人名字按他的阵营上色（联盟蓝 / 部落红）：我方旗在敌人手上 = 对面阵营；敌方旗在队友手上 = 我方阵营；中立旗看他在不在敌方名单
+                -- 12-16 持旗人名字按他的阵营上色（联盟蓝 / 部落红）；若读到血量顺带显示百分比
                 local mine = M.MyFaction()
                 local cf = (b.ours or M.E[who]) and ns.PvPBGText.Other(mine) or mine
-                b.txt:SetText(string.format(L("%s：在 %s%s|r 手上", "%s: %s%s|r"), label, M.FHex(cf), who))
+                local ce = M.E[who]
+                local hpt = (ce and ce.pct and ce.at and (t - ce.at) <= 15) and string.format(" %d%%", math.floor(ce.pct * 100 + 0.5)) or ""
+                b.txt:SetText(string.format(L("%s：%s%s|r%s", "%s: %s%s|r%s"), label, M.FHex(cf), who, hpt))
                 b.tm:SetText(mmss(t - (at or t)))
                 b.edge:SetVertexColor(1, 0.82, 0, b.ours and 1 or 0.5)
                 b.txt:SetTextColor(0.85, 0.85, 0.85)
@@ -484,10 +676,17 @@ local function drawFlag()
                 b.edge:SetVertexColor(1, 0.82, 0, 0.3)
                 b.txt:SetTextColor(1, 0.85, 0.3)
             else
-                b.txt:SetText(string.format(L("%s：在基地", "%s: at base"), label))
-                b.tm:SetText("")
+                local resp = M.flagRespawnAt and (M.flagRespawnAt - t) or 0
+                if resp > 0 then
+                    b.txt:SetText(string.format(L("%s：重刷中", "%s: respawning"), label))
+                    b.tm:SetText(mmss(resp))
+                    b.txt:SetTextColor(1, 0.85, 0.35)
+                else
+                    b.txt:SetText(string.format(L("%s：在基地", "%s: at base"), label))
+                    b.tm:SetText("")
+                    b.txt:SetTextColor(0.75, 0.75, 0.75)
+                end
                 b.edge:SetVertexColor(1, 0.82, 0, 0)
-                b.txt:SetTextColor(0.75, 0.75, 0.75)
             end
             local cur = (st == "carried") and who or nil
             local stale = cur ~= M.flagBound[i]
@@ -497,55 +696,85 @@ local function drawFlag()
     end
     if mismatch and not combat() then M.Apply() end
 end
--- 倒计时文字：快完成不改颜色（免得和部落红混）：剩 ≤30 秒前面加「!」，≤10 秒「!!」+ 闪烁
-local function timeText(r, left, t)
+-- 倒计时文字 + 进度条：剩 ≤30 秒加「!」，≤10 秒「!!」+ 闪烁；POI 跳变起表加「~」
+local function timeText(r, left, t, tm, cr, cg, cb)
+    local pre = (tm and tm.est) and "~" or ""
     if left <= 0 then r.left:SetText(L("完成", "done")); r.left:SetAlpha(0.6)
     elseif left <= 10 then
-        r.left:SetText("!!" .. mmss(left))
+        r.left:SetText("!!" .. pre .. mmss(left))
         r.left:SetAlpha(0.35 + 0.65 * math.abs(math.sin(t * 4)))
-    elseif left <= 30 then r.left:SetText("!" .. mmss(left))
-    else r.left:SetText(mmss(left)) end
+    elseif left <= 30 then r.left:SetText("!" .. pre .. mmss(left))
+    else r.left:SetText(pre .. mmss(left)) end
+    if tm and tm.secs and tm.secs > 0 and left > 0 then
+        r.bar:SetMinMaxValues(0, tm.secs)
+        r.bar:SetValue(math.min(tm.secs, left))
+        r.bar:SetStatusBarColor(cr or 0.8, cg or 0.8, cb or 0.8, left <= 30 and 0.42 or 0.28)
+    else
+        r.bar:SetValue(0)
+    end
 end
 local function paint(r, cr, cg, cb, a)
     r.name:SetTextColor(cr, cg, cb); r.side:SetTextColor(cr, cg, cb); r.left:SetTextColor(cr, cg, cb)
     r.name:SetAlpha(a or 1); r.side:SetAlpha(a or 1); r.left:SetAlpha(a or 1)
+    r.bar:SetValue(0)
 end
--- 一行据点（12-16 据点全状态）：控制 = 阵营色；在点 = 在点那方的阵营色 + 倒计时（没倒计时 = 「争夺中」）；摧毁 / 中立 = 灰；开局推测 = 半透明 +「?」
+-- 一行据点（12-18 视觉层级升级）：争夺中 = 100%高对比 + 亮金脉冲左条 + 阵营进度条；平稳控制 = 柔和阵营色退居二线 + 阵营左条；独立绿色兵力徽章 ×N
 local DEAD = { 0.45, 0.45, 0.45 }
 local function drawBase(r, b, tm, t)
+    setRowWide(r, false)
     r.name:SetText(b.name)
+    local cnt = (M.AV and M.AV.forces and M.AV.forces[b.key]) or 0
+    if cnt > 0 then
+        r.cnt:SetText("×" .. cnt)
+        r.cnt:SetTextColor(0.38, 0.96, 0.52)
+        r.cnt:SetAlpha(1)
+    else
+        r.cnt:SetText("")
+    end
     local st = b.st
     local guess = b.src == "guess"
     if st == "A" or st == "H" then
         local f = st == "A" and "Alliance" or "Horde"
         local cr, cg, cb = M.FRGB(f)
-        paint(r, cr, cg, cb, guess and 0.55 or 1)
+        paint(r, cr, cg, cb, guess and 0.48 or 0.78)
+        r.bg:SetVertexColor(0.05, 0.06, 0.08, 0.76)
+        r.accent:SetVertexColor(cr, cg, cb, guess and 0.35 or 0.72)
         r.side:SetText(M.FName(f) .. (guess and "?" or ""))
         r.left:SetText("")
     elseif st == "Acap" or st == "Hcap" then
         local f = st == "Acap" and "Alliance" or "Horde"
         local cr, cg, cb = M.FRGB(f)
-        paint(r, cr, cg, cb)
+        paint(r, cr, cg, cb, 1)
+        r.bg:SetVertexColor(cr * 0.16, cg * 0.16, cb * 0.16, 0.92)
+        r.accent:SetVertexColor(1, 0.85, 0.18, 0.65 + 0.35 * math.abs(math.sin(t * 3.5)))
         r.side:SetText(string.format(L("%s在点", "%s cap"), M.FName(f)))
-        if tm then timeText(r, tm.endAt - t, t) else r.left:SetText(L("争夺中", "contested")) end
+        if tm then timeText(r, tm.endAt - t, t, tm, cr, cg, cb) else r.left:SetText(L("争夺中", "contested")) end
     elseif st == "dead" then
-        paint(r, DEAD[1], DEAD[2], DEAD[3])
+        paint(r, DEAD[1], DEAD[2], DEAD[3], 0.7)
+        r.bg:SetVertexColor(0.04, 0.04, 0.05, 0.68)
+        r.accent:SetVertexColor(0.32, 0.32, 0.35, 0.55)
         r.side:SetText(L("已摧毁", "destroyed"))
         r.left:SetText("")
     else
         local cr, cg, cb = M.FRGB(nil)
-        paint(r, cr, cg, cb, guess and 0.55 or 0.8)
+        paint(r, cr, cg, cb, guess and 0.48 or 0.72)
+        r.bg:SetVertexColor(0.05, 0.06, 0.08, 0.72)
+        r.accent:SetVertexColor(0.48, 0.50, 0.54, 0.5)
         r.side:SetText((b.grp == "mine" and L("怪物", "mobs") or L("中立", "neutral")) .. (guess and "?" or ""))
         r.left:SetText("")
     end
 end
 -- 没对上据点表的倒计时（老样子一行）
 local function drawLoose(r, tm, t)
+    setRowWide(r, false)
     local cr, cg, cb = M.FRGB(tm.by)
     r.name:SetText(tm.place)
-    paint(r, cr, cg, cb)
+    r.cnt:SetText("")
+    paint(r, cr, cg, cb, 1)
+    r.bg:SetVertexColor(cr * 0.16, cg * 0.16, cb * 0.16, 0.92)
+    r.accent:SetVertexColor(1, 0.85, 0.18, 0.95)
     r.side:SetText(M.FName(tm.by))
-    timeText(r, tm.endAt - t, t)
+    timeText(r, tm.endAt - t, t, tm, cr, cg, cb)
 end
 local function groupTitle(g, cnt, folded)
     local n = M.GNAME[g]
@@ -561,6 +790,17 @@ drawTimer = function()
     if not f or not M.timerWant then return end
     local list, t = M.TimerList()
     local y, i = 0, 0
+    M.trowBase, M.trowSummary, M.trowFull = {}, {}, {}
+    if f.bHot then
+        local hotOn = M.Get("timerHot")
+        f.bHot.bg:SetVertexColor(hotOn and 0.72 or 0.14, hotOn and 0.52 or 0.16, hotOn and 0.08 or 0.22, 0.9)
+        f.bHot.t:SetTextColor(hotOn and 1 or 0.75, hotOn and 0.95 or 0.78, hotOn and 0.45 or 0.85)
+    end
+    if f.bMap then
+        local mapOn = M.Get("avMap") and M.map == "AV"
+        f.bMap.bg:SetVertexColor(mapOn and 0.12 or 0.14, mapOn and 0.48 or 0.16, mapOn and 0.34 or 0.22, 0.9)
+        f.bMap.t:SetTextColor(mapOn and 0.45 or 0.75, mapOn and 1 or 0.78, mapOn and 0.65 or 0.85)
+    end
     local function line()
         i = i + 1
         local r = trow(i)
@@ -571,13 +811,30 @@ drawTimer = function()
     end
     local lines = {}
     local st = M.StartLine()
-    if st then lines[1] = st end
+    if st then lines[#lines + 1] = st end
+    if M.Util and M.Util.ABLine then local ab = M.Util.ABLine(); if ab then lines[#lines + 1] = ab end end
+    if M.AV and M.AV.HeaderLines then for _, ln in ipairs(M.AV.HeaderLines()) do lines[#lines + 1] = ln end end
     if M.AV and M.AV.Lines then for _, ln in ipairs(M.AV.Lines()) do lines[#lines + 1] = ln end end
+    if M.Util and M.Util.StatsLines then local sl = M.Util.StatsLines(); if sl then for _, ln in ipairs(sl) do lines[#lines + 1] = ln end end end
     for _, ln in ipairs(lines) do
         local r = line()
+        M.trowSummary[i] = (M.map == "AV") and "av" or "bg"
+        local lt, rt = ln[1] or "", ln[2] or ""
+        M.trowFull[i] = rt ~= "" and (lt .. "  " .. rt) or lt
+        setRowWide(r, rt == "" and "full" or true)
+        if type(ln[6]) == "number" then
+            r.bar:SetMinMaxValues(0, 1)
+            r.bar:SetValue(math.max(0, math.min(1, ln[6])))
+            r.bar:SetStatusBarColor(ln[3] or 0.3, ln[4] or 0.9, ln[5] or 0.4, 0.26)
+        else
+            r.bar:SetValue(0)
+        end
+        r.bg:SetVertexColor(0.08, 0.09, 0.13, 0.90)
+        r.accent:SetVertexColor(ln[3] or 1, ln[4] or 0.82, ln[5] or 0.2, 0.88)
         r.name:SetText(ln[1] or "")
         r.name:SetTextColor(ln[3] or 1, ln[4] or 0.82, ln[5] or 0)
         r.name:SetAlpha(1); r.side:SetAlpha(1)
+        r.cnt:SetText("")
         r.side:SetText("")
         r.left:SetText(ln[2] or "")
         r.left:SetTextColor(ln[3] or 0.9, ln[4] or 0.9, ln[5] or 0.9)
@@ -598,7 +855,11 @@ drawTimer = function()
             for _, b in ipairs(G.rows) do
                 local tm = M.BaseTimer(b)
                 if tm then shownT[tm] = true end
-                if not fold[G.grp] or b.st == "Acap" or b.st == "Hcap" then drawBase(line(), b, tm, t) end
+                if not fold[G.grp] or b.st == "Acap" or b.st == "Hcap" then
+                    local r = line()
+                    M.trowBase[i] = b
+                    drawBase(r, b, tm, t)
+                end
             end
         end
     end
@@ -616,5 +877,7 @@ function M.Draw()
     drawEnemy()
     drawFlag()
     drawTimer()
+    if M.UpdateTimerTip then M.UpdateTimerTip() end
+    if M.AV and M.AV.DrawMap then M.AV.DrawMap() end
     if M.pending and not combat() then M.Apply() end
 end

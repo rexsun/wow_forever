@@ -17,6 +17,8 @@ end
 
 -- Beta diagnostics share the existing encounter lifetime. No combat log,
 -- player identity, free text, absolute clock or native child is recorded.
+-- 团本逻辑修订号只在开场时写入，历史记录不随插件更新补标。
+local RAID_REVISION = 6
 local MAX_PULLS, PER_BOSS, MAX_ROWS, PEAK, MAX_TAGS = 48, 4, 256, 24, 64
 local function Numeric(v)
     if issecretvalue and issecretvalue(v) then return nil end
@@ -132,10 +134,53 @@ function Context:Trace(tag, id, value, extra)
     return recorded
 end
 
-function Context:RecordAuraRoute(item, flag)
+-- R1 filter<n> 独立于提醒结果。只累计本场出现过的状态，不从容器推断命中。
+local filterRoutes = { shared = 1, external = 2, disease = 4 }
+local function MarkFilter(c, index, bit)
+    local filters = c.run.filters
+    if not filters then filters = {}; c.run.filters = filters end
+    local mask = filters[index] or 0
+    if mask % (bit * 2) < bit then filters[index] = mask + bit end
+end
+-- R1 diag<n> 保存整场出现过的情况。匿名读条仅是尝试，不能写入已匹配位。
+function Context:RecordCastRoute(item, bit)
     local c = self.capture
     local index = c and c.indices[item]
-    if not index or c.auraRoutes[index] == flag then return end
+    if not index then return end
+    local diag = c.run.diag
+    if not diag then diag = {}; c.run.diag = diag end
+    local mask = diag[index] or 0
+    if mask % (bit * 2) < bit then diag[index] = mask + bit end
+end
+local function PublicFlag(value)
+    if issecretvalue and issecretvalue(value) then return nil end
+    if type(value) == "boolean" then return value end
+end
+-- 只复用已确认法术身份的本人光环。缺字段和受限字段均不当作 false。
+function Context:SampleAuraFilter(c, id, data)
+    local index = c.filterIndex and c.filterIndex[id]
+    if not index or c ~= self.capture then return end
+    local source = PublicFlag(data.isFromPlayerOrPlayerPet)
+    local boss = PublicFlag(data.isBossAura)
+    local tank = PublicFlag(data.isTankRoleAura)
+    local healer = PublicFlag(data.isHealerRoleAura)
+    local damage = PublicFlag(data.isDPSRoleAura)
+    MarkFilter(c, index, source == false and 8 or source and 16 or 32)
+    if boss or tank or healer or damage then
+        MarkFilter(c, index, 64)
+    elseif boss == false and tank == false and healer == false and damage == false then
+        MarkFilter(c, index, 128)
+    else
+        MarkFilter(c, index, 256)
+    end
+end
+function Context:RecordAuraRoute(item, flag, broad)
+    local c = self.capture
+    local index = c and c.indices[item]
+    if not index then return end
+    local filter = flag == 256 and filterRoutes[broad]
+    if filter then MarkFilter(c, index, filter) end
+    if c.auraRoutes[index] == flag then return end
     c.auraRoutes[index] = flag
     self:Trace("auraRoute", item.id, flag, index)
 end
@@ -243,7 +288,7 @@ local function StartCapture(pull, size)
     if not Context.active or not Context.monitoring or YUI.Sound:IsRaidMonitorEnabled() ~= true then return end
     local start = Numeric(API.Now())
     if not start then return end
-    local run = { map = Numeric(Context.room.map), boss = Numeric(pull.boss.boss),
+    local run = { raidRevision = RAID_REVISION, map = Numeric(Context.room.map), boss = Numeric(pull.boss.boss),
         difficulty = Numeric(Context.room.difficulty), size = Numeric(size), recovered = pull.recovered == true,
         core = Numeric(YUI.CoreVersion), events = {}, counts = {}, routes = {}, config = {}, rules = {},
         overflow = 0, limited = 0, repeated = 0, invalid = 0, result = "open" }
@@ -268,14 +313,28 @@ local function StartCapture(pull, size)
     local runs = Context.captureLog.pulls
     runs[#runs + 1] = run
     TrimHistory(runs, run)
+    run.outputs = { rows={}, skipped=0 }
+    run.peers = {}
     run.visibility = { version=1, rows={}, skipped=0, collapsed=0, failed=0 }
     local indices = {}
+    local personal, filterIndex
     for i,item in ipairs(pull.boss.items) do
         if i > 64 then break end
         indices[item], run.rules[i] = i, 0
+        -- 仅复用本场监控已查询的本人光环，包含多编号的同一机制。不开额外扫描。
+        if item.source == "aura" and item.ids then
+            if run.map == 2981 then
+                personal = personal or {}
+                for _, id in ipairs(item.ids) do personal[id] = true end
+            end
+            if not item.helpful and (not item.unit or item.unit == "player") then
+                filterIndex = filterIndex or {}
+                for _, id in ipairs(item.ids) do filterIndex[id] = i end
+            end
+        end
     end
     Context.capture = { run = run, start = start, ms = 0, tags = 0, indices = indices, auraRoutes = {},
-        unmatched = pull.unmatched,
+        unmatched = pull.unmatched, personal = personal, filterIndex = filterIndex,
         tokens = {}, instances = {}, actors = {}, lastAura = {},
         ignored = Context.ignored, duplicates = Context.duplicates, emitted = Context.emitted }
     Context:Trace("begin", run.boss, run.size, run.recovered and 1 or 0)
@@ -307,11 +366,16 @@ local function CaptureSettings(pull, force)
     local role = Context.snapshot and Context.snapshot.role
     if not force and c.configured and c.role == role and c.dead == pull.dead then return end
     c.configured, c.role, c.dead = true, role, pull.dead
+    c.run.rank = Context.snapshot.rank
     c.run.role = role == "T" and "T" or role == "H" and "H" or role == "D" and "D" or nil
     local sound, settings = Sound(), YHUD.RaidSettings
     local prefs = YUI.Sound.GetPreferences and YUI.Sound:GetPreferences()
     if prefs then c.run.sound = prefs.enabled == true end
     local profile = settings and settings.Read and settings:Read(false)
+    for _,token in ipairs(Context.snapshot.otherTanks or {}) do
+        local slot = tonumber(token:match("^raid(%d+)$"))
+        if slot and slot <= 40 then c.run.peers[slot] = 2 end
+    end
     for i, item in ipairs(pull.boss.items) do
         if i > 64 then break end
         local visual = settings and settings:Visual(item, false)
@@ -339,6 +403,9 @@ local function CaptureSettings(pull, force)
                 Context:Trace("testBinding",item.id,mode,row.registered)
             end
         end
+        row.view, row.roles = visual and visual.view or item.kind, visual and visual.roles or item.who
+        row.lead = visual and Numeric(visual.lead)
+        row.voiceRoles, row.voiceLead = audio and audio.roles, audio and Numeric(audio.lead)
         c.run.config[i] = row
         if (row.registered or 0) > 0 then Mark(c, i, 2048) end
         if row.issue then Mark(c, i, 4096) end
@@ -377,7 +444,7 @@ local function UpdateRank(snapshot, rank)
     if sound then sound:SetContext(snapshot, true) end
 end
 
-local function Broadcast(self, force)
+local function Broadcast(self, force, roster)
     local room, pull, old = self.room, self.pull, self.snapshot
     if not room then return end
     local role, tanks, rank = API.Roster()
@@ -391,7 +458,9 @@ local function Broadcast(self, force)
         end
         if same then
             local swap = pull and pull.swapObserver
-            if swap and swap.enabled and not swap.token and #tanks == 1 then self:RefreshTank(pull) end
+            if swap and swap.enabled and #tanks == 1 and (roster or not swap.token) then
+                self:RefreshTank(pull, true)
+            end
             return UpdateRank(old, rank)
         end
     end
@@ -443,15 +512,76 @@ function Context:Observes(item)
     return WantsSound(self, Sound(), item) or pull and pull.display[item]
 end
 
-local function TraceSubmission(ok, why, id, index)
+-- 与普通事件预算分离。记录调用及提交回执，不推断屏幕可见性或扬声器状态。
+local reasons = { timer=1,estimate=2,candidate=3,snowHint=4,novaTone=5,moveHint=6,
+    channel=7,derived=8,bossAura=9,cast=10,aura=11,success=12,start=13 }
+local function Output(c, index, kind, reason, seconds)
+    local out = c.run.outputs
+    if not out then return end
+    if not index or #out.rows >= 192 then
+        out.skipped = math.min(out.skipped+1,2147483647)
+        return
+    end
+    local span = Numeric(seconds)
+    out.rows[#out.rows+1] = {Elapsed(c), index, kind, reason or 0,
+        span and math.floor(math.max(0,span)*1000+.5) or 0}
+end
+
+-- 只记录公开界面行的变化。原生受限子项继续只报告外层就绪。
+function Context:RecordIcon(item, active, ends, now)
+    local c = self.capture
+    if not c or not c.indices[item] or item.source ~= "aura" then return end
+    if not c.icons then c.icons = {} end
+    local was = c.icons[item]
+    if not active and not was then return end
+    c.icons[item] = active or nil
+    Output(c,c.indices[item],not active and 9 or was and 8 or 7,0,active and ends and ends-now)
+end
+
+function Context:RecordAxis(input, now)
+    local c, pull = self.capture, self.pull
+    local master = pull and pull.items.timeline
+    if not c or not master or not c.indices[master] then return end
+    local axis = c.axis
+    if not axis then axis = {}; c.axis = axis end
+    c.axisPass = (c.axisPass or 0)+1
+    for _,row in ipairs(input or {}) do
+        if row.uid and row.at and row.at > now then
+            local old = axis[row.uid]
+            if not old then
+                local separate = pull.items.slam
+                local item = separate and separate.id == row.id and separate or master
+                old = {index=c.indices[item],id=Numeric(row.id) or 0}
+                axis[row.uid] = old
+            end
+            -- 反馈精度为毫秒，避免把同帧浮点误差当作校时。
+            local due = math.floor((row.at-c.start)*1000+.5)
+            if old.due ~= due or old.occurrence ~= row.occurrence then
+                Output(c,old.index,old.due and 11 or 10,old.id,row.at-now)
+                old.due,old.occurrence = due,row.occurrence
+            end
+            old.pass = c.axisPass
+        end
+    end
+    for uid,old in pairs(axis) do
+        if old.pass ~= c.axisPass then
+            Output(c,old.index,old.due <= math.floor((now-c.start)*1000+.5) and 12 or 13,old.id)
+            axis[uid] = nil
+        end
+    end
+end
+
+local function TraceSubmission(ok, why, id, index, reason, seconds)
     if issecretvalue and (issecretvalue(ok) or issecretvalue(why)) then
+        Output(Context.capture,index,5,reason,seconds)
         Context:Trace("submitUnknown", id, nil, index)
     else
+        Output(Context.capture,index,ok and 2 or why == "throttled" and 3 or 4,reason,seconds)
         Context:Trace(ok and "submitted" or why == "throttled" and "throttled" or "rejected", id, nil, index)
     end
 end
 
-function Context:Emit(item, edge, seconds, visualOnly, soundOnly)
+function Context:Emit(item, edge, seconds, visualOnly, soundOnly, evidence)
     local pull = self.pull
     if not (pull and item and item.boss == pull.boss.boss) then
         if self.capture then self:Trace("missContext") end
@@ -473,6 +603,7 @@ function Context:Emit(item, edge, seconds, visualOnly, soundOnly)
         -- Keep a provisional cue out of the rule's matched bit, including
         -- when the bounded event history can no longer retain the example.
         if candidate then
+            if show and not play then self:RecordCastRoute(item, 1) end
             self:Trace("candidate", item.id, seconds, index)
         else
             self:Trace("trigger", item.id, (play and 1 or 0) + (show and 2 or 0)
@@ -483,19 +614,24 @@ function Context:Emit(item, edge, seconds, visualOnly, soundOnly)
         if self.capture then self:Trace("missDisabled", item.id, nil, index) end
         return
     end
+    local reason = evidence or reasons[edge] or reasons[item.source]
     local submitted
     if play then
         local ok, why = sound:Notify(item, novaTone and "novaTone" or item.source or edge)
         if soundOnly then submitted = API.Public(ok) == true end
-        if self.capture then pcall(TraceSubmission, ok, why, item.id, index) end
+        if self.capture then pcall(TraceSubmission, ok, why, item.id, index, reason, seconds) end
     end
     if show then
-        local opts = edge == "estimate" and { text = "≈ " .. item.name } or nil
+        local opts = edge == "estimate" and { text = item.name } or nil
         if candidate then opts = edge == "snowHint" and { snowHint = true } or { provisional = true } end
         if moveHint then opts = { moveHint = true } end
         local kind = moveHint and "alert" or candidate and item.key == "cocoon" and "cast" or item.kind
-        view:Show(item, kind, seconds or item.duration or 3, opts)
-        if self.capture then self:Trace("viewCall", item.id, seconds or item.duration or 3, index) end
+        if item.source ~= "otherTank" then seconds = seconds or item.duration or 3 end
+        view:Show(item, kind, seconds, opts)
+        if self.capture then
+            Output(self.capture,index,1,reason,seconds)
+            self:Trace("viewCall", item.id, seconds or 0, index)
+        end
     end
     self.emitted = self.emitted + 1
     if soundOnly then return submitted or false end
@@ -507,6 +643,7 @@ function Context:Hide(item)
         local visual = YHUD.RaidSettings and YHUD.RaidSettings:Visual(item, false)
         local kind = visual and visual.view or item.kind
         view:Hide(kind, item.uid)
+        if self.capture then Output(self.capture,self.capture.indices[item],6) end
         if item.key == "cocoon" and kind ~= "cast" then view:Hide("cast", item.uid) end
     end
 end
@@ -816,7 +953,7 @@ local function Recheck(owner, key)
     -- 结算后的限制切换和首领框消失只核对阵容。未知首领没有声画上下文。
     local refresh = key ~= "raid.roster"
     local snapshot = Context.snapshot
-    Broadcast(Context, refresh and Context.pull ~= nil)
+    Broadcast(Context, refresh and Context.pull ~= nil, key == "raid.roster")
     local view = YHUD.RaidView
     if refresh and not Context.pull and snapshot == Context.snapshot and view and view.RetryPrewarm then
         view:RetryPrewarm()
@@ -851,6 +988,7 @@ local function InstanceEvent(room, event)
         if pull then
             pull.dead = event == "PLAYER_DEAD" or API.Dead()
             if Context.capture then Context:Trace("dead", nil, pull.dead and 1 or 0) end
+            if pull.dead and pull.boss.map == 2981 and Context.ClearHyjalCasts then Context:ClearHyjalCasts(pull) end
             if pull.dead and YHUD.RaidView then YHUD.RaidView:Reset() end
         end
         Broadcast(Context, true)
@@ -1082,11 +1220,12 @@ do
         [3344]={1258572}, [3348]={1315237,1270810}, [3339]={1313330,1291383}, [3349]={1269603},
     }
     local casts = {
+        [3345]={1263086,1263726},
         [3338]={1306438,1271848}, [3346]={1269546,1270498,1289434}, [3341]={1271414,1294914},
         [3342]={1289916,1286043}, [3347]={1289129,1280472,1280634}, [3348]={1270643,1270648},
         [3339]={1291107,1291088,1291080,1291019,1291383},
     }
-    local competition = { [3346]=1269546, [3342]=1289916, [3347]=1289129, [3339]=1291107 }
+    local competition = { [3345]=1263086, [3346]=1269546, [3342]=1289916, [3347]=1289129, [3339]=1291107 }
     local targets = { [3338]=1271848, [3342]=1289916 }
     local events = { UNIT_SPELLCAST_START=11, UNIT_SPELLCAST_CHANNEL_START=12,
         UNIT_SPELLCAST_SUCCEEDED=13, UNIT_SPELLCAST_FAILED=14, UNIT_SPELLCAST_INTERRUPTED=15,
@@ -1128,9 +1267,7 @@ do
         return n and math.abs(n) <= 7200 and math.floor(n*1000+.5) or UNKNOWN
     end
     -- 只保留最近的关联键。序号单调递增，淘汰后不会将旧序号分给新施法。
-    local function ordinal(keys, v)
-        v = public(v)
-        if (type(v) ~= "string" or #v == 0 or #v > 128) and not integer(v) then return -2 end
+    local function assignOrdinal(keys, v)
         local byKey = keys.byKey
         if byKey[v] then return byKey[v] end
         local slot = keys.n%128+1
@@ -1138,6 +1275,21 @@ do
         keys.n = keys.n + 1
         keys[slot],byKey[v] = v,keys.n
         return keys.n
+    end
+    local function ordinal(keys, v)
+        v = public(v)
+        if (type(v) ~= "string" or #v == 0 or #v > 128) and not integer(v) then return -2 end
+        return assignOrdinal(keys, v)
+    end
+    -- 事件、回读和专项记录共享本场序号。标识可以是字符串，不能转数字或原样落盘。
+    function Context:CaptureBar(c, raw, missing)
+        if secret and secret(raw) then return -1 end
+        if raw == nil then return missing end
+        if type(raw) == "number" then
+            if raw ~= raw or math.abs(raw) == math.huge then return -3 end
+        elseif type(raw) ~= "string" or #raw == 0 or #raw > 128 then return -3 end
+        if not c.bars then c.bars = {n=0,byKey={}} end
+        return assignOrdinal(c.bars, raw)
     end
     local function actor(s, guid)
         guid = public(guid)
@@ -1228,7 +1380,7 @@ do
         if not slot and plates[unit] then slot = 10 + tonumber(unit:sub(10)) end
         local tracked = casts[boss]
         if not tracked or not edge or not slot then return end
-        local raw,read,original,current = field(id),field(readID),field(bar),field(readBar)
+        local raw,read = field(id),field(readID)
         local topic = tracked[raw] and raw or tracked[read] and read
         if public(retry) then edge=18
         elseif state(interrupted)==1 then edge=15 end
@@ -1239,6 +1391,7 @@ do
             edge = edge + ((raw > 0 or read > 0) and 20 or 10)
         end
         local s,ms = session(c),Elapsed(c)
+        local original,current = Context:CaptureBar(c,bar,-2),Context:CaptureBar(c,readBar,-2)
         local who,castKey = actor(s,guid),ordinal(s.tokens,token)
         if interruptible[boss] and (who > 0 or edge%10 == 5) then
             interrupt(c,s,ms,interruptible[boss],topic,edge,slot,who,castKey,original,raw)
@@ -1276,7 +1429,7 @@ do
     local function aura(c,boss,unit,id,verdict,data)
         unit,id = public(unit),integer(id)
         local peer = boss == 3348 and id == 1271000 and peers[unit]
-        if not peer and (unit ~= "player" or not auras[boss] or not auras[boss][id]) then return end
+        if not peer and (unit ~= "player" or not ((c.personal and c.personal[id]) or (auras[boss] and auras[boss][id]))) then return end
         local s, status = session(c),state(verdict)
         local key = peer or id
         local old = s.auras[key]
@@ -1298,11 +1451,11 @@ do
         else code = 44 end
         if peer then
             if code == 40 or code == 46 then trapped(c,s,Elapsed(c))
-            elseif code == 47 or code == 48 then save(c,Elapsed(c),id,code,nil) end
+            elseif code == 47 or code == 48 then save(c,Elapsed(c),id,code,1,nil,nil,nil,nil,2) end
         else
             local ms = Elapsed(c)
             save(c,ms,id,code,nil,stacks,old and old.stacks,
-                expiry and expiry > 0 and millis(expiry-c.start-ms/1000) or UNKNOWN,old and old.status)
+                expiry and expiry > 0 and millis(expiry-c.start-ms/1000) or UNKNOWN,old and old.status,id == 1271000 and 1 or nil)
         end
         if not old then old = {}; s.auras[key] = old end
         old.status, old.stacks, old.expiry, old.instance = status,stacks,expiry,instance
@@ -1356,6 +1509,7 @@ do
         [3484]={1303673,1305127,1305867,1322304,1304518},
         [3487]={1295651,1295752,1298674,1296873,1296945,1297898,1297966,1297971},
         [3485]={1292397,1292407,1292375,1292376,1293180,1292465},
+        [3490]={1305343,1292387,1310753,1293002,1292396,1292753,1292467,1292989,1305053,1308915},
         [1084]={1297517,1298428,267197,18392,22686,18431,18435,1298427,1298437,18500},
     }
     index(topics)

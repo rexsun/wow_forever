@@ -475,6 +475,8 @@ function Items:Collect(now)
     else
         rows, pending, incomplete, positionQuest, positionInside = API.ReadLog(self.questRows)
     end
+    -- An unreadable or partial result must still retry on the next combat exit.
+    self.questItemsKnownEmpty = rows ~= nil and #rows == 0 and not incomplete and not pending
     self:SyncPositionWatch(not self.editing and positionQuest or nil, positionInside)
     if not rows then return nil end
     if not self.testData then
@@ -784,9 +786,9 @@ local function RunPending()
     Items:Refresh()
 end
 
-function Items:Request(campOnly)
+function Items:Request(reuseQuestCache)
     if not self.active then return end
-    if not campOnly then self.questDirty = true end
+    if not reuseQuestCache then self.questDirty = true end
     if Camp then self:ScheduleDeadline(GetTime(), self.deadlineCache) end
     self.pending = true
     if not self.refreshTimer and not InCombat() and not self.hovered and not self.menuTargets then
@@ -830,7 +832,7 @@ function Items:Stop()
     self:ClearTestItems()
     self.active, self.pending, self.editing = false, false, false
     self.visibleCache, self.idsCache, self.deadlineCache, self.questDirty = nil, nil, nil, true
-    self.questRows, self.pendingItemData = nil, nil
+    self.questRows, self.pendingItemData, self.questItemsKnownEmpty = nil, nil, nil
     self.positionQuest, self.positionInside = nil, nil
     self.appliedCampSignature = nil
     self.deadlineAt = nil
@@ -866,8 +868,13 @@ local function OnEvent(_, event, itemID, success)
         end
         return
     end
-    if event == "PLAYER_REGEN_ENABLED" and Items.pendingStop then Items:Stop(); return end
-    if Config().showQuestItems == false and event ~= "PLAYER_REGEN_ENABLED" and event ~= "PLAYER_ENTERING_WORLD" then return end
+    if event == "PLAYER_REGEN_ENABLED" then
+        if Items.pendingStop then Items:Stop(); return end
+        -- Resume the shared bar without clearing quest/bag changes queued in combat.
+        Items:Request(Items.questItemsKnownEmpty)
+        return
+    end
+    if Config().showQuestItems == false and event ~= "PLAYER_ENTERING_WORLD" then return end
     if event == "PLAYER_STARTED_MOVING" then StartPositionSampling(); return end
     if event == "PLAYER_STOPPED_MOVING" then CancelTimer("positionTicker"); SamplePosition(); return end
     if event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_DATA_LOAD_RESULT" then

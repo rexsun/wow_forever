@@ -74,10 +74,9 @@ local function ReadGUID(bag, slot)
     return String((Read(C_Item.GetItemGUID, location)))
 end
 
-local function CanWear(id, info)
-    local required = info and Number(info.minLevel)
+local function CanWear(id, required, playerLevel)
     if required == nil then return false end
-    if required > 0 and (Number((Read(UnitLevel, "player"))) or 0) < required then return false end
+    if required > 0 and (playerLevel or Number((Read(UnitLevel, "player"))) or 0) < required then return false end
     return Boolean((Read(C_PlayerInfo and C_PlayerInfo.CanUseItem, id))) == true
 end
 
@@ -129,12 +128,24 @@ local function TrackItemData(id, incomplete, uncached)
     end
 end
 
-function Equipment.OnItemDataLoadResult(itemID, success)
+function Equipment.OnItemDataLoadResult(itemID, success, snapshot)
     local id, loaded = Positive(itemID), Boolean(success)
     local request = id and requested[id]
-    if not request or loaded == nil then return false end
-    request.waiting = false
-    return loaded
+    if request and loaded ~= nil then
+        request.waiting = false
+        return loaded
+    end
+    -- A successful external load can replace metadata without changing the link.
+    if loaded and id and snapshot and Client.id == "forever" then
+        for i = 1, 2 do
+            local worn = snapshot.trinkets[i]
+            if worn and worn.id == id then return true end
+        end
+        for _, entry in ipairs(snapshot.candidates) do
+            if entry.id == id then return true end
+        end
+    end
+    return false
 end
 
 local function ExpirePending()
@@ -149,8 +160,32 @@ local function BeginSwap(request)
     pending = request
 end
 
-local function CollectCandidates(result)
+local function ConfirmCandidate(entry, raw, playerLevel)
+    if not (entry.guid and entry.guid ~= "" and entry.link and entry.link ~= "" and entry.name and entry.level
+        and entry.minLevel and entry.icon and entry.quality) then return false end
+    if not raw or Positive(raw.itemID) ~= entry.id or String(raw.hyperlink) ~= entry.link
+        or Number(raw.iconFileID) ~= entry.icon or Number(raw.quality) ~= entry.quality
+        or ReadGUID(entry.bag, entry.slot) ~= entry.guid then return false end
+    local locked = Boolean(raw.isLocked)
+    if locked == nil or locked ~= entry.locked then return false end
+    if locked then return entry.usable == false, playerLevel end
+    if entry.minLevel > 0 and not playerLevel then
+        playerLevel = Positive((Read(UnitLevel, "player")))
+        if not playerLevel then return false end
+    end
+    if entry.minLevel > 0 and playerLevel < entry.minLevel then return entry.usable == false, playerLevel end
+    local allowed = Boolean((Read(C_PlayerInfo and C_PlayerInfo.CanUseItem, entry.id)))
+    return allowed ~= nil and allowed == entry.usable, playerLevel
+end
+
+function Equipment.CollectCandidates(result, previous)
     local indexed, seen = {}, {}
+    local reused, playerLevel = 0
+    -- The shared bag pass may not know the total. Still enumerate BOTH native
+    -- indexes. Reuse only matching entries in the locations they actually return.
+    if previous then
+        for _, entry in ipairs(previous) do seen[entry.bag .. ":" .. entry.slot] = entry end
+    end
     local dataPending = false
     for destination = FIRST_TRINKET, LAST_TRINKET do
         local _, readable = Read(GetInventoryItemsForSlot, destination, indexed)
@@ -164,23 +199,32 @@ local function CollectCandidates(result)
             local slot = location and Positive(location.slot)
             if slot and IsCarriedBag(bag) and Boolean(location.isBags) == true and Boolean(location.isBank) == false then
                 local key = bag .. ":" .. slot
-                if not seen[key] then
+                local old = seen[key]
+                if old ~= true then
                     seen[key] = true
                     local raw, bagReadable = BagInfo(bag, slot)
                     local id = raw and Positive(raw.itemID)
-                    if not bagReadable or raw and not id then
+                    local matches
+                    if old and id then matches, playerLevel = ConfirmCandidate(old, raw, playerLevel) end
+                    if matches then
+                        result[#result + 1] = old
+                        reused = reused + 1
+                    elseif not bagReadable or raw and not id then
                         dataPending = true
                     elseif id then
                         local entry, info, uncached = ReadIdentity(id, String(raw.hyperlink), Number(raw.quality))
                         local equipLoc = info and String(info.equipLoc)
-                        local incomplete = not equipLoc or not Number(info.minLevel)
+                        local required = info and Number(info.minLevel)
+                        local incomplete = not equipLoc or not required
                         TrackItemData(id, incomplete, uncached)
                         if equipLoc == nil or equipLoc == "INVTYPE_TRINKET" then
                             entry.bag, entry.slot = bag, slot
                             entry.icon = Number(raw.iconFileID)
                             entry.level = Positive((Read(Item.GetLevel, entry.link or id)))
                             entry.guid = ReadGUID(bag, slot)
-                            entry.usable = Boolean(raw.isLocked) == false and entry.guid ~= nil and CanWear(id, info)
+                            if not incomplete then entry.minLevel = required end
+                            entry.locked = Boolean(raw.isLocked)
+                            entry.usable = entry.locked == false and entry.guid ~= nil and CanWear(id, required)
                             result[#result + 1] = entry
                             if incomplete then dataPending = true end
                         end
@@ -190,18 +234,42 @@ local function CollectCandidates(result)
         end
         for location in pairs(indexed) do indexed[location] = nil end
     end
+    if previous and not dataPending and reused == #previous and reused == #result then
+        return false, reused, true
+    end
     table.sort(result, function(a, b)
         if a.bag ~= b.bag then return a.bag < b.bag end
         return a.slot < b.slot
     end)
-    return dataPending
+    return dataPending, reused
+end
+
+-- The shared inventory pass accounted for every carried trinket slot. Only
+-- retain the native list if each distinct location still holds the same
+-- instance and its live eligibility agrees. Never infer new candidates here.
+function Equipment.ConfirmCandidates(candidates)
+    local playerLevel
+    for _, entry in ipairs(candidates) do
+        local matches
+        matches, playerLevel = ConfirmCandidate(entry, BagInfo(entry.bag, entry.slot), playerLevel)
+        if not matches then return false end
+    end
+    return true
 end
 
 -- Called on inventory invalidation or when opening the menu. No cooldown or frame polling.
 -- Readable slots/lists can be empty. Unreadable ones can be merged with the
 -- last snapshot by the caller. The second return tracks incomplete item data.
-function Equipment.Collect()
-    local result = { trinkets = {}, trinketReadable = {}, candidates = {}, sets = {}, setsReadable = false }
+function Equipment.Collect(previous, noBagTrinkets, trinketSlots, bagPending)
+    -- Only ordinary Forever bag changes can reuse a complete equipped identity.
+    -- Swaps, uncertain spell data and equipment events require full confirmation.
+    local miss
+    if Client.id ~= "forever" or not previous then
+        previous, miss = nil, "trinketMissForced"
+    elseif pending or next(requested) then
+        previous, miss = nil, "trinketMissPending"
+    end
+    local result = { trinkets = {}, trinketReadable = {}, sets = {}, setsReadable = false }
     for _, request in pairs(requested) do
         request.seen, request.incomplete = nil, nil
     end
@@ -213,33 +281,69 @@ function Equipment.Collect()
         if not readable then
             dataPending = true
         elseif id then
-            local entry, info, uncached = InventoryIdentity(slot, id)
-            entry.slot = slot
-            entry.icon = Number((Read(Item.GetInventoryItemTexture, "player", slot)))
-            entry.level = Positive((Read(Item.GetLevel, entry.link or id)))
-            entry.guid = ReadGUID(nil, slot)
-            -- Primary binding follows the item's on-use identity across cooldowns.
-            local ok, name, spellID = pcall(Item.GetSpell, entry.link or id)
-            local spellReadable = ok and not Security.IsSecretValue(name) and not Security.IsSecretValue(spellID)
-            if spellReadable then entry.useSpellID = Positive(spellID) end
-            local spellPending = not spellReadable
-            if spellReadable and not entry.useSpellID then
-                local cached = Boolean((Read(Item.IsDataCachedByID, id)))
-                spellPending = cached ~= true
-                uncached = uncached or cached == false
-            end
-            entry.useSpellPending = spellPending or nil
-            entry.usable = entry.useSpellID ~= nil
-            result.trinkets[index] = entry
-            local incomplete = not info or spellPending
-            TrackItemData(id, incomplete, uncached)
-            if incomplete then dataPending = true end
-            if pending and pending.kind == "trinket" and pending.slot == slot and entry.guid == pending.guid then
-                pending = nil
+            local old = previous and previous.trinketReadable[index] and previous.trinkets[index]
+            local guid = ReadGUID(nil, slot)
+            if old and old.identityComplete and old.id == id and guid and old.guid == guid and old.link and old.link ~= ""
+                and String((Read(Item.GetInventoryItemLink, "player", slot))) == old.link then
+                result.trinkets[index] = old
+            else
+                local entry, info, uncached = InventoryIdentity(slot, id)
+                entry.slot = slot
+                entry.icon = Number((Read(Item.GetInventoryItemTexture, "player", slot)))
+                entry.level = Positive((Read(Item.GetLevel, entry.link or id)))
+                entry.guid = guid
+                -- Primary binding follows the item's on-use identity across cooldowns.
+                local ok, name, spellID = pcall(Item.GetSpell, entry.link or id)
+                local spellReadable = ok and not Security.IsSecretValue(name) and not Security.IsSecretValue(spellID)
+                if spellReadable then entry.useSpellID = Positive(spellID) end
+                local spellPending = not spellReadable
+                if spellReadable and not entry.useSpellID then
+                    local cached = Boolean((Read(Item.IsDataCachedByID, id)))
+                    spellPending = cached ~= true
+                    uncached = uncached or cached == false
+                end
+                entry.useSpellPending = spellPending or nil
+                entry.usable = entry.useSpellID ~= nil
+                result.trinkets[index] = entry
+                local incomplete = not info or spellPending
+                entry.identityComplete = not incomplete and entry.name and entry.level and entry.icon and entry.quality ~= nil
+                TrackItemData(id, incomplete, uncached)
+                if incomplete then dataPending = true end
+                if pending and pending.kind == "trinket" and pending.slot == slot and entry.guid == pending.guid then
+                    pending = nil
+                end
             end
         end
     end
-    local candidatesPending = CollectCandidates(result.candidates)
+    local candidatesPending = false
+    local nativeReuse
+    if previous then
+        if dataPending or previous.candidatesPending then
+            miss = "trinketMissPending"
+        elseif previous.trinkets[1] ~= result.trinkets[1] or previous.trinkets[2] ~= result.trinkets[2] then
+            miss = "trinketMissEquipped"
+        elseif bagPending then
+            miss = "trinketMissBagPending"
+        elseif noBagTrinkets == true and #previous.candidates == 0 then
+            result.candidates = previous.candidates
+            result.emptyCandidatesConfirmed = true
+        elseif not trinketSlots or trinketSlots <= 0 or trinketSlots ~= #previous.candidates then
+            miss = (noBagTrinkets or trinketSlots) and "trinketMissCount" or "trinketMissUnknown"
+            if #previous.candidates > 0 and not noBagTrinkets then nativeReuse = previous.candidates end
+        elseif Equipment.ConfirmCandidates(previous.candidates) then
+            result.candidates = previous.candidates
+            result.candidatesConfirmed = true
+        else
+            miss = "trinketMissIdentity"
+        end
+    end
+    if not result.candidates then
+        result.candidateMiss = miss
+        result.candidates = {}
+        candidatesPending, result.entryReuses, result.nativeConfirmed = Equipment.CollectCandidates(result.candidates, nativeReuse)
+        if result.nativeConfirmed then result.candidates = nativeReuse end
+        result.candidatesPending = candidatesPending
+    end
     dataPending = dataPending or candidatesPending
     for id, request in pairs(requested) do
         if request.seen and not request.incomplete or not dataPending then requested[id] = nil end
@@ -399,7 +503,7 @@ function Equipment.EquipTrinket(slot, entry)
         if not raw or Positive(raw.itemID) ~= id or ReadGUID(bag, source) ~= guid then return false, "stale" end
         if Boolean(raw.isLocked) ~= false then return false, "locked" end
         local info = Read(Item.GetInfo, String(raw.hyperlink) or id)
-        if not ReadableTable(info) or String(info.equipLoc) ~= "INVTYPE_TRINKET" or not CanWear(id, info) then
+        if not ReadableTable(info) or String(info.equipLoc) ~= "INVTYPE_TRINKET" or not CanWear(id, Number(info.minLevel)) then
             return false, "unusable"
         end
         picked = pcall(pickup, bag, source)

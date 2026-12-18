@@ -26,9 +26,13 @@ local records = setmetatable({}, { __mode = "k" })
 local enabled, hooksInstalled = false, false
 local lineCount, cacheMissCount, failureCount = 0, 0, 0
 
+local function IndexField(object, key)
+    return object[key]
+end
+
 local function ReadField(object, key)
     if Security.IsSecretValue(object) or type(object) ~= "table" then return nil end
-    local ok, value = pcall(function() return object[key] end)
+    local ok, value = pcall(IndexField, object, key)
     if not ok or Security.IsSecretValue(value) then return nil end
     return value
 end
@@ -89,9 +93,9 @@ local function OnItemStart(tooltip, data)
 end
 
 local function OnItemName(tooltip, lineData)
-    if not enabled or not CanUse(tooltip) then return end
+    if not enabled or Security.IsSecretValue(tooltip) then return end
     local record = records[tooltip]
-    if not record or record.inserted or Security.IsSecretValue(lineData) then return end
+    if not record or record.inserted or Security.IsSecretValue(lineData) or not CanUse(tooltip) then return end
     local data = GetProcessingData(tooltip)
     local itemType = _G.Enum and _G.Enum.TooltipDataType and _G.Enum.TooltipDataType.Item
     if not data or data ~= record.data or ReadField(data, "type") ~= itemType then return end

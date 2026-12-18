@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever dispel panel: a small group frame where a member's cell lights up only when they have a debuff you can remove (colored by Magic / Curse / Poison / Disease); click to dispel (left / right = two dispels), works in combat. Class-only (Priest / Paladin / Shaman / Druid / Mage), loaded at login by the Group beacon only when switched on
 ## Notes-zhCN: GearInsight 无限版驱散面板：小队伍框，有人中了你能驱的减益那一格才亮（颜色分魔法 / 诅咒 / 毒 / 疾病），点格子直接驱散（左右键各一种），战斗中可用；只给牧师 / 骑士 / 萨满 / 德鲁伊 / 法师，开关开着时组队信标登录才加载
 ## Author: GearInsight
-## Version: 1.14.18
+## Version: 1.14.20
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\Spell_Holy_DispelMagic

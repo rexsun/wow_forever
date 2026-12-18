@@ -404,14 +404,19 @@ local function GetSpellNameCacheMemoryKB()
     return nil
 end
 
+local function SpellNameCacheDebugEnabled()
+    return YUI and YUI.IsDev and type(YUI.Debug) == "function"
+end
+
 local function DebugSpellNameCache(message)
-    if not (YUI and YUI.IsDev and type(YUI.Debug) == "function") then
+    if not SpellNameCacheDebugEnabled() then
         return
     end
     pcall(YUI.Debug, YUI, message)
 end
 
 local function FormatSpellNameCacheDebugSuffix(cache)
+    if not SpellNameCacheDebugEnabled() then return "" end
     local ownerCount = CountSpellNameCacheOwners()
     local names = cache and cache.nameCount or 0
     local records = cache and cache.recordCount or 0
@@ -811,6 +816,9 @@ local function CancelSpellNameCacheReleaseTimer()
     nameCacheRuntime.releaseAt = nil
 end
 
+-- The automatic owner cleanup discards the result. Avoid refreshing every
+-- addon's memory counters just to format a disabled diagnostic message.
+local automaticNameCacheRelease = {}
 local function ScheduleSpellNameCacheRelease(delay, reason)
     if CountSpellNameCacheOwners() > 0 then
         CancelSpellNameCacheReleaseTimer()
@@ -823,7 +831,7 @@ local function ScheduleSpellNameCacheRelease(delay, reason)
 
     nameCacheRuntime.releaseReason = reason or "release"
     if delay <= 0 or not (C_Timer and C_Timer.NewTimer) then
-        Spell.ReleaseNameCache(nameCacheRuntime.releaseReason)
+        Spell.ReleaseNameCache(nameCacheRuntime.releaseReason, automaticNameCacheRelease)
         return true, "immediate"
     end
 
@@ -837,7 +845,7 @@ local function ScheduleSpellNameCacheRelease(delay, reason)
             nameCacheRuntime.releaseAt = nil
             return
         end
-        Spell.ReleaseNameCache(nameCacheRuntime.releaseReason or reason or "release-timer")
+        Spell.ReleaseNameCache(nameCacheRuntime.releaseReason or reason or "release-timer", automaticNameCacheRelease)
     end)
     return true, "scheduled"
 end
@@ -909,6 +917,7 @@ function Spell.ReleaseNameCache(reason, opts)
     nameCacheRuntime.releaseAt = nil
     nameCacheRuntime.priority = SPELL_NAME_CACHE_PRIORITY_BACKGROUND
 
+    if opts == automaticNameCacheRelease and not SpellNameCacheDebugEnabled() then return end
     local memoryKB = GetSpellNameCacheMemoryKB()
     local message = string.format(
         "SpellNameCache | released reason=%s names=%s records=%s lastID=%s ownerCount=%d",

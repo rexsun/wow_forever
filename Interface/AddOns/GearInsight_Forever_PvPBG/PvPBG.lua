@@ -74,9 +74,27 @@ function M.Map()
     if not per then per = tonumber(maxP) and maxP > 0 and math.min(40, maxP) or 15 end
     return k or "?", per
 end
--- 据点默认时长（消息里写了「1 分钟」就按消息）：奥山塔楼 / 墓地 5 分钟（经典 1.12 数值，2.3.0 才改成 4 分钟；未在《无限》实测）、阿拉希 1 分钟（消息原文写着）
+-- 据点默认时长（消息里写了「1 分钟」就按消息）：奥山默认 5 分钟（经典 1.12 = 300s，部分版本 240s），首次实测完一整轮 start→done 后自动校准并记住
 --   地图据点图标给得出剩余秒数（C_AreaPoiInfo.GetAreaPOISecondsLeft）时以图标为准
 M.CAP_SECS = { AV = 300, AB = 60 }
+function M.CapSecs(map)
+    local k = map or M.map or "?"
+    local o = M.Opt()
+    local cal = o.capSecs and tonumber(o.capSecs[k])
+    if cal and cal >= 30 and cal <= 600 then return cal end
+    return M.CAP_SECS[k] or 60
+end
+function M.LearnCapSecs(map, dt)
+    if map ~= "AV" or type(dt) ~= "number" then return end
+    local cal = (dt >= 225 and dt <= 255) and 240 or ((dt >= 285 and dt <= 315) and 300 or nil)
+    if not cal then return end
+    local o = M.Opt()
+    o.capSecs = o.capSecs or {}
+    if o.capSecs.AV ~= cal then
+        o.capSecs.AV = cal
+        M.Print(string.format(L("已自动校准奥山烧塔/占点时长为 %d 分钟（%d 秒）", "Auto-calibrated AV capture timer to %d min (%d s)"), cal / 60, cal))
+    end
+end
 
 -- ---------- 名字 ----------
 local function base(n)
@@ -99,30 +117,47 @@ function M.Macro(name)
     if #t == 2 then return "/targetexact " .. name end
     return table.concat(t, "\n")
 end
+-- 右键设为焦点宏（兼容「名 姓」与去服务器名）
+function M.FocusMacro(name)
+    if type(name) ~= "string" or name == "" then return "" end
+    local b = base(name) or name
+    return "/focus " .. b
+end
 
 -- ---------- 敌方名单（计分板）----------
-M.E = {}          -- [名字] = { name, cls, hp, mx, raw, rawMax, pct, at, dead, deadAt, tgt }
+M.E = {}          -- [名字] = { name, cls, hp, mx, raw, rawMax, pct, at, dead, deadAt, tgt, heal, dmg, healer }
 M.list = {}       -- 排好序的名字
 local CLASS_OK = {}
 for k in pairs(M.CLASS_RGB) do CLASS_OK[k] = true end
--- 计分板一行 → 名字、阵营（0 部落 / 1 联盟）、职业 token；新旧接口返回值位置不同：职业 token 在第 7~13 个返回值里找（是职业 token 的那个）
+local HEAL_CLS = { PRIEST = true, PALADIN = true, SHAMAN = true, DRUID = true, MONK = true, EVOKER = true }
+-- 计分板一行 → 名字、阵营（0 部落 / 1 联盟）、职业 token、伤害、治疗；新旧接口返回值位置不同（12.0 战场内伤害/治疗是保密值，绝不比较）
 function M.ScoreRow(i)
     local P = C_PvP and C_PvP.GetScoreInfo
     if P then
         local ok, t = pcall(P, i)
-        if ok and type(t) == "table" and type(t.name) == "string" then return t.name, t.faction, t.classToken end
+        if ok and type(t) == "table" and type(t.name) == "string" then
+            local dmg = (type(t.damageDone) == "number" and not secret(t.damageDone)) and t.damageDone or 0
+            local heal = (type(t.healingDone) == "number" and not secret(t.healingDone)) and t.healingDone or 0
+            return t.name, t.faction, t.classToken, dmg, heal
+        end
     end
     local f = G("GetBattlefieldScore")
     if not f then return nil end
     local r = { pcall(f, i) }
     if not r[1] then return nil end
     local name, fac = r[2], r[7]
-    local cls
+    local cls, ci
     for j = 8, 14 do
         local v = r[j]
-        if type(v) == "string" and not secret(v) and CLASS_OK[v] then cls = v; break end
+        if type(v) == "string" and not secret(v) and CLASS_OK[v] then cls, ci = v, j; break end
     end
-    return name, fac, cls
+    local dmg, heal = 0, 0
+    if ci then
+        local d, h = r[ci + 1], r[ci + 2]
+        if type(d) == "number" and not secret(d) then dmg = d end
+        if type(h) == "number" and not secret(h) then heal = h end
+    end
+    return name, fac, cls, dmg, heal
 end
 -- 读整张计分板 → 敌方名单有变化返回 true
 function M.ReadScores()
@@ -133,7 +168,7 @@ function M.ReadScores()
     local mine = M.MyFaction() == "Alliance" and 1 or 0
     local seen, changed, nEnemy = {}, false, 0
     for i = 1, n do
-        local name, fac, cls = M.ScoreRow(i)
+        local name, fac, cls, dmg, heal = M.ScoreRow(i)
         if type(name) == "string" and not secret(name) and name ~= "" and fac ~= nil and not secret(fac) and tonumber(fac) ~= mine then
             seen[name] = true
             nEnemy = nEnemy + 1
@@ -144,6 +179,10 @@ function M.ReadScores()
                 changed = true
             end
             if cls and e.cls ~= cls then e.cls = cls; changed = true end
+            e.dmg = (type(dmg) == "number" and not secret(dmg)) and dmg or 0
+            e.heal = (type(heal) == "number" and not secret(heal)) and heal or 0
+            local isH = (HEAL_CLS[e.cls or ""] and e.heal >= 1500 and e.heal >= e.dmg * 0.5) and true or nil
+            if e.healer ~= isH then e.healer = isH; changed = true end
         end
     end
     -- 计分板被玩家切到「只看我方」时一个敌人都读不到：这时不删名单（只在读到过敌人的那一轮里删走了的）
@@ -155,12 +194,14 @@ function M.ReadScores()
     if changed then M.Index() end
     return changed
 end
--- 排序：职业 → 名字；建「名字 → 行」「名 → 全名（唯一时）」索引
+-- 排序：治疗置顶 → 职业 → 名字；建「名字 → 行」「名 → 全名（唯一时）」索引
 function M.Index()
     local t = {}
     for name in pairs(M.E) do t[#t + 1] = name end
     table.sort(t, function(a, b)
-        local ca, cb = M.E[a].cls or "~", M.E[b].cls or "~"
+        local ea, eb = M.E[a], M.E[b]
+        if (ea.healer and true or false) ~= (eb.healer and true or false) then return ea.healer and true or false end
+        local ca, cb = ea.cls or "~", eb.cls or "~"
         if ca ~= cb then return ca < cb end
         return a < b
     end)
@@ -173,6 +214,22 @@ function M.Index()
         if byFirst[fk] == nil then byFirst[fk] = name else byFirst[fk] = false end
     end
     M.byKey, M.byFirst = byKey, byFirst
+end
+-- 展示名单：开启「仅看附近/活跃」时，只返回 20 秒内看到过 / 有人选着 / 持旗的敌人（最多 15 人，奥山极度清爽）
+function M.DisplayList()
+    if M.preview or not M.Get("enemyNear") then return M.list end
+    local t = now()
+    local mine = M.MyFaction()
+    local carrier = (M.flags[mine] and M.flags[mine].st == "carried") and M.flags[mine].who or nil
+    local out = {}
+    for _, name in ipairs(M.list) do
+        local e = M.E[name]
+        if e and (name == carrier or (e.tgt or 0) > 0 or (e.at and (t - e.at) <= 20)) then
+            out[#out + 1] = name
+            if #out >= 15 then break end
+        end
+    end
+    return out
 end
 -- 单位 → 名单里的名字（不是敌方名单里的人 = nil）
 function M.Who(u)
@@ -258,11 +315,14 @@ function M.FlagEvent(r)
         f.st, f.who = st, who
     end
     if r.kind == "reset" then
+        M.flagRespawnAt = nil
         if r.side then set(r.side, "base") else for _, s in ipairs({ "Alliance", "Horde", "Neutral" }) do if M.flags[s] then set(s, "base") end end end
-    elseif r.kind == "pickup" then set(r.side or "Neutral", "carried", r.who)
+    elseif r.kind == "pickup" then M.flagRespawnAt = nil; set(r.side or "Neutral", "carried", r.who)
     elseif r.kind == "drop" then set(r.side or "Neutral", "dropped", (M.flags[r.side or "Neutral"] or {}).who)
     elseif r.kind == "return" then set(r.side or "Neutral", "base")
-    elseif r.kind == "capture" then set(r.side or "Neutral", "base"); M.flags[r.side or "Neutral"].capBy = r.who
+    elseif r.kind == "capture" then
+        set(r.side or "Neutral", "base"); M.flags[r.side or "Neutral"].capBy = r.who
+        if M.map == "WSG" or M.map == "TP" then M.flagRespawnAt = t + 23 end
     end
     M.FlagNotice(r)
     M.flagDirty = true
@@ -298,23 +358,34 @@ end
 
 -- ---------- 据点计时 ----------
 local function fst(f, cap) if f == "Alliance" then return cap and "Acap" or "A" elseif f == "Horde" then return cap and "Hcap" or "H" end end
-M.timers = {}   -- [地名] = { place, by, endAt, secs, destroy, warned }
+M.timers = {}   -- [地名] = { place, by, endAt, secs, destroy, warned, startedAt, est }
 function M.BaseEvent(r, map)
     if not r or not r.place or r.place == "" then return end
     local t = now()
+    local mp = map or M.map or "?"
     if r.kind == "start" then
-        local secs = r.secs or M.CAP_SECS[map or M.map or "?"] or 60
-        M.timers[r.place] = { place = r.place, by = r.by, endAt = t + secs, secs = secs, destroy = r.destroy, bkey = M.BaseKey(r.place, map) }
+        local secs = r.secs or M.CapSecs(mp)
+        local bk = M.BaseKey(r.place, mp)
+        -- 若已有同据点的 POI 跳变表，先清掉以精准消息为准
+        if bk then
+            for k, old in pairs(M.timers) do if old.bkey == bk then M.timers[k] = nil end end
+        end
+        M.timers[r.place] = { place = r.place, by = r.by, endAt = t + secs, secs = secs, destroy = r.destroy, bkey = bk, startedAt = t }
         M.BaseSet(r.place, fst(r.by, true))
     else
-        -- 12-16 据点全状态：占下 = 归属换成占下的一方；守住 = 回到守方；塔被摧毁 = 灰
-        if r.kind == "done" and r.destroy then M.BaseSet(r.place, "dead") else M.BaseSet(r.place, fst(r.by)) end
-        -- 占下 / 守住：去掉同名计时；消息地名和开始时不完全一样（带不带「the」）→ 互相包含也算
-        if M.timers[r.place] then M.timers[r.place] = nil
+        -- 12-16 据点全状态：占下 = 归属换成占下的一方；守住 = 回到守方；塔被摧毁 = 灰（12-18：摧毁消息强制生效，绝不被其它据点的 POI 刷新挡住）
+        if r.kind == "done" and r.destroy then M.BaseSet(r.place, "dead", true) else M.BaseSet(r.place, fst(r.by)) end
+        local bk = M.BaseKey(r.place, mp)
+        local matched
+        if M.timers[r.place] then matched = M.timers[r.place]; M.timers[r.place] = nil
         else
-            for k in pairs(M.timers) do
-                if r.place:find(k, 1, true) or k:find(r.place, 1, true) then M.timers[k] = nil end
+            for k, old in pairs(M.timers) do
+                if (bk and old.bkey == bk) or r.place:find(k, 1, true) or k:find(r.place, 1, true) then matched = old; M.timers[k] = nil end
             end
+        end
+        -- 完成时自动校准奥山真实时长（4 分钟 vs 5 分钟）
+        if r.kind == "done" and matched and matched.startedAt and not matched.est and not matched.poi then
+            M.LearnCapSecs(mp, t - matched.startedAt)
         end
     end
     M.timerDirty = true
@@ -340,8 +411,8 @@ M.BASEDEF = {
         { "atower", "A", "石炉碉堡", "Stonehearth Bunker", { "石炉碉堡", "石爐碉堡", "stonehearth bunker" } },
         { "htower", "H", "冰血哨塔", "Iceblood Tower", { "冰血哨塔", "冰血塔", "iceblood tower" } },
         { "htower", "H", "哨塔高地", "Tower Point", { "哨塔高地", "tower point" } },
-        { "htower", "H", "东部霜狼哨塔", "East Frostwolf Tower", { "东部霜狼", "東部霜狼", "东霜狼", "east frostwolf" } },
-        { "htower", "H", "西部霜狼哨塔", "West Frostwolf Tower", { "西部霜狼", "西霜狼", "west frostwolf" } },
+        { "htower", "H", "东侧霜狼哨塔", "East Frostwolf Tower", { "东侧霜狼", "東側霜狼", "东部霜狼", "東部霜狼", "东霜狼", "東霜狼", "east frostwolf" } },
+        { "htower", "H", "西侧霜狼哨塔", "West Frostwolf Tower", { "西侧霜狼", "西側霜狼", "西部霜狼", "西部霜狼", "西霜狼", "west frostwolf" } },
         { "mine", "N", "深铁矿洞", "Irondeep Mine", { "深铁", "深鐵", "irondeep" } },
         { "mine", "N", "冷齿矿洞", "Coldtooth Mine", { "冷齿", "冷齒", "coldtooth" } },
     },
@@ -364,7 +435,7 @@ function M.TexState(tx, atlas)
     if type(atlas) == "string" and not secret(atlas) and atlas ~= "" then
         local a = atlas:lower()
         local f = a:find("alliance") and "A" or (a:find("horde") and "H") or nil
-        if a:find("destroy") or a:find("ruin") then return "dead" end
+        if a:find("destroy") or a:find("ruin") or a:find("burn") or a:find("broken") or a:find("rubble") then return "dead" end
         if f and (a:find("contest") or a:find("assault") or a:find("capt") or a:find("attack")) then return f .. "cap" end
         if f then return f end
         if a:find("neutral") then return "N" end
@@ -395,15 +466,16 @@ local function baseFor(place)
     for key, b in pairs(M.bases) do if b.name == place then return b, key end end
     return nil, nil
 end
--- 消息来的状态（图标 3 秒内扫到过就以图标为准）
-function M.BaseSet(place, st)
+-- 消息来的状态（只按本据点自己的 b.poiAt 判断 3 秒内是否刚被图标扫到，绝不再用全局 M.poiAt 拦死已消失的烧毁塔！force/dead 一律生效）
+function M.BaseSet(place, st, force)
     if not st or not M.Get("timerAll") then return end
     local b, k = baseFor(place)
     if not b and k then M.SeedBases(); b = M.bases[k] end
     if not b then return end
-    if b.src == "poi" and M.poiAt and now() - M.poiAt <= 3 then return end
+    if not force and st ~= "dead" and b.src == "poi" and b.poiAt and now() - b.poiAt <= 3 then return end
     if b.src == "guess" and type(place) == "string" and place ~= "" then b.name = place end
     b.st, b.src = st, "msg"
+    if st == "dead" then b.deadAt = now() end
     M.timerDirty = true
 end
 -- 认不出的图标：按名字归组（墓地 / 塔 / 矿），塔按现在归属分到联盟塔 / 部落塔
@@ -429,6 +501,8 @@ function M.ScanPOI(dump)
     if not ok or type(ids) ~= "table" then if dump then M.Print("pvpbg poi: map " .. mapID .. " GetAreaPOIForMap 没给列表") end; return end
     if dump then M.Print(string.format("pvpbg poi: map=%d 战场=%s 图标 %d 个（名字 | textureIndex | atlas | 剩余秒 → 认成）", mapID, tostring(M.map), #ids)) end
     local any = false
+    local seenKeys = {}
+    local tNow = now()
     for _, id in ipairs(ids) do
         local ok2, info = pcall(A.GetAreaPOIInfo, mapID, id)
         local left
@@ -445,21 +519,71 @@ function M.ScanPOI(dump)
                     if g then b = { key = info.name, grp = g, ord = 100 + (tonumber(id) or 0) % 1000 }; M.bases[info.name] = b end
                 end
                 if b then
-                    if b.st ~= st then M.timerDirty = true end
-                    b.name, b.st, b.src, b.tx, b.atlas = info.name, st, "poi", tx, atlas
-                    any = true
+                    seenKeys[b.key] = true
+                    -- 已通过系统消息确认烧毁的塔（15秒内），不让残留的旧在点图标倒退回争夺中
+                    if b.st == "dead" and b.deadAt and (tNow - b.deadAt) < 15 and (st == "Acap" or st == "Hcap") then
+                        b.poiAt = tNow
+                        any = true
+                    else
+                        local prevSt, prevSrc = b.st, b.src
+                        if prevSt ~= st then M.timerDirty = true end
+                        b.name, b.st, b.src, b.tx, b.atlas, b.poiAt = info.name, st, "poi", tx, atlas, tNow
+                        if info.position and info.position.GetXY then
+                            local okp, px, py = pcall(info.position.GetXY, info.position)
+                            if okp and num(px) and num(py) then b.px, b.py = px, py end
+                        end
+                        -- 12-18 倒计时兜底：① 由已知非争夺态跳变为争夺态且无计时器 → 立刻自动起表（标注 est=true 显示 ~）
+                        -- ② 由争夺态变为非争夺态（占下 / 守住 / 摧毁）→ 立即清理残留计时器
+                        local nowCap = (st == "Acap" or st == "Hcap")
+                        local wasCap = (prevSt == "Acap" or prevSt == "Hcap")
+                        if nowCap and not wasCap and prevSrc == "poi" and not left and not M.BaseTimer(b) then
+                            local secs = M.CapSecs(M.map)
+                            local isTow = (b.grp == "atower" or b.grp == "htower") or T.IsTower(info.name)
+                            M.timers[info.name] = { place = info.name, by = (st == "Acap" and "Alliance" or "Horde"), endAt = tNow + secs, secs = secs,
+                                destroy = isTow or nil, bkey = b.key, est = true, startedAt = tNow }
+                            M.timerDirty = true
+                        elseif not nowCap and wasCap then
+                            for tk, tm in pairs(M.timers) do
+                                if (tm.bkey ~= nil and tm.bkey == b.key) or tk == info.name or tk == b.name then
+                                    if st == "dead" and tm.startedAt and tm.est and not tm.poi then M.LearnCapSecs(M.map, tNow - tm.startedAt) end
+                                    M.timers[tk] = nil
+                                    M.timerDirty = true
+                                end
+                            end
+                        end
+                        any = true
+                    end
                 end
             end
             if left then
+                local bk = M.BaseKey(info.name)
                 local tm = M.timers[info.name]
-                if tm then tm.endAt = now() + left; tm.poi = true
-                else M.timers[info.name] = { place = info.name, endAt = now() + left, secs = left, poi = true, bkey = M.BaseKey(info.name),
+                if not tm and bk then
+                    for _, old in pairs(M.timers) do if old.bkey == bk then tm = old; break end end
+                end
+                if tm then tm.endAt = tNow + left; tm.poi = true; tm.est = nil
+                else M.timers[info.name] = { place = info.name, endAt = tNow + left, secs = math.max(left, M.CapSecs(M.map)), poi = true, bkey = bk,
                     by = (st == "Acap" and "Alliance") or (st == "Hcap" and "Horde") or nil } end
                 M.timerDirty = true
             end
         end
     end
-    if any then M.poiAt = now() end
+    -- 12-18 烧塔消失检测：在奥山中，若某座原本在烧且曾由 POI 扫到的塔，从地图 POI 列表彻底消失超过 2 秒（其它据点仍正常存在）→ 自动标为「已摧毁」并消表
+    if any and M.map == "AV" and M.Get("timerAll") then
+        for _, b in pairs(M.bases) do
+            if (b.grp == "atower" or b.grp == "htower") and (b.st == "Acap" or b.st == "Hcap") and b.src == "poi" and not seenKeys[b.key] and b.poiAt and (tNow - b.poiAt) >= 2 then
+                b.st, b.src, b.deadAt = "dead", "poi", tNow
+                for tk, tm in pairs(M.timers) do
+                    if (tm.bkey ~= nil and tm.bkey == b.key) or tk == b.name then
+                        if tm.startedAt and tm.est and not tm.poi then M.LearnCapSecs(M.map, tNow - tm.startedAt) end
+                        M.timers[tk] = nil
+                    end
+                end
+                M.timerDirty = true
+            end
+        end
+    end
+    if any then M.poiAt = tNow end
 end
 -- 列表用：按组排好的据点（只显示争夺中 = 只留 Acap / Hcap）
 function M.BaseGroups()
@@ -493,7 +617,16 @@ function M.TickTimers()
     local t = now()
     for k, tm in pairs(M.timers) do
         local left = tm.endAt - t
-        if left <= -5 then M.timers[k] = nil; M.timerDirty = true
+        if left <= -5 then
+            -- 若是烧塔倒计时走完，且该塔 POI 已经消失（超过 2 秒没再扫到存活态），兜底标为已摧毁，避免永远卡在「争夺中」
+            if tm.destroy and tm.bkey and M.bases[tm.bkey] then
+                local b = M.bases[tm.bkey]
+                if (b.st == "Acap" or b.st == "Hcap") and (not b.poiAt or t - b.poiAt >= 2) then
+                    b.st, b.src, b.deadAt = "dead", "msg", t
+                end
+            end
+            M.timers[k] = nil
+            M.timerDirty = true
         elseif left <= 10 and not tm.warned then
             tm.warned = true
             if M.Get("timerWarn") then
@@ -538,6 +671,78 @@ function M.Sound()
     if PlaySound then pcall(PlaySound, sk, "Master") end
 end
 function M.Print(s) if ns.Print then ns.Print(s) end end
+
+-- 12-18 手动发战场频道（严格只在玩家主动点击按钮/行时调用；常规包带 [Gearinsight战场] 前缀，网易 DD 包按 X-GIF-Channel 自动去前缀）
+do
+    local get = (G("C_AddOns") and G("C_AddOns").GetAddOnMetadata) or G("GetAddOnMetadata")
+    M.DD = get ~= nil and select(2, pcall(get, "GearInsight_Forever", "X-GIF-Channel")) == "dd"
+end
+-- 12-18 实测 12.0 战场内处于 InChatMessagingLockdown：
+--   ① 直接调 SendChatMessage 会被 ADDON_ACTION_BLOCKED 拦截；
+--   ② 调 ChatFrameUtil.OpenChat / ChatFrameEditBox:SetText 会污染暴雪聊天输入框，导致按回车依然触发 ADDON_ACTION_BLOCKED 且污染 ReplyTell！
+--   改为「零污染独立复制框」（绝不碰暴雪 ChatFrameEditBox）：点按钮弹出并自动全选 `/bg ...`，按 Ctrl+C 复制后自动收起，回车 → Ctrl+V → 回车即 100% 无拦截发出。
+local function ensureCopyBox()
+    if M.copyBox then return M.copyBox end
+    local f = CreateFrame("Frame", "GIFvPvP_copy", UIParent)
+    f:SetSize(460, 62)
+    f:SetPoint("CENTER", UIParent, "CENTER", 0, -140)
+    f:SetFrameStrata("FULLSCREEN_DIALOG")
+    f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+    local W = "Interface\\Buttons\\WHITE8X8"
+    local bdr = f:CreateTexture(nil, "BACKGROUND", nil, -1)
+    bdr:SetTexture(W); bdr:SetAllPoints(f); bdr:SetVertexColor(0.95, 0.78, 0.22, 0.9)
+    local bg = f:CreateTexture(nil, "BACKGROUND", nil, 0)
+    bg:SetTexture(W); bg:SetPoint("TOPLEFT", f, "TOPLEFT", 1, -1); bg:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -1, 1)
+    bg:SetVertexColor(0.05, 0.06, 0.09, 0.96)
+    local hdr = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    hdr:SetPoint("TOPLEFT", f, "TOPLEFT", 10, -7); hdr:SetPoint("TOPRIGHT", f, "TOPRIGHT", -34, -7)
+    hdr:SetJustifyH("LEFT")
+    hdr:SetText(L("按 Ctrl+C 复制（自动关闭）→ 回车 Ctrl+V 回车发战场（12.0 锁定插件直发）", "Press Ctrl+C to copy (auto-closes) -> Enter, Ctrl+V, Enter to send"))
+    hdr:SetTextColor(1, 0.85, 0.35)
+    local cls = CreateFrame("Button", nil, f)
+    cls:SetSize(20, 18); cls:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -4)
+    local ct = cls:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    ct:SetAllPoints(cls); ct:SetText("×"); ct:SetTextColor(0.85, 0.85, 0.85)
+    cls:SetScript("OnClick", function() f:Hide() end)
+    local ebg = f:CreateTexture(nil, "ARTWORK")
+    ebg:SetTexture(W); ebg:SetPoint("TOPLEFT", f, "TOPLEFT", 8, -26); ebg:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -8, 8)
+    ebg:SetVertexColor(0.11, 0.13, 0.18, 1)
+    local eb = CreateFrame("EditBox", "GIFvPvP_copyEdit", f)
+    eb:SetPoint("TOPLEFT", ebg, "TOPLEFT", 6, -2); eb:SetPoint("BOTTOMRIGHT", ebg, "BOTTOMRIGHT", -6, 2)
+    eb:SetFontObject("ChatFontNormal")
+    eb:SetAutoFocus(false)
+    if eb.SetAltArrowKeyMode then eb:SetAltArrowKeyMode(false) end
+    eb:SetScript("OnEscapePressed", function(self) self:ClearFocus(); f:Hide() end)
+    eb:SetScript("OnEnterPressed", function(self) self:ClearFocus(); f:Hide() end)
+    eb:SetScript("OnKeyUp", function(self, key)
+        if (key == "C" or key == "X") and IsControlKeyDown and IsControlKeyDown() then
+            local done = function() self:ClearFocus(); f:Hide(); M.Print(L("已复制到剪贴板：按回车 → Ctrl+V → 回车即发到战场", "Copied: press Enter -> Ctrl+V -> Enter to send")) end
+            if C_Timer and C_Timer.After then C_Timer.After(0.06, done) else done() end
+        end
+    end)
+    f:Hide()
+    f.eb = eb
+    M.copyBox = f
+    return f
+end
+function M.SendBG(text)
+    if type(text) ~= "string" or text == "" then return false end
+    local clean = (T and T.Clean and T.Clean(text)) or text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    clean = clean:gsub("|", "·"):gsub("[\r\n]+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    if clean == "" then return false end
+    local msg = M.DD and clean or ("[Gearinsight战场] " .. clean)
+    M.lastManual = msg
+    local line = "/bg " .. msg
+    local f = ensureCopyBox()
+    f:Show()
+    f.eb:SetText(line)
+    if f.eb.SetCursorPosition then pcall(f.eb.SetCursorPosition, f.eb, 0) end
+    if f.eb.SetFocus then pcall(f.eb.SetFocus, f.eb) end
+    if f.eb.HighlightText then pcall(f.eb.HighlightText, f.eb) end
+    return true
+end
 
 -- ---------- 消息 ----------
 function M.OnMessage(ev, msg)
@@ -588,6 +793,7 @@ local function tick(el)
         acc1 = 0
         if M.Get("enemy") then M.ScanRaid(); M.ScanPlates() end
         M.TickTimers()
+        if M.Util and M.Util.Tick then M.Util.Tick() end
         if M.AV and M.AV.Tick then M.AV.Tick() end
     end
     if acc2 >= 1 then acc2 = 0; if M.Get("timer") then M.ScanPOI() end end
@@ -614,9 +820,10 @@ function M.Enter()
     ticker:SetScript("OnUpdate", function(_, el) local ok, err = pcall(tick, el or 0); if not ok then M.lastErr = err end end)
     local r = G("RequestBattlefieldScoreData")
     if r then pcall(r) end
-    M.ReadScores()
+    pcall(M.ReadScores)
     -- 12-16 据点全状态：先按开局归属摆上，马上扫一次地图图标（中途进场一进来就是真状态）
-    if M.Get("timer") then M.SeedBases(); M.ScanPOI() end
+    if M.Get("timer") then pcall(M.SeedBases); pcall(M.ScanPOI) end
+    if M.Util and M.Util.Enter then pcall(M.Util.Enter, M) end
     -- 奥山专属：只在奥山 LoadAddOn _PvPAV
     if M.map == "AV" and M.Get("av") then
         if ns.PvPAV == nil then ns.PvPAV = false; pcall((C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn, "GearInsight_Forever_PvPAV") end
@@ -637,8 +844,9 @@ function M.Leave()
     ticker:SetScript("OnUpdate", nil)
     if M.AV then M.AV.Leave() end
     M.AV = nil
+    if M.Util and M.Util.Leave then M.Util.Leave() end
     M.E, M.list, M.byKey, M.byFirst, M.flags, M.timers, M.bases = {}, {}, nil, nil, {}, {}, {}
-    M.startAt, M.preview, M.poiAt = nil, nil, nil
+    M.startAt, M.preview, M.poiAt, M.flagRespawnAt = nil, nil, nil, nil
     M.Apply()
 end
 -- 名单变了：战斗外当场重排按钮，战斗中排队
@@ -690,6 +898,8 @@ function M.Preview()
         M.SeedBases()
         local function set(k, st) if M.bases[k] then M.bases[k].st, M.bases[k].src = st, "msg" end end
         set(4, mine == "Alliance" and "Acap" or "Hcap"); set(12, fst(T.Other(mine), true)); set(11, "dead"); set(16, "H"); set(17, "A")
+        if ns.PvPAV == nil then ns.PvPAV = false; pcall((C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn, "GearInsight_Forever_PvPAV") end
+        if ns.PvPAV then M.AV = ns.PvPAV; M.AV.M = M; M.AV.forces = { [4] = 12, [12] = 6, [1] = 4 } end
     end
     M.Apply()
     ticker:SetScript("OnUpdate", function(_, el) local ok, err = pcall(tick, el or 0); if not ok then M.lastErr = err end end)
@@ -698,7 +908,7 @@ function M.Preview()
         if not M.preview then return end
         M.preview, M.previewTarget = nil, nil
         M.E, M.list, M.flags, M.timers = {}, {}, {}, {}
-        if not M.active then M.map, M.bases = nil, {} end
+        if not M.active then M.map, M.bases, M.AV = nil, {}, nil end
         M.Index()
         if not M.active then ticker:SetScript("OnUpdate", nil) end
         if combat() then M.pending = true else M.Apply() end
@@ -710,12 +920,28 @@ function M.Slash(msg)
     if msg == "diag" then
         local n = 0
         for _ in pairs(M.E) do n = n + 1 end
-        M.Print(string.format("pvpbg: active=%s map=%s per=%s me=%s enemies=%d pool=%d pending=%s av=%s err=%s", tostring(M.active), tostring(M.map), tostring(M.per),
-            M.MyFaction(), n, M.btns and #M.btns or 0, tostring(M.pending), tostring(M.AV ~= nil), tostring(M.lastErr)))
+        local posInfo = "no-api"
+        if C_Map and C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition then
+            local okm, mid = pcall(C_Map.GetBestMapForUnit, "player")
+            if okm and num(mid) then
+                local okp, p = pcall(C_Map.GetPlayerMapPosition, mid, "player")
+                if not okp or not p then posInfo = mid .. "/nil"
+                elseif secret(p) then posInfo = mid .. "/secret"
+                else
+                    local ok2, px, py = pcall(p.GetXY, p)
+                    posInfo = (ok2 and num(px) and num(py)) and string.format("%d/(%.3f,%.3f)", mid, px, py) or (mid .. "/secretXY")
+                end
+            end
+        end
+        M.Print(string.format("pvpbg: active=%s map=%s per=%s me=%s enemies=%d pool=%d pending=%s av=%s pos=%s fmode=%s err=%s", tostring(M.active), tostring(M.map), tostring(M.per),
+            M.MyFaction(), n, M.btns and #M.btns or 0, tostring(M.pending), tostring(M.AV ~= nil), posInfo, tostring(M.AV and M.AV.forcesMode), tostring(M.lastErr)))
         for _, s in ipairs(T.miss) do M.Print("  ? " .. s) end
     elseif msg == "poi" then
         -- 12-16 校准用：打印当前地图所有据点图标 名字 / textureIndex / atlas / 剩余秒 / 认成什么（只在本地聊天框）
         M.ScanPOI(true)
+    elseif msg:find("^pin") then
+        if M.AV and M.AV.PinTurnInNPC then M.AV.PinTurnInNPC(msg:match("^pin%s+(%S+)"))
+        else M.Print(L("仅在奥山里支持 /gipvp pin 导航交物资 NPC", "/gipvp pin works inside Alterac Valley")) end
     else
         M.Preview()
     end

@@ -1379,6 +1379,8 @@ if ns.ModHas and ns.ModHas("mage", "SoulstoneParty.lua") then
     local function spd() if type(ns.db.ssParty) ~= "table" then ns.db.ssParty = {} end return ns.db.ssParty end
     local function spChk()
         if ns.SoulstoneParty or not ns.db or combat() or not bool(call(IsInGroup)) then return end
+        local okI, _, it = pcall(IsInInstance or function() end)
+        if okI and (it == "pvp" or it == "arena") then return end
         local m = spd().mode
         -- 12-08 用户「改成队里有术士就显示」：默认 = 我是队长 / 助理，或队里有术士（含我自己）
         local lock

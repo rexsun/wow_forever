@@ -1,6 +1,30 @@
 -- Generated from Docs/Products/YUI/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("suite", {
+-- YUI-Notes-Record: v380|forever|ea73e30672ce642a3102d96be03560546e184c8736d20739fe80f0b5a4417b86
+    {
+        version = "v380",
+        date = "2026-12-18",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "优化：副本监控 完善海加尔峰、奥妮克希亚的巢穴和深穴的机制提醒与语音播报。",
+                "新增：副本反馈 输入 /yboss 可查看战斗记录并扫码反馈。",
+                "优化：聊天 广告过滤扩展至所有地图，重复消息合并时间延长至 90 秒。",
+                "新增：社交增强 可设置公会和组队邀请过滤的角色等级上限，默认 10 级。",
+                "优化：爆本统计 可查看两张挑战券的恢复倒计时，重新进入相同进度不重复扣券。",
+                "优化：界面性能 减少脱战时背包、动作条、小地图和任务追踪的重复刷新。",
+            },
+            enUS = {
+                "Improved: Raid Monitors Refined mechanic and voice alerts for Hyjal Summit, Onyxia’s Lair and The Barrow Deeps.",
+                "Added: Raid Feedback Type /yboss to review encounters and scan a QR code to submit feedback.",
+                "Improved: Chat Ad filtering now covers all maps, and duplicate messages are merged for 90 seconds.",
+                "Added: Social Enhancement Set the character level limit for guild and group invite filtering, defaulting to 10.",
+                "Improved: Dungeon Lockout View both ticket recovery timers and reuse a ticket when returning to the same instance progress.",
+                "Improved: Performance Reduced redundant bag, action bar, minimap and quest tracker updates after combat.",
+            },
+        },
+    },
 -- YUI-Notes-Record: v379|forever|85cd831ba1d95be1d929468e5de8a98192979d6c3761dcc09c482509f8b64075
     {
         version = "v379",
@@ -228,20 +252,6 @@ CL:Register("suite", {
                 "Questie’s current-quest-only detail mode now also applies to the minimap.",
                 "The Chat Bar now has optional General and Trade buttons.",
                 "Auction Helper hides when it detects the Polestar shopping list and returns when the list closes.",
-            },
-        },
-    },
--- YUI-Notes-Record: v370.2|forever|1d4992dd66e3350db7038cbf97158c64aefb1b3e82ca04ac220106255dc4a650
-    {
-        version = "v370.2",
-        date = "2026-11-29",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "修复饰品与装备管理条为空时仍占用布局宽度的问题。",
-            },
-            enUS = {
-                "Fixed an issue where the Trinkets and Equipment bar still took up horizontal space when empty.",
             },
         },
     },

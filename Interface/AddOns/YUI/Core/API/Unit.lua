@@ -3558,6 +3558,8 @@ local function PlayerHarmfulFilters(spec)
         return filters
     end
     if spec.mode == "boss" then return { isBossAura = true } end
+    if spec.mode == "encounter" then return { isBossOrRoleAura = true } end
+    if spec.mode == "external" then return { isFromPlayerOrPlayerPet = false } end
     if spec.mode == "all" then return {} end
     if spec.mode ~= "dispel" or not IsPublicAuraTable(spec.dispelTypes) then return end
     local types = {}

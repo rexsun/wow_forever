@@ -1041,6 +1041,7 @@ YUI.Locale:Register("YBar", "zhTW", {
     ["lockout.tooltip.remaining"] = "預計剩餘",
     ["lockout.tooltip.uses"] = "%d 次",
     ["lockout.tooltip.status"] = "狀態",
+    ["lockout.tooltip.in_use"] = "使用中",
     ["lockout.tooltip.estimate_warning"] = "本機估算，僅供參考。",
     ["lockout.tooltip.recounting"] = "重新統計中，僅供參考。",
     ["lockout.recounting"] = "重新統計中",

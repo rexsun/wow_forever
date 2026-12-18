@@ -1660,18 +1660,28 @@ function Bars:RefreshTotemVisuals(record, prepareHidden)
     end
 end
 
-function Bars:Refresh(id, ammoOnly)
+function Bars:Refresh(id, mode)
     if not self.active[id] then return end
     local record = YAB.BarManager.bars[id]
     if not record then return end
-    local config = Config(id)
+    local config
     local structural = self.configDirty[id] or (id == "aspects" and self.structureDirty)
+    local usableOnly = id == "mageTools" and mode == "usable" and not structural and not self.pending
+        and not record.classBarEditing and not YAB.BarManager.bindPresentationActive
+        and not YAB.MageTools.bagDirty and not YAB.MageTools.inventoryDirty and not YAB.MageTools.auraDirty
+    local inventoryRead
+    if id == "mageTools" and not structural and YAB.MageTools.bagDirty then
+        structural = YAB.MageTools:CheckBagBindings(record)
+        inventoryRead = true
+        if structural then self.configDirty[id] = true end
+    end
     if id == "aspects" then
+        config = Config(id)
         self:ReadAmmo(config)
         local ammo = self.ammo
         local wanted = ammo.enabled and ammo.data.ammoStatus ~= "unsupported"
         structural = structural or (ammo.visible == true) ~= wanted
-        if ammoOnly and (not structural or InCombat()) then
+        if mode == true and (not structural or InCombat()) then
             if structural then self.pending = true end
             self:RefreshAmmoVisuals(config)
             return
@@ -1679,6 +1689,7 @@ function Bars:Refresh(id, ammoOnly)
     end
     if structural and InCombat() then self.pending = true end
     if structural and not InCombat() then
+        config = config or Config(id)
         local layoutId = YAB.ClassTools:GetLayoutId(id)
         if not YAB.LayoutBridge.classLayoutIds or YAB.LayoutBridge.classLayoutIds[id] ~= layoutId then
             YAB.LayoutBridge:Register(id, record, Text("bar." .. id), config)
@@ -1688,7 +1699,7 @@ function Bars:Refresh(id, ammoOnly)
             self:BuildAspects(record, config)
             self.structureDirty = false
         elseif id == "mageTools" then
-            YAB.MageTools:Build(record, config)
+            YAB.MageTools:Build(record, config, inventoryRead)
         elseif id == "totems" then
             self:BuildTotems(record, config)
             self:ApplyTotemLayout(record, config, YAB:GetDB())
@@ -1713,18 +1724,24 @@ function Bars:Refresh(id, ammoOnly)
         self:RefreshAspectVisuals(record)
         self:RefreshPetUtilityVisuals()
     elseif id == "mageTools" then
-        YAB.MageTools:Refresh(record)
+        YAB.MageTools:Refresh(record, usableOnly)
     elseif record.totemController then
         self:RefreshTotemVisuals(record, structural and not InCombat())
     end
     if id == "paladinBlessings" then
         YAB.UtilityTools:ReadInventory("paladinTools")
         YAB.PaladinBlessings:Refresh(YAB.PaladinBlessings.entry)
-    elseif YAB.UtilityTools then YAB.UtilityTools:Refresh(record) end
+    elseif YAB.UtilityTools then YAB.UtilityTools:Refresh(record, usableOnly) end
     self.passes = self.passes + 1
 end
 
 function Bars:OnEvent(event, ...)
+    if event == "GET_ITEM_INFO_RECEIVED" and self.active.mageTools then
+        local id = Number((...))
+        local utility = YAB.UtilityTools
+        if not id or (not YAB.MageData.decoded[id] and id ~= YAB.MageData.powderItemID
+            and (not utility or utility.inventoryBar == "mageTools" and not utility.inventoryItems[id])) then return end
+    end
     if event == "UNIT_HEALTH" then
         if YAB.UtilityTools then YAB.UtilityTools:OnEvent(event, ...) end
         return
@@ -1820,7 +1837,10 @@ function Bars:OnEvent(event, ...)
     if event == "UPDATE_BINDINGS" then
         self.configDirty.totems = true
     end
-    for id in pairs(self.active) do YAB.BarManager:QueueSpecialRefresh(id, event) end
+    for id in pairs(self.active) do
+        local mode = id == "mageTools" and event == "SPELL_UPDATE_USABLE" and "usable" or nil
+        YAB.BarManager:QueueSpecialRefresh(id, event, mode)
+    end
 end
 
 function Bars:GetStats()

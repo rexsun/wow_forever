@@ -23,12 +23,12 @@ if ns.RegisterSettings then
     -- 11-24 换装范围（饰品 / 手套 / 靴子 / 瘟疫套装）四个勾选由子插件 MountTrinket.lua 加载时追加进这一组（内核放 4 项要 +4 KB）
     ns.RegisterSettings({ key = "mounttrinket", order = 25.5, data = "general", title = tt,
         items = { { type = "check", id = "mounttrinket.on", keys = "饰品 carrot trinket", text = tt, get = mtGet, set = mtSet } } })
-    -- 12-15 GI-464（嫣红牛乳茶）进战场暂停上马换装、离开战场自动恢复：默认关；只是暂停，不改上面总开关的存档（ns.db.mtOpt.bg = true；暂停逻辑在 _Mount 的 MT.Paused）
+    -- 12-15 GI-464（12-18 改默认开）：进战场暂停上马换装、离开战场自动恢复；不改总开关存档（ns.db.mtOpt.bg == false 才关闭）
     local function bg(v)
         local o = ns.db.mtOpt
-        if v == nil then return (o and o.bg) == true end
+        if v == nil then return not (o and o.bg == false) end
         o = o or {}
-        o.bg = v and true or nil
+        if v then o.bg = nil else o.bg = false end
         ns.db.mtOpt = o
         local MT = ns.MountTrinket
         if MT then MT.wait = true; pcall(MT.Sync) end

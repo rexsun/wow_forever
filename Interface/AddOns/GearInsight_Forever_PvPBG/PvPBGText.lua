@@ -158,9 +158,10 @@ T.BASE = {
     taken = { "has taken the ().-()!", "has taken the ().-()$", "夺取了().-()！", "奪取了().-()！", "夺取了().-()!", "奪取了().-()!",
         "占领了().-()！", "佔領了().-()！", "占领了().-()!", "佔領了().-()!", "占据了().-()！", "佔據了().-()！", "占据了().-()!", "佔據了().-()!" },
     attack = { "^the ().-() is under attack", "^().-() is under attack", "^().-()受到攻击", "^().-()遭到攻击", "^().-()受到攻擊", "^().-()遭到攻擊",
-        "^().-()正在遭受攻击", "^().-()正在遭受攻擊", "^().-()遭受攻擊" },
-    destroyed = { "^the ().-() was destroyed", "^().-() was destroyed", "^().-()被().-()摧毁", "^().-()被().-()摧毀", "^().-()被摧毁", "^().-()被摧毀" },
-    takenBy = { "^the ().-() was taken by", "^().-() was taken by", "^().-()被().-()占领", "^().-()被().-()佔領", "^().-()被().-()夺取", "^().-()被().-()奪取" },
+        "^().-()正在遭受攻击", "^().-()正在遭受攻擊", "^().-()正在受到攻击", "^().-()正在受到攻擊", "^().-()遭受攻擊" },
+    destroyed = { "^the ().-() was destroyed", "^().-() was destroyed", "^().-()已被().-()摧毁", "^().-()已被().-()摧毀", "^().-()被().-()摧毁", "^().-()被().-()摧毀",
+        "^().-()已被摧毁", "^().-()已被摧毀", "^().-()被摧毁", "^().-()被摧毀", "^().-()被().-()烧毁", "^().-()被().-()燒毀" },
+    takenBy = { "^the ().-() was taken by", "^().-() was taken by", "^().-()被().-()占领", "^().-()被().-()佔領", "^().-()被().-()攻占", "^().-()被().-()攻佔", "^().-()被().-()夺取", "^().-()被().-()奪取" },
 }
 -- 不是据点的「受到攻击」：将军 / 首领被打（奥山模块管）
 local NOT_PLACE = { "general", "将军", "將軍", "soldiers of", "士兵" }
@@ -238,6 +239,28 @@ function T.Start(msg)
     if low:find("has begun", 1, true) or has(low, { "战斗开始了", "戰鬥開始了", "战斗已经开始", "戰鬥已經開始" }) then return 0 end
     if not (low:find("begin", 1, true) or has(low, { "开始", "開始" })) then return nil end
     return minutes(low)
+end
+
+-- 解析奥山 NPC 对话里的全团收集进度（护甲碎片 x/500、召唤水晶/血 x/200）
+function T.AVProgress(text)
+    local orig = T.Clean(text)
+    if not orig or orig == "" then return nil end
+    local low = T.Low(orig)
+    local cur, tot = low:match("(%d+)%s*/%s*(%d+)")
+    if cur and tot and tonumber(tot) >= 50 then return tonumber(cur), tonumber(tot) end
+    local need = low:match("还需要%s*(%d+)") or low:match("還需要%s*(%d+)") or low:match("还差%s*(%d+)") or low:match("還差%s*(%d+)") or low:match("need%s+(%d+)%s+more")
+    if need then
+        local n = tonumber(need)
+        local t = (has(low, { "护甲", "護甲", "armor", "scrap" }) and 500) or (has(low, { "水晶", "血", "crystal", "blood", "伊弗斯", "洛克霍拉", "ivus", "lokholar" }) and 200) or nil
+        if t and n <= t then return t - n, t end
+    end
+    local got = low:match("已收集%s*(%d+)") or low:match("收集了%s*(%d+)") or low:match("已经收集了?%s*(%d+)") or low:match("collected%s+(%d+)")
+    if got then
+        local g = tonumber(got)
+        local t = (has(low, { "护甲", "護甲", "armor", "scrap" }) and 500) or (has(low, { "水晶", "血", "crystal", "blood", "伊弗斯", "洛克霍拉", "ivus", "lokholar" }) and 200) or nil
+        if t and g <= t then return g, t end
+    end
+    return nil
 end
 
 -- 记下认不出的系统消息（最多 20 条，/gipvp diag 看），方便按实测补措辞

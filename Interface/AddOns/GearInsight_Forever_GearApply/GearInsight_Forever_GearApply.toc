@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever: one click whispers your average item level, spec/role and equipped item links to the group leader (character panel / group apply rows). Loaded by the Group beacon when needed
 ## Notes-zhCN: GearInsight 无限版「发给队长」：一键把平均装等、职责专精和身上装备链接密给队长求组（角色面板 / 副本组队申请旁）；组队信标用到时才加载
 ## Author: GearInsight
-## Version: 1.14.18
+## Version: 1.14.20
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\INV_Chest_Plate06

@@ -40,6 +40,7 @@ end
 local function First(record, origin, delay, anchor)
     record.projection, record.stopAfter = nil, nil
     record.preparedDue = nil
+    record.mistAt, record.mistActor, record.prepareNext = nil, nil, nil
     local spec = record.spec
     if spec.earlyLead then
         record.earlyFirst = anchor == ATTUNE and origin + delay or nil
@@ -109,6 +110,9 @@ local function Advance(self, record, at)
     record.lastDue = at
     record.adjusted, record.measured = nil, nil
     record.due = gap and gap > 0 and at + gap or nil
+    if record.prepareNext == record.index then
+        record.preparedDue, record.prepareNext = record.due, nil
+    end
     if record.due and record.spec.estimateNext then record.projection = "prepare" end
     -- Resurgence can arrive while the old native pair is still running.
     -- Honour that handle, then resume at the confirmed phase offset.
@@ -215,7 +219,7 @@ function Timeline:Begin(pull, origin)
     self.task = "raid.deadline." .. pull.epoch
     local boss = pull.boss.boss
     self.bounded = pull.boss.map == 3052 and (boss == 3491 or boss == 3483)
-    if pull.recovered and (boss == 3485 or boss == 3487) then origin = nil end
+    if pull.recovered and (boss == 3485 or boss == 3487 or boss == 3490) then origin = nil end
     if self.bounded and pull.recovered then origin = nil end
     if pull.boss.map == 3052 and (boss == 3489 or boss == 3486 or boss == 3484) then
         if pull.recovered then origin = nil end
@@ -348,6 +352,8 @@ end
 -- preparation, never a chain of calls. Estimated rows remain independent.
 local function CanWarn(r)
     if r.projection then return false end
+    -- 互证只开放本轮提前准备，不把暗相认作已经确认。
+    if r.shadow and r.preparedDue and r.preparedDue == r.due and not (r.native or r.adjusted) then return true end
     if not InPhase(r) then return false end
     if r.prepOnly and r.adjusted then return false end
     if r.spec.requiresAnchor then
@@ -355,7 +361,7 @@ local function CanWarn(r)
         return r.index == 1 or r.native or r.confirmedIndex == r.index - 1 and r.lastObservation == r.lastDue
     end
     if r.native or r.adjusted or r.confirmedIndex == r.index - 1 then return true end
-    -- 仅本轮实测脉冲和调谐配对后，允许下一次提前准备。不能把预计当成落地。
+    -- 配对证据只允许下一次提前准备，不把预计当成落地。
     if r.preparedDue and r.preparedDue == r.due then return true end
     -- The moon dispel instruction needs a real mark, even on the opener.
     return r.index == 1 and r.origin ~= nil and r.spec.id ~= 1271351
@@ -495,6 +501,37 @@ local function OutsidePhase(r, hit)
     return hit < r.origin + r.spec.alternateDelay - (r.spec.tolerance or 2)
 end
 
+-- 只使用开场序列。印记预计点不移动，跨技能证据不写入个人印记或阶段命中。
+local function PrepareMark(self, id, at)
+    local pull = self.pull
+    if pull.dead or pull.recovered or not pull.clockOrigin or pull.boss.boss ~= 3341 then return end
+    local stars = self.byID[1286114][1]
+    local r
+    if id == 1286114 then
+        local elapsed = at - pull.clockOrigin
+        local times = stars.spec.times
+        if math.abs(elapsed - times[1]) <= 1.5 then
+            stars.firstStar = at
+            r = self.byID[1271351][1]
+            if r.index ~= 2 then return end
+        elseif math.abs(elapsed - times[2]) <= 1.5 or math.abs(elapsed - times[3]) <= 1.5 then
+            if stars.firstStar and at - stars.firstStar > 12 then stars.pairedStar = at end
+            stars.firstStar = at
+            return
+        else return end
+    elseif id == 1271632 then
+        if not stars.pairedStar or stars.canceled or at <= stars.pairedStar
+            or math.abs(at - pull.clockOrigin - self.byID[id][1].spec.first) > 1 then return end
+        r = self.byID[1271352][1]
+        if r.index ~= 1 then return end
+    else return end
+    if r.origin ~= pull.clockOrigin or not r.due or at >= r.due or r.preparedDue == r.due
+        or r.lastObservation or r.anchor or r.native or r.unboundDue or r.paused or r.adjusted or r.canceled then return end
+    r.preparedDue = r.due
+    Trace("castShape", r, r.due - at, 14)
+    return true
+end
+
 local function ObserveHit(self, r, at, edge, hit, hasEnd, silent)
     local spec = r.spec
     local tolerance = spec.tolerance or 2
@@ -530,9 +567,14 @@ local function ObserveHit(self, r, at, edge, hit, hasEnd, silent)
     if not r.lastObservation or math.abs(hit - r.lastObservation) > 0.5 then
         Trace("timeHit", r, expected and hit - expected, late and r.index - 1 or r.index)
     end
+    -- 海山单轮预估到点即停。若同轮真事件稍后才到，恢复原槽再按实际落点推进。
+    -- 晶化有后续周期，暗相和冰阶段只允许从第一轮接到第二轮。
+    local expiredProjection = late and not r.due and self.pull.boss.map == 2981
+        and r.origin and not (r.anchor or r.lastObservation)
+        and (spec.id == CRYSTAL or r.index == 2 and (r.shadow or spec.id == 1270651 or spec.id == WIND))
     -- A late start can still have a public end in the future. Reuse the
     -- expired occurrence's leads and gap, never take over a newer live timer.
-    if late and hit > at and not (r.native or r.adjusted or previous == r.lastObservation) then
+    if late and (hit > at or expiredProjection) and not (r.native or r.adjusted or previous == r.lastObservation) then
         RestorePrevious(r)
         late = false
     end
@@ -574,6 +616,7 @@ local function ObserveHit(self, r, at, edge, hit, hasEnd, silent)
             Complete(self, r, at, true)
         end
     end
+    if spec.id == 1286114 and edge == "success" then PrepareMark(self, spec.id, at) end
     self.corrections = self.corrections + 1
     return true
 end
@@ -589,6 +632,10 @@ function Timeline:Candidate(pull, id)
     local list = self.pull == pull and self.byID[id]
     local r = list and list[1]
     if r and not list[2] and r.due and r.origin and not (r.native or r.paused or r.canceled or r.adjusted) then
+        -- 仅供同条采样，不列入可校时的法术。
+        if id == 1271632 or id == 1271352 and r.index == 1 and (r.preparedDue == r.due or r.anchor) then
+            return r, .65, r.spec.offset
+        end
         return r, calibrationWindows[id], id == 1315307 and 3 or r.spec.offset
     end
 end
@@ -609,6 +656,48 @@ local function EnterDream(self, at, measured)
         r.projection = "clock"
         Trace("timeAnchor", r, DREAM, r.spec.anchorDelay)
     end
+end
+
+-- 调用方已核实敌对首领、同条开读与成功、三秒耗时。两轮相邻才给下一轮准备，
+-- 不移动时间轴，不标记真实命中。完读可能早于本轮预计点，也可能晚于定时回调。
+function Timeline:PrepareMist(pull, sample, at)
+    local r = self:Candidate(pull, 1315307)
+    if not r or not r.period or r.origin ~= sample.phase or pull.dead or pull.recovered
+        or r.unboundDue or not InPhase(r) then return end
+    local previous = r.lastDue and math.abs(at - r.lastDue) <= 2
+    if not previous and math.abs(at - r.due) > 2 then return end
+    local actor = sample.guid or sample.unit
+    local gap = r.mistAt and at - r.mistAt
+    if gap and gap <= 2 then return end
+    local paired = gap and math.abs(gap - r.period) <= 1 and r.mistActor == actor
+    r.mistAt, r.mistActor = at, actor
+    if not paired then return end
+    Trace("castShape", r, gap, 13)
+    if previous then
+        r.preparedDue = r.due
+        self:Update(at)
+    else
+        r.prepareNext = r.index + 1
+    end
+end
+
+function Timeline:PrepareDispel(pull, sample, at)
+    if pull ~= self.pull or pull.dead or pull.recovered then return end
+    if sample.id == 1271632 or sample.id == 1286114 then
+        if PrepareMark(self, sample.id, at) then self:Update(at) end
+        return
+    end
+    -- 第一轮暗相已由阶段证据支持，只有该轮独有窗口内的同条完读能续一次。
+    local r = self.byID[1271352][1]
+    if r.paused or r.unboundDue or r.lastObservation or r.projection or not r.due
+        or math.abs(at - sample.slot) > .65 then return end
+    if r.index == 2 and r.lastDue == sample.slot then
+        r.preparedDue = r.due
+        self:Update(at)
+    elseif r.index == 1 and r.due == sample.slot then
+        r.prepareNext = 2
+    else return end
+    Trace("castShape", r, at - sample.slot, 14)
 end
 
 -- 同条完成或首次看到明确恐魔可校正下一轮，不补播本轮。
@@ -841,7 +930,7 @@ end
 function Timeline:Observe(id, at, edge, ends)
     if not self.pull or self.pull.clockOrigin and at < self.pull.clockOrigin then return end
     -- 双首领的两次点名可能错开，歌木的后续宝珠不能重启开场序列。
-    if self.pull.boss.boss == 3485 or self.pull.boss.boss == 3487 then return end
+    if self.pull.boss.boss == 3485 or self.pull.boss.boss == 3487 or self.pull.boss.boss == 3490 then return end
     if id == CHAIN and edge == "success" then
         OpeningTotems(self, at)
         return
@@ -894,6 +983,7 @@ function Timeline:Observe(id, at, edge, ends)
         EnterDream(self, at, false)
         changed = true
     end
+    if id == 1271632 and edge == "success" and PrepareMark(self, id, at) then changed = true end
     if cancels and (edge == "success" or cascade or edge == "start" and id == 1271352) then
         for _, r in ipairs(cancels) do
             if not r.canceled and (not r.origin or at >= r.origin) then
@@ -1141,8 +1231,10 @@ end
 
 local function Tide(self, s, event, id, now, actor)
     if event == "away" then
-        if not actor or s.away then return end
+        if not actor or s.away and not s.returned then return end
+        self.pull.tideAt, self.pull.tideActor, self.pull.tidePace, self.pull.tideSeen = nil, nil, nil, nil
         s.away, s.spitUntil, s.returned = actor, nil, nil
+        s.leftAt, s.returnCast = now, nil
         -- Retire even an older native handle when this boss leaves.
         Discard(self, self.byID[1263086][1])
         Evidence(1263086, 3)
@@ -1150,10 +1242,18 @@ local function Tide(self, s, event, id, now, actor)
         return
     end
     if event == "return" then
-        if actor == s.away and not s.returned then s.returned = now end
+        if actor == s.away and s.leftAt and not s.returned then
+            s.returned = now
+            Evidence(1263086, 1, now - s.leftAt)
+        end
         return
     end
+    if event == "success" and id == 1263726 and actor and actor == s.spitActor and not s.away
+        and s.spitUntil and math.abs(now - s.spitUntil) <= .2 then
+        self.pull.tideAt, self.pull.tideActor = now, actor
+    end
     if event == "cancel" and id == 1263726 then
+        self.pull.tideAt, self.pull.tideActor = nil, nil
         s.spitUntil = nil
         if self.byID[1263086][1].projection and Retire(self, 1263086) then self:Update(now) end
         return
@@ -1205,12 +1305,21 @@ local function Eclipse(self, s, event, id, now, actor)
         s.dark = now
         local changed
         for _, r in ipairs(self.byAnchor[id]) do
-            if not r.anchor and not r.lastObservation and Project(self, r.spec.id, now, at + r.spec.anchorDelay) then
+            local due = at + r.spec.anchorDelay
+            -- 瀑流自然结束与已有互证一致时，保留原准备及已发标记，不降回单轮静默预计。
+            local prepared = r.shadow and r.preparedDue and r.preparedDue == r.due and NearHit(due, r.due, 1.5)
+            if not prepared and not r.anchor and not r.lastObservation and Project(self, r.spec.id, now, due) then
                 changed = true
             end
         end
         if changed then self:Update(now) end
     elseif event == "cancel" and id == 1288388 then
+        local r = self.byID[1271352][1]
+        if s.flow and r.index == 1 and r.preparedDue and not (r.anchor or r.lastObservation or r.native) then
+            if r.sentVisual then YHUD.RaidContext:Hide(r.alert) end
+            r.preparedDue, r.prepareNext = nil, nil
+            self:Update(now)
+        end
         s.flow = nil
         Evidence(id, 3)
     end
@@ -1239,9 +1348,13 @@ local function Crystal(self, s, event, id, now)
         local start = s.yell
         s.yell = nil
         if r.anchor or r.lastObservation then return end
-        local delay = r.spec.times[1]
-        if now >= start + delay then delay = r.spec.times[2] end
-        if Project(self, 1293889, now, start + delay) then
+        local index = now >= start + r.spec.times[1] and 2 or 1
+        if Project(self, 1293889, now, start + r.spec.times[index]) then
+            -- 保留刚过期的首轮供迟到的实测校正，第二轮以后使用正常周期。
+            if index == 2 then
+                r.index, r.lastDue = index, start + r.spec.times[1]
+                CountOccurrence(r)
+            end
             s.crystalEstimate = true
             self:Update(now)
         end

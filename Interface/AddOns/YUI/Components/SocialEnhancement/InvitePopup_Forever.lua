@@ -64,7 +64,7 @@ local held, replaying, temporary = {}, false, false
 -- 仅按需查看当前声音状态和最近三次拦截路径，不输出角色或公会名。
 function Guard:SoundStatus()
     local state = {
-        mute = self.config.mute, lowLevel = API.IsLowLevel(), paused = self:IsPaused(),
+        mute = self.config.mute, lowLevel = API.IsLowLevel(self.config.levelLimit), paused = self:IsPaused(),
         guild = held[GUILD_FILE] == true, party = held[INVITE_FILE] == true, partyAlt = held[PARTY_FILE] == true,
     }
     for i, r in ipairs(self:History()) do
@@ -173,7 +173,7 @@ end
 function Guard:SyncInviteSound(event)
     local levelUpSound = event == "PLAYER_LEVEL_UP" and held[GUILD_FILE]
     if not self.enabled or not self.config.mute
-        or event == "PLAYER_REGEN_DISABLED" or Security.InCombatLockdown() or not API.IsLowLevel() then
+        or event == "PLAYER_REGEN_DISABLED" or Security.InCombatLockdown() or not API.IsLowLevel(self.config.levelLimit) then
         self:StopInviteSound()
         if levelUpSound then self:PlayGuildSound() end
         return

@@ -4,7 +4,7 @@
 ## Notes: WoW: Forever helper - talent planner, leveling plan, loot table and wishlist, Tier 1 sets, macros, news, change tooltips, beta data
 ## Notes-zhCN: 《无限》助手：天赋模拟 · 升级规划 · 掉落表与心愿单 · T1 套装 · 宏库 · 资讯 · 改动提示 · 公测数据
 ## Author: GearInsight
-## Version: 1.14.18
+## Version: 1.14.20
 ## SavedVariables: GearInsightForeverDB
 ## IconTexture: Interface\Icons\inv_misc_map_01
 ## AddonCompartmentFunc: GearInsightForever_OnAddonCompartmentClick
@@ -121,7 +121,6 @@ DungeonNav.lua
 DungeonNavData.lua
 DungeonNavMap.lua
 # 11-21 GI-329 外服登录自动加入 Chinese 频道（HOLD）：排在 Settings.lua / Layer.lua 后面（登记设置项、认插件自己的频道）
-ChineseChan.lua
 # 11-24 发现稀有 → 弹框问要不要喊公会（HOLD，和 _Gate 的 RareCall.lua 一起解除）：认稀有 + 防打扰 + 设置项；排在 Settings.lua 后面（用 ns.RegisterSettings）
 RareCallStub.lua
 # 11-24 插件过期提醒（1.5.1 解除 HOLD）：排在 Layer.lua / Settings.lua 后面（往位面心跳加 v 字段、登记设置项）

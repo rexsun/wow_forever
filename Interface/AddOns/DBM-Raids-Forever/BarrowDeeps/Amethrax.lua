@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod("Amethrax", "DBM-Raids-Forever", 1)
 
-mod:SetRevision("20261213233814")
-mod.logsNeeded = true
+mod:SetRevision("20261214023854")
+--mod.logsNeeded = true
 mod:SetEncounterID(3484)
 mod:SetCreatureID(259907)
 mod:SetZone(3052)

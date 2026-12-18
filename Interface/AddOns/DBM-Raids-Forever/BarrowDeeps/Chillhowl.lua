@@ -1,8 +1,8 @@
 local mod	= DBM:NewMod("Chillhowl", "DBM-Raids-Forever", 1)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261213234952")
-mod.logsNeeded = true
+mod:SetRevision("20261214023854")
+--mod.logsNeeded = true
 mod:SetCreatureID(259867)
 mod:SetEncounterID(3491)
 mod:SetZone(3052)

@@ -12,7 +12,7 @@ local historyOpen = false
 local search = YUI.Settings and YUI.Settings.Search
 if search and search.RegisterCatalog then
     search:RegisterCatalog("component:SocialEnhancement", "SocialEnhancement", "",
-        "invite.title invite.guild invite.party invite.mute invite.recent invite.alts invite.repeats invite.pause invite.history.show")
+        "invite.title invite.level_limit invite.guild invite.party invite.mute invite.recent invite.alts invite.repeats invite.pause invite.history.show")
 end
 
 local function PlainText(value)
@@ -91,6 +91,13 @@ function Guard:AddOptions(options, refresh)
     end
 
     options[#options + 1] = { type = "divider", label = L["invite.title"], width = WIDTH, alignLeft = true }
+    options[#options + 1] = {
+        type = "slider", label = L["invite.level_limit"], tooltip = L["invite.level_limit.tooltip"],
+        width = WIDTH, inline = true, min = 1, max = self.MAX_LEVEL_LIMIT, step = 1,
+        default = YUI.API.Invites.DEFAULT_LEVEL_LIMIT, instantUpdate = false,
+        get = function() return self:GetConfig().levelLimit end,
+        set = function(value) self:SetLevelLimit(value) end,
+    }
     options[#options + 1] = {
         type = "row", gap = GAP, rowGap = 10, children = { Mode("guild"), Mode("party") },
     }

@@ -32,8 +32,8 @@ RB.REFRESH = 0.5         -- 秒：事件合并刷新
 
 local KINDS = { "tank", "heal", "melee", "ranged" }
 RB.KINDS = KINDS
-local ROLE_CODE = { T = "tank", H = "heal", M = "melee", R = "ranged", D = "dps", ["*"] = "any" }
-local CODE_OF = { tank = "T", heal = "H", melee = "M", ranged = "R", dps = "D", any = "*" }
+local ROLE_CODE = { T = "tank", H = "heal", M = "melee", R = "ranged", D = "dps", ["*"] = "any", ["-"] = "none" }
+local CODE_OF = { tank = "T", heal = "H", melee = "M", ranged = "R", dps = "D", any = "*", none = "-" }
 RB.ROLE_CODE = ROLE_CODE
 RB.ARMOR = { MAGE = "cloth", WARLOCK = "cloth", PRIEST = "cloth", ROGUE = "leather", DRUID = "leather", HUNTER = "mail", SHAMAN = "mail", WARRIOR = "plate", PALADIN = "plate" }
 RB.ARMORS = { "cloth", "leather", "mail", "plate" }
@@ -217,11 +217,47 @@ function RB.Import(text)
     RB.layout = nil
     return t
 end
-function RB.UseBuiltin() local d = RB.DB(); d.tpl, d.src = nil, nil; RB.layout = nil end
+function RB.UseBuiltin() local d = RB.DB(); d.tpl, d.src = nil, nil; RB.pureTpl = nil; RB.layout = nil end
+-- 保存修改后的模板对象到存档（用于清空模板 / 格子点击自选职业与职责）
+function RB.SaveTpl(t)
+    if not (t and type(t.slots) == "table") then return nil end
+    local d = RB.DB()
+    d.tpl, d.src = RB.Export(t), "import"
+    RB.layout = nil
+    return t
+end
+-- 清空全部 40 个坑位（设为空坑「-」），不在团里时同时隐藏旧名单预览人名，只做纯职业专精模板
+function RB.ClearTemplate(title)
+    RB.pureTpl = true
+    local t = { title = (type(title) == "string" and title ~= "") and title or L("自定义模板", "Custom"), slots = {} }
+    for i = 1, 40 do
+        t.slots[i] = { r = "-", g = math.floor((i - 1) / 5) + 1, n = (i - 1) % 5 + 1 }
+    end
+    return RB.SaveTpl(t)
+end
+-- 编辑单个坑位（i = 1..40；r = T/H/M/R/D/*/-，c = 职业 token 或 nil，s = 专精名或 nil）
+function RB.SetSlot(i, r, c, s)
+    i = tonumber(i)
+    if not i or i < 1 or i > 40 then return nil end
+    local t = RB.Template()
+    local sl = t.slots[i]
+    if not sl then return nil end
+    r = tostring(r or "-"):upper()
+    if not ROLE_CODE[r] then r = "-" end
+    if r == "-" then sl.r, sl.c, sl.s = "-", nil, nil
+    else
+        sl.r = r
+        sl.c = (type(c) == "string" and c ~= "") and c:upper() or nil
+        sl.s = (type(s) == "string" and s ~= "") and s or nil
+    end
+    if t.from == "builtin" then t.title = L("自定义模板", "Custom") end
+    return RB.SaveTpl(t)
+end
 function RB.UseList()
     local t, why = RB.FromList()
     if not t then return nil, why end
     RB.DB().src = "list"
+    RB.pureTpl = nil
     RB.layout = nil
     return t
 end
@@ -294,6 +330,7 @@ end
 -- 合不合：0 = 职责不合；1 = 职责合；2 = 职责 + 职业合；3 = 再加专精合（坑位没要求专精也算）
 function RB.Fit(sl, p)
     local want = ROLE_CODE[sl.r or "*"] or "any"
+    if want == "none" then return 0 end
     local k = p.kind
     local roleOk = want == "any" or want == k or (want == "dps" and (k == "melee" or k == "ranged"))
     if not roleOk then return 0 end
@@ -357,14 +394,16 @@ function RB.Stats(slots, people)
     for _, k in ipairs({ "tank", "heal", "melee", "ranged", "dps" }) do st.kind[k] = { cur = 0, need = 0 } end
     for _, a in ipairs(RB.ARMORS) do st.armor[a] = { cur = 0, need = 0 } end
     for _, c in ipairs(RB.CLASSES) do st.cls[c] = { cur = 0, need = 0 } end
+    local anyNonNone = false
     for _, sl in ipairs(slots) do
         local want = ROLE_CODE[sl.r or "*"]
-        if want ~= "any" then st.need = st.need + 1 end
+        if want ~= "none" then anyNonNone = true end
+        if want ~= "any" and want ~= "none" then st.need = st.need + 1 end
         if want == "tank" or want == "heal" or want == "melee" or want == "ranged" then inc(st.kind, want, "need") end
         if want == "melee" or want == "ranged" or want == "dps" then inc(st.kind, "dps", "need") end
         if sl.c then inc(st.cls, sl.c, "need"); inc(st.armor, RB.ARMOR[sl.c], "need") end
     end
-    if st.need == 0 then st.need = #slots end
+    if st.need == 0 and anyNonNone then st.need = #slots end
     for _, p in ipairs(people) do
         inc(st.kind, p.kind, "cur")
         if p.kind == "melee" or p.kind == "ranged" then inc(st.kind, "dps", "cur") end
@@ -379,7 +418,7 @@ function RB.Stats(slots, people)
         local p = at[i] and by[at[i]]
         local want = ROLE_CODE[sl.r or "*"]
         local fit = p and RB.Fit(sl, p) or 0
-        if want ~= "any" and fit == 0 then   -- 空着 / 职责不合 = 缺这个职责
+        if want ~= "any" and want ~= "none" and fit == 0 then   -- 空着 / 职责不合 = 缺这个职责
             if not miss[want] then miss[want] = { kind = want, n = 0, cls = {}, any = 0 }; order[#order + 1] = want end
             local m = miss[want]
             m.n = m.n + 1
@@ -398,10 +437,35 @@ function RB.Stats(slots, people)
     return st
 end
 
+-- 检查一个候选人（cls, kind, spec）是否正好填上当前模板的一个空缺（extraPeople = 已发邀请在途的候选人，避免同一缺口被重复拉爆）
+-- 返回 匹配分（3 专精全合 / 2 职业职责合 / 1 仅职责合 / 0 不缺）, 命中的坑位序号
+function RB.NeedFit(cls, kind, spec, extraPeople)
+    local tpl = RB.Template()
+    local ppl = RB.People()
+    if type(extraPeople) == "table" then
+        for _, x in ipairs(extraPeople) do ppl[#ppl + 1] = x end
+    end
+    local at = RB.Match(tpl.slots, ppl, {})
+    local cand = { cls = cls, kind = kind, spec = spec }
+    local best, bestI = 0, nil
+    for i, sl in ipairs(tpl.slots) do
+        local want = ROLE_CODE[sl.r or "*"]
+        if not at[i] and want ~= "none" then
+            local f = RB.Fit(sl, cand)
+            -- 坑位指定了职业时，只招模板要求的职业（f >= 2）；未指定职业时 f >= 1 即可
+            local ok = sl.c and (f >= 2) or (not sl.c and f >= 1)
+            if ok and f > best then best, bestI = f, i end
+        end
+    end
+    return best, bestI
+end
+
 -- ---------- 当前状态：人 + 模板 + 坑位 ----------
 -- 人：复用 RaidGroups.lua 的 GR.People()（在团里 = 团里的人带名单信息；不在 = 名单正式的人）
 function RB.People()
     local list = {}
+    -- 不在团里且点了「清空模板」准备纯职业专精配置时，不把旧名单里残留的人名画进来干扰编辑；进团后只看真正在团里的队友
+    if RB.pureTpl and not API.inRaid() then return list end
     if R.GR and R.GR.People then
         local ok, ppl = pcall(R.GR.People)
         if ok and type(ppl) == "table" then list = ppl end

@@ -90,6 +90,8 @@ function Model:ApplyBag(id, incoming, capacity, family, isInitial, kind, recentC
     bag.kind=kind or "bags"
     local trackSort=YUI.IsForever and bag.kind=="bags" and space~="keyring"
     local sortChanged=trackSort and structural
+    -- These changes can invalidate a prepared page even with identical slot references.
+    local layoutChangedInPlace=structural
     local trackRecent=recentChanges and not isInitial and bag.kind=="bags"
     local trackBaseline=trackRecent and recentBaseline
     trackPlacementLoot=trackPlacementLoot and bag.kind=="bags" and space~="keyring"
@@ -145,6 +147,7 @@ function Model:ApplyBag(id, incoming, capacity, family, isInitial, kind, recentC
                 if identityChanged or boeChanged then self:Tag(old)
                 else old.section, old.group, old.groupOrder = section, group, groupOrder end
                 structural = structural or identityChanged or groupingChanged
+                layoutChangedInPlace = layoutChangedInPlace or identityChanged or groupingChanged
                 changed = true
                 if changedSlots then changedSlots[#changedSlots+1]=slot end
             end
@@ -191,6 +194,7 @@ function Model:ApplyBag(id, incoming, capacity, family, isInitial, kind, recentC
         end
     end
     bag.previousCapacity = capacity
+    if trackSort and layoutChangedInPlace then self.carryLayoutRevision=(self.carryLayoutRevision or 0)+1 end
     if changed or structural then self.revision = self.revision + 1 end
     return structural, changed, occupiedDelta, chargeSlotsChanged, sortChanged
 end
@@ -229,6 +233,7 @@ function Model:List(ids)
     return result, empties
 end
 function Model:Reset()
+    self.carryLayoutRevision=nil
     self.bags, self.byUID, self.totals, self.waiting = {}, {}, {}, {}
     self.recentCursor=nil
     self.combatArrivals=nil

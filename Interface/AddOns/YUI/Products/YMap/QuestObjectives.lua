@@ -487,11 +487,21 @@ local function SetRoute(addon)
     for _, event in ipairs(routeEvents) do handles[#handles + 1] = addon.On(event, OnRouteChanged) end
 end
 
+local function TrackedQuestID()
+    return Quest and Quest.GetSuperTrackedQuestID and Quest.GetSuperTrackedQuestID() or nil
+end
+
+local function OnSuperTrackingChanged()
+    -- Route and watch changes have their own subscriptions. A different map
+    -- pin alone does not change the native quest used by either display.
+    if not pending and not InCombatLockdown() and TrackedQuestID() ~= trackedID then Queue() end
+end
+
 local function SetTrackingEvents(value)
     if trackingEventsActive == value then return end
     trackingEventsActive = value
     if value then
-        Event:On("SUPER_TRACKING_CHANGED", Queue, trackingOwner)
+        Event:On("SUPER_TRACKING_CHANGED", OnSuperTrackingChanged, trackingOwner)
         Event:On("QUEST_WATCH_LIST_CHANGED", Queue, trackingOwner)
     else
         Event:OffOwner(trackingOwner)
@@ -518,7 +528,7 @@ local function GetRouteTarget(addon)
 end
 
 local function GetCurrentTarget()
-    trackedID = Quest and Quest.GetSuperTrackedQuestID and Quest.GetSuperTrackedQuestID() or nil
+    trackedID = TrackedQuestID()
     routeID, watchedID = nil, nil
     if GetUnfinishedQuest(trackedID) then return trackedID end
 

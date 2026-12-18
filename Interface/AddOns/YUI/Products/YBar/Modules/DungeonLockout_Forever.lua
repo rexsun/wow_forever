@@ -21,7 +21,7 @@ local function Now()
     return System.GetServerTime() or time()
 end
 
-local function Clock(seconds)
+function Module.FormatCountdown(seconds)
     seconds = math.max(0, math.ceil(seconds))
     return ("%02d:%02d"):format(math.floor(seconds / 60), seconds % 60)
 end
@@ -86,7 +86,7 @@ function Module:GetSettingsIcon() return self.defaultIcon end
 function Module:GetWidth() return self.width or 60 end
 
 function Module:GetStatusText(now)
-    if self.deadline then return L["lockout.bar.full"], Clock(self.deadline - now) end
+    if self.deadline then return L["lockout.bar.full"], Module.FormatCountdown(self.deadline - now) end
     if self.state == "unknown" then
         return L["lockout.bar.full"], L["lockout.bar.unknown"]
     end
@@ -175,8 +175,8 @@ end
 function Module:Schedule(now, showing)
     local visible = self.frame and self.frame:IsVisible() and (showing or self.frame:GetAlpha() > 0)
     local wake = self.nextChange
-    if self.deadline and visible and self.display ~= "icon" then
-        wake = math.min(self.deadline, wake or self.deadline, now + 1)
+    if visible and ((self.deadline and self.display ~= "icon") or (self.hovered and next(self.tooltipDeadlines))) then
+        wake = math.min(self.deadline or math.huge, wake or math.huge, now + 1)
     end
     if not wake or not self.active then
         self:CancelTimer("timer")
@@ -192,7 +192,12 @@ end
 function Module:OnBarDisplayChanged(showing)
     if not self.active then return end
     local now = Now()
-    if showing then self:RenderBar(now) else self:CloseVisitConfirmation() end
+    if showing then
+        self:RenderBar(now)
+    else
+        self:OnLeave()
+        self:CloseVisitConfirmation()
+    end
     self:Schedule(now, showing)
 end
 
@@ -214,8 +219,9 @@ function Module:CreateTick()
 end
 
 function Module:Draw(now, changed)
-    if self.frame and self.frame:IsVisible() and (changed or self.frame:GetAlpha() > 0) then
-        if not changed and self.display ~= "icon" and (self.measuredReservedWidth or 0) > 0
+    local barCountdown = self.deadline and self.display ~= "icon"
+    if self.frame and self.frame:IsVisible() and (changed or (barCountdown and self.frame:GetAlpha() > 0)) then
+        if not changed and (self.measuredReservedWidth or 0) > 0
             and self.measuredReservedWidth + 1 <= self.maxWidth and not self.reservedWidthPending then
             -- The reserved width already accommodates every countdown value.
             local _, value = self:GetStatusText(now)
@@ -226,8 +232,8 @@ function Module:Draw(now, changed)
         else
             self:RenderBar(now)
         end
-        if self.hovered and changed then self:OnEnter(self.frame) end
     end
+    if self.hovered then self:UpdateTicketTooltip(now, changed) end
     if changed and self.details and self.details:IsShown() then self:RefreshDetails(now) end
 end
 
@@ -539,10 +545,17 @@ function Module:Undo()
     if Model.Undo(self.store, now) then self:Refresh(now, "correction") end
 end
 
+-- A restored confirmation card still points to the first, now closed leg.
+local function ConfirmationReturn(self, row)
+    local visit = self.visit
+    if self.confirmation and self.confirmation.visit == row and visit and visit.inside
+        and visit.reason == "reentry" and not visit.reused then return visit end
+end
+
 function Module:Confirm(row)
     if not self.active then return end
     local now = Now()
-    if Model.Confirm(self.store, row, now) then
+    if Model.Confirm(self.store, row, now, ConfirmationReturn(self, row)) then
         self:CloseVisitConfirmation(row)
         self:Refresh(now, "confirmed_entry")
     end
@@ -551,7 +564,7 @@ end
 function Module:KeepPreviousVisit(row)
     if not self.active then return end
     local now = Now()
-    if Model.KeepPreviousVisit(row, now) then self:Refresh(now) end
+    if Model.KeepPreviousVisit(self.store, row, now, ConfirmationReturn(self, row)) then self:Refresh(now) end
 end
 
 function Module:CanAnnounce()

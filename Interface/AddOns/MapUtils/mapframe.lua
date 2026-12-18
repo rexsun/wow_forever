@@ -1930,6 +1930,262 @@ end
 
 SmoothZoom.hookedPins = setmetatable({}, {__mode = "k"})
 SmoothZoom.hookedShadowMaps = setmetatable({}, {__mode = "k"})
+SmoothZoom.hookedCustomPins = setmetatable({}, {__mode = "k"})
+SmoothZoom.customPinState = setmetatable({}, {__mode = "k"})
+SmoothZoom.selfScalingPins = setmetatable({}, {__mode = "k"})
+
+function SmoothZoom.IsOwnCanvasFrame(obj)
+	return obj ~= nil and ((MapUtils.ownCanvasFrames ~= nil and MapUtils.ownCanvasFrames[obj] == true) or obj.canvasScale ~= nil)
+end
+
+function SmoothZoom.IsLeaMapsPin(pin)
+	return pin ~= nil and pin.isLeaMapsPin == true
+end
+
+function SmoothZoom.GetBlizzardCanvasScale(container)
+	local blizzScale = frame ~= nil and frame.GetCanvasScale ~= nil and frame:GetCanvasScale() or nil
+	if type(blizzScale) == "number" and blizzScale > 0 then return blizzScale end
+	blizzScale = container ~= nil and container.GetScaleForMinZoom ~= nil and container:GetScaleForMinZoom() or nil
+	if type(blizzScale) == "number" and blizzScale > 0 then return blizzScale end
+
+	return 1
+end
+
+function SmoothZoom.GetLeaMapsPinCoords(pin)
+	local data = pin ~= nil and pin.data or nil
+	if type(data) ~= "table" then return nil, nil end
+	local x, y = data[2], data[3]
+	if type(x) ~= "number" or type(y) ~= "number" then return nil, nil end
+
+	return x / 100, y / 100
+end
+
+function SmoothZoom.IsCustomPin(pin, parent, parentW, parentH)
+	if pin == nil or parent == nil or pin.owningMap == frame or SmoothZoom.IsOwnCanvasFrame(pin) or SmoothZoom.selfScalingPins[pin] then return false end
+	if pin.IsForbidden ~= nil and pin:IsForbidden() then return false end
+	if pin.SetPinSize ~= nil or pin.DrawBlob ~= nil or pin.SetBorderScalar ~= nil or pin.insetIndex ~= nil then return false end
+	if type(pin.startScale) == "number" and type(pin.endScale) == "number" then return false end
+	if SmoothZoom.IsCanvasLayerPin(pin) then return false end
+	if pin.SetScale == nil or pin.GetScale == nil or pin.GetPoint == nil or pin.SetPoint == nil then return false end
+	if SmoothZoom.IsLeaMapsPin(pin) then return true end
+	if pin.GetObjectType ~= nil then
+		local objType = pin:GetObjectType()
+		if objType ~= "Frame" and objType ~= "Button" then return false end
+	end
+
+	if pin.GetNumPoints ~= nil and pin:GetNumPoints() ~= 1 then return false end
+	local point, relTo, relPoint, offX, offY = pin:GetPoint(1)
+	if point == nil or relTo ~= parent or relPoint == nil or type(offX) ~= "number" or type(offY) ~= "number" then return false end
+	if pin.GetSize ~= nil then
+		local w, h = pin:GetSize()
+		if type(w) ~= "number" or type(h) ~= "number" or w < 2 or h < 2 or w > 128 or h > 128 then return false end
+		if type(parentW) == "number" and parentW > 0 and w >= parentW * 0.4 then return false end
+		if type(parentH) == "number" and parentH > 0 and h >= parentH * 0.4 then return false end
+	end
+
+	if pin.GetNumRegions ~= nil and pin:GetNumRegions() <= 0 then return false end
+
+	return true
+end
+
+function SmoothZoom.CaptureCustomPinAnchor(pin, state, parent, parentW, parentH, decodeScale)
+	if SmoothZoom.IsLeaMapsPin(pin) then
+		local px, py = SmoothZoom.GetLeaMapsPinCoords(pin)
+		if px ~= nil and py ~= nil then
+			state.point = "CENTER"
+			state.relPoint = "TOPLEFT"
+			state.normX = px
+			state.normY = -py
+			state.parent = parent
+
+			return true
+		end
+	end
+
+	if pin.GetNumPoints ~= nil and pin:GetNumPoints() ~= 1 then return false end
+	local point, relTo, relPoint, offX, offY = pin:GetPoint(1)
+	if point == nil or relTo ~= parent or relPoint == nil or type(offX) ~= "number" or type(offY) ~= "number" then return false end
+	if type(decodeScale) ~= "number" or decodeScale <= 0 then decodeScale = 1 end
+	local cx, cy = offX * decodeScale, offY * decodeScale
+	local curScale = pin.GetScale ~= nil and pin:GetScale() or nil
+	if relPoint == "TOPLEFT" and type(curScale) == "number" and curScale > 0 and math.abs(curScale - decodeScale) > 0.0005 then
+		local outA = cx < -parentW * 0.15 or cx > parentW * 1.15 or cy > parentH * 0.15 or cy < -parentH * 1.15
+		if outA then
+			local bx, by = offX * curScale, offY * curScale
+			if bx >= -parentW * 0.15 and bx <= parentW * 1.15 and by <= parentH * 0.15 and by >= -parentH * 1.15 then
+				cx, cy = bx, by
+			end
+		end
+	end
+
+	state.point = point
+	state.relPoint = relPoint
+	state.normX = cx / parentW
+	state.normY = cy / parentH
+	state.parent = parent
+
+	return true
+end
+
+function SmoothZoom.HookCustomPin(pin)
+	if not SmoothZoom.taintFree or pin == nil or pin.SetScale == nil or SmoothZoom.hookedCustomPins[pin] then return end
+	if pin.IsForbidden ~= nil and pin:IsForbidden() then return end
+	SmoothZoom.hookedCustomPins[pin] = true
+	hooksecurefunc(pin, "SetScale", function(self, newScale)
+		if SmoothZoom.rescalingPin or SmoothZoom.selfScalingPins[self] or SmoothZoom.IsOwnCanvasFrame(self) then return end
+		if type(newScale) ~= "number" or newScale <= 0 then return end
+		local container = WheelZoom.container
+		local blizzScale = SmoothZoom.GetBlizzardCanvasScale(container)
+		local state = SmoothZoom.customPinState[self]
+		local view = SmoothZoom.GetActiveView(container)
+		if state ~= nil and not SmoothZoom.IsLeaMapsPin(self) and state.baseScale ~= nil and view ~= nil and state.lastMapID == view.mapID and math.abs(view.scale - blizzScale) > 0.05 and math.abs(newScale - (state.addonScale or 0)) > 0.01 and math.abs(newScale - (state.baseScale / view.scale)) <= 0.01 then
+			if state.lastSelfScaleView ~= view.scale then
+				state.selfScaleHits = (state.selfScaleHits or 0) + 1
+				state.lastSelfScaleView = view.scale
+			end
+
+			if (state.selfScaleHits or 0) >= 2 then SmoothZoom.selfScalingPins[self] = true end
+
+			return
+		elseif state ~= nil then
+			state.selfScaleHits = 0
+			state.lastSelfScaleView = nil
+		end
+
+		if state == nil then
+			state = {}
+			SmoothZoom.customPinState[self] = state
+		end
+
+		state.sawAddonSetScale = true
+		state.addonScale = newScale
+		state.baseScale = newScale * blizzScale
+		if view ~= nil then state.lastMapID = view.mapID end
+		if view == nil then return end
+		if InCombatLockdown() and self.IsProtected ~= nil and self:IsProtected() then return end
+		SmoothZoom.RescaleSingleExternalPin(container, self, view.scale)
+	end)
+	if pin.SetSize ~= nil then
+		hooksecurefunc(pin, "SetSize", function(self, newW, newH)
+			if SmoothZoom.rescalingPin or SmoothZoom.selfScalingPins[self] or SmoothZoom.IsOwnCanvasFrame(self) then return end
+			if type(newW) ~= "number" or type(newH) ~= "number" or newW <= 0 or newH <= 0 then return end
+			local container = WheelZoom.container
+			local state = SmoothZoom.customPinState[self]
+			local view = SmoothZoom.GetActiveView(container)
+			if state == nil or view == nil then return end
+			if not state.sawAddonSetScale and state.lastMapID == view.mapID and state.lastW ~= nil and state.lastViewScale ~= nil and math.abs(view.scale - state.lastViewScale) > 0.05 and math.abs(newW - state.lastW) > 0.25 then
+				local prevProd = state.lastW * state.lastViewScale
+				local newProd = newW * view.scale
+				if prevProd > 0 and math.abs(newProd - prevProd) <= prevProd * 0.03 then
+					SmoothZoom.selfScalingPins[self] = true
+					local restoreScale = state.addonScale or 1
+					if type(restoreScale) == "number" and restoreScale > 0 and math.abs((self:GetScale() or 0) - restoreScale) > 0.0005 and not (InCombatLockdown() and self.IsProtected ~= nil and self:IsProtected()) then
+						SmoothZoom.rescalingPin = true
+						self:SetScale(restoreScale)
+						SmoothZoom.rescalingPin = false
+					end
+
+					return
+				end
+			end
+
+			state.lastW = newW
+			state.lastViewScale = view.scale
+			state.lastMapID = view.mapID
+		end)
+	end
+
+	if pin.SetPoint ~= nil then
+		hooksecurefunc(pin, "SetPoint", function(self)
+			if SmoothZoom.rescalingPin or SmoothZoom.selfScalingPins[self] or SmoothZoom.IsOwnCanvasFrame(self) then return end
+			local container = WheelZoom.container
+			local state = SmoothZoom.customPinState[self]
+			if state == nil then return end
+			local parent = self.GetParent ~= nil and self:GetParent() or nil
+			local canvas = container ~= nil and container.Child or nil
+			if parent == nil or canvas == nil then return end
+			if parent ~= canvas and (parent.GetParent == nil or parent:GetParent() ~= canvas) then return end
+			local parentW, parentH = parent:GetSize()
+			if parentW == nil or parentW <= 0 or parentH == nil or parentH <= 0 then return end
+			if InCombatLockdown() and self.IsProtected ~= nil and self:IsProtected() then return end
+			local addonScale = state.addonScale or 1
+			if not SmoothZoom.CaptureCustomPinAnchor(self, state, parent, parentW, parentH, addonScale) then return end
+			local view = SmoothZoom.GetActiveView(container)
+			if view == nil then
+				if type(state.addonScale) == "number" and state.addonScale > 0 and math.abs((self:GetScale() or 0) - state.addonScale) > 0.0005 then
+					SmoothZoom.rescalingPin = true
+					self:SetScale(state.addonScale)
+					SmoothZoom.rescalingPin = false
+				end
+
+				return
+			end
+
+			local pinScale = state.baseScale ~= nil and (state.baseScale / view.scale) or self:GetScale()
+			if type(pinScale) ~= "number" or pinScale <= 0 then return end
+			local scaleDiff = math.abs((self:GetScale() or 0) - pinScale) > 0.0005
+			local tx, ty = (parentW * state.normX) / pinScale, (parentH * state.normY) / pinScale
+			local _, _, _, offsetX, offsetY = self:GetPoint(1)
+			local posDiff = type(offsetX) ~= "number" or type(offsetY) ~= "number" or math.abs(offsetX - tx) > 0.05 or math.abs(offsetY - ty) > 0.05
+			if scaleDiff or posDiff then
+				SmoothZoom.rescalingPin = true
+				if scaleDiff then self:SetScale(pinScale) end
+				self:ClearAllPoints()
+				self:SetPoint(state.point, parent, state.relPoint, tx, ty)
+				SmoothZoom.rescalingPin = false
+			end
+		end)
+	end
+end
+
+function SmoothZoom.RescaleCustomPin(pin, parent, parentW, parentH, scale, container)
+	local state = SmoothZoom.customPinState[pin]
+	if state == nil then
+		local curScale = pin:GetScale()
+		if type(curScale) ~= "number" or curScale <= 0 then return end
+		local curW = pin.GetWidth ~= nil and pin:GetWidth() or nil
+		local blizzScale = SmoothZoom.GetBlizzardCanvasScale(container)
+		state = {
+			["addonScale"] = curScale,
+			["baseScale"] = curScale * blizzScale,
+			["sawAddonSetScale"] = math.abs(curScale - 1) > 0.01,
+			["lastW"] = type(curW) == "number" and curW > 0 and curW or nil,
+			["lastViewScale"] = blizzScale,
+			["lastMapID"] = container ~= nil and container.mapID or nil,
+		}
+		if not SmoothZoom.CaptureCustomPinAnchor(pin, state, parent, parentW, parentH, curScale) then return end
+		SmoothZoom.customPinState[pin] = state
+	elseif state.normX == nil or state.normY == nil or state.parent ~= parent then
+		if not SmoothZoom.CaptureCustomPinAnchor(pin, state, parent, parentW, parentH, state.addonScale or pin:GetScale() or 1) then return end
+	end
+
+	SmoothZoom.HookCustomPin(pin)
+	local pinScale = state.baseScale / scale
+	if pinScale <= 0 then return end
+	local scaleDiff = math.abs((pin:GetScale() or 0) - pinScale) > 0.0005
+	local hasAnchor = state.normX ~= nil and state.normY ~= nil and state.point ~= nil and state.relPoint ~= nil
+	local tx, ty
+	local posDiff = false
+	if hasAnchor then
+		tx, ty = (parentW * state.normX) / pinScale, (parentH * state.normY) / pinScale
+		if not scaleDiff and pin.GetPoint ~= nil then
+			local _, _, _, offsetX, offsetY = pin:GetPoint(1)
+			if type(offsetX) == "number" and type(offsetY) == "number" then
+				posDiff = math.abs(offsetX - tx) > 0.05 or math.abs(offsetY - ty) > 0.05
+			end
+		end
+	end
+
+	if not scaleDiff and not posDiff then return end
+	SmoothZoom.rescalingPin = true
+	if scaleDiff then pin:SetScale(pinScale) end
+	if hasAnchor then
+		pin:ClearAllPoints()
+		pin:SetPoint(state.point, parent, state.relPoint, tx, ty)
+	end
+
+	SmoothZoom.rescalingPin = false
+end
 
 function SmoothZoom.HookPinScale(pin, isExternal)
 	if not SmoothZoom.taintFree or pin == nil or pin.SetScale == nil or SmoothZoom.hookedPins[pin] then return end
@@ -2210,6 +2466,17 @@ function SmoothZoom.InstallUnitPinGuard(container)
 	end
 	if frame.OnMapChanged ~= nil then
 		hooksecurefunc(frame, "OnMapChanged", function()
+			if SmoothZoom.taintFree and not SmoothZoom.rescalingCanvasPins then
+				local view = SmoothZoom.GetActiveView(container)
+				if view ~= nil then
+					SmoothZoom.rescalingCanvasPins = true
+					SmoothZoom.RescaleBlizzardPins(container, view.scale)
+					SmoothZoom.rescalingCanvasPins = false
+
+					return
+				end
+			end
+
 			SmoothZoom.RescaleUnitPins(container)
 		end)
 	end
@@ -2375,24 +2642,31 @@ function SmoothZoom.ScanExternalChildren(canvas)
 	if SmoothZoom.externalCanvas == canvas and SmoothZoom.externalChildCount == numChildren then return end
 	SmoothZoom.externalCanvas = canvas
 	SmoothZoom.externalChildCount = numChildren
-	local pins, containers = SmoothZoom.externalPins, SmoothZoom.externalContainers
+	local pins, customPins, containers = SmoothZoom.externalPins, SmoothZoom.externalCustomPins, SmoothZoom.externalContainers
 	if pins == nil then
-		pins, containers = {}, {}
-		SmoothZoom.externalPins, SmoothZoom.externalContainers = pins, containers
+		pins, customPins, containers = {}, {}, {}
+		SmoothZoom.externalPins, SmoothZoom.externalCustomPins, SmoothZoom.externalContainers = pins, customPins, containers
 	else
 		wipe(pins)
+		wipe(customPins)
 		wipe(containers)
 	end
 
 	local children = {canvas:GetChildren()}
 	for i = 1, #children do
 		local child = children[i]
-		if child ~= nil and child.owningMap ~= frame and not (child.IsForbidden ~= nil and child:IsForbidden()) then
+		if child ~= nil and child.owningMap ~= frame and not SmoothZoom.IsOwnCanvasFrame(child) and not (child.IsForbidden ~= nil and child:IsForbidden()) then
 			if child.owningMap ~= nil then SmoothZoom.HookShadowMap(child.owningMap) end
 			if type(child.startScale) == "number" and type(child.endScale) == "number" and child.insetIndex == nil then
 				pins[#pins + 1] = child
-			elseif child.startScale == nil and child.GetObjectType ~= nil and child:GetObjectType() == "Frame" and child.GetNumChildren ~= nil then
-				containers[#containers + 1] = child
+			elseif child.startScale == nil and child.insetIndex == nil and child.SetPinSize == nil and child.DrawBlob == nil and child.SetBorderScalar == nil then
+				local objType = child.GetObjectType ~= nil and child:GetObjectType() or nil
+				if SmoothZoom.IsLeaMapsPin(child) or objType == nil or objType == "Frame" or objType == "Button" then
+					customPins[#customPins + 1] = child
+				end
+				if objType == "Frame" and child.GetNumChildren ~= nil then
+					containers[#containers + 1] = child
+				end
 			end
 		end
 	end
@@ -2404,8 +2678,12 @@ function SmoothZoom.RescaleContainerPins(parent, scale, zoomPercent, globalPinSc
 	local children = {parent:GetChildren()}
 	for i = 1, #children do
 		local pin = children[i]
-		if pin ~= nil and pin:IsShown() and not (pin.IsForbidden ~= nil and pin:IsForbidden()) and (not inCombat or pin.IsProtected == nil or not pin:IsProtected()) and type(pin.startScale) == "number" and type(pin.endScale) == "number" and pin.insetIndex == nil then
-			SmoothZoom.RescaleExternalPin(pin, parent, parentW, parentH, scale, zoomPercent, globalPinScale, container)
+		if pin ~= nil and pin:IsShown() and not SmoothZoom.IsOwnCanvasFrame(pin) and not (pin.IsForbidden ~= nil and pin:IsForbidden()) and (not inCombat or pin.IsProtected == nil or not pin:IsProtected()) then
+			if type(pin.startScale) == "number" and type(pin.endScale) == "number" and pin.insetIndex == nil then
+				SmoothZoom.RescaleExternalPin(pin, parent, parentW, parentH, scale, zoomPercent, globalPinScale, container)
+			elseif SmoothZoom.IsCustomPin(pin, parent, parentW, parentH) then
+				SmoothZoom.RescaleCustomPin(pin, parent, parentW, parentH, scale, container)
+			end
 		end
 	end
 end
@@ -2422,11 +2700,21 @@ function SmoothZoom.RescaleExternalPins(canvas, canvasW, canvasH, scale, zoomPer
 		end
 	end
 
+	local customPins = SmoothZoom.externalCustomPins
+	if customPins ~= nil then
+		for i = 1, #customPins do
+			local pin = customPins[i]
+			if pin:IsShown() and (not inCombat or pin.IsProtected == nil or not pin:IsProtected()) and SmoothZoom.IsCustomPin(pin, canvas, canvasW, canvasH) then
+				SmoothZoom.RescaleCustomPin(pin, canvas, canvasW, canvasH, scale, container)
+			end
+		end
+	end
+
 	local containers = SmoothZoom.externalContainers
 	if containers ~= nil then
 		for i = 1, #containers do
 			local externalContainer = containers[i]
-			if externalContainer:IsShown() and not (externalContainer.IsForbidden ~= nil and externalContainer:IsForbidden()) and externalContainer:GetNumChildren() > 0 then
+			if externalContainer:IsShown() and not SmoothZoom.hookedCustomPins[externalContainer] and not (externalContainer.IsForbidden ~= nil and externalContainer:IsForbidden()) and externalContainer:GetNumChildren() > 0 then
 				SmoothZoom.RescaleContainerPins(externalContainer, scale, zoomPercent, globalPinScale, inCombat, container)
 			end
 		end
@@ -2492,6 +2780,13 @@ function SmoothZoom.RescaleSingleExternalPin(container, pin, scale)
 	local parentW, parentH = parent:GetSize()
 	if parentW == nil or parentW <= 0 or parentH == nil or parentH <= 0 then return end
 	if InCombatLockdown() and pin.IsProtected ~= nil and pin:IsProtected() then return end
+	if SmoothZoom.IsOwnCanvasFrame(pin) or SmoothZoom.selfScalingPins[pin] then return end
+	if SmoothZoom.hookedCustomPins[pin] or SmoothZoom.IsCustomPin(pin, parent, parentW, parentH) then
+		SmoothZoom.RescaleCustomPin(pin, parent, parentW, parentH, scale, container)
+
+		return
+	end
+
 	if type(pin.startScale) ~= "number" or type(pin.endScale) ~= "number" or pin.insetIndex ~= nil then return end
 	local minScale = container.GetScaleForMinZoom and container:GetScaleForMinZoom() or scale
 	local maxScale = container.GetScaleForMaxZoom and container:GetScaleForMaxZoom() or scale
@@ -3509,6 +3804,7 @@ function WaypointOverlay.EnsureFrame(container)
 	local parent = container and (container.Child or container)
 	if parent == nil then return nil end
 	overlay = CreateFrame("Frame", nil, parent)
+	if MapUtils.RegisterOwnCanvasFrame ~= nil then MapUtils:RegisterOwnCanvasFrame(overlay) end
 	overlay:EnableMouse(true)
 	if overlay.SetMouseClickEnabled ~= nil then overlay:SetMouseClickEnabled(true) end
 	local icon = overlay:CreateTexture(nil, "OVERLAY")

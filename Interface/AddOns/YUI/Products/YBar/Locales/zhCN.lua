@@ -1041,6 +1041,7 @@ YUI.Locale:Register("YBar", "zhCN", {
     ["lockout.tooltip.remaining"] = "预计剩余",
     ["lockout.tooltip.uses"] = "%d 次",
     ["lockout.tooltip.status"] = "状态",
+    ["lockout.tooltip.in_use"] = "占用中",
     ["lockout.tooltip.estimate_warning"] = "本地估算，仅供参考。",
     ["lockout.tooltip.recounting"] = "重新统计中，仅供参考。",
     ["lockout.recounting"] = "重新统计中",

@@ -260,12 +260,12 @@ function P:Text(text,role) G:ApplyFontAppearance(text,textStyles[role] or textSt
 local function ItemFontStyle(font,size)
     return {font=font,size=math.floor(size+.5),outline="outlineShadow"}
 end
-function P:ItemTextStyle(slotSize)
+function P:ItemTextStyle(slotSize,verify)
     local config=B:GetConfig()
     local deferred=B.deferredBadgeStyles
     local overrides=deferred and deferred.config==config and deferred.styles or config.badges
     local styles=self.itemTextStyles
-    if not styles or styles.fileKey~=config.itemFont or styles.percent~=config.itemTextScale or styles.badges~=overrides then
+    if verify or not styles or styles.fileKey~=config.itemFont or styles.percent~=config.itemTextScale or styles.badges~=overrides then
         local media=YUI.LSM or (LibStub and LibStub("LibSharedMedia-3.0",true))
         local name=config.itemFont=="default" and B:GetDefaultItemFont() or config.itemFont
         local font=name~="default" and media and media:Fetch("font",name,true) or "default"
@@ -277,9 +277,16 @@ function P:ItemTextStyle(slotSize)
             if language=="zhCN" then bindFont="Fonts\\ARKai_T.ttf"
             elseif language=="zhTW" then bindFont="Fonts\\bLEI00D.ttf" end
         end
-        styles={fileKey=config.itemFont,percent=config.itemTextScale,font=font,bindFont=bindFont,badges=overrides,
-            scale=(config.itemTextScale or 100)/100,cooldowns={}}
-        self.itemTextStyles=styles
+        -- Reopening a prepared bag still checks late media registration and
+        -- locale changes. Preserve the per-size style identity on a match.
+        local body=G.GetFont and G:GetFont("font.family.body")
+        if not styles or styles.fileKey~=config.itemFont or styles.percent~=config.itemTextScale
+            or styles.badges~=overrides or styles.font~=font or styles.bindFont~=bindFont
+            or styles.body~=body or styles.language~=language or styles.skin~=config.skin then
+            styles={fileKey=config.itemFont,percent=config.itemTextScale,font=font,bindFont=bindFont,badges=overrides,
+                body=body,language=language,skin=config.skin,scale=(config.itemTextScale or 100)/100,cooldowns={}}
+            self.itemTextStyles=styles
+        end
     end
     local style=styles[slotSize]
     if not style then
@@ -540,9 +547,10 @@ function P:Apply(control)
         end
     elseif data.kind=="edit" then control:SetFontObject("GameFontHighlightSmall") end
 end
-function P:Refresh()
+function P:Refresh(reopening)
     self.textWidths,self.textHeights=nil,nil
-    self.itemTextStyles=nil
+    if reopening and self.itemTextStyles then self:ItemTextStyle(B:GetConfig().slotSize,true)
+    else self.itemTextStyles=nil end
     for control in pairs(self.controls) do self:Apply(control) end
     for divider in pairs(bankDividers) do PaintBankDivider(divider) end
     for _,window in pairs(B.View.windows) do

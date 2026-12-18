@@ -56,7 +56,7 @@ local function Migrate(store)
         rightClick = rightClick,
     }
     if store[FEATURE_KEY] == nil then
-        store[FEATURE_KEY] = (hasTab or hasRight) and (tabCycle or rightClick) or true
+        store[FEATURE_KEY] = tabCycle or rightClick
     end
 end
 

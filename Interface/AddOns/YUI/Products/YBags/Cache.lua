@@ -310,6 +310,7 @@ function Cache:Recount(kind)
     local container=self.player and self:GetContainer(self.playerKey,kind)
     if not container then return end
     RebuildTotals(container)
+    self.professionTooltip=nil
 end
 function Cache:List()
     local result={}
@@ -446,7 +447,13 @@ function Cache:AppendTooltip(item,tooltip,processed)
     if item.members and item.charges~=nil and (item.displayCount or 0)>1 then
         tooltip:AddLine(string.format(B:T("item.group_charges"),item.displayCount,item.charges,item.displayCount*item.charges))
     end
-    if B:GetConfig().showInventoryTooltip~=false then AppendInventoryTooltip(self,item.itemID,tooltip) end
+    if YUI.IsForever and processed and tooltip==GameTooltip and item.itemID then
+        -- Repeated native rebuilds can share the inventory lines, not the
+        -- slot's charges, drag quantity or other dynamic tooltip content.
+        self:AppendCachedInventory(tooltip,item.itemID)
+    elseif B:GetConfig().showInventoryTooltip~=false then
+        AppendInventoryTooltip(self,item.itemID,tooltip)
+    end
 end
 
 local professionTooltipLineBuffer={}

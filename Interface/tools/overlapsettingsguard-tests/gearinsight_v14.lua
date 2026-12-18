@@ -41,6 +41,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     -- entry, and a Warlock soulstone reminder with centre text, chat line and sound in group instances.
     { id = "gi.wostears", values = { raidTears = { on = false, sound = false } }, owner = "DBM-Core" },
     { id = "gi.soulstone", values = { soulstone = { on = false, sound = false } }, owner = "YUI" },
+    -- 1.14.20: Alterac Valley quest turn-ins at every gossip and quest page, without a click.
+    { id = "gi.avturnin", values = { pvpbg = { avTurnIn = false } }, owner = "YUI" },
   }
   local BUFFASK = { buffAsk = { auto = false, field = false, dmode = "off", ss = false } }
 
@@ -79,7 +81,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       supply = { tier = 3, spec = { ["Ann-Realm"] = "fire" } }, raidCLog = { stop = true },
       raidCmd = { boss = "chillhowl", strip = true }, lockout = { shown = true }, wheel = { dockPos = { 1, 2 } },
       raidScan = { aiWords = "zu" }, trkRemind = { snd = false },
-      raidTears = { pos = 4 }, soulstone = { tell = false } }
+      raidTears = { pos = 4 }, soulstone = { tell = false }, pvpbg = { avMap = false, lock = true } }
   end
 
   local function Saved(db)
@@ -167,6 +169,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     eq(db.trkRemind.snd, false, "tracking reminder sound choice kept")
     eq(db.raidTears.pos, 4, "tears timer bar position kept")
     eq(db.soulstone.tell, false, "soulstone whisper button choice kept")
+    eq(db.pvpbg.avMap, false, "AV map choice kept")
+    eq(db.pvpbg.lock, true, "battleground frame lock kept")
     local gi = BuildGI(db)
     w.Login()
     for _, rule in ipairs(RULES) do eq(StatusOf(w.ns.Check(), rule.id), "off", rule.id) end
@@ -236,6 +240,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     db.raidCLog.on, db.raidFungal.mark, db.raidWarn.on, db.raidCmd.alert, db.raidDeath.on = nil, true, true, true, nil
     db.raidScan.ai, db.lockout.on, db.wheel.on, db.trkRemind.on = true, nil, true, true
     db.raidTears.on, db.raidTears.sound, db.soulstone.on = nil, true, nil
+    db.pvpbg.avTurnIn = true
     w.Tick()
     for _, rule in ipairs(RULES) do AssertValues(db, rule.values, rule.id .. " after settings-page edits") end
     AssertValues(db, BUFFASK, "gi.buffask after settings-page edits")
@@ -261,6 +266,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     eq(db.sellJunk.ahTip2, nil)
     eq(db.bagButtons.show, nil)
     eq(db.supply.auto, nil)
+    eq(db.pvpbg.avTurnIn, nil)
     for _, rule in ipairs(RULES) do eq(StatusOf(w.ns.Check(), rule.id), "inactive", rule.id) end
   end)
 
@@ -384,6 +390,18 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     ok(warlock:find("soulstone=693", 1, true), "YUI's Warlock class tools carry the soulstone")
     has("../GearInsight_Forever_ClassHunter/TrackRemind.lua", { "ns.TrackRemind = K",
       "function K.On() return ns.db ~= nil and K.DB().on ~= false end" })
+    -- 1.14.20: the turn-in handlers read pvpbg.avTurnIn (nil = on) through the hook's getter at each page.
+    has("../GearInsight_Forever_Group/PvPBGHook.lua", { "avTurnIn = true,",
+      "local function get(k) local t = ns.db and ns.db.pvpbg; local v = t and t[k]; if v == nil then return DEF[k] end; return v end",
+      "ns.PvPBGGet = get" })
+    has("../GearInsight_Forever_PvPBG/PvPBG.lua", { "function M.Get(k) if ns.PvPBGGet then return ns.PvPBGGet(k) end" })
+    local turnIn = ReadFile(root .. "../GearInsight_Forever_PvPAV/PvPAVTurnIn.lua")
+    local _, gates = turnIn:gsub('if not get%("av"%) or not get%("avTurnIn"%) or skipShift%(%) then return end', "")
+    eq(gates, 3, "every AV turn-in handler checks avTurnIn")
+    ok(turnIn:find('pcall(G("GetQuestReward"), 1)', 1, true), "AV turn-in takes the quest reward without a click")
+    local gossip = ReadFile(root .. "../YUI/Components/AutoGossip/AutoGossip.lua")
+    ok(gossip:find('elseif page == "QUEST_COMPLETE" and db.autoTurnIn then action = Quest.Reward end', 1, true),
+      "YUI's AutoGossip owns quest turn-ins")
     local hudDefaults = ReadFile(root .. "../YUI/Products/YHUD/Product/Defaults.lua")
     ok(hudDefaults:find("trinkets.enabled = NormalizeBoolean(trinkets.enabled, true)", 1, true), "YUI's HUD shows trinkets by default")
   end)

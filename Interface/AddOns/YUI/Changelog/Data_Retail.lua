@@ -1,6 +1,26 @@
 -- Generated from Docs/Products/YUI/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("suite", {
+-- YUI-Notes-Record: v380|mainline|c1b9f4530c6df7f9e1f25ab233946a60bc8bfab54b143a9a0ab5a745b4d659b5
+    {
+        version = "v380",
+        date = "2026-12-18",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "优化：动作条 减少技能冷却和物品状态变化时的重复刷新。",
+                "优化：小地图 减少不必要的布局和任务定位刷新。",
+                "优化：鼠标增强 减少无关物品变化引起的提示刷新。",
+                "修复：社交增强 升级时可能重新启用原本已关闭的社交功能。",
+            },
+            enUS = {
+                "Improved: Action Bars Reduced redundant updates when cooldowns and item states change.",
+                "Improved: Minimap Reduced unnecessary layout and quest location updates.",
+                "Improved: Mouse Enhancement Reduced tooltip refreshes caused by unrelated item changes.",
+                "Fixed: Social Enhancement Upgrading could re-enable previously disabled social features.",
+            },
+        },
+    },
 -- YUI-Notes-Record: v379|mainline|c7b4ff81e299f86b4362b9d876309181b60e923cb18d9744c53d09d580b450ab
     {
         version = "v379",
@@ -152,42 +172,6 @@ CL:Register("suite", {
                 "Fixed overlapping merchant items when the EllesmereUI merchant skin is enabled.",
                 "Fixed the interface reload after completing Quick Install on Retail.",
                 "Updated compatibility for Retail 12.1.7.",
-            },
-        },
-    },
--- YUI-Notes-Record: v371|mainline|13f3da9283bcd76754323cd34288ae2e5026de9b3b757e213841ee71e7275c7b
-    {
-        version = "v371",
-        date = "2026-12-01",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "目标和焦点距离：现在支持更丝滑的单数字显示模式。",
-                "距离文字新增透明度调节。",
-                "Halo 支持在自身增益缺失时显示监控，可限定战斗或副本。",
-                "Halo 技能图标可仅在冷却中或就绪时显示。",
-                "Halo 自定义冷却图标以红色提示超出射程，蓝色提示资源不足。",
-                "修复 Halo 技能冷却结束后图标仍褪色的问题。",
-                "修复 Halo 冷却结束闪光未按分组设置生效的问题。",
-                "聊天条新增可选的综合和交易频道按钮。",
-                "修复普通密语和战网密语中 Shift+Tab 退出频道的行为。",
-                "恢复随身背包开启和关闭时的音效。",
-                "好友和公会提示窗重新打开时从顶部显示。",
-                "战斗中锁定设置侧栏的模块开关。",
-            },
-            enUS = {
-                "Target and focus distance now support a smoother single-number display mode.",
-                "Distance text opacity is now adjustable.",
-                "Halo can show supported player buff monitors when a buff is missing, with optional combat or instance conditions.",
-                "Halo spell icons can appear only on cooldown or only when ready.",
-                "Halo custom cooldown icons show red for out of range and blue for insufficient resources.",
-                "Fixed Halo spell icons staying faded after cooldown.",
-                "Fixed Halo cooldown completion flashes ignoring group settings.",
-                "Added optional General and Trade buttons to the chat bar.",
-                "Fixed Shift+Tab when leaving character and Battle.net whispers.",
-                "Restored the sounds for opening and closing the backpack.",
-                "Friends and Guild popups start at the top when reopened.",
-                "Settings sidebar module toggles are locked in combat.",
             },
         },
     },

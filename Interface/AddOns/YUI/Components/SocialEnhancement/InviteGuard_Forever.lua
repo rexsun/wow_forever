@@ -6,6 +6,7 @@ local API, Security = YUI.API.Invites, YUI.API.Security
 local L = YUI.Locale:Get("SocialEnhancement")
 local Guard = { product = bootstrap and bootstrap.productId or YUI.ProductId or "suite" }
 ns.InviteGuard = Guard
+Guard.MAX_LEVEL_LIMIT = 60
 local modes = { off = true, smart = true, known = true, all = true }
 local recent, applications, blocked, history = {}, {}, {}, {}
 local allowed = {}
@@ -13,12 +14,20 @@ local linkSerial, linkSession = 0, nil
 local roster, scratch = {}, {}
 local RECENT, REPEAT, PAUSE = 1800, 300, 600
 
+local function LevelLimit(value)
+    if type(value) == "number" and value >= 1 and value <= Guard.MAX_LEVEL_LIMIT and value == math.floor(value) then
+        return value
+    end
+    return API.DEFAULT_LEVEL_LIMIT
+end
+
 -- 只保存账号选项和其他角色的公会。不导出好友、密语对象和过滤记录。
 function Guard:GetConfig()
     local global = YUI.DB:GetGlobal(self.product)
-    if not global then return { guild = "off", party = "off" } end
+    if not global then return { guild = "off", party = "off", levelLimit = API.DEFAULT_LEVEL_LIMIT } end
     if type(global.InviteGuard) ~= "table" then global.InviteGuard = {} end
     local c = global.InviteGuard
+    c.levelLimit = LevelLimit(c.levelLimit)
     if not modes[c.guild] then c.guild = "smart" end
     if not modes[c.party] then c.party = "smart" end
     if type(c.recent) ~= "boolean" then c.recent = true end
@@ -232,7 +241,7 @@ end
 
 function Guard:CanFilter(kind)
     return self.enabled and self.config[kind] ~= "off"
-        and not self:IsPaused() and not Security.InCombatLockdown() and API.IsLowLevel()
+        and not self:IsPaused() and not Security.InCombatLockdown() and API.IsLowLevel(self.config.levelLimit)
 end
 
 local function Decide(self, r)
@@ -268,9 +277,9 @@ local function ReviewGuild(self)
     if r.reason then self:QueuePopup(r) end
 end
 
-function Guard:OnLevelUp(event, level)
-    API.NoteLevelUp(level)
-    if not API.IsLowLevel() then
+function Guard:SyncLevel(event, level)
+    if event == "PLAYER_LEVEL_UP" then API.NoteLevelUp(level) end
+    if not API.IsLowLevel(self.config.levelLimit) then
         local review = self.guildReview
         self:CancelPopup("party")
         self:CancelPopup("guild")
@@ -281,6 +290,13 @@ function Guard:OnLevelUp(event, level)
         end
     end
     self:SyncInviteSound(event)
+end
+
+function Guard:SetLevelLimit(value)
+    local c, limit = self:GetConfig(), LevelLimit(value)
+    if c.levelLimit == limit then return end
+    c.levelLimit = limit
+    if YUI.InviteGuard == self then self:SyncLevel() end
 end
 
 function Guard:OnInvite(event, name, second, healer, damage, crossRealm, crossShard, _, guid, quest)
@@ -353,8 +369,8 @@ function Guard:Refresh()
     end
     local starting = not self.readyAt
     self.readyAt = self.readyAt or GetTime() + 5
-    -- 关闭静音时也必须接收升级事件，避免使用尚未更新的 10 级读数。
-    Watch("PLAYER_LEVEL_UP", "OnLevelUp")
+    -- 关闭静音时也必须接收升级事件，避免按升级前的读数拦截。
+    Watch("PLAYER_LEVEL_UP", "SyncLevel")
     if c.mute then
         Watch("PLAYER_LOGOUT", "StopInviteSound")
         Watch("PLAYER_ENTERING_WORLD", "SyncInviteSound")

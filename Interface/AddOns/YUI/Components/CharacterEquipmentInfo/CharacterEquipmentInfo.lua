@@ -1900,6 +1900,13 @@ local function OnRuntimeEvent(event, arg1, arg2)
     end
 
     TryHookFrames()
+    -- Keep visibility and combat recovery callbacks intact. Inventory events
+    -- only invalidate live views, which also read fresh data when reopened.
+    if YUI.IsForever and (event == "BAG_UPDATE_DELAYED" or event == "UNIT_INVENTORY_CHANGED")
+        and not ResolveHost() and not IsShown(_G.EquipmentFlyoutFrame) then
+        local doll = _G.PaperDollFrame
+        if not doll or (doll.IsVisible and not doll:IsVisible()) then return end
+    end
     if event == "UNIT_INVENTORY_CHANGED" then
         if IsSecret(arg1) then return end
         local inspectUnit = _G.InspectFrame and _G.InspectFrame.unit

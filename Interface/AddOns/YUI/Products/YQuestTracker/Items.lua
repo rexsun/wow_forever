@@ -122,10 +122,12 @@ local function ClearBinding(host)
     return true
 end
 
-local function IsCarriedUseItem(itemID)
+local function IsCarriedUseItem(itemID, item)
     local api = _G.C_Item
     if not (api and api.GetItemCount and api.IsEquippableItem and api.GetItemSpell) then return false end
-    if not IsID(api.GetItemCount(itemID, false, false, false, false)) then return false end
+    local count = api.GetItemCount(itemID, false, false, false, false)
+    if item then item.carriedCount = IsNumber(count) and count or false end
+    if not IsID(count) then return false end
     local equippable = api.IsEquippableItem(itemID)
     if IsSecret(equippable) or equippable ~= false then return false end
     local _, spellID = api.GetItemSpell(itemID)
@@ -149,7 +151,9 @@ local function ItemMode(questID, item)
     end
 
     if IsID(item.id) then
-        local ok, carried = pcall(IsCarriedUseItem, item.id)
+        -- Reuse the binding check for bag comparisons, never for click validation.
+        local ok, carried = pcall(IsCarriedUseItem, item.id, item)
+        if not ok then item.carriedCount = false end
         if ok and carried == true then return item.fromBags and "bag" or "item" end
     end
     if not item.fromBags and type(NativeItemClick()) == "function" and IsID(item.index) then return "quest" end

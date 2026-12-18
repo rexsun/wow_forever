@@ -32,6 +32,9 @@ local nonFlasks = {}
 local spellNames = {}
 local requested = {}
 local classified = {}
+-- Only the last carried inventory. Never cache usability, stack counts or
+-- missing data: a public non-consumable class is the only safe exclusion.
+local nonConsumables
 local showManaPotions
 
 local function AddIDs(target, value, ...)
@@ -153,6 +156,7 @@ function Data.OnItemDataLoadResult(itemID, success)
     if not id or IsSecret(success) or type(success) ~= "boolean" then return false end
     local request = requested[id]
     if request then request.waiting = false end
+    if success and nonConsumables then nonConsumables[id] = nil end
     if success and (request or classified[id]) then
         classified[id] = nil
         return true
@@ -342,11 +346,17 @@ local function Classify(id, subclass, spellID, spellName)
     end
 end
 
-local function ReadCategories(id, subclass, experienceFood, checkDrink)
+local function ReadCategories(id, subclass, experienceFood, checkDrink, known)
     local category = experienceFood and "food" or nil
     if category and not checkDrink then
         requested[id] = nil
         return category
+    end
+    if known and known.categoryChecked and not known.provisional and (not checkDrink or known.drinkChecked) then
+        if checkDrink then
+            return category or known.category, known.stone, false, known.spellID, known.drinkOnly, known.manaRestored
+        end
+        return known.category, known.stone, false, known.spellID
     end
 
     local spellRead, spellName, rawSpellID = pcall(Item.GetSpell, id)
@@ -382,23 +392,50 @@ local function ReadCategories(id, subclass, experienceFood, checkDrink)
     return category, stone, provisional or not cached.drinkChecked, spellID, cached.drinkOnly, cached.manaRestored
 end
 
-local function ReadEntry(id, stack, playerLevel, showManaPotions, checkExperienceFood, enableDrink)
-    local ok, _, _, _, _, instantIcon, class, subclass = pcall(Item.GetInfoInstant, id)
-    if not ok or IsSecret(class) or IsSecret(subclass) then return nil, nil, true end
-    class, subclass = Number(class), Number(subclass)
-    if class and class ~= 0 then return end
-    if subclass and not (directCategories[subclass] or subclass == POTION or subclass == FOOD_DRINK
-        or subclass == 0 or subclass == 8 or healthstones[id]) then return end
+local function ReadEntry(id, stack, playerLevel, showManaPotions, checkExperienceFood, enableDrink, ignored, reuse)
+    -- Only reuse complete public metadata for the very same carried link.
+    -- Never reuse level eligibility, usable state, quantity or provisional classification.
+    local known = reuse and classified[id]
+    local info = known and known.metadata
+    local class, subclass, instantIcon, confirmedConsumable
+    if info and info.confirmedConsumable and stack.link == info.link and stack.icon == info.texture
+        and not known.provisional and not requested[id] then
+        class, subclass = info.classID, info.subclassID
+        Data.lastMetadataReuses = Data.lastMetadataReuses + 1
+    else
+        local ok, _, equipLoc
+        ok, _, _, _, equipLoc, instantIcon, class, subclass = pcall(Item.GetInfoInstant, id)
+        if not ok or IsSecret(class) or IsSecret(subclass) then return nil, nil, true end
+        class, subclass = Number(class), Number(subclass)
+        local locationKnown = not IsSecret(equipLoc) and type(equipLoc) == "string"
+        local trinket = locationKnown and equipLoc == "INVTYPE_TRINKET"
+        local uncertain = not class or not locationKnown or class == 4 and equipLoc == ""
+        if ignored and (uncertain or trinket) then ignored.possibleTrinket = true end
+        if class and class ~= 0 then
+            if ignored and class > 0 then ignored[id] = trinket and "trinket" or uncertain and "possible" or true end
+            return
+        end
+        if subclass and not (directCategories[subclass] or subclass == POTION or subclass == FOOD_DRINK
+            or subclass == 0 or subclass == 8 or healthstones[id]) then return end
 
-    local read, info = pcall(Item.GetInfo, id)
-    if not read or not CanReadTable(info) then
-        if read and not IsSecret(info) and info == nil then Item.RequestDataWithRetry(id, requested) end
-        return nil, nil, true
+        if not (info and stack.link == info.link and class == 0 and subclass == known.subclass
+            and Icon(instantIcon) == info.texture) then
+            known = nil
+            if classified[id] then classified[id].metadata = nil end
+            local read
+            read, info = pcall(Item.GetInfo, id)
+            if not read or not CanReadTable(info) then
+                if read and not IsSecret(info) and info == nil then Item.RequestDataWithRetry(id, requested) end
+                return nil, nil, true
+            end
+            if IsSecret(info.classID) or IsSecret(info.subclassID) then return nil, nil, true end
+            confirmedConsumable = isForever and class == 0 and subclass ~= nil and locationKnown and not trinket
+                and Number(info.subclassID) == subclass
+        end
+        class = Number(info.classID) or class
+        subclass = Number(info.subclassID) or subclass
+        if class and class ~= 0 then return end
     end
-    if IsSecret(info.classID) or IsSecret(info.subclassID) then return nil, nil, true end
-    class = Number(info.classID) or class
-    subclass = Number(info.subclassID) or subclass
-    if class and class ~= 0 then return end
     local experienceFood = checkExperienceFood and (not subclass or subclass == FOOD_DRINK or subclass == 0 or subclass == 8)
         and checkExperienceFood(id) == true
     if not class or not subclass then
@@ -409,8 +446,13 @@ local function ReadEntry(id, stack, playerLevel, showManaPotions, checkExperienc
         subclass = subclass or 0
     end
 
-    local name, texture = Text(info.name), Icon(info.texture) or stack.icon or Icon(instantIcon)
-    local level, quality, required = Number(info.level), Number(info.quality), Number(info.minLevel)
+    local name, texture, level, quality, required
+    if known then
+        name, texture, level, quality, required = info.name, info.texture, info.level, info.quality, info.minLevel
+    else
+        name, texture = Text(info.name), Icon(info.texture) or stack.icon or Icon(instantIcon)
+        level, quality, required = Number(info.level), Number(info.quality), Number(info.minLevel)
+    end
     if not (name and texture and level and quality and required) then
         if not (IsSecret(info.name) or IsSecret(info.texture) or IsSecret(info.level)
             or IsSecret(info.quality) or IsSecret(info.minLevel)) then Item.RequestDataWithRetry(id, requested) end
@@ -420,7 +462,14 @@ local function ReadEntry(id, stack, playerLevel, showManaPotions, checkExperienc
     if required > (playerLevel or 0) then return end
 
     local category, stone, provisional, spellID, drinkOnly, manaRestored =
-        ReadCategories(id, subclass, experienceFood, enableDrink and subclass == FOOD_DRINK)
+        ReadCategories(id, subclass, experienceFood, enableDrink and subclass == FOOD_DRINK, known)
+    local cached = classified[id]
+    if isForever and not known and spellID and cached and not provisional and stack.link
+        and Icon(info.texture) == texture and class == 0 then
+        cached.metadata = { name = name, texture = texture, level = level, quality = quality,
+            minLevel = required, classID = class, subclassID = subclass, link = stack.link,
+            confirmedConsumable = confirmedConsumable and Icon(instantIcon) == texture }
+    end
     if not category and drinkOnly ~= nil then category = "drink" end
     if not category then return nil, nil, provisional end
     if category == "blue" then
@@ -441,13 +490,27 @@ local function ReadEntry(id, stack, playerLevel, showManaPotions, checkExperienc
         drinkOnly = drinkOnly, manaRestored = manaRestored }, provisional, spellID
 end
 
-local function ReadBag(bag, stacks)
+local function ReadBag(bag, stacks, ignored)
     local read, size = pcall(C_Container.GetContainerNumSlots, bag)
     size = read and Number(size)
     if not size or size < 0 or size > 200 or size % 1 ~= 0 then return false end
     local readable = true
     for slot = 1, size do
-        local ok, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
+        local skip
+        if ignored and nonConsumables then
+            local ok, id = pcall(C_Container.GetContainerItemID, bag, slot)
+            id = ok and Number(id)
+            if id and nonConsumables[id] then
+                ignored[id], skip = nonConsumables[id], true
+                if ignored[id] == "trinket" then
+                    ignored.trinketSlots = (ignored.trinketSlots or 0) + 1
+                elseif ignored[id] == "possible" then
+                    ignored.possibleTrinket = true
+                end
+            end
+        end
+        local ok, info = true, nil
+        if not skip then ok, info = pcall(C_Container.GetContainerItemInfo, bag, slot) end
         if not ok or IsSecret(info) then
             readable = false
         elseif info ~= nil then
@@ -513,8 +576,13 @@ end
 -- A partial scan can still rule out individual items. Consumers retaining
 -- earlier entries should skip IDs in the optional third return.
 -- The fourth return reports a newly discovered flask aura ID.
+-- The fifth return only rules out carried trinkets after a full, public scan.
+-- The sixth counts known trinket slots, including duplicate IDs. A new or
+-- uncertain trinket requires the native candidate pass before reuse.
 -- Drink is opt-in on Forever. Dual-use entries can also appear in their legacy category.
-function Data.Collect(enableDrink)
+function Data.Collect(enableDrink, reuse)
+    Data.lastMetadataReuses = 0
+    reuse = isForever and reuse == true
     enableDrink = isForever and not IsSecret(enableDrink) and enableDrink == true
     local categories = { red = {}, blue = {}, food = {}, potion = {}, elixir = {}, flask = {}, drink = {}, bandage = {} }
     if not (C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerItemInfo) then
@@ -522,10 +590,11 @@ function Data.Collect(enableDrink)
     end
 
     local stacks, pending = {}, false
+    local ignored = isForever and C_Container.GetContainerItemID and {} or nil
     -- Backpack through Bag_4. The reagent bag and all bank/storage bags are excluded.
     local lastBag = Enum and Enum.BagIndex and Enum.BagIndex.Bag_4 or 4
     for bag = 0, lastBag do
-        if not ReadBag(bag, stacks) then pending = true end
+        if not ReadBag(bag, stacks, ignored) then pending = true end
     end
     if not pending then
         for id in pairs(requested) do
@@ -546,7 +615,7 @@ function Data.Collect(enableDrink)
     local excludedIDs, newFlaskAura
     for id, stack in pairs(stacks) do
         local category, entry, incomplete, spellID =
-            ReadEntry(id, stack, level, showManaPotions, checkExperienceFood, enableDrink)
+            ReadEntry(id, stack, level, showManaPotions, checkExperienceFood, enableDrink, ignored, reuse)
         if incomplete then pending = true else requested[id] = nil end
         if entry then
             local entries = categories[category]
@@ -563,13 +632,17 @@ function Data.Collect(enableDrink)
             excludedIDs[id] = true
         end
     end
+    nonConsumables = ignored and next(ignored) and ignored or nil
     for _, category in ipairs(orderedCategories) do
         local entries = categories[category]
         if #entries > 1 then table.sort(entries, BetterEntry) end
     end
     if #categories.drink > 1 then table.sort(categories.drink, Data.BetterDrinkEntry) end
     if #categories.bandage > 1 then table.sort(categories.bandage, Data.BetterBandageEntry) end
-    return categories, pending, excludedIDs, newFlaskAura
+    local complete = ignored ~= nil and not pending and not ignored.possibleTrinket
+        and (NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4) == lastBag
+    local trinketSlots = complete and ignored.trinketSlots or nil
+    return categories, pending, excludedIDs, newFlaskAura, complete and not trinketSlots, trinketSlots
 end
 
 -- Call from the button/pool setup; paint only changes visibility on this prepared region.
@@ -651,4 +724,6 @@ end
 function Data.Clear()
     wipe(requested)
     wipe(classified)
+    nonConsumables = nil
+    Data.lastMetadataReuses = 0
 end

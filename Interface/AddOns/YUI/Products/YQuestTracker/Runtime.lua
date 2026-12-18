@@ -11,7 +11,7 @@ local completionOutput = { color = P.TurnInTextColor }
 local EMPTY = {}
 local dataEvents = {
     "PLAYER_ENTERING_WORLD", "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN",
-    "QUEST_WATCH_LIST_CHANGED", "QUEST_WATCH_UPDATE", "QUEST_POI_UPDATE", "SUPER_TRACKING_CHANGED",
+    "QUEST_WATCH_LIST_CHANGED", "QUEST_WATCH_UPDATE", "QUEST_POI_UPDATE",
     "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA", "PLAYER_MAP_CHANGED",
     "BAG_UPDATE_DELAYED", "ITEM_DATA_LOAD_RESULT", "QUEST_AUTOCOMPLETE", "QUEST_LOG_CRITERIA_UPDATE",
     "QUEST_DATA_LOAD_RESULT", "WAYPOINT_UPDATE",
@@ -111,9 +111,32 @@ local function ObserveQuestReadiness(snapshot)
     end
 end
 
+-- Recipe reads still update pending item loads and reagent counts. Keep the
+-- bound rows when a bag update changed neither their actions nor their text.
+local function SameRecipeRows(previous, rows)
+    if #previous ~= #rows then return false end
+    for i, row in ipairs(rows) do
+        local old = previous[i]
+        if row.key ~= old.key or row.recipeID ~= old.recipeID or row.isRecraft ~= old.isRecraft
+            or row.title ~= old.title or #row.objectives ~= #old.objectives then return false end
+        for j, objective in ipairs(row.objectives) do
+            local line = old.objectives[j]
+            if objective.text ~= line.text or objective.finished ~= line.finished then return false end
+        end
+    end
+    return true
+end
+
 local function Flush()
     P.refresh = nil
     if not P.active then return end
+    local checkBags = P.checkBags
+    if checkBags then
+        P.checkBags = nil
+        if not P.readData and (not P.snapshotReadable or P.Data:BagStateChanged(P.snapshot)) then
+            P.readData = true
+        end
+    end
     if not P.NativeTracker:Acquire(P.readData) then
         SuspendView(P)
         return
@@ -131,11 +154,18 @@ local function Flush()
     local stats = P.stats
     P.readRecipes, P.readExtraObjectives = nil, nil
     P.readData, P.readScenario, P.redraw = false, nil, nil
+    if readRecipes == "bags" and checkBags and not readData and not redraw and not readScenario
+        and P.Recipes:BagCountsUnchanged(P.recipeRows) then
+        readRecipes = nil
+    end
     if readRecipes then
         if stats then stats.recipeReads = stats.recipeReads + 1 end
         local previous = P.recipeRows or EMPTY
-        P.recipeRows = P.Recipes:Read() or EMPTY
-        redraw = redraw or #previous > 0 or #P.recipeRows > 0
+        local rows = P.Recipes:Read() or EMPTY
+        if not checkBags or readData or redraw or readScenario or not SameRecipeRows(previous, rows) then
+            P.recipeRows = rows
+            redraw = redraw or #previous > 0 or #rows > 0
+        end
     end
     if readExtraObjectives then
         if stats then stats.extraObjectiveReads = stats.extraObjectiveReads + 1 end
@@ -173,6 +203,7 @@ local function Flush()
     local config, state = P:GetConfig(), P:GetState()
     local fresh = readData and P.snapshotReadable
     local navigation = P.Actions:ResolveNavigation(snapshot, config.linkNavigation, fresh)
+    P.displayedNavigation = navigation
     local plan = P.Model:Build(snapshot, config, state, P.dungeonLocalOnly, navigation, P.battlegroundCollapsed)
     P.View:Render(plan, snapshot, config, state, fresh)
     if stats then stats.renders = stats.renders + 1 end
@@ -290,17 +321,30 @@ function P:OnProfileChanged()
 end
 
 local function OnDataChanged(event, arg1, arg2)
-    if event == "ITEM_DATA_LOAD_RESULT" then
+    if event == "BAG_UPDATE_DELAYED" then
+        -- A queued quest scan covers quest items, but not recipe progress.
+        if not P.readData then P.checkBags = true end
+        if P.Recipes and P.Recipes:HasTrackedRecipes() then
+            P.readRecipes = P.readRecipes or "bags"
+        end
+        if P.checkBags or P.readRecipes then RequestNativeCheck() end
+        return
+    elseif event == "ITEM_DATA_LOAD_RESULT" then
         local success = arg2
         if Security and (Security.IsSecretValue(arg1) or Security.IsSecretValue(success)) then return end
         if type(success) ~= "boolean" then return end
-        if P.Recipes and P.Recipes:OnItemDataLoad(arg1, success) then
+        -- Native recipe layout reports even cached materials. Only forward
+        -- names we still need, including a late success after failure (false).
+        local pending = P.Recipes and P.Recipes.pendingItems
+        if pending and pending[arg1] ~= nil and P.Recipes:OnItemDataLoad(arg1, success) then
             P.readRecipes = true
             RequestNativeCheck()
-            local items = P.snapshotReadable and P.snapshot.questItemIDs
-            if P.snapshotReadable and not (items and (items[arg1] or items[0])) then return end
         end
         if not success then return end
+        if P.snapshotReadable then
+            local items = P.snapshot.questItemIDs
+            if not (items and (items[arg1] or items[0])) then return end
+        end
     elseif event == "QUEST_DATA_LOAD_RESULT" then
         if Security and Security.IsSecretValue(arg2) then return end
         if arg2 ~= true then return end
@@ -343,6 +387,7 @@ end
 local function OnRecipeChanged(event)
     if event ~= "TRACKED_RECIPE_UPDATE" and event ~= "PLAYER_ENTERING_WORLD" then
         if event == "TRADE_SKILL_LIST_UPDATE" then
+            P.Recipes.bagCounts = nil
             if not P.Recipes:NeedsSchematic() then return end
         elseif not P.Recipes:HasTrackedRecipes() then
             return
@@ -356,6 +401,22 @@ local function OnExtraObjectivesChanged(event, ...)
     P.ExtraObjectives:ObserveEvent(event, ...)
     P.readExtraObjectives = true
     RequestNativeCheck()
+end
+
+-- Map pins can change on every frame without changing either quest selection.
+-- Check both sources before scheduling a quest scan or an extra-objective read.
+local function OnSuperTrackingChanged()
+    if P.readData and P.readExtraObjectives then return end
+    local id, readable = P.Data:ReadNavigation()
+    if not readable then return end
+    -- An unrelated pin is not a reason to retry a restricted quest log each
+    -- frame. Compare against the last good selection until a data event/regen.
+    if P.snapshot and id == P.snapshot.navigation then
+        local displayed = id or P.Actions:GetLinkedNavigationID()
+        if displayed == P.displayedNavigation then return end
+    end
+    if P.ExtraObjectives then P.readExtraObjectives = true end
+    P:RequestRefresh()
 end
 
 local function OnSuperTrackingPathUpdated()
@@ -472,7 +533,7 @@ function P:OnLifecycleEnable()
         Event:On(event, OnScenarioChanged, self, { moduleId = self.PRODUCT_ID })
     end
     if self.Recipes then
-        for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "TRACKED_RECIPE_UPDATE", "BAG_UPDATE_DELAYED",
+        for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "TRACKED_RECIPE_UPDATE",
             "CURRENCY_DISPLAY_UPDATE", "TRADE_SKILL_LIST_UPDATE" }) do
             Event:On(event, OnRecipeChanged, self, { moduleId = self.PRODUCT_ID })
         end
@@ -485,6 +546,7 @@ function P:OnLifecycleEnable()
         self.readExtraObjectives = true
     end
     Event:On("UNIT_QUEST_LOG_CHANGED", OnDataChanged, self, { moduleId = self.PRODUCT_ID, unit = "player" })
+    Event:On("SUPER_TRACKING_CHANGED", OnSuperTrackingChanged, self, { moduleId = self.PRODUCT_ID })
     Event:On("SUPER_TRACKING_PATH_UPDATED", OnSuperTrackingPathUpdated, self, { moduleId = self.PRODUCT_ID })
     Event:On("PLAYER_LEVEL_UP", OnPlayerLevelChanged, self, { moduleId = self.PRODUCT_ID })
     Event:On("PLAYER_REGEN_ENABLED", OnCombatEnded, self, { moduleId = self.PRODUCT_ID })
@@ -513,6 +575,8 @@ end
 
 function P:OnLifecycleDisable()
     self.active, self.snapshot, self.readData = false, nil, false
+    self.checkBags = nil
+    self.displayedNavigation = nil
     self.readScenario, self.redraw = nil, nil
     self.readRecipes, self.readExtraObjectives = nil, nil
     self.recipeRows, self.extraSections = nil, nil

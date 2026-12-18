@@ -228,7 +228,7 @@ local function QueueMessage(
     return true
 end
 
-local function WantsCityFilter(event)
+local function WantsPublicFilter(event)
     return TradeAds and TradeAds.active
         and (event == "CHAT_MSG_SAY" or event == "CHAT_MSG_YELL" or event == "CHAT_MSG_CHANNEL")
 end
@@ -265,8 +265,9 @@ local function SafeMessageFilter(
     local allowAutomation = automationWanted and restriction == "OPEN"
     local allowFiltering = prefixInterest and PREFIX_EVENTS[event]
         and (restriction == "OPEN" or restriction == "PAUSED")
-    local checkCity = restriction == "OPEN" and WantsCityFilter(event) and TradeAds.inCity
-    if not SafeMessage.enabled or (not allowHistory and not allowAutomation and not allowFiltering and not checkCity)
+    local checkPublic = restriction == "OPEN" and WantsPublicFilter(event)
+        and (TradeAds.enabled or TradeAds.mergeRepeats or TradeAds.inCity)
+    if not SafeMessage.enabled or (not allowHistory and not allowAutomation and not allowFiltering and not checkPublic)
         or IsSecret(arg1)
         or IsSecret(arg2)
         or IsSecret(arg6)
@@ -295,7 +296,7 @@ local function SafeMessageFilter(
         return true
     end
     local compact
-    if checkCity and (event ~= "CHAT_MSG_CHANNEL" or TradeAds:IncludesChannel(arg7, arg9)) then
+    if checkPublic and (event ~= "CHAT_MSG_CHANNEL" or TradeAds:IncludesChannel(arg7, arg9)) then
         local ok, blocked, skipHistory, replacement = pcall(TradeAds.Filter, TradeAds, arg1, arg2, arg11, arg12,
             chatFrame, event, arg7, arg9)
         if ok then
@@ -465,7 +466,7 @@ end
 local function WantsEvent(event)
     local history = YChat.HistoryRuntime
     return prefixInterest and PREFIX_EVENTS[event] == true
-        or WantsCityFilter(event)
+        or WantsPublicFilter(event)
         or autoInterest
         and (event == "CHAT_MSG_WHISPER" or event == "CHAT_MSG_BN_WHISPER")
         or historyInterest and HISTORY_EVENTS[event] == true

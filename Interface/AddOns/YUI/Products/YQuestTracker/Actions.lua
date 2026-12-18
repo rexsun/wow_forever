@@ -629,7 +629,7 @@ local function ReadLinkedOwner(api)
     end
 end
 
-local function LinkedNavigationID()
+function Actions:GetLinkedNavigationID()
     if not linkedQuestID then return end
     local active, owner = ReadLinkedOwner(linkedAPI)
     if active == nil then return nil, false end
@@ -697,7 +697,7 @@ local function RefreshLinkedNavigation(snapshot, quest)
 end
 
 function Actions:HasLinkedNavigation()
-    return pendingLinkedQuestID ~= nil or LinkedNavigationID() ~= nil
+    return pendingLinkedQuestID ~= nil or self:GetLinkedNavigationID() ~= nil
 end
 
 function Actions:ResolveNavigation(snapshot, enabled, fresh)
@@ -725,7 +725,7 @@ function Actions:ResolveNavigation(snapshot, enabled, fresh)
         end
     end
     if snapshot.navigation or not enabled then return snapshot.navigation end
-    local current, readable = LinkedNavigationID()
+    local current, readable = self:GetLinkedNavigationID()
     if readable == false and fresh and not Security.InCombatLockdown() then
         FallBackToNative(snapshot, linkedQuestID)
         return snapshot.navigation
@@ -743,7 +743,7 @@ function Actions:ToggleNavigation(id)
     end
 
     -- A linked provider can mirror its route to the native user-waypoint channel.
-    if (current == nil or current == 0) and LinkedNavigationID() == id then
+    if (current == nil or current == 0) and self:GetLinkedNavigationID() == id then
         self:ClearLinkedNavigation()
         if P.snapshot then P.snapshot.navigation = nil end
         P:RequestRefresh()

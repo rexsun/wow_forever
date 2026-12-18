@@ -161,6 +161,12 @@ function API.IsPeer(unit)
     return Read(_G.UnitIsUnit, unit, "player") == false
 end
 
+-- 仅在名单复核时比较同一团队槽位。不可读时不能视为仍是原成员。
+function API.PeerIdentity(unit)
+    local guid = Read(_G.UnitGUID, unit)
+    if type(guid) == "string" and guid:match("^Player%-") then return guid end
+end
+
 function API.ConfirmedDead(unit)
     return Read(_G.UnitIsDead, unit) == true
 end
@@ -297,7 +303,7 @@ function API.BindDispelBorder(button, rim, lines, colors, fallback)
 end
 
 -- Only request exact identities when public. Validate both presence and absence.
-function API.Aura(unit, ids, observe)
+function API.Aura(unit, ids, observe, wantDuration)
     local api = YUI.API and YUI.API.Unit
     if not (api and api.GetUnitAuraBySpellID) then return nil end
     if unit ~= "player" and Read(_G.UnitIsVisible, unit) ~= true then
@@ -323,7 +329,7 @@ function API.Aura(unit, ids, observe)
                 if observe then observe(unit, id, 1, aura) end
                 local dispel = Public(aura.dispelName)
                 return true, Number(aura.expirationTime), Number(aura.applications), Number(aura.auraInstanceID),
-                    type(dispel) == "string" and dispel or nil
+                    type(dispel) == "string" and dispel or nil, nil, wantDuration and Number(aura.duration) or nil
             elseif (secret and (secret(aura) or secret(err))) or aura or err then
                 uncertain = true
                 if observe then

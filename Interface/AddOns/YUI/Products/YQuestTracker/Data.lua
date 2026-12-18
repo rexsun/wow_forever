@@ -416,11 +416,22 @@ local function GetWaypointObjectiveRegion(context, id, waypointRegion)
     end
 end
 
+local function CarriedCount(id)
+    local api = YUI.API and YUI.API.Item
+    return Integer(Read(api and api.GetCount, id, false, false, false, false))
+end
+
+local function RememberCount(context, id)
+    local counts = context.bagCounts
+    if not counts then counts = {}; context.bagCounts = counts end
+    if counts[id] == nil then counts[id] = CarriedCount(id) or false end
+    return counts[id]
+end
+
 local function QuestLocation(context, id, ready, failed)
     if id == 1948 and not ready and not failed then
         -- Items of Power: the bramble is made at the Circle of Outer Binding.
-        local item = YUI.API and YUI.API.Item
-        if Read(item and item.GetCount, 7272, false, false, false, false) == 0 then
+        if RememberCount(context, 7272) == 0 then
             local arathi = GetMap(context, 1417)
             if arathi then return arathi, { mapID = arathi.id, x = 0.520, y = 0.508 } end
         end
@@ -475,30 +486,51 @@ local function Percent(value)
     if value and value <= 100 then return value end
 end
 
-local function ReadObjectives(log, id)
-    local objectives = {}
-    local list = Read(log.GetQuestObjectives, id)
+-- On a bag-only update compare the displayed values in place. Objective text
+-- can change before turn-in, including for objectives with no public item ID.
+local function ReadObjectives(log, id, previous)
+    local objectives = previous or {}
+    local list
+    if previous then
+        -- Bag comparisons share one protected call. A full read still tolerates
+        -- an unavailable objective list without dropping the rest of the log.
+        list = log.GetQuestObjectives(id)
+    else
+        list = Read(log.GetQuestObjectives, id)
+    end
     local progress
     if IsTable(list) then
+        if previous and #list ~= #previous then return end
         for i = 1, #list do
             local objective = list[i]
             if IsTable(objective) then
                 local text = Text(Public(objective.text))
                 local finished = Boolean(Public(objective.finished))
                 if text and finished ~= nil then
-                    local line = { text = text, finished = finished }
-                    if Public(objective.type) == "progressbar" then
+                    local kind, percent = Text(Public(objective.type))
+                    local fulfilled = Number(Public(objective.numFulfilled))
+                    local required = Number(Public(objective.numRequired))
+                    if kind == "progressbar" then
                         if finished then
-                            line.percent = 100
+                            percent = 100
                         else
                             if progress == nil then progress = Percent(Read(_G.GetQuestProgressBarPercent, id)) or false end
-                            line.percent = progress or nil
+                            percent = progress or nil
                         end
                     end
-                    objectives[#objectives + 1] = line
-                end
-            end
+                    if previous then
+                        local line = previous[i]
+                        if line.text ~= text or line.finished ~= finished or line.percent ~= percent
+                            or line.kind ~= kind or line.fulfilled ~= fulfilled or line.required ~= required then return end
+                    else
+                        objectives[#objectives + 1] = { text = text, finished = finished, percent = percent,
+                            kind = kind, fulfilled = fulfilled, required = required }
+                    end
+                elseif previous then return end
+            elseif previous then return end
         end
+    elseif previous and ((isSecret and isSecret(list)) or list ~= nil or #previous > 0) then
+        return
     end
     return objectives
 end
@@ -518,24 +550,33 @@ local function ReadQuestTimers(log, now)
     return timers
 end
 
+local function TrackItem(context, id)
+    context.questItemIDs = context.questItemIDs or {}
+    context.questItemIDs[id or 0] = true
+end
+
 local function ReadItem(context, questID, index, ready)
     if questID == 3528 and not ready then
         -- The looted Essence fills the Egg of Hakkar, which can still occupy the native item slot.
         local essenceID = 10663
         local api = YUI.API and YUI.API.Item
-        if ID(Read(api and api.GetCount, essenceID, false, false, false, false)) then
+        if ID(RememberCount(context, essenceID)) then
             local icon = Read(api.GetIcon, essenceID)
             icon = ID(icon) or Text(icon)
             if icon then return { id = essenceID, icon = icon, fromBags = true }, essenceID end
-            context.questItemIDs = context.questItemIDs or {}
-            context.questItemIDs[essenceID] = true
+            TrackItem(context, essenceID)
+            context.pendingBagItem = true
         end
     end
 
     local read = _G.GetQuestLogSpecialItemInfo
     if type(read) ~= "function" then return end
     local ok, link, icon, charges, showWhenComplete = pcall(read, index)
-    if not ok or (isSecret and isSecret(link)) then return end
+    if not ok or (isSecret and isSecret(link)) then
+        -- An unresolved special item still needs the next successful load.
+        TrackItem(context)
+        return
+    end
     showWhenComplete = Public(showWhenComplete) == true
     if ready and not showWhenComplete then return end
     link = Text(link)
@@ -552,6 +593,7 @@ local function ReadItem(context, questID, index, ready)
         return { id = id, link = link, icon = icon, charges = Integer(Public(charges)), index = index,
             showWhenComplete = showWhenComplete }, id
     end
+    if link and not id then TrackItem(context) end
     return nil, id
 end
 
@@ -628,10 +670,8 @@ local function ReadRow(context, info, id, index, header)
 
     local item, itemID
     if not failed then item, itemID = ReadItem(context, id, index, ready) end
-    if item or itemID then
-        context.questItemIDs = context.questItemIDs or {}
-        context.questItemIDs[itemID or 0] = true
-    end
+    if item or itemID then TrackItem(context, itemID) end
+    if itemID and not item then context.pendingBagItem = true end
     local objectives = ReadObjectives(log, id)
     -- The Ancient Egg is collected in Jintha'Alor even when the map supplies only a travel waypoint.
     if id == 4787 and not (ready or failed or dungeon) and #objectives == 1 and not objectives[1].finished then
@@ -649,7 +689,7 @@ local function ReadRow(context, info, id, index, header)
         objectiveAreaId = objectiveAreaId, objectiveAreaName = objectiveAreaName,
         ready = ready, failed = failed, watched = watch ~= nil, navigable = waypoint ~= nil, waypoint = waypoint,
         objectives = objectives,
-        item = item, campaign = ID(Public(info.campaignID)) ~= nil,
+        item = item, logIndex = index, campaign = ID(Public(info.campaignID)) ~= nil,
         expiresAt = expiresAt, mapID = map and map.id or (fromLog and context.region and context.region.id) or nil,
         canAbandon = Boolean(Read(log.CanAbandonQuest, id)),
     }
@@ -759,6 +799,81 @@ function Data:ReadScenario(provingScore)
         and Public(latest.numStages) == total and Public(latest.isComplete) == complete then return result end
 end
 
+function Data:ReadNavigation()
+    local getter = _G.C_SuperTrack and _G.C_SuperTrack.GetSuperTrackedQuestID
+    if not getter then return nil, true end
+    local id, _, _, readable = Read(getter)
+    return ID(id), readable
+end
+
+-- The native slot can appear or lose charges without a quest watch event.
+-- Never ask for an icon or item metadata just to compare a bag update.
+local function SpecialItemChanged(row, read)
+    local item = row.item
+    if row.failed or (item and item.fromBags) then return false end
+    if item and item.carriedCount ~= nil and CarriedCount(item.id) ~= item.carriedCount then return true end
+    if type(read) ~= "function" then return item ~= nil end
+    local link, icon, charges, show = read(row.logIndex)
+    if isSecret and (isSecret(link) or isSecret(icon) or isSecret(charges) or isSecret(show)) then
+        return true
+    end
+    if row.ready and not show then return item ~= nil end
+    link, icon = Text(link), ID(icon) or Text(icon)
+    if not item then return link ~= nil or icon ~= nil end
+    return link ~= item.link or (icon ~= nil and icon ~= item.icon) or Integer(charges) ~= item.charges
+        or (show == true) ~= item.showWhenComplete
+end
+
+-- Check all cheap invalidations before requesting native objective tables.
+-- Each phase runs once per bag comparison, including with a full quest log.
+function Data:BagQuestStateChanged(log, snapshot)
+    local length, count = log.GetNumQuestLogEntries()
+    if Public(length) ~= snapshot.logLength or Public(count) ~= snapshot.count then return true end
+    local getID, isReady, failed = log.GetQuestIDForLogIndex, log.ReadyForTurnIn, log.IsFailed
+    for _, row in ipairs(snapshot.entries) do
+        local id = row.id
+        if getID and Public(getID(row.logIndex)) ~= id then return true end
+        local ready = isReady(id)
+        if (isSecret and isSecret(ready)) or (ready ~= nil and type(ready) ~= "boolean")
+            or (ready == true and not row.failed) ~= row.ready
+            or Public(failed(id)) ~= row.failed then return true end
+    end
+    return false
+end
+
+function Data:BagItemsChanged(snapshot)
+    for id, old in pairs(snapshot.bagCounts or EMPTY) do
+        if not old or CarriedCount(id) ~= old then return true end
+    end
+    local read = _G.GetQuestLogSpecialItemInfo
+    for _, row in ipairs(snapshot.entries) do
+        if SpecialItemChanged(row, read) then return true end
+    end
+    return false
+end
+
+function Data:BagObjectivesChanged(log, snapshot)
+    for _, row in ipairs(snapshot.entries) do
+        if not ReadObjectives(log, row.id, row.objectives) then return true end
+    end
+    return false
+end
+
+local function CheckBagState(self, log, snapshot)
+    return self:BagQuestStateChanged(log, snapshot)
+        or self:BagItemsChanged(snapshot)
+        or self:BagObjectivesChanged(log, snapshot)
+end
+
+function Data:BagStateChanged(snapshot)
+    local log = _G.C_QuestLog
+    if not log or not snapshot or snapshot.pendingBagItem
+        or (snapshot.questItemIDs and snapshot.questItemIDs[0]) then return true end
+    -- Any failed native query invalidates the comparison, just like a mismatch.
+    local ok, changed = pcall(CheckBagState, self, log, snapshot)
+    return not ok or changed ~= false
+end
+
 function Data:Read(previous, provingScore)
     local log = _G.C_QuestLog
     if not log then return end
@@ -815,9 +930,8 @@ function Data:Read(previous, provingScore)
         end
     end
 
-    local superTrack = _G.C_SuperTrack and _G.C_SuperTrack.GetSuperTrackedQuestID
-    local navigation, _, _, navigationRead = Read(superTrack)
-    if superTrack and not navigationRead then return end
+    local navigation, navigationRead = self:ReadNavigation()
+    if not navigationRead then return end
     local popups = ReadPopups(log, byID)
     local finalLength, finalCount = Read(log.GetNumQuestLogEntries)
     if length ~= finalLength or count ~= finalCount then return end
@@ -826,7 +940,8 @@ function Data:Read(previous, provingScore)
         entries = entries, byID = byID, count = count, capacity = capacity,
         currentArea = context.region and context.region.id, currentAreaName = context.regionName,
         inDungeon = inDungeon, currentDungeon = currentDungeon, currentDungeonMapID = currentDungeonMapID,
-        navigation = ID(navigation), pendingPopups = popups, scenario = self:ReadScenario(provingScore),
-        questItemIDs = context.questItemIDs,
+        navigation = navigation, pendingPopups = popups, scenario = self:ReadScenario(provingScore),
+        questItemIDs = context.questItemIDs, logLength = length,
+        bagCounts = context.bagCounts, pendingBagItem = context.pendingBagItem,
     }
 end

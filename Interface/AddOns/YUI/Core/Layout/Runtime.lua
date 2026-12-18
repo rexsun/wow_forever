@@ -669,7 +669,7 @@ local function RunLayoutRuntimeEvent(event, ...)
     if Layout.RefreshAnchorProviders and (event == "PLAYER_REGEN_ENABLED"
         or event == "YUI_DB_READY" or event == "DISPLAY_SIZE_CHANGED"
         or event == "UI_SCALE_CHANGED" or event == "PLAYER_ENTERING_WORLD") then
-        Layout:RefreshAnchorProviders()
+        Layout:RefreshAnchorProviders(false, event == "PLAYER_REGEN_ENABLED")
     end
     if event == "PLAYER_REGEN_DISABLED" then
         if Layout:IsEditing() then
@@ -701,7 +701,9 @@ local function RunLayoutRuntimeEvent(event, ...)
             Layout.offscreenRecoveryPending = nil
         end
         ApplyCombatDeferredPlacements()
-        Layout:RetryPendingAnchors(false)
+        if Layout.pendingAnchors and next(Layout.pendingAnchors) then
+            Layout:RetryPendingAnchors(false)
+        end
         if HasPendingAnchors() then
             SchedulePendingAnchorRetry(not Layout.pendingAnchorRetryScheduled
                 and (Layout.pendingAnchorRetryStep or 0) >= #PENDING_ANCHOR_RETRY_DELAYS)

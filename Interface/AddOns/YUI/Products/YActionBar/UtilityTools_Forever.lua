@@ -239,9 +239,7 @@ function Utility:WeaponItemDisplay(entry, fallback)
     return item and self.weaponVariants[item] or fallback, weapon, effect
 end
 
-function Utility:ReadInventory(id)
-    if not self.inventoryDirty or id == "aspects" then return end
-    self.counts = self.counts or {}
+local function InventoryItems(id)
     local wanted = {}
     for _, definition in pairs(Data.catalog[id] or {}) do
         for _, item in ipairs(definition.items or {}) do wanted[item] = true end
@@ -258,7 +256,16 @@ function Utility:ReadInventory(id)
             for _, spell in ipairs(family) do local reagent = Data.reagents[spell]; if reagent then wanted[reagent.itemID] = true end end
         end
     end
-    for item in pairs(wanted) do
+    return wanted
+end
+
+function Utility:ReadInventory(id)
+    if not self.inventoryDirty or id == "aspects" then return end
+    self.counts = self.counts or {}
+    if self.inventoryBar ~= id then
+        self.inventoryBar, self.inventoryItems = id, InventoryItems(id)
+    end
+    for item in pairs(self.inventoryItems) do
         local count = Number(Item.GetCount(item, false, false, false, false))
         self.counts[item] = count and math.max(0, count) or nil
     end
@@ -378,6 +385,7 @@ local function Selected(button, value)
     local entry = Utility.states[button]
     if not entry or not entry.byValue[value] then return end
     if entry.definition.shield then entry.right = Number(button:GetAttribute("spell2")) end
+    if entry.id == "mageTools" then entry.choicesDirty = true end
     SaveSelection(entry, value)
     YAB.BarManager:QueueSpecialRefresh(entry.id, "class-tool-selection")
 end
@@ -1037,6 +1045,7 @@ function Utility:Configure(entry, record, config)
     end
     entry.panel:Hide()
     local count = definition.mode and (not definition.shield or #entry.variants > 2) and #entry.variants or 0
+    if entry.id == "mageTools" and count > 0 then entry.choicesDirty = true end
     for index = 1, math.max(count, #entry.choices) do
         local choice, variant = entry.choices[index], entry.variants[index]
         if index <= count then
@@ -1154,6 +1163,14 @@ function Utility:Build(record, config, append)
                 end
                 entries[key], self.states[button] = entry, entry
                 button.ClassToolSelected = Selected
+                if record.id == "mageTools" and definition.mode then
+                    -- Keep the secure opener intact. A show can precede the queued bag refresh.
+                    panel:HookScript("OnShow", function()
+                        if not (entry.enabled and YAB.ClassBars.active.mageTools) then return end
+                        Utility:ReadInventory("mageTools")
+                        Utility:RefreshChoices(entry, button:GetAttribute("class-tool-selected"))
+                    end)
+                end
                 if definition.targetCraft then button:HookScript("PreClick", PrepareTargetCraft) end
                 if definition.hoverMenu then
                     -- The template's OnEnter dispatches the protected flyout opener.
@@ -1352,8 +1369,47 @@ function Utility:ApplySoulstoneStatus(entry, state)
     end
 end
 
-function Utility:UpdateVisual(button, entry, variant, choice)
+local function SpellUsable(variant)
+    local usable = not variant.unavailable and Utility:ResourceReady(variant.spellID)
+    if not (variant.spellID and Spell.GetUsableState) then return usable, false end
+    local ready, noMana = Spell.GetUsableState(variant.spellID)
+    return usable and Security.SafeBoolean(ready) ~= false, Security.SafeBoolean(noMana) == true
+end
+
+local function ConjuredUsable(item)
+    return (Count(item) or 0) > 0 and (not Item.IsUsable or Security.SafeBoolean(Item.IsUsable(item)) ~= false)
+end
+
+-- The selection, counts, labels and cooldowns are owned by the full pass.
+-- Even in combat, recheck every learned main action on a pure usability burst.
+local function RefreshMageUsable(entry, variant)
+    local state, definition = entry.visual, entry.definition
+    if not (entry.enabled and variant and entry.paintedVariant == variant and state.hasAction)
+        or entry.choicesDirty then return false end
+    local usable, noMana
+    if definition.conjured then
+        local product = Data.products[variant.spellID]
+        local item = variant.itemID or product and product.itemID
+        if not item then return false end
+        usable, noMana = ConjuredUsable(item), false
+    elseif definition.travel then
+        usable, noMana = SpellUsable(variant)
+    else
+        return false
+    end
+    Utility.mageUsableChecks = Utility.mageUsableChecks + 1
+    if state.usable ~= usable or state.noMana ~= noMana then
+        state.usable, state.noMana = usable, noMana
+        YAB.Visuals:UpdateButton(entry.button, state, "usable")
+        Utility.mageUsableChanges = Utility.mageUsableChanges + 1
+    end
+    return true
+end
+
+function Utility:UpdateVisual(button, entry, variant, choice, selected)
     local definition, state = entry.definition, entry.visual
+    -- A popup can be painted by its secure OnShow between queued main passes.
+    if choice and entry.id == "mageTools" then state = self.states[button].visual end
     local weaponItem = IsWeaponItem(definition)
     local craftedWeaponStone = weaponItem and definition.stone and not choice
     local weapon = definition.weaponSlot and self.weapons and self.weapons[definition.weaponSlot]
@@ -1389,18 +1445,13 @@ function Utility:UpdateVisual(button, entry, variant, choice)
         local useItem = variant.itemID or not choice and definition.conjured and product and product.itemID
         if craftedWeaponStone then useItem = preparedItem end
         if useItem then
-            if not craftedWeaponStone then state.usable = (Count(useItem) or 0) > 0 end
-            if definition.conjured and Item.IsUsable then state.usable = state.usable and Security.SafeBoolean(Item.IsUsable(useItem)) ~= false end
+            if definition.conjured then state.usable = ConjuredUsable(useItem)
+            elseif not craftedWeaponStone then state.usable = (Count(useItem) or 0) > 0 end
             local cooldown = Item.GetCooldown and Item.GetCooldown(useItem)
             state.cooldownStart, state.cooldownDuration = cooldown and Number(cooldown.startTime) or 0, cooldown and Number(cooldown.duration) or 0
             state.cooldownEnable = cooldown and Security.SafeBoolean(cooldown.isEnabled) == true or false
         elseif not craftedWeaponStone then
-            state.usable = state.usable and self:ResourceReady(variant.spellID)
-            if variant.spellID and Spell.GetUsableState then
-                local usable, noMana = Spell.GetUsableState(variant.spellID)
-                state.usable = state.usable and Security.SafeBoolean(usable) ~= false
-                state.noMana = Security.SafeBoolean(noMana) == true
-            end
+            state.usable, state.noMana = SpellUsable(variant)
             local cooldown = variant.spellID and Spell.GetCooldown and Spell.GetCooldown(variant.spellID)
             state.cooldownStart, state.cooldownDuration = cooldown and cooldown.startTime or 0, cooldown and cooldown.duration or 0
             state.cooldownEnable = cooldown and Security.SafeBoolean(cooldown.isEnabled) == true or false
@@ -1455,11 +1506,12 @@ function Utility:UpdateVisual(button, entry, variant, choice)
     if not choice and definition.pet and Unit.Exists then
         state.missingBuff = Security.SafeBoolean(Unit.Exists("pet")) == false
     end
-    if choice then state.checked = entry.button:GetAttribute("class-tool-selected") == variant.value end
+    if choice then state.checked = selected == variant.value end
     -- The resource quantity and city label retain priority at the small icon size.
     state.hotkeyText = not choice and definition.travel and state.countText ~= "" and "" or nil
     entry.cooldownUpdating = true
     YAB.Visuals:UpdateButton(button, state, "full")
+    if not choice and entry.id == "mageTools" then entry.paintedVariant = variant end
     state.cooldownDurationObject = nil
     entry.cooldownUpdating = nil
 end
@@ -1492,13 +1544,25 @@ local function RefreshSoulLink(entry)
     end
 end
 
-function Utility:Refresh(record)
+function Utility:RefreshChoices(entry, selected)
+    entry.choicesDirty = nil
+    for _, choice in ipairs(entry.choices) do
+        local state = self.states[choice]
+        if choice:IsShown() and state and state.choice then self:UpdateVisual(choice, state, state.choice, true, selected) end
+    end
+end
+
+function Utility:Refresh(record, usableOnly)
     if not Data.catalog[record.id] then return end
-    self:ReadInventory(record.id)
+    usableOnly = usableOnly and record.id == "mageTools" and not self.inventoryDirty and not self.bookDirty
+        and not self.auraDirty and self.inventoryBar == record.id
+    if record.id == "mageTools" then self.mageUsableChecks, self.mageUsableChanges = 0, 0 end
+    if self.inventoryDirty then self:ReadInventory(record.id) end
     if record.id=="warlockTools" and YAB.SoulstoneBinding then YAB.SoulstoneBinding:Refresh() end
     if self.auraDirty then
         self.auras, self.auraUnavailable = nil, nil
-        if Unit.ReadHelpfulTimersByName and (record.id ~= "aspects" or self.auraNames and next(self.auraNames)) then
+        if Unit.ReadHelpfulTimersByName and ((record.id ~= "aspects" and record.id ~= "mageTools")
+            or self.auraNames and next(self.auraNames)) then
             self.auras, self.auraUnavailable = Unit.ReadHelpfulTimersByName("player", self.auraNames or {})
         end
         self.auraDirty = nil
@@ -1508,7 +1572,8 @@ function Utility:Refresh(record)
         elseif entry.definition.soulLinkAura then
             if entry.button:IsShown() then RefreshSoulLink(entry) end
         elseif entry.button:IsShown() then
-            local variant = entry.byValue[entry.button:GetAttribute("class-tool-selected")] or entry.selected
+            local selected = entry.button:GetAttribute("class-tool-selected")
+            local variant = entry.byValue[selected] or entry.selected
             if entry.definition.poison or entry.definition.sharpening then
                 local actual, weapon, effect = self:WeaponItemDisplay(entry)
                 if actual and effect.known and weapon.canEnchant == true and (not variant or actual.value ~= variant.value)
@@ -1518,10 +1583,13 @@ function Utility:Refresh(record)
                     else YAB.BarManager:QueueSpecialRefresh(entry.id, "weapon-item-confirmed") end
                 end
             end
-            self:UpdateVisual(entry.button, entry, variant)
-            for _, choice in ipairs(entry.choices) do
-                local state = self.states[choice]
-                if choice:IsShown() and state and state.choice then self:UpdateVisual(choice, state, state.choice, true) end
+            if not usableOnly or not RefreshMageUsable(entry, variant) then
+                self:UpdateVisual(entry.button, entry, variant)
+            end
+            -- Mage choices stay individually shown even when their parent is closed.
+            -- Prime once after binding and reconcile a secure selection even after closing.
+            if #entry.choices > 0 and (entry.id ~= "mageTools" or entry.choicesDirty or entry.panel:IsShown()) then
+                self:RefreshChoices(entry, selected)
             end
             if GameTooltip:IsOwned(entry.button) then self:ShowTooltip(entry.button) end
         end
@@ -1621,9 +1689,13 @@ function Utility:OnEvent(event, ...)
     if event == "BAG_UPDATE_DELAYED" or event == "GET_ITEM_INFO_RECEIVED" or event == "PLAYER_LEVEL_UP"
         or weaponChanged or active.rogueTools and enchantChanged or bookChanged then
         self.inventoryDirty = true
+        local bagOnly = event == "BAG_UPDATE_DELAYED" or event == "GET_ITEM_INFO_RECEIVED"
         for id in pairs(active) do
             -- Team blessings consume reagent counts during visual refresh and own their roster invalidation.
-            if id ~= "paladinBlessings" and id ~= "aspects" and (id ~= "totems" or not weaponChanged) then
+            -- Only stones and weapon supplies change the prepared actions on inventory updates.
+            -- The mage scroll host checks its bag coordinates and choices separately.
+            if (not bagOnly or id == "rogueTools" or id == "warlockTools")
+                and id ~= "paladinBlessings" and id ~= "aspects" and (id ~= "totems" or not weaponChanged) then
                 YAB.ClassBars.configDirty[id] = true
             end
         end
@@ -1632,8 +1704,10 @@ end
 
 function Utility:Stop(id)
     self.itemEffects = {}
+    if id == "mageTools" then self.mageUsableChecks, self.mageUsableChanges = nil, nil end
     if id=="warlockTools" and YAB.SoulstoneBinding then YAB.SoulstoneBinding:Stop() end
     for _, entry in pairs(self.records[id] or {}) do
+        entry.paintedVariant = nil
         if entry.definition.team and YAB.PaladinBlessings then YAB.PaladinBlessings:Stop(entry) end
         if entry.definition.soulLinkAura then
             entry.enabled = false
@@ -1660,6 +1734,7 @@ function Utility:Stop(id)
         if GameTooltip:IsOwned(entry.button) then GameTooltip:Hide() end
     end
     self.inventoryDirty, self.bookDirty, self.auraDirty = true, true, true
+    self.inventoryBar, self.inventoryItems = nil, nil
     if id == "rogueTools" or id == "warlockTools" or id == "totems" then self.weapons = nil end
     if id == "rogueTools" or id == "warlockTools" then self.weaponVariants, self.poisonLearned = nil, nil end
 end

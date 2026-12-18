@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever consumable wheel: a ring of the consumables in your bags stays on screen, click one to use it (works in combat); can also pop up on a key. Loaded at login by the Group beacon only when switched on
 ## Notes-zhCN: GearInsight 无限版快速吃药转盘：屏幕上常驻一圈背包消耗品，点哪格用哪格（战斗中可点；也可改成按键弹出）；开关开着时组队信标登录才加载
 ## Author: GearInsight
-## Version: 1.14.18
+## Version: 1.14.20
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\INV_Potion_54

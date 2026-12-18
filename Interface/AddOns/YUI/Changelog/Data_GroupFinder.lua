@@ -1,10 +1,10 @@
 -- Generated from Docs/Products/YUI_GroupFinder/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("group_finder", {
--- YUI-Notes-Record: ygf-3|forever|e786f76269b2a86177652c9502c54fcc99fc74ec41c387520a8ef4f2c9a1b1d3
+-- YUI-Notes-Record: ygf-3|forever|e1191622339ca932e78b1bbd3635697d4a41af0e90e0ab48bcd8c2a6f74fdf30
     {
         version = "ygf-3",
-        date = "2026-12-17",
+        date = "2026-12-18",
         clients = { "Forever" },
         content = {
             zhCN = {

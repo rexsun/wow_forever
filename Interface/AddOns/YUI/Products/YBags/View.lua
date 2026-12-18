@@ -130,6 +130,7 @@ local function RestoreCombinedPool(w)
 end
 
 function V:ClearWindow(w)
+    w.cooldownsPending=nil
     if w.questCleanup then self:SetQuestCleanup(w,false) end
     B.Appearance:SetTradeSweep(w)
     B.Appearance:SetRecentSweep(w)
@@ -433,8 +434,8 @@ function V:EnsurePlayer()
     w.keys:SetShown(KEYRING_CONTAINER~=nil and B.Model.bags[KEYRING_CONTAINER]~=nil)
     return w
 end
-function V:ApplySkin(skipLayout)
-    B.Appearance:Refresh()
+function V:ApplySkin(skipLayout,reopening)
+    B.Appearance:Refresh(reopening)
     for _,w in pairs(self.windows) do
         G.WindowAppearance:Refresh(w.root);w.root:SetAlpha(B:GetConfig().opacity)
         if w.open and not skipLayout then self:Layout(w,false) end
@@ -1026,7 +1027,7 @@ local function BuildInventoryLayout(w,config,cols,force,reflow,grouping,transfer
     end
     return nodes,height,projection,emptyProjection
 end
-function V:Layout(w,force,transferLayout)
+function V:Layout(w,force,transferLayout,refreshPrepared,reopening,inventoryOnly)
     force=force or w.reflow;w.reflow=nil
     if not w.open then return end
     if w.liveBank=="guild" then self:RefreshGuildBagRoute() end
@@ -1209,10 +1210,11 @@ function V:Layout(w,force,transferLayout)
         w.cacheTimestamp=container and container.updated
     end
     B.Stats.layouts=B.Stats.layouts+1
-    self:Paint(w,transferLayout and not force)
+    self:Paint(w,transferLayout and not force,refreshPrepared,reopening,inventoryOnly)
     if w.questCleanup then self:RefreshQuestCleanup() end
     if w.id=="player" then
         w.prepared=true
+        w.preparedLayoutRevision=B.Model.carryLayoutRevision
         if B.Runtime.tradeOpen and w.root:IsShown() then self:Patch(w,true) end
     end
 end
@@ -1324,7 +1326,7 @@ local function HasItemMenu(window)
     return not (YUI.IsForever and window.id=="player" and window.effectiveLayout=="single")
 end
 
-function V:UpdateItemInput(button,cursor,merchantCursor)
+function V:UpdateItemInput(button,cursor,merchantCursor,physicalStacks)
     local data=self.buttonData[button]
     local input=self.itemInputs[button]
     if not data or not input then return end
@@ -1332,7 +1334,7 @@ function V:UpdateItemInput(button,cursor,merchantCursor)
     local left,right,delete=false,false,false
     local inCombat=A.InCombat()
     -- A deferred aggregate is still bound to just one physical stack.
-    if item and not item.held and NeedsPhysicalStack(self,data) then
+    if item and not item.held and item.members and (physicalStacks or physicalStacks==nil and NeedsPhysicalStack(self,data)) then
         left,right=true,true
     elseif item and not item.held and not inCombat and (B.Actions:BlocksItemInput() or B.BankView.bagDrag) then
         left,right=true,true
@@ -1389,10 +1391,16 @@ local function RefreshCooldownPool(view,pool)
         end
     end
 end
+local function RefreshWindowCooldowns(view,w)
+    RefreshCooldownPool(view,w.pool)
+    if w.combatLoot and w.combatLoot.frame:IsShown() then RefreshCooldownPool(view,w.combatLoot.prepared) end
+    w.cooldownsPending=nil
+end
 function V:RefreshCooldowns()
     for _,w in pairs(self.windows) do
-        if w.open or w.prepared then RefreshCooldownPool(self,w.pool) end
-        if w.combatLoot and w.combatLoot.frame:IsShown() then RefreshCooldownPool(self,w.combatLoot.prepared) end
+        if YUI.IsForever and w.id=="player" and not w.open then
+            if w.prepared then w.cooldownsPending=true end
+        elseif w.open or w.prepared then RefreshWindowCooldowns(self,w) end
     end
 end
 function V:ItemInputClick(button,mouse)
@@ -1462,12 +1470,24 @@ local function AppendDragQuantity(view,data)
         GameTooltip:AddLine(string.format(B:T("stack.drag_quantity"),item.displayCount,item.count),1,.82,0)
     end
 end
-local function AppendLiveItemTooltip(view,button,data,nativeEnter)
-    B.Cache:AppendTooltip(data.item)
-    AppendDragQuantity(view,data)
-    if data.deleteRoute then GameTooltip:AddLine(B.Actions:DeleteHint(data.item,button),1,.4,.3) end
-    if not nativeEnter and data.questCleanupResult then view:AppendQuestCleanupTooltip(data.questCleanupResult) end
+-- Keep the native calls separate from our own lines. Both can run other
+-- tooltip providers, including a nested update during the first enter.
+function V:EnterItemTooltip(button,enter,item)
+    if enter then return enter(button) end
+    GameTooltip:SetOwner(button,"ANCHOR_RIGHT")
+    GameTooltip:SetBagItem(item.bag,item.slot)
+end
+function V:UpdateItemTooltip(button,update,...)
+    return update(button,...)
+end
+function V:ShowItemTooltip()
     GameTooltip:Show()
+end
+function V:AppendLiveItemTooltip(button,data,nativeEnter)
+    B.Cache:AppendTooltip(data.item)
+    AppendDragQuantity(self,data)
+    if data.deleteRoute then GameTooltip:AddLine(B.Actions:DeleteHint(data.item,button),1,.4,.3) end
+    if not nativeEnter and data.questCleanupResult then self:AppendQuestCleanupTooltip(data.questCleanupResult) end
 end
 function V:CreateItem(w,live,parent)
     local button
@@ -1507,18 +1527,20 @@ function V:CreateItem(w,live,parent)
             local data=self.buttonData[owner]
             if not data or self:EmptyTooltip(owner,data.item) then return end
             entering=true
-            if enter then enter(owner) else GameTooltip:SetOwner(owner,"ANCHOR_RIGHT");GameTooltip:SetBagItem(data.item.bag,data.item.slot) end
+            self:EnterItemTooltip(owner,enter,data.item)
             entering=nil
-            AppendLiveItemTooltip(self,owner,data)
+            self:AppendLiveItemTooltip(owner,data)
+            self:ShowItemTooltip()
         end)
         local update=button.UpdateTooltip
         if type(update)=="function" then
             button.UpdateTooltip=function(owner,...)
                 if self:ItemTooltipBlocked() then GameTooltip:Hide();return end
-                update(owner,...)
+                self:UpdateItemTooltip(owner,update,...)
                 local data=self.buttonData[owner]
                 if data and not data.item.empty then
-                    AppendLiveItemTooltip(self,owner,data,entering)
+                    self:AppendLiveItemTooltip(owner,data,entering)
+                    self:ShowItemTooltip()
                 end
             end
         end
@@ -1588,7 +1610,10 @@ end
 function V:ItemBadgeText(button,w,data,item,slotSize)
     local style=B.Appearance:ItemTextStyle(slotSize)
     local restyled=data.textStyle~=style
-    if restyled then B.Appearance:ApplyItemText(button,style) end
+    if restyled then
+        B.Appearance:ApplyItemText(button,style)
+        B.Stats.itemRestyles=(B.Stats.itemRestyles or 0)+1
+    end
     local class,level,loc,bind=item.classID,item.level,item.equipLoc,item.bindType
     if w.liveBank=="guild" or w.kind=="guild" then
         class,level,loc,bind=B.GuildInventory:BadgeFields(item,data,self.equipmentRevision)
@@ -1900,7 +1925,7 @@ function V:ClearPresetPreview()
     self.presetPreview=nil
 end
 
-function V:Bind(button,w,node,item,hidden)
+function V:Bind(button,w,node,item,hidden,cursor,merchantCursor,physicalStacks)
     item=item or node.item
     local menu=self.menu
     if menu and menu.owner==button and menu.actionContext and menu.actionContext.guildTargets
@@ -1923,7 +1948,12 @@ function V:Bind(button,w,node,item,hidden)
     button.ybagsSpace=item.empty and (item.space or "normal") or nil
     if button.Initialize and binding and not item.held then
         if A.InitializeButton(button,w.provider,item.bag,item.slot) then
-            if YUI.IsForever and w.id=="player" then nativeSlotLocks[button]=A.HasNativeSlotLock(button) or nil end
+            if YUI.IsForever and w.id=="player" then
+                nativeSlotLocks[button]=A.HasNativeSlotLock(button) or nil
+                -- Native initialization may restore the stock count font.
+                data.textStyle=nil
+                B.Stats.slotInitializations=(B.Stats.slotInitializations or 0)+1
+            end
         end
     end
     local texture=item.empty and "Interface\\PaperDoll\\UI-Backpack-EmptySlot" or item.icon
@@ -1993,7 +2023,7 @@ function V:Bind(button,w,node,item,hidden)
     end
     data.item,data.bag,data.slot,data.window=item,item.bag,item.slot,w
     data.revision=item.revision
-    self:UpdateItemInput(button)
+    self:UpdateItemInput(button,cursor,merchantCursor,physicalStacks)
     local bound=data
     if resized then button:SetSize(slotSize,slotSize);bound.size=slotSize end
     local space=item.empty and item.space or nil
@@ -2740,7 +2770,14 @@ local function RefreshCombinedSlots(view,w)
     return true
 end
 
-function V:Paint(w,transferLayout)
+local function SamePreparedCell(data,item)
+    if not item.members then return SameTransferCell(data,item) end
+    local previous=data.item
+    return previous.members and previous.uid==item.uid and previous.physicalUID==item.physicalUID
+        and data.revision==item.revision and data.count==item.displayCount
+end
+
+function V:Paint(w,transferLayout,refreshPrepared,reopening,inventoryOnly)
     if not w.open then return end
     if w.tradeSlots and w.tradeSlots.normalPool then self:Patch(w);return end
     if A.InCombat() then B.Appearance:SetRecentSweep(w);self:Patch(w);return end
@@ -2749,10 +2786,28 @@ function V:Paint(w,transferLayout)
     local top=w.scroll:GetVerticalScroll()
     local bottom=top+w.scroll:GetHeight()
     local low,high=top-42,bottom+42
-    if transferLayout and w.transferPhysical then ReuseTransferButtons(self,w,low,high) end
+    local cursor,merchantCursor,physicalStacks
+    if YUI.IsForever and w.id=="player" then
+        -- Only share input state inside this synchronous draw. Clicks, cursor
+        -- events and combat updates still evaluate the live routes independently.
+        cursor=A.CursorBusy()
+        merchantCursor=cursor and A.CursorKind()=="merchant"
+        physicalStacks=self:InteractionStacks(w) or false
+    end
+    -- A pickup can insert a Recent row above the entire visible page. Preserve
+    -- the native slot identities, but still Bind every cell to refresh counts,
+    -- lock state, stack members, input routes and all item-dependent visuals.
+    local carryUpdate=inventoryOnly and YUI.IsForever and w.id=="player" and w.prepared
+        and not (B.Actions.nativeSort or B.Actions.kind=="sort" or B.Actions.deleteItem or w.questCleanup)
+    local alignSlots=(reopening or carryUpdate) and not physicalStacks and not w.physicalStacks and not cursor
+        and not (w.dragBag or w.hoverBag or B.Actions.queue or B.Actions.selection or self.presetPreview)
+    if refreshPrepared or transferLayout and w.transferPhysical or alignSlots then
+        ReuseTransferButtons(self,w,low,high)
+    end
     local liveIndex,cacheIndex,labelIndex,alternateCount=0,0,0,0
     local transferring=w.transferPhysical and B.Actions:IsPersonalBatch()
     local slotSize=w.slotSize or B:GetConfig().slotSize
+    local preparedStyle=refreshPrepared and B.Appearance:ItemTextStyle(slotSize)
     local tradeLabel,tradeFrames,recentLabel,recentFrames
     for _,node in ipairs(w.nodes) do
         if node.y+node.h>=low and node.y<=high then
@@ -2768,15 +2823,16 @@ function V:Paint(w,transferLayout)
                     item=TransferCell(item,YUI.IsForever and w.effectiveLayout=="category",node.section,node.group)
                 end
                 local data=self.buttonData[button]
-                if transferLayout and data and button:IsShown() and data.size==slotSize
-                    and SameTransferCell(data,item) then
+                if (transferLayout or refreshPrepared) and data and button:IsShown() and data.size==slotSize
+                    and (transferLayout and SameTransferCell(data,item)
+                        or refreshPrepared and data.textStyle==preparedStyle and SamePreparedCell(data,item)) then
                     if data.x~=node.x or data.y~=node.y then
                         button:ClearAllPoints();button:SetPoint("TOPLEFT",w.content,"TOPLEFT",node.x,-node.y)
                         data.x,data.y=node.x,node.y
                     end
                     data.item=item
                 else
-                    self:Bind(button,w,node,item)
+                    self:Bind(button,w,node,item,nil,cursor,merchantCursor,physicalStacks)
                     data=self.buttonData[button]
                 end
                 if data then
@@ -3025,7 +3081,7 @@ function V:Patch(w,structural)
     if inCombat and w.id=="player" and w.effectiveLayout=="category" then PatchCombatLoot(self,w) end
     if w.questCleanup and not inCombat then self:RefreshQuestCleanup() end
 end
-function V:Refresh(structural,splitDisplay)
+function V:Refresh(structural,splitDisplay,inventoryOnly)
     for _,w in pairs(self.windows) do
         if w.open then
             if w.id=="player" and splitDisplay then
@@ -3033,7 +3089,7 @@ function V:Refresh(structural,splitDisplay)
             elseif not (w.id=="player" and B.Actions.selection and B.Actions.selection.progressiveGroups) then
                 local changed=not structural and self:ReconcileSelections(w)
                 if changed then w.reflowStacks=changed end
-                if structural or changed then self:Layout(w,false)
+                if structural or changed then self:Layout(w,false,nil,nil,nil,inventoryOnly)
                 else
                     self:Patch(w)
                     if w.id=="player" then
@@ -3045,13 +3101,27 @@ function V:Refresh(structural,splitDisplay)
             end
         elseif w.id=="player" then
             -- Keep the protected page usable until it is safe to replace its bindings.
-            if YUI.IsForever and (structural or splitDisplay) then w.deferred=true end
+            if YUI.IsForever and (structural or splitDisplay) then
+                if inventoryOnly and not splitDisplay then w.deferred=w.deferred or "inventory"
+                else w.deferred=true end
+            end
             if not w.prepared and not A.InCombat() then self:PreparePlayer() end
         end
     end
 end
+local function PreparedSlotsUnchanged(w)
+    if w.preparedLayoutRevision~=B.Model.carryLayoutRevision then return false end
+    for _,item in ipairs(w.items) do
+        if B.Model.byUID[item.uid]~=item then return false end
+    end
+    for _,empty in ipairs(w.empties) do
+        local bag=B.Model.bags[empty.bag]
+        if not bag or bag.slots[empty.slot] then return false end
+    end
+    return true
+end
 local function NeedsCombatLayout(view,w)
-    if w.deferred or w.liveBank then return true end
+    if w.deferred==true or w.liveBank then return true end
     if w.id~="player" then return false end
     if not w.prepared or w.pendingGrouping or w.tradeSlots and w.tradeSlots.normalPool
         or w.combinedSlots and w.combinedSlots.normalPool then return true end
@@ -3059,17 +3129,26 @@ local function NeedsCombatLayout(view,w)
     if w.physicalStacks and not view:InteractionStacks(w) then return true end
     local config,profile=w.carryLayoutConfig,B:GetConfig()
     if not config or config.layout~=(w.layout or profile.layout) or w.preparedSkin~=profile.skin then return true end
-    return config.layout=="single" and (config.combinedWrapSpecialBags~=(profile.combinedWrapSpecialBags==true)
-        or config.combinedWrapJunk~=(profile.combinedWrapJunk==true))
+    if config.layout=="single" and (config.combinedWrapSpecialBags~=(profile.combinedWrapSpecialBags==true)
+        or config.combinedWrapJunk~=(profile.combinedWrapJunk==true)) then return true end
+    if w.deferred=="inventory" then
+        if w.open or w.combatPaintPending or w.physicalStacks or w.reflow or w.keptSortPositions
+            or w.removeRecentPositions or B.Runtime.tradeOpen or B.Actions.queue or view.presetPreview then return true end
+        -- A pickup may have been consumed again before recovery. The original
+        -- physical page is still usable, including its spare combat loot buttons.
+        if PreparedSlotsUnchanged(w) then w.deferred=nil;return false end
+        return true,true
+    end
 end
 function V:RecoverCombatLayout()
     if A.InCombat() then return end
     for _,w in pairs(self.windows) do
         local player=w.id=="player"
         if player or w.open then
-            if NeedsCombatLayout(self,w) then
+            local rebuild,refreshPrepared=NeedsCombatLayout(self,w)
+            if rebuild then
                 InvalidateWindow(w,true)
-                if w.open then self:Layout(w,true) else self:PreparePlayer() end
+                if w.open then self:Layout(w,true) else self:PreparePlayer(refreshPrepared) end
             elseif w.open then
                 if player and not w.capacitySockets then
                     self:RenderCapacity(w)
@@ -3111,12 +3190,13 @@ function V:RefreshRecentLayout(show)
     if round and not round.bank or actions.selection and actions.selection.progressiveGroups then return end
     self:Layout(player,false)
 end
-function V:PreparePlayer()
+function V:PreparePlayer(refreshPrepared)
     if not B.active or A.InCombat() then return false end
     local w=self:EnsurePlayer()
     if w.open or w.prepared then return true end
-    self:ApplySkin(true);w.open=true
-    local ok,message=pcall(self.Layout,self,w,true)
+    if not refreshPrepared then self:ApplySkin(true) end
+    w.open=true
+    local ok,message=pcall(self.Layout,self,w,true,nil,refreshPrepared)
     w.open=false
     if not ok then error(message,0) end
     return true
@@ -3148,21 +3228,28 @@ function V:QueueNativeSlotLockReads()
 end
 function V:ShowPlayer(opener)
     if not B.active then return false end
+    local w=self.windows.player
     if A.InCombat() then
-        local w=self.windows.player
         if not w or not w.prepared then return false end
         if not w.open then w.autoOpenedBy=opener;B:RefreshOpenedCharges() end
-        w.open=true;w.root:Show();self:Patch(w,true);return true
+        w.open=true;w.root:Show();self:Patch(w,true)
+    else
+        w=self:EnsurePlayer()
+        local wasOpen=w.open
+        if not wasOpen then
+            w.autoOpenedBy=opener
+            w.cols=0;self:ResetRecipeStates()
+            B:RefreshTimedGear()
+            B:RefreshOpenedCharges()
+        end
+        local reopening=YUI.IsForever and not wasOpen and w.prepared
+        w.open=true;w.root:Show();self:ApplySkin(true,reopening);self:RenderBagBar(w)
+        self:Layout(w,not wasOpen,nil,nil,reopening)
+        if not wasOpen then self:QueueNativeSlotLockReads() end
     end
-    local w=self:EnsurePlayer();local wasOpen=w.open
-    if not wasOpen then
-        w.autoOpenedBy=opener
-        w.cols=0;self:ResetRecipeStates()
-        B:RefreshTimedGear()
-        B:RefreshOpenedCharges()
-    end
-    w.open=true;w.root:Show();self:ApplySkin(true);self:RenderBagBar(w);self:Layout(w,not wasOpen)
-    if not wasOpen then self:QueueNativeSlotLockReads() end
+    -- Patch can swap in a spare, a trade pool or the combat loot row. Sync the
+    -- final live bindings synchronously before the first frame is presented.
+    if w.cooldownsPending then RefreshWindowCooldowns(self,w) end
     return true
 end
 function V:HidePlayer(opener)

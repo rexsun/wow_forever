@@ -177,9 +177,15 @@ local function TextSize(cfg, part, fallback)
     local spec = cfg.texts and cfg.texts[part]
     return spec and spec.size or fallback
 end
-local function AuraSize(cfg)
+local function AuraSize(cfg, rows)
     local size = cfg.iconSize or 45
-    return size, size + (cfg.detail and TextSize(cfg, "detail", 13) + 8 or 0), cfg.columns or 4, cfg.iconGap or 10, cfg.rowGap or 4
+    local detail = cfg.detail
+    if rows and not detail then
+        for i = 1, min(#rows, capacity.aura) do
+            if rows[i].tank then detail = true; break end
+        end
+    end
+    return size, size + (detail and TextSize(cfg, "detail", 13) + 8 or 0), cfg.columns or 4, cfg.iconGap or 10, cfg.rowGap or 4, detail
 end
 
 -- 仅在排版时量文字。标题和图标各自居中，间距是最小留白，长名字不能压到相邻格。
@@ -627,9 +633,6 @@ local function PaintTime(slot, kind, row, clock)
         slot.value, slot.decimal = value, decimal
         local text = value and NumberText(decimal and value / 10 or value, decimal) or ""
         if kind == "cast" and value then text = string.format(T("seconds"), text) end
-        if value and not row.enrage and (kind == "timeline" and not slot.vertical and row.estimated or row.provisional) then
-            text = "≈" .. text
-        end
         slot.timer:SetText(text)
     end
     -- 只在绑定后借用一次数字刷新。原生条若没有起步，改用公开倒计时绘制本轮。
@@ -813,7 +816,7 @@ local function Bind(slot, kind, row, cfg, index, clock, frozen, compact)
             if not row.provisional then caption = RingInstruction(row.item) or caption end
         end
         slot.detail:SetText(caption)
-        slot.detail:SetShown(cfg.detail and not small)
+        slot.detail:SetShown((cfg.detail or row.tank == true) and not small)
     end
     if slot.count then slot.count:SetText(row.count and row.count > 1 and row.count or "") end
     slot.value, slot.decimal = false, false
@@ -897,14 +900,13 @@ local function MatchAxisSlots(tile, rows, count)
         end
     end
 end
-local function TimelineTitle(row, cfg, vertical)
+local function TimelineTitle(row, cfg)
     local meta, title = row.item or row, row.name
     row.enrage = meta.category == "enrage"
     if row.enrage then return T("enrage") end
     if row.possible then title = string.format(T("possible"), title) end
     if row.occurrence then title = title .. " (" .. row.occurrence .. ")" end
     if row.window then title = title .. " " .. string.format(T("window"), row.window) end
-    if vertical and row.estimated then title = "≈ " .. title end
     if cfg.showType ~= false and meta.categoryName and meta.category ~= "timeline" then
         local color = typeColors[meta.dispel] or typeColors[meta.category] or "82dcf7"
         title = "|cff" .. color .. meta.categoryName .. "|r " .. title
@@ -959,7 +961,7 @@ local function PrepareTimeline(tile, cfg, rows, count, inline, clock, incrementa
         local row = rows[i]
         local slot = vertical and tile.slots[i]
         if not (incremental and slot and slot.axisRow == row and row.measured) then
-            row.displayTitle = TimelineTitle(row, cfg, vertical)
+            row.displayTitle = TimelineTitle(row, cfg)
             row.measured = TextWidth(tile.measure, row.displayTitle)
         end
         titleWidth = max(titleWidth, row.measured)
@@ -1221,8 +1223,8 @@ SyncAxisVisibility = function(visible)
 end
 Render = function(layer, kind, clock, incremental)
     local rows, tile = layer.rows[kind], layer.tiles[kind]
-    if layer == live and kind == "ring" and View.ctx and View.ctx.boss == 3346 then
-        -- 命中、提前移除和自然到期共用此处切换原生兜底，倒数跳字不进入这里。
+    if layer == live and (kind == "aura" or kind == "ring" and View.ctx and View.ctx.boss == 3346) then
+        -- 副坦行变动、自然到期和计时调度失败也会改变原生栏的占位。倒数跳字不进入这里。
         DrawNative(SyncNative(), false)
     end
     if layer == live and kind == "alert" then
@@ -1254,12 +1256,13 @@ Render = function(layer, kind, clock, incremental)
     local f = tile.frame
     local cellW, cellH, maxCols, gapX, gapY
     if kind == "aura" then
-        cellW, cellH, maxCols, gapX, gapY = AuraSize(cfg)
-        if cfg.detail and count > 0 then
+        local detail
+        cellW, cellH, maxCols, gapX, gapY, detail = AuraSize(cfg, rows)
+        if detail and count > 0 then
             if not tile.measure then tile.measure = Label(f, 13); tile.measure:Hide() end
             Style(tile.measure, cfg.outline, nil, cfg.texts and cfg.texts.detail)
             for i = 1, count do
-                cellW = max(cellW, TextWidth(tile.measure, rows[i].name))
+                if cfg.detail or rows[i].tank then cellW = max(cellW, TextWidth(tile.measure, rows[i].name)) end
             end
         end
     end
@@ -1435,7 +1438,13 @@ local function UpdateLayer(layer, clock)
         if moving then
             for i = #rows, 1, -1 do
                 if rows[i].at and rows[i].at <= clock then
-                    if not AdvanceSample(rows[i], clock) then table.remove(rows, i) end
+                    if not AdvanceSample(rows[i], clock) then
+                        local ctx = HUD.RaidContext
+                        if layer == live and kind == "aura" and ctx and ctx.capture and ctx.RecordIcon then
+                            ctx:RecordIcon(rows[i].item,false,nil,clock)
+                        end
+                        table.remove(rows, i)
+                    end
                     changed = true
                 end
             end
@@ -1569,20 +1578,19 @@ local function Record(kind, item, key, at, span, opts)
             text = item.name
         end
     else
-        if provisional then
-            hint = T("candidate." .. item.key)
-            -- 破茧预警在施法条上已有预计倒数，标题只保留候选文案。
-            if kind ~= "cast" or item.boss ~= 3489 or item.key ~= "cocoon" then hint = "≈ " .. hint end
-        end
+        if provisional then hint = T("candidate." .. item.key) end
         if kind == "alert" then text = hint or AlertCue(item, opts and opts.text) end
     end
-    return { item = item, uid = item.uid, key = key, name = hint or item.name,
+    -- 本人和副坦可同时中同一个减益。与原生精确槽一样，关闭技能名也保留副坦标识。
+    local tank = kind == "aura" and item.source == "otherTank"
+    return { item = item, uid = item.uid, key = key, name = tank and T("tankExact"):format(item.name) or hint or item.name,
+        tank = tank,
         provisional = provisional, text = text, smallText = small, moveHint = moveHint,
         soulHint = kind == "ring" and not provisional and SoulRing(item),
         icon = opts and opts.icon or item.icon, at = at, span = span,
         priority = small and -2 or provisional and -1 or item.personal and 2 or item.source == "aura" and 1 or 0 }
 end
-local function Put(kind, item, key, at, span, opts, count, instance, dispel)
+local function Put(kind, item, key, at, span, opts, count, instance, dispel, batchAura)
     local rows = live.rows[kind]
     -- 正式提醒直接接管，不把通用行放入排序或等待队列。
     if rows[1] == genericCast then rows[1] = nil end
@@ -1601,6 +1609,7 @@ local function Put(kind, item, key, at, span, opts, count, instance, dispel)
     local row = Record(kind, item, key, at, span, opts)
     row.count, row.instance, row.dispel = count, instance, dispel
     rows[index or #rows + 1] = row
+    if batchAura then return true end
     table.sort(rows, Earlier)
     local now = Now()
     Render(live, kind, now)
@@ -1733,6 +1742,10 @@ function View:Show(item, kind, seconds, opts)
         if visual.view ~= item.kind then kind = visual.view end
     end
     if not (capacity[kind] and live.config and live.config.layout[kind].show) then return end
+    if not seconds and item.source == "otherTank" and kind == "aura" then
+        -- 同一实例由光环移除、失去可见性或换人清理，不猜持续时间。
+        return Put(kind, item, item.uid, nil, nil, opts)
+    end
     if type(seconds) ~= "number" or seconds <= 0 then return end
     if item.testTargetAura then self:SetPracticeTarget(false) end
     Put(kind, item, opts and opts.key or item.uid, Now() + seconds, seconds, opts)
@@ -1776,6 +1789,9 @@ function View:SetTimeline(input)
     -- Runtime may republish unchanged deadlines after an unrelated roster or
     -- native event. Preserve the bound bars and their running clocks.
     local canShow = self.ctx and not self.ctx.dead and self.ctx.boss and live.config and live.config.layout.timeline.show
+    -- 界面时钟可能已经移除了到期行。先同步记录，避免相同行快速返回吞掉结束时刻。
+    local ctx = HUD.RaidContext
+    if ctx and ctx.capture and ctx.RecordAxis then ctx:RecordAxis(canShow and input, now) end
     if canShow and input then
         local index, same = 0, true
         for _, row in ipairs(rows) do
@@ -2164,7 +2180,7 @@ local function HasCastVisual(ctx, encounter)
     end
     return false
 end
-local function NativeKey(item, ids)
+local function NativeKey(item, ids, encounter)
     if item.helpful or item.stacks then return end
     local exact = Unit and Unit.IsAuraNeverSecret
     if exact then
@@ -2175,7 +2191,9 @@ local function NativeKey(item, ids)
     if exact then return item.uid, "exact" end
     if item.id == 1258971 or item.dispelType == "Disease" then return "disease", "dispel" end
     if item.isBossAura == true then return "boss", "boss" end
-    return "shared", "all"
+    -- 独立预热两种不可变筛选条件，同一副本跨首领时不改原生容器。
+    if encounter and encounter.externalDebuffs then return "external", "external" end
+    return "shared", "encounter"
 end
 local function NativeInitializer(entry)
     -- The native button and its regions must never enter GUI2's theme/owner
@@ -2227,11 +2245,13 @@ local function NativeInitializer(entry)
         local count = overlay:CreateFontString(nil, "OVERLAY")
         Font(count, 13, cfg, "count")
         count:SetPoint("TOPLEFT", 1, -1)
-        local caption = button:CreateFontString(nil, "OVERLAY")
-        Font(caption, 13, cfg, "detail")
-        caption:SetWordWrap(false)
-        caption:SetText(not cfg.detail and not entry.tank and "" or label)
-        caption:SetPoint("TOP", icon, "BOTTOM", 0, -3)
+        if entry.tank or cfg.detail and entry.mode == "exact" then
+            local caption = button:CreateFontString(nil, "OVERLAY")
+            Font(caption, 13, cfg, "detail")
+            caption:SetWordWrap(false)
+            caption:SetText(label)
+            caption:SetPoint("TOP", icon, "BOTTOM", 0, -3)
+        end
         return { icon = icon, durationCooldown = cd, applicationCount = count,
             durationText = formatter and { target = timer, options = { textFormatter = formatter } } or timer }
     end
@@ -2270,7 +2290,7 @@ local function PrepareNative(key, mode, item, ids, token)
         local parent = GUI:CreateFrame(_G.UIParent, { width = 1, height = 1, mouse = false,
             hidden = true, strata = "HIGH", level = 18 })
         local look = live.config.layout.aura
-        local label = mode == "exact" and item.name or T(key)
+        local label = mode == "exact" and item.name or nil
         if token then
             -- Always identify the other tank, even with optional captions off.
             label = mode == "exact" and T("tankExact"):format(item.name) or T("tankRole")
@@ -2282,7 +2302,7 @@ local function PrepareNative(key, mode, item, ids, token)
         end
         local w, h, cols, gapX, gapY = AuraSize(look)
         if token then cols = min(3, cols) end
-        if look.detail then
+        if look.detail and label then
             if not View.nativeMeasure then
                 View.nativeMeasure = Label(_G.UIParent, 13)
                 View.nativeMeasure:Hide()
@@ -2296,7 +2316,7 @@ local function PrepareNative(key, mode, item, ids, token)
         entry.spec = { mode = mode, spellIDs = mode == "exact" and ids or nil,
             excludeSpellIDs = not token and mode ~= "exact" and View.excludeSpellIDs or nil,
             dispelTypes = mode == "dispel" and { Disease = true } or nil,
-            maxFrameCount = mode == "exact" and 1 or token and cols or 8,
+            maxFrameCount = mode == "exact" and 1 or token and cols or 3,
             groupLayout = { layoutIndex = 1, elementWidth = w, elementHeight = h,
                 elementSpacing = gapX, lineSpacing = gapY, groupSpacing = 0, groupLineSpacing = 0 },
             layout = { axis = anchors and anchors.FlowLayoutAxis and anchors.FlowLayoutAxis.Horizontal, anchorPoint = "TOPLEFT",
@@ -2393,7 +2413,7 @@ local function Prewarm(ctx, raid)
                 if visual then
                     if visual.on and live.config.layout[visual.view].show and live.config.layout.aura.show then
                         local ids = item.ids or { item.id }
-                        local key, mode = NativeKey(item, ids)
+                        local key, mode = NativeKey(item, ids, boss)
                         PrepareNative(key, mode, item, ids)
                         if View.stopped then return end
                     end
@@ -2412,30 +2432,35 @@ end
 
 -- Only public tri-state results cross RaidAPI. Never inspect native child
 -- visibility, count, icon, duration or any UNIT_AURA update payload.
-local function ExcludesObserver(handle, obs)
+local function ExcludesItem(handle, item)
     local excluded = handle and handle.excludedSpellIDs
     if not excluded then return false end
-    for _, id in ipairs(obs.ids) do
+    if not item.ids then return excluded[item.id] end
+    for _, id in ipairs(item.ids) do
         if not excluded[id] then return false end
     end
     return true
 end
 SyncNative = function()
-    local shared, disease, boss = false, false, false
+    local shared, disease, boss, external = false, false, false, false
     for _, obs in ipairs(View.observers) do
         if obs.unknown and obs.nativeKey then
             shared = shared or obs.nativeKey == "shared"
+            external = external or obs.nativeKey == "external"
             disease = disease or obs.nativeKey == "disease"
             boss = boss or obs.nativeKey == "boss"
         end
     end
-    -- If several categories could overlap, use one accurately labelled group.
-    local broad = shared and "shared" or disease and boss and "shared" or disease and "disease" or boss and "boss"
+    -- 同一时刻最多启用一条分类栏，不用全减益补齐缺少的筛选条件。
+    local broad = shared and "shared" or external and "external" or disease and boss and "shared"
+        or disease and "disease" or boss and "boss"
     local category = broad and View.native[broad]
     local handle = HealthyHandle(category)
     if not handle then return end
-    for _, obs in ipairs(View.observers) do
-        if obs.kind == "aura" and obs.present and not obs.item.helpful and not ExcludesObserver(handle, obs) then
+    -- 只按仍在显示的本人减益避重。观测快照可能早于倒计时到期，副坦与本人也可能同号。
+    for _, row in ipairs(live.rows.aura) do
+        local item = row.item
+        if item.source == "aura" and not item.helpful and not ExcludesItem(handle, item) then
             -- Category membership itself may be secret. Without a guaranteed
             -- exclusion prefer the confirmed public row until it clears.
             return
@@ -2449,7 +2474,7 @@ local function PositionNative(entry, index, total, cfg, exactWidth)
     -- separate line below any independently confirmed public icons.
     local _, h, cols, gapX, gapY = AuraSize(entry.appearance)
     local w = entry.cellWidth
-    local _, publicH, publicCols, _, publicGap = AuraSize(cfg)
+    local _, publicH, publicCols, _, publicGap = AuraSize(cfg, live.rows.aura)
     local publicLines = ceil(min(8, #live.rows.aura) / publicCols)
     local dx = -w / 2
     local dy = publicLines > 0 and -(publicLines * (publicH + publicGap) + publicGap) / 2 or h / 2
@@ -2552,7 +2577,7 @@ DrawNative = function(broad, force)
         local fallback = obs.unknown
         if obs.kind == "ring" and SoulRing(obs.item) then fallback = not (ring and ring.soulHint) end
         if fallback and entry and entry.mode == "exact" and HealthyHandle(entry)
-            and (not broad or ExcludesObserver(category, obs)) then
+            and (not broad or ExcludesItem(category, obs.item)) then
             exactCount = exactCount + 1
             exactWidth = max(exactWidth, entry.cellWidth)
             entry.index = exactCount
@@ -2589,7 +2614,7 @@ local function ReportRoutes(ctx, broad, now)
                 elseif obs.nativeKey and category and category.shown then flag = 256
                 else flag = 512 end
             elseif obs.present and (not obs.ends or obs.ends > now) then flag = 64 end
-            ctx:RecordAuraRoute(obs.item, flag)
+            ctx:RecordAuraRoute(obs.item, flag, flag == 256 and broad or nil)
         end
     end
 end
@@ -2599,8 +2624,20 @@ local playerSources = {}
 local function ClearPlayerSources()
     for id in pairs(playerSources) do playerSources[id] = nil end
 end
-function View:PlayerAuraSource(snapshot, id)
-    if self.watching and self.ctx == snapshot and not self.stopped then return playerSources[id] end
+function View:PlayerAuraSource(snapshot, id, ids)
+    if not self.watching or self.ctx ~= snapshot or self.stopped then return end
+    local obs = playerSources[id]
+    if not obs then return end
+    -- 多编号光环命中第一项就会停止查找。只有整组优先级一致才能共用这次查询。
+    if not ids then
+        if #obs.ids == 1 then return obs end
+        return
+    end
+    if #obs.ids ~= #ids then return end
+    for i = 2, #ids do
+        if obs.ids[i] ~= ids[i] then return end
+    end
+    return obs
 end
 
 local function ReadAuras(force)
@@ -2622,15 +2659,36 @@ local function ReadAuras(force)
             ctx:ObserveGain(ctx.pull, obs.item.id, present, force)
         end
     end
-    local broad = SyncNative()
+    -- 同一次快照先收齐变动，再排一次。两项公开减益交替时不能让共享栏短暂接管。
+    local rows, changed = live.rows.aura, false
     for _, obs in ipairs(View.observers) do
         if obs.kind == "aura" then
             if obs.present and (not obs.ends or obs.ends > now) then
-                Put("aura", obs.item, obs.item.uid, obs.ends, nil, nil, obs.count, obs.instance, obs.dispel)
-            else View:Hide("aura", obs.item.uid) end
+                if Put("aura", obs.item, obs.item.uid, obs.ends, nil, nil, obs.count, obs.instance, obs.dispel, true) then
+                    if capture and ctx.RecordIcon then ctx:RecordIcon(obs.item,true,obs.ends,now) end
+                    changed = true
+                end
+            else
+                local index = Find(rows, obs.item.uid)
+                if index then
+                    if capture and ctx.RecordIcon then ctx:RecordIcon(obs.item,false,nil,now) end
+                    table.remove(rows, index)
+                    changed = true
+                end
+            end
         end
     end
-    DrawNative(broad, force)
+    if changed then table.sort(rows, Earlier) end
+    local broad
+    if changed and not force then
+        Render(live, "aura", now)
+        SyncClock(now)
+        if capture then broad = SyncNative() end
+    else
+        -- SetContext 和关闭设计器会统一渲染实战行；无公开行变化也可能切换原生资格。
+        broad = SyncNative()
+        DrawNative(broad, force)
+    end
     if capture and capture.RecordAuraRoute then pcall(ReportRoutes, capture, broad, now) end
     -- SetContext and editor refreshes are not gameplay events. The initial
     -- snapshot is consumed once when the pull attaches its mechanics.
@@ -2766,11 +2824,11 @@ function View:SetContext(ctx)
                 end
                 if obs.kind == "aura" and visual.view ~= "aura" then self:Hide("aura", item.uid) end
                 obs.keep, obs.kind = true, visual.view
-                obs.nativeKey = NativeKey(item, obs.ids)
+                obs.nativeKey = NativeKey(item, obs.ids, encounter)
                 obs.readable = not Unit or not Unit.CanReadPlayerRaidAura or Unit.CanReadPlayerRaidAura(obs.ids)
                 if obs.readable and obs.kind == "aura" then
                     watch = true
-                    if not item.stacks and #obs.ids == 1 then playerSources[obs.ids[1]] = obs end
+                    if not item.stacks then playerSources[obs.ids[1]] = obs end
                 end
             end
         end

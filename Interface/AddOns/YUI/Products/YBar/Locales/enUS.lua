@@ -1041,6 +1041,7 @@ YUI.Locale:Register("YBar", "enUS", {
     ["lockout.tooltip.remaining"] = "Est. entries remaining",
     ["lockout.tooltip.uses"] = "%d",
     ["lockout.tooltip.status"] = "Status",
+    ["lockout.tooltip.in_use"] = "In use",
     ["lockout.tooltip.estimate_warning"] = "Local estimate. For reference only.",
     ["lockout.tooltip.recounting"] = "Rebuilding estimate. For reference only.",
     ["lockout.recounting"] = "Rebuilding estimate",

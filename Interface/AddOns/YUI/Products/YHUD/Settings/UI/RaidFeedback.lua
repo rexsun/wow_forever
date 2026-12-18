@@ -39,7 +39,7 @@ local function Number(value)
     if issecretvalue and issecretvalue(value) then return end
     if type(value) == "number" and value >= -9007199254740991 and value <= 9007199254740991 then return value end
 end
-local MAX_INT, MAX_SAMPLES = 2147483647, 128
+local MAX_INT, MAX_SAMPLES, MAX_COUNTS = 2147483647, 128, 96
 local function Cell(v)
     if issecretvalue and issecretvalue(v) then return "" end
     if type(v) == "boolean" then return v and "1" or "0" end
@@ -80,8 +80,13 @@ local function VisibilityLine(row, cells, previous)
     if not PlainTable(row) then return end
     local width = #row
     if width ~= 15 and width ~= 16 then return end
-    local ms, edge, unit = Integer(row[1], previous, 7200000), Integer(row[2], 1, 10), Integer(row[3], 1, 90)
+    local ms, edge, unit = Integer(row[1], previous, 7200000), Integer(row[2], 1, 17), Integer(row[3], 1, 90)
     if not (ms and edge and unit) then return end
+    if edge >= 11 then
+        if width ~= 16 or edge <= 13 and unit ~= edge-5 or (edge == 14 or edge == 17) and (unit<11 or unit>50)
+            or (edge == 15 or edge == 16) and (unit>50 or unit==10 or Integer(row[14],0,1) ~= edge-15) then return end
+        for i=4,12 do if Integer(row[i],-2,-2) ~= -2 then return end end
+    end
     cells[1], cells[2], cells[3] = ms, edge, unit
     for i = 4, 15 do
         -- 光环快照把施法序号改为查询结果，把打断标志改为匿名实例序号。
@@ -127,6 +132,48 @@ local function VisibilityBlock(v)
     return table.concat(lines, "\n")
 end
 
+local function Outputs(out)
+    if not PlainTable(out) or not PlainTable(out.rows) then return end
+    local rows, lines = out.rows, {""}
+    local lost = (Integer(out.skipped,0,MAX_INT) or 1) + math.max(0,#rows-192)
+    local previous = 0
+    for i=1,math.min(#rows,192) do
+        local row = rows[i]
+        if PlainTable(row) and Integer(row[1],previous,7200000) and Integer(row[2],1,64)
+            and Integer(row[3],1,13) and Integer(row[4],0,row[3]>=10 and MAX_INT or 21) and Integer(row[5],0,MAX_INT) then
+            previous = row[1]
+            lines[#lines+1] = string.format("O,%d,%d,%d,%d,%d",unpack(row,1,5))
+        else lost = lost+1 end
+    end
+    lines[1] = "J,1," .. math.min(lost,MAX_INT) .. "," .. (#lines-1)
+    return table.concat(lines,"\n")
+end
+
+-- 匿名队伍槽和配置只在导出时打包。禁止保存单位名、GUID、音频路径。
+local views = {alert=1,aura=2,ring=3,cast=4,timeline=5}
+local roles = {T=1,H=2,D=3,TH=4,HT=4,TD=5,DT=5,HD=6,DH=6,ALL=7,THD=7}
+local function option(dict,key)
+    if issecretvalue and issecretvalue(key) then return 0 end
+    return dict[key] or 0
+end
+local function lead(value)
+    local n = Number(value)
+    return n and n>=0 and n<=60 and math.floor(n*1000+.5) or -1
+end
+local function ReplaySettings(run, lines)
+    if not PlainTable(run.peers) or not PlainTable(run.config) then return end
+    local peers = {"P",1,option({leader=1,assistant=2},run.rank)}
+    for i=1,40 do peers[#peers+1] = Integer(run.peers[i],1,2) or 0 end
+    lines[#lines+1] = table.concat(peers,",")
+    for i=1,64 do
+        local row = run.config[i]
+        if PlainTable(row) then
+            lines[#lines+1] = table.concat({"K",i,option(views,row.view),option(roles,row.roles),
+                lead(row.lead),option(roles,row.voiceRoles),lead(row.voiceLead)},",")
+        end
+    end
+end
+
 function Feedback:Encode(run)
     local zip = _G.LibStub and _G.LibStub:GetLibrary("LibDeflate", true)
     if not zip or not PlainTable(run) or not Integer(run.boss, -34, MAX_INT)
@@ -140,34 +187,59 @@ function Feedback:Encode(run)
             if PlainTable(row) then lines[#lines+1] = "C," .. i .. "," .. Columns(row, ruleFields) end
         end
     end
+    if Integer(run.raidRevision,6,MAX_INT) then ReplaySettings(run,lines) end
     local beforeCounts = #lines
+    local revision = Integer(rawget(run, "raidRevision"), 1, MAX_INT)
+    if revision then lines[#lines+1] = string.format("N,raidRevision,%d", revision) end
     local observed = run.boss == 0 and run.map == 3052 and Integer(run.observedBoss, 1, MAX_INT)
     if observed then lines[#lines+1] = "N,observedBoss," .. observed end
     if PlainTable(run.counts) then
         for tag in pairs(tags) do
+            if #lines - beforeCounts >= MAX_COUNTS then break end
             local count = Integer(run.counts[tag], 0, MAX_INT)
             if count then lines[#lines+1] = "N," .. tag .. "," .. count end
         end
     end
     if PlainTable(run.routes) then
         for _, key in ipairs(routes) do
+            if #lines - beforeCounts >= MAX_COUNTS then break end
             local count = Integer(run.routes[key], 0, MAX_INT)
             if count then lines[#lines+1] = "N," .. key .. "," .. count end
         end
     end
     if PlainTable(run.rules) then
         for i = 1, 64 do
-            if #lines - beforeCounts >= 96 then break end
+            if #lines - beforeCounts >= MAX_COUNTS then break end
             local mask = Integer(run.rules[i], 0, 8191)
             if mask then lines[#lines+1] = "N,rule" .. i .. "," .. mask end
         end
     end
+    if PlainTable(run.filters) then
+        for i = 1, 64 do
+            if #lines - beforeCounts >= MAX_COUNTS then break end
+            local mask = Integer(run.filters[i], 1, 511)
+            if mask then lines[#lines+1] = "N,filter" .. i .. "," .. mask end
+        end
+    end
+    if PlainTable(run.diag) then
+        for i = 1, 64 do
+            if #lines - beforeCounts >= MAX_COUNTS then break end
+            local mask = Integer(run.diag[i], 1, 255)
+            if mask then lines[#lines+1] = "N,diag" .. i .. "," .. mask end
+        end
+    end
+    if rawget(run,"outputs") ~= nil then
+        local ok, block = pcall(Outputs,run.outputs)
+        lines[#lines+1] = ok and block or "J,1,1,0"
+    end
+    local firstEvent = #lines+1
     for i = 1, #run.events do
         local e = run.events[i]
         if PlainTable(e) and not (issecretvalue and issecretvalue(e[2])) and tags[e[2]] and Integer(e[1], 0, MAX_INT) then
             lines[#lines+1] = table.concat({"E", e[1], e[2], Cell(e[3]), Cell(e[4]), Cell(e[5])}, ",")
         end
     end
+    local lastEvent = #lines
     if HUD.RaidContext.AppendSamples then HUD.RaidContext:AppendSamples(run, lines) end
     local visibility = rawget(run, "visibility")
     if (issecretvalue and issecretvalue(visibility)) or visibility ~= nil then
@@ -175,6 +247,18 @@ function Feedback:Encode(run)
         lines[#lines+1] = ok and block or "V,1,0,0,1"
     end
     local raw = table.concat(lines, "\n")
+    if #raw > 65536 and lastEvent >= firstEvent then
+        -- 优先舍弃普通示例，保留现场回执、输入和聚合计数。头部 overflow 同步计数。
+        local excess, n = #raw-65536+12, 0
+        while excess > 0 and lastEvent >= firstEvent do
+            excess = excess-#table.remove(lines,lastEvent)-1
+            lastEvent,n = lastEvent-1,n+1
+        end
+        lines[1] = lines[1]:gsub("^(H,"..string.rep("[^,]*,",9)..")%d*",function(prefix)
+            return prefix..math.min(MAX_INT,(Integer(run.overflow,0,MAX_INT) or 0)+n)
+        end)
+        raw = table.concat(lines,"\n")
+    end
     if #raw > 65536 and visibility ~= nil then
         lines[#lines] = "V,1,0,0,1"
         raw = table.concat(lines, "\n")
@@ -185,14 +269,32 @@ function Feedback:Encode(run)
     if #code <= 65536 then return code end
 end
 
-local function SelectCode(dialog)
-    local edit = dialog.edit
+-- Keep the static form address and raid-feedback-form.png in sync. No pull data in the URL.
+local FORM_URL = "https://docs.qq.com/form/page/DQWh5T0ZjWUJRRW9h?is_no_hook_redirect=1"
+local function SelectText(edit)
     edit:SetFocus()
     edit:SetCursorPosition(0)
     edit:HighlightText(0, -1)
 end
+local function CopyField(dialog, width, getText)
+    local edit = GUI.Form:CreateEditBox(dialog, {width=width, height=32, autoFocus=false})
+    edit:SetMaxLetters(0)
+    if edit.SetMaxBytes then edit:SetMaxBytes(0) end
+    edit:SetScript("OnEscapePressed", function() dialog:Hide() end)
+    edit:SetScript("OnEnterPressed", function() dialog:Hide() end)
+    edit:HookScript("OnTextChanged", function(self, userInput)
+        if userInput then
+            self:SetText(getText() or "")
+            SelectText(self)
+        end
+    end)
+    edit:HookScript("OnMouseUp", SelectText)
+    edit:HookScript("OnEditFocusLost", function(self) self:HighlightText(0, 0) end)
+    return edit
+end
 local function Clear(dialog)
     dialog.code = nil
+    dialog.link:ClearFocus()
     dialog.edit:ClearFocus()
     dialog.edit:SetText("")
     dialog.edit:Hide()
@@ -237,7 +339,7 @@ local function ShowPull(dialog, index)
     dialog.code = code
     dialog.edit:Show()
     dialog.tip:SetText(T("copy"))
-    SelectCode(dialog)
+    SelectText(dialog.edit)
 end
 local function Refresh(dialog, index)
     Clear(dialog)
@@ -253,8 +355,8 @@ local function Refresh(dialog, index)
         end
         dialog.older:ClearAllPoints()
         dialog.newer:ClearAllPoints()
-        dialog.older:SetPoint("BOTTOM", dialog, "BOTTOM", action and -161 or -70, 12)
-        dialog.newer:SetPoint("BOTTOM", dialog, "BOTTOM", action and 161 or 70, 12)
+        dialog.older:SetPoint("TOP", dialog, "TOP", action and -161 or -70, -212)
+        dialog.newer:SetPoint("TOP", dialog, "TOP", action and 161 or 70, -212)
     end
     dialog.title:SetText(T("title"))
     dialog.tip:SetText(T("failure"))
@@ -267,14 +369,14 @@ local function Refresh(dialog, index)
         dialog.tip:SetText(T("failure"))
     end
 end
-local function Label(parent, text, y, size, color)
+local function Label(parent, text, y, size, color, x, width)
     local label = GUI:CreateText(parent, text, size or "font.size.md", color or "color.text.primary", "CENTER")
-    label:SetPoint("TOP", parent, "TOP", 0, -y)
-    label:SetWidth(486)
+    label:SetPoint("TOP", parent, "TOP", x or 0, -y)
+    label:SetWidth(width or 486)
     return label
 end
 local function CreateDialog()
-    local f = GUI:CreatePanel(_G.UIParent, {width=530, height=252, surface="color.surface.popup",
+    local f = GUI:CreatePanel(_G.UIParent, {width=530, height=446, surface="color.surface.popup",
         border="color.popup.border", shadow=true})
     f:SetFrameStrata("FULLSCREEN_DIALOG")
     f:SetFrameLevel(510)
@@ -286,26 +388,26 @@ local function CreateDialog()
     Label(f, T("title"), 16, "font.size.lg", "color.text.heading")
     f.title = Label(f, "", 53)
     f.detail = Label(f, "", 80, "font.size.sm", "color.text.secondary")
-    f.edit = GUI.Form:CreateEditBox(f, {width=482, height=32, autoFocus=false})
+    f.edit = CopyField(f, 482, function() return f.code end)
     f.edit:SetPoint("TOP", f, "TOP", 0, -107)
-    f.edit:SetMaxLetters(0)
-    if f.edit.SetMaxBytes then f.edit:SetMaxBytes(0) end
-    f.edit:SetScript("OnEscapePressed", function() f:Hide() end)
-    f.edit:SetScript("OnEnterPressed", function() f:Hide() end)
-    f.edit:HookScript("OnTextChanged", function(edit, userInput)
-        if userInput and f.code then
-            edit:SetText(f.code)
-            SelectCode(f)
-        end
-    end)
-    f.edit:HookScript("OnMouseUp", function() SelectCode(f) end)
     f.tip = Label(f, "", 151, "font.size.md", "color.text.heading")
     Label(f, T("privacy"), 181, "font.size.sm", "color.text.secondary")
+    local qr = GUI:CreateIcon(f, {icon=YUI.Assets:Product("yhud", "gui\\raid-feedback-form.png"),
+        size=168, crop=false})
+    qr:SetPoint("TOPLEFT", f, "TOPLEFT", 24, -258)
+    local x, width = 94, 294
+    Label(f, T("scan"), 276, "font.size.lg", "color.text.heading", x, width)
+    Label(f, T("copyLink"), 311, "font.size.sm", "color.text.primary", x, width)
+    f.link = CopyField(f, width, function() return FORM_URL end)
+    f.link:SetPoint("TOP", f, "TOP", x, -337)
+    f.link:SetText(FORM_URL)
+    f.link:SetCursorPosition(0)
+    Label(f, T("openLink"), 384, "font.size.sm", "color.text.secondary", x, width)
     local function Step(text, x, delta)
         local btn = GUI.Form:CreateButton(f,{width=128,height=28,text=T(text),onClick=function()
             Refresh(f, f.index + delta)
         end})
-        btn:SetPoint("BOTTOM", f, "BOTTOM", x, 12)
+        btn:SetPoint("TOP", f, "TOP", x, -212)
         return btn
     end
     f.older = Step("older", -70, -1)
@@ -317,7 +419,7 @@ local function CreateDialog()
         if changed and action == "testRun" then f:Hide()
         elseif not changed then Refresh(f) end
     end})
-    f.practice:SetPoint("BOTTOM", f, "BOTTOM", 0, 12)
+    f.practice:SetPoint("TOP", f, "TOP", 0, -212)
     f.practice:Hide()
     f:HookScript("OnHide", function() Clear(f); f.index = nil end)
     return f

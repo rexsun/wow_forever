@@ -36,6 +36,11 @@ local function GetEncounter()
     local catalog = GetCatalog()
     if not catalog then return end
     local boss = UI.raidBoss and catalog:GetBoss(UI.raidBoss)
+    -- 首次进入时对齐当前地图。之后切换首领、调整外观或从演示返回都尊重玩家的选择。
+    if not UI.raidDefaultResolved then
+        UI.raidDefaultResolved = true
+        if not UI.raidUid and not UI.raidPanelReturn then boss = catalog:DefaultBoss(boss) end
+    end
     local raid = boss and catalog:GetRaid(boss.map) or (catalog.raids and catalog.raids[1])
     boss = boss or (raid and raid.bosses[1])
     UI.raidBoss = boss and boss.boss
@@ -1001,6 +1006,7 @@ function UI:HideRaidWorkspace()
     if HUD.RaidPanel and HUD.RaidPanel.Close then HUD.RaidPanel:Close() end
     if HUD.RaidView and HUD.RaidView.SetDesigner then HUD.RaidView:SetDesigner(false, false) end
     self.raidFullPreview, self.raidUid, self.raidKind = nil, nil, nil
+    self.raidDefaultResolved = nil
     self.raidCollapsed = nil
     self.raidEditorBlocked = nil
 end

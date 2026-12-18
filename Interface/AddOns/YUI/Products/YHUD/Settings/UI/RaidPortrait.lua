@@ -13,9 +13,10 @@ local portraits = {
     [3489] = { display = 144154, file = 124166 },  -- 恐网者卡利斯
     [3483] = { display = 144287, file = 7579236 }, -- 悲伤之井
     [3484] = { display = 144670, file = 124957 },  -- 阿梅斯拉克斯
-    -- 1.60.1.71427 未核实固定外观，由客户端按参战生物解析。
-    [3487] = { creature = 259911 }, -- 德利纳尔·歌木
-    [3485] = { creature = 259905 }, -- 拉弗斯与达莉莎 · 拉弗斯
+    -- 1.60.1.71427 本地生物缓存与模型表。首屏无需先加载模型。
+    [3487] = { display = 142070, file = 974343 },  -- 德利纳尔·歌木
+    [3485] = { display = 105317, file = 4382565 }, -- 拉弗斯与达莉莎 · 拉弗斯
+    [3490] = { display = 142071, file = 7581814 }, -- 索尼娅·暗影之谷
 
     [3337] = { display = 136071, file = 7581813 }, -- 班达拉尔
     [3344] = { display = 137771, file = 122895 },  -- 腐朽古树
@@ -99,10 +100,9 @@ local function DrawFace(face, display)
     end
 end
 
-local function ShowLoadedModel(model, creature)
+local function OnModelLoaded(model)
     local frame = model:GetParent()
     if not frame or frame.model ~= model or not frame.active or not frame:IsVisible() then return end
-    if frame.portrait.creature ~= creature then return end
     if not frame.rowPortrait and not model.corners then
         Release(frame)
         frame.face:Show()
@@ -112,26 +112,15 @@ local function ShowLoadedModel(model, creature)
     local display, file = model:GetDisplayInfo(), model:GetModelFileID()
     if (IsSecret and (IsSecret(display) or IsSecret(file)))
         or type(display) ~= "number" or display <= 0 or type(file) ~= "number" or file <= 0
-        or not data.creature and (display ~= data.display or file ~= data.file) then
+        or display ~= data.display or file ~= data.file then
         model:SetAlpha(0)
         frame.face:Show()
         return
     end
-    -- 只给当前行保留本次解析的静态头像，不改写全局外观表。
-    if data.creature then DrawFace(frame.face, display) end
     model:SetPortraitZoom(1)
     model:SetRotation(0, false)
     model:SetAlpha(1)
     frame.face:Hide()
-end
-
-local function OnModelLoaded(model)
-    ShowLoadedModel(model, nil)
-end
-
--- 每个按生物加载的条目只建一个回调，旧行回调不能接管另一名首领。
-local function CreatureLoaded(creature)
-    return function(model) ShowLoadedModel(model, creature) end
 end
 
 local function Activate(frame)
@@ -158,16 +147,10 @@ local function Activate(frame)
         model.corners:SetShown(not frame.rowPortrait)
         if not frame.rowPortrait then PaintCorners(model.corners) end
     end
-    local data = frame.portrait
-    local setter, id = model.SetDisplayInfo, data.display
-    if data.creature then
-        setter, id = model.SetCreature, data.creature
-        data.loaded = data.loaded or CreatureLoaded(id)
-    end
     model:SetAlpha(0)
-    model:SetScript("OnModelLoaded", data.loaded or OnModelLoaded)
+    model:SetScript("OnModelLoaded", OnModelLoaded)
     model:Show()
-    if not setter or not pcall(setter, model, id) then
+    if not pcall(model.SetDisplayInfo, model, frame.portrait.display) then
         Release(frame)
         frame.face:Show()
     end
@@ -183,7 +166,7 @@ local function Paint(frame)
         DrawFace(face, data.display)
     end
     face:Show()
-    if frame.active and (data.display or data.creature) then
+    if frame.active and data.display then
         Activate(frame)
     else
         Release(frame)

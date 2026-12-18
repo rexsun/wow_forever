@@ -1267,6 +1267,7 @@ function Panel:Open(mode, bossId, uid, owner, origin)
     local item = uid and catalog:Get(uid)
     if item and not origin then bossId = item.boss end
     local boss = catalog:GetBoss(bossId or (self.boss and self.boss.boss) or 3344)
+    if not bossId and not item and not origin then boss = catalog:DefaultBoss(boss) end
     local first = catalog.raids and catalog.raids[1]
     boss = boss or (first and first.bosses[1])
     local raid = boss and catalog:GetRaid(boss.map)

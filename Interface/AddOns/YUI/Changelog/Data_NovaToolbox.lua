@@ -1,14 +1,15 @@
 -- Generated from Docs/Products/YUI_NovaToolbox/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("toolbox", {
--- YUI-Notes-Record: nova-150|forever|935c044d305b9de2dd97a3c4ae8a0ddc1112c1c45c3dc5c952d99cc7c1bd068a
+-- YUI-Notes-Record: nova-150|forever|1bfebdf3882c9d5409d3405932a5139a3d1271af16548384c46e2860ba194994
     {
         version = "nova-150",
-        date = "2026-12-17",
+        date = "2026-12-18",
         clients = { "Forever" },
         content = {
             zhCN = {
                 "新增：信标集合石 可用快捷键打开窗口，在悬浮窗查看招募进度。",
+                "新增：社交增强 可设置公会和组队邀请过滤的角色等级上限，默认 10 级。",
                 "新增：姓名板 可分别设置进城后隐藏友方玩家和 NPC 姓名板，出城后恢复。",
                 "新增：鼠标增强 可在战斗中隐藏鼠标提示，默认只隐藏跟随鼠标的提示。",
                 "优化：分解助手 可对比本轮产出与预估价值，批量入队时跳过装备方案中的物品。",
@@ -16,6 +17,7 @@ CL:Register("toolbox", {
             },
             enUS = {
                 "Added: Beacon Open with a hotkey and track recruitment in a floating window.",
+                "Added: Social Enhancement Set the character level limit for guild and group invite filtering, defaulting to 10.",
                 "Added: Nameplates Hide friendly player and NPC nameplates separately in cities and restore them on exit.",
                 "Added: Mouse Enhancement Hide tooltips in combat, limited to cursor tooltips by default.",
                 "Improved: Disenchanting Compare each batch with its estimated value. Bulk selection skips items in equipment sets.",
@@ -23,21 +25,25 @@ CL:Register("toolbox", {
             },
         },
     },
--- YUI-Notes-Record: nova-150|mainline|7d6ba6715307c14b8f8a98b3e9925c912ff8f2d62598a1645dc8ab7ff93c26dc
+-- YUI-Notes-Record: nova-150|mainline|671a6f8acd16fb7b68ae308f918af6907db944178e6fabcb2df0daa7f8d586c6
     {
         version = "nova-150",
-        date = "2026-12-17",
+        date = "2026-12-18",
         clients = { "Retail" },
         content = {
             zhCN = {
                 "新增：主题外观 支持为面板、按钮和进度条启用圆角（测试版）。",
                 "新增：鼠标增强 可在战斗中隐藏鼠标提示，默认只隐藏跟随鼠标的提示。",
                 "优化：关于 可复制官网地址。",
+                "修复：社交增强 升级时可能重新启用原本已关闭的社交功能。",
+                "修复：主题外观 刷新进度条样式时可能报错。",
             },
             enUS = {
-                "Added: Theme Rounded corners for panels, buttons and bars (beta).",
+                "Added: Theme Rounded corners for panels, buttons and progress bars (beta).",
                 "Added: Mouse Enhancement Hide tooltips in combat, limited to cursor tooltips by default.",
                 "Improved: About Copy the website address from the About page.",
+                "Fixed: Social Enhancement Upgrading could re-enable previously disabled social features.",
+                "Fixed: Theme Refreshing progress bar styles could cause errors.",
             },
         },
     },

@@ -25,10 +25,14 @@ function Model.GetRecountDeadline(store, now)
     if type(deadline) == "number" and deadline > now and deadline < math.huge then return deadline end
 end
 
+local function OwnsTicket(row)
+    return COUNTED[row.reason] or row.reused
+end
+
 -- An open run uses a slot without a deadline. Older ledgers only have base,
 -- so let those estimates expire normally instead of guessing a past exit.
 function Model.IsActive(row, now)
-    return not row.void and row.at <= now and (row.inside and COUNTED[row.reason]
+    return not row.void and row.at <= now and (row.inside and OwnsTicket(row)
         or row.base and row.base + Model.Window > now)
 end
 
@@ -37,11 +41,14 @@ end
 -- ticket when the other one expires, is undone or drops out of history.
 function Model.CollectTickets(store, now, tickets, endings, pending)
     wipe(tickets)
-    wipe(endings)
-    wipe(pending)
+    -- The hover tooltip needs the two current slots, without exit history.
+    if endings then
+        wipe(endings)
+        wipe(pending)
+    end
     for _, row in ipairs(store.records) do
         if not row.void and row.at <= now then
-            local character = row.character
+            local character = endings and row.character
             if character and row.source == "enter" and row.reason ~= "ghost" then
                 pending[character] = row.base and row or nil
             elseif character and (row.source == "exit" or row.source == "reset") then
@@ -52,7 +59,7 @@ function Model.CollectTickets(store, now, tickets, endings, pending)
                     pending[character] = nil
                 end
             end
-            if row.base or (row.inside and COUNTED[row.reason]) then
+            if row.base or (row.inside and OwnsTicket(row)) then
                 local a, b = tickets[1], tickets[2]
                 if a and not Model.IsActive(a, row.at) then a, tickets[1] = nil, nil end
                 if b and not Model.IsActive(b, row.at) then b, tickets[2] = nil, nil end
@@ -67,7 +74,7 @@ function Model.CollectTickets(store, now, tickets, endings, pending)
             end
         end
     end
-    wipe(pending)
+    if pending then wipe(pending) end
     local first, second = tickets[1], tickets[2]
     if first and not Model.IsActive(first, now) then first = nil end
     if second and not Model.IsActive(second, now) then second = nil end
@@ -113,7 +120,7 @@ local function Finish(row, now)
     row.inside = nil
     if row.reason == "review" then
         row.endedAt = now
-    elseif COUNTED[row.reason] then
+    elseif OwnsTicket(row) then
         row.base = now
     end
 end
@@ -215,6 +222,19 @@ local function FindRecentVisit(store, character, dungeon, now, restoring, visitP
     return nil, related
 end
 
+-- Keep both history rows, but only the latest leg owns the ticket. An
+-- unconfirmed or undone visit has no ticket to pass on.
+local function ResumeTicket(store, previous, visit, returnedAt)
+    returnedAt = returnedAt or visit.at
+    if not previous or not previous.base or previous.base > returnedAt or not Model.IsActive(previous, returnedAt) then return end
+    local previousDeadline = previous.base + Model.Window
+    visit.reused, visit.ticket = true, previous.ticket
+    previous.base = nil
+    if not visit.inside then visit.base = visit.endedAt end
+    local denial = store.denial
+    if denial and denial.untilAt == previousDeadline then denial.untilAt = nil end
+end
+
 function Model.Enter(store, character, dungeon, now, restoring, ghost, visitParties, party, reviving)
     local records = store.records
     local open = OpenVisit(store, character)
@@ -258,8 +278,8 @@ function Model.Enter(store, character, dungeon, now, restoring, ghost, visitPart
     else
         row.reason = "entry"
     end
-    -- Track even an uncounted return until it ends. A later wipe must not
-    -- turn it into a fresh run when the original cooldown has since expired.
+    -- A corpse return with an open visit already returned above. A ghost
+    -- alone cannot establish a living reentry or cancel an old cooldown.
     if not ghost then row.inside = true end
     local change
     if COUNTED[row.reason] then
@@ -267,6 +287,8 @@ function Model.Enter(store, character, dungeon, now, restoring, ghost, visitPart
         store.denial, change = nil, "entry"
     elseif row.reason == "review" then
         change = "review"
+    elseif row.reason == "reentry" and not reviving then
+        ResumeTicket(store, recent, row)
     end
     return Append(store, row), samePartyVisit, change
 end
@@ -287,20 +309,34 @@ function Model.CanConfirm(row, now)
         and row.at <= now and now < row.at + Model.Window
 end
 
-function Model.Confirm(store, row, now)
+function Model.Confirm(store, row, now, current)
     if Model.CanConfirm(row, now) then
         FinishOtherCharacters(store, row)
         if not row.inside then row.base = row.endedAt or row.at end
         row.reason = "confirmed"
         row.endedAt = nil
+        if current then ResumeTicket(store, row, current) end
         return true
     end
     return false
 end
 
-function Model.KeepPreviousVisit(row, now)
+function Model.KeepPreviousVisit(store, row, now, current)
     if not Model.CanConfirm(row, now) then return false end
     row.reason = "same_visit"
+    local visit = current or row
+    for i = #store.records, 1, -1 do
+        local previous = store.records[i]
+        if previous.character == row.character and previous.name == row.name then
+            if previous.source == "reset" then break end
+            if previous.source == "enter" and previous.base and previous.at <= row.at and MatchesDungeon(previous, row) then
+                -- A restored card confirms the first return, even if the
+                -- original cooldown expired before the player answered.
+                ResumeTicket(store, previous, visit, row.at)
+                break
+            end
+        end
+    end
     return true
 end
 

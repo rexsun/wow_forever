@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod("GharalistheAbyssal", "DBM-Raids-Forever", 2)
 
-mod:SetRevision("20261213020456")
-mod.logsNeeded = true
+mod:SetRevision("20261217232243")
+--mod.logsNeeded = true
 mod:SetCreatureID(250075)
 mod:SetEncounterID(3345)
 mod:SetZone(2981)
@@ -20,7 +20,9 @@ local timerRottingSpitCD		= mod:NewVarCountTimer("v12.8-16.4", 1263726, nil, nil
 local timerBoilingScreamCD		= mod:NewVarTimer("v11.8-12.1", 1263086, nil, nil, nil, 2, nil, DBM_COMMON_L.HEALER_ICON)
 local timerReekingMiasmaCD		= mod:NewVarTimer("v14.0-15.7", 1298627, nil, nil, nil, 3)
 
-mod:AddAuraSoundOption(1298627, true, 1298627, 1, 1, "scatter", 2, 0)--Reeking Miasma on you
+--Reeking Miasma ends when you jump in the water (no "cleanse" voice, so "run out"). Rotting Spit leaves a pool; its debuff gets a GTFO sound.
+mod:AddAuraSoundOption(1298627, true, 1298627, 1, 1, "runout", 2, 0)--Reeking Miasma on you: into the water
+mod:AddAuraSoundOption(1263738, true, 1263726, 1, 2, "watchfeet", 8, 0)--Rotting Spit pool GTFO
 mod:AddAuraSoundOption(1287735, true, 1287735, 1, 1, "stunyou", 19, 0)--Piercing Wail
 mod:AddAuraSoundOption(1263129, true, 1263129, 1, 1, "dotyou", 2, 0)--Vicious Bite tank debuff
 

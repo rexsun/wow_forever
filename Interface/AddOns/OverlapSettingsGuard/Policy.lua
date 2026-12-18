@@ -235,6 +235,9 @@ local gearInsightGroup = {
   -- 1.14.18: grouped Warlocks get a bar, centre text, chat line and sound at each instance entry.
   { id = "soulstone", key = "Soulstone", label = "Warlock soulstone reminder: bar, centre text, chat line and sound in group instances",
     reason = "YUI's class-tools bar owns the Warlock soulstone; GearInsight's soulstone tracker stays available." },
+  -- 1.14.20: hands in Alterac Valley quests and takes the reward at every gossip and quest page.
+  { id = "avturnin", key = "AVTurnIn", label = "Automatic Alterac Valley quest turn-ins",
+    reason = "YUI's AutoGossip owns quest turn-ins; GearInsight must not hand in quests or take rewards on its own. Its AV map and other AV alerts stay available; summon progress, read from the turn-in pages, is lost with it." },
 }
 
 -- Early, because each is read when its window, tooltip or button first appears after login.

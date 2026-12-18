@@ -15,24 +15,23 @@ local function Read(fn, ...)
     if ok and not Secret(value) then return value end
 end
 
-local FILTER_MAX_LEVEL = 10
-local awaitingLevelUpdate = false
+API.DEFAULT_LEVEL_LIMIT = 10
+local pendingLevel
 
--- 升级事件可能早于 UnitLevel 刷新。旧读数不能重新开启过滤和静音。
+-- 升级事件可能早于 UnitLevel 刷新。保留新等级，以便期间调整上限也能正确判断。
 function API.NoteLevelUp(level)
-    if not Secret(level) and type(level) == "number" and level > FILTER_MAX_LEVEL then
-        awaitingLevelUpdate = true
+    if not Secret(level) and type(level) == "number" and level >= 1 and level == math.floor(level) then
+        pendingLevel = level
     end
 end
 
-function API.IsLowLevel()
+function API.IsLowLevel(limit)
     local level = Read(YUI.API.Unit and YUI.API.Unit.GetPlayerLevel)
     if type(level) ~= "number" or level < 1 or level ~= math.floor(level) then return false end
-    if level > FILTER_MAX_LEVEL then
-        awaitingLevelUpdate = false
-        return false
+    if pendingLevel then
+        if level < pendingLevel then level = pendingLevel else pendingLevel = nil end
     end
-    return not awaitingLevelUpdate
+    return level <= (limit or API.DEFAULT_LEVEL_LIMIT)
 end
 
 function API.CanReceiveGuildInvite()

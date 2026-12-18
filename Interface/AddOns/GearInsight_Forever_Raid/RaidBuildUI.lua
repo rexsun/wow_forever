@@ -21,8 +21,8 @@ RB.UI = U
 local page
 local CW, CH, GH = 158, 17, 18   -- 格子宽 / 行高 / 队名行高
 local KTAG = { tank = { "坦", "T", "6fa8ff" }, heal = { "治", "H", "33ff99" }, melee = { "近", "M", "ff9c40" }, ranged = { "远", "R", "c080ff" },
-    dps = { "输", "D", "ffd200" }, any = { "任", "*", "999999" } }
-local KNAME = { tank = { "坦克", "Tanks" }, heal = { "治疗", "Healers" }, melee = { "近战", "Melee" }, ranged = { "远程", "Ranged" }, dps = { "输出", "DPS" }, any = { "任意", "Any" } }
+    dps = { "输", "D", "ffd200" }, any = { "任", "*", "999999" }, none = { "空", "-", "555555" } }
+local KNAME = { tank = { "坦克", "Tanks" }, heal = { "治疗", "Healers" }, melee = { "近战", "Melee" }, ranged = { "远程", "Ranged" }, dps = { "输出", "DPS" }, any = { "任意", "Any" }, none = { "空坑", "Empty" } }
 local ANAME = { cloth = { "布甲", "Cloth" }, leather = { "皮甲", "Leather" }, mail = { "锁甲", "Mail" }, plate = { "板甲", "Plate" } }
 local SRC = { ov = { "手动改的", "set by hand" }, sync = { "天赋", "talents" }, role = { "团队职责", "raid role" }, list = { "名单", "roster" }, guess = { "按职业猜", "guessed by class" } }
 local function kn(k) local t = KNAME[k] or KNAME.any; return L(t[1], t[2]) end
@@ -59,15 +59,54 @@ end
 local function drop(a, b)
     if a and b and a ~= b and RB.Swap(a, b) then U.sel = nil; U.Refresh() end
 end
+local SLOT_MENU = {
+    { "空坑（不招人）", "-", nil, nil },
+    { "任意职业/职责（*）", "*", nil, nil },
+    { "坦克 · 不限职业", "T", nil, nil },
+    { "坦 · 战士（防护）", "T", "WARRIOR", "防护" },
+    { "坦 · 圣骑士（防护）", "T", "PALADIN", "防护" },
+    { "坦 · 德鲁伊（野性）", "T", "DRUID", "野性" },
+    { "治疗 · 不限职业", "H", nil, nil },
+    { "治 · 牧师", "H", "PRIEST", nil },
+    { "治 · 圣骑士", "H", "PALADIN", nil },
+    { "治 · 萨满", "H", "SHAMAN", nil },
+    { "治 · 德鲁伊", "H", "DRUID", nil },
+    { "近战 · 不限职业", "M", nil, nil },
+    { "近 · 战士", "M", "WARRIOR", nil },
+    { "近 · 盗贼", "M", "ROGUE", nil },
+    { "近 · 圣骑士（惩戒）", "M", "PALADIN", "惩戒" },
+    { "近 · 萨满（增强）", "M", "SHAMAN", "增强" },
+    { "近 · 德鲁伊（野性）", "M", "DRUID", "野性" },
+    { "远程 · 不限职业", "R", nil, nil },
+    { "远 · 法师", "R", "MAGE", nil },
+    { "远 · 术士", "R", "WARLOCK", nil },
+    { "远 · 猎人", "R", "HUNTER", nil },
+    { "远 · 牧师（暗影）", "R", "PRIEST", "暗影" },
+    { "远 · 萨满（元素）", "R", "SHAMAN", "元素" },
+    { "远 · 德鲁伊（平衡）", "R", "DRUID", "平衡" },
+}
+function U.EditSlot(anchor, idx)
+    local items = {}
+    for _, def in ipairs(SLOT_MENU) do
+        items[#items + 1] = { text = def[1], fn = function() RB.SetSlot(idx, def[2], def[3], def[4]); U.Refresh() end }
+    end
+    if ns.PopMenu then ns.PopMenu(anchor, string.format(L("设置坑位 #%d", "Edit slot #%d"), idx), items)
+    else RB.SetSlot(idx, "*", nil, nil); U.Refresh() end
+end
 local function onClick(self, button)
     local lay = RB.layout
     if not lay then return end
     local key = lay.at[self.i]
     if button == "RightButton" then
-        if key then RB.CycleOverride(key); RB.Rebuild(true); U.sel = nil; U.Refresh() end
+        if key then RB.CycleOverride(key); RB.Rebuild(true); U.sel = nil; U.Refresh()
+        else RB.SetSlot(self.i, "-", nil, nil); U.Refresh() end
         return
     end
-    if not U.sel then if key then U.sel = self.i; U.Refresh() end return end
+    if not U.sel then
+        if key then U.sel = self.i; U.Refresh()
+        else U.EditSlot(self, self.i) end
+        return
+    end
     if U.sel == self.i then U.sel = nil; U.Refresh(); return end
     drop(U.sel, self.i)
 end
@@ -88,8 +127,10 @@ local function tipLines(i)
         elseif f == 1 and sl.c then out[#out + 1] = L("|cffffd200职业不是模板要的|r", "|cffffd200Not the class the template wants|r") end
         if p.cur and p.cur ~= sl.g then out[#out + 1] = string.format(L("现在在 %d 队，执行调整后挪到 %d 队", "Now in G%d, will move to G%d"), p.cur, sl.g) end
         out[#out + 1] = L("|cff999999右键 = 改职责（自动 → 坦 → 治 → 近战 → 远程 → 自动）|r", "|cff999999Right-click: change role|r")
+        out[#out + 1] = L("|cff999999拖到别的格子 / 点一个再点一个 = 换坑位|r", "|cff999999Drag to another slot (or click two) to swap|r")
+    else
+        out[#out + 1] = L("|cff33ff99左键 = 自选该坑位职业与职责 · 右键 = 设为空坑|r", "|cff33ff99Left: choose class/role · Right: clear slot|r")
     end
-    out[#out + 1] = L("|cff999999拖到别的格子 / 点一个再点一个 = 换坑位|r", "|cff999999Drag to another slot (or click two) to swap|r")
     return out
 end
 
@@ -131,28 +172,63 @@ local function build(host)
         end
     end
     local by = -100 - 2 * (GH + 5 * CH + 8) - 2
-    p.auto = btn(p, 130, L("按模板自动分组", "Auto-arrange"), function() U.DoAuto() end)
+    p.auto = btn(p, 114, L("按模板自动分组", "Auto-arrange"), function() U.DoAuto() end)
     p.auto:SetPoint("TOPLEFT", 0, by)
-    p.apply = btn(p, 90, L("执行调整", "Apply"), function()
+    p.apply = btn(p, 74, L("执行调整", "Apply"), function()
         local ok, why = RB.ApplyLayout()
         U.Why(ok, why)
         U.Refresh()
     end)
     p.apply:SetPoint("LEFT", p.auto, "RIGHT", 4, 0)
-    p.view = btn(p, 100, L("照现在小队", "Current groups"), function() RB.mode = "view"; RB.layout = nil; U.sel = nil; U.Refresh() end)
+    p.view = btn(p, 82, L("照现在小队", "Current"), function() RB.mode = "view"; RB.layout = nil; U.sel = nil; U.Refresh() end)
     p.view:SetPoint("LEFT", p.apply, "RIGHT", 4, 0)
-    p.tpl = btn(p, 100, L("模板 ▼", "Template ▼"), function(self) U.PickTemplate(self) end)
+    p.tpl = btn(p, 74, L("模板 ▼", "Tpl ▼"), function(self) U.PickTemplate(self) end)
     p.tpl:SetPoint("LEFT", p.view, "RIGHT", 4, 0)
-    p.ask = btn(p, 110, L("问团员天赋", "Ask talents"), function()
+    p.clr = btn(p, 74, L("清空模板", "Clear"), function() RB.ClearTemplate(); U.sel = nil; U.Refresh() end)
+    p.clr:SetPoint("LEFT", p.tpl, "RIGHT", 4, 0)
+    p.ask = btn(p, 86, L("问团员天赋", "Talents"), function()
         if RB.AskAll() then R.Print(L("开团：已向团里装了插件的人要天赋职责（插件消息，不发言）", "Builder: asked raid addons for talent roles (no chat)"))
         else R.Print(L("开团：不在团里，或 15 秒内问过了", "Builder: not in a raid, or asked within 15s")) end
     end)
-    p.ask:SetPoint("LEFT", p.tpl, "RIGHT", 4, 0)
+    p.ask:SetPoint("LEFT", p.clr, "RIGHT", 4, 0)
+    -- 12-18 招人条：开启私聊自动进组 / 一键喊话 / 频道选择 / 待拉队列 / 喊话备注
+    local ry = by - 26
+    p.recBtn = btn(p, 110, L("开始招人(自动组)", "Start recruit"), function()
+        if RB.Rec then RB.Rec.SetOn(not RB.Rec.On()) end
+    end)
+    p.recBtn:SetPoint("TOPLEFT", 0, ry)
+    p.shoutBtn = btn(p, 78, L("一键喊话", "Shout"), function()
+        if RB.Rec then RB.Rec.Shout(); U.Refresh() end
+    end)
+    p.shoutBtn:SetPoint("LEFT", p.recBtn, "RIGHT", 4, 0)
+    if R.AI and R.AI.Tip then
+        R.AI.Tip(p.shoutBtn, L("按当前缺口一键喊话", "Shout missing roles"), function()
+            local msg = RB.Rec and RB.Rec.ShoutText()
+            return { msg or L("当前模板已满（或未设置坑位）", "Template full or empty"), L("|cff999999只在点击时发送，不带插件名，不问装等|r", "|cff999999Manual click only, no addon tag|r") }
+        end)
+    end
+    p.chBtn = btn(p, 64, L("频道 ▼", "Ch ▼"), function(self) U.PickChannels(self) end)
+    p.chBtn:SetPoint("LEFT", p.shoutBtn, "RIGHT", 4, 0)
+    p.qBtn = btn(p, 72, L("待拉 0", "Queue 0"), function()
+        if RB.Rec then RB.Rec.InviteNext(); U.Refresh() end
+    end)
+    p.qBtn:SetPoint("LEFT", p.chBtn, "RIGHT", 4, 0)
+    local nlb = fs(p, 342, ry - 4, 40)
+    nlb:SetText(L("备注:", "Note:"))
+    local neb = CreateFrame("EditBox", nil, p, "InputBoxTemplate")
+    neb:SetSize(256, 20); neb:SetPoint("TOPLEFT", 384, ry - 1)
+    call(neb, "SetAutoFocus", false)
+    call(neb, "SetMaxLetters", 120)
+    neb:SetScript("OnEnterPressed", function(self) if RB.Rec then RB.Rec.DB().recNote = RB.Trim(self:GetText()) end; call(self, "ClearFocus"); U.Refresh() end)
+    neb:SetScript("OnEditFocusLost", function(self) if RB.Rec then RB.Rec.DB().recNote = RB.Trim(self:GetText()) end end)
+    neb:SetScript("OnEscapePressed", function(self) call(self, "ClearFocus"); U.Refresh() end)
+    p.noteEb = neb
     -- 模板串
-    local lb = fs(p, 4, by - 32, 150)
+    local ty = by - 52
+    local lb = fs(p, 4, ty - 4, 114)
     lb:SetText(L("模板串（GIRT1）：", "Template (GIRT1):"))
     local eb = CreateFrame("EditBox", nil, p, "InputBoxTemplate")
-    eb:SetSize(380, 20); eb:SetPoint("TOPLEFT", 120, by - 28)
+    eb:SetSize(442, 20); eb:SetPoint("TOPLEFT", 120, ty)
     call(eb, "SetAutoFocus", false)
     call(eb, "SetMaxLetters", 1200)
     eb:SetScript("OnEnterPressed", function(self) U.ImportText(self:GetText()); call(self, "ClearFocus") end)
@@ -160,9 +236,9 @@ local function build(host)
     p.eb = eb
     p.imp = btn(p, 70, L("导入", "Import"), function() U.ImportText(eb:GetText()) end)
     p.imp:SetPoint("LEFT", eb, "RIGHT", 6, 0)
-    p.hint = fs(p, 4, by - 54, 640, nil, true)
-    p.hint:SetText(L("|cff999999只看职业 / 职责 / 护甲这些游戏原生信息。职责：手动 > 天赋（装了插件的团员进团自动同步）> 团队职责 > 名单 > 按职业猜。|r",
-        "|cff999999Game info only: class / role / armor. Role: manual > talents (synced by addon) > raid role > roster > class guess.|r"))
+    p.hint = fs(p, 4, ty - 24, 640, nil, true)
+    p.hint:SetText(L("|cff999999点空格子自选职业/职责；右键空格设空坑。开始招人后，符合缺口的私聊自动拉进组（只看原生职业与自报职责，不问装等）。|r",
+        "|cff999999Click empty slot to edit; Right-click to clear. When recruiting, matching whispers auto-invite (game info only).|r"))
     -- 进来时问一次
     local ov = CreateFrame("Frame", nil, p)
     ov:SetPoint("TOPLEFT", 0, -96); ov:SetSize(650, 2 * (GH + 5 * CH + 8))
@@ -219,8 +295,24 @@ function U.PickTemplate(anchor)
                 or L("开团：名单里没有坑位 / 小队信息（要网站排团页的 GIRP2 导入串）", "Builder: roster has no slots (needs GIRP2)")) end
             U.Refresh()
         end },
+        { text = L("清空全部坑位（从零自选职业与职责）", "Clear all slots (custom from scratch)"), fn = function() RB.ClearTemplate(); U.sel = nil; U.Refresh() end },
+        { text = L("只保留职责要求（清掉具体职业限制）", "Keep roles only (clear class requirements)"), fn = function()
+            local t = RB.Template()
+            for _, sl in ipairs(t.slots) do sl.c, sl.s = nil, nil end
+            RB.SaveTpl(t); U.Refresh()
+        end },
     }
     if ns.PopMenu then ns.PopMenu(anchor, L("开团模板", "Template"), items) else pcall(items[1].fn) end
+end
+function U.PickChannels(anchor)
+    if not RB.Rec then return end
+    local items = {}
+    for _, c in ipairs(RB.Rec.Channels()) do
+        local on = RB.Rec.ChanOn(c.name, c.def)
+        items[#items + 1] = { text = (on and "|cff33ff99[✓]|r " or "|cff777777[ ]|r ") .. c.name, fn = function() RB.Rec.ToggleChan(c.name, c.def); U.Refresh() end }
+    end
+    if #items == 0 then items[1] = { text = L("未加入任何可用频道", "No channels joined"), fn = function() end } end
+    if ns.PopMenu then ns.PopMenu(anchor, L("一键喊话频道", "Shout channels"), items) end
 end
 
 -- ---------- 画 ----------
@@ -229,6 +321,7 @@ local function cellText(i, lay)
     local want = RB.ROLE_CODE[sl.r or "*"] or "any"
     local p = lay.at[i] and lay.by[lay.at[i]]
     if not p then
+        if want == "none" then return tag("none") .. " |cff555555" .. L("点击自选", "click") .. "|r" end
         local req = sl.c and S.ClsName(sl.c) or kn(want)
         if sl.s then req = req .. "·" .. ((ns.ToTW and ns.ToTW(sl.s)) or sl.s) end   -- 12-15 模板里的专精名是简体数据，繁体端上屏转一下（gi266）
         return tag(want) .. " |cff666666" .. req .. "|r"
@@ -309,6 +402,19 @@ function U.Refresh()
     for g = 1, 8 do p.ghead[g]:SetText(string.format(L("|cffffd200%d 队|r |cff999999(%d/5)|r", "|cffffd200G%d|r |cff999999(%d/5)|r"), g, by[g].n)) end
     for i, cell in ipairs(p.cells) do cell:SetText(cellText(i, lay)) end
     if p.eb and not (p.eb.HasFocus and p.eb:HasFocus()) then p.eb:SetText(RB.Export(tpl)) end
+    if RB.Rec then
+        if p.recBtn then
+            local on = RB.Rec.On()
+            p.recBtn:SetText(on and string.format(L("|cff33ff99招人中(拉%d)|r", "|cff33ff99Recruit(%d)|r"), RB.Rec.invited or 0) or L("开始招人(自动组)", "Start recruit"))
+        end
+        if p.qBtn then
+            local qn = #(RB.Rec.queue or {})
+            p.qBtn:SetText(qn > 0 and string.format(L("|cffffd200待拉 %d|r", "|cffffd200Queue %d|r"), qn) or L("待拉 0", "Queue 0"))
+        end
+        if p.noteEb and not (p.noteEb.HasFocus and p.noteEb:HasFocus()) then
+            p.noteEb:SetText(RB.Rec.DB().recNote or "")
+        end
+    end
 end
 function U.Show(host)
     local p = build(host)

@@ -1136,6 +1136,20 @@ local function SameList(left, right)
     return true
 end
 
+local function SameInventory(previous, current)
+    if not previous or not current then return false end
+    for _, category in ipairs(CATEGORIES) do
+        local old, entries = previous[category] or EMPTY, current[category] or EMPTY
+        if #old ~= #entries then return false end
+        for i, entry in ipairs(entries) do
+            local before = old[i]
+            if not SameEntry(before, entry) or before.count ~= entry.count or before.stone ~= entry.stone
+                or before.drinkOnly ~= entry.drinkOnly or before.manaRestored ~= entry.manaRestored then return false end
+        end
+    end
+    return true
+end
+
 local function SameDescriptor(left, right)
     return left and right and left.index == right.index and SameEntry(left.entry, right.entry)
         and SameEntry(left.food, right.food)
@@ -1450,7 +1464,9 @@ local function RunRequest()
 end
 
 function Bars:Request(reason)
-    if reason == "bags" then
+    if reason == "bag-update" then
+        self.bagUpdate, self.countDirty, self.cooldownDirty = true, true, true
+    elseif reason == "bags" then
         self.itemsDirty, self.equipmentDirty, self.countDirty = true, true, true
         self.cooldownDirty = true
     elseif reason == "equipment" then
@@ -1784,9 +1800,40 @@ function Bars:Flush()
     end
     local consumableChanged, equipmentChanged
     if not combat then
+        local bagUpdate = self.bagUpdate
+        self.bagUpdate = nil
+        local reuse = bagUpdate and not self.itemsDirty
+        local previous = bagUpdate and not self.equipmentDirty and self.equipment
+        if bagUpdate then self.itemsDirty, self.equipmentDirty = true, true end
+        local noBagTrinkets, trinketSlots, bagPending
+        -- Items can be temporarily unusable while dead. Keep the last scan until revival.
+        if self.itemsDirty and Enabled(self.db, CONSUMABLES) and not PlayerIsDeadOrGhost() then
+            self.itemsDirty = false
+            local snapshot, pending, excluded, newFlaskAura, empty, slots = Data.Collect(collectDrink, reuse)
+            bagPending = pending or not snapshot or not reuse
+            if previous and not bagPending then noBagTrinkets, trinketSlots = empty, slots end
+            Increment("consumableMetadataReuses", Data.lastMetadataReuses or 0)
+            consumableChanged = true
+            if snapshot then
+                if pending then KeepKnownItems(self.items, snapshot, excluded, collectDrink) end
+                if reuse and not pending and SameInventory(self.items, snapshot) then
+                    consumableChanged = false
+                    Increment("unchangedInventories")
+                end
+                self.items = snapshot
+                wipe(self.counts)
+                for _, category in ipairs(CATEGORIES) do
+                    for _, entry in ipairs(snapshot[category] or EMPTY) do self.counts[entry.id] = entry.count end
+                end
+            end
+            self.collectedDrink = collectDrink
+            if trackFlask and newFlaskAura then self.auraDirty = true end
+            Increment("inventoryScans")
+        end
         if self.equipmentDirty and Enabled(self.db, EQUIPMENT) then
             self.equipmentDirty = false
-            local snapshot = Equipment.Collect()
+            local snapshot = Equipment.Collect(previous, noBagTrinkets, trinketSlots, bagPending)
+            equipmentChanged = true
             if snapshot then
                 local record = self.records[EQUIPMENT]
                 if record then
@@ -1798,33 +1845,34 @@ function Bars:Flush()
                     end
                 end
                 KeepKnownEquipment(self.equipment, snapshot)
+                if previous and (snapshot.emptyCandidatesConfirmed or snapshot.candidatesConfirmed) then
+                    Increment(snapshot.emptyCandidatesConfirmed and "emptyTrinketScansSkipped" or "trinketCandidateReuses")
+                else
+                    Increment("trinketCandidateScans")
+                    Increment(snapshot.candidateMiss or "trinketMissForced")
+                    if snapshot.nativeConfirmed then Increment("trinketNativeReuses") end
+                    if snapshot.entryReuses and snapshot.entryReuses > 0 then Increment("trinketEntryReuses", snapshot.entryReuses) end
+                end
+                if previous and (snapshot.emptyCandidatesConfirmed or snapshot.candidatesConfirmed or snapshot.nativeConfirmed) then
+                    if snapshot.setsReadable and snapshot.trinketReadable[1] and snapshot.trinketReadable[2]
+                        and previous.trinkets[1] == snapshot.trinkets[1] and previous.trinkets[2] == snapshot.trinkets[2]
+                        and SameList(previous.sets, snapshot.sets) then
+                        equipmentChanged = false
+                    end
+                end
                 self.equipment = snapshot
             end
-            equipmentChanged = true
             Increment("equipmentScans")
-        end
-        -- Items can be temporarily unusable while dead. Keep the last scan until revival.
-        if self.itemsDirty and Enabled(self.db, CONSUMABLES) and not PlayerIsDeadOrGhost() then
-            self.itemsDirty = false
-            local snapshot, pending, excluded, newFlaskAura = Data.Collect(collectDrink)
-            if snapshot then
-                if pending then KeepKnownItems(self.items, snapshot, excluded, collectDrink) end
-                self.items = snapshot
-                wipe(self.counts)
-                for _, category in ipairs(CATEGORIES) do
-                    for _, entry in ipairs(snapshot[category] or EMPTY) do self.counts[entry.id] = entry.count end
-                end
-            end
-            self.collectedDrink = collectDrink
-            if trackFlask and newFlaskAura then self.auraDirty = true end
-            consumableChanged = true
-            Increment("inventoryScans")
         end
     end
     if self.auraDirty or trackFood ~= self.trackFood or trackFlask ~= self.trackFlask then
         self.auraDirty = false
         self.trackFood, self.trackFlask = trackFood, trackFlask
-        if self:RefreshAuras(now, trackFood, trackFlask) then consumableChanged = true end
+        if self:RefreshAuras(now, trackFood, trackFlask) then
+            -- A status-only slot can appear or expire while protected layout is frozen.
+            if combat then self.consumableSelectionDirty = true end
+            consumableChanged = true
+        end
     end
     if self.countDirty then wipe(self.countCache) end
     local retryStructure, visibilityDeadline
@@ -1915,7 +1963,7 @@ function Bars:OnEvent(event, arg, loaded)
         if not self.tooltipBackground then self:PrepareTooltipBackground() end
         self:RefreshInstance()
         RefreshPotionCombatMenu(self)
-        self.structureDirty, self.auraDirty, self.cooldownDirty = true, true, true
+        self.auraDirty, self.cooldownDirty = true, true
         self:Request("regen")
     elseif event == "PLAYER_REGEN_DISABLED" then
         if self.drag then Secure:CancelDrag(self.drag.button) end
@@ -1950,7 +1998,7 @@ function Bars:OnEvent(event, arg, loaded)
         elseif self.potionMenuDirty then self:Request("restriction") end
     elseif event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_DATA_LOAD_RESULT" then
         local itemsReady = Data.OnItemDataLoadResult(arg, loaded)
-        local equipmentReady = Equipment.OnItemDataLoadResult(arg, loaded)
+        local equipmentReady = Equipment.OnItemDataLoadResult(arg, loaded, self.equipment)
         if itemsReady or equipmentReady then
             if itemsReady then self.itemsDirty, self.countDirty = true, true end
             if equipmentReady then self.equipmentDirty = true end
@@ -1984,7 +2032,7 @@ function Bars:OnEvent(event, arg, loaded)
         end
     elseif BAG_EVENTS[event] then
         if event == "PLAYER_SPECIALIZATION_CHANGED" and arg ~= "player" then return end
-        self:Request("bags")
+        self:Request(event == "BAG_UPDATE_DELAYED" and YAB.Client.id == "forever" and "bag-update" or "bags")
     elseif event == "UPDATE_BINDINGS" then
         self:Request("bindings")
     elseif event == "DISPLAY_SIZE_CHANGED" or event == "UI_SCALE_CHANGED" then
@@ -2053,6 +2101,7 @@ function Bars:Stop()
     self.equipment, self.items, self.auras = nil, nil, {}
     self.trackFood, self.trackFlask, self.consumableSelectionDirty, self.potionMenuDirty = nil, nil, nil, nil
     self.collectedDrink = nil
+    self.bagUpdate = nil
     wipe(self.countCache)
     self.drag = nil
     Equipment.ClearPending()

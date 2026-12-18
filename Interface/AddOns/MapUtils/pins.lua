@@ -3241,6 +3241,7 @@ local function OnPinClick(pin, button)
 end
 
 local function SetupPin(pin, parent, levelOffset, clickable)
+	if MapUtils.RegisterOwnCanvasFrame ~= nil then MapUtils:RegisterOwnCanvasFrame(pin) end
 	pin:SetSize(ICON_SIZE, ICON_SIZE)
 	pin.clickable = clickable
 	pin.baseLevel = parent:GetFrameLevel() + levelOffset
