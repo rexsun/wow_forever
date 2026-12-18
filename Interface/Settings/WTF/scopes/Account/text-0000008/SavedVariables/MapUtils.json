@@ -1399,6 +1399,36 @@
               "$text": "text-0005753"
             },
             "value": true
+          },
+          {
+            "key": {
+              "$text": "text-0005825"
+            },
+            "value": false
+          },
+          {
+            "key": {
+              "$text": "text-0005826"
+            },
+            "value": true
+          },
+          {
+            "key": {
+              "$text": "text-0005827"
+            },
+            "value": true
+          },
+          {
+            "key": {
+              "$text": "text-0005828"
+            },
+            "value": true
+          },
+          {
+            "key": {
+              "$text": "text-0005829"
+            },
+            "value": true
           }
         ]
       }
