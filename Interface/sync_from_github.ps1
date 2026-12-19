@@ -662,7 +662,17 @@ function Invoke-WowSync {
             Write-SyncLog $summary.Problems[-1]
         } else {
             try {
-                $message = & $RestoreAction
+                try { $message = & $RestoreAction }
+                catch {
+                    # Battle.net starts at sign-in, so WoW is often launched while the restore runs. The helper then
+                    # rolls back; retrying once the game exits avoids playing a whole session on the old settings.
+                    $gameRunning = $false
+                    try { $gameRunning = [bool](& $ProcessProbe) } catch { }
+                    if (-not $gameRunning) { throw }
+                    Write-SyncLog 'Settings restore stopped because WoW started; retrying after it closes.'
+                    Wait-GameClosed $ProcessProbe $SleepAction
+                    $message = & $RestoreAction
+                }
                 $summary.Restored = $true
                 $state = Update-SyncState $state @{ restoredTree = $tree }
                 Write-SyncLog "Settings bundle restored. $message"

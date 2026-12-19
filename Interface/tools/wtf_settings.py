@@ -103,6 +103,14 @@ class SettingsError(Exception):
     pass
 
 
+# Patterns are matched at a position, never on self.text[self.pos:], so parsing stays linear in the file size.
+SPACE_OR_COMMENT = re.compile(r"\s+|--[^\r\n]*")
+LONG_COMMENT = re.compile(r"--\[(=*)\[")
+NAME = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
+NAMED_KEY = re.compile(r"([A-Za-z_][A-Za-z_0-9]*)\s*=(?!=)")
+NUMBER = re.compile(r"-?(?:0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)")
+
+
 class LuaParser:
     def __init__(self, text):
         self.text = text.lstrip("\ufeff")
@@ -110,18 +118,18 @@ class LuaParser:
 
     def skip(self):
         while self.pos < len(self.text):
-            match = re.match(r"\s+|--[^\r\n]*", self.text[self.pos:])
+            match = SPACE_OR_COMMENT.match(self.text, self.pos)
             if not match:
                 return
             if self.text.startswith("--[", self.pos):
-                long = re.match(r"--\[(=*)\[", self.text[self.pos:])
+                long = LONG_COMMENT.match(self.text, self.pos)
                 if long:
-                    end = self.text.find("]" + long[1] + "]", self.pos + len(long[0]))
+                    end = self.text.find("]" + long[1] + "]", long.end())
                     if end < 0:
                         raise SettingsError("Unterminated Lua comment.")
                     self.pos = end + len(long[1]) + 2
                     continue
-            self.pos += len(match[0])
+            self.pos = match.end()
 
     def accept(self, char):
         self.skip()
@@ -136,10 +144,10 @@ class LuaParser:
 
     def name(self):
         self.skip()
-        match = re.match(r"[A-Za-z_][A-Za-z_0-9]*", self.text[self.pos:])
+        match = NAME.match(self.text, self.pos)
         if not match:
             raise SettingsError("Expected a saved-variable name.")
-        self.pos += len(match[0])
+        self.pos = match.end()
         return match[0]
 
     def string(self):
@@ -199,10 +207,10 @@ class LuaParser:
                     value = self.value(depth + 1)
                 else:
                     self.skip()
-                    named = re.match(r"([A-Za-z_][A-Za-z_0-9]*)\s*=(?!=)", self.text[self.pos:])
+                    named = NAMED_KEY.match(self.text, self.pos)
                     if named:
                         key = named[1]
-                        self.pos += len(named[0])
+                        self.pos = named.end()
                     else:
                         key = index
                         index += 1
@@ -216,9 +224,9 @@ class LuaParser:
                 self.require("}")
                 break
             return result
-        number = re.match(r"-?(?:0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)", self.text[self.pos:])
+        number = NUMBER.match(self.text, self.pos)
         if number:
-            self.pos += len(number[0])
+            self.pos = number.end()
             token = number[0]
             value = int(token, 16) if "x" in token.lower() else float(token) if any(c in token.lower() for c in ".e") else int(token)
             if isinstance(value, float) and not math.isfinite(value):

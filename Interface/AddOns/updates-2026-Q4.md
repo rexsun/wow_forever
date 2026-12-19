@@ -2,6 +2,15 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-18 - Settings restore takes seconds and survives a game launch (tag 1.0.0)
+
+- Problem, seen on the synced machine: the sign-in settings restore grew from 3.5 minutes (2026-12-05) to 7 (2026-12-15) and 10 (2026-12-18), all Python CPU time. Battle.net starts at sign-in, so WoW was often launched during that window. The restore then stopped with "Game closure could not be confirmed", rolled back and waited for the next sign-in: 4 of the last 10 restores (2026-12-07, 12-10, 12-11, 12-13) ended this way, and those sessions played on the old settings.
+- Cause: `tools/wtf_settings.py`'s Lua parser matched every token against `self.text[self.pos:]`, a copy of the rest of the file, so parsing grew with the square of the file size. The restore parses each live SavedVariables file and parses its output again as a round-trip check.
+- Fix: the parser matches precompiled patterns at a position (`pattern.match(text, pos)`), with the same grammar and error messages. The 1.5 MB YUI.lua on the main machine parses in 1.1 s instead of more than 5 minutes; Auctionator's 13 MB file in 5.4 s. Export on the main machine uses the same parser and speeds up as well.
+- `sync_from_github.ps1`: when the restore fails and this installation's WoW is running, the sync logs "Settings restore stopped because WoW started; retrying after it closes.", waits for the game to close and settle, and retries once. Other failures still wait for the next sign-in.
+- Tests, written first and failing before the fix: `test_parser_is_linear_on_large_saved_variables` (a 2 MB file parses in under 5 s and matches its source) and `test_parser_keeps_comments_names_numbers_and_errors`; the sync test for a restore stopped by a game launch. The old and new parsers give identical results on all 29 live SavedVariables files the old one can finish.
+- Verification: 62 settings tests, 126 sync checks, 40 watcher checks and 3 helper checks pass. Nothing was run in game.
+
 ## 2026-12-18 - Anchor GearInsight's enemy list to the raid frames' edge and its base timers to the flag bar
 
 - Local patches 32 and 33 (`apply_addon_patches.py`, `GearInsight_Forever_PvPBG/PvPBGUI.lua`) change GearInsight's default frame places (`M.DEFPOS`) and let a default name the screen point it anchors to (`d[4]`):

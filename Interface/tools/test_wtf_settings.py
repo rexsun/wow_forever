@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -193,6 +194,22 @@ class SettingsTests(unittest.TestCase):
         parsed = MODULE.parse_lua('DB = { "a\\n\\065", -- trailing\n [2] = false, ["nested"] = {value = -1.25e2;}, }')
         self.assertEqual(parsed["DB"][1], "a\nA")
         self.assertEqual(parsed["DB"]["nested"]["value"], -125)
+
+    def test_parser_keeps_comments_names_numbers_and_errors(self):
+        parsed = MODULE.parse_lua('--[==[ long\n]] comment ]==] DB = { a = 0x1F, b = .5, c = 1e3, -- end\n d = nil; ["e"]=true }\nOther = "x";')
+        self.assertEqual(parsed, {"DB": {"a": 31, "b": 0.5, "c": 1000.0, "e": True}, "Other": "x"})
+        for text in ('DB = { a = print("x") }', 'DB = { a = 1, a = 2 }', 'DB = { "open', '--[[ never closed'):
+            with self.assertRaises(MODULE.SettingsError):
+                MODULE.parse_lua(text)
+
+    def test_parser_is_linear_on_large_saved_variables(self):
+        # Large live files (YUI.lua is several MB) once took minutes to parse because every token copied the rest of the text.
+        value = {"DB": {f"profile{i}": {"scale": i / 7, "enabled": i % 2 == 0, "name": f"Name {i}", "list": {1: i, 2: -i}} for i in range(25000)}}
+        text = MODULE.serialize_lua(value)
+        self.assertGreater(len(text), 2_000_000)
+        started = time.perf_counter()
+        self.assertEqual(MODULE.parse_lua(text), value)
+        self.assertLess(time.perf_counter() - started, 5)
 
     def test_lock_excludes_another_exporter(self):
         with MODULE.state_lock(self.state):

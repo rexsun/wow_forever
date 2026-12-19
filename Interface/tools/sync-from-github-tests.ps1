@@ -232,6 +232,27 @@ try {
     Assert ($global:sleeps.Count -eq 3 -and $global:sleeps[-1] -eq 10000 -and $result.Restored) 'Sync must wait for WoW to close, settle, then continue'
     $checks += 1
 
+    Write-File (Join-Path $upstream 'Interface\Settings\WTF\global\Config.json') '{"v":"playing"}'
+    Commit-Upstream 'settings while playing'
+    $global:raceCalls = 0
+    $global:gameStarted = $false
+    $global:probeCalls = 0
+    $global:sleeps = @()
+    $restoreRacingGame = {
+        $global:raceCalls++
+        if ($global:raceCalls -eq 1) {
+            $global:gameStarted = $true
+            throw 'Settings helper failed; inspect local settings and retry. Game closure could not be confirmed. Close WoW before changing settings files.'
+        }
+        'Restored 2 settings targets.'
+    }
+    $raceProbe = { if ($global:gameStarted) { $global:probeCalls++; $global:probeCalls -le 2 } else { $false } }
+    $result = Sync @{ RestoreAction = $restoreRacingGame; ProcessProbe = $raceProbe }
+    Assert ($result.Restored -and $global:raceCalls -eq 2 -and $result.Problems.Count -eq 0) 'A restore stopped by a game launch must be retried after WoW closes'
+    Assert ($global:sleeps.Count -eq 2 -and $global:sleeps[-1] -eq 10000) 'The retry must wait for WoW to close and settle'
+    Assert ((Read-SyncState $state).restoredTree -eq (Invoke-Native $git @('-C', $syncGame, 'rev-parse', 'HEAD:Interface/Settings/WTF')).Output.Trim()) 'The retried restore must be recorded'
+    $checks += 3
+
     $map = "# Private settings aliases.`nWTF_MAP_VERSION=`"1`"`nWTF_TEXT_0000001=`"a`"`n"
     $grown = $map + "WTF_TEXT_0000002=`"b`"`n"
     $decision = Test-PrivateMapUpdate $map $grown
