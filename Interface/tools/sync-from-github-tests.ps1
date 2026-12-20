@@ -578,6 +578,43 @@ try {
     Remove-UntrackedAddOns $git $syncGame | Out-Null
     $checks += 1
 
+    Get-ChildItem -LiteralPath (Get-AddonBackupRoot $syncGame) -Directory -Filter 'removed-addons-*' | Remove-Item -Recurse -Force
+    foreach ($zone in 'Z1', 'Z2', 'Z3') { Write-File (Join-Path $syncGame "Interface\AddOns\$zone\z.lua") $zone }
+    $rollbackMessage = ''
+    & {
+        function Move-PathAtomic([string]$Source, [string]$Destination) {
+            if ($Source -like '*\Interface\AddOns\Z3') { throw 'Z3 is locked' }
+            if ($Destination -like '*\Interface\AddOns\Z2') { throw 'Z2 cannot move back' }
+            [IO.Directory]::Move($Source, $Destination)
+        }
+        try { Move-AddOnFolders $syncGame @('Z1', 'Z2', 'Z3') | Out-Null } catch { $global:rollbackMessage =$_.Exception.Message }
+    }
+    $strandedBackup = @(Get-ChildItem -LiteralPath (Get-AddonBackupRoot $syncGame) -Directory -Filter 'removed-addons-*' | Sort-Object Name -Descending)[0]
+    Assert (Test-Path -LiteralPath (Join-Path $syncGame 'Interface\AddOns\Z1\z.lua')) 'A failed rollback must still put back every folder that can go back'
+    Assert (Test-Path -LiteralPath (Join-Path $strandedBackup.FullName 'Z2\z.lua')) 'A folder that cannot go back must stay in the backup'
+    Assert ($rollbackMessage -like '*Z3*' -and $rollbackMessage -like '*Z3 is locked*' -and $rollbackMessage -like '*Z2*' -and $rollbackMessage -like '*removed-addons-*' -and $rollbackMessage -like '*by hand*') "A failed rollback must name the failed folder, its reason, what stayed and where: $rollbackMessage"
+    Remove-Item -LiteralPath $strandedBackup.FullName -Recurse -Force
+    Remove-Item -LiteralPath (Join-Path $syncGame 'Interface\AddOns\Z1'), (Join-Path $syncGame 'Interface\AddOns\Z3') -Recurse -Force
+    $checks += 3
+
+    $keepPrevious = Join-Path $testRoot 'rollback previous'
+    $keepTarget = Join-Path $testRoot 'rollback target'
+    foreach ($zone in 'K1', 'K2', 'K3') { Write-File (Join-Path $keepPrevious "$zone\k.lua") $zone }
+    [IO.Directory]::CreateDirectory($keepTarget) | Out-Null
+    $keepMessage = ''
+    & {
+        function Move-PathAtomic([string]$Source, [string]$Destination) {
+            if ($Source -like '*\rollback previous\K3') { throw 'K3 is locked' }
+            if ($Destination -like '*\rollback previous\K2') { throw 'K2 cannot move back' }
+            [IO.Directory]::Move($Source, $Destination)
+        }
+        try { Restore-KeptAddOns $keepPrevious $keepTarget | Out-Null } catch { $global:keepMessage =$_.Exception.Message }
+    }
+    Assert (Test-Path -LiteralPath (Join-Path $keepPrevious 'K1\k.lua')) 'A failed Keep rollback must still put back every folder that can go back'
+    Assert (Test-Path -LiteralPath (Join-Path $keepTarget 'K2\k.lua')) 'A Keep folder that cannot go back must stay where it is'
+    Assert ($keepMessage -like '*K3*' -and $keepMessage -like '*K3 is locked*' -and $keepMessage -like '*K2*' -and $keepMessage -like "*$keepTarget*" -and $keepMessage -like '*by hand*') "A failed Keep rollback must name the failed folder, its reason, what stayed and where: $keepMessage"
+    $checks += 3
+
     $backupRoot = Get-AddonBackupRoot $syncGame
     foreach ($stamp in '20260101-000000', '20260102-000000', '20260103-000000') { [IO.Directory]::CreateDirectory((Join-Path $backupRoot "removed-addons-$stamp")) | Out-Null }
     Remove-OldSyncBackups $git $syncGame $state

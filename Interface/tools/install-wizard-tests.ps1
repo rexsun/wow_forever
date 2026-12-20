@@ -146,7 +146,9 @@ try {
     Assert ($answer.Resolution -eq 'Auto' -and $global:wizardOutput -like '*your screen resolution is not yet supported, may have issues*') 'An unsupported display must default to Other and warn'
     $answer = Invoke-Wizard $withEnv '2560x1440' @('1', 'y', '4', '1')
     Assert ($answer.Resolution -eq 'Auto' -and $global:wizardOutput -like '*your screen resolution is not yet supported, may have issues*') 'Choosing Other must warn and map to Auto'
-    $checks += 5
+    $answer = Invoke-Wizard $withEnv '2560x1440' @('1', 'y', '', '1')
+    Assert ($global:wizardOutput -like '*The size you pick is applied at every sign-in; run this wizard again to change it.*') 'The resolution prompt must say the size is applied at every sign-in'
+    $checks += 6
 
     $helloFile = Join-Path $testRoot 'hello.env'
     Write-File $helloFile 'hello'

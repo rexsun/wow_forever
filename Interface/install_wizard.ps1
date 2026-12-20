@@ -123,6 +123,7 @@ function Read-ResolutionChoice([string]$Detected) {
     $sizes = @(Get-SupportedResolutions)
     $default = [array]::IndexOf($sizes, $Detected) + 1
     if ($default -lt 1) { $default = $sizes.Count + 1 }
+    Write-Host 'The size you pick is applied at every sign-in; run this wizard again to change it.'
     $choice = Read-Choice "Screen resolution (detected $Detected)" ($sizes + @('Other')) $default
     if ($choice -le $sizes.Count) { return $sizes[$choice - 1] }
     Write-Host 'your screen resolution is not yet supported, may have issues'

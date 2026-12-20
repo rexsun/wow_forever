@@ -802,19 +802,34 @@ All or nothing: when a move fails, the folders already moved go back to $Previou
 function Restore-KeptAddOns([string]$PreviousAddOns, [string]$AddOnsDirectory) {
     [IO.Directory]::CreateDirectory($AddOnsDirectory) | Out-Null
     $moved = New-Object Collections.Generic.List[string]
-    try {
-        foreach ($folder in @(Get-ChildItem -LiteralPath $PreviousAddOns -Directory -Force)) {
-            $destination = Join-Path $AddOnsDirectory $folder.Name
-            if (Test-Path -LiteralPath $destination) { continue }
-            Move-PathAtomic $folder.FullName $destination
-            $moved.Add($folder.Name)
+    foreach ($folder in @(Get-ChildItem -LiteralPath $PreviousAddOns -Directory -Force)) {
+        $destination = Join-Path $AddOnsDirectory $folder.Name
+        if (Test-Path -LiteralPath $destination) { continue }
+        try { Move-PathAtomic $folder.FullName $destination }
+        catch {
+            $reason = $_.Exception.Message
+            $stuck = Undo-FolderMoves $moved $AddOnsDirectory $PreviousAddOns
+            if ($stuck.Count -gt 0) {
+                throw "Could not move add-on folder $($folder.Name) out of $PreviousAddOns ($reason). These folders could not be put back and are in ${AddOnsDirectory}: $($stuck -join ', '). Move them back by hand."
+            }
+            throw
         }
-    } catch {
-        $failure = $_
-        foreach ($name in $moved) { Move-PathAtomic (Join-Path $AddOnsDirectory $name) (Join-Path $PreviousAddOns $name) }
-        throw $failure
+        $moved.Add($folder.Name)
     }
     return $moved.ToArray()
+}
+
+<#
+.SYNOPSIS
+Moves each named folder from $From back to $To, last first, trying every one; returns the names that could not go back.
+#>
+function Undo-FolderMoves([System.Collections.Generic.List[string]]$Names, [string]$From, [string]$To) {
+    $stuck = New-Object Collections.Generic.List[string]
+    for ($i = $Names.Count - 1; $i -ge 0; $i--) {
+        try { Move-PathAtomic (Join-Path $From $Names[$i]) (Join-Path $To $Names[$i]) }
+        catch { $stuck.Add($Names[$i]) }
+    }
+    return , $stuck
 }
 
 function Get-UntrackedAddOnNames([string]$Git, [string]$Root) {
@@ -848,8 +863,9 @@ function Move-AddOnFolders([string]$Root, [string[]]$Names) {
         try { Move-PathAtomic (Join-Path $Root "Interface\AddOns\$name") (Join-Path $backup $name) }
         catch {
             $reason = $_.Exception.Message
-            for ($i = $done.Count - 1; $i -ge 0; $i--) {
-                Move-PathAtomic (Join-Path $backup $done[$i]) (Join-Path $Root "Interface\AddOns\$($done[$i])")
+            $stuck = Undo-FolderMoves $done $backup (Join-Path $Root 'Interface\AddOns')
+            if ($stuck.Count -gt 0) {
+                throw "Could not move add-on folder $name out of Interface\AddOns ($reason). These folders could not be put back and are in ${backup}: $($stuck -join ', '). Move them back by hand."
             }
             if (@(Get-ChildItem -LiteralPath $backup -Force).Count -eq 0) { Remove-Item -LiteralPath $backup -Force }
             throw "Could not move add-on folder $name out of Interface\AddOns; nothing was moved. $reason"

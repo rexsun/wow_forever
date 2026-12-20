@@ -9,7 +9,7 @@ This log records changes made from October to December 2026 in `World of Warcraf
 - `sync_from_github.ps1` gains `-AddOns Keep|Replace` (keep add-ons the repository does not ship, or move untracked ones to `removed-addons-<timestamp>` in the backup folder; the generated `AuctionPriceFeed_Data` stays), `-Settings On|Off` (stored in `sync.json`; Off leaves `WTF` untouched in Install and every later sign-in sync) and `-AutoUpdate On|Off` (Off registers no task). Each one left out behaves as before. Install on an existing checkout now takes the sync mutex, refuses while WoW runs and updates the in-repo script before re-invoking it.
 - Settings = yes still needs the owner's `Interface\.env`; account-neutral defaults for other players are the follow-up plan `public-default-settings`.
 - Tests, written first and failing before the change: new `Interface/tools/install-wizard-tests.ps1` (detection, every question branch, bad `.env` refused and re-asked, a real Install with auto-update off whose `WTF` hash stays identical through a later sync, and a re-run on a checkout older than this change) and extra checks in `sync-from-github-tests.ps1`.
-- Verification: 53 wizard checks, 146 sync checks, the adopt-addons suite and 40 watcher checks pass. A run on a second Windows account and on a fresh game folder is left to `qa-local`; nothing was run in game.
+- Verification: 67 wizard checks, 169 sync checks, the adopt-addons suite and 40 watcher checks pass. A run on a second Windows account and on a fresh game folder is left to `qa-local`; nothing was run in game.
 
 ## 2026-12-20 - Settings export ignores runtime markers in EllesmereUI, DBM boss mods and YUI config sets
 
