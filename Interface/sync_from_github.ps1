@@ -33,6 +33,10 @@ wow_ah_price publishes to the same host, and installs it as the Git-ignored addo
 its snapshot is newer than the installed one. The feed is never fetched from the main machine itself. FeedOnly runs
 just this step, without waiting for WoW to close, to refresh prices before playing.
 
+Settings: -Settings Off (stored in the private state, so every later sign-in sync honours it) leaves everything under
+WTF untouched: no settings bundle restore and no resolution fit. -Settings On restores the bundle and fits the
+resolution; leaving it out keeps the stored choice, which is On until one is given.
+
 Uninstall removes the task only. Status prints configuration, state and the recent log.
 .EXAMPLE
 .\Interface\sync_from_github.ps1 -Mode Install
@@ -51,7 +55,9 @@ param(
     [string]$Resolution,
     [ValidatePattern('^(off|[A-Za-z0-9._-]+@[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+@[A-Za-z0-9._-]+)*)$')]
     [string]$EnvSource,
-    [string]$EnvSourceKey
+    [string]$EnvSourceKey,
+    [ValidateSet('On', 'Off')]
+    [string]$Settings
 )
 
 Set-StrictMode -Version Latest
@@ -594,6 +600,7 @@ function Invoke-WowSync {
         [Parameter(Mandatory = $true)][string]$Git,
         [string]$Uv,
         [string]$ResolutionOverride,
+        [string]$Settings,
         [scriptblock]$ProcessProbe = { Test-InstallationRunning $Root },
         [scriptblock]$SleepAction = { param($Milliseconds) Start-Sleep -Milliseconds $Milliseconds },
         [scriptblock]$RestoreAction = { Invoke-DefaultRestore $Root $Uv },
@@ -640,8 +647,10 @@ function Invoke-WowSync {
     Import-Module (Join-Path $Root 'Interface\tools\WowResolution.psm1') -Force
     $live = if ($hasConfig) { Get-ConfigResolution $configPath } else { $null }
 
+    $settingsOff = $Settings -eq 'Off'
+    if ($settingsOff) { Write-SyncLog 'Settings off: WTF left untouched.' }
     $tree = (Invoke-Git $Git $Root @('rev-parse', '--verify', '--quiet', 'HEAD:Interface/Settings/WTF') -AllowFailure).Output
-    if ($tree -and $tree -ne (Get-StateValue $state 'restoredTree')) {
+    if (-not $settingsOff -and $tree -and $tree -ne (Get-StateValue $state 'restoredTree')) {
         # Only a pending restore needs the map, and a source that is switched off must not block the restore.
         if ($refreshMap) {
             try {
@@ -686,7 +695,7 @@ function Invoke-WowSync {
 
     if ($refreshFeed) { $summary.PriceFeed = Invoke-PriceFeedStep $Root $PriceFeedFetch }
 
-    if ($hasConfig) {
+    if (-not $settingsOff -and $hasConfig) {
         try {
             $choice = Resolve-TargetResolution $ResolutionOverride $live (Get-StateValue $state 'appliedResolution') $DisplayProbe
             $changed = Set-WowResolution -WtfPath $wtf -Resolution $choice.Resolution
@@ -697,7 +706,7 @@ function Invoke-WowSync {
             $summary.Problems += 'Resolution not applied: ' + $_.Exception.Message
             Write-SyncLog $summary.Problems[-1]
         }
-    } else {
+    } elseif (-not $settingsOff) {
         $summary.Problems += 'Resolution not applied: WTF\Config.wtf is missing; start the game once.'
         Write-SyncLog $summary.Problems[-1]
     }
@@ -977,23 +986,27 @@ function Install-Sync([string]$Root) {
     $stateDirectory = Get-StateDirectory $Root
     [IO.Directory]::CreateDirectory($stateDirectory) | Out-Null
     $script:LogPath = Join-Path $stateDirectory 'sync.log'
-    $uv = Find-Tool 'uv' $null
-    if (-not $uv) { Write-Warning 'uv was not found; settings restore stays off until you install it (winget install --id astral-sh.uv -e) and run Install again.' }
-    else {
-        try { Initialize-UvPython $uv } catch { Write-Warning $_.Exception.Message }
-    }
     $state = Read-SyncState $stateDirectory
+    $settingsChoice = if ($Settings) { $Settings } elseif (Get-StateValue $state 'settings') { Get-StateValue $state 'settings' } else { 'On' }
+    $uv = $null
+    if ($settingsChoice -ne 'Off') {
+        $uv = Find-Tool 'uv' $null
+        if (-not $uv) { Write-Warning 'uv was not found; settings restore stays off until you install it (winget install --id astral-sh.uv -e) and run Install again.' }
+        else {
+            try { Initialize-UvPython $uv } catch { Write-Warning $_.Exception.Message }
+        }
+    }
     $override = if ($Resolution) { $Resolution } else { Get-StateValue $state 'resolution' }
     $source = if ($EnvSource -eq 'off') { $null } elseif ($EnvSource) { $EnvSource } else { Get-StateValue $state 'envSource' }
     $sourceKey = if (-not $source) { $null }
     elseif ($EnvSourceKey) { (Resolve-Path -LiteralPath $EnvSourceKey).Path }
     else { Get-StateValue $state 'envSourceKey' }
     Save-SyncState $stateDirectory (Update-SyncState $state @{
-        git = $git; uv = $uv; resolution = $override; envSource = $source; envSourceKey = $sourceKey
+        git = $git; uv = $uv; resolution = $override; envSource = $source; envSourceKey = $sourceKey; settings = $settingsChoice
     })
     Register-SyncTask $Root
     Write-SyncLog "Sign-in task $(Get-TaskName $Root) registered."
-    $summary = Invoke-WowSync -Root $Root -StateDirectory $stateDirectory -Git $git -Uv $uv -ResolutionOverride $override `
+    $summary = Invoke-WowSync -Root $Root -StateDirectory $stateDirectory -Git $git -Uv $uv -ResolutionOverride $override -Settings $settingsChoice `
         -EnvSource $source -EnvSourceKey $sourceKey
     if ($summary.Problems.Count -gt 0) { Write-Warning ('Needs attention: ' + ($summary.Problems -join ' | ')) }
 }
@@ -1014,7 +1027,7 @@ function Invoke-ScheduledSync([string]$Root) {
         $uv = Get-StateValue $state 'uv'
         if ($uv -and -not (Test-Path -LiteralPath $uv)) { $uv = Find-Tool 'uv' $null }
         Move-GitDataWithLog $git $Root
-        Invoke-WowSync -Root $Root -StateDirectory $stateDirectory -Git $git -Uv $uv -ResolutionOverride (Get-StateValue $state 'resolution') `
+        Invoke-WowSync -Root $Root -StateDirectory $stateDirectory -Git $git -Uv $uv -ResolutionOverride (Get-StateValue $state 'resolution') -Settings (Get-StateValue $state 'settings') `
             -EnvSource (Get-StateValue $state 'envSource') -EnvSourceKey (Get-StateValue $state 'envSourceKey') | Out-Null
     } catch {
         Write-SyncLog ('Sync failed: ' + $_.Exception.Message)

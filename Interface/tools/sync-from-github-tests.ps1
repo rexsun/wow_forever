@@ -253,6 +253,21 @@ try {
     Assert ((Read-SyncState $state).restoredTree -eq (Invoke-Native $git @('-C', $syncGame, 'rev-parse', 'HEAD:Interface/Settings/WTF')).Output.Trim()) 'The retried restore must be recorded'
     $checks += 3
 
+    $script:LogPath = Join-Path $state 'sync.log'
+    Write-File (Join-Path $upstream 'Interface\Settings\WTF\global\Config.json') '{"v":"off"}'
+    Commit-Upstream 'settings while off'
+    $wtfHash = { (Get-ChildItem -LiteralPath (Join-Path $syncGame 'WTF') -Recurse -File | Sort-Object FullName | Get-FileHash | ForEach-Object Hash) -join ',' }
+    $before = & $wtfHash
+    $calls = $global:restoreCalls
+    $result = Sync @{ Settings = 'Off'; ResolutionOverride = '1920x1080' }
+    Assert ($null -ne $result.Updated -and $global:restoreCalls -eq $calls -and -not $result.Restored) 'Settings Off must update add-ons but skip the restore'
+    Assert ((& $wtfHash) -eq $before -and $null -eq $result.Resolution) 'Settings Off must not write WTF'
+    Assert ((Get-Content -LiteralPath $script:LogPath -Raw) -match 'Settings off: WTF left untouched\.') 'Settings Off must be logged'
+    $result = Sync
+    Assert ($result.Restored -and $global:restoreCalls -eq $calls + 1) 'A bundle skipped while Off must be restored once settings are On'
+    $checks += 4
+    $script:LogPath = $null
+
     $map = "# Private settings aliases.`nWTF_MAP_VERSION=`"1`"`nWTF_TEXT_0000001=`"a`"`n"
     $grown = $map + "WTF_TEXT_0000002=`"b`"`n"
     $decision = Test-PrivateMapUpdate $map $grown
