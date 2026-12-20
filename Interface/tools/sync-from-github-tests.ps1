@@ -263,6 +263,10 @@ try {
     Assert ($null -ne $result.Updated -and $global:restoreCalls -eq $calls -and -not $result.Restored) 'Settings Off must update add-ons but skip the restore'
     Assert ((& $wtfHash) -eq $before -and $null -eq $result.Resolution) 'Settings Off must not write WTF'
     Assert ((Get-Content -LiteralPath $script:LogPath -Raw) -match 'Settings off: WTF left untouched\.') 'Settings Off must be logged'
+    $configLock = [IO.File]::Open($configPath, 'Open', 'Read', 'None')
+    try { $lockedResult = Sync @{ Settings = 'Off' } } finally { $configLock.Dispose() }
+    Assert ($null -ne $lockedResult) 'Settings Off must not read Config.wtf at all'
+    $checks += 1
     $result = Sync
     Assert ($result.Restored -and $global:restoreCalls -eq $calls + 1) 'A bundle skipped while Off must be restored once settings are On'
     $checks += 4
@@ -563,6 +567,15 @@ try {
     Assert ((Test-Path -LiteralPath (Join-Path $syncGame 'Interface\AddOns\readme.txt')) -and -not (Test-Path -LiteralPath (Join-Path $removed 'readme.txt'))) 'Replace must leave untracked files directly under AddOns'
     Assert ($null -eq (Remove-UntrackedAddOns $git $syncGame)) 'A second Replace has nothing to move'
 
+    Write-File (Join-Path $syncGame 'Interface\AddOns\Z1\z.lua') 'z1'
+    Write-File (Join-Path $syncGame 'Interface\AddOns\Z2\z.lua') 'z2'
+    $lock = Start-DirectoryLock (Join-Path $syncGame 'Interface\AddOns\Z2')
+    $partial = ''
+    try { Remove-UntrackedAddOns $git $syncGame | Out-Null } catch { $partial = $_.Exception.Message } finally { Stop-DirectoryLock $lock }
+    Assert ($partial -like 'Moved 1 of 2 add-on folder(s) to *(Z1);*') "A partial Replace must name the folders already moved: $partial"
+    Remove-UntrackedAddOns $git $syncGame | Out-Null
+    $checks += 1
+
     $backupRoot = Get-AddonBackupRoot $syncGame
     foreach ($stamp in '20260101-000000', '20260102-000000', '20260103-000000') { [IO.Directory]::CreateDirectory((Join-Path $backupRoot "removed-addons-$stamp")) | Out-Null }
     Remove-OldSyncBackups $git $syncGame $state
@@ -594,6 +607,16 @@ try {
     $AutoUpdate = 'Off'
     $Settings = 'Off'
     $AddOns = 'Replace'
+    $runningHead = (Invoke-Native $git @('-C', $syncGame, 'rev-parse', 'HEAD')).Output
+    $global:runningMessage = ''
+    & {
+        function Test-InstallationRunning([string]$Root) { return $true }
+        try { Install-Sync $syncGame { param($Arguments) 0 } } catch { $global:runningMessage = $_.Exception.Message }
+    }
+    $message = $global:runningMessage
+    Assert ($message -like '*Close WoW before installing. Nothing was changed.*') "Install on an existing checkout must refuse while WoW runs: $message"
+    Assert ((Invoke-Native $git @('-C', $syncGame, 'rev-parse', 'HEAD')).Output -eq $runningHead -and (Test-Path -LiteralPath (Join-Path $orphanDir 'd.lua'))) 'A refused Install must change nothing'
+    $checks += 2
     $failedReinvoke = { param($Arguments) 1 }
     $message = ''
     try { Install-Sync $syncGame $failedReinvoke } catch { $message = $_.Exception.Message }
@@ -643,6 +666,31 @@ try {
     Assert ($global:restoreCalls -eq 1) "Turning settings back on must restore the current bundle even when its tree was restored before (restore ran $($global:restoreCalls) times)"
     Assert ((Read-SyncState $stateFolder).settings -eq 'On') 'Complete-Install must store the re-enabled choice'
     $checks += 2
+
+    Write-File (Join-Path $upstream 'Interface\AddOns\Mine\m.lua') 'repository'
+    Commit-Upstream 'ships Mine'
+    Invoke-TestGit $syncGame @('fetch', '-q', 'origin')
+    Write-File (Join-Path $syncGame 'Interface\AddOns\Mine\m.lua') 'mine'
+    Write-File (Join-Path $syncGame 'Interface\AddOns\Mine\extra.lua') 'extra'
+    $collisionLog = Update-Checkout $git $syncGame 'refs/remotes/origin/main' (Get-StateDirectory $syncGame) 6>&1 | Out-String -Width 4096
+    $mineBackups = @(Get-ChildItem -LiteralPath (Get-AddonBackupRoot $syncGame) -Directory -Filter 'removed-addons-*' | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'Mine\m.lua') })
+    Assert ((Read-File (Join-Path $syncGame 'Interface\AddOns\Mine\m.lua')) -eq 'repository' -and -not (Test-Path -LiteralPath (Join-Path $syncGame 'Interface\AddOns\Mine\extra.lua'))) 'A shipped add-on must replace the kept folder of the same name, not mix with it'
+    Assert ($mineBackups.Count -eq 1 -and (Read-File (Join-Path $mineBackups[0].FullName 'Mine\m.lua')) -eq 'mine' -and (Read-File (Join-Path $mineBackups[0].FullName 'Mine\extra.lua')) -eq 'extra') 'The kept copy must be found whole in removed-addons before the checkout'
+    Assert ($collisionLog -like '*Kept add-on Mine is now shipped by the repository; your copy was moved to *') "The collision must be logged: $collisionLog"
+    $checks += 3
+
+    $stubScript = '[CmdletBinding()]' + "`n" + 'param([string]$Mode, [string]$GameRoot, [string]$Branch, [string]$Resolution, [string]$EnvSource, [string]$EnvSourceKey, [string]$AddOns, [string]$Settings, [string]$AutoUpdate, [string]$Repository)' + "`n" + 'Write-Host ''Needs attention: stub child line''' + "`n" + 'exit 0' + "`n"
+    Write-File (Join-Path $upstream 'Interface\sync_from_github.ps1') $stubScript
+    Commit-Upstream 'stub script'
+    Invoke-TestGit $syncGame @('fetch', '-q', 'origin')
+    $AutoUpdate = 'Off'
+    $Settings = 'Off'
+    $AddOns = 'Keep'
+    $transcript = Join-Path $testRoot 'reinvoke.transcript'
+    Start-Transcript -LiteralPath $transcript | Out-Null
+    try { Install-Sync $syncGame 6>&1 | Out-Null } finally { Stop-Transcript | Out-Null }
+    Assert ((Get-Content -LiteralPath $transcript -Raw) -like '*Needs attention: stub child line*') 'Install from a downloaded copy must show the checked-out copy output to the player'
+    $checks += 1
 } finally {
     $resolved = [IO.Path]::GetFullPath($testRoot)
     $tempPrefix = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'

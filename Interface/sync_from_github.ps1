@@ -326,6 +326,12 @@ function Update-Checkout([string]$Git, [string]$Root, [string]$Target, [string]$
         Invoke-Git $Git $Root @('branch', '-f', "sync-backup-$stamp", 'HEAD') | Out-Null
         Write-SyncLog "Local commits kept on branch sync-backup-$stamp."
     }
+    $shipped = Get-TrackedAddOnNames $Git $Root $targetCommit
+    $collisions = @(Get-UntrackedAddOnNames $Git $Root | Where-Object { $shipped -contains $_ })
+    if ($collisions.Count -gt 0) {
+        $backup = Move-AddOnFolders $Root $collisions
+        foreach ($name in $collisions) { Write-SyncLog "Kept add-on $name is now shipped by the repository; your copy was moved to $backup." }
+    }
     Invoke-Git $Git $Root @('checkout', '--force', '-B', $Branch, $targetCommit) | Out-Null
     return @{ From = $head; To = $targetCommit }
 }
@@ -659,9 +665,9 @@ function Invoke-WowSync {
     }
 
     Import-Module (Join-Path $Root 'Interface\tools\WowResolution.psm1') -Force
-    $live = if ($hasConfig) { Get-ConfigResolution $configPath } else { $null }
-
     $settingsOff = $Settings -eq 'Off'
+    $live = if ($hasConfig -and -not $settingsOff) { Get-ConfigResolution $configPath } else { $null }
+
     if ($settingsOff) { Write-SyncLog 'Settings off: WTF left untouched.' }
     $tree = (Invoke-Git $Git $Root @('rev-parse', '--verify', '--quiet', 'HEAD:Interface/Settings/WTF') -AllowFailure).Output
     if (-not $settingsOff -and $tree -and $tree -ne (Get-StateValue $state 'restoredTree')) {
@@ -811,6 +817,40 @@ function Restore-KeptAddOns([string]$PreviousAddOns, [string]$AddOnsDirectory) {
     return $moved.ToArray()
 }
 
+function Get-UntrackedAddOnNames([string]$Git, [string]$Root) {
+    $listing = Invoke-Native $Git @('-C', $Root, '-c', 'core.quotePath=false', 'ls-files', '--others', '--exclude-standard', '--directory', '--no-empty-directory', '--', 'Interface/AddOns') `
+        -OutputEncoding ([Text.UTF8Encoding]::new($false))
+    if ($listing.Code -ne 0) { throw ('git ls-files failed: ' + (Get-GitReason $listing)) }
+    return @($listing.Output -split '\r?\n' | Where-Object { $_ -match '^Interface/AddOns/[^/]+/$' } |
+        ForEach-Object { $_.Substring('Interface/AddOns/'.Length).TrimEnd('/') })
+}
+
+function Get-TrackedAddOnNames([string]$Git, [string]$Root, [string]$Commit) {
+    $listing = Invoke-Native $Git @('-C', $Root, '-c', 'core.quotePath=false', 'ls-tree', '--name-only', $Commit, 'Interface/AddOns/') `
+        -OutputEncoding ([Text.UTF8Encoding]::new($false))
+    if ($listing.Code -ne 0) { throw ('git ls-tree failed: ' + (Get-GitReason $listing)) }
+    return @($listing.Output -split '\r?\n' | Where-Object { $_ -match '^Interface/AddOns/[^/]+$' } |
+        ForEach-Object { $_.Substring('Interface/AddOns/'.Length) })
+}
+
+<#
+.SYNOPSIS
+Moves the named folders of Interface\AddOns into a new removed-addons-<timestamp> in the backup folder; returns it.
+.DESCRIPTION
+A failed move stops before any further one and says how many already moved and where.
+#>
+function Move-AddOnFolders([string]$Root, [string[]]$Names) {
+    $backup = Join-Path (Get-AddonBackupRoot $Root) ('removed-addons-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    [IO.Directory]::CreateDirectory($backup) | Out-Null
+    $done = New-Object Collections.Generic.List[string]
+    foreach ($name in $Names) {
+        try { Move-PathAtomic (Join-Path $Root "Interface\AddOns\$name") (Join-Path $backup $name) }
+        catch { throw "Moved $($done.Count) of $($Names.Count) add-on folder(s) to $backup ($($done -join ', ')); $($_.Exception.Message)" }
+        $done.Add($name)
+    }
+    return $backup
+}
+
 <#
 .SYNOPSIS
 Moves add-on folders that are untracked and not Git-ignored out of Interface\AddOns into removed-addons-<timestamp> in
@@ -820,21 +860,10 @@ Ignored folders (the generated AuctionPriceFeed_Data) and untracked files inside
 stops before any further one and says how many already moved and where.
 #>
 function Remove-UntrackedAddOns([string]$Git, [string]$Root) {
-    $listing = Invoke-Native $Git @('-C', $Root, '-c', 'core.quotePath=false', 'ls-files', '--others', '--exclude-standard', '--directory', '--no-empty-directory', '--', 'Interface/AddOns') `
-        -OutputEncoding ([Text.UTF8Encoding]::new($false))
-    if ($listing.Code -ne 0) { throw ('git ls-files failed: ' + (Get-GitReason $listing)) }
-    $names = @($listing.Output -split '\r?\n' | Where-Object { $_ -match '^Interface/AddOns/[^/]+/$' } |
-        ForEach-Object { $_.Substring('Interface/AddOns/'.Length).TrimEnd('/') })
+    $names = @(Get-UntrackedAddOnNames $Git $Root)
     if ($names.Count -eq 0) { return $null }
-    $backup = Join-Path (Get-AddonBackupRoot $Root) ('removed-addons-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
-    [IO.Directory]::CreateDirectory($backup) | Out-Null
-    $done = 0
-    foreach ($name in $names) {
-        try { Move-PathAtomic (Join-Path $Root "Interface\AddOns\$name") (Join-Path $backup $name) }
-        catch { throw "Moved $done of $($names.Count) add-on folder(s) to $backup; $($_.Exception.Message)" }
-        $done++
-    }
-    Write-SyncLog "Moved $done add-on folder(s) the repository does not ship to $backup."
+    $backup = Move-AddOnFolders $Root $names
+    Write-SyncLog "Moved $($names.Count) add-on folder(s) the repository does not ship to $backup."
     return $backup
 }
 
@@ -1032,7 +1061,7 @@ function Assert-ConsumerCheckout([string]$Git, [string]$Root) {
     }
 }
 
-function Install-Sync([string]$Root, [scriptblock]$Reinvoke = { param($Arguments) & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') @Arguments; $LASTEXITCODE }) {
+function Install-Sync([string]$Root, [scriptblock]$Reinvoke = { param($Arguments) & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') @Arguments | Out-Host; $LASTEXITCODE }) {
     Assert-Writable $Root
     $git = Find-Tool 'git' 'Git is required: winget install --id Git.Git -e'
     $probe = { Test-InstallationRunning $Root }

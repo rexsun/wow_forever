@@ -178,8 +178,17 @@ try {
     $checks += 3
 
     $source = Get-Content -LiteralPath (Join-Path $interfaceRoot 'install_wizard.ps1') -Raw
-    Assert ($source -notmatch '(?m)^\s*exit\b' -and $source -notmatch '(?m)^param\s*\(') 'The wizard must not call exit or declare script parameters'
+    $wizardAst = [Management.Automation.Language.Parser]::ParseInput($source, [ref]$null, [ref]$null)
+    $exits = @($wizardAst.FindAll({ param($node) $node -is [Management.Automation.Language.ExitStatementAst] }, $true))
+    Assert ($exits.Count -eq 0 -and $null -eq $wizardAst.ParamBlock) 'The wizard must not call exit or declare script parameters'
     Assert ($source.Split("`n").Count -le 400) 'The wizard must stay at or under 400 lines'
+    $checks += 2
+
+    $installFolders = { @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Directory -Filter 'wowf-install-*' -ErrorAction SilentlyContinue).Count }
+    $foldersBefore = & $installFolders
+    $unreachable = Start-InstallWizard (Join-Path $testRoot 'no such source') { @() } { '2560x1440' } { param($Arguments) 0 } 6>$null
+    Assert ($unreachable.Status -eq 'Failed' -and $unreachable.Message -like "Couldn't reach GitHub*") "A missing source must fail with the GitHub message: $($unreachable.Message)"
+    Assert ((& $installFolders) -eq $foldersBefore) 'A failed download must leave no wowf-install folder'
     $checks += 2
 
     $global:elevated = @()
