@@ -2,6 +2,16 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-20 - Settings export ignores runtime markers in EllesmereUI, DBM boss mods and YUI config sets
+
+- Problem: snapshot commits kept changing fields that aren't settings. A replay of the last 60 snapshot commits found three more besides Details.
+- YUI: config-set autosave stamps `updatedAt` on every capture (`Settings/ConfigSets.lua`). It changed in 19 of the 60 commits, 5 times with no data change. YUI only displays it.
+- EllesmereUI: `cogSeen` grows each time an option cog is opened, and `inlineCogTipSeen` records a dismissed tip. Both are hint state that EllesmereUI's own exports leave out.
+- DBM boss-mod files (`DBM-Party-Forever`, `DBM-Party-Vanilla`, `DBM-Raids-Forever`): `talent<N>` holds the character's current spec name and flipped with each spec switch. DBM itself never treats it as an option.
+- Fix in `tools/wtf_settings.py`: these are excluded, and Restore keeps their live values. Bag positions, frame offsets, colors and the other recurring changes in the replay are real settings and stay included; the YUI bag position, for example, is saved only when the window is dragged.
+- Test, written first and failing before the fix: `test_runtime_markers_in_ellesmere_dbm_mods_and_yui_config_sets_excluded_and_kept_live`.
+- Verification: 65 settings tests and 40 watcher checks pass. Replayed against the 60 commits, none of the three fields changes any more. A live export removed only these fields (54 lines in 5 files). Nothing was run in game.
+
 ## 2026-12-20 - Settings export ignores Details' login counters, shown segment and position noise
 
 - Problem: every export rewrote `Details.json`, even with no settings changed. The last 13 snapshot commits all changed it.

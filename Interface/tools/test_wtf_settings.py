@@ -638,6 +638,27 @@ class SettingsTests(unittest.TestCase):
         for wanted in ('specProfiles', 'Font', '_migrations'):
             self.assertIn(wanted, readable)
 
+    def test_runtime_markers_in_ellesmere_dbm_mods_and_yui_config_sets_excluded_and_kept_live(self):
+        (self.saved / 'EllesmereUI.lua').write_text('EllesmereUIDB={cogSeen="abcde",inlineCogTipSeen=true,activeProfile="Default"}')
+        dbm = self.saved / 'DBM-Party-Vanilla.lua'
+        (self.game / 'Interface/AddOns/DBM-Party-Vanilla').mkdir()
+        (self.game / 'Interface/AddOns/DBM-Party-Vanilla/DBM-Party-Vanilla.toc').write_text('## Interface: 16001')
+        dbm.write_text('DBMPartyVanilla_AllSavedVars={Hero={talent1="Elemental",Fairbanks={{Enabled=true,talentWarn=true}}}}')
+        self.source.write_text('YUI_DB={profiles={Default={SettingsConfigSetsV2={providers={yhud={items={u1={createdAt=100,updatedAt=200,data={size=36}}}}}}}}}')
+        self.export()
+        readable = MODULE.readable_snapshot(self.output, self.state)
+        for unwanted in ('cogSeen', 'inlineCogTipSeen', 'talent1', 'Elemental', 'updatedAt'):
+            self.assertNotIn(unwanted, readable)
+        for wanted in ('activeProfile', 'Fairbanks', 'talentWarn', 'createdAt', 'size'):
+            self.assertIn(wanted, readable)
+
+        dbm.write_text(dbm.read_text().replace('Elemental', 'Restoration'))
+        self.source.write_text(self.source.read_text().replace('updatedAt=200', 'updatedAt=300'))
+        MODULE.restore_settings(self.game, self.state)
+        self.assertEqual(MODULE.parse_lua(dbm.read_text())['DBMPartyVanilla_AllSavedVars']['Hero']['talent1'], 'Restoration')
+        item = MODULE.parse_lua(self.source.read_text())['YUI_DB']['profiles']['Default']['SettingsConfigSetsV2']['providers']['yhud']['items']['u1']
+        self.assertEqual(item['updatedAt'], 300)
+
     def test_restore_skips_legacy_character_files_and_missing_character_folders(self):
         self.export()
         aliases = MODULE.load_aliases(self.game)

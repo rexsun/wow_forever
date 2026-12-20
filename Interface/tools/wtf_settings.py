@@ -61,6 +61,12 @@ DETAILS_WINDOW_SEGMENT = frozenset({
     'segmento', 'segmento_user', 'sessionId', 'sessionId_user', 'sessionType', 'sessionType_user',
     'SegmentType', 'tempId', 'overallByUser',
 })
+# EllesmereUI's record of which option cogs and tips were opened; its own exports leave it out.
+ELLESMERE_RUNTIME = frozenset({
+    'lastSpecByChar', 'lastLoginVersion', 'patchDotPending', 'restoreOnUninstall', 'cogSeen', 'inlineCogTipSeen',
+})
+# DBM boss-mod files store each character's current spec as talent<N>; DBM itself treats it as no option.
+DBM_MOD_TALENT = re.compile(r'talent\d+')
 # WoW re-saves frame positions with float noise (Details windows drift ~1e-4 per logout).
 # Changes this small keep the previous snapshot's value so they don't churn the snapshot.
 FLOAT_NOISE = 1e-3
@@ -492,6 +498,9 @@ def settings_path_allowed(filename, path):
             return False
         if len(path) == 5 and path[1] == 'profiles':
             return path[3:] not in {('YHUD', 'nativePreviewCache'), ('YActionBar', 'runtime')}
+        # The config-set autosave stamps the time on every capture; YUI only displays it.
+        if len(path) == 9 and path[3] == 'SettingsConfigSetsV2':
+            return path[8] != 'updatedAt'
     elif filename == 'GearInsight_Forever.lua':
         if len(path) == 2:
             return path[1] in GEARINSIGHT_SETTINGS
@@ -505,9 +514,11 @@ def settings_path_allowed(filename, path):
             return path[0] == 'MAUTTAB'
         return len(path) == 2 and path[1] not in MAPUTILS_EXCLUDED
     elif filename == 'EllesmereUI.lua' and len(path) == 2:
-        return path[1] not in {'lastSpecByChar', 'lastLoginVersion', 'patchDotPending', 'restoreOnUninstall'}
+        return path[1] not in ELLESMERE_RUNTIME
     elif filename == 'DBM-Core.lua' and len(path) == 3 and path[0] == 'DBM_AllSavedOptions':
         return path[2] not in DBM_PROFILE_RUNTIME
+    elif filename.startswith('DBM-') and len(path) == 3 and path[0].endswith('_AllSavedVars'):
+        return not (isinstance(path[2], str) and DBM_MOD_TALENT.fullmatch(path[2]))
     elif filename == 'Details.lua' and len(path) == 6 and path[:2] == ('_detalhes_global', '__profiles') and path[3] == 'instances':
         return path[5] not in DETAILS_WINDOW_SEGMENT
     return True

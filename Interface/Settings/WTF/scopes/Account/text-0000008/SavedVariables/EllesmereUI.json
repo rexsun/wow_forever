@@ -9620,12 +9620,6 @@
           },
           {
             "key": {
-              "$text": "text-0003053"
-            },
-            "value": true
-          },
-          {
-            "key": {
               "$text": "text-0003087"
             },
             "value": {
@@ -9637,14 +9631,6 @@
                   "value": true
                 }
               ]
-            }
-          },
-          {
-            "key": {
-              "$text": "text-0003089"
-            },
-            "value": {
-              "$text": "text-0005770"
             }
           },
           {

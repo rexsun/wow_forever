@@ -14,14 +14,6 @@
               "$table": [
                 {
                   "key": {
-                    "$text": "text-0005085"
-                  },
-                  "value": {
-                    "$text": "text-0002037"
-                  }
-                },
-                {
-                  "key": {
                     "$text": "text-0005399"
                   },
                   "value": {
