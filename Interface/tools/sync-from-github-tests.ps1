@@ -572,7 +572,9 @@ try {
     $lock = Start-DirectoryLock (Join-Path $syncGame 'Interface\AddOns\Z2')
     $partial = ''
     try { Remove-UntrackedAddOns $git $syncGame | Out-Null } catch { $partial = $_.Exception.Message } finally { Stop-DirectoryLock $lock }
-    Assert ($partial -like 'Moved 1 of 2 add-on folder(s) to *(Z1);*') "A partial Replace must name the folders already moved: $partial"
+    Assert ($partial -like '*Z2*' -and $partial -like '*nothing was moved*') "A failed Replace must name the locked folder and say nothing was moved: $partial"
+    Assert ((Test-Path -LiteralPath (Join-Path $syncGame 'Interface\AddOns\Z1\z.lua')) -and (Test-Path -LiteralPath (Join-Path $syncGame 'Interface\AddOns\Z2\z.lua'))) 'A failed Replace must leave every add-on in AddOns'
+    Assert (@(Get-ChildItem -LiteralPath (Get-AddonBackupRoot $syncGame) -Directory -Filter 'removed-addons-*' -ErrorAction SilentlyContinue | Where-Object { @(Get-ChildItem -LiteralPath $_.FullName -Force).Count -eq 0 }).Count -eq 0) 'A failed Replace must not leave an empty removed-addons folder'
     Remove-UntrackedAddOns $git $syncGame | Out-Null
     $checks += 1
 
@@ -678,6 +680,23 @@ try {
     Assert ($mineBackups.Count -eq 1 -and (Read-File (Join-Path $mineBackups[0].FullName 'Mine\m.lua')) -eq 'mine' -and (Read-File (Join-Path $mineBackups[0].FullName 'Mine\extra.lua')) -eq 'extra') 'The kept copy must be found whole in removed-addons before the checkout'
     Assert ($collisionLog -like '*Kept add-on Mine is now shipped by the repository; your copy was moved to *') "The collision must be logged: $collisionLog"
     $checks += 3
+
+    Write-File (Join-Path $syncGame 'Interface\AddOns\Z1\z.lua') 'z1 mine'
+    Write-File (Join-Path $syncGame 'Interface\AddOns\Z2\z.lua') 'z2 mine'
+    Write-File (Join-Path $upstream 'Interface\AddOns\Z1\z.lua') 'z1 repository'
+    Write-File (Join-Path $upstream 'Interface\AddOns\Z2\z.lua') 'z2 repository'
+    Commit-Upstream 'ships Z1 and Z2'
+    Invoke-TestGit $syncGame @('fetch', '-q', 'origin')
+    $headBefore = (Invoke-Native $git @('-C', $syncGame, 'rev-parse', 'HEAD')).Output.Trim()
+    $lock = Start-DirectoryLock (Join-Path $syncGame 'Interface\AddOns\Z2')
+    $collisionFailure = ''
+    try { Update-Checkout $git $syncGame 'refs/remotes/origin/main' (Get-StateDirectory $syncGame) 6>&1 | Out-Null } catch { $collisionFailure = $_.Exception.Message } finally { Stop-DirectoryLock $lock }
+    Assert ($collisionFailure -like '*Z2*') "A locked colliding add-on must fail the checkout: $collisionFailure"
+    Assert ((Read-File (Join-Path $syncGame 'Interface\AddOns\Z1\z.lua')) -eq 'z1 mine' -and (Read-File (Join-Path $syncGame 'Interface\AddOns\Z2\z.lua')) -eq 'z2 mine') 'A failed collision move must leave every kept add-on in place'
+    Assert ((Invoke-Native $git @('-C', $syncGame, 'rev-parse', 'HEAD')).Output.Trim() -eq $headBefore) 'A failed collision move must stop before the checkout'
+    Update-Checkout $git $syncGame 'refs/remotes/origin/main' (Get-StateDirectory $syncGame) 6>&1 | Out-Null
+    Assert ((Read-File (Join-Path $syncGame 'Interface\AddOns\Z1\z.lua')) -eq 'z1 repository') 'Once the lock is gone the same collision must resolve'
+    $checks += 4
 
     $stubScript = '[CmdletBinding()]' + "`n" + 'param([string]$Mode, [string]$GameRoot, [string]$Branch, [string]$Resolution, [string]$EnvSource, [string]$EnvSourceKey, [string]$AddOns, [string]$Settings, [string]$AutoUpdate, [string]$Repository)' + "`n" + 'Write-Host ''Needs attention: stub child line''' + "`n" + 'exit 0' + "`n"
     Write-File (Join-Path $upstream 'Interface\sync_from_github.ps1') $stubScript

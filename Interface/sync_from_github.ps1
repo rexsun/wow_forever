@@ -837,7 +837,8 @@ function Get-TrackedAddOnNames([string]$Git, [string]$Root, [string]$Commit) {
 .SYNOPSIS
 Moves the named folders of Interface\AddOns into a new removed-addons-<timestamp> in the backup folder; returns it.
 .DESCRIPTION
-A failed move stops before any further one and says how many already moved and where.
+All or nothing: when a move fails, the folders already moved go back to Interface\AddOns (last first), the empty
+backup folder is removed, and the error names the folder that failed and says nothing was moved.
 #>
 function Move-AddOnFolders([string]$Root, [string[]]$Names) {
     $backup = Join-Path (Get-AddonBackupRoot $Root) ('removed-addons-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
@@ -845,7 +846,14 @@ function Move-AddOnFolders([string]$Root, [string[]]$Names) {
     $done = New-Object Collections.Generic.List[string]
     foreach ($name in $Names) {
         try { Move-PathAtomic (Join-Path $Root "Interface\AddOns\$name") (Join-Path $backup $name) }
-        catch { throw "Moved $($done.Count) of $($Names.Count) add-on folder(s) to $backup ($($done -join ', ')); $($_.Exception.Message)" }
+        catch {
+            $reason = $_.Exception.Message
+            for ($i = $done.Count - 1; $i -ge 0; $i--) {
+                Move-PathAtomic (Join-Path $backup $done[$i]) (Join-Path $Root "Interface\AddOns\$($done[$i])")
+            }
+            if (@(Get-ChildItem -LiteralPath $backup -Force).Count -eq 0) { Remove-Item -LiteralPath $backup -Force }
+            throw "Could not move add-on folder $name out of Interface\AddOns; nothing was moved. $reason"
+        }
         $done.Add($name)
     }
     return $backup
@@ -856,8 +864,8 @@ function Move-AddOnFolders([string]$Root, [string[]]$Names) {
 Moves add-on folders that are untracked and not Git-ignored out of Interface\AddOns into removed-addons-<timestamp> in
 the backup folder; returns that folder, or $null when there were none.
 .DESCRIPTION
-Ignored folders (the generated AuctionPriceFeed_Data) and untracked files inside tracked add-ons stay. A failed move
-stops before any further one and says how many already moved and where.
+Ignored folders (the generated AuctionPriceFeed_Data) and untracked files inside tracked add-ons stay. All or
+nothing: see Move-AddOnFolders.
 #>
 function Remove-UntrackedAddOns([string]$Git, [string]$Root) {
     $names = @(Get-UntrackedAddOnNames $Git $Root)

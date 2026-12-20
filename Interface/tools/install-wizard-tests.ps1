@@ -246,6 +246,27 @@ try {
     Assert (@($tempAfter | Where-Object { $tempBefore -notcontains $_ }).Count -eq 0) 'The wizard must delete its temporary folder'
     $checks += 2
 
+    $outputSource = Join-Path $testRoot 'output source'
+    foreach ($relative in @('tools\WowResolution.psm1')) { Write-File (Join-Path $outputSource "Interface\$relative") (Get-Content -LiteralPath (Join-Path $interfaceRoot $relative) -Raw) }
+    Write-File (Join-Path $outputSource 'Interface\sync_from_github.ps1') ("[CmdletBinding()]`r`nparam([string]`$Mode, [string]`$GameRoot, [string]`$AddOns, [string]`$Settings, [string]`$AutoUpdate, [string]`$Resolution)`r`nif (`$Mode) { Write-Output 'WIZARD-INSTALL-MARKER'; exit 0 }`r`n")
+    $global:answers.Clear()
+    foreach ($answer in @('1', '1', 'n', '1', 'y')) { $global:answers.Enqueue($answer) }
+    $outputTranscript = Join-Path $testRoot 'wizard.transcript'
+    Start-Transcript -LiteralPath $outputTranscript | Out-Null
+    try { Start-InstallWizard $outputSource { @($good) } { '2560x1440' } 6>&1 | Out-Null } finally { Stop-Transcript | Out-Null }
+    Assert ((Get-Content -LiteralPath $outputTranscript -Raw) -like '*WIZARD-INSTALL-MARKER*') 'The default install runner must show the Install output to the player'
+    $checks += 1
+
+    Assert ($script:WizardSourceBase -ceq 'https://raw.githubusercontent.com/rexsun/wow_forever/main') 'The wizard must download from the official repository only'
+    $wizardPath = Join-Path $interfaceRoot 'install_wizard.ps1'
+    $parseErrors = $null
+    $wizardAst = [Management.Automation.Language.Parser]::ParseFile($wizardPath, [ref]$null, [ref]$parseErrors)
+    $grant = $wizardAst.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Grant-GameRootAccess' }, $true)
+    $elevatedDefault = $grant.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'RunElevated' } | ForEach-Object { $_.DefaultValue.Extent.Text }
+    Assert ($elevatedDefault -like '*icacls.exe -Verb RunAs*' -and $elevatedDefault -like '*(OI)(CI)M*') 'The elevated default must run icacls with Modify on the game folder'
+    Assert ([regex]::Matches((Get-Content -LiteralPath $wizardPath -Raw), '-Verb RunAs').Count -eq 1) 'The wizard must ask for elevation in exactly one place'
+    $checks += 3
+
     $git = (Get-Command git -CommandType Application | Select-Object -First 1).Source
     function Invoke-TestGit([string]$Root, [string[]]$Arguments) {
         $result = Invoke-Native $git (@('-C', $Root, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid') + $Arguments)
