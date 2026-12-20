@@ -40,6 +40,12 @@ resolution; leaving it out keeps the stored choice, which is On until one is giv
 Auto-update: -AutoUpdate Off at Install registers no sign-in task (and removes one that exists); the install still
 runs one sync. Left out, the task is registered as before.
 
+Add-ons: -AddOns Keep at the first install moves add-on folders that the repository does not ship back into
+Interface\AddOns (a same-named folder stays in the backup, the repository's wins). -AddOns Replace on an existing
+checkout moves add-on folders that are neither tracked nor Git-ignored to removed-addons-<timestamp> in the backup
+folder. At the first install Replace, and on an existing checkout Keep, is the default behaviour. Only the
+newest backups of each kind are kept.
+
 Uninstall removes the task only. Status prints configuration, state and the recent log.
 .EXAMPLE
 .\Interface\sync_from_github.ps1 -Mode Install
@@ -62,7 +68,9 @@ param(
     [ValidateSet('On', 'Off')]
     [string]$Settings,
     [ValidateSet('On', 'Off')]
-    [string]$AutoUpdate
+    [string]$AutoUpdate,
+    [ValidateSet('Keep', 'Replace')]
+    [string]$AddOns
 )
 
 Set-StrictMode -Version Latest
@@ -165,8 +173,9 @@ function Write-SyncLog([string]$Message) {
     Add-Content -LiteralPath $script:LogPath -Value $line -Encoding UTF8
 }
 
-function Invoke-Native([string]$Executable, [string[]]$Arguments, [hashtable]$Environment = @{}, [int]$TimeoutSeconds = 0) {
+function Invoke-Native([string]$Executable, [string[]]$Arguments, [hashtable]$Environment = @{}, [int]$TimeoutSeconds = 0, [Text.Encoding]$OutputEncoding) {
     $start = New-Object Diagnostics.ProcessStartInfo
+    if ($OutputEncoding) { $start.StandardOutputEncoding = $OutputEncoding }
     foreach ($name in $Environment.Keys) { $start.EnvironmentVariables[$name] = [string]$Environment[$name] }
     $start.FileName = $Executable
     $start.Arguments = ($Arguments | ForEach-Object {
@@ -748,6 +757,7 @@ function Remove-OldBackups([string]$Parent, [string]$Filter, [int]$Keep = $KeptB
 function Remove-OldSyncBackups([string]$Git, [string]$Root, [string]$StateDirectory) {
     $removed = @()
     $removed += Remove-OldBackups (Get-AddonBackupRoot $Root) 'bootstrap-*'
+    $removed += Remove-OldBackups (Get-AddonBackupRoot $Root) 'removed-addons-*'
     $removed += Remove-OldBackups $StateDirectory 'local-changes-*.patch'
     $removed += Remove-OldBackups $StateDirectory 'env-*.bak'
     $branches = @((Invoke-Git $Git $Root @('for-each-ref', '--sort=-refname', '--format=%(refname:short)', 'refs/heads/sync-backup-*') -AllowFailure).Output -split '\r?\n' | Where-Object { $_ })
@@ -779,6 +789,57 @@ function Move-PathAtomic([string]$Source, [string]$Destination) {
 
 <#
 .SYNOPSIS
+Moves each add-on folder of $PreviousAddOns that the checkout does not ship into $AddOnsDirectory; returns the names.
+.DESCRIPTION
+All or nothing: when a move fails, the folders already moved go back to $PreviousAddOns before the error is rethrown.
+#>
+function Restore-KeptAddOns([string]$PreviousAddOns, [string]$AddOnsDirectory) {
+    [IO.Directory]::CreateDirectory($AddOnsDirectory) | Out-Null
+    $moved = New-Object Collections.Generic.List[string]
+    try {
+        foreach ($folder in @(Get-ChildItem -LiteralPath $PreviousAddOns -Directory -Force)) {
+            $destination = Join-Path $AddOnsDirectory $folder.Name
+            if (Test-Path -LiteralPath $destination) { continue }
+            Move-PathAtomic $folder.FullName $destination
+            $moved.Add($folder.Name)
+        }
+    } catch {
+        $failure = $_
+        foreach ($name in $moved) { Move-PathAtomic (Join-Path $AddOnsDirectory $name) (Join-Path $PreviousAddOns $name) }
+        throw $failure
+    }
+    return $moved.ToArray()
+}
+
+<#
+.SYNOPSIS
+Moves add-on folders that are untracked and not Git-ignored out of Interface\AddOns into removed-addons-<timestamp> in
+the backup folder; returns that folder, or $null when there were none.
+.DESCRIPTION
+Ignored folders (the generated AuctionPriceFeed_Data) and untracked files inside tracked add-ons stay. A failed move
+stops before any further one and says how many already moved and where.
+#>
+function Remove-UntrackedAddOns([string]$Git, [string]$Root) {
+    $listing = Invoke-Native $Git @('-C', $Root, '-c', 'core.quotePath=false', 'ls-files', '--others', '--exclude-standard', '--directory', '--', 'Interface/AddOns') `
+        -OutputEncoding ([Text.UTF8Encoding]::new($false))
+    if ($listing.Code -ne 0) { throw ('git ls-files failed: ' + (Get-GitReason $listing)) }
+    $names = @($listing.Output -split '\r?\n' | Where-Object { $_ -match '^Interface/AddOns/[^/]+/$' } |
+        ForEach-Object { $_.Substring('Interface/AddOns/'.Length).TrimEnd('/') })
+    if ($names.Count -eq 0) { return $null }
+    $backup = Join-Path (Get-AddonBackupRoot $Root) ('removed-addons-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    [IO.Directory]::CreateDirectory($backup) | Out-Null
+    $done = 0
+    foreach ($name in $names) {
+        try { Move-PathAtomic (Join-Path $Root "Interface\AddOns\$name") (Join-Path $backup $name) }
+        catch { throw "Moved $done of $($names.Count) add-on folder(s) to $backup; $($_.Exception.Message)" }
+        $done++
+    }
+    Write-SyncLog "Moved $done add-on folder(s) the repository does not ship to $backup."
+    return $backup
+}
+
+<#
+.SYNOPSIS
 Turns an existing game root into a checkout of the repository. The old Interface contents and any tracked font
 the checkout would overwrite are moved or copied to bootstrap-<timestamp> in the backup folder; a failure puts them back.
 .DESCRIPTION
@@ -786,7 +847,7 @@ The Interface folder itself stays in place: Windows refuses to move a folder tha
 directory, which it is whenever Install is started from inside Interface.
 #>
 function Initialize-Checkout([string]$Git, [string]$Root, [string]$Repo, [scriptblock]$ProcessProbe,
-    [string]$GitDirectory = (Get-GitDirectory $Root)) {
+    [string]$GitDirectory = (Get-GitDirectory $Root), [string]$AddOns) {
     if (& $ProcessProbe) { throw 'Close WoW before installing. Nothing was changed.' }
     # Only a failed earlier Install leaves data here, and reinitialising it would keep its stale remote.
     if (Test-Path -LiteralPath $GitDirectory) { Remove-Item -LiteralPath $GitDirectory -Recurse -Force -Confirm:$false }
@@ -830,6 +891,10 @@ function Initialize-Checkout([string]$Git, [string]$Root, [string]$Repo, [script
                 Copy-Item -LiteralPath $kept -Destination $target
                 Write-SyncLog "Carried the private Interface\$privateFile over from the previous Interface folder."
             }
+        }
+        if ($AddOns -eq 'Keep' -and (Test-Path -LiteralPath (Join-Path $previous 'AddOns') -PathType Container)) {
+            $keptNames = @(Restore-KeptAddOns (Join-Path $previous 'AddOns') (Join-Path $interface 'AddOns'))
+            Write-SyncLog ('Kept {0} add-on folder(s) the repository does not ship.' -f $keptNames.Count)
         }
         Write-SyncLog "Checkout created. Previous Interface and fonts: $backup"
     } catch {
@@ -976,26 +1041,49 @@ function Install-Sync([string]$Root) {
     if ($pointer -and -not (Test-Path -LiteralPath $pointer -PathType Container)) {
         throw "The game folder's .git file points to $pointer, which does not exist. Restore that folder, or delete the .git file so Install creates a new checkout."
     }
-    if (-not (Test-Path -LiteralPath (Join-Path $Root '.git'))) { Initialize-Checkout $git $Root $Repository $probe }
-    else {
-        Grant-SafeDirectory $git $Root
-        Assert-ConsumerCheckout $git $Root
-        $destination = Get-GitDirectory $Root
-        if (Move-GitDataOutOfInstall $git $Root $destination) { Write-Host "Moved the Git data out of the game folder to $destination." }
-    }
+    $mutex = $null
+    $owned = $false
+    try {
+        if (-not (Test-Path -LiteralPath (Join-Path $Root '.git'))) { Initialize-Checkout $git $Root $Repository $probe (Get-GitDirectory $Root) $AddOns }
+        else {
+            $mutex = New-Object Threading.Mutex($false, ('Local\WoWSync-' + (Get-InstallationId $Root)))
+            try { $owned = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $owned = $true }
+            if (-not $owned) { throw 'A sign-in sync is running for this game folder; wait for it to finish, then run the wizard again. Nothing was changed.' }
+            Grant-SafeDirectory $git $Root
+            Assert-ConsumerCheckout $git $Root
+            if (& $probe) { throw 'Close WoW before installing. Nothing was changed.' }
+            $destination = Get-GitDirectory $Root
+            if (Move-GitDataOutOfInstall $git $Root $destination) { Write-Host "Moved the Git data out of the game folder to $destination." }
+            Update-Checkout $git $Root "refs/remotes/origin/$Branch" (Get-StateDirectory $Root) | Out-Null
+            if ($AddOns -eq 'Replace') {
+                $removedAddOns = Remove-UntrackedAddOns $git $Root
+                if ($removedAddOns) { Write-Host "Moved the add-ons the repository does not ship to $removedAddOns." }
+            }
+        }
 
-    $inRepo = Join-Path $Root 'Interface\sync_from_github.ps1'
-    if ([IO.Path]::GetFullPath($PSCommandPath) -ine $inRepo) {
-        # A standalone download only bootstraps; the checked-out copy finishes the install.
-        $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $inRepo, '-Mode', 'Install', '-GameRoot', $Root, '-Branch', $Branch)
-        if ($Resolution) { $arguments += @('-Resolution', $Resolution) }
-        if ($EnvSource) { $arguments += @('-EnvSource', $EnvSource) }
-        if ($EnvSourceKey) { $arguments += @('-EnvSourceKey', $EnvSourceKey) }
-        & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') @arguments
-        if ($LASTEXITCODE -ne 0) { throw 'The checked-out sync script failed to finish the install.' }
-        return
+        $inRepo = Join-Path $Root 'Interface\sync_from_github.ps1'
+        if ([IO.Path]::GetFullPath($PSCommandPath) -ine $inRepo) {
+            if ($owned) { $mutex.ReleaseMutex(); $owned = $false }
+            # A standalone download only bootstraps; the checked-out copy finishes the install.
+            $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $inRepo, '-Mode', 'Install', '-GameRoot', $Root, '-Branch', $Branch)
+            if ($Resolution) { $arguments += @('-Resolution', $Resolution) }
+            if ($EnvSource) { $arguments += @('-EnvSource', $EnvSource) }
+            if ($EnvSourceKey) { $arguments += @('-EnvSourceKey', $EnvSourceKey) }
+            if ($AddOns) { $arguments += @('-AddOns', $AddOns) }
+            if ($Settings) { $arguments += @('-Settings', $Settings) }
+            if ($AutoUpdate) { $arguments += @('-AutoUpdate', $AutoUpdate) }
+            & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') @arguments
+            if ($LASTEXITCODE -ne 0) { throw 'The checked-out sync script failed to finish the install.' }
+            return
+        }
+        Complete-Install $Root $git
+    } finally {
+        if ($owned) { $mutex.ReleaseMutex() }
+        if ($mutex) { $mutex.Dispose() }
     }
+}
 
+function Complete-Install([string]$Root, [string]$git) {
     $stateDirectory = Get-StateDirectory $Root
     [IO.Directory]::CreateDirectory($stateDirectory) | Out-Null
     $script:LogPath = Join-Path $stateDirectory 'sync.log'

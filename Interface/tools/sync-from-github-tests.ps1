@@ -522,6 +522,65 @@ try {
     Assert ((Set-SyncTask $syncGame 'On' $register $unregister) -eq 'registered' -and ($global:taskCalls -join ',') -eq 'register') 'AutoUpdate On must register the task'
     Assert ((Set-SyncTask $syncGame '' $register $unregister) -eq 'registered') 'Omitted AutoUpdate must register as today'
     $checks += 3
+
+    $keepGame = Join-Path $testRoot 'WoW\keep game'
+    Write-File (Join-Path $keepGame 'Wow.exe') ''
+    Write-File (Join-Path $keepGame 'Interface\AddOns\Mine\m.lua') 'mine'
+    Write-File (Join-Path $keepGame 'Interface\AddOns\A\old.lua') 'theirs'
+    Initialize-Checkout $git $keepGame $upstream { $false } (Join-Path $gitData 'keep') 'Keep'
+    $keepBackup = @(Get-ChildItem -LiteralPath (Join-Path $testRoot 'WoW Addon Backups\keep game') -Directory -Filter 'bootstrap-*')[0].FullName
+    Assert ((Read-File (Join-Path $keepGame 'Interface\AddOns\Mine\m.lua')) -eq 'mine') 'Keep must move a non-repository add-on back'
+    Assert (-not (Test-Path -LiteralPath (Join-Path $keepBackup 'Interface\AddOns\Mine'))) 'A kept add-on must leave the backup'
+    Assert ((Test-Path -LiteralPath (Join-Path $keepGame 'Interface\AddOns\A\a.lua')) -and -not (Test-Path -LiteralPath (Join-Path $keepGame 'Interface\AddOns\A\old.lua'))) 'The repository add-on must win a name clash'
+    Assert ((Read-File (Join-Path $keepBackup 'Interface\AddOns\A\old.lua')) -eq 'theirs') 'The clashing copy must stay in the backup'
+
+    $previous = Join-Path $testRoot 'kept previous'
+    $target = Join-Path $testRoot 'kept target'
+    Write-File (Join-Path $previous 'One\1.lua') '1'
+    Write-File (Join-Path $previous 'Two\2.lua') '2'
+    [IO.Directory]::CreateDirectory($target) | Out-Null
+    $lock = Start-DirectoryLock (Join-Path $previous 'Two')
+    $failed = $false
+    try { Restore-KeptAddOns $previous $target | Out-Null } catch { $failed = $true } finally { Stop-DirectoryLock $lock }
+    Assert ($failed -and (Test-Path -LiteralPath (Join-Path $previous 'One\1.lua')) -and -not (Test-Path -LiteralPath (Join-Path $target 'One'))) 'A failed move-back must return already-moved add-ons to the backup'
+
+    Write-File (Join-Path $syncGame 'Interface\AddOns\Theirs\t.lua') 'theirs'
+    Write-File (Join-Path $syncGame 'Interface\AddOns\AuctionPriceFeed_Data\Data.lua') 'feed'
+    Write-File (Join-Path $syncGame 'Interface\AddOns\A\media\m.tga') 'media'
+    Write-File (Join-Path $syncGame 'Interface\AddOns\readme.txt') 'readme'
+    $cjk = [string][char]0x6E2C + [char]0x8A66
+    Write-File (Join-Path $syncGame "Interface\AddOns\$cjk\t.lua") 'cjk'
+    $removed = Remove-UntrackedAddOns $git $syncGame
+    Assert ((Split-Path $removed -Leaf) -like 'removed-addons-*' -and (Read-File (Join-Path $removed 'Theirs\t.lua')) -eq 'theirs') 'Replace must back up an untracked add-on'
+    Assert (-not (Test-Path -LiteralPath (Join-Path $syncGame 'Interface\AddOns\Theirs'))) 'Replace must remove the untracked add-on'
+    Assert ((Test-Path -LiteralPath (Join-Path $syncGame 'Interface\AddOns\AuctionPriceFeed_Data\Data.lua')) -and (Test-Path -LiteralPath (Join-Path $syncGame 'Interface\AddOns\A\a.lua'))) 'Replace must keep ignored and tracked add-ons'
+    Assert ((Read-File (Join-Path $removed "$cjk\t.lua")) -eq 'cjk') 'Replace must move a non-ASCII add-on folder'
+    Assert ((Test-Path -LiteralPath (Join-Path $syncGame 'Interface\AddOns\A\media\m.tga')) -and -not (Test-Path -LiteralPath (Join-Path $removed 'A'))) 'Replace must leave untracked files inside a tracked add-on'
+    Assert ((Test-Path -LiteralPath (Join-Path $syncGame 'Interface\AddOns\readme.txt')) -and -not (Test-Path -LiteralPath (Join-Path $removed 'readme.txt'))) 'Replace must leave untracked files directly under AddOns'
+    Assert ($null -eq (Remove-UntrackedAddOns $git $syncGame)) 'A second Replace has nothing to move'
+
+    $backupRoot = Get-AddonBackupRoot $syncGame
+    foreach ($stamp in '20260101-000000', '20260102-000000', '20260103-000000') { [IO.Directory]::CreateDirectory((Join-Path $backupRoot "removed-addons-$stamp")) | Out-Null }
+    Remove-OldSyncBackups $git $syncGame $state
+    Assert (@(Get-ChildItem -LiteralPath $backupRoot -Directory -Filter 'removed-addons-*').Count -eq 2) 'Removed-add-on backups must be pruned to two'
+
+    $mutexName = 'Local\WoWSync-' + (Get-InstallationId $syncGame)
+    $held = Join-Path $testRoot 'mutex.held'
+    $release = Join-Path $testRoot 'mutex.release'
+    $holder = Start-Job -ArgumentList $mutexName, $held, $release -ScriptBlock {
+        param($Name, $Held, $Release)
+        $m = New-Object Threading.Mutex($false, $Name)
+        [void]$m.WaitOne()
+        New-Item -ItemType File -Path $Held | Out-Null
+        while (-not (Test-Path -LiteralPath $Release)) { Start-Sleep -Milliseconds 100 }
+        $m.ReleaseMutex()
+    }
+    while (-not (Test-Path -LiteralPath $held)) { Start-Sleep -Milliseconds 100 }
+    $AutoUpdate = 'Off'
+    $message = ''
+    try { Install-Sync $syncGame } catch { $message = $_.Exception.Message } finally { New-Item -ItemType File -Path $release | Out-Null; Wait-Job $holder | Out-Null; Remove-Job $holder }
+    Assert ($message -like '*A sign-in sync is running for this game folder; wait for it to finish, then run the wizard again. Nothing was changed.*') 'Install must refuse while a sign-in sync holds the mutex'
+    $checks += 13
 } finally {
     $resolved = [IO.Path]::GetFullPath($testRoot)
     $tempPrefix = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
