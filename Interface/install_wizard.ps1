@@ -105,4 +105,71 @@ function Select-GameRoot([string[]]$Candidates) {
     }
 }
 
+function Read-EnvText() {
+    while ($true) {
+        $typed = ([string](& $script:ReadAnswer 'Path to a copy of Interface\.env (blank to skip settings)')).Trim().Trim('"')
+        if (-not $typed) { return $null }
+        try {
+            if (-not (Test-Path -LiteralPath $typed -PathType Leaf)) { Write-Host 'That file does not exist.'; continue }
+            $text = [IO.File]::ReadAllText($typed)
+            $decision = Test-PrivateMapUpdate '' $text
+            if ($decision.Action -eq 'Replace') { return $text }
+            Write-Host "That file is not usable: $($decision.Reason)"
+        } catch { Write-Host "That file could not be read: $($_.Exception.Message)" }
+    }
+}
+
+function Read-ResolutionChoice([string]$Detected) {
+    $sizes = @(Get-SupportedResolutions)
+    $default = [array]::IndexOf($sizes, $Detected) + 1
+    if ($default -lt 1) { $default = $sizes.Count + 1 }
+    $choice = Read-Choice "Screen resolution (detected $Detected)" ($sizes + @('Other')) $default
+    if ($choice -le $sizes.Count) { return $sizes[$choice - 1] }
+    Write-Host 'your screen resolution is not yet supported, may have issues'
+    return 'Auto'
+}
+
+function Get-WizardAnswers([string]$GameRoot, [string]$DetectedResolution) {
+    $notes = New-Object Collections.Generic.List[string]
+    $addOns = if ((Read-Choice 'Delete the add-ons already installed? They are moved to a backup folder.' @('Yes', 'No') 1) -eq 1) { 'Replace' } else { 'Keep' }
+    $settings = 'Off'
+    $envText = $null
+    if (Read-YesNo 'Adopt the default settings from GitHub? No leaves your WTF settings untouched.' $true) {
+        $settings = 'On'
+        if (-not (Test-Path -LiteralPath (Join-Path $GameRoot 'Interface\.env') -PathType Leaf)) {
+            $envText = Read-EnvText
+            if ($null -eq $envText) {
+                $settings = 'Off'
+                $notes.Add('Default settings for other accounts are coming in a later update; your WTF settings were left untouched.')
+            }
+        }
+    }
+    $resolution = if ($settings -eq 'On') { Read-ResolutionChoice $DetectedResolution } else { $null }
+    $autoUpdate = if ((Read-Choice 'Update automatically from GitHub at every sign-in?' @('On', 'Off') 1) -eq 1) { 'On' } else { 'Off' }
+    if ($settings -eq 'On') {
+        $accounts = Join-Path $GameRoot 'WTF\Account'
+        if (-not (Test-Path -LiteralPath $accounts -PathType Container) -or @(Get-ChildItem -LiteralPath $accounts -Directory).Count -eq 0) {
+            $notes.Add($(if ($autoUpdate -eq 'On') { 'No account folder in WTF yet: start WoW, log in once and exit; the settings are applied at your next Windows sign-in.' }
+                else { 'No account folder in WTF yet: start WoW, log in once and exit, then run this wizard again.' }))
+        }
+    }
+    return [pscustomobject]@{
+        AddOns = $addOns; Settings = $settings; Resolution = $resolution; AutoUpdate = $autoUpdate
+        EnvText = $envText; Notes = $notes.ToArray()
+    }
+}
+
+function Get-InstallArguments([string]$ScriptPath, [string]$GameRoot, $Answers) {
+    $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $ScriptPath, '-Mode', 'Install', '-GameRoot', $GameRoot,
+        '-AddOns', $Answers.AddOns, '-Settings', $Answers.Settings, '-AutoUpdate', $Answers.AutoUpdate)
+    if ($Answers.Resolution) { $arguments += @('-Resolution', $Answers.Resolution) }
+    return $arguments
+}
+
+function Write-EnvFile([string]$GameRoot, [string]$Text) {
+    $path = Join-Path $GameRoot 'Interface\.env'
+    [IO.Directory]::CreateDirectory((Split-Path $path -Parent)) | Out-Null
+    [IO.File]::WriteAllText($path, $Text, [Text.UTF8Encoding]::new($false))
+}
+
 if ($env:WOWF_WIZARD_TEST -eq '1') { return }

@@ -3,6 +3,7 @@ $env:WOWF_WIZARD_TEST = '1'
 $interfaceRoot = Split-Path $PSScriptRoot -Parent
 . (Join-Path $interfaceRoot 'sync_from_github.ps1')
 . (Join-Path $interfaceRoot 'install_wizard.ps1')
+Import-Module (Join-Path $PSScriptRoot 'WowResolution.psm1') -Force
 
 function Assert([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 function Write-File([string]$Path, [string]$Text) {
@@ -120,6 +121,60 @@ try {
     Assert ((Read-YesNo 'Sure?' $true) -eq $true) 'A blank answer must pick the default'
     foreach ($answer in @('9', '2')) { $global:answers.Enqueue($answer) }
     Assert ((Read-Choice 'Pick' @('a', 'b') 1) -eq 2) 'An out-of-range answer must be re-asked'
+    $checks += 3
+
+    function Invoke-Wizard([string]$Root, [string]$Detected, [string[]]$Responses) {
+        $global:answers.Clear()
+        foreach ($response in $Responses) { $global:answers.Enqueue($response) }
+        $captured = @(Get-WizardAnswers $Root $Detected 6>&1)
+        $global:wizardOutput = ($captured | Where-Object { $_ -is [Management.Automation.InformationRecord] } | Out-String -Width 4096)
+        return @($captured | Where-Object { $_ -isnot [Management.Automation.InformationRecord] })[-1]
+    }
+    $envMap = "WTF_MAP_VERSION=1`nWTF_TEXT_0000001=`"a`"`n"
+    $bare = Join-Path $testRoot 'answers bare'
+    [IO.Directory]::CreateDirectory($bare) | Out-Null
+    $withEnv = Join-Path $testRoot 'answers env'
+    Write-File (Join-Path $withEnv 'Interface\.env') $envMap
+    Write-File (Join-Path $withEnv 'WTF\Account\ACC\SavedVariables\x.lua') ''
+
+    $answer = Invoke-Wizard $withEnv '2560x1440' @('1', 'n', '2')
+    Assert ($answer.AddOns -eq 'Replace' -and $answer.Settings -eq 'Off' -and $null -eq $answer.Resolution -and $answer.AutoUpdate -eq 'Off' -and $null -eq $answer.EnvText) 'Delete yes, settings no, auto-update off must map to Replace/Off/null/Off'
+    Assert ($global:answers.Count -eq 0) 'Settings no must not ask for a resolution'
+    $answer = Invoke-Wizard $withEnv '2560x1440' @('2', 'y', '', '1')
+    Assert ($answer.AddOns -eq 'Keep' -and $answer.Settings -eq 'On' -and $answer.Resolution -eq '2560x1440' -and $answer.AutoUpdate -eq 'On') 'A blank resolution answer must take the detected supported size'
+    $answer = Invoke-Wizard $withEnv '3440x1440' @('1', 'y', '', '1')
+    Assert ($answer.Resolution -eq 'Auto' -and $global:wizardOutput -like '*your screen resolution is not yet supported, may have issues*') 'An unsupported display must default to Other and warn'
+    $answer = Invoke-Wizard $withEnv '2560x1440' @('1', 'y', '4', '1')
+    Assert ($answer.Resolution -eq 'Auto' -and $global:wizardOutput -like '*your screen resolution is not yet supported, may have issues*') 'Choosing Other must warn and map to Auto'
+    $checks += 5
+
+    $helloFile = Join-Path $testRoot 'hello.env'
+    Write-File $helloFile 'hello'
+    $mapFile = Join-Path $testRoot 'map.env'
+    Write-File $mapFile $envMap
+    $answer = Invoke-Wizard $bare '2560x1440' @('1', 'y', (Join-Path $testRoot 'missing.env'), $helloFile, "`"$mapFile`"", '4', '1')
+    Assert ($answer.Settings -eq 'On' -and $answer.EnvText -ceq $envMap -and $global:answers.Count -eq 0) 'Bad .env paths must be re-asked until a valid map is given'
+    Assert ($global:wizardOutput -notlike '*WTF_TEXT_0000001*') 'The .env contents must never be printed'
+    $answer = Invoke-Wizard $bare '2560x1440' @('1', 'y', '', '1')
+    Assert ($answer.Settings -eq 'Off' -and $null -eq $answer.Resolution -and $null -eq $answer.EnvText -and $global:answers.Count -eq 0) 'No .env must fall back to settings off without a resolution prompt'
+    Assert ((@($answer.Notes) -join '|') -like '*Default settings for other accounts are coming in a later update*') 'The fallback must be explained'
+    $noAccount = Join-Path $testRoot 'answers noaccount'
+    Write-File (Join-Path $noAccount 'Interface\.env') $envMap
+    $answer = Invoke-Wizard $noAccount '2560x1440' @('1', 'y', '1', '2')
+    Assert ((@($answer.Notes) -join '|') -like '*start WoW, log in once and exit, then run this wizard again*') 'A missing account folder must be explained for auto-update off'
+    $answer = Invoke-Wizard $noAccount '2560x1440' @('1', 'y', '1', '1')
+    Assert ((@($answer.Notes) -join '|') -like '*the settings are applied at your next Windows sign-in*') 'A missing account folder must be explained for auto-update on'
+    $checks += 5
+
+    $arguments = @(Get-InstallArguments 'C:\t\s.ps1' 'D:\G\_forever_' ([pscustomobject]@{ AddOns = 'Keep'; Settings = 'On'; Resolution = 'Auto'; AutoUpdate = 'Off' }))
+    $expected = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\t\s.ps1', '-Mode', 'Install', '-GameRoot', 'D:\G\_forever_', '-AddOns', 'Keep', '-Settings', 'On', '-AutoUpdate', 'Off', '-Resolution', 'Auto')
+    Assert (($arguments -join '|') -ceq ($expected -join '|')) "Install arguments wrong: $($arguments -join ' ')"
+    $arguments = @(Get-InstallArguments 'C:\t\s.ps1' 'D:\G\_forever_' ([pscustomobject]@{ AddOns = 'Replace'; Settings = 'Off'; Resolution = $null; AutoUpdate = 'On' }))
+    Assert ($arguments -notcontains '-Resolution' -and $arguments[-1] -eq 'On') 'No resolution must mean no -Resolution argument'
+    $envRoot = Join-Path $testRoot 'env write'
+    Write-EnvFile $envRoot "WTF_MAP_VERSION=1`n"
+    $bytes = [IO.File]::ReadAllBytes((Join-Path $envRoot 'Interface\.env'))
+    Assert ($bytes.Count -eq 18 -and $bytes[0] -eq 0x57) '.env must be written without a byte order mark'
     $checks += 3
 } finally {
     $resolved = [IO.Path]::GetFullPath($testRoot)
