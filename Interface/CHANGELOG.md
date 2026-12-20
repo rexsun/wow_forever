@@ -8,6 +8,7 @@ Quarterly logs:
 
 ## 2026 Q4
 
+- 2026-12-20 · **Install wizard**: [Install wizard for other players](AddOns/updates-2026-Q4.md#2026-12-20---install-wizard-for-other-players)
 - 2026-12-20 · **Settings export**: [Settings export ignores runtime markers in EllesmereUI, DBM boss mods and YUI config sets](AddOns/updates-2026-Q4.md#2026-12-20---settings-export-ignores-runtime-markers-in-ellesmereui-dbm-boss-mods-and-yui-config-sets)
 - 2026-12-20 · **Settings export**: [Settings export ignores Details' login counters, shown segment and position noise](AddOns/updates-2026-Q4.md#2026-12-20---settings-export-ignores-details-login-counters-shown-segment-and-position-noise)
 - 2026-12-18 · **Settings restore (tag 1.0.0)**: [Settings restore takes seconds and survives a game launch (tag 1.0.0)](AddOns/updates-2026-Q4.md#2026-12-18---settings-restore-takes-seconds-and-survives-a-game-launch-tag-100)

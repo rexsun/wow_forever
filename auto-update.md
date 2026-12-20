@@ -1,5 +1,7 @@
 # Auto-update another machine from GitHub
 
+Players who just want the add-ons should use the install wizard instead (see [Install with the wizard](readme.md#install-with-the-wizard)): `Interface/install_wizard.ps1` asks four questions and drives the script below with `-AddOns`, `-Settings` and `-AutoUpdate`. This page is the manual setup for the owner's own machines.
+
 [`Interface/sync_from_github.ps1`](Interface/sync_from_github.ps1) keeps a second installation on the repository's `main` branch. It runs hidden at every Windows sign-in.
 
 Install it only on machines that consume the repository, because each sync force-resets the checkout to `origin/main`. Install refuses a checkout with uncommitted or unpushed work, or one where the settings export watcher task is installed.

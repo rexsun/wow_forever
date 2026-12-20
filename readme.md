@@ -37,6 +37,25 @@ The argument is the existing destination game root. The script copies Interface,
 
 EUI and YUI share Default with new characters. RestedXP uses a supported default template for new character profiles; guide progress, Blizzard keybindings and character-only layout settings remain separate. WTF is ignored by Git, so pulling this repository alone does not install the configured settings. Use the adoption utility with the same account, or transfer SavedVariables into the destination account folder.
 
+## Install with the wizard
+
+Players who only want the UI can install it with a console wizard instead of the manual setup below. Close WoW, then run this in Windows PowerShell 5.1:
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/rexsun/wow_forever/main/Interface/install_wizard.ps1 | iex"
+```
+
+The wizard finds the `_forever_` folder (Battle.net's install record, the script's own folder, Blizzard's default path, then a scan of your fixed disks), asks you to confirm it, offers to install Git and uv with `winget` when they are missing, and asks four questions:
+
+1. **Delete already installed add-ons?** *Yes* moves your `Interface\AddOns` aside so only this repository's add-ons remain. *No* keeps add-ons the repository does not ship, next to the repository's. A kept add-on with the same name as a repository add-on loses: yours stays in the backup. Kept add-ons are not supported and can clash with the pack.
+2. **Adopt the default settings from GitHub?** *Yes* restores the settings bundle into your `WTF`. For now this needs a copy of the owner's private `Interface\.env`: the wizard asks for its path and refuses a file that is not an alias map. With no `.env`, it installs as *No* and says so; default settings for other accounts come in a later update. *No* leaves every file under `WTF` untouched, now and at every later auto-update. Log in once before running the wizard so your account folder exists.
+3. **Screen resolution** (asked only when settings are adopted): the detected display is preselected from 1920x1080, 2560x1440 and 3840x2160. *Other* prints `your screen resolution is not yet supported, may have issues`, then uses the largest supported size that fits.
+4. **Auto-update from GitHub:** *on* registers the hidden sign-in task `WoWSync-<installation-hash>`; *off* installs once and registers nothing.
+
+If your account cannot write to the game folder (for example under `C:\Program Files (x86)`), the wizard offers one elevated `icacls` grant of Modify on that folder; nothing else runs as administrator. Replaced add-ons and the old `Interface` go to `WoW Addon Backups\_forever_` beside the install, never into the game folder; the wizard prints the path when it finishes.
+
+Running the wizard again changes your answers in place. To see the state afterwards: `powershell -ExecutionPolicy Bypass -File "<game folder>\Interface\sync_from_github.ps1" -Mode Status`.
+
 ## Keeping another machine in sync
 
 [`Interface/sync_from_github.ps1`](Interface/sync_from_github.ps1) keeps a second installation on `main`. Install it once on that machine, with WoW closed:

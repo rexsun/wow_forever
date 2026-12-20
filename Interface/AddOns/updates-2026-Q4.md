@@ -2,6 +2,15 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-20 - Install wizard for other players
+
+- Problem: the only way onto a new machine was the owner's manual setup (install Git and uv, copy the private `Interface\.env`, run `sync_from_github.ps1 -Mode Install`). It always replaced the whole `Interface`, always registered the sign-in task and always restored the settings bundle, so a player who wanted to keep their own add-ons or settings had no supported way in.
+- Change: `Interface/install_wizard.ps1`, started with `irm ... | iex`, asks four questions (delete installed add-ons, adopt the default settings, resolution, auto-update) and runs `sync_from_github.ps1 -Mode Install` with the answers. It finds the game folder through Battle.net's record, its own folder, Blizzard's default path and a disk scan, offers `winget` for Git and uv, and offers one elevated `icacls` grant when the folder is not writable.
+- `sync_from_github.ps1` gains `-AddOns Keep|Replace` (keep add-ons the repository does not ship, or move untracked ones to `removed-addons-<timestamp>` in the backup folder; the generated `AuctionPriceFeed_Data` stays), `-Settings On|Off` (stored in `sync.json`; Off leaves `WTF` untouched in Install and every later sign-in sync) and `-AutoUpdate On|Off` (Off registers no task). Each one left out behaves as before. Install on an existing checkout now takes the sync mutex, refuses while WoW runs and updates the in-repo script before re-invoking it.
+- Settings = yes still needs the owner's `Interface\.env`; account-neutral defaults for other players are the follow-up plan `public-default-settings`.
+- Tests, written first and failing before the change: new `Interface/tools/install-wizard-tests.ps1` (detection, every question branch, bad `.env` refused and re-asked, a real Install with auto-update off whose `WTF` hash stays identical through a later sync, and a re-run on a checkout older than this change) and extra checks in `sync-from-github-tests.ps1`.
+- Verification: 53 wizard checks, 146 sync checks, the adopt-addons suite and 40 watcher checks pass. A run on a second Windows account and on a fresh game folder is left to `qa-local`; nothing was run in game.
+
 ## 2026-12-20 - Settings export ignores runtime markers in EllesmereUI, DBM boss mods and YUI config sets
 
 - Problem: snapshot commits kept changing fields that aren't settings. A replay of the last 60 snapshot commits found three more besides Details.
