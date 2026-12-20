@@ -37,6 +37,9 @@ Settings: -Settings Off (stored in the private state, so every later sign-in syn
 WTF untouched: no settings bundle restore and no resolution fit. -Settings On restores the bundle and fits the
 resolution; leaving it out keeps the stored choice, which is On until one is given.
 
+Auto-update: -AutoUpdate Off at Install registers no sign-in task (and removes one that exists); the install still
+runs one sync. Left out, the task is registered as before.
+
 Uninstall removes the task only. Status prints configuration, state and the recent log.
 .EXAMPLE
 .\Interface\sync_from_github.ps1 -Mode Install
@@ -57,7 +60,9 @@ param(
     [string]$EnvSource,
     [string]$EnvSourceKey,
     [ValidateSet('On', 'Off')]
-    [string]$Settings
+    [string]$Settings,
+    [ValidateSet('On', 'Off')]
+    [string]$AutoUpdate
 )
 
 Set-StrictMode -Version Latest
@@ -923,6 +928,14 @@ function Register-SyncTask([string]$Root) {
     Register-ScheduledTask -TaskName (Get-TaskName $Root) -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Update WoW Forever addons from GitHub main and fit settings to this display.' -Force | Out-Null
 }
 
+function Set-SyncTask([string]$Root, [string]$AutoUpdate,
+    [scriptblock]$Register = { Register-SyncTask $Root },
+    [scriptblock]$Unregister = { Unregister-ScheduledTask -TaskName (Get-TaskName $Root) -Confirm:$false -ErrorAction SilentlyContinue }) {
+    if ($AutoUpdate -eq 'Off') { & $Unregister; return 'removed' }
+    & $Register
+    return 'registered'
+}
+
 function Assert-Writable([string]$Root) {
     $probe = Join-Path $Root ('.sync-write-test-' + [guid]::NewGuid().ToString('N'))
     try { [IO.File]::WriteAllText($probe, ''); Remove-Item -LiteralPath $probe -Force }
@@ -1004,8 +1017,8 @@ function Install-Sync([string]$Root) {
     Save-SyncState $stateDirectory (Update-SyncState $state @{
         git = $git; uv = $uv; resolution = $override; envSource = $source; envSourceKey = $sourceKey; settings = $settingsChoice
     })
-    Register-SyncTask $Root
-    Write-SyncLog "Sign-in task $(Get-TaskName $Root) registered."
+    if ((Set-SyncTask $Root $AutoUpdate) -eq 'registered') { Write-SyncLog "Sign-in task $(Get-TaskName $Root) registered." }
+    else { Write-SyncLog "Auto-update off: sign-in task $(Get-TaskName $Root) not installed." }
     $summary = Invoke-WowSync -Root $Root -StateDirectory $stateDirectory -Git $git -Uv $uv -ResolutionOverride $override -Settings $settingsChoice `
         -EnvSource $source -EnvSourceKey $sourceKey
     if ($summary.Problems.Count -gt 0) { Write-Warning ('Needs attention: ' + ($summary.Problems -join ' | ')) }

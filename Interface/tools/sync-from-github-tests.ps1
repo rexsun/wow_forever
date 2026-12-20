@@ -513,6 +513,15 @@ try {
     Assert ($reason -eq 'Settings helper failed; inspect local settings and retry. Mapped account or character folder is missing.') "Restore failure reason lost: $reason"
     Assert ((Get-ResolutionHint 'No uv-managed Python 3.13 or newer was found') -like 'Run: uv python install*') 'Python hint missing'
     $checks += 5
+
+    $global:taskCalls = @()
+    $register = { $global:taskCalls += 'register' }
+    $unregister = { $global:taskCalls += 'unregister' }
+    Assert ((Set-SyncTask $syncGame 'Off' $register $unregister) -eq 'removed' -and ($global:taskCalls -join ',') -eq 'unregister') 'AutoUpdate Off must only remove the task'
+    $global:taskCalls = @()
+    Assert ((Set-SyncTask $syncGame 'On' $register $unregister) -eq 'registered' -and ($global:taskCalls -join ',') -eq 'register') 'AutoUpdate On must register the task'
+    Assert ((Set-SyncTask $syncGame '' $register $unregister) -eq 'registered') 'Omitted AutoUpdate must register as today'
+    $checks += 3
 } finally {
     $resolved = [IO.Path]::GetFullPath($testRoot)
     $tempPrefix = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
