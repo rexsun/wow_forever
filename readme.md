@@ -25,36 +25,24 @@ Exit the game before replacing add-on folders. Record each change in the current
 
 The `ForeverUI` branch preserves the addon bundle before the 2026-10-10 replacement. Its saved settings are separately backed up in `addon-backups/foreverui-replacement-20261010-211803/WTF`; switching branches does not restore WTF.
 
-## Moving to another display
-
-Run the adoption utility from the source game root after closing WoW on both machines:
-
-```powershell
-.\Interface\adopt_addons.ps1 '\\destination\WoW\_forever_' -Resolution 1920x1080
-```
-
-The argument is the existing destination game root. The script copies Interface, WTF and Fonts from the source installation where it runs. Resolution also accepts 2560x1440 or 3840x2160. The script fits EUI's options window and sets the windowed resolution; it preserves gameplay UI scale, frame positions and fonts. Without Resolution it copies settings unchanged. Maximized mode uses the destination display's native resolution. Destination Interface/WTF are backed up before replacement, with rollback on failure. Source WTF is never modified.
-
-EUI and YUI share Default with new characters. RestedXP uses a supported default template for new character profiles; guide progress, Blizzard keybindings and character-only layout settings remain separate. WTF is ignored by Git, so pulling this repository alone does not install the configured settings. Use the adoption utility with the same account, or transfer SavedVariables into the destination account folder.
-
 ## Install with the wizard
 
-Players who only want the UI can install it with a console wizard instead of the manual setup below. Close WoW, then run this in Windows PowerShell 5.1:
+Close WoW, then run this in Windows PowerShell 5.1:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/rexsun/wow_forever/main/Interface/install_wizard.ps1 | iex"
 ```
 
-The wizard finds the `_forever_` folder (Battle.net's install record, the script's own folder, Blizzard's default path, then a scan of your fixed disks), asks you to confirm it, offers to install Git and uv with `winget` when they are missing, and asks four questions:
+The wizard finds the `_forever_` folder (Battle.net's install record, the script's own folder, Blizzard's default path, then a scan of your fixed disks) and asks you to confirm it. It offers to install Git and uv with `winget` when they are missing, then asks four questions:
 
-1. **Delete already installed add-ons?** *Yes* moves your `Interface\AddOns` aside so only this repository's add-ons remain. *No* keeps add-ons the repository does not ship, next to the repository's. A kept add-on with the same name as a repository add-on loses: yours stays in the backup. Kept add-ons are not supported and can clash with the pack.
-2. **Adopt the default settings from GitHub?** *Yes* restores the settings bundle into your `WTF`. For now this needs a copy of the owner's private `Interface\.env`: the wizard asks for its path and refuses a file that is not an alias map. With no `.env`, it installs as *No* and says so; default settings for other accounts come in a later update. *No* leaves every file under `WTF` untouched, now and at every later auto-update. Log in once before running the wizard so your account folder exists.
-3. **Screen resolution** (asked only when settings are adopted): the detected display is preselected from 1920x1080, 2560x1440 and 3840x2160. *Other* prints `your screen resolution is not yet supported, may have issues`, then uses the largest supported size that fits.
-4. **Auto-update from GitHub:** *on* registers the hidden sign-in task `WoWSync-<installation-hash>`; *off* installs once and registers nothing.
+1. **Delete already installed add-ons?** *Yes* moves them to a backup so only this repository's add-ons remain. *No* keeps add-ons the repository does not ship; if one has the same name as a repository add-on, the repository's wins and yours goes to the backup. Kept add-ons are not supported and can clash with the pack.
+2. **Adopt the default settings from GitHub?** *Yes* restores the settings bundle into your `WTF`. For now this needs a copy of the owner's private `Interface\.env`; without one the wizard installs as *No* and says so. *No* leaves `WTF` untouched, now and at every later update. Log in once before running the wizard so your account folder exists. New characters share the *Default* EllesmereUI and YUI profiles; guide progress, keybindings and character-only layouts stay per character.
+3. **Screen resolution** (asked only with *Yes* above): pick 1920x1080, 2560x1440 or 3840x2160; the detected size is preselected and applied at every sign-in. *Other* prints `your screen resolution is not yet supported, may have issues` and uses the largest supported size that fits.
+4. **Auto-update from GitHub:** *On* registers the hidden sign-in task `WoWSync-<installation-hash>`; *Off* installs once.
 
-If your account cannot write to the game folder (for example under `C:\Program Files (x86)`), the wizard offers one elevated `icacls` grant of Modify on that folder; Git's own installer may also ask for administrator approval if Git is missing, and nothing else runs as administrator. Replaced add-ons and the old `Interface` go to `WoW Addon Backups\_forever_` beside the install. Where your account cannot write there, as under `C:\Program Files (x86)`, they fall back to `addon-backups` inside the game folder (`_forever_\addon-backups`); the wizard prints the path when it finishes.
+If your account cannot write to the game folder (as under `C:\Program Files (x86)`), the wizard offers a one-time elevated `icacls` grant of Modify on that folder; Git's installer may also ask for administrator approval. Backups go to `WoW Addon Backups\_forever_` beside the install, or `_forever_\addon-backups` when that is not writable; the wizard prints the path.
 
-Running the wizard again changes your answers in place. To see the state afterwards: `powershell -ExecutionPolicy Bypass -File "<game folder>\Interface\sync_from_github.ps1" -Mode Status`.
+Run the wizard again to change your answers. To see the state: `powershell -ExecutionPolicy Bypass -File "<game folder>\Interface\sync_from_github.ps1" -Mode Status`.
 
 ## Keeping another machine in sync
 
