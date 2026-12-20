@@ -8,6 +8,7 @@ Quarterly logs:
 
 ## 2026 Q4
 
+- 2026-12-20 · **Settings export**: [Settings export ignores Details' login counters, shown segment and position noise](AddOns/updates-2026-Q4.md#2026-12-20---settings-export-ignores-details-login-counters-shown-segment-and-position-noise)
 - 2026-12-18 · **Settings restore (tag 1.0.0)**: [Settings restore takes seconds and survives a game launch (tag 1.0.0)](AddOns/updates-2026-Q4.md#2026-12-18---settings-restore-takes-seconds-and-survives-a-game-launch-tag-100)
 - 2026-12-18 · **GearInsight Forever local patches**: [Anchor GearInsight's enemy list to the raid frames' edge and its base timers to the flag bar](AddOns/updates-2026-Q4.md#2026-12-18---anchor-gearinsights-enemy-list-to-the-raid-frames-edge-and-its-base-timers-to-the-flag-bar)
 - 2026-12-18 · **GearInsight Forever local patch**: [Place GearInsight's enemy list above the raid frames in Alterac Valley](AddOns/updates-2026-Q4.md#2026-12-18---place-gearinsights-enemy-list-above-the-raid-frames-in-alterac-valley)

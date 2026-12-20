@@ -40,8 +40,10 @@ EXCLUDED_PATHS = {
     'Auctionator.lua': frozenset((name,) for name in (
         'AUCTIONATOR_SAVEDVARS', 'AUCTIONATOR_PRICE_DATABASE', 'AUCTIONATOR_POSTING_HISTORY',
         'AUCTIONATOR_VENDOR_PRICE_CACHE', 'AUCTIONATOR_RECENT_SEARCHES')),
+    # Details counts every login in tutorial.logons and main_help_button.
     'Details.lua': frozenset(
-        {('__details_backup',), ('__details_debug',), ('_detalhes_global', 'boss_mods_timers', 'latest_boss_mods_access')}
+        {('__details_backup',), ('__details_debug',), ('_detalhes_global', 'boss_mods_timers', 'latest_boss_mods_access'),
+         ('_detalhes_global', 'tutorial', 'logons'), ('_detalhes_global', 'tutorial', 'main_help_button')}
         | {('_detalhes_global', key) for key in DETAILS_RUNTIME}),
     'GatherLite.lua': frozenset({('GatherLiteSettings', 'global', 'nodes')}),
     'WaypointUI.lua': frozenset({('WaypointDB_Global', 'lastLoadedVersion')}),
@@ -54,6 +56,14 @@ DBM_PROFILE_RUNTIME = frozenset({
     'CoreSavedRevision', 'musicPlaying', 'RestoreSettingSFX', 'RestoreSettingAmbiance',
     'RestoreSettingMusic', 'RestoreSettingCustomMusic', 'RestoreSettingBreakTimer', 'RestoreBrewSoundVolume',
 })
+# Each Details window saves which combat segment it was showing at logout, not a preference.
+DETAILS_WINDOW_SEGMENT = frozenset({
+    'segmento', 'segmento_user', 'sessionId', 'sessionId_user', 'sessionType', 'sessionType_user',
+    'SegmentType', 'tempId', 'overallByUser',
+})
+# WoW re-saves frame positions with float noise (Details windows drift ~1e-4 per logout).
+# Changes this small keep the previous snapshot's value so they don't churn the snapshot.
+FLOAT_NOISE = 1e-3
 APPROVED_CVARS = frozenset({
     "gxWindowedResolution", "gxMaximize", "gxWindow", "useUiScale", "uiScale",
     "cameraDistanceMaxZoomFactor", "nameplateMaxDistance", "targetNearestDistanceRadius",
@@ -498,6 +508,8 @@ def settings_path_allowed(filename, path):
         return path[1] not in {'lastSpecByChar', 'lastLoginVersion', 'patchDotPending', 'restoreOnUninstall'}
     elif filename == 'DBM-Core.lua' and len(path) == 3 and path[0] == 'DBM_AllSavedOptions':
         return path[2] not in DBM_PROFILE_RUNTIME
+    elif filename == 'Details.lua' and len(path) == 6 and path[:2] == ('_detalhes_global', '__profiles') and path[3] == 'instances':
+        return path[5] not in DETAILS_WINDOW_SEGMENT
     return True
 
 
@@ -507,6 +519,19 @@ def settings_only(filename, values, path=()):
     return {key: settings_only(filename, value, path + (key,))
             for key, value in values.items()
             if settings_path_allowed(filename, path + (key,))}
+
+
+def is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def without_float_noise(values, previous):
+    if isinstance(values, dict):
+        prior = previous if isinstance(previous, dict) else {}
+        return {key: without_float_noise(value, prior.get(key, MISSING)) for key, value in values.items()}
+    if is_number(values) and is_number(previous) and abs(values - previous) <= FLOAT_NOISE:
+        return previous
+    return values
 
 
 def merge_settings(filename, snapshot, live, path=()):
@@ -549,11 +574,12 @@ def export_settings(game, state, dry_run=False, before_publish=None):
             if len(set(tokens)) != len(tokens) or any(not isinstance(token, str) or not re.fullmatch(prefix + r"-\d{7}", token) for token in tokens):
                 raise SettingsError("Invalid private alias map.")
         aliases = Aliases(data)
+        previous_values = {}
         if output.exists():
             reverse = {name: {v: k for k, v in data[name].items()} for name in ('strings', 'numbers')}
             for snapshot in output.rglob('*.json'):
                 reject_links(snapshot)
-                restore_decode(json.loads(snapshot.read_bytes()), reverse)
+                previous_values[snapshot.relative_to(output)] = restore_decode(json.loads(snapshot.read_bytes()), reverse)
                 if any(part.startswith('text-') and part not in reverse['strings'] for part in snapshot.relative_to(output).parts):
                     raise SettingsError("Existing snapshots require their complete original .env mapping.")
         wtf = game / "WTF"
@@ -590,7 +616,7 @@ def export_settings(game, state, dry_run=False, before_publish=None):
                     anonymous = [part if part in {"Account", "SavedVariables"} else aliases.text(part) for part in parts[:-1]]
                     relative = Path("scopes", *anonymous, path.stem + ".json")
                     try:
-                        values = settings_only(name, parse_lua(text))
+                        values = without_float_noise(settings_only(name, parse_lua(text)), previous_values.get(relative, MISSING))
                     except (SettingsError, RecursionError) as error:
                         # One unreadable addon file must not hold back every other addon's settings.
                         skipped.append(f"{name}: {error if isinstance(error, SettingsError) else 'Saved-variable nesting is too deep.'}")

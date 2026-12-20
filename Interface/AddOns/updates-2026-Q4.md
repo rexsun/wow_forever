@@ -2,6 +2,14 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-20 - Settings export ignores Details' login counters, shown segment and position noise
+
+- Problem: every export rewrote `Details.json`, even with no settings changed. The last 13 snapshot commits all changed it.
+- Cause: Details saves state that isn't a setting. `tutorial.logons` and `tutorial.main_help_button` go up by one at every login. Each window saves the combat segment it was showing (`segmento`, `sessionId`, `sessionType` and their `_user` copies, `SegmentType`, `tempId`, `overallByUser`). Window positions (`posicao`, `__pos`, `libwindow`) are re-saved with drift of about 0.0002 at each logout. No damage or healing numbers were in the snapshot; Details' combat data was already excluded.
+- Fix in `tools/wtf_settings.py`: the counters and per-window segment fields are excluded, and Restore keeps their live values. A saved number that moved by 0.001 or less keeps the previous snapshot's value. This applies to every addon file, so the same drift in other addons' positions no longer shows up either.
+- Tests, written first and failing before the fix: `test_details_login_counters_and_shown_segment_excluded_and_kept_live_by_restore` and `test_float_noise_keeps_previous_snapshot_value`.
+- Verification: 64 settings tests, 40 watcher checks and 3 helper checks pass. A live export removed only those 11 fields from `Details.json` (226 lines) and changed no other file. Nothing was run in game.
+
 ## 2026-12-18 - Settings restore takes seconds and survives a game launch (tag 1.0.0)
 
 - Problem, seen on the synced machine: the sign-in settings restore grew from 3.5 minutes (2026-12-05) to 7 (2026-12-15) and 10 (2026-12-18), all Python CPU time. Battle.net starts at sign-in, so WoW was often launched during that window. The restore then stopped with "Game closure could not be confirmed", rolled back and waited for the next sign-in: 4 of the last 10 restores (2026-12-07, 12-10, 12-11, 12-13) ended this way, and those sessions played on the old settings.

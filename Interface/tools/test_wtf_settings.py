@@ -84,6 +84,43 @@ class SettingsTests(unittest.TestCase):
         self.assertTrue(restored['always_use_profile'])
         self.assertEqual(restored['__profiles'], {'Main': {'row_height': 14}})
 
+    def test_details_login_counters_and_shown_segment_excluded_and_kept_live_by_restore(self):
+        details = self.saved / "Details.lua"
+        window = 'skin="Minimalistic",bg_alpha=0.5,segmento=0,segmento_user=0,sessionId=146,sessionId_user=146,sessionType=2,sessionType_user=2,SegmentType=1,tempId=-1,overallByUser=true'
+        details.write_text('_detalhes_global={tutorial={logons=258,main_help_button=258,unlock_button=3,bookmark_tutorial=false},'
+                           '__profiles={Main={instances={{' + window + '}}}}}')
+        self.export()
+        snapshot = next(self.output.rglob('Details.json')).read_bytes()
+        readable = MODULE.readable_snapshot(self.output, self.state)
+        for wanted in ('unlock_button', 'bookmark_tutorial', 'Minimalistic', 'bg_alpha'):
+            self.assertIn(wanted, readable)
+        for unwanted in ('logons', 'main_help_button', 'segmento', 'sessionId', 'sessionType', 'SegmentType', 'tempId', 'overallByUser'):
+            self.assertNotIn(unwanted, readable)
+
+        details.write_text(details.read_text().replace('258', '259').replace('146', '1').replace('Type=2', 'Type=1').replace('Type_user=2', 'Type_user=1').replace('overallByUser=true', 'overallByUser=false'))
+        self.export()
+        self.assertEqual(snapshot, next(self.output.rglob('Details.json')).read_bytes())
+        MODULE.restore_settings(self.game, self.state)
+        restored = MODULE.parse_lua(details.read_text())['_detalhes_global']
+        self.assertEqual(restored['tutorial']['logons'], 259)
+        self.assertEqual(restored['__profiles']['Main']['instances'][1]['sessionId'], 1)
+        self.assertEqual(restored['__profiles']['Main']['instances'][1]['skin'], 'Minimalistic')
+
+    def test_float_noise_keeps_previous_snapshot_value(self):
+        details = self.saved / "Details.lua"
+        details.write_text('_detalhes_global={__profiles={Main={instances={{posicao={normal={x=296.6675109863281,y=-489.4456024169922}},row_height=14}}}}}')
+        self.export()
+        snapshot = next(self.output.rglob('Details.json')).read_bytes()
+        details.write_text(details.read_text().replace('296.6675109863281', '296.6672973632813').replace('-489.4456024169922', '-489.4456405639648'))
+        self.export()
+        self.assertEqual(snapshot, next(self.output.rglob('Details.json')).read_bytes())
+        details.write_text(details.read_text().replace('296.6672973632813', '310.5').replace('row_height=14', 'row_height=15'))
+        self.export()
+        readable = MODULE.readable_snapshot(self.output, self.state)
+        self.assertIn('310.5', readable)
+        self.assertIn('15', readable)
+        self.assertIn('-489.4456024169922', readable)
+
     def test_restore_skips_snapshot_of_removed_addon(self):
         (self.saved / "Skinner.lua").write_text('SkinnerDB={profiles={Default={enabled=true}}}')
         self.export()
