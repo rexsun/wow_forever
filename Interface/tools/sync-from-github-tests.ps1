@@ -805,9 +805,13 @@ try {
     Assert ((Get-Content -LiteralPath $transcript -Raw) -like '*Needs attention: stub child line*') 'Install from a downloaded copy must show the checked-out copy output to the player'
     $checks += 1
 } finally {
+    # Install-Sync and Complete-Install write the real per-user state folder of the temporary game root.
+    $installedState = Get-StateDirectory $syncGame
+    if (Test-Path -LiteralPath $installedState) { Remove-Item -LiteralPath $installedState -Recurse -Force }
     $resolved = [IO.Path]::GetFullPath($testRoot)
     $tempPrefix = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
     if (-not $resolved.StartsWith($tempPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw 'Test cleanup escaped the temporary directory.' }
     if (Test-Path -LiteralPath $resolved) { Remove-Item -LiteralPath $resolved -Recurse -Force }
 }
+Assert (-not (Test-Path -LiteralPath (Get-StateDirectory $syncGame))) 'The sync tests must not leave a state folder in the real profile'
 Write-Output "$checks sync checks passed."
