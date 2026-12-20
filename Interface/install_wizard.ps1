@@ -182,8 +182,10 @@ function Grant-GameRootAccess([string]$GameRoot, [scriptblock]$RunElevated = {
         Write-Host "To do it yourself, run this in an administrator PowerShell: $manual"
         return $false
     }
-    try { $null = & $RunElevated $GameRoot $user }
-    catch {
+    try {
+        $exitCode = & $RunElevated $GameRoot $user
+        if ($exitCode -ne 0) { throw "icacls exited with code $exitCode" }
+    } catch {
         Write-Host "The permission was not granted ($($_.Exception.Message)). In an administrator PowerShell run: $manual"
         return $false
     }
@@ -252,23 +254,23 @@ function Start-InstallWizard([string]$SourceBase = $script:WizardSourceBase, [sc
         $syncScript = Save-WizardScripts $SourceBase $workFolder
         . $syncScript
         Import-Module (Join-Path $workFolder 'tools\WowResolution.psm1') -Force
-        $gameRoot = Select-GameRoot @(& $FindCandidates)
-        if (-not $gameRoot) { return New-WizardResult 'Cancelled' 'No game folder was chosen. Nothing was changed.' }
-        while (Test-InstallationRunning $gameRoot) {
+        $targetRoot = Select-GameRoot @(& $FindCandidates)
+        if (-not $targetRoot) { return New-WizardResult 'Cancelled' 'No game folder was chosen. Nothing was changed.' }
+        while (Test-InstallationRunning $targetRoot) {
             if ((([string](& $script:ReadAnswer 'Close WoW, then press Enter (q to quit)')).Trim()) -eq 'q') { return New-WizardResult 'Cancelled' 'WoW is running. Nothing was changed.' }
         }
-        if (-not (Grant-GameRootAccess $gameRoot)) { return New-WizardResult 'Failed' "Your account cannot write to $gameRoot. Nothing was changed." }
+        if (-not (Grant-GameRootAccess $targetRoot)) { return New-WizardResult 'Failed' "Your account cannot write to $targetRoot. Nothing was changed." }
         $detected = try { [string](& $DetectResolution) } catch { '' }
-        $answers = Get-WizardAnswers $gameRoot $detected
-        Write-InstallSummary $gameRoot $answers
+        $answers = Get-WizardAnswers $targetRoot $detected
+        Write-InstallSummary $targetRoot $answers
         if (-not (Read-YesNo 'Proceed?' $true)) { return New-WizardResult 'Cancelled' 'Cancelled. Nothing was changed.' }
         $tools = Install-MissingTools ($answers.Settings -eq 'On')
         if (-not $tools.Ready) { return New-WizardResult 'Cancelled' ("Install the missing tools, then run the wizard again. Nothing was changed.`n" + ($tools.Commands -join "`n")) }
-        if ($answers.EnvText) { Write-EnvFile $gameRoot $answers.EnvText }
-        $exitCode = @(& $RunInstall (Get-InstallArguments $syncScript $gameRoot $answers))[-1]
-        if ($exitCode -ne 0) { return New-WizardResult 'Failed' "The install did not finish (exit code $exitCode); read the messages above. Backups: $(Get-AddonBackupRoot $gameRoot)" }
-        $status = "powershell -ExecutionPolicy Bypass -File `"$gameRoot\Interface\sync_from_github.ps1`" -Mode Status"
-        return New-WizardResult 'Installed' "Installed. Backups of anything replaced: $(Get-AddonBackupRoot $gameRoot)`nCheck the installation with: $status"
+        if ($answers.EnvText) { Write-EnvFile $targetRoot $answers.EnvText }
+        $exitCode = @(& $RunInstall (Get-InstallArguments $syncScript $targetRoot $answers))[-1]
+        if ($exitCode -ne 0) { return New-WizardResult 'Failed' "The install did not finish (exit code $exitCode); read the messages above. Backups: $(Get-AddonBackupRoot $targetRoot)" }
+        $status = "powershell -ExecutionPolicy Bypass -File `"$targetRoot\Interface\sync_from_github.ps1`" -Mode Status"
+        return New-WizardResult 'Installed' "Installed. Backups of anything replaced: $(Get-AddonBackupRoot $targetRoot)`nCheck the installation with: $status"
     } catch {
         return New-WizardResult 'Failed' $_.Exception.Message
     } finally {

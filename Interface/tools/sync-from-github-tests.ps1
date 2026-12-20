@@ -550,7 +550,11 @@ try {
     Write-File (Join-Path $syncGame 'Interface\AddOns\readme.txt') 'readme'
     $cjk = [string][char]0x6E2C + [char]0x8A66
     Write-File (Join-Path $syncGame "Interface\AddOns\$cjk\t.lua") 'cjk'
+    Write-File (Join-Path $syncGame 'Interface\AddOns\OnlyLocal\x.local.lua') 'ignored'
+    Write-File (Join-Path $syncGame 'Interface\AddOns\Theirs\x.local.lua') 'ignored beside real files'
     $removed = Remove-UntrackedAddOns $git $syncGame
+    Assert (Test-Path -LiteralPath (Join-Path $syncGame 'Interface\AddOns\OnlyLocal\x.local.lua')) 'Replace must keep a folder holding only ignored files'
+    Assert ((Read-File (Join-Path $removed 'Theirs\x.local.lua')) -eq 'ignored beside real files') 'Replace must still move a folder that holds untracked files'
     Assert ((Split-Path $removed -Leaf) -like 'removed-addons-*' -and (Read-File (Join-Path $removed 'Theirs\t.lua')) -eq 'theirs') 'Replace must back up an untracked add-on'
     Assert (-not (Test-Path -LiteralPath (Join-Path $syncGame 'Interface\AddOns\Theirs'))) 'Replace must remove the untracked add-on'
     Assert ((Test-Path -LiteralPath (Join-Path $syncGame 'Interface\AddOns\AuctionPriceFeed_Data\Data.lua')) -and (Test-Path -LiteralPath (Join-Path $syncGame 'Interface\AddOns\A\a.lua'))) 'Replace must keep ignored and tracked add-ons'
@@ -579,8 +583,66 @@ try {
     $AutoUpdate = 'Off'
     $message = ''
     try { Install-Sync $syncGame } catch { $message = $_.Exception.Message } finally { New-Item -ItemType File -Path $release | Out-Null; Wait-Job $holder | Out-Null; Remove-Job $holder }
-    Assert ($message -like '*A sign-in sync is running for this game folder; wait for it to finish, then run the wizard again. Nothing was changed.*') 'Install must refuse while a sign-in sync holds the mutex'
+    Assert ($message -like '*A sign-in sync is running for this game folder; wait for it to finish, then run the wizard again.*') 'Install must refuse while a sign-in sync holds the mutex'
     $checks += 13
+
+    Invoke-TestGit $syncGame @('remote', 'set-url', 'origin', $upstream)
+    $inRepoScript = Join-Path $syncGame 'Interface\sync_from_github.ps1'
+    $global:probeResult = $null
+    $global:orphanDir = Join-Path $syncGame 'Interface\AddOns\Dropped'
+    Write-File (Join-Path $orphanDir 'd.lua') 'dropped'
+    $AutoUpdate = 'Off'
+    $Settings = 'Off'
+    $AddOns = 'Replace'
+    $failedReinvoke = { param($Arguments) 1 }
+    $message = ''
+    try { Install-Sync $syncGame $failedReinvoke } catch { $message = $_.Exception.Message }
+    Assert ($message -like '*checked-out sync script failed*') "The test must reach the re-invocation: $message"
+    Assert (Test-Path -LiteralPath (Join-Path $orphanDir 'd.lua')) 'The downloaded copy must not move add-ons before the checked-out copy takes over'
+    $checks += 2
+
+    & {
+        . $inRepoScript
+        $AutoUpdate = 'Off'
+        $Settings = 'Off'
+        $AddOns = 'Keep'
+        function Invoke-WowSync {
+            param([string]$Root, [string]$StateDirectory, [string]$Git, [string]$Uv, [string]$ResolutionOverride, [string]$Settings, [string]$EnvSource, [string]$EnvSourceKey)
+            $name = 'Local\WoWSync-' + (Get-InstallationId $Root)
+            $global:probeResult = Start-Job -ArgumentList $name -ScriptBlock {
+                param($Name)
+                $m = New-Object Threading.Mutex($false, $Name)
+                $got = $m.WaitOne(0)
+                if ($got) { $m.ReleaseMutex() }
+                $got
+            } | Wait-Job | Receive-Job
+            return [pscustomobject]@{ Problems = @() }
+        }
+        Install-Sync $syncGame
+    } 6>$null
+    Assert ($global:probeResult -eq $false) 'The checked-out copy must hold the sync mutex through the first sync of Install'
+    $checks += 1
+
+    $stateFolder = Get-StateDirectory $syncGame
+    $reenableCurrent = (Invoke-Native $git @('-C', $syncGame, 'rev-parse', 'HEAD:Interface/Settings/WTF')).Output.Trim()
+    Save-SyncState $stateFolder (Update-SyncState (Read-SyncState $stateFolder) @{ settings = 'Off'; restoredTree = $reenableCurrent })
+    Write-File (Join-Path $syncGame 'Interface\.env') "WTF_MAP_VERSION=1`n"
+    Write-File (Join-Path $syncGame 'WTF\Config.wtf') "SET gxWindowedResolution `"3840x2160`"`r`n"
+    $global:restoreCalls = 0
+    $Settings = 'On'
+    $AutoUpdate = 'Off'
+    & {
+        $realSync = Get-Command Invoke-WowSync -CommandType Function
+        function Invoke-WowSync {
+            param([string]$Root, [string]$StateDirectory, [string]$Git, [string]$Uv, [string]$ResolutionOverride, [string]$Settings, [string]$EnvSource, [string]$EnvSourceKey)
+            & $realSync -Root $Root -StateDirectory $StateDirectory -Git $Git -Uv 'uv.exe' -ResolutionOverride $ResolutionOverride -Settings $Settings `
+                -ProcessProbe { $false } -SleepAction $sleep -RestoreAction $restore -DisplayProbe { '3840x2160' } -FetchAttempts 1
+        }
+        Complete-Install $syncGame $git 3>$null
+    }
+    Assert ($global:restoreCalls -eq 1) "Turning settings back on must restore the current bundle even when its tree was restored before (restore ran $($global:restoreCalls) times)"
+    Assert ((Read-SyncState $stateFolder).settings -eq 'On') 'Complete-Install must store the re-enabled choice'
+    $checks += 2
 } finally {
     $resolved = [IO.Path]::GetFullPath($testRoot)
     $tempPrefix = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'

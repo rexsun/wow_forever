@@ -820,7 +820,7 @@ Ignored folders (the generated AuctionPriceFeed_Data) and untracked files inside
 stops before any further one and says how many already moved and where.
 #>
 function Remove-UntrackedAddOns([string]$Git, [string]$Root) {
-    $listing = Invoke-Native $Git @('-C', $Root, '-c', 'core.quotePath=false', 'ls-files', '--others', '--exclude-standard', '--directory', '--', 'Interface/AddOns') `
+    $listing = Invoke-Native $Git @('-C', $Root, '-c', 'core.quotePath=false', 'ls-files', '--others', '--exclude-standard', '--directory', '--no-empty-directory', '--', 'Interface/AddOns') `
         -OutputEncoding ([Text.UTF8Encoding]::new($false))
     if ($listing.Code -ne 0) { throw ('git ls-files failed: ' + (Get-GitReason $listing)) }
     $names = @($listing.Output -split '\r?\n' | Where-Object { $_ -match '^Interface/AddOns/[^/]+/$' } |
@@ -1032,7 +1032,7 @@ function Assert-ConsumerCheckout([string]$Git, [string]$Root) {
     }
 }
 
-function Install-Sync([string]$Root) {
+function Install-Sync([string]$Root, [scriptblock]$Reinvoke = { param($Arguments) & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') @Arguments; $LASTEXITCODE }) {
     Assert-Writable $Root
     $git = Find-Tool 'git' 'Git is required: winget install --id Git.Git -e'
     $probe = { Test-InstallationRunning $Root }
@@ -1048,21 +1048,22 @@ function Install-Sync([string]$Root) {
         else {
             $mutex = New-Object Threading.Mutex($false, ('Local\WoWSync-' + (Get-InstallationId $Root)))
             try { $owned = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $owned = $true }
-            if (-not $owned) { throw 'A sign-in sync is running for this game folder; wait for it to finish, then run the wizard again. Nothing was changed.' }
+            if (-not $owned) { throw 'A sign-in sync is running for this game folder; wait for it to finish, then run the wizard again.' }
             Grant-SafeDirectory $git $Root
             Assert-ConsumerCheckout $git $Root
             if (& $probe) { throw 'Close WoW before installing. Nothing was changed.' }
             $destination = Get-GitDirectory $Root
             if (Move-GitDataOutOfInstall $git $Root $destination) { Write-Host "Moved the Git data out of the game folder to $destination." }
             Update-Checkout $git $Root "refs/remotes/origin/$Branch" (Get-StateDirectory $Root) | Out-Null
-            if ($AddOns -eq 'Replace') {
-                $removedAddOns = Remove-UntrackedAddOns $git $Root
-                if ($removedAddOns) { Write-Host "Moved the add-ons the repository does not ship to $removedAddOns." }
-            }
         }
 
         $inRepo = Join-Path $Root 'Interface\sync_from_github.ps1'
-        if ([IO.Path]::GetFullPath($PSCommandPath) -ine $inRepo) {
+        $isCheckedOutCopy = [IO.Path]::GetFullPath($PSCommandPath) -ieq $inRepo
+        if ($isCheckedOutCopy -and $AddOns -eq 'Replace' -and $owned) {
+            $removedAddOns = Remove-UntrackedAddOns $git $Root
+            if ($removedAddOns) { Write-Host "Moved the add-ons the repository does not ship to $removedAddOns." }
+        }
+        if (-not $isCheckedOutCopy) {
             if ($owned) { $mutex.ReleaseMutex(); $owned = $false }
             # A standalone download only bootstraps; the checked-out copy finishes the install.
             $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $inRepo, '-Mode', 'Install', '-GameRoot', $Root, '-Branch', $Branch)
@@ -1072,8 +1073,8 @@ function Install-Sync([string]$Root) {
             if ($AddOns) { $arguments += @('-AddOns', $AddOns) }
             if ($Settings) { $arguments += @('-Settings', $Settings) }
             if ($AutoUpdate) { $arguments += @('-AutoUpdate', $AutoUpdate) }
-            & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') @arguments
-            if ($LASTEXITCODE -ne 0) { throw 'The checked-out sync script failed to finish the install.' }
+            $exitCode = @(& $Reinvoke $arguments)[-1]
+            if ($exitCode -ne 0) { throw 'The checked-out sync script failed to finish the install.' }
             return
         }
         Complete-Install $Root $git
@@ -1102,9 +1103,11 @@ function Complete-Install([string]$Root, [string]$git) {
     $sourceKey = if (-not $source) { $null }
     elseif ($EnvSourceKey) { (Resolve-Path -LiteralPath $EnvSourceKey).Path }
     else { Get-StateValue $state 'envSourceKey' }
-    Save-SyncState $stateDirectory (Update-SyncState $state @{
+    $changes = @{
         git = $git; uv = $uv; resolution = $override; envSource = $source; envSourceKey = $sourceKey; settings = $settingsChoice
-    })
+    }
+    if ($settingsChoice -eq 'On' -and (Get-StateValue $state 'settings') -eq 'Off') { $changes.restoredTree = $null }
+    Save-SyncState $stateDirectory (Update-SyncState $state $changes)
     if ((Set-SyncTask $Root $AutoUpdate) -eq 'registered') { Write-SyncLog "Sign-in task $(Get-TaskName $Root) registered." }
     else { Write-SyncLog "Auto-update off: sign-in task $(Get-TaskName $Root) not installed." }
     $summary = Invoke-WowSync -Root $Root -StateDirectory $stateDirectory -Git $git -Uv $uv -ResolutionOverride $override -Settings $settingsChoice `

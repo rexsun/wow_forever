@@ -204,7 +204,13 @@ try {
         $global:grantResult = Grant-GameRootAccess $good { throw 'The operation was canceled by the user' }
     } 6>&1 | Out-String -Width 4096)
     Assert ($global:grantResult -eq $false -and $text -like '*icacls*') 'A cancelled UAC prompt must print the manual command and return false'
-    $checks += 3
+    $global:answers.Enqueue('y')
+    $text = (& {
+        function Test-DirectoryWritable { $false }
+        $global:grantResult = Grant-GameRootAccess $good { 5 }
+    } 6>&1 | Out-String -Width 4096)
+    Assert ($global:grantResult -eq $false -and $text -like '*exited with code 5*' -and $text -like '*icacls "*') 'A failing icacls must print the manual command and return false'
+    $checks += 4
 
     $global:wingetCalls = 0
     $global:answers.Clear()
@@ -245,7 +251,8 @@ try {
     function New-IntegrationGame([string]$Path) {
         New-GameRoot $Path
         Write-File (Join-Path $Path 'Interface\AddOns\Mine\m.lua') 'mine'
-        Write-File (Join-Path $Path 'WTF\Config.wtf') "SET gxWindowedResolution `"2560x1440`"`r`n"
+        Write-File (Join-Path $Path 'WTF\Config.wtf') "SET gxWindowedResolution `"3440x1440`"`r`n"
+        Write-File (Join-Path $Path 'Interface\.env') $envMap
     }
     $wtfHash = { param($Game) (Get-ChildItem -LiteralPath (Join-Path $Game 'WTF') -Recurse -File | Sort-Object FullName | Get-FileHash | ForEach-Object Hash) -join ',' }
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -282,6 +289,22 @@ try {
         Assert ((Get-Content -LiteralPath (Join-Path $game 'Interface\AddOns\A\a.lua') -Raw) -eq 'a = 2') 'The later sync must still update the add-ons'
         Assert ((& $wtfHash $game) -eq $hashBefore) 'A later sync must leave WTF byte-identical after a bundle change'
         $checks += 7
+
+        $global:answers.Clear()
+        & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $game 'Interface\sync_from_github.ps1') -Mode Install -GameRoot $game -AutoUpdate Off -Repository $upstream | Out-Null
+        Assert ((Read-SyncState (Get-StateDirectory $game)).settings -eq 'Off') 'Install without -Settings must keep a stored Off'
+        Assert ((& $wtfHash $game) -eq $hashBefore) 'Install without -Settings must leave WTF byte-identical after a stored Off'
+        $checks += 2
+
+        Write-File (Join-Path $game 'Interface\AddOns\Theirs\t.lua') 'theirs'
+        foreach ($answer in @('1', '1', 'n', '2', 'y')) { $global:answers.Enqueue($answer) }
+        $run = Start-InstallWizard $upstream { @($game) } { '2560x1440' } $runReal 6>$null
+        Assert ($run.Status -eq 'Installed') "The re-run with Delete yes must install: $($run.Message)"
+        $removedFolders = @(Get-ChildItem -LiteralPath (Get-AddonBackupRoot $game) -Directory -Filter 'removed-addons-*')
+        Assert (-not (Test-Path -LiteralPath (Join-Path $game 'Interface\AddOns\Theirs'))) 'A re-run with Delete yes must move an untracked add-on out of AddOns'
+        Assert (@($removedFolders | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'Theirs\t.lua') }).Count -eq 1) 'The moved add-on must be in a removed-addons backup'
+        Assert (Test-Path -LiteralPath (Join-Path $game 'Interface\AddOns\A\a.lua')) 'Delete yes must keep the add-ons the repository ships'
+        $checks += 4
 
         [IO.Directory]::CreateDirectory($olderUpstream) | Out-Null
         Invoke-TestGit $olderUpstream @('init', '-q', '-b', 'main')

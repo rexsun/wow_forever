@@ -52,7 +52,7 @@ The wizard finds the `_forever_` folder (Battle.net's install record, the script
 3. **Screen resolution** (asked only when settings are adopted): the detected display is preselected from 1920x1080, 2560x1440 and 3840x2160. *Other* prints `your screen resolution is not yet supported, may have issues`, then uses the largest supported size that fits.
 4. **Auto-update from GitHub:** *on* registers the hidden sign-in task `WoWSync-<installation-hash>`; *off* installs once and registers nothing.
 
-If your account cannot write to the game folder (for example under `C:\Program Files (x86)`), the wizard offers one elevated `icacls` grant of Modify on that folder; nothing else runs as administrator. Replaced add-ons and the old `Interface` go to `WoW Addon Backups\_forever_` beside the install, never into the game folder; the wizard prints the path when it finishes.
+If your account cannot write to the game folder (for example under `C:\Program Files (x86)`), the wizard offers one elevated `icacls` grant of Modify on that folder; Git's own installer may also ask for administrator approval if Git is missing, and nothing else runs as administrator. Replaced add-ons and the old `Interface` go to `WoW Addon Backups\_forever_` beside the install. Where your account cannot write there, as under `C:\Program Files (x86)`, they fall back to `addon-backups` inside the game folder (`_forever_\addon-backups`); the wizard prints the path when it finishes.
 
 Running the wizard again changes your answers in place. To see the state afterwards: `powershell -ExecutionPolicy Bypass -File "<game folder>\Interface\sync_from_github.ps1" -Mode Status`.
 
