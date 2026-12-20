@@ -248,6 +248,31 @@ try {
     Assert (@($tempAfter | Where-Object { $tempBefore -notcontains $_ }).Count -eq 0) 'The wizard must delete its temporary folder'
     $checks += 2
 
+    $global:answers.Clear()
+    foreach ($answer in @('1', '1', 'n', '1', 'y')) { $global:answers.Enqueue($answer) }
+    $exitRun = Start-InstallWizard $local { @($good) } { '2560x1440' } { param($Arguments) 1 } 6>$null
+    Assert ($exitRun.Status -eq 'Failed' -and $exitRun.Message -like '*exit code 1*Backups:*') "A failing install script must return Failed with its exit code and the backup folder: $($exitRun.Message)"
+    function New-OverrideSource([string]$Path, [string]$Override) {
+        Write-File (Join-Path $Path 'Interface\tools\WowResolution.psm1') (Get-Content -LiteralPath (Join-Path $interfaceRoot 'tools\WowResolution.psm1') -Raw)
+        $guard = "if (`$MyInvocation.InvocationName -eq '.') { return }"
+        $original = Get-Content -LiteralPath (Join-Path $interfaceRoot 'sync_from_github.ps1') -Raw
+        Assert ($original.Contains($guard)) 'The dot-source guard moved; update New-OverrideSource'
+        Write-File (Join-Path $Path 'Interface\sync_from_github.ps1') $original.Replace($guard, "$Override`n$guard")
+    }
+    $unwritableSource = Join-Path $testRoot 'unwritable source'
+    New-OverrideSource $unwritableSource 'function Test-DirectoryWritable([string]$Path) { return $false }'
+    $global:answers.Clear()
+    foreach ($answer in @('1', 'n')) { $global:answers.Enqueue($answer) }
+    $declinedRun = Start-InstallWizard $unwritableSource { @($good) } { '2560x1440' } { param($Arguments) throw "must not run" } 6>$null
+    Assert ($declinedRun.Status -eq 'Cancelled' -and $declinedRun.Message -like '*cannot write*Nothing was changed*') "Declining the permission grant must cancel the wizard: $($declinedRun.Message)"
+    $runningSource = Join-Path $testRoot 'running source'
+    New-OverrideSource $runningSource 'function Test-InstallationRunning([string]$Root) { return $true }'
+    $global:answers.Clear()
+    foreach ($answer in @('1', '', 'q')) { $global:answers.Enqueue($answer) }
+    $runningRun = Start-InstallWizard $runningSource { @($good) } { '2560x1440' } { param($Arguments) throw "must not run" } 6>$null
+    Assert ($runningRun.Status -eq 'Cancelled' -and $runningRun.Message -like '*WoW is running*' -and $global:answers.Count -eq 0) "Quitting the Close WoW prompt must cancel after it was asked again: $($runningRun.Message)"
+    $checks += 3
+
     $outputSource = Join-Path $testRoot 'output source'
     foreach ($relative in @('tools\WowResolution.psm1')) { Write-File (Join-Path $outputSource "Interface\$relative") (Get-Content -LiteralPath (Join-Path $interfaceRoot $relative) -Raw) }
     Write-File (Join-Path $outputSource 'Interface\sync_from_github.ps1') ("[CmdletBinding()]`r`nparam([string]`$Mode, [string]`$GameRoot, [string]`$AddOns, [string]`$Settings, [string]`$AutoUpdate, [string]`$Resolution)`r`nif (`$Mode) { Write-Output 'WIZARD-INSTALL-MARKER'; exit 0 }`r`n")

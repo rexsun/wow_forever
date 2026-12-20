@@ -101,6 +101,51 @@ try {
     Assert (-not (Test-Path -LiteralPath (Join-Path $locked '.git'))) 'Locked rollback left a .git folder'
     $checks += 3
 
+    $keepFail = Join-Path $testRoot 'WoW\keep fail game'
+    Write-File (Join-Path $keepFail 'Wow.exe') ''
+    Write-File (Join-Path $keepFail 'Interface\keep.txt') 'top'
+    Write-File (Join-Path $keepFail 'Interface\AddOns\Mine\m.lua') 'mine'
+    $global:keepFailLock = $null
+    $keepFailMessage = ''
+    try {
+        & {
+            function Restore-KeptAddOns([string]$PreviousAddOns, [string]$AddOnsDirectory, $Stranded) {
+                $global:keepFailLock = Start-DirectoryLock (Join-Path $PreviousAddOns 'Mine')
+                throw 'The kept move failed'
+            }
+            try { Initialize-Checkout $git $keepFail $upstream { $false } (Join-Path $gitData 'keepfail') 'Keep' 6>$null } catch { $global:keepFailMessage = $_.Exception.Message }
+        }
+    } finally { if ($global:keepFailLock) { Stop-DirectoryLock $global:keepFailLock } }
+    $keepFailBackup = @(Get-ChildItem -LiteralPath (Join-Path $testRoot 'WoW Addon Backups\keep fail game') -Directory -Filter 'bootstrap-*')[0].FullName
+    Assert ($keepFailMessage -like 'Install failed*' -and $keepFailMessage -like '*The kept move failed*') "A failed Keep move must report an install failure: $keepFailMessage"
+    Assert ((Read-File (Join-Path $keepFail 'Interface\keep.txt')) -eq 'top') 'A failed Keep rollback must still put back every item that can go back'
+    Assert (-not (Test-Path -LiteralPath (Join-Path $keepFail '.git')) -and -not (Test-Path -LiteralPath (Join-Path $gitData 'keepfail'))) 'A failed Keep rollback must remove the Git data'
+    Assert ($keepFailMessage -like 'Install failed and could not be fully rolled back*' -and $keepFailMessage -like '*AddOns*' -and $keepFailMessage -like "*$(Join-Path $keepFailBackup 'Interface')*" -and $keepFailMessage -like '*by hand*') "An item that cannot go back must be named with its location: $keepFailMessage"
+    Assert (Test-Path -LiteralPath (Join-Path $keepFailBackup 'Interface\AddOns\Mine\m.lua')) 'The item that could not go back must stay in the backup'
+    Assert (-not (Test-Path -LiteralPath (Join-Path $keepFail 'Interface\AddOns\A'))) 'The failed checkout must be moved out of Interface'
+    Start-Sleep -Milliseconds 1100
+    Initialize-Checkout $git $keepFail $upstream { $false } (Join-Path $gitData 'keepfail') 6>$null
+    Assert (Test-Path -LiteralPath (Join-Path $keepFail '.git') -PathType Leaf) 'A later Install must not be blocked by the failed one'
+    $checks += 7
+
+    $strayGame = Join-Path $testRoot 'WoW\stray game'
+    Write-File (Join-Path $strayGame 'Wow.exe') ''
+    Write-File (Join-Path $strayGame 'Interface\AddOns\Mine\m.lua') 'mine'
+    $strayMessage = ''
+    & {
+        function Restore-KeptAddOns([string]$PreviousAddOns, [string]$AddOnsDirectory, $Stranded) {
+            Write-File (Join-Path $AddOnsDirectory 'Stray\s.lua') 'stray'
+            $Stranded.Add('Stray')
+            throw 'Stray could not go back'
+        }
+        try { Initialize-Checkout $git $strayGame $upstream { $false } (Join-Path $gitData 'stray') 'Keep' 6>$null } catch { $global:strayMessage = $_.Exception.Message }
+    }
+    $strayBackup = @(Get-ChildItem -LiteralPath (Join-Path $testRoot 'WoW Addon Backups\stray game') -Directory -Filter 'bootstrap-*')[0].FullName
+    Assert ($strayMessage -like 'Install failed and could not be fully rolled back*' -and $strayMessage -like '*Stray*' -and $strayMessage -like "*$(Join-Path $strayBackup 'failed-Interface\AddOns')*") "A kept folder stranded by the Keep move must be reported at its final location: $strayMessage"
+    Assert (Test-Path -LiteralPath (Join-Path $strayBackup 'failed-Interface\AddOns\Stray\s.lua')) 'The stranded kept folder must be where the message says'
+    Assert (Test-Path -LiteralPath (Join-Path $strayGame 'Interface\AddOns\Mine\m.lua')) 'The original add-ons must be back after a stranded Keep move'
+    $checks += 3
+
     # Reproduces Install started from a shell whose current directory is Interface.
     $lock = Start-DirectoryLock (Join-Path $syncGame 'Interface')
     try { Initialize-Checkout $git $syncGame $upstream { $false } (Join-Path $gitData 'game') } finally { Stop-DirectoryLock $lock }
@@ -587,7 +632,7 @@ try {
             if ($Destination -like '*\Interface\AddOns\Z2') { throw 'Z2 cannot move back' }
             [IO.Directory]::Move($Source, $Destination)
         }
-        try { Move-AddOnFolders $syncGame @('Z1', 'Z2', 'Z3') | Out-Null } catch { $global:rollbackMessage =$_.Exception.Message }
+        try { Move-AddOnFolders $syncGame @('Z1', 'Z2', 'Z3') 'removed-addons-' | Out-Null } catch { $global:rollbackMessage =$_.Exception.Message }
     }
     $strandedBackup = @(Get-ChildItem -LiteralPath (Get-AddonBackupRoot $syncGame) -Directory -Filter 'removed-addons-*' | Sort-Object Name -Descending)[0]
     Assert (Test-Path -LiteralPath (Join-Path $syncGame 'Interface\AddOns\Z1\z.lua')) 'A failed rollback must still put back every folder that can go back'
@@ -602,17 +647,18 @@ try {
     foreach ($zone in 'K1', 'K2', 'K3') { Write-File (Join-Path $keepPrevious "$zone\k.lua") $zone }
     [IO.Directory]::CreateDirectory($keepTarget) | Out-Null
     $keepMessage = ''
+    $global:keepStranded = New-Object Collections.Generic.List[string]
     & {
         function Move-PathAtomic([string]$Source, [string]$Destination) {
             if ($Source -like '*\rollback previous\K3') { throw 'K3 is locked' }
             if ($Destination -like '*\rollback previous\K2') { throw 'K2 cannot move back' }
             [IO.Directory]::Move($Source, $Destination)
         }
-        try { Restore-KeptAddOns $keepPrevious $keepTarget | Out-Null } catch { $global:keepMessage =$_.Exception.Message }
+        try { Restore-KeptAddOns $keepPrevious $keepTarget $global:keepStranded | Out-Null } catch { $global:keepMessage =$_.Exception.Message }
     }
     Assert (Test-Path -LiteralPath (Join-Path $keepPrevious 'K1\k.lua')) 'A failed Keep rollback must still put back every folder that can go back'
     Assert (Test-Path -LiteralPath (Join-Path $keepTarget 'K2\k.lua')) 'A Keep folder that cannot go back must stay where it is'
-    Assert ($keepMessage -like '*K3*' -and $keepMessage -like '*K3 is locked*' -and $keepMessage -like '*K2*' -and $keepMessage -like "*$keepTarget*" -and $keepMessage -like '*by hand*') "A failed Keep rollback must name the failed folder, its reason, what stayed and where: $keepMessage"
+    Assert ($keepMessage -like '*K3 is locked*' -and $global:keepStranded.Count -eq 1 -and $global:keepStranded[0] -eq 'K2') "A failed Keep rollback must rethrow the original failure and list the folder that stayed: $keepMessage"
     $checks += 3
 
     $backupRoot = Get-AddonBackupRoot $syncGame
@@ -712,9 +758,9 @@ try {
     Write-File (Join-Path $syncGame 'Interface\AddOns\Mine\m.lua') 'mine'
     Write-File (Join-Path $syncGame 'Interface\AddOns\Mine\extra.lua') 'extra'
     $collisionLog = Update-Checkout $git $syncGame 'refs/remotes/origin/main' (Get-StateDirectory $syncGame) 6>&1 | Out-String -Width 4096
-    $mineBackups = @(Get-ChildItem -LiteralPath (Get-AddonBackupRoot $syncGame) -Directory -Filter 'removed-addons-*' | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'Mine\m.lua') })
+    $mineBackups = @(Get-ChildItem -LiteralPath (Get-AddonBackupRoot $syncGame) -Directory -Filter 'replaced-addons-*' | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'Mine\m.lua') })
     Assert ((Read-File (Join-Path $syncGame 'Interface\AddOns\Mine\m.lua')) -eq 'repository' -and -not (Test-Path -LiteralPath (Join-Path $syncGame 'Interface\AddOns\Mine\extra.lua'))) 'A shipped add-on must replace the kept folder of the same name, not mix with it'
-    Assert ($mineBackups.Count -eq 1 -and (Read-File (Join-Path $mineBackups[0].FullName 'Mine\m.lua')) -eq 'mine' -and (Read-File (Join-Path $mineBackups[0].FullName 'Mine\extra.lua')) -eq 'extra') 'The kept copy must be found whole in removed-addons before the checkout'
+    Assert ($mineBackups.Count -eq 1 -and (Read-File (Join-Path $mineBackups[0].FullName 'Mine\m.lua')) -eq 'mine' -and (Read-File (Join-Path $mineBackups[0].FullName 'Mine\extra.lua')) -eq 'extra') 'The kept copy must be found whole in replaced-addons before the checkout'
     Assert ($collisionLog -like '*Kept add-on Mine is now shipped by the repository; your copy was moved to *') "The collision must be logged: $collisionLog"
     $checks += 3
 
@@ -734,6 +780,17 @@ try {
     Update-Checkout $git $syncGame 'refs/remotes/origin/main' (Get-StateDirectory $syncGame) 6>&1 | Out-Null
     Assert ((Read-File (Join-Path $syncGame 'Interface\AddOns\Z1\z.lua')) -eq 'z1 repository') 'Once the lock is gone the same collision must resolve'
     $checks += 4
+
+    $backupRoot = Get-AddonBackupRoot $syncGame
+    Get-ChildItem -LiteralPath $backupRoot -Directory -Filter 'removed-addons-*' | Remove-Item -Recurse -Force
+    Write-File (Join-Path $backupRoot 'removed-addons-20260101-000000\Theirs\t.lua') 'replace backup'
+    $collisionBackups = @(Get-ChildItem -LiteralPath $backupRoot -Directory -Filter 'replaced-addons-*')
+    Assert ($collisionBackups.Count -ge 1 -and @(Get-ChildItem -LiteralPath $backupRoot -Directory -Filter 'removed-addons-*').Count -eq 1) 'Collision backups must not share the Replace backup prefix'
+    foreach ($stamp in '20260102-000000', '20260103-000000') { Write-File (Join-Path $backupRoot "replaced-addons-$stamp\Extra\e.lua") 'collision' }
+    Remove-OldSyncBackups $git $syncGame $state
+    Assert ((Read-File (Join-Path $backupRoot 'removed-addons-20260101-000000\Theirs\t.lua')) -eq 'replace backup') 'Collision backups must never prune a Replace backup'
+    Assert (@(Get-ChildItem -LiteralPath $backupRoot -Directory -Filter 'replaced-addons-*').Count -eq 2) 'Collision backups must be pruned to two among themselves'
+    $checks += 3
 
     $stubScript = '[CmdletBinding()]' + "`n" + 'param([string]$Mode, [string]$GameRoot, [string]$Branch, [string]$Resolution, [string]$EnvSource, [string]$EnvSourceKey, [string]$AddOns, [string]$Settings, [string]$AutoUpdate, [string]$Repository)' + "`n" + 'Write-Host ''Needs attention: stub child line''' + "`n" + 'exit 0' + "`n"
     Write-File (Join-Path $upstream 'Interface\sync_from_github.ps1') $stubScript

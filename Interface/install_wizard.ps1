@@ -181,6 +181,7 @@ function Grant-GameRootAccess([string]$GameRoot, [scriptblock]$RunElevated = {
     Write-Host "Your account cannot write to $GameRoot. Windows will ask for administrator approval once, to give your account Modify permission on that folder only."
     if (-not (Read-YesNo 'Grant that permission now?' $true)) {
         Write-Host "To do it yourself, run this in an administrator PowerShell: $manual"
+        $script:GrantDeclined = $true
         return $false
     }
     try {
@@ -260,7 +261,8 @@ function Start-InstallWizard([string]$SourceBase = $script:WizardSourceBase, [sc
         while (Test-InstallationRunning $targetRoot) {
             if ((([string](& $script:ReadAnswer 'Close WoW, then press Enter (q to quit)')).Trim()) -eq 'q') { return New-WizardResult 'Cancelled' 'WoW is running. Nothing was changed.' }
         }
-        if (-not (Grant-GameRootAccess $targetRoot)) { return New-WizardResult 'Failed' "Your account cannot write to $targetRoot. Nothing was changed." }
+        $script:GrantDeclined = $false
+        if (-not (Grant-GameRootAccess $targetRoot)) { return New-WizardResult $(if ($script:GrantDeclined) { 'Cancelled' } else { 'Failed' }) "Your account cannot write to $targetRoot. Nothing was changed." }
         $detected = try { [string](& $DetectResolution) } catch { '' }
         $answers = Get-WizardAnswers $targetRoot $detected
         Write-InstallSummary $targetRoot $answers

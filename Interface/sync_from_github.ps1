@@ -43,8 +43,9 @@ runs one sync. Left out, the task is registered as before.
 Add-ons: -AddOns Keep at the first install moves add-on folders that the repository does not ship back into
 Interface\AddOns (a same-named folder stays in the backup, the repository's wins). -AddOns Replace on an existing
 checkout moves add-on folders that are neither tracked nor Git-ignored to removed-addons-<timestamp> in the backup
-folder. At the first install Replace, and on an existing checkout Keep, is the default behaviour. Only the
-newest backups of each kind are kept.
+folder. A kept add-on that a later update starts shipping is moved to replaced-addons-<timestamp> in the backup
+folder before the repository's copy is checked out. At the first install Replace, and on an existing checkout Keep,
+is the default behaviour. Only the newest backups of each kind are kept.
 
 Uninstall removes the task only. Status prints configuration, state and the recent log.
 .EXAMPLE
@@ -329,7 +330,7 @@ function Update-Checkout([string]$Git, [string]$Root, [string]$Target, [string]$
     $shipped = Get-TrackedAddOnNames $Git $Root $targetCommit
     $collisions = @(Get-UntrackedAddOnNames $Git $Root | Where-Object { $shipped -contains $_ })
     if ($collisions.Count -gt 0) {
-        $backup = Move-AddOnFolders $Root $collisions
+        $backup = Move-AddOnFolders $Root $collisions 'replaced-addons-'
         foreach ($name in $collisions) { Write-SyncLog "Kept add-on $name is now shipped by the repository; your copy was moved to $backup." }
     }
     Invoke-Git $Git $Root @('checkout', '--force', '-B', $Branch, $targetCommit) | Out-Null
@@ -764,6 +765,7 @@ function Remove-OldSyncBackups([string]$Git, [string]$Root, [string]$StateDirect
     $removed = @()
     $removed += Remove-OldBackups (Get-AddonBackupRoot $Root) 'bootstrap-*'
     $removed += Remove-OldBackups (Get-AddonBackupRoot $Root) 'removed-addons-*'
+    $removed += Remove-OldBackups (Get-AddonBackupRoot $Root) 'replaced-addons-*'
     $removed += Remove-OldBackups $StateDirectory 'local-changes-*.patch'
     $removed += Remove-OldBackups $StateDirectory 'env-*.bak'
     $branches = @((Invoke-Git $Git $Root @('for-each-ref', '--sort=-refname', '--format=%(refname:short)', 'refs/heads/sync-backup-*') -AllowFailure).Output -split '\r?\n' | Where-Object { $_ })
@@ -798,8 +800,9 @@ function Move-PathAtomic([string]$Source, [string]$Destination) {
 Moves each add-on folder of $PreviousAddOns that the checkout does not ship into $AddOnsDirectory; returns the names.
 .DESCRIPTION
 All or nothing: when a move fails, the folders already moved go back to $PreviousAddOns before the error is rethrown.
+The names that could not go back are added to $Stranded for the caller to report.
 #>
-function Restore-KeptAddOns([string]$PreviousAddOns, [string]$AddOnsDirectory) {
+function Restore-KeptAddOns([string]$PreviousAddOns, [string]$AddOnsDirectory, [Collections.Generic.List[string]]$Stranded) {
     [IO.Directory]::CreateDirectory($AddOnsDirectory) | Out-Null
     $moved = New-Object Collections.Generic.List[string]
     foreach ($folder in @(Get-ChildItem -LiteralPath $PreviousAddOns -Directory -Force)) {
@@ -807,11 +810,8 @@ function Restore-KeptAddOns([string]$PreviousAddOns, [string]$AddOnsDirectory) {
         if (Test-Path -LiteralPath $destination) { continue }
         try { Move-PathAtomic $folder.FullName $destination }
         catch {
-            $reason = $_.Exception.Message
             $stuck = Undo-FolderMoves $moved $AddOnsDirectory $PreviousAddOns
-            if ($stuck.Count -gt 0) {
-                throw "Could not move add-on folder $($folder.Name) out of $PreviousAddOns ($reason). These folders could not be put back and are in ${AddOnsDirectory}: $($stuck -join ', '). Move them back by hand."
-            }
+            if ($null -ne $Stranded) { foreach ($name in $stuck) { $Stranded.Add($name) } }
             throw
         }
         $moved.Add($folder.Name)
@@ -850,13 +850,14 @@ function Get-TrackedAddOnNames([string]$Git, [string]$Root, [string]$Commit) {
 
 <#
 .SYNOPSIS
-Moves the named folders of Interface\AddOns into a new removed-addons-<timestamp> in the backup folder; returns it.
+Moves the named folders of Interface\AddOns into a new <Prefix><timestamp> in the backup folder; returns it.
+Replace uses removed-addons- and the collision backups of Update-Checkout use replaced-addons-, so pruning one kind never deletes the other.
 .DESCRIPTION
 All or nothing: when a move fails, the folders already moved go back to Interface\AddOns (last first), the empty
 backup folder is removed, and the error names the folder that failed and says nothing was moved.
 #>
-function Move-AddOnFolders([string]$Root, [string[]]$Names) {
-    $backup = Join-Path (Get-AddonBackupRoot $Root) ('removed-addons-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+function Move-AddOnFolders([string]$Root, [string[]]$Names, [string]$Prefix) {
+    $backup = Join-Path (Get-AddonBackupRoot $Root) ($Prefix + (Get-Date -Format 'yyyyMMdd-HHmmss'))
     [IO.Directory]::CreateDirectory($backup) | Out-Null
     $done = New-Object Collections.Generic.List[string]
     foreach ($name in $Names) {
@@ -886,7 +887,7 @@ nothing: see Move-AddOnFolders.
 function Remove-UntrackedAddOns([string]$Git, [string]$Root) {
     $names = @(Get-UntrackedAddOnNames $Git $Root)
     if ($names.Count -eq 0) { return $null }
-    $backup = Move-AddOnFolders $Root $names
+    $backup = Move-AddOnFolders $Root $names 'removed-addons-'
     Write-SyncLog "Moved $($names.Count) add-on folder(s) the repository does not ship to $backup."
     return $backup
 }
@@ -910,6 +911,7 @@ function Initialize-Checkout([string]$Git, [string]$Root, [string]$Repo, [script
     $movedItems = New-Object Collections.Generic.List[string]
     $checkoutStarted = $false
     $savedFonts = @()
+    $strandedKept = New-Object Collections.Generic.List[string]
     try {
         [IO.Directory]::CreateDirectory((Split-Path $GitDirectory -Parent)) | Out-Null
         Invoke-Git $Git $Root @('init', '--quiet', '--separate-git-dir', $GitDirectory) | Out-Null
@@ -946,7 +948,7 @@ function Initialize-Checkout([string]$Git, [string]$Root, [string]$Repo, [script
             }
         }
         if ($AddOns -eq 'Keep' -and (Test-Path -LiteralPath (Join-Path $previous 'AddOns') -PathType Container)) {
-            $keptNames = @(Restore-KeptAddOns (Join-Path $previous 'AddOns') (Join-Path $interface 'AddOns'))
+            $keptNames = @(Restore-KeptAddOns (Join-Path $previous 'AddOns') (Join-Path $interface 'AddOns') $strandedKept)
             Write-SyncLog ('Kept {0} add-on folder(s) the repository does not ship.' -f $keptNames.Count)
         }
         Write-SyncLog "Checkout created. Previous Interface and fonts: $backup"
@@ -957,23 +959,36 @@ function Initialize-Checkout([string]$Git, [string]$Root, [string]$Repo, [script
         if ($cause -is [IO.IOException] -or $cause -is [UnauthorizedAccessException] -or $failure -match 'in use|being used') {
             $failure += ' Close File Explorer windows, editors and other programs using files inside Interface, then retry.'
         }
+        $leftovers = Join-Path $backup 'failed-Interface'
+        $stranded = New-Object Collections.Generic.List[object]
         if ($checkoutStarted -and (Test-Path -LiteralPath $interface)) {
-            $leftovers = Join-Path $backup 'failed-Interface'
-            [IO.Directory]::CreateDirectory($leftovers) | Out-Null
-            foreach ($item in @(Get-ChildItem -LiteralPath $interface -Force)) {
-                Move-PathAtomic $item.FullName (Join-Path $leftovers $item.Name)
+            try {
+                [IO.Directory]::CreateDirectory($leftovers) | Out-Null
+                $generated = @(Get-ChildItem -LiteralPath $interface -Force)
+            } catch { $generated = @() }
+            foreach ($item in $generated) {
+                try { Move-PathAtomic $item.FullName (Join-Path $leftovers $item.Name) } catch { }
             }
         }
         foreach ($name in $movedItems) {
-            Move-PathAtomic (Join-Path $previous $name) (Join-Path $interface $name)
+            try { Move-PathAtomic (Join-Path $previous $name) (Join-Path $interface $name) }
+            catch { $stranded.Add([pscustomobject]@{ Name = $name; Location = $previous }) }
+        }
+        foreach ($name in $strandedKept) {
+            $location = if (Test-Path -LiteralPath (Join-Path $leftovers "AddOns\$name")) { Join-Path $leftovers 'AddOns' } else { Join-Path $interface 'AddOns' }
+            $stranded.Add([pscustomobject]@{ Name = $name; Location = $location })
         }
         foreach ($font in $savedFonts) {
-            Copy-Item -LiteralPath (Join-Path $backup $font) -Destination (Join-Path $Root $font) -Force
+            try { Copy-Item -LiteralPath (Join-Path $backup $font) -Destination (Join-Path $Root $font) -Force }
+            catch { $stranded.Add([pscustomobject]@{ Name = $font; Location = (Split-Path (Join-Path $backup $font) -Parent) }) }
         }
         foreach ($gitData in @((Join-Path $Root '.git'), $GitDirectory)) {
-            if (Test-Path -LiteralPath $gitData) { Remove-Item -LiteralPath $gitData -Recurse -Force -Confirm:$false }
+            try { if (Test-Path -LiteralPath $gitData) { Remove-Item -LiteralPath $gitData -Recurse -Force -Confirm:$false } }
+            catch { $stranded.Add([pscustomobject]@{ Name = (Split-Path $gitData -Leaf); Location = (Split-Path $gitData -Parent) }) }
         }
-        throw "Install failed and was rolled back: $failure"
+        if ($stranded.Count -eq 0) { throw "Install failed and was rolled back: $failure" }
+        $where = (@($stranded | Group-Object Location | ForEach-Object { '{0}: {1}' -f $_.Name, (($_.Group | ForEach-Object Name) -join ', ') })) -join ' and in '
+        throw "Install failed and could not be fully rolled back: $($failure.TrimEnd('.', ' ')). These items are still in $where. Move them back into $interface by hand."
     }
 }
 
