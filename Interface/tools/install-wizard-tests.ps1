@@ -176,6 +176,138 @@ try {
     $bytes = [IO.File]::ReadAllBytes((Join-Path $envRoot 'Interface\.env'))
     Assert ($bytes.Count -eq 18 -and $bytes[0] -eq 0x57) '.env must be written without a byte order mark'
     $checks += 3
+
+    $source = Get-Content -LiteralPath (Join-Path $interfaceRoot 'install_wizard.ps1') -Raw
+    Assert ($source -notmatch '(?m)^\s*exit\b' -and $source -notmatch '(?m)^param\s*\(') 'The wizard must not call exit or declare script parameters'
+    Assert ($source.Split("`n").Count -le 400) 'The wizard must stay at or under 400 lines'
+    $checks += 2
+
+    $global:elevated = @()
+    $elevate = { param($Root, $User) $global:elevated += , @($Root, $User); 0 }
+    Assert ((Grant-GameRootAccess $good $elevate) -eq $true -and $global:elevated.Count -eq 0) 'A writable folder needs no grant'
+    $global:answers.Clear()
+    $global:answers.Enqueue('n')
+    $text = (& {
+        function Test-DirectoryWritable { $false }
+        $global:grantResult = Grant-GameRootAccess $good $elevate
+    } 6>&1 | Out-String -Width 4096)
+    Assert ($global:grantResult -eq $false -and $global:elevated.Count -eq 0 -and $text -like '*icacls*') 'A declined grant must change nothing and print the icacls command'
+    $global:answers.Enqueue('y')
+    & {
+        function Test-DirectoryWritable { $false }
+        $global:grantResult = Grant-GameRootAccess $good $elevate 6>$null
+    }
+    Assert ($global:elevated.Count -eq 1 -and $global:elevated[0][0] -eq $good -and $global:elevated[0][1] -eq [Security.Principal.WindowsIdentity]::GetCurrent().Name) 'The grant must run for the current user on the confirmed folder'
+    $global:answers.Enqueue('y')
+    $text = (& {
+        function Test-DirectoryWritable { $false }
+        $global:grantResult = Grant-GameRootAccess $good { throw 'The operation was canceled by the user' }
+    } 6>&1 | Out-String -Width 4096)
+    Assert ($global:grantResult -eq $false -and $text -like '*icacls*') 'A cancelled UAC prompt must print the manual command and return false'
+    $checks += 3
+
+    $global:wingetCalls = 0
+    $global:answers.Clear()
+    foreach ($answer in @('n', 'n')) { $global:answers.Enqueue($answer) }
+    $tools = & {
+        function Find-Tool { param($Name, $Hint) $null }
+        Install-MissingTools $true { $global:wingetCalls++; 0 } 6>$null
+    }
+    Assert (-not $tools.Ready -and $tools.Commands -contains 'winget install --id Git.Git -e' -and $tools.Commands -contains 'winget install --id astral-sh.uv -e' -and $global:wingetCalls -eq 0) 'Declined prerequisites must be listed as commands and never installed'
+    $checks += 1
+
+    $local = Join-Path $testRoot 'local source'
+    foreach ($relative in @('sync_from_github.ps1', 'tools\WowResolution.psm1')) { Write-File (Join-Path $local "Interface\$relative") (Get-Content -LiteralPath (Join-Path $interfaceRoot $relative) -Raw) }
+    $saved = Save-WizardScripts $local (Join-Path $testRoot 'saved')
+    Assert ($saved -eq (Join-Path $testRoot 'saved\sync_from_github.ps1') -and (Test-Path -LiteralPath $saved) -and (Test-Path -LiteralPath (Join-Path $testRoot 'saved\tools\WowResolution.psm1'))) 'The wizard must save both scripts'
+    $checks += 1
+
+    $tempBefore = @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Directory -Filter 'wowf-install-*' | ForEach-Object Name)
+    $global:answers.Clear()
+    foreach ($answer in @('1', '1', 'n', '1', 'y')) { $global:answers.Enqueue($answer) }
+    $failedRun = Start-InstallWizard $local { @($good) } { '2560x1440' } { param($Arguments) throw 'boom' } 6>$null
+    $tempAfter = @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Directory -Filter 'wowf-install-*' | ForEach-Object Name)
+    Assert ($failedRun.Status -eq 'Failed' -and $failedRun.Message -like '*boom*') 'A failing install must return Failed with its message'
+    Assert (@($tempAfter | Where-Object { $tempBefore -notcontains $_ }).Count -eq 0) 'The wizard must delete its temporary folder'
+    $checks += 2
+
+    $git = (Get-Command git -CommandType Application | Select-Object -First 1).Source
+    function Invoke-TestGit([string]$Root, [string[]]$Arguments) {
+        $result = Invoke-Native $git (@('-C', $Root, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid') + $Arguments)
+        if ($result.Code -ne 0) { throw "git $($Arguments -join ' ') failed: $($result.Error)" }
+    }
+    function Copy-RepoFiles([string]$Upstream) {
+        Copy-Item -LiteralPath (Join-Path (Split-Path $interfaceRoot -Parent) '.gitignore') -Destination (Join-Path $Upstream '.gitignore') -Force
+        foreach ($relative in @('sync_from_github.ps1', 'sync_from_github.vbs', 'tools\WowResolution.psm1')) {
+            Write-File (Join-Path $Upstream "Interface\$relative") (Get-Content -LiteralPath (Join-Path $interfaceRoot $relative) -Raw)
+        }
+    }
+    function New-IntegrationGame([string]$Path) {
+        New-GameRoot $Path
+        Write-File (Join-Path $Path 'Interface\AddOns\Mine\m.lua') 'mine'
+        Write-File (Join-Path $Path 'WTF\Config.wtf') "SET gxWindowedResolution `"2560x1440`"`r`n"
+    }
+    $wtfHash = { param($Game) (Get-ChildItem -LiteralPath (Join-Path $Game 'WTF') -Recurse -File | Sort-Object FullName | Get-FileHash | ForEach-Object Hash) -join ',' }
+    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $integration = Join-Path $testRoot 'integration'
+    $upstream = Join-Path $integration 'upstream repo'
+    $game = Join-Path $integration 'World of Warcraft\_forever_'
+    $olderUpstream = Join-Path $integration 'older upstream'
+    $olderGame = Join-Path $integration 'Older\World of Warcraft\_forever_'
+    $runReal = { param($Arguments) & $powershell @($Arguments + @('-Repository', $global:integrationRepo)) | Out-Host; $LASTEXITCODE }
+    try {
+        [IO.Directory]::CreateDirectory($upstream) | Out-Null
+        Invoke-TestGit $upstream @('init', '-q', '-b', 'main')
+        Copy-RepoFiles $upstream
+        Write-File (Join-Path $upstream 'Interface\AddOns\A\a.lua') 'a = 1'
+        Write-File (Join-Path $upstream 'Interface\Settings\WTF\global\Config.json') '{"v":1}'
+        Invoke-TestGit $upstream @('add', '-A')
+        Invoke-TestGit $upstream @('commit', '-q', '-m', 'initial')
+        New-IntegrationGame $game
+        $hashBefore = & $wtfHash $game
+        $global:integrationRepo = $upstream
+        $global:answers.Clear()
+        foreach ($answer in @('1', '2', 'n', '2', 'y')) { $global:answers.Enqueue($answer) }
+        $run = Start-InstallWizard $upstream { @($game) } { '2560x1440' } $runReal 6>$null
+        Assert ($run.Status -eq 'Installed') "The wizard run must install: $($run.Message)"
+        Assert ((Test-Path -LiteralPath (Join-Path $game 'Interface\AddOns\Mine\m.lua')) -and (Test-Path -LiteralPath (Join-Path $game 'Interface\AddOns\A\a.lua'))) 'Keep must leave the player add-on next to the pack'
+        Assert ((Read-SyncState (Get-StateDirectory $game)).settings -eq 'Off') 'The settings answer must be stored for later syncs'
+        Assert ($null -eq (Get-ScheduledTask -TaskName (Get-TaskName $game) -ErrorAction SilentlyContinue)) 'Auto-update off must register no sign-in task'
+        Assert ((& $wtfHash $game) -eq $hashBefore) 'Settings off must leave WTF byte-identical'
+        Write-File (Join-Path $upstream 'Interface\Settings\WTF\global\Config.json') '{"v":2}'
+        Write-File (Join-Path $upstream 'Interface\AddOns\A\a.lua') 'a = 2'
+        Invoke-TestGit $upstream @('add', '-A')
+        Invoke-TestGit $upstream @('commit', '-q', '-m', 'bundle change')
+        & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $game 'Interface\sync_from_github.ps1') -Mode Sync -GameRoot $game | Out-Null
+        Assert ((Get-Content -LiteralPath (Join-Path $game 'Interface\AddOns\A\a.lua') -Raw) -eq 'a = 2') 'The later sync must still update the add-ons'
+        Assert ((& $wtfHash $game) -eq $hashBefore) 'A later sync must leave WTF byte-identical after a bundle change'
+        $checks += 7
+
+        [IO.Directory]::CreateDirectory($olderUpstream) | Out-Null
+        Invoke-TestGit $olderUpstream @('init', '-q', '-b', 'main')
+        Copy-Item -LiteralPath (Join-Path (Split-Path $interfaceRoot -Parent) '.gitignore') -Destination (Join-Path $olderUpstream '.gitignore')
+        Write-File (Join-Path $olderUpstream 'Interface\sync_from_github.ps1') "[CmdletBinding()]`r`nparam([string]`$Mode, [string]`$GameRoot, [string]`$Branch)`r`nWrite-Output 'old script'`r`n"
+        Write-File (Join-Path $olderUpstream 'Interface\AddOns\A\a.lua') 'a = 1'
+        Invoke-TestGit $olderUpstream @('add', '-A')
+        Invoke-TestGit $olderUpstream @('commit', '-q', '-m', 'old')
+        New-IntegrationGame $olderGame
+        Initialize-Checkout $git $olderGame $olderUpstream { $false }
+        Copy-RepoFiles $olderUpstream
+        Invoke-TestGit $olderUpstream @('add', '-A')
+        Invoke-TestGit $olderUpstream @('commit', '-q', '-m', 'new script')
+        $global:integrationRepo = $olderUpstream
+        $global:answers.Clear()
+        foreach ($answer in @('1', '2', 'n', '2', 'y')) { $global:answers.Enqueue($answer) }
+        $run = Start-InstallWizard $olderUpstream { @($olderGame) } { '2560x1440' } $runReal 6>$null
+        Assert ($run.Status -eq 'Installed') "Re-running on an older checkout must update the in-repo script first: $($run.Message)"
+        Assert ((Read-SyncState (Get-StateDirectory $olderGame)).settings -eq 'Off') 'The re-run must store the settings answer'
+        $checks += 2
+    } finally {
+        foreach ($installed in @($game, $olderGame)) {
+            $stateFolder = Get-StateDirectory $installed
+            if (Test-Path -LiteralPath $stateFolder) { Remove-Item -LiteralPath $stateFolder -Recurse -Force }
+        }
+    }
 } finally {
     $resolved = [IO.Path]::GetFullPath($testRoot)
     $tempPrefix = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'

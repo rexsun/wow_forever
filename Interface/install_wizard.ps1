@@ -172,4 +172,111 @@ function Write-EnvFile([string]$GameRoot, [string]$Text) {
     [IO.File]::WriteAllText($path, $Text, [Text.UTF8Encoding]::new($false))
 }
 
+function Grant-GameRootAccess([string]$GameRoot, [scriptblock]$RunElevated = {
+        param($Root, $User) (Start-Process icacls.exe -Verb RunAs -Wait -PassThru -ArgumentList ('"{0}" /grant "{1}:(OI)(CI)M"' -f $Root, $User)).ExitCode }) {
+    if (Test-DirectoryWritable $GameRoot) { return $true }
+    $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $manual = 'icacls "{0}" /grant "{1}:(OI)(CI)M"' -f $GameRoot, $user
+    Write-Host "Your account cannot write to $GameRoot. Windows will ask for administrator approval once, to give your account Modify permission on that folder only."
+    if (-not (Read-YesNo 'Grant that permission now?' $true)) {
+        Write-Host "To do it yourself, run this in an administrator PowerShell: $manual"
+        return $false
+    }
+    try { $null = & $RunElevated $GameRoot $user }
+    catch {
+        Write-Host "The permission was not granted ($($_.Exception.Message)). In an administrator PowerShell run: $manual"
+        return $false
+    }
+    return [bool](Test-DirectoryWritable $GameRoot)
+}
+
+function Update-ProcessPath() {
+    $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+}
+
+function Install-MissingTools([bool]$NeedUv, [scriptblock]$Winget = { param($Id) & winget install --id $Id -e --accept-source-agreements --accept-package-agreements; $LASTEXITCODE }) {
+    $tools = @(@{ Name = 'git'; Id = 'Git.Git'; Known = 'C:\Program Files\Git\cmd\git.exe' })
+    if ($NeedUv) { $tools += @{ Name = 'uv'; Id = 'astral-sh.uv'; Known = (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\uv.exe') } }
+    $commands = New-Object Collections.Generic.List[string]
+    foreach ($tool in $tools) {
+        if (Find-Tool $tool.Name $null) { continue }
+        $command = "winget install --id $($tool.Id) -e"
+        if (-not (Read-YesNo "$($tool.Name) is required and was not found. Install it with winget?" $true)) { $commands.Add($command); continue }
+        if (-not (Get-Command winget -CommandType Application -ErrorAction SilentlyContinue)) {
+            Write-Host 'winget is not available on this computer.'
+            $commands.Add($command)
+            continue
+        }
+        & $Winget $tool.Id | Out-Host
+        Update-ProcessPath
+        if (-not (Find-Tool $tool.Name $null) -and (Test-Path -LiteralPath $tool.Known -PathType Leaf)) {
+            $env:Path = (Split-Path $tool.Known -Parent) + ';' + $env:Path
+        }
+        if (-not (Find-Tool $tool.Name $null)) { $commands.Add($command) }
+    }
+    return [pscustomobject]@{ Ready = ($commands.Count -eq 0); Commands = $commands.ToArray() }
+}
+
+function Save-WizardScripts([string]$SourceBase, [string]$Destination) {
+    $files = @(@('Interface/sync_from_github.ps1', 'sync_from_github.ps1'), @('Interface/tools/WowResolution.psm1', 'tools\WowResolution.psm1'))
+    $isUrl = $SourceBase -match '^https?://'
+    if ($isUrl) { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 }
+    foreach ($file in $files) {
+        $target = Join-Path $Destination $file[1]
+        [IO.Directory]::CreateDirectory((Split-Path $target -Parent)) | Out-Null
+        try {
+            if ($isUrl) { Invoke-WebRequest -UseBasicParsing -Uri ($SourceBase.TrimEnd('/') + '/' + $file[0]) -OutFile $target }
+            else { Copy-Item -LiteralPath (Join-Path $SourceBase $file[0].Replace('/', '\')) -Destination $target }
+        } catch { throw "Couldn't reach GitHub: $($_.Exception.Message)" }
+    }
+    return (Join-Path $Destination 'sync_from_github.ps1')
+}
+
+function New-WizardResult([string]$Status, [string]$Message) { return [pscustomobject]@{ Status = $Status; Message = $Message } }
+
+function Write-InstallSummary([string]$GameRoot, $Answers) {
+    Write-Host ''
+    Write-Host "Game folder:     $GameRoot"
+    Write-Host ('Add-ons:         ' + $(if ($Answers.AddOns -eq 'Replace') { 'the installed add-ons are moved to a backup folder' } else { 'installed add-ons are kept next to the pack' }))
+    Write-Host ('Settings:        ' + $(if ($Answers.Settings -eq 'On') { "adopt the defaults, resolution $($Answers.Resolution)" } else { 'your WTF folder is left untouched' }))
+    Write-Host ('Auto-update:     ' + $Answers.AutoUpdate)
+    if ($Answers.AddOns -eq 'Keep') { Write-Host 'Kept add-ons are not supported by the pack and can clash with it; run the wizard again and delete them if the UI misbehaves.' }
+    foreach ($note in $Answers.Notes) { Write-Host "Note: $note" }
+}
+
+function Start-InstallWizard([string]$SourceBase = $script:WizardSourceBase, [scriptblock]$FindCandidates, [scriptblock]$DetectResolution = { Get-DisplayResolution },
+    [scriptblock]$RunInstall = { param($Arguments) & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') @Arguments | Out-Host; $LASTEXITCODE }) {
+    if (-not $FindCandidates) { $FindCandidates = { Find-GameRootCandidates $PSScriptRoot "$env:ProgramData\Battle.net\Agent\product.db" } }
+    $workFolder = Join-Path ([IO.Path]::GetTempPath()) ('wowf-install-' + [guid]::NewGuid().ToString('N'))
+    try {
+        $syncScript = Save-WizardScripts $SourceBase $workFolder
+        . $syncScript
+        Import-Module (Join-Path $workFolder 'tools\WowResolution.psm1') -Force
+        $gameRoot = Select-GameRoot @(& $FindCandidates)
+        if (-not $gameRoot) { return New-WizardResult 'Cancelled' 'No game folder was chosen. Nothing was changed.' }
+        while (Test-InstallationRunning $gameRoot) {
+            if ((([string](& $script:ReadAnswer 'Close WoW, then press Enter (q to quit)')).Trim()) -eq 'q') { return New-WizardResult 'Cancelled' 'WoW is running. Nothing was changed.' }
+        }
+        if (-not (Grant-GameRootAccess $gameRoot)) { return New-WizardResult 'Failed' "Your account cannot write to $gameRoot. Nothing was changed." }
+        $detected = try { [string](& $DetectResolution) } catch { '' }
+        $answers = Get-WizardAnswers $gameRoot $detected
+        Write-InstallSummary $gameRoot $answers
+        if (-not (Read-YesNo 'Proceed?' $true)) { return New-WizardResult 'Cancelled' 'Cancelled. Nothing was changed.' }
+        $tools = Install-MissingTools ($answers.Settings -eq 'On')
+        if (-not $tools.Ready) { return New-WizardResult 'Cancelled' ("Install the missing tools, then run the wizard again. Nothing was changed.`n" + ($tools.Commands -join "`n")) }
+        if ($answers.EnvText) { Write-EnvFile $gameRoot $answers.EnvText }
+        $exitCode = @(& $RunInstall (Get-InstallArguments $syncScript $gameRoot $answers))[-1]
+        if ($exitCode -ne 0) { return New-WizardResult 'Failed' "The install did not finish (exit code $exitCode); read the messages above. Backups: $(Get-AddonBackupRoot $gameRoot)" }
+        $status = "powershell -ExecutionPolicy Bypass -File `"$gameRoot\Interface\sync_from_github.ps1`" -Mode Status"
+        return New-WizardResult 'Installed' "Installed. Backups of anything replaced: $(Get-AddonBackupRoot $gameRoot)`nCheck the installation with: $status"
+    } catch {
+        return New-WizardResult 'Failed' $_.Exception.Message
+    } finally {
+        if (Test-Path -LiteralPath $workFolder) { Remove-Item -LiteralPath $workFolder -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
 if ($env:WOWF_WIZARD_TEST -eq '1') { return }
+
+$wizardResult = Start-InstallWizard
+Write-Host $wizardResult.Message
