@@ -339,9 +339,14 @@ try {
     Assert (-not (Test-OwnerMachine $ownerRoots['flag-false'])) 'The owner flag set to False must win over private aliases'
     Assert (-not (Test-OwnerMachine $ownerRoots['no-aliases'])) 'A flagless .env without aliases must be a player'
     Assert (-not (Test-OwnerMachine (Join-Path $testRoot 'owner probe none'))) 'A machine without .env must be a player'
+    $freshPc = Join-Path $testRoot 'owner probe none'
+    Assert (Test-OwnerMachine $freshPc 'user@source.invalid') 'A machine without .env but with an -EnvSource must be an owner machine'
+    Assert (-not (Test-OwnerMachine $freshPc 'off')) 'An -EnvSource of off must not make an owner machine'
+    Assert (Test-OwnerMachine $ownerRoots['no-aliases'] 'user@source.invalid') 'A flagless .env without aliases plus an -EnvSource must be an owner machine'
+    Assert (-not (Test-OwnerMachine $ownerRoots['flag-false'] 'user@source.invalid')) 'An explicit non-owner .env must stay a player whatever the -EnvSource says'
     Assert ((ConvertTo-SettingsMode 'On') -eq 'InSync' -and (ConvertTo-SettingsMode 'SelfHosted') -eq 'SelfHosted' -and (ConvertTo-SettingsMode 'Off') -eq 'Off') 'Stored settings values must normalise, with On read as InSync'
     Assert ($null -eq (ConvertTo-SettingsMode '') -and $null -eq (ConvertTo-SettingsMode $null)) 'An empty settings value must stay unset'
-    $checks += 9
+    $checks += 13
 
     New-Item -ItemType Directory -Force -Path (Join-Path $syncGame 'WTF\Account\ACC') | Out-Null
     $savedConfig = Read-File $configPath
@@ -414,9 +419,107 @@ try {
     Assert (-not $result.Restored -and ($result.Problems -join ' ') -match 'log in once, or run the wizard again to choose an account') 'A player with no account chosen must be told to log in'
     $checks += 3
 
+    $envPath = Join-Path $syncGame 'Interface\.env'
+    if (Test-Path -LiteralPath $envPath) { Remove-Item -LiteralPath $envPath -Force }
+    $defaultProbeSync = {
+        param([hashtable]$Extra)
+        $arguments = @{
+            Root = $syncGame; StateDirectory = $state; Git = $git; Uv = 'uv.exe'
+            ProcessProbe = { $false }; SleepAction = $sleep; RestoreAction = $restore; DisplayProbe = { '3840x2160' }
+        }
+        foreach ($key in $Extra.Keys) { $arguments[$key] = $Extra[$key] }
+        return Invoke-WowSync @arguments
+    }
+    $ownerMapText = "WTF_MAP_VERSION=`"1`"`nWTF_IS_GITHUB_OWNER=True`nWTF_TEXT_0000001=`"a`"`n"
+    $ownerMapBytes = [Text.UTF8Encoding]::new($false).GetBytes($ownerMapText)
+    $fetchMap = { $global:privateFetches++; , $ownerMapBytes }
+
+    & $setTrees @{ restoredTree = $null }
+    & $newBundle
+    $calls = $global:restoreCalls
+    $global:privateFetches = 0
+    $global:lastAccount = 'unset'
+    $result = & $defaultProbeSync @{ Settings = 'InSync'; EnvSource = 'user@source.invalid'; PrivateMapFetch = $fetchMap; PriceFeedFetch = { '' } }
+    Assert ($global:privateFetches -eq 1 -and $result.PrivateMap -like 'Updated*' -and (Read-File $envPath) -ceq $ownerMapText) 'An -EnvSource on a machine without .env must fetch the flagged private map'
+    Assert ($result.Restored -and $global:restoreCalls -eq $calls + 1 -and -not $global:lastAccount) 'An -EnvSource machine without .env must restore through the private path'
+    $checks += 2
+
+    & $newBundle
+    $calls = $global:restoreCalls
+    $global:privateFetches = 0
+    $global:lastAccount = 'unset'
+    $result = & $defaultProbeSync @{ Settings = 'InSync'; SettingsAccount = 'ACC'; PrivateMapFetch = $fetchMap }
+    Assert ($global:privateFetches -eq 1 -and $result.Restored -and -not $global:lastAccount) 'The default probe must treat a flagged owner .env as the private path'
+    Write-File $envPath "WTF_IS_GITHUB_OWNER=False`nWTF_MAP_VERSION=1`n"
+    & $newBundle
+    $global:privateFetches = 0
+    $result = & $defaultProbeSync @{ Settings = 'InSync'; SettingsAccount = 'ACC'; PrivateMapFetch = $fetchMap }
+    Assert ($global:privateFetches -eq 0 -and $result.Restored -and $global:lastAccount -eq 'ACC') 'The default probe must treat a non-owner .env as a player with the public account'
+    Remove-Item -LiteralPath $envPath -Force
+    $checks += 2
+
+    $installCase = {
+        param([string]$Mode, [string]$Account, [string]$Source, [bool]$Owner)
+        $global:installOwner = $Owner
+        & {
+            $Settings = $Mode
+            $SettingsAccount = $Account
+            $EnvSource = $Source
+            $AutoUpdate = 'Off'
+            $realSync = Get-Command Invoke-WowSync -CommandType Function
+            function Invoke-WowSync {
+                param([string]$Root, [string]$StateDirectory, [string]$Git, [string]$Uv, [string]$ResolutionOverride, [string]$Settings, [string]$EnvSource, [string]$EnvSourceKey, [string]$SettingsAccount)
+                & $realSync -Root $Root -StateDirectory $StateDirectory -Git $Git -Uv 'uv.exe' -ResolutionOverride $ResolutionOverride -Settings $Settings -SettingsAccount $SettingsAccount `
+                    -OwnerProbe { $global:installOwner } -ProcessProbe { $false } -SleepAction $sleep -RestoreAction $restore -DisplayProbe { '3840x2160' } -FetchAttempts 1
+            }
+            Complete-Install $syncGame $git 3>&1
+        }
+    }
+    $installStateFolder = Get-StateDirectory $syncGame
+    New-Item -ItemType Directory -Force -Path (Join-Path $syncGame 'WTF\Account\ACC2') | Out-Null
+    $installTree = & $headTree
+    $seedInstall = { param([hashtable]$Changes) Save-SyncState $installStateFolder (Update-SyncState (Read-SyncState $installStateFolder) $Changes) }
+
+    & $seedInstall @{ settings = 'InSync'; settingsAccount = 'ACC'; settingsRole = 'player'; restoredTree = $installTree; selfHostedTree = $null; envSource = $null }
+    $global:restoreCalls = 0
+    $null = & $installCase 'InSync' 'ACC' '' $false
+    Assert ($global:restoreCalls -eq 0) 'Re-installing with the same account and role must keep the restored marker'
+    $null = & $installCase 'InSync' 'ACC2' '' $false
+    Assert ($global:restoreCalls -eq 1 -and $global:lastAccount -eq 'ACC2') 'Changing settingsAccount must clear restoredTree so the bundle reaches the new account'
+    $checks += 2
+
+    & $seedInstall @{ settings = 'InSync'; settingsAccount = 'ACC2'; settingsRole = 'owner'; restoredTree = $installTree }
+    $global:restoreCalls = 0
+    $null = & $installCase 'InSync' 'ACC2' '' $false
+    Assert ($global:restoreCalls -eq 1) 'Switching from owner to player must clear restoredTree'
+    $checks += 1
+
+    & $seedInstall @{ settings = 'SelfHosted'; settingsAccount = 'ACC'; settingsRole = 'player'; selfHostedTree = $installTree }
+    $global:restoreCalls = 0
+    $null = & $installCase 'SelfHosted' 'ACC' '' $false
+    Assert ($global:restoreCalls -eq 1) 'Re-installing self-hosted must apply the defaults once more'
+    & $seedInstall @{ selfHostedTree = $installTree }
+    $global:restoreCalls = 0
+    $null = & $installCase '' 'ACC2' '' $false
+    Assert ($global:restoreCalls -eq 1 -and (Read-SyncState $installStateFolder).settingsAccount -eq 'ACC2') 'Changing settingsAccount must clear selfHostedTree'
+    $checks += 2
+
+    Write-File $envPath "WTF_IS_GITHUB_OWNER=False`n"
+    & $seedInstall @{ settings = 'InSync'; settingsAccount = 'ACC'; settingsRole = 'player'; envSource = 'user@source.invalid' }
+    $null = & $installCase 'InSync' 'ACC' '' $false 3>$null
+    Assert (-not (Read-SyncState $installStateFolder).envSource) 'A player must drop a stored envSource at install'
+    & $seedInstall @{ envSource = 'user@source.invalid' }
+    $feedNote = Invoke-FeedOnlySync $syncGame
+    Assert ($feedNote -like 'Price feed skipped*not an owner*') "FeedOnly must skip on a player machine: $feedNote"
+    Remove-Item -LiteralPath $envPath -Force
+    & $seedInstall @{ envSource = $null; settingsRole = $null }
+    $checks += 2
+
     $stateFolder = Get-StateDirectory $syncGame
     & $setTrees @{ settings = 'On'; settingsAccount = $null; envSource = $null }
     $global:restoreCalls = 0
+    Write-File $envPath "WTF_IS_GITHUB_OWNER=False`n"
+    Save-SyncState $stateFolder (Update-SyncState (Read-SyncState $stateFolder) @{ settings = 'SelfHosted'; settingsAccount = 'ACC'; settingsRole = 'player'; selfHostedTree = (& $headTree) })
     $warnings = & {
         $Settings = 'SelfHosted'
         $SettingsAccount = 'ACC'
@@ -430,6 +533,7 @@ try {
         }
         Complete-Install $syncGame $git 3>&1
     }
+    Remove-Item -LiteralPath $envPath -Force
     $installed = Read-SyncState $stateFolder
     Assert (($warnings | Out-String) -match "-EnvSource is for the owner's machines; ignored\." -and -not $installed.envSource) 'A player passing -EnvSource must be warned and the source must not be stored'
     Assert ($installed.settings -eq 'SelfHosted' -and $installed.settingsAccount -eq 'ACC') 'Complete-Install must store the settings mode and the account'

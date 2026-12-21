@@ -287,20 +287,27 @@ function ConvertTo-SettingsMode([string]$Value) {
 <#
 .SYNOPSIS
 True on the owner's machines, where Interface\.env is the private alias map; false for every other player.
+.DESCRIPTION
+A machine given an -EnvSource (passed or stored) is an owner too, so a fresh owner PC can fetch its .env. An .env that
+sets the owner flag to anything but True keeps the machine a player whatever the source says.
 #>
-function Test-OwnerMachine([string]$Root) {
+function Test-OwnerMachine([string]$Root, [string]$EnvSource) {
+    $hasSource = [bool]$EnvSource -and $EnvSource -ne 'off'
     $path = Join-Path $Root 'Interface\.env'
-    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $hasSource }
     $lines = @(Get-Content -LiteralPath $path -Encoding UTF8)
     foreach ($line in $lines) {
         if ($line -match '^\s*(?:export\s+)?WTF_IS_GITHUB_OWNER\s*=\s*(.*?)\s*$') {
             return $Matches[1].Trim('"', "'") -ieq 'True'
         }
     }
-    return @($lines | Where-Object { $_ -match '^\s*(?:export\s+)?WTF_TEXT_\d{7}\s*=' }).Count -gt 0
+    return $hasSource -or @($lines | Where-Object { $_ -match '^\s*(?:export\s+)?WTF_TEXT_\d{7}\s*=' }).Count -gt 0
 }
 
 function Get-ResolutionHint([string]$Message, [switch]$Player) {
+    if ($Player -and $Message -match 'not published yet') {
+        return 'The default settings are not published yet; it will be retried at the next sign-in.'
+    }
     if ($Player -and $Message -match 'alias|public settings map') {
         return 'The public settings map in your checkout is out of date or missing; it will be retried at the next sign-in.'
     }
@@ -662,7 +669,7 @@ function Invoke-WowSync {
         [string]$ResolutionOverride,
         [string]$Settings,
         [string]$SettingsAccount,
-        [scriptblock]$OwnerProbe = { Test-OwnerMachine $Root },
+        [scriptblock]$OwnerProbe = { Test-OwnerMachine $Root $EnvSource },
         [scriptblock]$ProcessProbe = { Test-InstallationRunning $Root },
         [scriptblock]$SleepAction = { param($Milliseconds) Start-Sleep -Milliseconds $Milliseconds },
         [scriptblock]$RestoreAction = { param([string]$PublicAccount) Invoke-DefaultRestore $Root $Uv $PublicAccount },
@@ -1224,14 +1231,14 @@ function Complete-Install([string]$Root, [string]$git) {
         }
     }
     $override = if ($Resolution) { $Resolution } else { Get-StateValue $state 'resolution' }
-    $requestedSource = $EnvSource
     $requestedKey = $EnvSourceKey
-    if ($EnvSource -and $EnvSource -ne 'off' -and -not (Test-OwnerMachine $Root)) {
-        Write-Warning '-EnvSource is for the owner''s machines; ignored.'
-        $requestedSource = $null
+    $source = if ($EnvSource -eq 'off') { $null } elseif ($EnvSource) { $EnvSource } else { Get-StateValue $state 'envSource' }
+    $ownerMachine = [bool](Test-OwnerMachine $Root $source)
+    if (-not $ownerMachine) {
+        if ($EnvSource -and $EnvSource -ne 'off') { Write-Warning '-EnvSource is for the owner''s machines; ignored.' }
+        $source = $null
         $requestedKey = $null
     }
-    $source = if ($requestedSource -eq 'off') { $null } elseif ($requestedSource) { $requestedSource } else { Get-StateValue $state 'envSource' }
     $sourceKey = if (-not $source) { $null }
     elseif ($requestedKey) { (Resolve-Path -LiteralPath $requestedKey).Path }
     else { Get-StateValue $state 'envSourceKey' }
@@ -1239,8 +1246,12 @@ function Complete-Install([string]$Root, [string]$git) {
         git = $git; uv = $uv; resolution = $override; envSource = $source; envSourceKey = $sourceKey
         settings = $settingsChoice; settingsAccount = $account
     }
-    if ($settingsChoice -ne 'Off' -and $previous -eq 'Off') { $changes.restoredTree = $null }
-    if ($requested -eq 'SelfHosted') { $changes.selfHostedTree = $null }
+    $role = if ($ownerMachine) { 'owner' } else { 'player' }
+    $previousRole = Get-StateValue $state 'settingsRole'
+    $restoreTarget = ([string](Get-StateValue $state 'settingsAccount') -ne [string]$account) -or ($previousRole -and $previousRole -ne $role)
+    $changes.settingsRole = $role
+    if (($settingsChoice -ne 'Off' -and $previous -eq 'Off') -or $restoreTarget) { $changes.restoredTree = $null }
+    if ($requested -eq 'SelfHosted' -or $restoreTarget) { $changes.selfHostedTree = $null }
     Save-SyncState $stateDirectory (Update-SyncState $state $changes)
     if ((Set-SyncTask $Root $AutoUpdate) -eq 'registered') { Write-SyncLog "Sign-in task $(Get-TaskName $Root) registered." }
     else { Write-SyncLog "Auto-update off: sign-in task $(Get-TaskName $Root) not installed." }
@@ -1292,6 +1303,7 @@ function Invoke-FeedOnlySync([string]$Root) {
     $state = Read-SyncState $stateDirectory
     $source = Get-StateValue $state 'envSource'
     if (-not $source) { return 'No source is set; run Install with -EnvSource user@host first.' }
+    if (-not (Test-OwnerMachine $Root $source)) { return 'Price feed skipped: this machine is not an owner machine.' }
     $key = Get-StateValue $state 'envSourceKey'
     return 'Price feed: ' + (Invoke-PriceFeedStep $Root { Get-PriceFeedFromSource $source $key })
 }
