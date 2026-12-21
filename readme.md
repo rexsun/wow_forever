@@ -17,7 +17,7 @@ Every add-on here must declare Interface 16001 in its TOC and work on this clien
 - [Interface/AddOns/updates-2026-Q4.md](Interface/AddOns/updates-2026-Q4.md): change log, one file per calendar quarter (`updates-YYYY-QN.md`), newest first. It covers installs, removals, setting changes and local patches, which upstream updates can overwrite. [Interface/CHANGELOG.md](Interface/CHANGELOG.md) links every quarter.
 - [Interface/AGENTS.md](Interface/AGENTS.md): rules for maintaining the add-ons.
 - [Interface/Settings/readme.md](Interface/Settings/readme.md): anonymous settings snapshots after game exit, with readable local review and manual Git staging/commits.
-- [auto-update.md](auto-update.md): set up another machine to update its add-ons and settings from GitHub at every sign-in.
+- [auto-update.md](auto-update.md): manual sync setup for the owner's machines, with the SSH fetch of the private `.env` and maintenance commands; players use the wizard below.
 
 ## Updating
 
@@ -53,34 +53,28 @@ The prompts to grant folder access, to install Git or uv, and the final *Proceed
 4. **Auto-update from GitHub:** *On* registers the hidden sign-in task `WoWSync-<installation-hash>`; *Off* installs once.
    - **4a. Keep your settings in sync?** *in-sync* applies the defaults again whenever GitHub changes them and fits the resolution at every sign-in, so your own tweaks are replaced each time. *self-hosted* applies them and fits the resolution once, then never writes `WTF` again. Running the wizard again and answering Yes to the default settings applies the defaults again over your own changes; answer No to keep your own settings, and change the resolution in the game then. With auto-update *Off* the choice is self-hosted without asking.
 
-If your account cannot write to the game folder (as under `C:\Program Files (x86)`), the wizard offers a one-time elevated `icacls` grant of Modify on that folder; Git's installer may also ask for administrator approval. Backups go to `WoW Addon Backups\_forever_` beside the install, or `_forever_\addon-backups` when that is not writable; the wizard prints the path.
+If your account cannot write to the game folder (as under `C:\Program Files (x86)`), the wizard offers a one-time elevated `icacls` grant of Modify on that folder; Git's installer may also ask for administrator approval. Backups go to `WoW Addon Backups\_forever_` beside the install, or `_forever_\addon-backups` when that is not writable; the wizard prints the path. To keep them outside, have an administrator create that folder once and give your account Modify permission on it.
 
-Run the wizard again to change your answers. To see the state: `powershell -ExecutionPolicy Bypass -File "<game folder>\Interface\sync_from_github.ps1" -Mode Status`.
+### What each sync does
 
-## Keeping another machine in sync
-
-[`Interface/sync_from_github.ps1`](Interface/sync_from_github.ps1) keeps a second installation on `main`. Install it once on that machine, with WoW closed:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\sync_from_github.ps1 -Mode Install -GameRoot 'D:\...\World of Warcraft\_forever_'
-```
-
-Install turns the game root into a checkout if it isn't one yet, with its Git data outside the install, and registers a hidden current-user task `WoWSync-<installation-hash>` that runs at every sign-in. Each sync:
+With auto-update *On*, the sign-in task runs [`Interface/sync_from_github.ps1`](Interface/sync_from_github.ps1), which:
 
 1. fetches `main` and waits for that installation's WoW to close;
-2. force-resets the checkout to `origin/main`, saving tracked edits as a patch and local commits on a `sync-backup-<timestamp>` branch;
-3. restores the `Interface/Settings/WTF` bundle when it changed and the settings choice is in-sync, or once when it is self-hosted. A player's restore uses the public map and the account folder chosen at install. On the owner's machines it needs the private `Interface\.env` from the main machine, copied by hand, or fetched over SSH with `-EnvSource` from an always-on host that the main machine's settings watcher publishes it to;
-4. fits the windowed resolution and EllesmereUI options scale to the display.
+2. force-resets the game folder to `origin/main`, saving tracked edits as a patch and local commits on a `sync-backup-<timestamp>` branch;
+3. restores the default settings into the chosen account folder when GitHub changed them (in-sync), or only the first time (self-hosted); with settings *No* it never touches `WTF`;
+4. fits the windowed resolution and EllesmereUI options scale to the display, at every sign-in (in-sync) or once (self-hosted).
 
-Use it only on machines that consume the repository: Install refuses a checkout with uncommitted or unpushed work, or one running the settings export watcher. `-Mode Status`, `-Mode Sync` and `-Mode Uninstall` show the state and log, run a sync now, and remove the task. The private state and log are in `%LOCALAPPDATA%\WowSettings\<installation-hash>\`.
+The wizard installs the sync only on machines that consume the repository: it refuses a checkout with uncommitted or unpushed work, or one running the settings export watcher.
 
-Keep Git data and backups outside the install. Battle.net checks every file under `_forever_`, and Git writes its object files read-only. A `.git` folder in the game root fails that check ("Permissions check failure"), and Battle.net then repairs the game with repeated same-version updates.
+The game folder becomes a Git checkout whose Git data stays outside the install, in `repo.git` under the private state folder `%LOCALAPPDATA%\WowSettings\<installation-hash>\`, with only a `.git` pointer file in the game root. Battle.net checks every file under `_forever_`, and Git writes its object files read-only: a `.git` folder in the game root fails that check ("Permissions check failure"), and Battle.net then repairs the game with repeated same-version updates. Every sync moves an older in-game `.git` folder out. On a machine without the sync, such as the one where add-ons are edited, move the Git data out by hand with `git init --separate-git-dir <folder outside the install>`.
 
-- **Git data:** the script keeps it in `repo.git` in the private state folder, with only a `.git` pointer file in the game root. Install and every sync move an older in-game `.git` folder there.
-- **Other checkouts:** on a machine without the sync, such as the one where add-ons are edited, move the Git data out by hand with `git init --separate-git-dir <folder outside the install>`.
-- **Backups:** they go to `WoW Addon Backups\_forever_` beside the WoW install folder. If your account can't write there, as under `C:\Program Files (x86)`, they fall back to `addon-backups` inside the game root. To keep them outside, have an administrator create the folder once and give your account Modify permission on it.
+Run the wizard again to change your answers. `sync_from_github.ps1 -Mode Status`, `-Mode Sync` and `-Mode Uninstall` show the state and log, run a sync now, and remove the task:
 
-[auto-update.md](auto-update.md) has the full setup, the SSH alias-map fetch and the maintenance commands.
+```powershell
+powershell -ExecutionPolicy Bypass -File "<game folder>\Interface\sync_from_github.ps1" -Mode Status
+```
+
+The owner's machines restore with the private `Interface\.env` instead of the public map, copied from the main machine by hand or fetched over SSH with `-EnvSource` from an always-on host. [auto-update.md](auto-update.md) has that manual setup, the SSH fetch and the maintenance commands.
 
 ## Release migration
 
