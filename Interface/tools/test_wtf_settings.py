@@ -912,6 +912,19 @@ class SettingsTests(unittest.TestCase):
         allowed = git('commit', '-q', '-m', 'x')
         self.assertEqual(allowed.returncode, 0, allowed.stderr)
 
+    def test_pre_commit_blocks_when_the_staged_files_cannot_be_extracted(self):
+        git = self.hook_repo()
+        real_hook = (self.game / 'Interface/tools/git-hooks/pre-commit').as_posix()
+        shim = self.root / 'shim'
+        shim.mkdir()
+        (shim / 'pre-commit').write_text(
+            f'#!/bin/sh\ngit() {{ if [ "$1" = checkout-index ]; then return 1; fi; command git "$@"; }}\n. "{real_hook}"\n')
+        git('add', 'Interface/Settings')
+        blocked = subprocess.run(['git', '-C', str(self.game), '-c', f'core.hooksPath={shim.as_posix()}', '-c', 'user.name=t',
+                                  '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'x'], capture_output=True, text=True)
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn('could not extract the staged settings files', blocked.stderr)
+
     def public_player_game(self, account='OTHER'):
         self.use_publishable_source()
         self.export()

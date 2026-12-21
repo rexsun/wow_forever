@@ -7,9 +7,9 @@ Players who just want the add-ons should use the install wizard instead (see [In
 Which settings map the sync uses depends on the private file `Interface\.env` on that machine:
 
 - **Owner machine:** `.env` holds `WTF_IS_GITHUB_OWNER=True`, or holds private alias lines (`WTF_TEXT_0000001=...`) and no flag at all, which is how the owner's machines worked before the flag existed. It decodes the bundle with that private map. The SSH alias-map fetch and the price feed below are for these machines only.
-- **Player:** no `.env`, the flag set to anything but `True`, or no flag and no alias lines. The sync decodes the bundle with the public map `Interface/Settings/public-map.env` and writes it into the account folder given by `-SettingsAccount`. It never fetches the private map or the price feed; Install prints `-EnvSource is for the owner's machines; ignored.` when a player passes `-EnvSource`.
+- **Player:** no `.env` (unless the machine was given `-EnvSource`, which makes it an owner that fetches the flagged `.env`), the flag set to anything but `True` (such a machine also ignores `-EnvSource`, with a warning), or no flag and no alias lines. The sync decodes the bundle with the public map `Interface/Settings/public-map.env` and writes it into the account folder given by `-SettingsAccount`. It never fetches the private map or the price feed; Install prints `-EnvSource is for the owner's machines; ignored.` when a player passes `-EnvSource`.
 
-Add `WTF_IS_GITHUB_OWNER=True` to `Interface\.env` on every owner machine, including a new one: copy `.env` first, because a machine without it counts as a player.
+Add `WTF_IS_GITHUB_OWNER=True` to `Interface\.env` on every owner machine, including a new one: copy `.env` first, or install with `-EnvSource` so the sync fetches it, because a machine without `.env` and without a source counts as a player. An owner whose `.env` later goes missing stays an owner and is told to copy it back.
 
 `-Settings` takes `Off` (leave `WTF` untouched), `InSync` (apply the bundle whenever it changes and fit the resolution at every sign-in) or `SelfHosted` (apply it and fit the resolution once, then leave `WTF` alone; Install with `-Settings SelfHosted` applies it once more). `On`, from earlier installs, is read as `InSync`.
 

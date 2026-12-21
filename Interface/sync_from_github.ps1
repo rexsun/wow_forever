@@ -19,8 +19,10 @@ copied from the main machine. Any other player restores from the public map Inte
 the account folder chosen with -SettingsAccount. Both need an account folder created by logging in once; until then
 the restore is retried at every sign-in.
 
-Owner machine: Interface\.env holds WTF_IS_GITHUB_OWNER=True, or holds private alias lines and no flag at all. Every
-other machine is a player: the private map fetch and the price feed are never used for it.
+Owner machine: Interface\.env holds WTF_IS_GITHUB_OWNER=True, or holds private alias lines and no flag at all. A
+machine without .env is a player unless it was given -EnvSource (then it is an owner and fetches the flagged .env); a
+flag set to anything other than True is a player and ignores -EnvSource with a warning. Every player never uses the
+private map fetch or the price feed.
 
 Resolution: a fixed -Resolution chosen at Install wins. Otherwise the game's own setting is adopted whenever it
 differs from what this script last wrote (first run, or a change made in game), else the primary display is used.
@@ -284,21 +286,29 @@ function ConvertTo-SettingsMode([string]$Value) {
     return $null
 }
 
+function Get-EnvFlagValue([string]$Raw) {
+    $value = $Raw.Trim()
+    if ($value -match '^"([^"]*)"') { return $Matches[1] }
+    if ($value -match "^'([^']*)'") { return $Matches[1] }
+    return ($value -split ' #', 2)[0].Trim()
+}
+
 <#
 .SYNOPSIS
 True on the owner's machines, where Interface\.env is the private alias map; false for every other player.
 .DESCRIPTION
-A machine given an -EnvSource (passed or stored) is an owner too, so a fresh owner PC can fetch its .env. An .env that
+A machine given an -EnvSource (passed or stored) is an owner too, so a fresh owner PC can fetch its .env, and so is a
+machine whose stored role is owner while its .env is missing, so the owner is told to copy the .env back. An .env that
 sets the owner flag to anything but True keeps the machine a player whatever the source says.
 #>
-function Test-OwnerMachine([string]$Root, [string]$EnvSource) {
+function Test-OwnerMachine([string]$Root, [string]$EnvSource, [string]$StoredRole) {
     $hasSource = [bool]$EnvSource -and $EnvSource -ne 'off'
     $path = Join-Path $Root 'Interface\.env'
-    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $hasSource }
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $hasSource -or $StoredRole -eq 'owner' }
     $lines = @(Get-Content -LiteralPath $path -Encoding UTF8)
     foreach ($line in $lines) {
         if ($line -match '^\s*(?:export\s+)?WTF_IS_GITHUB_OWNER\s*=\s*(.*?)\s*$') {
-            return $Matches[1].Trim('"', "'") -ieq 'True'
+            return (Get-EnvFlagValue $Matches[1]) -ieq 'True'
         }
     }
     return $hasSource -or @($lines | Where-Object { $_ -match '^\s*(?:export\s+)?WTF_TEXT_\d{7}\s*=' }).Count -gt 0
@@ -669,7 +679,7 @@ function Invoke-WowSync {
         [string]$ResolutionOverride,
         [string]$Settings,
         [string]$SettingsAccount,
-        [scriptblock]$OwnerProbe = { Test-OwnerMachine $Root $EnvSource },
+        [scriptblock]$OwnerProbe = { Test-OwnerMachine $Root $EnvSource (Get-StateValue $state 'settingsRole') },
         [scriptblock]$ProcessProbe = { Test-InstallationRunning $Root },
         [scriptblock]$SleepAction = { param($Milliseconds) Start-Sleep -Milliseconds $Milliseconds },
         [scriptblock]$RestoreAction = { param([string]$PublicAccount) Invoke-DefaultRestore $Root $Uv $PublicAccount },
@@ -686,6 +696,15 @@ function Invoke-WowSync {
         Problems = @()
     }
     $owner = [bool](& $OwnerProbe)
+    $role = if ($owner) { 'owner' } else { 'player' }
+    $storedRole = Get-StateValue $state 'settingsRole'
+    $roleChanges = @{ settingsRole = $role }
+    if ($storedRole -and $storedRole -ne $role) {
+        $roleChanges.restoredTree = $null
+        $roleChanges.selfHostedTree = $null
+        Write-SyncLog "Role changed from $storedRole to ${role}: the settings bundle is restored again."
+    }
+    $state = Update-SyncState $state $roleChanges
     $refreshMap = $owner -and ($EnvSource -or $PSBoundParameters.ContainsKey('PrivateMapFetch'))
     $refreshFeed = $owner -and ($EnvSource -or $PSBoundParameters.ContainsKey('PriceFeedFetch'))
     $mode = ConvertTo-SettingsMode $Settings

@@ -141,7 +141,8 @@ function Get-WizardAnswers([string]$GameRoot, [string]$DetectedResolution, [scri
     $owner = $false
     if (Read-YesNo 'Adopt the default settings from GitHub? No leaves your WTF settings untouched.' $false) {
         $settings = 'On'
-        $owner = [bool](Test-OwnerMachine $GameRoot)
+        $storedSource = Get-StateValue (Read-SyncState (Get-StateDirectory $GameRoot)) 'envSource'
+        $owner = [bool](Test-OwnerMachine $GameRoot $storedSource)
         if (-not $owner -and -not [bool](& $PublishedProbe)) {
             $settings = 'Off'
             Write-Host 'The default settings are not published yet; continuing without them.'
@@ -163,7 +164,7 @@ function Get-WizardAnswers([string]$GameRoot, [string]$DetectedResolution, [scri
             if ((Read-Choice 'Keep your settings in sync with GitHub?' $options $(if ($owner) { 1 } else { 2 })) -eq 1) { $settings = 'InSync' }
         }
         Write-Host $(if ($settings -eq 'InSync') { 'The size you picked is applied at every sign-in; run this wizard again to change it.' }
-            else { 'The size you picked is applied now; run this wizard again to change it.' })
+            else { 'The size you picked is applied now. Running this wizard again and answering Yes to the default settings applies the defaults again over your own changes; answer No to keep your own settings, and change the resolution in the game then.' })
         if ($owner) {
             $accounts = Join-Path $GameRoot 'WTF\Account'
             if (-not (Test-Path -LiteralPath $accounts -PathType Container) -or @(Get-ChildItem -LiteralPath $accounts -Directory).Count -eq 0) {

@@ -26,7 +26,10 @@ fi
 
 staged=$(mktemp -d) || exit 1
 trap 'rm -rf "$staged"' EXIT
-git ls-files -z --cached -- "$settings" "$public" | git checkout-index -z --stdin --prefix="$staged/"
+git ls-files -z --cached -- "$settings" "$public" | git checkout-index -z --stdin --prefix="$staged/" || {
+    echo "pre-commit: could not extract the staged settings files; commit blocked." >&2
+    exit 1
+}
 staged_path=$(cygpath -m "$staged" 2>/dev/null || echo "$staged")
 
 if ! "$python" Interface/tools/wtf_settings.py check-public --public-root "$staged_path" >&2; then

@@ -158,8 +158,24 @@ try {
     $answer = Invoke-Wizard $withEnv '2560x1440' @('1', 'y', '', '1', '1')
     Assert ($answer.Settings -eq 'InSync' -and $global:wizardOutput -like '*The size you picked is applied at every sign-in; run this wizard again to change it.*') 'An in-sync choice must say the size is applied at every sign-in'
     $answer = Invoke-Wizard $withEnv '2560x1440' @('1', 'y', '', '1', '2')
-    Assert ($answer.Settings -eq 'SelfHosted' -and $global:wizardOutput -like '*The size you picked is applied now; run this wizard again to change it.*' -and $global:wizardOutput -notlike '*picked is applied at every sign-in*') 'A self-hosted choice must say the size is applied now'
-    $checks += 7
+    Assert ($answer.Settings -eq 'SelfHosted' -and $global:wizardOutput -like '*The size you picked is applied now.*' -and $global:wizardOutput -notlike '*picked is applied at every sign-in*') 'A self-hosted choice must say the size is applied now'
+    Assert ($global:wizardOutput -like '*answering Yes to the default settings applies the defaults again over your own changes*' -and $global:wizardOutput -like '*answer No to keep your own settings*' -and $global:wizardOutput -like '*change the resolution in the game*') 'A self-hosted choice must warn that running the wizard again with Yes applies the defaults again'
+    $checks += 8
+
+    $sourceOwner = Join-Path $testRoot 'answers source owner'
+    Write-File (Join-Path $sourceOwner 'WTF\Account\ACC\SavedVariables\x.lua') ''
+    $sourceState = Get-StateDirectory $sourceOwner
+    Save-SyncState $sourceState @{ envSource = 'user@source.invalid' }
+    $global:publishedAsked = $false
+    try {
+        $answer = Invoke-Wizard $sourceOwner '2560x1440' @('1', 'y', '', '1', '') { $global:publishedAsked = $true; $false }
+        Assert ($answer.Settings -eq 'InSync' -and -not $answer.SettingsAccount -and $global:wizardOutput -notlike '*Which account*' -and -not $global:publishedAsked -and $global:answers.Count -eq 0) 'An owner PC with a stored envSource and no .env must be asked no player questions'
+        $args = Get-InstallArguments 'x.ps1' $sourceOwner $answer
+        Assert ($args -notcontains '-SettingsAccount') 'An owner PC with a stored envSource must not pass -SettingsAccount'
+    } finally {
+        if (Test-Path -LiteralPath $sourceState) { Remove-Item -LiteralPath $sourceState -Recurse -Force }
+    }
+    $checks += 2
 
     $answer = Invoke-Wizard $player '2560x1440' @('1', 'y', '', '1', '1')
     Assert ($answer.Settings -eq 'InSync' -and $answer.SettingsAccount -eq 'ACC' -and $global:answers.Count -eq 0 -and $global:wizardOutput -notlike '*Which account*') 'One account folder must be used without asking'

@@ -327,7 +327,10 @@ try {
             @('flag-quoted', "WTF_IS_GITHUB_OWNER=`"True`"`n"),
             @('flag-false', "WTF_IS_GITHUB_OWNER=False`nWTF_MAP_VERSION=1`nWTF_TEXT_0000001=`"a`"`n"),
             @('legacy-aliases', "WTF_MAP_VERSION=1`nWTF_TEXT_0000001=`"a`"`n"),
-            @('no-aliases', "WTF_MAP_VERSION=1`n"))) {
+            @('no-aliases', "WTF_MAP_VERSION=1`n"),
+            @('flag-comment', "WTF_IS_GITHUB_OWNER=True # owner`nWTF_MAP_VERSION=1`nWTF_TEXT_0000001=`"a`"`n"),
+            @('flag-quoted-space', "WTF_IS_GITHUB_OWNER = 'True'  `n"),
+            @('flag-false-comment', "WTF_IS_GITHUB_OWNER=False # not an owner`nWTF_MAP_VERSION=1`nWTF_TEXT_0000001=`"a`"`n"))) {
         $caseRoot = Join-Path $testRoot ('owner probe ' + $case[0])
         Write-File (Join-Path $caseRoot 'Interface\.env') $case[1]
         $ownerRoots[$case[0]] = $caseRoot
@@ -346,7 +349,13 @@ try {
     Assert (-not (Test-OwnerMachine $ownerRoots['flag-false'] 'user@source.invalid')) 'An explicit non-owner .env must stay a player whatever the -EnvSource says'
     Assert ((ConvertTo-SettingsMode 'On') -eq 'InSync' -and (ConvertTo-SettingsMode 'SelfHosted') -eq 'SelfHosted' -and (ConvertTo-SettingsMode 'Off') -eq 'Off') 'Stored settings values must normalise, with On read as InSync'
     Assert ($null -eq (ConvertTo-SettingsMode '') -and $null -eq (ConvertTo-SettingsMode $null)) 'An empty settings value must stay unset'
-    $checks += 13
+    Assert (Test-OwnerMachine $ownerRoots['flag-comment']) 'An owner flag followed by an inline comment must still count, as read_env strips it'
+    Assert (Test-OwnerMachine $ownerRoots['flag-quoted-space']) 'A quoted owner flag with spaces around it must still count'
+    Assert (-not (Test-OwnerMachine $ownerRoots['flag-false-comment'])) 'A False owner flag with an inline comment must stay a player'
+    Assert (Test-OwnerMachine $freshPc '' 'owner') 'A machine without .env whose stored role is owner must stay an owner machine'
+    Assert (-not (Test-OwnerMachine $freshPc '' 'player')) 'A stored player role must not make an owner machine'
+    Assert (-not (Test-OwnerMachine $ownerRoots['flag-false'] '' 'owner')) 'A non-owner .env must win over a stored owner role'
+    $checks += 19
 
     New-Item -ItemType Directory -Force -Path (Join-Path $syncGame 'WTF\Account\ACC') | Out-Null
     $savedConfig = Read-File $configPath
@@ -514,6 +523,52 @@ try {
     Remove-Item -LiteralPath $envPath -Force
     & $seedInstall @{ envSource = $null; settingsRole = $null }
     $checks += 2
+
+    $scheduledSync = {
+        & {
+            $realSync = Get-Command Invoke-WowSync -CommandType Function
+            function Invoke-WowSync {
+                param([string]$Root, [string]$StateDirectory, [string]$Git, [string]$Uv, [string]$ResolutionOverride, [string]$Settings, [string]$EnvSource, [string]$EnvSourceKey, [string]$SettingsAccount)
+                & $realSync -Root $Root -StateDirectory $StateDirectory -Git $Git -Uv 'uv.exe' -ResolutionOverride $ResolutionOverride -Settings $Settings -SettingsAccount $SettingsAccount `
+                    -ProcessProbe { $false } -SleepAction $sleep -RestoreAction $restore -DisplayProbe { '3840x2160' } -FetchAttempts 1
+            }
+            Invoke-ScheduledSync $syncGame
+        }
+    }
+    $installTree = & $headTree
+
+    Write-File $envPath "WTF_IS_GITHUB_OWNER=True`nWTF_MAP_VERSION=1`n"
+    & $seedInstall @{ git = $git; settings = 'SelfHosted'; settingsAccount = 'ACC'; settingsRole = 'player'; selfHostedTree = $installTree; restoredTree = $null; envSource = $null }
+    $global:restoreCalls = 0
+    $global:lastAccount = 'unset'
+    & $scheduledSync
+    $stored = Read-SyncState $installStateFolder
+    Assert ($global:restoreCalls -eq 1 -and -not $global:lastAccount -and $stored.settingsRole -eq 'owner') 'A player PC that gains the flagged .env must get the private restore at the next scheduled sync'
+    & $scheduledSync
+    Assert ($global:restoreCalls -eq 1) 'A self-hosted owner must not restore again once the role is stored'
+    Remove-Item -LiteralPath $envPath -Force
+    & $seedInstall @{ settings = 'InSync'; settingsAccount = 'ACC'; settingsRole = 'owner'; restoredTree = $installTree; selfHostedTree = $null }
+    $global:restoreCalls = 0
+    $global:lastAccount = 'unset'
+    & $scheduledSync
+    Assert ($global:restoreCalls -eq 0 -and (Read-SyncState $installStateFolder).settingsRole -eq 'owner') 'An owner whose .env went missing must stay an owner and not take the public path'
+    $checks += 3
+
+    & $setTrees @{ settingsRole = 'owner'; restoredTree = $null; selfHostedTree = $null }
+    $result = & $defaultProbeSync @{ Settings = 'InSync'; SettingsAccount = 'ACC' }
+    $problems = $result.Problems -join ' '
+    Assert (-not $result.Restored -and $problems -match '\.env is missing' -and $problems -notmatch 'log in once') 'A stored owner role without .env must get the .env is missing hint, not the player hint'
+    $checks += 1
+    & $setTrees @{ settingsRole = $null }
+
+    & $seedInstall @{ git = $git; settings = 'InSync'; settingsAccount = 'ACC'; settingsRole = 'player'; restoredTree = $null; selfHostedTree = $null; envSource = $null }
+    & $newBundle
+    $global:restoreCalls = 0
+    $global:lastAccount = 'unset'
+    & $scheduledSync
+    Assert ($global:restoreCalls -eq 1 -and $global:lastAccount -eq 'ACC') 'A scheduled sync must restore a changed bundle into the stored settingsAccount'
+    $checks += 1
+    & $seedInstall @{ settingsRole = $null; settings = $null; settingsAccount = $null; restoredTree = $null; selfHostedTree = $null }
 
     $stateFolder = Get-StateDirectory $syncGame
     & $setTrees @{ settings = 'On'; settingsAccount = $null; envSource = $null }
