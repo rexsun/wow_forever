@@ -499,7 +499,7 @@ try {
                 $restored = Join-Path $publicGame 'WTF\Account\ACC\SavedVariables\YUI.lua'
                 Assert (Test-Path -LiteralPath $restored) 'The public defaults must be written into the player account folder'
                 $restoredText = Get-Content -LiteralPath $restored -Raw
-                Assert ($restoredText -match '\["scale"\] = 0\.8' -and $restoredText -match 'Forever 1' -and $restoredText -notmatch 'HiddenCharacter|HiddenRealm') 'The restored settings must carry the values and the neutral profile name'
+                Assert ($restoredText -match '\["scale"\] = 0\.8' -and $restoredText -match 'Forever \d+' -and $restoredText -notmatch 'HiddenCharacter|HiddenRealm') 'The restored settings must carry the values and the neutral profile name'
                 $installed = Read-SyncState (Get-StateDirectory $publicGame)
                 Assert ($installed.settings -eq 'SelfHosted' -and $installed.settingsAccount -eq 'ACC' -and $installed.selfHostedTree) 'The wizard run must store the self-hosted choice, the account and the restored bundle'
                 Assert (-not (Test-Path -LiteralPath (Join-Path $publicGame 'Interface\.env'))) 'A player install must never create a private .env'

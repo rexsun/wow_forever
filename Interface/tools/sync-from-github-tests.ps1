@@ -425,10 +425,14 @@ try {
     $calls = $global:restoreCalls
     $failing = @{ Settings = 'SelfHosted'; OwnerProbe = { $false }; SettingsAccount = 'ACC'; ResolutionOverride = 'not-a-size' }
     $result = Sync $failing
-    Assert ($result.Restored -and ($result.Problems -join ' ') -match 'Resolution not applied' -and -not (Read-SyncState $state).selfHostedTree) 'A self-hosted fit that throws must leave the marker empty'
+    Assert ($result.Restored -and ($result.Problems -join ' ') -match 'Resolution not applied' -and (Read-SyncState $state).selfHostedTree -eq (& $headTree) -and (Read-SyncState $state).selfHostedFitPending) 'A self-hosted fit that throws must still record the restored bundle and leave the fit pending'
+    $result = Sync $failing
+    Assert (-not $result.Restored -and $global:restoreCalls -eq $calls + 1 -and ($result.Problems -join ' ') -match 'Resolution not applied' -and (Read-SyncState $state).selfHostedFitPending) 'A later self-hosted sync must retry only the fit, never the restore, while the fit keeps failing'
     $result = Sync $player
-    Assert ($result.Restored -and $global:restoreCalls -eq $calls + 2 -and $result.Resolution -and (Read-SyncState $state).selfHostedTree -eq (& $headTree)) 'The next self-hosted sync must restore and fit again, then set the marker'
-    $checks += 2
+    Assert (-not $result.Restored -and $global:restoreCalls -eq $calls + 1 -and $result.Resolution -and -not (Read-SyncState $state).selfHostedFitPending -and (Read-SyncState $state).selfHostedTree -eq (& $headTree)) 'A working fit must run once more without a restore and clear the pending flag'
+    $result = Sync $player
+    Assert (-not $result.Restored -and $null -eq $result.Resolution) 'Once the fit succeeded a self-hosted sync must leave WTF alone'
+    $checks += 4
 
     & $setTrees @{ selfHostedTree = $null }
     & $newBundle
@@ -519,11 +523,11 @@ try {
     $checks += 1
 
     $installDefaultProbe = {
-        param([string]$Mode, [string]$Account)
+        param([string]$Mode, [string]$Account, [string]$Source = '')
         & {
             $Settings = $Mode
             $SettingsAccount = $Account
-            $EnvSource = ''
+            $EnvSource = $Source
             $AutoUpdate = 'Off'
             $realSync = Get-Command Invoke-WowSync -CommandType Function
             function Invoke-WowSync {
@@ -543,6 +547,11 @@ try {
     Assert ($global:restoreCalls -eq 0 -and $global:lastAccount -eq 'unset') 'A stored owner without .env must take no public restore at install'
     Assert ($warned -match '\.env is missing' -and $warned -notmatch 'log in once') 'A stored owner without .env must be told the .env is missing at install'
     $checks += 3
+
+    & $seedInstall @{ settings = 'InSync'; settingsAccount = 'ACC'; settingsRole = 'owner'; restoredTree = 'stale-tree'; selfHostedTree = $null; envSource = $null }
+    $null = & $installDefaultProbe 'InSync' 'ACC' 'off'
+    Assert ((Read-SyncState $installStateFolder).settingsRole -eq 'player') 'An explicit -EnvSource off must stop the stored owner role from counting'
+    $checks += 1
 
     & $seedInstall @{ settings = 'SelfHosted'; settingsAccount = 'ACC'; settingsRole = 'player'; selfHostedTree = $installTree }
     $global:restoreCalls = 0

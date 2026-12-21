@@ -737,14 +737,15 @@ function Invoke-WowSync {
 
     Import-Module (Join-Path $Root 'Interface\tools\WowResolution.psm1') -Force
     $selfHostedDone = $mode -eq 'SelfHosted' -and [bool](Get-StateValue $state 'selfHostedTree')
+    $fitRetry = $selfHostedDone -and [bool](Get-StateValue $state 'selfHostedFitPending')
     $skipWtf = $mode -eq 'Off' -or $selfHostedDone
-    $live = if ($hasConfig -and -not $skipWtf) { Get-ConfigResolution $configPath } else { $null }
+    $live = if ($hasConfig -and (-not $skipWtf -or $fitRetry)) { Get-ConfigResolution $configPath } else { $null }
 
     if ($mode -eq 'Off') { Write-SyncLog 'Settings off: WTF left untouched.' }
+    elseif ($fitRetry) { Write-SyncLog 'Settings self-hosted: the settings stay as they are; the resolution fit is retried.' }
     elseif ($selfHostedDone) { Write-SyncLog 'Settings self-hosted: WTF left untouched.' }
     $tree = (Invoke-Git $Git $Root @('rev-parse', '--verify', '--quiet', 'HEAD:Interface/Settings/WTF') -AllowFailure).Output
     $treeKey = if ($mode -eq 'SelfHosted') { 'selfHostedTree' } else { 'restoredTree' }
-    $heldTree = $null
     $pending = -not $skipWtf -and $tree -and ($mode -eq 'SelfHosted' -or $tree -ne (Get-StateValue $state 'restoredTree'))
     if ($pending) {
         # Only a pending restore needs the map, and a source that is switched off must not block the restore.
@@ -783,7 +784,8 @@ function Invoke-WowSync {
                     $message = & $RestoreAction @restoreArguments
                 }
                 $summary.Restored = $true
-                if ($mode -eq 'SelfHosted') { $heldTree = $tree } else { $state = Update-SyncState $state @{ $treeKey = $tree } }
+                $state = Update-SyncState $state @{ $treeKey = $tree }
+                if ($mode -eq 'SelfHosted') { $state = Update-SyncState $state @{ selfHostedFitPending = $true } }
                 Write-SyncLog "Settings bundle restored. $message"
             } catch {
                 $failure = $_.Exception.Message
@@ -795,7 +797,7 @@ function Invoke-WowSync {
 
     if ($refreshFeed) { $summary.PriceFeed = Invoke-PriceFeedStep $Root $PriceFeedFetch }
 
-    $fit = -not $skipWtf -and ($mode -eq 'InSync' -or $summary.Restored)
+    $fit = $fitRetry -or (-not $skipWtf -and ($mode -eq 'InSync' -or $summary.Restored))
     if ($fit -and $hasConfig) {
         try {
             $choice = Resolve-TargetResolution $ResolutionOverride $live (Get-StateValue $state 'appliedResolution') $DisplayProbe
@@ -803,7 +805,7 @@ function Invoke-WowSync {
             $state = Update-SyncState $state @{ appliedResolution = $choice.Resolution }
             $summary.Resolution = $choice.Resolution
             Write-SyncLog ('Resolution {0} ({1}); {2} file(s) changed.' -f $choice.Resolution, $choice.Source, $changed)
-            if ($heldTree) { $state = Update-SyncState $state @{ selfHostedTree = $heldTree } }
+            if ($mode -eq 'SelfHosted') { $state = Update-SyncState $state @{ selfHostedFitPending = $false } }
         } catch {
             $summary.Problems += 'Resolution not applied: ' + $_.Exception.Message
             Write-SyncLog $summary.Problems[-1]
@@ -1254,7 +1256,8 @@ function Complete-Install([string]$Root, [string]$git) {
     $override = if ($Resolution) { $Resolution } else { Get-StateValue $state 'resolution' }
     $requestedKey = $EnvSourceKey
     $source = if ($EnvSource -eq 'off') { $null } elseif ($EnvSource) { $EnvSource } else { Get-StateValue $state 'envSource' }
-    $ownerMachine = [bool](Test-OwnerMachine $Root $source (Get-StateValue $state 'settingsRole'))
+    $storedOwnerRole = if ($EnvSource -eq 'off') { $null } else { Get-StateValue $state 'settingsRole' }
+    $ownerMachine = [bool](Test-OwnerMachine $Root $source $storedOwnerRole)
     if (-not $ownerMachine) {
         if ($EnvSource -and $EnvSource -ne 'off') { Write-Warning '-EnvSource is for the owner''s machines; ignored.' }
         $source = $null
