@@ -131,63 +131,80 @@ try {
         return @($captured | Where-Object { $_ -isnot [Management.Automation.InformationRecord] })[-1]
     }
     $envMap = "WTF_MAP_VERSION=1`nWTF_TEXT_0000001=`"a`"`n"
+    $ownerEnv = "WTF_IS_GITHUB_OWNER=True`n" + $envMap
     $bare = Join-Path $testRoot 'answers bare'
     [IO.Directory]::CreateDirectory($bare) | Out-Null
     $withEnv = Join-Path $testRoot 'answers env'
-    Write-File (Join-Path $withEnv 'Interface\.env') $envMap
+    Write-File (Join-Path $withEnv 'Interface\.env') $ownerEnv
     Write-File (Join-Path $withEnv 'WTF\Account\ACC\SavedVariables\x.lua') ''
+    $player = Join-Path $testRoot 'answers player'
+    Write-File (Join-Path $player 'WTF\Account\ACC\SavedVariables\x.lua') ''
+    $twoAccounts = Join-Path $testRoot 'answers two accounts'
+    foreach ($account in 'AAA', 'BBB') { Write-File (Join-Path $twoAccounts "WTF\Account\$account\SavedVariables\x.lua") '' }
+    Write-File (Join-Path $twoAccounts 'WTF\Account\SavedVariables\global.lua') ''
 
     $answer = Invoke-Wizard $withEnv '2560x1440' @('1', 'n', '2')
-    Assert ($answer.AddOns -eq 'Replace' -and $answer.Settings -eq 'Off' -and $null -eq $answer.Resolution -and $answer.AutoUpdate -eq 'Off' -and $null -eq $answer.EnvText) 'Delete yes, settings no, auto-update off must map to Replace/Off/null/Off'
+    Assert ($answer.AddOns -eq 'Replace' -and $answer.Settings -eq 'Off' -and $null -eq $answer.Resolution -and $answer.AutoUpdate -eq 'Off') 'Delete yes, settings no, auto-update off must map to Replace/Off/null/Off'
     Assert ($global:answers.Count -eq 0) 'Settings no must not ask for a resolution'
     $answer = Invoke-Wizard $withEnv '2560x1440' @('1', '', '1')
     Assert ($answer.Settings -eq 'Off' -and $null -eq $answer.Resolution -and $global:answers.Count -eq 0) 'A blank settings answer must default to No and skip the resolution question'
     $checks += 1
-    $answer = Invoke-Wizard $withEnv '2560x1440' @('2', 'y', '', '1')
-    Assert ($answer.AddOns -eq 'Keep' -and $answer.Settings -eq 'On' -and $answer.Resolution -eq '2560x1440' -and $answer.AutoUpdate -eq 'On') 'A blank resolution answer must take the detected supported size'
-    $answer = Invoke-Wizard $withEnv '3440x1440' @('1', 'y', '', '1')
+    $answer = Invoke-Wizard $withEnv '2560x1440' @('2', 'y', '', '1', '')
+    Assert ($answer.AddOns -eq 'Keep' -and $answer.Settings -eq 'InSync' -and $answer.Resolution -eq '2560x1440' -and $answer.AutoUpdate -eq 'On') 'A blank resolution answer must take the detected supported size'
+    $answer = Invoke-Wizard $withEnv '3440x1440' @('1', 'y', '', '1', '')
     Assert ($answer.Resolution -eq 'Auto' -and $global:wizardOutput -like '*your screen resolution is not yet supported, may have issues*') 'An unsupported display must default to Other and warn'
-    $answer = Invoke-Wizard $withEnv '2560x1440' @('1', 'y', '4', '1')
+    $answer = Invoke-Wizard $withEnv '2560x1440' @('1', 'y', '4', '1', '')
     Assert ($answer.Resolution -eq 'Auto' -and $global:wizardOutput -like '*your screen resolution is not yet supported, may have issues*') 'Choosing Other must warn and map to Auto'
-    $answer = Invoke-Wizard $withEnv '2560x1440' @('1', 'y', '', '1')
-    Assert ($global:wizardOutput -like '*The size you pick is applied at every sign-in; run this wizard again to change it.*') 'The resolution prompt must say the size is applied at every sign-in'
-    $checks += 6
+    $answer = Invoke-Wizard $withEnv '2560x1440' @('1', 'y', '', '1', '1')
+    Assert ($answer.Settings -eq 'InSync' -and $global:wizardOutput -like '*The size you picked is applied at every sign-in; run this wizard again to change it.*') 'An in-sync choice must say the size is applied at every sign-in'
+    $answer = Invoke-Wizard $withEnv '2560x1440' @('1', 'y', '', '1', '2')
+    Assert ($answer.Settings -eq 'SelfHosted' -and $global:wizardOutput -like '*The size you picked is applied now; run this wizard again to change it.*' -and $global:wizardOutput -notlike '*picked is applied at every sign-in*') 'A self-hosted choice must say the size is applied now'
+    $checks += 7
 
-    $helloFile = Join-Path $testRoot 'hello.env'
-    Write-File $helloFile 'hello'
-    $mapFile = Join-Path $testRoot 'map.env'
-    Write-File $mapFile $envMap
-    $answer = Invoke-Wizard $bare '2560x1440' @('1', 'y', (Join-Path $testRoot 'missing.env'), $helloFile, "`"$mapFile`"", '4', '1')
-    Assert ($answer.Settings -eq 'On' -and $answer.EnvText -ceq $envMap -and $global:answers.Count -eq 0) 'Bad .env paths must be re-asked until a valid map is given'
-    Assert ($global:wizardOutput -notlike '*WTF_TEXT_0000001*') 'The .env contents must never be printed'
-    $answer = Invoke-Wizard $bare '2560x1440' @('1', 'y', '', '1')
-    Assert ($answer.Settings -eq 'Off' -and $null -eq $answer.Resolution -and $null -eq $answer.EnvText -and $global:answers.Count -eq 0) 'No .env must fall back to settings off without a resolution prompt'
-    Assert ((@($answer.Notes) -join '|') -like '*Default settings for other accounts are coming in a later update*') 'The fallback must be explained'
-    $noAccount = Join-Path $testRoot 'answers noaccount'
-    Write-File (Join-Path $noAccount 'Interface\.env') $envMap
-    $answer = Invoke-Wizard $noAccount '2560x1440' @('1', 'y', '1', '2')
-    Assert ((@($answer.Notes) -join '|') -like '*start WoW, log in once and exit, then run this wizard again*') 'A missing account folder must be explained for auto-update off'
-    $answer = Invoke-Wizard $noAccount '2560x1440' @('1', 'y', '1', '1')
-    Assert ((@($answer.Notes) -join '|') -like '*the settings are applied at your next Windows sign-in*') 'A missing account folder must be explained for auto-update on'
+    $answer = Invoke-Wizard $player '2560x1440' @('1', 'y', '', '1', '1')
+    Assert ($answer.Settings -eq 'InSync' -and $answer.SettingsAccount -eq 'ACC' -and $global:answers.Count -eq 0 -and $global:wizardOutput -notlike '*Which account*') 'One account folder must be used without asking'
+    $answer = Invoke-Wizard $bare '2560x1440' @('1', 'y', '1')
+    Assert ($answer.Settings -eq 'Off' -and $null -eq $answer.SettingsAccount -and $null -eq $answer.Resolution -and $global:answers.Count -eq 0) 'No account folder must fall back to settings off without a resolution prompt'
+    Assert ((@($answer.Notes) -join '|') -like '*log in once*') 'The fallback must be explained'
+    $answer = Invoke-Wizard $twoAccounts '2560x1440' @('1', 'y', '2', '', '1', '')
+    Assert ($answer.SettingsAccount -eq 'BBB' -and $global:wizardOutput -like '*Which account should receive the settings?*' -and $global:wizardOutput -like '*AAA*' -and $global:wizardOutput -like '*BBB*' -and $global:wizardOutput -notlike '*SavedVariables*') 'Several account folders must be offered, without the account-wide SavedVariables folder'
+    $checks += 4
+
+    $answer = Invoke-Wizard $player '2560x1440' @('1', 'y', '', '1', '')
+    Assert ($answer.Settings -eq 'SelfHosted' -and $global:wizardOutput -like '*Keep your settings in sync with GitHub?*') 'A blank sync answer must default to self-hosted for a player'
+    $answer = Invoke-Wizard $player '2560x1440' @('1', 'y', '', '1', '1')
+    Assert ($answer.Settings -eq 'InSync') 'Choosing 1 must select in-sync'
+    $answer = Invoke-Wizard $withEnv '2560x1440' @('1', 'y', '', '1', '')
+    Assert ($answer.Settings -eq 'InSync' -and $null -eq $answer.SettingsAccount -and $global:wizardOutput -notlike '*Which account*') 'A blank sync answer must default to in-sync for an owner, who is never asked for an account'
+    $answer = Invoke-Wizard $player '2560x1440' @('1', 'y', '', '2')
+    Assert ($answer.Settings -eq 'SelfHosted' -and $global:answers.Count -eq 0 -and $global:wizardOutput -notlike '*Keep your settings in sync*') 'Auto-update off must mean self-hosted without asking'
+    $answer = Invoke-Wizard $player '2560x1440' @('1', 'n', '1')
+    Assert ($answer.Settings -eq 'Off' -and $global:answers.Count -eq 0 -and $global:wizardOutput -notlike '*Keep your settings in sync*') 'Settings no must never ask the sync question'
     $checks += 5
 
-    $arguments = @(Get-InstallArguments 'C:\t\s.ps1' 'D:\G\_forever_' ([pscustomobject]@{ AddOns = 'Keep'; Settings = 'On'; Resolution = 'Auto'; AutoUpdate = 'Off' }))
-    $expected = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\t\s.ps1', '-Mode', 'Install', '-GameRoot', 'D:\G\_forever_', '-AddOns', 'Keep', '-Settings', 'On', '-AutoUpdate', 'Off', '-Resolution', 'Auto')
+    $noAccount = Join-Path $testRoot 'answers noaccount'
+    Write-File (Join-Path $noAccount 'Interface\.env') $ownerEnv
+    $answer = Invoke-Wizard $noAccount '2560x1440' @('1', 'y', '1', '2')
+    Assert ((@($answer.Notes) -join '|') -like '*start WoW, log in once and exit, then run this wizard again*') 'A missing account folder must be explained for auto-update off'
+    $answer = Invoke-Wizard $noAccount '2560x1440' @('1', 'y', '1', '1', '')
+    Assert ((@($answer.Notes) -join '|') -like '*the settings are applied at your next Windows sign-in*') 'A missing account folder must be explained for auto-update on'
+    $checks += 2
+
+    $arguments = @(Get-InstallArguments 'C:\t\s.ps1' 'D:\G\_forever_' ([pscustomobject]@{ AddOns = 'Keep'; Settings = 'SelfHosted'; SettingsAccount = 'ACC'; Resolution = 'Auto'; AutoUpdate = 'Off' }))
+    $expected = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\t\s.ps1', '-Mode', 'Install', '-GameRoot', 'D:\G\_forever_', '-AddOns', 'Keep', '-AutoUpdate', 'Off', '-Settings', 'SelfHosted', '-SettingsAccount', 'ACC', '-Resolution', 'Auto')
     Assert (($arguments -join '|') -ceq ($expected -join '|')) "Install arguments wrong: $($arguments -join ' ')"
-    $arguments = @(Get-InstallArguments 'C:\t\s.ps1' 'D:\G\_forever_' ([pscustomobject]@{ AddOns = 'Replace'; Settings = 'Off'; Resolution = $null; AutoUpdate = 'On' }))
-    Assert ($arguments -notcontains '-Resolution' -and $arguments[-1] -eq 'On') 'No resolution must mean no -Resolution argument'
-    $envRoot = Join-Path $testRoot 'env write'
-    Write-EnvFile $envRoot "WTF_MAP_VERSION=1`n"
-    $bytes = [IO.File]::ReadAllBytes((Join-Path $envRoot 'Interface\.env'))
-    Assert ($bytes.Count -eq 18 -and $bytes[0] -eq 0x57) '.env must be written without a byte order mark'
-    $checks += 3
+    $arguments = @(Get-InstallArguments 'C:\t\s.ps1' 'D:\G\_forever_' ([pscustomobject]@{ AddOns = 'Replace'; Settings = 'Off'; SettingsAccount = $null; Resolution = $null; AutoUpdate = 'On' }))
+    Assert ($arguments -notcontains '-Resolution' -and $arguments -notcontains '-SettingsAccount' -and $arguments[-1] -eq 'Off') 'No resolution or account must mean no -Resolution or -SettingsAccount argument'
+    $checks += 2
 
     $source = Get-Content -LiteralPath (Join-Path $interfaceRoot 'install_wizard.ps1') -Raw
     $wizardAst = [Management.Automation.Language.Parser]::ParseInput($source, [ref]$null, [ref]$null)
     $exits = @($wizardAst.FindAll({ param($node) $node -is [Management.Automation.Language.ExitStatementAst] }, $true))
     Assert ($exits.Count -eq 0 -and $null -eq $wizardAst.ParamBlock) 'The wizard must not call exit or declare script parameters'
+    $declared = @($wizardAst.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object Name)
+    Assert ($declared -notcontains 'Read-EnvText' -and $declared -notcontains 'Write-EnvFile' -and $declared -contains 'Read-AccountFolder') 'The wizard must no longer ask for or write a .env, and must pick an account folder'
     Assert ($source.Split("`n").Count -le 400) 'The wizard must stay at or under 400 lines'
-    $checks += 2
+    $checks += 3
 
     $installFolders = { @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Directory -Filter 'wowf-install-*' -ErrorAction SilentlyContinue).Count }
     $foldersBefore = & $installFolders
@@ -385,6 +402,73 @@ try {
         Assert ($run.Status -eq 'Installed') "Re-running on an older checkout must update the in-repo script first: $($run.Message)"
         Assert ((Read-SyncState (Get-StateDirectory $olderGame)).settings -eq 'Off') 'The re-run must store the settings answer'
         $checks += 2
+
+        $uvTool = Get-Command uv -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        $uvPython = if ($uvTool) { Invoke-Native $uvTool.Source @('python', 'find', '--no-project', '>=3.13') } else { $null }
+        if (-not $uvPython -or $uvPython.Code -ne 0 -or -not $uvPython.Output.Trim()) {
+            Write-Output 'SKIPPED the public default settings integration run: it needs uv with a Python 3.13 or newer.'
+        } else {
+            $python = $uvPython.Output.Trim()
+            $sourceGame = Join-Path $integration 'settings source\_forever_'
+            New-GameRoot $sourceGame
+            Invoke-TestGit $sourceGame @('init', '-q')
+            Write-File (Join-Path $sourceGame '.gitignore') "/WTF/`n/Interface/.env*`n"
+            Write-File (Join-Path $sourceGame 'Interface\AddOns\YUI\YUI.toc') '## Interface: 16001'
+            Write-File (Join-Path $sourceGame 'WTF\Account\SRC\SavedVariables\YUI.lua') 'YUIDB = { ["profiles"] = { ["HiddenCharacter - HiddenRealm"] = { ["scale"] = 0.8, ["enabled"] = true, }, }, }'
+            $exported = Invoke-Native $python @((Join-Path $interfaceRoot 'tools\wtf_settings.py'), 'export', '--game-root', $sourceGame, '--state', (Join-Path $integration 'export state'))
+            Assert ($exported.Code -eq 0 -and $exported.Output -notmatch 'Public map not published') "The real export must publish the bundle and the public map: $($exported.Output)"
+            Assert (Test-Path -LiteralPath (Join-Path $sourceGame 'Interface\Settings\public-map.env')) 'The real export must write public-map.env'
+
+            $publicUpstream = Join-Path $integration 'public upstream'
+            [IO.Directory]::CreateDirectory($publicUpstream) | Out-Null
+            Invoke-TestGit $publicUpstream @('init', '-q', '-b', 'main')
+            Copy-RepoFiles $publicUpstream
+            foreach ($relative in @('watch_wtf_settings.ps1', 'watch_wtf_settings.vbs', 'tools\wtf_settings.py', 'tools\public_map.py', 'tools\character_ui_baseline.py')) {
+                Write-File (Join-Path $publicUpstream "Interface\$relative") (Get-Content -LiteralPath (Join-Path $interfaceRoot $relative) -Raw)
+            }
+            Copy-Item -LiteralPath (Join-Path $sourceGame 'Interface\AddOns\YUI') -Destination (Join-Path $publicUpstream 'Interface\AddOns\YUI') -Recurse
+            Copy-Item -LiteralPath (Join-Path $sourceGame 'Interface\Settings') -Destination (Join-Path $publicUpstream 'Interface\Settings') -Recurse
+            Invoke-TestGit $publicUpstream @('add', '-A')
+            Invoke-TestGit $publicUpstream @('commit', '-q', '-m', 'public settings')
+            Assert ((Invoke-Native $git @('-C', $publicUpstream, 'ls-files', 'Interface/Settings/public-map.env')).Output -match 'public-map\.env') 'The upstream must track the public map'
+
+            $publicGame = Join-Path $integration 'Public\World of Warcraft\_forever_'
+            New-GameRoot $publicGame
+            Write-File (Join-Path $publicGame 'WTF\Config.wtf') "SET gxWindowedResolution `"3440x1440`"`r`n"
+            Write-File (Join-Path $publicGame 'WTF\Account\ACC\SavedVariables\placeholder.lua') ''
+            $global:integrationRepo = $publicUpstream
+            $previousStateDir = $env:WTF_SETTINGS_STATE_DIR
+            $env:WTF_SETTINGS_STATE_DIR = Join-Path $integration 'watcher state'
+            try {
+                $global:answers.Clear()
+                foreach ($answer in @('1', '2', 'y', '1', '1', '', 'y')) { $global:answers.Enqueue($answer) }
+                $run = Start-InstallWizard $publicUpstream { @($publicGame) } { '2560x1440' } $runReal 6>$null
+                Assert ($run.Status -eq 'Installed') "A player without .env must install the public default settings: $($run.Message)"
+                $restored = Join-Path $publicGame 'WTF\Account\ACC\SavedVariables\YUI.lua'
+                Assert (Test-Path -LiteralPath $restored) 'The public defaults must be written into the player account folder'
+                $restoredText = Get-Content -LiteralPath $restored -Raw
+                Assert ($restoredText -match '\["scale"\] = 0\.8' -and $restoredText -match 'Forever 1' -and $restoredText -notmatch 'HiddenCharacter|HiddenRealm') 'The restored settings must carry the values and the neutral profile name'
+                $installed = Read-SyncState (Get-StateDirectory $publicGame)
+                Assert ($installed.settings -eq 'SelfHosted' -and $installed.settingsAccount -eq 'ACC' -and $installed.selfHostedTree) 'The wizard run must store the self-hosted choice, the account and the restored bundle'
+                Assert (-not (Test-Path -LiteralPath (Join-Path $publicGame 'Interface\.env'))) 'A player install must never create a private .env'
+                $publicHash = & $wtfHash $publicGame
+                Write-File (Join-Path $publicUpstream 'Interface\Settings\WTF\global\Config.json') '{"v":2}'
+                Invoke-TestGit $publicUpstream @('add', '-A')
+                Invoke-TestGit $publicUpstream @('commit', '-q', '-m', 'bundle change')
+                & $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $publicGame 'Interface\sync_from_github.ps1') -Mode Sync -GameRoot $publicGame | Out-Null
+                Assert ((& $wtfHash $publicGame) -eq $publicHash) 'A later sync of a self-hosted player must leave WTF byte-identical after a bundle change'
+                $checks += 9
+            } finally {
+                $env:WTF_SETTINGS_STATE_DIR = $previousStateDir
+                Unregister-ScheduledTask -TaskName (Get-TaskName $publicGame) -Confirm:$false -ErrorAction SilentlyContinue
+                $publicState = Get-StateDirectory $publicGame
+                if (Test-Path -LiteralPath $publicState) { Remove-Item -LiteralPath $publicState -Recurse -Force }
+                $profileSettings = Join-Path $env:LOCALAPPDATA ('WowSettings\' + (Get-InstallationId $publicGame))
+                if (Test-Path -LiteralPath $profileSettings) { Remove-Item -LiteralPath $profileSettings -Recurse -Force }
+                Assert ($null -eq (Get-ScheduledTask -TaskName (Get-TaskName $publicGame) -ErrorAction SilentlyContinue)) 'The integration run must leave no sign-in task behind'
+                $checks += 1
+            }
+        }
     } finally {
         foreach ($installed in @($game, $olderGame)) {
             $stateFolder = Get-StateDirectory $installed

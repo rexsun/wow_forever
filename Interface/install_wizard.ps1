@@ -105,25 +105,19 @@ function Select-GameRoot([string[]]$Candidates) {
     }
 }
 
-function Read-EnvText() {
-    while ($true) {
-        $typed = ([string](& $script:ReadAnswer 'Path to a copy of Interface\.env (blank to skip settings)')).Trim().Trim('"')
-        if (-not $typed) { return $null }
-        try {
-            if (-not (Test-Path -LiteralPath $typed -PathType Leaf)) { Write-Host 'That file does not exist.'; continue }
-            $text = [IO.File]::ReadAllText($typed)
-            $decision = Test-PrivateMapUpdate '' $text
-            if ($decision.Action -eq 'Replace') { return $text }
-            Write-Host "That file is not usable: $($decision.Reason)"
-        } catch { Write-Host "That file could not be read: $($_.Exception.Message)" }
-    }
+function Read-AccountFolder([string]$GameRoot) {
+    $accounts = Join-Path $GameRoot 'WTF\Account'
+    if (-not (Test-Path -LiteralPath $accounts -PathType Container)) { return $null }
+    $names = @(Get-ChildItem -LiteralPath $accounts -Directory | Where-Object { $_.Name -ne 'SavedVariables' } | Sort-Object Name | ForEach-Object Name)
+    if ($names.Count -eq 0) { return $null }
+    if ($names.Count -eq 1) { return $names[0] }
+    return $names[(Read-Choice 'Which account should receive the settings?' $names 1) - 1]
 }
 
 function Read-ResolutionChoice([string]$Detected) {
     $sizes = @(Get-SupportedResolutions)
     $default = [array]::IndexOf($sizes, $Detected) + 1
     if ($default -lt 1) { $default = $sizes.Count + 1 }
-    Write-Host 'The size you pick is applied at every sign-in; run this wizard again to change it.'
     $choice = Read-Choice "Screen resolution (detected $Detected)" ($sizes + @('Other')) $default
     if ($choice -le $sizes.Count) { return $sizes[$choice - 1] }
     Write-Host 'your screen resolution is not yet supported, may have issues'
@@ -134,43 +128,50 @@ function Get-WizardAnswers([string]$GameRoot, [string]$DetectedResolution) {
     $notes = New-Object Collections.Generic.List[string]
     $addOns = if ((Read-Choice 'Delete the add-ons already installed? They are moved to a backup folder.' @('Yes', 'No') 1) -eq 1) { 'Replace' } else { 'Keep' }
     $settings = 'Off'
-    $envText = $null
+    $account = $null
+    $owner = $false
     if (Read-YesNo 'Adopt the default settings from GitHub? No leaves your WTF settings untouched.' $false) {
         $settings = 'On'
-        if (-not (Test-Path -LiteralPath (Join-Path $GameRoot 'Interface\.env') -PathType Leaf)) {
-            $envText = Read-EnvText
-            if ($null -eq $envText) {
+        $owner = [bool](Test-OwnerMachine $GameRoot)
+        if (-not $owner) {
+            $account = Read-AccountFolder $GameRoot
+            if (-not $account) {
                 $settings = 'Off'
-                $notes.Add('Default settings for other accounts are coming in a later update; your WTF settings were left untouched.')
+                $notes.Add('No account folder in WTF yet: start WoW, log in once and exit, then run this wizard again to adopt the default settings; your WTF settings were left untouched.')
             }
         }
     }
     $resolution = if ($settings -eq 'On') { Read-ResolutionChoice $DetectedResolution } else { $null }
     $autoUpdate = if ((Read-Choice 'Update automatically from GitHub at every sign-in?' @('On', 'Off') 1) -eq 1) { 'On' } else { 'Off' }
     if ($settings -eq 'On') {
-        $accounts = Join-Path $GameRoot 'WTF\Account'
-        if (-not (Test-Path -LiteralPath $accounts -PathType Container) -or @(Get-ChildItem -LiteralPath $accounts -Directory).Count -eq 0) {
-            $notes.Add($(if ($autoUpdate -eq 'On') { 'No account folder in WTF yet: start WoW, log in once and exit; the settings are applied at your next Windows sign-in.' }
-                else { 'No account folder in WTF yet: start WoW, log in once and exit, then run this wizard again.' }))
+        $settings = 'SelfHosted'
+        if ($autoUpdate -eq 'On') {
+            $options = @('in-sync: apply the defaults again whenever GitHub changes them, replacing your own tweaks',
+                'self-hosted: apply the defaults once, then keep your own changes')
+            if ((Read-Choice 'Keep your settings in sync with GitHub?' $options $(if ($owner) { 1 } else { 2 })) -eq 1) { $settings = 'InSync' }
+        }
+        Write-Host $(if ($settings -eq 'InSync') { 'The size you picked is applied at every sign-in; run this wizard again to change it.' }
+            else { 'The size you picked is applied now; run this wizard again to change it.' })
+        if ($owner) {
+            $accounts = Join-Path $GameRoot 'WTF\Account'
+            if (-not (Test-Path -LiteralPath $accounts -PathType Container) -or @(Get-ChildItem -LiteralPath $accounts -Directory).Count -eq 0) {
+                $notes.Add($(if ($autoUpdate -eq 'On') { 'No account folder in WTF yet: start WoW, log in once and exit; the settings are applied at your next Windows sign-in.' }
+                    else { 'No account folder in WTF yet: start WoW, log in once and exit, then run this wizard again.' }))
+            }
         }
     }
     return [pscustomobject]@{
-        AddOns = $addOns; Settings = $settings; Resolution = $resolution; AutoUpdate = $autoUpdate
-        EnvText = $envText; Notes = $notes.ToArray()
+        AddOns = $addOns; Settings = $settings; SettingsAccount = $account; Resolution = $resolution; AutoUpdate = $autoUpdate
+        Notes = $notes.ToArray()
     }
 }
 
 function Get-InstallArguments([string]$ScriptPath, [string]$GameRoot, $Answers) {
     $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $ScriptPath, '-Mode', 'Install', '-GameRoot', $GameRoot,
-        '-AddOns', $Answers.AddOns, '-Settings', $Answers.Settings, '-AutoUpdate', $Answers.AutoUpdate)
+        '-AddOns', $Answers.AddOns, '-AutoUpdate', $Answers.AutoUpdate, '-Settings', $Answers.Settings)
+    if ($Answers.SettingsAccount) { $arguments += @('-SettingsAccount', $Answers.SettingsAccount) }
     if ($Answers.Resolution) { $arguments += @('-Resolution', $Answers.Resolution) }
     return $arguments
-}
-
-function Write-EnvFile([string]$GameRoot, [string]$Text) {
-    $path = Join-Path $GameRoot 'Interface\.env'
-    [IO.Directory]::CreateDirectory((Split-Path $path -Parent)) | Out-Null
-    [IO.File]::WriteAllText($path, $Text, [Text.UTF8Encoding]::new($false))
 }
 
 function Grant-GameRootAccess([string]$GameRoot, [scriptblock]$RunElevated = {
@@ -242,7 +243,8 @@ function Write-InstallSummary([string]$GameRoot, $Answers) {
     Write-Host ''
     Write-Host "Game folder:     $GameRoot"
     Write-Host ('Add-ons:         ' + $(if ($Answers.AddOns -eq 'Replace') { 'the installed add-ons are moved to a backup folder' } else { 'installed add-ons are kept next to the pack' }))
-    Write-Host ('Settings:        ' + $(if ($Answers.Settings -eq 'On') { "adopt the defaults, resolution $($Answers.Resolution)" } else { 'your WTF folder is left untouched' }))
+    Write-Host ('Settings:        ' + $(if ($Answers.Settings -eq 'Off') { 'your WTF folder is left untouched' }
+        else { "adopt the defaults, resolution $($Answers.Resolution), $(if ($Answers.Settings -eq 'InSync') { 'kept in sync with GitHub' } else { 'applied once' })" + $(if ($Answers.SettingsAccount) { ", account $($Answers.SettingsAccount)" } else { '' }) }))
     Write-Host ('Auto-update:     ' + $Answers.AutoUpdate)
     if ($Answers.AddOns -eq 'Keep') { Write-Host 'Kept add-ons are not supported by the pack and can clash with it; run the wizard again and delete them if the UI misbehaves.' }
     foreach ($note in $Answers.Notes) { Write-Host "Note: $note" }
@@ -267,9 +269,8 @@ function Start-InstallWizard([string]$SourceBase = $script:WizardSourceBase, [sc
         $answers = Get-WizardAnswers $targetRoot $detected
         Write-InstallSummary $targetRoot $answers
         if (-not (Read-YesNo 'Proceed?' $true)) { return New-WizardResult 'Cancelled' 'Cancelled. Nothing was changed.' }
-        $tools = Install-MissingTools ($answers.Settings -eq 'On')
+        $tools = Install-MissingTools ($answers.Settings -ne 'Off')
         if (-not $tools.Ready) { return New-WizardResult 'Cancelled' ("Install the missing tools, then run the wizard again. Nothing was changed.`n" + ($tools.Commands -join "`n")) }
-        if ($answers.EnvText) { Write-EnvFile $targetRoot $answers.EnvText }
         $exitCode = @(& $RunInstall (Get-InstallArguments $syncScript $targetRoot $answers))[-1]
         if ($exitCode -ne 0) { return New-WizardResult 'Failed' "The install did not finish (exit code $exitCode); read the messages above. Backups: $(Get-AddonBackupRoot $targetRoot)" }
         $status = "powershell -ExecutionPolicy Bypass -File `"$targetRoot\Interface\sync_from_github.ps1`" -Mode Status"
