@@ -141,8 +141,9 @@ function Get-WizardAnswers([string]$GameRoot, [string]$DetectedResolution, [scri
     $owner = $false
     if (Read-YesNo 'Adopt the default settings from GitHub? No leaves your WTF settings untouched.' $false) {
         $settings = 'On'
-        $storedSource = Get-StateValue (Read-SyncState (Get-StateDirectory $GameRoot)) 'envSource'
-        $owner = [bool](Test-OwnerMachine $GameRoot $storedSource)
+        $storedState = Read-SyncState (Get-StateDirectory $GameRoot)
+        $storedSource = Get-StateValue $storedState 'envSource'
+        $owner = [bool](Test-OwnerMachine $GameRoot $storedSource (Get-StateValue $storedState 'settingsRole'))
         if (-not $owner -and -not [bool](& $PublishedProbe)) {
             $settings = 'Off'
             Write-Host 'The default settings are not published yet; continuing without them.'

@@ -912,6 +912,33 @@ class SettingsTests(unittest.TestCase):
         allowed = git('commit', '-q', '-m', 'x')
         self.assertEqual(allowed.returncode, 0, allowed.stderr)
 
+    def test_pre_commit_blocks_a_commit_that_stages_only_a_map_with_a_private_name(self):
+        git = self.hook_repo()
+        git('add', 'Interface/Settings')
+        first = git('commit', '-q', '-m', 'x')
+        self.assertEqual(first.returncode, 0, first.stderr)
+        clean = self.public_map_path().read_text(encoding='utf-8')
+        edited = re.sub(r'(WTF_TEXT_\d{7})="scale"', r'\1="SECRET123"', clean)
+        self.assertNotEqual(clean, edited)
+        self.public_map_path().write_text(edited, encoding='utf-8')
+        git('add', '--', 'Interface/Settings/public-map.env')
+        blocked = git('commit', '-q', '-m', 'y')
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn('private name', blocked.stderr + blocked.stdout)
+        self.assertNotIn('SECRET123', blocked.stderr + blocked.stdout)
+
+    def test_pre_commit_allows_removing_a_bundle_file(self):
+        git = self.hook_repo()
+        git('add', 'Interface/Settings')
+        first = git('commit', '-q', '-m', 'x')
+        self.assertEqual(first.returncode, 0, first.stderr)
+        bundled = git('ls-files', '--', 'Interface/Settings/WTF').stdout.split()
+        self.assertTrue(bundled)
+        removed = git('rm', '-q', '--', bundled[0])
+        self.assertEqual(removed.returncode, 0, removed.stderr)
+        allowed = git('commit', '-q', '-m', 'y')
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
+
     def test_pre_commit_blocks_when_the_staged_files_cannot_be_extracted(self):
         git = self.hook_repo()
         real_hook = (self.game / 'Interface/tools/git-hooks/pre-commit').as_posix()

@@ -177,6 +177,21 @@ try {
     }
     $checks += 2
 
+    $roleOwner = Join-Path $testRoot 'answers role owner'
+    Write-File (Join-Path $roleOwner 'WTF\Account\ACC\SavedVariables\x.lua') ''
+    $roleState = Get-StateDirectory $roleOwner
+    Save-SyncState $roleState @{ settingsRole = 'owner'; envSource = $null }
+    $global:publishedAsked = $false
+    try {
+        $answer = Invoke-Wizard $roleOwner '2560x1440' @('1', 'y', '', '1', '')
+        Assert ($answer.Settings -eq 'InSync' -and -not $answer.SettingsAccount -and $global:wizardOutput -notlike '*Which account*' -and -not $global:publishedAsked -and $global:answers.Count -eq 0) 'A stored owner role without .env or source must be asked no player questions'
+        $answer = Invoke-Wizard $roleOwner '2560x1440' @('1', 'y', '', '1', '') { $global:publishedAsked = $true; $false }
+        Assert (-not $global:publishedAsked -and $answer.Settings -eq 'InSync') 'A stored owner role must never call the published-map probe'
+    } finally {
+        if (Test-Path -LiteralPath $roleState) { Remove-Item -LiteralPath $roleState -Recurse -Force }
+    }
+    $checks += 2
+
     $answer = Invoke-Wizard $player '2560x1440' @('1', 'y', '', '1', '1')
     Assert ($answer.Settings -eq 'InSync' -and $answer.SettingsAccount -eq 'ACC' -and $global:answers.Count -eq 0 -and $global:wizardOutput -notlike '*Which account*') 'One account folder must be used without asking'
     $answer = Invoke-Wizard $bare '2560x1440' @('1', 'y', '1')

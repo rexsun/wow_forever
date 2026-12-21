@@ -307,11 +307,11 @@ function Test-OwnerMachine([string]$Root, [string]$EnvSource, [string]$StoredRol
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $hasSource -or $StoredRole -eq 'owner' }
     $lines = @(Get-Content -LiteralPath $path -Encoding UTF8)
     foreach ($line in $lines) {
-        if ($line -match '^\s*(?:export\s+)?WTF_IS_GITHUB_OWNER\s*=\s*(.*?)\s*$') {
+        if ($line -cmatch '^\s*(?:export\s+)?WTF_IS_GITHUB_OWNER\s*=\s*(.*?)\s*$') {
             return (Get-EnvFlagValue $Matches[1]) -ieq 'True'
         }
     }
-    return $hasSource -or @($lines | Where-Object { $_ -match '^\s*(?:export\s+)?WTF_TEXT_\d{7}\s*=' }).Count -gt 0
+    return $hasSource -or @($lines | Where-Object { $_ -cmatch '^\s*(?:export\s+)?WTF_TEXT_\d{7}\s*=' }).Count -gt 0
 }
 
 function Get-ResolutionHint([string]$Message, [switch]$Player) {
@@ -744,6 +744,7 @@ function Invoke-WowSync {
     elseif ($selfHostedDone) { Write-SyncLog 'Settings self-hosted: WTF left untouched.' }
     $tree = (Invoke-Git $Git $Root @('rev-parse', '--verify', '--quiet', 'HEAD:Interface/Settings/WTF') -AllowFailure).Output
     $treeKey = if ($mode -eq 'SelfHosted') { 'selfHostedTree' } else { 'restoredTree' }
+    $heldTree = $null
     $pending = -not $skipWtf -and $tree -and ($mode -eq 'SelfHosted' -or $tree -ne (Get-StateValue $state 'restoredTree'))
     if ($pending) {
         # Only a pending restore needs the map, and a source that is switched off must not block the restore.
@@ -782,7 +783,7 @@ function Invoke-WowSync {
                     $message = & $RestoreAction @restoreArguments
                 }
                 $summary.Restored = $true
-                $state = Update-SyncState $state @{ $treeKey = $tree }
+                if ($mode -eq 'SelfHosted') { $heldTree = $tree } else { $state = Update-SyncState $state @{ $treeKey = $tree } }
                 Write-SyncLog "Settings bundle restored. $message"
             } catch {
                 $failure = $_.Exception.Message
@@ -802,6 +803,7 @@ function Invoke-WowSync {
             $state = Update-SyncState $state @{ appliedResolution = $choice.Resolution }
             $summary.Resolution = $choice.Resolution
             Write-SyncLog ('Resolution {0} ({1}); {2} file(s) changed.' -f $choice.Resolution, $choice.Source, $changed)
+            if ($heldTree) { $state = Update-SyncState $state @{ selfHostedTree = $heldTree } }
         } catch {
             $summary.Problems += 'Resolution not applied: ' + $_.Exception.Message
             Write-SyncLog $summary.Problems[-1]
@@ -1252,7 +1254,7 @@ function Complete-Install([string]$Root, [string]$git) {
     $override = if ($Resolution) { $Resolution } else { Get-StateValue $state 'resolution' }
     $requestedKey = $EnvSourceKey
     $source = if ($EnvSource -eq 'off') { $null } elseif ($EnvSource) { $EnvSource } else { Get-StateValue $state 'envSource' }
-    $ownerMachine = [bool](Test-OwnerMachine $Root $source)
+    $ownerMachine = [bool](Test-OwnerMachine $Root $source (Get-StateValue $state 'settingsRole'))
     if (-not $ownerMachine) {
         if ($EnvSource -and $EnvSource -ne 'off') { Write-Warning '-EnvSource is for the owner''s machines; ignored.' }
         $source = $null
@@ -1322,7 +1324,7 @@ function Invoke-FeedOnlySync([string]$Root) {
     $state = Read-SyncState $stateDirectory
     $source = Get-StateValue $state 'envSource'
     if (-not $source) { return 'No source is set; run Install with -EnvSource user@host first.' }
-    if (-not (Test-OwnerMachine $Root $source)) { return 'Price feed skipped: this machine is not an owner machine.' }
+    if (-not (Test-OwnerMachine $Root $source (Get-StateValue $state 'settingsRole'))) { return 'Price feed skipped: this machine is not an owner machine.' }
     $key = Get-StateValue $state 'envSourceKey'
     return 'Price feed: ' + (Invoke-PriceFeedStep $Root { Get-PriceFeedFromSource $source $key })
 }

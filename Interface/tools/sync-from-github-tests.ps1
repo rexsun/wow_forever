@@ -355,6 +355,9 @@ try {
     Assert (Test-OwnerMachine $freshPc '' 'owner') 'A machine without .env whose stored role is owner must stay an owner machine'
     Assert (-not (Test-OwnerMachine $freshPc '' 'player')) 'A stored player role must not make an owner machine'
     Assert (-not (Test-OwnerMachine $ownerRoots['flag-false'] '' 'owner')) 'A non-owner .env must win over a stored owner role'
+    $lowerFlag = Join-Path $testRoot 'owner probe lower key'
+    Write-File (Join-Path $lowerFlag 'Interface\.env') "wtf_is_github_owner=True`nwtf_text_0000001=`"a`"`n"
+    Assert (-not (Test-OwnerMachine $lowerFlag)) 'A lower-case owner key must neither set the flag nor count as an alias line, as read_env is case-sensitive'
     $checks += 19
 
     New-Item -ItemType Directory -Force -Path (Join-Path $syncGame 'WTF\Account\ACC') | Out-Null
@@ -416,6 +419,16 @@ try {
     Assert ($global:restoreCalls -eq $calls + 1 -and -not $result.Restored -and $null -eq $result.Resolution) 'A self-hosted player must not restore a later bundle'
     Assert ((& $wtfHash) -eq $before) 'A self-hosted player must leave WTF byte-identical after a bundle change'
     $checks += 4
+
+    & $setTrees @{ selfHostedTree = $null }
+    & $newBundle
+    $calls = $global:restoreCalls
+    $failing = @{ Settings = 'SelfHosted'; OwnerProbe = { $false }; SettingsAccount = 'ACC'; ResolutionOverride = 'not-a-size' }
+    $result = Sync $failing
+    Assert ($result.Restored -and ($result.Problems -join ' ') -match 'Resolution not applied' -and -not (Read-SyncState $state).selfHostedTree) 'A self-hosted fit that throws must leave the marker empty'
+    $result = Sync $player
+    Assert ($result.Restored -and $global:restoreCalls -eq $calls + 2 -and $result.Resolution -and (Read-SyncState $state).selfHostedTree -eq (& $headTree)) 'The next self-hosted sync must restore and fit again, then set the marker'
+    $checks += 2
 
     & $setTrees @{ selfHostedTree = $null }
     & $newBundle
@@ -497,11 +510,39 @@ try {
     Assert ($global:restoreCalls -eq 1 -and $global:lastAccount -eq 'ACC2') 'Changing settingsAccount must clear restoredTree so the bundle reaches the new account'
     $checks += 2
 
+    Write-File $envPath "WTF_IS_GITHUB_OWNER=False`n"
     & $seedInstall @{ settings = 'InSync'; settingsAccount = 'ACC2'; settingsRole = 'owner'; restoredTree = $installTree }
     $global:restoreCalls = 0
     $null = & $installCase 'InSync' 'ACC2' '' $false
-    Assert ($global:restoreCalls -eq 1) 'Switching from owner to player must clear restoredTree'
+    Assert ($global:restoreCalls -eq 1 -and (Read-SyncState $installStateFolder).settingsRole -eq 'player') 'An explicit non-owner .env must switch a stored owner to player and clear restoredTree'
+    Remove-Item -LiteralPath $envPath -Force
     $checks += 1
+
+    $installDefaultProbe = {
+        param([string]$Mode, [string]$Account)
+        & {
+            $Settings = $Mode
+            $SettingsAccount = $Account
+            $EnvSource = ''
+            $AutoUpdate = 'Off'
+            $realSync = Get-Command Invoke-WowSync -CommandType Function
+            function Invoke-WowSync {
+                param([string]$Root, [string]$StateDirectory, [string]$Git, [string]$Uv, [string]$ResolutionOverride, [string]$Settings, [string]$EnvSource, [string]$EnvSourceKey, [string]$SettingsAccount)
+                & $realSync -Root $Root -StateDirectory $StateDirectory -Git $Git -Uv 'uv.exe' -ResolutionOverride $ResolutionOverride -Settings $Settings -SettingsAccount $SettingsAccount `
+                    -ProcessProbe { $false } -SleepAction $sleep -RestoreAction $restore -DisplayProbe { '3840x2160' } -FetchAttempts 1
+            }
+            Complete-Install $syncGame $git 3>&1
+        }
+    }
+    & $seedInstall @{ settings = 'InSync'; settingsAccount = 'ACC'; settingsRole = 'owner'; restoredTree = 'stale-tree'; selfHostedTree = $null; envSource = $null }
+    $global:restoreCalls = 0
+    $global:lastAccount = 'unset'
+    $warned = & $installDefaultProbe 'InSync' 'ACC' | Out-String
+    $afterOwner = Read-SyncState $installStateFolder
+    Assert ($afterOwner.settingsRole -eq 'owner' -and $afterOwner.restoredTree -eq 'stale-tree') 'Re-installing a stored owner without .env or source must keep the owner role and its restored marker'
+    Assert ($global:restoreCalls -eq 0 -and $global:lastAccount -eq 'unset') 'A stored owner without .env must take no public restore at install'
+    Assert ($warned -match '\.env is missing' -and $warned -notmatch 'log in once') 'A stored owner without .env must be told the .env is missing at install'
+    $checks += 3
 
     & $seedInstall @{ settings = 'SelfHosted'; settingsAccount = 'ACC'; settingsRole = 'player'; selfHostedTree = $installTree }
     $global:restoreCalls = 0
