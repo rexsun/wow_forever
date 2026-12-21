@@ -148,6 +148,13 @@ function Invoke-SettingsHelper { "Skipped YUI.lua: Unsupported saved-variable sy
 Assert (Invoke-WatchedExport { $false }) 'A partial export must count as finished.'
 Assert (($script:logged -join '|') -ceq 'Skipped YUI.lua: Unsupported saved-variable syntax. Line 3.; kept its previous snapshot.|Anonymous settings exported. Git index and history untouched.') 'Skipped files must be logged with their reason.'
 Remove-Item Function:\Wait-WtfStable, Function:\Invoke-SettingsHelper
+
+$script:logged.Clear()
+function Wait-WtfStable { $true }
+function Invoke-SettingsHelper { "Public map not published: YUI x contains a private name`nExported 6 anonymous settings files. Git index and history untouched." }
+Assert (Invoke-WatchedExport { $false }) 'A refused public map must not fail the export.'
+Assert (($script:logged -join '|') -ceq 'Public map not published: YUI x contains a private name|Anonymous settings exported. Git index and history untouched.') "A public map refusal must reach watcher.log: $($script:logged -join '|')"
+Remove-Item Function:\Wait-WtfStable, Function:\Invoke-SettingsHelper
 . (Join-Path $PSScriptRoot '..\watch_wtf_settings.ps1')
 
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('wtf-watcher-' + [guid]::NewGuid().ToString('N'))

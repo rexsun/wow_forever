@@ -124,7 +124,16 @@ function Read-ResolutionChoice([string]$Detected) {
     return 'Auto'
 }
 
-function Get-WizardAnswers([string]$GameRoot, [string]$DetectedResolution) {
+function Test-DefaultSettingsPublished([string]$SourceBase) {
+    $relative = 'Interface/Settings/public-map.env'
+    if ($SourceBase -notmatch '^https?://') { return [bool](Test-Path -LiteralPath (Join-Path $SourceBase $relative.Replace('/', '\')) -PathType Leaf) }
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        return (Invoke-WebRequest -UseBasicParsing -Method Head -Uri ($SourceBase.TrimEnd('/') + '/' + $relative)).StatusCode -eq 200
+    } catch { return $false }
+}
+
+function Get-WizardAnswers([string]$GameRoot, [string]$DetectedResolution, [scriptblock]$PublishedProbe = { $true }) {
     $notes = New-Object Collections.Generic.List[string]
     $addOns = if ((Read-Choice 'Delete the add-ons already installed? They are moved to a backup folder.' @('Yes', 'No') 1) -eq 1) { 'Replace' } else { 'Keep' }
     $settings = 'Off'
@@ -133,7 +142,10 @@ function Get-WizardAnswers([string]$GameRoot, [string]$DetectedResolution) {
     if (Read-YesNo 'Adopt the default settings from GitHub? No leaves your WTF settings untouched.' $false) {
         $settings = 'On'
         $owner = [bool](Test-OwnerMachine $GameRoot)
-        if (-not $owner) {
+        if (-not $owner -and -not [bool](& $PublishedProbe)) {
+            $settings = 'Off'
+            Write-Host 'The default settings are not published yet; continuing without them.'
+        } elseif (-not $owner) {
             $account = Read-AccountFolder $GameRoot
             if (-not $account) {
                 $settings = 'Off'
@@ -251,7 +263,8 @@ function Write-InstallSummary([string]$GameRoot, $Answers) {
 }
 
 function Start-InstallWizard([string]$SourceBase = $script:WizardSourceBase, [scriptblock]$FindCandidates, [scriptblock]$DetectResolution = { Get-DisplayResolution },
-    [scriptblock]$RunInstall = { param($Arguments) & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') @Arguments | Out-Host; $LASTEXITCODE }) {
+    [scriptblock]$RunInstall = { param($Arguments) & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') @Arguments | Out-Host; $LASTEXITCODE },
+    [scriptblock]$PublishedProbe = { param($Base) Test-DefaultSettingsPublished $Base }) {
     if (-not $FindCandidates) { $FindCandidates = { Find-GameRootCandidates $PSScriptRoot "$env:ProgramData\Battle.net\Agent\product.db" } }
     $workFolder = Join-Path ([IO.Path]::GetTempPath()) ('wowf-install-' + [guid]::NewGuid().ToString('N'))
     try {
@@ -266,7 +279,9 @@ function Start-InstallWizard([string]$SourceBase = $script:WizardSourceBase, [sc
         $script:GrantDeclined = $false
         if (-not (Grant-GameRootAccess $targetRoot)) { return New-WizardResult $(if ($script:GrantDeclined) { 'Cancelled' } else { 'Failed' }) "Your account cannot write to $targetRoot. Nothing was changed." }
         $detected = try { [string](& $DetectResolution) } catch { '' }
-        $answers = Get-WizardAnswers $targetRoot $detected
+        $sourceProbe = $PublishedProbe
+        $probeBase = $SourceBase
+        $answers = Get-WizardAnswers $targetRoot $detected { & $sourceProbe $probeBase }
         Write-InstallSummary $targetRoot $answers
         if (-not (Read-YesNo 'Proceed?' $true)) { return New-WizardResult 'Cancelled' 'Cancelled. Nothing was changed.' }
         $tools = Install-MissingTools ($answers.Settings -ne 'Off')

@@ -29,7 +29,7 @@ try {
     Assert (@(Get-BattleNetGameRoots (Join-Path $testRoot 'absent.db')).Count -eq 0) 'A missing product.db must yield nothing'
     $checks += 2
 
-    $good = Join-Path $testRoot 'good'
+    $good = Join-Path $testRoot 'WoW\good'
     New-GameRoot $good
     $classic = Join-Path $testRoot 'classic'
     New-GameRoot $classic 'wow_classic'
@@ -123,10 +123,10 @@ try {
     Assert ((Read-Choice 'Pick' @('a', 'b') 1) -eq 2) 'An out-of-range answer must be re-asked'
     $checks += 3
 
-    function Invoke-Wizard([string]$Root, [string]$Detected, [string[]]$Responses) {
+    function Invoke-Wizard([string]$Root, [string]$Detected, [string[]]$Responses, [scriptblock]$Published = { $true }) {
         $global:answers.Clear()
         foreach ($response in $Responses) { $global:answers.Enqueue($response) }
-        $captured = @(Get-WizardAnswers $Root $Detected 6>&1)
+        $captured = @(Get-WizardAnswers $Root $Detected $Published 6>&1)
         $global:wizardOutput = ($captured | Where-Object { $_ -is [Management.Automation.InformationRecord] } | Out-String -Width 4096)
         return @($captured | Where-Object { $_ -isnot [Management.Automation.InformationRecord] })[-1]
     }
@@ -181,6 +181,27 @@ try {
     $answer = Invoke-Wizard $player '2560x1440' @('1', 'n', '1')
     Assert ($answer.Settings -eq 'Off' -and $global:answers.Count -eq 0 -and $global:wizardOutput -notlike '*Keep your settings in sync*') 'Settings no must never ask the sync question'
     $checks += 5
+
+    $answer = Invoke-Wizard $player '2560x1440' @('1', 'y', '1') { $false }
+    Assert ($answer.Settings -eq 'Off' -and $null -eq $answer.SettingsAccount -and $null -eq $answer.Resolution -and $global:answers.Count -eq 0) 'Unpublished default settings must turn a player Yes into Settings Off without more questions'
+    Assert ($global:wizardOutput -like '*The default settings are not published yet; continuing without them.*') 'The unpublished defaults must be explained'
+    $answer = Invoke-Wizard $withEnv '2560x1440' @('1', 'y', '', '1', '') { $false }
+    Assert ($answer.Settings -eq 'InSync' -and $global:wizardOutput -notlike '*not published yet*') 'An owner must keep Settings On while the defaults are unpublished'
+    $published = Join-Path $testRoot 'published source'
+    Assert (-not (Test-DefaultSettingsPublished $published)) 'A source without Interface/Settings/public-map.env is not published'
+    Write-File (Join-Path $published 'Interface\Settings\public-map.env') "WTF_MAP_VERSION=1`nWTF_PUBLIC_MAP=1`n"
+    Assert (Test-DefaultSettingsPublished $published) 'A source with the public map is published'
+    $unpublished = Join-Path $testRoot 'unpublished source'
+    foreach ($relative in @('sync_from_github.ps1', 'tools\WowResolution.psm1')) { Write-File (Join-Path $unpublished "Interface\$relative") (Get-Content -LiteralPath (Join-Path $interfaceRoot $relative) -Raw) }
+    $unpublishedGame = Join-Path $testRoot 'WoW\unpublished game'
+    New-GameRoot $unpublishedGame
+    Write-File (Join-Path $unpublishedGame 'WTF\Account\ACC\SavedVariables\x.lua') ''
+    $global:answers.Clear()
+    foreach ($answer in @('1', '1', 'y', '1', 'y')) { $global:answers.Enqueue($answer) }
+    $global:installArguments = $null
+    $unpublishedRun = Start-InstallWizard $unpublished { @($unpublishedGame) } { '2560x1440' } { param($Arguments) $global:installArguments = $Arguments; 0 } 6>$null
+    Assert ($unpublishedRun.Status -eq 'Installed' -and $global:installArguments[($global:installArguments.IndexOf('-Settings')) + 1] -eq 'Off' -and $global:installArguments -notcontains '-SettingsAccount') "The wizard must check the source for the public map and fall back to Settings Off: $($unpublishedRun.Message) $($global:installArguments -join ' ')"
+    $checks += 7
 
     $noAccount = Join-Path $testRoot 'answers noaccount'
     Write-File (Join-Path $noAccount 'Interface\.env') $ownerEnv

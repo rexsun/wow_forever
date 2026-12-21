@@ -165,7 +165,7 @@ function Invoke-WatchedExport([scriptblock]$ProcessProbe) {
     if (-not (Wait-WtfStable -Root $script:GameRoot -Seconds $StableSeconds -ProcessProbe $ProcessProbe)) { return $false }
     $output = Invoke-SettingsHelper 'export' -ValidateOnly:$DryRun
     foreach ($line in @([string]$output -split '\r?\n')) {
-        if ($line -like 'Skipped *') { Write-WatcherLog $line.Trim() }
+        if ($line -like 'Skipped *' -or $line -like 'Public map not published: *') { Write-WatcherLog $line.Trim() }
     }
     Write-WatcherLog 'Anonymous settings exported. Git index and history untouched.'
     return $true
