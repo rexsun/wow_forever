@@ -896,8 +896,9 @@ def prune_backups(parent, prefix, keep=KEPT_BACKUPS):
     return removed
 
 
-def restore_settings(game, state, dry_run=False, before_publish=None):
+def restore_settings(game, state, dry_run=False, before_publish=None, public_account=None):
     game, state = Path(game).resolve(), Path(state).absolute()
+    account = validate_component(public_account) if public_account is not None else None
     bundle = game / 'Interface/Settings/WTF'
     wtf = game / 'WTF'
     if state == game or game in state.parents:
@@ -907,12 +908,12 @@ def restore_settings(game, state, dry_run=False, before_publish=None):
     if not bundle.is_dir() or not wtf.is_dir():
         raise SettingsError("Snapshot bundle or live WTF directory is missing.")
     with state_lock(state):
-        map_path = game / 'Interface/.env'
+        map_path = game / (PUBLIC_MAP if account is not None else 'Interface/.env')
         reject_links(map_path)
         if not map_path.is_file():
-            raise SettingsError("Restore requires the original private alias map.")
+            raise SettingsError("Restore requires the public settings map." if account is not None else "Restore requires the original private alias map.")
         map_bytes = map_path.read_bytes()
-        data = load_aliases(game)
+        data = load_public_map(game) if account is not None else load_aliases(game)
         if data.get('version') != 1:
             raise SettingsError("Unsupported private alias map.")
         reverse = {}
@@ -944,10 +945,15 @@ def restore_settings(game, state, dry_run=False, before_publish=None):
                     # A snapshot can outlive its addon until the next export; skipping it keeps
                     # an addon removal from blocking every other restore.
                     continue
-                try:
-                    components = [validate_component(reverse['strings'][part]) for part in parts[2:-2]]
-                except KeyError:
-                    raise SettingsError("Destination alias is missing from the private map.") from None
+                if account is None:
+                    try:
+                        components = [validate_component(reverse['strings'][part]) for part in parts[2:-2]]
+                    except KeyError:
+                        raise SettingsError("Destination alias is missing from the private map.") from None
+                elif len(parts) == 7:
+                    continue
+                else:
+                    components = [account]
                 relative = Path('Account', *components, 'SavedVariables', filename)
                 if len(parts) == 7:
                     continue
@@ -1075,7 +1081,11 @@ def main(argv=None):
     parser.add_argument("--game-root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--state", type=Path)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--public", action="store_true", help="restore with the public map into --account")
+    parser.add_argument("--account", help="account folder that receives the public settings")
     args = parser.parse_args(argv)
+    if args.public != (args.account is not None) or (args.public and args.mode != "restore"):
+        parser.error("--public and --account go together and apply to restore only")
     game = args.game_root.resolve()
     identity = hashlib.sha256(str(game).casefold().encode()).hexdigest()[:16]
     try:
@@ -1098,7 +1108,7 @@ def main(argv=None):
             print("Public map covers the settings bundle.")
         elif args.mode == "restore":
             require_game_closed(game)
-            count, backup = restore_settings(game, state, dry_run=args.dry_run, before_publish=lambda: require_game_closed(game))
+            count, backup = restore_settings(game, state, dry_run=args.dry_run, before_publish=lambda: require_game_closed(game), public_account=args.account)
             print(f"{'Validated' if args.dry_run else 'Restored'} {count} settings targets. Snapshot bundle and Git untouched.")
             if backup:
                 print('Private backup: ' + backup.name)

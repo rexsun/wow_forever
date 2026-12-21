@@ -9,6 +9,7 @@ param(
     [string]$UvPath,
     [string]$EnvTarget,
     [string]$EnvTargetKey,
+    [string]$PublicAccount,
     [switch]$DryRun
 )
 
@@ -102,6 +103,7 @@ function Invoke-SettingsHelper([string]$Action, [switch]$ValidateOnly) {
     $python = try { Invoke-ConsolelessProcess $uv @('python', 'find', '--no-project', '>=3.13') }
     catch { throw 'No uv-managed Python 3.13 or newer was found; run: uv python install 3.13' }
     $arguments = @($script:Helper, $Action, '--game-root', $script:GameRoot, '--state', (Get-PrivateStateDirectory))
+    if ($Action -eq 'restore' -and $PublicAccount) { $arguments += @('--public', '--account', $PublicAccount) }
     if ($ValidateOnly) { $arguments += '--dry-run' }
     # uv run can allocate a console for Python even when uv itself has no window.
     Invoke-ConsolelessProcess $python $arguments

@@ -110,6 +110,33 @@ try {
     if (Test-Path -LiteralPath $resolvedPublish) { Remove-Item -LiteralPath $resolvedPublish -Recurse -Force }
 }
 
+$originalProcessFunction = ${function:Invoke-ConsolelessProcess}
+$script:helperCalls = New-Object 'Collections.Generic.List[string[]]'
+function Invoke-ConsolelessProcess([string]$Executable, [string[]]$Arguments) {
+    if ($Arguments -contains 'find') { return 'python.exe' }
+    $script:helperCalls.Add($Arguments)
+    return ''
+}
+try {
+    $PublicAccount = 'OTHER'
+    $UvPath = 'uv.exe'
+    Invoke-SettingsHelper 'restore' -ValidateOnly | Out-Null
+    $helperArguments = @($script:helperCalls[0])
+    Assert ($helperArguments[-1] -ceq '--dry-run') 'A validate-only restore must end with --dry-run.'
+    $publicAt = [Array]::IndexOf($helperArguments, '--public')
+    Assert ($publicAt -ge 0 -and $helperArguments[$publicAt + 1] -ceq '--account' -and $helperArguments[$publicAt + 2] -ceq 'OTHER') 'A public account must be passed as --public --account <folder>.'
+    $PublicAccount = $null
+    Invoke-SettingsHelper 'restore' | Out-Null
+    Assert ($script:helperCalls[1] -notcontains '--public' -and $script:helperCalls[1] -notcontains '--account') 'Without a public account no public flags may be passed.'
+    $PublicAccount = 'OTHER'
+    Invoke-SettingsHelper 'export' | Out-Null
+    Assert ($script:helperCalls[2] -notcontains '--public') 'Only a restore may carry the public flags.'
+} finally {
+    ${function:Invoke-ConsolelessProcess} = $originalProcessFunction
+    $PublicAccount = $null
+    $UvPath = $null
+}
+
 $script:logged.Clear()
 try { throw [IO.FileNotFoundException]::new('C:\PrivateAccount\SavedVariables\YUI.lua') } catch { $reason = Get-SafeFailureReason $_ }
 Assert ($reason -ceq 'unexpected FileNotFoundException.') 'Errors that can carry private paths must be logged by type only.'
@@ -253,4 +280,4 @@ try {
     if (-not $resolvedRestore.StartsWith($tempPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw 'Restore-test cleanup escaped the temporary directory.' }
     if (Test-Path -LiteralPath $resolvedRestore) { Remove-Item -LiteralPath $resolvedRestore -Recurse -Force }
 }
-Write-Output '40 watcher/restore lifecycle, publish, .env, stability, process and syntax checks passed.'
+Write-Output '43 watcher/restore lifecycle, publish, .env, stability, process and syntax checks passed.'

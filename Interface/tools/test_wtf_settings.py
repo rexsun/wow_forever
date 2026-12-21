@@ -1,6 +1,7 @@
 import importlib.util
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -832,6 +833,103 @@ class SettingsTests(unittest.TestCase):
         self.public_map_path().write_bytes(saved_map)
         allowed = subprocess.run([*git, 'commit', '-q', '-m', 'x'], capture_output=True, text=True)
         self.assertEqual(allowed.returncode, 0, allowed.stderr)
+
+    def public_player_game(self, account='OTHER'):
+        self.use_publishable_source()
+        self.export()
+        other = self.root / 'game2'
+        shutil.copytree(self.game / 'Interface/Settings', other / 'Interface/Settings')
+        for addon in INSTALLED:
+            folder = other / 'Interface/AddOns' / addon
+            folder.mkdir(parents=True)
+            (folder / (addon + '.toc')).write_text('## Interface: 16001')
+        (other / 'WTF/Account' / account / 'SavedVariables').mkdir(parents=True)
+        return other, self.root / 'private2'
+
+    def files_under(self, root):
+        return {p: p.read_bytes() for p in root.rglob('*') if p.is_file()}
+
+    def test_public_restore_into_another_account(self):
+        other, state = self.public_player_game()
+        count, backup = MODULE.restore_settings(other, state, public_account='OTHER')
+        self.assertEqual(count, 1)
+        restored = MODULE.parse_lua((other / 'WTF/Account/OTHER/SavedVariables/YUI.lua').read_text())
+        self.assertEqual(restored['YUIDB']['profiles']['Forever 1']['scale'], 0.8)
+        self.assertFalse((other / 'WTF/Account/SECRET123').exists())
+        self.assertFalse((other / 'Interface/.env').exists())
+
+    def test_public_restore_ignores_a_private_env_in_the_player_game(self):
+        other, state = self.public_player_game()
+        (other / 'Interface/.env').write_text('WTF_MAP_VERSION=1\nWTF_TEXT_0000001="zzz"\n')
+        MODULE.restore_settings(other, state, public_account='OTHER')
+        restored = MODULE.parse_lua((other / 'WTF/Account/OTHER/SavedVariables/YUI.lua').read_text())
+        self.assertEqual(restored['YUIDB']['profiles']['Forever 1']['scale'], 0.8)
+
+    def test_public_restore_refuses_unsafe_account(self):
+        other, state = self.public_player_game()
+        before = self.files_under(other)
+        for account in ('..', 'a\\b', ''):
+            with self.assertRaises(MODULE.SettingsError):
+                MODULE.restore_settings(other, state, public_account=account)
+        self.assertEqual(before, self.files_under(other))
+        self.assertFalse(state.exists())
+
+    def test_public_restore_refuses_missing_or_linked_map(self):
+        other, state = self.public_player_game()
+        public = other / 'Interface/Settings/public-map.env'
+        kept = public.read_bytes()
+        before = self.files_under(other)
+        with patch.object(Path, 'is_symlink', lambda path: path.name == 'public-map.env'):
+            with self.assertRaises(MODULE.SettingsError):
+                MODULE.restore_settings(other, state, public_account='OTHER')
+        self.assertEqual(before, self.files_under(other))
+        public.unlink()
+        with self.assertRaises(MODULE.SettingsError):
+            MODULE.restore_settings(other, state, public_account='OTHER')
+        self.assertEqual({p: b for p, b in before.items() if p != public}, self.files_under(other))
+        self.assertEqual(kept, before[public])
+
+    def test_public_restore_refuses_missing_alias(self):
+        other, state = self.public_player_game()
+        public = other / 'Interface/Settings/public-map.env'
+        kept = [line for line in public.read_text(encoding='utf-8').splitlines() if not line.endswith('="scale"')]
+        self.assertLess(len(kept), len(public.read_text(encoding='utf-8').splitlines()))
+        public.write_text('\n'.join(kept) + '\n', encoding='utf-8')
+        before = self.files_under(other)
+        with self.assertRaises(MODULE.SettingsError) as raised:
+            MODULE.restore_settings(other, state, public_account='OTHER')
+        self.assertEqual(str(raised.exception), 'Snapshot alias is missing or invalid in the private map.')
+        self.assertEqual(before, self.files_under(other))
+
+    def test_public_restore_refuses_missing_account_folder(self):
+        other, state = self.public_player_game()
+        before = self.files_under(other)
+        with self.assertRaises(MODULE.SettingsError):
+            MODULE.restore_settings(other, state, public_account='ABSENT')
+        self.assertEqual(before, self.files_under(other))
+        self.assertFalse((other / 'WTF/Account/ABSENT').exists())
+
+    def test_public_restore_dry_run_writes_nothing(self):
+        other, state = self.public_player_game()
+        before = self.files_under(other)
+        count, backup = MODULE.restore_settings(other, state, dry_run=True, public_account='OTHER')
+        self.assertEqual(count, 1)
+        self.assertIsNone(backup)
+        self.assertEqual(before, self.files_under(other))
+        self.assertFalse((state / 'backups').exists())
+
+    def test_main_public_flags_go_together(self):
+        for argv in (['restore', '--public'], ['restore', '--account', 'X']):
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+                MODULE.main(argv)
+            self.assertNotEqual(raised.exception.code, 0)
+
+    def test_main_public_restore_writes_into_the_account(self):
+        other, state = self.public_player_game()
+        argv = ['restore', '--public', '--account', 'OTHER', '--game-root', str(other), '--state', str(state)]
+        with patch.object(MODULE, 'require_game_closed'), redirect_stdout(io.StringIO()):
+            self.assertEqual(MODULE.main(argv), 0)
+        self.assertTrue((other / 'WTF/Account/OTHER/SavedVariables/YUI.lua').is_file())
 
 
 if __name__ == "__main__":
