@@ -251,7 +251,12 @@ local function AddNative(requests, members, item, row, unit, event, file, channe
                 -- An older embedded Core may only recognize Added and Removed.
                 wanted.file, wanted.resourceIssue = nil, 'aura-sound-unavailable'
             elseif not file then wanted.resourceIssue = 'aura-sound-file-required' end
-            members[#members+1] = {slot=slot, wanted=wanted}
+            local member = {slot=slot, wanted=wanted}
+            -- 全副本预注册仍按原规则工作，逐槽状态仅分配给当前首领的两位副坦。
+            local ctx = R.context
+            if item.source == 'otherTank' and ctx and ctx.boss == item.boss and ctx.otherTanks
+                and (unit == ctx.otherTanks[1] or unit == ctx.otherTanks[2]) then member.trackUnit = true end
+            members[#members+1] = member
             local previous = requests[slot]
             if not previous or overridden and not previous.overridden
                 or overridden == previous.overridden and item.uid < previous.uid then requests[slot] = wanted end
@@ -290,17 +295,43 @@ local function CompileNative(requests, members, item, row, ctx, prefs, overridde
 end
 
 -- Publish actual handles, including failures which still occupy a retired slot.
+local function AddResult(state, registered, issue)
+    state.requested = state.requested + 1
+    if registered then state.registered = state.registered + 1
+    elseif issue == 'aura-sound-conflict' or not state.issue then state.issue = issue end
+end
+
+local function Changed(a,b)
+    if not a or not b then return a ~= b end
+    return a.issue ~= b.issue or a.registered ~= b.registered or a.requested ~= b.requested
+end
+
+-- 仅提供已编译的注册结果，不重读配置，也不把句柄、音频路径传给反馈。
+function R:BindingStatus(uid, unit)
+    local state = self.status[uid]
+    if unit then state = state and state.units and state.units[unit] end
+    return state and state.requested or 0, state and state.registered or 0, state and state.issue or self.issue
+end
+
 function R:PublishAuras(_, desired, registrations, same)
     local states = {}
     for _, member in ipairs(self.native) do
         local slot, wanted = member.slot, member.wanted
         local state = states[wanted.uid] or {requested=0, registered=0}
         states[wanted.uid] = state
-        state.requested = state.requested + 1
         local winner, actual = desired[slot], registrations[slot]
-        if not same(winner, wanted) then state.issue = 'aura-sound-conflict'
-        elseif same(actual, wanted) then state.registered = state.registered + 1
-        else state.issue = state.issue or winner.resourceIssue or winner.issue or 'aura-sound-registration-pending' end
+        local issue
+        if not same(winner, wanted) then issue = 'aura-sound-conflict'
+        elseif not same(actual, wanted) then
+            issue = winner.resourceIssue or winner.issue or 'aura-sound-registration-pending'
+        end
+        AddResult(state, not issue, issue)
+        if member.trackUnit then
+            state.units = state.units or {}
+            local peer = state.units[wanted.unit] or {requested=0, registered=0}
+            state.units[wanted.unit] = peer
+            AddResult(peer, not issue, issue)
+        end
     end
     for slot, actual in pairs(registrations) do
         if actual.uid and not same(desired[slot], actual) then
@@ -313,8 +344,13 @@ function R:PublishAuras(_, desired, registrations, same)
     self.status = states
     for uid, state in pairs(states) do
         local prior = old[uid]
-        if not prior or prior.issue ~= state.issue or prior.registered ~= state.registered
-            or prior.requested ~= state.requested then changed = true; break end
+        if Changed(prior, state) then changed = true; break end
+        if state.units and prior.units then
+            for token, peer in pairs(state.units) do
+                if Changed(prior.units[token],peer) then changed = true; break end
+            end
+            if changed then break end
+        end
     end
     if not changed then for uid in pairs(old) do if not states[uid] then changed=true; break end end end
     if changed and YUI.Event then YUI.Event:Emit('YUI_SOUND_BINDING_STATUS_CHANGED') end

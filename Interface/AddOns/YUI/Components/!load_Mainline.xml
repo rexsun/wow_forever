@@ -35,6 +35,9 @@
     <Script file="NativeInterface\Retail_Mainline.lua"/>
     <Script file="NativeInterface\Tutorial_Mainline.lua"/>
     <Script file="NativeInterface\TooltipFade.lua"/>
+    <Script file="NativeInterface\PlayerAuras.lua"/>
+    <Script file="NativeInterface\PlayerAuraStyle.lua"/>
+    <Script file="NativeInterface\PlayerAuraLayout.lua"/>
     <Script file="NativeInterface\Runtime.lua"/>
     <Include file="EllesmereUIEnhancement\Locales\!load.xml"/>
     <Script file="EllesmereUIEnhancement\Hotkeys.lua"/>

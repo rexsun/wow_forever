@@ -48,8 +48,10 @@ local SETTINGS = {
   CommissionTrinket = { values = { [""] = { mtComm = false } } },
   HunterRemind = { values = { tsRemind = { on = false }, aspRemind = { on = false } } },
   SlotDurability = { values = { ui = { dura = false } } },
-  -- Apply hides an open window (after combat if needed); the Group module loads it, so it may be absent.
-  TrinketWin = { values = { ui = { trinketWin = false } }, apply = function(gi) Call(gi.TrinketWin, "Apply") end },
+  -- Apply hides an open window (after combat if needed) and HyjalCheck the Hyjal bar; since 1.15.0 the main
+  -- addon loads the module at login, and ns.TrinketWin is false when it could not load.
+  TrinketWin = { values = { ui = { trinketWin = false, trinketHyjal = false } },
+    apply = function(gi) Call(gi.TrinketWin, "Apply"); Call(gi.TrinketWin, "HyjalCheck") end },
   -- QM.OnJoined and QM.CheckGroupDone read welcomeOn (1.14.13, true = on, nil = off) each time they would post.
   GroupWelcome = { values = { qm = { welcomeOn = false } } },
   -- 1.14.13 raid modules read these live; nil reads as on (raidScan's are off by default). RaidStub
@@ -60,7 +62,7 @@ local SETTINGS = {
   -- The engine stays for click-only tools (assignments, leader call strip, ready check).
   RaidCmd = { values = { raidCmd = { alert = false, panel = false, tip = false, recap = false } } },
   DeathLog = { values = { raidDeath = { on = false } } },
-  RaidAutoInv = { values = { raidScan = { ai = false, aiReply = false, grpAuto = false } } },
+  RaidAutoInv = { values = { raidScan = { ai = false, aiReply = false, grpAuto = false }, raidBuild = { listDetect = false } } },
   -- LockoutHook loads the tracker when the Group module loads while lockout.on is not false.
   Lockout = { values = { lockout = { on = false } }, apply = function(gi) Call(gi.Lockout, "Disable") end },
   -- v = 2 marks WheelHook's one-time migration as done, which would otherwise switch the wheel on.
@@ -73,6 +75,13 @@ local SETTINGS = {
   Soulstone = { values = { soulstone = { on = false, sound = false } }, apply = function(gi) Call(gi.Soulstone, "Refresh") end },
   -- 1.14.20: the AV turn-in handlers read it through PvPBGGet at every gossip and quest page; nil reads as on.
   AVTurnIn = { values = { pvpbg = { avTurnIn = false } } },
+  -- 1.15.0: RaidStub loads the Raid module at a bank visit unless bankAlert is false, and at login for the
+  -- banner unless remind is false; a nil field reads as on once the module fills its defaults.
+  RaidPrep = { values = { raidPrep = { remind = false, bankAlert = false } },
+    apply = function(gi)
+      local prep = type(gi.Raid) == "table" and gi.Raid.Prep
+      Call(type(prep) == "table" and prep.UI, "HideBankStrip")
+    end },
   -- Prep lives in the load-on-demand Xp module.
   XpPrep = { values = { xpcheck = { prep = false } },
     apply = function(gi) Call(type(gi.XpCheck) == "table" and gi.XpCheck.Prep, "Hide") end },

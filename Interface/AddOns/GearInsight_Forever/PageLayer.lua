@@ -442,6 +442,8 @@ local function build(p)
         -- 11-19 用户「同图其他玩家也列出来」「分开列出」：公共频道那一块 + 按钮上的倒计时都在按需加载的 GearInsight_Forever_LayerUI（LayerPub.lua），
         --   第一次刷新位面页才加载（主插件登录内存没余量）；没装那个文件夹 = 不出这块，其余照旧
         if ns.LayerPub then y = ns.LayerPub.Refresh(p, y, m, why) end
+        -- 12-21 GI-496 专业 CD 工作台位面共享（GearInsight_Forever_LayerUI/LayerProfCD.lua）
+        if ns.LayerProfCD then y = ns.LayerProfCD.Refresh(p, y, m, why) end
 
         y = y - 8
         p.bHd:ClearAllPoints(); p.bHd:SetPoint("TOPLEFT", p.body, "TOPLEFT", 12, y)

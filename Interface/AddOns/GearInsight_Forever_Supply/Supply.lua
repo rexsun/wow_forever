@@ -19,8 +19,8 @@ local function none() end
 local function secret(v) return ns.Secret and ns.Secret(v) end
 local function call(f, ...) if type(f) ~= "function" then return nil end local ok, a, b, c = pcall(f, ...); if ok then return a, b, c end end
 
--- ---------- 设置（ns.db.supply：auto 开拍卖行自动弹 · tier 默认档位 1/2/3 · raid 默认团本 · spec[角色] 手选专精 · listAll 购物清单放全部）----------
-SP.DEF = { auto = true, tier = 2, raid = "hyjal", listAll = true }
+-- ---------- 设置（ns.db.supply：auto 开拍卖行自动弹 · tier 默认档位 1/2/3 · raid 默认团本 · spec[角色] 手选专精 · listAll 购物清单放全部 · buf 备货档 1刚好/2稳妥/3屯货 · classMat 职业特有材料）----------
+SP.DEF = { auto = true, tier = 2, raid = "hyjal", listAll = true, buf = 2, classMat = true }
 local function db()
     ns.db.supply = ns.db.supply or {}
     return ns.db.supply
@@ -35,6 +35,7 @@ function SP.SetOpt(k, v)
     if not ns.db then return end
     if v == SP.DEF[k] then db()[k] = nil else db()[k] = v end
     if k == "tier" then SP.tier = nil end
+    if k == "buf" then SP.buf = nil end
     if SP.f and SP.f:IsShown() then SP.Refresh() end
 end
 
@@ -56,8 +57,266 @@ local RAID_ZH = { hyjal = { "海加尔峰", "Hyjal Summit" }, deeps = { "深穴"
 SP.RAIDS = { "hyjal", "deeps", "onyxia" }   -- 12-15 奥妮克希亚的巢穴（WCL zone 3001）；切换按钮按这个顺序轮换
 function SP.RaidName(r) local t = RAID_ZH[r]; return t and L(t[1], t[2]) or tostring(r) end
 local KIND = { flask = { "合剂", "Flask" }, elixir = { "药剂", "Elixir" }, food = { "食物", "Food" }, scroll = { "卷轴", "Scroll" },
-    weapon = { "武器油", "Weapon" }, potion = { "药水", "Potion" }, rune = { "符文", "Rune" }, explosive = { "炸药", "Explosive" }, bandage = { "绷带", "Bandage" }, other = { "其他", "Other" } }
+    weapon = { "武器油", "Weapon" }, potion = { "药水", "Potion" }, rune = { "符文", "Rune" }, explosive = { "炸药", "Explosive" },
+    bandage = { "绷带", "Bandage" }, reagent = { "职业材料", "Class Reagent" }, ammo = { "弹药", "Ammo" }, other = { "其他", "Other" } }
 function SP.KindName(k) local t = KIND[k] or KIND.other; return L(t[1], t[2]) end
+
+-- ---------- 12-19 职业特有消耗材料（DB2 1.60.1.71427 实核物品 ID；按团本给足宽裕用量）----------
+--   noAH = true：绑定自备品（灵魂碎片 / 盗贼毒药），仍统计已有/缺口并提示，但不进拍卖行搜索与购物清单
+--   src = "vendor" 施法材料商/拍卖行可补 · "self" 野外吸取/自制 · "ah" 拍卖行/专业制作
+local CLASS_ITEM_META = {
+    [274387] = { kind = "ammo", zh = "迅捷羽毛箭", en = "Swiftfeather Arrow" },
+    [274388] = { kind = "ammo", zh = "迅捷打击弹", en = "Swiftstrike Shot" },
+    [18042]  = { kind = "ammo", zh = "瑟银之箭", en = "Thorium Headed Arrow" },
+    [15997]  = { kind = "ammo", zh = "瑟银弹", en = "Thorium Shells" },
+    [19316]  = { kind = "ammo", zh = "冰线箭矢", en = "Ice Threaded Arrow" },
+    [19317]  = { kind = "ammo", zh = "冰线枪弹", en = "Ice Threaded Bullet" },
+    [11285]  = { kind = "ammo", zh = "锯齿箭", en = "Jagged Arrow" },
+    [10513]  = { kind = "ammo", zh = "秘银螺旋弹", en = "Mithril Gyro-Shot" },
+    [8928]   = { kind = "reagent", zh = "速效毒药 VI", en = "Instant Poison VI" },
+    [20844]  = { kind = "reagent", zh = "致命毒药 V", en = "Deadly Poison V" },
+    [5140]   = { kind = "reagent", zh = "闪光粉", en = "Flash Powder" },
+    [5530]   = { kind = "reagent", zh = "致盲粉", en = "Blinding Powder" },
+    [17020]  = { kind = "reagent", zh = "魔粉", en = "Arcane Powder" },
+    [17031]  = { kind = "reagent", zh = "传送符文", en = "Rune of Teleportation" },
+    [17032]  = { kind = "reagent", zh = "传送门符文", en = "Rune of Portals" },
+    [17056]  = { kind = "reagent", zh = "轻羽毛", en = "Light Feather" },
+    [17029]  = { kind = "reagent", zh = "神圣蜡烛", en = "Sacred Candle" },
+    [17026]  = { kind = "reagent", zh = "野生棘根草", en = "Wild Thornroot" },
+    [17038]  = { kind = "reagent", zh = "铁木种子", en = "Ironwood Seed" },
+    [21177]  = { kind = "reagent", zh = "王者印记", en = "Symbol of Kings" },
+    [17033]  = { kind = "reagent", zh = "神圣符印", en = "Symbol of Divinity" },
+    [17030]  = { kind = "reagent", zh = "十字章", en = "Ankh" },
+    [6265]   = { kind = "reagent", zh = "灵魂碎片", en = "Soul Shard" },
+    [5565]   = { kind = "reagent", zh = "地狱火石", en = "Infernal Stone" },
+    [16583]  = { kind = "reagent", zh = "恶魔雕像", en = "Demonic Figurine" },
+    [8952]   = { kind = "food", zh = "烤鹌鹑（宠粮）", en = "Roasted Quail (Pet)" },
+    [8957]   = { kind = "food", zh = "刺脊比目鱼", en = "Spinefin Halibut" },
+    [8950]   = { kind = "food", zh = "自制樱桃馅饼", en = "Homemade Cherry Pie" },
+    [14530]  = { kind = "bandage", zh = "厚符文布绷带", en = "Heavy Runecloth Bandage" },
+    [3387]   = { kind = "potion", zh = "有限无敌药水", en = "Limited Invulnerability Potion" },
+    [5634]   = { kind = "potion", zh = "自由行动药剂", en = "Free Action Potion" },
+}
+
+-- 六大主城「附近商人」坐标兜底（1453暴风/1455铁炉/1457达纳/1454奥格/1456雷霆/1458幽暗；优先用内核 ReagentSrc 精确表）
+local CITY_VENDORS = {
+    reagent = {
+        [1453] = { 53.0, 65.8, "欧文·沃弗（施法材料商）", "Owen Vaughn (Reagents)" },
+        [1455] = { 42.0, 52.8, "巴瑞姆·石锤（施法材料商）", "Barim Jurgenstaad (Reagents)" },
+        [1457] = { 41.2, 49.4, "凯德蕾妮（施法材料商）", "Kyndri (Reagents)" },
+        [1454] = { 47.4, 53.8, "哈格鲁斯（施法材料商）", "Hagrus (Reagents)" },
+        [1456] = { 41.8, 53.6, "希尔瓦（施法材料商）", "Chepi (Reagents)" },
+        [1458] = { 62.2, 44.6, "汉娜·阿克尔（施法材料商）", "Hannah Akeley (Reagents)" },
+    },
+    poison = {
+        [1453] = { 78.2, 57.6, "斯琳娜（毒药商）", "Sly Garrett (Poison Supplies)" },
+        [1455] = { 53.6, 15.0, "托萨尔（毒药商）", "Tansy Puddlefizz (Poison Supplies)" },
+        [1457] = { 33.4, 15.8, "阿兰娜（毒药商）", "Andrus (Poison Supplies)" },
+        [1454] = { 42.6, 49.2, "雷克库尔（毒药商）", "Rekkul (Poison Supplies)" },
+        [1458] = { 84.4, 73.2, "伊泽基尔·格雷夫斯（毒药商）", "Ezekiel Graves (Poison Supplies)" },
+    },
+    inn = {
+        [1453] = { 60.4, 75.2, "旅店老板奥里森（宠物肉食）", "Innkeeper Allison (Food)" },
+        [1455] = { 18.6, 51.6, "旅店老板火须（宠物肉食）", "Innkeeper Firebrew (Food)" },
+        [1457] = { 67.4, 15.6, "旅店老板塞琳（宠物肉食）", "Innkeeper Saelienne (Food)" },
+        [1454] = { 54.0, 68.4, "旅店老板格雷什卡（宠物肉食）", "Innkeeper Gryshka (Food)" },
+        [1456] = { 45.6, 64.4, "旅店老板帕拉（宠物肉食）", "Innkeeper Pala (Food)" },
+        [1458] = { 67.8, 38.2, "旅店老板诺曼（宠物肉食）", "Innkeeper Norman (Food)" },
+    },
+}
+
+function SP.PinVendor(id, vKind)
+    local mid = C_Map and C_Map.GetBestMapForUnit and call(C_Map.GetBestMapForUnit, "player")
+    if secret(mid) then mid = nil end
+    -- 1. 优先查内核 ReagentSrc 里当前地图的同名商人
+    local R = ns.ReagentSrc
+    local d = R and R.items and R.items[id]
+    if d and d.v and mid and C_Map and C_Map.GetMapInfo then
+        local info = call(C_Map.GetMapInfo, mid)
+        local zname = info and not secret(info.name) and info.name or nil
+        if zname then
+            for _, v in ipairs(d.v) do
+                if (v[3] == zname or v[4] == zname) and v[5] and v[6] and v[5] > 0 then
+                    local nm = L(v[1], v[2])
+                    if ns.ShowOnMap then pcall(ns.ShowOnMap, mid, { { v[5], v[6] } }, nm)
+                    elseif C_Map.SetUserWaypoint and UiMapPoint and UiMapPoint.CreateFromCoordinates then
+                        pcall(C_Map.SetUserWaypoint, UiMapPoint.CreateFromCoordinates(mid, v[5] / 100, v[6] / 100))
+                    end
+                    ns.Print(string.format(L("已标出附近商人：%s（%s %.1f, %.1f）", "Pinned nearby vendor: %s (%s %.1f, %.1f)"), nm, zname, v[5], v[6]))
+                    return true
+                end
+            end
+        end
+    end
+    -- 2. 主城常用施法材料商 / 毒药商 / 旅店兜底
+    local tbl = CITY_VENDORS[vKind or "reagent"] or CITY_VENDORS.reagent
+    local hit = mid and tbl[mid]
+    if hit then
+        local nm = L(hit[3], hit[4])
+        if ns.ShowOnMap then pcall(ns.ShowOnMap, mid, { { hit[1], hit[2] } }, nm)
+        elseif C_Map and C_Map.SetUserWaypoint and UiMapPoint and UiMapPoint.CreateFromCoordinates then
+            pcall(C_Map.SetUserWaypoint, UiMapPoint.CreateFromCoordinates(mid, hit[1] / 100, hit[2] / 100))
+        end
+        ns.Print(string.format(L("已标出附近商人：%s（%.1f, %.1f，小地图箭头指路）", "Pinned nearby vendor: %s (%.1f, %.1f)"), nm, hit[1], hit[2]))
+        return true
+    end
+    ns.Print(L("当前不在六大主城内：回主城点「指路」或问城内卫兵找施法材料商 / 毒药商", "Not in a capital city: click Find Vendor in a capital or ask a city guard"))
+    return false
+end
+
+local function hunterUsesGun()
+    local iid = GetInventoryItemID and call(GetInventoryItemID, "player", 18)
+    if not iid then return false end
+    local fn = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    if type(fn) ~= "function" then return false end
+    local ok, _, _, _, _, _, classID, subClassID = pcall(fn, iid)
+    return ok and classID == 2 and subClassID == 3
+end
+
+-- 每个职业特有消耗品清单：
+--   buyWhere = "ah" 拍卖行可买 · "vendor" 附近商人可买（施法材料商/毒药商/旅店，不走拍卖行防被宰）· "self" 职业自备（自制/吸取）
+--   vPrice = DB2 实核商店单价（铜）；vKind = "reagent"|"poison"|"inn"
+local CLASS_SUPPLIES = {
+    HUNTER = {
+        { id = "AMMO", tier = 1, qty = { hyjal = 3200, deeps = 2400, onyxia = 1000 }, buyWhere = "ah",
+          noteCN = "按当前远程武器自动选箭/弹（同效计入瑟银/冰线/锯齿/秘银）", noteEN = "Auto-matched to your ranged weapon (Thorium/Ice/Jagged counted)" },
+        { id = 8952, tier = 1, qty = { hyjal = 20, deeps = 20, onyxia = 10 }, alt = { 8957, 8950 }, buyWhere = "vendor", vKind = "inn", vPrice = 800,
+          noteCN = "团本宠物口粮（旅店/肉商直买，同效计入鱼肉/馅饼，防宠物掉快乐降伤害）", noteEN = "Pet food from nearby innkeeper/butcher (prevents pet happiness drop)" },
+        { id = 14530, tier = 2, qty = { hyjal = 20, deeps = 20, onyxia = 10 }, buyWhere = "ah",
+          noteCN = "脱战/假死应急回血，减轻治疗压力", noteEN = "Emergency self-heal after Feign Death" },
+    },
+    ROGUE = {
+        { id = 5140, tier = 1, qty = { hyjal = 20, deeps = 20, onyxia = 10 }, buyWhere = "vendor", vKind = "poison", vPrice = 25,
+          noteCN = "消失保命/清仇恨必备（附近毒药商 25铜直买，无需拍卖行）", noteEN = "Required for Vanish (25c at nearby poison vendor)" },
+        { id = 8928, tier = 1, qty = { hyjal = 20, deeps = 20, onyxia = 10 }, alt = { 8927 }, buyWhere = "self",
+          noteCN = "盗贼核心主副手毒药（毒药商买原料后自行制作）", noteEN = "Core Rogue poison (self-crafted from poison vendor mats)" },
+        { id = 20844, tier = 2, qty = { hyjal = 20, deeps = 20, onyxia = 10 }, alt = { 8985 }, buyWhere = "self",
+          noteCN = "长时间首领战副手毒药（自行制作）", noteEN = "Boss off-hand poison (self-crafted)" },
+        { id = 5530, tier = 2, qty = { hyjal = 20, deeps = 20, onyxia = 10 }, buyWhere = "ah",
+          noteCN = "致盲控场材料（草药制作/拍卖行可买）", noteEN = "Required for Blind (AH / crafted)" },
+        { id = 14530, tier = 2, qty = { hyjal = 20, deeps = 20, onyxia = 10 }, buyWhere = "ah",
+          noteCN = "消失/脱战应急回血", noteEN = "Emergency self-heal" },
+    },
+    MAGE = {
+        { id = 17020, tier = 1, qty = { hyjal = 60, deeps = 40, onyxia = 20 }, buyWhere = "vendor", vKind = "reagent", vPrice = 1000,
+          noteCN = "奥术光辉（全团群体智力）施法材料，附近材料商 10银直买", noteEN = "Arcane Brilliance reagent (10s at nearby reagent vendor)" },
+        { id = 17032, tier = 1, qty = { hyjal = 10, deeps = 10, onyxia = 5 }, buyWhere = "vendor", vKind = "reagent", vPrice = 2000,
+          noteCN = "团本结束开主城传送门必备（附近材料商 20银直买）", noteEN = "Portal reagent (20s at nearby reagent vendor)" },
+        { id = 17031, tier = 2, qty = { hyjal = 10, deeps = 10, onyxia = 5 }, buyWhere = "vendor", vKind = "reagent", vPrice = 1000,
+          noteCN = "个人传送主城补货/回城（附近材料商 10银直买）", noteEN = "Teleport reagent (10s at nearby reagent vendor)" },
+        { id = 17056, tier = 2, qty = { hyjal = 20, deeps = 15, onyxia = 10 }, buyWhere = "ah",
+          noteCN = "缓落术（跳台/防摔伤）材料，拍卖行可买", noteEN = "Slow Fall reagent (AH)" },
+    },
+    PRIEST = {
+        { id = 17029, tier = 1, qty = { hyjal = 60, deeps = 40, onyxia = 20 }, buyWhere = "vendor", vKind = "reagent", vPrice = 1000,
+          noteCN = "坚韧/精神/暗抗全团祷言必备（附近材料商 10银直买）", noteEN = "Prayer raid buff reagent (10s at nearby reagent vendor)" },
+        { id = 17056, tier = 2, qty = { hyjal = 10, deeps = 10, onyxia = 5 }, buyWhere = "ah",
+          noteCN = "漂浮术材料（拍卖行可买）", noteEN = "Levitate reagent (AH)" },
+    },
+    DRUID = {
+        { id = 17026, tier = 1, qty = { hyjal = 60, deeps = 40, onyxia = 20 }, buyWhere = "vendor", vKind = "reagent", vPrice = 1000,
+          noteCN = "野性赐福（全团群体爪子）材料，附近材料商 10银直买", noteEN = "Gift of the Wild reagent (10s at nearby reagent vendor)" },
+        { id = 17038, tier = 1, qty = { hyjal = 20, deeps = 15, onyxia = 5 }, buyWhere = "vendor", vKind = "reagent", vPrice = 2000,
+          noteCN = "复生（战复队友）核心材料，附近材料商 20银直买", noteEN = "Rebirth combat-res reagent (20s at nearby reagent vendor)" },
+    },
+    PALADIN = {
+        { id = 21177, tier = 1, qty = { hyjal = 100, deeps = 80, onyxia = 40 }, buyWhere = "vendor", vKind = "reagent", vPrice = 150,
+          noteCN = "强效祝福（全团王者/力量/智慧/拯救）材料，附近材料商 30银/20个直买", noteEN = "Greater Blessings reagent (30s/20 at nearby reagent vendor)" },
+        { id = 17033, tier = 2, qty = { hyjal = 10, deeps = 10, onyxia = 5 }, buyWhere = "vendor", vKind = "reagent", vPrice = 2000,
+          noteCN = "神圣干涉保治疗防跑尸（附近材料商 20银直买）", noteEN = "Divine Intervention reagent (20s at nearby reagent vendor)" },
+    },
+    SHAMAN = {
+        { id = 17030, tier = 1, qty = { hyjal = 10, deeps = 10, onyxia = 5 }, buyWhere = "vendor", vKind = "reagent", vPrice = 2000,
+          noteCN = "复生（原地自起救团）核心材料，附近材料商 20银直买", noteEN = "Reincarnation reagent (20s at nearby reagent vendor)" },
+    },
+    WARLOCK = {
+        { id = 6265, tier = 1, qty = { hyjal = 32, deeps = 28, onyxia = 16 }, buyWhere = "self", maxCap = 36,
+          noteCN = "发糖 / 灵魂石 / 拉人 / 暗影灼烧核心消耗（进本前野外吸满）", noteEN = "Healthstones / Soulstone / Summons (farm before raid)" },
+        { id = 5565, tier = 2, qty = { hyjal = 5, deeps = 5, onyxia = 2 }, buyWhere = "vendor", vKind = "reagent", vPrice = 5000,
+          noteCN = "地狱火召唤材料（附近材料商 50银直买）", noteEN = "Inferno reagent (50s at nearby reagent vendor)" },
+        { id = 16583, tier = 2, qty = { hyjal = 5, deeps = 5, onyxia = 2 }, buyWhere = "vendor", vKind = "reagent", vPrice = 10000,
+          noteCN = "末日仪式召唤材料（附近材料商 1金直买）", noteEN = "Ritual of Doom reagent (1g at nearby reagent vendor)" },
+    },
+    WARRIOR = {
+        { id = 14530, tier = 1, qty = { hyjal = 20, deeps = 20, onyxia = 10 }, buyWhere = "ah",
+          noteCN = "无治疗/脱战间隙自救回血必备", noteEN = "Essential emergency self-heal for Warriors" },
+        { id = 3387, tier = 2, qty = { hyjal = 10, deeps = 8, onyxia = 5 }, buyWhere = "ah",
+          noteCN = "群嘲 / AOE 爆发 OT 保命神药", noteEN = "LIP: AoE taunt / threat-dump lifesaver" },
+        { id = 5634, tier = 2, qty = { hyjal = 5, deeps = 5, onyxia = 3 }, buyWhere = "ah",
+          noteCN = "免疫昏迷与定身控场", noteEN = "Stun & movement-impairing immunity" },
+    },
+}
+
+-- ---------- 备货倍率与宽裕取整（1=刚好×1.0 · 2=稳妥×1.5默认 · 3=屯货×2.0）----------
+SP.BUF_BTN = { { "刚好", "Exact" }, { "稳妥", "Safe" }, { "屯货", "Stock" } }
+local function roundUp(n, step)
+    step = step or 1
+    return math.max(step, math.ceil(n / step) * step)
+end
+local MIN_SAFE = {
+    flask = { hyjal = 3, deeps = 2, onyxia = 2 },
+    elixir = { hyjal = 10, deeps = 8, onyxia = 4 },
+    food = { hyjal = 20, deeps = 15, onyxia = 5 },
+    weapon = { hyjal = 10, deeps = 6, onyxia = 4 },
+}
+local MIN_STOCK = {
+    flask = { hyjal = 4, deeps = 3, onyxia = 2 },
+    elixir = { hyjal = 15, deeps = 12, onyxia = 6 },
+    food = { hyjal = 30, deeps = 20, onyxia = 10 },
+    weapon = { hyjal = 15, deeps = 10, onyxia = 6 },
+}
+function SP.ScaleQty(basePer, kind, raid, tier, bufIdx, isClassMat, maxCap)
+    basePer = math.max(1, tonumber(basePer) or 1)
+    bufIdx = bufIdx or SP.buf or SP.Opt("buf") or 2
+    local q
+    if isClassMat then
+        -- 职业特有材料基数已按实战宽裕设定：刚好=0.7×，稳妥=1.0×，屯货=1.5×
+        local step = (kind == "ammo") and 200 or (basePer >= 20 and 10 or (basePer >= 10 and 5 or 1))
+        if bufIdx == 1 then q = roundUp(math.ceil(basePer * 0.7), step)
+        elseif bufIdx == 3 then q = roundUp(math.ceil(basePer * 1.5), step)
+        else q = basePer end
+        if maxCap and q > maxCap then q = maxCap end
+        return math.max(1, q)
+    end
+    if bufIdx == 1 then return basePer end
+    local mult = (bufIdx == 3) and 2.0 or 1.5
+    local raw = math.ceil(basePer * mult - 1e-9)
+    local floors = (bufIdx == 3) and MIN_STOCK or MIN_SAFE
+    local fl = floors[kind] and floors[kind][raid]
+    if tier == 3 then
+        q = math.max(bufIdx == 3 and 5 or 3, raw)
+    elseif kind == "food" or kind == "potion" or kind == "rune" or kind == "explosive" or kind == "scroll" or kind == "bandage" or kind == "other" then
+        q = roundUp(math.max(fl or 5, raw), 5)
+    else
+        q = math.max(fl or 1, raw)
+    end
+    return q
+end
+
+function SP.ClassItems(cls, raid, tier, bufIdx)
+    local list = CLASS_SUPPLIES[cls]
+    if not list then return {} end
+    local out = {}
+    for _, def in ipairs(list) do
+        if def.tier <= tier then
+            local id, alt = def.id, def.alt
+            if id == "AMMO" then
+                if hunterUsesGun() then id, alt = 274388, { 15997, 19317, 10513 }
+                else id, alt = 274387, { 18042, 19316, 11285 } end
+            end
+            local base = (def.qty and def.qty[raid]) or (def.qty and def.qty.deeps) or 10
+            local per = SP.ScaleQty(base, (CLASS_ITEM_META[id] and CLASS_ITEM_META[id].kind) or "reagent", raid, def.tier, bufIdx, true, def.maxCap)
+            local bw = def.buyWhere or "ah"
+            out[#out + 1] = {
+                id = id, tier = def.tier, pct = 100, per = per, alt = alt,
+                classMat = true, buyWhere = bw, noAH = (bw ~= "ah") or nil,
+                vKind = def.vKind, vPrice = def.vPrice,
+                noteCN = def.noteCN, noteEN = def.noteEN,
+            }
+        end
+    end
+    return out
+end
 
 function SP.MyClass()
     local ok, _, c = pcall(UnitClass or none, "player")
@@ -132,6 +391,8 @@ function SP.SpecOrder(cls) return SP.Specs(cls)._order or {} end
 local imeta = {}
 function SP.Item(id)
     if imeta[id] then return imeta[id] end
+    local cm = CLASS_ITEM_META[id]
+    if cm then imeta[id] = cm; return cm end
     local s = RAW.item
     local kind, zh, en
     if type(s) == "string" then kind, zh, en = s:match("\n" .. id .. "\t(%a+)\t([^\t\n]*)\t([^\n]*)") end
@@ -201,30 +462,63 @@ end
 
 -- ---------- 清单（纯计算，测试直接调）----------
 -- tier：1 省钱（必备）/ 2 标准（必备 + 推荐）/ 3 冲榜（全部含按首领）
--- → rows = { { id, tier, pct, per, bosses, kind, have, miss, price, cost } }, sum = { n, miss, cost, noPrice, money, short }
-function SP.Rows(cls, spec, raid, tier, count, price)
+-- bufIdx：1 刚好(×1) / 2 稳妥(×1.5+取整，默认) / 3 屯货(×2)；withClass：是否附加本职业特有消耗材料（默认按设置）
+-- → rows = { { id, tier, pct, per, basePer, bosses, kind, have, miss, price, cost, classMat, noAH } }, sum = { n, miss, cost, noPrice, money, short, selfMiss }
+function SP.Rows(cls, spec, raid, tier, count, price, bufIdx, withClass)
     count, price = count or SP.Count, price or SP.Price
+    bufIdx = bufIdx or SP.buf or SP.Opt("buf") or 2
+    if withClass == nil then withClass = SP.Opt("classMat") end
     local sp = SP.Specs(cls)[spec]
     local d = sp and sp[raid]
-    local rows = {}
-    local sum = { n = d and d.n or 0, miss = 0, cost = 0, noPrice = 0, money = SP.Money() }
-    for _, it in ipairs(d and d.items or {}) do
-        if it.tier <= tier then
-            local have = count(it.id) or 0
-            for _, a in ipairs(it.alt or {}) do have = have + (count(a) or 0) end
-            local miss = it.per - have
-            if miss < 0 then miss = 0 end
-            local p = price(it.id)
-            local r = { id = it.id, tier = it.tier, pct = it.pct, per = it.per, bosses = it.bosses, alt = it.alt, kind = SP.Item(it.id).kind,
-                have = have, miss = miss, price = p, cost = p and p * miss or nil }
-            rows[#rows + 1] = r
-            if miss > 0 then
-                sum.miss = sum.miss + 1
+    local ahRows, vendRows, selfRows, seen = {}, {}, {}, {}
+    local sum = { n = d and d.n or 0, miss = 0, ahMiss = 0, vendorMiss = 0, selfMiss = 0, cost = 0, vendorCost = 0, noPrice = 0, money = SP.Money() }
+    local function push(it)
+        if seen[it.id] then return end
+        seen[it.id] = true
+        local kind = SP.Item(it.id).kind
+        local bw = it.buyWhere or "ah"
+        local noAH = (bw ~= "ah") or it.noAH or nil
+        local per = it.classMat and it.per or SP.ScaleQty(it.per, kind, raid, it.tier, bufIdx, false)
+        local have = count(it.id) or 0
+        for _, a in ipairs(it.alt or {}) do have = have + (count(a) or 0) end
+        local miss = per - have
+        if miss < 0 then miss = 0 end
+        local p = (bw == "ah") and price(it.id) or ((bw == "vendor") and it.vPrice or nil)
+        local r = {
+            id = it.id, tier = it.tier, pct = it.pct, per = per, basePer = it.per, bosses = it.bosses, alt = it.alt,
+            kind = kind, have = have, miss = miss, price = p, cost = p and p * miss or nil,
+            classMat = it.classMat, buyWhere = bw, noAH = noAH, vKind = it.vKind, vPrice = it.vPrice,
+            noteCN = it.noteCN, noteEN = it.noteEN,
+        }
+        if bw == "vendor" then vendRows[#vendRows + 1] = r
+        elseif bw == "self" then selfRows[#selfRows + 1] = r
+        else ahRows[#ahRows + 1] = r end
+        if miss > 0 then
+            sum.miss = sum.miss + 1
+            if bw == "vendor" then
+                sum.vendorMiss = sum.vendorMiss + 1
+                if p then sum.vendorCost = sum.vendorCost + p * miss end
+            elseif bw == "self" then
+                sum.selfMiss = sum.selfMiss + 1
+            else
+                sum.ahMiss = sum.ahMiss + 1
                 if p then sum.cost = sum.cost + p * miss else sum.noPrice = sum.noPrice + 1 end
             end
         end
     end
-    sum.short = sum.cost > sum.money
+    for _, it in ipairs(d and d.items or {}) do
+        if it.tier <= tier then push(it) end
+    end
+    if withClass then
+        for _, it in ipairs(SP.ClassItems(cls, raid, tier, bufIdx)) do push(it) end
+    end
+    -- 按渠道分三大段排好：拍卖行可买 → 附近商人可买 → 职业自备
+    local rows = {}
+    for _, r in ipairs(ahRows) do rows[#rows + 1] = r end
+    for _, r in ipairs(vendRows) do rows[#rows + 1] = r end
+    for _, r in ipairs(selfRows) do rows[#rows + 1] = r end
+    sum.ahCount, sum.vendorCount, sum.selfCount = #ahRows, #vendRows, #selfRows
+    sum.short = (sum.cost + sum.vendorCost) > sum.money
     return rows, sum
 end
 
@@ -264,11 +558,11 @@ function SP.Search(names)
     if f and pcall(f, "GearInsight", names) then return true, "auctionator" end
     return blizzSearch(names[1])
 end
--- 「搜全部缺的」：有 Auctionator 一次搜完；没有 = 每点一次搜下一个（暴雪搜索框一次只能搜一个）
+-- 「搜全部缺的」：有 Auctionator 一次搜完；没有 = 每点一次搜下一个（自动跳过绑定自备品如灵魂碎片/盗贼毒药）
 function SP.SearchMissing(rows)
     local names = {}
     for _, r in ipairs(rows or {}) do
-        if r.miss > 0 then names[#names + 1] = (SP.Name(r.id)) end
+        if r.miss > 0 and not r.noAH then names[#names + 1] = (SP.Name(r.id)) end
     end
     if #names == 0 then return false, "none" end
     local api = auctionatorApi()
@@ -283,21 +577,21 @@ function SP.CanList()
     return api ~= nil and type(api.CreateShoppingList) == "function" and type(api.ConvertToSearchString) == "function"
 end
 SP.LIST_NAME = "GearInsight 团本物资"
--- 清单里会放几样：listAll 开 = 这一档全部；关 = 只数缺的
+-- 清单里会放几样：listAll 开 = 这一档全部可拍卖物品；关 = 只数缺的可拍卖物品（自动排除绑定自备品）
 function SP.ListCount(rows, all)
     if all == nil then all = SP.Opt("listAll") end
     local n = 0
-    for _, r in ipairs(rows or {}) do if all or r.miss > 0 then n = n + 1 end end
+    for _, r in ipairs(rows or {}) do if not r.noAH and (all or r.miss > 0) then n = n + 1 end end
     return n
 end
--- all：nil = 按设置 listAll。缺的 quantity = 缺几个；不缺的不写 quantity（Auctionator 清单里就只是一条精确搜，看行情用）
+-- all：nil = 按设置 listAll。缺的 quantity = 缺几个；不缺的不写 quantity（自动排除灵魂碎片/毒药等非拍卖物品）
 -- → ok, 件数, 其中缺的件数
 function SP.MakeList(rows, all)
     if not SP.CanList() then return false, "noapi" end
     if all == nil then all = SP.Opt("listAll") end
     local api, list, nMiss = auctionatorApi(), {}, 0
     for _, r in ipairs(rows or {}) do
-        if all or r.miss > 0 then
+        if not r.noAH and (all or r.miss > 0) then
             local q = r.miss > 0 and r.miss or nil
             local s = call(api.ConvertToSearchString, "GearInsight", { searchString = (SP.Name(r.id)), isExact = true, quantity = q })
             if type(s) == "string" then
@@ -318,7 +612,7 @@ local function listText(rows)
 end
 
 -- ---------- 小窗 ----------
-local W, ROWH = 440, 20
+local W, ROWH = 472, 20
 local C_TIER = { "|cffff8040", "|cffffd100", "|cff80c0ff" }
 local function tierTag(t)
     if t == 1 then return C_TIER[1] .. L("必备", "Must") .. "|r" end
@@ -329,6 +623,7 @@ SP.TierTag = tierTag
 local TIER_BTN = { { "省钱", "Budget" }, { "标准", "Standard" }, { "冲榜", "Parse" } }
 local function curTier() return SP.tier or SP.Opt("tier") end
 local function curRaid() return SP.raid or SP.Opt("raid") end
+local function curBuf() return SP.buf or SP.Opt("buf") or 2 end
 -- 下一个团本（12-15 三个团本轮换）：have(r) 为真才算（本专精有数据）；一个都没有就按顺序给下一个
 function SP.NextRaid(r, have)
     local list, at = SP.RAIDS, 0
@@ -364,8 +659,17 @@ local function rowTip(self)
     if GameTooltip.SetItemByID then pcall(GameTooltip.SetItemByID, GameTooltip, r.id) else GameTooltip:AddLine((SP.Name(r.id)), 1, 1, 1) end
     GameTooltip:AddLine(" ")
     GameTooltip:AddLine(string.format(L("GI 团本物资：%s · %s", "GI raid supplies: %s · %s"), tierTag(r.tier), SP.KindName(r.kind)), 1, 0.82, 0)
-    GameTooltip:AddLine(string.format(L("高手使用率 %d%%（WCL 新团本排行，本专精 %d 人）", "Used by %d%% of top players (WCL raid rankings, %d players)"), r.pct, SP.cur and SP.cur.n or 0), 1, 1, 1, true)
-    GameTooltip:AddLine(string.format(L("这次团本带 %d 个 · 包和银行已有 %d · 缺 %d", "Bring %d this raid · have %d (bags + bank) · need %d"), r.per, r.have, r.miss), 1, 1, 1, true)
+    if r.classMat then
+        local srcTxt = (r.buyWhere == "self") and L("职业自备（野外吸取 / 自制，非拍卖行购买）", "Self-prepared class item (not on AH)")
+            or ((r.buyWhere == "vendor") and L("附近商人可买（施法材料商 / 毒药商 / 旅店直买，不走拍卖行防溢价）", "Nearby vendor item (buy at vendor, cheaper than AH)")
+            or L("拍卖行可买 · 职业特有消耗品", "AH buyable · class consumable"))
+        GameTooltip:AddLine(srcTxt, 0.45, 0.95, 0.72, true)
+        if r.noteCN then GameTooltip:AddLine(L(r.noteCN, r.noteEN or r.noteCN), 1, 1, 1, true) end
+    else
+        GameTooltip:AddLine(string.format(L("高手使用率 %d%%（WCL 新团本排行，本专精 %d 人）", "Used by %d%% of top players (WCL raid rankings, %d players)"), r.pct, SP.cur and SP.cur.n or 0), 1, 1, 1, true)
+    end
+    local bufNote = (not r.classMat and r.basePer and r.per ~= r.basePer) and string.format(L("（WCL均值 %d → 含开荒/灭团余量）", " (WCL avg %d + wipe buffer)"), r.basePer) or ""
+    GameTooltip:AddLine(string.format(L("这次团本建议带 %d 个%s · 包和银行已有 %d · 缺 %d", "Bring %d this raid%s · have %d (bags + bank) · need %d"), r.per, bufNote, r.have, r.miss), 1, 1, 1, true)
     if r.bosses then
         local t = {}
         for _, b in ipairs(r.bosses) do t[#t + 1] = SP.BossName(b) end
@@ -376,7 +680,9 @@ local function rowTip(self)
         for i, a in ipairs(r.alt) do if i <= 4 then t[#t + 1] = (SP.Name(a)) end end
         GameTooltip:AddLine(L("同效果的也算已有：", "Same effect, counted as owned: ") .. table.concat(t, L("、", ", ")) .. (#r.alt > 4 and "…" or ""), 0.7, 0.7, 0.7, true)
     end
-    if r.price then
+    if r.buyWhere == "vendor" and r.price then
+        GameTooltip:AddLine(string.format(L("商店参考价 %s / 个（点击「指路」在地图标出附近商人）", "Vendor price ~%s each (click Pin for nearby vendor)"), SP.MoneyText(r.price)), 0.45, 0.90, 1, true)
+    elseif r.price then
         GameTooltip:AddLine(string.format(L("拍卖价 %s / 个（Auctionator）", "AH price %s each (Auctionator)"), SP.MoneyText(r.price)), 0.7, 0.7, 0.7)
     end
     GameTooltip:Show()
@@ -414,31 +720,57 @@ function SP.Build()
             "Raid supplies won't pop up anymore - the Raid supplies button on the AH still opens it; Settings > Interface to turn it back on"))
     end)
     f.off:SetPoint("RIGHT", close, "LEFT", -2, 0)
-    f.raid = btn(f, 80, 18, "", function()
+    f.raid = btn(f, 76, 18, "", function()
         SP.raid = SP.nextRaid or SP.NextRaid(curRaid())
         SP.Refresh()
     end)
     f.raid:SetPoint("TOPLEFT", 6, -26)
     f.tiers = {}
     for i, t in ipairs(TIER_BTN) do
-        local b = btn(f, 58, 18, L(t[1], t[2]), function() SP.tier = i; SP.Refresh() end)
+        local b = btn(f, 52, 18, L(t[1], t[2]), function() SP.tier = i; SP.Refresh() end)
         b:SetPoint("LEFT", i == 1 and f.raid or f.tiers[i - 1], "RIGHT", 4, 0)
         b:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
             GameTooltip:AddLine(L(t[1], t[2]), 1, 0.82, 0)
-            GameTooltip:AddLine(({ L("只带必备（≥60% 高手在用）", "Must-haves only (60%+ of top players)"),
-                L("必备 + 推荐（30%~60%）", "Must-haves + recommended (30-60%)"),
+            GameTooltip:AddLine(({ L("只带必备（≥60% 高手在用 + 职业核心材料）", "Must-haves only (60%+ of top players + core class reagents)"),
+                L("必备 + 推荐（30%~60% + 职业常用材料）", "Must-haves + recommended (30-60% + class items)"),
                 L("全部，含只在某几个首领用的（抗性药水等）", "Everything, incl. boss-specific (resistance potions etc.)") })[i], 1, 1, 1, true)
             GameTooltip:Show()
         end)
         b:SetScript("OnLeave", tipHide)
         f.tiers[i] = b
     end
-    -- 列头
+    -- 12-19 备货倍率切换按钮（稳妥 ×1.5 默认 → 屯货 ×2 → 刚好 ×1）+ 职业材料快捷开关
+    f.buf = btn(f, 84, 18, "", function()
+        local nx = (curBuf() % 3) + 1
+        SP.SetOpt("buf", nx)
+    end)
+    f.buf:SetPoint("LEFT", f.tiers[3], "RIGHT", 6, 0)
+    f.buf:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine(L("备货宽裕度（点击切换）", "Stock buffer (click to cycle)"), 1, 0.82, 0)
+        GameTooltip:AddLine(L("稳妥（默认）：在 WCL 均值上加约 1.5 倍灭团/小怪余量并整组取整\n屯货：约 2 倍双周屯货量\n刚好：按 WCL 单次过本均值（无灭团余量）",
+            "Safe (default): ~1.5x WCL avg with wipe/trash buffer & stack rounding\nStock: ~2x double-lockout stock\nExact: raw WCL boss-only avg"), 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    f.buf:SetScript("OnLeave", tipHide)
+    f.cmat = btn(f, 68, 18, "", function()
+        SP.SetOpt("classMat", not SP.Opt("classMat"))
+    end)
+    f.cmat:SetPoint("LEFT", f.buf, "RIGHT", 4, 0)
+    f.cmat:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine(L("职业特有消耗材料", "Class-specific consumables"), 1, 0.82, 0)
+        GameTooltip:AddLine(L("包含当前职业专属材料：猎人箭弹、盗贼毒药/闪光粉、法师魔粉/符文、牧师蜡烛、德鲁伊棘根草/铁木种子、骑士王者印记、萨满十字章、术士灵魂碎片、战士绷带/有限无敌等",
+            "Includes class items: ammo, Rogue poisons/powders, Mage powder/runes, Priest candles, Druid thornroot/seeds, Paladin symbols, Shaman ankhs, Warlock shards, Warrior bandages/LIP"), 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    f.cmat:SetScript("OnLeave", tipHide)
+    -- 列头（加宽适配 4 位数猎人箭弹）
     local hy = -48
     f.h = {}
-    local cols = { { "物品", "Item", 30, "LEFT" }, { "高手", "Top", 238, "RIGHT" }, { "带", "Bring", 266, "RIGHT" },
-        { "已有", "Have", 296, "RIGHT" }, { "缺", "Need", 322, "RIGHT" }, { "拍卖价", "AH", 384, "RIGHT" } }
+    local cols = { { "物品", "Item", 30, "LEFT" }, { "来源", "Top", 232, "RIGHT" }, { "建议", "Bring", 272, "RIGHT" },
+        { "已有", "Have", 312, "RIGHT" }, { "缺", "Need", 350, "RIGHT" }, { "拍卖价", "AH", 412, "RIGHT" } }
     for i, c in ipairs(cols) do
         local t = fs(f, "GameFontDisableSmall", c[4])
         t:SetText(L(c[1], c[2]))
@@ -446,6 +778,7 @@ function SP.Build()
         f.h[i] = t
     end
     f.rows = {}
+    f.secs = {}   -- 分组标题（拍卖行可买 / 附近商人可买 / 职业自备）
     f.empty = fs(f, "GameFontDisableSmall")
     f.empty:SetPoint("TOPLEFT", 10, hy - 18)
     f.sum = fs(f, "GameFontHighlightSmall")
@@ -495,15 +828,23 @@ local function buildRow(f, i)
     local r = CreateFrame("Button", nil, f)
     r:SetSize(W - 12, ROWH)
     r.ic = r:CreateTexture(nil, "ARTWORK"); r.ic:SetSize(18, 18); r.ic:SetPoint("LEFT", 0, 0)
-    r.t = fs(r); r.t:SetPoint("LEFT", r.ic, "RIGHT", 4, 0); r.t:SetWidth(186)
-    r.pct = fs(r, nil, "RIGHT"); r.pct:SetPoint("RIGHT", r, "LEFT", 232, 0)
-    r.per = fs(r, nil, "RIGHT"); r.per:SetPoint("RIGHT", r, "LEFT", 260, 0)
-    r.have = fs(r, nil, "RIGHT"); r.have:SetPoint("RIGHT", r, "LEFT", 290, 0)
-    r.miss = fs(r, nil, "RIGHT"); r.miss:SetPoint("RIGHT", r, "LEFT", 316, 0)
-    r.price = fs(r, nil, "RIGHT"); r.price:SetPoint("RIGHT", r, "LEFT", 378, 0)
-    r.b = btn(r, 36, 18, L("搜", "Find"), function(self)
+    r.t = fs(r); r.t:SetPoint("LEFT", r.ic, "RIGHT", 4, 0); r.t:SetWidth(176)
+    r.pct = fs(r, nil, "RIGHT"); r.pct:SetPoint("RIGHT", r, "LEFT", 226, 0)
+    r.per = fs(r, nil, "RIGHT"); r.per:SetPoint("RIGHT", r, "LEFT", 266, 0)
+    r.have = fs(r, nil, "RIGHT"); r.have:SetPoint("RIGHT", r, "LEFT", 306, 0)
+    r.miss = fs(r, nil, "RIGHT"); r.miss:SetPoint("RIGHT", r, "LEFT", 344, 0)
+    r.price = fs(r, nil, "RIGHT"); r.price:SetPoint("RIGHT", r, "LEFT", 406, 0)
+    r.b = btn(r, 40, 18, L("搜", "Find"), function(self)
         local d = self:GetParent().data
         if not d then return end
+        if d.buyWhere == "vendor" then
+            SP.PinVendor(d.id, d.vKind)
+            return
+        end
+        if d.noAH then
+            ns.Print(L(d.noteCN or "该物品为职业绑定自备品，无法在拍卖行购买", d.noteEN or "This class item is self-prepared and not sold on the AH"))
+            return
+        end
         local nm, real = SP.Name(d.id)
         if not real then ns.Print(L("这件东西的名字游戏还没读到，过一秒再点一次", "Item info is still loading - click again in a second")); return end
         if not SP.Search(nm) then ns.Print(L("先打开拍卖行的浏览 / 搜索页再点", "Open the Auction House browse / search tab first")) end
@@ -535,25 +876,85 @@ function SP.Refresh()
         local t = TIER_BTN[i]
         b:SetText((i == tier) and ("|cff33ff99" .. L(t[1], t[2]) .. "|r") or L(t[1], t[2]))
     end
+    local bi = curBuf()
+    if f.buf then
+        local bt = SP.BUF_BTN[bi] or SP.BUF_BTN[2]
+        f.buf:SetText(string.format(L("量:%s", "Qty:%s"), "|cff33ff99" .. L(bt[1], bt[2]) .. "|r"))
+    end
+    if f.cmat then
+        local on = SP.Opt("classMat")
+        f.cmat:SetText(on and ("|cff33ff99" .. L("职业材料", "Class") .. "|r") or ("|cff808080" .. L("职业材料", "Class") .. "|r"))
+    end
+    local SECH = 16
+    local SEC_LABEL = {
+        ah = { "|cffffd100", "拍卖行可买（AH）", "Auction House" },
+        vendor = { "|cff44e5c0", "附近商人可买（材料商 / 毒药商 / 旅店，不走AH）", "Nearby Vendor (Reagents / Poison / Inn)" },
+        self = { "|cffc090ff", "职业自备（自制 / 吸取）", "Self-Prepared" },
+    }
+    local function secHdr(idx, y, kind)
+        local h = f.secs[idx]
+        if not h then
+            h = CreateFrame("Frame", nil, f)
+            h:SetSize(W - 12, SECH)
+            local bg = h:CreateTexture(nil, "BACKGROUND")
+            bg:SetTexture("Interface\\Buttons\\WHITE8x8")
+            bg:SetAllPoints(h)
+            bg:SetVertexColor(0.10, 0.12, 0.16, 0.85)
+            h.t = fs(h, "GameFontNormalSmall", "LEFT")
+            h.t:SetPoint("LEFT", 4, 0)
+            f.secs[idx] = h
+        end
+        local meta = SEC_LABEL[kind] or SEC_LABEL.ah
+        h.t:SetText(meta[1] .. L(meta[2], meta[3]) .. "|r")
+        h:ClearAllPoints(); h:SetPoint("TOPLEFT", 6, y)
+        h:Show()
+        return y - (SECH + 1)
+    end
     local rows, sum = {}, nil
     if spec then rows, sum = SP.Rows(cls, spec, raid, tier) end
     SP.rows = rows
+    local y, secIdx, lastSec = -64, 0, nil
+    local multiSec = sum and ((sum.vendorCount or 0) > 0 or (sum.selfCount or 0) > 0)
     for i, d0 in ipairs(rows) do
+        local bw = d0.buyWhere or "ah"
+        if multiSec and bw ~= lastSec then
+            secIdx = secIdx + 1
+            y = secHdr(secIdx, y, bw)
+            lastSec = bw
+        end
         local r = f.rows[i] or buildRow(f, i)
+        r:ClearAllPoints(); r:SetPoint("TOPLEFT", 6, y)
+        y = y - (ROWH + 1)
         r.data = d0
         r.ic:SetTexture(SP.Icon(d0.id))
         local nm = SP.Name(d0.id)
         local tag = d0.tier == 3 and (" " .. C_TIER[3] .. "·" .. L("首领", "boss") .. "|r") or ""
         r.t:SetText(nm .. tag)
-        r.pct:SetText((d0.tier == 1 and C_TIER[1] or (d0.tier == 2 and C_TIER[2] or C_TIER[3])) .. d0.pct .. "%|r")
+        if d0.classMat then
+            local ctag = (bw == "vendor") and ("|cff44e5c0" .. L("商人", "Shop") .. "|r")
+                or ((bw == "self") and ("|cffc090ff" .. L("自备", "Self") .. "|r")
+                or ("|cff44e5a0" .. L("职业", "Cls") .. "|r"))
+            r.pct:SetText(ctag)
+        else
+            r.pct:SetText((d0.tier == 1 and C_TIER[1] or (d0.tier == 2 and C_TIER[2] or C_TIER[3])) .. d0.pct .. "%|r")
+        end
         r.per:SetText(tostring(d0.per))
         r.have:SetText(d0.have > 0 and ("|cff33ff99" .. d0.have .. "|r") or "|cff8080800|r")
         r.miss:SetText(d0.miss > 0 and ("|cffff3333" .. d0.miss .. "|r") or "|cff33ff99-|r")
-        r.price:SetText(d0.price and SP.MoneyText(d0.price) or "")
+        if bw == "vendor" then
+            r.price:SetText(d0.price and ("|cff66ddff" .. SP.MoneyText(d0.price) .. "|r") or ("|cff66ddff" .. L("商店", "Shop") .. "|r"))
+            r.b:SetText(L("指路", "Pin"))
+        elseif bw == "self" then
+            r.price:SetText("|cff808080" .. L("自备", "Self") .. "|r")
+            r.b:SetText(L("自备", "Self"))
+        else
+            r.price:SetText(d0.price and SP.MoneyText(d0.price) or "")
+            r.b:SetText(L("搜", "Find"))
+        end
         r:Show()
     end
     for i = #rows + 1, #f.rows do f.rows[i]:Hide(); f.rows[i].data = nil end
-    local y = -64 - #rows * (ROWH + 1)
+    for i = secIdx + 1, #f.secs do f.secs[i]:Hide() end
     if #rows == 0 then
         f.empty:SetText(spec and L("这一档没有要带的（换个档位 / 团本看看）", "Nothing on this list - try another level / raid")
             or L("没找到你这个专精的数据", "No data for your spec"))
@@ -562,15 +963,18 @@ function SP.Refresh()
     else
         f.empty:Hide()
     end
-    -- 预计花费 vs 身上的钱
+    -- 预计花费 vs 身上的钱（清晰区分 AH 与附近商人缺口）
     local line
     if sum and sum.miss == 0 then
         line = "|cff33ff99" .. L("都带够了", "All set") .. "|r"
     elseif sum then
         local money = SP.MoneyText(sum.money)
-        line = string.format(L("还缺 %d 样 · 预计花费 %s%s · 身上 %s", "Missing %d · est. cost %s%s · you have %s"), sum.miss,
+        local extra = ""
+        if (sum.vendorMiss or 0) > 0 then extra = extra .. string.format(L(" · 附近商人缺%d", " · Vendor %d"), sum.vendorMiss) end
+        if (sum.selfMiss or 0) > 0 then extra = extra .. string.format(L(" · 自备缺%d", " · Self %d"), sum.selfMiss) end
+        line = string.format(L("AH缺%d 约%s%s%s · 身上 %s", "AH %d ~%s%s%s · Gold %s"), sum.ahMiss or sum.miss,
             (sum.short and "|cffff3333" or "|cffffffff") .. SP.MoneyText(sum.cost) .. "|r",
-            sum.noPrice > 0 and string.format(L("（另有 %d 样没拍卖价）", " (+%d without AH price)"), sum.noPrice) or "", money)
+            sum.noPrice > 0 and string.format(L("(+%d无价)", "(+%d?)"), sum.noPrice) or "", extra, money)
     else
         line = ""
     end
@@ -625,9 +1029,11 @@ function SP.SpecMenu(anchorBtn)
 end
 
 -- ---------- 拍卖行上的「团本物资」按钮（自动弹关了也能打开）+ 事件 ----------
+local supplyBtns = setmetatable({}, { __mode = "k" })   -- GI-499：不往暴雪拍卖行框体写字段
+SP._supplyBtns = supplyBtns
 local function attachBtn()
     local host = ahFrame() or rawget(_G, "AuctionHouseFrame") or rawget(_G, "AuctionFrame")
-    if type(host) ~= "table" or rawget(host, "_giSupplyBtn") or not host.GetFrameLevel then return end
+    if type(host) ~= "table" or supplyBtns[host] or not host.GetFrameLevel then return end
     local b = btn(host, 96, 22, L("团本物资", "Raid supplies"), function() SP.Toggle() end)
     b:SetFrameLevel((host:GetFrameLevel() or 1) + 20)
     b:SetScript("OnEnter", function(self)
@@ -638,7 +1044,7 @@ local function attachBtn()
         GameTooltip:Show()
     end)
     b:SetScript("OnLeave", tipHide)
-    rawset(host, "_giSupplyBtn", b)
+    supplyBtns[host] = b
     -- 12-15 用户截图「冲专业」被无限副本手册的「扫描行情」压住：位置交给内核 ProfStub.lua 统一排（避开别的插件按钮 + Shift 拖动 + 设置里恢复默认）
     if ns.AHBtnAdd then ns.AHBtnAdd(host, b, "supply") else b:SetPoint("TOPRIGHT", host, "TOPRIGHT", -162, -2) end
 end
@@ -700,6 +1106,9 @@ do
             { type = "check", id = "supply.listall", keys = KEYS,
               text = function() return L("购物清单包含全部物品（不只缺的）", "Shopping list includes every item (not just missing)") end,
               get = function() return SP.Opt("listAll") and true or false end, set = function(v) SP.SetOpt("listAll", v and true or false) end },
+            { type = "check", id = "supply.classmat", keys = KEYS,
+              text = function() return L("包含本职业特有消耗材料（箭弹 / 毒药 / 施法材料 / 灵魂碎片 / 绷带等）", "Include class-specific reagents & consumables (ammo / poisons / reagents / shards)") end,
+              get = function() return SP.Opt("classMat") and true or false end, set = function(v) SP.SetOpt("classMat", v and true or false) end },
             { type = "label", id = "supply.tierlabel", w = 70, text = function() return L("默认档位：", "Default:") end },
         }
         for i, t in ipairs(TIER_BTN) do

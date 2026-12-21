@@ -159,6 +159,15 @@ local function Fill(parent, layer, subLevel)
     return texture
 end
 
+-- 窗口和可视行池共用这批控件。只在切换信标皮肤时更改半径覆盖值。
+View.cornerSurfaces = {}
+function View:BindCorners(frame, border, kind)
+    local gui = GUI()
+    if not gui.InitTextureCorners then return end
+    gui:InitTextureCorners(frame, frame.fill, { border = border, radius = View.native and 0 or nil }, kind or "control")
+    if frame.SetCornerRadius then self.cornerSurfaces[#self.cornerSurfaces + 1] = frame end
+end
+
 local function AddRule(parent)
     local rule = Texture(parent, "OVERLAY")
     rule:SetPoint("BOTTOMLEFT")
@@ -342,21 +351,31 @@ local function PaintCheckMark(button, selected, hover)
     button.mark:SetShown(selected == true)
 end
 
+function View.RefreshButtonBorder(button)
+    local kind = button.finderKind
+    if button.finderRoleTint and button.finderSelected then
+        local r, g, b = unpack(button.finderRoleTint)
+        GUI():SetBorderColor(button, r, g, b, .80)
+        return
+    end
+    local clear = button.finderFlat or (View.native and button.finderNative)
+    local border = clear and CLEAR or (kind == "primary" or button.finderSelected or button.finderEmphasis)
+        and "indicator" or "border"
+    GUI():SetBorderColor(button, Color(border))
+end
+
 local function PaintButton(button)
     local selected, pressed, hover = button.finderSelected, button.finderDown, button.finderHover
     local kind = button.finderKind
     local filter = kind == "filter"
     local quiet = kind == "quiet"
-    local flat = quiet or kind == "header" or kind == "tab" or kind == "activity" or kind == "scope"
     local primary, emphasis = kind == "primary", button.finderEmphasis
     local useNative = View.native and button.finderNative ~= nil
     local fill = pressed and "well" or (selected and (not button.mark or button.finderHighlightCheck)) and "selected" or hover and "hover"
-        or primary and "primary" or quiet and "panel" or not flat and "control" or CLEAR
+        or primary and "primary" or quiet and "panel" or not button.finderFlat and "control" or CLEAR
     if filter and not pressed then fill = selected and "filterSelected" or hover and "hover" or "well" end
     Paint(button.fill, useNative and CLEAR or fill)
-    local border = (flat or useNative) and CLEAR
-        or (primary or selected or emphasis) and "indicator" or "border"
-    GUI():SetBorderColor(button, Color(border))
+    View.RefreshButtonBorder(button)
     button:SetAlpha(button.finderDisabled and .45 or 1)
     if button.indicator then
         Paint(button.indicator, "indicator")
@@ -399,7 +418,6 @@ local function PaintButton(button)
         button.roleIcon:SetAlpha(selected and 1 or .80)
         if selected then
             button.fill:SetColorTexture(r * .19, g * .19, b * .19, 1)
-            GUI():SetBorderColor(button, r, g, b, .80)
         end
     end
 end
@@ -416,6 +434,9 @@ local function MakeButton(parent, kind, callback, icon)
     button.finderKind = kind
     button.fill = Fill(button, "BACKGROUND", -2)
     g:CreateBorder(button, "color.border.default")
+    button.finderFlat = kind == "quiet" or kind == "header" or kind == "tab" or kind == "activity" or kind == "scope"
+    if not button.finderFlat then View:BindCorners(button, true) end
+    button.RefreshTheme = View.RefreshButtonBorder
     local template = (kind == "primary" or kind == "secondary") and "UIPanelButtonTemplate"
         or kind == "icon" and "UIPanelSquareButton"
         or kind == "close" and "UIPanelCloseButtonNoScripts" or nil
@@ -550,15 +571,17 @@ local function SetPublishButton(button, label, state)
 end
 
 local function CreateCheckMark(button)
-    button.markBG = Texture(button, "ARTWORK")
-    button.markBG:SetSize(17, 17)
-    button.mark = Texture(button, "OVERLAY")
+    local box = GUI():CreateFrame(button, { width = 17, height = 17, mouse = false })
+    box.fill = Fill(box, "ARTWORK")
+    View:BindCorners(box, false)
+    button.markBox, button.markBG = box, box.fill
+    button.mark = Texture(box, "OVERLAY")
     button.mark:SetAllPoints(button.markBG)
 end
 
 local function CheckMark(button)
     CreateCheckMark(button)
-    button.markBG:SetPoint("LEFT", 5, 0)
+    button.markBox:SetPoint("LEFT", 5, 0)
     button.text:ClearAllPoints()
     button.text:SetPoint("LEFT", 23, 0)
     button.text:SetPoint("RIGHT", -6, 0)
@@ -1292,7 +1315,13 @@ local function MakeRow(parent, kind)
     row.fill = Fill(row, "BACKGROUND", -3)
     row.highlight = Fill(row, "BACKGROUND", 1)
     row.highlight:Hide()
-    if kind == "team" then row.rule = AddRule(row) else GUI():CreateBorder(row, "color.border.subtle") end
+    if kind == "team" then
+        row.rule = AddRule(row)
+    else
+        GUI():CreateBorder(row, "color.border.subtle")
+        View:BindCorners(row, true)
+        if GUI().AddCornerLayer then GUI():AddCornerLayer(row, row.highlight) end
+    end
     row.activity = Label(row)
     row.name = Label(row)
     row.level = Label(row)
@@ -1638,6 +1667,12 @@ local function MakeDungeon(parent)
     row.marker = Texture(row, "OVERLAY")
     Place(row.marker, row, 0, 1, 2, DUNGEON_HEIGHT - GAP - 2)
     GUI():CreateBorder(row, "color.border.default")
+    View:BindCorners(row, true)
+    if GUI().AddCornerLayer then
+        GUI():AddCornerLayer(row, row.art)
+        GUI():AddCornerLayer(row, row.shade)
+        GUI():AddCornerLayer(row, row.marker)
+    end
     row.name = Label(row)
     row.level = Label(row, FONT_SIZE - 2)
     row.clears = Label(row, FONT_SIZE - 2)
@@ -1645,7 +1680,7 @@ local function MakeDungeon(parent)
     row.track = Texture(row, "ARTWORK")
     row.progress = Texture(row, "OVERLAY")
     CreateCheckMark(row)
-    row.markBG:SetPoint("TOPRIGHT", -6, -6)
+    row.markBox:SetPoint("TOPRIGHT", -6, -6)
     row:SetScript("OnMouseDown", function(owner) owner.finderPressedID = owner.finderID end)
     row:SetScript("OnClick", function(owner)
         local pressed = owner.finderPressedID
@@ -1907,6 +1942,62 @@ local function DrawPublisherActivities(clip)
     end
 end
 
+function View:CreateListingSlot(parent, kind)
+    local g = GUI()
+    local slot = g:CreateFrame(parent, { mouse = false })
+    if kind == "secondary" then slot.fallbackLabel = L("action.unlist") end
+    local face = g:CreateFrame(slot, { allPoints = true, mouse = false, hidden = true })
+    face.finderKind = kind
+    face.fill = Fill(face)
+    face.text = Label(face, FONT_SIZE, "CENTER")
+    face.text:SetAllPoints(face)
+    g:CreateBorder(face, "color.border.default")
+    View:BindCorners(face, true)
+    face.RefreshTheme = View.RefreshButtonBorder
+    slot.face = face
+    function slot:SetListingFace(label, enabled, hover, down)
+        if enabled == nil then face:Hide(); return end
+        face.finderDisabled, face.finderHover, face.finderDown = not enabled, hover, down
+        face.text:SetText(label or self.fallbackLabel)
+        PaintButton(face)
+        face:Show()
+    end
+    return slot
+end
+
+function View:CreateCommentSlot(parent)
+    local g = GUI()
+    local slot = g:CreateFrame(parent, { mouse = true })
+    slot.insetX, slot.insetY = 8, 5
+    slot.fill = Fill(slot)
+    g:CreateBorder(slot, "color.border.default")
+    self:BindCorners(slot, true)
+    function slot:SetCommentFocus(focused)
+        self.focused = focused
+        if View.native then g:SetBorderColor(self, Color(CLEAR))
+        else g:SetBorderColor(self, focused and "color.border.focus" or "color.border.default") end
+    end
+    function slot:RefreshTheme()
+        Paint(self.fill, View.native and "well" or "color.control.bg")
+        self:SetCommentFocus(self.focused)
+        if View.native then return end
+        if self.input then
+            SetFieldFont(self.input)
+            self.input:SetTextColor(g:GetColor("color.text.primary"))
+        end
+        if self.hint then
+            SetFieldFont(self.hint)
+            self.hint:SetTextColor(g:GetColor("color.text.secondary"))
+        end
+    end
+    function slot:SetCommentInput(input, hint, focused)
+        self.input, self.hint, self.focused = input, hint, focused == true
+        self:RefreshTheme()
+    end
+    slot:SetScript("OnMouseDown", function() Finder:FocusPublisherComment() end)
+    return slot
+end
+
 local function BuildPublisherCard(window)
     local g = GUI()
     local blocker = g:CreateFrame(window.root, { allPoints = true, mouse = true, mouseWheel = true })
@@ -1924,8 +2015,10 @@ local function BuildPublisherCard(window)
     card.header = CreateHeader(card, function() Finder:ClosePublisher() end)
     card.activityLabel = Label(card)
     card.category = Label(card, FONT_SIZE, "RIGHT")
-    card.activityWell = Texture(card, "ARTWORK", -2)
-    card.activities = CreateViewport(card, PUBLISHER_ACTIVITY_STEP, DrawPublisherActivities)
+    card.activityWell = g:CreateFrame(card, { mouse = false })
+    card.activityWell.fill = Fill(card.activityWell)
+    View:BindCorners(card.activityWell, false, "panel")
+    card.activities = CreateViewport(card.activityWell, PUBLISHER_ACTIVITY_STEP, DrawPublisherActivities)
     card.activities.buttons = {}
     card.styleLabel = Label(card)
     card.style = g.Form:CreateDropdown(card, {
@@ -1954,13 +2047,11 @@ local function BuildPublisherCard(window)
     end
     card.commentLabel = Label(card)
     card.slots = {
-        comment = g:CreateFrame(card, { mouse = true }),
-        post = g:CreateFrame(card, { mouse = false }),
+        comment = View:CreateCommentSlot(card),
+        post = View:CreateListingSlot(card, "primary"),
     }
-    card.slots.comment.fill = Fill(card.slots.comment)
-    card.slots.comment:SetScript("OnMouseDown", function() Finder:FocusPublisherComment() end)
     card.noteStatus = Label(card.slots.comment)
-    card.unlist = g:CreateFrame(card, { mouse = false })
+    card.unlist = View:CreateListingSlot(card, "secondary")
     card.footerRule = Texture(card, "ARTWORK")
     card.full = MakeButton(card, "secondary", function() Finder:UseFullPublisher() end)
     return card
@@ -1989,7 +2080,7 @@ local function DrawPublisherCard(window, state, draft, width, height)
     local total = ceil(#activities / columns) * step
     local clipWidth = contentWidth - (total > extent and 24 or 12)
     Place(card.activityWell, card, inset, 66, contentWidth, extent + 8)
-    Paint(card.activityWell, "well")
+    Paint(card.activityWell.fill, "well")
     Place(clip, card, inset + 6, 70, clipWidth, extent)
     Place(clip.scrollbar, card, inset + contentWidth - 14, 70, 10, extent)
     local layout = clip.layout or {}
@@ -2062,12 +2153,16 @@ local function DrawPublisherCard(window, state, draft, width, height)
     local slots = card.slots
     slots.dark = not View.native
     Place(slots.comment, card, inset, 268, contentWidth, 53)
-    Paint(slots.comment.fill, "well")
+    if slots.comment.skin ~= View.skin then
+        slots.comment.skin = View.skin
+        slots.comment:RefreshTheme()
+    end
     Place(card.noteStatus, slots.comment, 8, 0, contentWidth - 16, 53)
     SetText(card.noteStatus, L("publisher.compact_unavailable"), "secondary")
     card.noteStatus:SetShown(draft.unavailable == true)
     Place(card.footerRule, card, inset, 332, contentWidth, 1)
     Paint(card.footerRule, "rule")
+    slots.post.fallbackLabel = L(action)
     Place(slots.post, card, right - 144, 342, 144, 29)
     Place(card.unlist, card, right - 270, 342, 118, 29)
     card.unlist:SetShown(draft.editing == true)
@@ -2425,7 +2520,7 @@ local function Build()
     window.pin.formation = MakeFormation(window.pin, true)
     window.pin.edit = MakePublishButton(window.pin, "secondary")
     if YUI.IsForever then
-        window.pin.removeSlot = g:CreateFrame(window.pin)
+        window.pin.removeSlot = View:CreateListingSlot(window.pin, "secondary")
         window.pin.removeFallback = MakeButton(window.pin, "secondary", function() end)
         if window.pin.removeFallback.SetMotionScriptsWhileDisabled then
             window.pin.removeFallback:SetMotionScriptsWhileDisabled(true)
@@ -2578,6 +2673,7 @@ local function Build()
     g.WindowAppearance:Register(window.side, {
         themeProvider = Skin, blizzardWindow = "lfg", noTopBar = true, nativeBorderOverflow = true,
     })
+    if g.AddCornerLayer then g:AddCornerLayer(window.side, window.sideBackdrop) end
     return window
 end
 
@@ -3275,6 +3371,7 @@ local function Apply(window, state)
     View.native = skin == "native"
     if skin ~= View.skin then
         View.skin = skin
+        for _, frame in ipairs(View.cornerSurfaces) do frame:SetCornerRadius(View.native and 0 or nil) end
         CloseDropdown(window)
         g.WindowAppearance:Refresh(window.main)
         g.WindowAppearance:Refresh(window.side)

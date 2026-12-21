@@ -45,9 +45,12 @@ local function qcolor(q)
     return 1, 1, 1
 end
 
--- 给一个按钮挂装等字（我们自己的子框，不吃鼠标）
+-- 给一个按钮挂装等字（我们自己的子框，不吃鼠标；GI-499：弱表记映射，不往暴雪格子写字段）
+local ilvlLabels = setmetatable({}, { __mode = "k" })
+local ilvlTip = setmetatable({}, { __mode = "k" })
+IL._labels, IL._tipDone = ilvlLabels, ilvlTip
 local function label(b)
-    local f = rawget(b, "__giIlvl")
+    local f = ilvlLabels[b]
     if f then return f end
     f = CreateFrame("Frame", nil, b)
     f:SetAllPoints(b)
@@ -57,7 +60,7 @@ local function label(b)
     local font = f.t.GetFont and f.t:GetFont()
     if font then f.t:SetFont(font, 10, "OUTLINE") end   -- 12-15 小号描边：换皮的模板字号偏大、压图标
     f.t:SetPoint("BOTTOM", 0, 2)
-    rawset(b, "__giIlvl", f)
+    ilvlLabels[b] = f
     return f
 end
 IL.Label = label
@@ -67,7 +70,7 @@ local function setLabel(b, item, skip)
     local lv, q = nil, nil
     if IL.Enabled() then lv, q = IL.Info(item) end
     if lv and skip and skip(b, lv) then lv = nil end
-    local f = rawget(b, "__giIlvl")
+    local f = ilvlLabels[b]
     if not lv then if f then f:Hide() end return end
     f = label(b)
     f.t:SetText(lv)
@@ -157,7 +160,7 @@ end
 function IL.OtherUI(b, lv)
     local who = euiIlvl()
     if who or not (b and b.GetRegions and lv) then return who end
-    local want, mine = tostring(lv), rawget(b, "__giIlvl")
+    local want, mine = tostring(lv), ilvlLabels[b]
     local function scan(f)
         for _, r in ipairs({ f:GetRegions() }) do if sameText(r, want) then return true end end
     end
@@ -232,10 +235,10 @@ local function hasIlvlLine(tt)
     return false
 end
 function IL.AddToTooltip(tt, item)
-    if not IL.Enabled() or not item or rawget(tt, "__giIlvlDone") == item then return false end
+    if not IL.Enabled() or not item or ilvlTip[tt] == item then return false end
     local lv = IL.Info(item)
     if not lv or hasIlvlLine(tt) then return false end
-    rawset(tt, "__giIlvlDone", item)
+    ilvlTip[tt] = item
     tt:AddLine(string.format(L("物品等级 %d", "Item Level %d"), lv), 1, 0.82, 0)
     tt:Show()
     return true
@@ -250,7 +253,7 @@ local function hook()
     end
     for _, tt in ipairs({ GameTooltip, ItemRefTooltip }) do
         if tt then
-            tt:HookScript("OnTooltipCleared", function(self) rawset(self, "__giIlvlDone", nil) end)
+            tt:HookScript("OnTooltipCleared", function(self) ilvlTip[self] = nil end)
             if not (TooltipDataProcessor and Enum and Enum.TooltipDataType) and tt:HasScript("OnTooltipSetItem") then
                 tt:HookScript("OnTooltipSetItem", function(self)
                     local _, link = self:GetItem()

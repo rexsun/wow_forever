@@ -299,21 +299,36 @@ function ns.PopMenu(anchor, title, items)
     end
     menu.t:SetText(title or "")
     for _, r in ipairs(menu.rows) do r:Hide() end
+    local function strW(fs)
+        local fn = fs and (fs.GetUnboundedStringWidth or fs.GetStringWidth)
+        local ok, v = fn and pcall(fn, fs)
+        return (ok and type(v) == "number") and v or 0
+    end
+    local maxW = strW(menu.t) + 20
     for i, it in ipairs(items) do
         local r = menu.rows[i]
         if not r then
             r = CreateFrame("Button", nil, menu)
             r:SetSize(200, 18)
             r.t = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); r.t:SetPoint("LEFT", 6, 0); r.t:SetJustifyH("LEFT")
+            if r.t.SetWordWrap then r.t:SetWordWrap(false) end
             local hl = r:CreateTexture(nil, "HIGHLIGHT"); hl:SetAllPoints(); hl:SetColorTexture(1, 0.82, 0, 0.12)
             menu.rows[i] = r
         end
         r:ClearAllPoints(); r:SetPoint("TOPLEFT", 6, -24 - (i - 1) * 18)
         r.t:SetText(it.text)
+        local rw = strW(r.t)
+        if rw > maxW then maxW = rw end
         r:SetScript("OnClick", function() menu:Hide(); pcall(it.fn) end)
         r:Show()
     end
-    menu:SetSize(214, 32 + #items * 18)
+    local w = math.max(214, math.min(360, math.ceil(maxW) + 28))
+    for i = 1, #items do
+        local r = menu.rows[i]
+        r:SetWidth(w - 12)
+        if r.t then r.t:SetWidth(w - 20) end
+    end
+    menu:SetSize(w, 32 + #items * 18)
     menu:ClearAllPoints(); menu:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
     menu:Show()
     ns._PopMenu = menu   -- 测试用

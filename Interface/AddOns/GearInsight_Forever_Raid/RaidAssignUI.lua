@@ -78,12 +78,59 @@ function U.PickMark(anchor, row)
     menu(anchor, L("团队标记", "Raid mark"), items)
 end
 
-function U.Click(b)
+function U.Click(b, btnName)
     local a = A.Cur()
     local row = a and a.rows[b.ri]
     if not row then return end
+    if btnName == "RightButton" and b.kind == "who" then
+        if not U.swapSrc then
+            if row.who and row.who[b.si] then
+                U.swapSrc = { ri = b.ri, si = b.si }
+                say(string.format(L("已选中 %s，再右键另一人名即可互换岗位（再右键自己取消）", "Selected %s - right-click another slot to swap"), row.who[b.si]))
+            end
+        elseif U.swapSrc.ri == b.ri and U.swapSrc.si == b.si then
+            U.swapSrc = nil
+            say(L("已取消互换", "Swap cancelled"))
+        else
+            local okS, n1, n2 = A.SwapSlots(a, U.swapSrc.ri, U.swapSrc.si, b.ri, b.si)
+            U.swapSrc = nil
+            if okS then say(string.format(L("已互换：%s <-> %s", "Swapped: %s <-> %s"), tostring(n1 or "空"), tostring(n2 or "空")))
+            else U.Refresh() end
+        end
+        return
+    end
+    U.swapSrc = nil
     if b.kind == "tgt" then U.PickTgt(b, row) elseif b.kind == "mk" then U.PickMark(b, row)
     elseif b.kind == "num" then A.NextNum(a, row); U.Refresh() else U.PickWho(b, row, b.si) end
+end
+
+-- 12-20 全本换人（选 A 再选 B，把两人全本所有 BOSS 的任务一键互换，或用替补顶替）
+function U.PickSwapAll(anchor)
+    local pool = U.pool or A.Pool()
+    local names, seen = {}, {}
+    local function add(n) if type(n) == "string" and n ~= "" and not seen[n] then seen[n] = true; names[#names + 1] = n end end
+    local a = A.Cur()
+    for _, r in ipairs(a and a.rows or {}) do
+        for _, n in ipairs(type(r.who) == "table" and r.who or {}) do add(n) end
+    end
+    for _, p in ipairs(pool.ppl or {}) do add(p.n) end
+    if #names < 2 then say(L("|cffff6060需要至少 2 个人才能互换任务|r", "|cffff6060Need at least 2 players to swap|r")); return end
+    local items = {}
+    for _, nA in ipairs(names) do
+        items[#items + 1] = { text = nameText(nA), fn = function()
+            local itemsB = {}
+            for _, nB in ipairs(names) do
+                if nB ~= nA then
+                    itemsB[#itemsB + 1] = { text = nameText(nB), fn = function()
+                        local nBoss = A.SwapPlayers(nA, nB, true)
+                        say(string.format(L("全本已互换 %s <-> %s（更新 %d 个 BOSS）", "Swapped %s <-> %s across %d boss(es)"), nA, nB, nBoss))
+                    end }
+                end
+            end
+            menu(anchor, string.format(L("把 %s 换成谁（全本互换）", "Swap %s with (all bosses)"), nA), itemsB)
+        end }
+    end
+    menu(anchor, L("全本换人：先选要换出的人", "Swap across all bosses: pick player A"), items)
 end
 
 local function say(msg) U.msg = msg; U.Refresh() end
@@ -98,24 +145,38 @@ local function build(host)
     if page then return page end
     local p = CreateFrame("Frame", nil, host)
     p:SetSize(650, 432); p:SetPoint("TOPLEFT", 0, 0)
-    p.boss = btn(p, 200, "", 0, -2)
+    p.prevB = btn(p, 24, "<", 0, -2)
+    p.prevB:SetScript("OnClick", function() U.swapSrc = nil; A.StepBoss(-1); U.off = 0; U.Refresh() end)
+    p.boss = btn(p, 166, "", 26, -2)
     p.boss:SetScript("OnClick", function(self) U.PickBoss(self) end)
-    p.auto = btn(p, 130, L("按名单自动分配", "Auto-assign"), 206, -2)
+    p.nextB = btn(p, 24, ">", 194, -2)
+    p.nextB:SetScript("OnClick", function() U.swapSrc = nil; A.StepBoss(1); U.off = 0; U.Refresh() end)
+    p.auto = btn(p, 96, L("填当前BOSS", "Auto boss"), 222, -2)
     p.auto:SetScript("OnClick", function()
         local pool = A.Pool()
         if #pool.ppl == 0 then say(L("|cffff6060没有人：先进团，或在「团队扫描 → 名单对照」导入名单|r", "|cffff6060Nobody: join a raid or import a roster first|r")); return end
-        A.cur = A.Auto(A.Boss().key, pool); U.confirm = nil
-        say(string.format(L("已按%s自动分配（上一版留在存档里）", "Auto-assigned from %s"), pool.src == "group" and L("当前团队", "the raid") or L("名单", "the roster")))
+        A.cur = A.Auto(A.Boss().key, pool); U.confirm = nil; U.swapSrc = nil
+        say(string.format(L("已按%s自动分配当前 BOSS（上一版留在存档里）", "Auto-assigned from %s"), pool.src == "group" and L("当前团队", "the raid") or L("名单", "the roster")))
     end)
-    p.mark = btn(p, 90, L("标记坦克", "Mark tanks"), 342, -2)
+    p.autoAll = btn(p, 88, L("一键填全本", "Fill all"), 322, -2)
+    p.autoAll:SetScript("OnClick", function()
+        local pool = A.Pool()
+        local nb, np = A.AutoAll(pool)
+        if nb == 0 then say(L("|cffff6060没有人：先进团，或在「开团 / 名单对照」导入人物名单|r", "|cffff6060Nobody: join a raid or import a roster first|r")); return end
+        U.confirm = nil; U.swapSrc = nil
+        say(string.format(L("已读入 %d 个角色 ID，一键填满全部 %d 个 BOSS！可用 < > 切换微调", "Filled all %d bosses with %d players!"), np, nb))
+    end)
+    p.swapBtn = btn(p, 74, L("全本换人", "Swap all"), 414, -2)
+    p.swapBtn:SetScript("OnClick", function(self) U.PickSwapAll(self) end)
+    p.mark = btn(p, 68, L("标坦克", "Marks"), 492, -2)
     p.mark:SetScript("OnClick", function()
         local ok, n = A.MarkTanks()
         say(ok and string.format(L("已给 %d 个坦克打标记", "Marked %d tank(s)"), n) or ("|cffff6060" .. (n == 0 and L("坦克不在团里", "Tanks not in group") or why(n)) .. "|r"))
     end)
-    p.blank = btn(p, 80, "", 438, -2)
+    p.blank = btn(p, 64, "", 564, -2)
     p.blank:SetScript("OnClick", function()
         if A.Cur() and not U.confirm then U.confirm = true; U.Refresh(); return end
-        U.confirm = nil; A.Blank(A.Boss().key); U.off = 0; say(L("空白表：点「＋」自己选人", "Blank sheet"))
+        U.confirm = nil; U.swapSrc = nil; A.Blank(A.Boss().key); U.off = 0; say(L("空白表：点「＋」自己选人", "Blank sheet"))
     end)
     p.info = fs(p, 4, -30, 640)
     -- 任务行
@@ -133,7 +194,8 @@ local function build(host)
             local b = R.TextButton(r, "", SW, RH - 2)
             b:SetPoint("TOPLEFT", 156 + (j - 1) * (SW + 4), 0)
             b.si = j
-            b:SetScript("OnClick", function(self) U.Click(self) end)
+            if b.RegisterForClicks then pcall(b.RegisterForClicks, b, "LeftButtonUp", "RightButtonUp") end
+            b:SetScript("OnClick", function(self, btnName) U.Click(self, btnName) end)
             r.s[j] = b
         end
         r.del = R.TextButton(r, L("删", "Del"), 26, RH - 2); r.del:SetPoint("TOPLEFT", 620, 0)
@@ -159,19 +221,25 @@ local function build(host)
     p.add = btn(p, 130, L("加自定义行", "Add custom row"), 316, -371)
     p.add:SetScript("OnClick", addRow)
     p.ehint = fs(p, 452, -376, 196)
-    p.ehint:SetText(L("|cff999999例：拉小怪、开门、放图腾|r", "|cff999999e.g. adds, totems|r"))
+    p.ehint:SetText(L("|cff999999右键两人名互换岗位；点全本换人跨BOSS换|r", "|cff999999Right-click 2 names to swap slots|r"))
     -- 发布
-    p.post = btn(p, 120, "", 0, -402)
+    p.post = btn(p, 96, "", 0, -402)
     p.post:SetScript("OnClick", function()
         local ok, n = A.Post()
         say(ok and string.format(L("开始发到%s：%d 行", "Posting %d line(s)"), A.Channel() == "RAID_WARNING" and L("团队警告", "raid warning") or L("团队", "raid"), n) or ("|cffff6060" .. why(n) .. "|r"))
     end)
-    p.ch = btn(p, 150, "", 126, -402)
+    p.ch = btn(p, 104, "", 100, -402)
     p.ch:SetScript("OnClick", function() local d = A.DB(); d.rw = not d.rw; U.Refresh() end)
-    p.wsp = btn(p, 120, L("逐人密语任务", "Whisper each"), 282, -402)
+    p.wsp = btn(p, 94, L("密当前BOSS", "Whisper boss"), 208, -402)
     p.wsp:SetScript("OnClick", function()
         local ok, n = A.WhisperAll()
-        say(ok and string.format(L("开始逐人密语：%d 条", "Whispering: %d message(s)"), n) or ("|cffff6060" .. why(n) .. "|r"))
+        say(ok and string.format(L("开始逐人密语当前 BOSS：%d 条", "Whispering boss: %d message(s)"), n) or ("|cffff6060" .. why(n) .. "|r"))
+    end)
+    p.wspAll = btn(p, 96, L("批量发全本", "Whisper all"), 306, -402)
+    p.wspAll:SetScript("OnClick", function()
+        local ok, n, pplN, bN = A.WhisperAllBosses()
+        say(ok and string.format(L("开始批量密语全本（%d BOSS · %d 人 · %d 条）", "Whispering all (%d bosses · %d ppl · %d msgs)"), bN or 0, pplN or 0, n or 0)
+            or ("|cffff6060" .. why(n) .. "|r"))
     end)
     p.st = fs(p, 408, -407, 240)
     page = p
@@ -200,8 +268,9 @@ local function drawRow(r, row, idx, a, miss)
         return
     end
     local s1, s2 = r.s[1], r.s[2]
+    local function markSel(ri, si) return (U.swapSrc and U.swapSrc.ri == ri and U.swapSrc.si == si) and "|cffffd200>|r" or "" end
     if k == "mt" or k == "ot" or k == "heal" then
-        s1:SetText(who[1] and nameText(who[1], miss) or L("|cff999999＋选人|r", "|cff999999+ pick|r")); s1:Show()
+        s1:SetText(who[1] and (markSel(idx, 1) .. nameText(who[1], miss)) or L("|cff999999＋选人|r", "|cff999999+ pick|r")); s1:Show()
         if k == "heal" then s2.kind = "tgt"; s2:SetText("→ " .. A.TgtText(row.tgt or "all", a))
         else s2.kind = "mk"; s2:SetText(icon(row.mk) .. " " .. A.MarkName(row.mk)) end
         s2:Show()
@@ -209,7 +278,7 @@ local function drawRow(r, row, idx, a, miss)
     end
     for j = 1, A.SLOTS do
         local b = r.s[j]
-        if who[j] then b:SetText(((k == "int" or (P and P.ord)) and (j .. ".") or "") .. nameText(who[j], miss)); b:Show()
+        if who[j] then b:SetText(markSel(idx, j) .. ((k == "int" or (P and P.ord)) and (j .. ".") or "") .. nameText(who[j], miss)); b:Show()
         elseif j == #who + 1 then
             -- 12-15 专属岗位一个人没排：写明「没排人」（点开下拉 = 当前团能上的人）
             b:SetText((k == "post" and j == 1 and A.DB().rc) and ("|cffff9a40" .. L("＋没排人", "+ empty") .. "|r") or ("|cff999999" .. L("＋", "+") .. "|r")); b:Show()
@@ -262,6 +331,7 @@ function U.Refresh()
     local can = A.CanAssist()
     p.post:SetText(A.Busy() and string.format(L("发送中 %d/%d", "Sending %d/%d"), A.sent or 0, A.total or 0) or L("发到团队频道", "Post to raid"))
     p.ch:SetText(d.rw and (can and L("频道：团队警告", "Channel: warning") or L("频道：团队警告（不是助理）", "Warning (not assist)")) or L("频道：团队", "Channel: raid"))
+    if p.wspAll then p.wspAll:SetShown(d.wsp and true or false) end
     p.wsp:SetShown(d.wsp and true or false)
     p.st:SetText(U.msg or L("|cff999999只在你点按钮时发，每行间隔一下|r", "|cff999999Only sent when you click|r"))
 end

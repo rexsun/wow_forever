@@ -159,6 +159,20 @@ local function whoText(w, extra)
     return n .. sep .. TAG_UNK .. ns.L("位置未知", "location unknown") .. "|r" .. ((extra and extra ~= "") and (" " .. extra) or "")
 end
 
+local function stTextWhere(stx, raw)
+    if stx == "" then return nil end
+    local low = tostring(raw or ""):gsub("[A-Z]", function(c) return string.char(c:byte() + 32) end)
+    if low == "tbd" or stx == "待定" then
+        return TAG_UNK .. ns.L("位置未知", "location unknown") .. "|r"
+    end
+    if low:find("inside", 1, true) or low:find("dungeon", 1, true) or low:find("object:", 1, true)
+        or low:find("relic guardian", 1, true) or low:find("site of the guardian", 1, true)
+        or low:find("anvilmar's rest", 1, true) or stx:find("副本里", 1, true) or stx:find("副本内", 1, true) then
+        return TAG_IN .. ns.L("副本内", "Inside") .. "|r " .. stx
+    end
+    return TAG_OUT .. ns.L("副本外", "Outside") .. "|r " .. stx
+end
+
 local function money(c)
     if not c or c <= 0 then return "" end
     local g, s = math.floor(c / 10000), math.floor((c % 10000) / 100)
@@ -727,7 +741,7 @@ function ns.ShowDungeonQuests(d, parent, focus)
             if r.off and r.off.t then tags[#tags + 1] = "|cffffd100" .. ns.L("触发", "Trigger") .. "|r" end
             r.tag:SetText(table.concat(tags, " "))
             local stx = (q.stText ~= "") and ns.L(q.stTextC ~= "" and q.stTextC or q.stText, q.stText) or ""
-            local where = q.st and whoText(q.st, stx) or (stx ~= "" and (TAG_OUT .. ns.L("副本外", "Outside") .. "|r " .. stx))
+            local where = q.st and whoText(q.st, stx) or stTextWhere(stx, q.stText)
                 or (TAG_UNK .. ns.L("位置未知", "location unknown") .. "|r" .. (q.fi and (ns.L("　交：", "  Turn in: ") .. whoText(q.fi)) or ns.L("（以游戏内为准）", " (see in game)")))
             local pre = ""
             if #(q.pre or {}) > 0 and e.s == "pre" then pre = "　|cffff9966" .. ns.L("前置：", "Needs: ") .. ns.DQTitle(q.pre[1]) .. (#q.pre > 1 and ns.L(" 等", " ...") or "") .. "|r" end

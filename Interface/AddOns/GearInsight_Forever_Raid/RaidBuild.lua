@@ -103,6 +103,54 @@ RB.BUILTIN = "GIRT1|奥妮克希亚 40 人|"
     .. "R:HUNTER,R:HUNTER,R:PRIEST:暗影,R:WARLOCK,H:PRIEST/"
     .. "R:WARLOCK,R:WARLOCK,R:MAGE,R:MAGE,H:PRIEST/"
     .. "R:MAGE,R:MAGE,R:MAGE,R:MAGE,H:DRUID"
+-- 12-20 内置：20 人团通用模板（海加尔山 / 深穴：2 坦 5 治疗 5 近战 8 远程；5 队为最多 5 人替补）
+RB.BUILTIN20 = "GIRT1|海加尔山 20人团|"
+    .. "T:WARRIOR:防护,H:PALADIN:神圣,M:WARRIOR:狂怒,M:SHAMAN:增强,H:DRUID:恢复/"
+    .. "M:ROGUE,M:ROGUE,R:HUNTER,M:PALADIN:惩戒,H:SHAMAN:恢复/"
+    .. "H:PRIEST:神圣,H:DRUID:恢复,R:PRIEST:暗影,R:WARLOCK,R:MAGE/"
+    .. "T:PALADIN:防护,R:MAGE,R:HUNTER,R:WARLOCK,R:MAGE/"
+    .. "*,*,*,*,*/*,*,*,*,*/*,*,*,*,*/*,*,*,*,*"
+
+-- 12-20 判定是否为 20 人团视图（1~4 队正式 20 人 + 5 队最多 5 人替补；6~8 队隐藏）
+--   优先级：手动选过 sizeMode（20 / 40）> 自动判定（标题含 20人/海加尔/深穴 且 6~8 队无指定坑，或 1~4 队有指定坑且 5~8 队全为 */-）
+function RB.SizeMode()
+    local m = RB.DB().sizeMode
+    return (m == 20 or m == 40) and m or "auto"
+end
+function RB.SetSizeMode(m)
+    RB.DB().sizeMode = (m == 20 or m == 40) and m or nil
+    RB.layout = nil
+end
+function RB.Is20Man(tpl)
+    local mode = RB.SizeMode()
+    if mode == 20 then return true end
+    if mode == 40 then return false end
+    tpl = tpl or RB.Template()
+    if not (tpl and type(tpl.slots) == "table") then return false end
+    local g14, g5, g68 = 0, 0, 0
+    for i = 1, 40 do
+        local sl = tpl.slots[i]
+        local r = sl and sl.r or "*"
+        if r ~= "*" and r ~= "-" then
+            if i <= 20 then g14 = g14 + 1
+            elseif i <= 25 then g5 = g5 + 1
+            else g68 = g68 + 1 end
+        end
+    end
+    if g68 > 0 then return false end
+    if g14 > 0 and g5 == 0 then return true end
+    local title = tostring(tpl.title or "")
+    if title:find("20人", 1, true) or title:find("20 人", 1, true) or title:find("海加尔", 1, true) or title:find("海加爾", 1, true) or title:find("深穴", 1, true) then
+        return true
+    end
+    return false
+end
+function RB.UseBuiltin20()
+    local d = RB.DB()
+    d.tpl, d.src, d.sizeMode = RB.BUILTIN20, "import", nil
+    RB.pureTpl = nil
+    RB.layout = nil
+end
 
 -- 模板串 → { title, slots = { {g, n, r, c, s} × 40 } }；不认识 = nil
 function RB.Parse(text)
@@ -217,7 +265,7 @@ function RB.Import(text)
     RB.layout = nil
     return t
 end
-function RB.UseBuiltin() local d = RB.DB(); d.tpl, d.src = nil, nil; RB.pureTpl = nil; RB.layout = nil end
+function RB.UseBuiltin() local d = RB.DB(); d.tpl, d.src, d.sizeMode = nil, nil, nil; RB.pureTpl = nil; RB.layout = nil end
 -- 保存修改后的模板对象到存档（用于清空模板 / 格子点击自选职业与职责）
 function RB.SaveTpl(t)
     if not (t and type(t.slots) == "table") then return nil end
@@ -447,10 +495,14 @@ function RB.NeedFit(cls, kind, spec, extraPeople)
     end
     local at = RB.Match(tpl.slots, ppl, {})
     local cand = { cls = cls, kind = kind, spec = spec }
+    local maxIdx = RB.Is20Man(tpl) and 25 or 40
     local best, bestI = 0, nil
-    for i, sl in ipairs(tpl.slots) do
-        local want = ROLE_CODE[sl.r or "*"]
-        if not at[i] and want ~= "none" then
+    for i = 1, maxIdx do
+        local sl = tpl.slots[i]
+        local want = ROLE_CODE[sl and sl.r or "*"]
+        -- 20 人团模式：5 队（21~25）为替补位，只有显式设了职业/职责才自动招；1~4 队（1~20）为正式坑位
+        local allowAny = (i <= 20) or (maxIdx == 40)
+        if sl and not at[i] and want ~= "none" and (want ~= "any" or allowAny) then
             local f = RB.Fit(sl, cand)
             -- 坑位指定了职业时，只招模板要求的职业（f >= 2）；未指定职业时 f >= 1 即可
             local ok = sl.c and (f >= 2) or (not sl.c and f >= 1)
@@ -461,11 +513,10 @@ function RB.NeedFit(cls, kind, spec, extraPeople)
 end
 
 -- ---------- 当前状态：人 + 模板 + 坑位 ----------
--- 人：复用 RaidGroups.lua 的 GR.People()（在团里 = 团里的人带名单信息；不在 = 名单正式的人）
+-- 人：仅在真正进团（API.inRaid()）时读取团里的人；不在团里时一律返回空表，只展示纯职责/职业坑位（12-18 用户「这里模版，不要人名，就要职责坑位」）
 function RB.People()
     local list = {}
-    -- 不在团里且点了「清空模板」准备纯职业专精配置时，不把旧名单里残留的人名画进来干扰编辑；进团后只看真正在团里的队友
-    if RB.pureTpl and not API.inRaid() then return list end
+    if not API.inRaid() then return list end
     if R.GR and R.GR.People then
         local ok, ppl = pcall(R.GR.People)
         if ok and type(ppl) == "table" then list = ppl end

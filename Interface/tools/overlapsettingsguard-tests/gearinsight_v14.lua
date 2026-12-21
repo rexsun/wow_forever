@@ -23,7 +23,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     -- 1.14.13 reads welcomeOn (true = on, nil = off) instead of welcomeOff.
     { id = "gi.groupwelcome", values = { qm = { welcomeOn = false } }, owner = "YUI" },
     -- 1.13.x: a trinket window shown whenever a trinket is worn, beside YUI's HUD trinket icons.
-    { id = "gi.trinketwin", values = { ui = { trinketWin = false } }, owner = "YUI" },
+    -- 1.15.0: also a click-to-equip trinket bar with a chat line in Hyjal (trinketHyjal, nil = on).
+    { id = "gi.trinketwin", values = { ui = { trinketWin = false, trinketHyjal = false } }, owner = "YUI" },
     -- 1.14.6: a raid-supplies shopping window that opens with the auction house; nil reads as on.
     { id = "gi.raidsupply", values = { supply = { auto = false } }, owner = "Auctionator" },
     -- 1.14.13 raid modules, loaded on raid entry: the CVar and combat logging, raid marks, boss alerts and a death log.
@@ -32,7 +33,9 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     { id = "gi.bosswarn", values = { raidWarn = { on = false } }, owner = "DBM-Core" },
     { id = "gi.raidcmd", values = { raidCmd = { alert = false, panel = false, tip = false, recap = false } }, owner = "DBM-Core" },
     { id = "gi.deathlog", values = { raidDeath = { on = false } }, owner = "Details" },
-    { id = "gi.raidautoinv", values = { raidScan = { ai = false, aiReply = false, grpAuto = false } }, owner = "YUI" },
+    -- 1.15.0 adds roster detection (raidBuild.listDetect, off by default), which invites and converts to raid.
+    { id = "gi.raidautoinv", values = { raidScan = { ai = false, aiReply = false, grpAuto = false },
+      raidBuild = { listDetect = false } }, owner = "YUI" },
     -- 1.14.13: on by default once the Group module loads, or for Hunters at login.
     { id = "gi.lockout", values = { lockout = { on = false } }, owner = "YUI" },
     { id = "gi.wheel", values = { wheel = { on = false, v = 2 } }, owner = "YUI" },
@@ -43,6 +46,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     { id = "gi.soulstone", values = { soulstone = { on = false, sound = false } }, owner = "YUI" },
     -- 1.14.20: Alterac Valley quest turn-ins at every gossip and quest page, without a click.
     { id = "gi.avturnin", values = { pvpbg = { avTurnIn = false } }, owner = "YUI" },
+    -- 1.15.0: a consumables strip at every bank visit (beside YUI Bags) and a login banner in rested areas.
+    { id = "gi.raidprep", values = { raidPrep = { remind = false, bankAlert = false } }, owner = "YUI" },
   }
   local BUFFASK = { buffAsk = { auto = false, field = false, dmode = "off", ss = false } }
 
@@ -81,7 +86,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       supply = { tier = 3, spec = { ["Ann-Realm"] = "fire" } }, raidCLog = { stop = true },
       raidCmd = { boss = "chillhowl", strip = true }, lockout = { shown = true }, wheel = { dockPos = { 1, 2 } },
       raidScan = { aiWords = "zu" }, trkRemind = { snd = false },
-      raidTears = { pos = 4 }, soulstone = { tell = false }, pvpbg = { avMap = false, lock = true } }
+      raidTears = { pos = 4 }, soulstone = { tell = false }, pvpbg = { avMap = false, lock = true },
+      raidPrep = { sched = { day = 3 } }, raidBuild = { recNote = "LF tank" } }
   end
 
   local function Saved(db)
@@ -104,7 +110,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     gi.Lockout = { Disable = count("lockout") }
     gi.Wheel = { Disable = count("wheel") }
     gi.Soulstone = { Refresh = count("soulstone") }
-    gi.Raid = { WT = { Zone = count("tears") } }
+    gi.Raid = { WT = { Zone = count("tears") }, Prep = { UI = { HideBankStrip = count("bankStrip") } } }
     gi.MountTrinket = { Sync = count("mtSync"), BtnUpdate = count("mtBtn") }
     gi.AuraRemind = { SetOn = onSwitch("auraRemind", "on"), Refresh = count("aura") }
     gi.AmmoRemind = { SetOn = onSwitch("ammoRemind", "on"), Update = count("ammo") }
@@ -117,7 +123,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       SetDMode = function(m) db.buffAsk.dmode = m end,
       SyncEvents = count("sync"),
     }
-    gi.TrinketWin = { SetOn = onSwitch("ui", "trinketWin"), Apply = count("trinketWin") }
+    gi.TrinketWin = { SetOn = onSwitch("ui", "trinketWin"), Apply = count("trinketWin"), HyjalCheck = count("hyjal") }
     gi.Supply = { SetOpt = function(k, v) onSwitch("supply", k)(v) end }
     gi.SetFeature = function(key, v) if key == "mounttrinket" then db.mountTrinket = (not v) and false or nil end end
     GearInsightForever = gi
@@ -171,6 +177,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     eq(db.soulstone.tell, false, "soulstone whisper button choice kept")
     eq(db.pvpbg.avMap, false, "AV map choice kept")
     eq(db.pvpbg.lock, true, "battleground frame lock kept")
+    eq(db.raidPrep.sched.day, 3, "raid day kept")
+    eq(db.raidBuild.recNote, "LF tank", "recruit note kept")
     local gi = BuildGI(db)
     w.Login()
     for _, rule in ipairs(RULES) do eq(StatusOf(w.ns.Check(), rule.id), "off", rule.id) end
@@ -192,7 +200,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     local before = { mtSync = calls.mtSync or 0, mtBtn = calls.mtBtn or 0, aura = calls.aura or 0, ammo = calls.ammo or 0,
       prep = calls.prep or 0, dnav = calls.dnav or 0, bags = calls.bags or 0, sync = calls.sync or 0,
       trinketWin = calls.trinketWin or 0, lockout = calls.lockout or 0, wheel = calls.wheel or 0,
-      soulstone = calls.soulstone or 0, tears = calls.tears or 0 }
+      soulstone = calls.soulstone or 0, tears = calls.tears or 0, hyjal = calls.hyjal or 0,
+      bankStrip = calls.bankStrip or 0 }
     gi.TradeReceipt.SetOn(true)
     w.RunTimers()
     eq(db.ui.tradeReceipt2, false, "trade receipt whisper is reverted")
@@ -241,6 +250,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     db.raidScan.ai, db.lockout.on, db.wheel.on, db.trkRemind.on = true, nil, true, true
     db.raidTears.on, db.raidTears.sound, db.soulstone.on = nil, true, nil
     db.pvpbg.avTurnIn = true
+    db.ui.trinketHyjal = nil
+    db.raidPrep.remind, db.raidPrep.bankAlert, db.raidBuild.listDetect = true, true, true
     w.Tick()
     for _, rule in ipairs(RULES) do AssertValues(db, rule.values, rule.id .. " after settings-page edits") end
     AssertValues(db, BUFFASK, "gi.buffask after settings-page edits")
@@ -249,6 +260,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     ok((calls.wheel or 0) > before.wheel, "a shown consumable wheel is put away")
     ok((calls.soulstone or 0) > before.soulstone, "a shown soulstone reminder is refreshed away")
     ok((calls.tears or 0) > before.tears, "a running tears timer is stopped")
+    ok((calls.hyjal or 0) > before.hyjal, "a shown Hyjal trinket bar is hidden")
+    ok((calls.bankStrip or 0) > before.bankStrip, "a shown bank consumables strip is hidden")
   end)
 
   test("GearInsight 1.4 rules are inactive without their owners", function()
@@ -267,13 +280,15 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     eq(db.bagButtons.show, nil)
     eq(db.supply.auto, nil)
     eq(db.pvpbg.avTurnIn, nil)
+    eq(db.raidPrep.remind, nil)
+    eq(db.raidBuild.listDetect, nil)
     for _, rule in ipairs(RULES) do eq(StatusOf(w.ns.Check(), rule.id), "inactive", rule.id) end
   end)
 
   test("guarded GearInsight 1.4 switches exist in the installed source", function()
     local root = ADDON_ROOT .. "../GearInsight_Forever/"
     local function has(file, needles)
-      local text = ReadFile(root .. file)
+      local text = ReadFile(root .. file):gsub("\r\n", "\n")
       for _, needle in ipairs(needles) do ok(text:find(needle, 1, true), file .. ": " .. needle) end
     end
     has("TradeReceipt.lua", { "ns.TradeReceipt = TR",
@@ -345,7 +360,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       "if v then ui().trinketWin = nil else ui().trinketWin = false end" })
     -- 1.14.6: loads with the auction house UI and opens its window there whenever supply.auto is not false.
     has("../GearInsight_Forever_Supply/Supply.lua", { "ns.Supply = SP",
-      'SP.DEF = { auto = true, tier = 2, raid = "hyjal", listAll = true }',
+      'SP.DEF = { auto = true, tier = 2, raid = "hyjal", listAll = true,',
       "local d = ns.db and ns.db.supply", "if v == nil then return SP.DEF[k] end",
       'if ns.db and SP.Opt("auto") then SP.Show() end',
       "if v == SP.DEF[k] then db()[k] = nil else db()[k] = v end" })
@@ -402,6 +417,22 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     local gossip = ReadFile(root .. "../YUI/Components/AutoGossip/AutoGossip.lua")
     ok(gossip:find('elseif page == "QUEST_COMPLETE" and db.autoTurnIn then action = Quest.Reward end', 1, true),
       "YUI's AutoGossip owns quest turn-ins")
+    -- 1.15.0: the main addon loads the trinket module at every login; its Hyjal bar reads trinketHyjal (nil = on).
+    has("GroupHookStub.lua", { "local function login()\n    trinketLoad()" })
+    has("../GearInsight_Forever_TrinketWin/TrinketWin.lua", {
+      "function TW.HyjalOn() return not (ns.db and ns.db.ui and ns.db.ui.trinketHyjal == false) end",
+      "function TW.HyjalCheck()\n    if not ns.db or not TW.HyjalOn() then" })
+    -- 1.15.0 raid prep: the bank strip loads the Raid module unless bankAlert is false; the banner reads remind.
+    has("RaidStub.lua", { 'if ns.Raid == nil and type(pr) == "table" and pr.bankAlert ~= false then',
+      'and pr.remind ~= false and type(pr.sched) == "table"' })
+    has("../GearInsight_Forever_Raid/RaidPrep.lua", { "R.Prep = P",
+      'if type(d.remind) ~= "boolean" then d.remind = true end',
+      'if type(d.bankAlert) ~= "boolean" then d.bankAlert = true end', "if not d.remind then return false" })
+    has("../GearInsight_Forever_Raid/RaidPrepUI.lua", { "P.UI = U", "if not P.DB().bankAlert then U.HideBankStrip(); return end",
+      "function U.HideBankStrip()" })
+    has("../GearInsight_Forever_Raid/RaidBuildRecruit.lua", {
+      'if type(d.listDetect) ~= "boolean" then d.listDetect = false end',
+      "function Rec.ListDetectOn() return Rec.DB().listDetect and true or false end" })
     local hudDefaults = ReadFile(root .. "../YUI/Products/YHUD/Product/Defaults.lua")
     ok(hudDefaults:find("trinkets.enabled = NormalizeBoolean(trinkets.enabled, true)", 1, true), "YUI's HUD shows trinkets by default")
   end)

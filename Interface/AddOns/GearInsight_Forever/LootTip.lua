@@ -94,13 +94,15 @@ local QITEM = {
     [250725] = { 92009, "任务「厚望之箱」：2 小时内送到海加尔山 凯莱娜·春语 60,62", "Quest Crate Expectations: to Kaylaena Springwhisper, Hyjal 60,62 in 2h",
         "任务日志里没有 → 回冬泉谷 努米 61,37 重接（过期也找她补）", "Not in quest log: get it again from Nami, Winterspring 61,37" },
 }
+local lootTip = setmetatable({}, { __mode = "k" })   -- GI-499：弱表记提示去重，不往暴雪 GameTooltip 写字段
+ns._LootTipSeen = lootTip
 local function addItemLine(tt, id)
-    if not id or tt.__gifItem == id then return end
+    if not id or lootTip[tt] == id then return end
     local d, b = where(id)
     if ns.db.ui and ns.db.ui.lootTip == false then d = nil end   -- 12-14 设置 → 通用「界面」可关（只关掉落来源 + 心愿单这两行，任务物品用途照出）
     local q = QITEM[id]
     if not d and not q then return end
-    tt.__gifItem = id
+    lootTip[tt] = id
     if d then
         tt:AddLine("|cff33ff99GI|r " .. ns.L("掉落：", "Drops: ") .. nm(d) .. " · " .. nm(b), 1, 0.82, 0.4)
         if isWished(id) then tt:AddLine("|cff33ff99GI|r " .. ns.L("在你的心愿单里", "On your wishlist"), 1, 0.82, 0) end
@@ -129,7 +131,7 @@ local function hookItems()
     end
     for _, tt in ipairs({ GameTooltip, ItemRefTooltip }) do
         if tt then
-            tt:HookScript("OnTooltipCleared", function(self) self.__gifItem = nil end)
+            tt:HookScript("OnTooltipCleared", function(self) lootTip[self] = nil end)
             if tt:HasScript("OnTooltipSetItem") then
                 tt:HookScript("OnTooltipSetItem", function(self)
                     local _, link = self:GetItem()

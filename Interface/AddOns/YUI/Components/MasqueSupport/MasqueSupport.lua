@@ -269,7 +269,8 @@ local function SetupMasqueGroups()
 
             local skinned = {}
 
-            local function makeHook(containerGroup, container)
+            local playerAuras = YUI.NativeInterface and YUI.NativeInterface.PlayerAuras
+            local function makeHook(containerGroup, container, kind)
                 local function updateFrames(frames)
                     for i = 1, #frames do
                         local frame = frames[i]
@@ -389,16 +390,19 @@ local function SetupMasqueGroups()
                     end
                 end
 
-                return function(self)
+                local function refresh(self)
+                    if playerAuras and playerAuras:Owns(kind) then return end
                     updateFrames(self.auraFrames)
                     if self.exampleAuraFrames then
                         updateFrames(self.exampleAuraFrames)
                     end
                 end
+                if playerAuras then playerAuras.onRestoreSkin[kind] = refresh end
+                return refresh
             end
 
             if BuffFrame and BuffFrame.UpdateAuraButtons then
-                local buffHook = makeHook(group, BuffFrame)
+                local buffHook = makeHook(group, BuffFrame, "buffs")
                 hooksecurefunc(BuffFrame, "UpdateAuraButtons", buffHook)
                 hooksecurefunc(BuffFrame, "OnEditModeEnter", buffHook)
                 hooksecurefunc(BuffFrame, "UpdateGridLayout", buffHook)
@@ -406,7 +410,7 @@ local function SetupMasqueGroups()
             end
             
             if DebuffFrame and DebuffFrame.UpdateAuraButtons then
-                local debuffHook = makeHook(group, DebuffFrame)
+                local debuffHook = makeHook(group, DebuffFrame, "debuffs")
                 hooksecurefunc(DebuffFrame, "UpdateAuraButtons", debuffHook)
                 hooksecurefunc(DebuffFrame, "OnEditModeEnter", debuffHook)
                 hooksecurefunc(DebuffFrame, "UpdateGridLayout", debuffHook)

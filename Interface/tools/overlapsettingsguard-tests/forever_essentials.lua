@@ -161,9 +161,14 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf)
     ok(yui:find('local SPARKLE_CVAR = "outlineModeShowLootEffectWhenDisabled"', 1, true), "YUI holds the CVar")
     ok(ReadFile(addons .. "YUI/Core/Defaults_Forever.lua"):find("questLootSparkles = true", 1, true), "YUI's sparkles are on by default")
     local fe = ReadFile(addons .. "EllesmereUIForeverEssentials/EllesmereUIForeverEssentials_LootSparkles.lua")
-    ok(fe:find('local CVAR, OWNER = "outlineModeShowLootEffectWhenDisabled", "EllesmereUIForeverEssentials"', 1, true),
-      "Forever Essentials holds the same CVar")
-    ok(fe:find('module.Feature("lootSparkles", { enabled = false })', 1, true), "Forever Essentials is off by default")
+    -- 10.2.3 split the constants and added herb, ore and corpse kinds under the same switch.
+    ok(fe:find('local OWNER = "EllesmereUIForeverEssentials"', 1, true), "Forever Essentials holds CVars as itself")
+    ok(fe:find('local CVAR = "outlineModeShowLootEffectWhenDisabled"', 1, true), "Forever Essentials holds the same CVar")
+    ok(fe:find('module.Feature("lootSparkles", { enabled = false,', 1, true), "Forever Essentials is off by default")
+    -- The new kinds hold soft-interact settings that YUI's Interaction Glow holds at 0.
+    ok(fe:find('{ "SoftTargetInteract", "3" },', 1, true), "Forever Essentials holds soft interact")
+    local glow = ReadFile(addons .. "YUI/Components/InteractionGlow/ClientOptions.lua")
+    ok(glow:find('{ name = "SoftTargetIconInteract", value = "0" },', 1, true), "YUI's Interaction Glow holds the interact icon off")
     ok(fe:find("EllesmereUI.ReleaseCVar(CVAR, was, OWNER)", 1, true), "switching it off restores the earlier value")
     ok(fe:find("EllesmereUI._LootSparkles = {", 1, true), "Forever Essentials publishes the feature API")
     ok(ReadFile(addons .. "EllesmereUIForeverEssentials/EllesmereUIForeverEssentials_Camelot.toc")

@@ -150,9 +150,32 @@ ns.RegisterSettings({ key = "raid", order = 47.8, data = "general", alsoPage = "
     } })
 local ev = ns._BagStubEv
 if not ev then return end
+local ci = C_ChatInfo
+if ci and ci.RegisterAddonMessagePrefix then pcall(ci.RegisterAddonMessagePrefix, "GIBagChk")
+elseif RegisterAddonMessagePrefix then pcall(RegisterAddonMessagePrefix, "GIBagChk") end
 pcall(ev.RegisterEvent, ev, "PLAYER_ENTERING_WORLD")
 pcall(ev.RegisterEvent, ev, "ZONE_CHANGED_NEW_AREA")
-ev:HookScript("OnEvent", function(_, e)
+pcall(ev.RegisterEvent, ev, "CHAT_MSG_ADDON")
+pcall(ev.RegisterEvent, ev, "BANKFRAME_OPENED")
+ev:HookScript("OnEvent", function(_, e, a1, a2, a3, a4)
+    if e == "CHAT_MSG_ADDON" then
+        if a1 == "GIBagChk" and type(a2) == "string" and a2:sub(1, 2) == "Q|" and ns.Raid == nil and ns.db then
+            local R = load()
+            if R and R.BagChk and R.BagChk.OnAddon then pcall(R.BagChk.OnAddon, a1, a2, a3, a4) end
+        end
+        return
+    end
+    if e == "BANKFRAME_OPENED" then
+        local pr = ns.db and ns.db.raidPrep
+        if ns.Raid == nil and type(pr) == "table" and pr.bankAlert ~= false then
+            local R = load()
+            if R and R.Prep and R.Prep.UI and R.Prep.UI.RefreshBankStrip then
+                R.Prep.bankOpen = true
+                pcall(R.Prep.UI.RefreshBankStrip)
+            end
+        end
+        return
+    end
     if (e ~= "PLAYER_ENTERING_WORLD" and e ~= "ZONE_CHANGED_NEW_AREA") or not ns.db then return end
     local cl, s, w = ns.db.raidCLog, ns.db.raidScan, ns.db.raidWarn
     local rd = GetInstanceInfo and select(2, GetInstanceInfo()) == "raid"
@@ -164,4 +187,19 @@ ev:HookScript("OnEvent", function(_, e)
     if rd and (not (w and w.on == false) or not (fm and fm.on == false) or not (dl and dl.on == false)) then load() end   -- 苍穹之怒 / 真菌感染 / 死亡记录：任一开着团本里就加载（子插件自己按进出团本注册 UNIT_AURA / CLEU）
     local i = s and s.on ~= false and (s.rosterAlert ~= false or s.ai) and type(s.imports) == "table" and s.imports[1]
     if e == "PLAYER_ENTERING_WORLD" and type(i) == "table" and time() - (tonumber(i.at) or 0) < 43200 then load() end
+    local pr = ns.db.raidPrep
+    if e == "PLAYER_ENTERING_WORLD" and type(pr) == "table" and pr.remind ~= false and type(pr.sched) == "table" and (tonumber(pr.sched.day) or 0) > 0 then load() end
 end)
+-- /gi prep 或 /gi 备战：随时随地打开团员开团前备战自检
+local origSlash = SlashCmdList and SlashCmdList.GEARINSIGHTFOREVER
+if type(origSlash) == "function" then
+    SlashCmdList.GEARINSIGHTFOREVER = function(msg, ...)
+        local low = tostring(msg or ""):match("^%s*(.-)%s*$"):lower()
+        if low == "prep" or low == "备战" or low == "備戰" then
+            local R = load()
+            if R and R.Page and R.Page.Open then R.Page.Open("prep") end
+            return
+        end
+        return origSlash(msg, ...)
+    end
+end

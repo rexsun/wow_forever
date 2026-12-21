@@ -8,6 +8,7 @@ Quarterly logs:
 
 ## 2026 Q4
 
+- 2026-12-21 · **YUI v381, EllesmereUI 10.2.3, GearInsight Forever 1.15.0, DBM-Raids-Forever r846, OverlapSettingsGuard 0.52.0 (MapUtils 1.10.78 held)**: [Update four addon packages (OverlapSettingsGuard 0.52.0)](AddOns/updates-2026-Q4.md#2026-12-21---update-four-addon-packages-overlapsettingsguard-0520)
 - 2026-12-20 · **Default settings**: [Default settings for every player](AddOns/updates-2026-Q4.md#2026-12-20---default-settings-for-every-player)
 - 2026-12-20 · **Install wizard**: [Install wizard for other players](AddOns/updates-2026-Q4.md#2026-12-20---install-wizard-for-other-players)
 - 2026-12-20 · **Settings export**: [Settings export ignores runtime markers in EllesmereUI, DBM boss mods and YUI config sets](AddOns/updates-2026-Q4.md#2026-12-20---settings-export-ignores-runtime-markers-in-ellesmereui-dbm-boss-mods-and-yui-config-sets)

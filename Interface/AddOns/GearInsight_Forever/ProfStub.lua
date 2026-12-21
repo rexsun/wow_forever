@@ -119,8 +119,11 @@ function AHB.Occupied(host)
     end
     return minL and (minL - hr) or nil, hr - hl
 end
+local ahBtns = setmetatable({}, { __mode = "k" })   -- GI-499：弱表记宿主按钮映射，不往暴雪拍卖行 / 商人框体写字段
+local profBtns = setmetatable({}, { __mode = "k" })
+AHB._btns, AHB._profBtns = ahBtns, profBtns
 function AHB.Layout(host)
-    local list = type(host) == "table" and rawget(host, "_giAHBtns")
+    local list = type(host) == "table" and ahBtns[host]
     if not list then return end
     local pos = type(ns.db.ahBtn) == "table" and ns.db.ahBtn or {}
     local row = {}
@@ -273,8 +276,8 @@ end
 function ns.AHBtnAdd(host, b, key)
     if type(host) ~= "table" or type(b) ~= "table" then return end
     b._giAHKey = key
-    local list = rawget(host, "_giAHBtns") or {}
-    rawset(host, "_giAHBtns", list)
+    local list = ahBtns[host] or {}
+    ahBtns[host] = list
     list[key] = b
     if b.SetMovable then b:SetMovable(true); b:RegisterForDrag("LeftButton") end
     b:SetScript("OnDragStart", function(self)
@@ -306,7 +309,7 @@ AHB.TIP = function() return ns.L("Shift+拖动可移动（设置 → 界面 可�
 -- 11-17 玩家「这个怎么关闭」：右键 = 不再显示（ns.db.prof.btn = false）；/gi 专业购买 找回（内存紧，不单独加命令 / 设置项）
 local function attachBtn(host, key)
     if not host then return end
-    local old = rawget(host, "_giProfBtn")
+    local old = profBtns[host]
     if old then old:SetShown(not (ns.db.prof and ns.db.prof.btn == false)); AHB.Relayout(host); return end
     local b = CreateFrame("Button", nil, host, "UIPanelButtonTemplate")
     if ns.SkinButton then ns.SkinButton(b) end
@@ -327,7 +330,7 @@ local function attachBtn(host, key)
         GameTooltip:Show()
     end)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    host._giProfBtn = b
+    profBtns[host] = b
     if ns.db.prof and ns.db.prof.btn == false then b:Hide() end
     if key ~= "merchant" then ns.AHBtnAdd(host, b, "prof") end
 end
@@ -344,7 +347,7 @@ for _, c in ipairs({ "专业购买", "profshop" }) do
     ns.ExtraSlash[c] = function()
         ns.db.prof = ns.db.prof or {}
         ns.db.prof.quick = nil; ns.db.prof.btn = nil   -- 11-17 顺带找回右键隐藏的「冲专业」按钮
-        for _, h in ipairs({ _G.MerchantFrame or false, _G.AuctionHouseFrame or false, _G.AuctionFrame or false }) do if h and rawget(h, "_giProfBtn") then attachBtn(h) end end
+        for _, h in ipairs({ _G.MerchantFrame or false, _G.AuctionHouseFrame or false, _G.AuctionFrame or false }) do if h and profBtns[h] then attachBtn(h) end end
         ns.Print(ns.L("专业购买窗口和「冲专业」按钮：开商人 / 拍卖行时自动弹（已打开）", "Profession shopping window & button: on"))
         if not ns.ProfShop then pcall(ns.ProfLoad) end
         local S = ns.ProfShop

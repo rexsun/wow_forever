@@ -11,6 +11,8 @@ KC.VIEWERS = { "EssentialCooldownViewer", "UtilityCooldownViewer", "BuffIconCool
 
 local overlays = setmetatable({}, { __mode = "k" })   -- 图标帧 → 我们的 FontString（不往暴雪帧上挂字段）
 KC._ov = overlays   -- 测试用
+local function secret(v) return issecretvalue and issecretvalue(v) and true or false end
+local function combat() return InCombatLockdown and InCombatLockdown() and true or false end
 
 function KC.Enabled()
     local ui = ns.db and ns.db.ui
@@ -97,15 +99,17 @@ end
 local function overlay(f)
     local fs = overlays[f]
     if not fs then
+        -- 12-19 GI-491：战斗中不在暴雪冷却管理器帧上新建子对象，脱战后由 PLAYER_REGEN_ENABLED 补齐
+        if combat() then return nil end
         fs = f:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
         fs:SetPoint("TOPRIGHT", f, "TOPRIGHT", -1, -1)
         fs:SetJustifyH("RIGHT")
         if fs.SetShadowOffset then fs:SetShadowOffset(1, -1) end
         overlays[f] = fs
     end
-    -- 字号随图标大小（读尺寸是安全的）
+    -- 字号随图标大小（读尺寸是安全的，12.0 保密值跳过）
     local okw, w = pcall(f.GetWidth, f)
-    local size = (okw and type(w) == "number" and w > 0) and math.max(9, math.min(16, math.floor(w * 0.30))) or 12
+    local size = (okw and type(w) == "number" and not secret(w) and w > 0) and math.max(9, math.min(16, math.floor(w * 0.30))) or 12
     if fs.SetFont then
         local font = (fs.GetFont and select(1, fs:GetFont())) or "Fonts\\ARIALN.TTF"
         pcall(fs.SetFont, fs, font, size, "OUTLINE")
@@ -140,13 +144,18 @@ function KC.Refresh()
             last.viewers[#last.viewers + 1] = vn .. ":" .. #frames
             for _, f in ipairs(frames) do
                 local sid, cid = iconSpell(f)
+                if secret(sid) then sid = nil end
+                if secret(cid) then cid = nil end
                 local name = spellName(sid)
+                if secret(name) then name = nil end
                 local key = on and KC.KeyOfSpell(name, live) or nil
                 last.icons[#last.icons + 1] = string.format("%s>%s>%s>%s", tostring(cid), tostring(sid), tostring(name), tostring(key))
                 if key then
                     local fs = overlay(f)
-                    fs:SetText(shortKey(key))
-                    fs:Show()
+                    if fs then
+                        fs:SetText(shortKey(key))
+                        fs:Show()
+                    end
                 elseif overlays[f] then
                     overlays[f]:Hide()
                 end
@@ -182,7 +191,7 @@ local function hookViewers()
 end
 
 local ev = CreateFrame("Frame")
-for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "UPDATE_SHAPESHIFT_FORM", "UPDATE_BONUS_ACTIONBAR", "UPDATE_BINDINGS",
+for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "UPDATE_SHAPESHIFT_FORM", "UPDATE_BONUS_ACTIONBAR", "UPDATE_BINDINGS",
     "ACTIONBAR_SLOT_CHANGED", "SPELLS_CHANGED", "ADDON_LOADED" }) do
     pcall(ev.RegisterEvent, ev, e)
 end

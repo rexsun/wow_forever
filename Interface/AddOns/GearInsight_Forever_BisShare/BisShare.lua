@@ -456,6 +456,7 @@ BS.stat = { partyCode = nil, partyOkSent = 0, partyFail = 0, partyRecv = 0, whis
 local function rawSend(m)
     local fn = (C_ChatInfo and C_ChatInfo.SendAddonMessage) or SendAddonMessage
     if not fn then return false, "NoApi" end
+    if m.c == "WHISPER" and ns.NoteWhisper then ns.NoteWhisper(m.to) end
     local ok, result = pcall(fn, PREFIX, m.t, m.c, m.to)
     local success = Enum and Enum.SendAddonMessageResult and Enum.SendAddonMessageResult.Success or 0
     local good = ok and (result == nil or result == true or result == success)
@@ -475,11 +476,21 @@ local function enqueue(t, c, to)
     queue[#queue + 1] = { t = t, c = c, to = to }
 end
 
-local function groupChan() return (IsInRaid and IsInRaid()) and "RAID" or "PARTY" end
--- 给全队发一条：PARTY 能用就一条，不能用就逐个密
+local function inPvP()
+    if not IsInInstance then return false end
+    local ok, a, t = pcall(IsInInstance)
+    return ok and a and (t == "pvp" or t == "arena") or false
+end
+local function online(m) return not UnitIsConnected or not m.unit or UnitIsConnected(m.unit) ~= false end
+local function groupChan()
+    if LE_PARTY_CATEGORY_INSTANCE and IsInGroup and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then return "INSTANCE_CHAT" end
+    return (IsInRaid and IsInRaid()) and "RAID" or "PARTY"
+end
+-- 给全队发一条：PARTY/RAID/INSTANCE_CHAT 能用就一条，不能用就逐个密（12-18 GI-490：战场/竞技场不逐个密 40 陌生人，且跳过离线队友）
 local function toGroup(t)
+    if inPvP() then return end
     if BS.stat.partyOk == false then
-        for _, m in ipairs(BS.Members()) do enqueue(t, "WHISPER", m.full) end
+        for _, m in ipairs(BS.Members()) do if online(m) then enqueue(t, "WHISPER", m.full) end end
     else
         enqueue(t, groupChan())
     end
@@ -490,10 +501,10 @@ local function pump()
     local t = now()
     if t < retryAt or t - lastSend < BS.SEND_GAP then return end
     local m = queue[1]
-    if (m.c == "PARTY" or m.c == "RAID") and not BS.InGroup() then table.remove(queue, 1); return end
+    if (m.c == "PARTY" or m.c == "RAID" or m.c == "INSTANCE_CHAT") and (not BS.InGroup() or inPvP()) then table.remove(queue, 1); return end
     local good, name = rawSend(m)
     lastSend = t
-    if m.c == "PARTY" or m.c == "RAID" then BS.stat.partyCode = name end
+    if m.c == "PARTY" or m.c == "RAID" or m.c == "INSTANCE_CHAT" then BS.stat.partyCode = name end
     if good then
         table.remove(queue, 1)
         if m.c == "WHISPER" then BS.stat.whisperSent = BS.stat.whisperSent + 1
@@ -505,10 +516,12 @@ local function pump()
     if kind == "lock" then retryAt = t + 20; return end
     table.remove(queue, 1)
     if m.c == "PARTY" or m.c == "RAID" then
-        -- 队伍渠道不能用（设计稿 P0 担心的情况）：记下来，这条改成逐个密，以后都密
+        -- 队伍渠道不能用（设计稿 P0 担心的情况）：记下来，这条改成逐个密，以后都密（战场不触发、离线队友跳过）
         BS.stat.partyFail = BS.stat.partyFail + 1
         if BS.stat.partyRecv == 0 then BS.stat.partyOk = false end
-        for _, mm in ipairs(BS.Members()) do enqueue(m.t, "WHISPER", mm.full) end
+        if not inPvP() then
+            for _, mm in ipairs(BS.Members()) do if online(mm) then enqueue(m.t, "WHISPER", mm.full) end end
+        end
     end
 end
 BS._pump = pump
@@ -643,11 +656,14 @@ function BS.ClaimText(cl)
     return table.concat(t, " · ")
 end
 
+local bisTip = setmetatable({}, { __mode = "k" })   -- GI-499：弱表记提示和骰子标签，不往暴雪框体写字段
+local rollFs = setmetatable({}, { __mode = "k" })
+BS._tip, BS._rollFs = bisTip, rollFs
 function BS.AddTooltip(tt, id)
-    if not id or not BS.DB().tip or not BS.InGroup() or tt.__gifBis == id then return end
+    if not id or not BS.DB().tip or not BS.InGroup() or bisTip[tt] == id then return end
     local cl = BS.Claimants(id)
     if #cl == 0 then return end
-    tt.__gifBis = id
+    bisTip[tt] = id
     tt:AddLine("|cff33ff99GI|r " .. L("队伍需求：", "Party needs: ") .. BS.ClaimText(cl), 1, 0.82, 0.4, true)
     local me
     for _, c in ipairs(cl) do if c.me then me = c end end
@@ -672,7 +688,7 @@ local function hookTooltip()
     end
     for _, tt in ipairs({ GameTooltip, ItemRefTooltip }) do
         if tt then
-            tt:HookScript("OnTooltipCleared", function(self) self.__gifBis = nil end)
+            tt:HookScript("OnTooltipCleared", function(self) bisTip[self] = nil end)
             if tt:HasScript("OnTooltipSetItem") and not (TooltipDataProcessor and Enum and Enum.TooltipDataType) then
                 tt:HookScript("OnTooltipSetItem", function(self)
                     local _, link = self:GetItem()
@@ -759,13 +775,13 @@ function BS.RollBadge(rollID)
     for i = 1, 4 do
         local f = _G["GroupLootFrame" .. i]
         if f and f.IsShown and f:IsShown() and rawget(f, "rollID") == rollID then
-            local fs = rawget(f, "_giBis")
+            local fs = rollFs[f]
             if not fs then
                 fs = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
                 fs:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 6, -1); fs:SetPoint("TOPRIGHT", f, "BOTTOMRIGHT", -6, -1)
                 fs:SetJustifyH("LEFT")
-                f._giBis = fs
-                if f.HookScript then f:HookScript("OnHide", function(self) if rawget(self, "_giBis") then self._giBis:SetText("") end end) end
+                rollFs[f] = fs
+                if f.HookScript then f:HookScript("OnHide", function(self) if rollFs[self] then rollFs[self]:SetText("") end end) end
             end
             fs:SetText(text)
             placed = true

@@ -214,14 +214,16 @@ local gearInsightGroup = {
   -- 1.9.x: both post to visible group chat without a click after a quest-mate invite.
   { id = "groupwelcome", key = "GroupWelcome", label = "Party/raid welcome for quest-mate invitees and the \"time saved\" post",
     reason = "YUI owns chat; GearInsight must not post to party or raid chat on its own." },
-  -- 1.13.x: shown whenever a trinket is worn once the Group module has loaded; nil reads as on.
-  { id = "trinketwin", key = "TrinketWin", label = "Trinket window with use buttons and trinket swap menu",
-    reason = "YUI's HUD already shows both equipped trinkets with their cooldowns; GearInsight must not add a second trinket window." },
+  -- 1.13.x: shown whenever a trinket is worn; nil reads as on. 1.15.0 loads it at every login and adds a
+  -- Hyjal bar with a chat line that offers its best trinket for the zone.
+  { id = "trinketwin", key = "TrinketWin", label = "Trinket window with use buttons and swap menu, and the Hyjal trinket bar",
+    reason = "YUI's HUD already shows both equipped trinkets with their cooldowns; GearInsight must not add a second trinket window or a trinket bar of its own." },
   -- 1.14.13: raid marks without a click while leader or assistant; the raid notice is off by default.
   { id = "fungalmark", key = "FungalMark", label = "Automatic Fungal Infection raid marks and raid notice",
     reason = "YUI owns group tools and the raid-marker bar; GearInsight must not set raid marks on its own." },
   -- 1.14.13: off by default; a backstop because each invites, whispers or moves players without a click.
-  { id = "raidautoinv", key = "RaidAutoInv", label = "Raid auto-invite by keyword, auto-reply whispers and auto-arranged groups",
+  -- 1.15.0 adds roster detection, off by default, which invites roster members and converts to a raid.
+  { id = "raidautoinv", key = "RaidAutoInv", label = "Raid auto-invite by keyword or roster, auto-reply whispers and auto-arranged groups",
     reason = "YUI owns chat and group tools; invites, replies and group moves stay manual." },
   -- 1.14.13: loads with the Group module and opens its panel at every instance entry.
   { id = "lockout", key = "Lockout", label = "Instance cap tracker and its panel at every instance entry",
@@ -238,6 +240,9 @@ local gearInsightGroup = {
   -- 1.14.20: hands in Alterac Valley quests and takes the reward at every gossip and quest page.
   { id = "avturnin", key = "AVTurnIn", label = "Automatic Alterac Valley quest turn-ins",
     reason = "YUI's AutoGossip owns quest turn-ins; GearInsight must not hand in quests or take rewards on its own. Its AV map and other AV alerts stay available; summon progress, read from the turn-in pages, is lost with it." },
+  -- 1.15.0: the strip loads the Raid module at every bank visit unless bankAlert is false.
+  { id = "raidprep", key = "RaidPrep", label = "Raid prep consumables strip at the bank and login reminder banner",
+    reason = "YUI Bags owns the bank window; GearInsight must not open a strip beside it or a banner at login on its own. /gi prep still opens the raid prep page." },
 }
 
 -- Early, because each is read when its window, tooltip or button first appears after login.
@@ -296,7 +301,9 @@ local foreverEssentials = {
   { id = "skinningskill", key = "GatherSkinning", owner = "GearInsight_Forever", label = "Skinning skill on corpse tooltips", reason = "GearInsight adds the skill a skinnable creature needs to its tooltip by default." },
   { id = "ingamenav", key = "InGameNavigation", owner = "WaypointUI", label = "Show Waypoints in the World", reason = "Waypoint UI owns the in-world waypoint, distance and edge arrow on the game's navigation frame." },
   -- 10.0.9: switching it off puts back the value it found, which can undo YUI's hold.
-  { id = "lootsparkles", key = "LootSparkles", owner = "YUI", label = "Quest Item Sparkles", reason = "YUI's Quest Loot Sparkles already keeps the loot-effect setting on." },
+  -- 10.2.3: the same switch also sparkles herbs, ore and corpses and holds soft-interact CVars that YUI's
+  -- Interaction Glow holds the other way.
+  { id = "lootsparkles", key = "LootSparkles", owner = "YUI", label = "Sparkles (quest items, herbs, ore and corpses)", reason = "YUI's Quest Loot Sparkles already keeps the loot-effect setting on, and YUI's Interaction Glow owns the soft-interact settings." },
   -- 10.1.4: both off by default; switched on, they buy or place actions without a click.
   { id = "restock", key = "Restock", owner = "YUI", label = "Restock at Vendors", reason = "YUI's merchant auto-restock owns buying at merchants; both on could buy the same item twice." },
   { id = "syncactionbars", key = "SyncActionBars", owner = "YUI", label = "Sync Action Bars", reason = "YUI owns action bars; Sync Action Bars rewrites and empties slots on every talent switch." },

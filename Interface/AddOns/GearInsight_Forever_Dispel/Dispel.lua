@@ -24,10 +24,11 @@ if ns.Dispel then return end
 local D = {}
 ns.Dispel = D
 local L = function(cn, en) return ns.L and ns.L(cn, en) or cn end
--- 每个格子的状态放在表里（不往框体上挂字段）：U = 单位、S = 我能驱的类型、O = 驱不了的类型、
---   I / C / X = 显示的那个减益的图标 / 层数 / 到期时间、F = 超出距离、N = 当前名字（缩字号用）
+-- 每个格子的状态放在表里（不往框体上挂字段）：U = 单位、S = 我能驱的类型（12.0 战斗中保密光环为 "Secret"）、O = 驱不了的类型、
+--   I / C / X / AID = 显示的那个减益的图标 / 层数 / 到期时间 / auraInstanceID、F / R = 超出距离 / 保密距离布尔、N = 当前名字（缩字号用）
 D.U, D.S, D.O = {}, {}, {}
 D.I, D.C, D.X, D.F, D.N = {}, {}, {}, {}, {}
+D.AID, D.R, D.KR, D.CD = {}, {}, {}, {}
 
 local WHITE = "Interface\\Buttons\\WHITE8X8"
 local GLOW = "Interface\\Buttons\\UI-ActionButton-Border"
@@ -69,6 +70,7 @@ local CLASS_RGB = { WARRIOR = { 0.78, 0.61, 0.43 }, PALADIN = { 0.96, 0.55, 0.73
 
 local function combat() return InCombatLockdown and InCombatLockdown() and true or false end
 local function G(name) return rawget(_G, name) end
+local function secret(v) local f = G("issecretvalue"); return f ~= nil and f(v) and true or false end
 function D.Class() local f = G("UnitClass"); if not f then return nil end; local _, c = f("player"); return c end
 function D.Opt() ns.db.dispel = ns.db.dispel or {}; return ns.db.dispel end
 function D.On() return ns.db ~= nil and ns.db.dispel ~= nil and ns.db.dispel.on == true end
@@ -127,8 +129,8 @@ function D.KeyFor(t)
     if D.right and D.SPELLS[D.right].t[t] then return "R" end
 end
 
--- ---------- 读减益 ----------
--- 返回 名字、图标、层数、类型、时长、到期时间
+-- ---------- 读减益（兼容 12.0 战斗中保密光环）----------
+-- 返回 名字、图标、层数、类型、时长、到期时间、auraInstanceID
 local function debuff(u, i)
     local f = G("UnitDebuff")
     if f then local n, ic, ct, dt, du, ex = f(u, i); return n, ic, ct, dt, du, ex end
@@ -136,29 +138,85 @@ local function debuff(u, i)
     if f then local n, ic, ct, dt, du, ex = f(u, i, "HARMFUL"); return n, ic, ct, dt, du, ex end
     local ca = G("C_UnitAuras")
     local a = type(ca) == "table" and ca.GetAuraDataByIndex and ca.GetAuraDataByIndex(u, i, "HARMFUL")
-    if type(a) == "table" then return a.name, a.icon, a.applications, a.dispelName, a.duration, a.expirationTime end
+    if type(a) == "table" then return a.name, a.icon, a.applications, a.dispelName, a.duration, a.expirationTime, a.auraInstanceID end
 end
 local function gone(u)
     local ue, ud, uc = G("UnitExists"), G("UnitIsDeadOrGhost"), G("UnitIsConnected")
-    if not u or (ue and not ue(u)) then return "none" end
-    if uc and not uc(u) then return "off" end
-    if ud and ud(u) then return "dead" end
+    if not u then return "none" end
+    if ue then local v = ue(u); if not secret(v) and not v then return "none" end end
+    if uc then local v = uc(u); if not secret(v) and not v then return "off" end end
+    if ud then local v = ud(u); if not secret(v) and v then return "dead" end end
 end
--- 返回：我能驱的类型（第一个）、我驱不了的类型（第一个）、显示的那个减益的 图标 / 层数 / 到期时间
---   （有能驱的就是它；没有就是第一个驱不了的）
+-- 返回：我能驱的类型（或 "Secret"）、我驱不了的类型、图标 / 层数 / 到期时间 / auraInstanceID
+--   12.0 战斗中光环字段是保密值：改用暴雪原生 HARMFUL|RAID_PLAYER_DISPELLABLE 过滤，颜色/层数/倒计时走 C 侧保密安全接口
 function D.Scan(u)
     if gone(u) then return nil, nil end
     local can, mine, other = D.can or {}, nil, nil
-    local oi, oc, ox
+    local oi, oc, ox, oaid
+    local hitSecret
     for i = 1, 40 do
-        local n, ic, ct, dt, _, ex = debuff(u, i)
-        if not n then break end
+        local n, ic, ct, dt, _, ex, aid = debuff(u, i)
+        if not secret(n) and not n then break end
+        if secret(n) or secret(dt) then
+            hitSecret = true
+            break
+        end
         if dt and D.COLOR[dt] then
-            if can[dt] then return dt, other, ic, ct, ex end
-            if not other then other, oi, oc, ox = dt, ic, ct, ex end
+            if can[dt] then return dt, other, ic, ct, ex, aid end
+            if not other then other, oi, oc, ox, oaid = dt, ic, ct, ex, aid end
         end
     end
-    return mine, other, oi, oc, ox
+    if hitSecret then
+        local ca = G("C_UnitAuras")
+        local get = type(ca) == "table" and ca.GetAuraDataByIndex
+        if get then
+            local a = get(u, 1, "HARMFUL|RAID_PLAYER_DISPELLABLE")
+            if type(a) == "table" then
+                local dt = a.dispelName
+                if not secret(dt) and dt and D.COLOR[dt] and can[dt] then
+                    return dt, other, a.icon, a.applications, a.expirationTime, a.auraInstanceID
+                end
+                return "Secret", nil, a.icon, a.applications, a.expirationTime, a.auraInstanceID
+            end
+        end
+    end
+    return mine, other, oi, oc, ox, oaid
+end
+
+-- 12.0 驱散类型色曲线（C 侧按保密 dispelType 映射颜色：1=魔法 2=诅咒 3=疾病 4=毒）
+local DISPEL_IDX = { { 1, "Magic" }, { 2, "Curse" }, { 3, "Disease" }, { 4, "Poison" } }
+local function buildCurves()
+    local cu, cc, en = G("C_CurveUtil"), G("CreateColor"), G("Enum")
+    if type(cu) ~= "table" or not cu.CreateColorCurve or not cc then D.curves = nil; return end
+    local step = type(en) == "table" and type(en.LuaCurveType) == "table" and en.LuaCurveType.Step
+    local function mk(fn)
+        local c = cu.CreateColorCurve()
+        if step ~= nil and c.SetType then c:SetType(step) end
+        fn(c)
+        return c
+    end
+    D.curves = {
+        edge = mk(function(c)
+            c:AddPoint(0, cc(1, 0.82, 0.2, 1))
+            for _, p in ipairs(DISPEL_IDX) do local rgb = D.COLOR[p[2]]; c:AddPoint(p[1], cc(rgb[1], rgb[2], rgb[3], 1)) end
+        end),
+        tint = mk(function(c)
+            c:AddPoint(0, cc(1, 0.82, 0.2, 0.3))
+            for _, p in ipairs(DISPEL_IDX) do local rgb = D.COLOR[p[2]]; c:AddPoint(p[1], cc(rgb[1], rgb[2], rgb[3], 0.3)) end
+        end),
+        info = mk(function(c)
+            c:AddPoint(0, cc(1, 0.91, 0.6, 1))
+            for _, p in ipairs(DISPEL_IDX) do local rgb = D.COLOR[p[2]]; c:AddPoint(p[1], cc(rgb[1] * 0.5 + 0.5, rgb[2] * 0.5 + 0.5, rgb[3] * 0.5 + 0.5, 1)) end
+        end),
+        keyL = mk(function(c)
+            c:AddPoint(0, cc(1, 1, 1, 1))
+            for _, p in ipairs(DISPEL_IDX) do c:AddPoint(p[1], cc(1, 1, 1, D.KeyFor(p[2]) == "L" and 1 or 0)) end
+        end),
+        keyR = mk(function(c)
+            c:AddPoint(0, cc(1, 1, 1, 0))
+            for _, p in ipairs(DISPEL_IDX) do c:AddPoint(p[1], cc(1, 1, 1, D.KeyFor(p[2]) == "R" and 1 or 0)) end
+        end),
+    }
 end
 
 -- ---------- 显示条件 ----------
@@ -206,18 +264,21 @@ end
 local function shortName(u)
     local f = G("UnitName")
     local n = f and f(u)
+    if secret(n) then return n end
     return type(n) == "string" and n or "?"
 end
 -- 全名（无限角色名是「名 姓」，UnitName 只回名）
 local function fullName(u)
     local f = G("GetUnitName")
     local n = f and f(u, true)
+    if secret(n) then return n end
     if type(n) == "string" and n ~= "" then return n end
     return shortName(u)
 end
 local function classRGB(u)
     local f = G("UnitClass")
     local c = f and select(2, f(u))
+    if secret(c) then return 0.85, 0.85, 0.85 end
     local rc = G("RAID_CLASS_COLORS")
     local cc = c and type(rc) == "table" and rc[c]
     if type(cc) == "table" and cc.r then return cc.r, cc.g, cc.b end
@@ -229,12 +290,13 @@ local function hpFrac(u)
     local h, m = G("UnitHealth"), G("UnitHealthMax")
     if not h or not m then return 1 end
     local a, b = h(u), m(u)
+    if secret(a) or secret(b) then return nil end
     if type(a) ~= "number" or type(b) ~= "number" or b <= 0 then return 1 end
     return a / b
 end
 local function now() local f = G("GetTime"); return f and f() or 0 end
 local function left(ex)
-    if type(ex) ~= "number" or ex <= 0 then return nil end
+    if type(ex) ~= "number" or secret(ex) or ex <= 0 then return nil end
     local s = ex - now()
     if s <= 0 then return nil end
     if s >= 60 then return string.format("%dm", math.floor(s / 60 + 0.5)) end
@@ -297,15 +359,22 @@ local function tip(self)
     local st = gone(u)
     if st == "dead" then GameTooltip:AddLine(L("死亡", "Dead"), 0.6, 0.6, 0.6)
     elseif st == "off" then GameTooltip:AddLine(L("离线", "Offline"), 0.6, 0.6, 0.6)
-    else GameTooltip:AddLine(string.format(L("生命 %d%%", "Health %d%%"), math.floor(hpFrac(u) * 100 + 0.5)), 0.8, 0.8, 0.8) end
+    else
+        local hf = hpFrac(u)
+        if hf then GameTooltip:AddLine(string.format(L("生命 %d%%", "Health %d%%"), math.floor(hf * 100 + 0.5)), 0.8, 0.8, 0.8) end
+    end
     local can = D.can or {}
     for i = 1, 40 do
         local n, _, ct, dt, _, ex = debuff(u, i)
-        if not n then break end
+        if not secret(n) and not n then break end
+        if secret(n) or secret(dt) then
+            if D.S[self] == "Secret" then GameTooltip:AddLine(L("有可驱散减益（战斗中受暴雪保密限制）", "Dispellable debuff (details restricted in combat)"), 1, 0.82, 0.2) end
+            break
+        end
         if dt and D.COLOR[dt] then
             local c = D.COLOR[dt]
             local s = n .. "  " .. D.TypeName(dt)
-            if type(ct) == "number" and ct > 1 then s = s .. "  x" .. ct end
+            if type(ct) == "number" and not secret(ct) and ct > 1 then s = s .. "  x" .. ct end
             local t = left(ex)
             if t then s = s .. "  " .. t end
             if can[dt] then GameTooltip:AddLine(s, c[1], c[2], c[3])
@@ -369,7 +438,9 @@ local function fs(parent, tmpl, layer)
 end
 local function newButton(i)
     local b = CreateFrame("Button", "GIFvDispelBtn" .. i, D.box, "SecureActionButtonTemplate")
-    b:RegisterForClicks("AnyUp")
+    -- 12-18 修复「点击无效」：12.0 默认 ActionButtonUseKeyDown=1，仅注册 AnyUp 时 SecureActionButton_OnClick 因 down~=useOnKeyDown 直接忽略点击；同时注册 AnyUp/AnyDown 兼容开关两种设置，Shift+左键留给拖动不施法
+    b:RegisterForClicks("AnyUp", "AnyDown")
+    b:SetAttribute("shift-type1", "gimove")
     b:RegisterForDrag("LeftButton")
     b:SetScript("OnDragStart", function() if IsShiftKeyDown and IsShiftKeyDown() then D.StartMove() end end)
     b:SetScript("OnDragStop", function() D.StopMove() end)
@@ -410,10 +481,27 @@ local function newButton(i)
     local key = fs(hp, "GameFontNormalSmall")
     key:SetPoint("TOPRIGHT", hp, "TOPRIGHT", -2, -2)
     key:SetJustifyH("RIGHT")
+    local keyR
+    if G("C_CurveUtil") then
+        keyR = fs(hp, "GameFontNormalSmall")
+        keyR:SetPoint("TOPRIGHT", hp, "TOPRIGHT", -2, -2)
+        keyR:SetJustifyH("RIGHT")
+    end
     local icon = hp:CreateTexture(nil, "OVERLAY", nil, -1)   -- 层数字（OVERLAY 0）压在图标上
     icon:SetPoint("BOTTOMLEFT", hp, "BOTTOMLEFT", 2, 2)
     icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     icon:SetAlpha(0)
+    local cd
+    local ca = G("C_UnitAuras")
+    if type(ca) == "table" and ca.GetAuraDuration then
+        local okCd, c = pcall(CreateFrame, "Cooldown", nil, hp, "CooldownFrameTemplate")
+        if okCd and c then
+            c:SetAllPoints(icon)
+            if c.SetDrawEdge then c:SetDrawEdge(false) end
+            if c.EnableMouse then c:EnableMouse(false) end
+            cd = c
+        end
+    end
     local cnt = fs(hp, "NumberFontNormalSmall")
     cnt:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 2, -1)
     cnt:SetJustifyH("RIGHT")
@@ -422,6 +510,7 @@ local function newButton(i)
     info:SetPoint("RIGHT", hp, "RIGHT", -2, 0)
     b.edge, b.bg, b.glow, b.name, b.key = edge, bg, glow, name, key
     b.hp, b.tint, b.icon, b.cnt, b.info = hp, tint, icon, cnt, info
+    D.KR[b], D.CD[b] = keyR, cd
     return b
 end
 
@@ -429,6 +518,7 @@ end
 function D.ApplySpells()
     if combat() then D.pending = true; return false end
     D.Resolve()
+    buildCurves()
     local l = D.left and D.SpellName(D.left)
     local r = D.right and D.SpellName(D.right)
     for _, b in ipairs(D.btns or {}) do
@@ -464,6 +554,10 @@ end
 
 -- 名字放不下就缩字号（最小 8），还放不下由 FontString 自己截断（悬停看全名）
 local function fitName(b, n)
+    if secret(n) then
+        b.name:SetText(n)
+        return
+    end
     if D.N[b] == n then return end
     D.N[b] = n
     b.name:SetText(n)
@@ -474,7 +568,7 @@ local function fitName(b, n)
     local size = sz[3]
     b.name:SetFont(font, size, flags)
     local w = b.name:GetStringWidth()
-    while type(w) == "number" and w > avail and size > 8 do
+    while type(w) == "number" and not secret(w) and w > avail and size > 8 do
         size = size - 1
         b.name:SetFont(font, size, flags)
         w = b.name:GetStringWidth()
@@ -514,9 +608,11 @@ function D.Rebuild()
         b:ClearAllPoints()
         b:SetPoint("TOPLEFT", f, "TOPLEFT", (col - 1) * (w + gap), -(rows[col] - 1) * (hgt + gap))
         b.icon:SetSize(isz, isz)
-        for _, s in ipairs({ { b.key, sz[4] }, { b.info, sz[4] }, { b.cnt, sz[4] } }) do
-            local font, _, flags = s[1]:GetFont()
-            if font then s[1]:SetFont(font, s[2], flags) end
+        for _, s in ipairs({ { b.key, sz[4] }, { D.KR[b], sz[4] }, { b.info, sz[4] }, { b.cnt, sz[4] } }) do
+            if s[1] then
+                local font, _, flags = s[1]:GetFont()
+                if font then s[1]:SetFont(font, s[2], flags) end
+            end
         end
         D.N[b] = nil
         b:Show()
@@ -551,13 +647,47 @@ local function hpUpdate(b)
     local st = gone(u)
     local r, g, bl = classRGB(u)
     b.hp:SetStatusBarColor(r * 0.32, g * 0.32, bl * 0.32, 0.95)
-    b.hp:SetValue(st and 0 or hpFrac(u))
+    if st then
+        b.hp:SetMinMaxValues(0, 1)
+        b.hp:SetValue(0)
+        return
+    end
+    local h, m = G("UnitHealth"), G("UnitHealthMax")
+    if not h or not m then
+        b.hp:SetMinMaxValues(0, 1)
+        b.hp:SetValue(1)
+        return
+    end
+    local a, mx = h(u), m(u)
+    if secret(a) or secret(mx) then
+        b.hp:SetMinMaxValues(0, mx)
+        b.hp:SetValue(a)
+    elseif type(a) == "number" and type(mx) == "number" and mx > 0 then
+        b.hp:SetMinMaxValues(0, 1)
+        b.hp:SetValue(a / mx)
+    else
+        b.hp:SetMinMaxValues(0, 1)
+        b.hp:SetValue(1)
+    end
 end
 -- 整格透明度：超出距离变暗；「只显示有可驱散减益的人」时没有的格子隐身（位置不动）
 local function fade(b)
-    local a = (D.F[b] and want("noRange")) and 0.4 or 1
-    if D.Opt().onlyDebuffed and not D.S[b] and not D.O[b] then a = 0 end
-    b:SetAlpha(a)
+    if D.Opt().onlyDebuffed and not D.S[b] and not D.O[b] then
+        b:SetAlpha(0)
+        return
+    end
+    if want("noRange") then
+        local sr = D.R[b]
+        if sr ~= nil and b.SetAlphaFromBoolean then
+            b:SetAlphaFromBoolean(sr, 1, 0.4)
+            return
+        end
+        if D.F[b] then
+            b:SetAlpha(0.4)
+            return
+        end
+    end
+    b:SetAlpha(1)
 end
 local function paint(b, mine, other, solo)
     local u = D.U[b]
@@ -571,15 +701,68 @@ local function paint(b, mine, other, solo)
     else
         b.name:SetTextColor(1, 1, 1, 1)
     end
+    local showIcon = want("noIcon")
+    if mine == "Secret" then
+        local ca = G("C_UnitAuras")
+        local aid = D.AID[b]
+        local cv = D.curves
+        local gc = type(ca) == "table" and ca.GetAuraDispelTypeColor
+        local ic = D.I[b]
+        local cd, keyR = D.CD[b], D.KR[b]
+        b.info:SetText(L("可驱散", "Dispel"))
+        if showIcon and ic ~= nil then
+            b.icon:SetTexture(ic)
+            b.icon:SetAlpha(1)
+            if b.icon.SetDesaturated then b.icon:SetDesaturated(false) end
+            if type(ca) == "table" and ca.GetAuraApplicationDisplayCount and aid ~= nil then
+                local okCnt, sCnt = pcall(ca.GetAuraApplicationDisplayCount, u, aid, 2, 99)
+                b.cnt:SetText(okCnt and sCnt or "")
+            else
+                b.cnt:SetText("")
+            end
+            if cd and type(ca) == "table" and ca.GetAuraDuration and aid ~= nil then
+                local okDur, dur = pcall(ca.GetAuraDuration, u, aid)
+                if okDur and dur and cd.SetCooldownFromDurationObject then cd:SetCooldownFromDurationObject(dur)
+                elseif cd.Clear then cd:Clear() end
+            end
+        else
+            b.icon:SetAlpha(0)
+            b.cnt:SetText("")
+            if cd and cd.Clear then cd:Clear() end
+        end
+        local ec = gc and cv and aid ~= nil and gc(u, aid, cv.edge)
+        local tc = gc and cv and aid ~= nil and gc(u, aid, cv.tint)
+        local fc = gc and cv and aid ~= nil and gc(u, aid, cv.info)
+        if ec and ec.GetRGBA then b.edge:SetVertexColor(ec:GetRGBA()); b.glow:SetVertexColor(ec:GetRGBA())
+        else b.edge:SetVertexColor(1, 0.82, 0.2, 1); b.glow:SetVertexColor(1, 0.82, 0.2) end
+        if tc and tc.GetRGBA then b.tint:SetVertexColor(tc:GetRGBA())
+        else b.tint:SetVertexColor(1, 0.82, 0.2, 0.3) end
+        if fc and fc.GetRGBA then b.info:SetTextColor(fc:GetRGBA())
+        else b.info:SetTextColor(1, 0.91, 0.6, 1) end
+        if gc and cv and aid ~= nil and keyR then
+            local cL, cR = gc(u, aid, cv.keyL), gc(u, aid, cv.keyR)
+            b.key:SetText(L("左", "L"))
+            keyR:SetText(L("右", "R"))
+            if cL and cL.GetRGBA then b.key:SetTextColor(cL:GetRGBA()) else b.key:SetTextColor(1, 1, 1, 1) end
+            if cR and cR.GetRGBA then keyR:SetTextColor(cR:GetRGBA()) else keyR:SetTextColor(1, 1, 1, 0) end
+        else
+            b.key:SetText(L("左", "L"))
+            b.key:SetTextColor(1, 1, 1, 1)
+            if keyR then keyR:SetText("") end
+        end
+        b.glow:SetAlpha((solo and want("noPulse")) and 0.8 or 0)
+        return
+    end
+    if D.KR[b] then D.KR[b]:SetText("") end
+    if D.CD[b] and D.CD[b].Clear then D.CD[b]:Clear() end
     local t = mine or other
     local c = D.COLOR[t or ""]
-    local showIcon = want("noIcon")
     if t then
         local ic = D.I[b] or PICON[t]
         local ct = D.C[b]
         local tl = left(D.X[b])
         local s = D.TypeName(t)
-        if not showIcon and type(ct) == "number" and ct > 1 then s = s .. " x" .. ct end
+        if not showIcon and type(ct) == "number" and not secret(ct) and ct > 1 then s = s .. " x" .. ct end
         if tl then s = s .. " " .. tl end
         if not mine then s = s .. L("·驱不了", " · can't") end
         b.info:SetText(s)
@@ -587,7 +770,7 @@ local function paint(b, mine, other, solo)
             b.icon:SetTexture(ic)
             b.icon:SetAlpha(1)
             if b.icon.SetDesaturated then b.icon:SetDesaturated(not mine) end
-            b.cnt:SetText((type(ct) == "number" and ct > 1) and tostring(ct) or "")
+            b.cnt:SetText((type(ct) == "number" and not secret(ct) and ct > 1) and tostring(ct) or "")
         else
             b.icon:SetAlpha(0)
             b.cnt:SetText("")
@@ -621,21 +804,38 @@ local function paint(b, mine, other, solo)
         b.glow:SetAlpha(0)
     end
 end
--- 在不在驱散距离：先问技能（IsSpellInRange 0 = 太远 / 看不见），对不上再问 UnitInRange（约 40 码）/ UnitIsVisible
+-- 在不在驱散距离：先问技能（IsSpellInRange 0 = 太远 / 看不见），对不上再问 UnitInRange（约 40 码）/ UnitIsVisible；12.0 战斗中可返回保密布尔
 local function inRange(u)
+    if u == "player" then return true end
     local f, sp = G("IsSpellInRange"), D.left and D.SpellName(D.left)
     if f and sp then
         local r = f(sp, u)
-        if r == 0 then return false end
-        if r == 1 then return true end
+        if not secret(r) then
+            if r == 0 then return false end
+            if r == 1 then return true end
+        end
+    else
+        local cs = G("C_Spell")
+        if type(cs) == "table" and cs.IsSpellInRange and sp then
+            local ok, r = pcall(cs.IsSpellInRange, sp, u)
+            if ok then
+                if secret(r) then return r end
+                if r == false then return false end
+                if r == true then return true end
+            end
+        end
     end
     local ir = G("UnitInRange")
-    if ir and u ~= "player" then
+    if ir then
         local r, checked = ir(u)
-        if checked and not r then return false end
+        if secret(r) then return r end
+        if not secret(checked) and checked and not r then return false end
     end
     local vis = G("UnitIsVisible")
-    if vis and vis(u) == false then return false end
+    if vis then
+        local v = vis(u)
+        if not secret(v) and v == false then return false end
+    end
     return true
 end
 local function ding()
@@ -653,16 +853,16 @@ function D.Refresh()
     for _, b in ipairs(D.btns) do
         local u = D.U[b]
         if u then
-            local mine, other, ic, ct, ex = D.Scan(u)
-            if D.preview and D.preview[u] then mine, other, ic, ct, ex = D.preview[u], nil, PICON[D.preview[u]], 1, now() + 12 end
+            local mine, other, ic, ct, ex, aid = D.Scan(u)
+            if D.preview and D.preview[u] then mine, other, ic, ct, ex, aid = D.preview[u], nil, PICON[D.preview[u]], 1, now() + 12, nil end
             if not showOther then other = nil end
-            if not mine and not other then ic, ct, ex = nil, nil, nil end
+            if not mine and not other then ic, ct, ex, aid = nil, nil, nil, nil end
             if mine then
                 lit = lit + 1
                 if D.S[b] ~= mine then newly = true end
             end
             D.S[b], D.O[b] = mine, other
-            D.I[b], D.C[b], D.X[b] = ic, ct, ex
+            D.I[b], D.C[b], D.X[b], D.AID[b] = ic, ct, ex, aid
         end
     end
     D.lit = lit
@@ -679,7 +879,14 @@ function D.Slow()
         local u = D.U[b]
         if u then
             hpUpdate(b)
-            D.F[b] = not inRange(u)
+            local r = inRange(u)
+            if secret(r) then
+                D.R[b] = r
+                D.F[b] = nil
+            else
+                D.R[b] = nil
+                D.F[b] = not r
+            end
             fade(b)
         end
     end
@@ -692,11 +899,13 @@ function D.Tick(el)
     if D.dirtyAll or (D.lit and D.lit > 0 and D.acc >= 0.25) then
         D.dirtyAll = nil
         D.acc = 0
-        D.Refresh()
+        local ok, err = pcall(D.Refresh)
+        if not ok then D.lastErr = err end
     end
     if D.slowAcc >= 0.5 then
         D.slowAcc = 0
-        D.Slow()
+        local ok, err = pcall(D.Slow)
+        if not ok then D.lastErr = err end
     end
     if D.lit == 1 and want("noPulse") then
         D.phase = ((D.phase or 0) + (el or 0) * 2.5) % (math.pi * 2)
@@ -745,12 +954,12 @@ end
 ev:SetScript("OnEvent", function(_, e, u)
     local ok, err = pcall(function()
         if e == "UNIT_HEALTH" or e == "UNIT_MAXHEALTH" then
-            local b = D.byUnit and D.byUnit[u]
+            local b = not secret(u) and D.byUnit and D.byUnit[u]
             if b then hpUpdate(b) end
         elseif e == "UNIT_AURA" or e == "UNIT_CONNECTION" then
-            if D.byUnit and (D.byUnit[u] or u == "player") then D.dirtyAll = true end
+            if secret(u) or (D.byUnit and (D.byUnit[u] or u == "player")) then D.dirtyAll = true end
         elseif e == "PLAYER_REGEN_ENABLED" then
-            if D.pending then D.Rebuild() end
+            if D.pending then D.Rebuild() else D.dirtyAll = true end
         elseif e == "SPELLS_CHANGED" then
             if combat() then D.pending = true else D.ApplySpells(); D.dirtyAll = true end
         else

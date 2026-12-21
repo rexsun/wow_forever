@@ -37,6 +37,7 @@ CP.SOON = 60
 
 CP.asked, CP.whispered, CP.thanked = {}, {}, {}
 CP.joined = nil        -- { who, at }
+CP.reqOut = nil        -- GI-483：{ who, at } 未回应的系统入队申请（RequestInviteFromUnit）
 CP.seenAt = 0
 
 local function now() return GetTime and GetTime() or 0 end
@@ -430,10 +431,24 @@ function CP.OnInviteConfirmation(waited)
     end
 end
 
+-- GI-483：清理客户端因前一次 RequestInviteFromUnit 未回应卡住的假组队状态（仅非真队伍时调 LeaveParty）
+CP.SYS_DONE = { "拒绝", "拒絕", "declined", "取消", "canceled", "cancelled", "已经在", "已經在", "already in", "未找到", "No player", "无法加入", "無法加入" }
+function CP.ClearReq()
+    local had = CP.reqOut ~= nil
+    CP.reqOut = nil
+    if IsInGroup and IsInGroup() then return false end
+    local leave = (C_PartyInfo and C_PartyInfo.LeaveParty) or LeaveParty
+    if leave then
+        local ok = pcall(leave)
+        return ok and had
+    end
+    return false
+end
+
 local ev = CreateFrame("Frame")
 CP._ev = ev
 if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then pcall(C_ChatInfo.RegisterAddonMessagePrefix, CP.PREFIX) end
-for _, e in ipairs({ "GROUP_ROSTER_UPDATE", "PLAYER_ENTERING_WORLD", "GROUP_INVITE_CONFIRMATION", "CHAT_MSG_WHISPER", "CHAT_MSG_ADDON", "WHO_LIST_UPDATE", "MODIFIER_STATE_CHANGED" }) do
+for _, e in ipairs({ "GROUP_ROSTER_UPDATE", "PLAYER_ENTERING_WORLD", "GROUP_INVITE_CONFIRMATION", "PARTY_INVITE_REQUEST", "CHAT_MSG_SYSTEM", "CHAT_MSG_WHISPER", "CHAT_MSG_ADDON", "WHO_LIST_UPDATE", "MODIFIER_STATE_CHANGED" }) do
     local valid = not (C_EventUtils and C_EventUtils.IsEventValid) or C_EventUtils.IsEventValid(e)
     if valid then pcall(ev.RegisterEvent, ev, e) end
 end
@@ -442,13 +457,29 @@ ev:SetScript("OnEvent", function(_, e, a1, a2, a3, a4)
     if not ns.db then return end
     if e == "UNIT_AURA" then if a1 == "player" then pcall(CP.OnAura) end
     elseif e == "GROUP_INVITE_CONFIRMATION" then pcall(CP.OnInviteConfirmation)
+    elseif e == "PARTY_INVITE_REQUEST" then
+        -- GI-483：之前发过系统入队申请且对方未回应时，收到新邀请先尝试清理残留申请状态，避免后续邀请无法进队
+        if CP.reqOut and not (IsInGroup and IsInGroup()) then
+            local cleared = CP.ClearReq()
+            if not cleared then
+                ns.Print(L("提示：之前蹭帐篷的入队申请尚未回应，若点接受无法进队，请输入 /gi camp clear 清理后再进", "Note: a prior tent join request had no reply; if accepting fails, type /gi camp clear first"))
+            end
+        end
+    elseif e == "CHAT_MSG_SYSTEM" then
+        if CP.reqOut then
+            local s = str(a1)
+            if s and anyMatch(s, CP.SYS_DONE) then CP.reqOut = nil end
+        end
     elseif e == "CHAT_MSG_WHISPER" then pcall(CP.OnWhisper, a1, a2)
     elseif e == "CHAT_MSG_ADDON" then if a1 == CP.PREFIX and a2 == "ask" then pcall(CP.NoteCampAsk, a4) end
     elseif e == "WHO_LIST_UPDATE" then if CP.pendingWho then pcall(CP.OnWho) end
     elseif e == "MODIFIER_STATE_CHANGED" then
         -- GI-444：已经指着帐篷再按下 Ctrl → 世界物体的提示框不会重画，这里重读一次（ReadTooltip 只认帐篷）
         if a2 == 1 and (a1 == "LCTRL" or a1 == "RCTRL") and CP.DB().ctrlOnly and GameTooltip and GameTooltip:IsShown() then CP.ctrlHeld = true; pcall(CP.ReadTooltip, GameTooltip); CP.ctrlHeld = nil end
-    elseif CP.OnRoster then pcall(CP.OnRoster) end
+    else
+        if IsInGroup and IsInGroup() then CP.reqOut = nil end
+        if CP.OnRoster then pcall(CP.OnRoster) end
+    end
 end)
 
 -- ---------- /gi camp：真处理函数在 _Gate 的 CampAsk.lua，第一次敲时加载 ----------

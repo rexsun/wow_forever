@@ -267,6 +267,11 @@ function U.TickRes()
 end
 
 -- ---------- 3. 纯手动一键战术报点微条（绝不自动发言，绝不带插件名）----------
+local BG_WHOLE = { ["奥特兰克山谷"] = true, ["奧特蘭克山谷"] = true, ["Alterac Valley"] = true, ["阿拉希盆地"] = true, ["Arathi Basin"] = true, ["战歌峡谷"] = true, ["戰歌峽谷"] = true, ["Warsong Gulch"] = true }
+local CLASS_CN = {
+    WARRIOR = "战士", PALADIN = "圣骑士", HUNTER = "猎人", ROGUE = "盗贼",
+    PRIEST = "牧师", SHAMAN = "萨满", MAGE = "法师", WARLOCK = "术士", DRUID = "德鲁伊",
+}
 function U.SubZone()
     local g = G("GetSubZoneText")
     if g then
@@ -289,21 +294,62 @@ function U.ManualSend(text)
 end
 
 function U.CurrentPlace()
-    local sz = U.SubZone()
-    if sz ~= "" then return sz end
+    local g = G("GetSubZoneText")
+    if g then
+        local ok, s = pcall(g)
+        if ok and type(s) == "string" and not secret(s) and s ~= "" and not BG_WHOLE[s] then return s end
+    end
     if M.AV and M.AV.NearestBase then
         local nb = M.AV.NearestBase()
-        if nb then return nb.name end
+        if nb and nb.name then return nb.name end
     end
+    local sz = U.SubZone()
+    if sz ~= "" then return sz end
     return L("我当前位置", "my position")
+end
+
+-- 敌方阵营名（我方联盟 → 部落，我方部落 → 联盟；未知 → 敌方）
+local function enemyFactionName()
+    local mine = M.MyFaction and M.MyFaction()
+    local ef = mine and T and T.Other and T.Other(mine)
+    if ef and M.FName then return M.FName(ef) end
+    return L("敌方", "enemy")
+end
+-- 当前选中 / 鼠标指向的敌方玩家职业（12.0 保密值安全；无敌方玩家目标返回 nil）
+local function enemyTargetClass()
+    local up, ue, uc = G("UnitIsPlayer"), G("UnitIsEnemy"), G("UnitClass")
+    if not (up and ue and uc) then return nil end
+    for _, u in ipairs({ "target", "mouseover" }) do
+        local okP, isP = pcall(up, u)
+        local okE, isE = pcall(ue, "player", u)
+        if okP and not secret(isP) and isP and okE and not secret(isE) and isE then
+            local okC, loc, tok = pcall(uc, u)
+            if okC then
+                if not secret(tok) and type(tok) == "string" and CLASS_CN[tok] then
+                    return L(CLASS_CN[tok], (not secret(loc) and type(loc) == "string" and loc ~= "") and loc or tok)
+                elseif not secret(loc) and type(loc) == "string" and loc ~= "" then
+                    return loc
+                end
+            end
+        end
+    end
+    return nil
 end
 
 function U.CalloutText(kind, place)
     local p = (type(place) == "string" and place ~= "") and place or U.CurrentPlace()
-    if kind == "inc1" then return string.format(L("%s 来 1 人", "%s inc 1"), p)
-    elseif kind == "inc2" then return string.format(L("%s 来 2 人，需支援", "%s inc 2, need help"), p)
-    elseif kind == "inc3" then return string.format(L("%s 来 3+ 人，急需支援！", "%s inc 3+, need help!"), p)
-    elseif kind == "zerg" then return string.format(L("%s 敌方大团来袭！快支援！", "%s enemy zerg incoming!"), p)
+    local ef = enemyFactionName()
+    local cls = (kind == "inc1" or kind == "inc2" or kind == "inc3") and enemyTargetClass() or nil
+    if kind == "inc1" then
+        if cls then return string.format(L("%s 来了 1 个%s%s", "%s: 1 %s %s inc"), p, ef, cls) end
+        return string.format(L("%s 来了 1 个%s", "%s: 1 %s inc"), p, ef)
+    elseif kind == "inc2" then
+        if cls then return string.format(L("%s 来了 2 个%s（含%s），需支援", "%s: 2 %s (incl. %s) inc, need help"), p, ef, cls) end
+        return string.format(L("%s 来了 2 个%s，需支援", "%s: 2 %s inc, need help"), p, ef)
+    elseif kind == "inc3" then
+        if cls then return string.format(L("%s 来了 3+ 个%s（含%s），急需支援！", "%s: 3+ %s (incl. %s) inc, need help!"), p, ef, cls) end
+        return string.format(L("%s 来了 3+ 个%s，急需支援！", "%s: 3+ %s inc, need help!"), p, ef)
+    elseif kind == "zerg" then return string.format(L("%s %s大团来袭！快支援！", "%s: %s zerg incoming!"), p, ef)
     elseif kind == "safe" then return string.format(L("%s 安全", "%s clear / safe"), p)
     elseif kind == "save" then
         -- 找我方正在被烧且剩余时间最短的塔/据点
@@ -478,7 +524,16 @@ local function daily()
     local o = M.Opt()
     local dk = todayKey()
     if type(o.daily) ~= "table" or o.daily.day ~= dk then
-        o.daily = { day = dk, games = 0, wins = 0, honor = 0, secs = 0 }
+        o.daily = { day = dk, games = 0, wins = 0, losses = 0, honor = 0, rep = 0, secs = 0, fastestWin = nil, streak = 0 }
+    else
+        local d = o.daily
+        d.games = d.games or 0
+        d.wins = d.wins or 0
+        d.losses = d.losses or math.max(0, d.games - d.wins)
+        d.honor = d.honor or 0
+        d.rep = d.rep or 0
+        d.secs = d.secs or 0
+        d.streak = d.streak or 0
     end
     return o.daily
 end
@@ -528,21 +583,43 @@ function U.OnRepMsg(msg)
     local low = T.Low(s)
     if not T.Has(low, { "雷矛", "霜狼", "stormpike", "frostwolf" }) then return end
     local n = tonumber(s:match("提高了%s*(%d+)") or s:match("increased by%s*(%d+)") or s:match("(%d+)"))
-    if n and n > 0 then U.mRep = (U.mRep or 0) + n end
+    if n and n > 0 then
+        U.mRep = (U.mRep or 0) + n
+        local d = daily()
+        d.rep = (d.rep or 0) + n
+    end
+end
+
+function U.DailyRecapText()
+    local d = daily()
+    local dur = M.active and math.max(1, now() - (U.mStart or now())) or 0
+    local totalSecs = (d.secs or 0) + dur
+    local hph = totalSecs >= 60 and math.floor((d.honor or 0) * 3600 / totalSecs) or 0
+    local wr = d.games > 0 and math.floor((d.wins or 0) * 100 / d.games + 0.5) or 0
+    local parts = {
+        string.format(L("今日战场：%d胜%d负", "Today BG: %dW-%dL"), d.wins or 0, d.losses or 0)
+            .. (d.games > 0 and string.format("(%d%%)", wr) or ""),
+        string.format(L("荣誉 %d", "Honor %d"), d.honor or 0)
+            .. (hph > 0 and string.format("(%d/h)", hph) or ""),
+    }
+    if (d.rep or 0) > 0 then parts[#parts + 1] = string.format(L("奥山声望 +%d", "AV Rep +%d"), d.rep) end
+    if d.fastestWin then parts[#parts + 1] = string.format(L("最快胜场 %s", "Fastest %s"), mmss(d.fastestWin)) end
+    if (d.streak or 0) >= 2 then parts[#parts + 1] = string.format(L("%d连胜", "%d streak"), d.streak) end
+    return table.concat(parts, " · ")
 end
 
 local function ensureSumCard()
     if U.sumCard then return U.sumCard end
     local f = CreateFrame("Frame", "GIFvPvP_sum", UIParent)
-    f:SetSize(286, 88)
+    f:SetSize(316, 112)
     f:SetPoint("TOP", UIParent, "TOP", 0, -210)
     f:SetFrameStrata("DIALOG")
     local bdr = f:CreateTexture(nil, "BACKGROUND", nil, -1)
-    bdr:SetTexture(WHITE); bdr:SetAllPoints(f); bdr:SetVertexColor(0.45, 0.42, 0.32, 0.8)
+    bdr:SetTexture(WHITE); bdr:SetAllPoints(f); bdr:SetVertexColor(0.55, 0.48, 0.30, 0.9)
     local bg = f:CreateTexture(nil, "BACKGROUND", nil, 0)
     bg:SetTexture(WHITE); bg:SetPoint("TOPLEFT", f, "TOPLEFT", 1, -1); bg:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -1, 1)
-    bg:SetVertexColor(0.05, 0.06, 0.08, 0.94)
-    local top = tex(f, "ARTWORK", 1, 0.82, 0, 0.85)
+    bg:SetVertexColor(0.05, 0.06, 0.09, 0.95)
+    local top = tex(f, "ARTWORK", 1, 0.82, 0, 0.9)
     top:SetPoint("TOPLEFT", f, "TOPLEFT", 1, -1)
     top:SetPoint("TOPRIGHT", f, "TOPRIGHT", -1, -1)
     top:SetHeight(2)
@@ -558,16 +635,54 @@ local function ensureSumCard()
     l2:SetPoint("TOPLEFT", l1, "BOTTOMLEFT", 0, -5)
     l2:SetPoint("TOPRIGHT", l1, "BOTTOMRIGHT", 0, -5)
     l2:SetHeight(14)
-    local l3 = fs(f, "GameFontDisableSmall")
-    l3:SetPoint("TOPLEFT", l2, "BOTTOMLEFT", 0, -6)
-    l3:SetPoint("TOPRIGHT", l2, "BOTTOMRIGHT", 0, -6)
-    l3:SetHeight(13)
+    local l3 = fs(f, "GameFontHighlightSmall")
+    l3:SetPoint("TOPLEFT", l2, "BOTTOMLEFT", 0, -5)
+    l3:SetPoint("TOPRIGHT", l2, "BOTTOMRIGHT", 0, -5)
+    l3:SetHeight(14)
+    local l4 = fs(f, "GameFontDisableSmall")
+    l4:SetPoint("TOPLEFT", l3, "BOTTOMLEFT", 0, -7)
+    l4:SetPoint("TOPRIGHT", l3, "BOTTOMRIGHT", 0, -7)
+    l4:SetHeight(13)
     f:EnableMouse(true)
-    f:SetScript("OnMouseUp", function(self) self:Hide() end)
+    f:SetScript("OnMouseUp", function(self, btn)
+        if btn == "LeftButton" and M.SendBG then M.SendBG(U.DailyRecapText()) end
+        self:Hide()
+    end)
     f:Hide()
-    f.title, f.l1, f.l2, f.l3 = title, l1, l2, l3
+    f.title, f.l1, f.l2, f.l3, f.l4 = title, l1, l2, l3, l4
     U.sumCard = f
     return f
+end
+
+function U.ShowDailyCard(matchEnd)
+    local f = ensureSumCard()
+    if not matchEnd and f:IsShown() then f:Hide(); return end
+    local d = daily()
+    local dur = M.active and math.max(1, now() - (U.mStart or now())) or 0
+    local totalSecs = (d.secs or 0) + (matchEnd and 0 or dur)
+    local hph = totalSecs >= 60 and math.floor((d.honor or 0) * 3600 / totalSecs) or 0
+    local wr = d.games > 0 and math.floor((d.wins or 0) * 100 / d.games + 0.5) or 0
+    if matchEnd then
+        f.title:SetText(string.format(L("战场结束：%s（用时 %s）", "Match Over: %s (%s)"), matchEnd.won and L("|cff44ff55胜利|r", "|cff44ff55Victory|r") or L("|cffff5544失败|r", "|cffff5544Defeat|r"), mmss(matchEnd.dur or 0)))
+        local repTxt = (M.map == "AV" and (U.mRep or 0) > 0) and string.format(L(" · 声望 +%d", " · Rep +%d"), U.mRep) or ""
+        f.l1:SetText(string.format(L("本场：荣誉 +%d · 击杀 %d%s", "Match: Honor +%d · HK %d%s"), U.mHonor or 0, U.mHK or 0, repTxt))
+    else
+        f.title:SetText(string.format(L("今日战场战绩统计（%s）", "Today's BG Stats (%s)"), d.day or ""))
+        local repTxt = (M.map == "AV" and (U.mRep or 0) > 0) and string.format(L(" · 声望 +%d", " · Rep +%d"), U.mRep) or ""
+        f.l1:SetText(string.format(L("当前场：已打 %s · 荣誉 +%d · 击杀 %d%s", "Current: %s · Honor +%d · HK %d%s"), mmss(dur), U.mHonor or 0, U.mHK or 0, repTxt))
+    end
+    f.l2:SetText(string.format(L("今日战绩：%d胜 %d负（胜率 %d%%）· 荣誉 %d（%d/h）", "Today: %dW-%dL (%d%%) · %d Honor (%d/h)"), d.wins or 0, d.losses or 0, wr, d.honor or 0, hph))
+    local stStr = (d.streak or 0) >= 2 and string.format(L(" · %d连胜", " · %dW streak"), d.streak)
+        or ((d.streak or 0) <= -2 and string.format(L(" · %d连败", " · %dL streak"), -d.streak) or "")
+    local fastStr = d.fastestWin and string.format(L(" · 最快胜场 %s", " · Fastest %s"), mmss(d.fastestWin)) or ""
+    f.l3:SetText(string.format(L("奥山声望：+%d%s%s", "AV Rep: +%d%s%s"), d.rep or 0, fastStr, stStr))
+    f.l3:SetTextColor(0.45, 0.96, 0.62)
+    f.l4:SetText(matchEnd and L("左键复制战绩发群/战场 · 右键关闭（10秒自动收起）", "Left: copy recap · Right: close (auto-hides in 10 s)")
+        or L("左键复制今日战绩发群/战场 · 右键关闭", "Left: copy daily recap · Right: close"))
+    f:Show()
+    if matchEnd and C_Timer and C_Timer.After then
+        C_Timer.After(10, function() if U.sumCard then U.sumCard:Hide() end end)
+    end
 end
 
 function U.CheckWinner()
@@ -582,18 +697,26 @@ function U.CheckWinner()
     local won = (tonumber(w) == mine)
     local d = daily()
     d.games = (d.games or 0) + 1
-    if won then d.wins = (d.wins or 0) + 1 end
+    if won then
+        d.wins = (d.wins or 0) + 1
+        if not d.fastestWin or dur < d.fastestWin then d.fastestWin = math.floor(dur) end
+        d.streak = (d.streak or 0) >= 0 and ((d.streak or 0) + 1) or 1
+    else
+        d.losses = (d.losses or 0) + 1
+        d.streak = (d.streak or 0) <= 0 and ((d.streak or 0) - 1) or -1
+    end
     d.secs = (d.secs or 0) + math.floor(dur)
+    -- 同步未捕获的结算奥山声望差值
+    if M.map == "AV" and U.mRep0 then
+        local _, _, _, _, val = U.ReadAVRep()
+        if val and (val - U.mRep0) > (U.mRep or 0) then
+            local extra = (val - U.mRep0) - (U.mRep or 0)
+            U.mRep = val - U.mRep0
+            d.rep = (d.rep or 0) + extra
+        end
+    end
     if not M.Get("stats") then return end
-    local f = ensureSumCard()
-    f.title:SetText(string.format(L("战场结束：%s（用时 %s）", "Match Over: %s (%s)"), won and L("|cff44ff55胜利|r", "|cff44ff55Victory|r") or L("|cffff5544失败|r", "|cffff5544Defeat|r"), mmss(dur)))
-    local repTxt = (M.map == "AV" and (U.mRep or 0) > 0) and string.format(L(" · 声望 +%d", " · Rep +%d"), U.mRep) or ""
-    f.l1:SetText(string.format(L("本场：荣誉 +%d · 击杀 %d%s", "Match: Honor +%d · HK %d%s"), U.mHonor or 0, U.mHK or 0, repTxt))
-    local hph = d.secs > 0 and math.floor((d.honor or 0) * 3600 / d.secs) or 0
-    f.l2:SetText(string.format(L("今日：%d 胜 %d 场 · 荣誉 %d · %d/小时", "Today: %d/%d W · %d Honor · %d/hr"), d.wins or 0, d.games or 0, d.honor or 0, hph))
-    f.l3:SetText(L("点击关闭（8 秒后自动收起）", "Click to close (auto-hides in 8 s)"))
-    f:Show()
-    if C_Timer and C_Timer.After then C_Timer.After(8, function() if U.sumCard then U.sumCard:Hide() end end) end
+    U.ShowDailyCard({ won = won, dur = dur })
 end
 
 function U.StatsLines()
@@ -604,18 +727,44 @@ function U.StatsLines()
     local totalSecs = (d.secs or 0) + dur
     local hph = totalSecs >= 60 and math.floor((d.honor or 0) * 3600 / totalSecs) or 0
     local right = hph > 0 and string.format("%d/h", hph) or mmss(dur)
-    out[#out + 1] = { string.format(L("荣誉 +%d（今日 %d）", "Honor +%d (today %d)"), U.mHonor or 0, d.honor or 0), right, 1, 0.85, 0.35 }
+    local wl = d.games > 0 and string.format(L(" · %d胜%d负", " · %dW%dL"), d.wins or 0, d.losses or 0) or ""
+    out[#out + 1] = {
+        string.format(L("荣誉 +%d（今日 %d%s）", "Honor +%d (today %d%s)"), U.mHonor or 0, d.honor or 0, wl),
+        right, 1, 0.85, 0.35, nil,
+        { kind = "stats", callout = U.DailyRecapText(), d = d, hph = hph }
+    }
     if M.map == "AV" then
         local rname, stand, bmin, bmax, val = U.ReadAVRep()
         if val then
             local gained = U.mRep0 and math.max(U.mRep or 0, val - U.mRep0) or (U.mRep or 0)
             local toEx = math.max(0, 42000 - val)
             local stName = STANDINGS[stand] or ""
-            local left = toEx == 0 and L("已崇拜", "Exalted") or string.format(L("距崇拜 %d", "%d to Exalted"), toEx)
-            if gained > 0 and toEx > 0 then
-                left = string.format(L("差%d(约%d场)", "%d(~%dg)"), toEx, math.max(1, math.ceil(toEx / gained)))
+            local bagRep, bagDet = 0, nil
+            if M.AV and M.AV.BagRepValue then bagRep, bagDet = M.AV.BagRepValue() end
+            local afterBag = math.max(0, toEx - bagRep)
+            local avgPerGame = (d.games > 0 and (d.rep or 0) > 0) and (d.rep / d.games) or (gained >= 50 and gained or nil)
+            local estGames = (afterBag > 0 and avgPerGame and avgPerGame > 0) and math.max(1, math.ceil(afterBag / avgPerGame)) or nil
+            local totRepToday = (d.rep or 0) + (U.mRep0 and math.max(0, (val - U.mRep0) - (U.mRep or 0)) or 0)
+            local rph = (totalSecs >= 180 and totRepToday > 0) and (totRepToday * 3600 / totalSecs) or nil
+            local estHours = (afterBag > 0 and rph and rph > 0) and (afterBag / rph) or nil
+            local leftStr
+            if toEx == 0 then
+                leftStr = L("已崇拜", "Exalted")
+            elseif estGames then
+                leftStr = string.format(L("差%d(约%d场)", "%d(~%dg)"), toEx, estGames)
+            else
+                leftStr = string.format(L("差%d", "%d left"), toEx)
             end
-            out[#out + 1] = { string.format("%s %s +%d", rname or L("奥山声望", "AV Rep"), stName, gained), left, 0.35, 0.95, 0.55 }
+            local bagTag = bagRep > 0 and string.format(L(" 包+%d", " Bag+%d"), bagRep) or ""
+            local repCall = string.format(L("%s %s：距崇拜差 %d%s", "%s %s: %d to Exalted%s"),
+                rname or L("奥山声望", "AV Rep"), stName, toEx,
+                bagRep > 0 and string.format(L("（包里可交 +%d）", " (bags +%d)"), bagRep) or "")
+            out[#out + 1] = {
+                string.format("%s %s +%d%s", rname or L("奥山声望", "AV Rep"), stName, gained, bagTag),
+                leftStr, 0.35, 0.95, 0.55,
+                math.max(0, math.min(1, val / 42000)),
+                { kind = "rep", rname = rname or L("奥山声望", "AV Rep"), stand = stName, val = val, toEx = toEx, bagRep = bagRep, bagDet = bagDet, estGames = estGames, estHours = estHours, callout = repCall }
+            }
         end
     end
     return out

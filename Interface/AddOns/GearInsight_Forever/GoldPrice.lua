@@ -53,11 +53,13 @@ function GP.Line(id)
     return s .. L("）", ")")
 end
 
+local gpTip = setmetatable({}, { __mode = "k" })   -- GI-499：弱表记提示去重，不往暴雪 GameTooltip 写字段
+GP._tip = gpTip
 local function add(tt, id)
-    if not id or tt.__gifGp == id or not GP.On() then return end
+    if not id or gpTip[tt] == id or not GP.On() then return end
     local line = GP.Line(id)
     if not line then return end
-    tt.__gifGp = id
+    gpTip[tt] = id
     tt:AddLine(line, 1, 0.82, 0.4)
     tt:Show()
 end
@@ -73,7 +75,7 @@ local function hook()
     end
     for _, tt in ipairs({ GameTooltip, ItemRefTooltip }) do
         if tt then
-            tt:HookScript("OnTooltipCleared", function(self) self.__gifGp = nil end)
+            tt:HookScript("OnTooltipCleared", function(self) gpTip[self] = nil end)
             if not (TooltipDataProcessor and Enum and Enum.TooltipDataType) and tt:HasScript("OnTooltipSetItem") then
                 tt:HookScript("OnTooltipSetItem", function(self)
                     local _, link = self:GetItem()

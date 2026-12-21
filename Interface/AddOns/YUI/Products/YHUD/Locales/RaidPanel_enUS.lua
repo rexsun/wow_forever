@@ -106,6 +106,8 @@ Locale:Register("YHUD", "enUS", {
     ["raid.panel.view.ring"] = "Countdown ring",
     ["raid.panel.view.cast"] = "Cast bar",
     ["raid.panel.view.alert"] = "Mechanic alert",
+    ["raid.panel.alertLarge"] = "Mechanic alert · Large",
+    ["raid.panel.alertSmall"] = "Mechanic alert · Small",
     ["raid.panel.view.timeline"] = "Boss timeline",
     ["raid.panel.ability"] = "Ability / mechanic",
     ["raid.panel.audio"] = "Sound",

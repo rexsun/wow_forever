@@ -1,6 +1,30 @@
 -- Generated from Docs/Products/YUI/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("suite", {
+-- YUI-Notes-Record: v381|forever|60dc10a2bbf4b7a47b086df0a8e60a982d22734ae7fd863cdbaafa85f9751094
+    {
+        version = "v381",
+        date = "2026-12-19",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "新增：副本监控 三个团本的 22 位首领均可开启时间轴，共 74 条计时。",
+                "优化：机制提醒 每项可选大字或小字，提前提醒显示一位小数倒计时。",
+                "优化：副本减益 改进本人和另一名坦克的减益显示，减少重复图标。",
+                "优化：副本语音 改进部分技能编号隐藏时的识别，减少重复播报。",
+                "新增：玩家光环 可分别调整增益和减益的位置与外观，默认关闭。",
+                "优化：界面外观 角色属性面板和信标窗口的圆角跟随主题设置。",
+            },
+            enUS = {
+                "Added: Raid Monitors Timelines now cover all 22 bosses across three raids with 74 timers.",
+                "Improved: Mechanic Alerts Choose large or small text for each alert. Advance warnings show tenths of a second.",
+                "Improved: Raid Debuffs Refined debuff displays for you and your co-tank and reduced duplicate icons.",
+                "Improved: Raid Voice Alerts Improved detection when spell IDs are hidden and reduced repeated calls.",
+                "Added: Player Auras Adjust the position and appearance of buffs and debuffs separately. Off by default.",
+                "Improved: Interface The character stats panel and Group Finder now follow the theme’s corner settings.",
+            },
+        },
+    },
 -- YUI-Notes-Record: v380|forever|ea73e30672ce642a3102d96be03560546e184c8736d20739fe80f0b5a4417b86
     {
         version = "v380",
@@ -212,46 +236,6 @@ CL:Register("suite", {
                 "Improved item flyouts and trinket tooltips. Fixed the consumables bar after resurrection.",
                 "Right-click General or Trade on the Chat Bar to join or leave.",
                 "Click outside to close the teleport menu. Dalaran appears once learned.",
-            },
-        },
-    },
--- YUI-Notes-Record: v371|forever|27387cc54115f78614dd80ba2cbadbe65f73b0f7ea6e384214be5885a1644b3d
-    {
-        version = "v371",
-        date = "2026-12-01",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "目标距离：现在支持更丝滑的单数字显示模式。",
-                "猎人职业条新增弹药余量和低弹药提醒。",
-                "术士职业条新增灵魂链接按钮和状态提醒。",
-                "任务追踪：修复并补齐未显示的内容。",
-                "任务追踪：进战场自动折叠。",
-                "右键任务可打开对应的 Polestar 指南。",
-                "Halo 支持在自身增益缺失时显示监控。",
-                "Halo 新增法师「极寒之力」预设。",
-                "属性面板：重做右键详情面板，智能检测猫和熊。",
-                "消耗品条新增绷带按钮。",
-                "消耗品条新增可选的饮水按钮，右键可吃喝。",
-                "Questie 的「仅当前详细」模式现在也适用于小地图。",
-                "聊天条新增可选的综合和交易频道按钮。",
-                "购物助手：检测到 Polestar 购物清单时自动隐藏，清单关闭后恢复。",
-            },
-            enUS = {
-                "Target distance now supports a smoother single-number display mode.",
-                "The Hunter class bar now shows remaining ammo and warns when ammo is low.",
-                "The Warlock class bar now has a Soul Link button and status alerts.",
-                "Fixed missing entries in the quest tracker and filled in missing details.",
-                "The quest tracker now collapses automatically when you enter a battleground.",
-                "Right-click a quest to open its Polestar guide.",
-                "Halo can now show a monitor when a buff is missing from your character.",
-                "Halo adds the Mage Cold Power preset.",
-                "Reworked the stats panel’s right-click details and added automatic detection for Cat and Bear builds.",
-                "Added a Bandage button to the Consumables bar.",
-                "The Consumables bar has an optional Drink button. Right-click it to eat and drink.",
-                "Questie’s current-quest-only detail mode now also applies to the minimap.",
-                "The Chat Bar now has optional General and Trade buttons.",
-                "Auction Helper hides when it detects the Polestar shopping list and returns when the list closes.",
             },
         },
     },

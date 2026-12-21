@@ -38,7 +38,7 @@
 ## X-DBM-Mod-MinExpansion: 0
 ## X-Curse-Project-ID: 16442
 ## X-Wago-ID: 7x61xpN1
-## Version: r845
+## Version: r846
 
 localization.en.lua
 localization.de.lua [AllowLoadTextLocale deDE]
@@ -60,6 +60,7 @@ BarrowDeeps\DellynarSongwood.lua
 BarrowDeeps\SonyaDarkhallow.lua
 BarrowDeeps\Umbrinoth.lua
 BarrowDeeps\WellofSorrow.lua
+BarrowDeeps\BarrowDeepsTrash.lua
 
 HyjalSummit\Bandalar.lua
 HyjalSummit\OldGloomlurker.lua

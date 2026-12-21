@@ -815,7 +815,9 @@ local function rawSend(dist, msg)
             if not a[name] then a[name] = now() elseif now() - a[name] > 150 then a[name] = nil; LY.OnNotice("NOECHO", name) end
         end
     elseif dist:sub(1, 8) == "WHISPER:" then
-        ok, res = pcall(fn, PREFIX, msg, "WHISPER", dist:sub(9))
+        local to = dist:sub(9)
+        if ns.NoteWhisper then ns.NoteWhisper(to) end
+        ok, res = pcall(fn, PREFIX, msg, "WHISPER", to)
     else
         return true
     end

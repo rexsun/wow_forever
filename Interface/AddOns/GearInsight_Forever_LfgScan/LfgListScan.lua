@@ -250,8 +250,8 @@ ev:SetScript("OnEvent", function(_, e, a1)
         end
     end
 end)
-for _, e in ipairs({ "LFG_LIST_SEARCH_RESULTS_RECEIVED", "LFG_LIST_SEARCH_RESULT_UPDATED", "LFG_LIST_SEARCH_FAILED",
-    "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN" }) do pcall(ev.RegisterEvent, ev, e) end
+-- ⛔ GI-499：不注册受限事件 ADDON_ACTION_BLOCKED / ADDON_ACTION_FORBIDDEN
+for _, e in ipairs({ "LFG_LIST_SEARCH_RESULTS_RECEIVED", "LFG_LIST_SEARCH_RESULT_UPDATED", "LFG_LIST_SEARCH_FAILED" }) do pcall(ev.RegisterEvent, ev, e) end
 S._event = ev:GetScript("OnEvent")   -- 测试用
 
 -- ---------- 打开求组页时搜一次：「求组」页签 /「副本组队」按钮 / 右侧「组队」页签（都是玩家点击）----------

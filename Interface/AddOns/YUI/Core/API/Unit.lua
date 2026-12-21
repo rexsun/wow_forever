@@ -3560,6 +3560,7 @@ local function PlayerHarmfulFilters(spec)
     if spec.mode == "boss" then return { isBossAura = true } end
     if spec.mode == "encounter" then return { isBossOrRoleAura = true } end
     if spec.mode == "external" then return { isFromPlayerOrPlayerPet = false } end
+    if spec.mode == "personal" then return { isFromPlayerOrPlayerPet = true, isBossOrRoleAura = true } end
     if spec.mode == "all" then return {} end
     if spec.mode ~= "dispel" or not IsPublicAuraTable(spec.dispelTypes) then return end
     local types = {}
@@ -3600,7 +3601,8 @@ local function CreateHarmfulGroup(parent, spec, token)
     -- AddAuraGroup alone cannot establish that an older client honors them.
     if spec.mode ~= "exact" and spec.excludeSpellIDs and _G.GetBuildInfo then
         local _, build = _G.GetBuildInfo()
-        if tonumber(build) == 71346 then
+        -- 已逐版核对友方减益的原生排除规则。只排除始终公开的编号。
+        if tonumber(build) == 71346 or tonumber(build) == 71542 then
             local excluded = BuildCandidateFilters(spec.excludeSpellIDs, true)
             if not excluded then return nil, "player-harmful-invalid-spec" end
             for id in pairs(excluded.includeSpellIDs) do
@@ -3710,7 +3712,7 @@ end
 function Unit.CreateRaidHarmfulGroup(parent, spec, token)
     if IsSecretValue(token) or type(token) ~= "string" or not token:match("^raid[1-9]%d?$")
         or tonumber(token:sub(5)) > 40 or not IsPublicAuraTable(spec) or IsSecretValue(spec.mode)
-        or (spec.mode ~= "exact" and spec.mode ~= "role") then
+        or (spec.mode ~= "exact" and spec.mode ~= "role" and spec.mode ~= "external") then
         return nil, "raid-harmful-invalid-spec"
     end
     return CreateHarmfulGroup(parent, spec, token)

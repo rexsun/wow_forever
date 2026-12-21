@@ -15,6 +15,7 @@ local L = YUI.Locale and YUI.Locale:Get("NativeInterface") or {}
 local SETTINGS_MODULE_ID = IS_SUITE and "suite.settings.native_interface" or "ybar.settings.native_interface"
 local settingsLayout = {}
 local activeSection
+local selectedAuraKind = "buffs"
 
 local function GetNative()
     return YUI.NativeInterface
@@ -232,6 +233,231 @@ local function EnhancementOptions(master, settingsLabel, fields, help, controlle
     return options
 end
 
+local function AddPlayerAuraSection(Section)
+    local Native = _G.YUI and _G.YUI.NativeInterface
+    local A = Native and Native.PlayerAuras
+    if not A then return end
+
+    local function Text(key)
+        return Native:GetLocaleText("player_auras." .. key)
+    end
+    local kind = selectedAuraKind
+    local statusText
+    local edit = { type = "button", text = Text("edit"), searchKey = "player_auras.edit",
+        onClick = function() A:EditLayout() end }
+    local function UpdateStatus()
+        local status = A:GetStatus()
+        if statusText then statusText:SetText(Text("status." .. status)) end
+        if edit.widget then
+            edit.widget:SetDisabled(status ~= "active" and status ~= "enchants" and status ~= "partial")
+        end
+    end
+    local function Grid(fields)
+        return {
+            type = "custom", retainedFields = fields,
+            render = function(parent, x, y, width)
+                local grid, w, h = S:RenderAlignedFields(parent, {
+                    x = x, y = y, width = width, columns = 2, labelPosition = "top", fields = fields,
+                    rowHeight = 26, rowGap = 8, topLabelGap = 4, valueGap = 8,
+                })
+                return w, h, grid
+            end,
+        }
+    end
+    local function Field(control, key, name, min, max)
+        local field = {
+            type = control, searchKey = "player_auras." .. name,
+            min = min, max = max, step = min and 1,
+            get = function() return A:GetConfig()[kind][key] end,
+            set = function(value)
+                if key == "timePoint" or key == "countPoint" then
+                    GUI.FontStyle:CloseForProvider("player_auras_" .. kind)
+                end
+                A:SetOption(kind, key, value)
+                UpdateStatus()
+            end,
+        }
+        if control == "checkbox" then field.text = Text(name) else field.label = Text(name) end
+        if control == "slider" then field.instantUpdate = false end
+        return field
+    end
+
+    local skin = {
+        type = "custom", label = Text("skin"), searchKey = "player_auras.skin",
+        render = function(host, _, width)
+            return GUI.Form:CreateIconSkinControl(host, {
+                width = width, product = "NativeInterface", builtinOnly = true,
+                getStyle = function() return A:GetConfig()[kind] end,
+                getContext = function() return { groupId = kind } end,
+                set = function(patch) A:SetSkin(kind, patch); UpdateStatus() end,
+            })
+        end,
+    }
+    local function Font(prefix)
+        local name = prefix .. "_font"
+        local function Target() return "player_auras_" .. kind .. ":" .. prefix end
+        return {
+            type = "custom", label = Text(name), searchKey = "player_auras." .. name,
+            target = Target, labelPosition = "left", labelPadding = 2, minLabelWidth = 52,
+            minControlWidth = GUI.FontStyle.MIN_CONTROL_WIDTH,
+            render = function(host, _, width)
+                return GUI.Form:CreateFontStyle(host, { key = Target(), width = width })
+            end,
+        }
+    end
+    local positionOptions = YUI.Layout:GetPointOptions()
+    for _, item in ipairs(positionOptions) do
+        if item.value == "CENTER" then item.text = Text("center") end
+    end
+    table.insert(positionOptions, 1, { value = "BELOW", text = Text("below") })
+    local function Position(prefix)
+        local field = Field("dropdown", prefix .. "Point", prefix .. "_position")
+        field.options = positionOptions
+        field.layoutPreset = "inlineSelector"
+        field.minLabelWidth, field.minControlWidth, field.labelPadding = 52, 104, 2
+        return field
+    end
+    local direction = Field("dropdown", "direction", "direction")
+    direction.options = {}
+    for _, value in ipairs({ "LEFT_DOWN", "RIGHT_DOWN", "LEFT_UP", "RIGHT_UP" }) do
+        direction.options[#direction.options + 1] = { value = value, text = Text("direction." .. value) }
+    end
+    local format = Field("dropdown", "timeFormat", "time_format")
+    format.options = {}
+    for _, value in ipairs({ "compact", "smart", "clock", "native" }) do
+        format.options[#format.options + 1] = { value = value, text = Text("format." .. value) }
+    end
+    format.span, format.labelPosition, format.minControlWidth = "full", "left", 160
+    format.minLabelWidth, format.labelPadding = 52, 2
+    local fields = {
+        skin, direction,
+        Field("slider", "size", "size", 20, 64),
+        Field("slider", "gap", "gap", 0, 16),
+        Field("slider", "perRow", "per_row", 1, 20),
+        Field("checkbox", "showSwipe", "show_swipe"),
+        Field("checkbox", "showTime", "show_time"),
+        Field("checkbox", "showCount", "show_count"),
+        Font("time"), Font("count"),
+        Position("time"), Position("count"),
+        format,
+    }
+    local function RefreshBar()
+        for _, field in ipairs(fields) do
+            local widget = field.widget
+            if widget then
+                if field.target then widget:SetTarget(field.target())
+                elseif field == skin then widget:Refresh()
+                else widget:SetValue(field.get(), true) end
+            end
+        end
+        UpdateStatus()
+    end
+
+    local selector = {
+        type = "segmented", items = {
+            { value = "buffs", text = Text("buffs") },
+            { value = "debuffs", text = Text("debuffs") },
+        },
+        get = function() return kind end,
+        set = function(value)
+            selectedAuraKind, kind = value, value
+            RefreshBar()
+        end,
+    }
+    -- 打开已缓存的设置页时，切换真实分段控件和它所绑定的全部字段。
+    settingsLayout.selectAuraKind = function(value)
+        if selector.widget then selector.widget:SetValue(value, true) end
+        selector.set(value)
+    end
+    Section("playerAuras", "player_auras.title", "section.general", {
+        Grid({
+            { type = "checkbox", text = Text("enabled"), searchKey = "player_auras.enabled",
+                get = function() return A:GetConfig().enabled end,
+                set = function(value) A:SetOption(nil, "enabled", value); UpdateStatus() end },
+            edit,
+        }),
+        { type = "custom", render = function(parent, x, y, width)
+            local panel = GUI:CreateFrame(parent, { width = width, height = 1, mouse = false })
+            panel:SetPoint("TOPLEFT", x, y)
+            statusText = GUI:CreateText(panel, "", "font.size.md", "color.text.secondary", "LEFT")
+            statusText:SetPoint("TOPLEFT")
+            statusText:SetWidth(width)
+            statusText:SetWordWrap(true)
+            -- 按当前语言预留换行高度，切换状态无需重建表单。
+            local height = 0
+            for _, state in ipairs({ "off", "active", "combat", "conflict", "failed", "enchants", "partial" }) do
+                statusText:SetText(Text("status." .. state))
+                height = math.max(height, statusText:GetStringHeight())
+            end
+            panel:SetHeight(math.ceil(height))
+            local function ShowStatus()
+                A.onStatusChanged = UpdateStatus
+                UpdateStatus()
+            end
+            panel:SetScript("OnShow", ShowStatus)
+            panel:SetScript("OnHide", function()
+                if A.onStatusChanged == UpdateStatus then A.onStatusChanged = nil end
+            end)
+            if panel:IsVisible() then ShowStatus() end
+            return width, math.ceil(height), panel
+        end },
+        Grid({
+            selector,
+            { type = "button", text = Text("reset"), searchKey = "player_auras.reset",
+                onClick = function()
+                    GUI.FontStyle:CloseForProvider("player_auras_" .. kind)
+                    if skin.widget then skin.widget:ClosePopover() end
+                    A:ResetOptions(kind)
+                    RefreshBar()
+                end },
+        }),
+        Grid(fields),
+    })
+end
+
+if IS_SUITE and (YUI.IsForever or YUI.IsRetail) then
+    function S:OpenPlayerAuraSettings(kind)
+        local native = GetNative()
+        if not (native and native.PlayerAuras) or (kind ~= "buffs" and kind ~= "debuffs") then return false end
+        return self:Open({
+            productId = PRODUCT_ID, scope = PRODUCT_ID, entry = SETTINGS_MODULE_ID,
+            afterOpen = function()
+                activeSection, selectedAuraKind = "playerAuras", kind
+                local root = settingsLayout.settingsLayout
+                if root then root:Select("playerAuras") end
+                if settingsLayout.selectAuraKind then settingsLayout.selectAuraKind(kind) end
+            end,
+        })
+    end
+end
+
+-- 设置模块早于组件加载，构建搜索索引时再判断入口是否可用。
+if IS_SUITE and (YUI.IsForever or YUI.IsRetail) and S.Search then
+    S.Search:RegisterCatalog(SETTINGS_MODULE_ID, "NativeInterface", "playerAuras", [[
+player_auras.title
+player_auras.enabled
+player_auras.edit
+player_auras.reset
+player_auras.skin
+player_auras.direction
+player_auras.size
+player_auras.gap
+player_auras.per_row
+player_auras.show_swipe
+player_auras.show_time
+player_auras.show_count
+player_auras.time_font
+player_auras.count_font
+player_auras.time_position
+player_auras.count_position
+player_auras.time_format
+]])
+    S.Search:RegisterRoute(SETTINGS_MODULE_ID, nil, function(route)
+        local native = GetNative()
+        return route ~= "playerAuras" or (native and native.PlayerAuras ~= nil)
+    end)
+end
+
 local function Render(parent)
     local native = GetNative()
     local visibility = BuildVisibilityOptions(native)
@@ -288,6 +514,7 @@ local function Render(parent)
         visibility[#visibility + 1] = Checkbox("hideBuffCollapseButton", "hide.buff_collapse", "hide.buff_collapse.tooltip")
     end
     Section("visibility", "section.element_visibility", "section.general", visibility)
+    if IS_SUITE then AddPlayerAuraSection(Section) end
     if YUI.IsForever == true then
         local layout = {}
         AddWindowSettings(layout, native)

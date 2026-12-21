@@ -116,7 +116,9 @@ local function tipLines(i)
     local sl = lay.tpl.slots[i]
     local want = RB.ROLE_CODE[sl.r or "*"] or "any"
     local req = kn(want) .. (sl.c and (" · " .. S.ClsName(sl.c)) or "") .. (sl.s and (" · " .. sl.s) or "")
-    local out = { string.format(L("模板：%d 队第 %d 个坑位 —— %s", "Template: G%d slot %d — %s"), sl.g, sl.n, req) }
+    local is20 = RB.Is20Man and RB.Is20Man(lay.tpl)
+    local gLabel = (is20 and sl.g == 5) and L("5 队（替补 · 最多5人）", "G5 (Bench · max 5)") or string.format(L("%d 队", "G%d"), sl.g)
+    local out = { string.format(L("模板：%s第 %d 个坑位 —— %s", "Template: %s slot %d — %s"), gLabel, sl.n, req) }
     local p = lay.at[i] and lay.by[lay.at[i]]
     if p then
         out[#out + 1] = "|cff" .. S.Color(p.cls) .. tostring(p.name) .. "|r  " .. S.ClsName(p.cls) .. (p.specName and ("  " .. p.specName) or "")
@@ -171,26 +173,84 @@ local function build(host)
             p.cells[i] = c
         end
     end
+    -- 12-20 20人团视图右下说明卡（6~8 队隐藏时展示，标明 1~4 队正式 20 人 + 5 队最多 5 人替补）
+    local c20 = CreateFrame("Frame", nil, p)
+    c20:SetPoint("TOPLEFT", CW + 8, -100 - (GH + 5 * CH + 8))
+    c20:SetSize(3 * CW + 4, GH + 5 * CH)
+    local c20bg = c20:CreateTexture(nil, "BACKGROUND")
+    c20bg:SetAllPoints()
+    if c20bg.SetColorTexture then c20bg:SetColorTexture(1, 0.82, 0.25, 0.05) end
+    c20.t1 = fs(c20, 12, -12, 3 * CW - 20, "GameFontNormal")
+    c20.t2 = fs(c20, 12, -34, 3 * CW - 20, "GameFontHighlightSmall")
+    c20.t3 = fs(c20, 12, -56, 3 * CW - 20, "GameFontHighlightSmall", true)
+    c20:Hide()
+    p.card20 = c20
     local by = -100 - 2 * (GH + 5 * CH + 8) - 2
-    p.auto = btn(p, 114, L("按模板自动分组", "Auto-arrange"), function() U.DoAuto() end)
+    p.auto = btn(p, 104, L("按模板自动分组", "Auto-arrange"), function() U.DoAuto() end)
     p.auto:SetPoint("TOPLEFT", 0, by)
-    p.apply = btn(p, 74, L("执行调整", "Apply"), function()
+    p.apply = btn(p, 64, L("执行调整", "Apply"), function()
         local ok, why = RB.ApplyLayout()
         U.Why(ok, why)
         U.Refresh()
     end)
-    p.apply:SetPoint("LEFT", p.auto, "RIGHT", 4, 0)
-    p.view = btn(p, 82, L("照现在小队", "Current"), function() RB.mode = "view"; RB.layout = nil; U.sel = nil; U.Refresh() end)
-    p.view:SetPoint("LEFT", p.apply, "RIGHT", 4, 0)
-    p.tpl = btn(p, 74, L("模板 ▼", "Tpl ▼"), function(self) U.PickTemplate(self) end)
-    p.tpl:SetPoint("LEFT", p.view, "RIGHT", 4, 0)
-    p.clr = btn(p, 74, L("清空模板", "Clear"), function() RB.ClearTemplate(); U.sel = nil; U.Refresh() end)
-    p.clr:SetPoint("LEFT", p.tpl, "RIGHT", 4, 0)
-    p.ask = btn(p, 86, L("问团员天赋", "Talents"), function()
+    p.apply:SetPoint("LEFT", p.auto, "RIGHT", 3, 0)
+    p.view = btn(p, 74, L("照现在小队", "Current"), function() RB.mode = "view"; RB.layout = nil; U.sel = nil; U.Refresh() end)
+    p.view:SetPoint("LEFT", p.apply, "RIGHT", 3, 0)
+    p.tpl = btn(p, 56, L("模板 ▼", "Tpl ▼"), function(self) U.PickTemplate(self) end)
+    p.tpl:SetPoint("LEFT", p.view, "RIGHT", 3, 0)
+    p.clr = btn(p, 64, L("清空模板", "Clear"), function() RB.ClearTemplate(); U.sel = nil; U.Refresh() end)
+    p.clr:SetPoint("LEFT", p.tpl, "RIGHT", 3, 0)
+    p.ask = btn(p, 74, L("问团员天赋", "Talents"), function()
         if RB.AskAll() then R.Print(L("开团：已向团里装了插件的人要天赋职责（插件消息，不发言）", "Builder: asked raid addons for talent roles (no chat)"))
         else R.Print(L("开团：不在团里，或 15 秒内问过了", "Builder: not in a raid, or asked within 15s")) end
     end)
-    p.ask:SetPoint("LEFT", p.clr, "RIGHT", 4, 0)
+    p.ask:SetPoint("LEFT", p.clr, "RIGHT", 3, 0)
+    -- 12-20 按排团名单一键组人 + 侦测模式开关（默认关，关了绝不自动组人）
+    p.listInvBtn = btn(p, 102, L("名单一键组", "List Inv"), function(_, b)
+        if RB.Rec and RB.Rec.InviteListNow then RB.Rec.InviteListNow(b == "RightButton") end
+    end)
+    call(p.listInvBtn, "RegisterForClicks", "LeftButtonUp", "RightButtonUp")
+    p.listInvBtn:SetPoint("LEFT", p.ask, "RIGHT", 6, 0)
+    p.listDetBtn = btn(p, 88, L("侦测组人:关", "Detect:OFF"), function()
+        if RB.Rec and RB.Rec.SetListDetect then RB.Rec.SetListDetect(not RB.Rec.ListDetectOn()) end
+    end)
+    p.listDetBtn:SetPoint("LEFT", p.listInvBtn, "RIGHT", 3, 0)
+    if R.AI and R.AI.Tip then
+        R.AI.Tip(p.listInvBtn, L("按排团名单一键组人", "One-click Roster Invite"), function()
+            local sm = RB.Rec and RB.Rec.ListSummary and RB.Rec.ListSummary()
+            if not (sm and sm.hasList) then
+                return {
+                    L("当前还没有导入名单", "No roster imported yet"),
+                    L("|cff999999可在下方输入框粘贴 GIRP2/GIRP1/人名直接导入，或在「团队扫描 → 名单对照」导入|r",
+                      "|cff999999Paste GIRP2/GIRP1/names below or import in Raid Scan|r"),
+                }
+            end
+            local lines = {
+                string.format(L("名单：%s（正式 %d · 已在团 %d）", "Roster: %s (%d main · %d in raid)"), sm.title, sm.main, sm.inGroup),
+                string.format(L("|cff33ff99在线 %d|r（可拉 %d） · 离线 %d · 未知 %d", "|cff33ff99Online %d|r (ready %d) · Offline %d · Unknown %d"),
+                    sm.online, sm.ready, sm.offline, sm.unknown),
+            }
+            if #sm.readyNames > 0 then
+                local show = {}
+                for i = 1, math.min(10, #sm.readyNames) do show[i] = sm.readyNames[i] end
+                local more = #sm.readyNames > 10 and string.format(L(" 等 %d 人", " (+%d)"), #sm.readyNames) or ""
+                lines[#lines + 1] = L("|cff33ff99当前在线：|r", "|cff33ff99Online: |r") .. table.concat(show, "、") .. more
+            end
+            lines[#lines + 1] = L("|cff999999左键 = 一键拉所有确认在线的正式团员（自动转团队）|r", "|cff999999Left: invite online formal members (auto raid)|r")
+            lines[#lines + 1] = L("|cff999999右键 = 顺便试拉非公会非好友的「未知」成员一次（60秒冷却不刷屏）|r", "|cff999999Right: also try unknown members once (60s CD)|r")
+            return lines
+        end)
+        R.AI.Tip(p.listDetBtn, L("名单在线侦测 · 自动组人开关", "Roster Online Detect & Auto-Invite"), function()
+            local on = RB.Rec and RB.Rec.ListDetectOn and RB.Rec.ListDetectOn()
+            return {
+                on and L("当前状态：|cff33ff99已开启|r（侦测中）", "Status: |cff33ff99ON|r")
+                    or L("当前状态：|cff999999已关闭|r（不自动组人）", "Status: |cff999999OFF|r (no auto-invite)"),
+                L("· 开启后：每 30 秒刷新公会名册并监听公会/好友上线，名单正式团员一上线或密你就自动邀请", "· ON: watches guild/friend online + listed whispers and auto-invites"),
+                L("· 2 人成队自动转团队；全员到齐后自动关闭；遇 12.0 硬件锁自动落入「待拉」按钮", "· Auto-converts to raid; auto-stops when all arrive; falls back to Queue"),
+                L("|cffffd200· 关闭后：立即停止一切自动侦测与自动组人|r", "|cffffd200· OFF: immediately stops all detection & auto-inviting|r"),
+            }
+        end)
+    end
     -- 12-18 招人条：开启私聊自动进组 / 一键喊话 / 频道选择 / 待拉队列 / 喊话备注
     local ry = by - 26
     p.recBtn = btn(p, 110, L("开始招人(自动组)", "Start recruit"), function()
@@ -223,10 +283,10 @@ local function build(host)
     neb:SetScript("OnEditFocusLost", function(self) if RB.Rec then RB.Rec.DB().recNote = RB.Trim(self:GetText()) end end)
     neb:SetScript("OnEscapePressed", function(self) call(self, "ClearFocus"); U.Refresh() end)
     p.noteEb = neb
-    -- 模板串
+    -- 模板串 / 名单串
     local ty = by - 52
     local lb = fs(p, 4, ty - 4, 114)
-    lb:SetText(L("模板串（GIRT1）：", "Template (GIRT1):"))
+    lb:SetText(L("模板/名单导入：", "Tpl / Roster:"))
     local eb = CreateFrame("EditBox", nil, p, "InputBoxTemplate")
     eb:SetSize(442, 20); eb:SetPoint("TOPLEFT", 120, ty)
     call(eb, "SetAutoFocus", false)
@@ -237,8 +297,8 @@ local function build(host)
     p.imp = btn(p, 70, L("导入", "Import"), function() U.ImportText(eb:GetText()) end)
     p.imp:SetPoint("LEFT", eb, "RIGHT", 6, 0)
     p.hint = fs(p, 4, ty - 24, 640, nil, true)
-    p.hint:SetText(L("|cff999999点空格子自选职业/职责；右键空格设空坑。开始招人后，符合缺口的私聊自动拉进组（只看原生职业与自报职责，不问装等）。|r",
-        "|cff999999Click empty slot to edit; Right-click to clear. When recruiting, matching whispers auto-invite (game info only).|r"))
+    p.hint:SetText(L("|cff999999点空格子自选职业/职责；右键空格设空坑。支持导入 GIRT1 模板或 GIRP2/人名名单；「侦测组人」开后监听上线自动拉，关即停。|r",
+        "|cff999999Click empty slot to edit; Right-click to clear. Import GIRT1 templates or GIRP2/name rosters; toggle Detect for auto-invite.|r"))
     -- 进来时问一次
     local ov = CreateFrame("Frame", nil, p)
     ov:SetPoint("TOPLEFT", 0, -96); ov:SetSize(650, 2 * (GH + 5 * CH + 8))
@@ -282,13 +342,28 @@ function U.DoAuto()
     U.Refresh()
 end
 function U.ImportText(text)
-    if RB.Import(text) then R.Print(L("开团模板已导入", "Template imported"))
-    else R.Print(L("|cffff6060模板串不认识（要以 GIRT1| 开头）|r", "|cffff6060Not a GIRT1 template|r")) end
+    local s = RB.Trim(text)
+    local isRoster = s:sub(1, 6) == "GIRP2|" or s:sub(1, 6) == "GIRP1|" or s:sub(1, 1) == "#"
+        or s:find("[\n,; ]") or s:find("，", 1, true) or s:find("、", 1, true) or s:find("；", 1, true)
+    if RB.Import(s) then
+        R.Print(L("开团模板已导入", "Template imported"))
+    elseif RB.Rec and RB.Rec.ImportRoster and isRoster and RB.Rec.ImportRoster(s) then
+        -- 已在 ImportRoster 里打印名单摘要
+    else
+        R.Print(L("|cffff6060导入串不认识（模板要以 GIRT1| 开头；名单请贴 GIRP2/GIRP1 或用逗号/换行分隔人名）|r",
+            "|cffff6060Unrecognized import (GIRT1 template or GIRP2/name roster)|r"))
+    end
     U.Refresh()
 end
 function U.PickTemplate(anchor)
+    local szMode = RB.SizeMode and RB.SizeMode() or "auto"
+    local is20 = RB.Is20Man and RB.Is20Man()
     local items = {
+        { text = L("内置：海加尔山 / 深穴 20 人团（+5 替补）", "Built-in: Hyjal / Deeps 20 (+5 bench)"), fn = function() RB.UseBuiltin20(); U.Refresh() end },
         { text = L("内置：奥妮克希亚 40 人（4 坦 10 治疗 26 输出）", "Built-in: Onyxia 40 (4T / 10H / 26D)"), fn = function() RB.UseBuiltin(); U.Refresh() end },
+        { text = (szMode == 20 and "|cff33ff99[*]|r " or "") .. L("视图：20 人团视角（1~4队正式 + 5队最多5替补）", "View: 20-man (+5 bench)"), fn = function() RB.SetSizeMode(20); U.Refresh() end },
+        { text = (szMode == 40 and "|cff33ff99[*]|r " or "") .. L("视图：40 人团视角（完整 8 队）", "View: 40-man (8 groups)"), fn = function() RB.SetSizeMode(40); U.Refresh() end },
+        { text = (szMode == "auto" and "|cff33ff99[*]|r " or "") .. string.format(L("视图：自动按模板识别（当前 %s）", "View: Auto (%s)"), is20 and L("20人+5替补", "20+5") or L("40人", "40")), fn = function() RB.SetSizeMode(nil); U.Refresh() end },
         { text = L("从当前名单生成（网站排团页导入串 GIRP2 的坑位 / 小队）", "From current roster (GIRP2 slots / groups)"), fn = function()
             local t, why = RB.UseList()
             if not t then R.Print(why == "nolist" and L("开团：没有当前名单（团队扫描 → 名单对照 导入）", "Builder: no current roster")
@@ -302,7 +377,7 @@ function U.PickTemplate(anchor)
             RB.SaveTpl(t); U.Refresh()
         end },
     }
-    if ns.PopMenu then ns.PopMenu(anchor, L("开团模板", "Template"), items) else pcall(items[1].fn) end
+    if ns.PopMenu then ns.PopMenu(anchor, L("开团模板与人数视图", "Template & Raid Size"), items) else pcall(items[1].fn) end
 end
 function U.PickChannels(anchor)
     if not RB.Rec then return end
@@ -316,15 +391,19 @@ function U.PickChannels(anchor)
 end
 
 -- ---------- 画 ----------
-local function cellText(i, lay)
+local function cellText(i, lay, is20)
     local sl = lay.tpl.slots[i]
     local want = RB.ROLE_CODE[sl.r or "*"] or "any"
     local p = lay.at[i] and lay.by[lay.at[i]]
     if not p then
         if want == "none" then return tag("none") .. " |cff555555" .. L("点击自选", "click") .. "|r" end
+        if is20 and sl.g == 5 and want == "any" and not sl.c then
+            return "|cffff9933" .. L("替", "B") .. "|r |cff998866" .. L("替补位（可点选）", "Bench (click)") .. "|r"
+        end
         local req = sl.c and S.ClsName(sl.c) or kn(want)
         if sl.s then req = req .. "·" .. ((ns.ToTW and ns.ToTW(sl.s)) or sl.s) end   -- 12-15 模板里的专精名是简体数据，繁体端上屏转一下（gi266）
-        return tag(want) .. " |cff666666" .. req .. "|r"
+        local col = sl.c and S.Color(sl.c) or "999999"
+        return tag(want) .. " |cff" .. col .. req .. "|r"
     end
     local f = RB.Fit(sl, p)
     local t = tag(want, f == 0) .. " " .. (U.sel == i and "|cffffd200>|r" or "") .. "|cff" .. S.Color(p.cls) .. tostring(p.name) .. "|r"
@@ -376,7 +455,7 @@ function U.Refresh()
     local tpl = lay.tpl
     local from = tpl.from == "import" and L("导入", "imported") or tpl.from == "list" and L("名单生成", "from roster") or L("内置", "built-in")
     local mode = lay.manual and L("|cffffd200排法预览（点「执行调整」换队）|r", "|cffffd200Preview (Apply to move)|r")
-        or inRaid and L("照现在的小队对照", "Current groups vs template") or L("|cff999999不在团里：按名单预览|r", "|cff999999Not in a raid: roster preview|r")
+        or inRaid and L("照现在的小队对照", "Current groups vs template") or L("|cff999999不在团里：纯模板坑位（点格子编辑）|r", "|cff999999Not in a raid: pure role slots (click to edit)|r")
     local _, pending = RB.Plan(lay)
     local stt = ""
     if R.GR and R.GR.job then stt = L(" · |cff33ff99换队中…|r", " · |cff33ff99moving…|r")
@@ -399,8 +478,43 @@ function U.Refresh()
     local by = {}
     for g = 1, 8 do by[g] = { n = 0 } end
     for i, key in pairs(lay.at) do if lay.by[key] then local g = tpl.slots[i].g; by[g].n = by[g].n + 1 end end
-    for g = 1, 8 do p.ghead[g]:SetText(string.format(L("|cffffd200%d 队|r |cff999999(%d/5)|r", "|cffffd200G%d|r |cff999999(%d/5)|r"), g, by[g].n)) end
-    for i, cell in ipairs(p.cells) do cell:SetText(cellText(i, lay)) end
+    local is20 = RB.Is20Man and RB.Is20Man(tpl)
+    local overflow68 = (by[6].n + by[7].n + by[8].n) > 0
+    for g = 1, 8 do
+        local showG = (not is20) or g <= 5 or by[g].n > 0
+        if p.ghead[g].SetShown then p.ghead[g]:SetShown(showG) end
+        if is20 and g == 5 then
+            p.ghead[g]:SetText(string.format(L("|cffff99335 队 · 替补|r |cff999999(%d/5)|r", "|cffff9933G5 · Bench|r |cff999999(%d/5)|r"), by[g].n))
+        elseif is20 and g > 5 and by[g].n > 0 then
+            p.ghead[g]:SetText(string.format(L("|cffff6060%d 队 · 超出|r |cff999999(%d/5)|r", "|cffff6060G%d · Extra|r |cff999999(%d/5)|r"), g, by[g].n))
+        else
+            p.ghead[g]:SetText(string.format(L("|cffffd200%d 队|r |cff999999(%d/5)|r", "|cffffd200G%d|r |cff999999(%d/5)|r"), g, by[g].n))
+        end
+        for n = 1, 5 do
+            local idx = (g - 1) * 5 + n
+            local cell = p.cells[idx]
+            if cell.SetShown then cell:SetShown(showG) end
+            if showG then
+                cell:SetText(cellText(idx, lay, is20))
+                if cell.bg and cell.bg.SetColorTexture then
+                    if is20 and g == 5 then cell.bg:SetColorTexture(1, 0.72, 0.25, (n % 2 == 0) and 0.06 or 0.11)
+                    else cell.bg:SetColorTexture(1, 1, 1, (n % 2 == 0) and 0.04 or 0.08) end
+                end
+            end
+        end
+    end
+    if p.card20 then
+        local showCard = is20 and not overflow68
+        p.card20:SetShown(showCard)
+        if showCard then
+            local mainCur = by[1].n + by[2].n + by[3].n + by[4].n
+            local mainNeed = math.min(20, st.need > 0 and st.need or 20)
+            p.card20.t1:SetText(L("|cffffd20020 人团视角|r · 1~4 队正式（20 人）+ 5 队替补（最多 5 人）", "|cffffd20020-Man View|r · G1-4 Main (20) + G5 Bench (max 5)"))
+            p.card20.t2:SetText(string.format(L("正式团员：|cff33ff99%d / %d|r　　替补位：|cffff9933%d / 5|r", "Main: |cff33ff99%d / %d|r    Bench: |cffff9933%d / 5|r"), mainCur, mainNeed, by[5].n))
+            p.card20.t3:SetText(L("|cff999999· 6~8 队已自动隐藏，界面更清爽；\n· 5 队为替补队（最多 5 人），点击空格可指定特定替补职业/职责；\n· 点下方「模板 ▼」可随时切换 20 人 / 40 人视角。|r",
+                "|cff999999· Groups 6-8 hidden automatically.\n· Group 5 holds up to 5 bench players (click slots to customize).\n· Switch between 20-man and 40-man anytime in Template menu.|r"))
+        end
+    end
     if p.eb and not (p.eb.HasFocus and p.eb:HasFocus()) then p.eb:SetText(RB.Export(tpl)) end
     if RB.Rec then
         if p.recBtn then
@@ -413,6 +527,20 @@ function U.Refresh()
         end
         if p.noteEb and not (p.noteEb.HasFocus and p.noteEb:HasFocus()) then
             p.noteEb:SetText(RB.Rec.DB().recNote or "")
+        end
+        if p.listInvBtn and RB.Rec.ListSummary then
+            local sm = RB.Rec.ListSummary()
+            if not sm.hasList then
+                p.listInvBtn:SetText(L("名单一键组", "List Inv"))
+            elseif sm.ready > 0 then
+                p.listInvBtn:SetText(string.format(L("|cff33ff99名单组(%d在线)|r", "|cff33ff99List(%d on)|r"), sm.ready))
+            else
+                p.listInvBtn:SetText(string.format(L("名单组(%d/%d)", "List(%d/%d)"), sm.inGroup, sm.main))
+            end
+        end
+        if p.listDetBtn and RB.Rec.ListDetectOn then
+            local on = RB.Rec.ListDetectOn()
+            p.listDetBtn:SetText(on and L("|cff33ff99侦测组人:开|r", "|cff33ff99Detect:ON|r") or L("侦测组人:关", "Detect:OFF"))
         end
     end
 end

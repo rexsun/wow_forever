@@ -65,6 +65,16 @@ function API.PlayerRank()
 end
 
 local roles = { TANK = "T", HEALER = "H", DAMAGER = "D" }
+-- 调用处已确认双方都是坦克。仅同人判断未知时比较本次公开身份，不沿用上一次名单。
+local function DistinctTank(unit)
+    local same = Read(_G.UnitIsUnit, unit, "player")
+    if same ~= nil then return same == false end
+    local peer = API.PeerIdentity(unit)
+    if not peer then return false end
+    local player = API.PeerIdentity("player")
+    return player ~= nil and peer ~= player
+end
+
 function API.Roster()
     local me = roles[Read(_G.UnitGroupRolesAssigned, "player")] or "UNKNOWN"
     local tanks = {}
@@ -72,8 +82,7 @@ function API.Roster()
         local size = Read(_G.GetNumGroupMembers)
         for index = 1, math.min(40, type(size) == "number" and size or 0) do
             local unit = "raid" .. index
-            if Read(_G.UnitGroupRolesAssigned, unit) == "TANK"
-                and Read(_G.UnitIsUnit, unit, "player") == false then
+            if Read(_G.UnitGroupRolesAssigned, unit) == "TANK" and DistinctTank(unit) then
                 tanks[#tanks + 1] = unit
             end
         end
@@ -123,6 +132,14 @@ function API.TargetPresent(unit)
     if Read(_G.UnitIsVisible, unit) ~= true then return end
     local v = Read(_G.UnitExists, unit .. "target")
     if type(v) == "boolean" then return v end
+end
+
+function API.UsesRage(unit)
+    local api = YUI.API and YUI.API.Unit
+    local rage = _G.Enum and _G.Enum.PowerType and _G.Enum.PowerType.Rage
+    if not (rage and api and api.GetPowerType) then return end
+    local kind = api.GetPowerType(unit)
+    if kind ~= nil then return kind == rage end
 end
 
 -- Preserve the skull sentinel and keep unknown levels distinct from normal mobs.
@@ -192,8 +209,8 @@ end
 -- Roster changes are coalesced. Never trust the previously selected raid
 -- token by itself while a role change or roster reorder is pending.
 function API.IsOtherTank(unit)
-    return API.IsPeer(unit) and Read(_G.UnitGroupRolesAssigned, unit) == "TANK"
-        and Read(_G.UnitGroupRolesAssigned, "player") == "TANK"
+    return Read(_G.UnitGroupRolesAssigned, unit) == "TANK"
+        and Read(_G.UnitGroupRolesAssigned, "player") == "TANK" and DistinctTank(unit)
 end
 
 function API.Name(unit)
@@ -328,8 +345,13 @@ function API.Aura(unit, ids, observe, wantDuration)
             if Readable(aura) and Number(aura.spellId) == id then
                 if observe then observe(unit, id, 1, aura) end
                 local dispel = Public(aura.dispelName)
+                local own
+                if unit == "player" then
+                    local source = Public(aura.isFromPlayerOrPlayerPet)
+                    if type(source) == "boolean" then own = source end
+                end
                 return true, Number(aura.expirationTime), Number(aura.applications), Number(aura.auraInstanceID),
-                    type(dispel) == "string" and dispel or nil, nil, wantDuration and Number(aura.duration) or nil
+                    type(dispel) == "string" and dispel or nil, nil, wantDuration and Number(aura.duration) or nil, own
             elseif (secret and (secret(aura) or secret(err))) or aura or err then
                 uncertain = true
                 if observe then

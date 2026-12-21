@@ -404,11 +404,13 @@ function UI.SlotsOf(id)
     end
     return out
 end
+local gpTip = setmetatable({}, { __mode = "k" })   -- GI-499：弱表记提示去重，不往暴雪 GameTooltip 写字段
+UI._tip = gpTip
 local function tipAdd(tt, id)
-    if not tt or not id or tt.__gifGP == id or not tt.AddLine then return end
+    if not tt or not id or gpTip[tt] == id or not tt.AddLine then return end
     local w = UI.SlotsOf(tonumber(id))
     if not w then return end
-    tt.__gifGP = id
+    gpTip[tt] = id
     tt:AddLine("|cff33ff99GI|r " .. L("你计划里要的（", "In your gear plan (") .. w .. L("）", ")"), 1, 0.82, 0)
     tt:Show()
 end
@@ -423,7 +425,7 @@ local function hookTip()
     end
     for _, tt in ipairs({ GameTooltip, ItemRefTooltip }) do
         if tt and tt.HookScript then
-            tt:HookScript("OnTooltipCleared", function(self) self.__gifGP = nil end)
+            tt:HookScript("OnTooltipCleared", function(self) gpTip[self] = nil end)
             if not (TDP and TDP.AddTooltipPostCall) and tt:HasScript("OnTooltipSetItem") then
                 tt:HookScript("OnTooltipSetItem", function(self)
                     local _, link = self:GetItem()

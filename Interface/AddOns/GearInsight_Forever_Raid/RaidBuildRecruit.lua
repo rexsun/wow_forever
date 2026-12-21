@@ -17,20 +17,27 @@ RB.Rec = Rec
 Rec.SHOUT_CD = 45    -- 秒：防手滑连点刷屏提示
 Rec.INV_CD = 15      -- 秒：同一人 15 秒内只邀一次
 Rec.PEND_TTL = 60    -- 秒：已发出邀请在途占位 60 秒（防 5 个坦克同时密进来全拉进组）
+Rec.LIST_INV_CD = 60 -- 秒：名单拉人同一人 60 秒内不重复邀请（防离线刷屏）
+Rec.LIST_TICK = 30   -- 秒：侦测模式开启时每 30 秒请求一次公会名册（C_Timer.NewTicker，不建 OnUpdate）
 Rec.pending = {}     -- [key] = { key, name, cls, kind, spec, at }
-Rec.queue = {}       -- { { key, sender, cls, kind, spec, slot, at } } 12.0 硬件锁兜底待点队列
+Rec.queue = {}       -- { { key, sender, cls, kind, spec, slot, at, fromList } } 12.0 硬件锁兜底待点队列
 Rec.invCD = {}       -- [key] = clock
+Rec.listInvCD = {}   -- [key] = clock（名单拉人冷却）
+Rec.listPending = {} -- [key] = { key, name, alt, at, p }（名单邀请在途，用于系统消息换名重邀/防刷屏）
 Rec.invited = 0
+Rec.listInvited = 0
 Rec.lastShout = 0
+Rec.lastLeadNote = 0
 
 local function clock() return (GetTime and GetTime()) or API.now() end
 local function trim(s) return (tostring(s or ""):gsub("^[ \t\r\n]+", ""):gsub("[ \t\r\n]+$", "")) end
 local function lowASCII(s) return (tostring(s or ""):gsub("[A-Z]", function(c) return c:lower() end)) end
 
--- 存档存进 RB.DB()：recOn（默认关）、recNote（喊话备注）、recCh（频道勾选表）
+-- 存档存进 RB.DB()：recOn（默认关）、listDetect（名单侦测自动组，默认关）、recNote（喊话备注）、recCh（频道勾选表）
 function Rec.DB()
     local d = RB.DB()
     if type(d.recOn) ~= "boolean" then d.recOn = false end
+    if type(d.listDetect) ~= "boolean" then d.listDetect = false end
     if type(d.recNote) ~= "string" then d.recNote = "" end
     if type(d.recCh) ~= "table" then d.recCh = {} end
     return d
@@ -41,6 +48,7 @@ function Rec.SetOn(v)
     if v then Rec.invited = 0 end
     if RB.UI and RB.UI.Refresh then pcall(RB.UI.Refresh) end
 end
+function Rec.ListDetectOn() return Rec.DB().listDetect and true or false end
 
 -- ---------- 1. 按缺口动态生成喊话文案（绝不带插件名、绝不提装等）----------
 local SHORT_CLS = { WARRIOR = "战", PALADIN = "骑", SHAMAN = "萨", HUNTER = "猎", ROGUE = "贼", MAGE = "法", WARLOCK = "术", PRIEST = "牧", DRUID = "德" }
@@ -261,7 +269,353 @@ end
 function Rec.InviteNext()
     local q = table.remove(Rec.queue, 1)
     if not q then return false end
+    if q.fromList then
+        return Rec.InviteListOne(q.sender, q.key, q.p)
+    end
     return Rec.DoInvite(q.sender, q.cls, q.kind, q.spec, q.slot)
+end
+
+-- ---------- 5. 按排团名单一键组人 & 侦测在线自动组人开关（12-20）----------
+local function rosterMod() return ns.RaidScanRoster end
+
+local function groupRoom()
+    local n = 0
+    if GetNumGroupMembers then
+        local ok, v = pcall(GetNumGroupMembers)
+        if ok and tonumber(v) then n = tonumber(v) end
+    end
+    if API.inRaid() then return math.max(0, 40 - n) end
+    if API.inGroup() then return math.max(0, 5 - math.max(1, n)) end
+    return 4
+end
+
+local function altName(n)
+    if type(n) ~= "string" or n == "" then return nil end
+    if n:find("-", 1, true) then return R.Short(n) end
+    local fn = GetNormalizedRealmName or GetRealmName
+    if fn then
+        local ok, r = pcall(fn)
+        if ok and type(r) == "string" and r ~= "" then return n .. "-" .. r end
+    end
+    return nil
+end
+
+local function pruneListPending(cmp)
+    local now = clock()
+    local inTeam = {}
+    if cmp and type(cmp.rows) == "table" then
+        for _, row in ipairs(cmp.rows) do
+            if row.st == "group" then inTeam[row.key] = true end
+        end
+    end
+    for k, x in pairs(Rec.listPending) do
+        if inTeam[k] or now - (x.at or 0) > Rec.LIST_INV_CD then
+            Rec.listPending[k] = nil
+        end
+    end
+end
+
+function Rec.ListSummary()
+    local J = rosterMod()
+    local list = J and select(2, pcall(J.Current)) or nil
+    if type(list) ~= "table" or type(list.ppl) ~= "table" or #list.ppl == 0 then
+        return { hasList = false, total = 0, main = 0, inGroup = 0, online = 0, ready = 0, offline = 0, unknown = 0, readyNames = {}, unknownNames = {}, offlineNames = {} }
+    end
+    local cmp = J.Compare(list)
+    pruneListPending(cmp)
+    local now = clock()
+    local ready, readyNames, unknownNames, offlineNames = 0, {}, {}, {}
+    local mainOnline, mainOffline, mainUnknown, mainInGroup, mainTotal = 0, 0, 0, 0, 0
+    for _, row in ipairs(cmp.rows) do
+        if row.p.st ~= "bench" and row.p.state ~= "r" then
+            mainTotal = mainTotal + 1
+            if row.st == "group" then
+                mainInGroup = mainInGroup + 1
+            elseif row.st == "online" then
+                mainOnline = mainOnline + 1
+                if not row.me then
+                    local onCD = (Rec.listInvCD[row.key] and now - Rec.listInvCD[row.key] < Rec.LIST_INV_CD) or Rec.listPending[row.key] ~= nil
+                    if not onCD then ready = ready + 1 end
+                    readyNames[#readyNames + 1] = row.p.n .. (onCD and L("(已邀)", "(inv)") or "")
+                end
+            elseif row.st == "offline" then
+                mainOffline = mainOffline + 1
+                offlineNames[#offlineNames + 1] = row.p.n
+            else
+                mainUnknown = mainUnknown + 1
+                unknownNames[#unknownNames + 1] = row.p.n
+            end
+        end
+    end
+    return {
+        hasList = true, list = list, cmp = cmp,
+        title = list.title or L("排团名单", "Roster"),
+        total = #cmp.rows, main = mainTotal, inGroup = mainInGroup,
+        online = mainOnline, ready = ready, offline = mainOffline, unknown = mainUnknown,
+        noShow = #(cmp.noShow or {}),
+        readyNames = readyNames, unknownNames = unknownNames, offlineNames = offlineNames,
+    }
+end
+
+function Rec.InviteListOne(targetName, key, p)
+    key = key or S.Key(targetName)
+    if not canInvite() then return false, "notlead" end
+    if API.inGroup() and not API.inRaid() and API.isLeader() and groupRoom() <= 0 then
+        API.convertToRaid()
+    elseif not API.inGroup() then
+        R.pendingRaid = true
+    end
+    local now = clock()
+    local ok = pcall(API.invite, targetName)
+    if ok then
+        Rec.listInvCD[key] = now
+        Rec.listPending[key] = { key = key, name = targetName, alt = altName(targetName), at = now, p = p }
+        local J = rosterMod()
+        if J and J.DB then J.DB().invited[key] = API.now() end
+        Rec.listInvited = (Rec.listInvited or 0) + 1
+        return true, "invited"
+    end
+    -- 12.0 硬件事件保护拦截后台邀请 → 兜底放进「待拉队列」供团长一键点击拉人
+    for _, q in ipairs(Rec.queue) do if q.key == key then return false, "queued" end end
+    Rec.queue[#Rec.queue + 1] = { key = key, sender = targetName, p = p, fromList = true, at = now }
+    return false, "queued"
+end
+
+-- 核心扫描并邀请名单成员：manual=true 为团长手动点击「名单一键组」，manual=false 为「侦测模式」自动触发（关闭时绝不执行）
+function Rec.ListSweep(opts)
+    opts = opts or {}
+    local manual = opts.manual and true or false
+    local includeUnknown = manual and opts.includeUnknown and true or false
+    local res = { sent = 0, queued = 0, left = 0, names = {} }
+    if not manual and not Rec.ListDetectOn() then res.why = "off"; return res end
+    local J = rosterMod()
+    local list = J and select(2, pcall(J.Current)) or nil
+    if type(list) ~= "table" or type(list.ppl) ~= "table" or #list.ppl == 0 then
+        res.why = "nolist"
+        return res
+    end
+    local cmp = J.Compare(list)
+    pruneListPending(cmp)
+    res.inGroup, res.online, res.offline, res.unknown = cmp.inGroup or 0, cmp.online or 0, cmp.offline or 0, cmp.unknown or 0
+    res.noShow = #(cmp.noShow or {})
+    if not manual and Rec.ListDetectOn() and #cmp.rows > 0 and res.noShow == 0 and res.inGroup > 0 then
+        Rec.SetListDetect(false)
+        R.Print(L("名单侦测：名单正式团员已全部到齐，已自动关闭侦测模式", "Roster detect: all formal members are in raid, auto-stopped"))
+        res.why = "allin"
+        return res
+    end
+    if not canInvite() then
+        res.why = "notlead"
+        local now = clock()
+        if manual or (now - (Rec.lastLeadNote or 0) >= 30) then
+            Rec.lastLeadNote = now
+            R.Print(L("名单组人：你不是团长 / 助理，无法邀请", "Roster invite: you are not leader / assist"))
+        end
+        return res
+    end
+    local now = clock()
+    local targets = {}
+    for _, row in ipairs(cmp.rows) do
+        if not row.me and row.p.st ~= "bench" and row.p.state ~= "r" and row.st ~= "group" then
+            local okSt = (row.st == "online") or (includeUnknown and row.st == "unknown")
+            local onCD = (Rec.listInvCD[row.key] and now - Rec.listInvCD[row.key] < Rec.LIST_INV_CD) or Rec.listPending[row.key] ~= nil
+            if okSt and not onCD then
+                targets[#targets + 1] = row
+            end
+        end
+    end
+    if #targets == 0 then
+        res.why = "none"
+        return res
+    end
+    local cap = groupRoom()
+    if API.inGroup() and not API.inRaid() and API.isLeader() and #targets > cap then
+        API.convertToRaid()
+        res.converted = true
+        cap = math.max(cap, 40 - ((GetNumGroupMembers and tonumber((select(2, pcall(GetNumGroupMembers))))) or 1))
+    elseif not API.inGroup() and #targets > cap then
+        R.pendingRaid = true
+    end
+    local nTry = math.min(cap, #targets)
+    for i = 1, nTry do
+        local row = targets[i]
+        local nm = row.name or row.p.n
+        local ok, st = Rec.InviteListOne(nm, row.key, row.p)
+        if ok then
+            res.sent = res.sent + 1
+            res.names[#res.names + 1] = R.Short(nm)
+        elseif st == "queued" then
+            res.queued = res.queued + 1
+        end
+    end
+    res.left = math.max(0, #targets - nTry)
+    if res.sent > 0 then
+        local tail = res.left > 0 and string.format(L("（待转团后补拉 %d 人）", " (%d waiting for raid convert)"), res.left) or ""
+        R.Print(string.format(L("%s：已邀请 %d 人（%s）%s", "%s: invited %d (%s)%s"),
+            manual and L("名单组人", "Roster invite") or L("名单侦测", "Roster detect"),
+            res.sent, table.concat(res.names, "、"), tail))
+    elseif res.queued > 0 then
+        R.Print(string.format(L("名单侦测：%d 位名单成员在线（12.0 硬件保护已转入「待拉 %d」按钮，点一下即可拉人）", "Roster detect: %d online (queued in Quick Invite %d)"),
+            res.queued, #Rec.queue))
+    end
+    if RB.UI and RB.UI.Refresh then pcall(RB.UI.Refresh) end
+    return res
+end
+
+-- 手动点击「名单一键组」：左键只拉确认在线；右键(includeUnknown=true)对未知非公会非好友试拉一次（60秒冷却不刷屏）
+function Rec.InviteListNow(includeUnknown)
+    if not API.inCombat() then pcall(API.requestRoster) end
+    local res = Rec.ListSweep({ manual = true, includeUnknown = includeUnknown and true or false, reason = "click" })
+    if res.why == "nolist" then
+        R.Print(L("名单组人：当前没有导入名单（可在下方输入框直接粘贴 GIRP2/人名导入，或在「团队扫描 → 名单对照」导入）", "Roster invite: no roster imported yet"))
+    elseif res.why == "none" then
+        local sm = Rec.ListSummary()
+        if sm.hasList then
+            if sm.noShow == 0 and sm.inGroup > 0 then
+                R.Print(L("名单组人：名单里的正式团员已经全部在团里了", "Roster invite: all formal members are already in the raid"))
+            elseif sm.unknown > 0 and not includeUnknown then
+                R.Print(string.format(L("名单组人：当前无可拉的在线成员（已在团 %d · 在线冷却/已邀 %d · 离线 %d · 未知 %d 人非公会非好友，可右键本按钮试拉一次或开「侦测组人」等他们密你）",
+                    "Roster invite: 0 ready online (%d in raid, %d offline, %d unknown; right-click to try unknown once)"),
+                    sm.inGroup, math.max(0, sm.online - sm.ready), sm.offline, sm.unknown))
+            else
+                R.Print(string.format(L("名单组人：当前无可拉成员（已在团 %d · 离线 %d · 未知 %d，刚邀过的 60 秒内不重复拉）",
+                    "Roster invite: none ready (%d in raid, %d offline, %d unknown; 60s cooldown)"),
+                    sm.inGroup, sm.offline, sm.unknown))
+            end
+        end
+    end
+    if RB.UI and RB.UI.Refresh then pcall(RB.UI.Refresh) end
+    return res
+end
+
+-- 侦测模式总开关：默认关；打开立刻侦测在线并自动组人；关闭立刻停止一切自动侦测与自动组人
+function Rec.SetListDetect(v)
+    local on = v and true or false
+    Rec.DB().listDetect = on
+    if on then
+        Rec.listInvited = 0
+        if not API.inCombat() then pcall(API.requestRoster) end
+        local sm = Rec.ListSummary()
+        if not sm.hasList then
+            R.Print(L("名单侦测：|cff33ff99已开启|r（当前未导入名单，粘贴导入名单后会自动侦测在线并拉进组）", "Roster detect: ON (no roster yet)"))
+        else
+            R.Print(string.format(L("名单侦测：|cff33ff99已开启|r「%s」（在团 %d/%d · 在线 %d · 离线 %d · 未知 %d；监听上线与名单密语自动拉进团）",
+                "Roster detect: ON (%s: %d/%d in raid, %d online, %d offline, %d unknown)"),
+                sm.title, sm.inGroup, sm.main, sm.online, sm.offline, sm.unknown))
+            Rec.ListSweep({ manual = false, reason = "toggle" })
+        end
+    else
+        Rec.listPending = {}
+        for i = #Rec.queue, 1, -1 do
+            if Rec.queue[i] and Rec.queue[i].fromList then table.remove(Rec.queue, i) end
+        end
+        R.Print(L("名单侦测：|cff999999已关闭|r（已停止自动侦测与自动组人）", "Roster detect: OFF (auto-invite stopped)"))
+    end
+    if RB.UI and RB.UI.Refresh then pcall(RB.UI.Refresh) end
+    return on
+end
+
+-- 在开团页输入框直接粘贴排团名单（GIRP2 / GIRP1 / 多行或逗号人名）
+function Rec.ImportRoster(text)
+    local J = rosterMod()
+    if not (J and J.Import) then return nil end
+    local p = J.Import(text)
+    if not p then return nil end
+    local sm = Rec.ListSummary()
+    R.Print(string.format(L("开团名单已导入：%s（共 %d 人，确认在线 %d · 离线 %d · 未知 %d）",
+        "Roster imported: %s (%d total, %d online, %d offline, %d unknown)"),
+        sm.title, sm.total, sm.online, sm.offline, sm.unknown))
+    if Rec.ListDetectOn() then
+        Rec.ListSweep({ manual = false, reason = "import" })
+    end
+    if RB.UI and RB.UI.Refresh then pcall(RB.UI.Refresh) end
+    return p
+end
+
+-- 侦测模式开启时，收到名单内成员密语（特别是既不同公会也不是好友的「未知」成员）自动拉进团，绝不自动回复陌生人
+function Rec.OnListWhisper(msg, sender)
+    if not Rec.ListDetectOn() then return false, "off" end
+    if type(sender) ~= "string" or sender == "" then return false, "nosender" end
+    if issecretvalue and (issecretvalue(sender) or issecretvalue(msg)) then return false, "secret" end
+    local J = rosterMod()
+    local list = J and select(2, pcall(J.Current)) or nil
+    if type(list) ~= "table" or type(list.ppl) ~= "table" or #list.ppl == 0 then return false, "nolist" end
+    local full, first = {}, {}
+    for _, p in ipairs(list.ppl) do
+        if type(p) == "table" and type(p.n) == "string" and p.n ~= "" then
+            full[S.Key(p.n)] = p
+            local fk = S.Key(S.First(p.n))
+            first[fk] = first[fk] == nil and p or false
+        end
+    end
+    local key = S.Key(sender)
+    local p = full[key]
+    if not p and not R.Short(sender):find(" ", 1, true) then p = first[key] or nil end
+    if not p or p.st == "bench" or p.state == "r" then return false, "notlisted" end
+    local cmp = J.Compare(list)
+    for _, row in ipairs(cmp.rows) do
+        if row.key == S.Key(p.n) and row.st == "group" then return false, "inteam" end
+    end
+    local pKey = S.Key(p.n)
+    local now = clock()
+    if Rec.listInvCD[pKey] and now - Rec.listInvCD[pKey] < Rec.LIST_INV_CD then return false, "cd" end
+    local ok, st = Rec.InviteListOne(sender, pKey, p)
+    if ok then
+        R.Print(string.format(L("名单侦测：收到名单成员 %s 密语，已自动邀请", "Roster detect: whispered by listed %s, invited"), R.Short(sender)))
+        if RB.UI and RB.UI.Refresh then pcall(RB.UI.Refresh) end
+        return true, "invited"
+    end
+    if st == "queued" then
+        R.Print(string.format(L("名单侦测：名单成员 %s 密语求组（请点「待拉 %d」一键邀请）", "Roster detect: listed %s whispered - click Quick Invite (%d)"), R.Short(sender), #Rec.queue))
+        if RB.UI and RB.UI.Refresh then pcall(RB.UI.Refresh) end
+        return true, "queued"
+    end
+    return false, st
+end
+
+-- 系统消息守卫：名单邀请若返回「未找到名为 X 的在线玩家」，仅换一次写法重试，绝不循环刷屏（防 GI-490）
+function Rec.OnSystemMsg(msg)
+    if type(msg) ~= "string" or (issecretvalue and issecretvalue(msg)) or not next(Rec.listPending) then return false end
+    local busy = (R.AI and R.AI.Busy and R.AI.Busy(msg)) or msg:match("^(.-)已经加入了别的队伍") or msg:match("^(.-) is already in a group")
+    if busy and busy ~= "" then
+        local k = S.Key(busy)
+        for kk, x in pairs(Rec.listPending) do
+            if kk == k or S.Key(x.name) == k or S.Key(S.First(x.name)) == k then
+                Rec.listPending[kk] = nil
+                R.Print(string.format(L("名单组人：%s 还在别的队伍里，请让他退队后再邀", "Roster invite: %s is already in another group"), R.Short(x.name)))
+                return true
+            end
+        end
+        return false
+    end
+    local who = (R.AI and R.AI.NotFound and R.AI.NotFound(msg)) or nil
+    if type(who) ~= "string" or who == "" then
+        who = msg:match("未找到名为“([^”]+)”") or msg:match('未找到名为"([^"]+)"') or msg:match("No player named '([^']+)'") or who
+    end
+    if not who and msg:find("未找到名为", 1, true) then who = true end
+    if not who then return false end
+    local now, hit, cnt = clock(), nil, 0
+    for kk, x in pairs(Rec.listPending) do
+        if now - (x.at or 0) > 10 then Rec.listPending[kk] = nil
+        else
+            cnt = cnt + 1
+            if type(who) == "string" and (kk == S.Key(who) or S.Key(x.name) == S.Key(who)) then hit = kk end
+        end
+    end
+    if not hit and cnt == 1 then hit = next(Rec.listPending) end
+    local x = hit and Rec.listPending[hit]
+    if not x then return false end
+    Rec.listPending[hit] = nil
+    if x.alt then
+        local a = x.alt
+        x.alt, x.at, x.name = nil, now, a
+        Rec.listPending[hit] = x
+        pcall(API.invite, a)
+        return true
+    end
+    Rec.listInvCD[hit] = now
+    R.Print(string.format(L("名单组人：%s 未在线或未找到（60 秒内不再重试）", "Roster invite: %s not found/online (60s cooldown)"), R.Short(x.name)))
+    return true
 end
 
 -- 私聊入口：只筛选符合缺口的，绝不自动回复陌生人
@@ -296,18 +650,51 @@ function Rec.OnWhisper(msg, sender, guid)
     return false, "full"
 end
 
--- 事件框（只监听私聊和队伍更新，不建 OnUpdate）
+-- 事件框（只监听私聊、队伍更新、公会/好友上线、系统消息，不建 OnUpdate）
 local rf = CreateFrame("Frame")
 Rec.frame = rf
-API.regEvents(rf, { "CHAT_MSG_WHISPER", "GROUP_ROSTER_UPDATE" })
+API.regEvents(rf, { "CHAT_MSG_WHISPER", "GROUP_ROSTER_UPDATE", "GUILD_ROSTER_UPDATE", "FRIENDLIST_UPDATE", "CHAT_MSG_SYSTEM" })
 rf:SetScript("OnEvent", function(_, e, a1, a2, _, _, _, _, _, _, _, _, _, a12)
     if e == "CHAT_MSG_WHISPER" then
-        pcall(Rec.OnWhisper, a1, a2, a12)
+        local ok, handled = pcall(Rec.OnListWhisper, a1, a2)
+        if not (ok and handled) then
+            pcall(Rec.OnWhisper, a1, a2, a12)
+        end
+    elseif e == "GUILD_ROSTER_UPDATE" or e == "FRIENDLIST_UPDATE" then
+        if Rec.ListDetectOn() then
+            pcall(Rec.ListSweep, { manual = false, reason = e })
+        elseif RB.UI and RB.UI.IsShown and RB.UI.IsShown() then
+            RB.RefreshSoon()
+        end
+    elseif e == "CHAT_MSG_SYSTEM" then
+        pcall(Rec.OnSystemMsg, a1)
     elseif e == "GROUP_ROSTER_UPDATE" then
         prunePending()
+        if R.pendingRaid and API.inGroup() and not API.inRaid() and API.isLeader() and not API.inCombat() then
+            R.pendingRaid = false
+            API.convertToRaid()
+        end
+        if Rec.ListDetectOn() then
+            if C_Timer and C_Timer.After then
+                C_Timer.After(0.4, function()
+                    if Rec.ListDetectOn() then pcall(Rec.ListSweep, { manual = false, reason = "roster" }) end
+                end)
+            else
+                pcall(Rec.ListSweep, { manual = false, reason = "roster" })
+            end
+        end
         if Rec.On() and not Rec.ShoutText() then
             Rec.SetOn(false)
             R.Print(L("开团招人：模板坑位已全部就位，已自动停止招人", "Recruit: all slots filled, auto-stopped"))
         end
     end
 end)
+
+-- 侦测模式开启时每 30 秒刷新一次公会名册（关闭时零操作，不建 OnUpdate）
+if C_Timer and C_Timer.NewTicker then
+    Rec.listTicker = C_Timer.NewTicker(Rec.LIST_TICK, function()
+        if Rec.ListDetectOn() and not API.inCombat() then
+            pcall(API.requestRoster)
+        end
+    end)
+end

@@ -253,8 +253,9 @@ function P.SkinTipOn(v)
     if v ~= nil then ns.db.ui = ns.db.ui or {}; if v then ns.db.ui.skinTip = nil else ns.db.ui.skinTip = false end end
     return not (ns.db and ns.db.ui and ns.db.ui.skinTip == false)
 end
+local skinTip = setmetatable({}, { __mode = "k" })   -- GI-499：弱表记提示去重，不往暴雪 GameTooltip 写字段
 function P.SkinTip(tt)
-    if P.skinMax or not tt or tt.__gifSkin or not tt.GetUnit or not P.SkinTipOn() then return false end
+    if P.skinMax or not tt or skinTip[tt] or not tt.GetUnit or not P.SkinTipOn() then return false end
     local _, unit = tt:GetUnit()
     if not unit or ns.Secret(unit) or (UnitIsPlayer and UnitIsPlayer(unit)) then return false end
     local sk = mySkinning()
@@ -278,7 +279,7 @@ function P.SkinTip(tt)
     if not r then tt:AddLine(line, 1, 0.82, 0)
     elseif r >= req then tt:AddLine(line, 0.25, 1, 0.4)
     else tt:AddLine(line, 1, 0.35, 0.3) end
-    tt.__gifSkin = true
+    skinTip[tt] = true
     if tt.Show then tt:Show() end
     return true, line
 end
@@ -290,5 +291,5 @@ table.insert(ns.modules, function()
     elseif tt.HasScript and tt:HasScript("OnTooltipSetUnit") then
         tt:HookScript("OnTooltipSetUnit", function(self) pcall(P.SkinTip, self) end)
     end
-    if tt.HookScript then tt:HookScript("OnTooltipCleared", function(self) self.__gifSkin = nil end) end
+    if tt.HookScript then tt:HookScript("OnTooltipCleared", function(self) skinTip[self] = nil end) end
 end)

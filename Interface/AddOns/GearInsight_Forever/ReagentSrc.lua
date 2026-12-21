@@ -106,8 +106,10 @@ function M.Nearest(id)
     return all[1], total
 end
 
+local matTip = setmetatable({}, { __mode = "k" })   -- GI-499：弱表记提示去重，不往暴雪 GameTooltip 写字段
+M._tipSeen = matTip
 function M.AddToTooltip(tt, id)
-    if not M.Enabled() or not id or tt.__gifMat == id then return false end
+    if not M.Enabled() or not id or matTip[tt] == id then return false end
     local ls
     if IsShiftKeyDown and IsShiftKeyDown() then ls = M.Lines(id)
     else
@@ -119,7 +121,7 @@ function M.AddToTooltip(tt, id)
         end
     end
     if not ls or #ls == 0 then return false end
-    tt.__gifMat = id
+    matTip[tt] = id
     tt:AddLine("|cff33ff99GI|r " .. L("从哪来（经典旧世参考）", "Where to get it (Classic reference)"), 1, 0.82, 0.4)
     for _, s in ipairs(ls) do tt:AddLine("  " .. (ns.EnSafe and ns.EnSafe(s) or s), 0.85, 0.85, 0.85, true) end
     tt:Show()
@@ -136,7 +138,7 @@ local function hook()
     end
     for _, tt in ipairs({ GameTooltip, ItemRefTooltip }) do
         if tt then
-            tt:HookScript("OnTooltipCleared", function(self) self.__gifMat = nil end)
+            tt:HookScript("OnTooltipCleared", function(self) matTip[self] = nil end)
             if not (TooltipDataProcessor and Enum and Enum.TooltipDataType) and tt:HasScript("OnTooltipSetItem") then
                 tt:HookScript("OnTooltipSetItem", function(self)
                     local _, link = self:GetItem()

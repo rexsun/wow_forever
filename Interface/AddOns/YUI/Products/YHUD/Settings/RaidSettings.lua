@@ -134,17 +134,20 @@ local function Resolve(item, row)
     local roles = (item.tankOnly or item.source == "otherTank") and "T" or row and row.roles or item.who or "ALL"
     -- 原施法条改为计时子项后，不再把旧的组件覆盖带入预览或定位。
     local view = item.kind == "timeline" and item.kind or row and row.view or item.kind
-    return on, view, row and row.lead or item.lead or 0, roles
+    local small = item.smallText == true
+    if row and row.smallText ~= nil then small = row.smallText end
+    return on, view, row and row.lead or item.lead or 0, roles, small
 end
 
 function Settings:Visual(item, useDraft)
     if not (item and item.uid) then return nil end
     local cache = useDraft and draftRows or liveRows
     local uid = item.uid
-    local on, view, lead, roles = Resolve(item, self:Read(useDraft).vis[uid])
+    local on, view, lead, roles, small = Resolve(item, self:Read(useDraft).vis[uid])
     local result = cache[uid]
-    if not result or result.on ~= on or result.view ~= view or result.lead ~= lead or result.roles ~= roles then
-        result = { on = on, view = view, lead = lead, roles = roles }
+    if not result or result.on ~= on or result.view ~= view or result.lead ~= lead or result.roles ~= roles
+        or result.smallText ~= small then
+        result = { on = on, view = view, lead = lead, roles = roles, smallText = small }
         cache[uid] = result
     end
     return result
@@ -165,10 +168,11 @@ local function ValidPatch(patch)
     if patch.reset == true then return true end
     if patch.on ~= nil and type(patch.on) ~= "boolean" then return false end
     if patch.view ~= nil and not defaults.layout[patch.view] then return false end
+    if patch.smallText ~= nil and type(patch.smallText) ~= "boolean" then return false end
     if patch.lead ~= nil and not (type(patch.lead) == "number"
         and patch.lead >= 0 and patch.lead <= 60) then return false end
     if patch.roles ~= nil and not HUD:IsRaidRoleSet(patch.roles) then return false end
-    return patch.on ~= nil or patch.view ~= nil or patch.lead ~= nil or patch.roles ~= nil
+    return patch.on ~= nil or patch.view ~= nil or patch.lead ~= nil or patch.roles ~= nil or patch.smallText ~= nil
 end
 
 function Settings:PatchVisuals(changes)
@@ -192,7 +196,8 @@ function Settings:PatchVisuals(changes)
             if (item.tankOnly or item.source == "otherTank") and patch.roles and patch.roles ~= "T" then
                 return nil, "invalid-settings"
             end
-            local on, view, lead, roles = Resolve(item, vis[uid])
+            local on, view, lead, roles, small = Resolve(item, vis[uid])
+            if patch.smallText ~= nil then small = patch.smallText end
             roles = patch.roles or roles
             if patch.on ~= nil then on = patch.on end
             view = patch.view or view
@@ -200,6 +205,7 @@ function Settings:PatchVisuals(changes)
             local row = {}
             if on ~= (item.visual == true) then row.on = on end
             if view ~= item.kind then row.view = view end
+            if small ~= (item.smallText == true) then row.smallText = small end
             if lead ~= (item.lead or 0) then row.lead = lead end
             if roles ~= (item.who or "ALL") then row.roles = roles end
             vis[uid] = next(row) and row or nil

@@ -383,7 +383,7 @@ function QM.PubIdx()
     return n and LY.ChanIndex and LY.ChanIndex(n) or nil
 end
 -- 一条出队消息 = { t = 正文, c = "GUILD" | "WHISPER" | "CHANNEL", to = 密语对象 }
-QM.whisperedAt = {}   -- [对方全名] = 上次密他的时间（过滤「没有找到玩家」用）
+QM.whisperedAt = ns.whisperDataAt or {}   -- [对方全名] = 上次密他的时间（过滤「没有找到玩家」用）；12-18 和内核共用一张表：所有模块的密语数据都登记（Core.lua）
 local function send(m)
     local fn = (C_ChatInfo and C_ChatInfo.SendAddonMessage) or SendAddonMessage
     if not fn then QM.lastCode, QM.lastName = nil, "NoApi"; return false end
@@ -394,7 +394,7 @@ local function send(m)
         return true
     end
     local ok, result = pcall(fn, PREFIX, m.t, m.c, m.to)
-    if m.c == "WHISPER" then QM.whisperedAt[m.to] = now() end
+    if m.c == "WHISPER" then if ns.NoteWhisper then ns.NoteWhisper(m.to) else QM.whisperedAt[m.to] = now() end end
     QM.lastVia = m.c
     local success = Enum and Enum.SendAddonMessageResult and Enum.SendAddonMessageResult.Success or 0
     local good = ok and (result == nil or result == true or result == success)
@@ -587,7 +587,7 @@ local function onUpdate(_, el)
     end
 end
 
--- 「没有找到玩家」：我们 10 秒内密过的人下线了，游戏会在聊天框回一句 → 只过滤这一种、只过滤这些人（官方过滤器口子，不碰聊天框）
+-- 「没有找到玩家」：我们 15 秒内密过的人下线了，游戏会在聊天框回一句 → 只过滤这一种、只过滤这些人（官方过滤器口子，不碰聊天框）
 local function notFoundPat()
     local f = _G.ERR_CHAT_PLAYER_NOT_FOUND_S
     if type(f) ~= "string" then return nil end
@@ -599,11 +599,12 @@ function QM.SysFilter(_, _, msg)
     local pat = notFoundPat()
     if not (pat and msg:match(pat)) then return false end
     for name, t in pairs(QM.whisperedAt) do   -- 引号样式各客户端不同：直接看这句里有没有我们刚密过的名字
-        if now() - t <= 10 and msg:find(short(name), 1, true) then return true end
+        if now() - t <= 15 and msg:find(short(name), 1, true) then return true end
     end
     return false
 end
-if ChatFrame_AddMessageEventFilter then pcall(ChatFrame_AddMessageEventFilter, "CHAT_MSG_SYSTEM", QM.SysFilter) end
+if ChatFrame_AddMessageEventFilter then pcall(ChatFrame_AddMessageEventFilter, "CHAT_MSG_SYSTEM", QM.SysFilter)
+elseif ChatFrameUtil and ChatFrameUtil.AddMessageEventFilter then pcall(ChatFrameUtil.AddMessageEventFilter, "CHAT_MSG_SYSTEM", QM.SysFilter) end
 
 -- 10-18 用户截图「同工会的优先标注并置顶」：用游戏自带公会名单（短名）认人，不靠对方插件发公会名。
 --   名单在 GUILD_ROSTER_UPDATE 时重建（事件很密 → 最多 10 秒一次），抽屉打开时向服务器要一次名单（60 秒内不重复要）

@@ -622,13 +622,22 @@ function Panel:CreateDetail()
         local options = {}
         if self.item then
             for _, kind in ipairs({"aura","ring","cast","alert","timeline"}) do
-                if (kind == "timeline") == (self.item.kind == "timeline") then
+                if kind == "alert" and self.item.kind ~= "timeline" then
+                    options[#options+1] = Option("alert", T("alertLarge"))
+                    options[#options+1] = Option("alertSmall", T("alertSmall"))
+                elseif (kind == "timeline") == (self.item.kind == "timeline") then
                     options[#options+1] = Option(kind, T("view."..kind))
                 end
             end
         end
         return options
-    end, function(value) self:SetVisual(self.item, {view=value}) end)
+    end, function(value)
+        if value == "alert" or value == "alertSmall" then
+            self:SetVisual(self.item, {view="alert",smallText=value=="alertSmall"})
+        else
+            self:SetVisual(self.item, {view=value})
+        end
+    end)
     d.locate = Button(parent, T("locate"), 82, function() self:Design(true) end)
     d.locate:SetPoint("LEFT", d.view, "RIGHT", 8, 0)
     d.leadText = Label(parent, T("lead"))
@@ -829,7 +838,7 @@ function Panel:PaintDetail()
         d.visual:SetDisabled(not editable)
         y = PaintAudience(d.visualRoles, d.visualTitle, d.visual, item, vis, editable, room, y)
         At(d.view, 0, y, w-90)
-        d.view:SetValue(vis.view, true)
+        d.view:SetValue(vis.view == "alert" and vis.smallText and "alertSmall" or vis.view, true)
         d.view:SetDisabled(not editable or item.kind == "timeline")
         d.locate:Show()
         d.locate:SetDisabled(not design)

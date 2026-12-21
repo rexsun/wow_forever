@@ -19,9 +19,11 @@ local SEGS = {
     -- 12-10 任务分配（RaidAssign / RaidAssignUI）：设置里关了「任务分配」= 这一段不出
     { key = "asg", zh = "任务分配", en = "Assign", on = function() return R.ASG ~= nil and R.ASG.On() end, ui = function() return R.ASG and R.ASG.UI end },
     -- 12-11 团长指挥（RaidCmdStub.lua → 按需子插件 _RaidCmd + 副本模块）：设置里关了「团长指挥」= 这一段不出；点开才加载引擎
-    { key = "cmd", zh = "指挥", en = "Command", on = function() return R.CMD ~= nil and R.CMD.On() end, ui = function() return R.CMD and R.CMD.UI end },
+    { key = "cmd", zh = "指挥", en = "Command", w = 46, on = function() return R.CMD ~= nil and R.CMD.On() end, ui = function() return R.CMD and R.CMD.UI end },
     -- 12-15 开团 · 8 队模板视图（RaidBuild / RaidBuildUI，HOLD；排在 toc 的本文件后面，加载后 R.RB 才有）：设置里关了「开团视图」/ HOLD 没进包 = 这一段不出
-    { key = "build", zh = "开团", en = "Builder", on = function() return R.RB ~= nil and R.RB.On() end, ui = function() return R.RB and R.RB.UI end },
+    { key = "build", zh = "开团", en = "Builder", w = 46, on = function() return R.RB ~= nil and R.RB.On() end, ui = function() return R.RB and R.RB.UI end },
+    -- 12-20 团员 · 开团前一天备战自检（RaidPrep / RaidPrepUI）：随时点开核对包/银行/耐久/空格/门任务
+    { key = "prep", zh = "备战", en = "Prep", w = 46, on = function() return R.Prep ~= nil end, ui = function() return R.Prep and R.Prep.UI end },
 }
 local frame, host, clF
 
@@ -119,12 +121,13 @@ local function build(f)
     f.segs = {}
     local x = 60
     for _, s in ipairs(SEGS) do
-        local b = ns.SegButton and ns.SegButton(f, L(s.zh, s.en), 68, 22) or ns.Button(f, L(s.zh, s.en), 68, 22)
+        local sw = s.w or 66
+        local b = ns.SegButton and ns.SegButton(f, L(s.zh, s.en), sw, 22) or ns.Button(f, L(s.zh, s.en), sw, 22)
         b:SetPoint("TOPLEFT", x, -7)
         b.key = s.key
         b:SetScript("OnClick", function() P.Show(s.key) end)
         f.segs[#f.segs + 1] = b
-        x = x + 72   -- 12-15 加第 7 段「开团」→ 68 宽 / 72 步长：60 + 6 × 72 + 68 = 560，照样让开右上角「本页设置」。12-12 6 段压到 80 宽 / 84 步长：60 + 5 × 84 + 80 = 560，让开右上角「本页设置」（570~662）；之前 92/96 排到 644 跟它叠成「指挥设置」
+        x = x + sw + 4   -- 12-20 8 段（5×66 + 3×46 + 7×4 = 496 → 60+496 = 556，宽裕让开右上角「本页设置」570~662）
     end
     local ln = f:CreateTexture(nil, "ARTWORK")
     if ln.SetColorTexture then ln:SetColorTexture(0.3, 0.3, 0.3, 0.6) end

@@ -21,7 +21,7 @@ local genericCast = {}
 local gazeTarget = { span = 3, smallText = true, priority = -2 }
 local Animation = YUI.Animation
 local Unit = YUI.API and YUI.API.Unit
-local View = { native = {}, observers = {}, nativeCount = 0, ticks = 0 }
+local View = { tanks = {}, native = {}, observers = {}, nativeCount = 0, ticks = 0 }
 HUD.RaidView = View
 -- Resolve the runtime at dispatch time. The standalone view fixture also
 -- runs without RaidContext. Allocate wrappers once, never on a clock tick.
@@ -336,7 +336,6 @@ local function BuildSlot(parent, kind)
     if kind == "alert" then
         local f = Box(parent, 300, 40)
         slot.frame, slot.icon, slot.title = f, Icon(f, 37), Label(f, 32)
-        slot.icon:SetPoint("RIGHT", slot.title, "LEFT", -10, 0)
     elseif kind == "aura" then
         local f = Box(parent, 64, 66)
         slot.frame, slot.icon, slot.detail = f, Icon(f, 45), Label(f, 13)
@@ -447,7 +446,15 @@ local function EndBar(slot)
     slot.driver:SetMinMaxValues(0, 1)
     slot.driver:SetValue(0)
 end
+local function StopAxisMotion(slot)
+    if slot.inMotion then slot.motion:Stop(); slot.inMotion = nil end
+    if slot.settleAt then
+        if slot.settle then slot.settle:Stop() end
+        slot.settleAt = nil
+    end
+end
 local function StopSlot(slot)
+    slot.alertEnd = nil
     if slot.genericCast then
         slot.genericCast = nil
         -- 任一原生写入失败也要继续解绑计时和发光。
@@ -457,11 +464,7 @@ local function StopSlot(slot)
     StopGlow(slot)
     EndBar(slot)
     slot.stalledAt = nil
-    if slot.inMotion then
-        slot.motion:Stop()
-        slot.inMotion = nil
-    end
-    if slot.settleAt then slot.settle:Stop(); slot.settleAt = nil end
+    if slot.vertical then StopAxisMotion(slot) end
     slot.axisKey, slot.axisEnd, slot.axisRow, slot.urgency, slot.axisDue = nil, nil, nil, nil, nil
     if slot.hasCooldown then
         if slot.ring then slot.ring:ClearDuration() else slot.cooldown:Clear() end
@@ -504,7 +507,7 @@ local function HideTile(tile)
     if tile == live.tiles.cast and live.rows.cast[1] == genericCast then live.rows.cast[1] = nil end
     if tile.gaze and gazeTarget.item then ClearGaze(tile) end
     if tile.snow then ClearSnow(tile) end
-    tile.alertAt = nil
+    tile.alertAt, tile.countdown = nil, nil
     for _, slot in ipairs(tile.slots) do StopSlot(slot) end
     tile.over = nil
     tile.frame:Hide()
@@ -727,8 +730,6 @@ local function ConfigureComponent(slot, kind, cfg, small)
         local size = cfg.iconSize or 37
         if small then size = min(size, title + 4) end
         slot.iconSize = size
-        slot.title:ClearAllPoints()
-        slot.title:SetPoint("CENTER", slot.frame, "CENTER", (size + 10) / 2, 0)
         slot.frame:SetHeight(max(title + 8, size + 2))
     elseif kind == "cast" then
         local h, w = BarHeight(cfg, cfg.rowHeight or 25), cfg.barWidth or 234
@@ -755,6 +756,43 @@ local function ConfigureComponent(slot, kind, cfg, small)
 end
 local function SmallSize(cfg)
     return min(22, max(8, floor(TextSize(cfg, "title", cfg.bold and 32 or 28) * .8)))
+end
+-- 提前预报共用现有时钟，普通文字只在到期时唤醒。
+local function AlertTime(slot, clock)
+    if not slot.alertEnd then return end
+    local tenths = ceil((slot.alertEnd - clock) * 10 - 1e-7)
+    if slot.tenths == tenths then return end
+    slot.tenths = tenths
+    slot.digits:SetText(tenths > 0 and NumberText(tenths / 10, true) or "")
+end
+local function AlertLine(slot, row, cfg, clock)
+    local title, icon, size = slot.title, slot.icon, slot.iconSize
+    local font = title.raidTextStyle.size
+    local extra = 0
+    slot.alertEnd = row.countdown and row.at or nil
+    if slot.alertEnd then
+        if not slot.digits then
+            slot.digits = Label(slot.frame, font, "LEFT")
+            slot.digits:SetPoint("LEFT", title, "RIGHT", 8, 0)
+        end
+        local digits, spec = slot.digits, cfg.texts and cfg.texts.title
+        Style(digits, cfg.outline, font, spec, font)
+        TintText(digits, spec, RGB(cfg.color))
+        -- 固定数字列，跨过整秒时不移动标题或图标。
+        local width = TextWidth(digits, row.span >= 10 and "88.8" or "8.8")
+        if width == 0 then width = ceil(font * (row.span >= 10 and 2.6 or 2)) end
+        digits:SetWidth(width)
+        extra = width + 8
+        digits:Show()
+        AlertTime(slot, clock)
+    elseif slot.digits then slot.digits:Hide() end
+    -- 字形的视觉中心比行框略高。图标相对字形补偿，整行仍以原锚点居中。
+    local lift = floor(font * .11 + .5)
+    icon:ClearAllPoints()
+    icon:SetPoint("RIGHT", title, "LEFT", -10, lift)
+    title:ClearAllPoints()
+    title:SetPoint("CENTER", slot.frame, "CENTER", (size + 10 - extra) / 2, -floor(lift / 2))
+    slot.frame:SetWidth(max(150, title:GetStringWidth() + size + 28 + extra))
 end
 local function SoulRing(item)
     return item.boss == 3346 and item.key == "soul" and item.source == "aura"
@@ -804,9 +842,7 @@ local function Bind(slot, kind, row, cfg, index, clock, frozen, compact)
         if kind == "timeline" then title = row.displayTitle end
         slot.title:SetText(title)
         if slot.genericCast then slot.genericCast = nil end
-        if kind == "alert" then
-            slot.frame:SetWidth(max(150, slot.title:GetStringWidth() + slot.iconSize + 28))
-        end
+        if kind == "alert" then AlertLine(slot, row, cfg, clock) end
     end
     if slot.detail then
         local caption = row.name
@@ -868,7 +904,7 @@ end
 -- 竖轴和条形各自复用槽位。图标、数字、名称随同一框体移动，避免锚到
 -- 进度条像素边缘。倒放从位移处走回锚点，到期后也不会弹回起点。
 local function AxisSlot(parent)
-    -- 外层沿时钟匀速移动，内层只吸收避让和校时产生的短暂落差。
+    -- 位移由承载框统一负责，图标、文字和发光共用同一坐标系。
     local carrier = Box(parent, 1, 1)
     local f = Box(carrier, 1, 1)
     f:SetPoint("CENTER")
@@ -877,7 +913,7 @@ local function AxisSlot(parent)
     icon:SetVertexColor(.67, .67, .67)
     local slot = { frame = f, carrier = carrier, vertical = true, icon = icon, timer = Label(f, 15), title = Label(f, 14) }
     slot.timer:SetPoint("CENTER", icon, "CENTER")
-    if f.CreateAnimationGroup then
+    if carrier.CreateAnimationGroup then
         slot.motion = carrier:CreateAnimationGroup()
         slot.move = slot.motion:CreateAnimation("Translation")
         slot.move:SetSmoothing("NONE")
@@ -1042,14 +1078,14 @@ end
 
 local function AxisPosition(slot, clock)
     local y = slot.base or 0
-    if slot.inMotion then y = y + max(0, slot.axisEnd - clock) * slot.speed end
+    if slot.axisEnd then y = y + max(0, slot.axisEnd - clock) * slot.speed end
     if slot.settleAt and clock < slot.settleAt then
         y = y + slot.shift * (slot.settleAt - clock) / slot.settleDuration
     end
     return y
 end
 
--- 外层按统一轴速行进。内层的起点也要避让，不能先占住邻居仍在使用的位置。
+-- 过渡的起点也要避让，不能先占住邻居仍在使用的位置。
 -- 同向且不先结束的相邻位移可以一起保留，其余只用空余间距。复用槽位，不分配逐帧表。
 local function LimitAxisShifts(slots, count, step)
     for i = count - 1, 1, -1 do
@@ -1065,6 +1101,50 @@ local function LimitAxisShifts(slots, count, step)
             local shared = lower.transition >= s.transition and lower.offset or max(0, lower.offset)
             s.offset = max(s.offset, min(0, lower.goal + step - s.goal + shared))
         end
+    end
+end
+
+-- 同一承载框倒放一组连续位移。先走完校正量和这段时间的正常行程，
+-- 再匀速走到锚点，避免子框短动画结束时打断仍在移动的整行。
+local function PlayAxisMotion(slot, clock)
+    local remaining = slot.axisEnd and slot.axisEnd - clock or 0
+    local distance = slot.goal - slot.base
+    local delta, duration = slot.offset, slot.transition
+    if math.abs(delta) > .0001 and duration > 0 then
+        slot.shift, slot.settleDuration, slot.settleAt = delta, duration, clock + duration
+        if slot.move.SetOrder and remaining <= duration then
+            -- 队列内重排、停在轴顶或即将到期时，只需一段。
+            distance, remaining = distance + delta, duration
+        else
+            if not slot.settle then
+                -- 不支持分段位移的宿主保留原来的独立短过渡。
+                local host = slot.move.SetOrder and slot.carrier or slot.frame
+                slot.settle = host:CreateAnimationGroup()
+                slot.nudge = slot.settle:CreateAnimation("Translation")
+                slot.nudge:SetSmoothing("NONE")
+                if slot.move.SetOrder then
+                    slot.glide = slot.settle:CreateAnimation("Translation")
+                    slot.glide:SetSmoothing("NONE")
+                    slot.glide:SetOrder(1)
+                    slot.nudge:SetOrder(2)
+                end
+            end
+            if slot.glide then
+                local travel = slot.speed * duration
+                slot.glide:SetOffset(0, distance - travel)
+                slot.glide:SetDuration(remaining - duration)
+                delta, remaining = delta + travel, 0
+            end
+            slot.nudge:SetOffset(0, delta)
+            slot.nudge:SetDuration(duration)
+            slot.settle:Play(true)
+        end
+    end
+    if remaining > 0 then
+        slot.move:SetOffset(0, distance)
+        slot.move:SetDuration(remaining)
+        slot.motion:Play(true)
+        slot.inMotion = true
     end
 end
 
@@ -1107,7 +1187,7 @@ local function PositionAxis(tile, rows, count, clock, frozen)
             dirty = true
             if same and not frozen and slot.motion then
                 delta = AxisPosition(slot, clock) - y
-                duration = min(.22, row.at and row.at - clock or 0)
+                duration = min(.22, (finish or row.at or clock) - clock)
                 if math.abs(delta) <= .5 or math.abs(delta) > step + 8 + speed * .5 or duration <= .01 then delta = 0 end
             end
         elseif slot.settleAt and slot.settleAt > clock then
@@ -1122,8 +1202,8 @@ local function PositionAxis(tile, rows, count, clock, frozen)
         local slot, row = tile.slots[i], rows[i]
         local queued = i > tile.activeCount
         local base, finish = slot.nextBase, slot.nextEnd
-        if slot.changed then
-            if slot.inMotion then slot.motion:Stop(); slot.inMotion = nil end
+        if slot.changed or math.abs(slot.originalOffset - slot.offset) > .0001 then
+            StopAxisMotion(slot)
             if slot.reanchor then
                 slot.carrier:ClearAllPoints()
                 slot.carrier:SetPoint(tile.left and "RIGHT" or "LEFT", tile.rail, "BOTTOM",
@@ -1131,27 +1211,7 @@ local function PositionAxis(tile, rows, count, clock, frozen)
                 slot.base, slot.left, slot.size = base, tile.left, tile.rowHeight
             end
             slot.axisKey, slot.wave, slot.axisEnd, slot.speed = row.key, row.occurrence, finish, speed
-            if finish then
-                slot.move:SetOffset(0, slot.goal - base)
-                slot.move:SetDuration(finish - clock)
-                slot.motion:Play(true)
-                slot.inMotion = true
-            end
-        end
-        if slot.changed or math.abs(slot.originalOffset - slot.offset) > .0001 then
-            if slot.settleAt then slot.settle:Stop(); slot.settleAt = nil end
-            local delta, duration = slot.offset, slot.transition
-            if math.abs(delta) > .0001 and duration > 0 then
-                if not slot.settle then
-                    slot.settle = slot.frame:CreateAnimationGroup()
-                    slot.nudge = slot.settle:CreateAnimation("Translation")
-                    slot.nudge:SetSmoothing("NONE")
-                end
-                slot.shift, slot.settleDuration, slot.settleAt = delta, duration, clock + duration
-                slot.nudge:SetOffset(0, delta)
-                slot.nudge:SetDuration(duration)
-                slot.settle:Play(true)
-            end
+            PlayAxisMotion(slot, clock)
         end
         if slot.queued ~= queued then
             slot.queued = queued
@@ -1179,6 +1239,7 @@ local function LayoutAlerts(tile, large, small, cfg, clock)
         w, h = frame:GetWidth(), frame:GetHeight()
     end
     tile.alertAt = large and large.at
+    tile.countdown = large and large.countdown or small and small.countdown
     if not small then return w, h end
     local sw, sh
     if small.snowHint then
@@ -1270,7 +1331,7 @@ Render = function(layer, kind, clock, incremental)
         tile.empty:SetShown(empty == true)
         if empty then tile.empty:SetText(rows[1].name) end
     end
-    if empty then tile.alertAt = nil end
+    if empty then tile.alertAt, tile.countdown = nil, nil end
     if kind == "timeline" then
         incremental = incremental and tile.vertical and f:IsShown()
         count = PrepareTimeline(tile, cfg, rows, count, inline, clock, incremental)
@@ -1452,8 +1513,12 @@ local function UpdateLayer(layer, clock)
         if changed then
             if kind == "timeline" and layer ~= live then table.sort(rows, Earlier) end
             Render(layer, kind, clock)
-        elseif moving and kind ~= "alert" and tile and tile.frame:IsShown() and rows[1] and not rows[1].placeholder then
-            if tile.vertical and tile.enterAt and tile.enterAt <= clock then
+        elseif moving and tile and tile.frame:IsShown() and rows[1] and not rows[1].placeholder then
+            if kind == "alert" then
+                if tile.countdown then
+                    for i = 1, #tile.slots do AlertTime(tile.slots[i], clock) end
+                end
+            elseif tile.vertical and tile.enterAt and tile.enterAt <= clock then
                 Render(layer, kind, clock, true)
             else
                 local count = tile.axisCount or min(#rows, capacity[kind])
@@ -1475,6 +1540,9 @@ local function LayerWake(layer, now, deadline)
         if tile and tile.frame:IsShown() and (layer ~= preview or Moving(kind)) then
             if kind == "alert" then
                 if tile.alertAt then deadline = min(deadline or tile.alertAt, tile.alertAt) end
+                if tile.countdown then
+                    deadline = min(deadline or math.huge, View.clockAt or math.huge, now + CLOCK_INTERVAL)
+                end
             else
                 for i = 1, min(#rows, capacity[kind]) do
                     if rows[i].at then
@@ -1561,12 +1629,18 @@ local function AlertCue(item, override)
     if item.voice and item.voice ~= "" then return item.voice end
     return item.action or item.name
 end
-local function Record(kind, item, key, at, span, opts)
+local function SmallAlert(item, visual)
+    if visual and visual.smallText ~= nil then return visual.smallText end
+    return item.smallText == true
+end
+local function Record(kind, item, key, at, span, opts, visual)
     local provisional = opts and opts.provisional
     local moveHint = kind == "alert" and opts and opts.moveHint == true
-    local small = kind == "alert" and (item.smallText == true or moveHint)
+    local small = kind == "alert" and (moveHint or SmallAlert(item, visual))
+    local countdown = kind == "alert" and item.source == "timer" and not provisional
+        and (visual and visual.lead or item.lead or 0) > 0
     local text, hint
-    if small then
+    if kind == "alert" and (moveHint or item.key == "guard" or item.key == "totems") then
         -- 守卫只报在场状态，实战和预览都不借用坦克口令。
         if moveHint then
             text = T("moveHint")
@@ -1574,8 +1648,6 @@ local function Record(kind, item, key, at, span, opts)
             text = T(provisional and "candidate.guard" or "guardAppears")
         elseif item.key == "totems" then
             text = provisional and T("candidate.totems") or AlertCue(item)
-        else
-            text = item.name
         end
     else
         if provisional then hint = T("candidate." .. item.key) end
@@ -1583,14 +1655,15 @@ local function Record(kind, item, key, at, span, opts)
     end
     -- 本人和副坦可同时中同一个减益。与原生精确槽一样，关闭技能名也保留副坦标识。
     local tank = kind == "aura" and item.source == "otherTank"
-    return { item = item, uid = item.uid, key = key, name = tank and T("tankExact"):format(item.name) or hint or item.name,
+    return { item = item, uid = tank and key or item.uid, key = key,
+        name = tank and T(opts and opts.tankSlot == 2 and "tankExact2" or "tankExact"):format(item.name) or hint or item.name,
         tank = tank,
-        provisional = provisional, text = text, smallText = small, moveHint = moveHint,
+        provisional = provisional, text = text, smallText = small, moveHint = moveHint, countdown = countdown,
         soulHint = kind == "ring" and not provisional and SoulRing(item),
         icon = opts and opts.icon or item.icon, at = at, span = span,
         priority = small and -2 or provisional and -1 or item.personal and 2 or item.source == "aura" and 1 or 0 }
 end
-local function Put(kind, item, key, at, span, opts, count, instance, dispel, batchAura)
+local function Put(kind, item, key, at, span, opts, visual, count, instance, dispel, batchAura, selfSource)
     local rows = live.rows[kind]
     -- 正式提醒直接接管，不把通用行放入排序或等待队列。
     if rows[1] == genericCast then rows[1] = nil end
@@ -1604,10 +1677,11 @@ local function Put(kind, item, key, at, span, opts, count, instance, dispel, bat
     local index, prev = Find(rows, key)
     if opts and opts.provisional and prev and not prev.provisional and (not prev.at or prev.at > Now()) then return end
     if prev and prev.at == at and prev.count == count and prev.instance == instance and prev.uid == item.uid
-        and prev.dispel == dispel and not prev.provisional
+        and prev.dispel == dispel and prev.selfSource == selfSource and not prev.provisional
         and (not opts and not prev.moveHint or opts and opts.moveHint and prev.moveHint) then return end
-    local row = Record(kind, item, key, at, span, opts)
+    local row = Record(kind, item, key, at, span, opts, visual)
     row.count, row.instance, row.dispel = count, instance, dispel
+    row.selfSource = selfSource
     rows[index or #rows + 1] = row
     if batchAura then return true end
     table.sort(rows, Earlier)
@@ -1732,23 +1806,26 @@ function View:Show(item, kind, seconds, opts)
     if not (self.ctx and not self.ctx.dead and item and self.ctx.boss == item.boss) then return end
     if opts and opts.provisional and SoulRing(item) then return end
     if opts and opts.snowHint then return self:ShowSnowballTarget(item, nil, seconds) end
+    local visual
     if opts and opts.moveHint then
         -- 成功后的小字沿用调谐的开关和职责，位置只取机制提醒组。
         if not Attunement(item) or not Visible(live) or not AlertVisual(self.ctx, item) then return end
         kind = "alert"
     else
-        local visual = HUD.RaidSettings and HUD.RaidSettings:Visual(item, false)
+        visual = HUD.RaidSettings and HUD.RaidSettings:Visual(item, false)
         if not (visual and visual.on) then return end
         if visual.view ~= item.kind then kind = visual.view end
     end
     if not (capacity[kind] and live.config and live.config.layout[kind].show) then return end
-    if not seconds and item.source == "otherTank" and kind == "aura" then
-        -- 同一实例由光环移除、失去可见性或换人清理，不猜持续时间。
-        return Put(kind, item, item.uid, nil, nil, opts)
+    if item.source == "otherTank" and kind == "aura" then
+        -- 两名坦克可同时持有同号、甚至同一实例序号的减益。
+        local key = opts and opts.key or item.uid
+        local at = type(seconds) == "number" and seconds > 0 and Now() + seconds or nil
+        return Put(kind, item, key, at, seconds, opts, visual, opts and opts.count)
     end
     if type(seconds) ~= "number" or seconds <= 0 then return end
     if item.testTargetAura then self:SetPracticeTarget(false) end
-    Put(kind, item, opts and opts.key or item.uid, Now() + seconds, seconds, opts)
+    Put(kind, item, opts and opts.key or item.uid, Now() + seconds, seconds, opts, visual)
 end
 function View:Hide(kind, uid)
     local rows = live.rows[kind]
@@ -1822,7 +1899,7 @@ function View:SetTimeline(input)
     SyncClock(now)
 end
 
-local function DemoRow(kind, item, left, now, layer, opts)
+local function DemoRow(kind, item, left, now, layer, opts, visual)
     local rows = (layer or preview).rows[kind]
     local span = kind == "cast" and 3 or kind == "timeline" and left or max(8, left + 1)
     -- 实战剩余时间已包含重砸，只有预览需要把引导和后摇相加。
@@ -1833,7 +1910,12 @@ local function DemoRow(kind, item, left, now, layer, opts)
         local duration = item.source == "timer" and item.lead or item.duration
         if duration and duration > 0 then left, span = duration, duration end
     end
-    local row = Record(kind, item, item.uid, now + left, span, opts)
+    if kind == "alert" then
+        visual = visual or HUD.RaidSettings:Visual(item, true)
+        local lead = visual and visual.lead or item.lead
+        if item.source == "timer" and lead and lead > 0 then left, span = lead, lead end
+    end
+    local row = Record(kind, item, item.uid, now + left, span, opts, visual)
     if kind == "timeline" then
         row.timeline = true
         if item.id then row.occurrence = 1 end
@@ -1886,7 +1968,7 @@ end
 local function LoopSamples(rows, kind, elapsed, now)
     for _, row in ipairs(rows) do
         if row.at then
-            row.period = kind == "timeline" and #rows * 6.5 or kind == "alert" and 3 or row.span
+            row.period = kind == "timeline" and #rows * 6.5 or kind == "alert" and not row.countdown and 3 or row.span
             row.at = row.at - elapsed
             if row.example then row.origin = now - elapsed end
             AdvanceSample(row, now)
@@ -1920,6 +2002,7 @@ function View:PreviewMechanism(parent, item, vis, cfg)
     local width, height = parent:GetWidth(), parent:GetHeight()
     local includeSlam = kind == "timeline" and PreviewSlamEnabled(item)
     local same = sample.parent == parent and sample.item == item and sample.kind == kind and sample.includeSlam == includeSlam
+        and (kind ~= "alert" or sample.smallText == vis.smallText and sample.lead == vis.lead)
     if same and sample.cfg == cfg and sample.width == width and sample.height == height then return true end
     local now = Now()
     if not same then
@@ -1930,11 +2013,12 @@ function View:PreviewMechanism(parent, item, vis, cfg)
             sample.host = parent
         end
         sample.parent, sample.item, sample.kind, sample.includeSlam = parent, item, kind, includeSlam
+        sample.smallText, sample.lead = vis.smallText, vis.lead
         local boss = HUD.RaidCatalog:GetBoss(item.boss)
         if kind == "timeline" and boss and boss.timers and boss.timers[1] then
             TimelineExamples(boss, item, now, sample)
         else
-            DemoRow(kind, item, kind == "cast" and 2.3 or kind == "alert" and 3 or 5.6, now, sample)
+            DemoRow(kind, item, kind == "cast" and 2.3 or kind == "alert" and 3 or 5.6, now, sample, nil, vis)
         end
         LoopSamples(sample.rows[kind], kind, 0, now)
     end
@@ -1948,7 +2032,7 @@ end
 -- 不把同一机制演示两次，也不改变单机制卡片的内容。
 local function AlertExamples(item, byKind, left, now)
     local large, small = byKind.largeAlert, byKind.smallAlert
-    if item.smallText == true then small = item else large = item end
+    if SmallAlert(item, HUD.RaidSettings:Visual(item, true)) then small = item else large = item end
     DemoRow("alert", large or { uid="largeSample", name=T("alert"), voice=T("largeSample") }, left, now)
     if not small and byKind.attunement and byKind.attunement ~= large then
         DemoRow("alert", byKind.attunement, left, now, preview, {moveHint=true})
@@ -1972,7 +2056,7 @@ BuildPreview = function(now)
         if visual.on and (not View.full or preview.config.layout[visual.view].show) then
             byKind[visual.view] = byKind[visual.view] or item
             if visual.view == "alert" then
-                local key = item.smallText == true and "smallAlert" or "largeAlert"
+                local key = SmallAlert(item, visual) and "smallAlert" or "largeAlert"
                 byKind[key] = byKind[key] or item
             end
             if item.kind ~= "timeline" then enabled[#enabled + 1] = item end
@@ -2181,7 +2265,11 @@ local function HasCastVisual(ctx, encounter)
     return false
 end
 local function NativeKey(item, ids, encounter)
-    if item.helpful or item.stacks then return end
+    if item.stacks or item.helpful then return end
+    if encounter and encounter.practice then
+        if encounter.probe == "external" then return "external", "external" end
+        if encounter.probe == "role" then return "shared", "encounter" end
+    end
     local exact = Unit and Unit.IsAuraNeverSecret
     if exact then
         for i = 1, #ids do
@@ -2189,6 +2277,8 @@ local function NativeKey(item, ids, encounter)
         end
     end
     if exact then return item.uid, "exact" end
+    -- 自身来源与外来来源互斥。可选的梦境只占一格，不挤占吐息和荆棘。
+    if item.personalDebuff then return "personal", "personal" end
     if item.id == 1258971 or item.dispelType == "Disease" then return "disease", "dispel" end
     if item.isBossAura == true then return "boss", "boss" end
     -- 独立预热两种不可变筛选条件，同一副本跨首领时不改原生容器。
@@ -2281,7 +2371,7 @@ local function ParkEntry(entry)
         View.nativeCount = View.nativeCount - 1
     end
 end
-local function PrepareNative(key, mode, item, ids, token)
+local function PrepareNative(key, mode, item, ids, token, tankSlot)
     if not key then return end
     local entry = View.native[key]
     if entry and token and entry.handle and entry.handle.unit ~= token then ParkEntry(entry) end
@@ -2293,7 +2383,8 @@ local function PrepareNative(key, mode, item, ids, token)
         local label = mode == "exact" and item.name or nil
         if token then
             -- Always identify the other tank, even with optional captions off.
-            label = mode == "exact" and T("tankExact"):format(item.name) or T("tankRole")
+            label = mode == "exact" and T(tankSlot == 2 and "tankExact2" or "tankExact"):format(item.name)
+                or T(tankSlot == 2 and "tankRole2" or "tankRole")
             if not look.detail then
                 local copy = {}
                 for k, v in pairs(look) do copy[k] = v end
@@ -2310,13 +2401,13 @@ local function PrepareNative(key, mode, item, ids, token)
             Style(View.nativeMeasure, look.outline, nil, look.texts and look.texts.detail)
             w = max(w, TextWidth(View.nativeMeasure, label))
         end
-        entry = { parent = parent, key = key, mode = mode, label = label, tank = token ~= nil, appearance = look, cellWidth = w,
+        entry = { parent = parent, key = key, mode = mode, label = label, tank = tankSlot, appearance = look, cellWidth = w,
             dispel = mode == "exact" and item.dispel or mode == "dispel" and "Disease" or nil }
         local anchors = _G.AnchorUtil
         entry.spec = { mode = mode, spellIDs = mode == "exact" and ids or nil,
             excludeSpellIDs = not token and mode ~= "exact" and View.excludeSpellIDs or nil,
             dispelTypes = mode == "dispel" and { Disease = true } or nil,
-            maxFrameCount = mode == "exact" and 1 or token and cols or 3,
+            maxFrameCount = (mode == "exact" or mode == "personal") and 1 or token and cols or 3,
             groupLayout = { layoutIndex = 1, elementWidth = w, elementHeight = h,
                 elementSpacing = gapX, lineSpacing = gapY, groupSpacing = 0, groupLineSpacing = 0 },
             layout = { axis = anchors and anchors.FlowLayoutAxis and anchors.FlowLayoutAxis.Horizontal, anchorPoint = "TOPLEFT",
@@ -2327,7 +2418,7 @@ local function PrepareNative(key, mode, item, ids, token)
         entry.spec.onBindingFailed = Guarded(function(handle)
             if entry.handle == handle then
                 HealthyHandle(entry)
-                if entry.tank and View.tankEntry == entry then View:TankBindingFailed(entry) end
+                if entry.activeSlot and View.tanks[entry.activeSlot] == entry then View:TankBindingFailed(entry) end
             end
         end)
         View.native[key] = entry
@@ -2394,20 +2485,26 @@ local function Prewarm(ctx, raid)
         if not ctx.boss or boss.boss == ctx.boss then
             for _, item in ipairs(boss.items) do
                 local visual = AuraVisual(ctx, item)
-                if item.source == "otherTank" and ctx.role == "T" and ctx.otherTanks and #ctx.otherTanks == 1
+                if item.source == "otherTank" and ctx.role == "T" and ctx.otherTanks and ctx.otherTanks[1]
                     and Unit.CreateRaidHarmfulGroup and live.config.layout.aura.show then
                     local choice = RoleVisual(ctx, item)
-                    local token = ctx.otherTanks[1]
-                    if choice and choice.on and choice.view == "aura" and not HUD.RaidAPI.IsOtherTank(token) then
-                        View.prewarmPending = true
-                    elseif choice and choice.on and choice.view == "aura" then
-                        -- The whole raid shares one role-filtered lane. The exact
-                        -- filters are immutable and scoped to one encounter each.
-                        if NativeKey(item, item.ids) == item.uid then
-                            PrepareNative(item.uid, "exact", item, item.ids, token)
+                    if choice and choice.on and choice.view == "aura" then
+                        local exact = NativeKey(item, item.ids) == item.uid
+                        local mode = boss.externalDebuffs and "external" or "role"
+                        local key = boss.externalDebuffs and "tankExternal" or "tankRole"
+                        for i = 1, min(2, #ctx.otherTanks) do
+                            local token = ctx.otherTanks[i]
+                            if not HUD.RaidAPI.IsOtherTank(token) then
+                                View.prewarmPending = true
+                            else
+                                if exact then
+                                    PrepareNative(i == 1 and item.uid or item.uid .. ":2", "exact", item, item.ids, token, i)
+                                    if View.stopped then return end
+                                end
+                                PrepareNative(i == 1 and key or key .. ":2", mode, item, item.ids, token, i)
+                                if View.stopped then return end
+                            end
                         end
-                        PrepareNative("tankRole", "role", item, item.ids, token)
-                        if View.stopped then return end
                     end
                 end
                 if visual then
@@ -2451,18 +2548,28 @@ SyncNative = function()
             boss = boss or obs.nativeKey == "boss"
         end
     end
-    -- 同一时刻最多启用一条分类栏，不用全减益补齐缺少的筛选条件。
+    -- 主栏只开一类。可选的自身来源格单独判定，与外来来源栏互斥。
     local broad = shared and "shared" or external and "external" or disease and boss and "shared"
         or disease and "disease" or boss and "boss"
+    View.blockedLane, View.blockedWhy = nil, nil
     local category = broad and View.native[broad]
     local handle = HealthyHandle(category)
-    if not handle then return end
+    if not handle then
+        if broad then
+            View.blockedLane = broad
+            View.blockedWhy = category and category.reason == "player-harmful-bind-failed" and "failed"
+                or View.prewarmPending and "pending" or "unbound"
+        end
+        return
+    end
     -- 只按仍在显示的本人减益避重。观测快照可能早于倒计时到期，副坦与本人也可能同号。
     for _, row in ipairs(live.rows.aura) do
         local item = row.item
-        if item.source == "aura" and not item.helpful and not ExcludesItem(handle, item) then
-            -- Category membership itself may be secret. Without a guaranteed
-            -- exclusion prefer the confirmed public row until it clears.
+        if item.source == "aura" and not item.helpful and not ExcludesItem(handle, item)
+            and not (broad == "external" and row.selfSource == true)
+            and not (broad == "disease" and row.dispel and row.dispel ~= "Disease") then
+            -- 无法确认公开项是否同属该栏时保留已知图标。只记录外层避重原因。
+            View.blockedLane, View.blockedWhy = broad, "duplicate"
             return
         end
     end
@@ -2481,9 +2588,10 @@ local function PositionNative(entry, index, total, cfg, exactWidth)
     if entry.tank then
         -- The public icons are centered and player native slots grow down.
         -- Reserve one line above them without querying any native geometry.
-        dx = -(entry.spec.maxFrameCount * (w + gapX) - gapX) / 2
+        local width = entry.spec.maxFrameCount * (w + gapX) - gapX
+        dx = total == 2 and (index == 1 and -width - gapX / 2 or gapX / 2) or -width / 2
         dy = (max(1, publicLines) * (publicH + publicGap) + publicGap) / 2 + h
-    elseif entry.mode == "exact" then
+    elseif entry.mode == "exact" or entry.mode == "personal" then
         local line = floor((index - 1) / cols)
         local n = min(cols, total - line * cols)
         dx = dx + ((index - 1) % cols - (n - 1) / 2) * (exactWidth + gapX)
@@ -2504,62 +2612,95 @@ local function PositionNative(entry, index, total, cfg, exactWidth)
     frame:SetAlpha(cfg.opacity / 100)
 end
 local function DrawTank(force)
-    local entry = View.tankEntry
-    if not entry then return end
+    local tanks = View.tanks
+    if not (tanks[1] or tanks[2]) then return end
     local cfg = live.config and live.config.layout.aura
-    local show = cfg and cfg.show and Visible(live) and HealthyHandle(entry) ~= nil or false
-    if show and (force or not entry.shown or entry.publicCount ~= #live.rows.aura) then
-        PositionNative(entry, 1, 0, cfg, 0)
-        entry.publicCount = #live.rows.aura
+    local active = cfg and cfg.show and Visible(live)
+    local total = tanks[1] and tanks[2] and 2 or 1
+    for i = 1, 2 do
+        local entry = tanks[i]
+        if entry then
+            local show = active and HealthyHandle(entry) ~= nil or false
+            if show and (force or not entry.shown or entry.publicCount ~= #live.rows.aura or entry.total ~= total) then
+                PositionNative(entry, i, total, cfg, 0)
+                entry.publicCount, entry.total = #live.rows.aura, total
+            end
+            if entry.shown ~= show then entry.shown = show; entry.parent:SetShown(show) end
+        end
     end
-    if entry.shown ~= show then entry.shown = show; entry.parent:SetShown(show) end
 end
 
-local function TankSlot(key, token)
-    local entry = View.native[key]
-    local handle = entry and entry.tank and HealthyHandle(entry)
-    if handle and handle.unit == token then return entry end
+local function TankSlot(item, token, index)
+    local native = View.native
+    local exact = native[index == 2 and item.uid .. ":2" or item.uid]
+    local external = View.tankExternal
+    local broad = external and "tankExternal" or "tankRole"
+    local category = native[index == 2 and broad .. ":2" or broad]
+    local handle = exact and exact.tank and HealthyHandle(exact)
+    if handle and handle.unit == token then return exact end
+    -- 战中名单序号可能双向移动。只复用绑定在该单位的预热槽，优先精确筛选。
+    local alternate = native[index == 2 and item.uid or item.uid .. ":2"]
+    handle = alternate and alternate.tank and HealthyHandle(alternate)
+    if handle and handle.unit == token then return alternate end
+    handle = HealthyHandle(category)
+    if handle and handle.unit == token then return category end
+    alternate = native[index == 2 and broad or broad .. ":2"]
+    handle = HealthyHandle(alternate)
+    if handle and handle.unit == token then return alternate end
+    return nil, (exact and exact.failed or category and category.failed) and 256 or 16
 end
 
 function View:TankMode(item, token)
-    if not token then return 0 end
-    if TankSlot(item.uid, token) then return 4 end
-    if TankSlot("tankRole", token) then return 8 end
-    return 0
+    local units = self.ctx and self.ctx.otherTanks
+    if not token or not units then return 0 end
+    local index = units[1] == token and 1 or units[2] == token and 2
+    local entry = index and TankSlot(item, token, index)
+    return entry and (entry.mode == "exact" and 4 or 8) or 0
 end
 
--- Only the outer host state is observable. No icon, timer or visibility
--- belonging to a native button is read back into a gameplay decision.
-function View:SetTankFallback(item, token)
-    local ctx, nextEntry = self.ctx
-    if token and ctx and not ctx.dead and ctx.role == "T" and ctx.boss == item.boss
-        and ctx.otherTanks and #ctx.otherTanks == 1 and ctx.otherTanks[1] == token
-        and live.config and live.config.layout.aura.show then
-        nextEntry = TankSlot(item.uid, token) or TankSlot("tankRole", token)
-    end
-    local old = self.tankEntry
-    if old ~= nextEntry then
-        if old and old.shown then old.shown = false; old.parent:Hide() end
-        self.tankEntry, self.tankItem = nextEntry, nextEntry and item
-        DrawTank(true)
-    end
-    local active = self.tankEntry
-    if not active then
-        local exact, role = item and self.native[item.uid], self.native.tankRole
-        if token and (exact and exact.failed or role and role.failed) then return 256 end
+-- 只看预热绑定和外层显隐，不用受限按钮的数量、层数或位置推断命中。
+function View:SetTankFallback(item, token, index)
+    if not index and not token then
+        for i = 1, 2 do
+            if self.tanks[i] then self:SetTankFallback(nil, nil, i) end
+        end
         return 16
     end
-    if not active.shown then return 128 end
-    return active.mode == "exact" and 4 or 8
+    local ctx, nextEntry, reason = self.ctx
+    local units = ctx and ctx.otherTanks
+    index = index or (units and units[2] == token and 2 or 1)
+    local old = self.tanks[index]
+    if token and units and not ctx.dead and ctx.role == "T" and ctx.boss == item.boss
+        and units[index] == token and live.config and live.config.layout.aura.show then
+        if old and old.item == item and old.handle and old.handle.unit == token and HealthyHandle(old) then
+            nextEntry = old
+        else
+            nextEntry, reason = TankSlot(item, token, index)
+        end
+    end
+    if old ~= nextEntry then
+        if old then
+            if old.shown then old.shown = false; old.parent:Hide() end
+            old.item, old.activeSlot = nil, nil
+        end
+        self.tanks[index] = nextEntry
+        if nextEntry then nextEntry.item, nextEntry.activeSlot = item, index end
+        DrawTank(false)
+    end
+    if not nextEntry then return reason or 16 end
+    if not nextEntry.shown then return 128 end
+    return nextEntry.mode == "exact" and 4 or 8
 end
 
 function View:TankBindingFailed(entry)
-    local ctx, item = HUD.RaidContext, self.tankItem
-    local token = entry.mode == "exact" and self.ctx and self.ctx.otherTanks[1]
-    local route = self:SetTankFallback(item, token or nil)
+    local ctx, item, index = HUD.RaidContext, entry.item, entry.activeSlot
+    local token = entry.mode == "exact" and self.ctx and self.ctx.otherTanks[index]
+    local route = self:SetTankFallback(item, token or nil, index)
+    local obs = ctx and ctx.pull and ctx.pull.swapObserver
+    if obs and obs.item == item and obs.slots[index] then obs.slots[index].route = route end
     if ctx and ctx.capture and ctx.RecordTankRoute and item then
-        ctx:RecordTankRoute(item, 256)
-        ctx:RecordTankRoute(item, route)
+        ctx:RecordTankRoute(item, 256, index)
+        ctx:RecordTankRoute(item, route, index)
     end
 end
 
@@ -2576,8 +2717,17 @@ DrawNative = function(broad, force)
         -- 即使查询资格可用也不能假定该次查询成功。共享槽始终不能证明本人命中。
         local fallback = obs.unknown
         if obs.kind == "ring" and SoulRing(obs.item) then fallback = not (ring and ring.soulHint) end
-        if fallback and entry and entry.mode == "exact" and HealthyHandle(entry)
-            and (not broad or ExcludesItem(category, obs.item)) then
+        if fallback and entry and entry.mode == "personal" then
+            entry.overlap = broad and broad ~= "external" or false
+            for _, row in ipairs(live.rows.aura) do
+                if row.item.source == "aura" and row.selfSource ~= false and not ExcludesItem(entry.handle, row.item) then
+                    entry.overlap = true
+                    break
+                end
+            end
+        end
+        if fallback and entry and (entry.mode == "exact" and (not broad or ExcludesItem(category, obs.item))
+            or entry.mode == "personal" and not entry.overlap) and HealthyHandle(entry) then
             exactCount = exactCount + 1
             exactWidth = max(exactWidth, entry.cellWidth)
             entry.index = exactCount
@@ -2611,10 +2761,22 @@ local function ReportRoutes(ctx, broad, now)
             if obs.unknown then
                 local entry = obs.nativeKey and View.native[obs.nativeKey]
                 if entry and entry.mode == "exact" and entry.shown then flag = 128
+                elseif obs.nativeKey == "personal" then flag = entry and entry.shown and 256 or 512
                 elseif obs.nativeKey and category and category.shown then flag = 256
                 else flag = 512 end
             elseif obs.present and (not obs.ends or obs.ends > now) then flag = 64 end
-            ctx:RecordAuraRoute(obs.item, flag, flag == 256 and broad or nil)
+            local mode, reason
+            if flag == 256 then mode = obs.nativeKey == "personal" and "shared" or broad
+            elseif flag == 512 then
+                local entry = obs.nativeKey and View.native[obs.nativeKey]
+                mode = obs.nativeKey == "personal" and "shared" or broad or View.blockedLane or entry and entry.mode
+                if mode == "encounter" then mode = "shared" end
+                if mode == "dispel" then mode = "disease" end
+                reason = entry and entry.reason == "player-harmful-bind-failed" and "failed"
+                    or entry and entry.overlap and "duplicate"
+                    or obs.nativeKey ~= "personal" and View.blockedWhy or not Visible(live) and "hidden" or "unbound"
+            end
+            ctx:RecordAuraRoute(obs.item, flag, mode, reason)
         end
     end
 end
@@ -2645,9 +2807,9 @@ local function ReadAuras(force)
     local ctx = HUD.RaidContext
     local capture = ctx and ctx.capture and not ctx.unknown and ctx
     for _, obs in ipairs(View.observers) do
-        local present, ends, stacks, instance, dispel
+        local present, ends, stacks, instance, dispel, reason, duration, selfSource
         if obs.readable and obs.kind == "aura" and HUD.RaidAPI and HUD.RaidAPI.Aura then
-            present, ends, stacks, instance, dispel = HUD.RaidAPI.Aura("player", obs.ids, capture and capture.CaptureAura or nil)
+            present, ends, stacks, instance, dispel, reason, duration, selfSource = HUD.RaidAPI.Aura("player", obs.ids, capture and capture.CaptureAura or nil)
         elseif capture and ctx.pull and ctx.pull.deep and ctx.pull.deep.collect and obs.kind == "aura" then
             -- The native route skipped the Lua read. Record an unknown, never an absence.
             capture.CaptureAura("player", obs.item.id, -1)
@@ -2655,6 +2817,7 @@ local function ReadAuras(force)
         obs.unknown = not obs.readable or obs.kind == "aura" and present == nil
         obs.present = present == true and (not obs.item.stacks or stacks and stacks >= obs.item.stacks)
         obs.ends, obs.count, obs.instance, obs.dispel = ends and ends > 0 and ends or nil, stacks, instance, dispel
+        obs.selfSource = selfSource
         if ctx and ctx.pull and ctx.pull.gainSpells and obs.kind == "aura" and obs.readable then
             ctx:ObserveGain(ctx.pull, obs.item.id, present, force)
         end
@@ -2664,7 +2827,7 @@ local function ReadAuras(force)
     for _, obs in ipairs(View.observers) do
         if obs.kind == "aura" then
             if obs.present and (not obs.ends or obs.ends > now) then
-                if Put("aura", obs.item, obs.item.uid, obs.ends, nil, nil, obs.count, obs.instance, obs.dispel, true) then
+                if Put("aura", obs.item, obs.item.uid, obs.ends, nil, nil, nil, obs.count, obs.instance, obs.dispel, true, obs.selfSource) then
                     if capture and ctx.RecordIcon then ctx:RecordIcon(obs.item,true,obs.ends,now) end
                     changed = true
                 end
@@ -2748,9 +2911,11 @@ function View:SetContext(ctx)
     local old = self.ctx
     if not ctx or not old or ctx.epoch ~= old.epoch or ctx.map ~= old.map or ctx.boss ~= old.boss or ctx.dead then self:Reset() end
     if not ctx or old and old.map ~= ctx.map then ParkNative() end
-    local entry = self.tankEntry
-    if entry and (not ctx or ctx.role ~= "T" or not ctx.otherTanks or #ctx.otherTanks ~= 1
-        or not entry.handle or entry.handle.unit ~= ctx.otherTanks[1]) then self:SetTankFallback() end
+    for i = 1, 2 do
+        local entry = self.tanks[i]
+        if entry and (not ctx or ctx.role ~= "T" or not ctx.otherTanks
+            or not entry.handle or entry.handle.unit ~= ctx.otherTanks[i]) then self:SetTankFallback(nil, nil, i) end
+    end
     self.ctx = ctx
     ClearPlayerSources()
     WatchViewport()
@@ -2761,8 +2926,8 @@ function View:SetContext(ctx)
     if not ctx then
         self.prewarmPending = nil
     elseif not old or old.map ~= ctx.map or old.role ~= ctx.role or previous ~= live.config
-        or (old.otherTanks and #old.otherTanks == 1 and old.otherTanks[1])
-            ~= (ctx.otherTanks and #ctx.otherTanks == 1 and ctx.otherTanks[1])
+        or (old.otherTanks and old.otherTanks[1]) ~= (ctx.otherTanks and ctx.otherTanks[1])
+        or (old.otherTanks and old.otherTanks[2]) ~= (ctx.otherTanks and ctx.otherTanks[2])
         or not ctx.boss and not old.boss then
         self.prewarmPending = true
     end
@@ -2773,6 +2938,7 @@ function View:SetContext(ctx)
     if ctx.boss or self.prewarmPending then Prewarm(ctx, raid) end
     if self.stopped then return end
     local encounter = ctx.boss and catalog:GetBoss(ctx.boss)
+    self.tankExternal = encounter and encounter.externalDebuffs
     live.allowGenericCast = HasCastVisual(ctx, encounter)
     if live.rows.cast[1] == genericCast and not GenericCastEnabled() then
         self:Hide("cast")
@@ -2825,7 +2991,8 @@ function View:SetContext(ctx)
                 if obs.kind == "aura" and visual.view ~= "aura" then self:Hide("aura", item.uid) end
                 obs.keep, obs.kind = true, visual.view
                 obs.nativeKey = NativeKey(item, obs.ids, encounter)
-                obs.readable = not Unit or not Unit.CanReadPlayerRaidAura or Unit.CanReadPlayerRaidAura(obs.ids)
+                local nativeTest = encounter.practice and (encounter.probe == "external" or encounter.probe == "role")
+                obs.readable = not nativeTest and (not Unit or not Unit.CanReadPlayerRaidAura or Unit.CanReadPlayerRaidAura(obs.ids))
                 if obs.readable and obs.kind == "aura" then
                     watch = true
                     if not item.stacks then playerSources[obs.ids[1]] = obs end
@@ -3005,7 +3172,7 @@ function View:Stop()
     StopLayer(live)
     StopLayer(preview)
     StopLayer(sample)
-    self.tankEntry, self.tankItem = nil, nil
+    self.tanks[1], self.tanks[2], self.tankExternal = nil, nil, nil
     for _, entry in pairs(self.native) do
         local handle = entry.handle
         entry.handle, entry.shown, entry.attempt, entry.index = nil, false, nil, nil

@@ -387,6 +387,7 @@ function TN.CheckRemind()
     if #s.now == 0 then return false end
     told[lv] = true
     local cost = s.cost > 0 and string.format(L("，原价合计 %s", ", %s total"), TN.Money(s.cost)) or ""
+    if TN.HookLink then TN.HookLink() end
     ns.Print(string.format(L("到主城了：职业训练师那里有 %d 个技能可以学（%s）%s  ", "In town: %d spells to learn at your class trainer (%s)%s  "),
         #s.now, TN.Names(s.now, 4), cost)
         .. link(LINK_GO, L("找最近的职业训练师", "Nearest class trainer")) .. " "
@@ -395,7 +396,8 @@ function TN.CheckRemind()
 end
 
 -- 点聊天里的 [找最近的职业训练师] / [看列表]：新客户端走 EventRegistry「SetItemRef」，老的走 SetItemRef 后钩（同一下两边都到 → 0.3 秒内只认一次）
-local lastClick = 0
+-- ⛔ GI-499（同 GI-482 MountCommission）：登录时不往暴雪 EventRegistry / SetItemRef 登记，真打出链接时才登记
+local lastClick, linkHooked = 0, false
 function TN.Click(l)
     if type(l) ~= "string" then return false end
     local key = l:match("^addon:(GIFTN:%a+)")
@@ -411,10 +413,14 @@ function TN.Click(l)
     end
     return true
 end
-if EventRegistry and EventRegistry.RegisterCallback then
-    pcall(EventRegistry.RegisterCallback, EventRegistry, "SetItemRef", function(_, l) pcall(TN.Click, l) end, TN)
+function TN.HookLink()
+    if linkHooked then return end
+    linkHooked = true
+    if EventRegistry and EventRegistry.RegisterCallback then
+        pcall(EventRegistry.RegisterCallback, EventRegistry, "SetItemRef", function(_, l) pcall(TN.Click, l) end, TN)
+    end
+    if hooksecurefunc and SetItemRef then pcall(hooksecurefunc, "SetItemRef", function(l) pcall(TN.Click, l) end) end
 end
-if hooksecurefunc and SetItemRef then pcall(hooksecurefunc, "SetItemRef", function(l) pcall(TN.Click, l) end) end
 
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED", "PLAYER_LEVEL_UP", "LEARNED_SPELL_IN_TAB", "SPELLS_CHANGED" }) do

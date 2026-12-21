@@ -268,7 +268,7 @@ function BC.OnEnter(m)
         GameTooltip:AddLine(ns.L("你现在：", "You wear: ") .. eqName(e.eq), 1, 1, 1, true)
     end
     -- 获取方式：掉落那行全局物品提示（PageLoot）已经加了就不重复（10-07 用户嫌重复）
-    if it.src == "quest" or it.src == "craft" or it.src == "vendor" or rawget(GameTooltip, "__gifItem") ~= it.id then
+    if it.src == "quest" or it.src == "craft" or it.src == "vendor" or (ns._LootTipSeen and ns._LootTipSeen[GameTooltip]) ~= it.id then
         GameTooltip:AddLine("|cff33ff99GI|r " .. ns.L("获取：", "Source: ") .. BC.SourceText(it) .. (reqLv(it) > 0 and (ns.L("（需要 ", " (req ") .. reqLv(it) .. ns.L(" 级）", ")")) or ""), 1, 0.82, 0.4, true)
     end
     if e.alt and ns.GearAltText then

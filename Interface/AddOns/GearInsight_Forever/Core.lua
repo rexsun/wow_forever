@@ -401,6 +401,18 @@ function ns.Secret(v)
     return false
 end
 
+-- 12-18 GI-490（合并 12-12 whisper-notfound）：插件走密语通道发后台数据（位面 / 队伍装备 / 帐篷 / 任务进度…），
+--   对方刚掉线或跨服，游戏每条回一句「未找到名为“XX”的在线玩家」；这里统一登记插件发过的所有密语数据对象，
+--   由 _Group/QuestMates.lua 的 QM.SysFilter 在 15 秒内过滤掉对应系统提示（玩家手动打字密人不登记，不受影响）。
+--   ⛔ 12-21 GI-499：不再全局 hooksecurefunc(C_ChatInfo, "SendAddonMessage")，改为各发包点显式调 ns.NoteWhisper(to)，零全局污染。
+ns.whisperDataAt = {}
+function ns.NoteWhisper(to)
+    if type(to) ~= "string" or to == "" or ns.Secret(to) then return end
+    local t = GetTime and GetTime() or 0
+    for name, at in pairs(ns.whisperDataAt) do if t - at > 15 then ns.whisperDataAt[name] = nil end end
+    ns.whisperDataAt[to] = t
+end
+
 function ns.Print(msg)
     -- GI-253：聊天框前缀繁体端也转（「GearInsight 無限版」）
     DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99" .. ns.TD("GearInsight 无限版") .. "|r " .. tostring(msg))

@@ -14,7 +14,7 @@ local RW, RH = 172, 18          -- 敌方一行
 local FW, FH = 236, 22          -- 扛旗一行
 local TW, TH, GH = 276, 17, 16  -- 计时一行 / 据点分组标题（12-18 视觉升级：加宽不截断 + 兵力徽章 + 左色标）
 local TL, TS, TC = 48, 56, 26   -- 计时列 / 归属列 / 我方兵力列宽
-M.DEFPOS = { enemy = { "TOPRIGHT", 627, -170, "TOPLEFT" }, flag = { "TOP", 0, -110 }, timer = { "TOP", 430, -110 }, timerCenter = { "TOP", 0, -110 }, callout = { "BOTTOM", 0, 150 }, avmap = { "CENTER", 250, 160 } }
+M.DEFPOS = { enemy = { "TOPRIGHT", 627, -170, "TOPLEFT" }, flag = { "TOP", 0, -110 }, timer = { "TOP", 430, -110 }, timerCenter = { "TOP", 0, -110 }, callout = { "BOTTOM", 0, 150 }, avmap = { "CENTER", 250, 160 }, log = { "CENTER", 250, -155 }, insignia = { "CENTER", 110, 160 } }
 
 local function combat() return M.Combat() end
 local function fs(parent, tmpl, layer)
@@ -69,8 +69,12 @@ function M.UIStopMoving()
     for key, f in pairs(M.boxes) do
         if M.mv[key] then M.mv[key] = nil; f:StopMovingOrSizing(); savePos(key) end
     end
+    if M.AV and M.AV._insDrag and M.AV.insigniaBtn then
+        M.AV._insDrag = nil
+        M.AV.insigniaBtn:StopMovingOrSizing()
+    end
 end
-M.SETJUMP = { enemy = "pvpbg.enemy", flag = "pvpbg.flag", timer = "pvpbg.timer", callout = "pvpbg.callout", avmap = "pvpbg.avMap" }
+M.SETJUMP = { enemy = "pvpbg.enemy", flag = "pvpbg.flag", timer = "pvpbg.timer", callout = "pvpbg.callout", avmap = "pvpbg.avMap", insignia = "pvpbg.avInsignia" }
 function M.OpenSettings(key)
     local id = M.SETJUMP[key] or "pvpbg"
     local ok, r = false, nil
@@ -119,7 +123,7 @@ local function box(key, title)
     hl:SetHeight(1)
     local ht = fs(h, "GameFontNormalSmall")
     ht:SetPoint("LEFT", h, "LEFT", 6, 0)
-    ht:SetPoint("RIGHT", h, "RIGHT", key == "timer" and -82 or -6, 0)
+    ht:SetPoint("RIGHT", h, "RIGHT", key == "timer" and -120 or -24, 0)
     ht:SetText(title)
     h:RegisterForDrag("LeftButton")
     -- 12-16 用户「右键可以打开编辑页面」：标题栏右键 = 打开 GI 设置「PvP · 战场」对应那项（战斗中打不开就脱战后打开）
@@ -147,35 +151,67 @@ local function box(key, title)
     end)
     h:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
     f.head, f.headText = h, ht
-    -- 12-18 据点面板标题栏 3 个超紧凑快捷按钮：[争](只看争夺) [图](拓扑图) [设](设置)
-    if key == "timer" then
-        local function miniBtn(rx, lb, tip, onClick)
-            local b = CreateFrame("Button", nil, h)
-            b:SetSize(17, 14)
-            b:SetPoint("RIGHT", h, "RIGHT", rx, 0)
-            local bg = tex(b, "BACKGROUND", 0.14, 0.16, 0.22, 0.85)
-            bg:SetAllPoints(b)
-            local t = fs(b, "GameFontHighlightSmall")
-            t:SetJustifyH("CENTER"); t:SetAllPoints(b); t:SetText(lb)
-            b.bg, b.t = bg, t
-            b:SetScript("OnClick", onClick)
-            b:SetScript("OnEnter", function(self)
-                if not GameTooltip then return end
-                GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    -- 12-21 用户「做一个快速关闭」：全部战场面板标题栏最右端统一加紧凑红色 [X] 快速关闭按钮
+    local function miniBtn(rx, lb, tip, onClick, isClose)
+        local b = CreateFrame("Button", nil, h)
+        b:SetSize(17, 14)
+        b:SetPoint("RIGHT", h, "RIGHT", rx, 0)
+        local bg = tex(b, "BACKGROUND", isClose and 0.42 or 0.14, isClose and 0.12 or 0.16, isClose and 0.12 or 0.22, 0.90)
+        bg:SetAllPoints(b)
+        local t = fs(b, "GameFontHighlightSmall")
+        t:SetJustifyH("CENTER"); t:SetAllPoints(b); t:SetText(lb)
+        if isClose then t:SetTextColor(1, 0.72, 0.72) end
+        b.bg, b.t = bg, t
+        if isClose then b:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
+        b:SetScript("OnClick", onClick)
+        b:SetScript("OnEnter", function(self)
+            if not GameTooltip then return end
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            if type(tip) == "table" then
+                GameTooltip:AddLine(tip[1], 1, 0.85, 0.3)
+                if tip[2] then GameTooltip:AddLine(tip[2], 0.85, 0.88, 0.92, true) end
+            else
                 GameTooltip:AddLine(tip, 1, 0.85, 0.3)
-                GameTooltip:Show()
-            end)
-            b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
-            return b
+            end
+            GameTooltip:Show()
+        end)
+        b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+        return b
+    end
+    local CLOSE_KEY = { enemy = "enemy", flag = "flag", timer = "timer", callout = "callout", avmap = "avMap", log = "eventLog" }
+    local closeTip = (key == "timer")
+        and { L("快速关闭战场助手", "Quick close Battleground Assistant"),
+              L("左键：一键关闭全部战场面板（/gipvp on 重新打开）\n右键：仅关闭「据点 / 烧塔」面板", "Left-click: close all BG panels (/gipvp on to restore)\nRight-click: close only Bases / Towers") }
+        or { L("关闭此面板", "Close this panel"),
+             L("点击隐藏本面板（可在「设置 → 战场」或据点标题栏重新打开）", "Hide this panel (re-enable in Settings > Battlegrounds)") }
+    f.bClose = miniBtn(-3, "X", closeTip, function(_, btn)
+        if key == "timer" and btn ~= "RightButton" then
+            M.Opt().on = false
+            M.preview = nil
+            M.HideNonSecure()
+            M.Changed()
+            M.Print(L("战场助手已快速关闭。重新打开：输入 /gipvp on 或 设置 → 战场", "Battleground Assistant closed. Re-enable: /gipvp on or Settings > Battlegrounds"))
+        else
+            local okk = CLOSE_KEY[key]
+            if okk then M.Opt()[okk] = false end
+            if key ~= "enemy" then pcall(f.Hide, f) end
+            M.Changed()
+            M.Print(string.format(L("已关闭「%s」，可在「设置 → 战场」或据点标题栏重新打开", "Closed \"%s\" (re-enable in Settings > Battlegrounds)"), title))
         end
-        f.bSet = miniBtn(-3, L("设", "S"), L("打开「PvP · 战场」设置", "Open Battleground settings"), function() M.OpenSettings("timer") end)
-        f.bMap = miniBtn(-22, L("图", "M"), L("切换奥山纵版战术拓扑图", "Toggle AV tactical map"), function()
+    end, true)
+    -- 12-18 据点面板标题栏快捷按钮：[发] [争] [图] [事] [设] [X]
+    if key == "timer" then
+        f.bSet = miniBtn(-22, L("设", "S"), L("打开「PvP · 战场」设置", "Open Battleground settings"), function() M.OpenSettings("timer") end)
+        f.bLog = miniBtn(-41, L("事", "E"), L("切换「最近战况」事件视图", "Toggle Recent Events panel"), function()
+            M.Opt().eventLog = not M.Get("eventLog"); M.Changed()
+        end)
+        f.bMap = miniBtn(-60, L("图", "M"), L("切换奥山纵版战术拓扑图", "Toggle AV tactical map"), function()
             M.Opt().avMap = not M.Get("avMap"); M.Changed()
         end)
-        f.bHot = miniBtn(-41, L("争", "H"), L("一键切换：只显示争夺中 / 显示全部据点", "Toggle contested-only vs all bases"), function()
+        f.bHot = miniBtn(-79, L("争", "H"), L("一键切换：只显示争夺中 / 显示全部据点", "Toggle contested-only vs all bases"), function()
             M.Opt().timerHot = not M.Get("timerHot"); if M.DrawTimer then M.DrawTimer() end
         end)
-        f.bSend = miniBtn(-60, L("发", "C"), L("一键发 AI 战局与胜率到战场频道（带 [Gearinsight战场] 前缀）", "Send AI battle status & win-rate to BG chat"), function()
+        f.bSend = miniBtn(-98, L("发", "C"), L("一键发 AI 战局与胜率到战场频道（带 [Gearinsight战场] 前缀）", "Send AI battle status & win-rate to BG chat"), function()
             if M.AV and M.AV.ReportText then
                 local msg = M.AV.ReportText()
                 if msg then M.SendBG(msg); return end
@@ -215,6 +251,7 @@ local function box(key, title)
             GameTooltip:SetOwner(f, "ANCHOR_LEFT")
             local b = M.trowBase and M.trowBase[idx]
             local sKind = M.trowSummary and M.trowSummary[idx]
+            local act = M.trowAct and M.trowAct[idx]
             if b then
                 GameTooltip:AddLine(b.name, 1, 0.85, 0.25)
                 local tm = M.BaseTimer and M.BaseTimer(b)
@@ -226,7 +263,54 @@ local function box(key, title)
                 end
                 local cnt = (M.AV and M.AV.forces and M.AV.forces[b.key]) or 0
                 if cnt > 0 then GameTooltip:AddLine(string.format(L("附近我方兵力：%d 人", "Nearby allies: %d"), cnt), 0.4, 1, 0.55) end
+                local hist = M.baseHist and M.baseHist[b.key]
+                if hist and #hist > 0 then
+                    GameTooltip:AddLine(L("本场变迁：", "History:"), 1, 0.82, 0.35)
+                    for _, ev in ipairs(hist) do
+                        GameTooltip:AddLine(string.format("  %s  %s", mmss(ev.sec or 0), ev.text or ""), 0.80, 0.85, 0.90)
+                    end
+                end
                 GameTooltip:AddLine(L("左键：一键发送到战场频道 · 右键：地图打标导航", "Left: send to BG chat · Right: set map pin"), 0.65, 0.65, 0.65)
+            elseif act and act.kind == "target" then
+                GameTooltip:AddLine(L("AI 指挥 · 下一步最佳目标", "AI Commander · Next Best Target"), 1, 0.85, 0.25)
+                GameTooltip:AddLine(M.trowFull and M.trowFull[idx] or act.name or "", 0.45, 1, 0.58, true)
+                if act.tip then GameTooltip:AddLine(act.tip, 0.88, 0.92, 0.98, true) end
+                GameTooltip:AddLine(L("左键：一键在地图打标导航 · 右键：复制指挥发战场频道", "Left: set map pin · Right: copy tactical callout"), 0.65, 0.65, 0.65)
+            elseif act and act.kind == "race" then
+                GameTooltip:AddLine(L("4 塔烧塔竞速时间轴", "4-Tower Burn Race Timeline"), 1, 0.85, 0.25)
+                if act.detail then GameTooltip:AddLine(act.detail, 1, 1, 1, true) end
+                GameTooltip:AddLine(L("左键：复制烧塔竞速战报到战场频道", "Left-click: copy burn race report"), 0.65, 0.65, 0.65)
+            elseif act and act.kind == "rep" then
+                GameTooltip:AddLine(string.format(L("声望刷崇拜规划 · %s（%s）", "Exalted Rep Planner · %s (%s)"), act.rname or "", act.stand or ""), 0.35, 1, 0.55)
+                if (act.toEx or 0) == 0 then
+                    GameTooltip:AddLine(L("恭喜！该阵营声望已达崇拜！", "Already Exalted!"), 0.4, 1, 0.45)
+                else
+                    local est = ""
+                    if act.estGames then est = string.format(L(" · 预计还需约 %d 场", " · ~%d games"), act.estGames) end
+                    if act.estHours then est = est .. string.format(L("（约 %.1f 小时）", " (~%.1f h)"), act.estHours) end
+                    GameTooltip:AddLine(string.format(L("距离崇拜还差：%d%s", "Remaining to Exalted: %d%s"), act.toEx, est), 1, 0.92, 0.65)
+                end
+                if (act.bagRep or 0) > 0 then
+                    GameTooltip:AddLine(string.format(L("包里可交物资折算声望：+%d", "Turn-in items in bags: +%d rep"), act.bagRep), 0.45, 0.95, 1)
+                    if act.bagDet then
+                        for k = 1, math.min(5, #act.bagDet) do
+                            local it = act.bagDet[k]
+                            GameTooltip:AddLine(string.format("  %s ×%d  →  +%d", it.name, it.count, it.rep), 0.82, 0.90, 0.95)
+                        end
+                    end
+                else
+                    GameTooltip:AddLine(L("背包暂无可折算声望的奥山物资", "No AV turn-in items in bags yet"), 0.68, 0.72, 0.78)
+                end
+                GameTooltip:AddLine(L("左键：地图标记交物资 NPC · 右键：复制声望进度", "Left: pin turn-in NPC · Right: copy rep progress"), 0.65, 0.65, 0.65)
+            elseif act and act.kind == "stats" then
+                local d = act.d or {}
+                local wr = (d.games or 0) > 0 and math.floor((d.wins or 0) * 100 / d.games + 0.5) or 0
+                GameTooltip:AddLine(L("今日战场战绩统计", "Today's BG Statistics"), 1, 0.85, 0.35)
+                GameTooltip:AddLine(string.format(L("战绩：%d 胜 %d 负（胜率 %d%%）", "Record: %dW-%dL (%d%%)"), d.wins or 0, d.losses or 0, wr), 1, 1, 1)
+                GameTooltip:AddLine(string.format(L("荣誉：%d（%d/小时）· 奥山声望：+%d", "Honor: %d (%d/hr) · AV Rep: +%d"), d.honor or 0, act.hph or 0, d.rep or 0), 0.85, 0.95, 0.85)
+                if d.fastestWin then GameTooltip:AddLine(string.format(L("今日最快胜场：%s", "Fastest win today: %s"), mmss(d.fastestWin)), 0.45, 1, 0.65) end
+                if (d.streak or 0) >= 2 then GameTooltip:AddLine(string.format(L("当前连胜：%d 场", "Current streak: %dW"), d.streak), 0.4, 1, 0.5) end
+                GameTooltip:AddLine(L("左键：展开 / 收起今日战绩卡片 · 右键：复制今日战绩", "Left: toggle daily card · Right: copy recap"), 0.65, 0.65, 0.65)
             elseif sKind == "av" and M.AV and M.AV.Analyze then
                 local ai = M.AV.Analyze()
                 if ai then
@@ -254,6 +338,21 @@ local function box(key, title)
         f:SetScript("OnMouseUp", function(self, btn)
             local idx = rowAtCursor(self)
             if not idx then return end
+            local act = M.trowAct and M.trowAct[idx]
+            if act then
+                if act.kind == "target" then
+                    if btn == "LeftButton" and M.AV and M.AV.PinCoord then M.AV.PinCoord(act.px, act.py, act.name); return
+                    elseif btn == "RightButton" and act.callout then M.SendBG(act.callout); return end
+                elseif act.kind == "race" then
+                    if btn == "LeftButton" and act.callout then M.SendBG(act.callout); return end
+                elseif act.kind == "rep" then
+                    if btn == "LeftButton" and M.AV and M.AV.PinTurnInNPC then M.AV.PinTurnInNPC(); return
+                    elseif btn == "RightButton" and act.callout then M.SendBG(act.callout); return end
+                elseif act.kind == "stats" then
+                    if btn == "LeftButton" and M.Util and M.Util.ShowDailyCard then M.Util.ShowDailyCard(); return
+                    elseif btn == "RightButton" and act.callout then M.SendBG(act.callout); return end
+                end
+            end
             if btn == "LeftButton" and M.trowSummary and M.trowSummary[idx] then
                 if M.trowSummary[idx] == "av" and M.AV and M.AV.ReportText then
                     local msg = M.AV.ReportText()
@@ -555,13 +654,110 @@ local function ghdr(g)
     return h
 end
 
+-- ---------- 最近战况事件视图（独立可拖动面板，最多 7 条最新事件，左键复制报点）----------
+local LW, LH, LOG_MAX = 250, 16, 7
+M.lrows = {}
+local function lrow(i)
+    if M.lrows[i] then return M.lrows[i] end
+    local f = box("log", L("最近战况", "Recent Events"))
+    local b = CreateFrame("Button", nil, f)
+    b:SetSize(LW, LH)
+    b:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -(i - 1) * (LH + 1))
+    local bg = tex(b, "BACKGROUND", 0.08, 0.09, 0.13, 0.88)
+    bg:SetAllPoints(b)
+    local hl = tex(b, "HIGHLIGHT", 1, 1, 1, 0.10)
+    hl:SetAllPoints(b)
+    local acc = tex(b, "ARTWORK", 0.8, 0.8, 0.8, 0.9)
+    acc:SetPoint("TOPLEFT", b, "TOPLEFT", 0, 0); acc:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", 0, 0); acc:SetWidth(3)
+    local txt = fs(b, "GameFontHighlightSmall")
+    txt:SetPoint("LEFT", b, "LEFT", 7, 0); txt:SetPoint("RIGHT", b, "RIGHT", -38, 0)
+    local tm = fs(b, "GameFontDisableSmall")
+    tm:SetJustifyH("RIGHT"); tm:SetPoint("RIGHT", b, "RIGHT", -4, 0); tm:SetWidth(34)
+    b.bg, b.acc, b.txt, b.tm = bg, acc, txt, tm
+    b:SetScript("OnClick", function(self) if self.evText and M.SendBG then M.SendBG(self.evText) end end)
+    b:SetScript("OnEnter", function(self)
+        if not (self.evText and GameTooltip) then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine(self.evText, 1, 0.9, 0.4, true)
+        GameTooltip:AddLine(L("左键：弹出复制框发战场", "Left-click: open copy box for BG chat"), 0.65, 0.65, 0.65)
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    M.lrows[i] = b
+    return b
+end
+local function sideRGB(sd)
+    if sd == "Alliance" or sd == "b" then return M.FRGB("Alliance")
+    elseif sd == "Horde" or sd == "r" then return M.FRGB("Horde")
+    elseif sd == "g" then return 0.35, 0.95, 0.45
+    elseif sd == "dead" then return 0.58, 0.58, 0.62
+    else return 1, 0.82, 0.25 end
+end
+local function agoStr(sec)
+    sec = math.max(0, math.floor(sec))
+    if sec < 5 then return L("刚刚", "now")
+    elseif sec < 60 then return sec .. "s"
+    else return math.floor(sec / 60) .. "m" end
+end
+local function drawLog()
+    local f = M.boxes.log
+    if not (f and M.logWant) then return end
+    local evs = M.events or {}
+    local n = math.min(#evs, LOG_MAX)
+    local t = M.Now()
+    if n == 0 then
+        local r = lrow(1)
+        r.evText = nil
+        r.acc:SetVertexColor(0.45, 0.5, 0.6, 0.6)
+        r.txt:SetText(L("暂无新战况事件…", "Waiting for BG events..."))
+        r.txt:SetTextColor(0.58, 0.62, 0.68)
+        r.tm:SetText("")
+        r:Show()
+        for j = 2, #M.lrows do M.lrows[j]:Hide() end
+        f:SetSize(LW, LH)
+        f:Show()
+        return
+    end
+    for i = 1, n do
+        local e = evs[i]
+        local r = lrow(i)
+        local cr, cg, cb = sideRGB(e.side)
+        r.evText = e.text
+        r.acc:SetVertexColor(cr, cg, cb, 0.92)
+        r.txt:SetText(e.text)
+        r.txt:SetTextColor(cr, cg, cb)
+        r.tm:SetText(agoStr(t - (e.at or t)))
+        r:Show()
+    end
+    for j = n + 1, #M.lrows do M.lrows[j]:Hide() end
+    f:SetSize(LW, n * (LH + 1) - 1)
+    f:Show()
+end
+local function layoutLog(show)
+    M.logWant = show and true or false
+    local f = M.boxes.log
+    if not show then if f then f:Hide() end; return end
+    f = box("log", L("最近战况", "Recent Events"))
+    place("log")
+    drawLog()
+end
+
+function M.HideNonSecure()
+    for _, k in ipairs({ "timer", "log", "callout", "avmap", "flag" }) do
+        local f = M.boxes and M.boxes[k]
+        if f and f.Hide then pcall(f.Hide, f) end
+    end
+end
+
 function M.Layout()
-    local on = M.active or M.preview
+    local on = (M.active or M.preview) and M.Get("on")
     layoutEnemy(on and M.Get("enemy"))
     layoutFlag(on and M.Get("flag") and (M.preview or FLAG_MAPS[M.map or "?"]) or false)
-    layoutTimer(on and (M.Get("timer") or M.Get("avStart") or (M.AV ~= nil)) or false)
+    layoutTimer(on and M.Get("timer") or false)
+    layoutLog(on and M.Get("eventLog") or false)
     if M.Util and M.Util.LayoutCallout then M.Util.LayoutCallout(on and M.Get("callout") or false) end
     if M.AV and M.AV.LayoutMap then M.AV.LayoutMap(on and M.map == "AV" and M.Get("avMap") or false) end
+    if M.AV and M.AV.LayoutInsignia then M.AV.LayoutInsignia(on and M.map == "AV" and M.Get("av") and M.Get("avInsignia") or false) end
     M.Draw()
 end
 
@@ -794,7 +990,7 @@ drawTimer = function()
     if not f or not M.timerWant then return end
     local list, t = M.TimerList()
     local y, i = 0, 0
-    M.trowBase, M.trowSummary, M.trowFull = {}, {}, {}
+    M.trowBase, M.trowSummary, M.trowFull, M.trowAct = {}, {}, {}, {}
     if f.bHot then
         local hotOn = M.Get("timerHot")
         f.bHot.bg:SetVertexColor(hotOn and 0.72 or 0.14, hotOn and 0.52 or 0.16, hotOn and 0.08 or 0.22, 0.9)
@@ -804,6 +1000,11 @@ drawTimer = function()
         local mapOn = M.Get("avMap") and M.map == "AV"
         f.bMap.bg:SetVertexColor(mapOn and 0.12 or 0.14, mapOn and 0.48 or 0.16, mapOn and 0.34 or 0.22, 0.9)
         f.bMap.t:SetTextColor(mapOn and 0.45 or 0.75, mapOn and 1 or 0.78, mapOn and 0.65 or 0.85)
+    end
+    if f.bLog then
+        local logOn = M.Get("eventLog")
+        f.bLog.bg:SetVertexColor(logOn and 0.18 or 0.14, logOn and 0.40 or 0.16, logOn and 0.68 or 0.22, 0.9)
+        f.bLog.t:SetTextColor(logOn and 0.60 or 0.75, logOn and 0.88 or 0.78, logOn and 1 or 0.85)
     end
     local function line()
         i = i + 1
@@ -823,6 +1024,7 @@ drawTimer = function()
     for _, ln in ipairs(lines) do
         local r = line()
         M.trowSummary[i] = (M.map == "AV") and "av" or "bg"
+        M.trowAct[i] = ln[7]
         local lt, rt = ln[1] or "", ln[2] or ""
         M.trowFull[i] = rt ~= "" and (lt .. "  " .. rt) or lt
         setRowWide(r, rt == "" and "full" or true)
@@ -881,7 +1083,9 @@ function M.Draw()
     drawEnemy()
     drawFlag()
     drawTimer()
+    drawLog()
     if M.UpdateTimerTip then M.UpdateTimerTip() end
     if M.AV and M.AV.DrawMap then M.AV.DrawMap() end
+    if M.AV and M.AV.DrawInsignia then M.AV.DrawInsignia() end
     if M.pending and not combat() then M.Apply() end
 end

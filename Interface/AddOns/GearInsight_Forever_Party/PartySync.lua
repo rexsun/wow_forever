@@ -20,7 +20,15 @@ local function L(zh, en) return ns.L and ns.L(zh, en) or zh end
 local function gt() return (GetTime and GetTime()) or 0 end
 local function after(s, fn) if C_Timer and C_Timer.After then C_Timer.After(s, fn) end end
 local function inGroup() return ask(IsInGroup) and true or false end
-local function chan() return ask(IsInRaid) and "RAID" or "PARTY" end
+local function inPvP()
+    if not IsInInstance then return false end
+    local ok, a, t = pcall(IsInInstance)
+    return ok and a and (t == "pvp" or t == "arena") or false
+end
+local function chan()
+    if LE_PARTY_CATEGORY_INSTANCE and ask(IsInGroup, LE_PARTY_CATEGORY_INSTANCE) then return "INSTANCE_CHAT" end
+    return ask(IsInRaid) and "RAID" or "PARTY"
+end
 local function roster() return PP.Roster(B.members) end
 
 -- ---------- 发送队列 ----------
@@ -28,6 +36,7 @@ local lastSend, retryAt, waiting = -99, 0, false
 local function rawSend(m)
     local fn = (C_ChatInfo and C_ChatInfo.SendAddonMessage) or SendAddonMessage
     if not fn then return false, "NoApi" end
+    if m.c == "WHISPER" and ns.NoteWhisper then ns.NoteWhisper(m.to) end
     local ok, result = pcall(fn, PREFIX, m.t, m.c, m.to)
     local success = Enum and Enum.SendAddonMessageResult and Enum.SendAddonMessageResult.Success or 0
     local good = ok and (result == nil or result == true or result == success)
@@ -40,12 +49,15 @@ local function enqueue(t, c, to)
     S.q[#S.q + 1] = { t = t, c = c, to = to }
 end
 local function whisperAll(t)
+    if inPvP() then return end
     local me = PP.Me()
     for _, m in ipairs(roster()) do
-        if m.name ~= me and m.online then enqueue(t, "WHISPER", m.full or m.name) end
+        local conn = not UnitIsConnected or not m.unit or UnitIsConnected(m.unit) ~= false
+        if m.name ~= me and m.online and conn then enqueue(t, "WHISPER", m.full or m.name) end
     end
 end
 local function toGroup(t)
+    if inPvP() then return end
     if S.groupOk == false then whisperAll(t) else enqueue(t, chan()) end
 end
 function S.Pump()
@@ -54,7 +66,7 @@ function S.Pump()
     local now = gt()
     if now >= retryAt and now - lastSend >= S.GAP then
         local m = S.q[1]
-        if (m.c == "PARTY" or m.c == "RAID") and not inGroup() then table.remove(S.q, 1)
+        if (m.c == "PARTY" or m.c == "RAID" or m.c == "INSTANCE_CHAT") and (not inGroup() or inPvP()) then table.remove(S.q, 1)
         else
             local good, name = rawSend(m)
             lastSend = now

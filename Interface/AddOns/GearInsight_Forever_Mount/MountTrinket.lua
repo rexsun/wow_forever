@@ -504,8 +504,42 @@ function MT.Flush()
 end
 
 -- ---------- 换一格（一次只一格）----------
--- 背包第几格 → 装备栏：拿起来放上去，原来那件落回这个背包格
+-- 12-19 GI-491（德鲁伊战斗动作条偶发消失 + 空格子不自动隐藏）：
+--   12.0 中 PickupContainerItem 会把物品拿上光标并同步触发 ACTIONBAR_SHOWGRID，污染暴雪动作条 showgrid 状态；
+--   背包与身上不存在同物品号重复件时优先走 C_Item.EquipItemByName(链接, 槽位) 直接穿戴（零光标、零 ACTIONBAR_SHOWGRID）；
+--   仅同款多件（如 GI-467 同款双靴不同附魔）或接口不可用时才退回按背包坐标拿取
+local function dupItem(id, slot)
+    if not id then return true end
+    local num, n = cfn("GetContainerNumSlots"), 0
+    if not num then return true end
+    for bag = 0, tonumber(NUM_BAG_SLOTS) or 4 do
+        for s = 1, tonumber(num(bag)) or 0 do
+            if slotID(bag, s) == id then
+                n = n + 1
+                if n > 1 then return true end
+            end
+        end
+    end
+    for _, osl in ipairs(WATCH) do
+        if osl ~= slot and inv(osl) == id then return true end
+    end
+    return false
+end
+local function equipFn()
+    local C = rawget(_G, "C_Item")
+    if type(C) == "table" and type(C.EquipItemByName) == "function" then return C.EquipItemByName end
+    local f = rawget(_G, "EquipItemByName")
+    if type(f) == "function" then return f end
+end
+-- 背包第几格 → 装备栏：独件直接 EquipItemByName（零光标）；同款多件退回拿起来放上去
 local function put(b, s, slot)
+    if InCombatLockdown and InCombatLockdown() then return false end
+    local id = slotID(b, s)
+    local eq = equipFn()
+    if eq and id and not dupItem(id, slot) then
+        local lk = slotLink(b, s)
+        if pcall(eq, lk or id, slot) then return true end
+    end
     local pick = cfn("PickupContainerItem")
     if not (pick and PickupInventoryItem) then return false end
     pick(b, s)

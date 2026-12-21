@@ -1084,6 +1084,7 @@ local function ApplyUniformNativeShell(frame, state)
         SetColor(state.topBar, { 0, 0, 0, 0.36 })
         SafeShow(state.topBar)
     end
+    if state.windowBorder and state.options.themeCorners then PrepareWindowCorners(frame, state) end
     PaintWindowBorder(frame, state, UNIFORM_NATIVE_BORDER)
 end
 
@@ -1167,7 +1168,8 @@ local function ApplyResolvedShell(self, frame, state, context, themeStyle)
     state.windowBorder = state.standardPixelBorder and GUI2.SetBorderShown and GUI2.SetBorderColor
         and CanStyleWindow(frame)
     if state.windowBorder then
-        if context.source ~= "dark" then PauseWindowCorners(frame, state) end
+        local dialogCorners = context.source == "native" and state.options.themeCorners
+        if context.source ~= "dark" and not dialogCorners then PauseWindowCorners(frame, state) end
         GUI2:SetBorderShown(frame, false)
     end
     ClearOfficialShell(frame, state, context)
@@ -1248,6 +1250,7 @@ function Appearance:RefreshCornerWindows()
     for frame in pairs(REGISTERED_FRAMES) do
         local state = FRAME_STATES[frame]
         if state and state.windowBorder and state.uniformNative and CanStyleWindow(frame) then
+            if state.options.themeCorners and frame.gui2CornerManualTheme then frame:gui2RefreshStaticCorners(true) end
             PaintWindowBorder(frame, state, UNIFORM_NATIVE_BORDER)
         elseif state and state.windowBorder and state.cornerLayers and state.context and state.context.source == "dark"
             and CanStyleWindow(frame) then
@@ -1303,6 +1306,7 @@ function Appearance:Register(frame, options)
         nativeBorderOverflow = options.nativeBorderOverflow == true,
         nativeLayout = options.nativeLayout,
         role = options.role,
+        themeCorners = options.role == "dialog" and options.themeCorners == true,
         onRefresh = options.onRefresh,
     }
     if not state.onShowHooked and type(frame.HookScript) == "function" then

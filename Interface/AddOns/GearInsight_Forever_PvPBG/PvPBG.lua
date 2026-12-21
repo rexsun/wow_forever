@@ -327,9 +327,30 @@ function M.FlagEvent(r)
     M.FlagNotice(r)
     M.flagDirty = true
 end
+M.events = {}   -- 最近战况事件（最新在前，最多 20 条）：{ at, text, side }
+M.baseHist = {} -- [baseKey] = { { t = matchSec, text, side }, ... }（每据点最多保留 6 条变迁）
+function M.AddEvent(text, side)
+    if type(text) ~= "string" or text == "" then return end
+    local t = now()
+    local top = M.events[1]
+    if top and top.text == text and (t - (top.at or 0)) < 4 then return end
+    table.insert(M.events, 1, { at = t, text = text, side = side })
+    if #M.events > 20 then M.events[21] = nil end
+    M.logDirty = true
+end
+function M.AddBaseHist(key, text, side)
+    if not key or type(text) ~= "string" or text == "" then return end
+    local h = M.baseHist[key]
+    if not h then h = {}; M.baseHist[key] = h end
+    local t = now()
+    local sec = math.max(0, math.floor(t - (M.enterAt or t)))
+    local last = h[#h]
+    if last and last.text == text and (t - (last.at or 0)) < 6 then return end
+    h[#h + 1] = { at = t, sec = sec, text = text, side = side }
+    if #h > 6 then table.remove(h, 1) end
+end
 -- 旗子事件的中央短提示（只本地显示）
 function M.FlagNotice(r)
-    if not M.Get("flag") or not M.Get("flagCenter") then return end
     local mine = M.MyFaction()
     local ours = r.side == mine
     local who = r.who or "?"
@@ -348,7 +369,10 @@ function M.FlagNotice(r)
         elseif ours then s, c = L("敌方夺旗成功", "The enemy captured our flag"), "r"
         else s, c = string.format(L("我方夺旗成功！（%s）", "We captured the flag! (%s)"), who), "g" end
     end
-    if s then M.Center(s, c, M.Get("flagSound")) end
+    if s then
+        M.AddEvent(s, c)
+        if M.Get("flag") and M.Get("flagCenter") then M.Center(s, c, M.Get("flagSound")) end
+    end
 end
 function M.FlagLine(side)
     local f = M.flags[side]
@@ -372,10 +396,23 @@ function M.BaseEvent(r, map)
         end
         M.timers[r.place] = { place = r.place, by = r.by, endAt = t + secs, secs = secs, destroy = r.destroy, bkey = bk, startedAt = t }
         M.BaseSet(r.place, fst(r.by, true))
+        local fn = r.by and M.FName(r.by) or ""
+        M.AddEvent(string.format(L("%s突袭 %s", "%s assaulted %s"), fn, r.place), r.by)
+        if bk then M.AddBaseHist(bk, string.format(L("%s突袭", "%s assaulted"), fn), r.by) end
     else
-        -- 12-16 据点全状态：占下 = 归属换成占下的一方；守住 = 回到守方；塔被摧毁 = 灰（12-18：摧毁消息强制生效，绝不被其它据点的 POI 刷新挡住）
-        if r.kind == "done" and r.destroy then M.BaseSet(r.place, "dead", true) else M.BaseSet(r.place, fst(r.by)) end
         local bk = M.BaseKey(r.place, mp)
+        -- 12-16 据点全状态：占下 = 归属换成占下的一方；守住 = 回到守方；塔被摧毁 = 灰（12-18：摧毁消息强制生效，绝不被其它据点的 POI 刷新挡住）
+        if r.kind == "done" and r.destroy then
+            M.BaseSet(r.place, "dead", true)
+            M.AddEvent(string.format(L("%s 已被摧毁", "%s destroyed"), r.place), r.by or "dead")
+            if bk then M.AddBaseHist(bk, L("已被摧毁", "Destroyed"), "dead") end
+        else
+            M.BaseSet(r.place, fst(r.by))
+            local act = r.kind == "defend" and L("守住", " defended ") or L("占领", " captured ")
+            local fn = r.by and M.FName(r.by) or ""
+            M.AddEvent(string.format("%s%s %s", fn, act, r.place), r.by)
+            if bk then M.AddBaseHist(bk, fn .. act, r.by) end
+        end
         local matched
         if M.timers[r.place] then matched = M.timers[r.place]; M.timers[r.place] = nil
         else
@@ -541,8 +578,19 @@ function M.ScanPOI(dump)
                             local isTow = (b.grp == "atower" or b.grp == "htower") or T.IsTower(info.name)
                             M.timers[info.name] = { place = info.name, by = (st == "Acap" and "Alliance" or "Horde"), endAt = tNow + secs, secs = secs,
                                 destroy = isTow or nil, bkey = b.key, est = true, startedAt = tNow }
+                            local sd = st == "Acap" and "Alliance" or "Horde"
+                            M.AddEvent(string.format(L("%s突袭 %s", "%s assaulted %s"), M.FName(sd), info.name), sd)
+                            M.AddBaseHist(b.key, string.format(L("%s突袭", "%s assaulted"), M.FName(sd)), sd)
                             M.timerDirty = true
                         elseif not nowCap and wasCap then
+                            if st == "dead" then
+                                M.AddEvent(string.format(L("%s 已被摧毁", "%s destroyed"), info.name), "dead")
+                                M.AddBaseHist(b.key, L("已被摧毁", "Destroyed"), "dead")
+                            elseif st == "A" or st == "H" then
+                                local sd = st == "A" and "Alliance" or "Horde"
+                                M.AddEvent(string.format(L("%s控制 %s", "%s took %s"), M.FName(sd), info.name), sd)
+                                M.AddBaseHist(b.key, string.format(L("%s控制", "%s control"), M.FName(sd)), sd)
+                            end
                             for tk, tm in pairs(M.timers) do
                                 if (tm.bkey ~= nil and tm.bkey == b.key) or tk == info.name or tk == b.name then
                                     if st == "dead" and tm.startedAt and tm.est and not tm.poi then M.LearnCapSecs(M.map, tNow - tm.startedAt) end
@@ -573,6 +621,8 @@ function M.ScanPOI(dump)
         for _, b in pairs(M.bases) do
             if (b.grp == "atower" or b.grp == "htower") and (b.st == "Acap" or b.st == "Hcap") and b.src == "poi" and not seenKeys[b.key] and b.poiAt and (tNow - b.poiAt) >= 2 then
                 b.st, b.src, b.deadAt = "dead", "poi", tNow
+                M.AddEvent(string.format(L("%s 已被摧毁", "%s destroyed"), b.name or tostring(b.key)), "dead")
+                M.AddBaseHist(b.key, L("已被摧毁", "Destroyed"), "dead")
                 for tk, tm in pairs(M.timers) do
                     if (tm.bkey ~= nil and tm.bkey == b.key) or tk == b.name then
                         if tm.startedAt and tm.est and not tm.poi then M.LearnCapSecs(M.map, tNow - tm.startedAt) end
@@ -684,7 +734,7 @@ end
 local function ensureCopyBox()
     if M.copyBox then return M.copyBox end
     local f = CreateFrame("Frame", "GIFvPvP_copy", UIParent)
-    f:SetSize(460, 62)
+    f:SetSize(490, 62)
     f:SetPoint("CENTER", UIParent, "CENTER", 0, -140)
     f:SetFrameStrata("FULLSCREEN_DIALOG")
     f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag("LeftButton")
@@ -699,7 +749,7 @@ local function ensureCopyBox()
     local hdr = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     hdr:SetPoint("TOPLEFT", f, "TOPLEFT", 10, -7); hdr:SetPoint("TOPRIGHT", f, "TOPRIGHT", -34, -7)
     hdr:SetJustifyH("LEFT")
-    hdr:SetText(L("按 Ctrl+C 复制（自动关闭）→ 回车 Ctrl+V 回车发战场（12.0 锁定插件直发）", "Press Ctrl+C to copy (auto-closes) -> Enter, Ctrl+V, Enter to send"))
+    hdr:SetText(L("按 Ctrl+C 复制（自动关闭）→ 回车 Ctrl+V 回车发战场", "Press Ctrl+C to copy (auto-closes) -> Enter, Ctrl+V, Enter to send"))
     hdr:SetTextColor(1, 0.85, 0.35)
     local cls = CreateFrame("Button", nil, f)
     cls:SetSize(20, 18); cls:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -4)
@@ -814,6 +864,7 @@ M.ticker = ticker
 -- 可重入：战场里 ZONE_CHANGED_NEW_AREA / 设置变了都会再调，名单 / 旗子 / 计时 / 奥山状态都不清
 function M.Enter()
     local again = M.active
+    if not again then M.enterAt = now(); M.baseHist = {} end
     M.active = true
     M.map, M.per = M.Map()
     for _, e in ipairs(EVENTS) do ev:RegisterEvent(e) end
@@ -845,8 +896,8 @@ function M.Leave()
     if M.AV then M.AV.Leave() end
     M.AV = nil
     if M.Util and M.Util.Leave then M.Util.Leave() end
-    M.E, M.list, M.byKey, M.byFirst, M.flags, M.timers, M.bases = {}, {}, nil, nil, {}, {}, {}
-    M.startAt, M.preview, M.poiAt, M.flagRespawnAt = nil, nil, nil, nil
+    M.E, M.list, M.byKey, M.byFirst, M.flags, M.timers, M.bases, M.events, M.baseHist = {}, {}, nil, nil, {}, {}, {}, {}, {}
+    M.startAt, M.preview, M.poiAt, M.flagRespawnAt, M.enterAt = nil, nil, nil, nil, nil
     M.Apply()
 end
 -- 名单变了：战斗外当场重排按钮，战斗中排队
@@ -856,8 +907,15 @@ function M.RosterChanged()
 end
 -- 设置变了
 function M.Changed()
+    if not M.Get("on") then
+        M.preview = nil
+        if M.HideNonSecure then M.HideNonSecure() end
+        if M.active then M.Leave(); return end
+        M.Apply()
+        return
+    end
     if ns.PvPBGInBG and ns.PvPBGInBG() then
-        local any = M.Get("enemy") or M.Get("flag") or M.Get("timer") or M.Get("av")
+        local any = M.Get("enemy") or M.Get("flag") or M.Get("timer") or M.Get("av") or M.Get("callout") or M.Get("resTimer") or M.Get("stats")
         if any and not M.active then M.Enter(); return end
         if not any and M.active then M.Leave(); return end
         if M.active then M.Enter(); return end
@@ -899,7 +957,12 @@ function M.Preview()
         local function set(k, st) if M.bases[k] then M.bases[k].st, M.bases[k].src = st, "msg" end end
         set(4, mine == "Alliance" and "Acap" or "Hcap"); set(12, fst(T.Other(mine), true)); set(11, "dead"); set(16, "H"); set(17, "A")
         if ns.PvPAV == nil then ns.PvPAV = false; pcall((C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn, "GearInsight_Forever_PvPAV") end
-        if ns.PvPAV then M.AV = ns.PvPAV; M.AV.M = M; M.AV.forces = { [4] = 12, [12] = 6, [1] = 4 } end
+        if ns.PvPAV then
+            M.AV = ns.PvPAV; M.AV.M = M
+            M.AV.forces = { [4] = 12, [12] = 6, [1] = 4 }
+            M.AV.forcesMode = "map"
+            M.AV.zones = { front = 14, mid = 12, back = 6, total = 32 }
+        end
     end
     M.Apply()
     ticker:SetScript("OnUpdate", function(_, el) local ok, err = pcall(tick, el or 0); if not ok then M.lastErr = err end end)
@@ -942,6 +1005,24 @@ function M.Slash(msg)
     elseif msg:find("^pin") then
         if M.AV and M.AV.PinTurnInNPC then M.AV.PinTurnInNPC(msg:match("^pin%s+(%S+)"))
         else M.Print(L("仅在奥山里支持 /gipvp pin 导航交物资 NPC", "/gipvp pin works inside Alterac Valley")) end
+    elseif msg == "stats" then
+        if M.Util and M.Util.ShowDailyCard then M.Util.ShowDailyCard() end
+    elseif msg == "off" or msg == "hide" or msg == "close" then
+        M.Opt().on = false
+        M.preview = nil
+        if M.HideNonSecure then M.HideNonSecure() end
+        M.Changed()
+        M.Print(L("战场助手已关闭。重新打开：/gipvp on 或 设置 → 战场", "Battleground Assistant disabled. Re-enable with /gipvp on"))
+    elseif msg == "on" or msg == "show" or msg == "open" then
+        M.Opt().on = true
+        M.Changed()
+        M.Print(L("战场助手已开启", "Battleground Assistant enabled"))
+    elseif msg == "toggle" then
+        local nxt = not M.Get("on")
+        M.Opt().on = nxt
+        if not nxt then M.preview = nil; if M.HideNonSecure then M.HideNonSecure() end end
+        M.Changed()
+        M.Print(nxt and L("战场助手已开启", "Battleground Assistant enabled") or L("战场助手已关闭（/gipvp on 重新打开）", "Battleground Assistant disabled (/gipvp on to re-enable)"))
     else
         M.Preview()
     end

@@ -32,8 +32,37 @@ A.NODES = {
 }
 
 A.forces = {}      -- [baseKey] = 附近活着的我方人数
+A.forceCls = {}    -- [baseKey] = { WARRIOR = n, MAGE = m, ... }
+A.zones = { front = 0, mid = 0, back = 0, total = 0 } -- #3 前/中/后 兵力分布
 A.forcesMode = nil -- "map" = 全图坐标有效；"local" = 12.0 战场封全图坐标，仅统计你当前点周围可见队友
 A.myNodeKey = nil  -- 玩家当前所在的据点序号（1..17）
+
+local CLS_CN = {
+    WARRIOR = "战", PALADIN = "骑", HUNTER = "猎", ROGUE = "贼", PRIEST = "牧",
+    SHAMAN = "萨", MAGE = "法", WARLOCK = "术", DRUID = "德",
+}
+local function addCls(key, u)
+    if not (key and UnitClass) then return end
+    local ok, _, cls = pcall(UnitClass, u)
+    if not (ok and type(cls) == "string" and not secret(cls) and cls ~= "") then return end
+    local t = A.forceCls[key]
+    if not t then t = {}; A.forceCls[key] = t end
+    t[cls] = (t[cls] or 0) + 1
+end
+local function fmtCls(key)
+    local t = A.forceCls and A.forceCls[key]
+    if not t then return nil end
+    local arr = {}
+    for cls, c in pairs(t) do arr[#arr + 1] = { cls = cls, c = c } end
+    if #arr == 0 then return nil end
+    table.sort(arr, function(a, b) return a.c > b.c end)
+    local parts = {}
+    for i = 1, math.min(4, #arr) do
+        local lb = (ns.L and ns.L(CLS_CN[arr[i].cls] or arr[i].cls, arr[i].cls:sub(1, 3))) or (CLS_CN[arr[i].cls] or arr[i].cls)
+        parts[#parts + 1] = lb .. "×" .. arr[i].c
+    end
+    return table.concat(parts, " ")
+end
 
 local function nodeXY(nd)
     local M = A.M
@@ -70,6 +99,8 @@ end
 -- ② 12.0 战场若封了坐标（返回 nil / 保密值），自动降级为：用 GetSubZoneText 认出你当前据点 + UnitIsVisible 统计你身边可见活队友（绝不显示误导性的假 0 人）
 function A.ScanForces()
     A.forces = {}
+    A.forceCls = {}
+    A.zones = { front = 0, mid = 0, back = 0, total = 0 }
     A.forcesMode = nil
     A.myNodeKey = nil
     local okN, n = pcall(GetNumGroupMembers)
@@ -80,6 +111,7 @@ function A.ScanForces()
     else
         units[1] = "player"
     end
+    local myFac = A.M and A.M.MyFaction and A.M.MyFaction() or "Alliance"
     -- 先试全图坐标
     if C_Map and C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition then
         local okm, mid = pcall(C_Map.GetBestMapForUnit, "player")
@@ -94,9 +126,17 @@ function A.ScanForces()
                         local ok2, px, py = pcall(pos.GetXY, pos)
                         if ok2 and num(px) and num(py) and not (px == 0 and py == 0) then
                             gotAny = true
+                            -- #3 前/中/后分区：联盟北→南推（py>=0.63前 / 0.33..0.63中 / <0.33后），部落相反
+                            local z
+                            if py >= 0.63 then z = (myFac == "Alliance") and "front" or "back"
+                            elseif py < 0.33 then z = (myFac == "Alliance") and "back" or "front"
+                            else z = "mid" end
+                            A.zones[z] = A.zones[z] + 1
+                            A.zones.total = A.zones.total + 1
                             local k = nearestKey(px, py, R2)
                             if k then
                                 A.forces[k] = (A.forces[k] or 0) + 1
+                                addCls(k, u)
                                 if u == "player" or (UnitIsUnit and select(2, pcall(UnitIsUnit, u, "player"))) then A.myNodeKey = k end
                             end
                         end
@@ -118,9 +158,10 @@ function A.ScanForces()
             if not (okd and dead and not secret(dead)) then
                 if u == "player" then
                     vis = vis + 1
+                    addCls(myK, u)
                 elseif UnitIsVisible then
                     local okv, v = pcall(UnitIsVisible, u)
-                    if okv and v and not secret(v) then vis = vis + 1 end
+                    if okv and v and not secret(v) then vis = vis + 1; addCls(myK, u) end
                 end
             end
         end
@@ -146,7 +187,7 @@ end
 local NW, NH = 74, 31
 local COL_X = { 6, 88, 170 }
 local ROW_STEP = 35
-local TOP_PAD, BOT_PAD = 22, 22
+local TOP_PAD, BOT_PAD = 22, 42
 local MW = 250
 local MH = TOP_PAD + 9 * ROW_STEP + BOT_PAD
 A.mapBtns = {}
@@ -184,10 +225,41 @@ function A.LayoutMap(show)
         local topTxt = fs(f)
         topTxt:SetPoint("CENTER", topBar, "CENTER", 0, 0); topTxt:SetWidth(MW - 8)
         local botBar = tex(f, "ARTWORK", 0.46, 0.10, 0.10, 0.90)
-        botBar:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 2, 2); botBar:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -2, 2); botBar:SetHeight(16)
+        botBar:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 2, 22); botBar:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -2, 22); botBar:SetHeight(16)
         local botTxt = fs(f)
         botTxt:SetPoint("CENTER", botBar, "CENTER", 0, 0); botTxt:SetWidth(MW - 8)
-        A.mapBg, A.topBar, A.topTxt, A.botBar, A.botTxt = bg, topBar, topTxt, botBar, botTxt
+        -- #3 底部前/中/后兵力分布条（左键复制温和集结提醒，绝不点名个人）
+        local zb = CreateFrame("Button", "GIFvPvPAVZoneBar", f)
+        zb:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 2, 2); zb:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -2, 2); zb:SetHeight(18)
+        local zbg = tex(zb, "BACKGROUND", 0.07, 0.09, 0.13, 0.94)
+        zbg:SetAllPoints(zb)
+        local zhl = tex(zb, "HIGHLIGHT", 1, 1, 1, 0.10)
+        zhl:SetAllPoints(zb)
+        local ztxt = fs(zb)
+        ztxt:SetPoint("CENTER", zb, "CENTER", 0, 0); ztxt:SetWidth(MW - 10)
+        zb.bg, zb.txt = zbg, ztxt
+        zb:SetScript("OnClick", function()
+            local M_ = A.M
+            if not (M_ and M_.SendBG) then return end
+            local z = A.zones
+            if z and (z.total or 0) > 0 then
+                local tail = (z.back >= 8 and z.back > z.front) and L("，请后场队友注意前压或支援关键点！", " - please reinforce front/key objectives!") or L("，大团注意抱团推进！", " - stay grouped!")
+                M_.SendBG(string.format(L("兵力分布：前线 %d · 中场 %d · 后场 %d%s", "Forces: Front %d · Mid %d · Back %d%s"), z.front, z.mid, z.back, tail))
+            elseif A.forcesMode == "local" and A.myNodeKey and A.forces[A.myNodeKey] then
+                local b = M_.bases and M_.bases[A.myNodeKey]
+                M_.SendBG(string.format(L("%s 当前周边可见队友 %d 人", "%s has %d visible allies nearby"), b and b.name or L("当前据点", "Current base"), A.forces[A.myNodeKey]))
+            end
+        end)
+        zb:SetScript("OnEnter", function(self)
+            if not GameTooltip then return end
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:AddLine(L("前 / 中 / 后 兵力分布", "Front / Mid / Back Force Split"), 1, 0.85, 0.25)
+            GameTooltip:AddLine(L("前线：敌方半场 · 中场：石炉/雪落/冰血 · 后场：我方大本营", "Front: enemy half · Mid: center · Back: home base"), 0.85, 0.9, 0.95, true)
+            GameTooltip:AddLine(L("左键：复制兵力分布集结提醒到战场频道（不点名个人）", "Left-click: copy rally summary to BG chat"), 0.65, 0.65, 0.65)
+            GameTooltip:Show()
+        end)
+        zb:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+        A.mapBg, A.topBar, A.topTxt, A.botBar, A.botTxt, A.zoneBtn = bg, topBar, topTxt, botBar, botTxt, zb
     end
     for idx, nd in ipairs(A.NODES) do
         local btn = A.mapBtns[idx]
@@ -210,7 +282,18 @@ function A.LayoutMap(show)
             local t2 = fs(btn)
             t2:SetPoint("BOTTOM", btn, "BOTTOM", 0, 2)
             t2:SetWidth(NW - 4)
-            btn.bg, btn.edge, btn.t1, btn.t2, btn.nd = bg, edge, t1, t2, nd
+            -- #10 右上角独立兵力角标（×N，不挤占倒计时文字）
+            local badge = CreateFrame("Frame", nil, btn)
+            badge:SetSize(24, 12)
+            badge:SetPoint("TOPRIGHT", btn, "TOPRIGHT", 3, 3)
+            badge:SetFrameLevel((btn.GetFrameLevel and btn:GetFrameLevel() or 1) + 2)
+            local bbg = tex(badge, "BACKGROUND", 0.05, 0.30, 0.14, 0.95)
+            bbg:SetAllPoints(badge)
+            local btxt = fs(badge)
+            btxt:SetAllPoints(badge)
+            btxt:SetTextColor(0.45, 1, 0.58)
+            badge:Hide()
+            btn.bg, btn.edge, btn.t1, btn.t2, btn.nd, btn.badge, btn.cnt = bg, edge, t1, t2, nd, badge, btxt
             btn:SetScript("OnClick", function(self, mouseBtn)
                 local M_ = A.M
                 if not M_ then return end
@@ -247,9 +330,23 @@ function A.LayoutMap(show)
                 elseif cnt > 0 then
                     GameTooltip:AddLine(string.format(L("周围可见活队友：%d 人（12.0 战场封全图坐标，仅统计本点）", "Visible allies here: %d (12.0 hides remote coords)"), cnt), 0.45, 1, 0.55)
                 end
+                local clsStr = fmtCls(key)
+                if clsStr then GameTooltip:AddLine(L("附近职业：", "Classes: ") .. clsStr, 0.82, 0.95, 0.82) end
                 local tm = b and A.M.BaseTimer and A.M.BaseTimer(b)
                 if tm then
                     GameTooltip:AddLine(string.format(L("剩余倒计时：%s", "Time left: %s"), A.M.MMSS(math.max(0, tm.endAt - A.M.Now()))), 1, 0.85, 0.3)
+                end
+                -- #10 节点本场变迁历史
+                local hist = A.M.baseHist and A.M.baseHist[key]
+                if hist and #hist > 0 then
+                    GameTooltip:AddLine(L("本场变迁历史：", "Match history:"), 1, 0.82, 0.35)
+                    for _, ev in ipairs(hist) do
+                        local cr, cg, cb = 0.78, 0.82, 0.88
+                        if ev.side == "Alliance" or ev.side == "Horde" then cr, cg, cb = A.M.FRGB(ev.side)
+                        elseif ev.side == "dead" then cr, cg, cb = 0.58, 0.58, 0.60 end
+                        local tmStr = A.M.MMSS and A.M.MMSS(ev.sec or 0) or "0:00"
+                        GameTooltip:AddLine(string.format("  %s  %s", tmStr, ev.text or ""), cr, cg, cb)
+                    end
                 end
                 GameTooltip:AddLine(L("左键：一键报点该据点 · 右键：地图打标导航", "Left: callout in BG chat · Right: set map pin"), 0.65, 0.65, 0.65)
                 GameTooltip:Show()
@@ -330,22 +427,51 @@ function A.DrawMap()
             if tm then
                 local left = math.max(0, tm.endAt - t)
                 sub = (tm.est and "~" or "") .. M.MMSS(left)
-                if cnt > 0 then sub = sub .. "×" .. cnt end
                 btn.t2:SetTextColor(1, 0.88, 0.28)
             elseif st == "Acap" or st == "Hcap" then
-                sub = cnt > 0 and (L("争", "C") .. " ×" .. cnt) or L("争夺中", "Cap")
+                sub = L("争夺中", "Cap")
                 btn.t2:SetTextColor(1, 0.85, 0.3)
             elseif st == "dead" then
                 sub = L("已毁", "Dead")
                 btn.t2:SetTextColor(0.48, 0.48, 0.50)
-            elseif cnt > 0 then
-                sub = "×" .. cnt
-                btn.t2:SetTextColor(0.40, 1, 0.52)
             else
                 sub = (st == "A" and L("联盟", "A")) or (st == "H" and L("部落", "H")) or L("中立", "N")
                 btn.t2:SetTextColor(0.58, 0.62, 0.68)
             end
             btn.t2:SetText(sub)
+            -- #10 独立右上角兵力角标（×N），和倒计时彻底分离，永不截断
+            if btn.badge and btn.cnt then
+                if cnt > 0 then
+                    btn.cnt:SetText("×" .. cnt)
+                    btn.badge:Show()
+                else
+                    btn.badge:Hide()
+                end
+            end
+        end
+    end
+    -- #3 更新底部前/中/后兵力分布条
+    if A.zoneBtn and A.zoneBtn.txt then
+        local z = A.zones
+        if z and (z.total or 0) > 0 then
+            local warn = (z.back >= 8 and z.back > z.front)
+            local s = string.format(L("兵力  前%d · 中%d · 后%d%s", "Forces  F%d · M%d · B%d%s"), z.front, z.mid, z.back, warn and L("  后场偏多!", "  Back heavy!") or "")
+            A.zoneBtn.txt:SetText(s)
+            if warn then
+                A.zoneBtn.txt:SetTextColor(1, 0.48, 0.25)
+                A.zoneBtn.bg:SetVertexColor(0.24, 0.08, 0.06, 0.94)
+            else
+                A.zoneBtn.txt:SetTextColor(0.68, 0.94, 0.78)
+                A.zoneBtn.bg:SetVertexColor(0.07, 0.09, 0.13, 0.94)
+            end
+        elseif A.forcesMode == "local" and A.myNodeKey and A.forces[A.myNodeKey] then
+            A.zoneBtn.txt:SetText(string.format(L("本点可见活队友：%d 人（12.0锁远端坐标）", "Visible allies here: %d"), A.forces[A.myNodeKey]))
+            A.zoneBtn.txt:SetTextColor(0.55, 0.95, 0.65)
+            A.zoneBtn.bg:SetVertexColor(0.07, 0.09, 0.13, 0.94)
+        else
+            A.zoneBtn.txt:SetText(L("前 / 中 / 后 兵力分布（等待扫描）", "Front / Mid / Back forces"))
+            A.zoneBtn.txt:SetTextColor(0.62, 0.66, 0.72)
+            A.zoneBtn.bg:SetVertexColor(0.07, 0.09, 0.13, 0.94)
         end
     end
 end

@@ -4,4 +4,5 @@
 --   关着也加载（开关在 _TrinketWin 里登记，要能再打开）；只试一次：没装 / 加载失败记成 false
 --   ⛔ 不建框体、不往 BA 表里加东西；排在 WhisperInfo.lua 后面（信标最后一个文件）
 local _, ns = ...; ns = _G.GearInsightForever or ns
+-- 12-21 主触发已挪到内核 GroupHookStub.lua（这里留作兜底：若内核尚未拉起则由信标补拉，ns.TrinketWin 非空时零开销跳过）
 if ns.TrinketWin == nil then ns.TrinketWin = false; pcall((C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn, "GearInsight_Forever_TrinketWin") end

@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever Raids tab: raid scan (buffs / flasks / food / roster), gold-run ledger (export for the website), advanced combat log check. Loads when you open the tab or enter a raid
 ## Notes-zhCN: GearInsight 无限版「团本」页签：团队扫描（BUFF / 合剂 / 食物 / 名单）· 金团账本（导出串到网站上传）· 高级战斗日志检查；点开页签 / 进团本才加载
 ## Author: GearInsight
-## Version: 1.14.20
+## Version: 1.15.0
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\INV_Misc_Head_Dragon_01
@@ -39,5 +39,8 @@ RaidPage.lua
 RaidBuild.lua
 RaidBuildUI.lua
 RaidBuildRecruit.lua
+RaidBagCheck.lua
+RaidPrep.lua
+RaidPrepUI.lua
 # 12-16 深穴 · 悲伤之井「腐化之泪」出现倒计时（HOLD）：排在 RaidPage.lua 后面 —— 自己初始化，不改 RaidCore.lua 的 R.Init
 WosTears.lua

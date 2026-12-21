@@ -218,6 +218,7 @@ local definition = {
         if self.ReleaseProfessionsIconFix then self:ReleaseProfessionsIconFix() end
         if self.ReleaseRaidManager then self:ReleaseRaidManager() end
         if self.ReleaseErrorMessages then self:ReleaseErrorMessages() end
+        if self.PlayerAuras then self.PlayerAuras:Refresh("disable") end
         if self.ReleaseQuestLootSparkles then self:ReleaseQuestLootSparkles() end
         if self.RefreshWindowMovement then self:RefreshWindowMovement("disable") end
         if self.ApplySocialListCompact then self:ApplySocialListCompact(false, nil, false, true) end

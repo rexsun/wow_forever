@@ -25,6 +25,14 @@ TW.SLOTS = { 13, 14 }
 TW.cur, TW.played = { [13] = {}, [14] = {} }, {}
 TW.SIZE, TW.GAP, TW.HEAD, TW.ROW = 36, 4, 14, 22
 TW.DAWN = { [13209] = 1, [19812] = 1, [12846] = 1 }   -- 黎明之印 / 黎明符文 / 银色黎明委任徽章（MountCommission.lua 的 AD 同一套）
+-- 12-21 森林 / 草地 3 倍加成饰品（联盟 + 部落、物理 + 法系）：海加尔峰团本 & 海加尔山森林草地区域触发提醒一键换上
+TW.HYJAL = {
+    [270275] = { role = "phys", zh = "净化过的邪枝徽章", en = "Cleansed Vilebranch Medallion", bZh = "+42攻强", bEn = "+42 AP" },
+    [19120]  = { role = "phys", zh = "卫兵队长符文",     en = "Rune of the Guard Captain",     bZh = "+42攻强", bEn = "+42 AP" },
+    [270276] = { role = "spell", zh = "净化过的邪枝塑像", en = "Cleansed Vilebranch Icon",     bZh = "+24法伤", bEn = "+24 SP" },
+    [270225] = { role = "spell", zh = "卫兵队长的项链",   en = "Jewel of the Guard Captain",   bZh = "+24法伤", bEn = "+24 SP" },
+}
+local HYJAL_SKIP = { ["海加尔火山口"] = true, ["海加爾火山口"] = true, ["Hyjal Crater"] = true, ["邪血伤痕"] = true, ["邪血傷痕"] = true, ["Felblood Scar"] = true }
 local WHY = { ad = { "亡灵", "Undead" }, sw = { "游泳", "Swim" } }   -- _Mount 换装记录的 z；没 z = 上马提速（胡萝卜 / 沙漠玫瑰）
 local EMPTY = "Interface\\PaperDoll\\UI-PaperDoll-Slot-Trinket"
 local GLOW = "Interface\\Buttons\\UI-ActionButton-Border"
@@ -36,9 +44,10 @@ local function ui() ns.db.ui = ns.db.ui or {}; return ns.db.ui end
 local function C(name) local c = rawget(_G, "C_Container"); return (type(c) == "table" and c[name]) or rawget(_G, name) end
 local function CI(name) local c = rawget(_G, "C_Item"); return (type(c) == "table" and c[name]) or rawget(_G, name) end
 
--- 开关 ns.db.ui.trinketWin（false = 关，nil = 默认开）· 锁定 ns.db.ui.trinketWinLock（true = 锁）
+-- 开关 ns.db.ui.trinketWin（false = 关，nil = 默认开）· 锁定 ns.db.ui.trinketWinLock（true = 锁）· 海加尔提醒 ns.db.ui.trinketHyjal（false = 关，nil = 默认开）
 function TW.On() return not (ns.db and ns.db.ui and ns.db.ui.trinketWin == false) end
 function TW.Locked() return ns.db ~= nil and ns.db.ui ~= nil and ns.db.ui.trinketWinLock == true end
+function TW.HyjalOn() return not (ns.db and ns.db.ui and ns.db.ui.trinketHyjal == false) end
 
 -- 物品名：链接里的 [名字] 优先，其次按物品号问客户端
 function TW.Name(x)
@@ -276,6 +285,7 @@ function TW.Refresh(anim)
     if #said > 0 then TW.Msg(table.concat(said, L("；", "; "))) end
     TW.Cooldown()
     TW.Apply()
+    TW.HyjalCheck()
 end
 function TW.Cooldown()
     if not (TW.f and GetInventoryItemCooldown) then return end
@@ -383,12 +393,32 @@ function TW.BagTrinkets()
     return out
 end
 
--- 背包第几格的饰品 → 这一格（和 MountTrinket.lua 的 put 同一做法：拿起来点装备栏，换下来的落回背包那格）
+-- 12-19 GI-491：独件饰品优先走 C_Item.EquipItemByName，零光标不触发 ACTIONBAR_SHOWGRID 污染动作条；同款两件退回按背包坐标拿取
+local function dupTrinket(id, sl)
+    local num, gid = C("GetContainerNumSlots"), C("GetContainerItemID")
+    if not (num and gid and id) then return true end
+    local n = 0
+    for bag = 0, tonumber(NUM_BAG_SLOTS) or 4 do
+        for s = 1, tonumber(num(bag)) or 0 do
+            if gid(bag, s) == id then n = n + 1; if n > 1 then return true end end
+        end
+    end
+    local other = (sl == 13) and 14 or 13
+    if inv(other) == id then return true end
+    return false
+end
+-- 背包第几格的饰品 → 这一格
 function TW.Equip(sl, e)
     if combat() then TW.Msg(L("脱战后再换", "Swap after combat")); return false end
-    local pick, gid = C("PickupContainerItem"), C("GetContainerItemID")
-    if not (pick and PickupInventoryItem and e) then return false end
+    local gid = C("GetContainerItemID")
+    if not e then return false end
     if gid and gid(e.b, e.s) ~= e.id then return false end   -- 菜单开着时背包变了：这格已经不是它
+    local eq = CI("EquipItemByName")
+    if eq and e.id and not dupTrinket(e.id, sl) then
+        if pcall(eq, e.link or e.id, sl) then return true end
+    end
+    local pick = C("PickupContainerItem")
+    if not (pick and PickupInventoryItem) then return false end
     if CursorHasItem and CursorHasItem() and ClearCursor then ClearCursor() end
     pick(e.b, e.s)
     if CursorHasItem and not CursorHasItem() then return false end   -- 那一格锁着没拿起来：别去点装备栏
@@ -436,6 +466,9 @@ TW.OPTS = {
           o.sw = v and true or false
           ns.db.mtOpt = o
       end },
+    { "hj", "海加尔森林区域提醒换邪枝徽章 / 卫兵队长符文", "Hyjal forest alert: Vilebranch / Guard Captain trinket",
+      function() return TW.HyjalOn() end,
+      function(v) TW.SetHyjal(v) end },
 }
 function TW.Opt(k, v)
     for _, o in ipairs(TW.OPTS) do
@@ -472,23 +505,190 @@ function TW.SetLock(v)
     ui().trinketWinLock = v and true or nil
     if ns.RefreshSettings then pcall(ns.RefreshSettings) end
 end
+function TW.SetHyjal(v)
+    if v then ui().trinketHyjal = nil else ui().trinketHyjal = false end
+    TW.hyjalSkip = nil
+    TW.HyjalCheck()
+    if ns.RefreshSettings then pcall(ns.RefreshSettings) end
+end
 function TW.ResetPos()
     if ns.db and ns.db.ui then ns.db.ui.trinketWinPos = nil end
     if combat() then TW.pend = true else TW.Place() end
 end
 
--- ---------- 黎明饰品的鼠标提示加一行 ----------
-function TW.TipLine(id)
-    if not TW.DAWN[tonumber(id) or 0] then return nil end
-    local on = ns.db ~= nil and ns.db.mtComm ~= false
-    return L("亡灵区域自动戴：瘟疫之地 / 斯坦索姆 / 通灵学院", "Auto-equipped in undead zones: Plaguelands / Stratholme / Scholomance")
-        .. (on and L("（已开）", " (on)") or L("（已关）", " (off)")), on
+-- ---------- 海加尔山 / 海加尔峰指定森林草地区域：提醒可换「净化过的邪枝徽章 / 卫兵队长符文」等 3 倍饰品 ----------
+local function cleanStr(v)
+    if type(v) ~= "string" or v == "" or (ns.Secret and ns.Secret(v)) then return nil end
+    return v
 end
+local function isHyjalName(s)
+    if not s then return false end
+    return s:find("海加尔", 1, true) ~= nil or s:find("海加爾", 1, true) ~= nil or s:lower():find("hyjal", 1, true) ~= nil
+end
+-- 返回 区域键（"raid" / "world"）, 显示地名；不在指定区域返回 nil
+function TW.InHyjal()
+    local sub = GetSubZoneText and cleanStr(select(2, pcall(GetSubZoneText))) or nil
+    if sub and HYJAL_SKIP[sub] then return nil end
+    if GetInstanceInfo then
+        local ok, nm, typ = pcall(GetInstanceInfo)
+        if ok and typ and typ ~= "none" then
+            nm = cleanStr(nm)
+            if typ == "raid" and isHyjalName(nm) then return "raid", sub or nm or L("海加尔峰", "Hyjal Summit") end
+            return nil
+        end
+    end
+    local mid = C_Map and C_Map.GetBestMapForUnit and select(2, pcall(C_Map.GetBestMapForUnit, "player")) or nil
+    if mid and not (ns.Secret and ns.Secret(mid)) and tonumber(mid) == 2482 then
+        return "world", sub or L("海加尔山", "Mount Hyjal")
+    end
+    local zn = GetRealZoneText and cleanStr(select(2, pcall(GetRealZoneText))) or nil
+    if zn and not HYJAL_SKIP[zn] and isHyjalName(zn) then return "world", sub or zn end
+    return nil
+end
+local function wantRole()
+    local cls = select(2, UnitClass and UnitClass("player") or nil) or ""
+    local p = ("WARRIOR0ROGUE0HUNTER0PALADIN3SHAMAN2DRUID2"):match(cls .. "(%d)")
+    if not p then return "spell" end
+    if p == "0" then return "phys" end
+    local ok, t = pcall(ns.MyMainTree or function() return nil end)
+    t = ok and t
+    return (not t or t == 2 or t == p + 0) and "phys" or "spell"
+end
+-- 背包里有且当前未穿戴的 3 倍饰品 → { b, s, id, link, tex, name, meta }
+function TW.HyjalPick()
+    if TW.HYJAL[inv(13) or 0] or TW.HYJAL[inv(14) or 0] then return nil end
+    local pref, best = wantRole(), nil
+    for _, e in ipairs(TW.BagTrinkets()) do
+        local m = TW.HYJAL[e.id]
+        if m then
+            e.meta = m
+            if not best or (m.role == pref and best.meta.role ~= pref) then best = e end
+        end
+    end
+    return best
+end
+-- 选首选换装格：空位优先 > 被动饰品格 > 14 格
+local function hyjalSlot()
+    if not inv(13) then return 13 end
+    if not inv(14) then return 14 end
+    local sp = CI("GetItemSpell")
+    local a13 = sp and select(2, pcall(sp, invLink(13) or inv(13))) ~= nil
+    local a14 = sp and select(2, pcall(sp, invLink(14) or inv(14))) ~= nil
+    if a14 and not a13 then return 13 end
+    return 14
+end
+local function buildHyjalBar()
+    if TW.hbar then return TW.hbar end
+    local bar = CreateFrame("Button", "GearInsightForeverTrinketHyjalBar", UIParent)
+    bar:SetSize(236, 26)
+    bar:SetFrameStrata("MEDIUM")
+    bar:SetClampedToScreen(true)
+    bar:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    local bg = bar:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(); bg:SetColorTexture(0.06, 0.08, 0.06, 0.92)
+    local bd = bar:CreateTexture(nil, "BORDER")
+    bd:SetPoint("TOPLEFT", -1, 1); bd:SetPoint("BOTTOMRIGHT", 1, -1); bd:SetColorTexture(1, 0.82, 0.2, 0.75)
+    bar.icon = bar:CreateTexture(nil, "ARTWORK")
+    bar.icon:SetSize(20, 20); bar.icon:SetPoint("LEFT", 4, 0)
+    bar.text = bar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    bar.text:SetPoint("LEFT", bar.icon, "RIGHT", 5, 0); bar.text:SetPoint("RIGHT", -20, 0); bar.text:SetJustifyH("LEFT")
+    if bar.text.SetWordWrap then bar.text:SetWordWrap(false) end
+    local x = CreateFrame("Button", nil, bar)
+    x:SetSize(16, 16); x:SetPoint("RIGHT", -3, 0)
+    x.t = x:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    x.t:SetPoint("CENTER"); x.t:SetText("x")
+    x:SetScript("OnClick", function()
+        TW.hyjalSkip = TW.hyjalZone or true
+        bar:Hide()
+    end)
+    bar.close = x
+    bar:SetScript("OnClick", function(_, mb)
+        local pick = TW.hyjalPick
+        if not pick then bar:Hide(); return end
+        local sl = (mb == "RightButton") and (hyjalSlot() == 14 and 13 or 14) or hyjalSlot()
+        if TW.Equip(sl, pick) then bar:Hide() end
+    end)
+    bar:SetScript("OnEnter", function(self)
+        if not GameTooltip or not TW.hyjalPick then return end
+        local p, m = TW.hyjalPick, TW.hyjalPick.meta
+        local sl = hyjalSlot()
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine(L("海加尔森林/草地 3 倍饰品提醒", "Hyjal forest 3x trinket reminder"), 1, 0.82, 0)
+        GameTooltip:AddLine(string.format(L("%s（当前区域：%s · 三倍效果 %s）", "%s (area: %s - 3x bonus %s)"),
+            p.name or L(m.zh, m.en), TW.hyjalWhere or L("海加尔山", "Hyjal"), L(m.bZh, m.bEn)), 0.4, 1, 0.4, true)
+        GameTooltip:AddLine(string.format(L("左键：换到饰品%d  ·  右键：换到饰品%d  ·  点 x：本次忽略",
+            "Left: equip slot %d  ·  Right: equip slot %d  ·  x: dismiss"), sl - 12, (sl == 14 and 13 or 14) - 12), 0.75, 0.75, 0.75, true)
+        GameTooltip:Show()
+    end)
+    bar:SetScript("OnLeave", leave)
+    bar:Hide()
+    TW.hbar = bar
+    return bar
+end
+function TW.HyjalCheck()
+    if not ns.db or not TW.HyjalOn() then
+        TW.hyjalPick, TW.hyjalZone, TW.hyjalWhere = nil, nil, nil
+        if TW.hbar then TW.hbar:Hide() end
+        return false
+    end
+    local zk, where = TW.InHyjal()
+    if not zk then
+        TW.hyjalPick, TW.hyjalZone, TW.hyjalWhere, TW.hyjalSkip, TW.hyjalTold = nil, nil, nil, nil, nil
+        if TW.hbar then TW.hbar:Hide() end
+        return false
+    end
+    local pick = TW.HyjalPick()
+    if not pick or TW.hyjalSkip == zk then
+        TW.hyjalPick = nil
+        if TW.hbar then TW.hbar:Hide() end
+        return false
+    end
+    TW.hyjalPick, TW.hyjalZone, TW.hyjalWhere = pick, zk, where
+    local bar = buildHyjalBar()
+    local m = pick.meta
+    bar.icon:SetTexture(pick.tex or 133792)
+    bar.text:SetText(L("海加尔3倍：点换 ", "Hyjal 3x: equip ") .. (pick.name or L(m.zh, m.en)))
+    bar:ClearAllPoints()
+    local fl, ft = TW.f and TW.f:IsShown() and TW.f.GetLeft and TW.f:GetLeft(), TW.f and TW.f:IsShown() and TW.f.GetTop and TW.f:GetTop()
+    if fl and ft then
+        local fw = (TW.f.GetWidth and TW.f:GetWidth()) or 84
+        bar:SetPoint("BOTTOM", UIParent, "BOTTOMLEFT", fl + fw / 2, ft + 4)
+    else
+        bar:SetPoint("CENTER", UIParent, "CENTER", 200, -56)
+    end
+    bar:Show()
+    if TW.hyjalTold ~= zk then
+        TW.hyjalTold = zk
+        ns.Print(string.format(L("%s 触发森林/草地 3 倍加成（%s）：背包里有 %s，点屏幕提醒条可一键换上。",
+            "%s activates 3x forest/grassland bonus (%s): %s is in your bags - click the alert bar to equip."),
+            where, L(m.bZh, m.bEn), pick.link or pick.name or L(m.zh, m.en)))
+    end
+    return true
+end
+
+-- ---------- 黎明饰品 / 海加尔 3 倍饰品的鼠标提示加一行 ----------
+function TW.TipLine(id)
+    id = tonumber(id) or 0
+    if TW.DAWN[id] then
+        local on = ns.db ~= nil and ns.db.mtComm ~= false
+        return L("亡灵区域自动戴：瘟疫之地 / 斯坦索姆 / 通灵学院", "Auto-equipped in undead zones: Plaguelands / Stratholme / Scholomance")
+            .. (on and L("（已开）", " (on)") or L("（已关）", " (off)")), on
+    end
+    local h = TW.HYJAL[id]
+    if h then
+        local on = TW.HyjalOn()
+        return string.format(L("海加尔森林/草地区域 3 倍加成（%s）：进区提醒换装", "Hyjal forest/grassland 3x bonus (%s): zone swap reminder"), L(h.bZh, h.bEn))
+            .. (on and L("（已开）", " (on)") or L("（已关）", " (off)")), on
+    end
+    return nil
+end
+local twTip = setmetatable({}, { __mode = "k" })   -- GI-499：弱表记提示去重，不往暴雪 GameTooltip 写字段
+TW._tip = twTip
 local function tip(tt, id)
-    if not tt or rawget(tt, "__gifTW") == id then return end
+    if not tt or twTip[tt] == id then return end
     local s, on = TW.TipLine(id)
     if not s then return end
-    rawset(tt, "__gifTW", id)
+    twTip[tt] = id
     if on then tt:AddLine(s, 0.4, 1, 0.4, true) else tt:AddLine(s, 0.6, 0.6, 0.6, true) end
     tt:Show()
 end
@@ -498,7 +698,7 @@ if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and
 end
 for _, tt in ipairs({ GameTooltip, ItemRefTooltip }) do
     if tt and tt.HookScript then
-        tt:HookScript("OnTooltipCleared", function(self) rawset(self, "__gifTW", nil) end)
+        tt:HookScript("OnTooltipCleared", function(self) twTip[self] = nil end)
         if not (TooltipDataProcessor and Enum and Enum.TooltipDataType) then
             tt:HookScript("OnTooltipSetItem", function(self)
                 local _, lk = self:GetItem()
@@ -521,7 +721,9 @@ function TW.Init()
 end
 local ev = CreateFrame("Frame")
 TW.ev = ev   -- 测试用
-for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "PLAYER_EQUIPMENT_CHANGED", "BAG_UPDATE_COOLDOWN", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED" }) do
+for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "PLAYER_EQUIPMENT_CHANGED", "BAG_UPDATE_COOLDOWN",
+    "BAG_UPDATE_DELAYED", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS",
+    "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED" }) do
     pcall(ev.RegisterEvent, ev, e)
 end
 ev:SetScript("OnEvent", function(_, e, slot)
@@ -530,6 +732,8 @@ ev:SetScript("OnEvent", function(_, e, slot)
             if not TW.f then return TW.Init() end
             if slot == nil or slot == 13 or slot == 14 then TW.Refresh(true) end
         elseif e == "BAG_UPDATE_COOLDOWN" then TW.Cooldown()
+        elseif e == "BAG_UPDATE_DELAYED" or e == "ZONE_CHANGED_NEW_AREA" or e == "ZONE_CHANGED" or e == "ZONE_CHANGED_INDOORS" then
+            TW.HyjalCheck()
         elseif e == "PLAYER_REGEN_DISABLED" then TW.CloseMenu()
         elseif e == "PLAYER_REGEN_ENABLED" then
             if TW.pend then TW.pend = nil; TW.Init(); TW.Place() end
@@ -538,10 +742,10 @@ ev:SetScript("OnEvent", function(_, e, slot)
     if not ok then TW.lastErr = err end
 end)
 
--- ---------- 设置 → 通用「界面」组末尾追加「饰品小窗口」三行（可搜「饰品 / 黎明 / 胡萝卜」）· 窗口与提醒 ----------
+-- ---------- 设置 → 通用「界面」组末尾追加「饰品小窗口」四行（可搜「饰品 / 黎明 / 胡萝卜 / 邪枝 / 海加尔」）· 窗口与提醒 ----------
 --   ⛔ 不另登记新组（ns.RegisterSettings）：设置的组表 / 索引表多一组，离线会整表扩容，_GearPlan 等后加载的子插件加载量凭空 +1.7 KB；
 --      照 _Dura 往现成的组里追加（ns.SettingsGroup + g.items）。不放「上马自动换胡萝卜」组：那一组的顺序 _Mount 加载时会重排、各测试逐项核对
-local KEYS = "饰品 饰品窗 小窗 换饰品 黎明之印 黎明符文 委任徽章 胡萝卜 trinket window swap"
+local KEYS = "饰品 饰品窗 小窗 换饰品 黎明之印 黎明符文 委任徽章 胡萝卜 邪枝徽章 卫兵队长符文 海加尔 trinket window swap hyjal vilebranch"
 do
     local g = ns.SettingsGroup and ns.SettingsGroup("ui")
     local have = false
@@ -555,6 +759,10 @@ do
             { type = "check", id = "trinketwin.lock", indent = 18, keys = KEYS,
               text = function() return L("锁定位置（不能拖动）", "Lock position") end,
               get = function() return TW.Locked() end, set = function(v) TW.SetLock(v) end },
+            { type = "check", id = "trinketwin.hyjal", indent = 18, keys = KEYS,
+              text = function() return L("进入海加尔山 / 海加尔峰森林草地区域时提醒换「净化过的邪枝徽章 / 卫兵队长符文」（3 倍加成）",
+                  "Remind to equip Cleansed Vilebranch / Guard Captain trinket in Hyjal forest/grassland areas (3x bonus)") end,
+              get = function() return TW.HyjalOn() end, set = function(v) TW.SetHyjal(v) end },
         }
         for _, it in ipairs(list) do ns.AddSettingItem("ui", it) end
     end
@@ -569,6 +777,8 @@ if ns.RegisterWindow then
                 { text = L("重置位置", "Reset position"), fn = TW.ResetPos } }
         end })
 end
+-- 12-21 修复晚于 PLAYER_LOGIN 加载时小窗不初始化（以前只在事件回调里调 Init → 晚加载必须换装备或读条才出来）
+if ns.db and IsLoggedIn and IsLoggedIn() then pcall(TW.Init) end
 -- ⛔ 不登记 /gi 子命令：ns.ExtraSlash 再多两个键离线会整表扩容（_BuffCheck 加载量凭空 +4.9 KB）；开关走设置 / 窗口与提醒 / 标题条右键
 
 -- 已经登录了（组队信标登录时拉起 / 手动 LoadAddOn）：当场建好；网易DD 包并进主文件夹（主插件加载期间 ns.db 还没有）→ 等 PLAYER_LOGIN

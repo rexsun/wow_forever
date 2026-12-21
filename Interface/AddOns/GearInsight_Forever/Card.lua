@@ -102,11 +102,12 @@ function ns.ShowPopBuilds()
     f:Show()
 end
 
--- 天赋面板（经典 Blizzard_TalentUI 按需加载）旁边挂两个小按钮：热门配点 / 发到手机
+-- 天赋面板（经典 Blizzard_TalentUI 按需加载）旁边挂两个小按钮：热门配点 / 发到手机（记在弱表里，不往暴雪框体写字段）
+local attachedTalent = setmetatable({}, { __mode = "k" })
 local function attachTalentButtons()
     local tf = _G.PlayerTalentFrame or _G.TalentFrame
-    if not tf or tf.__gifBtns then return end
-    tf.__gifBtns = true
+    if not tf or attachedTalent[tf] then return end
+    attachedTalent[tf] = true
     local a = CreateFrame("Button", nil, tf, "UIPanelButtonTemplate")
     if ns.SkinButton then ns.SkinButton(a) end   -- 11-14 按键美化：扁平样式
     a:SetSize(96, 20); a:SetPoint("TOPRIGHT", tf, "BOTTOMRIGHT", -40, 76)

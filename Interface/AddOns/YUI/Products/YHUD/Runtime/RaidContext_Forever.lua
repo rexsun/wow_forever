@@ -18,7 +18,7 @@ end
 -- Beta diagnostics share the existing encounter lifetime. No combat log,
 -- player identity, free text, absolute clock or native child is recorded.
 -- 团本逻辑修订号只在开场时写入，历史记录不随插件更新补标。
-local RAID_REVISION = 6
+local RAID_REVISION = 12
 local MAX_PULLS, PER_BOSS, MAX_ROWS, PEAK, MAX_TAGS = 48, 4, 256, 24, 64
 local function Numeric(v)
     if issecretvalue and issecretvalue(v) then return nil end
@@ -174,10 +174,48 @@ function Context:SampleAuraFilter(c, id, data)
         MarkFilter(c, index, 256)
     end
 end
-function Context:RecordAuraRoute(item, flag, broad)
+-- R 行只跟踪本插件作出的路由决定。原生外层显示不代表客户端生成了子图标。
+local slotModes = {none=0, public=1, exact=2, shared=3, external=4, disease=5, boss=6, all=7}
+local slotReasons = {shown=1, miss=2, hidden=3, disabled=4, dead=5, unbound=6, failed=7,
+    duplicate=8, released=9, ineligible=10, unavailable=11, pending=12}
+local peerSlots = {}
+for i=1,40 do peerSlots["raid"..i] = i end
+
+-- 保留开场和末段，独立于普通事件、输入及声画回执。满后复用被换出的行。
+local function ChangeRow(c, log, limit)
+    local ms = Elapsed(c)
+    local rows, row = log.rows
+    if #rows == limit then
+        log.skipped = math.min(log.skipped+1,2147483647)
+        row = table.remove(rows,17)
+    else row = {} end
+    row[1] = ms
+    rows[#rows+1] = row
+    return row
+end
+function Context:RecordSlotRoute(item, slot, token, mode, reason)
+    local c = self.capture
+    local index = c and c.indices[item]
+    if not index or not c.run.slots or issecretvalue and (issecretvalue(slot) or issecretvalue(token)
+        or issecretvalue(mode) or issecretvalue(reason)) then return end
+    if slot ~= 0 and slot ~= 1 and slot ~= 2 then return end
+    local peer = slot == 0 and 0 or peerSlots[token] or 0
+    local route, why = slotModes[mode], slotReasons[reason]
+    if not route or not why then return end
+    local key, state = index*3+slot, (peer*8+route)*16+why
+    if c.slotStates[key] == state then return end
+    c.slotStates[key] = state
+    local row = ChangeRow(c,c.run.slots,96)
+    row[2],row[3],row[4],row[5],row[6] = index,slot,peer,route,why
+end
+function Context:RecordAuraRoute(item, flag, broad, reason)
     local c = self.capture
     local index = c and c.indices[item]
     if not index then return end
+    if c.run.slots then
+        local mode = broad or (flag == 128 and "exact" or flag == 64 and "public" or "none")
+        self:RecordSlotRoute(item,0,nil,mode,reason or (flag == 512 and "unbound" or flag == 1024 and "miss" or "shown"))
+    end
     local filter = flag == 256 and filterRoutes[broad]
     if filter then MarkFilter(c, index, filter) end
     if c.auraRoutes[index] == flag then return end
@@ -185,14 +223,43 @@ function Context:RecordAuraRoute(item, flag, broad)
     self:Trace("auraRoute", item.id, flag, index)
 end
 
+-- 只在输入池已满时使用公开的原始输入列。不得从触发结果、时间轴或回执补造证据。
+function Context:InputPriority(c, row)
+    local edge, unit = row[2], row[3]
+    if edge == 8 then
+        if row[5] == 1 or unit == 10 and row[5] >= 0 then return 3 end
+        if unit == 10 or unit > 50 and c.run.peers and c.run.peers[unit-50] == 2 then return row[5] == 0 and 2 or 1 end
+    elseif edge <= 10 then
+        if edge == 9 or edge == 10 or (edge == 5 or edge == 7) and row[7] == 1 then return 3 end
+        if self.pull and self.pull.casts and (self.pull.casts[row[4]] or self.pull.casts[row[8]]) then return 3 end
+        if row[6] > 0 and c.protectedBars and c.protectedBars[row[6]] then return c.protectedBars[row[6]] end
+        if edge <= 2 and (unit <= 5 or row[15] == 1) then return 2 end
+    elseif edge == 15 or edge == 16 then return 4
+    elseif edge == 14 or edge == 17 then return 1
+    else return 2 end
+    return 0
+end
+
 -- One swap mechanic per encounter. Preserve the set of observed states
 -- even when the timeline sample budget is full. No player ID or aura data.
-function Context:RecordTankRoute(item, flag)
+local tankModes = {[1]="public",[2]="public",[4]="exact",[8]="shared"}
+local tankReasons = {[1]="shown",[2]="miss",[4]="shown",[8]="shown",[16]="unbound",
+    [32]="released",[64]="unavailable",[128]="hidden",[256]="failed"}
+function Context:RecordTankRoute(item, flag, slot, token, mode, reason)
     local c = self.capture
-    if not c or c.tankRoute == flag then return end
+    if not c then return end
+    if slot and c.run.slots then
+        local swap = self.pull and self.pull.swapObserver
+        local state = swap and swap.slots and swap.slots[slot]
+        local external = flag == 8 and self.pull and self.pull.boss.externalDebuffs
+        self:RecordSlotRoute(item,slot,token or state and state.token,mode or external and "external" or tankModes[flag] or "none",
+            reason or (self.pull and self.pull.dead and "dead") or tankReasons[flag])
+        if c.tankRoutes[slot] == flag then return end
+        c.tankRoutes[slot] = flag
+    elseif c.tankRoute == flag then return end
     local routes = c.run.routes
     if not routes then return end
-    c.tankRoute = flag
+    if not slot then c.tankRoute = flag end
     local mask = routes.tankMask or 0
     if mask % (2 * flag) < flag then routes.tankMask = mask + flag end
     self:Trace("tankRoute", item.id, flag, c.indices and c.indices[item])
@@ -314,6 +381,7 @@ local function StartCapture(pull, size)
     runs[#runs + 1] = run
     TrimHistory(runs, run)
     run.outputs = { rows={}, skipped=0 }
+    run.slots, run.bindings = {rows={}, skipped=0}, {rows={}, skipped=0}
     run.peers = {}
     run.visibility = { version=1, rows={}, skipped=0, collapsed=0, failed=0 }
     local indices = {}
@@ -334,6 +402,7 @@ local function StartCapture(pull, size)
         end
     end
     Context.capture = { run = run, start = start, ms = 0, tags = 0, indices = indices, auraRoutes = {},
+        slotStates = {}, tankRoutes = {}, bindingStates = {},
         unmatched = pull.unmatched, personal = personal, filterIndex = filterIndex,
         tokens = {}, instances = {}, actors = {}, lastAura = {},
         ignored = Context.ignored, duplicates = Context.duplicates, emitted = Context.emitted }
@@ -356,6 +425,65 @@ local function FinishCapture(result, success, size)
     local timed, duration = pcall(Elapsed, c)
     run.durationMs = timed and duration or c.ms
     if not timed then run.invalid = run.invalid + 1 end
+end
+
+-- A 行记录原生声音注册变化。0 本人，1/2 对应副坦位置，3 是全部其他坦克的合计。
+-- 只编码固定原因，不持久化引擎返回值、错误文本、句柄或单位令牌。
+local bindingIssues = {
+    ["aura-sound-registration-pending"]=6, ["aura-sound-combat-pending"]=7,
+    ["aura-sound-restriction-pending"]=8, ["aura-sound-registration-failed"]=9,
+    ["aura-sound-conflict"]=10, ["aura-sound-file-required"]=11,
+    ["aura-sound-unavailable"]=12, ["aura-sound-removal-failed"]=13,
+    ["aura-sound-tank-unconfirmed"]=14, ["raid-storage-unavailable"]=15,
+}
+local function Binding(c, index, slot, peer, why, requested, registered)
+    local key = index*4+slot
+    local state = ((peer*32+why)*65536+requested)*65536+registered
+    if c.bindingStates[key] == state then return end
+    c.bindingStates[key] = state
+    local row = ChangeRow(c,c.run.bindings,64)
+    row[2],row[3],row[4],row[5],row[6],row[7] = index,slot,peer,why,requested,registered
+end
+local function BindingReason(issue, idle, requested, registered)
+    if issue then return bindingIssues[issue] or 16 end
+    if idle then return idle end
+    return registered > 0 and registered == requested and 1 or 6
+end
+local function CaptureBindings(pull)
+    local c, sound = Context.capture, Sound()
+    if not c or not c.run.bindings or not sound or not sound.BindingStatus then return end
+    local snapshot = Context.snapshot
+    for i,item in ipairs(pull.boss.items) do
+        local row = c.run.config[i]
+        local other = item.source == "otherTank"
+        if row and not item.visualOnly and (other or item.source == "aura" or item.testTargetAura) then
+            local requested,registered,issue = sound:BindingStatus(item.uid)
+            row.requested,row.registered,row.issue = requested,registered,issue ~= nil
+            if registered > 0 then Mark(c,i,2048) end
+            if issue then Mark(c,i,4096) end
+            local idle = not row.audio and 2 or c.run.sound == false and 18 or pull.dead and 3
+                or not Context:Accepts(row.voiceRoles) and 4 or other and #snapshot.otherTanks == 0 and 5
+                or sound.resumePending and 17
+            Binding(c,i,other and 3 or 0,0,BindingReason(issue,idle,requested,registered),requested,registered)
+            if other then
+                for slot=1,2 do
+                    local unit = snapshot.otherTanks[slot]
+                    local peer = peerSlots[unit]
+                    if peer then
+                        local n,r,why = sound:BindingStatus(item.uid,unit)
+                        Binding(c,i,slot,peer,BindingReason(why,idle,n,r),n,r)
+                    elseif c.bindingStates[i*4+slot] then
+                        Binding(c,i,slot,0,5,0,0)
+                    end
+                end
+            end
+        end
+    end
+end
+local function BindingChanged(pull, _, source)
+    if not source and Context.pull == pull and Context.capture and not Context.publishing then
+        pcall(CaptureBindings,pull)
+    end
 end
 
 -- One small row per catalog item, in boss order. A registered native
@@ -389,7 +517,10 @@ local function CaptureSettings(pull, force)
             issue = audio and audio.issue ~= nil or false }
         if item.source == "otherTank" then
             local view, units = YHUD.RaidView, Context.snapshot.otherTanks
-            local mode = view and view.TankMode and #units == 1 and view:TankMode(item, units[1]) or 0
+            local mode = view and view.TankMode and units[1] and view:TankMode(item, units[1], 1) or 0
+            if mode == 0 and view and view.TankMode and units[2] then
+                mode = view:TankMode(item, units[2], 2) or 0
+            end
             row.nativeReady = row.eligible and row.group and visual and visual.view == "aura" and mode > 0 or false
         elseif item.testTargetAura then
             local view = YHUD.RaidView
@@ -404,12 +535,18 @@ local function CaptureSettings(pull, force)
             end
         end
         row.view, row.roles = visual and visual.view or item.kind, visual and visual.roles or item.who
+        if item.source == "aura" and row.view == "aura" and not item.helpful then
+            local why = pull.dead and "dead" or not (row.visual and row.group) and "disabled"
+                or not row.eligible and "ineligible"
+            if why then Context:RecordSlotRoute(item,0,nil,"none",why) end
+        end
         row.lead = visual and Numeric(visual.lead)
         row.voiceRoles, row.voiceLead = audio and audio.roles, audio and Numeric(audio.lead)
         c.run.config[i] = row
         if (row.registered or 0) > 0 then Mark(c, i, 2048) end
         if row.issue then Mark(c, i, 4096) end
     end
+    CaptureBindings(pull)
     -- Only inspect our own public observer descriptors, never engine frames.
     local view = YHUD.RaidView
     if view and view.observers then
@@ -458,9 +595,11 @@ local function Broadcast(self, force, roster)
         end
         if same then
             local swap = pull and pull.swapObserver
-            if swap and swap.enabled and #tanks == 1 and (roster or not swap.token) then
+            local first = swap and swap.slots and swap.slots[1]
+            if swap and swap.enabled and #tanks > 0 and (roster or not first or not first.token) then
                 self:RefreshTank(pull, true)
             end
+            if roster and pull and pull.rescueObserver and not dead then self:RefreshRescuePeers(pull) end
             return UpdateRank(old, rank)
         end
     end
@@ -468,6 +607,15 @@ local function Broadcast(self, force, roster)
         map = room.map, boss = boss, epoch = self.epoch, role = role, otherTanks = tanks, rank = rank,
         dead = dead, difficulty = room.difficulty,
     }
+    local swap = pull and pull.swapObserver
+    if swap and self.capture and old and old.epoch == self.epoch then
+        for i=1,2 do
+            local prior = old.otherTanks[i]
+            if prior and prior ~= tanks[i] then
+                pcall(self.RecordSlotRoute,self,swap.item,i,prior,"none","released")
+            end
+        end
+    end
     -- Rebuild only at pull, roster and profile boundaries. Health and aura
     -- events can then test eligibility without resolving the profile again.
     if pull then
@@ -480,9 +628,12 @@ local function Broadcast(self, force, roster)
             end
         end
     end
+    self.publishing = true
     Publish(self.snapshot)
-    if pull and pull.swapObserver and self.pull == pull then self:RefreshTank(pull) end
-    if pull and self.capture then pcall(CaptureSettings, pull) end
+    self.publishing = nil
+    if swap and self.pull == pull then self:RefreshTank(pull) end
+    if roster and pull and self.pull == pull and pull.rescueObserver and not dead then self:RefreshRescuePeers(pull) end
+    if pull and self.capture then pcall(CaptureSettings, pull, swap ~= nil) end
     if pull and Timeline.pull then Timeline:Update(API.Now()) end
 end
 
@@ -515,16 +666,31 @@ end
 -- 与普通事件预算分离。记录调用及提交回执，不推断屏幕可见性或扬声器状态。
 local reasons = { timer=1,estimate=2,candidate=3,snowHint=4,novaTone=5,moveHint=6,
     channel=7,derived=8,bossAura=9,cast=10,aura=11,success=12,start=13 }
+-- 192 行内保留触发、声音及图标开关。时间轴反复校时和图标刷新优先让位。
+local outputPriority = {3,3,3,3,3,2,3,1,3,2,1,2,2}
 local function Output(c, index, kind, reason, seconds)
     local out = c.run.outputs
     if not out then return end
-    if not index or #out.rows >= 192 then
+    local rows, row = out.rows
+    if not index or #rows >= 192 then
         out.skipped = math.min(out.skipped+1,2147483647)
-        return
+        if not index then return end
+        local rank, victim = outputPriority[kind]
+        for i=1,#rows do
+            local priority = outputPriority[rows[i][3]]
+            if priority < rank or priority == rank and not victim and i > 16 then
+                victim,rank = i,priority
+                if rank == 1 then break end
+            end
+        end
+        if not victim then return end
+        row = table.remove(rows,victim)
     end
     local span = Numeric(seconds)
-    out.rows[#out.rows+1] = {Elapsed(c), index, kind, reason or 0,
-        span and math.floor(math.max(0,span)*1000+.5) or 0}
+    row = row or {}
+    row[1],row[2],row[3],row[4] = Elapsed(c),index,kind,reason or 0
+    row[5] = span and math.floor(math.max(0,span)*1000+.5) or 0
+    rows[#rows+1] = row
 end
 
 -- 只记录公开界面行的变化。原生受限子项继续只报告外层就绪。
@@ -581,7 +747,7 @@ local function TraceSubmission(ok, why, id, index, reason, seconds)
     end
 end
 
-function Context:Emit(item, edge, seconds, visualOnly, soundOnly, evidence)
+function Context:Emit(item, edge, seconds, visualOnly, soundOnly, evidence, tankSlot)
     local pull = self.pull
     if not (pull and item and item.boss == pull.boss.boss) then
         if self.capture then self:Trace("missContext") end
@@ -625,6 +791,9 @@ function Context:Emit(item, edge, seconds, visualOnly, soundOnly, evidence)
         local opts = edge == "estimate" and { text = item.name } or nil
         if candidate then opts = edge == "snowHint" and { snowHint = true } or { provisional = true } end
         if moveHint then opts = { moveHint = true } end
+        if tankSlot and item.source == "otherTank" and pull.swapObserver and pull.swapObserver.slots then
+            opts = pull.swapObserver.slots[tankSlot]
+        end
         local kind = moveHint and "alert" or candidate and item.key == "cocoon" and "cast" or item.kind
         if item.source ~= "otherTank" then seconds = seconds or item.duration or 3 end
         view:Show(item, kind, seconds, opts)
@@ -637,12 +806,15 @@ function Context:Emit(item, edge, seconds, visualOnly, soundOnly, evidence)
     if soundOnly then return submitted or false end
 end
 
-function Context:Hide(item)
+function Context:Hide(item, tankSlot)
     local view = YHUD.RaidView
     if view and item then
         local visual = YHUD.RaidSettings and YHUD.RaidSettings:Visual(item, false)
         local kind = visual and visual.view or item.kind
-        view:Hide(kind, item.uid)
+        local other = tankSlot == 2 and item.source == "otherTank"
+        local swap = other and self.pull and self.pull.swapObserver
+        local second = swap and swap.slots and swap.slots[2]
+        view:Hide(kind, second and second.key or other and item.uid .. ":2" or item.uid)
         if self.capture then Output(self.capture,self.capture.indices[item],6) end
         if item.key == "cocoon" and kind ~= "cast" then view:Hide("cast", item.uid) end
     end
@@ -850,8 +1022,10 @@ end
 local function RefreshDeadlines(pull)
     if Context.pull == pull then
         if Context.capture then pcall(CaptureSettings, pull, true) end
-        Timeline:ReadLeads()
-        Timeline:Update(API.Now())
+        if Timeline.pull then
+            Timeline:ReadLeads()
+            Timeline:Update(API.Now())
+        end
     end
 end
 
@@ -890,14 +1064,18 @@ function Context:BeginPull(id, recovering, size)
     pull.dead = API.Dead()
     for _, item in ipairs(boss.items) do pull.items[item.key] = item end
     On(pull, "ENCOUNTER_END", EndEvent)
+    if self.capture then On(pull, "YUI_SOUND_BINDING_STATUS_CHANGED", BindingChanged) end
     Broadcast(self, true)
     if self.pull ~= pull then return end
+    if boss.practice and boss.probe then return end
     local origin
     if not recovering then origin = API.Now() end
     Timeline:Begin(pull, origin)
     if self.pull ~= pull then return end
-    if Timeline.pull and not boss.practice then
+    if not boss.practice and (Timeline.pull or self.capture) then
         On(pull, "YUI_SOUND_RULES_CHANGED", RefreshDeadlines)
+    end
+    if Timeline.pull and not boss.practice then
         On(pull, "ENCOUNTER_TIMELINE_EVENT_ADDED", NativeChanged)
         On(pull, "ENCOUNTER_TIMELINE_EVENT_REMOVED", NativeChanged)
         On(pull, "ENCOUNTER_TIMELINE_EVENT_STATE_CHANGED", NativeChanged)
@@ -999,8 +1177,13 @@ local function InstanceEvent(room, event)
         if snapshot and snapshot.rank then UpdateRank(snapshot, API.PlayerRank()) end
         local pull = Context.pull
         if pull and pull.swapObserver and event ~= "ADDON_RESTRICTION_STATE_CHANGED" then
-            local token = pull.swapObserver.token
-            if token and not API.IsOtherTank(token) then Context:ClearTank(pull.swapObserver, 32) end
+            local slots = pull.swapObserver.slots
+            for i=1,2 do
+                local slot = slots and slots[i]
+                if slot and slot.token and not API.IsOtherTank(slot.token) then
+                    Context:ClearTank(pull.swapObserver, 32, i)
+                end
+            end
         end
         if event == "ADDON_RESTRICTION_STATE_CHANGED" then
             Schedule(room, "raid.restriction", 0.10)
@@ -1086,11 +1269,11 @@ local function TestEncounter(pull, id, name, size)
     end
 end
 
-function Context:RunStockadeAction(action)
+function Context:RunStockadeAction(action, probe)
     if not action or self:StockadeAction() ~= action then return end
     if action == "testStop" then FinishTest(self.room); return true end
     local map, difficulty = API.Map()
-    local raid = Catalog:Stockade()
+    local raid = Catalog:Stockade(probe)
     local room = { map = map, difficulty = difficulty, raid = raid }
     if not ArmTest(room) then return end
     self.room = room
@@ -1098,6 +1281,10 @@ function Context:RunStockadeAction(action)
     self:BeginPull(raid.bosses[1].boss, false)
     local pull = self.pull
     if not pull then self:Leave(); return end
+    if raid.probe then
+        TestLabel("testListen")
+        return true
+    end
     self:Trace("testSample")
     self:Emit(pull.items.testStart, "derived", 3)
     self:Emit(pull.items.testAura, "derived", 6, true)
@@ -1152,12 +1339,17 @@ end
 
 -- While muted only the settings listener remains. Keep the catalog available
 -- to both editors, and use the normal recovery rules for an in-progress fight.
-local function ApplyEnabled()
+local function ApplyEnabled(_, event)
     if not Context.active then return end
     local sound = YUI.Sound
     local enabled = sound and sound.IsRaidMonitorEnabled and sound:IsRaidMonitorEnabled() == true or false
     local previous = Context.monitoring
-    if previous == enabled then return end
+    if previous == enabled then
+        if event == "YUI_SOUND_PREFERENCES_CHANGED" and Context.capture and Context.pull then
+            pcall(CaptureSettings, Context.pull, true)
+        end
+        return
+    end
     Context.monitoring, Context.loading = enabled, false
     if enabled then
         On(Context, "PLAYER_ENTERING_WORLD", "World")

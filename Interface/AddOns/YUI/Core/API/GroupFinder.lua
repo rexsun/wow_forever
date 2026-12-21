@@ -641,18 +641,108 @@ local function RestorePublisherFrame(layout)
     for _, point in ipairs(layout.points) do frame:SetPoint(unpack(point, 1, 5)) end
 end
 
-local function SetPublisherButtonSkin(layout, dark)
-    if not layout.chrome or layout.dark == dark then return end
-    layout.dark = dark
-    for _, part in ipairs(layout.chrome) do
-        part.texture:SetDesaturated(dark or part.desaturated)
-        if dark then part.texture:SetVertexColor(.69, .83, 1, part.color[4] or 1)
-        else part.texture:SetVertexColor(unpack(part.color)) end
+-- 悬停时客户端会重设字体外观。统一隐藏原生按钮的绘制，保留其命中、提示和点击脚本。
+local function PaintListingFace(layout)
+    local button, slot = layout.frame, layout.faceSlot
+    local enabled = Public(Read(button.IsEnabled, button), "boolean") == true
+    local hover = enabled and Public(Read(button.IsMouseOver, button), "boolean") == true
+    local down = enabled and Public(Read(button.GetButtonState, button), "string") == "PUSHED"
+    local label = Public(Read(button.GetText, button), "string")
+    slot:SetListingFace(label, enabled, hover, down)
+end
+
+local function ListingVisualChanged(button)
+    local session = publisher or ownRemove
+    local widgets = session and session.widgets
+    if not widgets then return end
+    local layout = widgets.post
+    if not layout or layout.frame ~= button then layout = widgets.unlist end
+    if layout and layout.frame == button and layout.faceSlot then PaintListingFace(layout) end
+end
+
+local function SetPublisherButtonSkin(layout, dark, slot)
+    if not layout.buttonAlpha then return end
+    local target = dark and slot and slot.SetListingFace and slot or nil
+    if target == layout.faceSlot then return end
+    local button = layout.frame
+    if target and not publisherHooks[button] then
+        for _, script in ipairs({ "OnEnable", "OnDisable", "OnEnter", "OnLeave", "OnMouseDown", "OnMouseUp", "OnEvent" }) do
+            button:HookScript(script, ListingVisualChanged)
+        end
+        publisherHooks[button] = true
+    end
+    if layout.faceSlot then layout.faceSlot:SetListingFace(nil) end
+    layout.faceSlot = target
+    button:SetAlpha(target and 0 or layout.buttonAlpha)
+    if target then PaintListingFace(layout) end
+end
+
+-- UIPanelInputScrollFrameTemplate 的九块底图独立于滚动、光标和受限文本。
+local commentTextures = { "TopLeftTex", "TopTex", "TopRightTex", "LeftTex", "MiddleTex", "RightTex",
+    "BottomLeftTex", "BottomTex", "BottomRightTex" }
+
+local function CaptureCommentText(region)
+    if not region or not region.GetFont or not region.GetTextColor then return end
+    local font, size, flags = region:GetFont()
+    local r, g, b, a = region:GetTextColor()
+    if not Security.IsSecretValue(flags) and flags == nil then flags = "" end
+    if not Security.IsSecretValue(a) and a == nil then a = 1 end
+    if not Public(font, "string") or not Public(size, "number") or not Public(flags, "string")
+        or not Public(r, "number") or not Public(g, "number") or not Public(b, "number")
+        or not Public(a, "number") then return end
+    return { region = region, font = font, size = size, flags = flags, r = r, g = g, b = b, a = a }
+end
+
+local function RestoreCommentText(style)
+    if not style then return end
+    style.region:SetFont(style.font, style.size, style.flags)
+    style.region:SetTextColor(style.r, style.g, style.b, style.a)
+end
+
+local function CommentFocusChanged(edit)
+    local layout = publisher and publisher.widgets and publisher.widgets.comment
+    if layout and layout.editBox == edit and layout.commentSlot then
+        layout.commentSlot:SetCommentFocus(Public(Read(edit.HasFocus, edit), "boolean") == true)
     end
 end
 
+local function SetCommentSkin(layout, slot)
+    if layout.commentSlot == slot then return end
+    local edit = layout.editBox
+    if layout.commentSlot then
+        layout.commentSlot:SetCommentInput(nil)
+        for region, alpha in pairs(layout.commentArt) do region:SetAlpha(alpha) end
+        RestoreCommentText(layout.commentText)
+        RestoreCommentText(layout.commentHint)
+        if layout.hintWidth then edit.Instructions:SetWidth(layout.hintWidth) end
+        layout.commentSlot = nil
+    end
+    if not slot then return end
+    if not layout.commentArt then
+        layout.commentArt = {}
+        for _, key in ipairs(commentTextures) do
+            local region = layout.frame[key]
+            local alpha = region and Public(Read(region.GetAlpha, region), "number")
+            if alpha then layout.commentArt[region] = alpha end
+        end
+        layout.commentText = CaptureCommentText(edit)
+        layout.commentHint = CaptureCommentText(edit.Instructions)
+        if layout.commentHint then layout.hintWidth = Public(Read(edit.Instructions.GetWidth, edit.Instructions), "number") end
+    end
+    if not publisherHooks[edit] then
+        edit:HookScript("OnEditFocusGained", CommentFocusChanged)
+        edit:HookScript("OnEditFocusLost", CommentFocusChanged)
+        publisherHooks[edit] = true
+    end
+    layout.commentSlot = slot
+    for region in pairs(layout.commentArt) do region:SetAlpha(0) end
+    if layout.hintWidth then edit.Instructions:SetWidth(edit:GetWidth()) end
+    slot:SetCommentInput(layout.commentText and edit, layout.commentHint and edit.Instructions,
+        Public(Read(edit.HasFocus, edit), "boolean") == true)
+end
+
 local function RestorePublisherWidget(layout)
-    SetPublisherButtonSkin(layout, false)
+    if layout.editBox then SetCommentSkin(layout, nil) else SetPublisherButtonSkin(layout, false) end
     if layout.frame:GetParent() ~= layout.parent then layout.frame:SetParent(layout.parent) end
     local edit = layout.editBox
     if edit then
@@ -822,6 +912,10 @@ local function PlacePublisherWidgets(session, slots, strataOverride)
         if frame:GetParent() ~= slot then frame:SetParent(slot) end
         if frame:GetParent() ~= slot then return false end
         local wide, high = slot:GetWidth(), slot:GetHeight()
+        local commentSlot = layout.editBox and slots.dark and slot.SetCommentInput and slot or nil
+        if commentSlot then
+            wide, high = math.max(1, wide - 2 * slot.insetX), math.max(1, high - 2 * slot.insetY)
+        end
         local point, relative, relativePoint = frame:GetPoint(1)
         if point ~= "CENTER" or relative ~= slot or relativePoint ~= "CENTER"
             or math.abs(frame:GetScale() - 1) > .0001
@@ -831,6 +925,9 @@ local function PlacePublisherWidgets(session, slots, strataOverride)
             frame:SetSize(wide, high)
             if layout.editBox then
                 layout.editBox:SetWidth(math.max(1, wide - layout.width + layout.editWidth))
+                if commentSlot and layout.commentSlot and layout.hintWidth then
+                    layout.editBox.Instructions:SetWidth(layout.editBox:GetWidth())
+                end
             end
             frame:ClearAllPoints()
             frame:SetPoint("CENTER", slot, "CENTER")
@@ -846,9 +943,11 @@ local function PlacePublisherWidgets(session, slots, strataOverride)
             if layout.commentClicks == false and not frame:IsMouseClickEnabled() then frame:SetMouseClickEnabled(true) end
             if layout.editClicks == false and not edit:IsMouseClickEnabled() then edit:SetMouseClickEnabled(true) end
         end
-        local alpha = Public(frame:GetEffectiveAlpha(), "number")
+        -- 已换肤的按钮自身透明，继续校验承载它的可见区域。首次挂载和备注仍校验原控件。
+        local visibleRegion = layout.faceSlot and slot or frame
+        local alpha = Public(visibleRegion:GetEffectiveAlpha(), "number")
         if not frame:IsVisible() or not alpha or alpha <= 0 then return false end
-        SetPublisherButtonSkin(layout, slots.dark == true)
+        if edit then SetCommentSkin(layout, commentSlot) else SetPublisherButtonSkin(layout, slots.dark == true, slot) end
     end
     return true
 end
@@ -863,14 +962,8 @@ local function CapturePublisherWidget(frame, isComment)
         layout.editStrata, layout.editLevel = edit:GetFrameStrata(), edit:GetFrameLevel()
         layout.commentClicks = Public(Read(frame.IsMouseClickEnabled, frame), "boolean")
         layout.editClicks = Public(Read(edit.IsMouseClickEnabled, edit), "boolean")
-    elseif frame.Left and frame.Middle and frame.Right then
-        layout.chrome, layout.dark = {}, false
-        for _, texture in ipairs({ frame.Left, frame.Middle, frame.Right }) do
-            if texture.GetVertexColor and texture.IsDesaturated then
-                layout.chrome[#layout.chrome + 1] = { texture = texture, color = { texture:GetVertexColor() },
-                    desaturated = texture:IsDesaturated() }
-            end
-        end
+    else
+        layout.buttonAlpha = Public(Read(frame.GetAlpha, frame), "number")
     end
     return layout
 end

@@ -44,8 +44,9 @@ local function npcFromGUID(guid)
     return nil
 end
 
+local unitTip = setmetatable({}, { __mode = "k" })   -- GI-499：弱表记提示去重，不往暴雪 GameTooltip 写字段
 local function onUnit(tt)
-    if tt.__gifUnit then return end
+    if unitTip[tt] then return end
     local unit
     if tt.GetUnit then unit = select(2, tt:GetUnit()) end
     local guid = unit and UnitGUID and UnitGUID(unit)
@@ -53,7 +54,7 @@ local function onUnit(tt)
     local line = ns.KillerLine(npc)
     local rare = ns.RareLines and ns.RareLines(npc)   -- 10-10 野外稀有：刷新 + 掉落
     if not line and not rare then return end
-    tt.__gifUnit = true
+    unitTip[tt] = true
     if line then tt:AddLine("|cffff5555" .. line .. "|r") end
     for _, l in ipairs(rare or {}) do tt:AddLine(l, 1, 1, 1, true) end
     tt:Show()
@@ -66,6 +67,6 @@ table.insert(ns.modules, function()
         GameTooltip:HookScript("OnTooltipSetUnit", function(tt) pcall(onUnit, tt) end)
     end
     if GameTooltip and GameTooltip.HookScript then
-        GameTooltip:HookScript("OnTooltipCleared", function(self) self.__gifUnit = nil end)
+        GameTooltip:HookScript("OnTooltipCleared", function(self) unitTip[self] = nil end)
     end
 end)

@@ -106,6 +106,8 @@ Locale:Register("YHUD", "zhCN", {
     ["raid.panel.view.ring"] = "倒计时圆环",
     ["raid.panel.view.cast"] = "施法提醒",
     ["raid.panel.view.alert"] = "机制提醒",
+    ["raid.panel.alertLarge"] = "机制提醒 · 大字",
+    ["raid.panel.alertSmall"] = "机制提醒 · 小字",
     ["raid.panel.view.timeline"] = "首领时间轴",
     ["raid.panel.ability"] = "技能 / 机制",
     ["raid.panel.audio"] = "声音",

@@ -144,9 +144,22 @@ function A.PinTurnInNPC(which)
     if which == "boss" or which == "summon" then target = list[2]
     elseif which == "mount" or which == "hide" then target = list[3]
     else
-        -- 自动挑背包里最先够交的那一项
-        for _, npc in ipairs(list) do
-            if (A.cnt and (A.cnt[npc.id] or 0) > 0) then target = npc; break end
+        -- 自动挑背包里折算声望最高的那一项对应的 NPC（兜底按已有物资）
+        local bestRep = 0
+        if A.BagRepValue then
+            local _, det = A.BagRepValue()
+            if det and #det > 0 then
+                for _, item in ipairs(det) do
+                    for _, npc in ipairs(list) do
+                        if npc.id == item.id and item.rep > bestRep then bestRep = item.rep; target = npc end
+                    end
+                end
+            end
+        end
+        if bestRep == 0 then
+            for _, npc in ipairs(list) do
+                if (A.cnt and (A.cnt[npc.id] or 0) > 0) then target = npc; break end
+            end
         end
     end
     if A.PinCoord and target then return A.PinCoord(target.x, target.y, L(target.cn, target.en)) end

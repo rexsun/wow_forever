@@ -19,6 +19,7 @@ U.view = "scan"   -- scan / roster
 local page, impF
 local LINES = 11
 local RROWS = 14   -- 12-10 底下留一行给「自动接密语进组 / 调小队」（RaidAutoInv.lua AI.Bar）
+local BROWS = 15   -- 12-20 团队背包药剂检查列表行数
 local COLORS = { red = { 0.55, 0.08, 0.08, 0.60 }, yellow = { 0.55, 0.45, 0.05, 0.55 }, green = { 0.08, 0.40, 0.14, 0.50 }, gray = { 0.25, 0.25, 0.25, 0.50 } }
 
 local function btn(parent, w, text)
@@ -129,22 +130,114 @@ local function buildRoster(p)
     if ns.Raid.AI then pcall(ns.Raid.AI.Bar, p) end
 end
 
+-- 12-20 背包药剂检查页（第一次点「查药剂」才建，不看的人 0 框体开销）
+local function bagRowTip(self)
+    local row = self.row
+    local BC = ns.Raid and ns.Raid.BagChk
+    if not (row and BC and GameTooltip) then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    local specTxt = ""
+    if row.res and row.res.spec and row.res.spec ~= "" then
+        local spn = (ns.Supply and ns.Supply.SpecName and ns.Supply.SpecName(row.res.spec)) or row.res.spec
+        specTxt = " · " .. spn
+    end
+    GameTooltip:AddLine("|cff" .. S.Color(row.cls) .. row.name .. "|r  " .. S.ClsName(row.cls) .. specTxt, 1, 1, 1)
+    if not row.res then
+        GameTooltip:AddLine(L("未收到插件回传（可能未安装 GearInsight、正在战斗中、或已离线）",
+            "No addon response (addon not installed, in combat, or offline)"), 0.7, 0.7, 0.7, true)
+        GameTooltip:Show()
+        return
+    end
+    GameTooltip:AddLine(string.format(L("齐备项：%d / %d（仅计背包与弹药栏，不含银行）", "Ready: %d / %d (bags only, excl. bank)"),
+        row.res.okCnt or 0, row.res.totCnt or 0), 1, 0.82, 0)
+    if #(row.res.miss or {}) > 0 then
+        GameTooltip:AddLine(L("缺少物资：", "Missing:"), 1, 0.4, 0.4)
+        for _, m in ipairs(row.res.miss) do
+            GameTooltip:AddLine(string.format("  · %s：%d / %d", BC.ItemName(m.id), m.have, m.need), 1, 0.55, 0.55)
+        end
+    else
+        GameTooltip:AddLine(L("当前档位物资全部齐备！", "All supplies ready for this tier!"), 0.2, 1, 0.6)
+    end
+    if #(row.res.have or {}) > 0 then
+        GameTooltip:AddLine(L("包内已有：", "In bags:"), 0.6, 0.9, 0.6)
+        for _, h in ipairs(row.res.have) do
+            GameTooltip:AddLine(string.format("  · %s ×%d", BC.ItemName(h.id), h.have), 0.75, 0.95, 0.75)
+        end
+    end
+    GameTooltip:Show()
+end
+
+local function buildBag(p)
+    if rawget(p, "brows") then return end
+    local BC = ns.Raid and ns.Raid.BagChk
+    p.bhead = fs(p, 4, -52, 644)
+    p.bsum = fs(p, 4, -68, 644)
+    p.bPost = btn(p, 78, L("通报缺药", "Post miss")); p.bPost:SetPoint("TOPRIGHT", p, "TOPRIGHT", 0, -24)
+    p.bPost:SetScript("OnClick", function()
+        local b = ns.Raid and ns.Raid.BagChk
+        if b then b.PostMissing() end
+    end)
+    tip(p.bPost, L("通报缺药（仅点击发送）", "Post missing (manual)"), { L("往团队/小队频道发一条缺药汇总，不带插件名，20 秒防连点；绝不自动发言。", "Posts missing summary to raid/party chat. Manual only.") })
+    p.bAsk = btn(p, 78, L("发起检查", "Check")); p.bAsk:SetPoint("RIGHT", p.bPost, "LEFT", -3, 0)
+    p.bAsk:SetScript("OnClick", function()
+        local b = ns.Raid and ns.Raid.BagChk
+        if b then b.Request(); U.Refresh() end
+    end)
+    tip(p.bAsk, L("发起全团背包药剂检查", "Query raid bags"), { L("通过静默插件通信让装了插件的团员自动回报背包内合剂/药剂/食物/药水与职业材料库存（不占聊天频道，10 秒冷却）。", "Silently asks addon users in raid to report their bag consumables.") })
+    p.bTier = btn(p, 72, L("标准档", "Std")); p.bTier:SetPoint("RIGHT", p.bAsk, "LEFT", -3, 0)
+    p.bTier:SetScript("OnClick", function()
+        local b = ns.Raid and ns.Raid.BagChk
+        if b then b.CycleTier(); U.Refresh() end
+    end)
+    tip(p.bTier, L("切换检查档位", "Switch tier"), { L("必备（核心必带）/ 标准（必备+推荐，默认）/ 冲榜（含按首领药水）。切完点「发起检查」生效。", "Core / Std / Parse tier. Click Check after switching.") })
+    p.bRaid = btn(p, 82, BC and BC.RaidName(BC.raid) or L("海加尔峰", "Hyjal")); p.bRaid:SetPoint("RIGHT", p.bTier, "LEFT", -3, 0)
+    p.bRaid:SetScript("OnClick", function()
+        local b = ns.Raid and ns.Raid.BagChk
+        if b then b.CycleRaid(); U.Refresh() end
+    end)
+    tip(p.bRaid, L("切换目标团本", "Switch raid"), { L("按 海加尔峰 → 深穴 → 奥妮克希亚 轮换对照清单。切完点「发起检查」生效。", "Cycle Hyjal / Deeps / Onyxia checklist.") })
+    p.brows = {}
+    for i = 1, BROWS do
+        local r = CreateFrame("Frame", nil, p)
+        r:SetSize(648, 21); r:SetPoint("TOPLEFT", 0, -88 - (i - 1) * 22)
+        r.bg = solid(r, 1, 1, 1, 0.04); r.bg:SetAllPoints()
+        r.t = fs(r, 6, -4, 636)
+        r:EnableMouse(true)
+        r:SetScript("OnEnter", bagRowTip)
+        r:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+        r:Hide()
+        p.brows[i] = r
+    end
+end
+
 local function build(host)
     if page then return page end
     local p = CreateFrame("Frame", nil, host)
     p:SetSize(650, 432); p:SetPoint("TOPLEFT", 0, 0)
     p.head = fs(p, 4, -4, 644, "GameFontNormal")
     local y = -24
-    p.scan = btn(p, 70, L("扫描", "Scan")); p.scan:SetPoint("TOPLEFT", 0, y)
+    p.scan = btn(p, 60, L("扫描", "Scan")); p.scan:SetPoint("TOPLEFT", 0, y)
     p.scan:SetScript("OnClick", function() S.Scan(); U.Refresh() end)
     tip(p.scan, L("扫描", "Scan"), { L("重新读一遍全团的增益 / 状态。页面开着时有变化会自动刷新（合并 1.5 秒一次，战斗中暂停）。", "Re-read everyone's buffs. Auto-refreshes while open (paused in combat).") })
-    p.view = btn(p, 96, L("名单对照", "Roster")); p.view:SetPoint("LEFT", p.scan, "RIGHT", 4, 0)
-    p.view:SetScript("OnClick", function() U.view = U.view == "scan" and "roster" or "scan"; U.offset = 0; U.Refresh() end)
-    p.set = btn(p, 60, L("设置", "Settings")); p.set:SetPoint("LEFT", p.view, "RIGHT", 4, 0)
+    p.view = btn(p, 84, L("名单对照", "Roster")); p.view:SetPoint("LEFT", p.scan, "RIGHT", 4, 0)
+    p.view:SetScript("OnClick", function() U.view = U.view == "roster" and "scan" or "roster"; U.offset = 0; U.Refresh() end)
+    p.bagBtn = btn(p, 76, L("查药剂", "Bags")); p.bagBtn:SetPoint("LEFT", p.view, "RIGHT", 4, 0)
+    p.bagBtn:SetScript("OnClick", function()
+        if U.view == "bag" then U.view = "scan"
+        else
+            U.view = "bag"
+            local b = ns.Raid and ns.Raid.BagChk
+            if b and (b.askedAt or 0) == 0 then b.Request() end
+        end
+        U.offset = 0
+        U.Refresh()
+    end)
+    tip(p.bagBtn, L("团队背包药剂检查", "Raid Bag Check"), { L("通过团队内静默插件通信，一键检查装了插件的团员背包里是否带齐合剂/药剂/食物/药水与职业特有材料。", "Silently check raid members' bag consumables & class reagents via addon messages.") })
+    p.set = btn(p, 54, L("设置", "Settings")); p.set:SetPoint("LEFT", p.bagBtn, "RIGHT", 4, 0)
     p.set:SetScript("OnClick", function() if ns.TogglePageSettings then pcall(ns.TogglePageSettings, "raid", true) end end)
     tip(p.set, L("设置", "Settings"), { L("团队扫描各项开关（也在 设置 → 通用「团本」里，能搜）", "Raid scan options (also under Settings → General → Raids)") })
     -- 一键提醒（⛔ 默认关：设置里打开才显示；只在点的那一下发）
-    p.wsp = btn(p, 96, L("密缺的人", "Whisper")); p.wsp:SetPoint("LEFT", p.set, "RIGHT", 12, 0)
+    p.wsp = btn(p, 96, L("密缺的人", "Whisper")); p.wsp:SetPoint("LEFT", p.set, "RIGHT", 10, 0)
     p.wsp:SetScript("OnClick", function()
         local r = S.WhisperMissing(S.Scan())
         ns.Raid.Print(string.format(L("团队扫描：密了 %d 人%s", "Whispered %d%s"), r.sent, r.skipped > 0 and string.format(L("（%d 人 60 秒内密过，没再密）", " (%d skipped)"), r.skipped) or ""))
@@ -200,6 +293,12 @@ local function showRosterParts(on)
     p.rhead:SetShown(on); p.rsum:SetShown(on); p.src:SetShown(on); p.imp:SetShown(on); p.invAll:SetShown(on)
     for _, r in ipairs(p.rrows) do if not on then r:Hide() end end
     if rawget(p, "aiBar") then p.aiBar:SetShown(on) end
+end
+local function showBagParts(on)
+    local p = page
+    if not rawget(p, "brows") then if not on then return end; buildBag(p) end
+    p.bhead:SetShown(on); p.bsum:SetShown(on); p.bRaid:SetShown(on); p.bTier:SetShown(on); p.bAsk:SetShown(on); p.bPost:SetShown(on)
+    for _, r in ipairs(p.brows) do if not on then r:Hide() end end
 end
 
 local function cellText(m)
@@ -327,17 +426,79 @@ function U.RefreshRoster()
     end
 end
 
+function U.RefreshBag()
+    local p = page
+    local BC = ns.Raid and ns.Raid.BagChk
+    if not BC then
+        p.head:SetText(L("背包药剂检查", "Bag check"))
+        p.empty:SetText(L("|cff999999背包检查模块未加载|r", "|cff999999Bag check module missing|r"))
+        p.empty:Show()
+        return
+    end
+    p.empty:Hide()
+    local rep = BC.Report()
+    p.bRaid:SetText(BC.RaidName(BC.raid))
+    p.bTier:SetText(BC.TierName(BC.tier) .. L("档", ""))
+    p.head:SetText(string.format(L("背包药剂检查 · %s（%s档）", "Bag check · %s (%s)"), BC.RaidName(rep.raid), BC.TierName(rep.tier)))
+    p.bhead:SetText(string.format(L("已回应 %d/%d · |cff33ff99齐备 %d|r · |cffff6060缺药 %d|r · |cff999999未回应 %d|r（仅装本插件团员静默回传）",
+        "Responded %d/%d · |cff33ff99Ready %d|r · |cffff6060Missing %d|r · |cff999999No reply %d|r"),
+        rep.responded, rep.total, rep.ok, rep.miss, rep.none))
+    p.bsum:SetText(L("|cff999999悬停任意一行看包内详细库存与职业材料（不含银行）；未回应可能是未装插件、战斗中或离线。|r",
+        "|cff999999Hover any row for bag details (excl. bank); no reply = no addon, in combat, or offline.|r"))
+    local rows = rep.rows or {}
+    local maxOff = math.max(0, #rows - BROWS)
+    U.offset = math.min(U.offset or 0, maxOff)
+    for i = 1, BROWS do
+        local r = p.brows[i]
+        local row = rows[U.offset + i]
+        r.row = row
+        if row then
+            local spn = ""
+            if row.res and row.res.spec and row.res.spec ~= "" then
+                spn = " |cff999999[" .. ((ns.Supply and ns.Supply.SpecName and ns.Supply.SpecName(row.res.spec)) or row.res.spec) .. "]|r"
+            end
+            local nameStr = "|cff" .. S.Color(row.cls) .. row.name .. "|r" .. spn
+            local tail
+            if row.st == "ok" then
+                if r.bg.SetColorTexture then r.bg:SetColorTexture(0.08, 0.35, 0.14, 0.25) end
+                tail = string.format(L("  |cff33ff99[齐备] (%d/%d)|r", "  |cff33ff99[Ready] (%d/%d)|r"), row.res.okCnt, row.res.totCnt)
+            elseif row.st == "miss" then
+                if r.bg.SetColorTexture then r.bg:SetColorTexture(0.45, 0.08, 0.08, 0.28) end
+                local items = {}
+                for k = 1, math.min(3, #row.res.miss) do
+                    local m = row.res.miss[k]
+                    items[#items + 1] = BC.ItemName(m.id) .. "(" .. m.have .. "/" .. m.need .. ")"
+                end
+                if #row.res.miss > 3 then items[#items + 1] = string.format(L("等%d项", "+%d"), #row.res.miss) end
+                tail = string.format(L("  |cffff6060缺 %d 项：|r%s", "  |cffff6060Miss %d: |r%s"), #row.res.miss, table.concat(items, "、"))
+            else
+                if r.bg.SetColorTexture then r.bg:SetColorTexture(1, 1, 1, (i % 2 == 0) and 0.03 or 0.06) end
+                tail = row.online == false and L("  |cff777777离线|r", "  |cff777777Offline|r")
+                    or L("  |cff777777未回应（未装插件/战斗中）|r", "  |cff777777No reply (no addon / in combat)|r")
+            end
+            r.t:SetText(nameStr .. tail)
+            r:Show()
+        else
+            r:Hide()
+        end
+    end
+end
+
 function U.Refresh()
     if not (page and page:IsShown()) then return end
     local p = page
     local remind = S.Opt("remind") and true or false
     p.wsp:SetShown(remind and U.view == "scan"); p.post:SetShown(remind and U.view == "scan")
     p.scan:SetShown(U.view == "scan")
-    p.view:SetText(U.view == "scan" and L("名单对照", "Roster") or L("回扫描", "Back to scan"))
+    p.view:SetText(U.view == "roster" and L("回扫描", "Back") or L("名单对照", "Roster"))
     p.view:SetShown(S.Opt("roster") and true or false)
+    if p.bagBtn then
+        p.bagBtn:SetText(U.view == "bag" and L("回扫描", "Back") or L("查药剂", "Bags"))
+    end
     if U.view == "roster" and not S.Opt("roster") then U.view = "scan" end
-    showScanParts(U.view == "scan"); showRosterParts(U.view == "roster")
-    local ok, err = pcall(U.view == "scan" and U.RefreshScan or U.RefreshRoster)
+    showScanParts(U.view == "scan"); showRosterParts(U.view == "roster"); showBagParts(U.view == "bag")
+    local fn = U.view == "scan" and U.RefreshScan or (U.view == "roster" and U.RefreshRoster or U.RefreshBag)
+    local ok, err = pcall(fn)
     U.lastErr = (not ok) and tostring(err) or nil
     if not ok then U.ShowError(U.view, err) end
     if U.view == "roster" and rawget(p, "aiBar") then pcall(ns.Raid.AI.BarRefresh, p) end

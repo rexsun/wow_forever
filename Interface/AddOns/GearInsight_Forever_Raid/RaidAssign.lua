@@ -33,6 +33,11 @@ A.BOSSES = {
             { "除坦克外别站 Boss 正面（腐烂打击/腐烂吐息）", "Non-tanks: never stand in front of the boss" },
             { "蘑菇孢子爆炸别站", "Stay out of mushroom spore explosions" },
         } },
+    { key = "onyxia", zh = "奥妮克希亚", en = "Onyxia",
+        notes = {
+            { "P1/P3 龙头背对人群，龙尾不站人", "Face Onyxia away from raid, stay clear of tail" },
+            { "P2 分散躲深呼吸，近战/法师优先清幼龙", "Spread for Deep Breath in P2, clear whelps fast" },
+        } },
     { key = "gen", zh = "通用", en = "General" },
 }
 -- 驱散：哪些职业能驱
@@ -450,6 +455,109 @@ function A.Blank(key)
     return a
 end
 
+-- ---------- 12-20 一键读入所有人物ID填满全本 BOSS + 跨 BOSS 调换任务 ----------
+function A.EnsureBosses()
+    if R.CMD and R.CMD.On() and R.CMD.Load then pcall(R.CMD.Load) end
+    return A.BOSSES
+end
+
+function A.StepBoss(delta)
+    A.EnsureBosses()
+    local curK = A.Boss().key
+    local pos = 1
+    for i, b in ipairs(A.BOSSES) do
+        if b.key == curK then pos = i; break end
+    end
+    local n = #A.BOSSES
+    local nxt = ((pos - 1 + (delta or 1)) % n) + 1
+    return A.Select(A.BOSSES[nxt].key), A.BOSSES[nxt]
+end
+
+-- 读入当前团队/名单所有人物 ID，一次性自动填入全部非通用 BOSS（bossKeys 可选，默认全部 BOSS）
+function A.AutoAll(pool, bossKeys)
+    A.EnsureBosses()
+    pool = pool or A.Pool()
+    if #pool.ppl == 0 then return 0, 0, "nobody" end
+    local keys = bossKeys
+    if type(keys) ~= "table" or #keys == 0 then
+        keys = {}
+        for _, b in ipairs(A.BOSSES) do
+            if b.key ~= "gen" then keys[#keys + 1] = b.key end
+        end
+    end
+    local curK = A.Boss().key
+    local filled = 0
+    for _, k in ipairs(keys) do
+        local a = A.Auto(k, pool)
+        if a then
+            filled = filled + 1
+            if k == curK then A.cur = a end
+        end
+    end
+    if not A.cur or A.cur.boss ~= curK then A.Select(curK) end
+    return filled, #pool.ppl
+end
+
+-- 当前 BOSS 内直接互换两个格子里的人物（如把主坦与副坦、驱散1与打断2 直接对调）
+function A.SwapSlots(a, r1, s1, r2, s2)
+    a = a or A.Cur()
+    if not (a and a.rows and a.rows[r1] and a.rows[r2]) then return false end
+    if r1 == r2 and s1 == s2 then return false end
+    local row1, row2 = a.rows[r1], a.rows[r2]
+    row1.who = type(row1.who) == "table" and row1.who or {}
+    row2.who = type(row2.who) == "table" and row2.who or {}
+    local n1, n2 = row1.who[s1], row2.who[s2]
+    if not n1 and not n2 then return false end
+    if r1 == r2 then
+        row1.who[s1], row1.who[s2] = n2, n1
+        -- 压缩空洞
+        local comp = {}
+        for j = 1, A.SLOTS do if row1.who[j] then comp[#comp + 1] = row1.who[j] end end
+        row1.who = comp
+    else
+        A.SetWho(a, row1, s1, n2)
+        A.SetWho(a, row2, s2, n1)
+    end
+    A.Store(a)
+    return true, n1, n2
+end
+
+-- 按人名互换/替换任务（allBosses=true 跨全部 BOSS 一键互换 A <-> B；false 仅当前 BOSS）
+function A.SwapPlayers(nameA, nameB, allBosses)
+    if type(nameA) ~= "string" or nameA == "" or type(nameB) ~= "string" or nameB == "" or nameA == nameB then
+        return 0
+    end
+    local S = ns.RaidScan
+    local kA, kB = S.Key(nameA), S.Key(nameB)
+    local function swapIn(a)
+        if type(a) ~= "table" or type(a.rows) ~= "table" then return false end
+        local touched = false
+        for _, row in ipairs(a.rows) do
+            if type(row.who) == "table" then
+                for j, nm in ipairs(row.who) do
+                    local k = S.Key(nm)
+                    if k == kA then row.who[j] = nameB; touched = true
+                    elseif k == kB then row.who[j] = nameA; touched = true end
+                end
+            end
+        end
+        if touched then A.Store(a) end
+        return touched
+    end
+    if not allBosses then
+        return swapIn(A.Cur()) and 1 or 0
+    end
+    A.EnsureBosses()
+    local cnt = 0
+    local curK = A.Boss().key
+    for _, b in ipairs(A.BOSSES) do
+        local s = A.Saves(b.key)
+        local target = (b.key == curK and A.cur) or s[1]
+        if target and swapIn(target) then cnt = cnt + 1 end
+    end
+    return cnt
+end
+
 -- 某一行能选的人（驱散 / 打断按职业过滤；治疗行先列治疗；坦克行先列坦克）
 local RO = { tank = 1, heal = 2, dps = 3 }
 function A.Cands(row, pool)
@@ -667,6 +775,91 @@ function A.Post(a)
     for _, s in ipairs(A.Lines(a)) do list[#list + 1] = { s, ch } end
     return queue(list)
 end
+-- 提取单场 BOSS 每个人的任务条目表（供单 BOSS 与全本汇总复用）
+local function collectBossDuties(a, outPer, outOrd)
+    if type(a) ~= "table" or type(a.rows) ~= "table" then return end
+    local per = {}
+    local function add(n, s)
+        if type(n) ~= "string" or n == "" then return end
+        if not per[n] then per[n] = {} end
+        per[n][#per[n] + 1] = s
+    end
+    for _, r in ipairs(a.rows) do
+        local who = type(r.who) == "table" and r.who or {}
+        if r.k == "mt" or r.k == "ot" then
+            add(who[1], (r.k == "mt" and C("主坦", "main tank") or C("副坦", "off tank")) .. (r.mk and ("(" .. mkIcon(r.mk) .. ")") or ""))
+        elseif r.k == "heal" then add(who[1], C("治疗 ", "heal ") .. A.TgtText(r.tgt or "all", a, true))
+        elseif r.k == "disp" then for _, n in ipairs(who) do add(n, C("驱散", "dispel ") .. A.DispName(r.dt, a, true)) end
+        elseif r.k == "int" then
+            for i, n in ipairs(who) do add(n, string.format(C("打断第%d位（%s）", "interrupt #%d (%s)"), i, table.concat(who, "→"))) end
+        elseif r.k == "cust" then for _, n in ipairs(who) do add(n, tostring(r.t)) end
+        elseif r.k == "post" then
+            local P = A.PostDef(r, a)
+            for i, n in ipairs(who) do add(n, C(r.t or "", r.en or r.t or "") .. (P and P.ord and string.format(C("第%d位", " #%d"), i) or "")) end
+        end
+    end
+    local bName = A.BossName(a.boss, true)
+    for _, r in ipairs(a.rows) do
+        for _, n in ipairs(type(r.who) == "table" and r.who or {}) do
+            if per[n] then
+                if not outPer[n] then outPer[n] = {}; outOrd[#outOrd + 1] = n end
+                outPer[n][#outPer[n] + 1] = bName .. C("：", ": ") .. table.concat(per[n], C("、", ", "))
+                per[n] = nil
+            end
+        end
+    end
+end
+
+-- 12-20 汇总全本所有已排 BOSS 的每人任务：{ { name, { 消息… }, bossCount } }（不密自己）
+function A.AllBossDuties(bossKeys)
+    A.EnsureBosses()
+    local per, ord = {}, {}
+    local curK = A.Boss().key
+    local keys = bossKeys
+    if type(keys) ~= "table" or #keys == 0 then
+        keys = {}
+        for _, b in ipairs(A.BOSSES) do
+            if b.key ~= "gen" then keys[#keys + 1] = b.key end
+        end
+    end
+    local usedBosses = 0
+    for _, k in ipairs(keys) do
+        local a = (k == curK and A.cur) or A.Saves(k)[1]
+        if a and type(a.rows) == "table" then
+            collectBossDuties(a, per, ord)
+            usedBosses = usedBosses + 1
+        end
+    end
+    if usedBosses == 0 and A.cur then
+        collectBossDuties(A.cur, per, ord)
+        usedBosses = 1
+    end
+    local me = ns.RaidScan.Key(API.me())
+    local out = {}
+    for _, n in ipairs(ord) do
+        if ns.RaidScan.Key(n) ~= me then
+            local msgs = {}
+            pack(msgs, C("【全本任务】", "[All Bosses] "), per[n], C("；", "; "))
+            out[#out + 1] = { n, msgs, #per[n] }
+        end
+    end
+    return out, usedBosses
+end
+
+-- 逐人密语他的全本全部 BOSS 任务（只在团长点按钮时发，按限速队列逐条发，不带插件名）
+function A.WhisperAllBosses(bossKeys)
+    if not A.DB().wsp then return false, "off" end
+    local duties, usedBosses = A.AllBossDuties(bossKeys)
+    local list, n = {}, 0
+    for _, x in ipairs(duties) do
+        if n >= A.WMAX then break end
+        n = n + 1
+        for _, s in ipairs(x[2]) do list[#list + 1] = { s, "WHISPER", x[1] } end
+    end
+    local ok, total = queue(list)
+    return ok, total, n, usedBosses
+end
+
 -- 逐人密语他的任务（只在点按钮时调）
 function A.WhisperAll(a)
     a = a or A.Cur()

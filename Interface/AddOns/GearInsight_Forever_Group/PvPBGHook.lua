@@ -10,10 +10,10 @@ do local GAI = (C_AddOns and C_AddOns.GetAddOnInfo) or GetAddOnInfo
     if GAI then local ok, _, _, _, _, why = pcall(GAI, "GearInsight_Forever_PvPBG"); if ok and why == "MISSING" then return end end end
 local function L(cn, en) return ns.L and ns.L(cn, en) or cn end
 -- 默认值：实用的默认开，吵的（音效 / 到时中央提示 / 自动释放）与易挡屏的（40人敌方框体）默认关
-local DEF = { enemy = false, enemyNear = true, enemyTgt = true, flag = true, flagCenter = true, flagSound = false,
+local DEF = { on = true, enemy = false, enemyNear = true, enemyTgt = true, flag = true, flagCenter = true, flagSound = false,
     timer = true, timerAll = true, timerHot = false, timerWarn = false, timerSound = false,
-    callout = true, resTimer = true, autoRelease = false, safeQueue = true, queueSound = true, abPredict = true, stats = true,
-    av = true, avMap = true, avTurnIn = true, avReinf = true, avBoss = true, avCaptain = true, avSummon = true, avItems = true, avMine = true, avAir = true, avStart = true, avSound = false,
+    callout = true, eventLog = true, resTimer = true, autoRelease = false, safeQueue = true, queueSound = true, abPredict = true, stats = true,
+    av = true, avMap = true, avInsignia = true, avTurnIn = true, avReinf = true, avBoss = true, avCaptain = true, avSummon = true, avItems = true, avMine = true, avAir = true, avStart = true, avSound = false,
     lock = false }
 ns.PvPBGDefaults = DEF
 local function opt() if not ns.db then return {} end; ns.db.pvpbg = ns.db.pvpbg or {}; return ns.db.pvpbg end
@@ -24,7 +24,7 @@ local function inBG()
     return ok and a and t == "pvp" or false
 end
 ns.PvPBGInBG = inBG
-local function anyOn() return get("enemy") or get("flag") or get("timer") or get("av") or get("callout") or get("resTimer") or get("stats") end
+local function anyOn() return get("on") and (get("enemy") or get("flag") or get("timer") or get("av") or get("callout") or get("resTimer") or get("stats")) end
 local function load()
     if ns.PvPBG == nil then ns.PvPBG = false; pcall((C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn, "GearInsight_Forever_PvPBG") end
     return ns.PvPBG
@@ -53,6 +53,7 @@ if ns.RegisterSettings then
         title = function() return L("PvP · 战场（敌方框体 · 扛旗提示 · 据点 / 烧塔计时 · 奥特兰克山谷）", "PvP · Battlegrounds (enemy frames / flag carriers / base timers / Alterac Valley)") end,
         short = function() return L("战场", "Battlegrounds") end,
         items = {
+            c("on", "启用战场助手总开关（关掉后隐藏全部战场面板；也可点据点标题栏「X」或输 /gipvp off 秒关）", "Enable Battleground Assistant (uncheck to hide all BG frames; or click X / /gipvp off)", nil, "总开关 关闭 隐藏"),
             c("enemy", "敌方框体（默认关）：战场里列出敌方玩家（名字职业色、血量、治疗标记、左键选中、右键焦点）", "Enemy frames (off by default): class color, healer '+', left target / right focus", nil, "目标 焦点 血量 治疗"),
             c("enemyNear", "敌方框体只看附近/活跃敌人（最多 15 人，避免奥山 40 人挡屏）", "Only show nearby / active enemies (up to 15)", 18, "附近 活跃 紧凑"),
             c("enemyTgt", "敌方框体里显示我方有几个人正选着他（团队目标）", "Show how many of my team are targeting each enemy", 18, "团队目标 集火"),
@@ -65,6 +66,7 @@ if ns.RegisterSettings then
             c("timerWarn", "快完成（剩 10 秒）时屏幕中央提示（默认关）", "Center-screen notice 10 s before a capture completes (off by default)", 18, "提醒 中央"),
             c("timerSound", "据点计时提醒音效（默认关）", "Sound for base timer notices (off by default)", 18, "音效 声音"),
             c("callout", "一键报点微条（纯手动点击发战场频道，绝不自动发言、不带插件名）", "Manual callout bar (click to post in BG chat, never auto)", nil, "报点 呼救 支援"),
+            c("eventLog", "最近战况事件视图（按时间倒序列出突袭 / 摧毁 / 占领 / 矿洞 / 将军等最近事件，点击可快捷复制报点）", "Recent BG events timeline (assaults / destroys / captures / mines / generals; click to copy)", nil, "事件 战况 日志 历史 时间线"),
             c("resTimer", "墓地 30 秒复活波倒计时 + 墓地争夺预警", "30 s graveyard resurrection wave timer", nil, "复活 墓地 灵魂"),
             c("autoRelease", "战场死亡智能自动释放灵魂（默认关；有灵魂石/复生自动跳过）", "Auto-release spirit in BGs (off by default; skips with soulstone/ankh)", 18, "自动 释放 灵魂"),
             c("safeQueue", "排场防误点守护条（进场剩余秒数 + 提示音）", "Queue ready countdown bar (SafeQueue style)", nil, "排队 进场 倒计时"),
@@ -74,6 +76,7 @@ if ns.RegisterSettings then
             { type = "head", id = "pvpbg.avHead", text = function() return L("奥特兰克山谷（只在奥山加载）", "Alterac Valley (loaded only in AV)") end },
             c("av", "奥山提醒总开关", "Alterac Valley alerts", nil, "奥山 奥特兰克"),
             c("avMap", "奥山纵版战术拓扑图（17 据点状态 + 40 人我方兵力分布；左键报点 / 右键地图导航）", "AV tactical map (17 nodes + ally counts; left callout / right pin)", 18, "地图 拓扑 兵力 分布"),
+            c("avInsignia", "奥山徽记一键回城按钮（将军 / 基地遇袭红框脉冲；左键传送回城，Shift+拖动移动）", "AV Insignia one-click recall button (red pulse on base/general attack; Shift+drag to move)", 18, "徽记 回城 传送 回防"),
             c("avTurnIn", "奥山自动交物资（护甲/水晶/血/勋章/毛皮；按住 Shift 跳过）+ 解析召唤进度", "Auto turn-in AV items (hold Shift to skip) + summon progress", 18, "自动交 护甲 水晶 血 召唤"),
             c("avReinf", "增援数（两边剩多少）+ 按掉速预测谁先归零（经典奥山没有增援；《无限》界面上有才显示）", "Reinforcements + projected winner (only if the client shows them; classic AV has none)", 18, "增援 援军 剩余"),
             c("avBoss", "将军被攻击 / 阵亡提醒 + 看到时的血量（范达尔·雷矛 / 德雷克塔尔）", "General under attack / killed + health when seen (Vanndar / Drek'Thar)", 18, "首领 范达尔 德雷克塔尔 将军 血量"),

@@ -6305,6 +6305,7 @@ do
                     if type(row.on) == "boolean" then override.on = row.on end
                     if raidRoles[row.roles] then override.roles = row.roles end
                     if placements[row.view] then override.view = row.view end
+                    if type(row.smallText) == "boolean" then override.smallText = row.smallText end
                     override.lead = Number(row.lead, 0, 60)
                     if next(override) then result.vis[uid] = override end
                 end

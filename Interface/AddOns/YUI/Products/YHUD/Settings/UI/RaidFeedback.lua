@@ -76,13 +76,19 @@ local function PlainTable(value)
 end
 local sampleFormat = "I,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d"
 local actorFormat = sampleFormat .. ",%d"
-local function VisibilityLine(row, cells, previous)
+local function VisibilityLine(row, cells, previous, schemaBoss)
     if not PlainTable(row) then return end
     local width = #row
     if width ~= 15 and width ~= 16 then return end
-    local ms, edge, unit = Integer(row[1], previous, 7200000), Integer(row[2], 1, 17), Integer(row[3], 1, 90)
+    local ms, edge, unit = Integer(row[1], previous, 7200000), Integer(row[2], 1, 19), Integer(row[3], 1, 90)
     if not (ms and edge and unit) then return end
-    if edge >= 11 then
+    if edge == 18 then
+        if schemaBoss ~= 3486 or width ~= 16 or unit ~= 10 then return end
+        for i=4,16 do if Integer(row[i],-2,-2) ~= -2 then return end end
+    elseif edge == 19 then
+        if schemaBoss ~= 3491 or width ~= 16 or unit > 50 or unit == 10 then return end
+        for i=4,6 do if Integer(row[i],-2,-2) ~= -2 then return end end
+    elseif edge >= 11 then
         if width ~= 16 or edge <= 13 and unit ~= edge-5 or (edge == 14 or edge == 17) and (unit<11 or unit>50)
             or (edge == 15 or edge == 16) and (unit>50 or unit==10 or Integer(row[14],0,1) ~= edge-15) then return end
         for i=4,12 do if Integer(row[i],-2,-2) ~= -2 then return end end
@@ -91,7 +97,8 @@ local function VisibilityLine(row, cells, previous)
     for i = 4, 15 do
         -- 光环快照把施法序号改为查询结果，把打断标志改为匿名实例序号。
         local flag = i >= 14 or (edge == 8 and i == 5) or (edge ~= 8 and i == 7)
-        local n = Integer(row[i], -3, flag and 1 or MAX_INT)
+        local upper = schemaBoss == 3339 and edge == 9 and i == 7 and 5 or flag and 1 or MAX_INT
+        local n = Integer(row[i], -3, upper)
         if not n then return end
         cells[i] = n
     end
@@ -102,7 +109,7 @@ local function VisibilityLine(row, cells, previous)
     -- 同场允许混排。复用缓冲时按原行宽度输出，旧行不继承上一行的个体序号。
     return string.format(width == 16 and actorFormat or sampleFormat, unpack(cells, 1, width))
 end
-local function VisibilityBlock(v)
+local function VisibilityBlock(v, schemaBoss)
     if not PlainTable(v) or Integer(v.version, 1, 1) ~= 1 then return end
     local skipped = Integer(v.skipped, 0, MAX_INT)
     local collapsed = Integer(v.collapsed, 0, MAX_INT)
@@ -118,7 +125,7 @@ local function VisibilityBlock(v)
             if (issecretvalue and issecretvalue(row)) or row ~= nil then count = i; break end
         end
         for i = 1, math.min(count, MAX_SAMPLES) do
-            local ok, line = pcall(VisibilityLine, rows[i], cells, previous)
+            local ok, line = pcall(VisibilityLine, rows[i], cells, previous, schemaBoss)
             if ok and line then
                 lines[#lines+1], previous = line, cells[1]
             else
@@ -146,6 +153,36 @@ local function Outputs(out)
         else lost = lost+1 end
     end
     lines[1] = "J,1," .. math.min(lost,MAX_INT) .. "," .. (#lines-1)
+    return table.concat(lines,"\n")
+end
+
+-- 修订 7 的路由与声音记录独立计数。只导出合法数字列，旧存档不补标。
+local function Changes(log, lines, config, sound)
+    local limit = sound and 64 or 96
+    local rows = PlainTable(log) and log.rows
+    if not PlainTable(rows) then return 1,0 end
+    local lost = (Integer(log.skipped,0,MAX_INT) or 1) + math.max(0,#rows-limit)
+    local previous, count = 0, 0
+    for i=1,math.min(limit,#rows) do
+        local r = rows[i]
+        if PlainTable(r) and Integer(r[1],previous,7200000) and Integer(r[2],1,64)
+            and PlainTable(config[r[2]]) and Integer(r[3],0,sound and 3 or 2)
+            and Integer(r[4],0,(r[3]==1 or r[3]==2) and 40 or 0)
+            and (sound and Integer(r[5],1,18) and Integer(r[6],0,65535) and Integer(r[7],0,r[6])
+                or not sound and Integer(r[5],0,7) and Integer(r[6],1,12)) then
+            previous,count = r[1],count+1
+            lines[#lines+1] = sound and string.format("A,%d,%d,%d,%d,%d,%d,%d",unpack(r,1,7))
+                or string.format("R,%d,%d,%d,%d,%d,%d",unpack(r,1,6))
+        else lost = lost+1 end
+    end
+    return math.min(lost,MAX_INT),count
+end
+local function ChangeBlock(run)
+    if not PlainTable(run.config) then return end
+    local lines = {""}
+    local dropped, routes = Changes(run.slots, lines, run.config, false)
+    local lost, bindings = Changes(run.bindings, lines, run.config, true)
+    lines[1] = string.format("B,1,%d,%d,%d,%d",dropped,routes,lost,bindings)
     return table.concat(lines,"\n")
 end
 
@@ -232,6 +269,10 @@ function Feedback:Encode(run)
         local ok, block = pcall(Outputs,run.outputs)
         lines[#lines+1] = ok and block or "J,1,1,0"
     end
+    if revision and revision >= 7 and (PlainTable(rawget(run,"slots")) or PlainTable(rawget(run,"bindings"))) then
+        local ok, block = pcall(ChangeBlock,run)
+        lines[#lines+1] = ok and block or "B,1,1,0,1,0"
+    end
     local firstEvent = #lines+1
     for i = 1, #run.events do
         local e = run.events[i]
@@ -243,7 +284,7 @@ function Feedback:Encode(run)
     if HUD.RaidContext.AppendSamples then HUD.RaidContext:AppendSamples(run, lines) end
     local visibility = rawget(run, "visibility")
     if (issecretvalue and issecretvalue(visibility)) or visibility ~= nil then
-        local ok, block = pcall(VisibilityBlock, visibility)
+        local ok, block = pcall(VisibilityBlock, visibility, revision and revision >= 8 and run.boss)
         lines[#lines+1] = ok and block or "V,1,0,0,1"
     end
     local raw = table.concat(lines, "\n")

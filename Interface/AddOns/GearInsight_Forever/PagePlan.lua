@@ -632,11 +632,14 @@ do
             .. (#lst > 3 and ns.L("  等 " .. (#lst - 3) .. " 个专精 |cff808080(按住 Shift 看全部)|r", "  +" .. (#lst - 3) .. " specs |cff808080(hold Shift)|r") or "") .. alt
     end
     ns._BisTipText = build   -- 测试用
-    local function clear(self) self.__gifBis = nil end
+    local bisTip = setmetatable({}, { __mode = "k" })     -- GI-499：弱表记提示状态，不往暴雪 GameTooltip 写字段
+    local bisHk = setmetatable({}, { __mode = "k" })
+    ns._BisTip = bisTip
+    local function clear(self) bisTip[self] = nil end
     local function add(tt, id)
-        if not tt or not id or tt.__gifBis == id or not tt.AddLine then return end
+        if not tt or not id or bisTip[tt] == id or not tt.AddLine then return end
         if ns.db and ns.db.ui and ns.db.ui.bisTip == false then return end   -- 11-24 GI-348 关掉（设置 → 装备 → 推荐装备「物品提示里的 60 级 BiS 排名」）
-        if not tt.__gifBisHk and tt.HookScript then tt.__gifBisHk = true; tt:HookScript("OnTooltipCleared", clear) end
+        if not bisHk[tt] and tt.HookScript then bisHk[tt] = true; tt:HookScript("OnTooltipCleared", clear) end
         local all = IsShiftKeyDown and IsShiftKeyDown() or false
         local key = all and -id or id
         local s = tipC[key]
@@ -646,7 +649,7 @@ do
             tipC[key], tipN = s, tipN + 1
         end
         if not s then return end
-        tt.__gifBis = id
+        bisTip[tt] = id
         tt:AddLine(s, 1, 0.82, 0.4, true)
         tt:Show()
     end
@@ -1599,7 +1602,7 @@ local function setSlotItem(b, g, it, mainTwo)
                 local info = bisItem(it.id) or {}
                 GameTooltip:AddLine("|cff33ff99GI|r " .. (req > 0 and (ns.L("需要 ", "Req ") .. req .. ns.L(" 级 · ", " · ")) or "")
                     .. ns.L("来源：", "Source: ") .. bisSrcText(info.how or it.how, info.s, info.sEn), 1, 0.82, 0.4, true)
-            elseif rawget(GameTooltip, "__gifItem") ~= it.id then   -- 全局那行没加上（物品没缓存、走了简版）才补
+            elseif (ns._LootTipSeen and ns._LootTipSeen[GameTooltip]) ~= it.id then   -- 全局那行没加上（物品没缓存、走了简版）才补
                 GameTooltip:AddLine("|cff33ff99GI|r " .. ns.L("需要 ", "Req ") .. req .. ns.L(" 级 · 掉落：", " · Drops: ") .. ns.TD(it.srcName or ""), 1, 0.82, 0.4, true)
             end
             -- 11-06 备选：最佳制造件比主推荐分高 → 「也可以：…」（点击行为照旧按主推荐走）
@@ -2611,9 +2614,10 @@ do
         -- 11-26 用户「按住 Shift 看全部，按了没反应」：BiS 行只在生成提示时读 Shift → 指着不动按 / 松 Shift 重画（只管带 BiS 行的提示；同一个框省内存）
         if e == "MODIFIER_STATE_CHANGED" then
             local tt = GameTooltip
-            local id = (k or ""):find("SHIFT") and tt:IsShown() and tt.__gifBis
+            local st = ns._BisTip
+            local id = (k or ""):find("SHIFT") and tt:IsShown() and st and st[tt]
             if id then
-                tt.__gifBis = nil
+                st[tt] = nil
                 local o = tt:GetOwner()
                 local fn = o and o:GetScript("OnEnter")
                 if tt.RefreshData then pcall(tt.RefreshData, tt) elseif fn then pcall(fn, o) else pcall(tt.SetItemByID, tt, id) end

@@ -538,8 +538,9 @@ ev:SetScript("OnEvent", function(_, e, a1, a2, ...)
         end
     end
 end)
+-- ⛔ GI-499：不注册受限事件 ADDON_ACTION_BLOCKED / ADDON_ACTION_FORBIDDEN
 for _, e in ipairs({ "LFG_LIST_SEARCH_RESULTS_RECEIVED", "LFG_LIST_SEARCH_RESULT_UPDATED", "LFG_LIST_SEARCH_FAILED",
-    "CHAT_MSG_WHISPER", "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN" }) do pcall(ev.RegisterEvent, ev, e) end
+    "CHAT_MSG_WHISPER" }) do pcall(ev.RegisterEvent, ev, e) end
 S._event = ev:GetScript("OnEvent")   -- 测试用
 
 -- ---------- 状态 / 探针 ----------

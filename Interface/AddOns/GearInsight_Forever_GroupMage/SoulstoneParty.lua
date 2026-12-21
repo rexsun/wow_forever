@@ -333,7 +333,10 @@ local function build()
     win = CreateFrame("Frame", "GearInsightForeverSSParty", UIParent)
     win:SetSize(230, 40); win:SetFrameStrata("MEDIUM"); win:SetClampedToScreen(true); win:SetMovable(true); win:EnableMouse(true)
     if win.RegisterForDrag then win:RegisterForDrag("LeftButton") end
-    win:SetScript("OnDragStart", function(self) if not inCombat() and not P.attached then self:StartMoving() end end)
+    win:SetScript("OnDragStart", function(self)
+        if P.menu and P.menu.pop and P.menu.pop:IsShown() then P.menu.pop:Hide() end
+        if not inCombat() and not P.attached then self:StartMoving() end
+    end)
     win:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); savePos() end)
     win:SetScript("OnMouseUp", menu)
     ui.bg = win:CreateTexture(nil, "BACKGROUND", nil, -2)
@@ -341,7 +344,7 @@ local function build()
     ui.tag = win:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     ui.tag:SetPoint("TOPLEFT", 4, -3); ui.tag:SetText("|cff33ff99GI|r " .. L("全队灵魂石", "Party soulstones"))
     ui.empty = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    ui.empty:SetPoint("TOPLEFT", 4, -18); ui.empty:SetPoint("RIGHT", -4, 0); ui.empty:SetJustifyH("LEFT")
+    ui.empty:SetPoint("TOPLEFT", 4, -18); ui.empty:SetPoint("TOPRIGHT", -4, -18); ui.empty:SetJustifyH("LEFT")
     ui.more = win:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     for i = 1, P.ROWS do rowButton(i) end
     win:Hide()

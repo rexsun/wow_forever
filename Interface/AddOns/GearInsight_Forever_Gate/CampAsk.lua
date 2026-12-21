@@ -182,18 +182,32 @@ end
 function CP.DoRequest(who, hw)
     if not who then return false end
     local req = false
+    local skippedReq = false
     if hw and CP.ReqJoinOn() and C_PartyInfo and C_PartyInfo.RequestInviteFromUnit then
-        req = (pcall(C_PartyInfo.RequestInviteFromUnit, who))
+        -- GI-483：前一次系统入队申请若未得到对方回应，叠加发起新申请会导致客户端卡死后续所有组队邀请。
+        --   硬件点击里先尝试 LeaveParty 清理旧申请假状态；清理后本次改为只发私聊求组，避免连续卡死队列。
+        if CP.reqOut and not (IsInGroup and IsInGroup()) and now() - (CP.reqOut.at or 0) < 300 then
+            local prev = CP.reqOut.who or "?"
+            if CP.ClearReq then CP.ClearReq() end
+            skippedReq = prev
+        else
+            req = (pcall(C_PartyInfo.RequestInviteFromUnit, who))
+            if req then CP.reqOut = { who = who, at = now() } end
+        end
     end
     local msg = (CP.DB().msg or CP.Pick(CP.ASK)) .. (payNow() and string.format(ns.ChatL(" 给你%s辛苦费~", " Happy to tip you %s."), money(payNow(), ns.ChatL)) or "")
     local sent = send(msg, who)
     -- 11-09 用户「只主动拒绝露营申请的人」：再发一个插件暗号，对方插件靠它认出这是来蹭露营的（自定义话术里没「帐篷」也认得出）
     local am = (C_ChatInfo and C_ChatInfo.SendAddonMessage) or SendAddonMessage
-    if am then pcall(am, CP.PREFIX, "ask", "WHISPER", who) end
+    if am then if ns.NoteWhisper then ns.NoteWhisper(who) end; pcall(am, CP.PREFIX, "ask", "WHISPER", who) end
     if not (req or sent) then return false end
     CP.whispered[who] = now()
-    ns.Print(string.format(req and L("已密 %s 并发了入队申请，等对方同意", "Whispered %s and sent a join request - waiting for them to accept")
-        or L("已密 %s 求组，等对方拉你", "Whispered %s - waiting for an invite"), who))
+    if skippedReq then
+        ns.Print(string.format(L("已清理对 %s 未回应的入队申请，本次仅私聊 %s 求组（避免卡住后续组队邀请）", "Cleared pending join request to %s; whispered %s only to avoid group-invite lock"), skippedReq, who))
+    else
+        ns.Print(string.format(req and L("已密 %s 并发了入队申请，等对方同意（对方不回应时可输 /gi camp clear 解卡）", "Whispered %s and sent a join request - waiting for them to accept (/gi camp clear if stuck)")
+            or L("已密 %s 求组，等对方拉你", "Whispered %s - waiting for an invite"), who))
+    end
     payRemind()
     return true
 end
@@ -240,6 +254,10 @@ ns.ExtraSlash.camp = function(rest, rawRest)
     elseif sub == "msg" then d.msg = rawArg ~= "" and rawArg or nil
     elseif sub == "thanks" then d.thankMsg = rawArg ~= "" and rawArg or nil
     elseif sub == "pay" then d.pay = ({ ["30y"] = 3000, ["50y"] = 5000, ["1g"] = 10000 })[arg:lower()]
+    elseif sub == "clear" then
+        if CP.ClearReq then CP.ClearReq() end
+        ns.Print(L("已尝试清理未回应的入队申请状态，现在可正常接收组队邀请", "Cleared pending join request state; you can accept group invites normally"))
+        return
     elseif sub == "probe" then
         ns.ShowBox(L("帐篷探针", "Tent probe"), L("复制全部发给开发者", "Copy all and send to the developer"), table.concat(d.probe or {}, "\n"))
         return

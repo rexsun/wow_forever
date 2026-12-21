@@ -203,11 +203,12 @@ function A.TipLine(id)
     return head .. L("（拿去拍卖更值）", " (worth more on the AH)")
 end
 local tipHooked
+local ahTip = setmetatable({}, { __mode = "k" })   -- GI-499：弱表记提示去重，不往暴雪 GameTooltip 写字段
 function A.HookTooltip()
     if tipHooked or not ns.BagHas("SellJunk.lua") then return end
     tipHooked = true
     local function add(tt, id)
-        if not id or tt.__gifAH == id or not ns.SellCfg.Opt("ahTip2") then return end
+        if not id or ahTip[tt] == id or not ns.SellCfg.Opt("ahTip2") then return end
         local eq = (C_Item and C_Item.IsEquippedItem) or IsEquippedItem   -- 11-29 用户「身上的装备不要显示」：穿着的不说卖店 / 拍卖
         if eq and eq(id) then return end
         -- 11-29 用户「这个没去掉吗」：对比框（当前装备）/ 人物面板格子上的也不说
@@ -215,7 +216,7 @@ function A.HookTooltip()
         if tostring(tt.GetName and tt:GetName()):find("^ShoppingTooltip") or (o and o.GetName and tostring(o:GetName()):find("^Character.-Slot$")) then return end
         local ln = A.TipLine(id)
         if not ln then return end
-        tt.__gifAH = id
+        ahTip[tt] = id
         tt:AddLine(ln, 1, 0.82, 0.4, true)
         tt:Show()
     end
@@ -227,7 +228,7 @@ function A.HookTooltip()
         end)
     end
     for _, tt in ipairs({ GameTooltip, ItemRefTooltip }) do
-        if tt and tt.HookScript then tt:HookScript("OnTooltipCleared", function(self) self.__gifAH = nil end) end
+        if tt and tt.HookScript then tt:HookScript("OnTooltipCleared", function(self) ahTip[self] = nil end) end
     end
 end
 table.insert(ns.modules, function() pcall(A.HookTooltip) end)

@@ -14,9 +14,12 @@ local function firstLine(tt)
     return t
 end
 
+local doneTip = setmetatable({}, { __mode = "k" })     -- GI-499：弱表记提示去重与挂钩，不往暴雪 GameTooltip 写字段
+local hookedTip = setmetatable({}, { __mode = "k" })
+ns._TipDone = doneTip
 local function addNote(tt, name)
     if ns.db and ns.db.ui and ns.db.ui.spellTip == false then return end
-    if tt.__gifDone then return end
+    if doneTip[tt] then return end
     if ns.Secret(name) then return end
     name = name or firstLine(tt)
     if not name then return end
@@ -25,7 +28,7 @@ local function addNote(tt, name)
     if text == "" then text = nil end
     local latest = ns.PackNote and ns.PackNote(name)      -- 数据包：Beta 最新一版改了什么（更新器每天刷新）
     if not text and not latest then return end
-    tt.__gifDone = true
+    doneTip[tt] = true
     tt:AddLine(" ")
     if text then tt:AddLine("|cff33ff99" .. ns.L("GI 无限", "GI Forever") .. "|r " .. text, 1, 0.82, 0.4, true) end
     if latest then tt:AddLine("|cff33ff99GI|r " .. latest, 0.6, 0.9, 1, true) end
@@ -44,9 +47,9 @@ local function onSpell(tt)
 end
 
 local function hook(tt)
-    if not tt or tt.__gifHooked then return end
-    tt.__gifHooked = true
-    tt:HookScript("OnTooltipCleared", function(self) self.__gifDone = nil end)
+    if not tt or hookedTip[tt] then return end
+    hookedTip[tt] = true
+    tt:HookScript("OnTooltipCleared", function(self) doneTip[self] = nil end)
     if tt:HasScript("OnTooltipSetSpell") then
         tt:HookScript("OnTooltipSetSpell", function(self) pcall(onSpell, self) end)
     end
@@ -66,7 +69,7 @@ table.insert(ns.modules, function()
             if ns.Secret(id) or not id then return end
             pcall(function() addNote(tt, ns.SpellNameRaw(id)) end)
         end)
-        GameTooltip:HookScript("OnTooltipCleared", function(self) self.__gifDone = nil end)
+        GameTooltip:HookScript("OnTooltipCleared", function(self) doneTip[self] = nil end)
         if GameTooltip.SetTalent then
             hooksecurefunc(GameTooltip, "SetTalent", function(self, tab, idx)
                 addNote(self, GetTalentInfo and GetTalentInfo(tab, idx))

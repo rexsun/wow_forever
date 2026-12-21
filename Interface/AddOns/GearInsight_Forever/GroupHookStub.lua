@@ -7,10 +7,16 @@
 --   ⛔ 驱散职业专属：只有 牧师 / 骑士 / 萨满 / 德鲁伊 / 法师 且 _Dispel 不是 MISSING（网易DD 包不带）才登记、才加载；其它职业设置里没有这一项、零加载
 --   ⛔ 排在主插件 toc 最后（Settings.lua 之后；设置 →「界面」组里排在内核自带项后面，同原来在信标里的位置）；功能中心的两条在 Features.lua（sw = dispel.on / wheel.on）
 local _, ns = ...
-ns._dispelStub, ns._wheelStub = true, true
+ns._dispelStub, ns._wheelStub, ns._trinketWinStub = true, true, true
 local function L(cn, en) return ns.L and ns.L(cn, en) or cn end
 local loadAddOn = (C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn
 local items = {}
+
+-- ---------- 饰品小窗口（12-21 从 _Group/TrinketWinHook.lua 挪到内核：关掉组队登录加载 / PerfGuard 暂停组队时饰品小窗不再消失）----------
+local function trinketLoad()
+    if ns.TrinketWin == nil then ns.TrinketWin = false; if loadAddOn then pcall(loadAddOn, "GearInsight_Forever_TrinketWin") end end
+    return ns.TrinketWin
+end
 
 -- ---------- 快速吃药转盘（不分职业）----------
 -- 12-15 用户拍板「吃药转盘默认开」：一次性迁移（存档 wheel.v = 2），说明见 _Group/WheelHook.lua 原注释；_Wheel 的 W.On 也调它（幂等）
@@ -86,8 +92,9 @@ end
 
 if ns.AddSettingItem then for _, it in ipairs(items) do ns.AddSettingItem("ui", it) end end
 
--- 登录：开关开着就拉起（不管 _Group 有没有登录加载）
+-- 登录：开关开着就拉起（不管 _Group 有没有登录加载）；饰品小窗口关着也加载以便设置/窗口与提醒常驻找回
 local function login()
+    trinketLoad()
     if wheelOn() then wheelLoad() end
     if dispelOk and dispelOn() then dispelLoad() end
 end

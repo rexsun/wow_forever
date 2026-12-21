@@ -446,7 +446,8 @@ end
 ns.ProfAnchorShow = X.Show
 
 ev = CreateFrame("Frame")
-for _, e in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE", "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN" }) do
+-- ⛔ GI-499：12.0 引擎注册 ADDON_ACTION_BLOCKED / ADDON_ACTION_FORBIDDEN 本身触发「该功能只对暴雪的UI开放」（pcall 接不住）
+for _, e in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE" }) do
     if valid(e) then pcall(ev.RegisterEvent, ev, e) end
 end
 ev:SetScript("OnEvent", function(_, e, a1, _, a3)

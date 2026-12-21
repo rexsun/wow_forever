@@ -300,6 +300,7 @@ function Native:Refresh(reason)
     if self.RefreshProfessionsIconFix then self:RefreshProfessionsIconFix(reason) end
     if self.RefreshRaidManager then self:RefreshRaidManager(reason) end
     if self.RefreshErrorMessages then self:RefreshErrorMessages(reason) end
+    if self.PlayerAuras then self.PlayerAuras:Refresh(reason) end
     if self.RefreshQuestLootSparkles then self:RefreshQuestLootSparkles(reason) end
     if self.RefreshWindowMovement then self:RefreshWindowMovement(reason) end
     if self.ApplySocialListCompact or self.ApplyCharacterBottomTabs then

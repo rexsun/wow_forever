@@ -734,7 +734,7 @@ scaleItems[#scaleItems + 1] = { type = "check", id = "ui.profBtn", keys = "拍�
     get = function() return not (ns.db.prof and ns.db.prof.btn == false) end,
     set = function(v)
         ns.db.prof = ns.db.prof or {}; ns.db.prof.btn = false; if v then ns.db.prof.btn = nil end
-        for _, n in ipairs({ "MerchantFrame", "AuctionHouseFrame", "AuctionFrame" }) do local h = rawget(_G, n); if h and rawget(h, "_giProfBtn") and ns.ProfAttachBtn then pcall(ns.ProfAttachBtn, h) end end
+        for _, n in ipairs({ "MerchantFrame", "AuctionHouseFrame", "AuctionFrame" }) do local h = rawget(_G, n); if h and ns.AHBtn and ns.AHBtn._profBtns and ns.AHBtn._profBtns[h] and ns.ProfAttachBtn then pcall(ns.ProfAttachBtn, h) end end
     end }
 scaleItems[#scaleItems + 1] = { type = "note", indent = 28,
     text = function() return L("按住 Shift 拖动拍卖行上的「冲专业」「团本物资」按钮可以挪位置（账号通用）；默认会自动避开别的插件按钮", "Shift+drag the Profs / Raid supplies buttons on the AH to move them (account-wide); by default they avoid other addons' buttons") end }
@@ -1107,8 +1107,8 @@ ns.RegisterSettings({ key = "camp", order = 60, page = "xp", avail = function() 
         -- 11-16 GI-282 → 12-15 GI-455 无限客户端拦 /who：改成进队后提醒主人不在同图；/gi camp zone on|off 同一个开关
         { type = "check", id = "camp.zoneCheck", indent = 18, text = function() return L("进队后提醒主人不在同一张地图（拿不到 20% 经验加成）", "Warn if the owner is in another zone after joining (no 20% XP bonus)") end,
           get = function() return CP().DB().zoneCheck ~= false end, set = function(v) if v then CP().DB().zoneCheck = nil else CP().DB().zoneCheck = false end end },
-        -- 11-10 用户「主动发私聊就行，申请加入功能放到设置，默认关闭」
-        flag("reqJoin", { text = function() return L("求组时同时发系统入队申请（对方会弹「申请加入」框）", "Also send a system join request") end }),
+        -- 11-10 用户「主动发私聊就行，申请加入功能放到设置，默认关闭」；12-21 GI-483 补充解卡提示
+        flag("reqJoin", { text = function() return L("求组时同时发系统入队申请（对方不回应时会自动清旧申请，也可输 /gi camp clear）", "Also send a system join request (/gi camp clear if stuck)") end }),
         -- 12-03 GI-413：强化休息（1 小时拿不到帐篷经验）结束时提醒；默认开，跟上面「弹窗」开关无关
         { type = "check", id = "camp.ready", text = function() return L("强化休息冷却好了提醒我（屏幕中间 + 提示音）", "Tell me when Empowered Rest is over (tents give XP again)") end,
           get = function() return CP().DB().ready ~= false end, set = function(v) if v then CP().DB().ready = nil else CP().DB().ready = false end end },

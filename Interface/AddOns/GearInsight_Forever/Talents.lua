@@ -700,11 +700,13 @@ local function bar(tf)
 end
 
 -- 10-16：《无限》天赋面板名字不在老两个里 → 候选名都挂；「去点」认出真实面板后也会挂上（ns.HookTalentFrame）
+local glowHooked = setmetatable({}, { __mode = "k" })   -- GI-499：不往暴雪天赋框体写字段
+local updHooked = setmetatable({}, { __mode = "k" })
 local function hookOne(tf)
     if tf and ns.AttachWclTalentBtn then pcall(ns.AttachWclTalentBtn, tf) end   -- 11-23 天赋窗顶上「天赋模拟」旁挂「GI WCL 天赋」（PageTalent.lua，重复调不重复建）
     if type(tf) == "table" then pcall(bar, tf) end   -- 12-04 参考配点底条（EllesmereUI 延迟建的窗也是认出来时走到这）
-    if not tf or tf.__gifGlowHook or type(tf.HookScript) ~= "function" then return end
-    tf.__gifGlowHook = true
+    if not tf or glowHooked[tf] or type(tf.HookScript) ~= "function" then return end
+    glowHooked[tf] = true
     tf:HookScript("OnShow", function() C_Timer.After(0.1, ns.HighlightTalentStep) end)
     tf:HookScript("OnHide", function() if glow then glow:Hide() end; if tabGlow then tabGlow:Hide() end end)
 end
@@ -713,8 +715,8 @@ ns.HookTalentFrame = hookOne
 local function hookTalentFrame()
     for _, n in ipairs(TF_NAMES) do pcall(hookOne, _G[n]) end
     local tf = _G.PlayerTalentFrame or _G.TalentFrame
-    if not tf or tf.__gifUpdHook then return end
-    tf.__gifUpdHook = true
+    if not tf or updHooked[tf] then return end
+    updHooked[tf] = true
     if type(_G.PlayerTalentFrame_Update) == "function" then
         hooksecurefunc("PlayerTalentFrame_Update", function() ns.HighlightTalentStep() end)
     elseif type(_G.TalentFrame_Update) == "function" then

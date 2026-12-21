@@ -668,9 +668,9 @@ end
 local ev = CreateFrame("Frame")
 S.ev = ev
 -- 11-20：MERCHANT_SHOW / CLOSED 这里只记「商人开着没」（S.evOpen，给 S.AtMerchant 用）；弹面板 / 自动卖照旧由 BagStub 转过来，不会调两次
---   ADDON_ACTION_BLOCKED / FORBIDDEN：卖的那一下（S.selling）游戏拦了我们 → SellOne 算没卖；UI_ERROR_MESSAGE：记最近一条，卖完回头看没卖掉时告诉玩家
+--   ⛔ GI-499：不注册 ADDON_ACTION_BLOCKED / FORBIDDEN（12.0 注册即弹「只对暴雪的 UI 开放」）；UI_ERROR_MESSAGE 记最近一条，卖完回头看没卖掉时告诉玩家
 for _, e in ipairs({ "BAG_UPDATE", "BAG_UPDATE_DELAYED", "GET_ITEM_INFO_RECEIVED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
-    "MERCHANT_SHOW", "MERCHANT_CLOSED", "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN", "UI_ERROR_MESSAGE" }) do
+    "MERCHANT_SHOW", "MERCHANT_CLOSED", "UI_ERROR_MESSAGE" }) do
     pcall(ev.RegisterEvent, ev, e)   -- ⛔ 容错注册：客户端没有的事件名会报错
 end
 ev:SetScript("OnUpdate", function()

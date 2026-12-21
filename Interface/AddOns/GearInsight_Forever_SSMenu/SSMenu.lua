@@ -76,17 +76,17 @@ function M.Items(row, win, locks)
         P.DB().pos = nil
         if not ask(InCombatLockdown) and not P.attached then win:ClearAllPoints(); win:SetPoint("CENTER", UIParent, "CENTER", 200, -60) end
     end }
-    items[#items + 1] = { text = L("关闭全队灵魂石（设置里搜「灵魂石」打开）", "Turn off (search \"soulstone\" in Settings to re-enable)"), fn = function() P.DB().mode = "off"; P.Update("set") end }
+    items[#items + 1] = { text = L("关闭全队灵魂石（设置搜「灵魂石」重开）", "Turn off (search \"soulstone\" in Settings)"), fn = function() P.DB().mode = "off"; P.Update("set") end }
     return items, "|cff33ff99GI|r · " .. L("全队灵魂石", "Party soulstones") .. (row and (" · " .. row.name) or "")
 end
--- 弹菜单：贴在框右边，右边放不下换左边（菜单宽 214）；Esc / 点外面关
+-- 弹菜单：贴在框右边，右边放不下换左边（按菜单实宽）；Esc / 点外面关
 function M.Pop(row, win, locks)
     if not (ns.PopMenu and win) then return nil end
     local items, title = M.Items(row, win, locks)
     local m = ns.PopMenu(win, title, items)
     if not m then return nil end
-    local r, sw = win:GetRight(), UIParent and UIParent.GetWidth and UIParent:GetWidth()
-    M.left = type(r) == "number" and type(sw) == "number" and r + 218 > sw or false
+    local r, sw, mw = win:GetRight(), UIParent and UIParent.GetWidth and UIParent:GetWidth(), (m.GetWidth and m:GetWidth()) or 214
+    M.left = type(r) == "number" and type(sw) == "number" and r + mw + 4 > sw or false
     m:ClearAllPoints()
     if M.left then m:SetPoint("TOPRIGHT", win, "TOPLEFT", -2, 0) else m:SetPoint("TOPLEFT", win, "TOPRIGHT", 2, 0) end
     M.pop = m

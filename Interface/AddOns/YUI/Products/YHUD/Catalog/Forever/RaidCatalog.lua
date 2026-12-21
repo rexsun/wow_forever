@@ -45,6 +45,8 @@ local raids = {
             { key = "totems", id = 1298801, icon = 135825, itemKey = "totems",
               first = 14.4, duration = 0, observeEdge = "success", openingDelay = 5.5,
               period = 45.4, anchorIDs = { 1302496 }, anchorDelay = 61.5, waveTolerance = 10 },
+            { key = "chain", id = 1302131, icon = 136015, category = "spread", resolveIcon = true,
+              first = 5.5, firstWindow = 1.1, duration = 0, observeEdge = "start", observedPeriod = 13.5, window = 2 },
         } },
         { boss = 3491, externalDebuffs = true, items = {
             { key = "snowdrift", category = "ground", id = 1305338, icon = 135857, kind = "aura", source = "aura", who = "ALL",
@@ -85,6 +87,8 @@ local raids = {
               first = 30, duration = 0, observeEdge = "success", observedPeriod = 40 },
             { key = "enrage", icon = 134376, category = "enrage",
               first = 300, duration = 0, observeEdge = "success" },
+            { key = "flood", id = 1293569, itemKey = "flood",
+              first = 21.8, firstWindow = 1.5, duration = 0, observeEdge = "start", observedPeriod = 26.8, window = 4 },
         } },
         { boss = 3484, items = {
             { key = "wounds", category = "debuff", id = 1303673, icon = 132093, kind = "aura", source = "aura", who = "T",
@@ -180,15 +184,27 @@ local raids = {
               audio = false, visual = true, visualOnly = true, status = "base", level = "log", throttle = 2 },
             { key = "treants", category = "adds", id = 1250316, icon = 136062, kind = "cast", source = "cast", who = "D",
               audio = true, visual = true, status = "add", level = "log", edge = "channel", duration = 10 },
+            { key = "timeline", category = "timeline", icon = 134376, kind = "timeline", source = "timeline", who = "ALL",
+              audio = false, visual = true, status = "add", level = "log" },
         }, timers = {
+            { key = "treants", id = 1250316, itemKey = "treants",
+              first = 20.5, duration = 0, observeEdge = "channel", period = 60.7, tolerance = 10 },
+            { key = "roots", id = 1250381, itemKey = "roots",
+              first = 48.9, duration = 0, observeEdge = "success", period = 60.7,
+              anchorIDs = { 1250316 }, anchorEdge = "channel", anchorDelay = 28.5, tolerance = 10 },
+            { key = "wrath", id = 1250387, itemKey = "wrath",
+              first = 51.5, duration = 0, observeEdge = "success", period = 60.7,
+              anchorIDs = { 1250316 }, anchorEdge = "channel", anchorDelay = 31.1, tolerance = 10 },
         } },
         { boss = 3338, items = {
             { key = "mist", category = "adds", id = 1315307, icon = 132331, kind = "alert", source = "timer", who = "D",
-              audio = true, visual = true, status = "add", level = "log", lead = 5 },
+              audio = true, visual = true, status = "add", level = "log", lead = 5, smallText = true },
             { key = "blow", category = "knockback", id = 1306438, icon = 132219, kind = "alert", source = "timer", who = "T",
               audio = true, visual = true, status = "add", level = "log", lead = 5 },
             { key = "wail", category = "aoe", id = 1271848, icon = 136147, kind = "alert", source = "timer", who = "H",
-              audio = false, visual = false, visualOnly = true, status = "add", level = "log", lead = 5 },
+              audio = true, visual = false, status = "add", level = "log", lead = 5 },
+            { key = "timeline", category = "timeline", icon = 134376, kind = "timeline", source = "timeline", who = "ALL",
+              audio = false, visual = true, status = "add", level = "log" },
         }, timers = {
             { key = "mist", id = 1315307, icon = 132331, itemKey = "mist", alertKey = "mist",
               first = 33, period = 44, lead = 5, duration = 0, observeEdge = "success" },
@@ -209,6 +225,12 @@ local raids = {
         }, timers = {
             { key = "scream", id = 1263086, icon = 1035041, itemKey = "scream", alertKey = "screamPrep",
               first = 14, duration = 2, offset = 2, observeEdge = "start" },
+            { key = "spit", id = 1263726, icon = 136016, category = "avoid", resolveIcon = true,
+              first = 8.1, duration = 0, observeEdge = "start", observedPeriod = 15.4, tolerance = 3.5 },
+            { key = "miasma", id = 1298627, itemKey = "miasma",
+              first = 13.5, firstWindow = 1.5, duration = 0, observeEdge = "success" },
+            { key = "returning", icon = 1035041, category = "timeline",
+              first = 32.5, duration = 0, onEvidence = true },
         } },
         { boss = 3346, items = {
             { key = "soul", category = "target", id = 1269555, icon = 136163, kind = "ring", source = "aura", who = "ALL",
@@ -220,7 +242,84 @@ local raids = {
             { key = "souls", category = "adds", id = 1270498, icon = 4914679, kind = "alert", source = "derived", who = "D",
               audio = true, visual = true, status = "add", level = "log", edge = "addPresent", relatedCastIDs = { 1270498 },
               npcIDs = { 256819 }, npcNames = { "Fragmented Soul" } },
+            { key = "timeline", category = "timeline", icon = 134376, kind = "timeline", source = "timeline", who = "ALL",
+              audio = false, visual = true, status = "add", level = "log" },
         }, timers = {
+            { key = "shriek", id = 1269546, itemKey = "shriek",
+              first = 6.7, firstWindow = 1, duration = 0, observeEdge = "start" },
+            { key = "haunt", id = 1269872, icon = 136163, category = "target", resolveIcon = true,
+              first = 22.5, firstWindow = 2, duration = 0, observeEdge = "start" },
+            { key = "souls", icon = 4914679, category = "adds",
+              first = 5, duration = 0, onEvidence = true },
+            { key = "tetherEnd", icon = 136163, category = "timeline",
+              first = 30, duration = 0, onEvidence = true },
+        } },
+        { boss = 3344, items = {
+            { key = "mycosis", category = "debuff", id = 1258971, icon = 134530, kind = "aura", source = "aura", who = "ALL",
+              audio = true, visual = true, status = "base", level = "local", relatedCastIDs = { 1258747 }, throttle = 0 },
+            { key = "breath", category = "debuff", id = 1258572, icon = 132098, kind = "aura", source = "aura", who = "T",
+              audio = true, visual = true, status = "base", level = "local", throttle = 0 },
+            { key = "swap", category = "tankSwap", id = 1258572, icon = 132098, kind = "aura", source = "otherTank", who = "T",
+              audio = true, visual = true, status = "base", level = "local", throttle = 0 },
+            { key = "putrefaction", category = "move", id = 1258974, icon = 132108, kind = "ring", source = "bossAura", who = "ALL",
+              audio = true, visual = true, status = "base", level = "local", unit = "boss1", duration = 8, helpful = true, castIDs = { 1258974 }, edge = "auraAdded" },
+            { key = "scar", category = "debuff", id = 1258753, icon = 136182, kind = "aura", source = "aura", who = "ALL",
+              audio = false, visual = false, visualOnly = true, status = "add", level = "local", throttle = 3 },
+            { key = "timeline", category = "timeline", icon = 134376, kind = "timeline", source = "timeline", who = "ALL",
+              audio = false, visual = true, status = "add", level = "log" },
+        }, timers = {
+            { key = "putrefaction", id = 1258974, itemKey = "putrefaction",
+              first = 25.8, firstWindow = 2.5, duration = 0, observeEdge = "channel", alsoAura = true,
+              observedPeriod = 50.5, tolerance = 8, window = 3 },
+            { key = "breath", id = 1258572, itemKey = "breath",
+              first = 15.7, duration = 0, observeEdge = "success", observedPeriod = 18.5, window = 2.5 },
+            { key = "fungus", id = 1258747, icon = 134530, category = "spread", resolveIcon = true,
+              first = 10.8, firstWindow = 1, duration = 0, observeEdge = "success",
+              anchorIDs = { 1258974 }, anchorEdge = "channel", anchorDelay = 8.3, tolerance = 8 },
+        } },
+        { boss = 3339, items = {
+            { key = "kindling", category = "debuff", id = 1290729, icon = 135802, kind = "aura", source = "aura", who = "ALL",
+              audio = true, visual = true, status = "base", level = "log", throttle = 0 },
+            { key = "felfire", category = "ground", id = 1313148, icon = 132107, kind = "aura", source = "aura", who = "ALL",
+              audio = true, visual = true, status = "base", level = "guide", throttle = 3 },
+            { key = "brand", category = "target", id = 1290793, icon = 135824, kind = "aura", source = "aura", who = "ALL",
+              audio = true, visual = true, status = "base", level = "log", throttle = 0 },
+            { key = "poison", category = "debuff", id = 1294208, icon = 136093, kind = "aura", source = "aura", who = "ALL",
+              audio = true, visual = true, status = "base", level = "log", throttle = 2 },
+            { key = "curse", category = "debuff", id = 1313152, icon = 132098, kind = "aura", source = "aura", who = "ALL",
+              audio = true, visual = true, status = "base", level = "guide", ids = { 1313152, 1313153 }, throttle = 1 },
+            { key = "bloom", category = "debuff", id = 1313330, icon = 135939, kind = "aura", source = "aura", who = "ALL",
+              audio = true, visual = true, status = "base", level = "guide", unverifiedIDs = { 1291383 }, throttle = 0 },
+            { key = "avalanche", category = "knockback", id = 1291107, icon = 451165, kind = "cast", source = "cast", who = "ALL",
+              audio = false, visual = false, status = "base", level = "guide" },
+            { key = "boulder", category = "avoid", id = 1291080, icon = 135240, kind = "cast", source = "cast", who = "ALL",
+              audio = true, visual = true, status = "add", level = "log", edge = "start", duration = 2, groupFirstOnly = true },
+            { key = "timeline", category = "timeline", icon = 134376, kind = "timeline", source = "timeline", who = "ALL",
+              audio = false, visual = true, status = "add", level = "log" },
+        }, timers = {
+            { key = "reinforcements", icon = 135825, category = "summon",
+              first = 20, duration = 0, period = 60 },
+            { key = "kindling", id = 1290729, itemKey = "kindling",
+              first = 17, firstWindow = 2, duration = 0, observeEdge = "success" },
+            { key = "boulder", id = 1291080, itemKey = "boulder",
+              first = 15.4, duration = 0, observeEdge = "start", onEvidence = true, observedPeriod = 15.4, window = 3 },
+            { key = "avalanche", id = 1291107, itemKey = "avalanche",
+              first = 25.1, duration = 0, observeEdge = "start", onEvidence = true, observedPeriod = 25.1, tolerance = 4.5 },
+        } },
+        { boss = 3340, items = {
+            { key = "ruin", category = "debuff", id = 1272973, icon = 132095, kind = "aura", source = "aura", who = "ALL",
+              audio = true, visual = true, status = "base", level = "log", throttle = 0 },
+            { key = "arrows", category = "ground", id = 1272606, icon = 132381, kind = "aura", source = "aura", who = "ALL",
+              audio = true, visual = true, status = "add", level = "log", throttle = 3 },
+            { key = "timeline", category = "timeline", icon = 134376, kind = "timeline", source = "timeline", who = "ALL",
+              audio = false, visual = true, status = "add", level = "log" },
+        }, timers = {
+            { key = "ricochet", id = 1272758, icon = 132381, category = "spread", resolveIcon = true,
+              first = 9, firstWindow = 1, duration = 0, observeEdge = "start", observedPeriod = 8.5, window = 2.5 },
+            { key = "charged", id = 1272771, icon = 132222, category = "avoid", resolveIcon = true,
+              first = 11.3, firstWindow = 1, duration = 0, observeEdge = "start", observedPeriod = 15.8, tolerance = 4.5, window = 3 },
+            { key = "ruin", id = 1272973, itemKey = "ruin",
+              first = 26, duration = 0, observeEdge = "success", onEvidence = true, observedPeriod = 26, window = 6 },
         } },
         { boss = 3341, items = {
             { key = "moon", category = "debuff", id = 1271351, icon = 136057, kind = "aura", source = "aura", who = "ALL",
@@ -271,6 +370,12 @@ local raids = {
             { key = "crystal", id = 1293889, icon = 429385, itemKey = "crystal", alertKey = "crystalPrep",
               first = 3.6, duration = 0, observeEdge = "success",
               requiresAnchor = true, anchorIDs = { 1288548 }, anchorEdge = "auraRemoved", times = { 3.6, 45 }, period = 45, alsoAura = true },
+            { key = "adds", icon = 135825, category = "summon",
+              first = 20, duration = 0, period = 20, openingPhase = true },
+            { key = "weaken", icon = 136118, category = "debuff",
+              first = 35.5, duration = 0, period = 30, openingPhase = true },
+            { key = "bear", icon = 132276, category = "summon",
+              first = 63.4, firstWindow = 2, duration = 0, period = 60.7, window = 3, openingPhase = true },
         } },
         { boss = 3343, items = {
             { key = "barb", category = "debuff", id = 1287976, icon = 132204, kind = "aura", source = "aura", who = "ALL",
@@ -288,33 +393,13 @@ local raids = {
         }, timers = {
             { key = "frost", category = "buff", id = 1294274, icon = 462327,
               first = 45.6, duration = 0, observeEdge = "success",
-              period = 91.8, anchorIDs = { 1294270 }, anchorDelay = 45.7 },
+              period = 92.1, anchorIDs = { 1294270 }, anchorDelay = 45.7 },
             { key = "fire", category = "buff", id = 1294270, icon = 462326,
-              first = 91.8, duration = 0, observeEdge = "success",
-              period = 91.8, anchorIDs = { 1294274 }, anchorDelay = 46 },
+              first = 92.1, duration = 0, observeEdge = "success",
+              period = 92.1, anchorIDs = { 1294274 }, anchorDelay = 46 },
             { key = "wind", id = 1285990, icon = 136018, itemKey = "wind", alertKey = "windPrep",
               first = 59.6, duration = 3, offset = 3, observeEdge = "start",
-              intervals = { 29, 62.8 }, anchorIDs = { 1294274, 1294270 }, anchorDelay = 14, alternateDelay = 59.7 },
-        } },
-        { boss = 3344, items = {
-            { key = "mycosis", category = "debuff", id = 1258971, icon = 134530, kind = "aura", source = "aura", who = "ALL",
-              audio = true, visual = true, status = "base", level = "local", relatedCastIDs = { 1258747 }, throttle = 0 },
-            { key = "breath", category = "debuff", id = 1258572, icon = 132098, kind = "aura", source = "aura", who = "T",
-              audio = true, visual = true, status = "base", level = "local", throttle = 0 },
-            { key = "swap", category = "tankSwap", id = 1258572, icon = 132098, kind = "aura", source = "otherTank", who = "T",
-              audio = true, visual = true, status = "base", level = "local", throttle = 0 },
-            { key = "putrefaction", category = "move", id = 1258974, icon = 132108, kind = "ring", source = "bossAura", who = "ALL",
-              audio = true, visual = true, status = "base", level = "local", unit = "boss1", duration = 8, helpful = true, castIDs = { 1258974 }, edge = "auraAdded" },
-            { key = "scar", category = "debuff", id = 1258753, icon = 136182, kind = "aura", source = "aura", who = "ALL",
-              audio = false, visual = false, visualOnly = true, status = "add", level = "local", throttle = 3 },
-        }, timers = {
-        } },
-        { boss = 3340, items = {
-            { key = "ruin", category = "debuff", id = 1272973, icon = 132095, kind = "aura", source = "aura", who = "ALL",
-              audio = true, visual = true, status = "base", level = "log", throttle = 0 },
-            { key = "arrows", category = "ground", id = 1272606, icon = 132381, kind = "aura", source = "aura", who = "ALL",
-              audio = true, visual = true, status = "add", level = "log", throttle = 3 },
-        }, timers = {
+              intervals = { 29, 63.1 }, anchorIDs = { 1294274, 1294270 }, anchorDelay = 14, alternateDelay = 59.7 },
         } },
         { boss = 3347, items = {
             { key = "hurricane", category = "ground", id = 1289130, icon = 136018, kind = "aura", source = "aura", who = "ALL",
@@ -338,13 +423,13 @@ local raids = {
               first = 35.8, duration = 0, observeEdge = "success",
               period = 70.3, anchorIDs = { 1289136 }, anchorDelay = 30 },
         } },
-        { boss = 3348, items = {
+        { boss = 3348, externalDebuffs = true, items = {
             { key = "breath", category = "debuff", id = 1315237, icon = 1029009, kind = "aura", source = "aura", who = "T",
               audio = false, visual = true, status = "base", level = "log", throttle = 0 },
             { key = "swap", category = "tankSwap", id = 1315237, icon = 1029009, kind = "aura", source = "otherTank", who = "T",
               audio = true, visual = true, status = "base", level = "log", throttle = 0 },
             { key = "dream", category = "buff", id = 1270810, icon = 840198, kind = "aura", source = "aura", who = "ALL",
-              audio = false, visual = false, status = "base", level = "log", helpful = true, relatedCastIDs = { 1270643 }, throttle = 0 },
+              audio = false, visual = false, status = "base", level = "log", personalDebuff = true, relatedCastIDs = { 1270643 }, throttle = 0 },
             { key = "brambles", category = "control", id = 1271000, icon = 136100, kind = "aura", source = "aura", who = "ALL",
               audio = true, visual = true, status = "base", level = "log", throttle = 0 },
             { key = "wakePrep", category = "burst", id = 1270648, icon = 1394953, kind = "alert", source = "timer", who = "D",
@@ -365,26 +450,7 @@ local raids = {
               first = 30, duration = 0, observeEdge = "success",
               requiresAnchor = true, anchorIDs = { 1270643 }, anchorEdge = "success", anchorDelay = 30 },
         } },
-        { boss = 3339, items = {
-            { key = "kindling", category = "debuff", id = 1290729, icon = 135802, kind = "aura", source = "aura", who = "ALL",
-              audio = true, visual = true, status = "base", level = "log", throttle = 0 },
-            { key = "felfire", category = "ground", id = 1313148, icon = 132107, kind = "aura", source = "aura", who = "ALL",
-              audio = true, visual = true, status = "base", level = "guide", throttle = 3 },
-            { key = "brand", category = "target", id = 1290793, icon = 135824, kind = "aura", source = "aura", who = "ALL",
-              audio = true, visual = true, status = "base", level = "log", throttle = 0 },
-            { key = "poison", category = "debuff", id = 1294208, icon = 136093, kind = "aura", source = "aura", who = "ALL",
-              audio = true, visual = true, status = "base", level = "log", throttle = 2 },
-            { key = "curse", category = "debuff", id = 1313152, icon = 132098, kind = "aura", source = "aura", who = "ALL",
-              audio = true, visual = true, status = "base", level = "guide", ids = { 1313152, 1313153 }, throttle = 1 },
-            { key = "bloom", category = "debuff", id = 1313330, icon = 135939, kind = "aura", source = "aura", who = "ALL",
-              audio = true, visual = true, status = "base", level = "guide", unverifiedIDs = { 1291383 }, throttle = 0 },
-            { key = "avalanche", category = "knockback", id = 1291107, icon = 451165, kind = "cast", source = "cast", who = "ALL",
-              audio = false, visual = false, status = "base", level = "guide" },
-            { key = "boulder", category = "avoid", id = 1291080, icon = 135240, kind = "cast", source = "cast", who = "ALL",
-              audio = true, visual = true, status = "add", level = "log", edge = "start", duration = 2, groupFirstOnly = true },
-        }, timers = {
-        } },
-        { boss = 3349, isFinal = true, items = {
+        { boss = 3349, isFinal = true, externalDebuffs = true, items = {
             { key = "fixate", category = "fixate", id = 1327369, icon = 841379, kind = "aura", source = "aura", who = "ALL",
               audio = true, visual = true, status = "base", level = "log", throttle = 0 },
             { key = "laceration", category = "debuff", id = 1269603, icon = 1035041, kind = "aura", source = "aura", who = "T",
@@ -395,7 +461,17 @@ local raids = {
               audio = true, visual = true, status = "add", level = "log", throttle = 0 },
             { key = "chain", category = "spread", id = 1269904, icon = 136015, kind = "cast", source = "cast", who = "ALL",
               audio = false, visual = true, status = "add", level = "log" },
+            { key = "timeline", category = "timeline", icon = 134376, kind = "timeline", source = "timeline", who = "ALL",
+              audio = false, visual = true, status = "add", level = "log" },
         }, timers = {
+            { key = "poison", id = 1269624, itemKey = "poison",
+              first = 34, firstWindow = 1, times = { 34, 44.8 }, duration = 0, observeEdge = "success", window = 1.5 },
+            { key = "chain", id = 1269904, itemKey = "chain",
+              first = 68.5, times = { 68.5, 78, 87.5 }, duration = 0, observeEdge = "success", window = 1.5 },
+            { key = "fixate", id = 1327369, itemKey = "fixate",
+              first = 8, duration = 0, observeEdge = "success", onEvidence = true, observedPeriod = 8, tolerance = 3, window = 1 },
+            { key = "laceration", id = 1269603, itemKey = "laceration",
+              first = 18.5, duration = 0, observeEdge = "success", onEvidence = true, observedPeriod = 18.5, window = 2.5 },
         } },
     } },
     { map = 249, players = 40, bosses = {
@@ -409,7 +485,13 @@ local raids = {
               audio = true, visual = true, status = "add", level = "log", edge = "addPresent",
               npcIDs = { 267197 }, npcNames = { "奥妮克希亚巢穴守卫", "Onyxian Lair Guard" },
               relatedCastIDs = { 1298427 } },
+            { key = "timeline", category = "timeline", icon = 134376, kind = "timeline", source = "timeline", who = "ALL",
+              audio = false, visual = true, status = "add", level = "log" },
         }, timers = {
+            { key = "flame", id = 18435, icon = 135805, category = "avoid", resolveIcon = true,
+              first = 15.7, firstWindow = 5, duration = 0, observeEdge = "start", observedPeriod = 12.1, tolerance = 3 },
+            { key = "nova", id = 1298428, itemKey = "nova",
+              first = 19.4, duration = 0, observeEdge = "start", onEvidence = true, observedPeriod = 41.3, tolerance = 5.5 },
         } },
     } },
 }
@@ -457,7 +539,8 @@ function catalog:Ensure()
             boss.name = YHUD:T("raid.catalog.boss." .. boss.boss)
             if boss.isFinal then boss.finalLabel = YHUD:T("raid.catalog.finalBoss") end
             local bossPrefix = raid.map .. "." .. boss.boss .. "."
-            local spell = (boss.boss == 3487 or boss.boss == 3485 or boss.boss == 3490) and YUI.API and YUI.API.Spell
+            local spell = YUI.API and YUI.API.Spell
+            local resolveItems = boss.boss == 3487 or boss.boss == 3485 or boss.boss == 3490
             local function ResolveIcon(entry)
                 if not (spell and spell.GetTexture and entry.id) then return end
                 local ok, icon = pcall(spell.GetTexture, entry.id)
@@ -466,7 +549,7 @@ function catalog:Ensure()
                 end
             end
             for _, item in ipairs(boss.items) do
-                ResolveIcon(item)
+                if resolveItems then ResolveIcon(item) end
                 item.map, item.boss = raid.map, boss.boss
                 item.uid = bossPrefix .. item.key
                 byUID[item.uid] = item
@@ -480,15 +563,14 @@ function catalog:Ensure()
                 item.voice = item.kind ~= "timeline" and not item.visualOnly and YHUD:T(prefix .. "voice") or ""
             end
             for _, timer in ipairs(boss.timers) do
-                if spell then
-                    if timer.itemKey then timer.icon = byUID[bossPrefix .. timer.itemKey].icon else ResolveIcon(timer) end
-                end
                 timer.name = YHUD:T("raid.catalog.timer." .. boss.boss .. "." .. timer.key)
                 if timer.alertKey then timer.lead = byUID[bossPrefix .. timer.alertKey].lead end
                 if timer.itemKey then
                     local item = byUID[bossPrefix .. timer.itemKey]
+                    if not timer.icon or resolveItems and spell then timer.icon = item.icon end
                     timer.category, timer.categoryName, timer.dispel = item.category, item.categoryName, item.dispel
                 else
+                    if resolveItems or timer.resolveIcon then ResolveIcon(timer) end
                     SetCategory(timer)
                 end
             end
@@ -530,12 +612,20 @@ end
 
 -- Private, opt-in diagnostic fixture. Never enumerate it as a fourth raid.
 -- The negative key is a session marker, not a Blizzard encounter ID.
-function catalog:Stockade()
+function catalog:Stockade(probe)
     if not self:StockadeEnabled() then return end
-    if byRaid[34] then return byRaid[34] end
+    if byRaid[34] and byRaid[34].probe == probe then return byRaid[34] end
     local function Text(key) return YHUD:T("raid.panel.feedback." .. key) end
     local boss = {boss=-34, map=34, name=Text("stockade"), items={}, timers={},
         practice=true, creatures={[1696]=2756, [1717]=2758}}
+    if probe then
+        -- 只在开发插件手动传入实测清单时建立。与模拟首领分开，不能混入演示图标。
+        boss.probe, boss.creatures, boss.externalDebuffs = probe.mode, {}, true
+        boss.items = probe.items
+        byBoss[-34] = boss
+        byRaid[34] = {map=34, name=boss.name, players=5, practice=true, bosses={boss}, probe=probe}
+        return byRaid[34]
+    end
     local function Add(key, kind, icon, source, sound, id, npc)
         local uid = "34.test." .. key
         local name = Text(key)

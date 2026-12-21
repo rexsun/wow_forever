@@ -1764,7 +1764,7 @@ do
             popup.forms[index] = button
         end
         popup.scroll = gui:CreateScrollFrame(popup, { width = 390, height = 220, childWidth = 390, autoHide = true })
-        popup.coreBackground = gui:CreateTexture(popup.scroll.child, "color.surface.sunken", "BACKGROUND")
+        popup.coreBackground = gui:CreatePanel(popup.scroll.child, { surface = "color.surface.sunken", border = false })
         popup.coreBackground:SetPoint("TOPLEFT")
         popup.coreBackground:SetAlpha(.44)
         local footerDivider = gui:CreateTexture(popup, "color.border.subtle", "ARTWORK")
@@ -1802,7 +1802,9 @@ do
         end)
         gui:EnableEscapeClose(popup, function() popup:Hide() end)
         if gui.WindowAppearance then
-            gui.WindowAppearance:Register(popup, { role = "dialog", themeProvider = function() return "native" end })
+            gui.WindowAppearance:Register(popup, { role = "dialog", themeCorners = true,
+                themeProvider = function() return "native" end })
+            if gui.AddCornerLayer then gui:AddCornerLayer(popup, shade) end
         end
         module.foreverOverview = popup
         return popup
@@ -2081,6 +2083,7 @@ do
                     local plate = gui:CreateTexture(line, { layer = "BACKGROUND" })
                     plate:SetPoint("TOPLEFT", 0, -1)
                     plate:SetPoint("BOTTOMRIGHT", 0, 1)
+                    if gui.InitTextureCorners then gui:InitTextureCorners(line, plate, { border = false }, "control") end
                     line.resistancePlate = plate
                 end
                 line.resistancePlate:SetColorTexture(red, green, blue, .075)

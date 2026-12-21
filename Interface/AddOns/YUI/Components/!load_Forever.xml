@@ -33,6 +33,9 @@
     <Script file="NativeInterface\ErrorMessages_Forever.lua"/>
     <Script file="NativeInterface\QuestLootSparkles_Forever.lua"/>
     <Script file="NativeInterface\TooltipFade.lua"/>
+    <Script file="NativeInterface\PlayerAuras.lua"/>
+    <Script file="NativeInterface\PlayerAuraStyle.lua"/>
+    <Script file="NativeInterface\PlayerAuraLayout.lua"/>
     <Script file="NativeInterface\Runtime.lua"/>
     <Script file="EditMode\EditMode.lua"/>
     <Script file="EditMode\EditMode_Forever.lua"/>
