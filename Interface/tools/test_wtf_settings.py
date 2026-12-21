@@ -879,6 +879,17 @@ class SettingsTests(unittest.TestCase):
         self.assertIn(f'Public map is missing {account}.', output)
         self.assertNotIn('SECRET123', output)
 
+    def test_check_public_refuses_account_folder_alias_line(self):
+        self.use_publishable_source()
+        self.export()
+        account = MODULE.load_aliases(self.game)['strings']['SECRET123']
+        with self.public_map_path().open('a', encoding='utf-8', newline='') as stream:
+            stream.write('WTF_TEXT_' + account.split('-')[1] + '="Unrelated"\n')
+        code, output = self.check_public_output()
+        self.assertEqual(code, 1)
+        self.assertIn(f'Public map publishes the account folder alias {account}.', output)
+        self.assertNotIn('Unrelated', output)
+
     def hook_repo(self):
         self.use_publishable_source()
         tools = self.game / 'Interface/tools'

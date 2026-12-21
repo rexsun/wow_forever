@@ -376,6 +376,9 @@ def check_public(game, names, source=None):
     if len(accounts) > 1:
         problems.append(public_map.ONE_ACCOUNT + '.')
     for value, alias in data['strings'].items():
+        if alias in accounts:
+            problems.append(f"Public map publishes the account folder alias {alias}.")
+            continue
         if public_map.contains_private(value, names):
             problems.append(f"Public map {alias} contains a private name.")
     return problems
