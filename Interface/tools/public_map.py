@@ -41,6 +41,7 @@ def private_names(game_root, env_values):
                     names.add(character)
     for entry in env_values.get('WTF_PUBLIC_DENY', '').split(','):
         names.add(entry.strip())
+    names |= {re.sub(r"[\s'-]", '', name) for name in names}
     return frozenset(name for name in names if len(name) >= 2)
 
 

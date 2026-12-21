@@ -360,7 +360,7 @@ try {
     Assert (-not (Test-OwnerMachine $lowerFlag)) 'A lower-case owner key must neither set the flag nor count as an alias line, as read_env is case-sensitive'
     $checks += 19
 
-    New-Item -ItemType Directory -Force -Path (Join-Path $syncGame 'WTF\Account\ACC') | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $syncGame 'WTF\Account\ACC\SavedVariables') | Out-Null
     $savedConfig = Read-File $configPath
     $savedSyncState = Read-SyncState $state
     $global:privateFetches = 0
@@ -439,10 +439,15 @@ try {
     $calls = $global:restoreCalls
     $before = & $wtfHash
     $result = Sync @{ Settings = 'SelfHosted'; OwnerProbe = { $false }; SettingsAccount = 'GONE' }
-    Assert (-not $result.Restored -and $global:restoreCalls -eq $calls -and ($result.Problems -join ' ') -match 'log in once, or run the wizard again to choose an account') 'A player whose account folder is missing must be told to log in'
+    Assert (-not $result.Restored -and $global:restoreCalls -eq $calls -and ($result.Problems -join ' ') -match 'log in once and enter the world, or run the wizard again to choose an account') 'A player whose account folder is missing must be told to log in'
+    New-Item -ItemType Directory -Force -Path (Join-Path $syncGame 'WTF\Account\NOSV') | Out-Null
+    $calls = $global:restoreCalls
+    $result = Sync @{ Settings = 'SelfHosted'; OwnerProbe = { $false }; SettingsAccount = 'NOSV' }
+    Assert (-not $result.Restored -and $global:restoreCalls -eq $calls -and ($result.Problems -join ' ') -match 'log in once and enter the world') 'An account folder without SavedVariables must be told to log in, not restored'
+    Remove-Item -LiteralPath (Join-Path $syncGame 'WTF\Account\NOSV') -Recurse -Force
     Assert ((& $wtfHash) -eq $before -and $null -eq $result.Resolution) 'A missing account folder must leave WTF unchanged'
     $result = Sync @{ Settings = 'InSync'; OwnerProbe = { $false } }
-    Assert (-not $result.Restored -and ($result.Problems -join ' ') -match 'log in once, or run the wizard again to choose an account') 'A player with no account chosen must be told to log in'
+    Assert (-not $result.Restored -and ($result.Problems -join ' ') -match 'log in once and enter the world, or run the wizard again to choose an account') 'A player with no account chosen must be told to log in'
     $checks += 3
 
     $envPath = Join-Path $syncGame 'Interface\.env'
@@ -502,7 +507,7 @@ try {
         }
     }
     $installStateFolder = Get-StateDirectory $syncGame
-    New-Item -ItemType Directory -Force -Path (Join-Path $syncGame 'WTF\Account\ACC2') | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $syncGame 'WTF\Account\ACC2\SavedVariables') | Out-Null
     $installTree = & $headTree
     $seedInstall = { param([hashtable]$Changes) Save-SyncState $installStateFolder (Update-SyncState (Read-SyncState $installStateFolder) $Changes) }
 

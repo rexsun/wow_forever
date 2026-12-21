@@ -26,7 +26,7 @@ class NameGateTests(unittest.TestCase):
         (game / 'WTF/Account/SavedVariables').mkdir()
         (self.root / '_classic_beta_/WTF/Account/ACC2/91/Alt').mkdir(parents=True)
         names = MODULE.private_names(game, {'WTF_PUBLIC_DENY': ' Guildy , Old Realm,, '})
-        self.assertEqual(names, {'ACC1', '70', 'Hero', 'ACC2', '91', 'Alt', 'Guildy', 'Old Realm'})
+        self.assertEqual(names, {'ACC1', '70', 'Hero', 'ACC2', '91', 'Alt', 'Guildy', 'Old Realm', 'OldRealm'})
         self.assertNotIn('SavedVariables', names)
 
     def test_short_names_are_ignored(self):
@@ -162,6 +162,18 @@ class BuildTests(unittest.TestCase):
         self.assertIsNone(built.text)
         self.assertEqual(built.refusals, ('DBM-Core DBM_AllSavedOptions.Default.note contains a private name',))
         self.assertNotIn('Guildy', ' '.join(built.refusals))
+
+    def test_gate_refuses_space_stripped_realm_name(self):
+        self.write_defaults({'friend': 'Someone-ClassicBetaPvP'})
+        built = self.build(MODULE.private_names(self.bundle / 'nogame', {'WTF_PUBLIC_DENY': 'Classic Beta PvP'}))
+        self.assertIsNone(built.text)
+        self.assertTrue(built.refusals)
+
+    def test_gate_refuses_apostrophe_stripped_realm_name(self):
+        self.write_defaults({'friend': 'Someone-KelThuzad'})
+        built = self.build(MODULE.private_names(self.bundle / 'nogame', {'WTF_PUBLIC_DENY': "Kel'Thuzad"}))
+        self.assertIsNone(built.text)
+        self.assertTrue(built.refusals)
 
     def test_gate_refusal_masks_a_private_key(self):
         self.write_defaults({'Guildy': 1})

@@ -761,8 +761,8 @@ function Invoke-WowSync {
         $skip = if (-not $hasConfig) { 'WTF\Config.wtf is missing; start the game once and log in.' }
         elseif ($owner -and -not (Test-Path -LiteralPath (Join-Path $Root 'Interface\.env') -PathType Leaf)) {
             'Interface\.env is missing; copy it from the main machine.'
-        } elseif (-not $owner -and (-not $SettingsAccount -or -not (Test-Path -LiteralPath (Join-Path $wtf ('Account\' + $SettingsAccount)) -PathType Container))) {
-            'log in once, or run the wizard again to choose an account.'
+        } elseif (-not $owner -and (-not $SettingsAccount -or -not (Test-Path -LiteralPath (Join-Path $wtf ('Account\' + $SettingsAccount + '\SavedVariables')) -PathType Container))) {
+            'log in once and enter the world, or run the wizard again to choose an account.'
         } elseif (-not $Uv) { 'uv is not installed; install it and run Install again.' }
         else { $null }
         if ($skip) {

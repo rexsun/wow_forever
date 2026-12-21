@@ -196,7 +196,11 @@ try {
     Assert ($answer.Settings -eq 'InSync' -and $answer.SettingsAccount -eq 'ACC' -and $global:answers.Count -eq 0 -and $global:wizardOutput -notlike '*Which account*') 'One account folder must be used without asking'
     $answer = Invoke-Wizard $bare '2560x1440' @('1', 'y', '1')
     Assert ($answer.Settings -eq 'Off' -and $null -eq $answer.SettingsAccount -and $null -eq $answer.Resolution -and $global:answers.Count -eq 0) 'No account folder must fall back to settings off without a resolution prompt'
-    Assert ((@($answer.Notes) -join '|') -like '*log in once*') 'The fallback must be explained'
+    Assert ((@($answer.Notes) -join '|') -like '*log in once, enter the world and log out*') 'The fallback must be explained'
+    $halfAccount = Join-Path $testRoot 'answers half account'
+    [IO.Directory]::CreateDirectory((Join-Path $halfAccount 'WTF\Account\ACC')) | Out-Null
+    $answer = Invoke-Wizard $halfAccount '2560x1440' @('1', 'y', '1')
+    Assert ($answer.Settings -eq 'Off' -and $null -eq $answer.SettingsAccount -and (@($answer.Notes) -join '|') -like '*enter the world and log out*') 'An account folder without SavedVariables must not be offered'
     $answer = Invoke-Wizard $twoAccounts '2560x1440' @('1', 'y', '2', '', '1', '')
     Assert ($answer.SettingsAccount -eq 'BBB' -and $global:wizardOutput -like '*Which account should receive the settings?*' -and $global:wizardOutput -like '*AAA*' -and $global:wizardOutput -like '*BBB*' -and $global:wizardOutput -notlike '*SavedVariables*') 'Several account folders must be offered, without the account-wide SavedVariables folder'
     $checks += 4

@@ -108,7 +108,7 @@ function Select-GameRoot([string[]]$Candidates) {
 function Read-AccountFolder([string]$GameRoot) {
     $accounts = Join-Path $GameRoot 'WTF\Account'
     if (-not (Test-Path -LiteralPath $accounts -PathType Container)) { return $null }
-    $names = @(Get-ChildItem -LiteralPath $accounts -Directory | Where-Object { $_.Name -ne 'SavedVariables' } | Sort-Object Name | ForEach-Object Name)
+    $names = @(Get-ChildItem -LiteralPath $accounts -Directory | Where-Object { $_.Name -ne 'SavedVariables' -and (Test-Path -LiteralPath (Join-Path $_.FullName 'SavedVariables') -PathType Container) } | Sort-Object Name | ForEach-Object Name)
     if ($names.Count -eq 0) { return $null }
     if ($names.Count -eq 1) { return $names[0] }
     return $names[(Read-Choice 'Which account should receive the settings?' $names 1) - 1]
@@ -151,7 +151,7 @@ function Get-WizardAnswers([string]$GameRoot, [string]$DetectedResolution, [scri
             $account = Read-AccountFolder $GameRoot
             if (-not $account) {
                 $settings = 'Off'
-                $notes.Add('No account folder in WTF yet: start WoW, log in once and exit, then run this wizard again to adopt the default settings; your WTF settings were left untouched.')
+                $notes.Add('No account folder in WTF yet: start WoW, log in once, enter the world and log out, then run this wizard again to adopt the default settings; your WTF settings were left untouched.')
             }
         }
     }
