@@ -2,6 +2,14 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-21 - YUI Interaction Glow marks chests and locked chests (local patch)
+
+- Problem: YUI's Interaction Glow (Chest category on) did not light up most chests or locked chests. A closed chest can show the generic interact cursor and report no loot until opened, and upstream lists only five such objects (2849, 2850, 179486-179488). A chest that can also drop a quest item was classed as a quest object and hidden once that objective was done.
+- Local patch, 35 in total (`tools/apply_addon_patches.py`, two entries in `YUI/Components/InteractionGlow/API_Forever.lua`): the list now has 73 world, dungeon and locked chests, from GatherLite's Forever-verified containers and Wowhead's Classic container list. Other objects count as chests when their name ends in a chest noun (English, Traditional or Simplified Chinese), their cursor is generic or missing, and they have no quest relations.
+- Trade-off: a quest-only container outside YUI's quest data whose name ends in such a noun can glow as a chest. Names in other client languages are not matched; the ID list works in every language.
+- Tests, written first and failing before the patch: four in `tools/test_apply_addon_patches.py` run the installed classifier in Lua (listed chests per cursor, a finished quest item, names, and mailboxes, forges and quest containers left alone).
+- Not yet checked in game: `/reload`, then stand near a chest and a locked chest.
+
 ## 2026-12-21 - Update four addon packages (OverlapSettingsGuard 0.52.0)
 
 - Update YUI v380 to v381 ([Forever source](https://www.wclbox.com/games/1/PluginItem/17520?version=9), 2026-12-19), EllesmereUI 10.2 to 10.2.3 (the eight installed folders, [file 10498936](https://www.curseforge.com/wow/addons/ellesmereui/files/10498936), 2026-12-21), GearInsight Forever 1.14.20 to 1.15.0 (beta channel, [file 10495472](https://www.curseforge.com/wow/addons/gearinsight-forever/files/10495472), 2026-12-21) and DBM-Raids-Forever r845 to r846 ([DBM-Vanilla release r846](https://github.com/DeadlyBossMods/DBM-Vanilla/releases/tag/r846), `DBM-Vanilla_Forever-r846.zip`, 2026-12-20). All but GearInsight are stable releases; GearInsight publishes only beta releases, which count for it. Replaced folders hold the release contents, with the local patches reapplied. Every TOC keeps Interface 16001.

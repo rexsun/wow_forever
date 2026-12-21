@@ -223,6 +223,95 @@ class ApplyAddonPatchesTests(unittest.TestCase):
         for relative in ("YUI/Products/YHUD/Settings/ConfigSets.lua", "YUI/Products/YHUD/Catalog/CDM/Catalog.lua"):
             self.assertEqual(parse_error((ADDONS / relative).read_text(encoding="utf-8"), relative), "", relative)
 
+    def _interaction_glow(self):
+        lua = self._lua()
+        lua.execute(
+            """
+
+            local function typed(kind)
+              return function(value) if type(value) == kind then return value end end
+            end
+            unit = {}
+            YUI = {
+              InteractionGlow = {},
+              API = {
+                Security = {
+                  SafeBoolean = typed("boolean"), SafeString = typed("string"), SafeNumber = typed("number"),
+                  IsSecretValue = function() return false end, CanAccessTable = function() return true end,
+                  InCombatLockdown = function() return false end,
+                },
+                Frame = {}, Profession = {},
+                Item = { GetNameByID = function() return "Item" end, GetCount = function() return 0 end },
+              },
+              Data = { Forever = { LibraryBooks = {}, QuestObjectRelations = {
+                [2852] = { 715, 929, 5 }, [3715] = { 900, 930, 1 }, [900001] = { 900, 930, 1 },
+              } } },
+            }
+            C_QuestLog = {
+              IsOnQuest = function(id) return id == 715 end,
+              GetQuestObjectives = function()
+                return { { type = "item", text = "Item: 5/5", numRequired = 5, numFulfilled = 5, finished = true } }
+              end,
+            }
+            UIParent = { CreateTexture = function()
+              local texture = {}
+              function texture:Hide() end
+              function texture:SetTexture(value) self.value = value end
+              function texture:GetTexture() return self.value end
+              return texture
+            end }
+            function SetUnitCursorTexture(texture)
+              if not unit.cursor then return false end
+              texture:SetTexture("Interface\\\\Cursor\\\\" .. unit.cursor)
+              return true
+            end
+            function UnitName() return unit.name end
+            function UnitHasLootInteraction() return false end
+            """
+        )
+        source = (ADDONS / "YUI/Components/InteractionGlow/API_Forever.lua").read_text(encoding="utf-8")
+        lua.eval('function(source) return assert(load(source, "API_Forever.lua"))("YUI", {}) end')(source)
+        classify = lua.eval(
+            """function(id, name, cursor)
+              unit.name, unit.cursor = name, cursor
+              local kind, _, collected = YUI.InteractionGlow.Adapter.Classify(
+                "GameObject-0-1-1-1-" .. id .. "-0000000001", "softinteract", true)
+              return kind or "none", collected or false
+            end"""
+        )
+        return lambda *args: tuple(classify(*args))
+
+    def test_installed_interaction_glow_marks_chests_with_a_generic_cursor(self) -> None:
+        classify = self._interaction_glow()
+        chests = {
+            "battered": 106318, "solid": 153453, "large solid": 153464, "mithril": 131978,
+            "practice lockbox": 178244, "strongbox": 123330, "footlocker": 179498, "forever dented": 626718,
+        }
+        for label, object_id in chests.items():
+            for cursor in ("Interact", "UnableInteract", None):
+                with self.subTest(label, cursor=cursor):
+                    self.assertEqual(classify(object_id, None, cursor), ("chest", False))
+
+    def test_installed_interaction_glow_keeps_chests_after_their_quest_item_is_done(self) -> None:
+        self.assertEqual(self._interaction_glow()(2852, None, "Interact"), ("chest", False))
+
+    def test_installed_interaction_glow_marks_unlisted_chests_by_name(self) -> None:
+        classify = self._interaction_glow()
+        for name in ("Weathered Chest", "Iron Footlocker", "凹陷的箱子", "生苔的提箱", "聯盟保險箱", "联盟保险箱"):
+            with self.subTest(name):
+                self.assertEqual(classify(900000, name, "Interact"), ("chest", False))
+
+    def test_installed_interaction_glow_leaves_other_objects_alone(self) -> None:
+        classify = self._interaction_glow()
+        for object_id, name, cursor in (
+            (900000, "Mailbox", "Interact"), (900000, "郵箱", "Interact"), (900000, "Forge", "Interact"),
+            (900000, None, "Interact"),
+            (3715, "Alliance Chest", "Interact"), (900001, "Quest Chest", "Interact"),
+        ):
+            with self.subTest(name, object_id=object_id, cursor=cursor):
+                self.assertEqual(classify(object_id, name, cursor), ("none", False))
+        self.assertEqual(classify(900000, None, "LootAll"), ("chest", False))
+
     def test_installed_auctionator_logout_saves_the_live_price_database(self) -> None:
         text = (ADDONS / "Auctionator/Source/Variables/Main.lua").read_text(encoding="utf-8")
         self.assertNotIn("readyParts = AUCTIONATOR_PRICE_DATABASE[realm]", text)

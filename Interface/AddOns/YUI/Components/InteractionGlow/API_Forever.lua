@@ -44,7 +44,30 @@ local blockedByFileID = {
 }
 local cursorByName, blockedByName = {}, {}
 -- Known containers can have a generic cursor and no loot evidence until opened.
-local chests = { [2849] = true, [2850] = true, [179486] = true, [179487] = true, [179488] = true }
+-- Local patch of this pack: world, dungeon and locked chests, not quest-only containers.
+local chests = {}
+for _, id in ipairs({
+    2039, 2843, 2849, 2850, 2852, 2855, 2857, 3714, 4149, 19021, 74448, 75293, 75298, 75299, 75300,
+    103821, 105570, 105578, 105579, 106318, 106319, 123329, 123330, 123331, 123332, 123333,
+    131978, 131979, 141596, 153451, 153453, 153454, 153461, 153462, 153463, 153464, 153468, 153469,
+    160836, 160845, 161495, 169243, 176944, 177790, 177792, 177794, 177844, 178244, 178245, 178246,
+    179486, 179487, 179488, 179489, 179490, 179491, 179492, 179493, 179494, 179496, 179497, 179498,
+    179501, 179516, 179545, 179564, 179697, 179703, 180690, 180691, 181366, 626718, 626752,
+}) do chests[id] = true end
+-- Forever adds chests no list has yet. Whole nouns only: a mailbox also ends in the Chinese "box".
+local chestNames = {
+    "chest$", "footlocker$", "strongbox$", "lockbox$", "coffer$",
+    "箱子$", "寶箱$", "宝箱$", "提箱$", "保險箱$", "保险箱$", "儲物箱$", "储物箱$",
+}
+local function HasChestName(unit)
+    local name = Adapter.ReadName(unit)
+    if not name then return false end
+    name = name:lower()
+    for _, pattern in ipairs(chestNames) do
+        if name:find(pattern) then return true end
+    end
+    return false
+end
 local FISHING_BOBBER, FISHING_ICON = 35591, 136245
 local gatheringSkills = { ore = 186, herb = 182 }
 local cursorProbe
@@ -583,7 +606,9 @@ function Adapter.Classify(guid, unit, showQuest)
         or HasQuestEvidence(guid, unit) then
         return "quest", blocked
     end
-    if knownChest or cursor == "chest" or ReadBoolean(UnitHasLootInteraction, unit) == true then
+    if knownChest or cursor == "chest" or ReadBoolean(UnitHasLootInteraction, unit) == true
+        or ((cursor == nil or cursor == "interact")
+            and not (questObjectRelations and questObjectRelations[objectID]) and HasChestName(unit)) then
         return "chest", blocked
     end
 end
