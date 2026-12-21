@@ -81,7 +81,7 @@ Before replacement, changed files and prepared replacements are backed up privat
 
 Other players can adopt these settings on their own Battle.net account without any private file. Every export also writes `Interface/Settings/public-map.env`, a tracked, public decoding map for the committed bundle. Exporting settings therefore makes them publicly readable on GitHub, where the bundle alone is only obfuscated.
 
-The map holds every alias the bundle uses except the account-folder alias, so it carries no account, realm or character name. Every profile name other than `Default` becomes a neutral `Forever <n>` (numbered by ascending alias), in the map and wherever a value refers to it. Profile names are the keys of the `profiles` and `__profiles` tables (EllesmereUI, YUI, GatherLite, Details) and the profile keys in the `*_AllSavedOptions` and `*_AllSavedVars` tables (DBM).
+The map holds every alias the bundle uses except the account-folder alias, so it carries no account, realm or character name. Every profile name other than `Default` becomes a neutral `Forever <n>` (`<n>` is the number of the profile's `text-NNNNNNN` alias without zero padding, so a profile keeps its public name across exports), in the map and wherever a value refers to it. Profile names are the keys of the `profiles` and `__profiles` tables (EllesmereUI, YUI, GatherLite, Details) and the profile keys in the `*_AllSavedOptions` and `*_AllSavedVars` tables (DBM).
 
 A name gate runs at every export and again at every commit, and refuses to publish while a published string or number matches a private name:
 

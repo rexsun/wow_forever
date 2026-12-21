@@ -370,9 +370,9 @@ def check_public(game, names, source=None):
     data = load_public_map(source)
     published = {alias for field in ('strings', 'numbers') for alias in data[field].values()}
     bundle = source / 'Interface/Settings/WTF'
-    accounts, components = public_map.path_aliases(bundle)
+    accounts, _ = public_map.path_aliases(bundle)
     text, numbers, _ = public_map.scan_bundle(bundle)
-    problems = [f"Public map is missing {alias}." for alias in sorted((text | numbers) - components - published)]
+    problems = [f"Public map is missing {alias}." for alias in sorted((text | numbers) - published)]
     if len(accounts) > 1:
         problems.append(public_map.ONE_ACCOUNT + '.')
     for value, alias in data['strings'].items():

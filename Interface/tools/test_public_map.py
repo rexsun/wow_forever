@@ -137,10 +137,10 @@ class BuildTests(unittest.TestCase):
         built = self.build()
         self.assertEqual(built.refusals, ())
         dbm = self.decoded(built, 'DBM-Core')['DBM_AllSavedOptions']
-        self.assertEqual(set(dbm), {'Default', 'Forever 1'})
+        self.assertEqual(set(dbm), {'Default', 'Forever 2'})
         details = self.decoded(built, 'Details')['_detalhes_global']
-        self.assertEqual(set(details['__profiles']), {'Forever 2'})
-        self.assertEqual(details['current_profile'], 'Forever 2')
+        self.assertEqual(set(details['__profiles']), {'Forever 3'})
+        self.assertEqual(details['current_profile'], 'Forever 3')
         self.assertNotIn('Hero', built.text)
         self.assertNotIn('Old Realm', built.text)
 
@@ -202,14 +202,26 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(lines[3:], sorted(lines[3:]))
         self.assertTrue(self.build().text.endswith('\n'))
 
-    def test_forever_name_already_used_is_skipped(self):
-        self.write_defaults({'label': 'Forever 1'})
+    def test_forever_name_already_used_gets_a_suffix(self):
+        self.write_defaults({'label': 'Forever 2'})
         built = self.build()
         dbm = self.decoded(built, 'DBM-Core')['DBM_AllSavedOptions']
-        self.assertEqual(set(dbm), {'Default', 'Forever 2'})
-        self.assertEqual(dbm['Default']['label'], 'Forever 1')
+        self.assertEqual(set(dbm), {'Default', 'Forever 2.2'})
+        self.assertEqual(dbm['Default']['label'], 'Forever 2')
         details = self.decoded(built, 'Details')['_detalhes_global']
         self.assertEqual(set(details['__profiles']), {'Forever 3'})
+
+    def test_profile_names_stable_across_exports(self):
+        enc = Encoder()
+        for filler in ('ACC1', 'f2', 'f3', 'f4', 'P5', 'f6', 'f7', 'f8', 'P9'):
+            enc.text(filler)
+        self.enc = enc
+        self.write('DBM-Core', {'DBM_AllSavedOptions': {'Default': {'a': True}, 'P5': {'a': True}, 'P9': {'a': True}}})
+        first = self.decoded(self.build(), 'DBM-Core')['DBM_AllSavedOptions']
+        self.assertEqual(set(first), {'Default', 'Forever 5', 'Forever 9'})
+        self.write('DBM-Core', {'DBM_AllSavedOptions': {'Default': {'a': True}, 'P9': {'a': True}}})
+        second = self.decoded(self.build(), 'DBM-Core')['DBM_AllSavedOptions']
+        self.assertEqual(set(second), {'Default', 'Forever 9'})
 
     def test_profile_container_names(self):
         for name in ('profiles', '__profiles', 'DBM_AllSavedOptions', 'DBMPartyVanilla_AllSavedVars'):

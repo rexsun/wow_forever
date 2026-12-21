@@ -154,14 +154,16 @@ def build_public_map(data, bundle_dir, names):
     originals = {alias: reverse_strings[alias] for alias in used_text}
     taken = set(originals.values())
     renamed = {}
-    counter = 0
     for alias in sorted(profiles - components, key=_alias_number):
         if originals[alias] == 'Default':
             continue
-        counter += 1
-        while f'Forever {counter}' in taken:
-            counter += 1
-        renamed[alias] = f'Forever {counter}'
+        name = f'Forever {_alias_number(alias)}'
+        suffix = 1
+        while name in taken:
+            suffix += 1
+            name = f'Forever {_alias_number(alias)}.{suffix}'
+        taken.add(name)
+        renamed[alias] = name
     strings = {**originals, **renamed}
     refusals = _refusals(bundle_dir, strings, reverse_numbers, names)
     if refusals:

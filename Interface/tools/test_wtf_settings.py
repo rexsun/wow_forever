@@ -761,7 +761,7 @@ class SettingsTests(unittest.TestCase):
         data = MODULE.load_public_map(self.game)
         reverse = {name: {v: k for k, v in data[name].items()} for name in ('strings', 'numbers')}
         decoded = MODULE.restore_decode(json.loads(next(self.output.rglob('YUI.json')).read_bytes()), reverse)
-        self.assertEqual(decoded['YUIDB']['profiles']['Forever 1']['scale'], 0.8)
+        self.assertEqual(decoded['YUIDB']['profiles'][self.public_profile_name()]['scale'], 0.8)
 
     def test_export_dry_run_writes_no_public_map(self):
         self.use_publishable_source()
@@ -863,6 +863,22 @@ class SettingsTests(unittest.TestCase):
         self.assertIn('contains a private name', output)
         self.assertNotIn('SECRET123', output)
 
+    def add_account_alias_value(self):
+        account = MODULE.load_aliases(self.game)['strings']['SECRET123']
+        target = self.game / 'Interface/Settings/WTF/global/Extra.json'
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps({'$text': account}), encoding='utf-8')
+        return account
+
+    def test_check_public_refuses_component_alias_used_as_value(self):
+        self.use_publishable_source()
+        self.export()
+        account = self.add_account_alias_value()
+        code, output = self.check_public_output()
+        self.assertEqual(code, 1)
+        self.assertIn(f'Public map is missing {account}.', output)
+        self.assertNotIn('SECRET123', output)
+
     def hook_repo(self):
         self.use_publishable_source()
         tools = self.game / 'Interface/tools'
@@ -927,6 +943,15 @@ class SettingsTests(unittest.TestCase):
         self.assertIn('private name', blocked.stderr + blocked.stdout)
         self.assertNotIn('SECRET123', blocked.stderr + blocked.stdout)
 
+    def test_pre_commit_blocks_component_alias_used_as_value(self):
+        git = self.hook_repo()
+        self.add_account_alias_value()
+        git('add', 'Interface/Settings')
+        blocked = git('commit', '-q', '-m', 'x')
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn('is missing', blocked.stderr + blocked.stdout)
+        self.assertNotIn('SECRET123', blocked.stderr + blocked.stdout)
+
     def test_pre_commit_allows_removing_a_bundle_file(self):
         git = self.hook_repo()
         git('add', 'Interface/Settings')
@@ -964,6 +989,10 @@ class SettingsTests(unittest.TestCase):
         (other / 'WTF/Account' / account / 'SavedVariables').mkdir(parents=True)
         return other, self.root / 'private2'
 
+    def public_profile_name(self):
+        alias = MODULE.load_aliases(self.game)['strings']['HiddenCharacter - HiddenRealm']
+        return 'Forever ' + str(int(alias.split('-')[1]))
+
     def files_under(self, root):
         return {p: p.read_bytes() for p in root.rglob('*') if p.is_file()}
 
@@ -972,7 +1001,7 @@ class SettingsTests(unittest.TestCase):
         count, backup = MODULE.restore_settings(other, state, public_account='OTHER')
         self.assertEqual(count, 1)
         restored = MODULE.parse_lua((other / 'WTF/Account/OTHER/SavedVariables/YUI.lua').read_text())
-        self.assertEqual(restored['YUIDB']['profiles']['Forever 1']['scale'], 0.8)
+        self.assertEqual(restored['YUIDB']['profiles'][self.public_profile_name()]['scale'], 0.8)
         self.assertFalse((other / 'WTF/Account/SECRET123').exists())
         self.assertFalse((other / 'Interface/.env').exists())
 
@@ -981,7 +1010,7 @@ class SettingsTests(unittest.TestCase):
         (other / 'Interface/.env').write_text('WTF_MAP_VERSION=1\nWTF_TEXT_0000001="zzz"\n')
         MODULE.restore_settings(other, state, public_account='OTHER')
         restored = MODULE.parse_lua((other / 'WTF/Account/OTHER/SavedVariables/YUI.lua').read_text())
-        self.assertEqual(restored['YUIDB']['profiles']['Forever 1']['scale'], 0.8)
+        self.assertEqual(restored['YUIDB']['profiles'][self.public_profile_name()]['scale'], 0.8)
 
     def test_public_restore_refuses_unsafe_account(self):
         other, state = self.public_player_game()
