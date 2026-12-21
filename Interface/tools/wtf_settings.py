@@ -357,19 +357,19 @@ def load_public_map(game):
     path = Path(game) / PUBLIC_MAP
     reject_links(path)
     if not path.is_file():
-        raise SettingsError("The public settings map is missing.")
+        raise SettingsError("The public settings map is not published yet.")
     values = read_env(path)
     if values.get('WTF_MAP_VERSION') != '1' or values.get('WTF_PUBLIC_MAP') != '1':
         raise SettingsError("The public settings map is not valid.")
     return alias_data(values)
 
 
-def check_public(game, names):
-    """List why the committed public map cannot serve the committed bundle."""
-    game = Path(game)
-    data = load_public_map(game)
+def check_public(game, names, source=None):
+    """List why the public map cannot serve the bundle; both are read from source (default game)."""
+    source = Path(source or game)
+    data = load_public_map(source)
     published = {alias for field in ('strings', 'numbers') for alias in data[field].values()}
-    bundle = game / 'Interface/Settings/WTF'
+    bundle = source / 'Interface/Settings/WTF'
     accounts, components = public_map.path_aliases(bundle)
     text, numbers, _ = public_map.scan_bundle(bundle)
     problems = [f"Public map is missing {alias}." for alias in sorted((text | numbers) - components - published)]
@@ -377,9 +377,6 @@ def check_public(game, names):
         problems.append(public_map.ONE_ACCOUNT + '.')
     for value, alias in data['strings'].items():
         if public_map.contains_private(value, names):
-            problems.append(f"Public map {alias} contains a private name.")
-    for value, alias in data['numbers'].items():
-        if public_map.contains_private(str(json.loads(value)), names):
             problems.append(f"Public map {alias} contains a private name.")
     return problems
 
@@ -726,7 +723,11 @@ def export_settings(game, state, dry_run=False, before_publish=None):
             if published and backup.exists():
                 shutil.rmtree(backup)
         record_export(state, wtf, observed, skipped)
-        return ExportSummary(len(snapshots), tuple(skipped), publish_public_map(game, data, output))
+        try:
+            public = publish_public_map(game, data, output)
+        except (SettingsError, OSError, ValueError) as error:
+            public = (safe_reason(error),)
+        return ExportSummary(len(snapshots), tuple(skipped), public)
 
 
 def decode(value, reverse):
@@ -911,7 +912,7 @@ def restore_settings(game, state, dry_run=False, before_publish=None, public_acc
         map_path = game / (PUBLIC_MAP if account is not None else 'Interface/.env')
         reject_links(map_path)
         if not map_path.is_file():
-            raise SettingsError("Restore requires the public settings map." if account is not None else "Restore requires the original private alias map.")
+            raise SettingsError("The public settings map is not published yet." if account is not None else "Restore requires the original private alias map.")
         map_bytes = map_path.read_bytes()
         data = load_public_map(game) if account is not None else load_aliases(game)
         if data.get('version') != 1:
@@ -1083,6 +1084,7 @@ def main(argv=None):
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--public", action="store_true", help="restore with the public map into --account")
     parser.add_argument("--account", help="account folder that receives the public settings")
+    parser.add_argument("--public-root", type=Path, help="check-public: read the bundle and public map from this tree instead of the game root")
     args = parser.parse_args(argv)
     if args.public != (args.account is not None) or (args.public and args.mode != "restore"):
         parser.error("--public and --account go together and apply to restore only")
@@ -1100,7 +1102,7 @@ def main(argv=None):
             for item in skipped:
                 print(f"Warning: the last export skipped {item}; that snapshot is older than the saved game settings.")
         elif args.mode == "check-public":
-            problems = check_public(game, public_map.private_names(game, env_values))
+            problems = check_public(game, public_map.private_names(game, env_values), args.public_root)
             for problem in problems:
                 print(problem)
             if problems:

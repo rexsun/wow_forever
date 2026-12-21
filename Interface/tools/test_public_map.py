@@ -170,12 +170,23 @@ class BuildTests(unittest.TestCase):
         self.assertTrue(built.refusals)
         self.assertNotIn('Guildy', ' '.join(built.refusals))
 
-    def test_gate_checks_numbers(self):
-        self.write_defaults({'accountID': 1234567})
-        built = self.build(self.NAMES | {'1234567'})
+    def test_numeric_name_ignores_number_values(self):
+        self.write_defaults({'threshold': 70})
+        names = self.NAMES | {'70'}
+        built = self.build(names)
+        self.assertEqual(built.refusals, ())
+        self.assertIsNotNone(built.text)
+
+    def test_numeric_name_ignores_number_keys(self):
+        self.write_defaults({'coords': {70: 5}})
+        built = self.build(self.NAMES | {'70'})
+        self.assertEqual(built.refusals, ())
+
+    def test_numeric_name_refuses_a_string_value(self):
+        self.write_defaults({'threshold': '70'})
+        built = self.build(self.NAMES | {'70'})
         self.assertIsNone(built.text)
         self.assertEqual(len(built.refusals), 1)
-        self.assertNotIn('1234567', built.refusals[0])
 
     def test_two_account_scopes_refused(self):
         self.write_defaults()

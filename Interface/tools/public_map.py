@@ -111,18 +111,21 @@ def _refusals(bundle_dir, strings, numbers, names):
     def component(node):
         if isinstance(node, dict) and '$text' in node:
             return strings[node['$text']]
+        return None
+
+    def label(node):
         if isinstance(node, dict) and '$number' in node:
             return str(json.loads(numbers[node['$number']]))
-        return None
+        return component(node)
 
     def visit(node, path, stem):
         if not isinstance(node, dict) or '$table' not in node:
             return
         for entry in node['$table']:
             name = component(entry['key'])
-            shown = '<private>' if name is not None and contains_private(name, names) else str(name)
-            here = path + (shown,)
-            if name is not None and contains_private(name, names):
+            private_key = name is not None and contains_private(name, names)
+            here = path + ('<private>' if private_key else str(label(entry['key'])),)
+            if private_key:
                 found.append(f"{stem} {'.'.join(here)} contains a private name")
             value = component(entry['value'])
             if value is not None and contains_private(value, names):

@@ -24,7 +24,12 @@ if ! git diff --cached --quiet -- "$settings"; then
     fi
 fi
 
-if ! "$python" Interface/tools/wtf_settings.py check-public >&2; then
+staged=$(mktemp -d) || exit 1
+trap 'rm -rf "$staged"' EXIT
+git ls-files -z --cached -- "$settings" "$public" | git checkout-index -z --stdin --prefix="$staged/"
+staged_path=$(cygpath -m "$staged" 2>/dev/null || echo "$staged")
+
+if ! "$python" Interface/tools/wtf_settings.py check-public --public-root "$staged_path" >&2; then
     echo "pre-commit: public settings map is missing aliases or contains a private name; commit blocked." >&2
     exit 1
 fi

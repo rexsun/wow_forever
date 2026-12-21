@@ -781,6 +781,54 @@ class SettingsTests(unittest.TestCase):
         self.assertTrue(summary.public[0].startswith('Auctionator '))
         self.assertNotIn('Herbs', summary.public[0])
 
+    def test_export_map_write_error_is_a_refusal_not_a_failure(self):
+        self.use_publishable_source()
+        real = MODULE.atomic_text
+
+        def locked(path, text):
+            if Path(path).name == 'public-map.env':
+                raise OSError(13, 'locked by SECRET123 editor')
+            return real(path, text)
+
+        with patch.object(MODULE, 'atomic_text', locked):
+            summary = self.export()
+        self.assertEqual(len(summary.public), 1)
+        self.assertIn('Settings operation failed', summary.public[0])
+        self.assertNotIn('SECRET123', summary.public[0])
+        self.assertTrue(any(self.output.rglob('YUI.json')))
+        self.assertFalse(self.public_map_path().exists())
+
+    def test_export_map_value_error_is_a_refusal_not_a_failure(self):
+        self.use_publishable_source()
+        with patch.object(MODULE.public_map, 'build_public_map', side_effect=ValueError('Snapshot alias is missing or invalid in the private map.')):
+            summary = self.export()
+        self.assertEqual(len(summary.public), 1)
+        self.assertTrue(any(self.output.rglob('YUI.json')))
+
+    def export_with_note(self, note):
+        self.source.write_text('YUIDB = { ["profiles"] = { ["Default"] = { ["scale"] = 0.8, ["note"] = "' + note + '", }, }, }')
+        return self.export()
+
+    def test_export_gate_refuses_own_character_folder_in_a_value(self):
+        (self.game / 'WTF/Account/SECRET123/Realmia/Ownchar').mkdir(parents=True)
+        summary = self.export_with_note('Ownchar bank')
+        self.assertEqual(len(summary.public), 1)
+        self.assertNotIn('Ownchar', summary.public[0])
+        self.assertFalse(self.public_map_path().exists())
+
+    def test_export_gate_refuses_sibling_character_in_a_value(self):
+        (self.root / '_classic_beta_/WTF/Account/OTHERACC/Realmia/Siblingchar').mkdir(parents=True)
+        summary = self.export_with_note('Siblingchar bank')
+        self.assertEqual(len(summary.public), 1)
+        self.assertNotIn('Siblingchar', summary.public[0])
+        self.assertFalse(self.public_map_path().exists())
+
+    def test_export_gate_publishes_when_no_folder_name_matches(self):
+        (self.game / 'WTF/Account/SECRET123/Realmia/Ownchar').mkdir(parents=True)
+        summary = self.export_with_note('Neutral bank')
+        self.assertEqual(summary.public, ())
+        self.assertTrue(self.public_map_path().is_file())
+
     def check_public_output(self):
         argv = ['check-public', '--game-root', str(self.game), '--state', str(self.state)]
         with redirect_stdout(io.StringIO()) as out:
@@ -815,7 +863,7 @@ class SettingsTests(unittest.TestCase):
         self.assertIn('contains a private name', output)
         self.assertNotIn('SECRET123', output)
 
-    def test_pre_commit_blocks_bundle_without_public_map(self):
+    def hook_repo(self):
         self.use_publishable_source()
         tools = self.game / 'Interface/tools'
         (tools / 'git-hooks').mkdir(parents=True)
@@ -823,15 +871,45 @@ class SettingsTests(unittest.TestCase):
             shutil.copy2(Path(__file__).parent / name, tools / name)
         (self.game / 'Interface/.env').write_text(f"WTF_MAP_VERSION=1\nWTF_SETTINGS_STATE_DIR='{self.state}'\n")
         self.export()
+        git = ['git', '-C', str(self.game), '-c', 'core.hooksPath=Interface/tools/git-hooks', '-c', 'user.name=t', '-c', 'user.email=t@example.com']
+        return lambda *args: subprocess.run([*git, *args], capture_output=True, text=True)
+
+    def test_pre_commit_blocks_bundle_without_public_map(self):
+        git = self.hook_repo()
         saved_map = self.public_map_path().read_bytes()
         self.public_map_path().unlink()
-        git = ['git', '-C', str(self.game), '-c', 'core.hooksPath=Interface/tools/git-hooks', '-c', 'user.name=t', '-c', 'user.email=t@example.com']
-        subprocess.run([*git, 'add', 'Interface/Settings'], check=True)
-        blocked = subprocess.run([*git, 'commit', '-q', '-m', 'x'], capture_output=True, text=True)
+        git('add', 'Interface/Settings')
+        blocked = git('commit', '-q', '-m', 'x')
         self.assertNotEqual(blocked.returncode, 0)
         self.assertIn('public settings map', blocked.stderr)
         self.public_map_path().write_bytes(saved_map)
-        allowed = subprocess.run([*git, 'commit', '-q', '-m', 'x'], capture_output=True, text=True)
+        git('add', 'Interface/Settings')
+        allowed = git('commit', '-q', '-m', 'x')
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
+
+    def test_pre_commit_blocks_bundle_staged_without_public_map(self):
+        git = self.hook_repo()
+        self.assertTrue(self.public_map_path().is_file())
+        git('add', '--', 'Interface/Settings/WTF')
+        blocked = git('commit', '-q', '-m', 'x')
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn('public settings map', blocked.stderr)
+        self.assertEqual(git('rev-parse', '--verify', '-q', 'HEAD').returncode, 1)
+
+    def test_pre_commit_checks_the_staged_map_not_the_worktree(self):
+        git = self.hook_repo()
+        clean = self.public_map_path().read_text(encoding='utf-8')
+        edited = re.sub(r'(WTF_TEXT_\d{7})="scale"', r'\1="SECRET123"', clean)
+        self.assertNotEqual(clean, edited)
+        self.public_map_path().write_text(edited, encoding='utf-8')
+        git('add', 'Interface/Settings')
+        self.public_map_path().write_text(clean, encoding='utf-8')
+        blocked = git('commit', '-q', '-m', 'x')
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn('private name', blocked.stderr + blocked.stdout)
+        self.assertNotIn('SECRET123', blocked.stderr + blocked.stdout)
+        git('add', 'Interface/Settings')
+        allowed = git('commit', '-q', '-m', 'x')
         self.assertEqual(allowed.returncode, 0, allowed.stderr)
 
     def public_player_game(self, account='OTHER'):
@@ -888,6 +966,25 @@ class SettingsTests(unittest.TestCase):
             MODULE.restore_settings(other, state, public_account='OTHER')
         self.assertEqual({p: b for p, b in before.items() if p != public}, self.files_under(other))
         self.assertEqual(kept, before[public])
+
+    def test_public_restore_says_when_the_map_is_not_published(self):
+        other, state = self.public_player_game()
+        (other / 'Interface/Settings/public-map.env').unlink()
+        with self.assertRaises(MODULE.SettingsError) as raised:
+            MODULE.restore_settings(other, state, public_account='OTHER')
+        self.assertEqual(str(raised.exception), 'The public settings map is not published yet.')
+
+    def test_public_restore_refuses_a_map_without_the_public_flag(self):
+        other, state = self.public_player_game()
+        public = other / 'Interface/Settings/public-map.env'
+        text = public.read_text(encoding='utf-8')
+        self.assertIn('WTF_PUBLIC_MAP=1', text)
+        public.write_text(text.replace('WTF_PUBLIC_MAP=1\n', ''), encoding='utf-8')
+        before = self.files_under(other)
+        with self.assertRaises(MODULE.SettingsError) as raised:
+            MODULE.restore_settings(other, state, public_account='OTHER')
+        self.assertEqual(str(raised.exception), 'The public settings map is not valid.')
+        self.assertEqual(before, self.files_under(other))
 
     def test_public_restore_refuses_missing_alias(self):
         other, state = self.public_player_game()
