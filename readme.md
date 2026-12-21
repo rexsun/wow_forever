@@ -33,22 +33,25 @@ Close WoW, then run this in Windows PowerShell 5.1:
 powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/rexsun/wow_forever/main/Interface/install_wizard.ps1 | iex"
 ```
 
-The wizard finds the `_forever_` folder (Battle.net's install record, the script's own folder, Blizzard's default path, then a scan of your fixed disks) and asks you to confirm it. It offers to install Git and uv with `winget` when they are missing, then asks four questions. Pressing Enter takes the default shown in brackets:
+The wizard finds the `_forever_` folder (Battle.net's install record, the script's own folder, Blizzard's default path, then a scan of your fixed disks) and asks you to confirm it. It offers to install Git and uv with `winget` when they are missing, then asks up to six questions. Pressing Enter takes the default shown in brackets:
 
 | Question | Default | Choices |
 | --- | --- | --- |
 | Game folder | the first folder found | any listed folder, another folder you type, or quit |
 | 1. Delete already installed add-ons? | **Yes** | Yes / No |
 | 2. Adopt the default settings from GitHub? | **No** | Yes / No |
+| 2a. Which account receives the settings? (only with settings *Yes* and several account folders) | **the first folder** | one of your `WTF\Account` folders |
 | 3. Screen resolution (only with settings *Yes*) | **the detected size**, or *Other* when it is not one of the three | 1920x1080 / 2560x1440 / 3840x2160 / Other |
 | 4. Auto-update from GitHub? | **On** | On / Off |
+| 4a. Keep your settings in sync with GitHub? (only with settings *Yes* and auto-update *On*) | **self-hosted** (**in-sync** on the owner's machines) | in-sync / self-hosted |
 
 The prompts to grant folder access, to install Git or uv, and the final *Proceed?* default to Yes.
 
 1. **Delete already installed add-ons?** *Yes* moves them to a backup so only this repository's add-ons remain. *No* keeps add-ons the repository does not ship; if one has the same name as a repository add-on, the repository's wins and yours goes to the backup. Kept add-ons are not supported and can clash with the pack.
-2. **Adopt the default settings from GitHub?** *No* leaves `WTF` untouched, now and at every later update. *Yes* restores the settings bundle into your `WTF`. For now this needs a copy of the owner's private `Interface\.env`, the map that decodes the bundle; it cannot be created from your own `WTF`. Without it the wizard installs as *No* and says so. Log in once before running the wizard so your account folder exists. New characters share the *Default* EllesmereUI and YUI profiles; guide progress, keybindings and character-only layouts stay per character.
+2. **Adopt the default settings from GitHub?** *No* leaves `WTF` untouched, now and at every later update. *Yes* applies the owner's default settings (EllesmereUI, YUI, GatherLite, DBM-Core, Details and the other add-ons the bundle covers) to your own Battle.net account. It needs no private file: the wizard decodes the bundle with the public map [`Interface/Settings/public-map.env`](Interface/Settings/readme.md#public-default-settings), and the settings replace the files they cover in your account folder, with a private backup first. The owner's exported settings are public on GitHub, and every profile name in them is replaced by a neutral `Forever <n>`. Log in once before running the wizard so your account folder exists; with none, the wizard installs as *No* and says so. With one account folder the wizard uses it, with several it asks (2a). New characters share the *Default* EllesmereUI and YUI profiles; guide progress, keybindings and character-only layouts stay per character, and DBM keeps its boss-mod options per character, so those do not transfer.
 3. **Screen resolution:** the chosen size is applied at every sign-in. *Other* prints `your screen resolution is not yet supported, may have issues` and uses the largest supported size that fits.
 4. **Auto-update from GitHub:** *On* registers the hidden sign-in task `WoWSync-<installation-hash>`; *Off* installs once.
+   - **4a. Keep your settings in sync?** *in-sync* applies the defaults again whenever GitHub changes them and fits the resolution at every sign-in, so your own tweaks are replaced each time. *self-hosted* applies them and fits the resolution once, then never writes `WTF` again; run the wizard again to apply them once more. With auto-update *Off* the choice is self-hosted without asking.
 
 If your account cannot write to the game folder (as under `C:\Program Files (x86)`), the wizard offers a one-time elevated `icacls` grant of Modify on that folder; Git's installer may also ask for administrator approval. Backups go to `WoW Addon Backups\_forever_` beside the install, or `_forever_\addon-backups` when that is not writable; the wizard prints the path.
 
@@ -66,7 +69,7 @@ Install turns the game root into a checkout if it isn't one yet, with its Git da
 
 1. fetches `main` and waits for that installation's WoW to close;
 2. force-resets the checkout to `origin/main`, saving tracked edits as a patch and local commits on a `sync-backup-<timestamp>` branch;
-3. restores the `Interface/Settings/WTF` bundle when it changed (this needs `Interface\.env` from the main machine, copied by hand, or fetched over SSH with `-EnvSource` from an always-on host that the main machine's settings watcher publishes it to);
+3. restores the `Interface/Settings/WTF` bundle when it changed and the settings choice is in-sync, or once when it is self-hosted. A player's restore uses the public map and the account folder chosen at install. On the owner's machines it needs the private `Interface\.env` from the main machine, copied by hand, or fetched over SSH with `-EnvSource` from an always-on host that the main machine's settings watcher publishes it to;
 4. fits the windowed resolution and EllesmereUI options scale to the display.
 
 Use it only on machines that consume the repository: Install refuses a checkout with uncommitted or unpushed work, or one running the settings export watcher. `-Mode Status`, `-Mode Sync` and `-Mode Uninstall` show the state and log, run a sync now, and remove the task. The private state and log are in `%LOCALAPPDATA%\WowSettings\<installation-hash>\`.

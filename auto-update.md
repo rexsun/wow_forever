@@ -1,6 +1,17 @@
 # Auto-update another machine from GitHub
 
-Players who just want the add-ons should use the install wizard instead (see [Install with the wizard](readme.md#install-with-the-wizard)): `Interface/install_wizard.ps1` asks four questions and drives the script below with `-AddOns`, `-Settings` and `-AutoUpdate`. This page is the manual setup for the owner's own machines.
+Players who just want the add-ons should use the install wizard instead (see [Install with the wizard](readme.md#install-with-the-wizard)): `Interface/install_wizard.ps1` asks up to six questions and drives the script below with `-AddOns`, `-AutoUpdate`, `-Settings` and `-SettingsAccount`. This page is the manual setup for the owner's own machines.
+
+## Owner machines and players
+
+Which settings map the sync uses depends on the private file `Interface\.env` on that machine:
+
+- **Owner machine:** `.env` holds `WTF_IS_GITHUB_OWNER=True`, or holds private alias lines (`WTF_TEXT_0000001=...`) and no flag at all, which is how the owner's machines worked before the flag existed. It decodes the bundle with that private map. The SSH alias-map fetch and the price feed below are for these machines only.
+- **Player:** no `.env`, the flag set to anything but `True`, or no flag and no alias lines. The sync decodes the bundle with the public map `Interface/Settings/public-map.env` and writes it into the account folder given by `-SettingsAccount`. It never fetches the private map or the price feed; Install prints `-EnvSource is for the owner's machines; ignored.` when a player passes `-EnvSource`.
+
+Add `WTF_IS_GITHUB_OWNER=True` to `Interface\.env` on every owner machine, including a new one: copy `.env` first, because a machine without it counts as a player.
+
+`-Settings` takes `Off` (leave `WTF` untouched), `InSync` (apply the bundle whenever it changes and fit the resolution at every sign-in) or `SelfHosted` (apply it and fit the resolution once, then leave `WTF` alone; Install with `-Settings SelfHosted` applies it once more). `On`, from earlier installs, is read as `InSync`.
 
 [`Interface/sync_from_github.ps1`](Interface/sync_from_github.ps1) keeps a second installation on the repository's `main` branch. It runs hidden at every Windows sign-in.
 
@@ -12,7 +23,7 @@ Do this once, with WoW closed:
 
 1. Install Git and uv: `winget install --id Git.Git -e` and `winget install --id astral-sh.uv -e`. Restore needs Python 3.13 or newer under uv. If uv has none, Install and each sync install one with `uv python install 3.13`.
 2. Start the game once and log in with the same account, so `WTF\Account\<account>` exists.
-3. Copy `Interface\.env` privately from the main machine. Copying it by hand is fine. Exports on the main machine add aliases that an older copy cannot decode, so either copy it again whenever a sync logs "Copy Interface\.env from the main machine again", or let each sync fetch it over SSH (see [Fetch the alias map over SSH](#fetch-the-alias-map-over-ssh)).
+3. Owner machines only: copy `Interface\.env` privately from the main machine, with `WTF_IS_GITHUB_OWNER=True` in it. Copying it by hand is fine. Exports on the main machine add aliases that an older copy cannot decode, so either copy it again whenever a sync logs "Copy Interface\.env from the main machine again", or let each sync fetch it over SSH (see [Fetch the alias map over SSH](#fetch-the-alias-map-over-ssh)).
 4. Download the script and run it with Windows PowerShell 5.1:
 
 ```powershell
@@ -43,8 +54,8 @@ If the game lives under `C:\Program Files`, grant your account Modify permission
    - Edits to tracked files are first saved as `local-changes-<timestamp>.patch` in the private state directory.
    - Local commits are kept on a `sync-backup-<timestamp>` branch.
    - Addons removed upstream disappear along with their tracked files. Untracked and ignored files stay.
-4. With `-EnvSource` set, installs the newest auction price feed from the always-on host (see [the AuctionPriceFeed readme](Interface/AddOns/AuctionPriceFeed/readme.md)) as the Git-ignored addon `AuctionPriceFeed_Data`, when its snapshot is newer than the installed one. A missing or malformed feed is logged as `Price feed not refreshed` and never stops the sync. `-Mode FeedOnly` runs only this step, without waiting for WoW to close.
-5. Restores `Interface/Settings/WTF` through `watch_wtf_settings.ps1 -Mode Restore`, but only when that folder changed since its last successful restore. The bundle holds the account-wide settings of every installed addon (see [what is covered](Interface/Settings/readme.md#privacy-and-coverage)). Settings you change in game therefore survive until the bundle changes again. With `-EnvSource` set, the restore first fetches `Interface\.env` from the main machine. If `.env`, uv or the account folder is missing, the restore is skipped or fails with a hint, and the next sign-in retries it. If WoW is started while the restore runs, the restore rolls back, waits for the game to close and then runs once more.
+4. On an owner machine with `-EnvSource` set, installs the newest auction price feed from the always-on host (see [the AuctionPriceFeed readme](Interface/AddOns/AuctionPriceFeed/readme.md)) as the Git-ignored addon `AuctionPriceFeed_Data`, when its snapshot is newer than the installed one. A missing or malformed feed is logged as `Price feed not refreshed` and never stops the sync. `-Mode FeedOnly` runs only this step, without waiting for WoW to close.
+5. Restores `Interface/Settings/WTF` through `watch_wtf_settings.ps1 -Mode Restore` (with `-PublicAccount <account>` for a player), but only when that folder changed since its last successful restore, or once for `-Settings SelfHosted`. The bundle holds the account-wide settings of every installed addon (see [what is covered](Interface/Settings/readme.md#privacy-and-coverage)). Settings you change in game therefore survive until the bundle changes again. On an owner machine with `-EnvSource` set, the restore first fetches `Interface\.env` from the main machine. If `.env`, uv or the account folder is missing, the restore is skipped or fails with a hint, and the next sign-in retries it. If WoW is started while the restore runs, the restore rolls back, waits for the game to close and then runs once more.
 6. Fits the window to this machine. Like `adopt_addons.ps1 -Resolution`, it sets `gxWindowedResolution` and the EllesmereUI options-panel scale, and keeps the restored gameplay UI scale. The resolution comes from the first of these that applies:
    1. a fixed `-Resolution` given to Install (`Auto` clears it);
    2. the game's own setting, whenever it differs from what the script last wrote. This covers the first run and later in-game changes;
@@ -55,7 +66,7 @@ If the game lives under `C:\Program Files`, grant your account Modify permission
 
 ## Fetch the alias map over SSH
 
-The synced machine pulls the map itself when a restore is pending. It pulls from an always-on host, such as a home server, and not from the main machine. The main machine may be switched off or asleep when a synced machine signs in, and a restore that needs new aliases cannot run without them. The main machine's settings watcher publishes the map to that host after every export, so the host has every alias before the bundle that uses them is committed.
+Owner machines only. The synced machine pulls the map itself when a restore is pending. It pulls from an always-on host, such as a home server, and not from the main machine. The main machine may be switched off or asleep when a synced machine signs in, and a restore that needs new aliases cannot run without them. The main machine's settings watcher publishes the map to that host after every export, so the host has every alias before the bundle that uses them is committed.
 
 The always-on host needs an OpenSSH server and `sh`, `base64`, `grep` and `sed`; macOS and Linux have them. Run [`Interface/tools/env-map-store-tests.sh`](Interface/tools/env-map-store-tests.sh) there once to check them.
 
@@ -131,7 +142,7 @@ Every backup kind keeps only its two newest copies, and older ones are deleted:
 - After each settings restore: `restore-*` folders in the state directory's `backups`.
 - After each run of `adopt_addons.ps1` and `tools/character_ui_baseline.py refresh`: their own backup folders.
 
-Folders with other names in the backup folder are never touched. `sync.json` records the tool paths, the fixed resolution, the applied resolution, the alias-map source and the last restored bundle.
+Folders with other names in the backup folder are never touched. `sync.json` records the tool paths, the fixed resolution, the applied resolution, the alias-map source, the settings mode (`settings`), the player's account folder (`settingsAccount`) and the last restored bundle (`restoredTree` for in-sync, `selfHostedTree` for self-hosted).
 
 ```powershell
 .\Interface\sync_from_github.ps1 -Mode Status

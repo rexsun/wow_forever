@@ -77,6 +77,24 @@ The command pauses a running scheduled watcher, holds its installation mutex, ch
 
 Before replacement, changed files and prepared replacements are backed up privately in `<state-directory>\backups\restore-<timestamp>-<id>`. A private manifest records which files existed. Failed writes trigger rollback, including removal of newly created files; incomplete rollback retains the backup and reports its identifier. Neither the selected snapshots nor Git are changed. DryRun validates destinations and data without modifying live files or creating restore backups.
 
+## Public default settings
+
+Other players can adopt these settings on their own Battle.net account without any private file. Every export also writes `Interface/Settings/public-map.env`, a tracked, public decoding map for the committed bundle. Exporting settings therefore makes them publicly readable on GitHub, where the bundle alone is only obfuscated.
+
+The map holds every alias the bundle uses except the account-folder alias, so it carries no account, realm or character name. Every profile name other than `Default` becomes a neutral `Forever <n>` (numbered by ascending alias), in the map and wherever a value refers to it. Profile names are the keys of the `profiles` and `__profiles` tables (EllesmereUI, YUI, GatherLite, Details) and the profile keys in the `*_AllSavedOptions` and `*_AllSavedVars` tables (DBM).
+
+A name gate runs at every export and again at every commit, and refuses to publish while a published string or number matches a private name:
+
+- **Names:** the `Account\<account>` and `Account\<account>\<realm>\<character>` folders of this installation and every sibling `_*_` installation, plus the comma-separated `WTF_PUBLIC_DENY="name1,name2"` list in the private `Interface/.env` (Battle.net name, guild, realm display names, old characters). Names shorter than 2 characters are ignored.
+- **Matching:** case-insensitive whole words (no letter or digit right before or after); an all-digit name matches only the whole string; any string shaped like a BattleTag (`Name#1234`) is always refused.
+- **Refusal:** export keeps the previous `public-map.env`, prints `Public map not published: <file> <path> contains a private name` (never the name) and still publishes the bundle. Two account scopes in the bundle are refused too.
+
+The commit check (`tools/git-hooks/pre-commit`) runs `wtf_settings.py check-public` whenever `Settings/WTF` or `public-map.env` is staged. It blocks a bundle whose aliases the map lacks, and a map that contains a private name, so players never pull a bundle they cannot decode. Run it by hand with `uv run --no-project python tools/wtf_settings.py check-public`.
+
+Owner machines say so with `WTF_IS_GITHUB_OWNER=True` in `Interface/.env`; a machine whose `.env` holds alias lines and no flag counts as an owner too. They keep decoding with the private map, the SSH alias-map fetch and the price feed. Everyone else is a player. Set the flag before the first export with this feature, then review `public-map.env` before committing it.
+
+A player's restore is `wtf_settings.py restore --public --account <folder>`, or `watch_wtf_settings.ps1 -Mode Restore -PublicAccount <folder>`. It decodes with the game root's `Interface/Settings/public-map.env` only (never `.env`, never a link) and writes into `WTF\Account\<folder>`, which must already exist. Everything else is unchanged: included settings are replaced, excluded ones are kept, the changed files are backed up first and a failed restore rolls back. The integrity anchor is the trusted checkout of the repository.
+
 ## Sync another machine from GitHub
 
 To keep another installation updated from GitHub at every sign-in, see [auto-update.md](../../auto-update.md).
@@ -89,6 +107,9 @@ To keep another installation updated from GitHub at every sign-in, see [auto-upd
 WTF_MAP_VERSION=1
 # Optional; otherwise locks/logs/backups stay under LocalAppData.
 # WTF_SETTINGS_STATE_DIR='D:\Private\WowSettings'
+# Owner machines only; see "Public default settings".
+# WTF_IS_GITHUB_OWNER=True
+# WTF_PUBLIC_DENY="Guild Name,Old Realm"
 # Illustrative aliases, not real mappings:
 # WTF_TEXT_0000001="settingName"
 # WTF_NUMBER_0000001="0.85"
@@ -133,6 +154,7 @@ Windows PowerShell 5.1, `uv`, a uv-managed Python 3.13+ and Git are required. Th
 
 ```powershell
 uv run --no-project python tools/test_wtf_settings.py
+uv run --no-project python tools/test_public_map.py
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/wtf-watcher-tests.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/wtf-helper-process-tests.ps1
 ```
