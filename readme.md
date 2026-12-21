@@ -33,11 +33,21 @@ Close WoW, then run this in Windows PowerShell 5.1:
 powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/rexsun/wow_forever/main/Interface/install_wizard.ps1 | iex"
 ```
 
-The wizard finds the `_forever_` folder (Battle.net's install record, the script's own folder, Blizzard's default path, then a scan of your fixed disks) and asks you to confirm it. It offers to install Git and uv with `winget` when they are missing, then asks four questions:
+The wizard finds the `_forever_` folder (Battle.net's install record, the script's own folder, Blizzard's default path, then a scan of your fixed disks) and asks you to confirm it. It offers to install Git and uv with `winget` when they are missing, then asks four questions. Pressing Enter takes the default shown in brackets:
+
+| Question | Default | Choices |
+| --- | --- | --- |
+| Game folder | the first folder found | any listed folder, another folder you type, or quit |
+| 1. Delete already installed add-ons? | **Yes** | Yes / No |
+| 2. Adopt the default settings from GitHub? | **No** | Yes / No |
+| 3. Screen resolution (only with settings *Yes*) | **the detected size**, or *Other* when it is not one of the three | 1920x1080 / 2560x1440 / 3840x2160 / Other |
+| 4. Auto-update from GitHub? | **On** | On / Off |
+
+The prompts to grant folder access, to install Git or uv, and the final *Proceed?* default to Yes.
 
 1. **Delete already installed add-ons?** *Yes* moves them to a backup so only this repository's add-ons remain. *No* keeps add-ons the repository does not ship; if one has the same name as a repository add-on, the repository's wins and yours goes to the backup. Kept add-ons are not supported and can clash with the pack.
-2. **Adopt the default settings from GitHub?** *Yes* restores the settings bundle into your `WTF`. For now this needs a copy of the owner's private `Interface\.env`; without one the wizard installs as *No* and says so. *No* leaves `WTF` untouched, now and at every later update. Log in once before running the wizard so your account folder exists. New characters share the *Default* EllesmereUI and YUI profiles; guide progress, keybindings and character-only layouts stay per character.
-3. **Screen resolution** (asked only with *Yes* above): pick 1920x1080, 2560x1440 or 3840x2160; the detected size is preselected and applied at every sign-in. *Other* prints `your screen resolution is not yet supported, may have issues` and uses the largest supported size that fits.
+2. **Adopt the default settings from GitHub?** *No* leaves `WTF` untouched, now and at every later update. *Yes* restores the settings bundle into your `WTF`. For now this needs a copy of the owner's private `Interface\.env`, the map that decodes the bundle; it cannot be created from your own `WTF`. Without it the wizard installs as *No* and says so. Log in once before running the wizard so your account folder exists. New characters share the *Default* EllesmereUI and YUI profiles; guide progress, keybindings and character-only layouts stay per character.
+3. **Screen resolution:** the chosen size is applied at every sign-in. *Other* prints `your screen resolution is not yet supported, may have issues` and uses the largest supported size that fits.
 4. **Auto-update from GitHub:** *On* registers the hidden sign-in task `WoWSync-<installation-hash>`; *Off* installs once.
 
 If your account cannot write to the game folder (as under `C:\Program Files (x86)`), the wizard offers a one-time elevated `icacls` grant of Modify on that folder; Git's installer may also ask for administrator approval. Backups go to `WoW Addon Backups\_forever_` beside the install, or `_forever_\addon-backups` when that is not writable; the wizard prints the path.

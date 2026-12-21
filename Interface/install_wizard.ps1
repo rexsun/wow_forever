@@ -135,7 +135,7 @@ function Get-WizardAnswers([string]$GameRoot, [string]$DetectedResolution) {
     $addOns = if ((Read-Choice 'Delete the add-ons already installed? They are moved to a backup folder.' @('Yes', 'No') 1) -eq 1) { 'Replace' } else { 'Keep' }
     $settings = 'Off'
     $envText = $null
-    if (Read-YesNo 'Adopt the default settings from GitHub? No leaves your WTF settings untouched.' $true) {
+    if (Read-YesNo 'Adopt the default settings from GitHub? No leaves your WTF settings untouched.' $false) {
         $settings = 'On'
         if (-not (Test-Path -LiteralPath (Join-Path $GameRoot 'Interface\.env') -PathType Leaf)) {
             $envText = Read-EnvText

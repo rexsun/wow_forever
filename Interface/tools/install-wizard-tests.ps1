@@ -140,6 +140,9 @@ try {
     $answer = Invoke-Wizard $withEnv '2560x1440' @('1', 'n', '2')
     Assert ($answer.AddOns -eq 'Replace' -and $answer.Settings -eq 'Off' -and $null -eq $answer.Resolution -and $answer.AutoUpdate -eq 'Off' -and $null -eq $answer.EnvText) 'Delete yes, settings no, auto-update off must map to Replace/Off/null/Off'
     Assert ($global:answers.Count -eq 0) 'Settings no must not ask for a resolution'
+    $answer = Invoke-Wizard $withEnv '2560x1440' @('1', '', '1')
+    Assert ($answer.Settings -eq 'Off' -and $null -eq $answer.Resolution -and $global:answers.Count -eq 0) 'A blank settings answer must default to No and skip the resolution question'
+    $checks += 1
     $answer = Invoke-Wizard $withEnv '2560x1440' @('2', 'y', '', '1')
     Assert ($answer.AddOns -eq 'Keep' -and $answer.Settings -eq 'On' -and $answer.Resolution -eq '2560x1440' -and $answer.AutoUpdate -eq 'On') 'A blank resolution answer must take the detected supported size'
     $answer = Invoke-Wizard $withEnv '3440x1440' @('1', 'y', '', '1')
