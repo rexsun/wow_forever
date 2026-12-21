@@ -191,7 +191,9 @@ try {
     $global:restoreCalls = 0
     $global:restoreFails = $null
     $restore = {
+        param([string]$PublicAccount)
         $global:restoreCalls++
+        $global:lastAccount = $PublicAccount
         if ($global:restoreFails) { throw $global:restoreFails }
         Write-File (Join-Path $global:syncGame 'WTF\Config.wtf') "SET gxWindowedResolution `"3840x2160`"`r`nSET uiScale `"0.53`"`r`n"
         'Restored 2 settings targets.'
@@ -202,6 +204,7 @@ try {
         $arguments = @{
             Root = $syncGame; StateDirectory = $state; Git = $git; Uv = 'uv.exe'
             ProcessProbe = { $false }; SleepAction = $sleep; RestoreAction = $restore; DisplayProbe = { '3840x2160' }
+            OwnerProbe = { $true }
         }
         foreach ($key in $Extra.Keys) { $arguments[$key] = $Extra[$key] }
         return Invoke-WowSync @arguments
@@ -316,6 +319,124 @@ try {
     Assert ($result.Restored -and $global:restoreCalls -eq $calls + 1) 'A bundle skipped while Off must be restored once settings are On'
     $checks += 4
     $script:LogPath = $null
+
+    $ownerRoots = @{}
+    foreach ($case in @(
+            @('flag-true', "WTF_IS_GITHUB_OWNER=True`nWTF_MAP_VERSION=1`n"),
+            @('flag-lower', "WTF_IS_GITHUB_OWNER=true`n"),
+            @('flag-quoted', "WTF_IS_GITHUB_OWNER=`"True`"`n"),
+            @('flag-false', "WTF_IS_GITHUB_OWNER=False`nWTF_MAP_VERSION=1`nWTF_TEXT_0000001=`"a`"`n"),
+            @('legacy-aliases', "WTF_MAP_VERSION=1`nWTF_TEXT_0000001=`"a`"`n"),
+            @('no-aliases', "WTF_MAP_VERSION=1`n"))) {
+        $caseRoot = Join-Path $testRoot ('owner probe ' + $case[0])
+        Write-File (Join-Path $caseRoot 'Interface\.env') $case[1]
+        $ownerRoots[$case[0]] = $caseRoot
+    }
+    Assert (Test-OwnerMachine $ownerRoots['flag-true']) 'The owner flag set to True must mark an owner machine'
+    Assert (Test-OwnerMachine $ownerRoots['flag-lower']) 'The owner flag must be compared without regard to case'
+    Assert (Test-OwnerMachine $ownerRoots['flag-quoted']) 'A quoted owner flag must still count'
+    Assert (Test-OwnerMachine $ownerRoots['legacy-aliases']) 'A flagless .env holding private aliases must count as an owner machine'
+    Assert (-not (Test-OwnerMachine $ownerRoots['flag-false'])) 'The owner flag set to False must win over private aliases'
+    Assert (-not (Test-OwnerMachine $ownerRoots['no-aliases'])) 'A flagless .env without aliases must be a player'
+    Assert (-not (Test-OwnerMachine (Join-Path $testRoot 'owner probe none'))) 'A machine without .env must be a player'
+    Assert ((ConvertTo-SettingsMode 'On') -eq 'InSync' -and (ConvertTo-SettingsMode 'SelfHosted') -eq 'SelfHosted' -and (ConvertTo-SettingsMode 'Off') -eq 'Off') 'Stored settings values must normalise, with On read as InSync'
+    Assert ($null -eq (ConvertTo-SettingsMode '') -and $null -eq (ConvertTo-SettingsMode $null)) 'An empty settings value must stay unset'
+    $checks += 9
+
+    New-Item -ItemType Directory -Force -Path (Join-Path $syncGame 'WTF\Account\ACC') | Out-Null
+    $savedConfig = Read-File $configPath
+    $savedSyncState = Read-SyncState $state
+    $global:privateFetches = 0
+    $global:feedFetches = 0
+    $remoteFetches = @{ PrivateMapFetch = { $global:privateFetches++; , [byte[]]@() }; PriceFeedFetch = { $global:feedFetches++; '' }; EnvSource = 'user@source.invalid' }
+    $setTrees = { param($Changes) Save-SyncState $state (Update-SyncState (Read-SyncState $state) $Changes) }
+    $headTree = { (Invoke-Native $git @('-C', $syncGame, 'rev-parse', 'HEAD:Interface/Settings/WTF')).Output.Trim() }
+    $bundle = 100
+    $newBundle = { $script:bundle++; Write-File (Join-Path $upstream 'Interface\Settings\WTF\global\Config.json') ('{"v":' + $script:bundle + '}'); Commit-Upstream "settings $($script:bundle)" }
+
+    & $newBundle
+    $calls = $global:restoreCalls
+    $global:lastAccount = 'unset'
+    $result = Sync @{ Settings = 'On' }
+    Assert ($result.Restored -and $global:restoreCalls -eq $calls + 1 -and -not $global:lastAccount) 'A stored On on an owner machine must restore through the private path'
+    $checks += 1
+
+    & $newBundle
+    & $setTrees @{ selfHostedTree = $null }
+    $calls = $global:restoreCalls
+    $result = Sync @{ Settings = 'SelfHosted' }
+    Assert ($result.Restored -and $global:restoreCalls -eq $calls + 1 -and -not $global:lastAccount) 'An owner with SelfHosted must restore once through the private path'
+    Assert ((Read-SyncState $state).selfHostedTree -eq (& $headTree)) 'A successful self-hosted restore must record the bundle tree'
+    Write-File $configPath "SET gxWindowedResolution `"1920x1080`"`r`n"
+    & $newBundle
+    $before = & $wtfHash
+    $result = Sync @{ Settings = 'SelfHosted' }
+    Assert ($global:restoreCalls -eq $calls + 1 -and -not $result.Restored -and $null -eq $result.Resolution) 'A self-hosted owner must not restore a later bundle'
+    Assert ((& $wtfHash) -eq $before) 'A self-hosted owner must leave WTF byte-identical after a bundle change'
+    $checks += 4
+
+    & $setTrees @{ restoredTree = $null }
+    & $newBundle
+    $calls = $global:restoreCalls
+    $global:privateFetches = 0
+    $global:feedFetches = 0
+    $result = Sync ($remoteFetches + @{ Settings = 'InSync'; OwnerProbe = { $false }; SettingsAccount = 'ACC' })
+    Assert ($result.Restored -and $global:restoreCalls -eq $calls + 1 -and $global:lastAccount -eq 'ACC') 'A player with InSync must restore through the public path into the chosen account'
+    & $newBundle
+    $result = Sync ($remoteFetches + @{ Settings = 'InSync'; OwnerProbe = { $false }; SettingsAccount = 'ACC' })
+    Assert ($result.Restored -and $global:restoreCalls -eq $calls + 2) 'A player with InSync must restore again after a bundle change'
+    Assert ($global:privateFetches -eq 0 -and $global:feedFetches -eq 0 -and $null -eq $result.PrivateMap -and $null -eq $result.PriceFeed) 'A player must never fetch the private map or the price feed, even with an EnvSource'
+    $checks += 3
+
+    & $setTrees @{ selfHostedTree = $null }
+    & $newBundle
+    $calls = $global:restoreCalls
+    $player = @{ Settings = 'SelfHosted'; OwnerProbe = { $false }; SettingsAccount = 'ACC' }
+    $result = Sync $player
+    Assert ($result.Restored -and $global:restoreCalls -eq $calls + 1 -and $global:lastAccount -eq 'ACC') 'A self-hosted player must restore once'
+    Assert ((Read-SyncState $state).selfHostedTree -eq (& $headTree)) 'The self-hosted restore must be recorded'
+    Write-File $configPath "SET gxWindowedResolution `"1920x1080`"`r`n"
+    & $newBundle
+    $before = & $wtfHash
+    $result = Sync $player
+    Assert ($global:restoreCalls -eq $calls + 1 -and -not $result.Restored -and $null -eq $result.Resolution) 'A self-hosted player must not restore a later bundle'
+    Assert ((& $wtfHash) -eq $before) 'A self-hosted player must leave WTF byte-identical after a bundle change'
+    $checks += 4
+
+    & $setTrees @{ selfHostedTree = $null }
+    & $newBundle
+    $calls = $global:restoreCalls
+    $before = & $wtfHash
+    $result = Sync @{ Settings = 'SelfHosted'; OwnerProbe = { $false }; SettingsAccount = 'GONE' }
+    Assert (-not $result.Restored -and $global:restoreCalls -eq $calls -and ($result.Problems -join ' ') -match 'log in once, or run the wizard again to choose an account') 'A player whose account folder is missing must be told to log in'
+    Assert ((& $wtfHash) -eq $before -and $null -eq $result.Resolution) 'A missing account folder must leave WTF unchanged'
+    $result = Sync @{ Settings = 'InSync'; OwnerProbe = { $false } }
+    Assert (-not $result.Restored -and ($result.Problems -join ' ') -match 'log in once, or run the wizard again to choose an account') 'A player with no account chosen must be told to log in'
+    $checks += 3
+
+    $stateFolder = Get-StateDirectory $syncGame
+    & $setTrees @{ settings = 'On'; settingsAccount = $null; envSource = $null }
+    $global:restoreCalls = 0
+    $warnings = & {
+        $Settings = 'SelfHosted'
+        $SettingsAccount = 'ACC'
+        $EnvSource = 'user@source.invalid'
+        $AutoUpdate = 'Off'
+        $realSync = Get-Command Invoke-WowSync -CommandType Function
+        function Invoke-WowSync {
+            param([string]$Root, [string]$StateDirectory, [string]$Git, [string]$Uv, [string]$ResolutionOverride, [string]$Settings, [string]$EnvSource, [string]$EnvSourceKey, [string]$SettingsAccount)
+            & $realSync -Root $Root -StateDirectory $StateDirectory -Git $Git -Uv 'uv.exe' -ResolutionOverride $ResolutionOverride -Settings $Settings -SettingsAccount $SettingsAccount `
+                -OwnerProbe { $false } -ProcessProbe { $false } -SleepAction $sleep -RestoreAction $restore -DisplayProbe { '3840x2160' } -FetchAttempts 1
+        }
+        Complete-Install $syncGame $git 3>&1
+    }
+    $installed = Read-SyncState $stateFolder
+    Assert (($warnings | Out-String) -match "-EnvSource is for the owner's machines; ignored\." -and -not $installed.envSource) 'A player passing -EnvSource must be warned and the source must not be stored'
+    Assert ($installed.settings -eq 'SelfHosted' -and $installed.settingsAccount -eq 'ACC') 'Complete-Install must store the settings mode and the account'
+    Assert ($global:restoreCalls -eq 1 -and $installed.selfHostedTree -eq (& $headTree)) 'A re-install with SelfHosted must apply the defaults once more'
+    $checks += 3
+    Write-File $configPath $savedConfig
+    Save-SyncState $state $savedSyncState
 
     $map = "# Private settings aliases.`nWTF_MAP_VERSION=`"1`"`nWTF_TEXT_0000001=`"a`"`n"
     $grown = $map + "WTF_TEXT_0000002=`"b`"`n"
@@ -744,12 +865,12 @@ try {
         function Invoke-WowSync {
             param([string]$Root, [string]$StateDirectory, [string]$Git, [string]$Uv, [string]$ResolutionOverride, [string]$Settings, [string]$EnvSource, [string]$EnvSourceKey)
             & $realSync -Root $Root -StateDirectory $StateDirectory -Git $Git -Uv 'uv.exe' -ResolutionOverride $ResolutionOverride -Settings $Settings `
-                -ProcessProbe { $false } -SleepAction $sleep -RestoreAction $restore -DisplayProbe { '3840x2160' } -FetchAttempts 1
+                -OwnerProbe { $true } -ProcessProbe { $false } -SleepAction $sleep -RestoreAction $restore -DisplayProbe { '3840x2160' } -FetchAttempts 1
         }
         Complete-Install $syncGame $git 3>$null
     }
     Assert ($global:restoreCalls -eq 1) "Turning settings back on must restore the current bundle even when its tree was restored before (restore ran $($global:restoreCalls) times)"
-    Assert ((Read-SyncState $stateFolder).settings -eq 'On') 'Complete-Install must store the re-enabled choice'
+    Assert ((Read-SyncState $stateFolder).settings -eq 'InSync') 'Complete-Install must store the re-enabled choice, with On normalised to InSync'
     $checks += 2
 
     Write-File (Join-Path $upstream 'Interface\AddOns\Mine\m.lua') 'repository'

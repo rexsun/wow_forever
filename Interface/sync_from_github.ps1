@@ -14,8 +14,13 @@ The previous Interface folder is moved to bootstrap-<timestamp> in the backup fo
 Sync (what the sign-in task runs): fetch main, wait for WoW to close, move the checkout to main, restore the
 Settings\WTF bundle through watch_wtf_settings.ps1 when the bundle changed since its last successful restore,
 then set gxWindowedResolution and the EllesmereUI options-panel scale. Tracked local edits are saved as a patch
-in the private state directory before they are overwritten. Restore needs Interface\.env copied from the main
-machine and an account folder created by logging in once; until then it is retried at every sign-in.
+in the private state directory before they are overwritten. On the owner's machines restore needs Interface\.env
+copied from the main machine. Any other player restores from the public map Interface\Settings\public-map.env into
+the account folder chosen with -SettingsAccount. Both need an account folder created by logging in once; until then
+the restore is retried at every sign-in.
+
+Owner machine: Interface\.env holds WTF_IS_GITHUB_OWNER=True, or holds private alias lines and no flag at all. Every
+other machine is a player: the private map fetch and the price feed are never used for it.
 
 Resolution: a fixed -Resolution chosen at Install wins. Otherwise the game's own setting is adopted whenever it
 differs from what this script last wrote (first run, or a change made in game), else the primary display is used.
@@ -34,8 +39,11 @@ its snapshot is newer than the installed one. The feed is never fetched from the
 just this step, without waiting for WoW to close, to refresh prices before playing.
 
 Settings: -Settings Off (stored in the private state, so every later sign-in sync honours it) leaves everything under
-WTF untouched: no settings bundle restore and no resolution fit. -Settings On restores the bundle and fits the
-resolution; leaving it out keeps the stored choice, which is On until one is given.
+WTF untouched: no settings bundle restore and no resolution fit. -Settings InSync restores the bundle whenever it
+changes and fits the resolution at every sign-in. -Settings SelfHosted restores the bundle and fits the resolution
+once, then leaves WTF untouched; running Install again with -Settings SelfHosted applies the defaults once more.
+-Settings On, from older installs, is read as InSync. Leaving it out keeps the stored choice, which is InSync until
+one is given. -SettingsAccount names the WTF\Account folder that a player's restore writes into.
 
 Auto-update: -AutoUpdate Off at Install registers no sign-in task (and removes one that exists); the install still
 runs one sync. Left out, the task is registered as before.
@@ -66,8 +74,9 @@ param(
     [ValidatePattern('^(off|[A-Za-z0-9._-]+@[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+@[A-Za-z0-9._-]+)*)$')]
     [string]$EnvSource,
     [string]$EnvSourceKey,
-    [ValidateSet('On', 'Off')]
+    [ValidateSet('Off', 'InSync', 'SelfHosted', 'On')]
     [string]$Settings,
+    [string]$SettingsAccount,
     [ValidateSet('On', 'Off')]
     [string]$AutoUpdate,
     [ValidateSet('Keep', 'Replace')]
@@ -266,7 +275,35 @@ function Update-SyncState([hashtable]$State, [hashtable]$Changes) {
     return $next
 }
 
-function Get-ResolutionHint([string]$Message) {
+function ConvertTo-SettingsMode([string]$Value) {
+    switch ($Value) {
+        { $_ -in 'On', 'InSync' } { return 'InSync' }
+        'SelfHosted' { return 'SelfHosted' }
+        'Off' { return 'Off' }
+    }
+    return $null
+}
+
+<#
+.SYNOPSIS
+True on the owner's machines, where Interface\.env is the private alias map; false for every other player.
+#>
+function Test-OwnerMachine([string]$Root) {
+    $path = Join-Path $Root 'Interface\.env'
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
+    $lines = @(Get-Content -LiteralPath $path -Encoding UTF8)
+    foreach ($line in $lines) {
+        if ($line -match '^\s*(?:export\s+)?WTF_IS_GITHUB_OWNER\s*=\s*(.*?)\s*$') {
+            return $Matches[1].Trim('"', "'") -ieq 'True'
+        }
+    }
+    return @($lines | Where-Object { $_ -match '^\s*(?:export\s+)?WTF_TEXT_\d{7}\s*=' }).Count -gt 0
+}
+
+function Get-ResolutionHint([string]$Message, [switch]$Player) {
+    if ($Player -and $Message -match 'alias|public settings map') {
+        return 'The public settings map in your checkout is out of date or missing; it will be retried at the next sign-in.'
+    }
     if ($Message -match 'alias|\.env|private map') {
         return 'Copy Interface\.env from the main machine again (or Install with -EnvSource so sync fetches it); it gains aliases whenever settings are exported there.'
     }
@@ -589,17 +626,19 @@ function Update-PrivateMap([string]$Root, [string]$StateDirectory, [byte[]]$Fetc
 # Prefix that marks the one line of the restore child's output carrying its failure reason.
 $script:RestoreErrorPrefix = 'RESTORE-ERROR: '
 
-function Invoke-DefaultRestore([string]$Root, [string]$Uv) {
+function Invoke-DefaultRestore([string]$Root, [string]$Uv, [string]$PublicAccount) {
     Initialize-UvPython $Uv
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     # Paths travel as environment variables, so no quoting is needed. The catch keeps the failure reason on one line
     # instead of PowerShell's multi-line error record.
-    $command = '$ErrorActionPreference = ''Stop''; try { & $env:WOWSYNC_WATCHER -Mode Restore -UvPath $env:WOWSYNC_UV } ' +
+    $accountArgument = if ($PublicAccount) { ' -PublicAccount $env:WOWSYNC_ACCOUNT' } else { '' }
+    $command = '$ErrorActionPreference = ''Stop''; try { & $env:WOWSYNC_WATCHER -Mode Restore -UvPath $env:WOWSYNC_UV' + $accountArgument + ' } ' +
         'catch { [Console]::Out.WriteLine($env:WOWSYNC_PREFIX + $_.Exception.Message); exit 1 }'
     $environment = @{
         WOWSYNC_WATCHER = (Join-Path $Root 'Interface\watch_wtf_settings.ps1')
         WOWSYNC_UV      = $Uv
         WOWSYNC_PREFIX  = $script:RestoreErrorPrefix
+        WOWSYNC_ACCOUNT = $PublicAccount
     }
     $result = Invoke-Native $powershell @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', $command) $environment
     if ($result.Code -ne 0) {
@@ -622,9 +661,11 @@ function Invoke-WowSync {
         [string]$Uv,
         [string]$ResolutionOverride,
         [string]$Settings,
+        [string]$SettingsAccount,
+        [scriptblock]$OwnerProbe = { Test-OwnerMachine $Root },
         [scriptblock]$ProcessProbe = { Test-InstallationRunning $Root },
         [scriptblock]$SleepAction = { param($Milliseconds) Start-Sleep -Milliseconds $Milliseconds },
-        [scriptblock]$RestoreAction = { Invoke-DefaultRestore $Root $Uv },
+        [scriptblock]$RestoreAction = { param([string]$PublicAccount) Invoke-DefaultRestore $Root $Uv $PublicAccount },
         [scriptblock]$DisplayProbe = { Get-DisplayResolution },
         [int]$FetchAttempts = 3,
         [string]$EnvSource,
@@ -637,8 +678,11 @@ function Invoke-WowSync {
         Fetched = $false; Updated = $null; Restored = $false; Resolution = $null; PrivateMap = $null; PriceFeed = $null
         Problems = @()
     }
-    $refreshMap = $EnvSource -or $PSBoundParameters.ContainsKey('PrivateMapFetch')
-    $refreshFeed = $EnvSource -or $PSBoundParameters.ContainsKey('PriceFeedFetch')
+    $owner = [bool](& $OwnerProbe)
+    $refreshMap = $owner -and ($EnvSource -or $PSBoundParameters.ContainsKey('PrivateMapFetch'))
+    $refreshFeed = $owner -and ($EnvSource -or $PSBoundParameters.ContainsKey('PriceFeedFetch'))
+    $mode = ConvertTo-SettingsMode $Settings
+    if (-not $mode) { $mode = 'InSync' }
     $target = "refs/remotes/origin/$Branch"
 
     for ($attempt = 1; $attempt -le $FetchAttempts; $attempt++) {
@@ -666,12 +710,16 @@ function Invoke-WowSync {
     }
 
     Import-Module (Join-Path $Root 'Interface\tools\WowResolution.psm1') -Force
-    $settingsOff = $Settings -eq 'Off'
-    $live = if ($hasConfig -and -not $settingsOff) { Get-ConfigResolution $configPath } else { $null }
+    $selfHostedDone = $mode -eq 'SelfHosted' -and [bool](Get-StateValue $state 'selfHostedTree')
+    $skipWtf = $mode -eq 'Off' -or $selfHostedDone
+    $live = if ($hasConfig -and -not $skipWtf) { Get-ConfigResolution $configPath } else { $null }
 
-    if ($settingsOff) { Write-SyncLog 'Settings off: WTF left untouched.' }
+    if ($mode -eq 'Off') { Write-SyncLog 'Settings off: WTF left untouched.' }
+    elseif ($selfHostedDone) { Write-SyncLog 'Settings self-hosted: WTF left untouched.' }
     $tree = (Invoke-Git $Git $Root @('rev-parse', '--verify', '--quiet', 'HEAD:Interface/Settings/WTF') -AllowFailure).Output
-    if (-not $settingsOff -and $tree -and $tree -ne (Get-StateValue $state 'restoredTree')) {
+    $treeKey = if ($mode -eq 'SelfHosted') { 'selfHostedTree' } else { 'restoredTree' }
+    $pending = -not $skipWtf -and $tree -and ($mode -eq 'SelfHosted' -or $tree -ne (Get-StateValue $state 'restoredTree'))
+    if ($pending) {
         # Only a pending restore needs the map, and a source that is switched off must not block the restore.
         if ($refreshMap) {
             try {
@@ -683,16 +731,20 @@ function Invoke-WowSync {
             }
         }
         $skip = if (-not $hasConfig) { 'WTF\Config.wtf is missing; start the game once and log in.' }
-        elseif (-not (Test-Path -LiteralPath (Join-Path $Root 'Interface\.env') -PathType Leaf)) {
+        elseif ($owner -and -not (Test-Path -LiteralPath (Join-Path $Root 'Interface\.env') -PathType Leaf)) {
             'Interface\.env is missing; copy it from the main machine.'
+        } elseif (-not $owner -and (-not $SettingsAccount -or -not (Test-Path -LiteralPath (Join-Path $wtf ('Account\' + $SettingsAccount)) -PathType Container))) {
+            'log in once, or run the wizard again to choose an account.'
         } elseif (-not $Uv) { 'uv is not installed; install it and run Install again.' }
         else { $null }
         if ($skip) {
             $summary.Problems += "Settings restore skipped: $skip"
             Write-SyncLog $summary.Problems[-1]
         } else {
+            $restoreArguments = @{}
+            if (-not $owner) { $restoreArguments.PublicAccount = $SettingsAccount }
             try {
-                try { $message = & $RestoreAction }
+                try { $message = & $RestoreAction @restoreArguments }
                 catch {
                     # Battle.net starts at sign-in, so WoW is often launched while the restore runs. The helper then
                     # rolls back; retrying once the game exits avoids playing a whole session on the old settings.
@@ -701,14 +753,14 @@ function Invoke-WowSync {
                     if (-not $gameRunning) { throw }
                     Write-SyncLog 'Settings restore stopped because WoW started; retrying after it closes.'
                     Wait-GameClosed $ProcessProbe $SleepAction
-                    $message = & $RestoreAction
+                    $message = & $RestoreAction @restoreArguments
                 }
                 $summary.Restored = $true
-                $state = Update-SyncState $state @{ restoredTree = $tree }
+                $state = Update-SyncState $state @{ $treeKey = $tree }
                 Write-SyncLog "Settings bundle restored. $message"
             } catch {
                 $failure = $_.Exception.Message
-                $summary.Problems += "Settings restore failed: $failure $(Get-ResolutionHint $failure)"
+                $summary.Problems += "Settings restore failed: $failure $(Get-ResolutionHint $failure -Player:(-not $owner))"
                 Write-SyncLog $summary.Problems[-1]
             }
         }
@@ -716,7 +768,8 @@ function Invoke-WowSync {
 
     if ($refreshFeed) { $summary.PriceFeed = Invoke-PriceFeedStep $Root $PriceFeedFetch }
 
-    if (-not $settingsOff -and $hasConfig) {
+    $fit = -not $skipWtf -and ($mode -eq 'InSync' -or $summary.Restored)
+    if ($fit -and $hasConfig) {
         try {
             $choice = Resolve-TargetResolution $ResolutionOverride $live (Get-StateValue $state 'appliedResolution') $DisplayProbe
             $changed = Set-WowResolution -WtfPath $wtf -Resolution $choice.Resolution
@@ -727,7 +780,7 @@ function Invoke-WowSync {
             $summary.Problems += 'Resolution not applied: ' + $_.Exception.Message
             Write-SyncLog $summary.Problems[-1]
         }
-    } elseif (-not $settingsOff) {
+    } elseif ($mode -eq 'InSync') {
         $summary.Problems += 'Resolution not applied: WTF\Config.wtf is missing; start the game once.'
         Write-SyncLog $summary.Problems[-1]
     }
@@ -1140,6 +1193,7 @@ function Install-Sync([string]$Root, [scriptblock]$Reinvoke = { param($Arguments
             if ($EnvSourceKey) { $arguments += @('-EnvSourceKey', $EnvSourceKey) }
             if ($AddOns) { $arguments += @('-AddOns', $AddOns) }
             if ($Settings) { $arguments += @('-Settings', $Settings) }
+            if ($SettingsAccount) { $arguments += @('-SettingsAccount', $SettingsAccount) }
             if ($AutoUpdate) { $arguments += @('-AutoUpdate', $AutoUpdate) }
             $exitCode = @(& $Reinvoke $arguments)[-1]
             if ($exitCode -ne 0) { throw 'The checked-out sync script failed to finish the install.' }
@@ -1157,7 +1211,10 @@ function Complete-Install([string]$Root, [string]$git) {
     [IO.Directory]::CreateDirectory($stateDirectory) | Out-Null
     $script:LogPath = Join-Path $stateDirectory 'sync.log'
     $state = Read-SyncState $stateDirectory
-    $settingsChoice = if ($Settings) { $Settings } elseif (Get-StateValue $state 'settings') { Get-StateValue $state 'settings' } else { 'On' }
+    $requested = ConvertTo-SettingsMode $Settings
+    $previous = ConvertTo-SettingsMode (Get-StateValue $state 'settings')
+    $settingsChoice = if ($requested) { $requested } elseif ($previous) { $previous } else { 'InSync' }
+    $account = if ($SettingsAccount) { $SettingsAccount } else { Get-StateValue $state 'settingsAccount' }
     $uv = $null
     if ($settingsChoice -ne 'Off') {
         $uv = Find-Tool 'uv' $null
@@ -1167,19 +1224,32 @@ function Complete-Install([string]$Root, [string]$git) {
         }
     }
     $override = if ($Resolution) { $Resolution } else { Get-StateValue $state 'resolution' }
-    $source = if ($EnvSource -eq 'off') { $null } elseif ($EnvSource) { $EnvSource } else { Get-StateValue $state 'envSource' }
+    $requestedSource = $EnvSource
+    $requestedKey = $EnvSourceKey
+    if ($EnvSource -and $EnvSource -ne 'off' -and -not (Test-OwnerMachine $Root)) {
+        Write-Warning '-EnvSource is for the owner''s machines; ignored.'
+        $requestedSource = $null
+        $requestedKey = $null
+    }
+    $source = if ($requestedSource -eq 'off') { $null } elseif ($requestedSource) { $requestedSource } else { Get-StateValue $state 'envSource' }
     $sourceKey = if (-not $source) { $null }
-    elseif ($EnvSourceKey) { (Resolve-Path -LiteralPath $EnvSourceKey).Path }
+    elseif ($requestedKey) { (Resolve-Path -LiteralPath $requestedKey).Path }
     else { Get-StateValue $state 'envSourceKey' }
     $changes = @{
-        git = $git; uv = $uv; resolution = $override; envSource = $source; envSourceKey = $sourceKey; settings = $settingsChoice
+        git = $git; uv = $uv; resolution = $override; envSource = $source; envSourceKey = $sourceKey
+        settings = $settingsChoice; settingsAccount = $account
     }
-    if ($settingsChoice -eq 'On' -and (Get-StateValue $state 'settings') -eq 'Off') { $changes.restoredTree = $null }
+    if ($settingsChoice -ne 'Off' -and $previous -eq 'Off') { $changes.restoredTree = $null }
+    if ($requested -eq 'SelfHosted') { $changes.selfHostedTree = $null }
     Save-SyncState $stateDirectory (Update-SyncState $state $changes)
     if ((Set-SyncTask $Root $AutoUpdate) -eq 'registered') { Write-SyncLog "Sign-in task $(Get-TaskName $Root) registered." }
     else { Write-SyncLog "Auto-update off: sign-in task $(Get-TaskName $Root) not installed." }
-    $summary = Invoke-WowSync -Root $Root -StateDirectory $stateDirectory -Git $git -Uv $uv -ResolutionOverride $override -Settings $settingsChoice `
-        -EnvSource $source -EnvSourceKey $sourceKey
+    $syncArguments = @{
+        Root = $Root; StateDirectory = $stateDirectory; Git = $git; Uv = $uv; ResolutionOverride = $override; Settings = $settingsChoice
+        EnvSource = $source; EnvSourceKey = $sourceKey
+    }
+    if ($account) { $syncArguments.SettingsAccount = $account }
+    $summary = Invoke-WowSync @syncArguments
     if ($summary.Problems.Count -gt 0) { Write-Warning ('Needs attention: ' + ($summary.Problems -join ' | ')) }
 }
 
@@ -1199,8 +1269,13 @@ function Invoke-ScheduledSync([string]$Root) {
         $uv = Get-StateValue $state 'uv'
         if ($uv -and -not (Test-Path -LiteralPath $uv)) { $uv = Find-Tool 'uv' $null }
         Move-GitDataWithLog $git $Root
-        Invoke-WowSync -Root $Root -StateDirectory $stateDirectory -Git $git -Uv $uv -ResolutionOverride (Get-StateValue $state 'resolution') -Settings (Get-StateValue $state 'settings') `
-            -EnvSource (Get-StateValue $state 'envSource') -EnvSourceKey (Get-StateValue $state 'envSourceKey') | Out-Null
+        $syncArguments = @{
+            Root = $Root; StateDirectory = $stateDirectory; Git = $git; Uv = $uv; ResolutionOverride = (Get-StateValue $state 'resolution'); Settings = (Get-StateValue $state 'settings')
+            EnvSource = (Get-StateValue $state 'envSource'); EnvSourceKey = (Get-StateValue $state 'envSourceKey')
+        }
+        $account = Get-StateValue $state 'settingsAccount'
+        if ($account) { $syncArguments.SettingsAccount = $account }
+        Invoke-WowSync @syncArguments | Out-Null
     } catch {
         Write-SyncLog ('Sync failed: ' + $_.Exception.Message)
         throw
