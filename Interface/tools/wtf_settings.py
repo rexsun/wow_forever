@@ -16,6 +16,8 @@ import tempfile
 from typing import NamedTuple
 import uuid
 
+import public_map
+
 
 # Every installed addon's account-level file is exported except these, which hold no
 # settings: BugGrabber's error log, CharacterUIBaseline's captured source baseline
@@ -108,11 +110,13 @@ MAPUTILS_EXCLUDED = frozenset({
 })
 MISSING = object()
 EXPORT_RECORD = 'last-export.json'
+PUBLIC_MAP = 'Interface/Settings/public-map.env'
 
 
 class ExportSummary(NamedTuple):
     files: int
     skipped: tuple
+    public: tuple = ()
 
 
 class SettingsError(Exception):
@@ -327,10 +331,7 @@ def read_env(path):
     return values
 
 
-def load_aliases(game):
-    values = read_env(Path(game) / 'Interface/.env')
-    if values.get('WTF_MAP_VERSION') != '1':
-        raise SettingsError("Restore/export requires a valid private Interface/.env alias mapping.")
+def alias_data(values):
     data = {'version': 1, 'strings': {}, 'numbers': {}}
     for key, value in values.items():
         match = re.fullmatch(r'WTF_(TEXT|NUMBER)_(\d{7})', key)
@@ -343,6 +344,54 @@ def load_aliases(game):
             raise SettingsError("Duplicate alias value in .env.")
         data[name][value] = prefix + '-' + match[2]
     return data
+
+
+def load_aliases(game):
+    values = read_env(Path(game) / 'Interface/.env')
+    if values.get('WTF_MAP_VERSION') != '1':
+        raise SettingsError("Restore/export requires a valid private Interface/.env alias mapping.")
+    return alias_data(values)
+
+
+def load_public_map(game):
+    path = Path(game) / PUBLIC_MAP
+    reject_links(path)
+    if not path.is_file():
+        raise SettingsError("The public settings map is missing.")
+    values = read_env(path)
+    if values.get('WTF_MAP_VERSION') != '1' or values.get('WTF_PUBLIC_MAP') != '1':
+        raise SettingsError("The public settings map is not valid.")
+    return alias_data(values)
+
+
+def check_public(game, names):
+    """List why the committed public map cannot serve the committed bundle."""
+    game = Path(game)
+    data = load_public_map(game)
+    published = {alias for field in ('strings', 'numbers') for alias in data[field].values()}
+    bundle = game / 'Interface/Settings/WTF'
+    accounts, components = public_map.path_aliases(bundle)
+    text, numbers, _ = public_map.scan_bundle(bundle)
+    problems = [f"Public map is missing {alias}." for alias in sorted((text | numbers) - components - published)]
+    if len(accounts) > 1:
+        problems.append(public_map.ONE_ACCOUNT + '.')
+    for value, alias in data['strings'].items():
+        if public_map.contains_private(value, names):
+            problems.append(f"Public map {alias} contains a private name.")
+    for value, alias in data['numbers'].items():
+        if public_map.contains_private(str(json.loads(value)), names):
+            problems.append(f"Public map {alias} contains a private name.")
+    return problems
+
+
+def publish_public_map(game, data, bundle):
+    names = public_map.private_names(game, read_env(game / 'Interface/.env'))
+    built = public_map.build_public_map(data, bundle, names)
+    if built.text is not None:
+        target = game / PUBLIC_MAP
+        reject_links(target)
+        atomic_text(target, built.text)
+    return built.refusals
 
 
 def save_aliases(game, data):
@@ -677,7 +726,7 @@ def export_settings(game, state, dry_run=False, before_publish=None):
             if published and backup.exists():
                 shutil.rmtree(backup)
         record_export(state, wtf, observed, skipped)
-        return ExportSummary(len(snapshots), tuple(skipped))
+        return ExportSummary(len(snapshots), tuple(skipped), publish_public_map(game, data, output))
 
 
 def decode(value, reverse):
@@ -1020,13 +1069,13 @@ def safe_reason(error, fixed_text=(SettingsError,)):
     return f"Settings operation failed ({type(error).__name__}); no private file paths or contents are logged."
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("export", "review", "restore", "check"))
+    parser.add_argument("mode", choices=("export", "review", "restore", "check", "check-public"))
     parser.add_argument("--game-root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--state", type=Path)
     parser.add_argument("--dry-run", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     game = args.game_root.resolve()
     identity = hashlib.sha256(str(game).casefold().encode()).hexdigest()[:16]
     try:
@@ -1040,6 +1089,13 @@ def main():
             print("Settings snapshots match the saved game settings.")
             for item in skipped:
                 print(f"Warning: the last export skipped {item}; that snapshot is older than the saved game settings.")
+        elif args.mode == "check-public":
+            problems = check_public(game, public_map.private_names(game, env_values))
+            for problem in problems:
+                print(problem)
+            if problems:
+                return 1
+            print("Public map covers the settings bundle.")
         elif args.mode == "restore":
             require_game_closed(game)
             count, backup = restore_settings(game, state, dry_run=args.dry_run, before_publish=lambda: require_game_closed(game))
@@ -1058,6 +1114,8 @@ def main():
             summary = export_settings(game, state, dry_run=args.dry_run, before_publish=lambda: require_game_closed(game))
             for item in summary.skipped:
                 print(f"Skipped {item}; kept its previous snapshot.")
+            for item in summary.public:
+                print(f"Public map not published: {item}")
             print(f"{'Validated' if args.dry_run else 'Exported'} {summary.files} anonymous settings files. Git index and history untouched.")
     except (SettingsError, OSError, ValueError, KeyError, TypeError, RecursionError) as error:
         print(safe_reason(error))

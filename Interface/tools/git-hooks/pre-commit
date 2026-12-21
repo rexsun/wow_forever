@@ -1,20 +1,30 @@
 #!/bin/sh
 # Refuses settings snapshots that predate the latest saved game settings: the watcher
 # exports about a minute after WoW exits, so an early commit captures stale JSON.
+# Also refuses a bundle or public map that the other does not match, so players never
+# pull settings they cannot decode.
 settings=Interface/Settings/WTF
+public=Interface/Settings/public-map.env
 
-git diff --cached --quiet -- "$settings" && exit 0
-
-if ! git diff --quiet -- "$settings" || [ -n "$(git ls-files --others --exclude-standard -- "$settings")" ]; then
-    echo "pre-commit: $settings changed after staging (a newer export). Stage it again, then commit." >&2
-    exit 1
-fi
+git diff --cached --quiet -- "$settings" "$public" && exit 0
 
 python=$(uv python find --no-project '>=3.13' 2>/dev/null) || {
     echo "pre-commit: a uv-managed Python 3.13+ is required to check settings freshness." >&2
     exit 1
 }
-if ! "$python" Interface/tools/wtf_settings.py check >&2; then
-    echo "pre-commit: settings snapshot is stale; commit blocked." >&2
+
+if ! git diff --cached --quiet -- "$settings"; then
+    if ! git diff --quiet -- "$settings" || [ -n "$(git ls-files --others --exclude-standard -- "$settings")" ]; then
+        echo "pre-commit: $settings changed after staging (a newer export). Stage it again, then commit." >&2
+        exit 1
+    fi
+    if ! "$python" Interface/tools/wtf_settings.py check >&2; then
+        echo "pre-commit: settings snapshot is stale; commit blocked." >&2
+        exit 1
+    fi
+fi
+
+if ! "$python" Interface/tools/wtf_settings.py check-public >&2; then
+    echo "pre-commit: public settings map is missing aliases or contains a private name; commit blocked." >&2
     exit 1
 fi

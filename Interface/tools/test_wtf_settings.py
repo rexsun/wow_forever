@@ -2,7 +2,10 @@ import importlib.util
 from contextlib import redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -724,6 +727,111 @@ class SettingsTests(unittest.TestCase):
         self.source.unlink()
         MODULE.restore_settings(self.game, self.state)
         self.assertEqual(MODULE.parse_lua(self.source.read_text()), {'YUI_DB': {'profiles': {'Default': {'scale': 0.8}}, 'global': {}}})
+
+    def use_publishable_source(self):
+        self.source.write_text('YUIDB = { ["profiles"] = { ["HiddenCharacter - HiddenRealm"] = { ["scale"] = 0.8, ["enabled"] = true, }, }, }')
+
+    def public_map_path(self):
+        return self.game / 'Interface/Settings/public-map.env'
+
+    def test_export_refuses_public_map_with_battletag(self):
+        summary = self.export()
+        self.assertFalse(self.public_map_path().exists())
+        self.assertEqual(len(summary.public), 1)
+        self.assertTrue(summary.public[0].startswith('YUI '))
+        self.assertNotIn('Name#1234', summary.public[0])
+
+    def test_export_writes_public_map_without_private_names(self):
+        self.use_publishable_source()
+        summary = self.export()
+        self.assertEqual(summary.public, ())
+        text = self.public_map_path().read_text(encoding='utf-8')
+        for private in ('SECRET123', 'HiddenCharacter', 'HiddenRealm'):
+            self.assertNotIn(private, text)
+        account = MODULE.load_aliases(self.game)['strings']['SECRET123'].split('-')[1]
+        self.assertNotIn('WTF_TEXT_' + account, text)
+        used = {match.group(0) for p in self.output.rglob('*.json') for match in re.finditer(r'(?:text|number)-\d{7}', p.read_text())}
+        used.discard('text-' + account)
+        self.assertTrue(used)
+        lines = text.splitlines()
+        for alias in used:
+            kind, digits = alias.split('-')
+            self.assertTrue(any(line.startswith(f'WTF_{kind.upper()}_{digits}=') for line in lines), alias)
+        data = MODULE.load_public_map(self.game)
+        reverse = {name: {v: k for k, v in data[name].items()} for name in ('strings', 'numbers')}
+        decoded = MODULE.restore_decode(json.loads(next(self.output.rglob('YUI.json')).read_bytes()), reverse)
+        self.assertEqual(decoded['YUIDB']['profiles']['Forever 1']['scale'], 0.8)
+
+    def test_export_dry_run_writes_no_public_map(self):
+        self.use_publishable_source()
+        MODULE.export_settings(self.game, self.state, dry_run=True)
+        self.assertFalse(self.public_map_path().exists())
+
+    def test_export_keeps_old_map_when_gate_refuses(self):
+        self.use_publishable_source()
+        self.export()
+        before = self.public_map_path().read_bytes()
+        with (self.game / 'Interface/.env').open('a', encoding='utf-8') as env:
+            env.write('WTF_PUBLIC_DENY="Herbs"\n')
+        (self.saved / 'Auctionator.lua').write_text('AUCTIONATOR_SHOPPING_LISTS={{name="Herbs"}}')
+        summary = self.export()
+        self.assertEqual(before, self.public_map_path().read_bytes())
+        self.assertEqual(len(summary.public), 1)
+        self.assertTrue(summary.public[0].startswith('Auctionator '))
+        self.assertNotIn('Herbs', summary.public[0])
+
+    def check_public_output(self):
+        argv = ['check-public', '--game-root', str(self.game), '--state', str(self.state)]
+        with redirect_stdout(io.StringIO()) as out:
+            code = MODULE.main(argv)
+        return code, out.getvalue()
+
+    def test_check_public_accepts_a_fresh_map(self):
+        self.use_publishable_source()
+        self.export()
+        self.assertEqual(self.check_public_output(), (0, 'Public map covers the settings bundle.\n'))
+
+    def test_check_public_reports_missing_alias(self):
+        self.use_publishable_source()
+        self.export()
+        lines = self.public_map_path().read_text(encoding='utf-8').splitlines()
+        dropped = next(line for line in lines if line.startswith('WTF_TEXT_'))
+        kept = [line for line in lines if line != dropped]
+        self.public_map_path().write_text('\n'.join(kept) + '\n', encoding='utf-8')
+        code, output = self.check_public_output()
+        self.assertEqual(code, 1)
+        self.assertIn('text-' + dropped.split('=')[0].split('_')[2], output)
+
+    def test_check_public_refuses_a_hand_edited_private_value(self):
+        self.use_publishable_source()
+        self.export()
+        text = self.public_map_path().read_text(encoding='utf-8')
+        edited = re.sub(r'(WTF_TEXT_\d{7})="scale"', r'\1="SECRET123"', text)
+        self.assertNotEqual(text, edited)
+        self.public_map_path().write_text(edited, encoding='utf-8')
+        code, output = self.check_public_output()
+        self.assertEqual(code, 1)
+        self.assertIn('contains a private name', output)
+        self.assertNotIn('SECRET123', output)
+
+    def test_pre_commit_blocks_bundle_without_public_map(self):
+        self.use_publishable_source()
+        tools = self.game / 'Interface/tools'
+        (tools / 'git-hooks').mkdir(parents=True)
+        for name in ('wtf_settings.py', 'public_map.py', 'git-hooks/pre-commit'):
+            shutil.copy2(Path(__file__).parent / name, tools / name)
+        (self.game / 'Interface/.env').write_text(f"WTF_MAP_VERSION=1\nWTF_SETTINGS_STATE_DIR='{self.state}'\n")
+        self.export()
+        saved_map = self.public_map_path().read_bytes()
+        self.public_map_path().unlink()
+        git = ['git', '-C', str(self.game), '-c', 'core.hooksPath=Interface/tools/git-hooks', '-c', 'user.name=t', '-c', 'user.email=t@example.com']
+        subprocess.run([*git, 'add', 'Interface/Settings'], check=True)
+        blocked = subprocess.run([*git, 'commit', '-q', '-m', 'x'], capture_output=True, text=True)
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn('public settings map', blocked.stderr)
+        self.public_map_path().write_bytes(saved_map)
+        allowed = subprocess.run([*git, 'commit', '-q', '-m', 'x'], capture_output=True, text=True)
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
 
 
 if __name__ == "__main__":
