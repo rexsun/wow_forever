@@ -1237,6 +1237,9 @@ function Install-Sync([string]$Root, [scriptblock]$Reinvoke = { param($Arguments
 }
 
 function Complete-Install([string]$Root, [string]$git) {
+    if ($SettingsAccount -and ($SettingsAccount -ne $SettingsAccount.Trim() -or $SettingsAccount -eq '.' -or $SettingsAccount -eq '..' -or $SettingsAccount -match '[\\/:]')) {
+        throw '-SettingsAccount must be the name of one folder under WTF\Account.'
+    }
     $stateDirectory = Get-StateDirectory $Root
     [IO.Directory]::CreateDirectory($stateDirectory) | Out-Null
     $script:LogPath = Join-Path $stateDirectory 'sync.log'

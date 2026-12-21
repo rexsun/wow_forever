@@ -649,6 +649,20 @@ try {
     Assert ($installed.settings -eq 'SelfHosted' -and $installed.settingsAccount -eq 'ACC') 'Complete-Install must store the settings mode and the account'
     Assert ($global:restoreCalls -eq 1 -and $installed.selfHostedTree -eq (& $headTree)) 'A re-install with SelfHosted must apply the defaults once more'
     $checks += 3
+    foreach ($badAccount in @('..\..\x', '..', '.', 'a/b', 'C:x', ' ACC', 'ACC ')) {
+        $refused = $null
+        try {
+            & {
+                $Settings = 'SelfHosted'
+                $SettingsAccount = $badAccount
+                $AutoUpdate = 'Off'
+                Complete-Install $syncGame $git 3>$null
+            } | Out-Null
+        } catch { $refused = $_.Exception.Message }
+        $after = Read-SyncState $stateFolder
+        Assert ($refused -eq '-SettingsAccount must be the name of one folder under WTF\Account.' -and $after.settingsAccount -eq 'ACC') "Install must refuse -SettingsAccount '$badAccount' and store nothing"
+        $checks += 1
+    }
     Write-File $configPath $savedConfig
     Save-SyncState $state $savedSyncState
 
