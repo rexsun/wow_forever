@@ -31,7 +31,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     { id = "gi.combatlog", values = { raidCLog = { on = false, rec = false } }, owner = "Details" },
     { id = "gi.fungalmark", values = { raidFungal = { mark = false, say = false } }, owner = "YUI" },
     { id = "gi.bosswarn", values = { raidWarn = { on = false } }, owner = "DBM-Core" },
-    { id = "gi.raidcmd", values = { raidCmd = { alert = false, panel = false, tip = false, recap = false } }, owner = "DBM-Core" },
+    -- 1.15.1: also a boss tips card that opens at the pull of a boss with written tips (bosstip, nil = on).
+    { id = "gi.raidcmd", values = { raidCmd = { alert = false, panel = false, tip = false, recap = false, bosstip = false } }, owner = "DBM-Core" },
     { id = "gi.deathlog", values = { raidDeath = { on = false } }, owner = "Details" },
     -- 1.15.0 adds roster detection (raidBuild.listDetect, off by default), which invites and converts to raid.
     { id = "gi.raidautoinv", values = { raidScan = { ai = false, aiReply = false, grpAuto = false },
@@ -251,6 +252,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     db.raidTears.on, db.raidTears.sound, db.soulstone.on = nil, true, nil
     db.pvpbg.avTurnIn = true
     db.ui.trinketHyjal = nil
+    db.raidCmd.bosstip = true
     db.raidPrep.remind, db.raidPrep.bankAlert, db.raidBuild.listDetect = true, true, true
     w.Tick()
     for _, rule in ipairs(RULES) do AssertValues(db, rule.values, rule.id .. " after settings-page edits") end
@@ -294,7 +296,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     has("TradeReceipt.lua", { "ns.TradeReceipt = TR",
       "function TR.On() local u = ui(); return u ~= nil and u.tradeReceipt2 == true end", "function TR.SetOn(v)" })
     has("MountStub.lua", { "local function mtGet() return ns.db.mountTrinket ~= false end",
-      "MT.wait = true; pcall(MT.Sync); pcall(MT.BtnUpdate) end" })
+      "MT.wait = true; pcall(MT.Sync); pcall(MT.BtnUpdate);" })
     -- 1.6.x moved the mount swap into the Mount module.
     has("../GearInsight_Forever_Mount/MountTrinket.lua", { "ns.MountTrinket = MT",
       "function MT.BtnDB() ns.db.mtBtn = ns.db.mtBtn or {}; return ns.db.mtBtn end",
@@ -379,7 +381,10 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     has("../GearInsight_Forever_Raid/DeathLog.lua", { "local d = ns.db.raidDeath",
       "function DL.On() return DL.DB().on ~= false end" })
     has("../GearInsight_Forever_Raid/RaidCmdStub.lua", { "db.raidCmd = type(db.raidCmd) == \"table\" and db.raidCmd or {}",
-      "for k, v in pairs(DEF) do if d[k] == nil then d[k] = v end end" })
+      "for k, v in pairs(DEF) do if d[k] == nil then d[k] = v end end", "tip = true, bosstip = true," })
+    -- 1.15.1: both the encounter start and the combat fallback open the tips card through this check.
+    has("../GearInsight_Forever_RaidCmd/RaidCmdFight.lua", {
+      "if not (b and b.tips and M.DB().bosstip and RC.UI and RC.UI.TipCard) then return false end" })
     has("../GearInsight_Forever_Raid/RaidAutoInv.lua", {
       "local DEF = { ai = false, aiWords = \"zu\", aiAny = false, aiBench = false, aiReply = false, aiWait = \"\", aiFull = \"\", grpAuto = false }" })
     has("../GearInsight_Forever_Group/LockoutHook.lua", {

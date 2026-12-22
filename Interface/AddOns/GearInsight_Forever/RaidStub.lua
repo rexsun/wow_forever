@@ -200,6 +200,17 @@ if type(origSlash) == "function" then
             if R and R.Page and R.Page.Open then R.Page.Open("prep") end
             return
         end
+        if low == "sonya" or low == "索尼娅" or low == "索尼婭" then
+            local R = load()
+            local RC = R and R.CMD and R.CMD.Load and R.CMD.Load()
+            if RC and RC.ShowBossTip then RC.ShowBossTip("deeps_sonya", "deeps", true) end
+            return
+        end
+        if low == "bossgrp" or low == "切队" or low == "切隊" then
+            local R = load()
+            if R and R.RB and R.RB.UI and R.RB.UI.ToggleBossBar then R.RB.UI.ToggleBossBar() end
+            return
+        end
         return origSlash(msg, ...)
     end
 end

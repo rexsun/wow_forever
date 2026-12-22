@@ -517,7 +517,6 @@ function V:RenderBagBar(w)
                 -- post-combat layout will render any sockets still missing.
                 if A.InCombat() then break end
                 button=B.Appearance:Item(w.root,false);button.image=button.icon
-                B.Cache.tooltipBags[button]=true
                 button:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square","ADD")
                 button:SetScript("OnMouseDown",function() self:FocusWindow(w);B.Actions:CancelDelete() end)
                 button:RegisterForDrag("LeftButton")
@@ -543,8 +542,7 @@ function V:RenderBagBar(w)
                         B.Runtime:CloseNativeBags()
                     end
                 end)
-                button:SetScript("OnEnter",function(owner)
-                    w.hoverBag=owner.bag;owner:LockHighlight();self:Paint(w)
+                local function ShowBagTooltip(owner)
                     if self:ItemTooltipBlocked() then GameTooltip:Hide();return end
                     GameTooltip:SetOwner(owner,"ANCHOR_RIGHT")
                     local title=B:T(owner.kind=="reagent" and "bag.reagent_slot" or "bag.normal_slot")
@@ -562,6 +560,11 @@ function V:RenderBagBar(w)
                     end
                     if owner.itemID then B.Cache:AppendTooltip(owner);GameTooltip:AddLine(B:T("bag.remove_hint")) end
                     GameTooltip:Show()
+                end
+                B.Cache.tooltipBags[button]=ShowBagTooltip
+                button:SetScript("OnEnter",function(owner)
+                    w.hoverBag=owner.bag;owner:LockHighlight();self:Paint(w)
+                    ShowBagTooltip(owner)
                 end)
                 button:SetScript("OnLeave",function(owner) w.hoverBag=nil;owner:UnlockHighlight();self:Paint(w);GameTooltip:Hide() end)
                 w.bagButtons[index]=button
@@ -1004,7 +1007,7 @@ function V:DepositMenu(owner,selectedKind,page)
     end
     self:Menu(owner,rows)
 end
-local cleanupStatuses={"clear","keep","unknown"}
+local cleanupStatuses={"clear","active","keep"}
 local cleanupHeadingHeight=30
 local cleanupGroupHeight=28
 local cleanupColors=B.Appearance.questCleanupColors
@@ -1124,13 +1127,37 @@ function V:AppendQuestCleanupTooltip(result,inCleanup)
     GameTooltip:AddLine(" ")
     if color then
         local r,g,b=G:GetColor(color)
-        GameTooltip:AddLine(B:T("quest_cleanup."..result.status),r,g,b,true)
+        local title=B:T("quest_cleanup."..result.status)
+        local backend=B.QuestCleanup
+        local rows=result.role and backend:Details(result)
+        if rows then
+            local hint=backend:Hint(result,rows)
+            local sr,sg,sb=G:GetColor("color.text.secondary")
+            if not result.reputation and #hint<55 then
+                GameTooltip:AddDoubleLine(title,hint,r,g,b,1,1,1)
+            else
+                GameTooltip:AddLine(title,r,g,b,true)
+                GameTooltip:AddLine(hint,1,1,1,true)
+            end
+            local limit=IsShiftKeyDown() and math.min(12,#rows) or 2
+            for i=1,math.min(limit,#rows) do
+                local row=rows[i]
+                GameTooltip:AddDoubleLine(row.name,backend:RowHint(row),1,1,1,sr,sg,sb)
+            end
+            if #rows>limit and limit==2 then
+                GameTooltip:AddLine(string.format(B:T("quest_cleanup.hint_more"),#rows-limit),sr,sg,sb,true)
+            elseif #rows>limit then
+                GameTooltip:AddLine(string.format(B:T("quest_cleanup.hint_links"),#rows),sr,sg,sb,true)
+            end
+        else
+            GameTooltip:AddLine(title,r,g,b,true)
+            if result.reason then GameTooltip:AddLine(result.reason,1,1,1,true) end
+        end
     end
-    if result.reason then GameTooltip:AddLine(result.reason,1,1,1,true) end
     if result.materialQuestID then
         GameTooltip:AddLine(B.QuestCleanup:MaterialHint(result),1,1,1,true)
     end
-    if color and inCleanup and not result.discardBlocked then
+    if result.status=="clear" and inCleanup and not result.discardBlocked then
         local r,g,b=G:GetColor("color.state.warning")
         GameTooltip:AddLine(B:T("quest_cleanup.discard_stack"),r,g,b,true)
     end
@@ -1157,12 +1184,32 @@ local function ShowCleanupItemTooltip(button)
     GameTooltip:Show()
 end
 
+local cleanupButtons=setmetatable({},{__mode="k"})
+function V:RefreshQuestHover(key)
+    if key~="LSHIFT" and key~="RSHIFT" then return end
+    if GameTooltip:IsForbidden() or not GameTooltip:IsShown() then return end
+    local owner=GameTooltip:GetOwner()
+    if not owner then return end
+    local data=self.buttonData[owner]
+    local result=data and data.questCleanupResult or cleanupButtons[owner] and owner.cleanupResult
+    if not result or not result.rows or #result.rows<=2 then return end
+    if data and B:GetConfig().showQuestCleanupTooltip==false then return end
+    if cleanupButtons[owner] then ShowCleanupItemTooltip(owner)
+    elseif data then
+        local update=owner.UpdateTooltip or owner:GetScript("OnEnter")
+        if not update then return end
+        update(owner)
+    else return end
+    return true
+end
+
 local function CleanupItemButton(w,parent)
     local button=B.Appearance:Item(parent,false)
+    cleanupButtons[button]=true
     button:EnableMouse(true)
     button:RegisterForClicks("RightButtonUp")
     button:SetScript("OnClick",function(owner,mouse)
-        if mouse=="RightButton" and owner.cleanupItem and not owner.cleanupResult.discardBlocked then
+        if mouse=="RightButton" and owner.cleanupItem and owner.cleanupResult.status=="clear" and not owner.cleanupResult.discardBlocked then
             RequestQuestCleanup(w,{owner.cleanupItem},owner.cleanupResult.status)
         end
     end)
@@ -1203,7 +1250,7 @@ local function PaintQuestCleanup(w)
                 end
                 if rebound or resized then B.Appearance:CellAppearance(button,false,item) end
                 if changed or resized then
-                    B.Appearance:CellQuest(button,status=="keep" and (item.questVisual or "item") or nil)
+                    B.Appearance:CellQuest(button,status=="active" and "item" or status=="keep" and item.questVisual=="starter" and "starter" or nil)
                     B.Appearance:CellQuestCleanup(button,status=="clear",rebound)
                 end
                 local x=(index-1)%page.cols*step
@@ -1294,10 +1341,11 @@ function V:RefreshQuestCleanup()
     for _,group in pairs(page.groups) do group.items,group.results={},{} end
     local items=self:Items(w)
     for _,item in ipairs(items) do
-        if backend and B.Classification:Matches(item,page.query) then
+        if backend then
             local result=backend:Get(item)
             local group=result and page.groups[result.status]
-            if group then
+            if group and (B.Classification:Matches(item,page.query)
+                or result.itemID and backend:MatchesQuest(result,page.query)) then
                 group.items[#group.items+1]=item
                 group.results[#group.results+1]=result
             end
@@ -1311,11 +1359,17 @@ function V:RefreshQuestCleanup()
     local step=page.slotSize+3
     page.cols=math.max(1,math.floor((width+3)/step))
     page:SetSize(width,height);page.scroll:SetSize(width,scrollHeight)
-    local y=0
+    local filtered=page.query:find("%S")~=nil
+    local noClear=not filtered and #page.groups.clear.items==0
+    local y=noClear and cleanupHeadingHeight+8 or 0
     for _,status in ipairs(cleanupStatuses) do
         local group=page.groups[status]
         local count=#group.items
         if count>0 then
+            if group.discard and group.filtered~=filtered then
+                group.filtered=filtered
+                B.Appearance:SetButtonText(group.discard,B:T(filtered and "quest_cleanup.discard_filtered" or "quest_cleanup.discard_group"))
+            end
             group.header:SetWidth(width)
             group.header:ClearAllPoints();group.header:SetPoint("TOPLEFT",0,-y)
             local title=string.format(B:T("quest_cleanup.group_count"),B:T("quest_cleanup."..status),count)
@@ -1330,8 +1384,8 @@ function V:RefreshQuestCleanup()
         end
         group.header:SetShown(count>0)
     end
-    page.empty:SetText(B:T(page.query:find("%S") and "quest_cleanup.no_match" or "quest_cleanup.empty"))
-    page.empty:SetShown(y==0)
+    page.empty:SetText(B:T(filtered and "quest_cleanup.no_match" or "quest_cleanup.empty"))
+    page.empty:SetShown(noClear or y==0)
     page.content:SetSize(width,math.max(scrollHeight,y))
     page.maxScroll=math.max(0,y-scrollHeight)
     page.scroll:SetVerticalScroll(math.min(page.scroll:GetVerticalScroll(),page.maxScroll))

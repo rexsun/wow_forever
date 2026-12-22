@@ -173,16 +173,35 @@ local function build(host)
             p.cells[i] = c
         end
     end
-    -- 12-20 20人团视图右下说明卡（6~8 队隐藏时展示，标明 1~4 队正式 20 人 + 5 队最多 5 人替补）
+    -- 12-20 20人团视图右下：BOSS 一键切队面板（左键点 BOSS 名直接改 1~4 队，右键存当前分组）
     local c20 = CreateFrame("Frame", nil, p)
     c20:SetPoint("TOPLEFT", CW + 8, -100 - (GH + 5 * CH + 8))
     c20:SetSize(3 * CW + 4, GH + 5 * CH)
     local c20bg = c20:CreateTexture(nil, "BACKGROUND")
     c20bg:SetAllPoints()
     if c20bg.SetColorTexture then c20bg:SetColorTexture(1, 0.82, 0.25, 0.05) end
-    c20.t1 = fs(c20, 12, -12, 3 * CW - 20, "GameFontNormal")
-    c20.t2 = fs(c20, 12, -34, 3 * CW - 20, "GameFontHighlightSmall")
-    c20.t3 = fs(c20, 12, -56, 3 * CW - 20, "GameFontHighlightSmall", true)
+    c20.t1 = fs(c20, 8, -4, 310, "GameFontNormalSmall")
+    c20.t2 = fs(c20, 8, -18, 310, "GameFontHighlightSmall")
+    c20.t3 = fs(c20, 8, -88, 3 * CW - 14, "GameFontHighlightSmall")
+    c20.barBtn = ns.Button(c20, L("浮条", "Bar"), 46, 18)
+    c20.barBtn:SetPoint("TOPRIGHT", -54, -4)
+    c20.barBtn:SetScript("OnClick", function() U.ToggleBossBar() end)
+    c20.expBtn = ns.Button(c20, L("导出", "Exp"), 46, 18)
+    c20.expBtn:SetPoint("TOPRIGHT", -4, -4)
+    c20.expBtn:SetScript("OnClick", function()
+        local s = RB.ExportBossGroups and RB.ExportBossGroups()
+        if s and p.eb then p.eb:SetText(s); p.eb:HighlightText(); p.eb:SetFocus(); R.Print(L("已导出 GIRB1 到下方输入框，Ctrl+C 复制", "Exported GIRB1 to box below, press Ctrl+C"))
+        else R.Print(L("还没有保存任何 BOSS 分组（右键 BOSS 名可存当前 1~4 队）", "No boss groups saved yet (right-click any boss to save)")) end
+    end)
+    c20.bbtns = {}
+    for i = 1, 15 do
+        local b = ns.Button(c20, "", 90, 17)
+        local col, row = (i - 1) % 5, math.floor((i - 1) / 5)
+        b:SetPoint("TOPLEFT", 6 + col * 93, -34 - row * 18)
+        call(b, "RegisterForClicks", "LeftButtonUp", "RightButtonUp")
+        b:Hide()
+        c20.bbtns[i] = b
+    end
     c20:Hide()
     p.card20 = c20
     local by = -100 - 2 * (GH + 5 * CH + 8) - 2
@@ -290,7 +309,7 @@ local function build(host)
     local eb = CreateFrame("EditBox", nil, p, "InputBoxTemplate")
     eb:SetSize(442, 20); eb:SetPoint("TOPLEFT", 120, ty)
     call(eb, "SetAutoFocus", false)
-    call(eb, "SetMaxLetters", 1200)
+    call(eb, "SetMaxLetters", 0)
     eb:SetScript("OnEnterPressed", function(self) U.ImportText(self:GetText()); call(self, "ClearFocus") end)
     eb:SetScript("OnEscapePressed", function(self) call(self, "ClearFocus"); U.Refresh() end)
     p.eb = eb
@@ -345,13 +364,15 @@ function U.ImportText(text)
     local s = RB.Trim(text)
     local isRoster = s:sub(1, 6) == "GIRP2|" or s:sub(1, 6) == "GIRP1|" or s:sub(1, 1) == "#"
         or s:find("[\n,; ]") or s:find("，", 1, true) or s:find("、", 1, true) or s:find("；", 1, true)
-    if RB.Import(s) then
+    if s:sub(1, 6) == "GIRB1|" and RB.ImportBossGroups and RB.ImportBossGroups(s) then
+        -- 已在 ImportBossGroups 里打印导入数量
+    elseif RB.Import(s) then
         R.Print(L("开团模板已导入", "Template imported"))
     elseif RB.Rec and RB.Rec.ImportRoster and isRoster and RB.Rec.ImportRoster(s) then
         -- 已在 ImportRoster 里打印名单摘要
     else
-        R.Print(L("|cffff6060导入串不认识（模板要以 GIRT1| 开头；名单请贴 GIRP2/GIRP1 或用逗号/换行分隔人名）|r",
-            "|cffff6060Unrecognized import (GIRT1 template or GIRP2/name roster)|r"))
+        R.Print(L("|cffff6060导入串不认识（模板 GIRT1| · BOSS分组 GIRB1| · 名单 GIRP2/人名）|r",
+            "|cffff6060Unrecognized import (GIRT1 template / GIRB1 boss groups / GIRP2 roster)|r"))
     end
     U.Refresh()
 end
@@ -370,6 +391,7 @@ function U.PickTemplate(anchor)
                 or L("开团：名单里没有坑位 / 小队信息（要网站排团页的 GIRP2 导入串）", "Builder: roster has no slots (needs GIRP2)")) end
             U.Refresh()
         end },
+        { text = L("打开 BOSS 一键切队浮条（/gi 切队）", "Open BOSS group-switch bar (/gi bossgrp)"), fn = function() U.ToggleBossBar(true) end },
         { text = L("清空全部坑位（从零自选职业与职责）", "Clear all slots (custom from scratch)"), fn = function() RB.ClearTemplate(); U.sel = nil; U.Refresh() end },
         { text = L("只保留职责要求（清掉具体职业限制）", "Keep roles only (clear class requirements)"), fn = function()
             local t = RB.Template()
@@ -509,10 +531,28 @@ function U.Refresh()
         if showCard then
             local mainCur = by[1].n + by[2].n + by[3].n + by[4].n
             local mainNeed = math.min(20, st.need > 0 and st.need or 20)
-            p.card20.t1:SetText(L("|cffffd20020 人团视角|r · 1~4 队正式（20 人）+ 5 队替补（最多 5 人）", "|cffffd20020-Man View|r · G1-4 Main (20) + G5 Bench (max 5)"))
-            p.card20.t2:SetText(string.format(L("正式团员：|cff33ff99%d / %d|r　　替补位：|cffff9933%d / 5|r", "Main: |cff33ff99%d / %d|r    Bench: |cffff9933%d / 5|r"), mainCur, mainNeed, by[5].n))
-            p.card20.t3:SetText(L("|cff999999· 6~8 队已自动隐藏，界面更清爽；\n· 5 队为替补队（最多 5 人），点击空格可指定特定替补职业/职责；\n· 点下方「模板 ▼」可随时切换 20 人 / 40 人视角。|r",
-                "|cff999999· Groups 6-8 hidden automatically.\n· Group 5 holds up to 5 bench players (click slots to customize).\n· Switch between 20-man and 40-man anytime in Template menu.|r"))
+            p.card20.t1:SetText(L("|cffffd20020人团 · BOSS一键切队|r（左键切队 / 右键存当前）", "|cffffd20020-Man · Boss Switch|r (L:Apply / R:Save)"))
+            p.card20.t2:SetText(string.format(L("正式：|cff33ff99%d/%d|r　替补：|cffff9933%d/5|r　点BOSS直接改分组", "Main: |cff33ff99%d/%d|r  Bench: |cffff9933%d/5|r  Click boss to switch"), mainCur, mainNeed, by[5].n))
+            local blist = RB.BossList and RB.BossList() or {}
+            local savedN = 0
+            for i, b in ipairs(p.card20.bbtns or {}) do
+                local bn = blist[i]
+                if bn then
+                    local e = RB.BossGroup and RB.BossGroup(bn)
+                    if e then savedN = savedN + 1 end
+                    local act = RB.activeBoss == bn
+                    local col = act and "ffd200" or (e and "33ff99" or "888888")
+                    b:SetText("|cff" .. col .. bn .. "|r")
+                    b:SetScript("OnClick", function(_, btnName)
+                        if btnName == "RightButton" then RB.SaveBossGroup(bn)
+                        else local ok, why = RB.ApplyBossGroup(bn); if not ok and why ~= "empty" and why ~= "noraid" then U.Why(ok, why) end end
+                        U.Refresh()
+                    end)
+                    b:Show()
+                else b:Hide() end
+            end
+            p.card20.t3:SetText(string.format(L("|cff999999已存 %d/%d 个BOSS · 底部输入框支持粘贴 GIRB1 批量导入 · /gi 切队 开独立浮条|r",
+                "|cff999999Saved %d/%d bosses · Paste GIRB1 below to bulk import · /gi bossgrp for bar|r"), savedN, #blist))
         end
     end
     if p.eb and not (p.eb.HasFocus and p.eb:HasFocus()) then p.eb:SetText(RB.Export(tpl)) end
@@ -552,3 +592,112 @@ end
 function U.Hide() if page then page:Hide() end end
 function U.IsShown() return page and page:IsShown() or false end
 function U.Page() return page end
+
+-- ---------- 独立可拖动「BOSS 一键切队」浮条（/gi 切队）：左键点 BOSS 名立刻改 1~4 队，右键存当前分组 ----------
+local bbar
+local function bossTipLines(bn)
+    local e = RB.BossGroup and RB.BossGroup(bn)
+    if not e then
+        return {
+            L("尚未保存该 BOSS 的分组", "No groups saved for this boss yet"),
+            L("|cff33ff99右键点击：把当前 1~4 队直接存到这个 BOSS|r", "|cff33ff99Right-click: save current G1-4 to this boss|r"),
+            L("|cff999999或在「团本 → 开团」底部粘贴 GIRB1 串一次导入全部 BOSS|r", "|cff999999Or paste GIRB1 in Raids > Builder to import all bosses|r"),
+        }
+    end
+    local out = {}
+    for g = 1, 5 do
+        if e.g[g] and #e.g[g] > 0 then
+            out[#out + 1] = string.format(L("|cffffd200%d队：|r%s", "|cffffd200G%d: |r%s"), g, table.concat(e.g[g], L("、", ", ")))
+        end
+    end
+    if e.spec then
+        local sp = {}
+        for nm, s in pairs(e.spec) do sp[#sp + 1] = nm .. "(" .. s .. ")" end
+        if #sp > 0 then out[#out + 1] = L("|cff60d0ff双修：|r", "|cff60d0ffDual-spec: |r") .. table.concat(sp, L("、", ", ")) end
+    end
+    out[#out + 1] = L("|cff33ff99左键：立刻按此 BOSS 改小队分组|r", "|cff33ff99Left-click: apply groups now|r")
+    out[#out + 1] = L("|cff999999右键：用当前 1~4 队覆盖保存|r", "|cff999999Right-click: overwrite with current G1-4|r")
+    return out
+end
+function U.RefreshBossBar()
+    if not (bbar and bbar:IsShown()) then return end
+    local blist = RB.BossList and RB.BossList() or {}
+    local cols = 4
+    local bw, bh = 104, 20
+    local n = math.min(#blist, 16)
+    local rows = math.max(1, math.ceil(n / cols))
+    bbar:SetSize(cols * (bw + 4) + 12, 30 + rows * (bh + 3) + 16)
+    local act = RB.activeBoss
+    bbar.title:SetText("|cffffd200" .. L("BOSS 一键切队", "Boss Group Switch") .. "|r" .. (act and ("  |cff33ff99" .. act .. "|r") or ""))
+    local ae = act and RB.BossGroup and RB.BossGroup(act)
+    bbar.wsp:SetShown(ae ~= nil and (ae.spec ~= nil or ae.note ~= nil))
+    for i = 1, 16 do
+        local b = bbar.btns[i]
+        local bn = blist[i]
+        if bn then
+            local e = RB.BossGroup and RB.BossGroup(bn)
+            local col = (act == bn) and "ffd200" or (e and "33ff99" or "888888")
+            b:SetText("|cff" .. col .. bn .. "|r")
+            b.bn = bn
+            b:Show()
+        else b:Hide() end
+    end
+    bbar.foot:ClearAllPoints(); bbar.foot:SetPoint("BOTTOMLEFT", 8, 4)
+end
+function U.ToggleBossBar(forceShow)
+    if not (CreateFrame and UIParent) then return false end
+    if not bbar then
+        local f = CreateFrame("Frame", "GIFRaidBossGroupBar", UIParent)
+        f:SetSize(440, 120); f:SetFrameStrata("HIGH")
+        local pos = RB.DB().bgPos
+        if type(pos) == "table" and pos[1] then f:SetPoint(pos[1], UIParent, pos[2] or pos[1], pos[3] or 0, pos[4] or 0)
+        else f:SetPoint("TOP", UIParent, "TOP", 0, -110) end
+        f:SetMovable(true); f:EnableMouse(true); f:SetClampedToScreen(true)
+        f:RegisterForDrag("LeftButton")
+        f:SetScript("OnDragStart", function(self) self:StartMoving() end)
+        f:SetScript("OnDragStop", function(self)
+            self:StopMovingOrSizing()
+            local a, _, rp, x, y = self:GetPoint(1)
+            if a then RB.DB().bgPos = { a, rp, math.floor((x or 0) + 0.5), math.floor((y or 0) + 0.5) } end
+        end)
+        f.bg = f:CreateTexture(nil, "BACKGROUND"); f.bg:SetAllPoints()
+        if f.bg.SetColorTexture then f.bg:SetColorTexture(0.04, 0.04, 0.07, 0.90) end
+        f.bar = f:CreateTexture(nil, "ARTWORK"); f.bar:SetHeight(1)
+        f.bar:SetPoint("TOPLEFT", 0, -24); f.bar:SetPoint("TOPRIGHT", 0, -24)
+        if f.bar.SetColorTexture then f.bar:SetColorTexture(1, 0.82, 0, 0.45) end
+        f.title = fs(f, 8, -6, 260, "GameFontNormalSmall")
+        f.wsp = ns.Button(f, L("通知双修", "Whisper"), 64, 18)
+        f.wsp:SetPoint("TOPRIGHT", -32, -3)
+        f.wsp:SetScript("OnClick", function() RB.WhisperBossSpecs() end)
+        f.wsp:Hide()
+        f.x = R.TextButton(f, "|cff999999" .. L("关", "x") .. "|r", 24, 18)
+        f.x:SetPoint("TOPRIGHT", -4, -3)
+        f.x:SetScript("OnClick", function() f:Hide() end)
+        f.btns = {}
+        local bw, bh = 104, 20
+        for i = 1, 16 do
+            local b = ns.Button(f, "", bw, bh)
+            local col, row = (i - 1) % 4, math.floor((i - 1) / 4)
+            b:SetPoint("TOPLEFT", 8 + col * (bw + 4), -28 - row * (bh + 3))
+            call(b, "RegisterForClicks", "LeftButtonUp", "RightButtonUp")
+            b:SetScript("OnClick", function(self, btnName)
+                if not self.bn then return end
+                if btnName == "RightButton" then RB.SaveBossGroup(self.bn)
+                else local ok, why = RB.ApplyBossGroup(self.bn); if not ok and why ~= "empty" and why ~= "noraid" then U.Why(ok, why) end end
+                U.RefreshBossBar()
+                if page and page:IsShown() then U.Refresh() end
+            end)
+            if R.AI and R.AI.Tip then R.AI.Tip(b, L("BOSS 一键切队", "Boss Group Switch"), function() return b.bn and bossTipLines(b.bn) or {} end) end
+            b:Hide()
+            f.btns[i] = b
+        end
+        f.foot = fs(f, 8, -100, 420, "GameFontHighlightSmall")
+        if f.foot.SetTextColor then f.foot:SetTextColor(0.6, 0.6, 0.6) end
+        f.foot:SetText(L("左键点BOSS名=直接改分组 · 右键=存当前1~4队 · 可拖动", "L-click boss=apply groups · R-click=save G1-4 · drag to move"))
+        f:Hide()
+        bbar = f
+        U.bossBar = f
+    end
+    if forceShow or not bbar:IsShown() then bbar:Show(); U.RefreshBossBar(); return true end
+    bbar:Hide(); return false
+end

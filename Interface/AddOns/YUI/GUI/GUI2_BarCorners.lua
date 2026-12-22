@@ -241,6 +241,7 @@ end
 
 local function Detach(binding, releasing)
     if not binding then return end
+    if binding.clip then Detach(binding.clip, releasing) end
     for i = #binding, 1, -1 do
         if RemoveTarget(binding, binding[i], releasing) or releasing then
             binding[i] = binding[#binding]
@@ -307,6 +308,13 @@ local function DetachMasks(state, releasing)
     Detach(state.back, releasing)
     Detach(state.hole, releasing)
     Detach(state.stripBinding, releasing)
+    if state.tintMaterials then
+        for i = 1, #state.tintMaterials do Detach(state.tints[state.tintMaterials[i]], releasing) end
+        state.tintMaterials = nil
+    end
+    if state.resourceLayers then
+        for _, binding in pairs(state.resourceLayers) do Detach(binding, releasing) end
+    end
 end
 
 -- ReleaseWidgetTree marks the frame first, then visits its still-owned
@@ -315,6 +323,9 @@ function GUI:ReleaseWidgetCorners(frame)
     if not frame then return end
     DetachMasks(frame.gui2StaticCorners, frame)
     DetachMasks(frame.gui2BarCorners, frame)
+    for i = 1, frame.gui2RoundedCellCount or 0 do
+        DetachMasks(frame.resourceCells[i].gui2BarCorners, frame)
+    end
     DetachMasks(frame.gui2ButtonCorners, frame)
 end
 
@@ -448,6 +459,23 @@ local function Bind(state, overlay, background, radius, border, projection, fill
         and Attach(state.hole, stroke, overlay, state.bounds or overlay, root, radius - border, bits, true, border)
 end
 
+local function RestoreBarEdges(frame, state, thickness)
+    if not OwnsEdges(state.overlay, state.edges) then return end
+    local config = frame.gui2ResourceDisplayConfig
+    local separate = config and (config.mode == "cells" or config.mode == "dots")
+    ShowEdges(state.edges, not separate and thickness > 0)
+    if not frame.resourceBorderEdges and frame.collapseAdjacentBorder and GUI.RestoreProgressCornerEdges then
+        GUI:RestoreProgressCornerEdges(frame)
+    end
+end
+
+local function RejectBarLayer(frame, state)
+    state.failedFill, state.failedTints = state.fill.target, frame.gui2AuraBarThresholdMaterials
+    Unbind(state)
+    RestoreBarEdges(frame, state, state.thickness)
+    return false
+end
+
 -- A swing marker may be created after the first duration arrives, or move
 -- all the way to an endpoint. All lines live on one fixed decoration layer.
 function GUI:BindResourceCornerLines(frame)
@@ -461,11 +489,24 @@ function GUI:BindResourceCornerLines(frame)
         state.lines = binding
     end
     if binding.target then
-        BindTarget(binding, lines[#lines], owner)
+        local line = lines[#lines]
+        if OwnedBy(line, owner) and not BindTarget(binding, line, owner) then return RejectBarLayer(frame, state) end
     elseif Attach(binding, lines[1], owner, state.track, state.root,
         state.radius - state.inset, state.bits, false, state.inset, state.wrap) then
-        for i = 2, #lines do BindTarget(binding, lines[i], owner) end
+        for i = 2, #lines do
+            if not BindTarget(binding, lines[i], owner) then return RejectBarLayer(frame, state) end
+        end
+    else
+        return RejectBarLayer(frame, state)
     end
+end
+
+local function BindBarLayer(state, binding, owner, fill)
+    if not Attach(binding, fill, owner, state.track, state.root,
+        state.radius - state.inset, state.bits, false, state.inset, state.wrap) then return false end
+    if state.wrap ~= "CLAMP" then return true end
+    binding.track, binding.pixel = state.track, state.pixel
+    return ClipMaterial(binding, owner, fill)
 end
 
 -- Called only inside the native initializer. No reference to the texture,
@@ -478,9 +519,7 @@ function GUI:BindResourceDurationCorners(frame, owner)
     local fill = owner:GetStatusBarTexture()
     if not (fill and owner.CreateMaskTexture) then return false end
     local binding = {}
-    if not Attach(binding, fill, owner, state.track, state.root,
-        state.radius - state.inset, state.bits, false, state.inset, state.wrap) then return false end
-    if state.wrap == "CLAMP" and not ClipMaterial({ track = state.track, pixel = state.pixel }, owner, fill) then
+    if not BindBarLayer(state, binding, owner, fill) then
         Detach(binding)
         return false
     end
@@ -757,14 +796,32 @@ function GUI:CreateRoundedButtonSurface(button, root, radius)
     return state.stroke, state.bounds
 end
 
-local function RestoreBarEdges(frame, state, thickness)
-    if not OwnsEdges(state.overlay, state.edges) then return end
-    local config = frame.gui2ResourceDisplayConfig
-    local separate = config and (config.mode == "cells" or config.mode == "dots")
-    ShowEdges(state.edges, not separate and thickness > 0)
-    if not frame.resourceBorderEdges and frame.collapseAdjacentBorder and GUI.RestoreProgressCornerEdges then
-        GUI:RestoreProgressCornerEdges(frame)
+function GUI:ReleaseAuraThresholdCorners(frame)
+    local state = frame.gui2BarCorners
+    if not (state and state.tints) then return end
+    for _, binding in pairs(state.tints) do Detach(binding) end
+    state.tintMaterials, state.failedFill, state.failedTints = nil, nil, nil
+end
+
+-- Direct stack tints are public, full-track StatusBars. Their owner can
+-- change without affecting the geometry of the progress projection.
+local function BindAuraThresholds(frame, state)
+    local materials = frame.gui2AuraBarThresholdMaterials
+    if materials == state.tintMaterials then return true end
+    if state.tintMaterials then GUI:ReleaseAuraThresholdCorners(frame) end
+    if not materials then return true end
+    state.tintMaterials = materials
+    if not state.tints or state.tintPool ~= frame.gui2DirectThresholdPool then
+        state.tints, state.tintPool = {}, frame.gui2DirectThresholdPool
     end
+    for i = 1, #materials do
+        local owner = materials[i]
+        local binding = state.tints[owner] or {}
+        state.tints[owner] = binding
+        if not Accessible(owner) or not owner.GetStatusBarTexture
+            or not BindBarLayer(state, binding, owner, owner:GetStatusBarTexture()) then return false end
+    end
+    return true
 end
 
 function GUI:RefreshProjectedBarCorners(frame, restyled, previewColor)
@@ -776,6 +833,8 @@ function GUI:RefreshProjectedBarCorners(frame, restyled, previewColor)
     local projection = frame.nativeVisibleStatusBar
     if not track or track.gui2Released or not projection or projection.gui2Released
         or not overlay or overlay.gui2Released then return false end
+    if frame.gui2FilteredAuraBar and (not Accessible(track) or not Accessible(projection)
+        or not Accessible(overlay)) then return false end
     local color = previewColor or style.borderColor
     local pixel = self:GetPixelSize(track, 1, 1)
     -- Reserve one physical pixel for the middle slice. Flooring in UI
@@ -795,6 +854,15 @@ function GUI:RefreshProjectedBarCorners(frame, restyled, previewColor)
         and background.AddMaskTexture and background.RemoveMaskTexture
     if not valid and not restyled and not state.active and state.thickness == thickness then
         return false
+    end
+    -- Native samples may refresh the bridge every frame. Retry a rejected
+    -- layer on a restyle or a new contour/material, not on each count.
+    if state.failedFill then
+        if not restyled and state.failedFill == fill and state.failedTints == frame.gui2AuraBarThresholdMaterials
+            and state.radius == radius and state.border == border and state.pixel == pixel
+            and state.alpha == color[4] and state.boundBits == state.bits and state.boundRoot == state.root
+            and state.track == track and state.overlay == overlay then return false end
+        state.failedFill, state.failedTints = nil, nil
     end
     if not valid or not state.active or state.radius ~= radius or state.border ~= border or state.pixel ~= pixel
         or state.alpha ~= color[4] or state.boundBits ~= state.bits or state.boundRoot ~= state.root
@@ -817,14 +885,15 @@ function GUI:RefreshProjectedBarCorners(frame, restyled, previewColor)
             return false
         end
         state.active = true
-        if frame.resourceLines then self:BindResourceCornerLines(frame) end
+        if frame.resourceLines and self:BindResourceCornerLines(frame) == false then return false end
         state.revision = (state.revision or 0) + 1
-    elseif not restyled then
+    elseif not restyled and state.tintMaterials == frame.gui2AuraBarThresholdMaterials then
         return true
     elseif not OwnsEdges(overlay, state.edges) or (state.stroke and not OwnedBy(state.stroke, overlay)) then
         Unbind(state)
         return false
     end
+    if not BindAuraThresholds(frame, state) then return RejectBarLayer(frame, state) end
     -- ApplyStatusBarChrome can restore the original edges on a cold restyle.
     ShowEdges(state.edges, state.strips == true)
     if state.strips then
@@ -838,7 +907,7 @@ end
 
 -- Optional after ApplyStatusBarChrome. The caller owns a set of positive and
 -- inverse contours indexed by the TL/TR/BL/BR bit mask (1, 2, 4, 8).
-function GUI:SetProjectedBarCorners(frame, corners, style, root, restyled)
+function GUI:SetProjectedBarCorners(frame, corners, style, root, restyled, preview)
     if not frame or frame.gui2Released or (frame.track and frame.track.gui2Released) then return false end
     if not frame.gui2CornerUpdating then
         frame.gui2ExplicitBarBinding = corners and true or nil
@@ -858,7 +927,7 @@ function GUI:SetProjectedBarCorners(frame, corners, style, root, restyled)
             local thickness = (style or state.style).borderThickness or 0
             Unbind(state, thickness)
             RestoreBarEdges(frame, state, thickness)
-            state.style = nil
+            state.style, state.failedFill, state.failedTints = nil, nil, nil
         end
         return false
     end
@@ -868,17 +937,113 @@ function GUI:SetProjectedBarCorners(frame, corners, style, root, restyled)
     end
     state.style, state.root = style, root
     state.request, state.bits = math.min(16, math.floor(corners.radius)), math.floor(corners.bits)
-    return self:RefreshProjectedBarCorners(frame, restyled ~= false)
+    return self:RefreshProjectedBarCorners(frame, restyled ~= false, preview)
 end
 
--- Only the single, stationary track can be clipped as a whole. Other modes
--- have independent bars or native layers which must retain their own edges.
+-- Points own their silhouette. Rectangles use either the common stationary
+-- track or one stationary track per cell, including during native recharge.
 function GUI:CanRoundResourceBar(config)
     if not config then return true end
-    return (not config.mode or config.mode == "bar" or config.mode == "divided")
-        and not config.independentCells and not config.partialRecharge and not config.rechargeProgress
-        and not config.auraApplicationSpellIDs and not config.auraApplicationVariants
-        and not (config.thresholdColorEnabled and config.thresholdMode == "value")
+    return not config.mode or config.mode == "bar" or config.mode == "divided" or config.mode == "cells"
+end
+
+-- Each StatusBar owns its texture. Anchor its mask to the fixed outline,
+-- never to its moving fill or recharge gate. Only layout/style visits here.
+local function ResourceLayer(state, owner)
+    if not Accessible(owner) or not owner.GetStatusBarTexture then return false end
+    local target = owner:GetStatusBarTexture()
+    local layers = state.resourceLayers
+    if not layers then
+        layers = {}
+        state.resourceLayers = layers
+    end
+    local binding = layers[owner]
+    if not binding then
+        binding = {}
+        layers[owner] = binding
+    end
+    binding.used = true
+    if target and binding.target == target and binding.revision == state.revision then return true end
+    Detach(binding)
+    if StillBound(binding) or StillBound(binding.clip) or not BindBarLayer(state, binding, owner, target) then
+        return false
+    end
+    binding.revision = state.revision
+    return true
+end
+
+local function ResourceLayers(frame, config, cell)
+    local state = (cell or frame).gui2BarCorners
+    local thresholds = config.thresholdColorEnabled and config.valueKind == "discrete" and config.thresholds
+    local low = thresholds and thresholds.low and thresholds.low.enabled
+    local high = config.chargedPointColor or config.hasChargedPoints or thresholds and thresholds.high and thresholds.high.enabled
+    local recharge = config.rechargeProgress or config.independentCells
+    if not cell and config.partialRecharge and not ResourceLayer(state, frame.resourcePartialBar) then return false end
+    if low or high or recharge then
+        -- Whole bars have fixed logical segments. Only those intersecting
+        -- an end curve need masks, even when the radius spans several.
+        local metrics = not cell and frame.gui2ResourceLogicalMetrics
+        local count = metrics and metrics.count or 1
+        local extent = state.radius / state.pixel + 1
+        for i = 1, count do
+            local segment = metrics and metrics.cells[i]
+            if not segment or segment.offsetPixels < extent
+                or segment.offsetPixels + segment.mainPixels > metrics.totalMainPixels - extent then
+                local colors = cell or frame.resourceSecretOverlayCells[i]
+                if low and (not ResourceLayer(state, colors.thresholdLow)
+                    or not ResourceLayer(state, colors.thresholdReset)) then return false end
+                if high and not ResourceLayer(state, colors.thresholdHigh) then return false end
+                if recharge and not ResourceLayer(state, (cell or frame.resourceRechargeCells[i]).rechargeBar) then
+                    return false
+                end
+            end
+        end
+    end
+    if state.resourceLayers then
+        for _, binding in pairs(state.resourceLayers) do
+            if not binding.used and binding.target then Detach(binding) end
+            binding.used = nil
+        end
+    end
+    return true
+end
+
+local function ClearResourceCells(frame, keep)
+    for i = keep + 1, frame.gui2RoundedCellCount or 0 do
+        local cell = frame.resourceCells[i]
+        local state = cell.gui2BarCorners
+        if state and state.style then
+            GUI:SetProjectedBarCorners(cell, nil, state.style)
+            -- The point renderer has already painted its own rim.
+            if frame.gui2ResourceDisplayConfig.mode == "dots" then ShowEdges(cell.borderEdges, false) end
+        end
+    end
+    frame.gui2RoundedCellCount = keep > 0 and keep or nil
+end
+
+function GUI:ClearResourceCornerShape(frame)
+    if frame.gui2RoundedCellCount then ClearResourceCells(frame, 0) end
+    local state = frame.gui2BarCorners
+    if state and state.style then self:SetProjectedBarCorners(frame, nil, state.style) end
+end
+
+local function RoundResourceCells(frame, config, params, style, root, restyled, preview)
+    local count = frame.gui2ResourceActiveCellCount or 0
+    ClearResourceCells(frame, count)
+    for i = 1, count do
+        local cell = frame.resourceCells[i]
+        cell.track, cell.gui2ProjectedTrackTexture = cell.host, cell.background
+        cell.gui2ProjectedFill = true
+        cell.nativeVisibleStatusBar, cell.nativeBorderOverlay = cell.statusBar, cell.borderOverlay
+        cell.nativeBorderEdges = cell.borderEdges
+        cell.barWidth, cell.barHeight = cell.gui2ResourceShadowWidth, cell.gui2ResourceShadowHeight
+        if not GUI:SetProjectedBarCorners(cell, params, style, root, restyled, preview)
+            or not ResourceLayers(frame, config, cell) then
+            ClearResourceCells(frame, 0)
+            return false
+        end
+    end
+    return count > 0
 end
 
 local function BarStyle(frame)
@@ -914,18 +1079,22 @@ local function BarStyle(frame)
     return style
 end
 
-local function RefreshShape(frame, restyled)
+local function RefreshShape(frame, restyled, preview)
     local radius, bits = GUI:ResolveCorners(frame)
     local root = radius > 0 and (frame.gui2CornerRoot or GUI:GetCornerRoot())
     local plain = frame.gui2Component == nil and not frame.gui2CornerExternal
-    if not root or not GUI:CanRoundResourceBar(frame.gui2ResourceDisplayConfig) then
+    local config = frame.gui2ResourceDisplayConfig
+    local cells = config and config.mode == "cells"
+    if frame.gui2ResourceCornerMaterialChanged then frame.gui2ResourceCornerMaterialChanged = nil end
+    if frame.gui2RoundedCellCount and not (root and cells) then ClearResourceCells(frame, 0) end
+    if not root or cells or not GUI:CanRoundResourceBar(config) then
         if frame.gui2BarCorners and frame.gui2BarCorners.style then
             GUI:SetProjectedBarCorners(frame, nil, frame.gui2CornerBarStyle)
         end
         if plain and frame.gui2ProgressCornerBar and GUI.SetProgressCornerProjection then
             GUI:SetProgressCornerProjection(frame, false)
         end
-        return false
+        if not root or not cells then return false end
     end
     if plain and GUI.SetProgressCornerProjection then GUI:SetProgressCornerProjection(frame, true) end
     if not frame.gui2ProjectedFill or not frame.nativeVisibleStatusBar then return false end
@@ -935,22 +1104,35 @@ local function RefreshShape(frame, restyled)
         frame.gui2CornerRequest = params
     end
     params.radius, params.bits = radius, bits
-    local active = GUI:SetProjectedBarCorners(frame, params, BarStyle(frame), root, restyled)
+    local style = BarStyle(frame)
+    if cells then return RoundResourceCells(frame, config, params, style, root, restyled, preview) end
+    local active = GUI:SetProjectedBarCorners(frame, params, style, root, restyled, preview)
+    if active and config and not ResourceLayers(frame, config) then
+        GUI:SetProjectedBarCorners(frame, nil, style)
+        return false
+    end
     if not active and plain and GUI.SetProgressCornerProjection then GUI:SetProgressCornerProjection(frame, false) end
     return active
 end
 
-function GUI:RefreshBarCorners(frame, restyled)
+function GUI:RefreshBarCorners(frame, restyled, preview)
     if not frame or frame.gui2Released or frame.gui2CornerUpdating
         or (frame.track and frame.track.gui2Released) then return false end
     if frame.gui2CornerKind ~= "bar" or frame.gui2ExplicitBarBinding then
-        return self:RefreshProjectedBarCorners(frame, restyled)
+        return self:RefreshProjectedBarCorners(frame, restyled, preview)
     end
     frame.gui2CornerUpdating = true
-    local active = RefreshShape(frame, restyled)
+    local active = RefreshShape(frame, restyled, preview)
     frame.gui2CornerUpdating = nil
+    -- Colour-picker drags paint the public border only. The committed
+    -- appearance will update sealed Aura masks with the final alpha.
+    if preview then return active end
     if frame.gui2FilteredAuraDurationDisplay and frame.RefreshResourceDurationCorners then
         frame:RefreshResourceDurationCorners()
+    end
+    if frame.gui2FilteredAuraApplicationDisplay and frame.RefreshResourceApplicationCorners then
+        frame:RefreshResourceApplicationCorners()
+        return active and (frame.gui2RoundedCellCount ~= nil or frame.gui2BarCorners and frame.gui2BarCorners.active or false)
     end
     return active
 end

@@ -781,9 +781,23 @@ local function BuildProperties(panel)
     end
     Slider("size", 160, 60, 160, 5, 0)
     Slider("opacity", 200, 20, 100, 5, 0)
-    Label(layout, T("position"), 14, 249, "color.text.heading")
-    Slider("x", 278, 0, 100, 0.1, 1)
-    Slider("y", 318, 0, 100, 0.1, 1)
+    panel.entranceLabel = Label(layout, T("entrance"), 14, 246)
+    panel.entrance = Place(GUI.Form:CreateDropdown(layout, {
+        width = 178, height = 28, options = {
+            { text = T("entrance.pop"), value = "pop" },
+            { text = T("entrance.fade"), value = "fade" },
+            { text = T("entrance.none"), value = "none" },
+        },
+        set = function(value)
+            local kind = UI.raidKind
+            if Patch("entrance", value, kind) and HUD.RaidView and HUD.RaidView.PreviewEntrance then
+                HUD.RaidView:PreviewEntrance(kind)
+            end
+        end,
+    }), layout, 118, 240)
+    Label(layout, T("position"), 14, 280, "color.text.heading")
+    Slider("x", 307, 0, 100, 0.1, 1)
+    Slider("y", 347, 0, 100, 0.1, 1)
     -- 同名的滑块在不同组有不同范围。首次查看时创建各自的控件，切换后复用。
     local pages = {}
     function panel:SyncDimensions(kind, row)
@@ -965,10 +979,15 @@ function UI:SetRaidFullPreview(enabled)
         if security and security.InCombatLockdown and security.InCombatLockdown() then return false end
         self.raidPreviewInput = GUI:CreateFrame(_G.UIParent, { allPoints = true, mouse = false,
             strata = "FULLSCREEN_DIALOG", level = 402 })
-        self.raidReturn = GUI.Form:CreateButton(self.raidPreviewInput, { width = 166, height = 30,
+        self.raidReturn = GUI.Form:CreateButton(self.raidPreviewInput, { width = 222, height = 44,
+            atlas = "common-icon-backarrow", crop = false, iconSize = 22, iconGap = 10,
+            contentAlign = "center", fontSizeKey = "font.size.lg",
+            selectedSurface = "color.text.heading", selectedBorder = "color.text.heading",
+            selectedTextColorKey = "color.control.bg",
             onClick = function() UI:SetRaidFullPreview(false) end })
+        self.raidReturn:SetSelected(true)
         self.raidReturn:SetPassThroughButtons("RightButton", "MiddleButton", "Button4", "Button5")
-        self.raidReturn:SetPoint("TOP", 0, -20)
+        self.raidReturn:SetPoint("TOP", 0, -72)
         self.raidReturn:SetFrameStrata("FULLSCREEN_DIALOG")
         self.raidReturn:SetFrameLevel(430)
     end
@@ -1177,6 +1196,7 @@ function UI:RefreshRaidPreview()
             control:SetValue(row[field], true)
             control.boundValue = control:GetValue()
         end
+        panel.entrance:SetValue(row.entrance, true)
         panel.outline:SetValue(row.outline or "outlineShadow", true)
         panel.tintHint:SetShown(kind == "aura" and row.colorByType == true)
         if panel.propertyTabs:GetValue() == "text" then

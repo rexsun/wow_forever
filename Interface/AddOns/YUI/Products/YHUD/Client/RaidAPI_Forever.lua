@@ -90,9 +90,19 @@ function API.Roster()
     return me, tanks, API.PlayerRank()
 end
 
-function API.TargetsPlayer(unit)
-    -- A boss can keep a tank selected while casting at a different player.
-    local target = Read(_G.UnitSpellTargetName, unit)
+function API.HasSpellTarget(unit)
+    return Read(_G.UnitShouldDisplaySpellTargetName, unit) == true
+end
+
+-- 名字可能只允许显示。只交给本次调用的原生文字控件，不缓存、拼接或写入反馈。
+function API.SpellTargetName(unit)
+    if _G.UnitShouldDisplaySpellTargetName and not API.HasSpellTarget(unit) then return end
+    if not _G.UnitSpellTargetName then return end
+    local ok, name = pcall(_G.UnitSpellTargetName, unit)
+    if ok and (secret and secret(name) or type(name) == "string" and name ~= "") then return name end
+end
+
+local function MatchesPlayer(target)
     if type(target) ~= "string" or target == "" then return false, false end
     if target:find("-", 1, true) then
         local me = Read(_G.GetUnitName, "player", true)
@@ -115,6 +125,12 @@ function API.TargetsPlayer(unit)
         if not name or name == target and Read(_G.UnitIsUnit, token, "player") ~= true then return false end
     end
     return true, true
+end
+
+function API.TargetsPlayer(unit)
+    local name = API.SpellTargetName(unit)
+    local mine, known = MatchesPlayer(Public(name))
+    return mine, known, name
 end
 
 function API.Hostile(unit)
@@ -299,7 +315,7 @@ function API.Cast(unit, channel, observe, row)
     return Number(info.spellID), ends and ends / 1000, API.Bar(info.castBarID),
         type(name) == "string" and name or nil,
         starts and ends and ends > starts and (ends - starts) / 1000 or nil,
-        true -- 客户端仍有此类读条，不代表法术或施法者身份可读。
+        true, info.nameRaw -- 最后一项仅供本次原生绘制，不参与身份匹配。
 end
 
 -- 原生按钮在自身安全上下文中按驱散类型着色，插件不查询纹理或光环身份。

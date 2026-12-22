@@ -30,6 +30,11 @@ local TEXT_CARD_WIDTH = 360
 local CARD_GAP = 8
 local CARD_INSET = 12
 local CARD_HEADER_HEIGHT = 40
+local EQUIPMENT_GROUP_GAP = 5
+local SET_FADE_START = ForeverSummary and CreateColor(.27, .9, .49, .20)
+local SET_FADE_END = ForeverSummary and CreateColor(.27, .9, .49, 0)
+local GEAR_SHADOW = { enabled = true, shape = "roundedSquare" }
+local SQUARE_GEAR_SHADOW = { enabled = true, shape = "square" }
 local CARD_BOTTOM_INSET = 8
 local CARD_SECTION_GAP = 6
 local ROW_HEIGHT = 21
@@ -118,6 +123,7 @@ local DEFAULTS = {
     slotDurabilityOutline = "outlineShadow",
     slotColor = { r = 1, g = 1, b = 1 },
     showSecondaryStats = true,
+    equipmentSlotStyle = YUI.IsForever and "both" or nil,
     equipmentSecondaryStatStyle = "blocks",
     themeStyle = "auto",
 }
@@ -310,7 +316,7 @@ local function ResolveOutlineFlags(flags)
             end
         end
     end
-    values[#values + 1] = "OUTLINE"
+    if not ForeverSummary then values[#values + 1] = "OUTLINE" end
     return table.concat(values, ",")
 end
 
@@ -527,6 +533,44 @@ local function ApplyPixelPolicy(texture)
     end
 end
 
+local function SlotStyle(db)
+    local style = db.equipmentSlotStyle
+    return (style == "label" or style == "icon") and style or "both"
+end
+
+-- Same contour, crop and shadow as the detailed player overview. Resize only on geometry changes.
+local function LayoutGearIcon(row, size, visible, shadow)
+    local icon = row.itemIcon
+    if not visible then
+        if icon then icon:Hide() end
+        return
+    end
+    -- GUI2 uses a 12px minimum. Scale the whole contour only on unusually short hosts.
+    local scale = math.min(1, size / 12)
+    size = math.max(12, size)
+    if not icon then
+        icon = GUI2:CreateIconSlot(row.slotBadge, {
+            variant = "bare", size = size, shape = shadow.shape, border = "contour",
+            zoom = .03, materialTint = true, animate = false, icon = row.itemIconTexture or 134400,
+        })
+        icon:EnableMouse(false)
+        icon:SetPoint("LEFT", row.slotBadge, "LEFT", 0, 0)
+        icon.equipmentShadow = GUI2:CreateShapeShadow(icon)
+        if row.gearBorder then icon:SetIconBorderColor(row.gearBorder) end
+        row.itemIcon = icon
+    end
+    if icon.equipmentSize ~= size or icon.gearShape ~= shadow.shape then
+        if icon.equipmentSize then icon:SetIconAppearance({ size = size, shape = shadow.shape }) end
+        GUI2:ApplyShapeShadow(icon.equipmentShadow, shadow, { anchor = icon, width = size, height = size })
+        icon.equipmentSize, icon.gearShape = size, shadow.shape
+    end
+    if (icon.equipmentScale or 1) ~= scale then
+        icon:SetScale(scale)
+        icon.equipmentScale = scale
+    end
+    icon:Show()
+end
+
 local function UpdateSlotTextWidth(card)
     if not card then return end
     local width = SLOT_TEXT_MIN_WIDTH
@@ -536,8 +580,18 @@ local function UpdateSlotTextWidth(card)
     local firstRow = card.equipmentRows and card.equipmentRows[1]
     local padding = GetPixelMetric(firstRow, SLOT_BADGE_PADDING_X)
     local badgeWidth = width + (padding * 2)
+    local style = card._slotStyle
+    local iconSize = math.min(22, math.max(1, (card._fontRowHeight or ROW_HEIGHT) - 1))
+    local iconWidth = style == "both" and iconSize + padding * 3 or 0
+    if style then badgeWidth = style == "icon" and iconSize or badgeWidth + iconWidth end
     for _, row in ipairs(card.equipmentRows or {}) do
         row.slotBadge:SetWidth(badgeWidth)
+        if style then
+            LayoutGearIcon(row, iconSize, style ~= "label", card.gearShadow)
+            row.slotText:ClearAllPoints()
+            row.slotText:SetPoint("CENTER", row.slotBadge, "CENTER", iconWidth / 2, 0)
+            row.slotText:SetShown(style ~= "icon")
+        end
     end
     card.slotTextWidth = width
     card.slotBadgeWidth = badgeWidth
@@ -551,9 +605,15 @@ local function ApplyCardFonts(card, rowHeight)
     local db = GetDB()
     local textFont, numberFont = NormalizeFont(db.textFont), NormalizeFont(db.numberFont)
     local textSize, numberSize = NormalizeFontSize(db.textFontSize), NormalizeFontSize(db.numberFontSize)
-    if card._fontRowHeight == rowHeight and card._textFont == textFont
+    local style = ForeverSummary and SlotStyle(db) or nil
+    local gearShadow = YUI.IsForever and db.squareGearIcons == true and SQUARE_GEAR_SHADOW or GEAR_SHADOW
+    if card._fontRowHeight == rowHeight and card._textFont == textFont and card._slotStyle == style
+        and card.gearShadow == gearShadow
         and card._numberFont == numberFont and card._textSize == textSize and card._numberSize == numberSize
     then return end
+    card._slotStyle = style
+    card.gearShadow = gearShadow
+    card.setLayoutWidth = nil
     card._fontRowHeight, card._textFont, card._numberFont = rowHeight, textFont, numberFont
     card._textSize, card._numberSize = textSize, numberSize
     for _, fontString in ipairs(card.themeTexts) do
@@ -612,22 +672,7 @@ local function CreateSectionLine(card, paintKey)
     return line
 end
 
-local function CreateEquipmentRow(card, definition)
-    local row = GUI2:CreateFrame(GetContentParent(card), {
-        width = CARD_WIDTH - 24,
-        height = ROW_HEIGHT,
-    })
-    row:EnableMouse(true)
-    row.columnGap = GetPixelMetric(row, COLUMN_GAP)
-    row.slotBadgePaddingX = GetPixelMetric(row, SLOT_BADGE_PADDING_X)
-    row.slotTextOpticalOffsetX = GetPixelMetric(row, GetSlotTextOpticalOffset(definition))
-    row.itemLevelTextOpticalOffsetX = GetPixelMetric(row, ITEM_LEVEL_TEXT_OPTICAL_OFFSET_X)
-
-    row.slotBadge = GUI2:CreateFrame(row, {
-        width = SLOT_TEXT_MIN_WIDTH + (row.slotBadgePaddingX * 2),
-        height = GetPixelMetric(row, SLOT_BADGE_HEIGHT),
-    })
-    row.slotBadge:SetPoint("LEFT", row, "LEFT", 0, 0)
+local function BuildSlotBadge(row)
     row.slotBadge.background = GUI2:CreateTexture(row.slotBadge, { layer = "BACKGROUND", subLevel = 1 })
     row.slotBadge.background:SetPoint("TOPLEFT", row.slotBadge, "TOPLEFT", 0, 0)
     row.slotBadge.background:SetPoint("BOTTOMRIGHT", row.slotBadge, "BOTTOMRIGHT", 0, 0)
@@ -651,6 +696,47 @@ local function CreateEquipmentRow(card, definition)
             border:SetWidth(borderPixel)
         end
         row.slotBadge.borders[index] = border
+    end
+end
+
+local function CreateEquipmentRow(card, definition)
+    local row = GUI2:CreateFrame(GetContentParent(card), {
+        width = CARD_WIDTH - 24,
+        height = ROW_HEIGHT,
+    })
+    row:EnableMouse(true)
+    row.columnGap = GetPixelMetric(row, COLUMN_GAP)
+    row.slotBadgePaddingX = GetPixelMetric(row, SLOT_BADGE_PADDING_X)
+    row.slotTextOpticalOffsetX = GetPixelMetric(row, GetSlotTextOpticalOffset(definition))
+    row.itemLevelTextOpticalOffsetX = GetPixelMetric(row, ITEM_LEVEL_TEXT_OPTICAL_OFFSET_X)
+
+    row.slotBadge = GUI2:CreateFrame(row, {
+        width = SLOT_TEXT_MIN_WIDTH + (row.slotBadgePaddingX * 2),
+        height = GetPixelMetric(row, SLOT_BADGE_HEIGHT),
+    })
+    row.slotBadge:SetPoint("LEFT", row, "LEFT", 0, 0)
+    if ForeverSummary then
+        row.columnGap = GetPixelMetric(row, 4)
+        row.itemLevelTextOpticalOffsetX = 0
+        row.setHighlight = GUI2:CreateTexture(row, { layer = "BACKGROUND" })
+        row.setHighlight:SetPoint("TOPLEFT", row, "TOPLEFT", -4, -1)
+        row.setHighlight:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 1)
+        row.setHighlight:SetColorTexture(1, 1, 1, 1)
+        row.setHighlight:SetGradient("HORIZONTAL", SET_FADE_START, SET_FADE_END)
+        row.setHighlight:Hide()
+        row.setAccent = GUI2:CreateTexture(row, { layer = "BACKGROUND" })
+        row.setAccent:SetPoint("TOPRIGHT", row.setHighlight, "TOPLEFT")
+        row.setAccent:SetPoint("BOTTOMRIGHT", row.setHighlight, "BOTTOMLEFT")
+        row.setAccent:SetWidth(GetPixelMetric(row, 2))
+        row.setAccent:SetColorTexture(.4, .96, .58, .92)
+        row.setAccent:Hide()
+        if definition.key == "finger1" or definition.key == "mainhand" then
+            row.divider = CreateSectionLine(row)
+            row.divider:SetPoint("BOTTOMLEFT", row, "TOPLEFT", 0, 2)
+            row.divider:SetPoint("BOTTOMRIGHT", row, "TOPRIGHT", 0, 2)
+        end
+    else
+        BuildSlotBadge(row)
     end
 
     row.slotText = CreateText(row.slotBadge, "", BODY_TEXT_SIZE, "color.text.muted", "CENTER")
@@ -1104,12 +1190,26 @@ end
 
 local function ApplyTrackColor(row, slot)
     local r, g, b, a = ResolveTrackColor(slot)
-    SetEquipmentTextColor(row.slotText, r, g, b, a)
-    if YUI.IsForever then
-        SetTextColorKey(row.levelText, "color.text.primary")
-    else
-        SetEquipmentTextColor(row.levelText, r, g, b, a)
+    if ForeverSummary then
+        if row.slotText.gui2ColorKey ~= "color.text.secondary" then SetTextColorKey(row.slotText, "color.text.secondary") end
+        if row.levelText.gui2ColorKey ~= "color.text.primary" then SetTextColorKey(row.levelText, "color.text.primary") end
+        local texture = not slot.secret and not slot.pending and slot.available and slot.icon
+        if IsSecret(texture) or not texture then texture = row.definition.slot.texture or 134400 end
+        if row.itemIconTexture ~= texture then
+            row.itemIconTexture = texture
+            if row.itemIcon then row.itemIcon:SetIcon(texture) end
+        end
+        local color = row.gearBorder
+        if not color or color[1] ~= r or color[2] ~= g or color[3] ~= b then
+            color = color or {}
+            color[1], color[2], color[3], color[4] = r, g, b, 1
+            row.gearBorder = color
+            if row.itemIcon then row.itemIcon:SetIconBorderColor(color) end
+        end
+        return
     end
+    SetEquipmentTextColor(row.slotText, r, g, b, a)
+    SetEquipmentTextColor(row.levelText, r, g, b, a)
     row.slotBadge.background:SetColorTexture(r, g, b, 0.16)
     for _, border in ipairs(row.slotBadge.borders) do
         border:SetColorTexture(r, g, b, 0.85)
@@ -1128,7 +1228,7 @@ local function UpdateEquipmentLevelWidth(card)
     card.itemLevelWidth = width
 end
 
-local function UpdateEquipmentTextLayout(card, row, itemStatStyle)
+local function UpdateEquipmentTextLayout(card, row, itemStatStyle, gemSize, enchantSize, enchantScale)
     local rowWidth = card:GetWidth() - ((card.contentInset or CARD_INSET) * 2)
     local columnGap = row.columnGap or GetPixelMetric(row, COLUMN_GAP)
     local slotBadgePaddingX = row.slotBadgePaddingX or GetPixelMetric(row, SLOT_BADGE_PADDING_X)
@@ -1158,30 +1258,30 @@ local function UpdateEquipmentTextLayout(card, row, itemStatStyle)
 
     local maximumNameWidth = math.max(1, rowWidth - leftWidth - rightWidth - suffixWidth)
     if YUI.IsForever then
-        local size = math.max(8, math.min(16, card._textSize or DEFAULT_FONT_SIZE))
-        local enchantSize = GUI2:GetIconAppearanceSize(size, "circle")
         local count = row.gemCount or 0
-        local gemWidth = count * (size + COLUMN_GAP)
-        local enchantWidth = row.enchantIcon.enchant and enchantSize + COLUMN_GAP + 2 or 0
+        local gemWidth = count * (gemSize + COLUMN_GAP)
+        local enchantWidth = row.enchantIcon.enchant and enchantSize * enchantScale + COLUMN_GAP + 2 or 0
         maximumNameWidth = math.max(1, maximumNameWidth - gemWidth - enchantWidth)
         local nameWidth = math.min(GetRenderedTextWidth(row.nameText, maximumNameWidth), maximumNameWidth)
         row.nameText:SetWidth(math.max(1, nameWidth))
         local anchor = row.nameText
         for index, gem in ipairs(row.gems) do
             gem:ClearAllPoints()
-            gem:SetSize(size, size)
+            gem:SetSize(gemSize, gemSize)
             gem:SetPoint("LEFT", anchor, "RIGHT", COLUMN_GAP, 0)
             gem:SetShown(index <= count)
             if index <= count then anchor = gem end
         end
-        row.enchantIcon:ClearAllPoints()
         if row.enchantIconSize ~= enchantSize then
             row.enchantIconSize = enchantSize
+            row.enchantIcon:ClearAllPoints()
+            row.enchantIcon:SetPoint("RIGHT", row, "RIGHT", -2, 0)
             row.enchantIcon:SetIconAppearance({ size = enchantSize })
             GUI2:SetIconCircleBackdrop(row.enchantIcon, enchantSize, true)
         end
-        if row.enchantIcon.enchant then
-            row.enchantIcon:SetPoint("LEFT", anchor, "RIGHT", COLUMN_GAP, 0)
+        if (row.enchantIconScale or 1) ~= enchantScale then
+            row.enchantIcon:SetScale(enchantScale)
+            row.enchantIconScale = enchantScale
         end
         row.enchantIcon:SetShown(row.enchantIcon.enchant ~= nil)
         row.upgradeText:Hide()
@@ -1209,8 +1309,17 @@ end
 RefreshEquipmentTextLayout = function(card, itemStatStyle)
     if not card then return end
     UpdateEquipmentLevelWidth(card)
+    local gemSize, enchantSize, enchantScale
+    if YUI.IsForever then
+        local height = card._fontRowHeight or ROW_HEIGHT
+        gemSize = math.max(1, math.min(16, card._textSize or DEFAULT_FONT_SIZE, height - 1))
+        -- 矮窗口连同圆形描边一起缩放，避免附魔比装备图标更大。
+        local limit = math.max(1, height - 4)
+        enchantSize = GUI2:GetIconAppearanceSize(math.min(gemSize - 2, limit), "circle")
+        enchantScale = math.min(1, limit / enchantSize)
+    end
     for _, row in ipairs(card.equipmentRows or {}) do
-        UpdateEquipmentTextLayout(card, row, itemStatStyle)
+        UpdateEquipmentTextLayout(card, row, itemStatStyle, gemSize, enchantSize, enchantScale)
     end
 end
 
@@ -1224,6 +1333,7 @@ local function UpdateEquipmentRows(card, unit)
     end
     card.equipmentSnapshot = snapshot
     local itemStatStyle = GetEquipmentSecondaryStatStyle(GetDB())
+    if ForeverSummary then card.setsIncomplete = false end
 
     for index, row in ipairs(card.equipmentRows) do
         local slot = snapshot.slots[index] or {}
@@ -1253,6 +1363,12 @@ local function UpdateEquipmentRows(card, unit)
         row.enhancementAlert.enhancement = slot.enhancement
         if YUI.IsForever then
             local display = slot.available and not slot.secret and not slot.pending and slot.slotDisplay
+            if slot.secret or slot.pending or slot.setRestricted then
+                card.setsIncomplete = true
+            else
+                local id = slot.available and slot.setID or nil
+                if row.setID ~= id then row.setID, card.setsDirty = id, true end
+            end
             row.enchantIcon.enchant = display and type(display.enchant) == "string" and display.enchant ~= ""
                 and display.enchant or nil
             row.gemCount = display and display.gems and math.min(4, #display.gems) or 0
@@ -1269,7 +1385,8 @@ local function UpdateEquipmentRows(card, unit)
             if probe then probe("finish", "load", requestStarted) end
         end
     end
-    RefreshEquipmentTextLayout(card, itemStatStyle)
+    -- LayoutCard immediately measures the final width, including shared inspect widths.
+    if not ForeverSummary then RefreshEquipmentTextLayout(card, itemStatStyle) end
 end
 
 local function RoundSignedPercent(value)
@@ -1376,13 +1493,16 @@ local function HideSectionLine(line)
     if line then line:Hide() end
 end
 
-local function LayoutEquipment(card, top, rowHeight)
+local function LayoutEquipment(card, top, rowHeight, rowGap)
     local CARD_INSET = card.contentInset or CARD_INSET
     local section = card.sections.equipment
     section.heading:Hide()
-    for _, row in ipairs(section.rows) do
+    for index, row in ipairs(section.rows) do
+        if row.divider then top = top - EQUIPMENT_GROUP_GAP end
+        -- 累计后再取整，保持行高一致，避免把余量都留在最后一行下方。
+        local offset = rowGap > 0 and math.floor((index - 1) * rowGap + .5) or 0
         row:ClearAllPoints()
-        row:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_INSET, top)
+        row:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_INSET, top - offset)
         row:SetPoint("RIGHT", card, "RIGHT", -CARD_INSET, 0)
         row:SetHeight(rowHeight)
         if YUI.IsForever then
@@ -1392,7 +1512,6 @@ local function LayoutEquipment(card, top, rowHeight)
         row:Show()
         top = top - rowHeight
     end
-    return top
 end
 
 local function ApplySecondaryStatColor(row, statID)
@@ -1496,12 +1615,16 @@ LayoutCard = function(card, isInspect)
     local db = GetDB()
     local height = card.hostHeight or GetCardHeight(card)
     local lineHeight = GetLineHeight(card.headerLine or card.secondaryLine)
-    local equipmentBottomGap = card.foreverNativeTheme and GetPixelMetric(card, 10) or 0
+    local equipmentBottomGap = card.foreverNativeTheme and GetPixelMetric(card, 10)
+        or (ForeverSummary and card.fitHostHeight and EQUIPMENT_GROUP_GAP or 0)
     local statsHeight = ForeverSummary and ForeverSummary:GetHeight(db) or STAT_ROW_HEIGHT * 2
     local statsTop = -height + CARD_BOTTOM_INSET + statsHeight
     local statsLineY = statsTop + CARD_SECTION_GAP + lineHeight
-    local equipmentTop = -CARD_HEADER_HEIGHT - CARD_SECTION_GAP - lineHeight
-    local availableEquipmentHeight = equipmentTop - statsLineY - equipmentBottomGap
+    local headerHeight = ForeverSummary and ForeverSummary:GetHeaderHeight(card) or CARD_HEADER_HEIGHT
+    card.equipmentHeaderHeight = headerHeight
+    local equipmentTop = -headerHeight - CARD_SECTION_GAP - lineHeight
+    local dividerSpace = ForeverSummary and EQUIPMENT_GROUP_GAP * 2 or 0
+    local availableEquipmentHeight = equipmentTop - statsLineY - equipmentBottomGap - dividerSpace
     local rowHeight = math.floor(availableEquipmentHeight / #SLOT_DEFINITIONS)
     rowHeight = math.max(1, math.min(24, rowHeight))
 
@@ -1528,7 +1651,7 @@ LayoutCard = function(card, isInspect)
     end
     UpdateEquipmentLevelWidth(card)
     local baseWidth = YUI.IsForever and 300 or (style == "text" and TEXT_CARD_WIDTH or CARD_WIDTH)
-    local reservedWidth = card.slotBadgeWidth + card.itemLevelWidth + COLUMN_GAP * 2
+    local reservedWidth = card.slotBadgeWidth + card.itemLevelWidth + card.equipmentRows[1].columnGap * 2
         + (style ~= "none" and groupWidth + COLUMN_GAP or 0)
     local suffixWidth = 0
     for _, row in ipairs(card.equipmentRows) do
@@ -1565,10 +1688,11 @@ LayoutCard = function(card, isInspect)
     card.title:SetPoint("RIGHT", card, "RIGHT", -(headerRightInset + metaWidth + CARD_GAP), 0)
     RefreshEquipmentTextLayout(card, style)
 
+    local rowGap = 0
     if YUI.IsForever then
         local minimumRowHeight = math.max(card._textSize or DEFAULT_FONT_SIZE, card._numberSize or DEFAULT_FONT_SIZE) + 5
-        local minimumHeight = CARD_HEADER_HEIGHT + CARD_SECTION_GAP * 2 + lineHeight * 2
-            + #SLOT_DEFINITIONS * minimumRowHeight + CARD_BOTTOM_INSET + statsHeight + equipmentBottomGap
+        local minimumHeight = headerHeight + CARD_SECTION_GAP * 2 + lineHeight * 2
+            + #SLOT_DEFINITIONS * minimumRowHeight + CARD_BOTTOM_INSET + statsHeight + equipmentBottomGap + dividerSpace
         -- 当前原生宿主决定外部高度，装备文字只在可用空间内适配。
         if not card.fitHostHeight then height = math.max(height, minimumHeight) end
         card.desiredHeight = height
@@ -1576,13 +1700,17 @@ LayoutCard = function(card, isInspect)
         card:SetHeight(height)
         statsTop = -height + CARD_BOTTOM_INSET + statsHeight
         statsLineY = statsTop + CARD_SECTION_GAP + lineHeight
+        availableEquipmentHeight = equipmentTop - statsLineY - equipmentBottomGap - dividerSpace
         rowHeight = math.max(card.fitHostHeight and 1 or minimumRowHeight,
-            math.min(24, math.floor((equipmentTop - statsLineY - equipmentBottomGap) / #SLOT_DEFINITIONS)))
+            math.min(24, math.floor(availableEquipmentHeight / #SLOT_DEFINITIONS)))
+        local spare = availableEquipmentHeight - rowHeight * #SLOT_DEFINITIONS
+        rowGap = math.min(1, math.max(0, math.floor(spare)) / (#SLOT_DEFINITIONS - 1))
     end
 
     if card.foreverNativeTheme then HideSectionLine(card.headerLine)
-    else PlaceSectionLine(card.headerLine, card, -CARD_HEADER_HEIGHT) end
-    LayoutEquipment(card, equipmentTop, rowHeight)
+    else PlaceSectionLine(card.headerLine, card, -headerHeight) end
+    if ForeverSummary then ForeverSummary:LayoutSets(card) end
+    LayoutEquipment(card, equipmentTop, rowHeight, rowGap)
 
     local hasStats = LayoutSecondaryStats(card, statsTop, isInspect, db)
     if hasStats then
@@ -1609,7 +1737,11 @@ SyncCardWidths = function()
             or math.max(playerCard.desiredHeight or 0, inspectCard.desiredHeight or 0)
         playerCard.sharedHeight, inspectCard.sharedHeight = sharedHeight, sharedHeight
     end
-    if playerCard:GetWidth() ~= sharedWidth or (playerCard.sharedHeight and playerCard:GetHeight() ~= playerCard.sharedHeight) then LayoutCard(playerCard, false) end
+    -- The inspected snapshot is read second. Only refit the first card when the set row count changed.
+    local refitSets = ForeverSummary and playerCard.setPartner
+        and playerCard.equipmentHeaderHeight ~= ForeverSummary:GetHeaderHeight(playerCard)
+    if refitSets or playerCard:GetWidth() ~= sharedWidth
+        or (playerCard.sharedHeight and playerCard:GetHeight() ~= playerCard.sharedHeight) then LayoutCard(playerCard, false) end
     if inspectCard.sharedWidth and (inspectCard:GetWidth() ~= sharedWidth
         or (inspectCard.sharedHeight and inspectCard:GetHeight() ~= inspectCard.sharedHeight)) then LayoutCard(inspectCard, true) end
 end
@@ -1749,6 +1881,8 @@ local function RefreshRuntime()
     if YUI.IsForever then
         local fitHostHeight = hostHeight ~= nil
         playerCard.fitHostHeight, inspectCard.fitHostHeight = fitHostHeight, fitHostHeight
+        playerCard.setPartner = inspecting and inspectCard or nil
+        inspectCard.setPartner = inspecting and playerCard or nil
     end
     AttachCardToHost(playerCard, host)
     AttachCardToHost(inspectCard, host)
@@ -2152,7 +2286,20 @@ function Feature:GetDetailOptions()
         FontOptions("number"),
     }
     if YUI.IsForever then
-        table.remove(cardOptions[2].children, 1)
+        cardOptions[2].children[1] = {
+            type = "dropdown", label = T("settings.slot_style"), width = 180,
+            options = {
+                { text = T("settings.slot_style.both"), value = "both" },
+                { text = T("settings.slot_style.icon"), value = "icon" },
+                { text = T("settings.slot_style.label"), value = "label" },
+            },
+            default = "both",
+            get = function() return SlotStyle(db) end,
+            set = function(value)
+                db.equipmentSlotStyle = (value == "label" or value == "icon") and value or "both"
+            end,
+            onChange = Refresh,
+        }
         table.insert(cardOptions[1].children, {
             type = "checkbox", label = T("settings.show_summary_icons"),
             get = function() return db.showSummaryIcons ~= false end,

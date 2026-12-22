@@ -531,7 +531,8 @@ do
         object.gui2Released = true
         object.gui2PixelRefreshQueued = nil
         object.gui2ThemeRegistered = nil
-        if GUI2.ReleaseWidgetCorners and (object.gui2StaticCorners or object.gui2BarCorners or object.gui2ButtonCorners) then
+        if GUI2.ReleaseWidgetCorners and (object.gui2StaticCorners or object.gui2BarCorners
+            or object.gui2RoundedCellCount or object.gui2ButtonCorners) then
             GUI2:ReleaseWidgetCorners(object)
         end
         if object.GetChildren then
@@ -555,6 +556,28 @@ do
         end
         for i = n + 1, #result do result[i] = nil end
         return result
+    end
+
+    -- These two addon widgets are permanently discarded with their native
+    -- Aura display. Never enumerate the sealed tree or detach its masks.
+    function GUI2:RetireFilteredAuraBar(bar)
+        if not bar.gui2FilteredAuraBar or bar.gui2Released then return end
+        ClearBarTheme(bar)
+        local retired = WidgetRefresh.retiredBars or {}
+        WidgetRefresh.retiredBars = retired
+        local track = bar.track
+        retired[bar], retired[track] = true, true
+        bar.gui2Released, track.gui2Released = true, true
+        bar.gui2ThemeRegistered, track.gui2ThemeRegistered = nil, nil
+    end
+
+    -- Batch across display changes. Never scan the registries per timer.
+    function WidgetRefresh.CompactRetiredBars(self)
+        local retired = WidgetRefresh.retiredBars
+        if not retired then return end
+        WidgetRefresh.retiredBars = nil
+        self.PixelObjects = Compact(self.PixelObjects, retired, self.gui2RefreshingPixels)
+        self.ThemeObjects = Compact(self.ThemeObjects, retired, self.gui2RefreshingTheme)
     end
 
     function GUI2:ReleaseWidgetTrees(roots)
@@ -610,6 +633,7 @@ local function QueuePixelObjectRefresh(object)
 end
 
 function GUI2:UpdatePixelScale()
+    WidgetRefresh.CompactRetiredBars(self)
     local _, height = FrameAPI.GetPhysicalScreenSize()
     local scale = UIParent and UIParent.GetEffectiveScale and UIParent:GetEffectiveScale()
 
@@ -1026,6 +1050,7 @@ function WidgetRefresh.ThemeObjects(self, objects)
 end
 
 function GUI2:RefreshThemeObjects()
+    WidgetRefresh.CompactRetiredBars(self)
     local objects = self.ThemeObjects
     if not objects then return end
     local refreshing = self.gui2RefreshingTheme

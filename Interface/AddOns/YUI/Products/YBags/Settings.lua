@@ -167,6 +167,8 @@ local function General(parent,options,c)
         Check(T("settings.tint_unusable_recipes"),function() return c.tintUnusableRecipes end,function(v) SetRecipeTint("tintUnusableRecipes",v) end),
         Check(T("settings.tint_known_recipes"),function() return c.tintKnownRecipes end,function(v) SetRecipeTint("tintKnownRecipes",v) end),
         inventoryTooltip,
+        {type="slider",label=T("settings.inventory_character_limit"),searchKey="settings.inventory_character_limit",min=1,max=20,step=1,
+            get=function() return c.inventoryCharacterLimit end,set=function(v) c.inventoryCharacterLimit=v end},
     })
     local autoOpenTrade=Check(T("settings.auto_open_trade"),function() return c.autoOpenTrade==true end,
         function(v) c.autoOpenTrade=v==true end)
@@ -531,7 +533,7 @@ if S.Search then
     if forever then
         bagKeys=bagKeys.." quest_cleanup.title settings.show_quest_cleanup_tooltip settings.combined_sort_direction settings.combined_wrap_special_bags settings.combined_wrap_junk"
     end
-    Catalog(forever and "general" or "appearance","action.open settings.skin settings.icon_skin settings.opacity settings.item_font settings.item_text_scale badges.title settings.tint_known_recipes settings.tint_unusable_recipes settings.show_inventory_tooltip settings.auto_open_trade")
+    Catalog(forever and "general" or "appearance","action.open settings.skin settings.icon_skin settings.opacity settings.item_font settings.item_text_scale badges.title settings.tint_known_recipes settings.tint_unusable_recipes settings.show_inventory_tooltip settings.inventory_character_limit settings.auto_open_trade")
     Catalog(forever and "layout" or "appearance",bagKeys)
     if forever then
         Catalog("personal","settings.bank_layout settings.bank_auto_size settings.bank_slot_size settings.bank_columns settings.bank_subnames settings.bank_empty")

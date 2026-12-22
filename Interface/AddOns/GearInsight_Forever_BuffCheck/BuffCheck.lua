@@ -43,10 +43,10 @@ local function short(n) return type(n) == "string" and (n:match("^([^%-]+)") or 
 
 -- ---------- 目录（来源见文件头）----------
 --   cls = 谁能给；lv = 第一级的学习等级；dur = 满时长（秒）；ids = 各等级 + 团体版（任何一个在身上都算有）；durOf = 个别法术时长不同
---   mana = 只对有蓝的有用；melee = 只对近战 + 猎人有用；opt = "sit"（可选：只显示，默认不提醒）/ "short"（短 BUFF，默认整行不算）；talent = 天赋，看见过 / 我会才算能给
+--   mana = 只对有蓝的有用；melee = 近战 + 猎人 + 混合职业（德鲁伊 / 萨满 / 圣骑士，12-22 GI-501）；opt = "sit"（可选：只显示，默认不提醒）/ "short"（短 BUFF，默认整行不算）；talent = 天赋，看见过 / 我会才算能给
 --   bless = 圣骑士祝福（一个圣骑士只能给一个人挂一种）：sub 各种祝福
 B.NO_MANA = { WARRIOR = true, ROGUE = true, DEATHKNIGHT = true }
-B.MELEE = { WARRIOR = true, ROGUE = true, DEATHKNIGHT = true, HUNTER = true }
+B.MELEE = { WARRIOR = true, ROGUE = true, DEATHKNIGHT = true, HUNTER = true, DRUID = true, SHAMAN = true, PALADIN = true }
 B.TYPES = {
     { k = "fort", cls = "PRIEST", lv = 1, dur = 3600, cn = "耐力", en = "Fortitude",
       ids = { 1243, 1244, 1245, 2791, 10937, 10938, 21562, 21564 } },           -- 真言术：韧 1-6 级 / 坚韧祷言 1-2 级

@@ -1,10 +1,10 @@
 -- Generated from Docs/Products/YUI_GroupFinder/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("group_finder", {
--- YUI-Notes-Record: ygf-3|forever|e1191622339ca932e78b1bbd3635697d4a41af0e90e0ab48bcd8c2a6f74fdf30
+-- YUI-Notes-Record: ygf-3|forever|b19212f3ad43766c296ac9446aa94bf37c6c2ae7308aec7d9366291d0e658d41
     {
         version = "ygf-3",
-        date = "2026-12-18",
+        date = "2026-12-22",
         clients = { "Forever" },
         content = {
             zhCN = {
@@ -12,12 +12,14 @@ CL:Register("group_finder", {
                 "新增：招募悬浮窗 可在可拖动的悬浮窗中查看求组状态和队伍人数。",
                 "新增：搜索 可选择打开窗口时自动搜索。",
                 "优化：密语模板 可点击插入专精和天赋点数，实时预览密语内容。",
+                "优化：信标集合石 列表、发布按钮和备注框的圆角跟随主题设置。",
             },
             enUS = {
                 "Added: Beacon Set a hotkey to toggle the window and check for conflicts when binding it.",
                 "Added: Recruitment Track your listing and group size in a movable window.",
                 "Added: Search Choose whether to search automatically when opening the window.",
                 "Improved: Whisper Templates Click to insert specialization and talent points and preview the message as you type.",
+                "Improved: Beacon List rows, the listing button and the comment box follow the theme’s corner style.",
             },
         },
     },

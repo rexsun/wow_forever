@@ -8,8 +8,9 @@
 --      缺了且队里有人能给 → 自动发一句（默认队伍频道，团队里发团队频道；设置里可改成私聊那个人）。
 --      每次进本每种 BUFF 只要一次（出副本 / 换副本才清）；战斗中不发（脱战后补查一次）；任意两次自动发至少隔 COOLDOWN 秒；
 --      同一个人 10 分钟内野外弹框 / 副本自动要合起来只密一次（BA.RecentlyAsked）
---   BUFF：耐力（牧师）/ 智力（法师）/ 野性印记（德鲁伊）/ 圣骑士祝福（近战 + 猎人要力量、有蓝的要智慧，都要王者；每种祝福单独判断有没有）
+--   BUFF：耐力（牧师）/ 智力（法师）/ 野性印记（德鲁伊）/ 圣骑士祝福（近战 + 猎人 + 德鲁伊 / 萨满等混合职业要力量、有蓝的要智慧，都要王者；每种祝福单独判断有没有）
 --      11-19 用户「猎人的力量祝福也得要把」：猎人也要力量（BA.MELEE 加 HUNTER），猎人 = 力量 / 智慧 / 王者三种都要
+--      12-22 GI-501 玩家（野性德鲁伊）「为什么猫德不能要力量祝福？？？」：混合职业（德鲁伊 / 萨满 / 圣骑士）也进 BA.MELEE，力量 / 智慧 / 王者三种都能要、弹框与设置可选可关
 --      11-18 用户截图「祝福分多钟」「祝福要齐全」：原来「身上有任何一种祝福 = 不缺」+ 王者只认不要 → 改成力量 / 智慧 / 王者逐种判断、逐种去要。
 --      无限服实际有的只有这三种（拯救 / 光明 11-05 客户端删了，庇护天赋树里没有，见 PallyBless.lua 文件头）。
 --      经典规则：一个圣骑士只能给你挂一种祝福（他再加别的会顶掉自己那一种）→ 一次只找一个圣骑士要一种；已经给我加了祝福的圣骑士不找他要另一种；
@@ -75,9 +76,9 @@ BA.TYPES = {
 BA.BY_K = {}
 for _, t in ipairs(BA.TYPES) do BA.BY_K[t.k] = t end
 BA.CLS_CN = { PRIEST = { "牧师", "Priest" }, MAGE = { "法师", "Mage" }, DRUID = { "德鲁伊", "Druid" }, PALADIN = { "圣骑士", "Paladin" } }
--- 没蓝的职业（智力 / 智慧祝福没用）；要力量祝福的职业（近战 + 猎人，11-19）
+-- 没蓝的职业（智力 / 智慧祝福没用）；要力量祝福的职业（近战 + 猎人 11-19 + 混合职业德鲁伊 / 萨满 / 圣骑士 12-22 GI-501，同 RaidScanData / PallyBless）
 BA.NO_MANA = { WARRIOR = true, ROGUE = true, DEATHKNIGHT = true }
-BA.MELEE = { WARRIOR = true, ROGUE = true, DEATHKNIGHT = true, HUNTER = true }
+BA.MELEE = { WARRIOR = true, ROGUE = true, DEATHKNIGHT = true, HUNTER = true, DRUID = true, SHAMAN = true, PALADIN = true }
 
 -- ---------- 小工具 ----------
 local function now() return (GetTime and GetTime()) or 0 end

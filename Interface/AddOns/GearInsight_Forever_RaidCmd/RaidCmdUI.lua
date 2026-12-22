@@ -22,7 +22,7 @@ U.view = "card"
 U.off = 0
 U.roff = 0
 
-local page, card
+local page, card, tipFr
 local ROWS, RH = 14, 22
 local GUIDE = function() return " |cffb0a070" .. L("（攻略口径）", "(guide)") .. "|r" end
 
@@ -216,6 +216,77 @@ function U.TaskCard(a, tasks, pots)
     lines[#lines + 1] = "|cff999999" .. string.format(L("%s 同步的分配 · 团本页签 →「指挥」看全部", "Synced by %s - Raids tab > Command for details"), tostring(a.from or "?")) .. "|r"
     U.Card(A.BossName(a.boss) .. L(" · 我的任务", " - my tasks"), lines)
 end
+
+-- ---------- 首领开荒经验卡（打该首领时自动弹出；可拖动 / 折叠，战斗中不自动消失，打完自动收起）----------
+local function layoutTip(c)
+    if not c then return end
+    local fold = c._fold and true or false
+    c.body:SetShown(not fold)
+    c.foot:SetShown(not fold)
+    c.fb:SetText("|cff999999" .. (fold and L("展", "+") or L("收", "-")) .. "|r")
+    if fold then c:SetHeight(28); return end
+    local h = c.body.GetStringHeight and tonumber(c.body:GetStringHeight()) or 0
+    local bh = h > 0 and h or (c._nlines or 6) * 26
+    c.foot:ClearAllPoints(); c.foot:SetPoint("TOPLEFT", 10, -32 - bh - 6)
+    c:SetHeight(math.max(96, 32 + bh + 24))
+end
+function U.TipCard(b, preview)
+    if type(b) ~= "table" or type(b.tips) ~= "table" or #b.tips == 0 then return false end
+    local lines = {}
+    for _, x in ipairs(b.tips) do lines[#lines + 1] = L(x[1], x[2]) end
+    U.tipKey, U.tipPreview, U.tipLines = b.key, preview and true or false, lines
+    if not (CreateFrame and UIParent) then return true end
+    if not tipFr then
+        local c = CreateFrame("Frame", "GIFRaidBossTip", UIParent)
+        c:SetSize(376, 180)
+        local pos = M.DB().tipPos
+        if type(pos) == "table" and pos[1] then c:SetPoint(pos[1], UIParent, pos[2] or pos[1], pos[3] or 0, pos[4] or 0)
+        else c:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -240, -140) end
+        c:SetFrameStrata("HIGH")
+        c:SetMovable(true); c:EnableMouse(true); c:SetClampedToScreen(true)
+        c:RegisterForDrag("LeftButton")
+        c:SetScript("OnDragStart", function(self) self:StartMoving() end)
+        c:SetScript("OnDragStop", function(self)
+            self:StopMovingOrSizing()
+            local a, _, rp, x, y = self:GetPoint(1)
+            if a then M.DB().tipPos = { a, rp, math.floor((x or 0) + 0.5), math.floor((y or 0) + 0.5) } end
+        end)
+        c.bg = c:CreateTexture(nil, "BACKGROUND"); c.bg:SetAllPoints()
+        if c.bg.SetColorTexture then c.bg:SetColorTexture(0.04, 0.04, 0.07, 0.90) end
+        c.bar = c:CreateTexture(nil, "ARTWORK"); c.bar:SetHeight(1)
+        c.bar:SetPoint("TOPLEFT", 0, -26); c.bar:SetPoint("TOPRIGHT", 0, -26)
+        if c.bar.SetColorTexture then c.bar:SetColorTexture(1, 0.82, 0, 0.45) end
+        c.title = fs(c, 10, -7, 300, "GameFontNormal")
+        c.fb = R.TextButton(c, "|cff999999" .. L("收", "-") .. "|r", 26, 20)
+        c.fb:SetPoint("TOPRIGHT", -32, -4)
+        c.fb:SetScript("OnClick", function() c._fold = not c._fold; layoutTip(c) end)
+        c.x = R.TextButton(c, "|cff999999" .. L("关", "x") .. "|r", 26, 20)
+        c.x:SetPoint("TOPRIGHT", -4, -4)
+        c.x:SetScript("OnClick", function() U.HideTip() end)
+        c.body = fs(c, 10, -32, 356, "GameFontHighlightSmall")
+        if c.body.SetWordWrap then c.body:SetWordWrap(true) end
+        if c.body.SetSpacing then c.body:SetSpacing(3) end
+        c.foot = fs(c, 10, -160, 356, "GameFontHighlightSmall")
+        if c.foot.SetTextColor then c.foot:SetTextColor(0.6, 0.6, 0.6) end
+        tipFr = c
+        U.tipFr = c
+    end
+    tipFr._fold = false
+    tipFr._nlines = #lines
+    tipFr.title:SetText("|cffffd200" .. L(b.zh, b.en) .. L(" · 开荒经验", " - Boss Tips") .. "|r")
+    tipFr.body:SetText(table.concat(lines, "\n"))
+    tipFr.foot:SetText(preview
+        and L("预览 · 可拖动调位置 · 打此首领自动弹出（设置 → 团本 可关）", "Preview · drag to place · auto-opens on pull (Settings > Raids)")
+        or L("可拖动 · 本场结束自动收起 · /gi 索尼娅 随时查看", "Drag to move · auto-hides after fight · /gi sonya anytime"))
+    layoutTip(tipFr)
+    tipFr:Show()
+    return true
+end
+function U.HideTip()
+    if tipFr then tipFr:Hide() end
+    U.tipKey, U.tipPreview, U.tipLines = nil, nil, nil
+end
+function U.TipShown() return tipFr and tipFr:IsShown() and true or false end
 
 -- ---------- 页面 ----------
 local function menu(anchor, title, items)

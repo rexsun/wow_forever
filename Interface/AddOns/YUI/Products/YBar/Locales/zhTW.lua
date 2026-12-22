@@ -25,6 +25,7 @@ YUI.Locale:Register("YBar", "zhTW", {
     ["clock.tooltip.server_time"] = "伺服器時間",
     ["clock.tooltip.local_time"] = "本地時間",
     ["clock.tooltip.saved_instances"] = "副本進度:",
+    ["clock.tooltip.hidden_progress"] = "（隱藏 %d/1）",
     ["clock.tooltip.open_calendar"] = "開啟行事曆",
     ["clock.tooltip.open_clock"] = "開啟時鐘",
     ["clock.difficulty.mythic"] = "傳奇",

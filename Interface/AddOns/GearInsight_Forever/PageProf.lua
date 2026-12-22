@@ -301,7 +301,11 @@ function Shop.Needs()
         byId[e.id] = e; out[#out + 1] = e
     end
     local lv = UnitLevel and UnitLevel("player") or 1
-    for key, s in pairs(skills) do
+    local keys, seen = {}, {}
+    for _, k in ipairs(PP.ORDER or {}) do if skills[k] then keys[#keys + 1] = k; seen[k] = true end end
+    for k in pairs(skills) do if not seen[k] then keys[#keys + 1] = k end end
+    for _, key in ipairs(keys) do
+        local s = skills[key]
         local rank = type(s) == "table" and tonumber(s.r)
         if rank and rank < 300 then
             local plan = A.CraftPlan(key, rank)
@@ -400,9 +404,16 @@ function Shop.RegisterDock()
         neverTip = function() return ns.L("/gi 专业购买 重新打开", "/gi profshop turns it back on") end })
     return DK
 end
--- 行 + 「全部买」按钮（商人助手页签里和拍卖行小窗共用）；x0 / y0 = 第一行左上角
+-- 行 + 专业筛选栏 + 翻页 + 「全部买」按钮（商人助手页签里和拍卖行小窗共用）；x0 / y0 = 顶区左上角
 local function qBuildRows(f, x0, y0)
     f.x0, f.y0 = x0, y0
+    f.tabs = {}
+    for i = 1, 6 do
+        local tb = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+        if ns.SkinButton then ns.SkinButton(tb) end
+        tb:SetSize(64, 18); tb:Hide()
+        f.tabs[i] = tb
+    end
     f.rows = {}
     for i = 1, Shop.QMAX do
         local r = CreateFrame("Frame", nil, f); r:SetSize(354, 20); r:SetPoint("TOPLEFT", x0, y0 - (i - 1) * 22)
@@ -416,6 +427,18 @@ local function qBuildRows(f, x0, y0)
         if ns.SkinButton then ns.SkinButton(r.b) end
         r:Hide()
         f.rows[i] = r
+    end
+    f.pgPrev = CreateFrame("Button", nil, f, "UIPanelButtonTemplate"); f.pgPrev:SetSize(48, 18); f.pgPrev:SetText(ns.L("上页", "Prev")); f.pgPrev:Hide()
+    f.pgNext = CreateFrame("Button", nil, f, "UIPanelButtonTemplate"); f.pgNext:SetSize(48, 18); f.pgNext:SetText(ns.L("下页", "Next")); f.pgNext:Hide()
+    if ns.SkinButton then ns.SkinButton(f.pgPrev); ns.SkinButton(f.pgNext) end
+    f.pgTxt = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); f.pgTxt:Hide()
+    if f.EnableMouseWheel then
+        f:EnableMouseWheel(true)
+        f:SetScript("OnMouseWheel", function(self, delta)
+            if not (self._pages and self._pages > 1) then return end
+            local np = math.max(1, math.min(self._pages, (Shop.qPage or 1) + (delta > 0 and -1 or 1)))
+            if np ~= (Shop.qPage or 1) then Shop.qPage = np; Shop.QuickShow(self.kind, true) end
+        end)
     end
     f.all = CreateFrame("Button", nil, f, "UIPanelButtonTemplate"); f.all:SetSize(160, 20)
     if ns.SkinButton then ns.SkinButton(f.all) end
@@ -484,9 +507,46 @@ function Shop.QuickShow(kind, force)
     end
     f.kind = kind
     f.title:SetText(kind == "merchant" and ns.L("专业路线 · 这个商人有卖", "Your profession route - sold here") or ns.L("专业路线 · 拍卖行找", "Your profession route - on the AH"))
-    local shown = math.min(#rows, Shop.QMAX)
+    -- 12-21 多个专业同时有缺料时（比如烹饪+炼金已占满 10 行把急救挤掉）：顶部出专业筛选页签 + 超 10 行可翻页 / 滚轮
+    local pkeys, pcnt = {}, {}
+    for _, d in ipairs(rows) do
+        local k = d.e and d.e.key
+        if k then if not pcnt[k] then pkeys[#pkeys + 1] = k; pcnt[k] = 0 end; pcnt[k] = pcnt[k] + 1 end
+    end
+    if Shop.qFilter and not pcnt[Shop.qFilter] then Shop.qFilter = nil end
+    local yTop = f.y0
+    if #pkeys >= 2 and f.tabs then
+        local list = { { nil, ns.L("全部", "All") .. "(" .. #rows .. ")" } }
+        local P = ns.Prof
+        for _, k in ipairs(pkeys) do
+            if #list < #f.tabs then list[#list + 1] = { k, ((P and P.Name and P.Name(k)) or k) .. "(" .. pcnt[k] .. ")" } end
+        end
+        local tx = f.x0
+        for i, tb in ipairs(f.tabs) do
+            local it = list[i]
+            local tw = it and math.max(50, math.min(74, #it[2] * 5 + 12)) or 0
+            if it and tx + tw <= f.x0 + 356 then
+                local sel = Shop.qFilter == it[1]
+                tb:ClearAllPoints(); tb:SetPoint("TOPLEFT", tx, yTop); tb:SetWidth(tw)
+                tb:SetText((sel and "|cffffd100" or "|cffcccccc") .. it[2] .. "|r")
+                tb:SetScript("OnClick", function() Shop.qFilter = it[1]; Shop.qPage = 1; Shop.QuickShow(kind, true) end)
+                tb:Show(); tx = tx + tw + 4
+            else tb:Hide() end
+        end
+        yTop = yTop - 22
+    elseif f.tabs then
+        for _, tb in ipairs(f.tabs) do tb:Hide() end
+    end
+    local view = {}
+    for _, d in ipairs(rows) do if not Shop.qFilter or (d.e and d.e.key == Shop.qFilter) then view[#view + 1] = d end end
+    local pages = math.max(1, math.ceil(#view / Shop.QMAX))
+    Shop.qPage = math.max(1, math.min(pages, Shop.qPage or 1))
+    f._pages = pages
+    local off = (Shop.qPage - 1) * Shop.QMAX
+    local shown = math.min(#view - off, Shop.QMAX)
     for i = 1, Shop.QMAX do
-        local r, d = f.rows[i], rows[i]
+        local r, d = f.rows[i], view[off + i]
+        r:ClearAllPoints(); r:SetPoint("TOPLEFT", f.x0, yTop - (i - 1) * 22)
         if d and i <= shown then
             r.ic:SetTexture(Shop.Icon(d.e.id))
             r.cnt:SetText((d.n or d.e.need or 0) > 1 and tostring(d.n or d.e.need) or "")
@@ -509,7 +569,19 @@ function Shop.QuickShow(kind, force)
             r:Hide()
         end
     end
-    local h = -f.y0 + shown * 22
+    local h = -yTop + shown * 22
+    if pages > 1 and f.pgPrev then
+        f.pgPrev:ClearAllPoints(); f.pgPrev:SetPoint("TOPLEFT", f.x0, -h - 2)
+        f.pgPrev:SetScript("OnClick", function() if (Shop.qPage or 1) > 1 then Shop.qPage = Shop.qPage - 1; Shop.QuickShow(kind, true) end end)
+        f.pgNext:ClearAllPoints(); f.pgNext:SetPoint("LEFT", f.pgPrev, "RIGHT", 4, 0)
+        f.pgNext:SetScript("OnClick", function() if (Shop.qPage or 1) < pages then Shop.qPage = Shop.qPage + 1; Shop.QuickShow(kind, true) end end)
+        f.pgTxt:ClearAllPoints(); f.pgTxt:SetPoint("LEFT", f.pgNext, "RIGHT", 8, 0)
+        f.pgTxt:SetText(string.format(ns.L("第 %d/%d 页（共 %d 项，滚轮翻页）", "Page %d/%d (%d items, scroll)"), Shop.qPage, pages, #view))
+        f.pgPrev:Show(); f.pgNext:Show(); f.pgTxt:Show()
+        h = h + 22
+    elseif f.pgPrev then
+        f.pgPrev:Hide(); f.pgNext:Hide(); f.pgTxt:Hide()
+    end
     if kind == "merchant" and #rows > 1 then
         f.all:ClearAllPoints(); f.all:SetPoint("TOPLEFT", f.x0, -h - 2)
         f.all:SetText(ns.L("全部买 ", "Buy all ") .. money(total))
@@ -598,6 +670,7 @@ local function getRow(i)
     local r = page.rows[i]
     if r then return r end
     r = CreateFrame("Button", nil, page.child)
+    if r.RegisterForClicks then r:RegisterForClicks("LeftButtonUp") end
     r.bg = r:CreateTexture(nil, "BACKGROUND"); r.bg:SetAllPoints(); r.bg:SetColorTexture(1, 1, 1, 0.03)
     r.ic = r:CreateTexture(nil, "ARTWORK"); r.ic:SetSize(24, 24); r.ic:SetPoint("TOPLEFT", 4, -5); r.ic:SetTexCoord(0.07, 0.93, 0.07, 0.93)
     r.t = r:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
@@ -639,6 +712,8 @@ local function getRow(i)
         b.part = part
         b:SetScript("OnClick", function(self)
             local row = self:GetParent()
+            local oc = rawget(row, "onClick")
+            if oc and rawget(row, "actBtn") then oc(row); return end
             local link = rawget(row, "link")
             if Shop.Click(link, row, self.part) then return end
             if self.part == "recipe" and link and link.recipe and ns.ProfPinRecipeSource then ns.ProfPinRecipeSource(link.recipe); return end
@@ -713,7 +788,7 @@ end
 -- 写行的小工具：head 标题行 / item 普通行 / timeRow 带轴的行
 local y, n
 local function reset(r, h)
-    r.tip, r.link, r.onClick = nil, nil, nil
+    r.tip, r.link, r.onClick, r.actBtn = nil, nil, nil, nil
     local bb = rawget(r, "buy")
     if bb then bb:Hide(); r.buy2:Hide() end
     local bar = rawget(r, "bar")
@@ -729,8 +804,8 @@ local function head(text)
     r.head:SetText("|cffffd100" .. text .. "|r")
     y = y - 24
 end
--- onClick（可选，12-03 采集点位）：整行点击改走这个回调（不给 = 照旧：任务 / 买 / 搜 / 配方出处）
-local function item(icon, title, sub, tip, link, onClick)
+-- onClick（可选，12-03 采集点位）：整行点击改走这个回调（不给 = 照旧：任务 / 买 / 搜 / 配方出处）；btnText（可选）= 右边直接出个显眼按钮
+local function item(icon, title, sub, tip, link, onClick, btnText)
     n = n + 1
     local r = getRow(n)
     reset(r, ROW_H)
@@ -744,7 +819,10 @@ local function item(icon, title, sub, tip, link, onClick)
     local hasMats = type(link) == "table" and link.mats and #link.mats > 0
     local hasRec = Shop.HasRecipe(link)
     local nb = 0
-    if hasMats then
+    if btnText and onClick then
+        r.actBtn = true
+        r.buy:SetText(btnText); r.buy:Show(); nb = 1
+    elseif hasMats then
         -- 都没开：材料按钮没东西可买 → 只在教材行留「在哪买」，配方行交给图纸按钮
         if Shop.MerchantOpen() or Shop.AHOpen() or link.book then r.buy:SetText(Shop.BtnText(link, "mats")); r.buy:Show(); nb = 1 end
     end

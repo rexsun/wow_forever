@@ -286,9 +286,10 @@ local function EnsureFilterPanel()
         border = "color.popup.border",
         shadow = true,
     })
-    panel:SetFrameStrata(P.MOVER_PANEL_STRATA or "HIGH")
-    panel:SetFrameLevel((P.MOVER_PANEL_FRAME_LEVEL or 80) + 8)
-    panel:SetToplevel(true)
+    panel.yuiLayoutInternal = true
+    panel:SetFrameStrata(P.MOVER_PANEL_STRATA)
+    panel:SetFrameLevel(P.MOVER_PANEL_LEVELS.filter)
+    panel:SetToplevel(false)
     panel:EnableMouse(true)
     panel:Hide()
 

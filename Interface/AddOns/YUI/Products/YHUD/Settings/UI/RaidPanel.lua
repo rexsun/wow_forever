@@ -30,7 +30,7 @@ local function Draft()
 end
 local function Visual(item)
     local settings = HUD.RaidSettings
-    if settings and settings.Visual then return settings:Visual(item, Draft() ~= nil) end
+    if settings and settings.Visual then return settings:Visual(item, Draft() ~= nil, true) end
     return { on = item.visual == true, view = item.kind, lead = item.lead or 0 }
 end
 local function Sound(item)
@@ -563,7 +563,7 @@ local function PaintAudience(group, title, toggle, item, row, enabled, room, y)
         btn:SetSelected(selected)
         btn.bar:SetShown(selected)
     end
-    return y+(wrap and 60 or 32)
+    return y+(wrap and 58 or 30)
 end
 
 function Panel:CreateDetail()
@@ -579,8 +579,6 @@ function Panel:CreateDetail()
     d.risk = Label(d.facts, T("risk"), nil, "color.state.warning")
     d.response = Label(d.facts, T("action"), nil, "color.state.success")
     d.why, d.action = Label(d.facts), Label(d.facts)
-    d.triggerTag = Label(d.facts, T("trigger"), nil, "color.text.secondary")
-    d.trigger = Label(d.facts, "", "font.size.sm", "color.text.secondary")
     d.roleNote = Label(parent, "", "font.size.sm", "color.text.secondary")
     d.voice = Label(parent, T("soundTitle"), nil, "color.text.heading")
     d.audioRoles = AudienceButtons(parent, "audio")
@@ -640,6 +638,23 @@ function Panel:CreateDetail()
     end)
     d.locate = Button(parent, T("locate"), 82, function() self:Design(true) end)
     d.locate:SetPoint("LEFT", d.view, "RIGHT", 8, 0)
+    d.targetModeText = Label(parent, T("targetMode"))
+    d.targetMode = Drop(parent, {
+        Option("emphasize", T("targetMode.emphasize")),
+        Option("all", T("targetMode.all")),
+        Option("self", T("targetMode.self")),
+        Option("off", T("targetMode.off")),
+    }, function(value)
+        if self.mode == "settings" and self.item and self.item.castTarget == true then
+            self:SetVisual(self.item, {targetMode=value})
+        end
+    end)
+    d.hideTargetsText = Label(parent, T("hideTargetsWithBossMod"))
+    d.hideTargets = Switch(parent, function(on)
+        if self.locked or self.mode ~= "settings" or not (self.item and self.item.castTarget) then return end
+        if not Draft() then return self:Finish(false, "readonly") end
+        return self:Finish(HUD.RaidSettings:SetHideTargetsWithBossMod(on) == true)
+    end, T("hideTargetsWithBossModTip"))
     d.leadText = Label(parent, T("lead"))
     d.lead = Drop(parent, function()
         local values = {0,3,5,8}
@@ -649,9 +664,10 @@ function Panel:CreateDetail()
         end
         return Seconds(values, "now")
     end, function(value) self:SetVisual(self.item, {lead=value}) end)
-    d.evidence = Label(parent, "", "font.size.sm", "color.text.secondary")
     d.note = Label(parent, "", "font.size.sm", "color.state.warning")
-    d.demo = Button(parent, T("demo"), 200, function() self:Design(false) end, "accent")
+    -- 演示入口独立于滚动内容，窄屏或长提示下仍可直接点击。
+    d.demo = Button(self.right, T("demo"), 200, function() self:Design(false) end, "accent")
+    d.demo:SetPoint("BOTTOMLEFT", 16, DETAIL_INSET)
 end
 
 local function Paragraph(widget, text, x, y, width)
@@ -681,17 +697,25 @@ local function ClearSample(panel)
 end
 
 -- 小样固定在详情滚动区下方。独立于每次重排都会隐藏的表单字段，切换视觉时仍能看到。
-local function FinishDetail(panel, contentHeight, item, vis, cfg, editable)
+local function FinishDetail(panel, contentHeight, item, vis, cfg, editable, alert)
     local view = item and panel.mode == "settings" and HUD.RaidView
     if not (view and view.PreviewMechanism and view.ClearMechanismPreview) then view = nil end
     local card = panel.previewCard
     if card and card.renderer ~= view then ClearSample(panel) end
     local room = panel.right:GetHeight() - 2*DETAIL_INSET
+    local bottom = 0
+    if item and panel.mode == "settings" then
+        local demo = panel.fields.demo
+        demo:SetWidth(panel.detail.child:GetWidth())
+        demo:Show()
+        bottom = demo:GetHeight()+8
+        room = room-bottom
+    end
     if view then
         if not card then
             card = Box(panel.right, "color.control.bg")
             panel.previewCard = card
-            card:SetPoint("BOTTOMLEFT", 16, DETAIL_INSET)
+            card:SetPoint("BOTTOMLEFT", 16, DETAIL_INSET+bottom)
             card.title = Label(card, "", "font.size.sm", "color.text.secondary")
             card.title:SetPoint("TOPLEFT", 9, -6)
             card.title:SetWordWrap(true)
@@ -700,12 +724,17 @@ local function FinishDetail(panel, contentHeight, item, vis, cfg, editable)
             card.canvas:SetClipsChildren(true)
         end
         local w = panel.detail.child:GetWidth()
-        local h = math.max(80, math.min(106, math.floor(room/5)))
         local sample = not editable or not vis.on or not cfg or cfg.show == false
             or not Includes(Audience(item, vis), panel.role)
         card.title:SetWidth(w-18)
-        card.title:SetText(T(sample and "visualSample" or "visualPreview", T("view."..vis.view)))
-        local height = h + math.max(15, card.title:GetStringHeight()) + 14
+        local title = T(sample and "visualSample" or "visualPreview", T("view."..vis.view))
+        -- 读条、光环和时间轴保留各自小样，附带的点名示例放在标题旁。
+        local target = vis.view ~= "alert" and item.castTarget and alert and alert.show
+            and view.PreviewTarget and view:PreviewTarget(item, vis)
+        card.title:SetText(target and title.."    "..target or title)
+        local header = math.max(15, card.title:GetStringHeight()) + 14
+        local h = math.max(80, math.min(106, math.floor(room/5), room-contentHeight-header-8))
+        local height = h + header
         card:SetSize(w, height)
         if card.canvas:GetWidth() ~= w-12 or card.canvas:GetHeight() ~= h then
             card.canvas:SetSize(w-12, h)
@@ -726,9 +755,10 @@ local function TriggerHint(audio)
     return audio.trigger == BOTH_TRIGGER and "bothHint" or "increaseHint"
 end
 
-local function PlaceTiming(title, dropdown, width, y)
-    local x = width-140
-    At(dropdown, x, y, 140)
+local function PlaceDropdown(title, dropdown, width, y, controlWidth)
+    controlWidth = controlWidth or 140
+    local x = width-controlWidth
+    At(dropdown, x, y, controlWidth)
     title:ClearAllPoints()
     title:SetPoint("LEFT", dropdown, "LEFT", -x, 0)
     title:Show()
@@ -752,30 +782,33 @@ function Panel:PaintDetail()
         return
     end
     local vis, audio, rules = Visual(item), Sound(item), Rules()
-    local ui, settings = HUD.DesignerUI, HUD.RaidSettings
-    local editable = Available(item) and Draft() and settings and settings.PatchVisual
+    local ui, settings, draft = HUD.DesignerUI, HUD.RaidSettings, Draft()
+    local editable = Available(item) and draft and settings and settings.PatchVisual
     local design = ui and ui.active and ui.OpenRaidMode
-    local boss = HUD.RaidCatalog:GetBoss(item.boss)
     d.icon:Show()
     local y = Paragraph(d.name, item.name, 56, 0, w-56)
-    y = Paragraph(d.owner, (boss and boss.name or "")..(item.id and "  ·  ID "..item.id or ""), 56, y, w-56)
-    if y-7 <= d.icon:GetHeight() then
-        d.owner:ClearAllPoints()
-        d.owner:SetPoint("BOTTOMLEFT", d.icon, "BOTTOMRIGHT", 12, 0)
+    if item.id then
+        y = Paragraph(d.owner, "ID "..item.id, 56, y, w-56)
+        if y-7 <= d.icon:GetHeight() then
+            d.owner:ClearAllPoints()
+            d.owner:SetPoint("BOTTOMLEFT", d.icon, "BOTTOMRIGHT", 12, 0)
+        end
+    else
+        d.name:ClearAllPoints()
+        d.name:SetPoint("LEFT", d.icon, "RIGHT", 12, 0)
     end
-    y = math.max(56, y+6)
+    y = math.max(52, y+3)
     At(d.facts, 0, y, w)
-    local indent = math.max(d.risk:GetStringWidth(), d.response:GetStringWidth(), d.triggerTag:GetStringWidth()) + 20
-    At(d.risk, 10, 10)
-    local line = Paragraph(d.why, item.why, indent, 10, w-indent-10)
+    local indent = math.max(d.risk:GetStringWidth(), d.response:GetStringWidth()) + 20
+    local padding = self.right:GetHeight() < 520 and 6 or 10
+    At(d.risk, 10, padding)
+    local line = Paragraph(d.why, item.why, indent, padding, w-indent-10)
     At(d.response, 10, line)
     line = Paragraph(d.action, item.action, indent, line, w-indent-10)
-    At(d.triggerTag, 10, line+2)
-    line = Paragraph(d.trigger, item.trigger, indent, line+3, w-indent-10)
-    d.facts:SetHeight(line+4)
-    y = y+line+18
-    if Available(item) then
-        local hint = item.tankOnly and "pickupOnly" or item.source == "otherTank" and "tankOnly" or "roleHint"
+    d.facts:SetHeight(line+math.max(1, padding-6))
+    y = y+d.facts:GetHeight()+10
+    if Available(item) and (item.tankOnly or item.source == "otherTank") then
+        local hint = item.tankOnly and "pickupOnly" or "tankOnly"
         y = Paragraph(d.roleNote, T(hint), 0, y, w)+5
     end
     local hasVoice = HasVoice(item)
@@ -803,9 +836,9 @@ function Panel:PaintDetail()
         d.clip:SetDisabled(not (Available(item) and audio and rules.Patch and #choices > 0))
         d.play:Show()
         d.play:SetDisabled(not (available and rules.Preview))
-        y = y+44
+        y = y+38
         if audio and audio.trigger then
-            PlaceTiming(d.soundTriggerText, d.soundTrigger, w, y)
+            PlaceDropdown(d.soundTriggerText, d.soundTrigger, w, y)
             -- 选回单触发后仍可恢复双触发。换坦等单选规则不提供第三项。
             self.triggerOptions[3] = audio.defaultTrigger == BOTH_TRIGGER and self.bothOption or nil
             if self.increaseOption.disabled ~= (not audio.canIncrease)
@@ -820,12 +853,12 @@ function Panel:PaintDetail()
         end
         if self.mode == "sound" then
             if item.source == "timer" then
-                PlaceTiming(d.soundLeadText, d.soundLead, w, y)
+                PlaceDropdown(d.soundLeadText, d.soundLead, w, y)
                 d.soundLead:SetValue((audio and audio.lead) or item.soundLead or item.lead or 0, true)
                 d.soundLead:SetDisabled(not (Available(item) and audio and rules.Patch))
                 y = y+36
             end
-            PlaceTiming(d.gapText, d.gap, w, y)
+            PlaceDropdown(d.gapText, d.gap, w, y)
             d.gap:SetValue(audio and audio.throttle or 0, true)
             d.gap:SetDisabled(not (Available(item) and audio and rules.Patch)
                 or (ImmediateOnly(item) and audio.throttle == 0))
@@ -833,7 +866,9 @@ function Panel:PaintDetail()
             y = Paragraph(d.volume, VolumeText(audio and audio.clip), 0, y, w)
         end
     end
+    local config
     if self.mode == "settings" then
+        config = settings and settings.Read and settings:Read(draft ~= nil)
         d.visual:SetValue(vis.on, true)
         d.visual:SetDisabled(not editable)
         y = PaintAudience(d.visualRoles, d.visualTitle, d.visual, item, vis, editable, room, y)
@@ -843,17 +878,32 @@ function Panel:PaintDetail()
         d.locate:Show()
         d.locate:SetDisabled(not design)
         y = y+36
+        if item.castTarget == true then
+            PlaceDropdown(d.targetModeText, d.targetMode, w, y, 200)
+            d.targetMode:SetValue(vis.targetMode, true)
+            d.targetMode:SetDisabled(not editable)
+            y = y+36
+            local toggle, label = d.hideTargets, d.hideTargetsText
+            label:SetWidth(w-toggle:GetWidth()-8)
+            label:SetWordWrap(true)
+            local height = math.max(toggle:GetHeight(), label:GetStringHeight())
+            At(toggle, w-toggle:GetWidth(), y+(height-toggle:GetHeight())/2)
+            label:ClearAllPoints()
+            label:SetPoint("LEFT", toggle, "LEFT", toggle:GetWidth()-w, 0)
+            label:Show()
+            toggle:SetValue(not config or config.hideTargetsWithBossMod ~= false, true)
+            toggle:SetDisabled(not (draft and settings and settings.SetHideTargetsWithBossMod))
+            y = y+height+10
+        end
     end
     if self.mode == "settings" and (item.source == "timer" or (item.lead and item.lead > 0)) then
         d.leadText:SetText(T("lead"))
-        PlaceTiming(d.leadText, d.lead, w, y)
+        PlaceDropdown(d.leadText, d.lead, w, y)
         d.lead:SetValue(vis.lead, true)
         d.lead:RefreshOptions()
         d.lead:SetDisabled(not editable or self.mode == "sound")
         y = y+35
     end
-    y = Paragraph(d.evidence, T("level."..(item.level or "review"))
-        ..(item.sample and "   ·   "..T("sample") or ""), 0, y+4, w)
     local notes = {}
     if audio and audio.enabled and YUI.Sound.IsRaidCaller and YUI.Sound:IsRaidCaller()
         and rules.CanCall and rules:CanCall(item) then notes[#notes+1] = T("callerActive") end
@@ -870,22 +920,20 @@ function Panel:PaintDetail()
     if hasVoice and item.removedVoice then notes[#notes+1] = T("removed").."   "..item.removedVoice end
     local layout
     if self.mode == "settings" then
-        local config = settings and settings.Read and settings:Read(Draft() ~= nil)
         layout = config and config.layout and config.layout[vis.view]
         if layout and layout.show == false then notes[#notes+1] = T("hidden") end
         if not vis.on then notes[#notes+1] = T("visualOff") end
-        if vis.on and vis.view == "aura" and item.source == "aura" and not item.helpful and not item.stacks
-            and (not item.unit or item.unit == "player") then
-            notes[#notes+1] = T("shared")
-        end
     end
-    if #notes > 0 then y = Paragraph(d.note, table.concat(notes, "\n"), 0, y, w) end
+    if #notes > 0 then
+        y = Paragraph(d.note, table.concat(notes, "\n"), 0, y, w)
+    elseif self.mode == "settings" then
+        -- 最后一项没有后继控件，扣掉下拉之间的空隙，避免只为留白生成滚动条。
+        y = y-7
+    end
     if self.mode == "settings" then
-        At(d.demo, 0, y+5, w)
         d.demo:SetDisabled(not design)
-        y = y+40
     end
-    FinishDetail(self, y, item, vis, layout, editable)
+    FinishDetail(self, y, item, vis, layout, editable, config and config.layout.alert)
 end
 function Panel:PaintRows(scrolling)
     if self.locked or not self.list or not self.frame:IsShown() then return end

@@ -105,14 +105,18 @@ function Drivers:RegisterMainPaging(holder, buttons, driver)
                         button:SetAttribute("yab-form-page-fallback", formFallback)
                     end
                     local slot = ((page - 1) * 12) + i
+                    -- The sequence's action-change handler resolves the slot from actionpage.
+                    local sequence = button:GetAttribute("yab-sequence")
+                    if sequence then button:SetAttribute("actionpage", page) end
                     button:SetAttribute("action", slot)
                     button:SetAttribute("action1", slot)
                     button:SetAttribute("action2", slot)
-                    button:SetAttribute("actionpage", page)
+                    if not sequence then button:SetAttribute("actionpage", page) end
                     if button:GetAttribute("yab-action-active") == true then
                         local shouldShow = button:GetAttribute("yab-hide-empty") ~= true
                             or gridActive
                             or HasAction(slot)
+                            or (sequence == true and button:GetAttribute("type") == "click")
                         if shouldShow ~= button:IsShown() then
                             if shouldShow then button:Show(true) else button:Hide(true) end
                         end

@@ -166,6 +166,11 @@ function View:LayoutBarTicks(slot, runtime, maximum)
         overlay:SetAllPoints(slot.track)
         slot._yhudBarTickClip = clip
         slot._yhudBarTickOverlay = overlay
+        -- Timer ticks can touch the curved ends. Reuse GUI2's stationary
+        -- line mask, without replacing a resource bar's own decoration plane.
+        if runtime.view == "bar" then
+            slot.resourceLines, slot.resourceDecorationOverlay = slot._yhudBarTicks, overlay
+        end
     end
     local overlay = slot._yhudBarTickOverlay
     self:RaiseBarTickLayers(slot)
@@ -181,6 +186,9 @@ function View:LayoutBarTicks(slot, runtime, maximum)
             line:SetTexture(WHITE)
             if GUI2.ApplyTexturePixelPolicy then GUI2:ApplyTexturePixelPolicy(line) end
             slot._yhudBarTicks[index] = line
+            if slot.resourceLines == slot._yhudBarTicks and slot.gui2BarCorners and GUI2.BindResourceCornerLines then
+                GUI2:BindResourceCornerLines(slot)
+            end
         end
         if reverse then position = 1 - position end
         line:ClearAllPoints()

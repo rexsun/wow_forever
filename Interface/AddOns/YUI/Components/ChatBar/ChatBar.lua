@@ -727,10 +727,20 @@ local function SetTooltipAnchor(self)
 end
 
 local function AddChatChannel(chatFrame, channelName)
+    if YUI.IsForever then return end
     if chatFrame.AddChannel then
         chatFrame:AddChannel(channelName)
     else
         ChatFrame_AddChannel(chatFrame, channelName)
+    end
+end
+
+local function JoinNamedChannel(name)
+    if YUI.IsForever then
+        ChatInput.JoinDefaultChannel(name)
+    else
+        JoinPermanentChannel(name)
+        AddChatChannel(DefaultChatFrame, name)
     end
 end
 
@@ -776,8 +786,7 @@ local function SwitchChatBarChannel(key)
     local id = ReadNamedChannelId(name)
     if id and id > 0 then return ChatInput.SwitchChannel(editBox, "CHANNEL", id, true) end
     local serial = channelRequestSerial
-    JoinPermanentChannel(name)
-    AddChatChannel(DefaultChatFrame, name)
+    JoinNamedChannel(name)
     C_Timer.After(0.5, function()
         if not chatBarActive or serial ~= channelRequestSerial or GetChannelEditBox() ~= editBox then return end
         local joinedId = ReadNamedChannelId(name)
@@ -831,8 +840,7 @@ local function OnButtonClick(key)
         local channelID = GetChannelName(name)
         local autoJoined = false
         if channelID == 0 then
-            JoinPermanentChannel(name)
-            AddChatChannel(DefaultChatFrame, name)
+            JoinNamedChannel(name)
             channelID = GetChannelName(name)
             autoJoined = true
         end
@@ -857,8 +865,7 @@ local function OnButtonClick(key)
         local channelID = GetChannelName(name)
         local autoJoined = false
         if channelID == 0 then
-            JoinPermanentChannel(name)
-            AddChatChannel(DefaultChatFrame, name)
+            JoinNamedChannel(name)
             channelID = GetChannelName(name)
             autoJoined = true
         end
@@ -1024,8 +1031,7 @@ OnButtonRightClick = function(key)
             LeaveChannelByName(name)
             YUI:Print("|cffff0000已离开|r |cffffc0c0大脚世界频道")
         else
-            JoinPermanentChannel(name)
-            AddChatChannel(DefaultChatFrame, name)
+            JoinNamedChannel(name)
 
             C_Timer.After(0.5, function()
                 local id = GetChannelName(name)
@@ -1041,8 +1047,7 @@ OnButtonRightClick = function(key)
             LeaveChannelByName(name)
             YUI:Print("|cffff0000已离开|r |cffffc0c0寻求组队")
         else
-            JoinPermanentChannel(name)
-            AddChatChannel(DefaultChatFrame, name)
+            JoinNamedChannel(name)
 
             C_Timer.After(0.5, function()
                 local id = GetChannelName(name)

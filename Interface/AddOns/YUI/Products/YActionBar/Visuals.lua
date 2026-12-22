@@ -5221,6 +5221,11 @@ function Visuals:UpdateButton(button, state, mode)
     local visual = self.buttons[button]
     if not visual then return 0 end
     state = state or {}
+    if visual.isAction and YAB.Sequences and YAB.Sequences.bound and YAB.Sequences:IsShowing(button) then
+        -- Keep our key label and skin. The binding paints its own icon and cooldown.
+        visual.hasAction, visual.iconTexture = true, nil
+        return SetText(visual.hotkey, state.hotkeyText) + RegionShown(visual.icon, true)
+    end
     local previousPresentation = visual.campPresentation
     visual.campPresentation = visual.campTextHost and state.campPresentation or nil
     if visual.rankUpgradeSpellID

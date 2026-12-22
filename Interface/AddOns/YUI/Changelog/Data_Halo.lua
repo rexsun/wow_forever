@@ -1,45 +1,49 @@
 -- Generated from Docs/Products/YUI_YHUD/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("yhud", {
--- YUI-Notes-Record: halo-129|forever|110de9807531f4fc2c2aca9b55ef0d274ec8990b3cbf024b910fda5272bc432f
+-- YUI-Notes-Record: halo-129|forever|78bf37d40708048f2850e6c103c7abb2528d6b9c54196451969ebb55d4a2843d
     {
         version = "halo-129",
-        date = "2026-12-18",
+        date = "2026-12-22",
         clients = { "Forever" },
         content = {
             zhCN = {
-                "新增：副本监控 支持海加尔峰、奥妮克希亚的巢穴和深穴，共 105 项机制监控，测试版默认关闭。",
-                "新增：声音提醒 可按副本机制开关语音，部分提醒支持提前播报。",
-                "新增：首领时间轴 可用进度条或竖轴查看首领技能，支持全屏预览。",
-                "新增：副本反馈 输入 /yboss 可查看战斗记录并扫码反馈。",
-                "新增：监控台 可调整计时条和资源条的圆角半径，选择需要圆角的位置。",
+                "新增：副本监控 支持海加尔峰、奥妮克希亚的巢穴和深穴，含隐藏首领翁布里诺斯。测试版默认关闭。",
+                "新增：机制提醒 可按机制选择大字、小字和语音，部分技能支持提前倒计时。",
+                "新增：施法点名 可突出本人或只看本人，加载 DBM 或 BigWigs 时默认隐藏点名文字。",
+                "新增：首领时间轴 可用进度条或竖轴查看技能计时，支持全屏预览。",
+                "新增：副本反馈 输入 /yboss 查看战斗记录并扫码反馈。",
+                "新增：监控台 可调整计时条和资源条的圆角位置与半径。",
                 "修复：监控台 寒冰护体冷却结束后图标有时再次变灰。",
             },
             enUS = {
-                "Added: Raid Monitors 105 mechanic options across Hyjal Summit, Onyxia’s Lair and The Barrow Deeps, disabled by default during beta.",
-                "Added: Voice Alerts Toggle voice cues by mechanic and enable advance warnings where supported.",
-                "Added: Boss Timeline View boss abilities as bars or on a vertical timeline with a full-screen preview.",
-                "Added: Raid Feedback Type /yboss to review encounters and scan a QR code to submit feedback.",
-                "Added: Halo Customize the corner radius and individual corners of timer and resource bars.",
-                "Fixed: Halo Ice Barrier could turn gray again after its cooldown ended.",
+                "Added: Raid Monitors Hyjal Summit, Onyxia’s Lair and The Barrow Deeps, including Umbrinoth. Beta off by default.",
+                "Added: Alerts Text size, voice cues and advance countdowns per mechanic.",
+                "Added: Cast Targets Highlight or show only yourself. Names hidden by default with DBM or BigWigs.",
+                "Added: Boss Timeline Preview bars or a vertical timeline in full screen.",
+                "Added: Raid Feedback Review fights and scan a QR code via /yboss.",
+                "Added: Halo Round timer and resource bar corners.",
+                "Fixed: Halo Ice Barrier could gray out when ready.",
             },
         },
     },
--- YUI-Notes-Record: halo-129|mainline|66916f30c2a2aa00b4453f0dd8bbbf95aeba8ee8c767ef3c1f33f73bcc7e7239
+-- YUI-Notes-Record: halo-129|mainline|603b1e02c3337c94b2c880785baf6a35c6b72972d5aead4408a36a686261021c
     {
         version = "halo-129",
-        date = "2026-12-18",
+        date = "2026-12-22",
         clients = { "Retail" },
         content = {
             zhCN = {
                 "新增：监控台 可调整计时条和资源条的圆角半径，选择需要圆角的位置。",
                 "修复：声音提醒 能量灌注在公共冷却期间就绪时偶尔漏播。",
+                "修复：监控台 资源条变色时可能丢失圆角。",
                 "修复：主题外观 刷新进度条样式时可能报错。",
             },
             enUS = {
-                "Added: Halo Customize the corner radius and individual corners of timer and resource bars.",
-                "Fixed: Voice Alerts Power Infusion ready alerts could be missed during the global cooldown.",
-                "Fixed: Theme Refreshing progress bar styles could cause errors.",
+                "Added: Halo Choose which timer and resource bar corners to round and by how much.",
+                "Fixed: Voice Power Infusion alerts could be missed during the global cooldown.",
+                "Fixed: Halo Resource bars could lose rounded corners on color changes.",
+                "Fixed: Theme Refreshing bars could cause errors.",
             },
         },
     },

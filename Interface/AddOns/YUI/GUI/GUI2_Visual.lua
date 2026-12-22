@@ -998,7 +998,9 @@ function GUI2:ApplyNativeStatusBarStyle(
         a,
         force == true or geometryChanged
     )
-    return writes
+    -- Restoring the public colour after a transient tint counts as a write,
+    -- but only a material change can invalidate a texture's mask bindings.
+    return writes, materialChanged
 end
 
 local function StopAnimationGroup(group)

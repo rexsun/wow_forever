@@ -957,7 +957,7 @@ local function BuildInventoryLayout(w,config,cols,force,reflow,grouping,transfer
         and B.Actions:IsPersonalBatch() and (B.Actions.waiting or B.Actions.equipmentTransfer)
     w.pinnedSlots=w.pinnedSlots or {}
     for _,physical in ipairs(w.items) do
-        if junkSlots and physical.quality==0 then junkSlots[physical.key]=true end
+        if junkSlots and B.Classification.IsJunk(physical) then junkSlots[physical.key]=true end
         local item=physical
         if waiting then item=ReceivedItem(physical,waiting) end
         if item then
@@ -2892,7 +2892,7 @@ function V:MarkTransferWindow(updates,bag,occupiedDelta,topology,structural,chan
         local junkSlots=structural and w.combinedJunkSlots
         for _,slot in ipairs(changedSlots) do
             local item=bag.slots[slot]
-            if junkSlots and (item~=nil and item.quality==0)~=(junkSlots[bag.id..":"..slot]==true) then
+            if junkSlots and (item~=nil and B.Classification.IsJunk(item))~=(junkSlots[bag.id..":"..slot]==true) then
                 updates[w]="layout";return
             end
             self:MarkTransferSlot(w,bag.id,slot)

@@ -36,6 +36,19 @@ local function Format(value)
 end
 Summary.Format = Format
 
+-- wowf 1.60.1.71542 GameTables/CombatRatings.txt (1391669), levels 1–60.
+-- Convert the sum only. Character bonuses and talents must never enter inspect totals.
+local ratingPerPercent = {
+    hit_melee = 10, hit_ranged = 10, hit_spell = 10,
+    crit_melee = 14, crit_ranged = 14, crit_spell = 14,
+}
+local function DisplayValue(id, value)
+    local rate = ratingPerPercent[id]
+    if not rate or not Number(value) then return Format(value) end
+    local text = string.format("%.2f", value / rate):gsub("0+$", ""):gsub("%.$", "")
+    return (value > 0 and "+" or "") .. text .. "%"
+end
+
 local colors = {
     str = { 1, .333, .333 }, agi = { .333, 1, .333 }, sta = { 1, 1, 1 },
     int = { .2, .6, 1 }, spirit = { .4, 1, .8 }, armor = { .8, .667, .467 },
@@ -105,7 +118,9 @@ local function TreeName(class, index)
 end
 local tooltip, tooltipCard, hoveredRow, pinnedRow, escapeCloseFrame
 local ESCAPE_FRAME_NAME = "YUIEquipmentSummaryEscape"
-local function Highlight(row, shown) if row and row.summaryHighlight then row.summaryHighlight:SetShown(shown == true) end end
+local function Highlight(row, shown)
+    if row and row.summaryHighlight then row.summaryHighlight:SetShown(shown == true) end
+end
 local function ClearTooltipState()
     Highlight(hoveredRow, false)
     hoveredRow, pinnedRow, tooltipCard = nil, nil, nil
@@ -165,12 +180,15 @@ local function ShowStat(row, force, pin)
     local color = definition.color
     tip:AddDoubleLine(T(definition.nameKey), row.summaryText, color[1], color[2], color[3], color[1], color[2], color[3])
     tip:AddLine(" ")
-    tip:AddDoubleLine(T("summary.equipment_total"), row.summaryText, .85, .88, .92, 1, 1, 1)
+    local rating = ratingPerPercent[id]
+    local raw = rating and Number(row.summaryValue) and Format(row.summaryValue) or row.summaryText
+    tip:AddDoubleLine(T(rating and "summary.rating" or "summary.equipment_total"), raw, .85, .88, .92, 1, 1, 1)
     local baseline = card.foreverComparisonTotals
     local previous = baseline and baseline.complete and baseline.values[id]
     if Number(row.summaryValue) and Number(previous) and card.secondaryTotals.complete then
         local delta = row.summaryValue - previous
-        tip:AddDoubleLine(T("summary.compare_self"), (delta > 0 and "+" or "") .. Format(delta),
+        local change = rating and DisplayValue(id, delta) or (delta > 0 and "+" or "") .. Format(delta)
+        tip:AddDoubleLine(T("summary.compare_self"), change,
             .85, .88, .92, delta < 0 and 1 or .4, delta > 0 and 1 or .5, .5)
     end
     if id == "ap" then
@@ -196,8 +214,139 @@ local function ShowStat(row, force, pin)
     if pinnedRow == row then ShowEscapeClose() end
 end
 
+local setSizes = YUI.CharacterEquipmentSetDataForever
+local SET_COLUMNS, SET_STEP, SET_GAP = 3, 17, 12
+local SET_MARK_SPACE = 12
+
+-- Set labels only receive mouse motion. The stat tooltip and its pin state are independent.
+local function ClearSetHover(card)
+    if not card.hoveredSet then return end
+    card.hoveredSet = nil
+    for _, row in ipairs(card.equipmentRows) do
+        if row.setHighlighted then
+            row.setHighlighted = nil
+            row.setHighlight:Hide()
+            row.setAccent:Hide()
+        end
+    end
+end
+
+local function EnterSet(label)
+    local card = label.card
+    if not label.id or card.hoveredSet == label then return end
+    ClearSetHover(card)
+    card.hoveredSet = label
+    for _, row in ipairs(card.equipmentRows) do
+        if row.setID == label.id then
+            row.setHighlighted = true
+            row.setHighlight:Show()
+            row.setAccent:Show()
+        end
+    end
+end
+
+local function LeaveSet(label)
+    if label.card.hoveredSet == label then ClearSetHover(label.card) end
+end
+
+local function CreateSetLabel(card)
+    local label = GUI:CreateFrame(card, { width = 80, height = SET_STEP })
+    label.card = card
+    label:SetScript("OnEnter", EnterSet)
+    label:SetScript("OnLeave", LeaveSet)
+    label:SetScript("OnHide", LeaveSet)
+    label:SetMouseMotionEnabled(true)
+    label:SetMouseClickEnabled(false)
+    local createText = card.foreverSummaryHelpers.CreateText
+    label.name = createText(label, "", "font.size.sm", "color.state.success")
+    label.progress = createText(label, "", "font.size.sm", "color.state.success", "RIGHT", "number")
+    local mark = GUI:CreateTexture(label, { layer = "ARTWORK" })
+    mark:SetTexture(GUI:GetIconAppearancePreset("diamond").mask)
+    mark:SetVertexColor(.4, .96, .58, .9)
+    mark:SetSize(8, 8)
+    mark:SetPoint("LEFT", label, "LEFT", 0, 0)
+    label.name:SetPoint("LEFT", label, "LEFT", SET_MARK_SPACE, 0)
+    label.progress:SetPoint("RIGHT", label, "RIGHT", 0, 0)
+    for _, text in ipairs({ label.name, label.progress }) do
+        text._equipmentHeightLimit = 13
+        text:SetWordWrap(false)
+        card.themeTexts[#card.themeTexts + 1] = text
+    end
+    card._fontRowHeight = nil
+    return label
+end
+
+function Summary:GetHeaderHeight(card)
+    local count = math.max(card.setCount, card.setPartner and card.setPartner.setCount or 0)
+    if count == 0 then return card.foreverNativeTheme and 30 or 40 end
+    return 28 + math.ceil(count / SET_COLUMNS) * SET_STEP
+end
+
+function Summary:LayoutSets(card)
+    local count, inset = card.setCount, card.contentInset or 12
+    if count == 0 then return end
+    local width = card:GetWidth() - 2 * inset
+    if card.setLayoutWidth == width and card.setInset == inset then return end
+    card.setLayoutWidth, card.setInset = width, inset
+    local x, y = inset, -27
+    for index = 1, count do
+        local label = card.setLabels[index]
+        local col = (index - 1) % SET_COLUMNS
+        if index > 1 and col == 0 then x, y = inset, y - SET_STEP end
+        local remaining = math.min(SET_COLUMNS - col, count - index + 1)
+        local limit = math.floor((width + inset - x - SET_GAP * (remaining - 1)) / remaining)
+        local textLimit = limit - SET_MARK_SPACE
+        local numberWidth = math.min(math.ceil(label.progress:GetUnboundedStringWidth()), textLimit - 8)
+        local textWidth = math.min(textLimit, math.ceil(label.name:GetUnboundedStringWidth()) + numberWidth + 5)
+        local w = SET_MARK_SPACE + textWidth
+        label.progress:SetWidth(numberWidth)
+        label.name:SetWidth(math.max(1, textWidth - numberWidth - 5))
+        label:SetWidth(w)
+        label:ClearAllPoints()
+        label:SetPoint("TOPLEFT", card, "TOPLEFT", x, y)
+        label:Show()
+        x = x + w + SET_GAP
+    end
+end
+
+local function UpdateSets(card, ready)
+    if not card.setsDirty and card.setsReady == ready then return end
+    ClearSetHover(card)
+    card.setsDirty, card.setsReady = false, ready
+    card.setLayoutWidth, card.setCount = nil, 0
+    for key in pairs(card.setIndex) do card.setIndex[key] = nil end
+    if ready then
+        for _, row in ipairs(card.equipmentRows) do
+            local id = row.setID
+            if id then
+                local label = card.setIndex[id]
+                if not label then
+                    local index = card.setCount + 1
+                    label = card.setLabels[index] or CreateSetLabel(card)
+                    card.setLabels[index], card.setIndex[id], card.setCount = label, label, index
+                    label.id, label.count = id, 0
+                    label.name:SetText(PaperDoll.GetEquipmentSetName(id) or ("#" .. id))
+                end
+                label.count = label.count + 1
+            end
+        end
+    end
+    for index, label in ipairs(card.setLabels) do
+        if index <= card.setCount then
+            label.progress:SetText(label.count .. "/" .. (setSizes and setSizes[label.id] or "?"))
+        else
+            label.id = nil
+            label:Hide()
+        end
+    end
+end
+
 function Summary:Build(card, helpers)
     card.foreverSummaryHelpers = helpers
+    card.setLabels, card.setIndex, card.setCount = {}, {}, 0
+    card.statBackground = GUI:CreatePanel(card, { surface = "color.surface.sunken", border = false })
+    card.statBackground:EnableMouse(false)
+    card.statBackground:SetAlpha(.44)
     card.foreverSummaryHeader = GUI:CreateFrame(card, { width = 240, height = 24 })
     local header = card.foreverSummaryHeader
     header.label = helpers.CreateText(header, T("stats.summary_title"), "font.size.sm", "color.text.secondary")
@@ -238,11 +387,15 @@ function Summary:Build(card, helpers)
         card.themeTexts[#card.themeTexts + 1] = row.value
         card.themeTexts[#card.themeTexts + 1] = row.comparison
     end
-    card:HookScript("OnHide", function() Summary:HideTooltip(card) end)
+    card:HookScript("OnHide", function()
+        ClearSetHover(card)
+        Summary:HideTooltip(card)
+    end)
 end
 
 function Summary:ResetInspection(card)
     if not card then return end
+    UpdateSets(card, false)
     card.foreverInspectReadyGUID, card.foreverDetectedTree = nil, nil
     card.foreverTalentDirty = true
 end
@@ -265,6 +418,7 @@ function Summary:Update(card, isInspect, comparisonTotals)
     local unit = card.equipmentSnapshot.unit
     local guid = UnitGUID(unit)
     if not guid or card.foreverUnitGUID ~= guid or card.foreverClass ~= card.classToken then
+        ClearSetHover(card)
         self:HideTooltip(card)
         card.foreverUnitGUID, card.foreverClass = guid, card.classToken
         card.foreverManualTree, card.foreverDetectedTree, card.foreverTalentDirty = nil, nil, true
@@ -273,6 +427,7 @@ function Summary:Update(card, isInspect, comparisonTotals)
     -- A missing link is only a known empty slot after this inspection is ready.
     -- Reuse the adapter's unavailable path to clear all previous/partial totals.
     local inspectReady = not isInspect or (guid ~= nil and card.foreverInspectReadyGUID == guid)
+    UpdateSets(card, inspectReady and card.equipmentSnapshot.available and not card.setsIncomplete)
     local snapshot = PaperDoll.ReadEquipmentSummaryTotals(inspectReady and card.equipmentSnapshot or nil, card.secondaryTotals)
     if not inspectReady and guid then snapshot.pending = true end
     card.secondaryTotals, card.statsAvailable = snapshot, true
@@ -312,7 +467,7 @@ function Summary:Update(card, isInspect, comparisonTotals)
         if row.summaryID ~= id then self:HideTooltip(card) end
         local definition = definitions[id]
         row.summaryID, row.summaryValue = id, snapshot.values[id]
-        row.summaryText = snapshot.pending and T("item.loading") or Format(row.summaryValue)
+        row.summaryText = snapshot.pending and T("item.loading") or DisplayValue(id, row.summaryValue)
         row.label:SetText(T(card.classToken == "SHAMAN" and index == 2 and id == "hit_spell" and "summary.short.spell_hit" or definition.shortKey))
         row.value:SetText(row.summaryText)
         row._visible, row._comparisonVisible = true, false
@@ -364,6 +519,7 @@ end
 function Summary:Layout(card, top, db)
     local enabled = db.showSecondaryStats == true
     card.foreverSummaryHeader:SetShown(enabled)
+    card.statBackground:SetShown(enabled)
     if not enabled then
         for _, key in ipairs(self.StatIDs) do card.statRows[key]:Hide() end
         self:HideTooltip(card)
@@ -376,6 +532,10 @@ function Summary:Layout(card, top, db)
     local iconSpace = self:GetIconSpace(db)
     local _, rowHeight = self:GetHeight(db)
     local header = card.foreverSummaryHeader
+    local background = card.statBackground
+    background:ClearAllPoints()
+    background:SetPoint("TOPLEFT", card, "TOPLEFT", inset - 6, top - 26)
+    background:SetSize(width + 12, rowHeight * 3 + 6)
     header:ClearAllPoints()
     header:SetPoint("TOPLEFT", card, "TOPLEFT", inset, top)
     header:SetSize(width, 24)

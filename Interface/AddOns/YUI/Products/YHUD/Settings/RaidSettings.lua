@@ -101,6 +101,7 @@ function Settings:ConfirmEnable(parent, accept, sync)
 end
 
 local defaults = HUD:NormalizeRaidMonitorSettings()
+local DEFAULT_TARGET_MODE = "emphasize"
 local liveRows, draftRows = {}, {}
 
 local function OpenDraft(writing)
@@ -139,21 +140,33 @@ local function Resolve(item, row)
     return on, view, row and row.lead or item.lead or 0, roles, small
 end
 
-function Settings:Visual(item, useDraft)
+function Settings:Visual(item, useDraft, preview)
     if not (item and item.uid) then return nil end
-    local cache = useDraft and draftRows or liveRows
+    local live = not (useDraft or preview)
+    local cache = live and liveRows or draftRows
     local uid = item.uid
-    local on, view, lead, roles, small = Resolve(item, self:Read(useDraft).vis[uid])
+    local config = self:Read(useDraft)
+    local row = config.vis[uid]
+    local on, view, lead, roles, small = Resolve(item, row)
+    local targetMode = item.castTarget == true and (row and row.targetMode or DEFAULT_TARGET_MODE) or nil
+    -- 仅覆盖本场的显示方式，保留每个技能的草稿、本人行动提示及其他通道。
+    if targetMode and live and config.hideTargetsWithBossMod ~= false then
+        local pull = HUD.RaidContext and HUD.RaidContext.pull
+        if pull and pull.hasBossMod then targetMode = "off" end
+    end
     local result = cache[uid]
     if not result or result.on ~= on or result.view ~= view or result.lead ~= lead or result.roles ~= roles
-        or result.smallText ~= small then
-        result = { on = on, view = view, lead = lead, roles = roles, smallText = small }
+        or result.smallText ~= small or result.targetMode ~= targetMode then
+        result = { on = on, view = view, lead = lead, roles = roles, smallText = small, targetMode = targetMode }
         cache[uid] = result
     end
     return result
 end
 
 local function Commit(draft, settings)
+    if settings.hideTargetsWithBossMod == nil then
+        settings.hideTargetsWithBossMod = (draft.root.raidMonitor or defaults).hideTargetsWithBossMod
+    end
     local ok, code, changed = HUD.ProfileModel:SetRaidMonitorSettings(draft, settings)
     local ui = HUD.DesignerUI
     if ok and changed and ui and ui.active and ui.RefreshRaidPreview
@@ -163,16 +176,28 @@ local function Commit(draft, settings)
     return ok, code, changed
 end
 
-local function ValidPatch(patch)
+function Settings:SetHideTargetsWithBossMod(enabled)
+    local draft, code = OpenDraft(true)
+    if not draft then return nil, code end
+    if type(enabled) ~= "boolean" then return nil, "invalid-settings" end
+    local current = draft.root.raidMonitor or defaults
+    return Commit(draft, { layout = current.layout, vis = current.vis, hideTargetsWithBossMod = enabled })
+end
+
+local function ValidPatch(item, patch)
     if type(patch) ~= "table" then return false end
     if patch.reset == true then return true end
     if patch.on ~= nil and type(patch.on) ~= "boolean" then return false end
     if patch.view ~= nil and not defaults.layout[patch.view] then return false end
     if patch.smallText ~= nil and type(patch.smallText) ~= "boolean" then return false end
+    if patch.targetMode ~= nil and (item.castTarget ~= true or not HUD:IsRaidTargetMode(patch.targetMode)) then
+        return false
+    end
     if patch.lead ~= nil and not (type(patch.lead) == "number"
         and patch.lead >= 0 and patch.lead <= 60) then return false end
     if patch.roles ~= nil and not HUD:IsRaidRoleSet(patch.roles) then return false end
-    return patch.on ~= nil or patch.view ~= nil or patch.lead ~= nil or patch.roles ~= nil or patch.smallText ~= nil
+    return patch.on ~= nil or patch.view ~= nil or patch.lead ~= nil or patch.roles ~= nil
+        or patch.smallText ~= nil or patch.targetMode ~= nil
 end
 
 function Settings:PatchVisuals(changes)
@@ -189,14 +214,16 @@ function Settings:PatchVisuals(changes)
     for uid, patch in pairs(changes) do
         local item = type(uid) == "string" and catalog:Get(uid)
         if not item or item.uid ~= uid then return nil, "unknown-mechanism" end
-        if not ValidPatch(patch) then return nil, "invalid-settings" end
+        if not ValidPatch(item, patch) then return nil, "invalid-settings" end
         if patch.reset == true then
             vis[uid] = nil
         else
             if (item.tankOnly or item.source == "otherTank") and patch.roles and patch.roles ~= "T" then
                 return nil, "invalid-settings"
             end
-            local on, view, lead, roles, small = Resolve(item, vis[uid])
+            local previous = vis[uid]
+            local on, view, lead, roles, small = Resolve(item, previous)
+            local targetMode = patch.targetMode or (previous and previous.targetMode)
             if patch.smallText ~= nil then small = patch.smallText end
             roles = patch.roles or roles
             if patch.on ~= nil then on = patch.on end
@@ -206,6 +233,7 @@ function Settings:PatchVisuals(changes)
             if on ~= (item.visual == true) then row.on = on end
             if view ~= item.kind then row.view = view end
             if small ~= (item.smallText == true) then row.smallText = small end
+            if targetMode and targetMode ~= DEFAULT_TARGET_MODE then row.targetMode = targetMode end
             if lead ~= (item.lead or 0) then row.lead = lead end
             if roles ~= (item.who or "ALL") then row.roles = roles end
             vis[uid] = next(row) and row or nil
@@ -235,6 +263,8 @@ function Settings:PatchLayout(kind, patch)
         for key, value in pairs(patch) do
             if key == "placement" then
                 if not HUD:NormalizeRaidPlacement(kind, value, current.layout) then return nil, "invalid-settings" end
+            elseif key == "entrance" then
+                if not HUD:IsRaidEntrance(value) then return nil, "invalid-settings" end
             elseif key == "outline" then
                 if not HUD:IsRaidTextOutline(value) then return nil, "invalid-settings" end
             elseif key == "shape" then

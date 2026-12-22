@@ -1293,8 +1293,13 @@ local function OnRegen()
         B:RefreshSortSpace()
     end
 end
-local function OnInputChanged(event)
+local function OnInputChanged(event,key)
     if B.active then
+        if event=="MODIFIER_STATE_CHANGED" then
+            if not (B.QuestCleanup and B.QuestCleanup.enabled and B.View:RefreshQuestHover(key)) then
+                B.Cache:RefreshInventoryHover(key)
+            end
+        end
         if B.QuestCleanup and B.QuestCleanup.enabled then B.QuestCleanup:OnInput(event) end
         if chargeClick and chargeClick.targeting and event=="CURSOR_CHANGED" then FinishChargeTarget() end
         if B.Actions.carryBatch and event=="CURSOR_CHANGED" then
@@ -1629,6 +1634,7 @@ function B:OnLifecycleEnable()
     return true
 end
 function B:OnLifecycleDisable()
+    self.Cache:ClearInventoryHover()
     self:CancelChargeChecks()
     if self.CloseBadgeSettings then self:CloseBadgeSettings() end
     self.deferredBadgeStyles=nil

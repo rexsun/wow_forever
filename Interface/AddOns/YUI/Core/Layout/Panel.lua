@@ -46,10 +46,10 @@ local NormalizeGridDensity = P.NormalizeGridDensity
 local SuppressNextOverlayClick = P.SuppressNextOverlayClick
 local RefreshDragCoordinateInfo = P.RefreshDragCoordinateInfo
 local HideDragCoordinateInfo = P.HideDragCoordinateInfo
-local ApplyMoverPanelLayer = P.ApplyMoverPanelLayer
 local SetArrowDirection = P.SetArrowDirection
 local MOVER_PANEL_STRATA = P.MOVER_PANEL_STRATA
-local MOVER_PANEL_FRAME_LEVEL = P.MOVER_PANEL_FRAME_LEVEL
+local MOVER_PANEL_LEVELS = P.MOVER_PANEL_LEVELS
+local CONTROL_TITLE_OFFSET = 20
 local MOVER_REFRESH_INTERVAL = P.MOVER_REFRESH_INTERVAL
 local OFFSET_MIN = P.OFFSET_MIN
 local OFFSET_MAX = P.OFFSET_MAX
@@ -176,7 +176,7 @@ function Layout:ShowControlPanel()
             panel:SetSize(380, 148)
             panel:SetFrameStrata(MOVER_PANEL_STRATA)
         end
-        if panel.SetFrameLevel then panel:SetFrameLevel(MOVER_PANEL_FRAME_LEVEL) end
+        if panel.SetFrameLevel then panel:SetFrameLevel(MOVER_PANEL_LEVELS.control) end
         if panel.SetToplevel then panel:SetToplevel(false) end
         panel.yuiLayoutInternal = true
         panel:SetPoint("TOP", UIParent, "TOP", 0, -90)
@@ -191,6 +191,9 @@ function Layout:ShowControlPanel()
             self:StopMovingOrSizing()
             self.yuiLayoutControlDragging = false
             self.yuiLayoutControlSuppressClick = true
+            if Layout.moverPanel and Layout.moverPanel:IsShown() then
+                Layout:PositionMoverPanel(Layout.frames[Layout.moverPanelEntryId])
+            end
         end)
         panel:SetScript("OnMouseUp", function(self, button)
             if self.yuiLayoutControlSuppressClick then
@@ -213,14 +216,14 @@ function Layout:ShowControlPanel()
         end)
         if panel.SetBackdrop then
             panel:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8" })
-            panel:SetBackdropColor(0.04, 0.05, 0.07, 0.86)
+            panel:SetBackdropColor(0.04, 0.05, 0.07, 1)
         end
         if GUI2 and GUI2.CreateBorder then GUI2:CreateBorder(panel, "color.border.accent") end
         if GUI2 and GUI2.InitStaticCorners then GUI2:InitStaticCorners(panel, {}, "panel") end
 
         local titlePlate = CreateFrame("Frame", nil, panel, "BackdropTemplate")
         titlePlate:SetSize(128, 34)
-        titlePlate:SetPoint("TOP", panel, "TOP", 0, 20)
+        titlePlate:SetPoint("TOP", panel, "TOP", 0, CONTROL_TITLE_OFFSET)
         if titlePlate.SetFrameLevel and panel.GetFrameLevel then
             titlePlate:SetFrameLevel(panel:GetFrameLevel() + 2)
         end
@@ -529,7 +532,7 @@ local function CreateAnchorPickerStatusFrame()
     frame.yuiLayoutInternal = true
     frame:SetSize(width, height)
     if frame.EnableMouse then frame:EnableMouse(false) end
-    if frame.SetFrameLevel then frame:SetFrameLevel((MOVER_PANEL_FRAME_LEVEL or 80) + 3) end
+    if frame.SetFrameLevel then frame:SetFrameLevel(MOVER_PANEL_LEVELS.picker) end
     if frame.SetBackdrop then
         frame:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8" })
         frame:SetBackdropColor(0.04, 0.05, 0.07, 0.94)
@@ -589,13 +592,6 @@ end
 local PANEL_GAP = 8
 local PANEL_POSITION_ORDER = { "right", "left", "below", "above" }
 
-local function ApplyAnchorPanelLayer(panel)
-    ApplyMoverPanelLayer(panel)
-    if panel and panel.SetFrameLevel then
-        panel:SetFrameLevel((MOVER_PANEL_FRAME_LEVEL or 900) + 1)
-    end
-end
-
 local function ClampToScreen(value, minValue, maxValue)
     if maxValue < minValue then return minValue end
     return math_max(minValue, math_min(maxValue, value))
@@ -616,6 +612,13 @@ local function PlacePanelAt(panel, x, top)
     panel:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", Round(x), Round(top))
 end
 
+-- 沿候选边平移，保留与被编辑框的间距。两端都有空间时选较近的一端。
+local function FitOutside(start, size, limit, low, high)
+    local before, after = low - size - PANEL_GAP, high + PANEL_GAP
+    if before >= 0 and (after + size > limit or start - before <= after - start) then return before end
+    if after + size <= limit then return after end
+end
+
 local function PositionPanelNearFrame(panel, anchor)
     if not panel or not anchor then return false end
 
@@ -632,6 +635,13 @@ local function PositionPanelNearFrame(panel, anchor)
 
     local centerX = (left + right) / 2
     local centerY = (top + bottom) / 2
+    local control = Layout.controlPanel
+    local controlLeft, controlRight, controlTop, controlBottom
+    if control and control:IsShown() then
+        controlLeft, controlRight, controlTop, controlBottom = GetFrameRect(control)
+        if controlTop then controlTop = controlTop + CONTROL_TITLE_OFFSET end
+    end
+    local fallbackX, fallbackY
     for _, side in ipairs(PANEL_POSITION_ORDER) do
         local x, y, fits
         if side == "right" then
@@ -652,12 +662,28 @@ local function PositionPanelNearFrame(panel, anchor)
             fits = y <= screenHeight
         end
         if fits then
-            PlacePanelAt(panel, ClampToScreen(x, 0, screenWidth - panelWidth), ClampToScreen(y, panelHeight, screenHeight))
-            return true
+            x = ClampToScreen(x, 0, screenWidth - panelWidth)
+            y = ClampToScreen(y, panelHeight, screenHeight)
+            if not fallbackX then fallbackX, fallbackY = x, y end
+            if controlLeft and x < controlRight + PANEL_GAP and x + panelWidth > controlLeft - PANEL_GAP
+                and y > controlBottom - PANEL_GAP and y - panelHeight < controlTop + PANEL_GAP then
+                if side == "left" or side == "right" then
+                    local newBottom = FitOutside(y - panelHeight, panelHeight, screenHeight, controlBottom, controlTop)
+                    y = newBottom and newBottom + panelHeight
+                else
+                    x = FitOutside(x, panelWidth, screenWidth, controlLeft, controlRight)
+                end
+            end
+            if x and y then
+                PlacePanelAt(panel, x, y)
+                return true
+            end
         end
     end
 
-    PlacePanelAt(panel, ClampToScreen(right + PANEL_GAP, 0, screenWidth - panelWidth), ClampToScreen(centerY + panelHeight / 2, panelHeight, screenHeight))
+    -- 空间不足时保留原来的优先方向，由窗口层级保证前景控件可操作。
+    PlacePanelAt(panel, fallbackX or ClampToScreen(right + PANEL_GAP, 0, screenWidth - panelWidth),
+        fallbackY or ClampToScreen(centerY + panelHeight / 2, panelHeight, screenHeight))
     return true
 end
 
@@ -1211,14 +1237,15 @@ function Layout:CreateMoverPanel()
         height = height,
         clamped = true,
         frameStrata = MOVER_PANEL_STRATA,
+        frameLevel = MOVER_PANEL_LEVELS.mover,
+        toplevel = false,
     })
     panel:SetSize(width, height)
     panel.yuiLayoutInternal = true
-    ApplyMoverPanelLayer(panel)
     panel:EnableMouse(true)
     if panel.SetBackdrop then
         panel:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8" })
-        panel:SetBackdropColor(0.06, 0.07, 0.09, 0.92)
+        panel:SetBackdropColor(0.06, 0.07, 0.09, 1)
     end
     if GUI2.CreateBorder then GUI2:CreateBorder(panel, SELECTED_BORDER) end
     if GUI2.InitStaticCorners then GUI2:InitStaticCorners(panel, {}, "panel") end
@@ -1416,14 +1443,15 @@ function Layout:CreateAnchorPanel()
         height = height,
         clamped = true,
         frameStrata = MOVER_PANEL_STRATA,
+        frameLevel = MOVER_PANEL_LEVELS.anchor,
+        toplevel = false,
     })
     panel:SetSize(width, height)
     panel.yuiLayoutInternal = true
-    ApplyAnchorPanelLayer(panel)
     panel:EnableMouse(true)
     if panel.SetBackdrop then
         panel:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8" })
-        panel:SetBackdropColor(0.05, 0.06, 0.08, 0.94)
+        panel:SetBackdropColor(0.05, 0.06, 0.08, 1)
     end
     if GUI2.CreateBorder then GUI2:CreateBorder(panel, SELECTED_BORDER) end
     if GUI2.InitStaticCorners then GUI2:InitStaticCorners(panel, {}, "panel") end
@@ -1521,7 +1549,6 @@ function Layout:PositionMoverPanel(entry)
     local overlay = entry and entry.overlay
     if not panel or not overlay or not overlay:IsShown() then return end
 
-    ApplyMoverPanelLayer(panel)
     PositionPanelNearFrame(panel, overlay)
     if self.anchorPanel and self.anchorPanel:IsShown() then
         self:PositionAnchorPanel(entry)
@@ -1534,7 +1561,6 @@ function Layout:PositionAnchorPanel(entry)
 
     local anchor = self.moverPanel and self.moverPanel:IsShown() and self.moverPanel or (entry and entry.overlay)
     if not anchor then return end
-    ApplyAnchorPanelLayer(panel)
     PositionPanelNearFrame(panel, anchor)
 end
 
@@ -1558,7 +1584,6 @@ function Layout:ShowAnchorPanel(entryOrId)
     panel:Show()
     self:PositionAnchorPanel(entry)
     self:RefreshMovementWidgets()
-    ApplyAnchorPanelLayer(panel)
     return true
 end
 
@@ -1596,7 +1621,6 @@ function Layout:ShowMoverPanel(entryOrId)
     panel:Show()
     self:PositionMoverPanel(entry)
     self:RefreshMovementWidgets()
-    ApplyMoverPanelLayer(panel)
     if keepAnchorPanelOpen then
         self:ShowAnchorPanel(entry)
     end
@@ -1891,8 +1915,8 @@ function Layout:RefreshMovementWidgets()
             if button and button.SetDisabled then button:SetDisabled(disabled or placementBlocked) end
         end
     end
-    ApplyMoverPanelLayer(self.moverPanel)
-    ApplyAnchorPanelLayer(self.anchorPanel)
+    if self.moverPanel then P.SetBorderRGB(self.moverPanel, P.MOVER_COLOR_SELECTED) end
+    if self.anchorPanel then P.SetBorderRGB(self.anchorPanel, P.MOVER_COLOR_SELECTED) end
     RefreshAnchorPickerButton()
     if widgets.title then
         widgets.title:SetText(entry and (entry.spec.title or entry.id) or L("settings.layout.position"))

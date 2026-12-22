@@ -59,6 +59,9 @@ function Cleanup:Enable()
     self.reviewedCompatible=data and QuestItemData and QuestItemData.IsCompatible(data.build,build)
     if B.LoadQuestItemRelations and QuestItemData and QuestItemData.IsCompatible(B.QuestItemRelationsBuild,build) then
         B.QuestItemRelations=B.QuestItemRelations or B.LoadQuestItemRelations()
+        if B.LoadQuestUsage and QuestItemData.IsCompatible(B.QuestUsageBuild,build) then
+            self.usage=B.LoadQuestUsage()
+        end
     else
         B.QuestItemRelations=nil
     end
@@ -78,8 +81,8 @@ function Cleanup:Disable()
     B.Stats.listeners=B.Stats.listeners-3
     wipe(self.items);wipe(self.quests)
     B.QuestItemRelations=nil
+    self.usage=nil
     self.active,self.needed,self.logComplete,self.objectivesPending,self.dirty=nil,nil,nil,nil,nil
-    self.userProtected=nil
     self.clientBuild=nil
     self.reviewedCompatible=nil
 end
@@ -122,9 +125,10 @@ function Cleanup:QuestState(questID)
     return state
 end
 
-local function Result(status,reason,questID,protected)
+local function Result(status,reason,questID)
+    if status=="unknown" then return {status=status,discardBlocked=true} end
     return {status=status,reason=questID and Text(reason,QuestTitle(questID)) or Text(reason),
-        discardBlocked=protected or reason=="reason_active" or reason=="reason_marked" or reason=="reason_starter"}
+        reasonKey=reason,questID=questID,discardBlocked=status~="clear"}
 end
 
 local function UserProtected(item)
@@ -132,23 +136,36 @@ local function UserProtected(item)
     return config.favorites[tostring(item.itemID)] or config.locks[item.key]
 end
 
-function Cleanup:Classify(item,record,neededBy,generated,use)
-    if neededBy then return Result("keep","reason_active",neededBy) end
+local function UsageQuest(active,usage)
+    if type(usage)~="table" then return end
+    for index=2,#usage,2 do
+        if active[usage[index]] then return usage[index] end
+    end
+end
+
+function Cleanup:Classify(item,record,neededBy,generated,use,usage)
+    if neededBy then return Result("active","reason_active",neededBy) end
     if item.questID then
         if item.questVisual=="starter" then return Result("keep","reason_starter",item.questID) end
         if item.questVisual=="item" or self:QuestState(item.questID).active==true then
-            return Result("keep","reason_active",item.questID)
+            return Result("active","reason_active",item.questID)
         end
     end
     if generated and generated[1]~=0 then return Result("keep","reason_starter",generated[1]) end
     if use and self.logComplete then return Result("keep","reason_reuse") end
     local associationKnown=false
+    if record and record.byproduct then
+        local state=self:QuestState(record[1])
+        if state.active~=false or state.complete~=true or state.repeatable~=false then
+            return Result("keep","role_byproduct")
+        end
+    end
     if record then
         local unfinished,repeatable,unreadable
         for _,questID in ipairs(record) do
             associationKnown=associationKnown or item.questID==questID
             local state=self:QuestState(questID)
-            if state.active==true then return Result("keep","reason_active",questID) end
+            if state.active==true then return Result("active","reason_active",questID) end
             if state.repeatable==true then repeatable=repeatable or questID end
             if state.active==false and state.complete==false then unfinished=unfinished or questID end
             if state.active~=false or state.complete~=true or state.repeatable~=false then unreadable=true end
@@ -159,32 +176,43 @@ function Cleanup:Classify(item,record,neededBy,generated,use)
         if record.keep then return Result("keep","reason_reuse") end
         if not unreadable and #record>0 and record.questOnly and record.verified and item.classID==(record.classID or 12)
             and self.reviewedCompatible and self.logComplete and not self.objectivesPending
+            and (not record.since or usage and QuestItemData.IsCompatible(record.since,self.clientBuild))
             and (item.questID==nil or associationKnown) then
+            -- The usage index may add a dependency. It never supplies discard approval.
+            if type(usage)=="table" then
+                for index=2,#usage,2 do
+                    local state=self:QuestState(usage[index])
+                    if state.active==true then return Result("active","reason_active",usage[index]) end
+                    if state.active~=false or state.complete~=true or state.repeatable~=false then
+                        return Result("keep","role_"..usage[1])
+                    end
+                end
+            end
             if generated then
                 for index=2,#generated do
                     local questID=generated[index]
                     local state=self:QuestState(questID)
-                    if state.active==true then return Result("keep","reason_active",questID) end
-                    if state.repeatable==true then return Result("keep","reason_repeatable",questID,true) end
+                    if state.active==true then return Result("active","reason_active",questID) end
+                    if state.repeatable==true then return Result("keep","reason_repeatable",questID) end
                     if state.active==false and state.complete==false then
-                        return Result("keep","reason_unfinished",questID,true)
+                        return Result("keep","reason_unfinished",questID)
                     end
                     if state.active~=false or state.complete~=true or state.repeatable~=false then
-                        return Result("unknown","reason_link_unknown",questID,true)
+                        return Result("unknown")
                     end
                 end
             end
             local protected=Guide:Read(item.itemID)
             if protected==true then return Result("keep","reason_guide") end
-            if protected==nil then return Result("unknown","reason_guide_unknown") end
+            if protected==nil then return Result("unknown") end
+            if record.byproduct then return Result("clear","reason_byproduct") end
+            if type(usage)=="table" and usage[1]=="read" then return Result("clear","reason_read") end
             if #record==1 then return Result("clear","reason_done_quest",record[1]) end
             return Result("clear","reason_done")
         end
-        if #record==1 then return Result("unknown","reason_link_unknown",record[1]) end
     end
     if use then return Result("keep","reason_reuse") end
-    if generated and generated[2] then return Result("unknown","reason_link_unknown",generated[2]) end
-    return Result("unknown","reason_unknown")
+    return Result("unknown")
 end
 
 local function ActiveQuest(active,quests)
@@ -194,8 +222,9 @@ local function ActiveQuest(active,quests)
     end
 end
 
-function Cleanup:Resolve(item,record,generated,neededBy,use)
-    neededBy=neededBy or ActiveQuest(self.active,generated) or use and ActiveQuest(self.active,use.quests)
+function Cleanup:Resolve(item,record,generated,neededBy,use,usage)
+    neededBy=neededBy or ActiveQuest(self.active,generated) or UsageQuest(self.active,usage)
+        or use and ActiveQuest(self.active,use.quests)
     -- 普通消耗品和只核实了交付用途的记录，依靠角色当前日志确认任务关系。
     if record and (record.ordinary or record.activeOnly) and not neededBy then
         local questID=item.questID
@@ -214,7 +243,14 @@ function Cleanup:Resolve(item,record,generated,neededBy,use)
         end
     end
     if item.quest or item.questID or item.classID==12 or record or neededBy or use or generated and generated[1]~=0 then
-        return self:Classify(item,record,neededBy,generated,use)
+        local result=self:Classify(item,record,neededBy,generated,use,usage)
+        if usage then
+            local role=type(usage)=="table" and usage[1] or usage
+            if result.status=="unknown" then result=Result("keep","role_"..role) end
+            result.role=role
+        end
+        result.itemID=item.itemID
+        return result
     end
 end
 
@@ -237,23 +273,144 @@ function Cleanup:Get(item)
         result=cache.result
     else
         local record,generated,materials,use=B:GetQuestItemRelation(id,true)
+        local usage=self.usage and self.usage[id]
+        if record and record.byproduct and not QuestItemData.IsCompatible(record.since,self.clientBuild) then
+            record=nil
+        end
         if use and not QuestItemData.IsCompatible(use.sourceBuild,self.clientBuild) then use=nil end
         if not (record or generated or materials or use or neededBy or item.quest or item.questID or item.classID==12) then return end
-        result=self:Resolve(item,record,generated,neededBy,use)
-        if result and use then result.reason=ReputationReason(use,self.clientBuild) end
+        result=self:Resolve(item,record,generated,neededBy,use,usage)
+        if result and use then
+            result.reason=ReputationReason(use,self.clientBuild)
+            result.reputation=true
+        end
         local materialQuestID=(not result or result.status~="clear") and ActiveQuest(self.active,materials)
         if materialQuestID then
             result=result or {discardBlocked=true}
             result.materialQuestID=materialQuestID
         end
-        self.items[id]={questID=item.questID,visual=item.questVisual,classID=item.classID,quest=item.quest,
+        cache={questID=item.questID,visual=item.questVisual,classID=item.classID,quest=item.quest,
             neededBy=neededBy,result=result}
+        self.items[id]=cache
     end
-    if result and result.status and UserProtected(item) then
-        if not self.userProtected then self.userProtected=Result("keep","reason_marked") end
-        return self.userProtected
+    if result and result.status and result.status~="unknown" and UserProtected(item) then
+        if not cache.marked then
+            local marked=Result("keep","reason_marked")
+            marked.itemID,marked.role,marked.detailSource=id,result.role,result
+            cache.marked=marked
+        end
+        return cache.marked
     end
     return result
+end
+
+-- Build detail rows only for a tooltip or a non-empty search. Never scan the bag here.
+local function RowOrder(a,b)
+    if a.priority~=b.priority then return a.priority<b.priority end
+    return a.order<b.order
+end
+
+function Cleanup:Details(result)
+    if not result.itemID or not self.active or result.status=="unknown" then return end
+    if result.rows then return result.rows end
+    if result.detailSource then
+        result.rows=self:Details(result.detailSource)
+        return result.rows
+    end
+    local rows,seen={},{}
+    local function Add(id,amount)
+        if not id or id==0 then return end
+        if seen[id] then
+            if amount and amount>0 then seen[id].amount=amount end
+            return
+        end
+        local state=self:QuestState(id)
+        local active=state.active or result.status=="active" and id==result.questID
+        local done=not active and state.complete and state.repeatable==false
+        local row={id=id,name=QuestTitle(id),amount=amount,active=active,done=done,
+            priority=active and 1 or done and 3 or 2,order=#rows+1}
+        rows[#rows+1],seen[id]=row,row
+    end
+    local id=result.itemID
+    local record,generated=B:GetQuestItemRelation(id,true)
+    local usage=self.usage and self.usage[id]
+    if result.status=="active" then Add(result.questID) end
+    if record and not record.byproduct then
+        for _,questID in ipairs(record) do Add(questID) end
+    end
+    if type(usage)=="table" then
+        for i=2,#usage,2 do Add(usage[i],usage[i+1]) end
+    end
+    if generated then
+        for _,questID in ipairs(generated) do Add(questID) end
+    end
+    if #rows>1 then table.sort(rows,RowOrder) end
+    result.rows=rows
+    return rows
+end
+
+function Cleanup:Hint(result,rows)
+    if not rows or not result.role then return result.reason end
+    local total,ready=0,true
+    for _,row in ipairs(rows) do
+        if not row.active then break end
+        row.ready=A.QuestCleanupReady(row.id)==true
+        if not row.ready then ready=false end
+        if total and row.amount and row.amount>0 then total=total+row.amount else total=nil end
+    end
+    if result.reputation or result.reasonKey=="reason_guide" or result.reasonKey=="reason_repeatable"
+        or result.reasonKey=="reason_reuse" or result.reasonKey=="reason_marked" then return result.reason end
+    if result.status=="clear" then
+        if result.role=="read" or result.role=="byproduct" then return result.reason end
+        return Text("hint_done")
+    end
+    if result.status=="active" then
+        -- 多项任务可能各自可交，但结算时会消耗同一批材料。
+        if total and total>1 and (not ready or rows[2] and rows[2].active) then
+            local carried=A.ItemCount(result.itemID)
+            if carried and carried<total then return Text("hint_missing",total-carried) end
+            if carried and not ready then return Text("hint_collected") end
+        end
+        if ready and rows[1] and rows[1].active then return Text("hint_ready") end
+        return Text("hint_active")
+    end
+    if result.reasonKey=="reason_starter" then return Text("role_starter") end
+    if result.role=="delivery" and #rows>1 then
+        local record=B.QuestCleanupData[result.itemID]
+        if record and record.followup then
+            local first,second=self.quests[record[1]],self.quests[record[2]]
+            if first and first.active==false and first.complete and first.repeatable==false
+                and second and second.active==false and second.complete==false and second.repeatable==false then
+                return Text("hint_followup")
+            end
+        end
+        return Text("hint_links",#rows)
+    end
+    return Text("role_"..result.role)
+end
+
+function Cleanup:RowHint(row)
+    if row.active then
+        local label=Text(row.ready and "hint_ready" or "hint_active")
+        if row.amount and row.amount>0 then return Text("hint_need_active",label,row.amount) end
+        return label
+    end
+    if row.done then return Text("hint_done") end
+    if row.amount and row.amount>0 then return Text("hint_need",row.amount) end
+    local state=self.quests[row.id]
+    if state and state.repeatable then return Text("hint_repeat") end
+    if state and state.active==false and state.complete==false then return Text("hint_idle") end
+    return Text("hint_related")
+end
+
+function Cleanup:MatchesQuest(result,query)
+    local rows=self:Details(result)
+    if not rows then return false end
+    local term=query:match("^%s*(.-)%s*$"):lower()
+    for _,row in ipairs(rows) do
+        if row.name:lower():find(term,1,true) or tostring(row.id)==term then return true end
+    end
+    return false
 end
 
 local function CanDiscard()
@@ -283,6 +440,7 @@ local function Stop(key)
 end
 
 local function CanDiscardStack(expected,current)
+    if expected.status~="clear" then return end
     if not A.MatchesQuestCleanupStack(expected,current) or UserProtected(current) then return end
     local result=Cleanup:Get(current)
     return result and not result.discardBlocked and result.status==expected.status and result.reason==expected.reason
@@ -360,7 +518,7 @@ local function Dialog(w)
 end
 
 function Cleanup:Request(items,status)
-    if self.request or status~="clear" and #items>1 then return end
+    if self.request or status~="clear" then return end
     if not CanDiscard() then return Stop("blocked") end
     local selected,seen={},{}
     for _,item in ipairs(items) do

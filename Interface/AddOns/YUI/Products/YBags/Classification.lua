@@ -312,6 +312,9 @@ function C:CompiledRuleMatches(rule, item)
     return MatchRule(rule, item)
 end
 
+function C.IsJunk(item)
+    return item.quality==0 and item.system~="toy"
+end
 function C:IsFixedItemCategory(item)
     return item.gearTrade or item.gearSet or item.quality == 0
 end
@@ -319,6 +322,7 @@ end
 function C:Classify(item, config, compiled, ignoreRecent)
     if item.gearTrade then return "equipment", self.tradeGroup, -2, nil, "trade" end
     if item.gearSet then return "equipment", setGroupPrefix..item.gearSet.name, -1, nil, "set" end
+    if item.system == "toy" then return "general", "collection", 2 end
     if item.quality == 0 then return "junk", "", 0, nil, "junk" end
     if item.new and not ignoreRecent and config.showRecentItems~=false then return "recent", "", 0, nil, "recent" end
     local itemKey = tostring(item.itemID)

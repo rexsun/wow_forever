@@ -30,6 +30,7 @@ local GoNext
 local UpdateInstallerUI
 local RefreshForeverActions
 local ApplyOrQueuePortraitProfile
+local QueuePortraitStyle
 local portraitProfileOwner = {}
 local steps = {}
 
@@ -294,6 +295,10 @@ local layoutStepSelection = {
 }
 
 local function ResetLayoutStepSelection()
+    layoutStepSelection.styleProfile = nil
+    layoutStepSelection.style = nil
+    layoutStepSelection.stylePortrait = nil
+    layoutStepSelection.styleNameplate = nil
     layoutStepSelection.applyYUIProfile = nil
     layoutStepSelection.importEditMode = true
     layoutStepSelection.alignSupportedWindows = true
@@ -556,8 +561,10 @@ local function GetPortraitProfileOption()
 end
 
 local NAMEPLATE_PROFILE_NAME = "YUI · 01 · 初心（圆角）"
+local SQUARE_NAMEPLATE_PROFILE = "YUI · 02 · 方寸（直角）"
 
-local function GetNameplateProfileName()
+local function GetNameplateProfileName(target)
+    target = target or NAMEPLATE_PROFILE_NAME
     local addonName = "Platynator"
     if not SystemAPI.DoesAddOnExist(addonName) or SystemAPI.GetAddOnEnabledState(addonName) ~= true
         or not SystemAPI.IsAddOnLoadedSafe(addonName) then
@@ -565,13 +572,13 @@ local function GetNameplateProfileName()
     end
     local config = _G.PLATYNATOR_CONFIG
     if type(config) == "table" and type(config.Profiles) == "table"
-        and type(config.Profiles[NAMEPLATE_PROFILE_NAME]) == "table" then
-        return NAMEPLATE_PROFILE_NAME
+        and type(config.Profiles[target]) == "table" then
+        return target
     end
 end
 
 local function ApplyNameplateProfile(profileName)
-    if GetNameplateProfileName() ~= profileName then return false end
+    if not profileName or GetNameplateProfileName(profileName) ~= profileName then return false end
     -- 此插件没有公开切换 API；写入角色绑定，由向导结束重载后读取。
     _G.PLATYNATOR_CURRENT_PROFILE = profileName
     return true
@@ -891,7 +898,8 @@ table.insert(steps, {
                 autoWidth = true,
                 height = 28,
                 checked = layoutStepSelection.applyNameplateProfile,
-                tooltip = string.format(LC["installer.profiles.nameplate.tooltip"], nameplateProfileName),
+                tooltip = string.format(LC[YUI.IsForever and "installer.style.nameplate.tooltip"
+                    or "installer.profiles.nameplate.tooltip"], nameplateProfileName),
                 onClick = function(_, checked)
                     layoutStepSelection.applyNameplateProfile = checked == true
                     RefreshExecuteAvailability()
@@ -1067,6 +1075,7 @@ table.insert(steps, {
         local portraitProfile = GetPortraitProfileOption()
         requestedPortraitProfile = requestedPortraitProfile and portraitProfile ~= nil
             and portraitProfile.profileName == layoutStepSelection.portraitProfileName
+            and SystemAPI.GetAddOnEnabledState(portraitProfile.addonName) == true
         if requestedPortraitProfile then
             local applied, profileError, queued = ApplyOrQueuePortraitProfile(layoutStepSelection.portraitProfileName)
             if not applied then
@@ -1074,11 +1083,16 @@ table.insert(steps, {
                 return false
             end
             portraitProfileQueued = queued == true
+            -- 分项记录，后续对齐失败或返回再跳过均不撤销已经执行的操作。
+            layoutStepSelection.stylePortrait = portraitProfileQueued and "pending" or "loaded"
             MarkStepExecuted(currentStep)
         end
         if layoutStepSelection.applyNameplateProfile and layoutStepSelection.nameplateProfileName then
             requestedNameplateProfile = ApplyNameplateProfile(layoutStepSelection.nameplateProfileName)
-            if requestedNameplateProfile then MarkStepExecuted(currentStep) end
+            if requestedNameplateProfile then
+                layoutStepSelection.styleNameplate = true
+                MarkStepExecuted(currentStep)
+            end
         end
         if requestedEditMode then
             editModeApplied = ApplyYUIEditModeLayout()
@@ -1333,9 +1347,81 @@ table.insert(steps, {
 -- Step 3: 中央资源条 (仅当 SenseiClassResourceBar 加载时显示)
 end
 
+-- 只改第一步实际选中的配置。头像未加载时与原有的一次性切换一起处理。
+local function ApplyPortraitStyle(profileName, style)
+    local option = GetPortraitProfileOption()
+    if not option or option.profileName ~= profileName
+        or SystemAPI.GetAddOnEnabledState(option.addonName) ~= true
+        or not SystemAPI.IsAddOnLoadedSafe(option.addonName) then return false end
+    local addon = _G.BLINKIISPORTRAITS
+    local db = addon.db
+    local profile = db.profile
+    if db:GetCurrentProfile() ~= profileName or type(profile) ~= "table"
+        or type(profile.player) ~= "table" or type(profile.target) ~= "table" then return false end
+    local texture = style == "square" and "hexa" or "circle"
+    profile.player.texture, profile.target.texture = texture, texture
+    -- 延后到重载才完成配置切换时也需要刷新这两个头像。
+    if addon.InitializePlayerPortrait then addon:InitializePlayerPortrait() end
+    if addon.InitializeTargetPortrait then addon:InitializeTargetPortrait() end
+    return true
+end
+
 if YUI.IsForever and YUI.InstallerSettings then
+    local selection = layoutStepSelection
+    local function CurrentProfile()
+        return YUI.DB:GetProfile(YUI.ProductId or "suite")
+    end
+
+    table.insert(steps, {
+        titleKey = "installer.style.title",
+        descKey = "installer.style.description",
+        applyKey = "installer.style.apply",
+        setup = function(content)
+            local profile = CurrentProfile()
+            if not profile or selection.styleProfile ~= profile then
+                selection.styleProfile = profile
+                selection.style = profile and profile.installerStyle == "square" and "square" or "round"
+            end
+            YUI.InstallerStyleView:Build(content, selection.style, function(value)
+                if Frame.currentContent ~= content or Frame.navigationTimer then return false end
+                selection.style = value
+            end)
+        end,
+        execute = function()
+            if InCombatLockdown() then
+                SetStatus(LC["installer.settings.combat.blocked"], "warning")
+                return false
+            end
+            local profile = CurrentProfile()
+            if not profile or selection.styleProfile ~= profile then
+                SetStatus(LC["installer.style.changed"], "warning")
+                return false
+            end
+            local style = selection.style
+            local rounded = style == "round"
+            GUI2.Appearance:SetRoundedEnabled(rounded)
+            local modulesOK = YUI.InstallerStyleModules:Apply(profile, rounded)
+            if modulesOK then profile.installerStyle = style end
+            -- 框体风格与窗口对齐相互独立。可选插件不可用不阻断其他项目。
+            local ok, applied = pcall(YUI.InstallerStyleFrames.Apply, YUI.InstallerStyleFrames, rounded)
+            local partial = not modulesOK or not ok or applied == false
+            if selection.stylePortrait and selection.applyPortraitProfile then
+                local apply = selection.stylePortrait == "pending" and QueuePortraitStyle or ApplyPortraitStyle
+                ok, applied = pcall(apply, selection.portraitProfileName, style)
+                if not ok or not applied then partial = true end
+            end
+            if selection.styleNameplate and selection.applyNameplateProfile then
+                local target = rounded and NAMEPLATE_PROFILE_NAME or SQUARE_NAMEPLATE_PROFILE
+                if not ApplyNameplateProfile(target) then partial = true end
+            end
+            if partial then YUI:Print(LC["installer.style.partial"]) end
+            SetStatus(LC[partial and "installer.style.partial" or "installer.style.applied"], partial and "warning" or "success")
+            return true
+        end,
+    })
     table.insert(steps, {
         titleKey = "installer.settings.title",
+        applyKey = "installer.settings.apply",
         descKey = "installer.settings.description",
         setup = function(content)
             local function RefreshSelection()
@@ -1705,6 +1791,7 @@ local function ClearInstallerContent()
     if not Frame or not Frame.content or not Frame.content.children then return end
     
     for _, child in ipairs(Frame.content.children) do
+        if child.ReleaseStyleView then child:ReleaseStyleView() end
         -- 显式清理 Timer
         if child.refreshTimer then
             child.refreshTimer:Cancel()
@@ -1825,7 +1912,7 @@ UpdateInstallerUI = function()
         Frame.btnSkip:Show()
         if Frame.skipTimer then Frame.btnSkip:Disable() else Frame.btnSkip:Enable() end
         Frame.btnSkip:SetText(LC["installer.text.089"])
-        Frame.btnExecute:SetText(stepData.titleKey == "installer.settings.title" and LC["installer.settings.apply"]
+        Frame.btnExecute:SetText(stepData.applyKey and LC[stepData.applyKey]
             or currentStep == 1 and LC["installer.text.090"] or LC["installer.text.091"])
         Frame.btnExecute:Show()
         -- 恢复按钮位置
@@ -2032,7 +2119,7 @@ end
 
 ApplyOrQueuePortraitProfile = function(profileName)
     local option = GetPortraitProfileOption()
-    if not option or option.profileName ~= profileName then
+    if not option or option.profileName ~= profileName or SystemAPI.GetAddOnEnabledState(option.addonName) ~= true then
         return false, LC["installer.profiles.portrait.unavailable"]
     end
     if SystemAPI.IsAddOnLoadedSafe(option.addonName) then
@@ -2041,9 +2128,6 @@ ApplyOrQueuePortraitProfile = function(profileName)
         local pending = global and global.installerPendingPortraitProfilesForever
         if ok and type(pending) == "table" and charKey then pending[charKey] = nil end
         return ok, err
-    end
-    if SystemAPI.GetAddOnEnabledState(option.addonName) ~= true then
-        return false, LC["installer.profiles.portrait.unavailable"]
     end
     local global, charKey = GetInstallerGlobal(true), GetCanonicalInstalledCharKey()
     if not global or not charKey then
@@ -2056,11 +2140,29 @@ ApplyOrQueuePortraitProfile = function(profileName)
     return true, nil, true
 end
 
+QueuePortraitStyle = function(profileName, style)
+    local option = GetPortraitProfileOption()
+    if not option or option.profileName ~= profileName or SystemAPI.GetAddOnEnabledState(option.addonName) ~= true then
+        return false
+    end
+    local global, charKey = GetInstallerGlobal(false), GetCanonicalInstalledCharKey()
+    local pending = global and global.installerPendingPortraitProfilesForever
+    local record = pending and pending[charKey]
+    if type(record) == "table" then record = record.profile end
+    if record ~= profileName then return false end
+    pending[charKey] = { profile = profileName, style = style }
+    return true
+end
+
 local function ApplyPendingPortraitProfile()
     local global, charKey = GetInstallerGlobal(false), GetCanonicalInstalledCharKey()
     local pending = global and global.installerPendingPortraitProfilesForever
     local profileName = type(pending) == "table" and charKey and pending[charKey]
     if not profileName then return end
+    local style
+    if type(profileName) == "table" then
+        style, profileName = profileName.style, profileName.profile
+    end
     if InCombatLockdown() then
         YUI.Event:Once("PLAYER_REGEN_ENABLED", ApplyPendingPortraitProfile, portraitProfileOwner)
         return
@@ -2068,8 +2170,13 @@ local function ApplyPendingPortraitProfile()
     pending[charKey] = nil
     local option = GetPortraitProfileOption()
     local ok, err = false, LC["installer.profiles.portrait.unavailable"]
-    if option and option.profileName == profileName and SystemAPI.IsAddOnLoadedSafe(option.addonName) then
+    if option and option.profileName == profileName and SystemAPI.GetAddOnEnabledState(option.addonName) == true
+        and SystemAPI.IsAddOnLoadedSafe(option.addonName) then
         ok, err = ApplyPortraitProfile(profileName)
+        if ok and (style == "round" or style == "square") then
+            local called, applied = pcall(ApplyPortraitStyle, profileName, style)
+            if not called or not applied then ok, err = false, LC["installer.style.partial"] end
+        end
     end
     YUI:Print(ok and LC["installer.profiles.applied"] or err)
 end
@@ -2214,6 +2321,8 @@ local function CreateInstallerFrame()
     btnSkip:SetPoint("RIGHT", btnExecute, "LEFT", -10, 0)
     ApplyInstallerButtonStyle(btnSkip, "gray")
     btnSkip:SetScript("OnClick", function(self) 
+        -- 应用成功后等待自动翻页，不能再把已执行的步骤当作跳过。
+        if YUI.IsForever and Frame.navigationTimer then return end
         -- 防止连点
         self:Disable()
         Frame.skipTimer = C_Timer.NewTimer(0.5, function()
@@ -2268,6 +2377,7 @@ local function CreateInstallerFrame()
         MarkInstalledOrWarn()
         CancelButtonTimers()
         ClearInstallerContent()
+        layoutStepSelection.styleProfile = nil
         if YUI.IsForever then YUI.Event:OffOwner(Installer) end
         if YUI.Animation and YUI.Animation.StopOwner then YUI.Animation:StopOwner(Installer, false) end
         NotifyLoginFlowDone()

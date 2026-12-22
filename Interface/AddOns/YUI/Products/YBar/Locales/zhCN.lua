@@ -25,6 +25,7 @@ YUI.Locale:Register("YBar", "zhCN", {
     ["clock.tooltip.server_time"] = "服务器时间",
     ["clock.tooltip.local_time"] = "本地时间",
     ["clock.tooltip.saved_instances"] = "副本进度:",
+    ["clock.tooltip.hidden_progress"] = "（隐藏 %d/1）",
     ["clock.tooltip.open_calendar"] = "打开日历",
     ["clock.tooltip.open_clock"] = "打开时钟",
     ["clock.difficulty.mythic"] = "史诗",

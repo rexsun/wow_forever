@@ -22,7 +22,7 @@ M.ADDON = "GearInsight_Forever_RaidCmd"
 -- 第 2 批：alert 个人提示 · snd 提示音 · panel 首领面板 · bars 通用倒计时条（nil = 自动：装了别的首领插件就不出）
 --   strip 团长指挥条 · call 接收团长口令 · rw 口令同时发团队警告（对外发言，默认关）· drill 接受全团演练
 --   另存：boss 选的首领 · tipAt 入口提示时间 · pos / barPos 面板和指挥条的位置。⛔ 存档里没有任何队友的数据
-local DEF = { on = true, card = true, rep = true, say = false, tip = true,
+local DEF = { on = true, card = true, rep = true, say = false, tip = true, bosstip = true,
     alert = true, snd = true, panel = true, strip = true, call = true, rw = false, drill = true, lock = false,
     -- 12-12 第 3 批（协调）：指挥模式默认关（开了才有自动标记）；复盘发团队频道默认关
     mode = false, mark = true, rot = true, cdrep = true, slow = true, gap = true, late = true, recap = true, post = false }
@@ -154,6 +154,7 @@ local OPTS = {
     { id = "raid.cmdlate", k = "late", ind = 18, cn = "团长指挥：狂暴进度提示（预计超时时提示团长 / 助理，每场最多 2 次）", en = "Command: berserk pace hint for the leader (max twice per pull)", kw = "指挥 狂暴 进度 超时 爆发" },
     { id = "raid.cmdrecap", k = "recap", ind = 18, cn = "团长指挥：打完弹机制复盘卡（只讲机制、不出现任何人的名字；只留最近一场，出本就清）", en = "Command: mechanics recap card after each pull (no player names; last pull only)", kw = "指挥 复盘 机制 打完 卡" },
     { id = "raid.cmdpost", k = "post", ind = 36, cn = "复盘卡上显示「发到团队频道」按钮（团长 / 助理；只在你点时发，最多 4 行）", en = "Show \"Post to raid chat\" on the recap card (leader / assistant; only when clicked)", kw = "指挥 复盘 团队频道 发送" },
+    { id = "raid.cmdbosstip", k = "bosstip", ind = 18, cn = "团长指挥：打首领时弹出开荒经验卡（如深穴尾王·索尼娅；可拖动，打完自动收起）", en = "Command: pop up boss tips card on pull (e.g. Barrow Deeps Sonya; draggable, auto-hides)", kw = "指挥 攻略 经验 弹窗 索尼娅 深穴 尾王 首领", tipPreview = true },
 }
 M.OPTS = OPTS
 function M.AppendSettings()
@@ -170,6 +171,13 @@ function M.AppendSettings()
         if o.reset then     -- 12-14「重置位置」按钮跟在锁定开关下面
             local b = { type = "button", id = "raid.cmdstripreset", indent = 36, w = 110, group = g,
                 text = function() return L("重置位置", "Reset position") end, click = function() M.ResetBarPos() end }
+            g.items[#g.items + 1] = b
+            if items then items[b.id] = b end
+        end
+        if o.tipPreview then
+            local b = { type = "button", id = "raid.cmdbosstipprev", indent = 36, w = 240, group = g, keys = "索尼娅 深穴 尾王 攻略 预览 弹窗",
+                text = function() return L("预览：深穴尾王·索尼娅开荒经验卡", "Preview: Barrow Deeps Sonya tips") end,
+                click = function() local RC = M.Load(); if RC and RC.ShowBossTip then RC.ShowBossTip("deeps_sonya", "deeps", true) end end }
             g.items[#g.items + 1] = b
             if items then items[b.id] = b end
         end

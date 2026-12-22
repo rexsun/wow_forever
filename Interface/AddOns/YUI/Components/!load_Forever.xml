@@ -13,6 +13,7 @@
     <Include file="Voice\!load_Forever.xml"/>
     <Include file="CharacterEquipmentInfo\Locales\!load.xml"/>
     <Script file="CharacterEquipmentInfo\SlotOverlays.lua"/>
+    <Script file="CharacterEquipmentInfo\ForeverSetData.lua"/>
     <Script file="CharacterEquipmentInfo\ForeverSummary.lua"/>
     <Script file="CharacterEquipmentInfo\CharacterEquipmentInfo.lua"/>
     <Include file="CharacterStatsPanel\Locales\!load.xml"/>
@@ -41,6 +42,9 @@
     <Script file="EditMode\EditMode_Forever.lua"/>
     <Script file="Installer\EllesmereDamageMetersLayout.lua"/>
     <Script file="Installer\Settings_Forever.lua"/>
+    <Script file="Installer\StyleModules_Forever.lua"/>
+    <Script file="Installer\StyleFrames_Forever.lua"/>
+    <Script file="Installer\StyleView_Forever.lua"/>
     <Script file="Installer\Installer.lua"/>
     <Include file="LoginCheck\Locales\!load.xml"/>
     <Script file="LoginCheck\LoginCheck.lua"/>

@@ -1,6 +1,26 @@
 -- Generated from Docs/Products/YUI/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("suite", {
+-- YUI-Notes-Record: v382|mainline|6dba2fe0e61ecc08a5a527b4e564f2797c0750a8ee1218423ffc31b2d3321e83
+    {
+        version = "v382",
+        date = "2026-12-22",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "新增：玩家光环 可分别调整增益和减益的位置与外观，默认关闭。",
+                "优化：布局调整 微调窗口会自动避开主面板。",
+                "修复：聊天 鼠标移出聊天框后，工具栏有时仍留在屏幕上。",
+                "修复：监控台 资源条变色时可能丢失圆角。",
+            },
+            enUS = {
+                "Added: Player Auras Style and position buffs and debuffs separately. Off by default.",
+                "Improved: Layout Fine-tuning controls move clear of the main panel.",
+                "Fixed: Chat The toolbar could linger after mouseout.",
+                "Fixed: Halo Resource bars could lose rounded corners on color changes.",
+            },
+        },
+    },
 -- YUI-Notes-Record: v380|mainline|c1b9f4530c6df7f9e1f25ab233946a60bc8bfab54b143a9a0ab5a745b4d659b5
     {
         version = "v380",
@@ -154,24 +174,6 @@ CL:Register("suite", {
             },
             enUS = {
                 "Hide the Activity button when YUI manages the Retail minimap.",
-            },
-        },
-    },
--- YUI-Notes-Record: v371.1|mainline|d22e4506f9bd5bc3698bfff5b7a3720132a9a8880a909be0883eccedfa85be8e
-    {
-        version = "v371.1",
-        date = "2026-12-03",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "启用 EllesmereUI 商人皮肤时，YUI 商人扩展自动退位，避免商品重叠。",
-                "修复正式服快速安装完成后无法重载界面的问题。",
-                "适配正式服 12.1.7。",
-            },
-            enUS = {
-                "Fixed overlapping merchant items when the EllesmereUI merchant skin is enabled.",
-                "Fixed the interface reload after completing Quick Install on Retail.",
-                "Updated compatibility for Retail 12.1.7.",
             },
         },
     },

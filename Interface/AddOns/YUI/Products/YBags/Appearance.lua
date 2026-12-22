@@ -6,7 +6,7 @@ local unpack = unpack or table.unpack
 local P={controls=setmetatable({}, {__mode="k"}),cooldowns=setmetatable({}, {__mode="k"}),headingInset=0,
     artwork=setmetatable({}, {__mode="k"}),expandedSuffix="",collapsedSuffix=""}
 B.Appearance=P
-P.questCleanupColors={clear="color.state.danger",keep="color.state.warning",unknown="color.text.secondary"}
+P.questCleanupColors={clear="color.state.danger",active="color.state.success",keep="color.state.warning"}
 local fixedIconRecipe=G.IconSkins:Resolve({skinId="minimal-rounded",skinOptions={
     ["minimal-rounded"]={border="thin",shadow=true,zoom=.03},
 }},B.PRODUCT_ID)

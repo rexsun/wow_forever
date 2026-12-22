@@ -1428,7 +1428,7 @@ function Actions:PlanRestack(bank)
     local junk={}
     for _,item in ipairs(items) do
         if not self:Protected(item) then
-            if item.quality==0 then
+            if B.Classification.IsJunk(item) then
                 junk[#junk+1]=item
             else
                 for _,target in ipairs(junk) do
@@ -1449,7 +1449,10 @@ function Actions:PlanSort(bank)
     for _,item in ipairs(items) do if not self:Protected(item) then candidates[#candidates+1]=item end end
     local junkLast=bank and B:GetConfig().bankView.layout=="single" or not bank and SingleBagLayout()
     table.sort(candidates,function(a,b)
-        if junkLast and (a.quality==0)~=(b.quality==0) then return b.quality==0 end
+        if junkLast then
+            local aJunk,bJunk=B.Classification.IsJunk(a),B.Classification.IsJunk(b)
+            if aJunk~=bJunk then return bJunk end
+        end
         if a.classID~=b.classID then return (a.classID or 99)<(b.classID or 99) end
         if a.itemID~=b.itemID then return a.itemID<b.itemID end
         if a.link~=b.link then return tostring(a.link)<tostring(b.link) end

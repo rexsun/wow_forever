@@ -50,6 +50,17 @@ function System.GetCombatLogContext()
     return kind, difficulty, mapID, name
 end
 
+-- 仅传入公开的副本、遭遇战和难度 ID。无法读取时返回 nil，保留明确的 false。
+function System.IsRaidEncounterComplete(mapID, encounterID, difficultyID)
+    local query = _G.C_RaidLocks and _G.C_RaidLocks.IsEncounterComplete
+    if type(query) ~= "function" then return nil end
+    local ok, complete = pcall(query, mapID, encounterID, difficultyID)
+    if ok and not YUI.API.Security.IsSecretValue(complete) and type(complete) == "boolean" then
+        return complete
+    end
+    return nil
+end
+
 -- 切图时可能暂时取不到地图，调用方应保留上一次有效状态。
 function System.GetPlayerMapID()
     local map = _G.C_Map

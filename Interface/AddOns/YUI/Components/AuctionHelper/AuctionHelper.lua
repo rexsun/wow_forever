@@ -1710,17 +1710,20 @@ local function CreateUI()
                     btn.primaryID = primaryID
                     table.insert(allItemButtons, btn)
                     
-                    btn:SetScript("OnEnter", function(self)
-                        GUI2:SetBorderColor(self, "color.border.accent")
+                    local function ShowShoppingTooltip(self)
                         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
                         GameTooltip:SetItemByID(self.primaryID)
                         GameTooltip:AddLine(OWNED_LABEL .. " " .. (self.ownedCount or 0), 1, 1, 1)
                         search:AddTooltip(self, GameTooltip)
                         local bags = ns.YBags
                         if bags and type(bags.AppendInventoryTooltip) == "function" then
-                            bags:AppendInventoryTooltip(GameTooltip, self.primaryID)
+                            bags:AppendInventoryTooltip(GameTooltip, self.primaryID, ShowShoppingTooltip)
                         end
                         GameTooltip:Show()
+                    end
+                    btn:SetScript("OnEnter", function(self)
+                        GUI2:SetBorderColor(self, "color.border.accent")
+                        ShowShoppingTooltip(self)
                     end)
                     
                     btn:SetScript("OnLeave", function(self)

@@ -45,6 +45,7 @@ YUI.Locale:Register("NativeInterface", "zhTW", {
     ["player_auras.debuffs"] = "玩家減益",
     ["player_auras.reset"] = "還原此列預設值",
     ["player_auras.skin"] = "圖示外觀",
+    ["player_auras.follow_theme"] = "跟隨主題",
     ["player_auras.direction"] = "排列方向",
     ["player_auras.direction.LEFT_DOWN"] = "向左排列，向下換行",
     ["player_auras.direction.RIGHT_DOWN"] = "向右排列，向下換行",

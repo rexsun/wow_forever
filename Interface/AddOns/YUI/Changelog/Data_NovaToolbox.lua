@@ -1,34 +1,38 @@
 -- Generated from Docs/Products/YUI_NovaToolbox/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("toolbox", {
--- YUI-Notes-Record: nova-150|forever|1bfebdf3882c9d5409d3405932a5139a3d1271af16548384c46e2860ba194994
+-- YUI-Notes-Record: nova-150|forever|39c6c98708f20024a29cf66e0f26f6e58051b8dfbda97808aca58a87e0178043
     {
         version = "nova-150",
-        date = "2026-12-18",
+        date = "2026-12-22",
         clients = { "Forever" },
         content = {
             zhCN = {
-                "新增：信标集合石 可用快捷键打开窗口，在悬浮窗查看招募进度。",
-                "新增：社交增强 可设置公会和组队邀请过滤的角色等级上限，默认 10 级。",
-                "新增：姓名板 可分别设置进城后隐藏友方玩家和 NPC 姓名板，出城后恢复。",
-                "新增：鼠标增强 可在战斗中隐藏鼠标提示，默认只隐藏跟随鼠标的提示。",
+                "新增：信标集合石 支持快捷键和招募悬浮窗，发布按钮与备注框跟随主题圆角。",
+                "新增：装备观察 可选部位显示方式，查看套装进度和装备提供的命中、暴击百分比。",
+                "新增：社交增强 可设置公会和组队邀请过滤的等级上限，默认 10 级。",
+                "新增：姓名板 可分别设置进城隐藏友方玩家和 NPC 姓名板，出城恢复。",
+                "新增：鼠标增强 可在战斗中隐藏提示，默认仅隐藏跟随鼠标的提示。",
                 "优化：分解助手 可对比本轮产出与预估价值，批量入队时跳过装备方案中的物品。",
                 "优化：商人 精简配方名称，方便浏览商品。",
+                "修复：聊天条 加入频道时可能干扰暴雪聊天窗口列表。",
             },
             enUS = {
-                "Added: Beacon Open with a hotkey and track recruitment in a floating window.",
-                "Added: Social Enhancement Set the character level limit for guild and group invite filtering, defaulting to 10.",
-                "Added: Nameplates Hide friendly player and NPC nameplates separately in cities and restore them on exit.",
-                "Added: Mouse Enhancement Hide tooltips in combat, limited to cursor tooltips by default.",
-                "Improved: Disenchanting Compare each batch with its estimated value. Bulk selection skips items in equipment sets.",
-                "Improved: Vendors Shorter recipe names make listings easier to scan.",
+                "Added: Beacon Hotkey, recruitment overlay and themed controls.",
+                "Added: Inspect Slot styles, set progress and hit/crit bonuses from gear.",
+                "Added: Social Guild and group invite level cap (default 10).",
+                "Added: Nameplates Hide friendly player or NPC plates in cities only.",
+                "Added: Mouse Hide combat tooltips, cursor only by default.",
+                "Improved: Disenchanting Compare yields to estimates. Bulk selection skips gear sets.",
+                "Improved: Vendors Shorter recipe names.",
+                "Fixed: Chat Bar Joining channels could disrupt chat windows.",
             },
         },
     },
--- YUI-Notes-Record: nova-150|mainline|671a6f8acd16fb7b68ae308f918af6907db944178e6fabcb2df0daa7f8d586c6
+-- YUI-Notes-Record: nova-150|mainline|691a1115ffd10107579567428d0c5511d434dad222afdb13042a65b41881819c
     {
         version = "nova-150",
-        date = "2026-12-18",
+        date = "2026-12-22",
         clients = { "Retail" },
         content = {
             zhCN = {
@@ -39,11 +43,11 @@ CL:Register("toolbox", {
                 "修复：主题外观 刷新进度条样式时可能报错。",
             },
             enUS = {
-                "Added: Theme Rounded corners for panels, buttons and progress bars (beta).",
-                "Added: Mouse Enhancement Hide tooltips in combat, limited to cursor tooltips by default.",
-                "Improved: About Copy the website address from the About page.",
-                "Fixed: Social Enhancement Upgrading could re-enable previously disabled social features.",
-                "Fixed: Theme Refreshing progress bar styles could cause errors.",
+                "Added: Theme Rounded panels, buttons and bars (beta).",
+                "Added: Mouse Hide combat tooltips, cursor only by default.",
+                "Improved: About Copy the website URL.",
+                "Fixed: Social Updates could re-enable disabled features.",
+                "Fixed: Theme Refreshing bars could cause errors.",
             },
         },
     },

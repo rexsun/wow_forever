@@ -51,7 +51,7 @@ local ANCHOR_OVERLAY_FRAME_LEVEL = P.ANCHOR_OVERLAY_FRAME_LEVEL
 local ANCHOR_LINE_FRAME_LEVEL = P.ANCHOR_LINE_FRAME_LEVEL
 local ANCHOR_DOT_FRAME_LEVEL = P.ANCHOR_DOT_FRAME_LEVEL
 local MOVER_PANEL_STRATA = P.MOVER_PANEL_STRATA
-local MOVER_PANEL_FRAME_LEVEL = P.MOVER_PANEL_FRAME_LEVEL
+local MOVER_PANEL_LEVELS = P.MOVER_PANEL_LEVELS
 local MOVER_REFRESH_INTERVAL = P.MOVER_REFRESH_INTERVAL or 0.05
 local DRAG_MOVEMENT_EPSILON = 0.0001
 local OVERLAY_BORDER = P.OVERLAY_BORDER
@@ -171,7 +171,7 @@ local function CreateHoverInfoFrame()
     frame.yuiLayoutInternal = true
     frame:SetSize(HOVER_INFO_MIN_WIDTH, HOVER_INFO_SINGLE_HEIGHT)
     if frame.EnableMouse then frame:EnableMouse(false) end
-    if frame.SetFrameLevel then frame:SetFrameLevel((MOVER_PANEL_FRAME_LEVEL or 80) + 2) end
+    if frame.SetFrameLevel then frame:SetFrameLevel(MOVER_PANEL_LEVELS.coordinates) end
     if frame.SetBackdrop then
         frame:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8" })
         frame:SetBackdropColor(0.04, 0.05, 0.07, 0.92)
@@ -231,7 +231,7 @@ local function CreateDragCoordinateInfoFrame()
     frame.yuiLayoutInternal = true
     frame:SetSize(DRAG_INFO_MIN_WIDTH, DRAG_INFO_HEIGHT)
     if frame.EnableMouse then frame:EnableMouse(false) end
-    if frame.SetFrameLevel then frame:SetFrameLevel((MOVER_PANEL_FRAME_LEVEL or 80) + 3) end
+    if frame.SetFrameLevel then frame:SetFrameLevel(MOVER_PANEL_LEVELS.coordinates) end
     if frame.SetBackdrop then
         frame:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8" })
         frame:SetBackdropColor(0.04, 0.05, 0.07, 0.92)
@@ -450,15 +450,6 @@ local function SetArrowDirection(texture, direction)
     end
 end
 P.SetArrowDirection = SetArrowDirection
-
-local function ApplyMoverPanelLayer(panel)
-    if not panel then return end
-    if panel.SetFrameStrata then panel:SetFrameStrata(MOVER_PANEL_STRATA) end
-    if panel.SetFrameLevel then panel:SetFrameLevel(MOVER_PANEL_FRAME_LEVEL) end
-    if panel.SetToplevel then panel:SetToplevel(false) end
-    SetBorderRGB(panel, MOVER_COLOR_SELECTED)
-end
-P.ApplyMoverPanelLayer = ApplyMoverPanelLayer
 
 local function GetSelectedAnchorEntry()
     local selected = Layout.selectedId and Layout.frames[Layout.selectedId]
@@ -1553,7 +1544,7 @@ function Layout:RefreshOverlayVisuals()
             ApplyOverlayVisual(self.frames[id], anchorTarget)
         end
     end
-    ApplyMoverPanelLayer(self.moverPanel)
+    SetBorderRGB(self.moverPanel, MOVER_COLOR_SELECTED)
     self:RefreshAnchorLine()
 end
 

@@ -11,7 +11,15 @@ local function Copy(value)
     return result
 end
 local function Style(owner)
-    return Skins:NormalizeSettings(Copy(owner.binding.getStyle() or {}), owner.binding.product)
+    local binding = owner.binding
+    local style = Skins:NormalizeSettings(Copy(binding.getStyle() or {}), binding.product)
+    -- 仅在控件的副本中展开主题形状，齿轮与悬停预览共用本栏的参数。
+    if binding.themeSkin and style.followTheme then
+        local id = binding.themeSkin()
+        style.skinOptions[id] = style.skinOptions[style.skinId]
+        style.skinId = id
+    end
+    return style
 end
 local function CloseMenuOwnedBy(owner)
     local menu = GUI.DropdownFrame
@@ -195,14 +203,19 @@ local function ClosePopup(owner)
     popup:ClearAllPoints()
 end
 local RefreshPopup
+local function SaveParameters(owner, style, options)
+    local patch = { skinId = style.skinId, skinOptions = options }
+    if owner.binding.themeSkin then patch.followTheme = style.followTheme end
+    owner.binding.set(patch)
+    owner:Refresh()
+end
 local function CommitParameter(key, value)
     local owner = activeOwner
     if not owner then return end
     local style = Style(owner)
     local options = Skins:WithParameter(style, owner.binding.product, key, value)
     if not options then return end
-    owner.binding.set({ skinId = style.skinId, skinOptions = options })
-    owner:Refresh()
+    SaveParameters(owner, style, options)
 end
 local function PreviewParameter(key, value)
     local owner = activeOwner
@@ -246,8 +259,7 @@ local function EnsurePopup()
             local values = style.skinOptions[style.skinId] or {}
             for _, spec in ipairs(Skins:GetParameters(style.skinId, owner.binding.product) or {}) do values[spec.key] = nil end
             style.skinOptions[style.skinId] = values
-            owner.binding.set({ skinId = style.skinId, skinOptions = style.skinOptions })
-            owner:Refresh()
+            SaveParameters(owner, style, style.skinOptions)
         end })
     reset:SetPoint("BOTTOMRIGHT", -14, 12)
     popup.rows = {}
@@ -368,20 +380,28 @@ function GUI.Form:CreateIconSkinControl(parent, opts)
     local function Options()
         local style = Style(frame)
         local list = Skins:GetOptions(style.skinId, opts.native, opts.builtinOnly)
+        if opts.themeSkin then
+            table.insert(list, 1, { value = "theme", text = opts.themeLabel, label = opts.themeLabel })
+        end
         for _, option in ipairs(list) do
             local id = option.value
-            option.onEnter = function(row) ShowPreview(frame, id, row) end
+            option.onEnter = function(row)
+                ShowPreview(frame, opts.themeSkin and id == "theme" and opts.themeSkin() or id, row)
+            end
             option.onLeave = function() ClosePreview(frame) end
         end
         return list
     end
     frame.dropdown = self:CreateDropdown(frame, { width = (opts.width or 220) - 32, menuWidth = 240, height = 30, options = Options,
         set = function(id)
+            local follow = opts.themeSkin and id == "theme"
+            if follow then id = opts.themeSkin() end
             if opts.builtinOnly and not Skins.definitions[id] and not (opts.native and id == "native") then return end
             ClosePopup(frame)
             local style = Style(frame)
             local selection = Skins:WithSelection(style, opts.product, id)
             if not selection then return end
+            if opts.themeSkin then selection.followTheme = follow end
             opts.set(selection)
             frame:Refresh()
         end })
@@ -404,14 +424,14 @@ function GUI.Form:CreateIconSkinControl(parent, opts)
         local hasParameters = parameters and #parameters > 0
         self.gear:SetShown(hasParameters == true)
         self.dropdown:SetWidth(self:GetWidth() - (hasParameters and 32 or 0))
-        self.dropdown:SetValue(style.skinId, true)
+        self.dropdown:SetValue(opts.themeSkin and style.followTheme and "theme" or style.skinId, true)
         RefreshPopup(self)
     end
     function frame:SetValue() self:Refresh() end
     function frame:ClosePopover() ClosePopup(self); ClosePreview(self); CloseMenuOwnedBy(self) end
     frame:HookScript("OnSizeChanged", function() frame:Refresh() end)
     frame:HookScript("OnHide", function() frame:ClosePopover() end)
-    frame.dropdown:HookScript("OnEnter", function() if not activeOwner then ShowPreview(frame, frame.value, frame.dropdown) end end)
+    frame.dropdown:HookScript("OnEnter", function() if not activeOwner then ShowPreview(frame, nil, frame.dropdown) end end)
     frame.dropdown:HookScript("OnLeave", function() if activeOwner ~= frame then ClosePreview(frame) end end)
     frame.dropdown:HookScript("OnMouseUp", function() ClosePopup(frame); ClosePreview(frame) end)
     frame:Refresh()

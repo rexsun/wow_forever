@@ -29,6 +29,7 @@ for tag in ("begin dead start channel success stop cancel castRead castName cast
 local routes = {
     "inBoss", "inTarget", "inSoft", "inPlate", "inOther", "inSkip", "inHidden",
     "castStart", "castChannel", "castSuccess", "opaqueID", "publicID",
+    "targetHidden", "targetMissing", "targetShown",
     "dropActor", "dropSpell", "dropStale", "dropUnknown", "readBack", "retryBar",
     "shapeHit", "paintOK", "paintFailed", "paintLimited", "dropRepeat",
     "sampleOther", "sampleSecondary", "sampleAux", "sampleAura", "sampleRate", "sampleFull", "faultSource",
@@ -281,12 +282,16 @@ function Feedback:Encode(run)
         end
     end
     local lastEvent = #lines
-    if HUD.RaidContext.AppendSamples then HUD.RaidContext:AppendSamples(run, lines) end
     local visibility = rawget(run, "visibility")
+    local input
     if (issecretvalue and issecretvalue(visibility)) or visibility ~= nil then
         local ok, block = pcall(VisibilityBlock, visibility, revision and revision >= 8 and run.boss)
-        lines[#lines+1] = ok and block or "V,1,0,0,1"
+        input = ok and block or "V,1,0,0,1"
     end
+    if HUD.RaidContext.AppendSamples then
+        HUD.RaidContext:AppendSamples(run, lines, input and #input+1 or 0, firstEvent)
+    end
+    if input then lines[#lines+1] = input end
     local raw = table.concat(lines, "\n")
     if #raw > 65536 and lastEvent >= firstEvent then
         -- 优先舍弃普通示例，保留现场回执、输入和聚合计数。头部 overflow 同步计数。
@@ -300,7 +305,7 @@ function Feedback:Encode(run)
         end)
         raw = table.concat(lines,"\n")
     end
-    if #raw > 65536 and visibility ~= nil then
+    if #raw > 65536 and input then
         lines[#lines] = "V,1,0,0,1"
         raw = table.concat(lines, "\n")
     end

@@ -366,9 +366,9 @@ local function VisibleGuildCount(container,itemID)
     end
     return total
 end
-local function AppendInventoryTooltip(self,itemID,tooltip)
+local guildLimit=4
+local function AppendInventoryTooltip(self,itemID,tooltip,limit,expanded)
     if not self.tooltipOrder then self.tooltipOrder=self:List() end
-    local displayLimit=4
     local rows,stores,total={},{shared={},guild={}},0
     for _,entry in ipairs(self.tooltipOrder) do
         local containers=entry.data.containers
@@ -411,7 +411,8 @@ local function AppendInventoryTooltip(self,itemID,tooltip)
         return labelColor..B:T(key).."|r|cffffffff"..count.."|r"
     end
     tooltip:AddDoubleLine(B:T("inventory.title"),Detail("inventory.total",total),hr,hg,hb,1,1,1)
-    for i=1,math.min(#rows,displayLimit) do
+    local visible=expanded and #rows or math.min(#rows,limit)
+    for i=1,visible do
         local row=rows[i]
         local character=row.character
         local race,_,r,g,b=YUI.API.Bags.CharacterAppearance(character)
@@ -424,21 +425,54 @@ local function AppendInventoryTooltip(self,itemID,tooltip)
         end
         tooltip:AddDoubleLine(label,table.concat(parts,"  "),r,g,b,1,1,1)
     end
-    if #rows>displayLimit then
-        tooltip:AddLine(string.format(B:T("inventory.more_characters"),#rows-displayLimit),sr,sg,sb)
+    if #rows>visible then
+        tooltip:AddLine(string.format(B:T("inventory.more_characters"),#rows-visible),sr,sg,sb)
     end
-    for i=1,math.min(#stores.guild,displayLimit) do
+    for i=1,math.min(#stores.guild,guildLimit) do
         local store=stores.guild[i]
         local name=type(store.name)=="string" and store.name~="" and store.name:gsub("|","||") or B:T("window.guild")
         local label=" |A:UI-HUD-MicroMenu-GuildCommunities-GuildColor-Up:16:16|a "..name
         tooltip:AddDoubleLine(label,Detail("inventory.guild",store.count),1,.8,15/255,1,1,1)
     end
-    if #stores.guild>displayLimit then
-        tooltip:AddLine(string.format(B:T("inventory.more_guilds"),#stores.guild-displayLimit),sr,sg,sb)
+    if #stores.guild>guildLimit then
+        tooltip:AddLine(string.format(B:T("inventory.more_guilds"),#stores.guild-guildLimit),sr,sg,sb)
     end
     for _,store in ipairs(stores.shared) do
         tooltip:AddDoubleLine("  "..B:T("window.shared"),Detail("inventory.bank",store.count),sr,sg,sb,1,1,1)
     end
+    return #rows>limit
+end
+
+-- 只跟踪当前主提示，避免复用同一个按钮时刷新已换掉的物品。
+local hover=setmetatable({},{__mode="v"})
+function Cache:ClearInventoryHover()
+    hover.owner,hover.info,hover.expanded,hover.refresh=nil,nil,nil,nil
+end
+local function TrackHover(tooltip,overflow,expanded,refresh)
+    if tooltip~=GameTooltip then return end
+    if not overflow or not tooltip.GetPrimaryTooltipInfo then
+        if hover.owner then Cache:ClearInventoryHover() end
+        return
+    end
+    hover.owner,hover.expanded,hover.refresh=tooltip:GetOwner(),expanded,refresh
+    hover.info=tooltip:GetPrimaryTooltipInfo()
+end
+function Cache:RefreshInventoryHover(key)
+    if key~="LSHIFT" and key~="RSHIFT" then return end
+    local owner,tooltip=hover.owner,GameTooltip
+    if not owner or hover.expanded==IsShiftKeyDown() then return end
+    if not CanShowItemTooltip(tooltip) or tooltip:IsForbidden() or not tooltip:IsShown()
+        or not tooltip:IsOwned(owner) or not hover.info or tooltip:GetPrimaryTooltipInfo()~=hover.info
+        or B:GetConfig().showInventoryTooltip==false then
+        self:ClearInventoryHover();return
+    end
+    local refresh=hover.refresh or self.tooltipBags[owner]
+    self:ClearInventoryHover()
+    local data=B.View.buttonData[owner]
+    if refresh then refresh(owner)
+    elseif data and data.window.guildInventory then B.GuildInventory:Tooltip(data.window,data.item,owner)
+    elseif data and owner.UpdateTooltip then owner:UpdateTooltip()
+    else tooltip:RefreshData() end
 end
 function Cache:AppendTooltip(item,tooltip,processed)
     if self.tooltipHook and not processed then return end
@@ -451,8 +485,12 @@ function Cache:AppendTooltip(item,tooltip,processed)
         -- Repeated native rebuilds can share the inventory lines, not the
         -- slot's charges, drag quantity or other dynamic tooltip content.
         self:AppendCachedInventory(tooltip,item.itemID)
-    elseif B:GetConfig().showInventoryTooltip~=false then
-        AppendInventoryTooltip(self,item.itemID,tooltip)
+    else
+        local config=B:GetConfig()
+        if config.showInventoryTooltip==false then return end
+        local expanded=IsShiftKeyDown()
+        local overflow=AppendInventoryTooltip(self,item.itemID,tooltip,config.inventoryCharacterLimit,expanded)
+        TrackHover(tooltip,overflow,expanded)
     end
 end
 
@@ -466,23 +504,30 @@ function professionTooltipLineBuffer:AddDoubleLine(...)
 end
 
 -- 供自行构建物品提示的组件调用，背包停用后不再展示保留的快照。
-function B:AppendInventoryTooltip(tooltip,itemID)
-    if itemID and Cache.db and CanShowItemTooltip(tooltip) then Cache:AppendCachedInventory(tooltip,itemID) end
+function B:AppendInventoryTooltip(tooltip,itemID,refresh)
+    if itemID and Cache.db and CanShowItemTooltip(tooltip) then Cache:AppendCachedInventory(tooltip,itemID,refresh) end
 end
 
-function Cache:AppendCachedInventory(tooltip,itemID)
+function Cache:AppendCachedInventory(tooltip,itemID,refresh)
     local config=B:GetConfig()
     if not config or config.showInventoryTooltip==false then return end
+    local limit,expanded=config.inventoryCharacterLimit,IsShiftKeyDown()
     -- The native result tooltip can rebuild every frame while hovered.
     -- Recheck clock-based mail and auction expiry on the next second.
-    if B.guildOpen then return AppendInventoryTooltip(self,itemID,tooltip) end
+    if B.guildOpen then
+        local overflow=AppendInventoryTooltip(self,itemID,tooltip,limit,expanded)
+        TrackHover(tooltip,overflow,expanded,refresh)
+        return
+    end
     local now=time()
     local lines=self.professionTooltip
-    if not lines or lines.itemID~=itemID or lines.second~=now then
-        lines=setmetatable({itemID=itemID,second=now},professionTooltipLineBuffer)
-        AppendInventoryTooltip(self,itemID,lines)
+    if not lines or lines.itemID~=itemID or lines.second~=now or lines.limit~=limit
+        or lines.overflow and lines.expanded~=expanded then
+        lines=setmetatable({itemID=itemID,second=now,limit=limit,expanded=expanded},professionTooltipLineBuffer)
+        lines.overflow=AppendInventoryTooltip(self,itemID,lines,limit,expanded)
         self.professionTooltip=lines
     end
+    TrackHover(tooltip,lines.overflow,expanded,refresh)
     for _,line in ipairs(lines) do
         if line[1] then tooltip:AddDoubleLine(unpack(line,2)) else tooltip:AddLine(unpack(line,2)) end
     end

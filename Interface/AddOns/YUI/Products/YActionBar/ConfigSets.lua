@@ -1271,12 +1271,15 @@ local function NormalizeGlobalBucket(source)
     end
     if source.interaction ~= nil then
         ok, err = ValidateKeys(source.interaction, {
-            tooltipMode = true, autoRankUpgrade = true, formPagingSpecs = true, visibilityShortcutBars = true,
+            tooltipMode = true, autoRankUpgrade = true, prowlPaging = true, formPagingSpecs = true, visibilityShortcutBars = true,
         }, "global.interaction")
         if not ok then return nil, err end
         local value = source.interaction.tooltipMode
         if not VALID_TOOLTIP_MODE[value] then return nil, "global.interaction.tooltipMode: invalid value" end
         result.interaction = { tooltipMode = value }
+        -- Accept the preview build's profile field, but never import it into account preferences.
+        local prowl = source.interaction.prowlPaging
+        if prowl ~= nil and type(prowl) ~= "boolean" then return nil, "global.interaction.prowlPaging: invalid value" end
         local mask, maskError = NormalizeFormPagingSpecs(source.interaction.formPagingSpecs)
         if not mask then return nil, maskError end
         result.interaction.formPagingSpecs = mask
@@ -1794,7 +1797,8 @@ local function NormalizeSparseGlobalBucket(source)
     if type(source) ~= "table" then return nil, "expected table" end
     local result = {}
     for path, value in pairs(source) do
-        if not GLOBAL_PATHS[path] then return nil, "unsupported global path " .. tostring(path) end
+        local legacyProwl = path == "interaction.prowlPaging"
+        if not GLOBAL_PATHS[path] and not legacyProwl then return nil, "unsupported global path " .. tostring(path) end
         if path == "interaction.formPagingSpecs" then
             local err
             value, err = NormalizeFormPagingSpecs(value)
@@ -1810,10 +1814,11 @@ local function NormalizeSparseGlobalBucket(source)
             or path == "interaction.tooltipMode" and VALID_TOOLTIP_MODE[value]
             or path == "specialGrouping.mode" and VALID_GROUPING_MODE[value]
             or path == "interaction.autoRankUpgrade" and type(value) == "boolean"
+            or legacyProwl and type(value) == "boolean"
             or path == "appearance.assistedHighlight" and type(value) == "boolean"
             or path == "appearance.showActionState" and type(value) == "boolean"
         if not valid then return nil, "invalid global value " .. tostring(path) end
-        if not ValuesEqual(value, GetGlobalPathValue(FROZEN_BASELINE.global, path)) then result[path] = value end
+        if not legacyProwl and not ValuesEqual(value, GetGlobalPathValue(FROZEN_BASELINE.global, path)) then result[path] = value end
     end
     return result
 end

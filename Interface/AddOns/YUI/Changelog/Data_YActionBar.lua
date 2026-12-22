@@ -1,30 +1,34 @@
 -- Generated from Docs/Products/YUI_YActionBar/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("yactionbar", {
--- YUI-Notes-Record: yactionbar-126|forever|753f065b6964eb7d282919c2d061d94ec2f91b627d13e056aa07e6ad78eee874
+-- YUI-Notes-Record: yactionbar-126|forever|128958b00a5fe8a1f960abf6fba37dccc9254a04750ce2976a13887e4494f111
     {
         version = "yactionbar-126",
-        date = "2026-12-18",
+        date = "2026-12-22",
         clients = { "Forever" },
         content = {
             zhCN = {
                 "新增：动作条 可用快捷键隐藏选中的动作条，再按恢复原有显示规则，战斗中也能切换。",
+                "新增：动作条 猎豹形态使用潜行时可切换到第 8 页，默认关闭。",
                 "新增：主题外观 支持为面板、按钮和进度条启用圆角（测试版）。",
                 "优化：动作条 减少技能冷却和物品状态变化时的重复刷新。",
+                "修复：动作条 拖放 GSE 序列后，按钮可正常点击。",
                 "修复：主题外观 刷新进度条样式时可能报错。",
             },
             enUS = {
-                "Added: Action Bars Toggle selected bars with a hotkey, even in combat. Press again to restore their visibility rules.",
-                "Added: Theme Rounded corners for panels, buttons and progress bars (beta).",
-                "Improved: Action Bars Reduced redundant updates when cooldowns and item states change.",
-                "Fixed: Theme Refreshing progress bar styles could cause errors.",
+                "Added: Action Bars Toggle selected bars with a hotkey in combat. Press again to restore visibility rules.",
+                "Added: Action Bars Optionally switch to page 8 when using Prowl in Cat Form. Off by default.",
+                "Added: Theme Rounded panels, buttons and bars (beta).",
+                "Improved: Action Bars Fewer updates on cooldown and item changes.",
+                "Fixed: Action Bars GSE sequences can be dragged onto buttons, which remain clickable afterward.",
+                "Fixed: Theme Refreshing bars could cause errors.",
             },
         },
     },
--- YUI-Notes-Record: yactionbar-126|mainline|6bb1c94f8b7ee1568a1aa04704b73f4cde6587add39f2e8e765f4d96959398b7
+-- YUI-Notes-Record: yactionbar-126|mainline|b92c968dd3889ed8280013bd89abdf4db213e5507febffed40ece4cb60b94aec
     {
         version = "yactionbar-126",
-        date = "2026-12-18",
+        date = "2026-12-22",
         clients = { "Retail" },
         content = {
             zhCN = {
@@ -34,10 +38,10 @@ CL:Register("yactionbar", {
                 "修复：主题外观 刷新进度条样式时可能报错。",
             },
             enUS = {
-                "Added: Action Bars Toggle selected bars with a hotkey, even in combat. Press again to restore their visibility rules.",
-                "Added: Theme Rounded corners for panels, buttons and progress bars (beta).",
-                "Improved: Action Bars Reduced redundant updates when cooldowns and item states change.",
-                "Fixed: Theme Refreshing progress bar styles could cause errors.",
+                "Added: Action Bars Toggle selected bars with a hotkey in combat. Press again to restore visibility rules.",
+                "Added: Theme Rounded panels, buttons and bars (beta).",
+                "Improved: Action Bars Fewer updates on cooldown and item changes.",
+                "Fixed: Theme Refreshing bars could cause errors.",
             },
         },
     },

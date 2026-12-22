@@ -186,7 +186,7 @@ function Layout:Build(items, empties, config, cols, collapsed, query, orderSingl
         if config.combinedWrapJunk then
             local kept=0
             for _,item in ipairs(cells) do
-                if not item.empty and item.quality==0 then
+                if not item.empty and B.Classification.IsJunk(item) then
                     junk=junk or {}
                     junk[#junk+1]=item
                 else

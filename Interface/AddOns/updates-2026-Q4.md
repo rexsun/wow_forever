@@ -2,6 +2,34 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-22 - Update two addon packages (OverlapSettingsGuard 0.52.1)
+
+- Update YUI v381 to v382 ([Forever source](https://www.wclbox.com/games/1/PluginItem/17520?version=9), 2026-12-22, stable) and GearInsight Forever 1.15.0 to 1.15.1 (beta channel, which counts for it, [file 10516995](https://www.curseforge.com/wow/addons/gearinsight-forever/files/10516995), 2026-12-22). Replaced folders hold the release contents, with the local patches reapplied. Every TOC keeps Interface 16001 and changes only its version.
+- Held: MapUtils 1.10.84 (forever build, [file 10525027](https://www.curseforge.com/wow/addons/maputils/files/10525027), 2026-12-22) stays at 1.10.65, for the same reason as 1.10.78. Its error reporter (`libs/D4Lib/D4Errors.lua`) still joins a password-protected hidden chat channel (now one per realm on Forever) by itself while a MapUtils error is saved and unsent, moves that channel last and answers its author's requests there with error reports. No setting turns it off, so no OverlapSettingsGuard rule can hold it.
+- YUI v382 review, no guard rule needed:
+  - The setup wizard gains a rounded or square style step. It writes YUI's icon and bar styles and EllesmereUI's unit- and raid-frame corner radius, only when its button is clicked; the wizard stays closed at login (`QuietLogin.lua` replaces `CheckInstall`, which is unchanged).
+  - YUI Bags: the Quest Item Cleanup page sorts items into in use, keep and suggested cleanup. Items whose use is unknown are no longer listed, and only suggested cleanup can be discarded, on a click with a confirm. Inventory tooltips take a character limit (`inventoryCharacterLimit`, 4 as before) and show all with Shift.
+  - Poor-quality toys are left out of auto-sell and cleanup. With one in the bags, junk selling uses YUI's checked item-by-item queue instead of the game's sell-all call.
+  - The ad filter, on as before, also covers the Looking For Group channel (display only; recruitment lines are neither merged nor shortened). Joining a channel from the chat bar still needs a click and now lets the client attach it to the chat window.
+  - Off by default: a separate Druid Prowl action page (`yactionbarProwlPaging`, account-wide). Inert here: drag-and-drop support for GSE sequences, which starts only when GSE is loaded.
+  - The equipment card shows item icons, set counts and hit and crit as percentages. The beta raid monitor (still off until opted in per character; `raidBetaOptIn` checks unchanged) gains Umbrinoth alerts and a timeline, and cast-target names that stand down while DBM loads.
+  - No new chat or addon messages, CVar writes, bindings, invites, purchases or login windows.
+- GearInsight 1.15.1 review:
+  - On by default, now kept off: a boss tips card (`raidCmd.bosstip`, nil reads as on) that the raid command engine opens at the pull of a boss with written tips, so far Sonya Darkhallow in The Barrow Deeps. DBM owns boss warnings. `/gi sonya` and the preview button in its settings still open it.
+  - Left on, click-only: a boss group switcher in the 20-player Raid Builder and on a movable bar (`/gi bossgrp`). A click on a boss moves raid members to the groups saved for it, a right-click saves the current groups, and its Whisper button sends members their specialization or task notes.
+  - The group buff check and buff requests now count Blessing of Might for Druids, Shamans and Paladins; automatic requests stay off under `gi.buffask`. The raid death log (off under `gi.deathlog`) no longer registers the combat-log event when the client's damage meter is available. The profession shopping list gains profession filters and pages, the profession panel a visible on/off button, and Warrior talents and the Protection leveling build are updated.
+  - No chat posts or whispers without a click, addon messages, CVar writes, key bindings, raid marks or login windows. No key renames or migrations. What's New 1.15.1 is held by `QuietLogin.lua`.
+- Guard 0.52.1, 93 rules (one extended): `gi.raidcmd` also writes `raidCmd.bosstip = false` before login. Tests, written first and failing before the rule: the `gearinsight_v14.lua` rule table (pre-login write, first run, revert) and source pins on the switch's default and on the check both pull paths use. One source pin follows an upstream code change (the mount trinket setter).
+- Local patches: 35, all at their anchors; `tools/apply_addon_patches.py` is unchanged.
+- Line endings: files keep HEAD's line endings. YUI release files that differed only in line endings were left as they were, four changed ones were converted back, and the mixed endings of `Core/Layout/Overlay.lua` and `Panel.lua` are kept on unchanged lines.
+- Backup: `WoW Addon Backups/_forever_/daily-20261222-130009` (taken by the day's automatic run).
+- Verification:
+  - 3,449 Lua files under AddOns compile under Lua 5.1.
+  - 158 guard tests pass; the rule count is 93.
+  - 157 pytest tests and the patch check (35 patches) pass.
+  - The adoption suite, wizard (100), sync (250), helper (3) and watcher (43) checks pass.
+  - Nothing was run in game or checked at the three supported resolutions.
+
 ## 2026-12-21 - YUI Interaction Glow marks chests and locked chests (local patch)
 
 - Problem: YUI's Interaction Glow (Chest category on) did not light up most chests or locked chests. A closed chest can show the generic interact cursor and report no loot until opened, and upstream lists only five such objects (2849, 2850, 179486-179488). A chest that can also drop a quest item was classed as a quest object and hidden once that objective was done.

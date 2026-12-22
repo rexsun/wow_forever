@@ -589,7 +589,7 @@ BiuBiuBiu	pew_pew_pew.ogg
 苍穹之怒（点名，出人群）	raid_2981_3337_wrath.ogg
 纠缠根须（定身，注意点名）	raid_2981_3337_roots.ogg
 自然之力（转火树人）	raid_2981_3337_treants.ogg
-真菌感染（出人群，等驱散）	raid_2981_3344_mycosis.ogg
+月光印记、晦暗印记（出人群，等驱散）	raid_2981_3344_mycosis.ogg
 腐烂吐息（治疗降低，开减伤）	raid_2981_3344_breath.ogg
 换坦吐息（吐息，准备换坦）	raid_2981_3344_swap.ogg
 腐烂（保持移动）	raid_2981_3344_putrefaction.ogg
@@ -697,4 +697,5 @@ BiuBiuBiu	pew_pew_pew.ogg
 团本通用（治疗降低）	raid_heal_reduced.ogg
 团本通用（准备出梦）	raid_prepare_wake.ogg
 团本通用（诅咒）	raid_curse.ogg
+团本通用（疾病）	raid_disease.ogg
 团本通用（魔法）	raid_magic.ogg

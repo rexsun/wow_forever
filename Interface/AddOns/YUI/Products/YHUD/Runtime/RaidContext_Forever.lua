@@ -18,7 +18,8 @@ end
 -- Beta diagnostics share the existing encounter lifetime. No combat log,
 -- player identity, free text, absolute clock or native child is recorded.
 -- 团本逻辑修订号只在开场时写入，历史记录不随插件更新补标。
-local RAID_REVISION = 12
+local RAID_REVISION = 26
+local FRAME_LIMIT, WILD_LIMIT, DISPLAY_LIMIT = 64, 96, 128
 local MAX_PULLS, PER_BOSS, MAX_ROWS, PEAK, MAX_TAGS = 48, 4, 256, 24, 64
 local function Numeric(v)
     if issecretvalue and issecretvalue(v) then return nil end
@@ -227,15 +228,22 @@ end
 function Context:InputPriority(c, row)
     local edge, unit = row[2], row[3]
     if edge == 8 then
+        if unit == 10 and row[5] >= 0 and c.filterIndex and c.filterIndex[row[4]] then return 4 end
         if row[5] == 1 or unit == 10 and row[5] >= 0 then return 3 end
         if unit == 10 or unit > 50 and c.run.peers and c.run.peers[unit-50] == 2 then return row[5] == 0 and 2 or 1 end
     elseif edge <= 10 then
         if edge == 9 or edge == 10 or (edge == 5 or edge == 7) and row[7] == 1 then return 3 end
         if self.pull and self.pull.casts and (self.pull.casts[row[4]] or self.pull.casts[row[8]]) then return 3 end
         if row[6] > 0 and c.protectedBars and c.protectedBars[row[6]] then return c.protectedBars[row[6]] end
-        if edge <= 2 and (unit <= 5 or row[15] == 1) then return 2 end
+        if unit <= 5 or row[14] == 1 and row[15] == 1 then return 2 end
+        if edge <= 2 and unit <= 8 then return 1 end
     elseif edge == 15 or edge == 16 then return 4
-    elseif edge == 14 or edge == 17 then return 1
+    elseif edge == 14 or edge == 17 then
+        -- 普通姓名板的出入不应挤走同一额度内的复查、转阶段和目标变化。
+        if row[14] == 1 and row[15] == 1 then return 2 end
+        if c.run.boss == 3483 and row[13] == 264891 then return 2 end
+        if row[13] == 267488 or row[13] == 267489 then return 3 end
+        return 0
     else return 2 end
     return 0
 end
@@ -381,6 +389,7 @@ local function StartCapture(pull, size)
     runs[#runs + 1] = run
     TrimHistory(runs, run)
     run.outputs = { rows={}, skipped=0 }
+    run.displays = {rows={}, skipped=0, failed=0}
     run.slots, run.bindings = {rows={}, skipped=0}, {rows={}, skipped=0}
     run.peers = {}
     run.visibility = { version=1, rows={}, skipped=0, collapsed=0, failed=0 }
@@ -595,9 +604,13 @@ local function Broadcast(self, force, roster)
         end
         if same then
             local swap = pull and pull.swapObserver
-            local first = swap and swap.slots and swap.slots[1]
-            if swap and swap.enabled and #tanks > 0 and (roster or not first or not first.token) then
-                self:RefreshTank(pull, true)
+            if swap and swap.enabled and #tanks > 0 then
+                local first, second = swap.slots[1], swap.slots[2]
+                -- 同区重入可能沿用两个团队位置，仍要核验换人和死亡。稳定身份不重读光环。
+                if roster or swap.health1 or not first.token or first.unknown == "notVisible"
+                    or tanks[2] and (not second.token or second.unknown == "notVisible") then
+                    self:RefreshTank(pull, true)
+                end
             end
             if roster and pull and pull.rescueObserver and not dead then self:RefreshRescuePeers(pull) end
             return UpdateRank(old, rank)
@@ -704,18 +717,113 @@ function Context:RecordIcon(item, active, ends, now)
     Output(c,c.indices[item],not active and 9 or was and 8 or 7,0,active and ends and ends-now)
 end
 
-function Context:RecordAxis(input, now)
+-- 图标回执的依据 0 保留给公开光环。预警只记客户端已接收的状态，不采集目标或透明度。
+function Context:RecordTargetIcon(item, kind, state, seconds)
+    local c = self.capture
+    local index = c and c.indices[item]
+    if index and item.targetIcon then Output(c,index,kind,state,seconds) end
+end
+
+-- Y 是自有框体的现场回执，与 W/X、O 和输入独立。只写目录编号与相对时间。
+-- 组件 1 提醒 2 光环 3 圆环 4 读条 5 时间轴 6 原生外框 7 点名预警外框。
+-- 状态 1 可见 2 本层隐藏 3 父层隐藏 4 配置透明 5 到期 6 撤回/换位 7 关闭
+-- 8 死亡 9 编辑 10 未分配行 11 原生未绑定 12 调度失败 13 清场 14 故障
+-- 15 候补 16 条回退 17 数字更新间隔 18 同轮延后 19 同轮提前。
+local function WriteDisplay(c,index,kind,state,id,slot,millis)
+    local log = c.run.displays
+    local rows,row = log.rows
+    if #rows >= DISPLAY_LIMIT then
+        log.skipped = math.min(log.skipped+1,2147483647)
+        row = table.remove(rows,17)
+    else row = {} end
+    row[1] = math.min(Context.capture == c and Elapsed(c) or c.ms,7200000)
+    row[2],row[3],row[4],row[5],row[6],row[7] = index,kind,state,Numeric(id) or 0,slot,
+        math.min(7200000,math.max(0,math.floor((Numeric(millis) or 0)+.5)))
+    rows[#rows+1] = row
+end
+function Context:RecordDisplay(c,index,kind,state,id,slot,millis)
+    if c and c.run.displays and index and not pcall(WriteDisplay,c,index,kind,state,id,slot,millis) then
+        c.run.displays.failed = 1
+    end
+end
+
+-- W 是实战框体的状态变化，X 是提前撤销的具体计时。与 O 请求、I 输入各自限额。
+-- 仅记录公开枚举和相对毫秒，不保留框体、文字、行键或单位。保留开场和最近变化。
+local function FrameRow(c)
+    local log = c.run.frames
+    local rows, row = log.rows
+    if #rows == FRAME_LIMIT then
+        log.skipped = math.min(log.skipped+1,2147483647)
+        row = table.remove(rows,9)
+    else row = {} end
+    rows[#rows+1] = row
+    row[1] = math.min(Context.capture == c and Elapsed(c) or c.ms,7200000)
+    return row
+end
+
+-- 原因 0 正常 1 空 2 到期 3 提前撤回 4 暂停 5 排期取消 6 规则或职责
+-- 7 组件关闭 8 死亡 9 编辑 10 父层隐藏 11 重置 12 调度失败 13 离场 14 故障
+-- 15 显示后仍隐藏 16 透明 17 中途恢复待信号 18 形态切换 19 匿名完成待佐证 20 变形中止。
+function Context:RecordAxisFrame(c,mode,shown,visible,count,queued,why)
+    if not c or not c.run.frames then return end
+    local state = (((mode*2+shown)*2+visible)*7+count)*3+queued
+    if state == c.frameState and why == c.frameReason then return end
+    local row = FrameRow(c)
+    row[2],row[3],row[4],row[5],row[6],row[7] = mode,shown,visible,count,queued,why
+    c.frameState,c.frameReason = state,why
+end
+
+-- 只在首领实际切换排期状态的那次提交上标注原因。此状态不导出为回放输入。
+local function WildChange(c,pull)
+    if not pull.wild or Timeline.pull ~= pull then return end
+    local phase = pull.phaseEvidence
+    local at,ended = phase and phase.wildAt,phase and phase.wildEnded
+    local forms = Timeline.linked and Timeline.linked.forms
+    local last = forms and forms.lastObservation
+    if at == c.wildAt and ended == c.wildEnded and last == c.beastAt then return end
+    local change
+    if at and at ~= c.wildAt or ended and ended ~= c.wildEnded or last and last ~= c.beastAt then
+        change = 18
+    elseif c.wildAt and not at then
+        change = pull.wild.completed and 19 or 20
+    end
+    c.wildAt,c.wildEnded,c.beastAt = at,ended,last
+    return change
+end
+local function WithdrawReason(pull,uid,why,change)
+    if pull.dead then return 8 end
+    if why then return why end
+    if pull.display[pull.items.timeline] == false then return 6 end
+    if change then return change end
+    if Timeline.pull == pull and Timeline.records then
+        for _,record in ipairs(Timeline.records) do
+            if record.key == uid then
+                if record.paused then return 4 end
+                if record.canceled then return 5 end
+                if record.due and not Context:Accepts(record.spec.who) then return 6 end
+                break
+            end
+        end
+    end
+    return 3
+end
+
+function Context:RecordAxis(input, now, why)
     local c, pull = self.capture, self.pull
     local master = pull and pull.items.timeline
     if not c or not master or not c.indices[master] then return end
     local axis = c.axis
-    if not axis then axis = {}; c.axis = axis end
+    if not axis then
+        axis = {}
+        c.axis = axis
+        c.run.frames = {rows={},skipped=0,failed=0}
+    end
     c.axisPass = (c.axisPass or 0)+1
     for _,row in ipairs(input or {}) do
         if row.uid and row.at and row.at > now then
             local old = axis[row.uid]
             if not old then
-                local separate = pull.items.slam
+                local separate = row.category == "enrage" and pull.items.enrage or pull.items.slam
                 local item = separate and separate.id == row.id and separate or master
                 old = {index=c.indices[item],id=Numeric(row.id) or 0}
                 axis[row.uid] = old
@@ -729,12 +837,21 @@ function Context:RecordAxis(input, now)
             old.pass = c.axisPass
         end
     end
+    local removed,change = nil,WildChange(c,pull)
     for uid,old in pairs(axis) do
         if old.pass ~= c.axisPass then
-            Output(c,old.index,old.due <= math.floor((now-c.start)*1000+.5) and 12 or 13,old.id)
+            local expired = old.due <= math.floor((now-c.start)*1000+.5)
+            Output(c,old.index,expired and 12 or 13,old.id)
+            if expired then removed = removed or 2
+            else
+                removed = WithdrawReason(pull,uid,why,change)
+                local row = FrameRow(c)
+                row[2],row[3],row[4],row[5],row[6],row[7] = 0,old.id,removed,nil,nil,nil
+            end
             axis[uid] = nil
         end
     end
+    return why or removed or (pull.display[master] == false and 6) or (pull.recovered and 17) or 1
 end
 
 local function TraceSubmission(ok, why, id, index, reason, seconds)
@@ -763,6 +880,7 @@ function Context:Emit(item, edge, seconds, visualOnly, soundOnly, evidence, tank
     local novaTone = edge == "novaTone" and item.uid == "249.1084.nova"
     local candidate = edge == "candidate" or edge == "snowHint" or novaTone
     local moveHint = edge == "moveHint"
+    local veilImpact = edge == "success" and item.uid == "3052.3490.veil"
     local play = not moveHint and (not candidate or novaTone) and not visualOnly and WantsSound(self, sound, item)
     local show = view and not soundOnly and pull.display[item]
     if self.capture then
@@ -783,7 +901,7 @@ function Context:Emit(item, edge, seconds, visualOnly, soundOnly, evidence, tank
     local reason = evidence or reasons[edge] or reasons[item.source]
     local submitted
     if play then
-        local ok, why = sound:Notify(item, novaTone and "novaTone" or item.source or edge)
+        local ok, why = sound:Notify(item, (novaTone or veilImpact) and edge or item.source or edge)
         if soundOnly then submitted = API.Public(ok) == true end
         if self.capture then pcall(TraceSubmission, ok, why, item.id, index, reason, seconds) end
     end
@@ -791,10 +909,11 @@ function Context:Emit(item, edge, seconds, visualOnly, soundOnly, evidence, tank
         local opts = edge == "estimate" and { text = item.name } or nil
         if candidate then opts = edge == "snowHint" and { snowHint = true } or { provisional = true } end
         if moveHint then opts = { moveHint = true } end
+        if veilImpact then opts = { veilImpact = true } end
         if tankSlot and item.source == "otherTank" and pull.swapObserver and pull.swapObserver.slots then
             opts = pull.swapObserver.slots[tankSlot]
         end
-        local kind = moveHint and "alert" or candidate and item.key == "cocoon" and "cast" or item.kind
+        local kind = (moveHint or veilImpact) and "alert" or candidate and item.key == "cocoon" and "cast" or item.kind
         if item.source ~= "otherTank" then seconds = seconds or item.duration or 3 end
         view:Show(item, kind, seconds, opts)
         if self.capture then
@@ -836,6 +955,22 @@ local function On(owner, name, handler, filter)
     owner.raidHandlers[name] = type(handler) == "string" and owner[handler] or handler
     owner.DispatchRaid = Dispatch
     YUI.Event:On(name, "DispatchRaid", owner, filter or options)
+end
+
+-- 仅监听换坦的两个团队单位。只在单位集合变化或开关切换时重绑，结算随 pull 释放。
+function Context:WatchTankHealth(pull, handler)
+    local obs, tanks = pull.swapObserver, self.snapshot.otherTanks
+    local first, second
+    if obs.enabled then first, second = tanks[1], tanks[2] end
+    if first == obs.health1 and second == obs.health2 then return end
+    if obs.health1 then
+        YUI.Event:Off("UNIT_HEALTH", "DispatchRaid", pull)
+        pull.raidHandlers.UNIT_HEALTH = nil
+    end
+    obs.health1, obs.health2 = first, second
+    if first then
+        On(pull, "UNIT_HEALTH", handler, {units={first, second}, moduleId=YHUD.PRODUCT_ID, traceName="YHUD.Raid.Tank"})
+    end
 end
 
 local function Unbind(owner)
@@ -898,9 +1033,17 @@ local function RecordFault(reason)
         end
     end
 end
+-- 沿用原来的停止采集顺序。只有视图清场后才能回读最后一次显隐，不伪造隐藏回执。
+local function CloseFrames(c,failed)
+    local view = YHUD.RaidView
+    if c and (c.run.frames or c.run.displays) and view and view.CloseAxisFeedback then
+        pcall(view.CloseAxisFeedback,view,c,failed)
+    end
+end
 local function Quarantine(reason)
     pcall(RecordFault, reason)
     Context.faulted = true
+    local closed = Context.capture
     pcall(FinishCapture, "fault")
     if not (issecretvalue and issecretvalue(reason)) and type(reason) == "string" then
         Context.lastError = reason
@@ -927,6 +1070,7 @@ local function Quarantine(reason)
         rules.context, rules.provider = nil, nil
     end
     if YHUD.RaidView then pcall(YHUD.RaidView.Stop, YHUD.RaidView) end
+    CloseFrames(closed,true)
     if YHUD.RaidPanel then pcall(YHUD.RaidPanel.Close, YHUD.RaidPanel) end
     pcall(RestoreEditor)
     if sound and sound.SetRaidMonitorEnabled then pcall(sound.SetRaidMonitorEnabled, sound, false) end
@@ -973,8 +1117,9 @@ local function EndEvent(pull, _, id, name, difficulty, size, success)
         return
     end
     if Context.pull == pull and API.Number(id) == pull.boss.boss then
+        local closed = Context.capture
         pcall(FinishCapture, "unknown", success, size)
-        Context:EndPull()
+        Context:EndPull(false,closed)
     end
 end
 
@@ -1029,9 +1174,10 @@ local function RefreshDeadlines(pull)
     end
 end
 
-function Context:EndPull(leaving)
+function Context:EndPull(leaving,closed)
     local pull = self.pull
     if not pull then return end
+    closed = closed or self.capture
     if self.capture then pcall(FinishCapture, leaving and "left" or "unknown") end
     self.pull = nil
     Unbind(pull)
@@ -1040,6 +1186,7 @@ function Context:EndPull(leaving)
     if (leaving or not self.room) and YHUD.RaidView then YHUD.RaidView:Reset() end
     self.epoch = self.epoch + 1
     if not leaving then Broadcast(self, true) end
+    CloseFrames(closed)
 end
 
 function Context:BeginPull(id, recovering, size)
@@ -1059,6 +1206,11 @@ function Context:BeginPull(id, recovering, size)
     self.epoch = self.epoch + 1
     self.starts = self.starts + 1
     local pull = { epoch = self.epoch, boss = boss, items = {}, display = {}, recovered = recovering }
+    -- 只在开战或恢复时检查，随本场释放。无法确认加载时沿用原点名。
+    local loaded = YUI.API and YUI.API.System and YUI.API.System.IsAddOnLoadedSafe
+    if loaded and not boss.practice then
+        pull.hasBossMod = loaded("DBM-Core") or loaded("BigWigs")
+    end
     self.pull = pull
     pcall(StartCapture, pull, size)
     pull.dead = API.Dead()
@@ -1167,6 +1319,7 @@ local function InstanceEvent(room, event)
             pull.dead = event == "PLAYER_DEAD" or API.Dead()
             if Context.capture then Context:Trace("dead", nil, pull.dead and 1 or 0) end
             if pull.dead and pull.boss.map == 2981 and Context.ClearHyjalCasts then Context:ClearHyjalCasts(pull) end
+            if pull.dead and pull.deep and pull.deep.sonya then Context:ClearSonyaCasts(pull) end
             if pull.dead and YHUD.RaidView then YHUD.RaidView:Reset() end
         end
         Broadcast(Context, true)
@@ -1691,6 +1844,51 @@ do
     end
     function Context:SampleSignal(...) record(signal,...) end
 
+    -- U 只存荒野之王确实收到的新增光环或模型变化。沿用本次事件已经读到的公开值，
+    -- 不再查单位。记录同毫秒已有的 I 行数，回放时恢复先后，不能拿框体变化反推输入。
+    local function validWild(edge,slot,id,span,left,npc,who,form)
+        if not (slot and id and span and left and npc and who and form)
+            or who > 128 or (npc ~= 0 and npc ~= 250079 and npc ~= 256466)
+            or (npc == 0 and who ~= 0) or span > 7200000 or left > 7200000 then return false end
+        if edge == 21 then
+            return slot == 1 and id == 0 and span == 0 and left == 0 and (form == -2 or form == 0 or form == 1)
+        end
+        if edge ~= 20 or form ~= -2 then return false end
+        if slot == 1 then return id == 1269150 or id == 1268774 or id == 1268815 or id == 1268826 end
+        return (slot == 10 or slot >= 51 and slot <= 90) and (id == 1327369 or id == 1269603) and npc == 0
+    end
+    local function positiveMs(n)
+        return n and n > 0 and n <= 7200 and math.floor(n*1000+.5) or 0
+    end
+    local function wildInput(c,boss,edge,unit,id,now,duration,ends,npc,guid,form)
+        if boss ~= 3349 then return end
+        unit,now,guid = public(unit),Numeric(now),public(guid)
+        local slot = unit == "boss1" and 1 or unit == "player" and 10 or peers[unit] and peers[unit]+50
+        if not slot or not now then return end
+        edge = integer(edge)
+        id = edge == 21 and 0 or integer(id)
+        npc = slot == 1 and integer(npc) or 0
+        local who = npc > 0 and guid and c.actors[guid] or 0
+        local span = positiveMs(Numeric(duration))
+        local left = positiveMs(Numeric(ends) and ends-now)
+        form = state(form)
+        if not validWild(edge,slot,id,span,left,npc,who,form) then return end
+        local log = c.run.wildInputs
+        if not log then log = {rows={},skipped=0,failed=0}; c.run.wildInputs = log end
+        local ms = math.max(0,math.floor((now-c.start)*1000+.5))
+        if ms > 7200000 or #log.rows >= WILD_LIMIT then
+            log.skipped = math.min(log.skipped+1,MAX)
+            return
+        end
+        local inputs,prior = c.run.visibility.rows,0
+        for i=#inputs,1,-1 do
+            if inputs[i][1] ~= ms then break end
+            prior = prior+1
+        end
+        log.rows[#log.rows+1] = {ms,prior,edge,slot,id,span,left,npc,who,form}
+    end
+    function Context:WildInput(...) record(wildInput,...) end
+
     -- 深穴和黑龙使用单独的 S,2 行。编号是观察项，包含关联效果和 NPC，
     -- 不据此匹配机制。0 只收匿名施法，不能挂到某个已知技能上。
     local topics = {
@@ -1702,6 +1900,7 @@ do
         [3487]={1295651,1295752,1298674,1296873,1296945,1297898,1297966,1297971},
         [3485]={1292397,1292407,1292375,1292376,1293180,1292465},
         [3490]={1305343,1292387,1310753,1293002,1292396,1292753,1292467,1292989,1305053,1308915},
+        [3488]={1295704,1295767,1295903,1295719,1295984,1295983,1296016,1295809,1295687,1295722,1296468,1296469,1301741,1304890,1304892},
         [1084]={1297517,1298428,267197,18392,22686,18431,18435,1298427,1298437,18500},
     }
     index(topics)
@@ -1903,9 +2102,73 @@ do
             end
         end
     end
+    local function wildLine(row,last)
+        if not plain(row) or #row ~= 10 then return end
+        local ms,prior = integer(row[1]),integer(row[2])
+        local form = Numeric(row[10])
+        if not ms or ms < last or ms > 7200000 or not prior or prior > 128
+            or not validWild(integer(row[3]),integer(row[4]),integer(row[5]),integer(row[6]),
+                integer(row[7]),integer(row[8]),integer(row[9]),form) then return end
+        return string.format("U,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d",ms,prior,row[3],row[4],row[5],
+            row[6],row[7],row[8],row[9],form),ms
+    end
+    -- F,1,省略,异常,明细数。W,毫秒,视图,自身显示,父链可见,已显示行,其中等待行,原因。
+    -- X,毫秒,目录技能编号（非技能为 0）,提前撤回原因。只接受固定数字列。
+    local function frameLine(row,last,boss)
+        if not plain(row) then return end
+        local ms,mode = integer(row[1]),integer(row[2])
+        if not ms or ms < last or ms > 7200000 then return end
+        local a,b = integer(row[3]),integer(row[4])
+        if not a or not b then return end
+        if mode == 0 and #row == 4 and (b >= 3 and b <= 8 or boss == 3349 and b >= 18 and b <= 20) then
+            return string.format("X,%d,%d,%d",ms,a,b),ms
+        elseif (mode == 1 or mode == 2) and #row == 7 and a <= 1 and b <= a then
+            local count,waiting,why = integer(row[5]),integer(row[6]),integer(row[7])
+            if count and waiting and why and why <= (boss == 3349 and 20 or 17) and waiting <= (mode == 2 and 2 or 0)
+                and waiting <= count and count-waiting <= 4 and (a == 1 or count == 0) then
+                return string.format("W,%d,%d,%d,%d,%d,%d,%d",ms,mode,a,b,count,waiting,why),ms
+            end
+        end
+    end
+    local function displayLine(row,last)
+        if not plain(row) or #row ~= 7 then return end
+        local ms,index,kind,state = integer(row[1]),integer(row[2]),integer(row[3]),integer(row[4])
+        local id,slot,value = integer(row[5]),integer(row[6]),integer(row[7])
+        if ms and ms >= last and ms <= 7200000 and index and index >= 1 and index <= 64
+            and kind and kind >= 1 and kind <= 7 and state and state >= 1 and state <= 19
+            and id and slot and slot <= 8 and value and value <= 7200000
+            and (state < 15 or kind == 5) then
+            return string.format("Y,%d,%d,%d,%d,%d,%d,%d",ms,index,kind,state,id,slot,value),ms
+        end
+    end
+    local function appendLog(log,lines,tag,limit,formatLine,boss)
+        local rows = plain(log) and rawget(log,"rows")
+        if not plain(rows) then return end
+        local skipped,failed = integer(log.skipped),integer(log.failed)
+        local count = #rows
+        local last,header = 0,#lines+1
+        lines[header] = tag..",1,0,1,0"
+        failed = (failed or 1)+(skipped and 0 or 1)
+        for i=1,math.min(count,limit) do
+            local ok,line,ms = pcall(formatLine,rows[i],last,boss)
+            if ok and line then lines[#lines+1],last = line,ms else failed = failed+1 end
+        end
+        lines[header] = string.format("%s,1,%d,%d,%d",tag,math.min(MAX,(skipped or 0)+math.max(0,count-limit)),
+            math.min(MAX,failed),#lines-header)
+    end
     -- L,1,略去的专项行数,按 I 行顺序的公开等级（0 为未记录）。不改变旧版 I
     -- 的宽度、骷髅标志或个体序号。只写敌对读条，损坏的级别绝不原样导出。
-    local function append(run,lines)
+    local function append(run,lines,inputBytes,firstEvent)
+        local lastEvent = #lines
+        if (integer(rawget(run,"raidRevision")) or 0) >= 26 then
+            appendLog(rawget(run,"displays"),lines,"D",DISPLAY_LIMIT,displayLine)
+        end
+        if (integer(rawget(run,"raidRevision")) or 0) >= 13 then
+            appendLog(rawget(run,"frames"),lines,"F",FRAME_LIMIT,frameLine,integer(run.boss))
+            if integer(run.map) == 2981 and integer(run.boss) == 3349 then
+                appendLog(rawget(run,"wildInputs"),lines,"G",WILD_LIMIT,wildLine)
+            end
+        end
         local before = #lines
         export(run,lines)
         local v = rawget(run,"visibility")
@@ -1923,9 +2186,12 @@ do
                 end
             end
         end
-        -- 先给随后写入的 V/I 留足空间。极端长数值才压缩专项明细，保留首尾和统计头。
-        local remaining = 65536 - 64 - 128*132 - 528
-        for i=1,#lines do remaining = remaining - #lines[i]-1 end
+        -- 按真实 V/I 字节预留空间。普通 E 示例在导出器中先让位，避免每场
+        -- 都为最坏输入宽度提前丢弃专项证据。L 头和最坏 128 个等级另留额度。
+        local remaining = 65536 - 64 - (inputBytes or 128*132) - 528
+        for i=1,#lines do
+            if not firstEvent or i < firstEvent or i > lastEvent then remaining = remaining - #lines[i]-1 end
+        end
         local omitted = 0
         while remaining < 0 and #lines > before+1 do
             local line = table.remove(lines, before+1+math.floor((#lines-before)/2))
@@ -1937,5 +2203,16 @@ do
             lines[#lines+1] = "L,1,"..omitted..(count > 0 and ","..table.concat(levels,",") or "")
         end
     end
-    function Context:AppendSamples(run,lines) pcall(append,run,lines) end
+    function Context:AppendSamples(run,lines,inputBytes,firstEvent) pcall(append,run,lines,inputBytes,firstEvent) end
+end
+
+-- 仅丢弃诊断记录。已识别首领的提醒继续运行，下一场再绑定新历史。
+function Context:ClearFeedbackHistory(global)
+    if not global or global ~= CaptureStorage() then return false end
+    EndUnknown("left")
+    self.capture, self.captureLog, self.saved = nil, nil, nil
+    rawset(global, "yhudRaidCapture", nil)
+    local feedback = YHUD.RaidFeedback
+    if feedback and feedback.RefreshTest then feedback:RefreshTest() end
+    return true
 end

@@ -450,12 +450,28 @@ function Adapter:UsesFormAuraPaging()
     return SafeString(class) == fallback.class
 end
 
-function Adapter:GetFormAuraFallbackPage()
-    if not self:UsesFormAuraPaging() or self:InCombat() or not self:IsFormPagingEnabled() then return nil end
-    -- Form indexes may lag behind a successful re-entry while its aura is already public.
-    if SafeNumber(SafeCall(_G.GetShapeshiftForm)) ~= 0 then return nil end
+function Adapter:GetFormAuraFallbackPage(refreshSettings)
+    if not self:UsesFormAuraPaging() or self:InCombat() then return nil end
     local api = _G.C_UnitAuras
     if not (api and type(api.GetPlayerAuraBySpellID) == "function") then return nil end
+    local fallback = Client.formPagingFallbacks
+    -- Setting changes rebuild the driver. Ordinary aura events reuse its account policy.
+    if fallback.prowlRanks and (refreshSettings or self.prowlPagingEnabled == nil) then
+        self.prowlPagingEnabled = YAB:IsProwlPagingEnabled()
+    end
+    if self.prowlPagingEnabled then
+        -- Prowl is cat-only. Shadowmeld can satisfy [stealth] as well.
+        for _, spellID in ipairs(fallback.prowlRanks) do
+            local ok, aura = pcall(api.GetPlayerAuraBySpellID, spellID)
+            if ok and not IsSecretValue(aura) and type(aura) == "table"
+                and SafeNumber(aura.spellId) == spellID then
+                return fallback.prowlPage
+            end
+        end
+    end
+    if not self:IsFormPagingEnabled() then return nil end
+    -- Form indexes may lag behind a successful re-entry while its aura is already public.
+    if SafeNumber(SafeCall(_G.GetShapeshiftForm)) ~= 0 then return nil end
     local page, noStealth
     for spellID, rule in pairs(Client.formPagingFallbacks.spells) do
         local ok, aura = pcall(api.GetPlayerAuraBySpellID, spellID)
@@ -485,7 +501,14 @@ function Adapter:BuildMainPageDriver()
     parts[#parts + 1] = "[bar:3] 3"
     parts[#parts + 1] = "[bar:2] 2"
     local formPaging = self:IsFormPagingEnabled()
+    local fallback = Client.formPagingFallbacks
+    local auraPage, noStealth = self:GetFormAuraFallbackPage(true)
     for index = 10, 1, -1 do
+        -- The independent cat page beats ordinary stances, never special or manual pages.
+        if index == 4 and auraPage and fallback and auraPage == fallback.prowlPage then
+            parts[#parts + 1] = "[nocombat,stealth] aura" .. auraPage
+            auraPage = nil
+        end
         -- Only the four class state pages are optional; retain special gameplay pages.
         if formPaging or index > 4 then
             -- Resolve fixed client pages before a macro can cross transient form state.
@@ -493,7 +516,6 @@ function Adapter:BuildMainPageDriver()
             parts[#parts + 1] = "[bonusbar:" .. index .. "] " .. page
         end
     end
-    local fallback = Client.formPagingFallbacks
     if formPaging and fallback then
         local _, class = SafeCall(_G.UnitClass, "player")
         if class == fallback.class then
@@ -509,7 +531,6 @@ function Adapter:BuildMainPageDriver()
             end
         end
     end
-    local auraPage, noStealth = self:GetFormAuraFallbackPage()
     if auraPage then
         -- This literal is refreshed by aura events OOC and must never survive into combat.
         parts[#parts + 1] = "[nocombat" .. (noStealth and ",nostealth" or "") .. "] aura" .. auraPage

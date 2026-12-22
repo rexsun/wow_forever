@@ -6,7 +6,7 @@ local _, ns = ...; ns = _G.GearInsightForever or ns
 ns.BossTalData = { date = "2026-12-16", from = "2026-12-09", to = "2026-12-16", top = 50, low = 20,
   raids = {
     { k = "hyjal", n = "海加尔峰", e = "Hyjal Summit", b = { { 3337, "班达拉尔，巅峰守卫", "Bandalar" }, { 3338, "老暮暗潜伏者", "Old Gloomlurker" }, { 3339, "迷时军团", "Time-Lost Battalion" }, { 3340, "希尔维斯翠丝·暮歌", "Sylvestris Dusksong" }, { 3341, "阿娜拉·寒风", "Anara Chillwind" }, { 3342, "长者敏德雷尔", "Elder Minderel" }, { 3343, "追踪者静风", "Tracker Stillwind" }, { 3344, "腐朽古树", "Ancient of Decay" }, { 3345, "深渊者加拉里斯", "Gharalis the Abyssal" }, { 3346, "鬼影缠身的卡斯里斯", "Kathris the Haunted" }, { 3347, "荆棘议会", "Council of Thorns" }, { 3348, "缚梦者尼苏斯", "Nythus the Dreambound" }, { 3349, "荒野之王", "The Wild King" } } },
-    { k = "deeps", n = "深穴", e = "Barrow Deeps", b = { { 3491, "寒嚎", "Chillhowl" }, { 3489, "恐网者卡利斯", "Khalith the Dreadspinner" }, { 3486, "长者纠爪", "Elder Tangleclaw" }, { 3483, "悲伤之井", "Well of Sorrow" }, { 3484, "阿梅斯拉克斯", "Amethrax" }, { 3487, "德利纳尔·歌木", "Del'lynar Songwood" }, { 3485, "拉弗斯与达莉莎", "Ravus and Darlissa" }, { 3490, "索尼娅·暗影之谷", "Sonya Darkhallow" } } },
+    { k = "deeps", n = "深穴", e = "Barrow Deeps", b = { { 3491, "寒嚎", "Chillhowl" }, { 3489, "恐网者卡利斯", "Khalith the Dreadspinner" }, { 3486, "长者纠爪", "Elder Tangleclaw" }, { 3483, "悲伤之井", "Well of Sorrow" }, { 3484, "阿梅斯拉克斯", "Amethrax" }, { 3487, "德利纳尔·歌木", "Del'lynar Songwood" }, { 3485, "拉弗斯与达莉莎", "Ravus and Darlissa" }, { 3490, "索尼娅·暗影之谷", "Sonya Darkhallow" }, { 3488, "翁布里诺斯", "Umbrinoth" } } },
     { k = "onyxia", n = "奥妮克希亚的巢穴", e = "Onyxia's Lair", b = { { 1084, "奥妮克希亚", "Onyxia" } } },
   },
   d = [[

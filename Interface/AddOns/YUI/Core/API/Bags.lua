@@ -1036,7 +1036,8 @@ function A.QuestCleanupLog()
                 local link=String(Call(GetQuestLogSpecialItemInfo,index))
                 local itemID=link and tonumber(link:match("item:(%d+)"))
                 if itemID then needed[itemID]=questID end
-                if type(readObjectives)=="function" and not ReadQuestItemObjectives(readObjectives,questID,needed) then pending=true end
+                if type(readObjectives)~="function" then complete=false
+                elseif not ReadQuestItemObjectives(readObjectives,questID,needed) then pending=true end
             else
                 complete=false
             end
@@ -1055,6 +1056,11 @@ end
 
 function A.QuestCleanupTitle(questID)
     return C_QuestLog and String(Call(C_QuestLog.GetTitleForQuestID,questID))
+end
+
+-- Only for an active quest on hover. Ready to turn in is distinct from a recorded turn-in.
+function A.QuestCleanupReady(questID)
+    if YUI.IsForever and C_QuestLog then return S.SafeBoolean(Call(C_QuestLog.IsComplete,questID)) end
 end
 
 function A.Slot(bag,slot)
@@ -1082,7 +1088,8 @@ function A.Slot(bag,slot)
             detail.loaded=detail.name~=""
             detail.isCraftingReagent=S.SafeBoolean(raw.isCraftingReagent)
         end
-        if YUI.IsForever and camp[id] then detail.system="camp"
+        if detail.quality==0 and YUI.API.Item.IsPoorToy(id,detail.quality) then detail.system="toy"
+        elseif YUI.IsForever and camp[id] then detail.system="camp"
         elseif YUI.IsRetail and C_Item and S.SafeBoolean(Call(C_Item.IsDecorItem,link or id))==true then detail.system="housing" end
         if detail.loaded then metadata[key]=detail end
     end
@@ -1449,7 +1456,7 @@ function A.IsNonEquippable(item)
     return location=="" or location=="INVTYPE_NON_EQUIP" or location=="INVTYPE_NON_EQUIP_IGNORE"
 end
 function A.IsDeletableJunk(item)
-    return item and item.quality==0 and item.isReadable==false and not item.quest and not item.locked
+    return item and item.quality==0 and item.system~="toy" and item.isReadable==false and not item.quest and not item.locked
         and A.IsNonEquippable(item)
 end
 function A.Delete(bag,slot)

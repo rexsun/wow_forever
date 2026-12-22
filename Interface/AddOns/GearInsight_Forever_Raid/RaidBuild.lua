@@ -709,6 +709,210 @@ function RB.AppendSettings()
         click = function() if R.Page and R.Page.Open then R.Page.Open("build") end end })
 end
 
+-- ---------- 12-21 BOSS 一键切队（点击 BOSS 名直接改 1~4 队分组；支持右键存当前分组 + GIRB1 批量导入/导出 + 双修提醒）----------
+RB.HYJAL_BOSSES = {
+    "#1 班达拉尔", "#2 腐朽古树", "#3 时光迷失营", "#4 眷歌",
+    "#5 老暮暗潜伏者", "#6 深渊加拉利斯", "#7 鬼魅凯瑟里斯",
+    "#8 阿娜拉·寒风", "#9 长老明德雷尔", "#10 追踪者静风",
+    "#11 荆棘议会", "#12 梦缚尼苏斯", "#13 荒野之王",
+}
+local function bgStore()
+    local d = RB.DB()
+    if type(d.bossGrps) ~= "table" then d.bossGrps = { title = L("海加尔山", "Hyjal"), order = nil, map = {} } end
+    if type(d.bossGrps.map) ~= "table" then d.bossGrps.map = {} end
+    return d.bossGrps
+end
+function RB.BossList()
+    local bg = bgStore()
+    if type(bg.order) == "table" and #bg.order > 0 then return bg.order end
+    return RB.HYJAL_BOSSES
+end
+function RB.BossGroup(name)
+    local bg = bgStore()
+    return name and bg.map[name] or nil
+end
+local function normName(s)
+    s = trim(s)
+    return s:gsub("%-.*$", "")
+end
+-- 把当前团队（或开团页预览）的 1~5 队人名存到指定 BOSS
+function RB.SaveBossGroup(name)
+    name = trim(name)
+    if name == "" then return false, "noname" end
+    local gs = { {}, {}, {}, {}, {} }
+    local total = 0
+    if API.inRaid() then
+        for _, m in ipairs(S.Units()) do
+            local g = m.group or 1
+            if gs[g] and #gs[g] < 5 then gs[g][#gs[g] + 1] = m.name; total = total + 1 end
+        end
+    elseif RB.layout and RB.layout.tpl then
+        for i, key in pairs(RB.layout.at or {}) do
+            local p = RB.layout.by and RB.layout.by[key]
+            local sl = RB.layout.tpl.slots[i]
+            if p and sl and gs[sl.g] and #gs[sl.g] < 5 then gs[sl.g][#gs[sl.g] + 1] = p.name; total = total + 1 end
+        end
+    end
+    if total == 0 then
+        R.Print(L("存 BOSS 分组：当前不在团里且没有已排团员", "Save boss groups: not in a raid and no roster arranged"))
+        return false, "empty"
+    end
+    local bg = bgStore()
+    local prev = bg.map[name]
+    bg.map[name] = { g = gs, spec = prev and prev.spec or nil, note = prev and prev.note or nil }
+    RB.activeBoss = name
+    R.Print(L("已保存【", "Saved [") .. name .. L("】分组（共 ", "] groups (") .. total .. L(" 人：1队", " players: G1:") .. #gs[1] .. " · " .. L("2队", "G2:") .. #gs[2] .. " · " .. L("3队", "G3:") .. #gs[3] .. " · " .. L("4队", "G4:") .. #gs[4] .. L("）", ")"))
+    if RB.UI and RB.UI.RefreshBossBar then pcall(RB.UI.RefreshBossBar) end
+    return true, total
+end
+function RB.ClearBossGroup(name)
+    local bg = bgStore()
+    if name and bg.map[name] then bg.map[name] = nil; if RB.activeBoss == name then RB.activeBoss = nil end end
+    if RB.UI and RB.UI.RefreshBossBar then pcall(RB.UI.RefreshBossBar) end
+end
+-- GIRB1|标题|BOSS1=1队人名,人名/2队/3队/4队;BOSS2=... （人名后可选 @双修专精 :个人任务）
+function RB.ImportBossGroups(text)
+    local s = trim(text)
+    if s:sub(1, 6) ~= "GIRB1|" then return false end
+    local title, body = s:match("^GIRB1|([^|]*)|(.*)$")
+    if not body or body == "" then return false end
+    local order, map, n = {}, {}, 0
+    for seg in (body .. ";"):gmatch("([^;\r\n]+);") do
+        local bn, rhs = seg:match("^[ \t]*([^=]+)[ \t]*=[ \t]*(.-)[ \t]*$")
+        if bn and bn ~= "" and rhs ~= "" then
+            local gs, sp, nt = { {}, {}, {}, {}, {} }, {}, {}
+            local gi = 0
+            for gstr in (rhs .. "/"):gmatch("([^/]*)/") do
+                gi = gi + 1
+                if gi <= 5 then
+                    for tok in (gstr .. ","):gmatch("([^,]*),") do
+                        local t = trim(tok)
+                        if t ~= "" then
+                            local base, note = t:match("^(.-):(.+)$")
+                            if not base then base = t end
+                            local nm, spec = base:match("^(.-)@(.+)$")
+                            if not nm then nm = base end
+                            nm = trim(nm)
+                            if nm ~= "" and #gs[gi] < 5 then
+                                gs[gi][#gs[gi] + 1] = nm
+                                if spec and trim(spec) ~= "" then sp[nm] = trim(spec) end
+                                if note and trim(note) ~= "" then nt[nm] = trim(note) end
+                            end
+                        end
+                    end
+                end
+            end
+            if #gs[1] + #gs[2] + #gs[3] + #gs[4] + #gs[5] > 0 then
+                if not map[bn] then order[#order + 1] = bn end
+                map[bn] = { g = gs, spec = next(sp) and sp or nil, note = next(nt) and nt or nil }
+                n = n + 1
+            end
+        end
+    end
+    if n == 0 then return false end
+    local bg = bgStore()
+    bg.title = trim(title) ~= "" and trim(title) or L("海加尔山", "Hyjal")
+    bg.order = order
+    bg.map = map
+    RB.activeBoss = order[1]
+    R.Print(L("已导入 ", "Imported ") .. n .. L(" 个 BOSS 分组方案（", " boss group presets (") .. bg.title .. L("）：点 BOSS 名直接改分组", "): click any boss to switch"))
+    if RB.UI and RB.UI.RefreshBossBar then pcall(RB.UI.RefreshBossBar) end
+    return true, n
+end
+function RB.ExportBossGroups()
+    local bg = bgStore()
+    local parts = {}
+    for _, bn in ipairs(RB.BossList()) do
+        local e = bg.map[bn]
+        if e and type(e.g) == "table" then
+            local gs = {}
+            local lastG = 4
+            if e.g[5] and #e.g[5] > 0 then lastG = 5 end
+            for g = 1, lastG do
+                local ns2 = {}
+                for _, nm in ipairs(e.g[g] or {}) do
+                    local s = nm
+                    if e.spec and e.spec[nm] then s = s .. "@" .. e.spec[nm] end
+                    if e.note and e.note[nm] then s = s .. ":" .. e.note[nm] end
+                    ns2[#ns2 + 1] = s
+                end
+                gs[g] = table.concat(ns2, ",")
+            end
+            parts[#parts + 1] = bn .. "=" .. table.concat(gs, "/")
+        end
+    end
+    if #parts == 0 then return nil end
+    return "GIRB1|" .. tostring(bg.title or L("海加尔山", "Hyjal")) .. "|" .. table.concat(parts, ";")
+end
+-- 把保存的人名对到团里真成员（支持全名或无限双字名前缀匹配）
+local function matchUnit(savedName, units, used)
+    local sk = S.Key(savedName)
+    for _, m in ipairs(units) do
+        if not used[m.key] and m.key == sk then return m end
+    end
+    local base = normName(savedName)
+    local first = base:match("^([^ \t]+)") or base
+    for _, m in ipairs(units) do
+        if not used[m.key] then
+            local mn = normName(m.name)
+            local mf = mn:match("^([^ \t]+)") or mn
+            if mn == base or mf == first or mn:sub(1, #base) == base or base:sub(1, #mn) == mn then return m end
+        end
+    end
+end
+RB._MatchUnit = matchUnit
+-- 点击 BOSS 名：立刻按该 BOSS 分组调用 R.GR.Apply(plan) 改小队！
+function RB.ApplyBossGroup(name)
+    local e = RB.BossGroup(name)
+    if not e or type(e.g) ~= "table" then
+        R.Print(L("【", "[") .. tostring(name) .. L("】还没存分组：右键点该 BOSS 名可保存当前 1~4 队，或粘贴 GIRB1 串导入",
+            "] has no saved groups yet: right-click it to save current G1-4, or import GIRB1"))
+        return false, "empty"
+    end
+    RB.activeBoss = name
+    if RB.UI and RB.UI.RefreshBossBar then pcall(RB.UI.RefreshBossBar) end
+    if not API.inRaid() then
+        R.Print(L("【", "[") .. name .. L("】已选中（不在团里，进团后点即可直接换队）", "] selected (not in a raid)"))
+        return false, "noraid"
+    end
+    local units = S.Units()
+    local plan, used, matched, needMove, specs = {}, {}, 0, 0, {}
+    for g = 1, 5 do
+        for _, nm in ipairs(e.g[g] or {}) do
+            local m = matchUnit(nm, units, used)
+            if m then
+                used[m.key] = true
+                plan[m.key] = g
+                matched = matched + 1
+                if (m.group or 1) ~= g then needMove = needMove + 1 end
+                if e.spec and e.spec[nm] then specs[#specs + 1] = m.name .. "(" .. e.spec[nm] .. ")" end
+            end
+        end
+    end
+    if matched == 0 then
+        R.Print(L("【", "[") .. name .. L("】分组里没有人匹配到当前团员", "] matched 0 current raid members"))
+        return false, "nomatch"
+    end
+    if #specs > 0 then
+        R.Print("|cffffd200" .. L("【", "[") .. name .. L("】需切双修：|r", "] Dual-spec: |r") .. table.concat(specs, L("、", ", ")))
+    end
+    if needMove == 0 then
+        R.Print(L("【", "[") .. name .. L("】小队已全部到位（匹配 ", "] groups already in place (") .. matched .. L(" 人，无需换队）", " matched)"))
+        return true, "same"
+    end
+    if not R.GR then return false, "nogr" end
+    local ok, why = R.GR.Apply(plan)
+    if ok then
+        R.Print(L("【", "[") .. name .. L("】开始自动调整分组（需挪 ", "] applying groups (") .. needMove .. L(" 人）", " to move)"))
+    end
+    return ok, why
+end
+-- 显式点击「通知双修」：转给 RaidBuildRecruit（RaidBuild 自身不发任何聊天）
+function RB.WhisperBossSpecs(name)
+    if RB.Rec and RB.Rec.WhisperBossSpecs then return RB.Rec.WhisperBossSpecs(name) end
+    return 0
+end
+
 pcall(RB.Init)
 -- 12-15 1.14.11 合版：网易DD 单文件夹包里 R.Init 会因 ns.db 未就绪推迟（排进 ns.modules），这里也排在它后面，
 --   否则开团 7 项会抢在团队扫描等细项前面，DD 和常规包「设置 → 团本」顺序不一致（gi_forever_dd_raid_settings_test）

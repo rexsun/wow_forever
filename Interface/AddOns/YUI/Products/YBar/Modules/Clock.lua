@@ -42,6 +42,7 @@ local function EnsureLockoutRow(gui, tooltip, index)
     if not row then
         row = gui:CreateFrame(panel, { mouse = false })
         row.label = gui:CreateText(row, nil, nil, nil, "LEFT")
+        row.label:SetWordWrap(false)
         row.label:SetPoint("LEFT")
         row.progress = gui:CreateText(row, nil, nil, nil, "CENTER")
         row.fill = gui:CreateTexture(row, { layer = "BACKGROUND" })
@@ -701,6 +702,18 @@ local function FormatLockoutName(name, difficulty, difficultyName, isRaid, maxPl
     return tag .. " " .. name
 end
 
+local function DeepsHiddenProgress(mapID, difficulty)
+    if SecurityAPI.InCombatLockdown() then return end
+    local system = YUI.API and YUI.API.System
+    local complete = system and system.IsRaidEncounterComplete
+    -- 用已击杀的索尼娅确认进度已加载，避免把尚未同步的 false 当作隐藏未击杀。
+    if not complete or complete(mapID, 3490, difficulty) ~= true then return end
+    local hidden = complete(mapID, 3488, difficulty) -- 翁布里诺斯
+    if hidden == nil then return end
+    local palette = hidden and lockoutProgressColors.full or lockoutProgressColors.partial
+    return LockoutColorText(format(L["clock.tooltip.hidden_progress"], hidden and 1 or 0), palette.text)
+end
+
 local function FormatLockoutReset(reset)
     if not reset or reset <= 0 then return "" end
     local days = math.floor(reset / 86400)
@@ -717,6 +730,39 @@ local function LockoutDimension(value)
     end
 end
 
+local function MeasureLockoutRow(row, total, extended)
+    local lineHeight = LockoutDimension(row.progress:GetLineHeight())
+    if not lineHeight or lineHeight <= 0 then return end
+    -- 上次受限时给长名称留了固定宽度。重新测量前解除，避免影响恢复后的自适应布局。
+    if row.lockoutLabelLimited then
+        row.label:SetWidth(0)
+        row.lockoutLabelLimited = nil
+    end
+    local labelWidth = LockoutDimension(row.label:GetStringWidth())
+    local numberWidth = LockoutDimension(row.progress:GetStringWidth())
+    local timeWidth = LockoutDimension(row.reset:GetStringWidth())
+    local labelHeight = LockoutDimension(row.label:GetStringHeight())
+    local resetHeight = LockoutDimension(row.reset:GetStringHeight())
+    if not (labelWidth and numberWidth and timeWidth and labelHeight and resetHeight) then
+        if not YUI.IsForever then return end
+        -- 无限服在主城也可能只限制文字宽高。缺失的尺寸按公开行高和字号预留。
+        local unit = math.max(lineHeight, row.fontSize or 0)
+        local locale = YUI.Locale.Current and YUI.Locale:Current()
+        local chinese = locale == "zhCN" or locale == "zhTW"
+        if not labelWidth then
+            labelWidth = math.ceil(unit * (chinese and 13 or 22))
+            row.lockoutLabelLimited = true
+        end
+        numberWidth = numberWidth or unit * (total and total >= 10 and 3.5 or 2)
+        timeWidth = timeWidth or unit * (chinese and 6 or 9)
+        labelHeight = labelHeight or lineHeight
+        resetHeight = resetHeight or (extended and 2 * lineHeight + 2 or lineHeight)
+    end
+    row.lockoutFillHeight = math.ceil(lineHeight) + 4
+    row.lockoutHeight = math.max(row.lockoutFillHeight, math.ceil(labelHeight), math.ceil(resetHeight)) + 2
+    return labelWidth, numberWidth, timeWidth
+end
+
 local function LayoutLockoutRows(panel, count, nameWidth, progressWidth, resetWidth)
     local progressLeft = math.ceil(nameWidth) + LOCKOUT_COLUMN_GAP
     local width = progressLeft + progressWidth + LOCKOUT_COLUMN_GAP + math.ceil(resetWidth)
@@ -726,6 +772,7 @@ local function LayoutLockoutRows(panel, count, nameWidth, progressWidth, resetWi
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, -offset)
         row:SetSize(width, row.lockoutHeight)
+        if row.lockoutLabelLimited then row.label:SetWidth(progressLeft - LOCKOUT_COLUMN_GAP) end
         row.fill:ClearAllPoints()
         row.fill:SetPoint("LEFT", row, "LEFT", progressLeft, 0)
         row.fill:SetSize(progressWidth, row.lockoutFillHeight)
@@ -766,7 +813,7 @@ local function InsertLockoutPanel(tooltip, panel, width, height, lineHeight)
     return true
 end
 
-local function AddSavedInstanceRows(tooltip, numSaved, modern, useColumns)
+local function AddSavedInstanceRows(tooltip, numSaved, modern, useColumns, deepsProgress)
     local count, nameWidth, progressWidth, resetWidth = 0, 0, LOCKOUT_MIN_PROGRESS_WIDTH, 0
     local font, size, flags, textHeight
     if useColumns then
@@ -775,7 +822,7 @@ local function AddSavedInstanceRows(tooltip, numSaved, modern, useColumns)
         end
         local fontLine = tooltip:GetLeftLine(2)
         textHeight = fontLine and LockoutDimension(fontLine:GetLineHeight())
-        if not textHeight then return false end
+        if not textHeight or textHeight <= 0 then return false end
         font, size, flags = fontLine:GetFont()
         if SecurityAPI.IsSecretValue(font) or SecurityAPI.IsSecretValue(size) or SecurityAPI.IsSecretValue(flags) then
             return false
@@ -784,10 +831,25 @@ local function AddSavedInstanceRows(tooltip, numSaved, modern, useColumns)
         AddLockoutHeading(tooltip)
     end
     for index = 1, numSaved do
-        local name, _, reset, difficulty, locked, extended, _, isRaid, maxPlayers, difficultyName, total, cleared =
+        local name, _, reset, difficulty, locked, extended, _, isRaid, maxPlayers, difficultyName, total, cleared, _, mapID =
             GetSavedInstanceInfo(index)
+        if YUI.IsForever then
+            local secret = SecurityAPI.IsSecretValue
+            if secret(name) or secret(isRaid) or secret(locked) or secret(extended) then name = nil end
+            if secret(difficulty) then difficulty = nil end
+            if secret(difficultyName) then difficultyName = nil end
+            if secret(maxPlayers) then maxPlayers = nil end
+            if secret(reset) then reset = nil end
+            if secret(total) or secret(cleared) then total, cleared = nil, nil end
+        end
         if name and (isRaid or difficulty == 23 or difficulty == 24 or difficulty == 2) and (locked or extended) then
             local label = FormatLockoutName(name, difficulty, difficultyName, isRaid, maxPlayers, modern)
+            if YUI.IsForever and isRaid and difficulty == 243 and total == 8 and cleared == 8
+                and not SecurityAPI.IsSecretValue(mapID) and mapID == 3052 then
+                -- 仅本次提示内复用，false 表示查过但不可读。双列回退不重复查询。
+                if deepsProgress == nil then deepsProgress = DeepsHiddenProgress(mapID, difficulty) or false end
+                if deepsProgress then label = label .. deepsProgress end
+            end
             local progress = cleared and total and total > 0 and format("%d/%d", cleared, total)
             local resetText = FormatLockoutReset(reset)
             if modern then
@@ -805,17 +867,8 @@ local function AddSavedInstanceRows(tooltip, numSaved, modern, useColumns)
                 if useColumns then
                     local row = EnsureLockoutRow(GUI2, tooltip, count)
                     SetLockoutRow(row, label, progressText, palette, resetText, font, size, flags)
-                    local labelWidth = LockoutDimension(row.label:GetStringWidth())
-                    local numberWidth = LockoutDimension(row.progress:GetStringWidth())
-                    local timeWidth = LockoutDimension(row.reset:GetStringWidth())
-                    if not labelWidth or not numberWidth or not timeWidth then return false end
-                    local lineHeight = LockoutDimension(row.progress:GetLineHeight())
-                    local labelHeight = LockoutDimension(row.label:GetStringHeight())
-                    local resetHeight = LockoutDimension(row.reset:GetStringHeight())
-                    if not lineHeight or not labelHeight or not resetHeight then return false end
-
-                    row.lockoutFillHeight = math.ceil(lineHeight) + 4
-                    row.lockoutHeight = math.max(row.lockoutFillHeight, math.ceil(labelHeight), math.ceil(resetHeight)) + 2
+                    local labelWidth, numberWidth, timeWidth = MeasureLockoutRow(row, total, extended)
+                    if not labelWidth then return false, deepsProgress end
                     nameWidth = math.max(nameWidth, labelWidth)
                     progressWidth = math.max(progressWidth, math.ceil(numberWidth) + 8)
                     resetWidth = math.max(resetWidth, timeWidth)
@@ -833,22 +886,24 @@ local function AddSavedInstanceRows(tooltip, numSaved, modern, useColumns)
     if useColumns and count > 0 then
         local panel = lockoutPanels[tooltip]
         local width, height = LayoutLockoutRows(panel, count, nameWidth, progressWidth, resetWidth)
-        if not width then return false end
-        return InsertLockoutPanel(tooltip, panel, width, height, textHeight)
+        if not width then return false, deepsProgress end
+        return InsertLockoutPanel(tooltip, panel, width, height, textHeight), deepsProgress
     end
     return true
 end
 
 local function AddSavedInstances(tooltip)
     local numSaved = GetNumSavedInstances()
-    if numSaved == 0 then return end
+    if SecurityAPI.IsSecretValue(numSaved) or not numSaved or numSaved == 0 then return end
 
     local modern = YUI.IsRetail or YUI.IsForever
-    if modern and type(GameTooltip_AddBlankLinesToTooltip) == "function" and AddSavedInstanceRows(tooltip, numSaved, modern, true) then
-        return
+    local inserted, deepsProgress
+    if modern and type(GameTooltip_AddBlankLinesToTooltip) == "function" then
+        inserted, deepsProgress = AddSavedInstanceRows(tooltip, numSaved, modern, true)
+        if inserted then return end
     end
     -- The column pass adds nothing to the tooltip until all dimensions are usable.
-    AddSavedInstanceRows(tooltip, numSaved, modern, false)
+    AddSavedInstanceRows(tooltip, numSaved, modern, false, deepsProgress)
 end
 
 function Module:CreateBarItem(parent)

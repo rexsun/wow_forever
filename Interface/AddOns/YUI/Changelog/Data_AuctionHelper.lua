@@ -1,10 +1,10 @@
 -- Generated from Docs/Products/YUI_AuctionHelper/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("auction_helper", {
--- YUI-Notes-Record: yah-139|forever|48f88841218a649014fb1fa0bef8c75dba0e22de2b7a32be4e323c241e8b89bf
+-- YUI-Notes-Record: yah-139|forever|5a8cc369750c9db01e6ed3dc62fd3126bf51868d10125b2e413923c52bb38f6d
     {
         version = "yah-139",
-        date = "2026-12-18",
+        date = "2026-12-22",
         clients = { "Forever" },
         content = {
             zhCN = {
@@ -15,10 +15,10 @@ CL:Register("auction_helper", {
             },
         },
     },
--- YUI-Notes-Record: yah-139|mainline|9d96a56362f0c677df27aec17df1f98e2e166fc8d718fe418350f787b3e85956
+-- YUI-Notes-Record: yah-139|mainline|b9a58d8869790fe1f2d5a5d4ee2ad701b1d442f06c86d040b1d5be1694fda13d
     {
         version = "yah-139",
-        date = "2026-12-18",
+        date = "2026-12-22",
         clients = { "Retail" },
         content = {
             zhCN = {

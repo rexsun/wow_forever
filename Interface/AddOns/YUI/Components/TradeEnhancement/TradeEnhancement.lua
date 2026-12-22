@@ -3772,6 +3772,7 @@ local function ReadJunkCandidate(bag, slot)
     if not info or not info.itemID then return nil, "empty" end
 
     local quality = tonumber(info.quality)
+    if YUI.IsForever and ItemAPI.IsPoorToy(info.itemID, quality) then return nil, "toy", info.itemID end
     if quality == nil then return nil, "unknown", info.itemID end
     if quality ~= ITEM_QUALITY_POOR or info.hasNoValue == true then return nil, "ineligible", info.itemID end
 
@@ -3823,6 +3824,8 @@ local function ScanJunkCandidates(collect)
                     if result.candidates then
                         result.candidates[#result.candidates + 1] = candidate
                     end
+                elseif reason == "toy" then
+                    result.hasToy = true
                 elseif reason == "unknown" then
                     result.unknown = result.unknown + 1
                 elseif reason == "locked" then
@@ -3955,6 +3958,10 @@ function Seller:RunNativePass()
 
     local snapshot = ScanJunkCandidates(false)
     local progressed = self:RecordNativeProgress(snapshot)
+    if snapshot.hasToy then
+        self:StartObservation()
+        return
+    end
     if snapshot.slotCount == 0 and snapshot.unknown == 0 and snapshot.locked == 0 then
         self:Finish()
         return
@@ -4149,25 +4156,32 @@ function Seller:ObserveQuietPeriod()
     end
 end
 
-function Seller:Start()
-    self:ResetRuntime(false)
-    self.merchantOpen = true
-    if not self:IsEnabled() then return end
-
-    -- Forever supports native bulk selling even while Lua item details are pending.
-    -- Let the client select sellable junk; local scans only track progress/retries.
-    local merchantAPI = _G.C_MerchantFrame
-    if YUI.IsForever and merchantAPI and type(merchantAPI.SellAllJunkItems) == "function" then
-        self:StartNative(ScanJunkCandidates(false))
-        return
-    end
-
+function Seller:StartObservation()
     self.phase = "observe"
     self.quietPasses = 0
     self.observedRevision = self.activityRevision
     if not self:Schedule(JUNK_SELL_QUIET_DELAY, Seller.ObserveQuietPeriod) then
         self:ResetRuntime(false)
     end
+end
+
+function Seller:Start()
+    self:ResetRuntime(false)
+    self.merchantOpen = true
+    if not self:IsEnabled() then return end
+
+    -- Forever supports native bulk selling even while Lua item details are pending.
+    -- Native bulk sales cannot exclude an individual toy. Use the checked queue in that case.
+    local merchantAPI = _G.C_MerchantFrame
+    if YUI.IsForever and merchantAPI and type(merchantAPI.SellAllJunkItems) == "function" then
+        local snapshot = ScanJunkCandidates(false)
+        if not snapshot.hasToy then
+            self:StartNative(snapshot)
+            return
+        end
+    end
+
+    self:StartObservation()
 end
 
 function Seller:OnActivity()

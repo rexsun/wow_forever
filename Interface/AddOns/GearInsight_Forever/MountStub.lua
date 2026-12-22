@@ -13,7 +13,7 @@ local function mtGet() return ns.db.mountTrinket ~= false end
 local function mtSet(v)
     if v then ns.db.mountTrinket = nil else ns.db.mountTrinket = false end
     local MT = ns.MountTrinket
-    if MT then MT.bgUser = MT.bgIn; MT.wait = true; pcall(MT.Sync); pcall(MT.BtnUpdate) end   -- 12-15 GI-464：战场里玩家自己开 / 关总开关 = 听玩家的，这一场不再暂停
+    if MT then MT.bgUser = MT.bgIn; MT.wait = true; pcall(MT.Sync); pcall(MT.BtnUpdate); if MT.menu and MT.menu:IsShown() then pcall(MT.MenuBuild) end end   -- 12-15 GI-464 + 12-22 GI-487：战场里听玩家的 + 同步刷开着的右键菜单
 end
 ns.Feature({ key = "mounttrinket", cat = "bag", zh = "上马换饰品", en = "Mount trinket swap", def = true, cfg = "mounttrinket",
     get = mtGet, set = mtSet,

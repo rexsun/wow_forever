@@ -5,7 +5,7 @@ if not (YUI and YUI.IsForever and HUD and GUI and GUI.CreateFrame and GUI.Create
     or HUD.RaidView then return end
 
 local kinds = { "alert", "aura", "ring", "cast", "timeline" }
-local capacity = { alert = 2, aura = 8, ring = 1, cast = 1, timeline = 4 }
+local capacity = { alert = 4, aura = 8, ring = 1, cast = 1, timeline = 4 }
 -- Profession projections use FULLSCREEN. DIALOG is below that entire strata,
 -- regardless of their frame levels. Only editable raid tiles use the upper layer.
 local function DesignerStrata(ghost) return ghost and "DIALOG" or "FULLSCREEN_DIALOG" end
@@ -17,9 +17,10 @@ end
 local live, preview, sample = Layer(), Layer(), Layer()
 -- 通用施法只占实战施法组的空槽。行中只保留公开的显示时限，不保留技能数据。
 local genericCast = {}
--- 凝视占用小字行。目标名只写入专用文本，不进入行数据和测宽流程。
-local gazeTarget = { span = 3, smallText = true, priority = -2 }
-local Animation = YUI.Animation
+-- 一条大字和最多三条小字。目标名仅交给原生文字控件，不读回、不测宽。
+local Alerts = { limit = capacity.alert - 1, duration = .16 }
+-- 预警不进减益队列。受限的「是否点我」只写给这一格，不能影响其他图标的排列。
+local targetIcon = { kind = "aura" }
 local Unit = YUI.API and YUI.API.Unit
 local View = { tanks = {}, native = {}, observers = {}, nativeCount = 0, ticks = 0 }
 HUD.RaidView = View
@@ -67,7 +68,11 @@ local function Place(tile, cfg)
     frame:ClearAllPoints()
     local bridge = HUD.LayoutBridge
     local anchor, point
-    if bridge and bridge.GetRaidAnchor then anchor, point = bridge:GetRaidAnchor(tile.kind, cfg, frame) end
+    if bridge and bridge.GetRaidAnchor then
+        -- 临时预警只借用位置。受限的透明度即使为零也不能改变布局锚点大小。
+        if tile == targetIcon then anchor = bridge:GetRaidAnchor(tile.kind, cfg)
+        else anchor, point = bridge:GetRaidAnchor(tile.kind, cfg, frame) end
+    end
     if anchor then
         point = point or "CENTER"
         frame:SetPoint(point, anchor, point, 0, 0)
@@ -81,11 +86,11 @@ local function Place(tile, cfg)
     if outline then
         local pixels = SELECTION_PIXELS + OUTLINE_GAP
         local pad = GUI.GetPixelSize and GUI:GetPixelSize(frame, pixels, pixels) or pixels / scale
-        if tile.outset ~= pad then
-            tile.outset = pad
+        if tile.outset ~= pad or tile.outlineExtra ~= tile.extraHeight then
+            tile.outset, tile.outlineExtra = pad, tile.extraHeight
             outline:ClearAllPoints()
             outline:SetPoint("TOPLEFT", frame, "TOPLEFT", -pad, pad)
-            outline:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", pad, -pad)
+            outline:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", pad, -pad - (tile.extraHeight or 0))
             if outline.UpdateGUI2PixelScale then outline:UpdateGUI2PixelScale() end
         end
     end
@@ -124,9 +129,33 @@ local function DragStop(frame)
     HUD.DesignerUI:MoveRaidComponent(frame.raidKind, x, y)
 end
 
--- Use the same font resolver, outline flags and shadow treatment as class
--- monitors. Keep style state on ordinary labels, never on native aura regions.
-local function Style(label, outline, size, spec, cap)
+-- 只在标题样式改变时尝试矢量字形。普通字库若不能启用，保留原字体并平滑调整字高。
+local function PopFont(label, pop)
+    local modes = _G.Enum and _G.Enum.FontStringScaleAnimationMode
+    local vertex = false
+    if pop and modes and modes.Vertex and label.SetScaleAnimationMode and label.GetFont then
+        local path, height, flags = label:GetFont()
+        if path and height then
+            flags = flags or ""
+            if not flags:find("SLUG", 1, true) then
+                local requested = flags == "" and "SLUG" or flags .. ",SLUG"
+                local ok, applied = pcall(label.SetFont, label, path, height, requested)
+                if ok and applied then flags = select(3, label:GetFont()) end
+            end
+            vertex = flags and flags:find("SLUG", 1, true) ~= nil
+        end
+    end
+    if modes and modes.FontSize and label.SetScaleAnimationMode then
+        label:SetScaleAnimationMode(vertex and modes.Vertex or modes.FontSize)
+    end
+    if label.SetSmoothScaling then label:SetSmoothScaling(pop and not vertex or false) end
+    -- 普通描边已经是最细档，减轻叠在右下边缘的黑影，保留原字形和描边。
+    if vertex and label.raidTextStyle.outline == "outlineShadow" then
+        label:SetShadowOffset(0, 0)
+        label:SetShadowColor(0, 0, 0, .4)
+    end
+end
+local function Style(label, outline, size, spec, cap, pop)
     if not label then return end
     local style = label.raidTextStyle
     outline = outline or "outlineShadow"
@@ -134,9 +163,13 @@ local function Style(label, outline, size, spec, cap)
     if cap then size = min(size, cap) end
     local font = spec and spec.font or "default"
     local limit = spec and spec.size and 48 or nil
-    if style.outline == outline and style.size == size and style.font == font and style.maxSize == limit then return end
+    if style.outline == outline and style.size == size and style.font == font and style.maxSize == limit
+        and style.pop == pop then return end
+    local resetPop = style.pop
     style.outline, style.size, style.font, style.maxSize = outline, size, font, limit
     if GUI.ApplyFontAppearance then GUI:ApplyFontAppearance(label, style) end
+    style.pop = pop
+    if pop or resetPop then PopFont(label, pop) end
 end
 local function Label(parent, size, align)
     local label = GUI:CreateText(parent, "", size, nil, align or "CENTER")
@@ -204,6 +237,11 @@ local function SkinIcon(slot, cfg, size, visible)
     if recipe and GUI.GetIconAppearanceSize then w, h = GUI:GetIconAppearanceSize(size, shape) end
     if slot.shape == shape and slot.recipe == recipe and slot.border == border
         and slot.iconWidth == w and slot.iconHeight == h and slot.iconVisible == visible then return end
+    local host = slot.iconHost or slot.frame
+    if slot.iconHost then
+        host:SetSize(w, h)
+        host:SetShown(visible)
+    end
     icon:SetSize(w, h)
     slot.shape, slot.recipe, slot.border = shape, recipe, border
     slot.iconWidth, slot.iconHeight, slot.iconVisible = w, h, visible
@@ -212,15 +250,15 @@ local function SkinIcon(slot, cfg, size, visible)
         GUI:ApplyIconTexCoord(icon, recipe and recipe.zoom or .07, w / h, slot.coords)
     end
     if visible and recipe and recipe.shadow and GUI.CreateShapeShadow then
-        slot.shadow = slot.shadow or GUI:CreateShapeShadow(slot.frame)
+        slot.shadow = slot.shadow or GUI:CreateShapeShadow(host)
         GUI:ApplyShapeShadow(slot.shadow, {enabled=true, shape=shape, color=recipe.shadowColor},
             {anchor=icon, width=w, height=h})
     elseif slot.shadow then GUI:HideShapeShadow(slot.shadow) end
     local maskBorder = recipe and border or "none"
     local asset = GUI.GetIconAppearanceMask and GUI:GetIconAppearanceMask(shape, maskBorder)
-    if asset and slot.frame.CreateMaskTexture then
+    if asset and host.CreateMaskTexture then
         if not slot.mask then
-            slot.mask = slot.frame:CreateMaskTexture()
+            slot.mask = host:CreateMaskTexture()
             slot.mask:SetAllPoints(icon)
         end
         slot.mask:SetTexture(asset, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
@@ -236,7 +274,7 @@ local function SkinIcon(slot, cfg, size, visible)
 end
 
 local function IconBorder(slot, r, g, b, alpha)
-    local shape, host, border = slot.shape, slot.edge or slot.frame, slot.border
+    local shape, host, border = slot.shape, slot.edge or slot.iconHost or slot.frame, slot.border
     if border == "none" or not slot.iconVisible then
         if slot.rim then slot.rim:Hide() end
         if slot.lines then for _, line in ipairs(slot.lines) do line:Hide() end end
@@ -289,7 +327,7 @@ local function Glow(slot, cfg, r, g, b)
     local shape = slot.icon and slot.shape or "circle"
     if slot.bar and not slot.icon:IsShown() then shape = "square" end
     if not slot.glow then
-        local target = Box(slot.frame, 1, 1)
+        local target = Box(slot.iconHost or slot.frame, 1, 1)
         slot.glowTarget = target
         slot.glow = GUI:CreateGlow(target, {hidden=true})
     end
@@ -335,7 +373,10 @@ local function BuildSlot(parent, kind)
     local slot = {}
     if kind == "alert" then
         local f = Box(parent, 300, 40)
-        slot.frame, slot.icon, slot.title = f, Icon(f, 37), Label(f, 32)
+        -- 图标、遮罩、边框和发光共用局部坐标，不缩放整行。
+        slot.iconHost = Box(f, 37, 37)
+        slot.frame, slot.icon, slot.title = f, Icon(slot.iconHost, 37), Label(f, 32)
+        slot.icon:SetPoint("CENTER", slot.iconHost, "CENTER")
     elseif kind == "aura" then
         local f = Box(parent, 64, 66)
         slot.frame, slot.icon, slot.detail = f, Icon(f, 45), Label(f, 13)
@@ -423,7 +464,7 @@ local function BuildSlot(parent, kind)
     return slot
 end
 
-local SyncClock, SyncAxisVisibility, Render, SyncNative, DrawNative
+local SyncClock, SyncAxisVisibility, Render, SyncNative, DrawNative, ReportRoutes
 local function Highlight(tile)
     local selected = View.selected == tile.kind
     local outline = tile.outline
@@ -453,7 +494,117 @@ local function StopAxisMotion(slot)
         slot.settleAt = nil
     end
 end
+local ALERT_PEAK, ICON_PEAK = 1.10, 1.06
+local POP_RISE, POP_FALL = .14, .22
+local function ScaleStep(group, order, from, to, seconds, smoothing)
+    local anim = group:CreateAnimation("Scale")
+    anim:SetOrder(order)
+    anim:SetScaleFrom(from, from)
+    anim:SetScaleTo(to, to)
+    anim:SetDuration(seconds)
+    anim:SetSmoothing(smoothing)
+    anim:SetOrigin("CENTER", 0, 0)
+end
+-- 图文各自以中心缩放。受限点名的两层文字共用一个无图标的外框。
+local function NewEntrance(slot, mode, kind)
+    local alertPop = mode == "pop" and kind == "alert"
+    local target = alertPop and slot.title or slot.frame
+    local group = target:CreateAnimationGroup()
+    if alertPop then
+        ScaleStep(group, 1, 1, ALERT_PEAK, POP_RISE, "IN_OUT")
+        ScaleStep(group, 2, ALERT_PEAK, 1, POP_FALL, "IN_OUT")
+    elseif mode == "pop" then
+        ScaleStep(group, 1, 1.08, 1, .24, "OUT")
+    else
+        local anim = group:CreateAnimation("Alpha")
+        anim:SetFromAlpha(.5)
+        anim:SetToAlpha(1)
+        anim:SetDuration(.18)
+        anim:SetSmoothing("OUT")
+    end
+    return group
+end
+local function PlayIconPop(slot)
+    local host, group = slot.iconHost, slot.iconPop
+    if not group then
+        group = host:CreateAnimationGroup()
+        slot.iconPop = group
+        ScaleStep(group, 1, 1, ICON_PEAK, POP_RISE, "IN_OUT")
+        ScaleStep(group, 2, ICON_PEAK, 1, POP_FALL, "IN_OUT")
+        local outward, back = group:CreateAnimation("Translation"), group:CreateAnimation("Translation")
+        outward:SetOrder(1)
+        outward:SetDuration(POP_RISE)
+        outward:SetSmoothing("IN_OUT")
+        back:SetOrder(2)
+        back:SetDuration(POP_FALL)
+        back:SetSmoothing("IN_OUT")
+        slot.outward, slot.back = outward, back
+    end
+    -- 小样和实战缩放不同。仅在入场时换算屏幕像素，往返位移互相抵消。
+    local shift = GUI.GetPixelSize and GUI:GetPixelSize(host, 3) or 3
+    if shift ~= slot.iconShift then
+        slot.outward:SetOffset(-shift, 0)
+        slot.back:SetOffset(shift, 0)
+        slot.iconShift = shift
+    end
+    group:Play()
+    slot.iconPlaying = true
+end
+local function StopEntrance(slot)
+    if slot.iconPlaying then
+        pcall(slot.iconPop.Stop, slot.iconPop)
+        slot.iconPlaying = nil
+    end
+    if slot.enterGroup then
+        pcall(slot.enterGroup.Stop, slot.enterGroup)
+        slot.enterGroup = nil
+    end
+    slot.enterRow = nil
+end
+local function PlayEntrance(slot, mode, kind)
+    local key = mode == "pop" and "popGroup" or "fadeGroup"
+    local group = slot[key]
+    if group == nil then
+        local ok, created = pcall(NewEntrance, slot, mode, kind)
+        group = ok and created or false
+        slot[key] = group
+    end
+    if not group then return end
+    if not pcall(group.Play, group) then
+        pcall(group.Stop, group)
+        slot[key] = false
+        return
+    end
+    slot.enterGroup = group
+    if mode == "pop" and slot.iconHost and slot.iconVisible and slot.iconPop ~= false
+        and not pcall(PlayIconPop, slot) then
+        if slot.iconPop then pcall(slot.iconPop.Stop, slot.iconPop) end
+        slot.iconPop = false
+    end
+end
+local function Reveal(slot, row, mode, kind)
+    if slot.enterRow == row and row.entered == mode then return end
+    -- 同一槽的计时校准或叠层更新，让已经开始的入场播完，换槽则沿用已播标记。
+    if mode and row.entered == mode and slot.enterRow and slot.enterRow.key == row.key
+        and slot.enterRow.entered == mode then
+        slot.enterRow = row
+        return
+    end
+    StopEntrance(slot)
+    if not mode or mode == "none" or row.entered == mode then return end
+    row.entered, slot.enterRow = mode, row
+    PlayEntrance(slot, mode, kind)
+end
+function Alerts.Reset(slot)
+    if slot.shiftAt then slot.shiftGroup:Stop() end
+    slot.shiftAt, slot.alertY, slot.alertRow = nil, nil, nil
+end
 local function StopSlot(slot)
+    StopEntrance(slot)
+    if slot.alertRow then
+        Alerts.Reset(slot)
+        slot.frame:Hide()
+    end
     slot.alertEnd = nil
     if slot.genericCast then
         slot.genericCast = nil
@@ -470,12 +621,6 @@ local function StopSlot(slot)
         if slot.ring then slot.ring:ClearDuration() else slot.cooldown:Clear() end
         slot.hasCooldown = nil
     end
-    if slot.fading and Animation and Animation.StopTarget then
-        Animation:StopTarget(slot.frame, "yhud-raid-sample", false)
-        slot.frame:SetAlpha(1)
-        slot.fading = nil
-    end
-    slot.revealAt = nil
 end
 local function RemoveAlert(row)
     local rows = live.rows.alert
@@ -483,16 +628,56 @@ local function RemoveAlert(row)
         if rows[i] == row then table.remove(rows, i); return end
     end
 end
-local function ClearGaze(tile)
-    RemoveAlert(gazeTarget)
-    gazeTarget.item, gazeTarget.at, gazeTarget.uid, gazeTarget.key = nil, nil, nil, nil
-    tile.gaze:Hide()
-    pcall(tile.gaze.SetText, tile.gaze, "")
+-- 姓名和雪球各有自己的原生透明度层。只在显示时借用，离场时立即清空。
+function Alerts.FindTarget(tile, item)
+    if not (tile and tile.targets and item) then return end
+    for _, slot in ipairs(tile.targets) do
+        if slot.item and slot.uid == item.uid then return slot end
+    end
+end
+local function ClearGaze(slot)
+    RemoveAlert(slot)
+    StopEntrance(slot)
+    Alerts.Reset(slot)
+    slot.entered, slot.item, slot.at, slot.uid, slot.key = nil, nil, nil, nil, nil
+    slot.mode, slot.mine, slot.large, slot.arrival = nil, nil, nil, nil
+    slot.frame:Hide()
+    slot.gaze:Hide()
+    slot.gaze:SetAlpha(1)
+    pcall(slot.gaze.SetText, slot.gaze, "")
+    if slot.gazeMine then
+        slot.gazeMine:Hide()
+        slot.gazeMine:SetAlpha(1)
+        pcall(slot.gazeMine.SetText, slot.gazeMine, "")
+    end
+end
+function Alerts.Acquire(tile, now)
+    local pool = tile.targets
+    if not pool then pool = {}; tile.targets = pool end
+    for _, slot in ipairs(pool) do
+        if slot.item and slot.at <= now then ClearGaze(slot) end
+        if not slot.item then return slot end
+    end
+    -- 多留一个临时槽，成功写入新点名后再依据优先级决定是否替换旧行。
+    if #pool > Alerts.limit then return end
+    local frame = Box(tile.frame, 1, 1)
+    local slot = { frame=frame, gaze=Label(frame, 20), span=3, smallText=true }
+    slot.gaze:Hide()
+    frame:Hide()
+    pool[#pool+1] = slot
+    return slot
+end
+function Alerts.ClearTargets(tile)
+    for _, slot in ipairs(tile.targets) do
+        if slot.item then ClearGaze(slot) end
+    end
 end
 local function ClearSnow(tile)
     local snow = tile.snow
     if not (snow and snow.active) then return end
     RemoveAlert(snow.active)
+    Alerts.Reset(snow)
+    snow.frame:Hide()
     snow.active = nil
     snow.large.frame:Hide()
     snow.small.frame:Hide()
@@ -505,9 +690,10 @@ local function HideTile(tile)
     if not tile then return end
     -- 原生内容无法重放，隐藏时连同通用行一起丢弃。
     if tile == live.tiles.cast and live.rows.cast[1] == genericCast then live.rows.cast[1] = nil end
-    if tile.gaze and gazeTarget.item then ClearGaze(tile) end
+    if tile.targets then Alerts.ClearTargets(tile) end
+    tile.hasTarget = nil
     if tile.snow then ClearSnow(tile) end
-    tile.alertAt, tile.countdown = nil, nil
+    tile.alertAt, tile.countdown, tile.entering = nil, nil, nil
     for _, slot in ipairs(tile.slots) do StopSlot(slot) end
     tile.over = nil
     tile.frame:Hide()
@@ -621,6 +807,16 @@ local function AxisUrgency(slot, left)
         else slot.timer:SetTextColor(1, 1, 1) end
     end
 end
+-- 只有实战排版成功的时间轴行才带有 receiptSlot。沿用已有数字刷新，
+-- 不读取文字、受限值或增加计时器。间隔是两次写数字的间隔，不能当作卡顿归因。
+local function AxisClockReceipt(row,state,ms)
+    local ctx = HUD.RaidContext
+    local c = ctx and ctx.capture
+    local axis = c and c.axis and c.axis[row.key]
+    if axis and ctx.RecordDisplay then
+        ctx:RecordDisplay(c,axis.index,5,state,axis.id,row.receiptSlot,ms)
+    end
+end
 local function PaintTime(slot, kind, row, clock)
     if not slot.timer then return end
     local left = row.at and max(0, row.at - clock)
@@ -637,6 +833,11 @@ local function PaintTime(slot, kind, row, clock)
         local text = value and NumberText(decimal and value / 10 or value, decimal) or ""
         if kind == "cast" and value then text = string.format(T("seconds"), text) end
         slot.timer:SetText(text)
+        if row.receiptSlot then
+            local gap = clock-row.receiptAt
+            if gap > (decimal and row.receiptDecimal and .45 or 1.5) then AxisClockReceipt(row,17,gap*1000) end
+            row.receiptAt,row.receiptDecimal = clock,decimal
+        end
     end
     -- 只在绑定后借用一次数字刷新。原生条若没有起步，改用公开倒计时绘制本轮。
     if slot.checkFillAt and clock >= slot.checkFillAt then
@@ -644,6 +845,7 @@ local function PaintTime(slot, kind, row, clock)
         local ok, current = pcall(slot.driver.GetValue, slot.driver)
         if not ok or (_G.issecretvalue and _G.issecretvalue(current)) or type(current) ~= "number" or current <= 0 then
             slot.stalledAt = slot.boundAt
+            if row.receiptSlot then AxisClockReceipt(row,16) end
             EndBar(slot)
             slot.fill:Show()
         end
@@ -754,8 +956,10 @@ local function ConfigureComponent(slot, kind, cfg, small)
         end
     end
 end
-local function SmallSize(cfg)
-    return min(22, max(8, floor(TextSize(cfg, "title", cfg.bold and 32 or 28) * .8)))
+local function SmallSize(cfg, plainTarget)
+    local size = min(20, max(8, floor(TextSize(cfg, "title", cfg.bold and 32 or 28) * .8)))
+    -- 同为小字，普通点名略小，突出本人时保留完整小字号。
+    return plainTarget and max(8, floor(size * 5 / 6 + .5)) or size
 end
 -- 提前预报共用现有时钟，普通文字只在到期时唤醒。
 local function AlertTime(slot, clock)
@@ -766,33 +970,51 @@ local function AlertTime(slot, clock)
     slot.digits:SetText(tenths > 0 and NumberText(tenths / 10, true) or "")
 end
 local function AlertLine(slot, row, cfg, clock)
-    local title, icon, size = slot.title, slot.icon, slot.iconSize
+    local title, icon = slot.title, slot.iconHost
     local font = title.raidTextStyle.size
     local extra = 0
     slot.alertEnd = row.countdown and row.at or nil
+    -- 点名行和原生姓名采用相同的纯文字布局。这条分支只量公开的示例或本人提示。
+    if row.targetMode then
+        if slot.digits then slot.digits:Hide() end
+        title:ClearAllPoints()
+        title:SetPoint("CENTER", slot.frame, "CENTER")
+        slot.frame:SetSize(max(150, title:GetStringWidth()+8), font+8)
+        return
+    end
+    -- 图文独立锚定。即使图标位移不可用，两侧也要留够放大空间。
+    local width = title:GetStringWidth()
+    local reserve = cfg.entrance == "pop" and ceil(width * (ALERT_PEAK - 1) / 2) + 4 or 0
+    local gap = max(10, reserve + ceil(slot.iconWidth * (ICON_PEAK - 1) / 2))
+    local digitGap = max(8, reserve)
     if slot.alertEnd then
         if not slot.digits then
             slot.digits = Label(slot.frame, font, "LEFT")
-            slot.digits:SetPoint("LEFT", title, "RIGHT", 8, 0)
         end
         local digits, spec = slot.digits, cfg.texts and cfg.texts.title
         Style(digits, cfg.outline, font, spec, font)
         TintText(digits, spec, RGB(cfg.color))
         -- 固定数字列，跨过整秒时不移动标题或图标。
-        local width = TextWidth(digits, row.span >= 10 and "88.8" or "8.8")
-        if width == 0 then width = ceil(font * (row.span >= 10 and 2.6 or 2)) end
-        digits:SetWidth(width)
-        extra = width + 8
+        local digitWidth = TextWidth(digits, row.span >= 10 and "88.8" or "8.8")
+        if digitWidth == 0 then digitWidth = ceil(font * (row.span >= 10 and 2.6 or 2)) end
+        digits:SetWidth(digitWidth)
+        extra = digitWidth + digitGap
         digits:Show()
         AlertTime(slot, clock)
     elseif slot.digits then slot.digits:Hide() end
     -- 字形的视觉中心比行框略高。图标相对字形补偿，整行仍以原锚点居中。
     local lift = floor(font * .11 + .5)
+    local left = slot.iconWidth + gap
+    local x, y = (left - extra) / 2, -floor(lift / 2)
     icon:ClearAllPoints()
-    icon:SetPoint("RIGHT", title, "LEFT", -10, lift)
+    icon:SetPoint("RIGHT", slot.frame, "CENTER", x - width / 2 - gap, y + lift)
     title:ClearAllPoints()
-    title:SetPoint("CENTER", slot.frame, "CENTER", (size + 10 - extra) / 2, -floor(lift / 2))
-    slot.frame:SetWidth(max(150, title:GetStringWidth() + size + 28 + extra))
+    title:SetPoint("CENTER", slot.frame, "CENTER", x, y)
+    if slot.alertEnd then
+        slot.digits:ClearAllPoints()
+        slot.digits:SetPoint("LEFT", slot.frame, "CENTER", x + width / 2 + digitGap, y)
+    end
+    slot.frame:SetWidth(max(150, width + left + extra + 18))
 end
 local function SoulRing(item)
     return item.boss == 3346 and item.key == "soul" and item.source == "aura"
@@ -822,14 +1044,16 @@ local function Bind(slot, kind, row, cfg, index, clock, frozen, compact)
     local texts = cfg.texts
     local small = row.smallText or compact
     Style(slot.title, cfg.outline, kind == "alert" and (cfg.bold and 32 or 28) or nil,
-        texts and texts.title, small and SmallSize(cfg))
+        texts and texts.title, small and SmallSize(cfg, row.targetMode == "all"),
+        kind == "alert" and cfg.entrance == "pop" or nil)
     ConfigureComponent(slot, kind, cfg, small)
     if slot.icon then
         if row ~= genericCast then slot.icon:SetTexture(row.icon or 134400) end
-        slot.icon:SetShown(kind ~= "cast" or cfg.detail)
-        SkinIcon(slot, cfg, slot.iconSize, kind ~= "cast" or cfg.detail)
+        local show = not row.targetMode and (kind ~= "cast" or cfg.detail)
+        slot.icon:SetShown(show)
+        SkinIcon(slot, cfg, slot.iconSize, show)
     end
-    slot.dispel, slot.noGlow, slot.enrage = row.dispel or row.item and row.item.dispel, frozen, row.enrage
+    slot.dispel, slot.noGlow, slot.enrage = row.dispel or row.item and row.item.dispel, frozen or row.targetMode ~= nil, row.enrage
     Accent(slot, kind, cfg, index)
     local fontSize = slot.vertical and slot.timerSize
         or kind == "ring" and min(40, max(16, floor((slot.diameter - 2 * slot.thickness) * .35)))
@@ -860,25 +1084,25 @@ local function Bind(slot, kind, row, cfg, index, clock, frozen, compact)
     PaintTime(slot, kind, row, clock)
 end
 
-local function AlertPoint(frame, parent, stacked)
+local function AlertPoint(frame)
     frame:ClearAllPoints()
-    if stacked then frame:SetPoint("BOTTOM", parent, "BOTTOM", 0, 2)
-    else frame:SetPoint("CENTER") end
+    frame:SetPoint("CENTER")
 end
 -- 雪球两种原生透明度共用一行。已有正式大字时，两个分支都按下行尺寸排版。
 local function BindSnow(tile, row, cfg, clock, stacked)
     local snow = tile.snow
     if not snow then
-        snow = {large=BuildSlot(tile.frame, "alert"), small=BuildSlot(tile.frame, "alert")}
+        local parent = Box(tile.frame, 1, 1)
+        snow = {frame=parent, large=BuildSlot(parent, "alert"), small=BuildSlot(parent, "alert")}
         tile.snow = snow
         snow.large.frame:Hide()
     end
     snow.active = row
-    -- 两层都不启动发光，避免为透明的一层保留动画。确认后走普通大字样式。
+    -- 两层都不启动发光，避免为透明的一层保留动画。确认后沿用玩家选择的字号。
     Bind(snow.large, "alert", row, cfg, 1, clock, true, stacked)
     Bind(snow.small, "alert", row.snowHint, cfg, 1, clock, true)
-    AlertPoint(snow.large.frame, tile.frame, stacked)
-    AlertPoint(snow.small.frame, tile.frame, stacked)
+    AlertPoint(snow.large.frame)
+    AlertPoint(snow.small.frame)
     snow.small.frame:Show()
     return max(snow.large.frame:GetWidth(), snow.small.frame:GetWidth()),
         max(snow.large.frame:GetHeight(), snow.small.frame:GetHeight())
@@ -889,17 +1113,51 @@ local function Visible(layer)
     if layer == preview then return View.edit or View.ghost end
     return View.ctx and View.ctx.boss and not View.ctx.dead and not (View.edit or View.ghost)
 end
+
+-- 状态只在施法开始、公开判定变化和撤销时提交。受限判定不读回、不比较。
+local function TargetReceipt(kind, state, seconds)
+    local ctx = HUD.RaidContext
+    if ctx and ctx.capture and ctx.RecordTargetIcon then
+        pcall(ctx.RecordTargetIcon, ctx, targetIcon.item.targetOwner or targetIcon.item, kind, state, seconds)
+        View:HostFeedback(targetIcon.item.targetOwner or targetIcon.item,7,0,targetIcon.frame,kind == 9 and 6 or nil)
+    end
+end
+local function ClearTargetIcon(completedAt, reason)
+    if not targetIcon.item then return end
+    TargetReceipt(9, reason or (completedAt and 5 or 6))
+    if completedAt and targetIcon.item.kind == "aura" and not (targetIcon.item.targetOwner and targetIcon.state == 3) then
+        -- 自然到期、正常停条和成功都可能领先光环一帧。仅免去重复入场，不延长显示。
+        targetIcon.finished, targetIcon.handoff = targetIcon.item, completedAt + .15
+    end
+    targetIcon.item, targetIcon.at, targetIcon.unit, targetIcon.bar, targetIcon.token = nil, nil, nil, nil, nil
+    targetIcon.state = nil
+    View.targetIcon = nil
+    targetIcon.frame:Hide()
+end
+
+local function PlaceTargetIcon()
+    local cfg, tile = live.config.layout.aura, live.tiles.aura
+    local f = targetIcon.frame
+    local lane = targetIcon.item.targetOwner and View.native.hyjalExternal or View.native.external
+    if targetIcon.item.targetOwner and not (lane and lane.shown) then lane = View.native.shared end
+    if live.rows.aura[1] and tile and tile.frame:IsShown() then
+        f:SetScale(cfg.size / 100)
+        f:ClearAllPoints()
+        f:SetPoint("RIGHT", tile.frame, "LEFT", -(cfg.iconGap or 10), 0)
+    elseif (targetIcon.item.personal or targetIcon.item.targetOwner) and lane and lane.shown then
+        -- 已有的同类减益可能占着首格。只锚定普通父框，不查询原生按钮。
+        f:SetScale(cfg.size / 100)
+        f:ClearAllPoints()
+        f:SetPoint("TOPRIGHT", lane.parent, "TOPLEFT", -(cfg.iconGap or 10), 0)
+    else
+        Place(targetIcon, cfg)
+    end
+end
 local function Moving(kind)
     return View.animate and (not View.solo or View.selected == kind)
 end
 local function Editing(kind)
     return View.interactive and View.selected == kind
-end
-local function Reveal(slot, row)
-    if not Animation or not Animation.FadeIn or slot.revealAt == row.at then return end
-    slot.fading, slot.revealAt = true, row.at
-    Animation:FadeIn(slot.frame, { owner = slot, key = "yhud-raid-sample",
-        from = 0, to = 1, duration = .2 })
 end
 -- 竖轴和条形各自复用槽位。图标、数字、名称随同一框体移动，避免锚到
 -- 进度条像素边缘。倒放从位移处走回锚点，到期后也不会弹回起点。
@@ -942,7 +1200,6 @@ local function TimelineTitle(row, cfg)
     if row.enrage then return T("enrage") end
     if row.possible then title = string.format(T("possible"), title) end
     if row.occurrence then title = title .. " (" .. row.occurrence .. ")" end
-    if row.window then title = title .. " " .. string.format(T("window"), row.window) end
     if cfg.showType ~= false and meta.categoryName and meta.category ~= "timeline" then
         local color = typeColors[meta.dispel] or typeColors[meta.category] or "82dcf7"
         title = "|cff" .. color .. meta.categoryName .. "|r " .. title
@@ -1219,54 +1476,393 @@ local function PositionAxis(tile, rows, count, clock, frozen)
         end
     end
 end
--- 大字、小字分别取优先级最高的一条。隐藏的候选不占用时钟，到补位时再丢弃过期行。
-local function AlertRows(rows)
-    local large, small
-    for i = 1, #rows do
-        local row = rows[i]
-        if row.smallText or row.snowHint then small = small or row
-        else large = large or row end
-        if large and small then break end
+-- 优先级只决定满行时保留谁，已经显示的行始终按到达顺序排，不随剩余秒数交换。
+function Alerts.Pick(tile, rows)
+    local picked = tile.picked
+    if not picked then picked = {}; tile.picked, tile.serial = picked, 0 end
+    local large, count = nil, 0
+    for _, row in ipairs(rows) do
+        if row.smallText or row.snowHint then
+            if not row.arrival then
+                tile.serial = tile.serial + 1
+                row.arrival = tile.serial
+            end
+            local index = count + 1
+            while index > 1 do
+                local other = picked[index-1]
+                if other.priority > row.priority
+                    or other.priority == row.priority and other.arrival < row.arrival then break end
+                if index <= Alerts.limit then picked[index] = other end
+                index = index - 1
+            end
+            if index <= Alerts.limit then
+                picked[index] = row
+                count = min(Alerts.limit, count + 1)
+            end
+        elseif not large then large = row end
     end
-    return large, small
+    for i = 2, count do
+        local row, index = picked[i], i
+        while index > 1 and picked[index-1].arrival > row.arrival do
+            picked[index] = picked[index-1]
+            index = index - 1
+        end
+        picked[index] = row
+    end
+    if large then table.insert(picked, 1, large) end
+    return picked, large
 end
-local function LayoutAlerts(tile, large, small, cfg, clock)
-    local f = tile.frame
-    local stacked = large ~= nil and small ~= nil
-    local w, h = 0, 0
-    if large then
-        local frame = tile.slots[1].frame
-        w, h = frame:GetWidth(), frame:GetHeight()
+
+function Alerts.BindTarget(slot, cfg, stacked)
+    local spec = cfg.texts and cfg.texts.title
+    local big = slot.large and not stacked
+    local base = cfg.bold and 32 or 28
+    local pop = cfg.entrance == "pop" or nil
+    local label, mine = slot.gaze, slot.mine and slot.gazeMine
+    Style(label, cfg.outline, base, spec, not big and SmallSize(cfg, true), pop)
+    TintText(label, spec, RGB(cfg.color))
+    local size = label.raidTextStyle.size
+    if mine then
+        Style(mine, cfg.outline, base, spec, not big and SmallSize(cfg), pop)
+        TintText(mine, spec, RGB(cfg.color))
+        size = max(size, mine.raidTextStyle.size)
     end
-    tile.alertAt = large and large.at
-    tile.countdown = large and large.countdown or small and small.countdown
-    if not small then return w, h end
-    local sw, sh
-    if small.snowHint then
-        sw, sh = BindSnow(tile, small, cfg, clock, stacked)
-    elseif small == gazeTarget then
-        local spec = cfg.texts and cfg.texts.title
-        Style(tile.gaze, cfg.outline, 22, spec, SmallSize(cfg))
-        TintText(tile.gaze, spec, RGB(cfg.color))
-        local size = tile.gaze.raidTextStyle.size
-        sw, sh = 24 * size, size + 8
-        tile.gaze:SetSize(sw, sh)
-        AlertPoint(tile.gaze, f, stacked)
-        tile.gaze:Show()
-    else
-        local frame = tile.slots[stacked and 2 or 1].frame
-        sw, sh = frame:GetWidth(), frame:GetHeight()
+    local w, h = 24 * size, size + 8
+    slot.frame:SetSize(w, h)
+    label:SetSize(w, h)
+    AlertPoint(label)
+    label:Show()
+    if mine then
+        mine:SetSize(w, h)
+        AlertPoint(mine)
+        mine:Show()
     end
-    if small.at then tile.alertAt = min(tile.alertAt or small.at, small.at) end
-    return max(w, sw), h + sh + (stacked and 6 or 0)
 end
+
+-- 反向播放，从原屏幕位置平移到新锚点。连续撤行时沿用尚未走完的位移。
+function Alerts.Shift(slot, delta, clock)
+    if not slot.shiftGroup then
+        local group = slot.frame:CreateAnimationGroup()
+        local move = group:CreateAnimation("Translation")
+        move:SetDuration(Alerts.duration)
+        move:SetSmoothing("IN_OUT")
+        slot.shiftGroup, slot.slide = group, move
+    end
+    slot.slide:SetOffset(0, delta)
+    slot.shiftGroup:Play(true)
+    slot.shiftAt, slot.shiftDelta = clock, delta
+end
+function Alerts.Position(slot, parent, y, clock, animate)
+    local old = slot.alertY
+    if old == y and animate then return end
+    if slot.shiftAt then
+        local t = max(0, 1 - (clock - slot.shiftAt) / Alerts.duration)
+        old = old + slot.shiftDelta * t * t * (3 - 2 * t)
+        slot.shiftGroup:Stop()
+        slot.shiftAt = nil
+    end
+    slot.alertY = y
+    slot.frame:ClearAllPoints()
+    slot.frame:SetPoint("CENTER", parent, "CENTER", 0, y)
+    if animate and old and math.abs(old - y) > .01 and not slot.noShift
+        and not pcall(Alerts.Shift, slot, old - y, clock) then
+        slot.noShift = true
+    end
+end
+
+-- 先留住仍在显示的槽，再给新机制分配空槽。原生姓名和雪球不可排队重放。
+function Alerts.Reserve(tile, picked)
+    local snow = tile.snow
+    for _, row in ipairs(picked) do
+        if row.gaze or row.snowHint then
+            row.selected = true
+        else
+            for _, slot in ipairs(tile.slots) do
+                if slot.alertRow and slot.alertRow.key == row.key then
+                    slot.alertRow, slot.keep = row, true
+                    break
+                end
+            end
+        end
+    end
+    for _, slot in ipairs(tile.slots) do
+        if slot.alertRow and not slot.keep then
+            StopSlot(slot)
+        end
+        slot.keep = nil
+    end
+    tile.hasTarget = nil
+    if tile.targets then
+        for _, slot in ipairs(tile.targets) do
+            if slot.item and not slot.selected then ClearGaze(slot) end
+            if slot.selected then tile.hasTarget = true end
+            slot.selected = nil
+        end
+    end
+    if snow and snow.active and not snow.active.selected then ClearSnow(tile) end
+end
+function Alerts.Regular(tile, row)
+    local free
+    for _, slot in ipairs(tile.slots) do
+        if slot.alertRow == row then return slot end
+        if not slot.alertRow then free = free or slot end
+    end
+    if free then return free end
+    local slot = BuildSlot(tile.frame, "alert")
+    tile.slots[#tile.slots+1] = slot
+    return slot
+end
+local function LayoutAlerts(tile, rows, cfg, clock, frozen)
+    local picked, large = Alerts.Pick(tile, rows)
+    Alerts.Reserve(tile, picked)
+    tile.alertAt, tile.countdown = nil, nil
+    local w, h, anchorH = 0, 0, 0
+    local lines = tile.lines
+    if not lines then lines = {}; tile.lines = lines end
+    for i, row in ipairs(picked) do
+        local slot
+        if row.snowHint then
+            local sw, sh = BindSnow(tile, row, cfg, clock, large ~= nil or i > 1)
+            slot = tile.snow
+            slot.frame:SetSize(sw, sh)
+            row.selected = nil
+        elseif row.gaze then
+            slot = row
+            Alerts.BindTarget(slot, cfg, large ~= nil or i > 1)
+        else
+            slot = Alerts.Regular(tile, row)
+            Bind(slot, "alert", row, cfg, i, clock, frozen)
+        end
+        slot.alertRow, lines[i] = row, slot
+        local height = slot.frame:GetHeight()
+        if i > 1 then h = h + (large and i == 2 and 6 or 4) end
+        slot.lineCenter = h + height / 2
+        w, h = max(w, slot.frame:GetWidth()), h + height
+        if i == 1 or large and i == 2 then anchorH = h end
+        if row.at then tile.alertAt = min(tile.alertAt or row.at, row.at) end
+        if row.countdown then tile.countdown = true end
+    end
+    for i = #lines, #picked + 1, -1 do lines[i] = nil end
+    local animate = not frozen and cfg.entrance ~= "none" and tile.frame:IsVisible()
+    for i = 1, #picked do
+        local slot = lines[i]
+        Alerts.Position(slot, tile.frame, anchorH / 2 - slot.lineCenter, clock, animate)
+        slot.frame:Show()
+        picked[i] = nil
+    end
+    -- 附加行向下延伸，保持布局锚点和首行不动。
+    tile.extraHeight = h - anchorH
+    return w, anchorH
+end
+function Alerts.Reveal(tile, mode)
+    for _, slot in ipairs(tile.lines) do
+        local row = slot.alertRow
+        if row.snowHint then
+            Reveal(slot.large, row, mode, "alert")
+            Reveal(slot.small, row.snowHint, mode, "alert")
+        else
+            Reveal(slot, row, mode, "alert")
+        end
+    end
+end
+-- 仅在排版、真实显隐或清场后检查自有框体。预览行、跳字和位移不写反馈。
+-- IsShown 反映本层，IsVisible 还受上层影响。都不能证明玩家看见或无遮挡。
+local function ReadLiveAxis(ctx,c,why)
+    local tile = live.tiles.timeline
+    local cfg = live.config and live.config.layout.timeline
+    local f = tile and tile.frame
+    local shown = f and f:IsShown()
+    local visible = shown and f:IsVisible()
+    local count,queued = 0,0
+    if shown then
+        for i,slot in ipairs(tile.slots) do
+            if slot.frame:IsShown() then
+                count = count+1
+                if tile.vertical and i > tile.activeCount then queued = queued+1 end
+            end
+        end
+    end
+    local mode = shown and (tile.vertical and 2 or 1) or cfg and (cfg.mode == "axis" and 2 or 1) or c.frameMode
+    if not mode then return end
+    c.frameMode = mode
+    if why ~= 13 and why ~= 14 then
+        if ctx.pull and ctx.pull.dead then why = 8
+        elseif View.edit or View.ghost then why = 9
+        elseif not cfg or not cfg.show then why = 7
+        elseif shown and not visible then why = 10
+        elseif shown and cfg.opacity == 0 then why = 16
+        elseif shown and count > 0 then why = 0
+        elseif not why and live.rows.timeline[1] then why = 15
+        elseif not why then why = c.frameReason == 2 and 2 or 1 end
+    end
+    ctx:RecordAxisFrame(c,mode,shown and 1 or 0,visible and 1 or 0,count,queued,why)
+end
+local function LiveAxis(why,closed)
+    local ctx = HUD.RaidContext
+    local c = closed or ctx and ctx.capture
+    if c and ctx.RecordAxisFrame and c.run and c.run.frames and not pcall(ReadLiveAxis,ctx,c,why) then
+        c.run.frames.failed = 1
+    end
+end
+-- 只在实战排版和显隐变化时读取自己的框体。状态索引仅保留在本场内存，
+-- 不保存行键、配置文字、框体、单位或原生子项。计时轴按实际机制行关联。
+do
+    local components = {alert=1,aura=2,ring=3,cast=4,timeline=5}
+    function View:Refused(item,kind,state)
+        local ctx = HUD.RaidContext
+        local c = ctx and ctx.capture
+        if c and ctx.RecordDisplay and item and components[kind] then
+            ctx:RecordDisplay(c,c.indices[item],components[kind],state,item.id,0)
+        end
+    end
+    local function stateOf(frame,cfg)
+        if not frame or not frame:IsShown() then return 2 end
+        if not frame:IsVisible() then return 3 end
+        if cfg and cfg.opacity == 0 then return 4 end
+        return 1
+    end
+    local function update(ctx,c,list,key,index,kind,id,slot,state)
+        local prev = list[key]
+        if prev and prev.state == state and prev.slot == slot and prev.index == index and prev.id == id then
+            return prev
+        end
+        ctx:RecordDisplay(c,index,kind,state,id,slot)
+        prev = prev or {}
+        prev.state,prev.slot,prev.index,prev.id = state,slot,index,id
+        list[key] = prev
+        return prev
+    end
+    local function host(ctx,c,item,kind,slot,frame,state)
+        local index = c.indices[item]
+        if not index then return end
+        local hosts = c.hosts
+        if not hosts then hosts = {}; c.hosts = hosts end
+        local key = (kind*65+index)*3+slot
+        if state == 6 then
+            if hosts[key] then
+                ctx:RecordDisplay(c,index,kind,state,item.id,slot)
+                hosts[key] = nil
+            end
+            return
+        end
+        local cfg = live.config and live.config.layout.aura
+        local prev = hosts[key]
+        -- 同一原生栏会被多个光环反复报告。可见性变化由 surface 的回调单独回读。
+        if prev and prev.host == frame and prev.opacity == (cfg and cfg.opacity)
+            and (state and prev.state == state or not state and prev.state == 1) then return end
+        prev = update(ctx,c,hosts,key,index,kind,item.id,slot,state or stateOf(frame,cfg))
+        prev.kind,prev.host,prev.opacity = kind,frame,cfg and cfg.opacity
+    end
+    function View:HostFeedback(item,kind,slot,frame,state)
+        local ctx = HUD.RaidContext
+        local c = ctx and ctx.capture
+        if c and ctx.RecordDisplay and c.run.displays and not pcall(host,ctx,c,item,kind,slot,frame,state) then
+            c.run.displays.failed = 1
+        end
+    end
+    local function read(ctx,c,group,clock,why)
+        local tile,rows = live.tiles[group],live.rows[group]
+        local kind = components[group]
+        local list = c.painted and c.painted[kind]
+        if not list and not rows[1] then return end
+        if not list then
+            c.painted = c.painted or {}
+            list = {}
+            c.painted[kind] = list
+        end
+        local cfg = live.config and live.config.layout[group]
+        local override = ctx.pull and ctx.pull.dead and 8 or (View.edit or View.ghost) and 9
+            or (not cfg or not cfg.show) and 7 or why == 12 and 12
+        local closing = why == 13 or why == 14
+        c.paintPass = (c.paintPass or 0)+1
+        local pass = c.paintPass
+        if not closing then
+            local slots = tile and (kind == 1 and tile.lines or tile.slots)
+            local count = rows[1] and slots and (kind == 1 and #slots or tile.axisCount or min(#rows,capacity[group])) or 0
+            for i=1,count do
+                local slot = slots[i]
+                local row = rows[i]
+                if kind == 1 then row = slot.alertRow end
+                local axis = row and row.timeline and c.axis and c.axis[row.key]
+                local item = row and row.item
+                local index = axis and axis.index or item and c.indices[item]
+                if index then
+                    local key = row.key or item
+                    local state = override or stateOf(slot.frame,cfg)
+                    if state == 1 and tile.vertical and i > tile.activeCount then state = 15 end
+                    local id = axis and axis.id or item and item.id or 0
+                    local prior = list[key]
+                    if axis and state == 1 and prior and prior.state == 1 and prior.at
+                        and row.occurrence and prior.wave == row.occurrence then
+                        local delta = (row.at-prior.at)*1000
+                        if delta >= 250 or delta <= -250 then
+                            ctx:RecordDisplay(c,index,5,delta > 0 and 18 or 19,id,i,math.abs(delta))
+                        end
+                    end
+                    local prev = update(ctx,c,list,key,index,kind,id,i,state)
+                    prev.pass,prev.at,prev.wave = pass,row.at,row.occurrence
+                    if axis then
+                        row.receiptSlot = state == 1 and i or nil
+                        row.receiptAt,row.receiptDecimal = clock,slot.decimal
+                    end
+                end
+            end
+            -- 没有可用槽的普通提醒与光环不能按成功显示处理。
+            if kind ~= 5 then
+                for _,row in ipairs(rows) do
+                    local index = row.item and c.indices[row.item]
+                    local key = row.key or row.item
+                    if index and (not list[key] or list[key].pass ~= pass) then
+                        local prev = update(ctx,c,list,key,index,kind,row.item.id,0,override or 10)
+                        prev.pass,prev.at = pass,row.at
+                    end
+                end
+            end
+        end
+        for key,prev in pairs(list) do
+            if prev.pass ~= pass then
+                local state = closing and why or override or prev.at and prev.at <= clock and 5 or 6
+                ctx:RecordDisplay(c,prev.index,kind,state,prev.id,prev.slot)
+                list[key] = nil
+            end
+        end
+    end
+    function View:DisplayFeedback(group,clock,why,closed)
+        local ctx = HUD.RaidContext
+        local c = closed or ctx and ctx.capture
+        if not (c and ctx.RecordDisplay and c.run.displays) then return end
+        if group then
+            if not pcall(read,ctx,c,group,clock,why) then c.run.displays.failed = 1 end
+            return
+        end
+        for _,name in ipairs(kinds) do self:DisplayFeedback(name,clock,why,c) end
+        if c.hosts then
+            for key,prev in pairs(c.hosts) do
+                if why then
+                    ctx:RecordDisplay(c,prev.index,prev.kind,why,prev.id,prev.slot)
+                    c.hosts[key] = nil
+                elseif prev.host then
+                    local ok,state = pcall(stateOf,prev.host,live.config and live.config.layout.aura)
+                    if ok then update(ctx,c,c.hosts,key,prev.index,prev.kind,prev.id,prev.slot,state)
+                    else c.run.displays.failed = 1 end
+                end
+            end
+        end
+    end
+end
+function View:CloseAxisFeedback(c,failed)
+    LiveAxis(failed and 14 or 13,c)
+    self:DisplayFeedback(nil,nil,failed and 14 or 13,c)
+end
+
 -- 隐藏整个界面时原生位移会被中断。重新显示按绝对截止时间定位，
 -- 不沿用隐藏前的动画进度。设置页小样由自己的宿主 OnHide 回收。
 SyncAxisVisibility = function(visible)
     local now = Now()
+    if not visible then ClearTargetIcon() end
     if not visible and live.rows.cast[1] == genericCast then HideTile(live.tiles.cast) end
     local alert = live.tiles.alert
-    if not visible and alert and (gazeTarget.item or alert.snow and alert.snow.active) then
+    if not visible and alert and (alert.hasTarget or alert.snow and alert.snow.active) then
         HideTile(alert)
     elseif visible and Visible(live) and live.rows.alert[1] then
         Render(live, "alert", now)
@@ -1280,13 +1876,20 @@ SyncAxisVisibility = function(visible)
             for _, slot in ipairs(tile.slots) do StopSlot(slot) end
         end
     end
+    if layer == live and tile and tile.frame:IsShown() then LiveAxis() end
+    if layer == live then View:DisplayFeedback(nil,now) end
     SyncClock(now)
 end
-Render = function(layer, kind, clock, incremental)
+Render = function(layer, kind, clock, incremental, axisReason)
     local rows, tile = layer.rows[kind], layer.tiles[kind]
     if layer == live and (kind == "aura" or kind == "ring" and View.ctx and View.ctx.boss == 3346) then
         -- 副坦行变动、自然到期和计时调度失败也会改变原生栏的占位。倒数跳字不进入这里。
-        DrawNative(SyncNative(), false)
+        local broad = SyncNative()
+        DrawNative(broad, false)
+        local ctx = HUD.RaidContext
+        if kind == "ring" and ctx and ctx.capture and ctx.RecordAuraRoute then
+            pcall(ReportRoutes, ctx, broad, clock)
+        end
     end
     if layer == live and kind == "alert" then
         for i = #rows, 1, -1 do
@@ -1300,20 +1903,17 @@ Render = function(layer, kind, clock, incremental)
     local editing = design and (View.anchoring or Editing(kind))
     if not (Visible(layer) and cfg and (cfg.show or inline or editing or empty and View.full) and rows[1]) then
         HideTile(tile)
+        if layer == live and kind == "aura" and targetIcon.item then PlaceTargetIcon() end
+        if layer == live and kind == "timeline" then LiveAxis(axisReason) end
+        if layer == live then View:DisplayFeedback(kind,clock,axisReason) end
         return
     end
     tile = Tile(layer, kind)
     local frozen = design and not Moving(kind)
     if frozen then clock = preview.staticAt or clock end
     if empty and View.ghost then HideTile(tile); return end
-    local large, small
-    local count = empty and 0 or min(capacity[kind], #rows)
-    if kind == "alert" and not empty then
-        large, small = AlertRows(rows)
-        if tile.gaze and gazeTarget.item and small ~= gazeTarget then ClearGaze(tile) end
-        if tile.snow and tile.snow.active ~= small then ClearSnow(tile) end
-        count = (large and 1 or 0) + (small and small ~= gazeTarget and not small.snowHint and 1 or 0)
-    end
+    local alerts = kind == "alert" and not empty
+    local count = (empty or alerts) and 0 or min(capacity[kind], #rows)
     local f = tile.frame
     local cellW, cellH, maxCols, gapX, gapY
     if kind == "aura" then
@@ -1331,7 +1931,7 @@ Render = function(layer, kind, clock, incremental)
         tile.empty:SetShown(empty == true)
         if empty then tile.empty:SetText(rows[1].name) end
     end
-    if empty then tile.alertAt, tile.countdown = nil, nil end
+    if empty then tile.alertAt, tile.countdown, tile.extraHeight = nil, nil, nil end
     if kind == "timeline" then
         incremental = incremental and tile.vertical and f:IsShown()
         count = PrepareTimeline(tile, cfg, rows, count, inline, clock, incremental)
@@ -1339,7 +1939,7 @@ Render = function(layer, kind, clock, incremental)
     for i = 1, count do
         local slot = tile.slots[i] or BuildSlot(f, kind)
         tile.slots[i] = slot
-        local row = kind == "alert" and (i == 1 and large or small) or rows[i]
+        local row = rows[i]
         if incremental and tile.vertical and slot.axisRow == row and slot.axisWidth == tile.nameWidth then
             PaintTime(slot, kind, row, clock)
         else
@@ -1355,22 +1955,17 @@ Render = function(layer, kind, clock, incremental)
             slot.frame:SetPoint("TOP", f, "TOP", (col - (columns - 1) / 2) * (cellW + gapX), -line * (cellH + gapY))
         elseif kind == "timeline" then
             if not tile.vertical then slot.frame:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -(i - 1) * tile.step) end
-        elseif large and small then
-            if i == 1 then slot.frame:SetPoint("TOP", f, "TOP", 0, -2)
-            else slot.frame:SetPoint("BOTTOM", f, "BOTTOM", 0, 2) end
         else slot.frame:SetPoint("CENTER") end
         slot.frame:Show()
-        if frozen and slot.fading then StopSlot(slot)
-        elseif layer ~= live and not frozen and kind == "alert" then Reveal(slot, row) end
     end
-    for i = count + 1, #tile.slots do
+    for i = count + 1, alerts and 0 or #tile.slots do
         StopSlot(tile.slots[i])
         tile.slots[i].frame:Hide()
     end
     local first = tile.slots[1] and tile.slots[1].frame
     local w, h = first and first:GetWidth() or 160, first and first:GetHeight() or 42
-    if large or small then
-        w, h = LayoutAlerts(tile, large, small, cfg, clock)
+    if alerts then
+        w, h = LayoutAlerts(tile, rows, cfg, clock, frozen)
     elseif empty then w, h = max(160, tile.empty:GetStringWidth() + 12), 42
     elseif kind == "ring" and rows[1].soulHint then
         -- 为小样缩放和拖动边界留出文字高度，保持圆心在原锚点。
@@ -1386,7 +1981,13 @@ Render = function(layer, kind, clock, incremental)
     if not (incremental and tile.vertical and f:GetWidth() == w + 4 and f:GetHeight() == h + 4) then
         f:SetSize(w + 4, h + 4)
         if inline then
-            f:SetScale(max(.05, min(cfg.size / 100, (sample.width-8) / (w+4), (sample.height-4) / (h+4))))
+            -- 小样画布会裁切子控件，按放大峰值留足空间。实战和设计器的锚点不变。
+            local fitW, fitH = w + 4, h + 4
+            if kind == "alert" and cfg.entrance == "pop" then
+                if rows[1].targetMode then fitW = fitW * ALERT_PEAK end
+                fitH = fitH * ALERT_PEAK
+            end
+            f:SetScale(max(.05, min(cfg.size / 100, (sample.width-8) / fitW, (sample.height-4) / fitH)))
             f:ClearAllPoints()
             f:SetPoint("CENTER", sample.parent, "CENTER")
         elseif View.drag ~= f then Place(tile, cfg) end
@@ -1412,7 +2013,19 @@ Render = function(layer, kind, clock, incremental)
         Highlight(tile)
     end
     f:Show()
+    if layer == live and kind == "aura" and targetIcon.item then PlaceTargetIcon() end
+    local mode = not frozen and cfg.entrance ~= "none" and cfg.entrance
+    if mode or tile.entering then
+        tile.entering = mode
+        if alerts then
+            Alerts.Reveal(tile, mode)
+        else
+            for i = 1, count do Reveal(tile.slots[i], rows[i], mode, kind) end
+        end
+    end
     if tile.vertical then PositionAxis(tile, rows, count, clock, frozen or not f:IsVisible()) end
+    if layer == live and kind == "timeline" then LiveAxis() end
+    if layer == live then View:DisplayFeedback(kind,clock,axisReason) end
 end
 
 local function Earlier(a, b)
@@ -1478,8 +2091,9 @@ local function NextExample(row, now)
     row.measured = nil
 end
 local function AdvanceSample(row, now)
-    if row.example and row.at <= now then NextExample(row, now); return true end
+    if row.example and row.at <= now then row.entered = nil; NextExample(row, now); return true end
     if row.at and row.period and row.at <= now then
+        row.entered = nil
         local cycles = floor((now - row.at) / row.period) + 1
         row.at = row.at + cycles * row.period
         if row.timeline then row.span = row.period end
@@ -1512,7 +2126,7 @@ local function UpdateLayer(layer, clock)
         end
         if changed then
             if kind == "timeline" and layer ~= live then table.sort(rows, Earlier) end
-            Render(layer, kind, clock)
+            Render(layer, kind, clock, nil, 2)
         elseif moving and tile and tile.frame:IsShown() and rows[1] and not rows[1].placeholder then
             if kind == "alert" then
                 if tile.countdown then
@@ -1557,7 +2171,7 @@ local function LayerWake(layer, now, deadline)
 end
 local function NextWake(now)
     if not View.surface or not View.surface:IsVisible() then return end
-    local due = View.animate and View.full and View.previewEnd or nil
+    local due = View.animate and View.full and View.previewEnd or targetIcon.at
     due = LayerWake(View.animate and preview or live, now, due)
     if sample.parent then due = LayerWake(sample, now, due) end
     return due
@@ -1566,6 +2180,7 @@ local function ClockFired(_, _, now)
     if not View.clockAt then return end
     View.clockAt = nil
     View.ticks = View.ticks + 1
+    if targetIcon.at and targetIcon.at <= now then ClearTargetIcon(targetIcon.at) end
     if View.animate then
         if View.full and now >= View.previewEnd then BuildPreview(now)
         else UpdateLayer(preview, now) end
@@ -1586,6 +2201,8 @@ SyncClock = function(now, optionalTile, optionalAlert)
     elseif monitor and monitor.ScheduleTask and monitor.CancelTask
         and monitor:ScheduleTask(View, CLOCK_KEY, due, DispatchClock) then
         View.clockAt = due
+    elseif optionalAlert == targetIcon then
+        ClearTargetIcon()
     elseif optionalAlert then
         -- 小字申请提前唤醒失败，只撤回本行，保留大字和已排定的任务。
         RemoveAlert(optionalAlert)
@@ -1597,6 +2214,7 @@ SyncClock = function(now, optionalTile, optionalAlert)
         -- never survive its deadline. Native aura bindings remain independent.
         if View.clockAt and monitor and monitor.CancelTask then monitor:CancelTask(View, CLOCK_KEY) end
         View.clockAt = nil
+        ClearTargetIcon()
         if sample.parent then
             Clear(sample)
             sample.parent, sample.item, sample.cfg = nil, nil, nil
@@ -1610,7 +2228,7 @@ SyncClock = function(now, optionalTile, optionalAlert)
                 for i = #rows, 1, -1 do
                     if rows[i].at then table.remove(rows, i) end
                 end
-                Render(live, kind, now)
+                Render(live, kind, now, nil, 12)
             end
         end
     end
@@ -1632,6 +2250,17 @@ end
 local function SmallAlert(item, visual)
     if visual and visual.smallText ~= nil then return visual.smallText end
     return item.smallText == true
+end
+-- 小样、演示和已确认的本人提示共用公开角色信息。只在生成文字时读取。
+local function PlayerTarget(item, spell, mode)
+    local unit = YUI.API and YUI.API.Unit
+    local name = unit and unit.GetCharacterName and unit.GetCharacterName("player")
+    if not name and mode ~= "all" then return T("castMine"):format(spell) end
+    local color = name and unit.GetUnitClassColor and unit.GetUnitClassColor("player")
+    if color then name = color:WrapTextInColorCode(name) end
+    name = name or T("samplePlayer")
+    local text = item.id == 1308207 and T("gazeTarget"):format(name) or T("castTarget"):format(spell, name)
+    return mode == "all" and text or T("castMine"):format(text)
 end
 local function Record(kind, item, key, at, span, opts, visual)
     local provisional = opts and opts.provisional
@@ -1655,24 +2284,51 @@ local function Record(kind, item, key, at, span, opts, visual)
     end
     -- 本人和副坦可同时中同一个减益。与原生精确槽一样，关闭技能名也保留副坦标识。
     local tank = kind == "aura" and item.source == "otherTank"
-    return { item = item, uid = tank and key or item.uid, key = key,
+    local targetMode
+    if kind == "alert" and item.castTarget and item.personal and not provisional
+        and visual and visual.targetMode and visual.targetMode ~= "off" then
+        targetMode = visual.targetMode
+        text = PlayerTarget(item, item.name, targetMode)
+    end
+    return { item = item, uid = tank and key or item.uid, key = key, targetMode = targetMode,
         name = tank and T(opts and opts.tankSlot == 2 and "tankExact2" or "tankExact"):format(item.name) or hint or item.name,
         tank = tank,
         provisional = provisional, text = text, smallText = small, moveHint = moveHint, countdown = countdown,
         soulHint = kind == "ring" and not provisional and SoulRing(item),
         icon = opts and opts.icon or item.icon, at = at, span = span,
-        priority = small and -2 or provisional and -1 or item.personal and 2 or item.source == "aura" and 1 or 0 }
+        priority = small and not (item.personal and item.castTarget and not provisional) and -2
+            or provisional and -1 or item.personal and 2 or item.source == "aura" and 1 or 0 }
 end
 local function Put(kind, item, key, at, span, opts, visual, count, instance, dispel, batchAura, selfSource)
     local rows = live.rows[kind]
+    local entered, arrival
+    if kind == "aura" and item.source == "aura" and item.targetIcon then
+        -- 同一帧交给真实光环。原生分类栏独立显示，不读取子按钮判定命中。
+        if targetIcon.item == item then
+            if targetIcon.at + .15 >= Now() and not (item.targetOwner and targetIcon.state == 3) then
+                entered = live.config.layout.aura.entrance
+            end
+            ClearTargetIcon(nil, 7)
+        elseif targetIcon.finished == item and Now() <= targetIcon.handoff then
+            entered = live.config.layout.aura.entrance
+        end
+        if targetIcon.finished == item then targetIcon.finished, targetIcon.handoff = nil, nil end
+    end
     -- 正式提醒直接接管，不把通用行放入排序或等待队列。
     if rows[1] == genericCast then rows[1] = nil end
     if kind == "alert" then
         -- 正式提醒只接管同一机制的目标提示，其他机制仍可占用另一行。
         local tile = live.tiles.alert
-        if gazeTarget.item and gazeTarget.uid == item.uid then ClearGaze(tile) end
+        local target = Alerts.FindTarget(tile, item)
+        if target then
+            if target.at > Now() then entered, arrival = target.entered, target.arrival end
+            ClearGaze(target)
+        end
         local snow = tile and tile.snow
-        if snow and snow.active and snow.active.uid == item.uid then ClearSnow(tile) end
+        if snow and snow.active and snow.active.uid == item.uid then
+            if snow.active.at > Now() then entered, arrival = snow.active.entered, snow.active.arrival end
+            ClearSnow(tile)
+        end
     end
     local index, prev = Find(rows, key)
     if opts and opts.provisional and prev and not prev.provisional and (not prev.at or prev.at > Now()) then return end
@@ -1680,6 +2336,15 @@ local function Put(kind, item, key, at, span, opts, visual, count, instance, dis
         and prev.dispel == dispel and prev.selfSource == selfSource and not prev.provisional
         and (not opts and not prev.moveHint or opts and opts.moveHint and prev.moveHint) then return end
     local row = Record(kind, item, key, at, span, opts, visual)
+    -- 同一光环刷新、叠层或点名转为本人确认时不重播。
+    if prev and prev.uid == row.uid and prev.entered and prev.instance == instance
+        and (prev.at == at or kind == "aura" and (not prev.at or prev.at > Now())) then
+        entered = prev.entered
+    end
+    row.entered = entered
+    if kind == "alert" then
+        row.arrival = arrival or prev and prev.uid == row.uid and prev.arrival or nil
+    end
     row.count, row.instance, row.dispel = count, instance, dispel
     row.selfSource = selfSource
     rows[index or #rows + 1] = row
@@ -1779,6 +2444,7 @@ function View:ShowGenericCast(spellID, duration)
     end
     local now = Now()
     if rows[1] ~= genericCast or genericCast.at ~= now + duration or genericCast.span ~= duration then
+        if rows[1] ~= genericCast or genericCast.at <= now then genericCast.entered = nil end
         genericCast.at, genericCast.span = now + duration, duration
         rows[1] = genericCast
         Render(live, "cast", now)
@@ -1792,6 +2458,81 @@ local function RoleVisual(ctx, item)
     if not who or who == "ALL" or ctx.role and ctx.role ~= "UNKNOWN"
         and who:find(ctx.role, 1, true) then return visual end
 end
+
+-- 只用真实施法目标驱动透明度。屏幕上是否可见不回流到 Lua、采集或语音。
+local function PaintTargetIcon(slot)
+    local mine = _G.PlayerIsSpellTarget(slot.unit)
+    local hidden = _G.issecretvalue and _G.issecretvalue(mine)
+    if not hidden and type(mine) ~= "boolean" then return false end
+    slot.frame:SetAlphaFromBoolean(mine, slot.opacity, 0)
+    if hidden then return 1 end
+    return mine and 2 or 3
+end
+function View:HideTargetIcon(completed, reason)
+    if not targetIcon.item then return end
+    ClearTargetIcon(completed and Now(), reason)
+    SyncClock()
+end
+function View:CancelTargetHandoff(item)
+    local prior = targetIcon.finished
+    if prior and (prior == item or prior.targetOwner == item) then targetIcon.finished, targetIcon.handoff = nil, nil end
+end
+function View:RefreshTargetIcon()
+    if not targetIcon.item then return end
+    local ok, painted = pcall(PaintTargetIcon, targetIcon)
+    if not ok or not painted then return self:HideTargetIcon(nil, 4) end
+    if targetIcon.state ~= painted then
+        targetIcon.state = painted
+        TargetReceipt(8, painted)
+    end
+end
+function View:ShowTargetIcon(item, unit, bar, token, now, finish, retry)
+    if self.stopped or Faulted() or not Visible(live) or not item.targetIcon or item.boss ~= self.ctx.boss
+        or not _G.PlayerIsSpellTarget or not _G.UIParent:IsVisible() or finish <= now + .05 then return end
+    local cfg = live.config and live.config.layout.aura
+    if not (cfg and cfg.show and HUD.RaidSettings:IsEnabled()) then return end
+    local owner = item.targetOwner or item
+    local visual = RoleVisual(self.ctx, owner)
+    if not (visual and visual.on and visual.view == owner.kind and live.config.layout[owner.kind].show) then return end
+    -- 公开减益先到，标记同条已经接管，驱散后不能回退到预警。
+    if item.kind == "aura" and Find(live.rows.aura, item.uid) then return true end
+    local slot = targetIcon
+    if slot.item == item and slot.at > now and (bar and bar == slot.bar or token and token == slot.token
+        or not bar and not token or unit ~= slot.unit and not (bar and slot.bar or token and slot.token)) then
+        if bar and bar == slot.bar and unit:match("^boss[1-5]$") and not slot.unit:match("^boss[1-5]$") then
+            slot.unit, slot.token = unit, token
+            return self:RefreshTargetIcon()
+        end
+        if retry and unit == slot.unit then self:RefreshTargetIcon() end
+        return
+    end
+    if not slot.frame then
+        Tile(live, "aura")
+        -- 真实原生按钮在上层。首格即使受限也能直接接管，预警没有计时和层数。
+        slot.frame = GUI:CreateFrame(self.surface, { mouse=false, hidden=true, strata="HIGH", level=12 })
+        slot.edge = slot.frame
+        slot.icon = Icon(slot.frame, cfg.iconSize or 45)
+        slot.icon:SetPoint("TOP")
+    end
+    slot.finished, slot.handoff = nil, nil
+    slot.item, slot.unit, slot.at, slot.bar, slot.token = item, unit, finish, bar, token
+    slot.opacity = cfg.opacity / 100
+    local ok, painted = pcall(PaintTargetIcon, slot)
+    if not ok or not painted then return self:HideTargetIcon(nil, 4) end
+    slot.state = painted
+    self.targetIcon = slot
+    local w,h = AuraSize(cfg)
+    -- 公开栏外框上下各留两点；原生按钮从容器左上角直接开始。
+    local nativeTop = self.native.external and self.native.external.shown or self.native.shared and self.native.shared.shown
+    slot.frame:SetSize(w, nativeTop and h or h + 4)
+    slot.icon:SetTexture(item.icon)
+    SkinIcon(slot, cfg, w, true)
+    IconBorder(slot, 1, .72, .12)
+    PlaceTargetIcon()
+    slot.frame:Show()
+    TargetReceipt(7, painted, finish - now)
+    SyncClock(now, nil, slot)
+end
 local function AlertVisual(ctx, item)
     local settings = HUD.RaidSettings
     local cfg = live.config and live.config.layout.alert
@@ -1803,27 +2544,36 @@ local function Attunement(item)
     return item.boss == 3484 and item.id == 1304518
 end
 function View:Show(item, kind, seconds, opts)
-    if not (self.ctx and not self.ctx.dead and item and self.ctx.boss == item.boss) then return end
-    if opts and opts.provisional and SoulRing(item) then return end
+    if not (self.ctx and not self.ctx.dead and item and self.ctx.boss == item.boss) then
+        return self:Refused(item,kind,self.ctx and self.ctx.dead and 8 or 10)
+    end
+    if opts and opts.provisional and SoulRing(item) then return self:Refused(item,kind,10) end
     if opts and opts.snowHint then return self:ShowSnowballTarget(item, nil, seconds) end
     local visual
-    if opts and opts.moveHint then
+    if opts and opts.veilImpact then
+        if item.uid ~= "3052.3490.veil" or not Visible(live) or not AlertVisual(self.ctx, item) then
+            return self:Refused(item,"alert",Visible(live) and 7 or 9)
+        end
+        kind, opts.text = "alert", T("veilImpact")
+    elseif opts and opts.moveHint then
         -- 成功后的小字沿用调谐的开关和职责，位置只取机制提醒组。
-        if not Attunement(item) or not Visible(live) or not AlertVisual(self.ctx, item) then return end
+        if not Attunement(item) or not Visible(live) or not AlertVisual(self.ctx, item) then
+            return self:Refused(item,"alert",Visible(live) and 7 or 9)
+        end
         kind = "alert"
     else
         visual = HUD.RaidSettings and HUD.RaidSettings:Visual(item, false)
-        if not (visual and visual.on) then return end
+        if not (visual and visual.on) then return self:Refused(item,kind,7) end
         if visual.view ~= item.kind then kind = visual.view end
     end
-    if not (capacity[kind] and live.config and live.config.layout[kind].show) then return end
+    if not (capacity[kind] and live.config and live.config.layout[kind].show) then return self:Refused(item,kind,7) end
     if item.source == "otherTank" and kind == "aura" then
         -- 两名坦克可同时持有同号、甚至同一实例序号的减益。
         local key = opts and opts.key or item.uid
         local at = type(seconds) == "number" and seconds > 0 and Now() + seconds or nil
         return Put(kind, item, key, at, seconds, opts, visual, opts and opts.count)
     end
-    if type(seconds) ~= "number" or seconds <= 0 then return end
+    if type(seconds) ~= "number" or seconds <= 0 then return self:Refused(item,kind,10) end
     if item.testTargetAura then self:SetPracticeTarget(false) end
     Put(kind, item, opts and opts.key or item.uid, Now() + seconds, seconds, opts, visual)
 end
@@ -1837,7 +2587,7 @@ function View:Hide(kind, uid)
             changed = true
         end
     end
-    if changed then Render(live, kind, Now()); SyncClock() end
+    if changed then Render(live, kind, Now(), nil, 3); SyncClock() end
 end
 local function TimelineWindow(value)
     if type(value) ~= "number" or _G.issecretvalue and _G.issecretvalue(value) then return end
@@ -1868,7 +2618,11 @@ function View:SetTimeline(input)
     local canShow = self.ctx and not self.ctx.dead and self.ctx.boss and live.config and live.config.layout.timeline.show
     -- 界面时钟可能已经移除了到期行。先同步记录，避免相同行快速返回吞掉结束时刻。
     local ctx = HUD.RaidContext
-    if ctx and ctx.capture and ctx.RecordAxis then ctx:RecordAxis(canShow and input, now) end
+    local why
+    if ctx and ctx.capture and ctx.RecordAxis then
+        local disabled = not canShow and (self.ctx and self.ctx.dead and 8 or 7) or nil
+        why = ctx:RecordAxis(canShow and input, now, disabled)
+    end
     if canShow and input then
         local index, same = 0, true
         for _, row in ipairs(rows) do
@@ -1877,15 +2631,28 @@ function View:SetTimeline(input)
                 if not SameForecast(row, input[index], now) then same = false; break end
             end
         end
-        if same and index == #input then return end
+        if same and index == #input then
+            if index == 0 and ctx and ctx.capture and not ctx.capture.frameState then LiveAxis(why) end
+            return
+        end
     end
+    local prior
     for i = #rows, 1, -1 do
-        if rows[i].timeline then table.remove(rows, i) end
+        local old = rows[i]
+        if old.timeline then
+            if canShow and old.entered and old.at > now then
+                prior = prior or {}
+                prior[old.key] = old
+            end
+            table.remove(rows, i)
+        end
     end
     if canShow then
         for _, r in ipairs(input or {}) do
             if r.uid and r.at and r.at > now then
+                local old = prior and prior[r.uid]
                 rows[#rows + 1] = AxisForecast(live.tiles.timeline, r, now) or {
+                    entered = old and old.occurrence == r.occurrence and old.entered or nil,
                     key = r.uid, uid = r.uid, name = r.name, icon = r.icon,
                     occurrence = r.occurrence, window = TimelineWindow(r.window), possible = r.possible == true,
                     categoryName = r.categoryName, category = r.category, dispel = r.dispel,
@@ -1895,10 +2662,30 @@ function View:SetTimeline(input)
         end
         table.sort(rows, Earlier)
     end
-    Render(live, "timeline", now, true)
+    Render(live, "timeline", now, true, why)
     SyncClock(now)
 end
 
+-- 预览模拟当前角色被点名，不查询当前施法目标或团队成员。
+function View:PreviewTarget(item, visual)
+    if not (item and item.castTarget and visual) or visual.targetMode == "off" then return end
+    local spell = item.name
+    if item.targetSpans then
+        local id
+        for key in pairs(item.targetSpans) do if not id or key < id then id = key end end
+        local api = HUD.RaidAPI
+        spell = api and api.SpellName and api.SpellName(id)
+        if not spell then
+            local boss = HUD.RaidCatalog:GetBoss(item.boss)
+            for _, timer in ipairs(boss and boss.timers or {}) do
+                if timer.id == id then spell = timer.name; break end
+            end
+        end
+        -- 少数点名没有独立计时条，客户端尚未给出法术名时仍可比较显示效果。
+        if not spell then spell = T("targetSample") end
+    end
+    return PlayerTarget(item, spell, visual.targetMode)
+end
 local function DemoRow(kind, item, left, now, layer, opts, visual)
     local rows = (layer or preview).rows[kind]
     local span = kind == "cast" and 3 or kind == "timeline" and left or max(8, left + 1)
@@ -1916,6 +2703,13 @@ local function DemoRow(kind, item, left, now, layer, opts, visual)
         if item.source == "timer" and lead and lead > 0 then left, span = lead, lead end
     end
     local row = Record(kind, item, item.uid, now + left, span, opts, visual)
+    if kind == "alert" and item.castTarget and not row.targetMode then
+        local example = View:PreviewTarget(item, visual)
+        if example then
+            row.text, row.targetMode = example, visual.targetMode or "emphasize"
+            row.smallText = visual.view ~= "alert" or SmallAlert(item, visual)
+        end
+    end
     if kind == "timeline" then
         row.timeline = true
         if item.id then row.occurrence = 1 end
@@ -1924,19 +2718,21 @@ local function DemoRow(kind, item, left, now, layer, opts, visual)
     rows[#rows + 1] = row
     return row
 end
-local function PreviewSlamEnabled(item)
-    if item.boss ~= 3491 or item.key == "slam" then return end
-    local slam = HUD.RaidCatalog:Get("3052.3491.slam")
-    return slam and HUD.RaidSettings:Visual(slam, true).on
+local function PreviewExtraTimer(item)
+    local key = item.boss == 3491 and "slam" or item.boss == 3488 and "enrage"
+    if not key or item.key == key then return end
+    local extra = HUD.RaidCatalog:Get("3052." .. item.boss .. "." .. key)
+    return extra and HUD.RaidSettings:Visual(extra, true).on
 end
 local function TimelineExamples(boss, item, now, layer)
     local shown, loop = 0, 0
-    local soloSlam = boss.boss == 3491 and item.key == "slam"
-    local includeSlam = PreviewSlamEnabled(item)
+    local extra = boss.boss == 3491 and "slam" or boss.boss == 3488 and "enrage"
+    local solo = extra and item.key == extra
+    local include = PreviewExtraTimer(item)
     for _, timer in ipairs(boss.timers) do
-        -- 白霜猛击的小样只演示自身。总时间轴按草稿开关决定是否加入它。
-        local slam = boss.boss == 3491 and timer.key == "slam"
-        if (slam and (soloSlam or includeSlam)) or (not slam and not soloSlam) then
+        -- 单项小样只演示自身。总时间轴按草稿开关决定是否加入它。
+        local separate = extra and timer.key == extra
+        if separate and (solo or include) or not separate and not solo then
             local mechanism
             for _, candidate in ipairs(boss.items) do
                 if candidate.key == timer.itemKey then mechanism = candidate; break end
@@ -2000,8 +2796,9 @@ function View:PreviewMechanism(parent, item, vis, cfg)
     self.stopped = nil
     cfg = cfg or HUD.RaidSettings:Read(true).layout[kind]
     local width, height = parent:GetWidth(), parent:GetHeight()
-    local includeSlam = kind == "timeline" and PreviewSlamEnabled(item)
-    local same = sample.parent == parent and sample.item == item and sample.kind == kind and sample.includeSlam == includeSlam
+    local includeExtra = kind == "timeline" and PreviewExtraTimer(item)
+    local same = sample.parent == parent and sample.item == item and sample.kind == kind and sample.includeExtra == includeExtra
+        and sample.targetMode == vis.targetMode
         and (kind ~= "alert" or sample.smallText == vis.smallText and sample.lead == vis.lead)
     if same and sample.cfg == cfg and sample.width == width and sample.height == height then return true end
     local now = Now()
@@ -2012,8 +2809,8 @@ function View:PreviewMechanism(parent, item, vis, cfg)
             for _, tile in pairs(sample.tiles) do tile.frame:SetParent(parent) end
             sample.host = parent
         end
-        sample.parent, sample.item, sample.kind, sample.includeSlam = parent, item, kind, includeSlam
-        sample.smallText, sample.lead = vis.smallText, vis.lead
+        sample.parent, sample.item, sample.kind, sample.includeExtra = parent, item, kind, includeExtra
+        sample.smallText, sample.lead, sample.targetMode = vis.smallText, vis.lead, vis.targetMode
         local boss = HUD.RaidCatalog:GetBoss(item.boss)
         if kind == "timeline" and boss and boss.timers and boss.timers[1] then
             TimelineExamples(boss, item, now, sample)
@@ -2028,8 +2825,7 @@ function View:PreviewMechanism(parent, item, vis, cfg)
     return true
 end
 
--- 组预览优先选用这个首领已开启的两种提醒。缺一行时用明确的示例，
--- 不把同一机制演示两次，也不改变单机制卡片的内容。
+-- 组预览用本首领已开启的其他机制补充小字，单项卡片仍只预览自身。
 local function AlertExamples(item, byKind, left, now)
     local large, small = byKind.largeAlert, byKind.smallAlert
     if SmallAlert(item, HUD.RaidSettings:Visual(item, true)) then small = item else large = item end
@@ -2038,6 +2834,10 @@ local function AlertExamples(item, byKind, left, now)
         DemoRow("alert", byKind.attunement, left, now, preview, {moveHint=true})
     else
         DemoRow("alert", small or { uid="smallSample", name=T("smallSample"), smallText=true }, left, now)
+    end
+    for _, other in ipairs(byKind) do
+        if #preview.rows.alert >= capacity.alert then break end
+        if other ~= small and other ~= large then DemoRow("alert", other, left, now) end
     end
 end
 BuildPreview = function(now)
@@ -2058,6 +2858,7 @@ BuildPreview = function(now)
             if visual.view == "alert" then
                 local key = SmallAlert(item, visual) and "smallAlert" or "largeAlert"
                 byKind[key] = byKind[key] or item
+                if key == "smallAlert" then byKind[#byKind+1] = item end
             end
             if item.kind ~= "timeline" then enabled[#enabled + 1] = item end
         end
@@ -2074,6 +2875,8 @@ BuildPreview = function(now)
         local shown = vis and vis.on and preview.config.layout[kind].show
         if shown and kind == "timeline" and boss.timers and boss.timers[1] then
             TimelineExamples(boss, sample, now)
+        elseif shown and kind == "alert" and focus and sample.castTarget then
+            DemoRow("alert", sample, 5.6, now, preview, nil, vis)
         elseif shown and kind == "alert" then AlertExamples(sample, byKind, 5.6, now)
         elseif shown then DemoRow(kind, sample, kind == "cast" and 2.3 or 5.6, now)
         else
@@ -2083,7 +2886,10 @@ BuildPreview = function(now)
             TimelineExamples(boss, byKind.timeline, now)
         end
         View.previewEnd = shown and kind == "ring" and preview.rows.ring[1].at or now + (kind == "cast" and 2.3 or 5.6)
-        if shown and kind ~= "alert" and byKind.alert then
+        if shown and kind ~= "alert" and focus and sample.castTarget and vis.targetMode ~= "off"
+            and preview.config.layout.alert.show then
+            DemoRow("alert", sample, View.previewEnd - now, now, preview, nil, vis)
+        elseif shown and kind ~= "alert" and byKind.alert and not (focus and sample.castTarget) then
             AlertExamples(byKind.alert, byKind, View.previewEnd - now, now)
         end
         if preview.rows.timeline[1] and not preview.rows.timeline[1].placeholder then
@@ -2159,20 +2965,15 @@ local function SnowEnabled(ctx, item)
     return visual and visual.view == "alert"
 end
 local function ApplySnowTarget(snow, unit)
-    -- 首领可能仍选中坦克。只按接口是否存在分流，受限结果直接交给原生透明度。
-    local mine
-    if _G.PlayerIsSpellTarget then
-        mine = _G.PlayerIsSpellTarget(unit)
-    else
-        mine = _G.UnitIsUnit(unit .. "target", "player")
-    end
+    -- 首领可能仍选中坦克。接口缺失时保留普通提示，绝不用当前选中者代替。
+    local mine = _G.PlayerIsSpellTarget(unit)
     snow.large.frame:SetAlphaFromBoolean(mine, 1, 0)
     snow.small.frame:SetAlphaFromBoolean(mine, 0, 1)
 end
 -- 目标提示不排队，也不能覆盖已经确认的本人提醒（包括使用自定义 key 的提醒）。
 local function TargetConflict(uid, now)
     for _, row in ipairs(live.rows.alert) do
-        if (not row.at or row.at > now) and (row.uid == uid or row.smallText or row.snowHint) then
+        if (not row.at or row.at > now) and row.uid == uid then
             return row
         end
     end
@@ -2188,70 +2989,178 @@ function View:ShowSnowballTarget(item, unit, seconds)
     local row = TargetConflict(item.uid, now)
     if row and not row.snowHint then return false end
     if not row then
-        row = Record("alert", item, item.uid, now + seconds, seconds)
+        row = Record("alert", item, item.uid, now + seconds, seconds, nil, HUD.RaidSettings:Visual(item, false))
         row.priority = -2
         row.snowHint = { item=item, icon=item.icon, name=item.name, text=T("snowHint"), smallText=true }
         rows[#rows + 1] = row
         Render(live, "alert", now)
         SyncClock(now, nil, row)
         local tile = live.tiles.alert
-        if not (tile and tile.snow and tile.snow.active == row) then return false end
+        if not (tile and tile.snow and tile.snow.active == row) then
+            -- 满行时没有执行目标判定，不能留下等待补位的普通提示。
+            RemoveAlert(row)
+            return false
+        end
     end
     -- 同次的普通提示不撤销已交给原生层的目标。目标变化只更新两层透明度。
-    unit = api and api.Public and api.Public(unit)
-    if type(unit) == "string" and unit ~= "" then
-        local snow = live.tiles.alert.snow
-        if pcall(ApplySnowTarget, snow, unit) then
+    self:RefreshSnowballTarget(api and api.Public and api.Public(unit))
+    return true
+end
+function View:RefreshSnowballTarget(unit)
+    local snow = live.tiles.alert and live.tiles.alert.snow
+    if snow and snow.active and type(unit) == "string" and unit ~= "" then
+        if _G.PlayerIsSpellTarget and pcall(ApplySnowTarget, snow, unit) then
             snow.large.frame:Show()
         else
             snow.large.frame:Hide()
             snow.small.frame:SetAlpha(1)
         end
     end
-    return true
 end
 local function GazeEnabled(ctx, item)
     local visual = AlertVisual(ctx, item)
     local group = visual and live.config.layout[visual.view or item.kind]
-    return group and group.show
+    if group and group.show and visual.targetMode ~= "off" then
+        return visual.targetMode or "emphasize", visual.view == "alert" and not SmallAlert(item, visual)
+    end
 end
--- 和原生施法条一样只取施法目标，不借用当前选中目标，也不据此判断本人中招。
-local function PaintGaze(unit, label)
-    if HUD.RaidAPI.Public(_G.UnitShouldDisplaySpellTargetName(unit)) ~= true then return false end
-    local name = _G.UnitSpellTargetName(unit)
-    if not _G.issecretvalue(name) and (type(name) ~= "string" or name == "") then return false end
-    label:SetFormattedText(T("gazeTarget"), name)
-    return true
+-- 受限姓名、职业、技能名只在当前绘制调用中传给原生接口。不读回文本或宽度。
+local function ColorTarget(unit, name)
+    local color = _G.C_ClassColor.GetClassColor(_G.UnitSpellTargetClass(unit))
+    if color then return color:WrapTextInColorCode(name) end
 end
-function View:ShowGazeTarget(item, unit)
+local function PaintGaze(tile, item, mode, unit, name, rawID, rawSpell)
+    local secret = _G.issecretvalue
+    if not secret(name) and (type(name) ~= "string" or name == "") then return false end
+    local spell = item.name
+    if secret(rawSpell) then
+        spell = rawSpell
+    elseif secret(rawID) then
+        -- 身份被隐藏时由游戏给出真实名称，不能将候选技能的名称硬套给目标。
+        spell = _G.C_Spell.GetSpellName(rawID)
+        if not secret(spell) and (type(spell) ~= "string" or spell == "") then return false end
+    elseif item.targetSpans then
+        if not rawID or not item.targetSpans[rawID] then return false end
+        spell = HUD.RaidAPI.SpellName(rawID)
+        if not spell then return false end
+    end
+    local label = tile.gaze
+    if _G.UnitSpellTargetClass and _G.C_ClassColor and _G.C_ClassColor.GetClassColor then
+        local ok, colored = pcall(ColorTarget, unit, name)
+        if ok and (secret(colored) or type(colored) == "string" and colored ~= "") then name = colored end
+    end
+    if mode ~= "self" then
+        if item.id == 1308207 then label:SetFormattedText(T("gazeTarget"), name)
+        else label:SetFormattedText(T("castTarget"), spell, name) end
+    end
+    if mode == "all" then return true end
+    if _G.PlayerIsSpellTarget and label.SetAlphaFromBoolean then
+        local ok, mine = pcall(_G.PlayerIsSpellTarget, unit)
+        if ok and (secret(mine) or type(mine) == "boolean") then
+            if not tile.gazeMine then
+                tile.gazeMine = Label(tile.frame, 20)
+                tile.gazeMine:Hide()
+            end
+            -- 只组合公开格式串。受限姓名和技能名直接交给原生文字控件。
+            if item.id == 1308207 then tile.gazeMine:SetFormattedText(T("castMine"):format(T("gazeTarget")), name)
+            else tile.gazeMine:SetFormattedText(T("castMine"):format(T("castTarget")), spell, name) end
+            tile.gazeMine:SetAlphaFromBoolean(mine, 1, 0)
+            label:SetAlphaFromBoolean(mine, 0, 1)
+            tile.mine = true
+            return true
+        end
+    end
+    return mode ~= "self"
+end
+function View:ShowCastTarget(item, unit, seconds, name, rawID, rawSpell, personal)
     local ctx, api = self.ctx, HUD.RaidAPI
-    if self.stopped or Faulted() or not Visible(live) or ctx.map ~= 3052 or ctx.boss ~= 3489
-        or not item or item.boss ~= ctx.boss or item.key ~= "fixate"
-        or not GazeEnabled(ctx, item) or not _G.UIParent:IsVisible() then return false end
-    if not (api and api.Public and api.Hostile and _G.issecretvalue
-        and _G.UnitShouldDisplaySpellTargetName and _G.UnitSpellTargetName) then return false end
+    if self.stopped or Faulted() or not Visible(live) or not item or item.boss ~= ctx.boss
+        or not item.castTarget or not _G.UIParent:IsVisible()
+        or not (api and api.Public and api.Hostile and _G.issecretvalue)
+        or not (seconds and seconds > .05 and seconds < math.huge) then return false end
+    local mode, large = GazeEnabled(ctx, item)
+    if not mode then return false end
     unit = api.Public(unit)
     if type(unit) ~= "string" or unit == "" or not api.Hostile(unit) then return false end
     local now = Now()
     if TargetConflict(item.uid, now) then return false end
     local tile = Tile(live, "alert")
-    if gazeTarget.item then ClearGaze(tile) end
-    if not tile.gaze then
-        tile.gaze = Label(tile.frame, 22)
-        tile.gaze:Hide()
-    end
-    local ok, painted = pcall(PaintGaze, unit, tile.gaze)
-    if not ok or not painted then ClearGaze(tile); return false end
-    gazeTarget.item, gazeTarget.at = item, now + gazeTarget.span
+    local gazeTarget = Alerts.Acquire(tile, now)
+    if not gazeTarget then return false end
+    local ok, painted = pcall(PaintGaze, gazeTarget, item, mode, unit, name, rawID, rawSpell)
+    if not ok or not painted then ClearGaze(gazeTarget); return false end
+    gazeTarget.item, gazeTarget.at, gazeTarget.mode = item, now + seconds, mode
+    gazeTarget.large = large
+    gazeTarget.priority = personal and 2 or -2
     gazeTarget.uid, gazeTarget.key = item.uid, item.uid
     live.rows.alert[#live.rows.alert + 1] = gazeTarget
     Render(live, "alert", now)
     SyncClock(now, nil, gazeTarget)
     return gazeTarget.item ~= nil
 end
+-- 同条转目标只改原行，公开的本人判定可更新优先级，保留入场动画和到期时间。
+function View:RefreshCastTarget(item, unit, name, id, spell, personal)
+    local gazeTarget = Alerts.FindTarget(live.tiles.alert, item)
+    if not gazeTarget then return false end
+    local mine = gazeTarget.mine
+    gazeTarget.mine = nil
+    local ok, painted = pcall(PaintGaze, gazeTarget, item, gazeTarget.mode, unit, name, id, spell)
+    if not ok or not painted or mine and not gazeTarget.mine then return false end
+    if personal ~= nil then gazeTarget.priority = personal and 2 or -2 end
+    if not mine and gazeTarget.mine then Render(live, "alert", Now()) end
+    return true
+end
+function View:HideCastTarget(item)
+    local target = Alerts.FindTarget(live.tiles.alert, item)
+    if target then
+        ClearGaze(target)
+        Render(live, "alert", Now())
+        SyncClock()
+    end
+end
+function View:ShowGazeTarget(item, unit)
+    local ctx, api = self.ctx, HUD.RaidAPI
+    if not ctx or ctx.map ~= 3052 or ctx.boss ~= 3489 or not item or item.key ~= "fixate"
+        or not (api and api.SpellTargetName and GazeEnabled(ctx, item)) or not Visible(live)
+        or not _G.UIParent:IsVisible() or TargetConflict(item.uid, Now()) then return false end
+    unit = api.Public(unit)
+    if type(unit) ~= "string" or not api.Hostile(unit) then return false end
+    return self:ShowCastTarget(item, unit, 3, api.SpellTargetName(unit))
+end
 local function AuraVisual(ctx, item)
     if item.source ~= "aura" or item.unit and item.unit ~= "player" then return end
-    return RoleVisual(ctx, item)
+    return RoleVisual(ctx, item.targetOwner or item)
+end
+-- 开读与命中同号的单体法术沿用点名所属项目的开关。只扩展本人图标，不加入机制或计时目录。
+local iconLists = {}
+local function AuraItems(encounter)
+    local owner
+    for _, item in ipairs(encounter.items) do
+        if item.targetDebuffs then owner = item; break end
+    end
+    if not owner then return encounter.items end
+    local cached = iconLists[owner]
+    if cached and cached.source == encounter.items then return cached end
+    local items, complete = { source = encounter.items }, true
+    for i, item in ipairs(encounter.items) do items[i] = item end
+    local spell = YUI.API and YUI.API.Spell
+    for id in pairs(owner.targetDebuffs) do
+        local api = HUD.RaidAPI
+        local name = api and api.SpellName and api.SpellName(id)
+        local icon = name and spell and spell.GetTexture and api.Number(spell.GetTexture(id))
+        if name and icon and icon > 0 and owner.targetSpans[id] then
+            items[#items+1] = { id=id, ids={id}, uid=owner.uid .. ":" .. id, kind="aura", source="aura",
+                map=owner.map, boss=owner.boss, name=name, icon=icon, targetOwner=owner, targetIcon=true,
+                dispel=owner.boss == 3341 and "Magic" or nil }
+        else complete = false end
+    end
+    if complete then iconLists[owner] = items end
+    return items
+end
+function View:TargetDebuff(owner, id)
+    for _, obs in ipairs(self.observers) do
+        if obs.item.targetOwner == owner and obs.item.id == id then return obs.item end
+    end
 end
 -- 在首领、职责或方案变化时判断整体资格，受限施法无法按单个技能匹配开关。
 local function HasCastVisual(ctx, encounter)
@@ -2263,6 +3172,10 @@ local function HasCastVisual(ctx, encounter)
         end
     end
     return false
+end
+local hyjalLanes = { [3340]=true, [3341]=true, [3343]=true, [3346]=true, [3348]=true, [3349]=true }
+local function HyjalExternal(ctx)
+    return ctx and (hyjalLanes[ctx.boss] or ctx.boss == 3344 and View.native.all ~= nil)
 end
 local function NativeKey(item, ids, encounter)
     if item.stacks or item.helpful then return end
@@ -2279,13 +3192,18 @@ local function NativeKey(item, ids, encounter)
     if exact then return item.uid, "exact" end
     -- 自身来源与外来来源互斥。可选的梦境只占一格，不挤占吐息和荆棘。
     if item.personalDebuff then return "personal", "personal" end
+    if item.mixedDebuffs then return "all", "all" end
+    if item.externalDebuff then return "hyjalExternal", "external" end
     if item.id == 1258971 or item.dispelType == "Disease" then return "disease", "dispel" end
     if item.isBossAura == true then return "boss", "boss" end
     -- 独立预热两种不可变筛选条件，同一副本跨首领时不改原生容器。
-    if encounter and encounter.externalDebuffs then return "external", "external" end
+    if encounter and encounter.externalDebuffs then
+        if HyjalExternal(encounter) then return "hyjalExternal", "external" end
+        return "external", "external"
+    end
     return "shared", "encounter"
 end
-local function NativeInitializer(entry)
+local function NativeInitializer(entry, item)
     -- The native button and its regions must never enter GUI2's theme/owner
     -- registries. Bind once while Blizzard permits initialization.
     local label = entry.label
@@ -2345,9 +3263,16 @@ local function NativeInitializer(entry)
         return { icon = icon, durationCooldown = cd, applicationCount = count,
             durationText = formatter and { target = timer, options = { textFormatter = formatter } } or timer }
     end
-    -- The adapter catches optional tank binding failures. Do not fault all
-    -- raid monitors when just one of these display slots is unavailable.
-    return entry.tank and Initialize or Guarded(Initialize, true)
+    -- 海山的独立格和备用栏由适配层隔离绑定异常，保留仍能工作的其他栏。
+    if entry.tank or entry.key == "all" or entry.key ~= "shared" and HyjalExternal(item) then return Initialize end
+    local guarded = Guarded(Initialize, true)
+    if entry.key ~= "shared" then return guarded end
+    -- 共享栏跨场复用，按实际初始化时的场次判断，不能固化成首次预热的首领。
+    return function(button)
+        local ctx = View.ctx
+        if HyjalExternal(ctx) or ctx and ctx.map == 2981 and not ctx.boss then return Initialize(button) end
+        return guarded(button)
+    end
 end
 -- The flags belong to the adapter handle. Never inspect the native button
 -- pool, even when a legacy Core reports a late failure without a callback.
@@ -2407,18 +3332,21 @@ local function PrepareNative(key, mode, item, ids, token, tankSlot)
         entry.spec = { mode = mode, spellIDs = mode == "exact" and ids or nil,
             excludeSpellIDs = not token and mode ~= "exact" and View.excludeSpellIDs or nil,
             dispelTypes = mode == "dispel" and { Disease = true } or nil,
-            maxFrameCount = (mode == "exact" or mode == "personal") and 1 or token and cols or 3,
+            maxFrameCount = (mode == "exact" or mode == "personal") and 1 or token and cols
+                or (key == "hyjalExternal" or key == "all") and 6 or 3,
             groupLayout = { layoutIndex = 1, elementWidth = w, elementHeight = h,
                 elementSpacing = gapX, lineSpacing = gapY, groupSpacing = 0, groupLineSpacing = 0 },
             layout = { axis = anchors and anchors.FlowLayoutAxis and anchors.FlowLayoutAxis.Horizontal, anchorPoint = "TOPLEFT",
                 horizontalGrowth = anchors and anchors.FlowDirection and anchors.FlowDirection.Right,
                 verticalGrowth = anchors and anchors.FlowDirection and anchors.FlowDirection.Down,
                 maximumLineSize = cols * (w + gapX) - gapX },
-            initializeFrame = NativeInitializer(entry) }
+            initializeFrame = NativeInitializer(entry, item) }
         entry.spec.onBindingFailed = Guarded(function(handle)
             if entry.handle == handle then
+                local recover = entry.shown and not entry.tank and HyjalExternal(View.ctx)
                 HealthyHandle(entry)
                 if entry.activeSlot and View.tanks[entry.activeSlot] == entry then View:TankBindingFailed(entry) end
+                if recover then View:RecoverExternal() end
             end
         end)
         View.native[key] = entry
@@ -2470,7 +3398,7 @@ local function Prewarm(ctx, raid)
         local excluded = {}
         for _, zone in ipairs(HUD.RaidCatalog.raids) do
             for _, encounter in ipairs(zone.bosses) do
-                for _, item in ipairs(encounter.items) do
+                for _, item in ipairs(AuraItems(encounter)) do
                     if item.source == "aura" and not item.helpful and (not item.unit or item.unit == "player") then
                         for _, id in ipairs(item.ids or { item.id }) do
                             if Unit.IsAuraNeverSecret and Unit.IsAuraNeverSecret(id) then excluded[id] = true end
@@ -2483,7 +3411,7 @@ local function Prewarm(ctx, raid)
     end
     for _, boss in ipairs(raid.bosses) do
         if not ctx.boss or boss.boss == ctx.boss then
-            for _, item in ipairs(boss.items) do
+            for _, item in ipairs(AuraItems(boss)) do
                 local visual = AuraVisual(ctx, item)
                 if item.source == "otherTank" and ctx.role == "T" and ctx.otherTanks and ctx.otherTanks[1]
                     and Unit.CreateRaidHarmfulGroup and live.config.layout.aura.show then
@@ -2513,6 +3441,10 @@ local function Prewarm(ctx, raid)
                         local key, mode = NativeKey(item, ids, boss)
                         PrepareNative(key, mode, item, ids)
                         if View.stopped then return end
+                        if key == "hyjalExternal" or key == "all" then
+                            PrepareNative("shared", "encounter", item, ids)
+                            if View.stopped then return end
+                        end
                     end
                 end
             end
@@ -2538,22 +3470,43 @@ local function ExcludesItem(handle, item)
     end
     return true
 end
+local function NeedsNative(obs)
+    if obs.kind == "ring" and SoulRing(obs.item) then
+        -- 夺魂仅由机制层读取。可查不代表本次可读，无精确圆环时保留原生筛选。
+        if View.soulAbsent and obs.nativeKey ~= obs.item.uid then return false end
+        local ring = live.rows.ring[1]
+        return not (ring and ring.soulHint)
+    end
+    return obs.unknown
+end
 SyncNative = function()
-    local shared, disease, boss, external = false, false, false, false
+    local shared, disease, boss, external, priority, mixed = false, false, false, nil, false, false
     for _, obs in ipairs(View.observers) do
-        if obs.unknown and obs.nativeKey then
+        if obs.nativeKey and NeedsNative(obs) then
             shared = shared or obs.nativeKey == "shared"
-            external = external or obs.nativeKey == "external"
+            mixed = mixed or obs.nativeKey == "all"
+            if obs.nativeKey == "hyjalExternal" then
+                external = obs.nativeKey
+                local id = obs.item.id
+                priority = priority or id == 1315237 or id == 1269603 or id == 1327369
+                    or id == 1272973 or id == 1271351 or id == 1271352 or id == 1287976 or SoulRing(obs.item)
+            elseif obs.nativeKey == "external" then external = obs.nativeKey end
             disease = disease or obs.nativeKey == "disease"
             boss = boss or obs.nativeKey == "boss"
         end
     end
     -- 主栏只开一类。可选的自身来源格单独判定，与外来来源栏互斥。
-    local broad = shared and "shared" or external and "external" or disease and boss and "shared"
+    -- 古树的感染、留痕来自自身，吐息来自外部。仅感染受限时仍用疾病筛选。
+    local broad = mixed and "all" or shared and "shared" or external or disease and boss and "shared"
         or disease and "disease" or boss and "boss"
     View.blockedLane, View.blockedWhy = nil, nil
     local category = broad and View.native[broad]
     local handle = HealthyHandle(category)
+    -- 战斗中只切换已预热的父框。备用栏可能筛掉未标为首领或职责的效果。
+    if not handle and (broad == "hyjalExternal" or broad == "all") then
+        broad, category = "shared", View.native.shared
+        handle = HealthyHandle(category)
+    end
     if not handle then
         if broad then
             View.blockedLane = broad
@@ -2562,11 +3515,13 @@ SyncNative = function()
         end
         return
     end
+    -- 关键个人减益仍受限时，不能为了避开一个可能重复的图标关掉其余整栏。
+    if priority then return broad end
     -- 只按仍在显示的本人减益避重。观测快照可能早于倒计时到期，副坦与本人也可能同号。
     for _, row in ipairs(live.rows.aura) do
         local item = row.item
         if item.source == "aura" and not item.helpful and not ExcludesItem(handle, item)
-            and not (broad == "external" and row.selfSource == true)
+            and not (category.mode == "external" and row.selfSource == true)
             and not (broad == "disease" and row.dispel and row.dispel ~= "Disease") then
             -- 无法确认公开项是否同属该栏时保留已知图标。只记录外层避重原因。
             View.blockedLane, View.blockedWhy = broad, "duplicate"
@@ -2598,16 +3553,24 @@ local function PositionNative(entry, index, total, cfg, exactWidth)
         dy = dy - line * (h + gapY)
     elseif total > 0 then dy = dy - ceil(total / cols) * (h + gapY) end
     local scale = cfg.size / 100
-    frame:SetScale(scale)
-    frame:ClearAllPoints()
     local bridge = HUD.LayoutBridge
     local anchor = bridge and bridge.GetRaidAnchor and bridge:GetRaidAnchor("aura", cfg)
+    if not anchor then
+        dx = _G.UIParent:GetWidth() * cfg.x / (scale * 100) + dx
+        dy = -_G.UIParent:GetHeight() * cfg.y / (scale * 100) + dy
+    end
+    -- 名单重发也会强制刷新。比较实际落点，保留缩放、换行和锚点切换。
+    if not entry.tank and HyjalExternal(View.ctx) then
+        if entry.shown and entry.anchor == anchor and entry.dx == dx and entry.dy == dy
+            and entry.scale == scale and entry.opacity == cfg.opacity then return end
+        entry.anchor, entry.dx, entry.dy, entry.scale, entry.opacity = anchor, dx, dy, scale, cfg.opacity
+    end
+    frame:SetScale(scale)
+    frame:ClearAllPoints()
     if anchor then
         frame:SetPoint("CENTER", anchor, "CENTER", dx, dy)
     else
-        frame:SetPoint("CENTER", _G.UIParent, "TOPLEFT",
-            _G.UIParent:GetWidth() * cfg.x / (scale * 100) + dx,
-            -_G.UIParent:GetHeight() * cfg.y / (scale * 100) + dy)
+        frame:SetPoint("CENTER", _G.UIParent, "TOPLEFT", dx, dy)
     end
     frame:SetAlpha(cfg.opacity / 100)
 end
@@ -2625,7 +3588,11 @@ local function DrawTank(force)
                 PositionNative(entry, i, total, cfg, 0)
                 entry.publicCount, entry.total = #live.rows.aura, total
             end
-            if entry.shown ~= show then entry.shown = show; entry.parent:SetShown(show) end
+            if entry.shown ~= show then
+                entry.shown = show
+                entry.parent:SetShown(show)
+                if entry.item then View:HostFeedback(entry.item,6,i,entry.parent) end
+            end
         end
     end
 end
@@ -2681,13 +3648,17 @@ function View:SetTankFallback(item, token, index)
     if old ~= nextEntry then
         if old then
             if old.shown then old.shown = false; old.parent:Hide() end
+            if old.item then self:HostFeedback(old.item,6,index,nil,6) end
             old.item, old.activeSlot = nil, nil
         end
         self.tanks[index] = nextEntry
         if nextEntry then nextEntry.item, nextEntry.activeSlot = item, index end
         DrawTank(false)
     end
-    if not nextEntry then return reason or 16 end
+    if not nextEntry then
+        if item and token then self:HostFeedback(item,6,index,nil,11) end
+        return reason or 16
+    end
     if not nextEntry.shown then return 128 end
     return nextEntry.mode == "exact" and 4 or 8
 end
@@ -2710,15 +3681,11 @@ DrawNative = function(broad, force)
     local active = cfg and cfg.show and Visible(live)
     local category = broad and View.native[broad].handle
     local exactCount, exactWidth = 0, 0
-    local ring = live.rows.ring[1]
     for _, obs in ipairs(View.observers) do
         local entry = obs.nativeKey and View.native[obs.nativeKey]
-        -- 夺魂由机制层精确读取一次。没有公开圆环时让客户端自行筛选原生图标，
-        -- 即使查询资格可用也不能假定该次查询成功。共享槽始终不能证明本人命中。
-        local fallback = obs.unknown
-        if obs.kind == "ring" and SoulRing(obs.item) then fallback = not (ring and ring.soulHint) end
+        local fallback = NeedsNative(obs)
         if fallback and entry and entry.mode == "personal" then
-            entry.overlap = broad and broad ~= "external" or false
+            entry.overlap = broad and View.native[broad].mode ~= "external" or false
             for _, row in ipairs(live.rows.aura) do
                 if row.item.source == "aura" and row.selfSource ~= false and not ExcludesItem(entry.handle, row.item) then
                     entry.overlap = true
@@ -2744,8 +3711,14 @@ DrawNative = function(broad, force)
                 end
                 entry.lastIndex, entry.total, entry.publicCount = entry.index, exactCount, #live.rows.aura
             end
-            if entry.shown ~= show then entry.shown = show; entry.parent:SetShown(show) end
-            if View.stopped then return end
+            if entry.shown ~= show then
+                entry.shown = show
+                entry.parent:SetShown(show)
+                if targetIcon.item and (key == "external" and targetIcon.item.personal
+                    or (key == "hyjalExternal" or key == "shared") and targetIcon.item.targetOwner) then PlaceTargetIcon() end
+            end
+            -- 显示父框可能同步触发初始化失败，回调已切到备用栏，不能再套用旧决定。
+            if View.stopped or show and not entry.handle and HyjalExternal(View.ctx) then return end
             entry.index = nil
         end
     end
@@ -2753,23 +3726,28 @@ end
 
 -- Record the public decision and the outer host only. Never inspect
 -- restricted children to infer which effect the client displayed.
-local function ReportRoutes(ctx, broad, now)
+ReportRoutes = function(ctx, broad, now)
     local category = broad and View.native[broad]
+    -- SetShown 内同步失败时，恢复回调已上报最终路径，旧栏不能再覆盖它。
+    if category and not category.handle and HyjalExternal(View.ctx) then return end
     for _, obs in ipairs(View.observers) do
-        if obs.kind == "aura" then
+        if obs.kind == "aura" or obs.kind == "ring" and SoulRing(obs.item) then
             local flag = 1024
-            if obs.unknown then
+            if NeedsNative(obs) then
                 local entry = obs.nativeKey and View.native[obs.nativeKey]
                 if entry and entry.mode == "exact" and entry.shown then flag = 128
                 elseif obs.nativeKey == "personal" then flag = entry and entry.shown and 256 or 512
-                elseif obs.nativeKey and category and category.shown then flag = 256
+                elseif obs.nativeKey and category and category.shown and not ExcludesItem(category.handle, obs.item) then flag = 256
                 else flag = 512 end
-            elseif obs.present and (not obs.ends or obs.ends > now) then flag = 64 end
+            elseif obs.kind == "ring" and not View.soulAbsent or obs.present and (not obs.ends or obs.ends > now) then flag = 64 end
             local mode, reason
-            if flag == 256 then mode = obs.nativeKey == "personal" and "shared" or broad
+            if flag == 256 then mode = obs.nativeKey == "personal" and "shared" or category.mode == "external" and "external" or broad
             elseif flag == 512 then
                 local entry = obs.nativeKey and View.native[obs.nativeKey]
-                mode = obs.nativeKey == "personal" and "shared" or broad or View.blockedLane or entry and entry.mode
+                mode = obs.nativeKey == "personal" and "shared"
+                    or entry and entry.mode == "exact" and HyjalExternal(View.ctx) and "exact"
+                    or broad or View.blockedLane or entry and entry.mode
+                if mode == "hyjalExternal" then mode = "external" end
                 if mode == "encounter" then mode = "shared" end
                 if mode == "dispel" then mode = "disease" end
                 reason = entry and entry.reason == "player-harmful-bind-failed" and "failed"
@@ -2777,8 +3755,36 @@ local function ReportRoutes(ctx, broad, now)
                     or obs.nativeKey ~= "personal" and View.blockedWhy or not Visible(live) and "hidden" or "unbound"
             end
             ctx:RecordAuraRoute(obs.item, flag, mode, reason)
+            if ctx.RecordDisplay then
+                local entry = category
+                if flag == 128 or obs.nativeKey == "personal" then entry = View.native[obs.nativeKey] end
+                if flag == 128 or flag == 256 then
+                    View:HostFeedback(obs.item,6,0,entry and entry.parent)
+                elseif flag == 512 then
+                    View:HostFeedback(obs.item,6,0,nil,reason == "hidden" and 2 or 11)
+                elseif ctx.capture.hosts then View:HostFeedback(obs.item,6,0,nil,6) end
+            end
         end
     end
+end
+function View:RecoverExternal()
+    if not HyjalExternal(self.ctx) or not Visible(live) then return end
+    -- 同步回调可能打断布局。备用栏的筛选条件不同，丢弃上一轮还没消费的位置。
+    for _, entry in pairs(self.native) do
+        if not entry.tank and entry.index then entry.index = nil end
+    end
+    local broad = SyncNative()
+    DrawNative(broad, false)
+    local ctx = HUD.RaidContext
+    if ctx and ctx.capture and ctx.RecordAuraRoute then pcall(ReportRoutes, ctx, broad, Now()) end
+end
+-- 圆环由机制层独占读取。公开未命中时不为夺魂额外开启外来栏。
+function View:SetSoulPresence(present)
+    local absent = present == false
+    if (self.soulAbsent == true) == absent then return end
+    self.soulAbsent = absent
+    -- 新命中将随圆环入场一起重排。
+    if not present then self:RecoverExternal() end
 end
 -- Only an active, exact player read can supply mechanics. Native containers
 -- (including shared dispel categories) never provide a presence verdict.
@@ -2875,6 +3881,7 @@ local function Resize()
         end
     end
     DrawNative(SyncNative(), true)
+    if targetIcon.item then PlaceTargetIcon() end
 end
 local DispatchResize = Guarded(Resize)
 local function WatchViewport()
@@ -2894,7 +3901,10 @@ local function Watch(on)
 end
 function View:Reset()
     if self.stopped or Faulted() then return end
+    self.soulAbsent = nil
     live.allowGenericCast = nil
+    ClearTargetIcon()
+    targetIcon.finished, targetIcon.handoff = nil, nil
     self:SetTankFallback()
     for id in pairs(practice.bindings) do practice.bindings[id] = nil end
     self:SetPracticeTarget(false)
@@ -2902,6 +3912,8 @@ function View:Reset()
     ClearPlayerSources()
     for i = #self.observers, 1, -1 do self.observers[i] = nil end
     Clear(live)
+    LiveAxis(11)
+    self:DisplayFeedback(nil,Now(),self.ctx and self.ctx.dead and 8 or 6)
     DrawNative(nil, false)
     SyncClock()
 end
@@ -2944,7 +3956,21 @@ function View:SetContext(ctx)
         self:Hide("cast")
     end
     if not encounter then return end
-    if gazeTarget.item and not GazeEnabled(ctx, gazeTarget.item) then ClearGaze(live.tiles.alert) end
+    if targetIcon.item then
+        local owner = targetIcon.item.targetOwner or targetIcon.item
+        local visual = RoleVisual(ctx, owner)
+        if previous ~= live.config or not visual or not visual.on or visual.view ~= owner.kind
+            or not live.config.layout[visual.view].show or not live.config.layout.aura.show then ClearTargetIcon() end
+    end
+    local targets = live.tiles.alert and live.tiles.alert.targets
+    if targets then
+        for _, slot in ipairs(targets) do
+            if slot.item then
+                local mode, large = GazeEnabled(ctx, slot.item)
+                if mode ~= slot.mode then ClearGaze(slot) else slot.large = large end
+            end
+        end
+    end
     if encounter.practice then
         for _, item in ipairs(encounter.items) do
             if item.testTargetAura then
@@ -2963,7 +3989,7 @@ function View:SetContext(ctx)
         for i = #rows, 1, -1 do
             local item = rows[i].item
             if item then
-                local visual = settings:Visual(item, false)
+                local visual = settings:Visual(item.targetOwner or item, false)
                 local role = visual.roles or item.who
                 if not visual.on or not live.config.layout[kind].show or rows[i].snowHint and not SnowEnabled(ctx, item) or
                     rows[i].soulHint and visual.view ~= "ring" or
@@ -2976,10 +4002,10 @@ function View:SetContext(ctx)
     end
     for _, obs in ipairs(self.observers) do obs.keep = false end
     local watch = false
-    for _, item in ipairs(encounter.items) do
+    for _, item in ipairs(AuraItems(encounter)) do
         local visual = AuraVisual(ctx, item)
         if visual then
-            if visual.on and live.config.layout[visual.view].show then
+            if visual.on and live.config.layout[visual.view].show and (not item.targetOwner or live.config.layout.aura.show) then
                 local obs
                 for _, current in ipairs(self.observers) do
                     if current.item == item then obs = current; break end
@@ -2988,8 +4014,8 @@ function View:SetContext(ctx)
                     obs = { item = item, ids = item.ids or { item.id } }
                     self.observers[#self.observers + 1] = obs
                 end
-                if obs.kind == "aura" and visual.view ~= "aura" then self:Hide("aura", item.uid) end
-                obs.keep, obs.kind = true, visual.view
+                if obs.kind == "aura" and visual.view ~= "aura" and not item.targetOwner then self:Hide("aura", item.uid) end
+                obs.keep, obs.kind = true, item.targetOwner and "aura" or visual.view
                 obs.nativeKey = NativeKey(item, obs.ids, encounter)
                 local nativeTest = encounter.practice and (encounter.probe == "external" or encounter.probe == "role")
                 obs.readable = not nativeTest and (not Unit or not Unit.CanReadPlayerRaidAura or Unit.CanReadPlayerRaidAura(obs.ids))
@@ -3060,6 +4086,19 @@ function View:GetDesignerFrame(kind)
     return tile and tile.frame
 end
 
+-- 布局编辑器暂停时也让用户看到一次刚选中的效果，不启动倒计时。
+function View:PreviewEntrance(kind)
+    if not self.interactive or not Editing(kind) or Moving(kind) or not preview.config then return end
+    local tile, cfg = preview.tiles[kind], preview.config.layout[kind]
+    if not (tile and cfg and tile.frame:IsVisible()) then return end
+    tile.entering = cfg.entrance ~= "none" and cfg.entrance
+    for _, slot in ipairs(tile.slots) do
+        if slot.frame:IsVisible() then
+            StopEntrance(slot)
+            if tile.entering then PlayEntrance(slot, tile.entering, kind) end
+        end
+    end
+end
 function View:SetDesigner(active, ghost, bossID, selectedKind, animate, uid, solo)
     if Faulted() or self.stopped and not (active or ghost) then return end
     self.stopped = nil
@@ -3071,6 +4110,7 @@ function View:SetDesigner(active, ghost, bossID, selectedKind, animate, uid, sol
     end
     local wasEditing = self.edit
     self.edit, self.ghost = active == true, ghost == true and active ~= true
+    if self.edit or self.ghost then ClearTargetIcon() end
     if practice.target then ShowPractice() end
     -- Only the YUI movers accept input while the five samples are on loan.
     self.anchoring = self.edit and HUD.LayoutBridge and HUD.LayoutBridge.raidLayout ~= nil
@@ -3101,6 +4141,8 @@ function View:SetDesigner(active, ghost, bossID, selectedKind, animate, uid, sol
         self.demoBoss = bossID or first and first.bosses[1] and first.bosses[1].boss
         preview.config = settings and settings:Read(true)
         for _, tile in pairs(live.tiles) do HideTile(tile) end
+        LiveAxis(9)
+        self:DisplayFeedback(nil,now,9)
         DrawNative(nil, false)
         BuildPreview(now)
     else
@@ -3121,7 +4163,7 @@ local function StopLayer(layer)
     for _, tile in pairs(layer.tiles) do
         tile.over = nil
         pcall(tile.frame.Hide, tile.frame)
-        if tile.gaze and gazeTarget.item then pcall(ClearGaze, tile) end
+        if tile.targets then pcall(Alerts.ClearTargets, tile) end
         if tile.snow then pcall(ClearSnow, tile) end
         for _, slot in ipairs(tile.slots) do
             if not pcall(StopSlot, slot) then
@@ -3130,11 +4172,7 @@ local function StopLayer(layer)
                 if slot.motion then pcall(slot.motion.Stop, slot.motion) end
                 if slot.settle then pcall(slot.settle.Stop, slot.settle) end
                 slot.settleAt, slot.axisKey, slot.axisEnd, slot.axisRow = nil, nil, nil, nil
-                if slot.fading and Animation and Animation.StopTarget then
-                    pcall(Animation.StopTarget, Animation, slot.frame, "yhud-raid-sample", false)
-                    pcall(slot.frame.SetAlpha, slot.frame, 1)
-                end
-                slot.inMotion, slot.fading, slot.revealAt = nil, nil, nil
+                slot.inMotion = nil
             end
         end
     end
@@ -3143,6 +4181,8 @@ end
 function View:Stop()
     if self.stopped then return end
     self.stopped, self.ctx, self.prewarmPending = true, nil, nil
+    ClearTargetIcon()
+    targetIcon.finished, targetIcon.handoff = nil, nil
     live.allowGenericCast = nil
     for id in pairs(practice.bindings) do practice.bindings[id] = nil end
     if practice.active then pcall(practice.active.frame.Hide, practice.active.frame) end

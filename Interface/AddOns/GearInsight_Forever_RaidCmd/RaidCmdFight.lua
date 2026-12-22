@@ -522,6 +522,8 @@ function F.Shutdown()
     listen(false)
     RC.Cancel("pull")
     F.out = {}
+    F.tipBoss, F.tipHow = nil, nil
+    if RC.UI and RC.UI.HideTip then pcall(RC.UI.HideTip) end
 end
 
 -- ---------- 演练 ----------
@@ -560,51 +562,87 @@ function F.OnDrillMsg(f)
 end
 
 -- ---------- 开战 / 结束（引擎主文件把事件转过来）----------
-function F.Enc(id)
+local function matchName(b, nm)
+    if type(nm) ~= "string" or nm == "" or sec(nm) then return false end
+    if nm == b.zh or nm == b.en then return true end
+    for _, a in ipairs(b.aka or {}) do if nm == a then return true end end
+    if type(b.zh) == "string" and b.zh ~= "" and nm:find(b.zh, 1, true) then return true end
+    return false
+end
+local function popTip(b, how)
+    if not (b and b.tips and M.DB().bosstip and RC.UI and RC.UI.TipCard) then return false end
+    if F.tipBoss == b.key and RC.UI.TipShown and RC.UI.TipShown() then return true end
+    F.tipBoss, F.tipHow = b.key, how
+    pcall(RC.UI.TipCard, b, false)
+    return true
+end
+local function clearTip()
+    if not F.tipBoss then return end
+    F.tipBoss, F.tipHow = nil, nil
+    if RC.UI and RC.UI.HideTip then pcall(RC.UI.HideTip) end
+end
+function F.Enc(id, nm)
     local x = RC.HereRaid()
     local def = x and RC.LoadRaid(x.key)
     for _, b in ipairs(def and def.bosses or {}) do
-        if b.enc == id and b.fight then
-            if F.st and not F.st.drill and F.st.key == b.key then F.st.how = "enc" return true end
-            return F.Start(b.key, { how = "enc" })
+        if (id and b.enc == id) or matchName(b, nm) then
+            local tipped = popTip(b, "enc")
+            if b.fight then
+                if F.st and not F.st.drill and F.st.key == b.key then F.st.how = "enc" return true end
+                return F.Start(b.key, { how = "enc" })
+            end
+            return tipped
         end
     end
     return false
 end
--- 没收到开战事件的兜底：进战斗 1.5 秒后 boss1~5 里有认识的首领
+-- 没收到开战事件的兜底：进战斗 1.5 秒后 boss1~5 里有认识的首领（或带经验卡的首领名匹配）
 function F.Pull()
-    if F.st and not F.st.drill then return end
     local x = RC.HereRaid()
     local def = x and RC.LoadRaid(x.key)
     if not def then return end
-    for i = 1, 5 do
-        local n = npcOf("boss" .. i)
-        if n then
-            for _, b in ipairs(def.bosses) do
-                for _, id in ipairs(b.fight and b.fight.npc or {}) do
-                    if id == n then return F.Start(b.key, { how = "regen" }) end
+    if not (F.st and not F.st.drill) then
+        for i = 1, 5 do
+            local n = npcOf("boss" .. i)
+            if n then
+                for _, b in ipairs(def.bosses) do
+                    for _, id in ipairs(b.fight and b.fight.npc or {}) do
+                        if id == n then popTip(b, "regen"); return F.Start(b.key, { how = "regen" }) end
+                    end
+                end
+            end
+        end
+    end
+    if not F.tipBoss and UnitName then
+        local units = { "boss1", "boss2", "boss3", "boss4", "boss5", "target" }
+        for _, u in ipairs(units) do
+            local ok, nm = pcall(UnitName, u)
+            if ok and type(nm) == "string" and nm ~= "" and not sec(nm) then
+                for _, b in ipairs(def.bosses) do
+                    if b.tips and matchName(b, nm) then return popTip(b, "regen") end
                 end
             end
         end
     end
 end
-function F.OnEvent(e, a1, _, _, _, a5)
+function F.OnEvent(e, a1, a2, _, _, a5)
     local st = F.st
     if e == "ENCOUNTER_START" then
-        F.Enc(tonumber(a1))
+        F.Enc(tonumber(a1), not sec(a2) and a2 or nil)
     elseif e == "ENCOUNTER_END" then
         if st and not st.drill then
             if a5 ~= nil and not sec(a5) then st.kill = (a5 == 1 or a5 == true) end      -- 第 5 个参数：打过了没有
             F.Stop("end")
         end
+        clearTip()
     elseif e == "PLAYER_REGEN_DISABLED" then
         if st and st.drill then F.Stop("combat") end
         RC.Later("pull", 1.5, F.Pull)
     elseif e == "PLAYER_REGEN_ENABLED" then
-        if st and not st.drill and st.how == "regen" then
-            local ok, dead = pcall(UnitIsDeadOrGhost, "player")
-            if not (ok and dead) then F.Stop("regen") end
-        end
+        local ok, dead = pcall(UnitIsDeadOrGhost, "player")
+        local alive = not (ok and dead)
+        if st and not st.drill and st.how == "regen" and alive then F.Stop("regen") end
+        if F.tipBoss and F.tipHow == "regen" and alive then clearTip() end
     elseif e == "GROUP_ROSTER_UPDATE" then
         if st then st.roles = nil end
     end

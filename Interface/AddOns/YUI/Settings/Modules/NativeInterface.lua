@@ -14,7 +14,7 @@ local GUI = YUI.GUI2
 local L = YUI.Locale and YUI.Locale:Get("NativeInterface") or {}
 local SETTINGS_MODULE_ID = IS_SUITE and "suite.settings.native_interface" or "ybar.settings.native_interface"
 local settingsLayout = {}
-local activeSection
+local activeSection = YUI.IsRetail and "visibility" or nil
 local selectedAuraKind = "buffs"
 
 local function GetNative()
@@ -287,6 +287,7 @@ local function AddPlayerAuraSection(Section)
         render = function(host, _, width)
             return GUI.Form:CreateIconSkinControl(host, {
                 width = width, product = "NativeInterface", builtinOnly = true,
+                themeSkin = function() return A:GetThemeSkinId() end, themeLabel = Text("follow_theme"),
                 getStyle = function() return A:GetConfig()[kind] end,
                 getContext = function() return { groupId = kind } end,
                 set = function(patch) A:SetSkin(kind, patch); UpdateStatus() end,
@@ -369,7 +370,7 @@ local function AddPlayerAuraSection(Section)
         if selector.widget then selector.widget:SetValue(value, true) end
         selector.set(value)
     end
-    Section("playerAuras", "player_auras.title", "section.general", {
+    Section("playerAuras", "player_auras.title", "section.enhancements", {
         Grid({
             { type = "checkbox", text = Text("enabled"), searchKey = "player_auras.enabled",
                 get = function() return A:GetConfig().enabled end,
@@ -513,8 +514,8 @@ local function Render(parent)
     else
         visibility[#visibility + 1] = Checkbox("hideBuffCollapseButton", "hide.buff_collapse", "hide.buff_collapse.tooltip")
     end
-    Section("visibility", "section.element_visibility", "section.general", visibility)
     if IS_SUITE then AddPlayerAuraSection(Section) end
+    Section("visibility", "section.element_visibility", "section.general", visibility)
     if YUI.IsForever == true then
         local layout = {}
         AddWindowSettings(layout, native)

@@ -338,6 +338,16 @@ local function GetKnownMountState(itemID)
     return isCollected == true, true
 end
 
+-- 只在读取灰色物品元数据或商人候选时查询，未学习的玩具同样需要保护。
+function Item.IsPoorToy(itemID, quality)
+    if not YUI.IsForever or not itemID then return false end
+    -- wowf 1.60.1.71542 Toy × ItemSparse 唯一灰色玩具。物品信息未就绪时也保护棉绒。
+    if itemID == 5263 then return quality == nil or quality == 0 end
+    if quality ~= 0 or not C_ToyBox or type(C_ToyBox.GetToyInfo) ~= "function" then return false end
+    local ok, id = pcall(C_ToyBox.GetToyInfo, itemID)
+    return ok and not IsSecretValue(id) and id == itemID
+end
+
 local function GetKnownToyState(itemID)
     if not C_ToyBox or type(C_ToyBox.GetToyInfo) ~= "function" or type(PlayerHasToy) ~= "function" then
         return nil

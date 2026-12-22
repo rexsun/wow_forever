@@ -15,5 +15,6 @@
     <Script file="PaladinBlessings_Forever.lua"/>
     <Script file="SoulstoneBinding_Forever.lua"/>
     <Script file="ClassBars_Forever.lua"/>
+    <Script file="Sequences_Forever.lua"/>
     <Include file="!load_Shared.xml"/>
 </Ui>

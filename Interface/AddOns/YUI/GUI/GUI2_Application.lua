@@ -737,13 +737,14 @@ local function ApplyFrameNativeStatusBarStyle(frame, force)
     if not (statusBar and style and GUI2.ApplyNativeStatusBarStyle) then
         return 0
     end
-    return GUI2:ApplyNativeStatusBarStyle(
+    local writes = GUI2:ApplyNativeStatusBarStyle(
         statusBar,
         style,
         frame.gui2ResourceOrientation or frame.orientation,
         GetFrameNativeStatusBarDirection(frame),
         force == true
     )
+    return writes
 end
 
 local function RestoreFrameNativeStatusBarColor(frame)
@@ -3042,13 +3043,17 @@ do
         end
         local directLayer = statusBar.gui2ProjectedOwner == nil
         statusBar = GetVisibleNativeStatusBar(statusBar)
-        local writes = GUI2:ApplyNativeStatusBarStyle(
+        local writes, materialChanged = GUI2:ApplyNativeStatusBarStyle(
             statusBar,
             statusBar.gui2ResourcePointStyle or style or GetResourceNativeStatusBarStyle(frame),
             frame.gui2ResourceOrientation,
             frame.gui2ResourceFillDirection,
             force == true
         )
+        if materialChanged and not force
+            and (frame.gui2RoundedCellCount or frame.gui2BarCorners and frame.gui2BarCorners.active) then
+            frame.gui2ResourceCornerMaterialChanged = true
+        end
         if statusBar.gui2ResourceNativePoint and statusBar.SetRotatesTexture
             and (force == true or writes > 0 or not statusBar.gui2ResourcePointUpright) then
             statusBar:SetRotatesTexture(false)
@@ -3627,6 +3632,9 @@ do
             VerifyResourceRawColorFillStyle,
             frame
         )
+        if frame.gui2ResourceCornerMaterialChanged and not frame.gui2ResourceLayoutPending then
+            GUI2:RefreshBarCorners(frame)
+        end
         local ok, r, g, b, a = pcall(
             GetResourceRawColorComponents,
             colorRaw
@@ -4049,6 +4057,14 @@ do
         mask = tonumber(mask)
         if not mask or mask <= 0 then return false end
         local config = frame.gui2ResourceDisplayConfig or {}
+        -- A provider can use the default charged colour without declaring a
+        -- custom one. Prepare the extra layer only on the first such sample.
+        if not config.chargedPointColor and not config.hasChargedPoints then
+            config.hasChargedPoints = true
+            if frame.gui2RoundedCellCount or frame.gui2BarCorners and frame.gui2BarCorners.active then
+                GUI2:RefreshBarCorners(frame)
+            end
+        end
         local cellsMode = config.mode == "cells" or config.mode == "dots"
         local cells = cellsMode and frame.resourceCells
             or frame.resourceSecretOverlayCells
@@ -5699,7 +5715,7 @@ do
             return #result > 0 and result or nil
         end
 
-        local function RetireDurationHandle(handle)
+        local function RetireFilteredHandle(handle)
             local unitAPI = YUI.API and YUI.API.Unit
             if handle and unitAPI and unitAPI.ReleaseFilteredAuraDisplay then
                 unitAPI.ReleaseFilteredAuraDisplay(handle)
@@ -5719,8 +5735,8 @@ do
             -- The public proxy owns the restricted projection's lifetime.
             -- Never touch its native clip after the Aura initializer returns.
             self.gui2InverseAuraProjection = nil
-            RetireDurationHandle(handle)
-            if spare then RetireDurationHandle(spare.handle) end
+            RetireFilteredHandle(handle)
+            if spare then RetireFilteredHandle(spare.handle) end
         end
 
         -- Only the public proxy may hide/show a sealed timer. A hidden player
@@ -5750,7 +5766,7 @@ do
             local spare = self.gui2DurationCornerSpare or {}
             local nextHandle, projection = spare.handle, spare.projection
             if nextHandle and spare.key ~= key then
-                RetireDurationHandle(nextHandle)
+                RetireFilteredHandle(nextHandle)
                 nextHandle, projection = nil, nil
             end
             spare.handle, spare.projection, spare.key = current, self.gui2InverseAuraProjection, previous
@@ -5967,7 +5983,7 @@ do
                 end
                 if key and not shape.active then
                     local spare = self.gui2DurationCornerSpare
-                    if spare then RetireDurationHandle(spare.handle) end
+                    if spare then RetireFilteredHandle(spare.handle) end
                     self.gui2DurationCornerSpare, key, revision = nil, nil, 0
                 end
                 self.gui2FilteredAuraDurationDisplay = handle
@@ -6181,6 +6197,9 @@ do
                 color,
                 false
             )
+            if GUI2.BindResourceDurationCorners and not GUI2:BindResourceDurationCorners(self, statusBar) then
+                self.gui2ApplicationMaskFailed = true
+            end
             statusBar:Show()
             return statusBar
         end
@@ -6384,6 +6403,10 @@ do
             if ResourceTextHelpers.Points then
                 ResourceTextHelpers.Points:CreateFilteredMaterial(self, statusBar, clipFrame, cell)
             end
+            if not dots and GUI2.BindResourceDurationCorners
+                and not GUI2:BindResourceDurationCorners(cell or self, statusBar) then
+                self.gui2ApplicationMaskFailed = true
+            end
             statusBar:Show()
             return statusBar
         end
@@ -6470,6 +6493,72 @@ do
             return true
         end
 
+        -- Filtered children are only accessible in their initializer. Cache
+        -- the public contour, never a reference to a bound texture or mask.
+        local function ApplicationShape(self)
+            -- Pixel rounding can leave a middle cell one pixel wider than
+            -- the first. Follow the cell whose radius caps last.
+            local shape, largest = self.gui2BarCorners, 0
+            for i = 1, self.gui2RoundedCellCount or 0 do
+                local cell = self.resourceCells[i]
+                local short = math_min(cell.barWidth, cell.barHeight)
+                if short > largest then
+                    shape, largest = cell.gui2BarCorners, short
+                end
+            end
+            if shape and shape.active then return shape end
+        end
+
+        local function ReleaseApplicationHandles(self)
+            RetireFilteredHandle(self.gui2FilteredAuraApplicationDisplay)
+            RetireFilteredHandle(self.gui2ApplicationCornerSpare)
+            self.gui2FilteredAuraApplicationDisplay, self.gui2FilteredAuraApplicationSignature = nil, nil
+            self.gui2ApplicationCornerSpare, self.gui2ApplicationSpareKey = nil, nil
+            self.gui2ApplicationCornerKey, self.gui2ApplicationFailedKey = nil, nil
+            self.gui2ApplicationCornerConfig, self.gui2ApplicationCornerRevision = nil, nil
+            self.gui2FilteredAuraApplicationPublicPreview = nil
+        end
+
+        -- Keep one opposite silhouette for a player buff, just like duration
+        -- bars. Hide only the public proxy. Target listeners must be retired.
+        local function UseApplicationHandle(self, handle, config, signature, key, shape, cellsMode)
+            local old, spare = self.gui2FilteredAuraApplicationDisplay, self.gui2ApplicationCornerSpare
+            local oldKey = self.gui2ApplicationCornerKey
+            local preview = self.gui2ApplicationCornerConfig == config and self.gui2FilteredAuraApplicationPublicPreview
+            local same = self.gui2FilteredAuraApplicationSignature == signature
+            if old ~= handle then
+                if spare and spare ~= handle then RetireFilteredHandle(spare) end
+                self.gui2ApplicationCornerSpare, self.gui2ApplicationSpareKey = nil, nil
+                local suppress = YUI.API.Unit.SetFilteredAuraDisplayIdentitySuppressed
+                if same and suppress and (not key or not oldKey) and IsPlayerHelpfulFilteredAuraHandle(old)
+                    and not old.contextEvent and not old.contextUnitEvent then
+                    suppress(old, true)
+                    if old.identitySuppressed and not old.proxy:IsShown() then
+                        self.gui2ApplicationCornerSpare, self.gui2ApplicationSpareKey = old, oldKey
+                    end
+                end
+                if old ~= self.gui2ApplicationCornerSpare then RetireFilteredHandle(old) end
+                if handle == spare then suppress(handle, self.gui2FilteredAuraIdentitySuppressed == true) end
+                self.gui2FilteredAuraApplicationDisplay = handle
+                self.gui2FilteredAuraApplicationSignature = signature
+                self.gui2ApplicationCornerKey = key
+                ApplyFilteredAuraIdentitySuppression(self, handle)
+            end
+            self.gui2ApplicationCornerConfig = config
+            self.gui2ApplicationCornerRevision = shape and shape.revision or 0
+            SetFilteredAuraApplicationPublicPreview(self, preview == true, cellsMode)
+            return true
+        end
+
+        frame.RefreshResourceApplicationCorners = function(self)
+            local config = self.gui2ResourceDisplayConfig
+            if self.gui2ApplicationCornerConfig ~= config then return end
+            local shape = ApplicationShape(self)
+            if (shape and shape.revision or 0) ~= self.gui2ApplicationCornerRevision then
+                EnsureFilteredAuraApplicationDisplay(self, config)
+            end
+        end
+
         EnsureFilteredAuraApplicationDisplay = function(self, config)
             local existing = self.gui2FilteredAuraApplicationDisplay
             local unitAPI = YUI.API and YUI.API.Unit
@@ -6479,15 +6568,7 @@ do
                 and (self.gui2ResourceActiveCellCount or 0) or 1
             local variants = FilteredAuraApplicationVariants(config, cellCount)
             if not variants then
-                if existing and unitAPI
-                    and unitAPI.ReleaseFilteredAuraDisplay then
-                    unitAPI.ReleaseFilteredAuraDisplay(existing)
-                elseif existing and existing.proxy then
-                    existing.proxy:Hide()
-                end
-                self.gui2FilteredAuraApplicationDisplay = nil
-                self.gui2FilteredAuraApplicationSignature = nil
-                self.gui2FilteredAuraApplicationPublicPreview = nil
+                ReleaseApplicationHandles(self)
                 return false
             end
             local fillR, fillG, fillB, fillA = ResourceColorComponents(
@@ -6526,8 +6607,13 @@ do
                 or config.auraApplicationFillColor
             local _, geometryPixelSize, geometryMainPixels,
                 geometryCrossSize = FilteredAuraApplicationGeometry(self)
+            local shape = ApplicationShape(self)
+            local cornerKey = shape and table.concat({
+                shape.root, shape.radius, shape.bits, shape.inset, shape.wrap, shape.pixel,
+            }, ":") or nil
             local signature = table.concat({
                 table.concat(variantSignature, ";"),
+                tostring(cellsMode and config.segmentSpacing),
                 tostring(config.auraApplicationUnit or "player"),
                 tostring(config.auraApplicationFilter or "HELPFUL"),
                 tostring(config.auraApplicationRequirePlayerSource == true),
@@ -6600,14 +6686,19 @@ do
                     { 1, 1, 1, 1 }
                 ),
             }, ":")
-            if existing
-                and self.gui2FilteredAuraApplicationSignature == signature then
-                SetFilteredAuraApplicationPublicPreview(
-                    self,
-                    false,
-                    cellsMode
-                )
-                return true
+            if self.gui2ApplicationCornerConfig ~= config or self.gui2FilteredAuraApplicationSignature ~= signature then
+                self.gui2ApplicationFailedKey = nil
+            elseif shape and self.gui2ApplicationFailedKey == cornerKey then
+                GUI2:ClearResourceCornerShape(self)
+                shape, cornerKey = nil, nil
+            end
+            if existing and self.gui2FilteredAuraApplicationSignature == signature then
+                if self.gui2ApplicationCornerKey == cornerKey then
+                    return UseApplicationHandle(self, existing, config, signature, cornerKey, shape, cellsMode)
+                elseif self.gui2ApplicationCornerSpare and self.gui2ApplicationSpareKey == cornerKey
+                    and unitAPI and unitAPI.SetFilteredAuraDisplayIdentitySuppressed then
+                    return UseApplicationHandle(self, self.gui2ApplicationCornerSpare, config, signature, cornerKey, shape, cellsMode)
+                end
             end
             if not (unitAPI and unitAPI.CreateFilteredAuraDisplay) then
                 return false
@@ -6837,6 +6928,7 @@ do
                     }
                 end
             end
+            self.gui2ApplicationMaskFailed = nil
             local handle = unitAPI.CreateFilteredAuraDisplay(self.track, {
                 unit = config.auraApplicationUnit or "player",
                 filter = config.auraApplicationFilter or "HELPFUL",
@@ -6845,17 +6937,15 @@ do
                 slots = slots,
             })
             if not handle then return false end
-            -- Keep the committed binding until its replacement is registered.
-            if existing and unitAPI.ReleaseFilteredAuraDisplay then
-                unitAPI.ReleaseFilteredAuraDisplay(existing)
-            elseif existing and existing.proxy then
-                existing.proxy:Hide()
+            if shape and self.gui2ApplicationMaskFailed then
+                RetireFilteredHandle(handle)
+                GUI2:ClearResourceCornerShape(self)
+                local registered = EnsureFilteredAuraApplicationDisplay(self, config)
+                if registered then self.gui2ApplicationFailedKey = cornerKey end
+                return registered
             end
-            self.gui2FilteredAuraApplicationDisplay = handle
-            self.gui2FilteredAuraApplicationSignature = signature
-            SetFilteredAuraApplicationPublicPreview(self, false, cellsMode)
-            ApplyFilteredAuraIdentitySuppression(self, handle)
-            return true
+            -- Keep the committed binding until its replacement is registered.
+            return UseApplicationHandle(self, handle, config, signature, cornerKey, shape, cellsMode)
         end
 
         frame.SetResourceFillColor = function(self, color)
@@ -6937,11 +7027,12 @@ do
                 -- Colour picks may also change the alpha and the required
                 -- clipping. Keep the compiled group style immutable.
                 local state = self.gui2BarCorners
-                if state and state.active and GUI2.RefreshProjectedBarCorners then
+                if self.gui2RoundedCellCount then state = self.resourceCells[1].gui2BarCorners end
+                if state and state.active and GUI2.RefreshBarCorners then
                     local preview = state.previewColor or {}
                     state.previewColor = preview
                     preview[1], preview[2], preview[3], preview[4] = r, g, b, a
-                    GUI2:RefreshProjectedBarCorners(self, true, preview)
+                    GUI2:RefreshBarCorners(self, true, preview)
                 end
                 for index = 1, self.gui2ResourceActiveCellCount or 0 do
                     local cell = self.resourceCells[index]
@@ -7082,6 +7173,11 @@ do
                     end
                 end
             end
+            -- A native material replacement can also be discovered by a
+            -- value update. Forced restyles already refresh after layout.
+            if self.gui2ResourceCornerMaterialChanged and not force and not self.gui2ResourceLayoutPending then
+                GUI2:RefreshBarCorners(self)
+            end
             return changed
         end
         frame.SetResourceFillStyle = function(self, snapshot)
@@ -7107,7 +7203,7 @@ do
                     (self.gui2ResourceFillStyleRevision or 0) + 1
             end
             local applied = self:RefreshResourceFillStyle(changed)
-            if (changed or applied) and GUI2.RefreshBarCorners and self.gui2CornerKind == "bar"
+            if changed and GUI2.RefreshBarCorners and self.gui2CornerKind == "bar"
                 and not self.gui2ResourceLayoutPending then
                 GUI2:RefreshBarCorners(self)
             end
@@ -7369,26 +7465,13 @@ do
         end
         frame.ReleaseFilteredAuraDisplays = function(self)
             ReleaseFilteredAuraDurationDisplay(self)
+            ReleaseApplicationHandles(self)
             GUI2:SetProjectedStatusBarInverse(self, false)
-            local unitAPI = YUI.API and YUI.API.Unit
-            for _, field in ipairs({
-                "gui2FilteredAuraApplicationDisplay",
-                "gui2ResourceExtraTextDisplay",
-            }) do
-                local handle = self[field]
-                if handle and unitAPI
-                    and unitAPI.ReleaseFilteredAuraDisplay then
-                    unitAPI.ReleaseFilteredAuraDisplay(handle)
-                elseif handle and handle.proxy then
-                    handle.proxy:Hide()
-                end
-                self[field] = nil
-            end
+            RetireFilteredHandle(self.gui2ResourceExtraTextDisplay)
+            self.gui2ResourceExtraTextDisplay = nil
             self.gui2ResourceStructuralMaxPending = nil
             self.gui2ResourceExtraTextSignature = nil
             self.gui2ResourceFilteredTimeText = nil
-            self.gui2FilteredAuraApplicationSignature = nil
-            self.gui2FilteredAuraApplicationPublicPreview = nil
             self.gui2FilteredAuraIdentitySuppressed = nil
             return true
         end

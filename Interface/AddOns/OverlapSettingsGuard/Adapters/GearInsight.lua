@@ -60,7 +60,8 @@ local SETTINGS = {
   FungalMark = { values = { raidFungal = { mark = false, say = false } } },
   BossWarn = { values = { raidWarn = { on = false } } },
   -- The engine stays for click-only tools (assignments, leader call strip, ready check).
-  RaidCmd = { values = { raidCmd = { alert = false, panel = false, tip = false, recap = false } } },
+  -- 1.15.1: popTip reads bosstip at each pull; /gi sonya opens the card without reading it.
+  RaidCmd = { values = { raidCmd = { alert = false, panel = false, tip = false, recap = false, bosstip = false } } },
   DeathLog = { values = { raidDeath = { on = false } } },
   RaidAutoInv = { values = { raidScan = { ai = false, aiReply = false, grpAuto = false }, raidBuild = { listDetect = false } } },
   -- LockoutHook loads the tracker when the Group module loads while lockout.on is not false.

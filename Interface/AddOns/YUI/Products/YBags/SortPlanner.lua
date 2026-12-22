@@ -217,7 +217,8 @@ end
 
 local function BankRankLess(a,b)
     local x,y=a.item,b.item
-    if (x.quality==0)~=(y.quality==0) then return y.quality==0 end
+    local xJunk,yJunk=C.IsJunk(x),C.IsJunk(y)
+    if xJunk~=yJunk then return yJunk end
     local xClass,yClass=x.classID or 99,y.classID or 99
     if xClass~=yClass then return xClass<yClass end
     if x.itemID~=y.itemID then return x.itemID<y.itemID end

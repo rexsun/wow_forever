@@ -11,13 +11,15 @@ local recipes = setmetatable({}, { __mode = "k" })
 local function Recipe(cfg)
     local skins, id = GUI.IconSkins, cfg.skinId
     if not skins.definitions[id] then id = skins.defaultId end
+    local shapeId = cfg.followTheme and A.appliedThemeSkin or id
     local options = cfg.skinOptions
     local cached = recipes[options]
-    if not cached or cached.id ~= id then
+    if not cached or cached.id ~= id or cached.shapeId ~= shapeId then
         local recipe = skins:Resolve({ skinId = id, skinOptions = options }, "NativeInterface")
+        recipe.shape = skins.definitions[shapeId].shape
         recipe.customColor = options[id] and options[id].borderColor ~= nil
         recipe.customBorder = options[id] and options[id].border ~= nil
-        cached = { id = id, recipe = recipe }
+        cached = { id = id, shapeId = shapeId, recipe = recipe }
         recipes[options] = cached
     end
     return cached.recipe
@@ -108,7 +110,7 @@ local function BindWarning(r, owner, texture, width, height)
     local formatter = WarningFormat(texture, width, height)
     if not formatter then return false end
     cd:SetCountdownFormatter(formatter)
-    if not r.warningBound then
+    if r.warningGroup == nil then
         local text = cd:GetCountdownFontString()
         text:ClearAllPoints()
         text:SetPoint("CENTER", r.icon, "CENTER")
@@ -116,9 +118,13 @@ local function BindWarning(r, owner, texture, width, height)
         text:SetWordWrap(false)
         text:SetShadowOffset(0, 0)
         cd:SetMinimumCountdownDuration(0)
-        local group = Pulse(owner, text, 0, 1 - MIN_ALPHA)
-        if not group then return false end
-        owner:AddAuraShownAnimation(group)
+        -- 动画由按钮持有。创建失败时停用，只有注册被拒绝时才复用原组重试。
+        r.warningGroup = false
+        r.warningGroup = Pulse(owner, text, 0, 1 - MIN_ALPHA) or false
+    end
+    if not r.warningGroup then return false end
+    if not r.warningBound then
+        owner:AddAuraShownAnimation(r.warningGroup)
         r.warningBound = true
     end
     return true

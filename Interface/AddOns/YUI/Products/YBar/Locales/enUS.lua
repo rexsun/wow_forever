@@ -25,6 +25,7 @@ YUI.Locale:Register("YBar", "enUS", {
     ["clock.tooltip.server_time"] = "Server Time",
     ["clock.tooltip.local_time"] = "Local Time",
     ["clock.tooltip.saved_instances"] = "Saved Instances:",
+    ["clock.tooltip.hidden_progress"] = " (Hidden %d/1)",
     ["clock.tooltip.open_calendar"] = "Open Calendar",
     ["clock.tooltip.open_clock"] = "Open Clock",
     ["clock.difficulty.mythic"] = "Mythic",

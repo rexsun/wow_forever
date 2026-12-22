@@ -20,7 +20,7 @@ local L = function(a, b) return ns.L(a, b) end
 local DL = {}
 R.DL = DL
 DL.MAX, DL.WIN, DL.CAP, DL.SESSION = 25, 10, 40, 10
-local members, cur, lastCur, fr, CLEU = {}, nil, nil, nil, nil
+local members, cur, lastCur, fr, CLEU, cleuReg = {}, nil, nil, nil, nil, false
 local seenRecap, pendingDM, dmFights, dmRetry = {}, {}, {}, nil
 DL.members = members
 DL.fights = {}
@@ -196,17 +196,17 @@ end
 --   · deathRecapID 战斗中也非机密、每条死亡唯一 → 按 rid 去重，同一人战复/复生再死也能两条都记；
 --   · 战斗中若回放事件/名字/时间返回机密值 → 暂存 pendingDM，脱战（ENCOUNTER_END / PLAYER_REGEN_ENABLED + 延迟补拉）或打开页面时解出明文写入。
 local function inCombat() return InCombatLockdown and InCombatLockdown() and true or false end
+local function dmReady()
+    return C_DamageMeter and Enum and Enum.DamageMeterType and Enum.DamageMeterType.Deaths
+        and (C_DamageMeter.GetCombatSessionFromType or C_DamageMeter.GetCombatSessionFromID) and true or false
+end
 local function cleuAllowed()
-    if not CLEU then return false end
+    if not CLEU or dmReady() then return false end
     if C_EventUtils and C_EventUtils.IsEventRestricted then
         local ok, r = pcall(C_EventUtils.IsEventRestricted, "COMBAT_LOG_EVENT_UNFILTERED")
         if ok and r then return false end
     end
     return true
-end
-local function dmReady()
-    return C_DamageMeter and Enum and Enum.DamageMeterType and Enum.DamageMeterType.Deaths
-        and (C_DamageMeter.GetCombatSessionFromType or C_DamageMeter.GetCombatSessionFromID) and true or false
 end
 local function recapToDeath(rid, info, force)
     local raw, secretHit
@@ -425,10 +425,14 @@ local function fan(...)
 end
 function DL.SyncSub()
     if not fr then return end
-    local want = (not DL.active) and nsub > 0 and DL.InRaid() and true or false
+    local want = (not DL.active) and nsub > 0 and DL.InRaid() and cleuAllowed() and true or false
     if want == (DL.subOnly or false) then return end
     DL.subOnly = want
-    pcall(want and fr.RegisterEvent or fr.UnregisterEvent, fr, "COMBAT_LOG_EVENT_UNFILTERED")
+    if want then
+        if not cleuReg then cleuReg = true; pcall(fr.RegisterEvent, fr, "COMBAT_LOG_EVENT_UNFILTERED") end
+    elseif cleuReg and not DL.active then
+        cleuReg = false; pcall(fr.UnregisterEvent, fr, "COMBAT_LOG_EVENT_UNFILTERED")
+    end
 end
 function DL.Sub(fn)
     if type(fn) ~= "function" or subs[fn] then return end
@@ -451,7 +455,11 @@ function DL.Zone()
     DL.active = on
     local f = on and fr.RegisterEvent or fr.UnregisterEvent
     for _, e in ipairs(EVS) do pcall(f, fr, e) end
-    if not on or cleuAllowed() then pcall(f, fr, "COMBAT_LOG_EVENT_UNFILTERED") end
+    if on and cleuAllowed() then
+        if not cleuReg then cleuReg = true; pcall(fr.RegisterEvent, fr, "COMBAT_LOG_EVENT_UNFILTERED") end
+    elseif cleuReg then
+        cleuReg = false; pcall(fr.UnregisterEvent, fr, "COMBAT_LOG_EVENT_UNFILTERED")
+    end
     if on then DL.Roster(); pcall(DL.PullDM, "zone") else members = {}; DL.members = members; cur = nil; lastCur = nil end
     DL.subOnly = nil
     DL.SyncSub()

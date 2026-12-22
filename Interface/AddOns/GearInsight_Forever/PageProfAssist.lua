@@ -452,7 +452,7 @@ local function anchorRow()
     UI().item("Interface\\Icons\\INV_Misc_Gear_08", t, sub, { t, sub, ns.L("命令：/gi 专业提示", "Command: /gi profhint") }, nil, function()
         X.Set(not on)
         if ns.RefreshProfPage then ns.RefreshProfPage() end
-    end)
+    end, on and ns.L("关闭", "Turn off") or ns.L("打开", "Turn on"))
 end
 
 local function renderCraft(key, s)

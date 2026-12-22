@@ -266,7 +266,9 @@ function GR.Step()
     job.tries[mv.key] = (job.tries[mv.key] or 0) + 1
     if job.tries[mv.key] > GR.TRIES then job.skip[mv.key] = true
     elseif cnt[tg] < 5 then
-        pcall(SetRaidSubgroup, mv.index, tg); job.moved = job.moved + 1
+        local ok2, err2 = pcall(SetRaidSubgroup, mv.index, tg)
+        if not ok2 then R.Print("|cffff6060" .. L("调小队失败：", "Move failed: ") .. tostring(err2) .. "|r"); job.skip[mv.key] = true
+        else job.moved = job.moved + 1 end
     else
         local best, bs
         for _, o in ipairs(inG[tg]) do
@@ -274,7 +276,11 @@ function GR.Step()
             local s = (og == mv.group and 3) or (og == nil and 1) or (og ~= tg and 2) or 0
             if s > 0 and o.index and (not bs or s > bs) then best, bs = o, s end
         end
-        if best then pcall(SwapRaidSubgroup, mv.index, best.index); job.moved = job.moved + 1 else job.skip[mv.key] = true end
+        if best then
+            local ok2, err2 = pcall(SwapRaidSubgroup, mv.index, best.index)
+            if not ok2 then R.Print("|cffff6060" .. L("换小队失败：", "Swap failed: ") .. tostring(err2) .. "|r"); job.skip[mv.key] = true
+            else job.moved = job.moved + 1 end
+        else job.skip[mv.key] = true end
     end
     job.steps = job.steps + 1
     if C_Timer and C_Timer.After then C_Timer.After(GR.STEP, GR.Step) end

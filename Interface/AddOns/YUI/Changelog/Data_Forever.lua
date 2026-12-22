@@ -1,6 +1,32 @@
 -- Generated from Docs/Products/YUI/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("suite", {
+-- YUI-Notes-Record: v382|forever|64c95aa540b8fed7fb1e12cbd372d061068987a2463d478356551b8490ab3c3a
+    {
+        version = "v382",
+        date = "2026-12-22",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "新增：安装向导 可预览圆角和直角风格，并按当前配置应用。",
+                "新增：副本监控 支持深穴隐藏首领翁布里诺斯的机制提醒和时间轴。",
+                "新增：施法点名 可突出本人或只显示点到自己的技能。",
+                "新增：背包 任务物品分为「任务在用」「按需保留」「建议清理」三类。",
+                "新增：库存提示 可设置显示角色数量，按住 Shift 展开全部。",
+                "优化：广告过滤 寻求组队频道可过滤商业广告，保留重复招募。",
+                "修复：背包 灰色玩具可正常右键使用，并受自动出售和清理保护。",
+            },
+            enUS = {
+                "Added: Setup Preview and apply rounded or square corners per profile.",
+                "Added: Raid Monitors Added Umbrinoth alerts and a timeline.",
+                "Added: Cast Targets Highlight or show only your name.",
+                "Added: Bags Quest items are grouped by active use, optional use and suggested cleanup.",
+                "Added: Inventory Choose how many characters to show. Hold Shift to see all.",
+                "Improved: Ad Filter Hide ads in Looking For Group without merging recruitment posts.",
+                "Fixed: Bags Poor-quality toys work on right-click and are safe from auto-sell and cleanup.",
+            },
+        },
+    },
 -- YUI-Notes-Record: v381|forever|60dc10a2bbf4b7a47b086df0a8e60a982d22734ae7fd863cdbaafa85f9751094
     {
         version = "v381",
@@ -208,34 +234,6 @@ CL:Register("suite", {
                 "Quest cleanup shows reputation turn-ins and vendor uses, and profession tooltips show stock.",
                 "Added four flight points and routes, and reputation bars now show current and target values.",
                 "Fixed quest items missing from the action bar in some areas.",
-            },
-        },
-    },
--- YUI-Notes-Record: v372|forever|704f6b640d973598e6cdd60d0f9518197f93a8421f39c0d3c314486175efdef0
-    {
-        version = "v372",
-        date = "2026-12-04",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "新增「寻求组队+」测试版，支持筛选队伍与玩家、发布招募。",
-                "任务追踪新增极简模式和平滑滚动，修正跨区和副本任务归组。",
-                "右键可共享任务、启动 Polestar 指南。战斗中可用外侧栏已绑定的普通任务道具。",
-                "背包新增任务物品清理，修正物品次数与分类，板条箱选材时显示实际堆叠。",
-                "掉落历史按副本场次分组，结算名单和点数更清晰。",
-                "优化物品候选和饰品提示，修复复活后消耗品条不显示。",
-                "聊天条可右键加入或退出综合、交易频道。",
-                "点击传送菜单外即可关闭，达拉然传送仅在学会后显示。",
-            },
-            enUS = {
-                "Added the Group Finder+ beta with filters for groups and players, and tools to post listings.",
-                "Added Minimal mode and smooth scrolling to the quest tracker. Fixed cross-zone and dungeon quest grouping.",
-                "Right-click to share quests or start Polestar guides. Regular quest items already bound to the side bar remain usable in combat.",
-                "Added Quest Item Cleanup, fixed item charges and categories, and showed actual stacks when filling crates.",
-                "Loot history now groups drops by instance run, with clearer names and rolls.",
-                "Improved item flyouts and trinket tooltips. Fixed the consumables bar after resurrection.",
-                "Right-click General or Trade on the Chat Bar to join or leave.",
-                "Click outside to close the teleport menu. Dalaran appears once learned.",
             },
         },
     },

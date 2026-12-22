@@ -1133,6 +1133,21 @@ YAB.Defaults = {
     },
 }
 
+-- This preference belongs to the account, outside profiles and action bar presets.
+if Client.prowlPaging then
+    function YAB:IsProwlPagingEnabled()
+        local global = YUI.DB and YUI.DB.GetGlobal and YUI.DB:GetGlobal(self.PRODUCT_ID)
+        return global ~= nil and global.yactionbarProwlPaging == true
+    end
+
+    function YAB:SetProwlPagingEnabled(enabled)
+        local global = YUI.DB and YUI.DB.GetGlobal and YUI.DB:GetGlobal(self.PRODUCT_ID)
+        if not global or (global.yactionbarProwlPaging == true) == enabled then return end
+        global.yactionbarProwlPaging = enabled == true or nil
+        if self.Adapter:UsesFormAuraPaging() then self.BarManager:RefreshMainPaging() end
+    end
+end
+
 for _, config in pairs(YAB.Defaults.bars or {}) do
     FillTextDefaults(config)
     FillDefaults(config, PROFESSION_QUALITY_BASELINE_DEFAULTS)

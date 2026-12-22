@@ -6,6 +6,7 @@
     <Script file="..\..\Core\QuestItemData.lua"/>
     <Script file="QuestCleanupData.lua"/>
     <Script file="QuestItemRelations_Forever.lua"/>
+    <Script file="QuestUsage_Forever.lua"/>
     <Script file="Badges.lua"/>
     <Script file="Config.lua"/>
     <Script file="Classification.lua"/>

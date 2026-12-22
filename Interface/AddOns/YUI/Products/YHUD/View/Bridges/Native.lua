@@ -5428,6 +5428,12 @@ local function ApplyBarVisualStyle(frame, runtime, binding, styleState)
         local chrome = styleState.nativeStatusChrome
         local appearance = monitor and monitor.appearanceOverride
         local corners = appearance and appearance.barCorners or runtime.barCorners
+        -- A shared Core may predate direct threshold material masking. Never
+        -- round just the base under an independently painted, square tint.
+        if projection.gui2AuraBarThresholdRoot and not (gui.ReleaseAuraThresholdCorners
+            and projection.gui2AuraBarThresholdMaterials) then
+            corners = false
+        end
         if gui.SetExternalBarCorners then
             if not (entry and monitor and YHUD:CanUseBarCorners(entry, monitor)) then corners = false end
             projection.gui2ProjectedTrackTexture = chrome.track

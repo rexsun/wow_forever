@@ -1,32 +1,34 @@
 -- Generated from Docs/Products/YUI_OrbitInfoBar/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("ybar", {
--- YUI-Notes-Record: orbit-144|forever|dd9a92dca6b5fe80a2e7c8454add7481ee974034f2dc4bd28499ef4eac99d1e3
+-- YUI-Notes-Record: orbit-144|forever|8ab814e5cf7260fa4f988d416b66c756f1df8ee390b6fac28c6b5fd51cfea591
     {
         version = "orbit-144",
-        date = "2026-12-18",
+        date = "2026-12-22",
         clients = { "Forever" },
         content = {
             zhCN = {
+                "新增：时钟 深穴常规首领全部击败后，脱战可查看隐藏首领进度。",
                 "优化：爆本统计 显示两张挑战券的剩余次数和恢复倒计时，支持自动向小队播报。",
-                "修复：爆本统计 重新进入相同进度不再重复扣券，恢复时间从最后一次正常离本开始计算。",
-                "修复：时钟 查看副本进度时可能报错或出现列错位。",
+                "修复：爆本统计 重进相同进度不再重复扣券，恢复时间从最后一次正常离本开始计算。",
+                "修复：时钟 副本进度提示有时会报错，或在主城出现三列错位。",
                 "修复：标记条 战斗中可点击信息条上的标记条按钮展开或收起。",
                 "修复：微菜单 点击法术书有时会打开天赋页。",
             },
             enUS = {
+                "Added: Clock After clearing all eight regular bosses in The Barrow Deeps, check hidden boss progress out of combat.",
                 "Improved: Dungeon Lockout View both tickets and their recovery timers, with optional automatic party announcements.",
-                "Fixed: Dungeon Lockout Returning to the same instance progress no longer consumes another ticket. Recovery starts from the last normal exit.",
-                "Fixed: Clock Viewing instance progress could cause errors or misaligned columns.",
+                "Fixed: Dungeon Lockout Re-entry no longer costs a second ticket. Recovery starts at the last normal exit.",
+                "Fixed: Clock Lockout tooltips could trigger errors or show misaligned columns in cities.",
                 "Fixed: Raid Markers The info bar button now toggles the marker bar in combat.",
                 "Fixed: Micro Menu Clicking the spellbook could open talents instead.",
             },
         },
     },
--- YUI-Notes-Record: orbit-144|mainline|b29192fe35522dc5da1f0c055348d226730621115e0e8802b2df81ab255cae18
+-- YUI-Notes-Record: orbit-144|mainline|ebbb60779df0ff1e56825c5779e4d901a688da342bf36f651e03930c2f41e314
     {
         version = "orbit-144",
-        date = "2026-12-18",
+        date = "2026-12-22",
         clients = { "Retail" },
         content = {
             zhCN = {
@@ -36,10 +38,10 @@ CL:Register("ybar", {
                 "修复：主题外观 刷新进度条样式时可能报错。",
             },
             enUS = {
-                "Improved: Info Bar Only the hovered item lights up, and its colors return when the cursor leaves.",
-                "Fixed: Raid Markers The info bar button now toggles the marker bar in combat.",
-                "Fixed: Micro Menu Clicking the spellbook could open talents instead.",
-                "Fixed: Theme Refreshing progress bar styles could cause errors.",
+                "Improved: Info Bar Only the hovered item lights up.",
+                "Fixed: Raid Markers Toggle the marker bar in combat.",
+                "Fixed: Micro Menu Spellbook could open talents.",
+                "Fixed: Theme Refreshing bars could cause errors.",
             },
         },
     },

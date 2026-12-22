@@ -604,6 +604,55 @@ local function RefreshFunnel(button)
     PaintTool(button)
 end
 
+-- 鼠标移到覆盖层时，聊天框可能先收到 OnLeave，随后移出边界却不再收到事件。
+-- 只登记实际显示的底板。多窗共用一次唤醒，复查只负责收起，不重绘或唤醒其他窗口。
+local visibleStrips = setmetatable({}, { __mode = "k" })
+local hoverTimer, CheckToolHover
+
+local function HideTools(frame)
+    local button = buttonFrames[frame]
+    if button then
+        visibleStrips[button.toolStrip] = nil
+        if hoverTimer and not next(visibleStrips) then
+            Adapter:CancelOneShotTimer(hoverTimer)
+            hoverTimer = nil
+        end
+        button.toolStrip:Hide()
+        button:Hide()
+    end
+    if scrollButtonFrames[frame] then scrollButtonFrames[frame]:Hide() end
+    if filterButtons[frame] then filterButtons[frame]:Hide() end
+end
+
+local function ScheduleHoverCheck()
+    if not hoverTimer and next(visibleStrips) and Adapter.CreateOneShotTimer then
+        hoverTimer = Adapter:CreateOneShotTimer(0.2, CheckToolHover)
+    end
+end
+
+CheckToolHover = function()
+    hoverTimer = nil
+    for _, frame in pairs(visibleStrips) do
+        if YChat.ElementFade and YChat.ElementFade:GetFrameVisibility(frame) == 0 then
+            HideTools(frame)
+        else
+            RefreshButtonVisibility(frame, true)
+        end
+    end
+    ScheduleHoverCheck()
+end
+
+local function ToolStripShown(strip)
+    visibleStrips[strip] = strip:GetParent()
+    ScheduleHoverCheck()
+end
+
+local function ToolStripHidden(strip)
+    -- 父窗口隐藏时子控件自身仍可处于 shown 状态，避免切回标签时闪现旧工具条。
+    local frame = visibleStrips[strip]
+    if frame then HideTools(frame) end
+end
+
 local function EnsureButtons(frame)
     local button = buttonFrames[frame]
     if button then return button, scrollButtonFrames[frame] end
@@ -619,6 +668,8 @@ local function EnsureButtons(frame)
         surface = "color.surface.sunken", border = "color.border.strong", radius = 8, pixelOutline = true,
     })
     strip:Hide()
+    strip:HookScript("OnShow", ToolStripShown)
+    strip:HookScript("OnHide", ToolStripHidden)
     strip:EnableMouse(false)
     strip:SetFrameLevel((frame:GetFrameLevel() or 1) + 10)
     local highlight = GUI2:CreatePanel(strip, {
@@ -647,17 +698,7 @@ local function EnsureButtons(frame)
     return button, scrollButton
 end
 
-local function HideTools(frame)
-    local button = buttonFrames[frame]
-    if button then
-        button.toolStrip:Hide()
-        button:Hide()
-    end
-    if scrollButtonFrames[frame] then scrollButtonFrames[frame]:Hide() end
-    if filterButtons[frame] then filterButtons[frame]:Hide() end
-end
-
-RefreshButtonVisibility = function(frame)
+RefreshButtonVisibility = function(frame, checkOnly)
     local button = buttonFrames[frame]
     local scrollButton = scrollButtonFrames[frame]
     if not button or not scrollButton then return false, "copy-button-unavailable" end
@@ -676,7 +717,9 @@ RefreshButtonVisibility = function(frame)
             or Adapter:IsObjectMouseOver(button) == true
             or (showFilter and Adapter:IsObjectMouseOver(filter) == true)
             or Adapter:IsObjectMouseOver(scrollButton) == true)
-    if visible then
+    if not visible then
+        HideTools(frame)
+    elseif not checkOnly then
         button.toolStrip:Show()
         button:Show()
         scrollButton:Show()
@@ -686,8 +729,6 @@ RefreshButtonVisibility = function(frame)
         elseif filter then
             filter:Hide()
         end
-    else
-        HideTools(frame)
     end
     return true
 end
@@ -797,6 +838,7 @@ end
 
 function CopyViewer:GetRuntimeGauges(target)
     target = target or {}
+    target.activeTimers = (target.activeTimers or 0) + (hoverTimer and 1 or 0)
     target.copyPopupShown = self.popup and self.popup:IsShown() and 1 or 0
     target.copyBufferedLines = #exportLines
     return target

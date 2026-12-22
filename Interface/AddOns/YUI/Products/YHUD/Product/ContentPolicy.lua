@@ -1998,9 +1998,15 @@ function YHUD:CanUseBarCorners(entry, monitor)
     if not entry or not monitor or monitor.view ~= "bar" then return false end
     local appearance = monitor.appearanceOverride
     local progress = appearance and appearance.barProgress
-    if progress and progress.source ~= "time" then return false end
-    if appearance and appearance.stackThresholds and appearance.stackThresholds.enabled then return false end
-    if self:IsLogicalEquipmentAuraParent(entry, monitor) or entry.bundleKind == "externalBuff" then return false end
+    local stacks = progress and progress.source == "aura-stacks"
+    if progress and progress.source ~= "time" and not stacks then return false end
+    local thresholds = appearance and appearance.stackThresholds
+    local layered = thresholds and thresholds.enabled and self:CanUseBarAuraProgress(entry, monitor)
+        and (thresholds.low and thresholds.low.enabled or thresholds.high and thresholds.high.enabled)
+    -- Use the same capability for the inspector, preview and native bridge
+    -- when another product loaded an older shared Core first.
+    if (stacks or layered) and YUI.GUI2 and not YUI.GUI2.ReleaseAuraThresholdCorners then return false end
+    if self:IsLogicalEquipmentAuraParent(entry, monitor) then return false end
     if entry.origin == "official-cdm" then
         local category = self:GetOfficialNativeCategoryTarget(entry, monitor)
             or entry.displayCategory or entry.officialCategory
@@ -2008,7 +2014,17 @@ function YHUD:CanUseBarCorners(entry, monitor)
             return true
         end
     end
-    return not self:IsFilteredAuraMonitor(entry, monitor)
+    if stacks then return false end
+    -- The external-buff parent edits the same timer as its filtered children.
+    -- Older shared Cores cannot bind these layers before native ownership.
+    if entry.bundleKind == "externalBuff" or self:IsFilteredAuraMonitor(entry, monitor) then
+        local gui = YUI.GUI2
+        return entry.sourceType == self.PLAYER_AURA_SOURCE_TYPE and gui ~= nil
+            and gui.SetBarCornerStyle ~= nil and gui.SetFilteredAuraBarCorners ~= nil
+    end
+    -- A separate display without a common initializer (e.g. missing Aura)
+    -- cannot share the projected contour.
+    return not layered
 end
 
 function YHUD:NormalizeGroupContentPolicy(group)

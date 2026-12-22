@@ -6072,6 +6072,16 @@ do
         return raidRoles[roles] == true
     end
 
+    local raidEntrances = { pop=true, fade=true, none=true }
+    function YHUD:IsRaidEntrance(value)
+        return raidEntrances[value] == true
+    end
+
+    local raidTargetModes = { emphasize=true, all=true, self=true, off=true }
+    function YHUD:IsRaidTargetMode(value)
+        return raidTargetModes[value] == true
+    end
+
     function YHUD:IsRaidTextOutline(value)
         return COOLDOWN_TEXT_OUTLINES[value] == true
     end
@@ -6237,7 +6247,7 @@ do
     function YHUD:NormalizeRaidMonitorSettings(settings)
         settings = type(settings) == "table" and settings or {}
         local layout = type(settings.layout) == "table" and settings.layout or {}
-        local result = { layout = {}, vis = {} }
+        local result = { layout = {}, vis = {}, hideTargetsWithBossMod = settings.hideTargetsWithBossMod ~= false }
         for kind, defaults in pairs(placements) do
             local row = type(layout[kind]) == "table" and layout[kind] or {}
             -- 拖动会清除锚点并保存屏幕坐标。只有完全未设位置时才补默认锚点。
@@ -6249,6 +6259,7 @@ do
                 x = Number(row.x, 0, 100, defaults[1]),
                 y = Number(row.y, 0, 100, defaults[2]),
                 placement = self:NormalizeRaidPlacement(kind, placement, layout),
+                entrance = NormalizeChoice(row.entrance, raidEntrances, kind == "alert" and "pop" or "none"),
                 size = Number(row.size, 60, 160, 100),
                 opacity = Number(row.opacity, 20, 100, 100),
                 color = type(row.color) == "string" and row.color:match("^#%x%x%x%x%x%x$")
@@ -6306,6 +6317,7 @@ do
                     if raidRoles[row.roles] then override.roles = row.roles end
                     if placements[row.view] then override.view = row.view end
                     if type(row.smallText) == "boolean" then override.smallText = row.smallText end
+                    if raidTargetModes[row.targetMode] then override.targetMode = row.targetMode end
                     override.lead = Number(row.lead, 0, 60)
                     if next(override) then result.vis[uid] = override end
                 end

@@ -1835,7 +1835,11 @@ local ACTION_GRID_REASON_SECURE = [[
         if button:GetAttribute("yab-action-active") == true
             and button:GetAttribute("yab-hide-empty") == true
             and not HasAction(button:GetAttribute("action") or 0) then
-            if active then button:Show(true) else button:Hide(true) end
+            if active or (button:GetAttribute("yab-sequence") and button:GetAttribute("type") == "click") then
+                button:Show(true)
+            else
+                button:Hide(true)
+            end
         end
     end
 ]]
@@ -1847,6 +1851,7 @@ local ACTION_GRID_RESET_SECURE = [[
     for button in pairs(yabActionButtons) do
         if button:GetAttribute("yab-action-active") == true
             and button:GetAttribute("yab-hide-empty") == true
+            and not (button:GetAttribute("yab-sequence") and button:GetAttribute("type") == "click")
             and not HasAction(button:GetAttribute("action") or 0) then
             button:Hide(true)
         end
@@ -2019,16 +2024,20 @@ function Factory:SyncActionButtonState(button, holder, controller, barId, index,
     button:SetID(index)
     button:RegisterForClicks("AnyDown", "AnyUp")
     self:InitializeNativeActionButton(button)
-    button:SetAttribute("type", "action")
-    button:SetAttribute("type1", "action")
+    local sequence = YAB.Sequences and button:GetAttribute("gse-secure") == true
+    if not sequence then
+        button:SetAttribute("type", "action")
+        button:SetAttribute("type1", "action")
+    end
     button:SetAttribute("typerelease", "actionrelease")
     button:SetAttribute("useparent-actionpage", false)
     button:SetAttribute("useparent-unit", false)
     button:SetAttribute("useparent*", false)
+    if sequence then button:SetAttribute("actionpage", page) end
     button:SetAttribute("action", slot)
     button:SetAttribute("action1", slot)
     button:SetAttribute("action2", slot)
-    button:SetAttribute("actionpage", page)
+    if not sequence then button:SetAttribute("actionpage", page) end
     button:SetAttribute("flyoutDirection", GetControllerDirection(controller))
     button.action = slot
     button.buttonType = definition and definition.buttonType or "ACTIONBUTTON"

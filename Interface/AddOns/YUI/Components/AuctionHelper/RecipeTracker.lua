@@ -592,7 +592,7 @@ function Tracker:Create(config)
                 self:PaintQuantity(widget)
             end
         end
-        button:HookScript("OnEnter", function()
+        local function ShowMaterialTooltip()
             GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
             if button.itemID then
                 GameTooltip:SetItemByID(button.itemID)
@@ -604,10 +604,11 @@ function Tracker:Create(config)
             self:AppendMaterialTooltip(button.materialSlot)
             local bags = ns.YBags
             if button.itemID and bags and type(bags.AppendInventoryTooltip) == "function" then
-                bags:AppendInventoryTooltip(GameTooltip, button.itemID)
+                bags:AppendInventoryTooltip(GameTooltip, button.itemID, ShowMaterialTooltip)
             end
             GameTooltip:Show()
-        end)
+        end
+        button:HookScript("OnEnter", ShowMaterialTooltip)
         button:HookScript("OnLeave", function()
             ns.HideGameTooltip()
         end)

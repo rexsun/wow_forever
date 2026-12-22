@@ -481,7 +481,7 @@ end
 
 -- A nearby unconfirmed long cast may request only this shared warning sound.
 -- Keep it on the normal owner, channel and throttle, never the spoken order.
-local novaTone = { kind = 'system', value = effects.alarm }
+local warningTone = { kind = 'system', value = effects.alarm }
 function R:Notify(item, edge)
     local owner = item and self.active[item.uid]
     if not owner or owner.item ~= item or item.visualOnly == true or not owner.sound
@@ -489,10 +489,18 @@ function R:Notify(item, edge)
     -- The encounter runtime confirms and correlates alternate public casts
     -- (e.g. Deep Breath and Putrefaction) with their primary edge.
     local candidate = edge == 'novaTone' and item.uid == '249.1084.nova'
+    -- 笼罩落地只响警示音。共用声音开关、职责和队列，单独限频，不重读准备口令。
+    if edge == 'success' and item.uid == '3052.3490.veil' then
+        local now = GetTime()
+        if owner.nextImpact and now < owner.nextImpact then return false, 'throttled' end
+        local ok, why = S:Submit(owner, item.uid .. ':impact', warningTone)
+        if ok then owner.nextImpact = now + owner.throttle end
+        return ok, why
+    end
     if not candidate and edge ~= item.source and not (edge == 'cast' and item.castIDs and #item.castIDs > 0) then return false end
     local now = GetTime()
     if owner.nextAt and now < owner.nextAt then return false, 'throttled' end
-    local ok, why = S:Submit(owner, item.uid, candidate and novaTone or owner.sound)
+    local ok, why = S:Submit(owner, item.uid, candidate and warningTone or owner.sound)
     if ok and owner.throttle > 0 then owner.nextAt = now + owner.throttle end
     return ok, why
 end

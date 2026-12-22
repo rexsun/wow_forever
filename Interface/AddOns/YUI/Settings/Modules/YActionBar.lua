@@ -4292,6 +4292,15 @@ local function RenderDisplaySection(parent, cfg, barId, x, y, width, specialPare
             end)
             field.widget:HookScript("OnLeave", function(owner) GUI2.Tooltip:Hide(owner) end)
         end
+        if HasClientCapability("prowlPaging") then
+            local yab = GetYAB()
+            local prowl = {
+                type = "checkbox", label = T("settings.prowl_paging"), default = false,
+                get = function() return yab:IsProwlPagingEnabled() end,
+                set = function(value) yab:SetProwlPagingEnabled(value == true) end,
+            }
+            specialY = specialY - RenderAligned(specialParent, { prowl }, x, specialY, width, 1, fieldLayout) - 16
+        end
     end
     local specialFields = {}
     if not SpecialSettings:IsSettingsGroupSupported(barId, "class") then

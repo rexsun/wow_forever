@@ -142,6 +142,19 @@ local function ClearDungeonLockoutHistory()
     return true
 end
 
+local function ClearRaidFeedback(global)
+    if not YUI.IsForever or (YUI.ProductId or "suite") ~= "suite" then return end
+    local context = YUI.YHUD and YUI.YHUD.RaidContext
+    if context then
+        local ok, cleared = pcall(context.ClearFeedbackHistory, context, global)
+        return ok and cleared == true
+    end
+    if rawget(global, "yhudRaidCapture") ~= nil then
+        rawset(global, "yhudRaidCapture", nil)
+        return true
+    end
+end
+
 local function ClearYBagsPersonalData(global)
     local cache = YUI.YBags and YUI.YBags.Cache
     if cache and type(cache.ClearPersonalData) == "function" then
@@ -279,6 +292,9 @@ function Dev:CleanSavedCharacterData()
     local dungeonLockoutCleared = ClearDungeonLockoutHistory()
     if dungeonLockoutCleared == true then Print("爆本记录已清理。")
     elseif dungeonLockoutCleared == false then Print("爆本记录清理失败。") end
+    local raidFeedbackCleared = ClearRaidFeedback(global)
+    if raidFeedbackCleared == true then Print("副本反馈已清理。")
+    elseif raidFeedbackCleared == false then Print("副本反馈清理失败。") end
     local bagsCleared = ClearYBagsPersonalData(global)
     if bagsCleared == true then Print("背包个人数据和库存缓存已清理。")
     elseif bagsCleared == false then Print("背包个人数据清理失败。") end
@@ -302,5 +318,5 @@ function Dev:CleanSavedCharacterData()
     if not mailLogCleared then Print("邮箱收发记录清理失败。") end
     return lootRollCleared ~= false and dungeonLockoutCleared ~= false and bagsCleared ~= false and merchantRestockCleared ~= false
         and groupFinderCleared ~= false and itemPrioritiesCleared ~= false and ychatHistoryCleared ~= false
-        and mailAssistantCleared ~= false and mailLogCleared
+        and mailAssistantCleared ~= false and mailLogCleared and raidFeedbackCleared ~= false
 end

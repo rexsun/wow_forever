@@ -557,6 +557,14 @@ end
 
 function GUI2:ReleaseAuraBarThresholds(frame)
     if not frame then return end
+    if frame.gui2AuraBarThresholdMaterials then
+        if self.ReleaseAuraThresholdCorners then self:ReleaseAuraThresholdCorners(frame) end
+        frame.gui2AuraBarThresholdMaterials = nil
+        local pool = frame.gui2DirectThresholdPool
+        if pool then
+            for _, layer in pairs(pool.layers) do layer.parent:Hide() end
+        end
+    end
     local handle = frame.gui2AuraBarThresholdHandle
     local parentManaged = handle and handle.parentManaged
     local levels = frame.gui2AuraBarThresholdOverlayLevels
@@ -597,6 +605,24 @@ function GUI2:RaiseAuraBarThresholdOverlay(frame, overlay, offset)
     if overlay:GetFrameLevel() < level then overlay:SetFrameLevel(level) end
 end
 
+-- Called while the timer and all of its decoration layers are still owned
+-- by the initializer. Nested tints cannot be restyled after registration,
+-- so resolve their inherited shape once for this display and its placeholder.
+function GUI2:SetFilteredAuraBarCorners(frame, corners, style, layered)
+    if frame.gui2Released or not self.SetBarCornerStyle then return false end
+    frame.gui2FilteredAuraBar = true
+    if not layered then return self:SetBarCornerStyle(frame, corners, style) end
+    -- An icon skin can reapply the slot after a theme change. Keep the
+    -- original outline (including a square fallback) until this display
+    -- is replaced, just like the already bound native tint materials.
+    if frame.gui2FilteredAuraCornersLocked then return self:RefreshBarCorners(frame, true) end
+    if corners == nil then corners = self:GetThemeCornerRadius("bar") end
+    local active = self:SetBarCornerStyle(frame, corners, style)
+    frame.gui2FilteredAuraCornersLocked = true
+    if not active then frame.gui2CornerRadius = 0 end
+    return active
+end
+
 -- Direct feeds reuse the official frame's sample. Filtered feeds use the
 -- same immutable candidate source as the authored Aura bar.
 function GUI2:SetAuraBarThresholds(frame, options)
@@ -616,30 +642,51 @@ function GUI2:SetAuraBarThresholds(frame, options)
     self:ReleaseAuraBarThresholds(frame)
     local layers = {}
     if policy.low.enabled then
-        layers[#layers + 1] = { trigger = 0, color = policy.low.color }
-        layers[#layers + 1] = { trigger = policy.low.value + 1, color = options.fillColor }
+        layers[#layers + 1] = { role = "low", trigger = 0, color = policy.low.color }
+        layers[#layers + 1] = { role = "reset", trigger = policy.low.value + 1, color = options.fillColor }
     end
     if policy.high.enabled then
-        layers[#layers + 1] = { trigger = policy.high.value, color = policy.high.color }
+        layers[#layers + 1] = { role = "high", trigger = policy.high.value, color = policy.high.color }
     end
     frame.gui2AuraBarThresholdSignature = options.signature
     frame.gui2AuraBarThresholdLayerCount = #layers
     if #layers == 0 then return true end
-    local root = self:CreateFrame(frame.nativeFillClip, { mouse = false, background = false, border = false })
-    root:SetAllPoints(frame.track)
+    -- A direct projection owns at most three layers. Keep their gates and
+    -- materials across colour edits and reacquisition of this same track.
+    local pool = options.direct and frame.gui2DirectThresholdPool
+    if pool and (pool.track ~= frame.track or pool.clip ~= frame.nativeFillClip) then pool = nil end
+    local root = pool and pool.root
+    if not root then
+        root = self:CreateFrame(frame.nativeFillClip, { mouse = false, background = false, border = false })
+        root:SetAllPoints(frame.track)
+        if options.direct then
+            pool = { root = root, track = frame.track, clip = frame.nativeFillClip, layers = {} }
+            frame.gui2DirectThresholdPool = pool
+        end
+    end
     local baseLevel = frame.nativeVisibleStatusBar:GetFrameLevel()
     root:SetFrameLevel(baseLevel + 1)
     local drivers, gates = {}, {}
-    local function Initialize(layer, parent, index)
+    -- Only the direct projection owns these stationary full-track bars.
+    -- Never retain filtered Aura descendants or mask a gate's moving fill.
+    local materials = options.direct and {} or nil
+    local clipTints = options.parentManaged and frame.gui2BarCorners and frame.gui2BarCorners.active
+    local maskFailed, masked
+    local function Initialize(layer, parent, index, cached)
         local level = baseLevel + index * 3
         parent:SetFrameLevel(level)
         local materialParent, gate, binding = parent
         if layer.trigger > 0 then
             if options.direct then
                 -- Public sinks reuse the established integer geometry gate.
-                gate = self:CreateAuraApplicationGate(parent, frame.track,
-                    { operator = 'gte', value = layer.trigger },
-                    options.width or 1, options.height or 1)
+                local condition = { operator = 'gte', value = layer.trigger }
+                gate = cached.gate
+                if gate then
+                    self:ConfigureAuraApplicationGate(gate, frame.track, condition, options.width or 1, options.height or 1)
+                else
+                    gate = self:CreateAuraApplicationGate(parent, frame.track, condition, options.width or 1, options.height or 1)
+                    cached.gate = gate
+                end
                 materialParent = gate.clip
                 gate.lowerClip:SetFrameLevel(level)
                 gate.clip:SetFrameLevel(level + 1)
@@ -659,22 +706,42 @@ function GUI2:SetAuraBarThresholds(frame, options)
                     maxApplications = layer.trigger + 1, interpolation = 0 } }
             end
         end
-        local material = CreateFrame('StatusBar', nil, materialParent)
-        material:SetAllPoints(frame.track)
+        local material = cached and cached.material
+        if not material then
+            material = CreateFrame('StatusBar', nil, materialParent)
+            material:SetAllPoints(frame.track)
+            material:SetMinMaxValues(0, 1)
+            material:SetValue(1)
+            if cached then cached.material = material end
+        end
         material:SetFrameLevel(level + 2)
-        material:SetMinMaxValues(0, 1)
-        material:SetValue(1)
         self:ApplyNativeStatusBarStyle(material, {
             texture = options.texture, textureU0 = options.u0, textureU1 = options.u1,
             textureV0 = options.v0, textureV1 = options.v1, fillColor = layer.color,
         }, options.orientation, options.fillDirection, true)
+        if materials then
+            materials[index] = material
+        elseif clipTints and not maskFailed then
+            if self:BindResourceDurationCorners(frame, material) then
+                masked = true
+            else
+                maskFailed = true
+            end
+        end
         if binding then return { applicationBar = binding } end
     end
     local handle
     if options.direct then
         for index, layer in ipairs(layers) do
-            Initialize(layer, self:CreateFrame(root, { background = false, border = false }), index)
+            local cached = pool.layers[layer.role]
+            if not cached then
+                cached = { parent = self:CreateFrame(root, { background = false, border = false }) }
+                pool.layers[layer.role] = cached
+            end
+            Initialize(layer, cached.parent, index, cached)
+            cached.parent:Show()
         end
+        root:Show()
     else
         local slots = {}
         for index, layer in ipairs(layers) do
@@ -686,15 +753,32 @@ function GUI2:SetAuraBarThresholds(frame, options)
                 end,
             }
         end
-        handle = unit.CreateFilteredAuraDisplay(root, {
+        local spec = {
             unit = options.unit, filter = options.filter,
             parentManaged = options.parentManaged,
             requirePlayerSource = options.requirePlayerSource, slots = slots,
-        })
+        }
+        handle = unit.CreateFilteredAuraDisplay(root, spec)
         if not handle then root:Hide(); return false end
+        if maskFailed then
+            self:SetBarCornerStyle(frame, false, frame.gui2CornerBarStyle)
+            if masked then
+                -- The earlier tints are sealed. Retire their root and build
+                -- one square set, leaving the primary timer untouched.
+                root:Hide()
+                unit.ReleaseFilteredAuraDisplay(handle)
+                root = self:CreateFrame(frame.nativeFillClip, { mouse = false, background = false, border = false })
+                root:SetAllPoints(frame.track)
+                root:SetFrameLevel(baseLevel + 1)
+                clipTints = false
+                handle = unit.CreateFilteredAuraDisplay(root, spec)
+                if not handle then root:Hide(); return false end
+            end
+        end
     end
     frame.gui2AuraBarThresholdRoot = root
     frame.gui2AuraBarThresholdHandle = handle
+    frame.gui2AuraBarThresholdMaterials = materials
     frame.gui2AuraBarThresholdDrivers = options.direct and drivers or nil
     frame.gui2AuraBarThresholdGates = options.direct and gates or nil
     frame.gui2AuraBarThresholdTopLevel = baseLevel + #layers * 3 + 2

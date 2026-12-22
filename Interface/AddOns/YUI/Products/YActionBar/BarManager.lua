@@ -515,6 +515,8 @@ function BarManager:RestoreBindPresentationLayers()
 end
 
 function BarManager:ApplyBindPresentationLayers()
+    -- Never save a drag's temporary layer as the normal keybind exit layer.
+    if self.sequenceDrag then self.sequences:RestoreDrag() end
     if next(self.bindPresentationHolderLayers or {}) and not self:RestoreBindPresentationLayers() then
         return false, "holder layer restore failed"
     end
@@ -3586,6 +3588,7 @@ function BarManager:QueueCooldownMetaIfPending(reason)
 end
 
 local function ApplyNativeCoreCooldownButton(manager, button, action, snapshot, backend, trustOnGCD, diagnostic, hotRecord, skipChargeRead, allowGCDDedup, actionConfirmed)
+    if manager.sequences and manager.sequences:IsShowing(button) then return 0 end
     local state = hotRecord and hotRecord.nativeState or GetNativeCoreState(manager, button)
     local wasMainActive = state.mainActive == true
     local wasChargeActive = state.chargeActive == true
@@ -4825,6 +4828,8 @@ function BarManager:ReconcileActionBarButtons(barId, record, config, pageState)
             end
             InstallNativeCoreCooldownDone(button)
             buttons[index] = button
+            -- A pooled button may have gained or lost its binding while the bar was disabled.
+            if self.sequences then self.sequences:SyncButton(button) end
             changed = true
         else
             local meta = GetButtonMeta(button)
@@ -7577,6 +7582,7 @@ function BarManager:CreateRuntime()
     end
     self:CaptureSpecialGroupingMode(db)
 
+    if self.sequenceDrag then self.sequences:RestoreDrag() end
     self:RestoreBindPresentationLayers()
     self.runtimeActive = false
     self.mainPagingPending = nil
@@ -7679,6 +7685,7 @@ function BarManager:CreateRuntime()
     if YAB.ClassBars then YAB.ClassBars:SyncEnabled() end
     if YAB.ItemBars then YAB.ItemBars:SyncEnabled(true) end
     if YAB.VisibilityShortcut then YAB.VisibilityShortcut:Start() end
+    if YAB.Sequences then YAB.Sequences:Start(self) end
     return true
 end
 
@@ -7692,6 +7699,7 @@ function BarManager:ShutdownRuntime()
     if InCombat() then
         return false, "combat lockdown"
     end
+    if self.sequences then self.sequences:Stop() end
     if YAB.VisibilityShortcut then YAB.VisibilityShortcut:Stop() end
     if YAB.ItemBars then YAB.ItemBars:Stop() end
     if YUI.Layout and type(YUI.Layout.ReleaseNativeEditModeOwner) == "function" then
@@ -7940,12 +7948,15 @@ function BarManager:OnEvent(event, ...)
     if event == "PLAYER_SPECIALIZATION_CHANGED" then
         local unit = ...
         if unit and unit ~= "player" then return end
+        if self.sequences then self.sequences:ScheduleSync() end
         self:RefreshMainPaging()
         return
     elseif event == "ACTIVE_TALENT_GROUP_CHANGED" or event == "PLAYER_TALENT_UPDATE" or event == "TRAIT_CONFIG_UPDATED" then
+        if self.sequences then self.sequences:ScheduleSync() end
         self:RefreshMainPaging()
         return
     elseif event == "PLAYER_ENTERING_WORLD" then
+        if self.sequences then self.sequences:ScheduleSync() end
         self:RefreshMainPaging()
     end
     if event == "UNIT_ENTERED_VEHICLE" or event == "UNIT_EXITED_VEHICLE" then
@@ -7991,6 +8002,10 @@ function BarManager:OnEvent(event, ...)
         return
     end
     if event == "PLAYER_REGEN_ENABLED" then
+        if self.sequences and (self.sequences.pending or self.sequenceDrag) then
+            self.sequences:EndDrag()
+            self.sequences:ScheduleSync()
+        end
         if YAB.VisibilityShortcut then YAB.VisibilityShortcut:OnEvent(event) end
         if self.mainPagingPending or (YAB.Adapter and YAB.Adapter.UsesFormAuraPaging
             and YAB.Adapter:UsesFormAuraPaging() == true) then self:RefreshMainPaging() end
@@ -8255,6 +8270,8 @@ end
 
 local function RefreshFrameOnUpdate(frame)
     frame:Hide()
+    local sequences = BarManager.sequences
+    if sequences and sequences.queued then sequences:Sync() end
     BarManager.refreshPending = false
     local diagnostic, started, timingDomain
     if HotDiagnostics and HotDiagnostics.enabled then diagnostic, started, timingDomain = HotDiagnostics:Begin("refresh") end
@@ -8625,7 +8642,8 @@ function BarManager:UpdateMouseoverAlpha(record, animate)
         and (branch and branch.mode == "hover" or not branch and snapshot.visibility == "mouseover")
     local visibilityAlpha = 1
     if mouseoverMode then
-        visibilityAlpha = ((self.emptySlotGridVisible == true and not InCombat()) or self:IsRecordMouseOver(record)) and 1 or 0
+        visibilityAlpha = (((self.emptySlotGridVisible == true or self.sequenceDrag and self.sequenceDrag[record])
+            and not InCombat()) or self:IsRecordMouseOver(record)) and 1 or 0
     end
     local alpha = baseAlpha * visibilityAlpha
     local state = record.mouseoverFadeState
@@ -8687,7 +8705,11 @@ function BarManager:ApplyEmptySlotVisibilityForButton(button, state, snapshot, f
         bindPresentation = self:IsBindPresentationEligible(record)
     end
     if forceShow ~= true and not bindPresentation and snapshot and snapshot.hideEmptySlots == true and (not state or state.hasAction ~= true) and self.emptySlotGridVisible ~= true then
-        shouldShow = false
+        shouldShow = (self.sequences and self.sequences:IsShowing(button)) == true
+        if not shouldShow and self.sequenceDrag then
+            local meta = GetButtonMeta(button)
+            shouldShow = meta ~= nil and self.sequenceDrag[self.bars[meta.barId]] ~= nil
+        end
     end
     -- Do not query combat state for a verified no-op. Any actual change or
     -- deferred visibility still goes through the protected-write guard below.
@@ -9184,7 +9206,7 @@ function BarManager:RefreshActionButton(button, page, index, db, mode, diagnosti
     end
     -- The narrow item/macro paint already reconciled the public count and
     -- InventoryVisualMatches verified the native count cache before that paint.
-    if refreshCount and not countReused then
+    if refreshCount and not countReused and not (self.sequences and self.sequences:IsShowing(button)) then
         local nativeState = GetNativeCoreState(self, button)
         if diagnostic then
             if displayAuthoritative and displaySecret == true then

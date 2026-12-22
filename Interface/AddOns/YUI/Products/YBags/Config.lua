@@ -48,6 +48,7 @@ B.Defaults = {
     emptyMode = "all", opacity = 1,
     autoOpenTrade = true,
     itemFont = "default", itemTextScale = 100, tintUnusableRecipes = true, tintKnownRecipes = true, showInventoryTooltip = true,
+    inventoryCharacterLimit = 4,
     favorites = {}, locks = {}, manual = {}, tracked = {}, position = {}, collapsed = {}, rules = {}, iconSkins = {}, badges = {},
     deposit = {
         bank = { mode = "materials", keep = 0, exclude = "" },
@@ -97,6 +98,8 @@ local function NormalizeConfig(self, config)
     config.opacity = math.max(.6, math.min(1, tonumber(config.opacity) or 1))
     local textScale = tonumber(config.itemTextScale)
     config.itemTextScale = textScale and textScale == textScale and math.max(80, math.min(130, math.floor(textScale + .5))) or 100
+    local limit = tonumber(config.inventoryCharacterLimit)
+    config.inventoryCharacterLimit = limit and limit == limit and math.max(1, math.min(20, math.floor(limit + .5))) or self.Defaults.inventoryCharacterLimit
     if type(config.itemFont) ~= "string" or config.itemFont == "" or #config.itemFont > 128 then config.itemFont = "default" end
     config.badges = B.Badges:NormalizeSettings(config.badges)
     config.skin = config.skin == "minimal" and "minimal" or "native"
@@ -326,6 +329,8 @@ function B:ValidateConfig(source)
     if source.itemFont ~= nil and (type(source.itemFont) ~= "string" or #source.itemFont > 128) then return false end
     if source.badges ~= nil and not self.Badges:ValidateSettings(source.badges) then return false end
     if source.showInventoryTooltip ~= nil and type(source.showInventoryTooltip) ~= "boolean" then return false end
+    local limit = source.inventoryCharacterLimit
+    if limit ~= nil and (type(limit) ~= "number" or limit % 1 ~= 0 or limit < 1 or limit > 20) then return false end
     if source.showRecentItems ~= nil and type(source.showRecentItems) ~= "boolean" then return false end
     if source.questCleanupEnabled ~= nil and type(source.questCleanupEnabled) ~= "boolean" then return false end
     if source.showQuestCleanupTooltip ~= nil and type(source.showQuestCleanupTooltip) ~= "boolean" then return false end
@@ -384,7 +389,7 @@ local MODULE_ID = "product.ybags"
 local transferFields = {
     "enabled", "layout", "skin", "slotSize", "columns", "autoSize", "showSubnames", "showRecentItems", "collectRecentOnSort",
     "aggregateItems", "emptyMode", "opacity", "autoOpenTrade", "itemFont", "itemTextScale",
-    "tintUnusableRecipes", "tintKnownRecipes", "showInventoryTooltip", "favorites", "locks", "manual", "tracked",
+    "tintUnusableRecipes", "tintKnownRecipes", "showInventoryTooltip", "inventoryCharacterLimit", "favorites", "locks", "manual", "tracked",
     "collapsed", "rules", "iconSkins", "deposit", "combinedSortDirection", "combinedWrapSpecialBags", "combinedWrapJunk",
     "bankView", "guildView", "badges", "questCleanupEnabled", "showQuestCleanupTooltip",
 }

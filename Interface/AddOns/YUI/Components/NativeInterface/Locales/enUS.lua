@@ -45,6 +45,7 @@ YUI.Locale:Register("NativeInterface", "enUS", {
     ["player_auras.debuffs"] = "Debuffs",
     ["player_auras.reset"] = "Reset this bar",
     ["player_auras.skin"] = "Icon skin",
+    ["player_auras.follow_theme"] = "Follow theme",
     ["player_auras.direction"] = "Growth direction",
     ["player_auras.direction.LEFT_DOWN"] = "Left, then down",
     ["player_auras.direction.RIGHT_DOWN"] = "Right, then down",

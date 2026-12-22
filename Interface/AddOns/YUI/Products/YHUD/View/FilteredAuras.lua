@@ -1656,10 +1656,11 @@ function View:ReleaseFilteredAuraDisplays()
                 end
                 self.barStackThresholdOwners[slot] = nil
                 slot._yhudGlowRuntime = nil
-                -- Live slots remain children of Blizzard's restricted
-                -- AuraFrame after the display is released.  They are still
-                -- retained by GUI2's cold refresh registries, so their trusted
-                -- geometry context must remain intact even while hidden.
+                -- The display owns these bars permanently. Retire only their
+                -- Lua registrations, keeping the live glow context intact.
+                if slot.gui2FilteredAuraBar and YUI.GUI2.RetireFilteredAuraBar then
+                    YUI.GUI2:RetireFilteredAuraBar(slot)
+                end
                 if not live then
                     if glow and glow._SetGlowLayoutContext then
                         glow:_SetGlowLayoutContext(false)

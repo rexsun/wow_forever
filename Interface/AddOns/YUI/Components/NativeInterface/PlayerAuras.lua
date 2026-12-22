@@ -18,7 +18,8 @@ local positions = {
 local function BarDefaults(buff)
     return {
         size = buff and 30 or 36, perRow = buff and 12 or 8, gap = 2, direction = "LEFT_DOWN",
-        skinId = "minimal-rounded", skinOptions = { ["minimal-rounded"] = { border = "thin", shadow = true } },
+        followTheme = true, skinId = "minimal-rounded",
+        skinOptions = { ["minimal-rounded"] = { border = "thin", shadow = true } },
         showTime = true, showCount = true, showSwipe = false,
         timeSize = buff and 12 or 14, timeFormat = buff and "compact" or "smart",
         timePoint = "BELOW", timeX = 0, timeY = 0,
@@ -62,6 +63,10 @@ local function ValidFont(attr, value)
     return Fonts.Validate(fontValidation, { [attr] = value }, { [attr] = true })
 end
 
+function A:GetThemeSkinId()
+    return YUI.GUI2.roundedEnabled and "minimal-rounded" or "minimal-square"
+end
+
 local function Valid(key, value)
     local range = ranges[key]
     if range then
@@ -75,7 +80,8 @@ local function Valid(key, value)
     elseif key == "direction" then
         return points[value] ~= nil
     end
-    return (key == "showTime" or key == "showCount" or key == "showSwipe") and type(value) == "boolean"
+    return (key == "showTime" or key == "showCount" or key == "showSwipe" or key == "followTheme")
+        and type(value) == "boolean"
 end
 
 -- 只在载入配置与导入时检查嵌套外观，界面上的写入另由两个标准组件校验。
@@ -99,6 +105,14 @@ local function NormalizeAppearance(bar, base, strict)
         if not options and strict then return false end
     end
     bar.skinOptions = options or {}
+    -- 旧版本没有记录是否手选过默认圆角方形，其他明确选择的形状保持固定。
+    if bar.followTheme == nil or (not strict and type(bar.followTheme) ~= "boolean") then
+        bar.followTheme = bar.skinId == nil or bar.skinId == base.skinId
+    end
+    if bar.followTheme == true and bar.skinId and bar.skinId ~= "minimal-square" and bar.skinId ~= "minimal-rounded" then
+        if strict then return false end
+        bar.followTheme = false
+    end
     -- 旧版缺省层数颜色为模块白色，缺省计时格式为紧凑，导入时同样保留。
     if bar.countSize and bar.countColor == nil then bar.countColor = { mode = "state" } end
     if bar.timeFormat == nil then bar.timeFormat = "compact" end
@@ -158,8 +172,10 @@ function A:SetOption(kind, key, value)
     if kind == nil and key == "enabled" and type(value) == "boolean" then
         config.enabled = value
     elseif self.layoutIds[kind] and Valid(key, value) then
-        if config[kind][key] == value then return true end
         local bar = config[kind]
+        if key == "followTheme" then return false end
+        if bar[key] == value and not (key == "skinId" and bar.followTheme) then return true end
+        if key == "skinId" then bar.followTheme = false end
         if key == "timePoint" or key == "countPoint" then
             local prefix = key == "timePoint" and "time" or "count"
             bar[prefix .. "X"], bar[prefix .. "Y"] = PositionOffset(kind, prefix, value)
@@ -177,7 +193,8 @@ function A:SetSkin(kind, patch)
     local options = Skins:NormalizeOptions(patch.skinOptions)
     if not options then return false end
     local bar = self:GetConfig()[kind]
-    if bar.skinId ~= patch.skinId then
+    local previousId = bar.followTheme and self:GetThemeSkinId() or bar.skinId
+    if previousId ~= patch.skinId then
         -- 同系形状切换会带入配方默认值，保留尚未手动覆盖的类型色。
         local previous = bar.skinOptions[bar.skinId]
         local nextSkin = options[patch.skinId]
@@ -186,6 +203,7 @@ function A:SetSkin(kind, patch)
             if not (previous and previous.border) then nextSkin.border = nil end
         end
     end
+    bar.followTheme = patch.followTheme == true and patch.skinId == self:GetThemeSkinId()
     bar.skinId, bar.skinOptions = patch.skinId, options
     self:Refresh("skin")
     return true
@@ -379,13 +397,18 @@ local function CreateContainer(bar)
     bar.built = true
 end
 
-local function Configure(bar, cfg, original, force)
+local function Configure(bar, config, original, force)
     assert(not bar.broken, "player aura binding failed")
     PrepareOriginal(bar, original)
-    local changed = not Fonts.Equal(bar.cfg, cfg)
-    if not changed and not force and bar.built and bar.active then return end
+    local cfg = config[bar.kind]
+    -- 切换配置可能延至脱战或原生栏让出后才生效。单栏重置只替换子表。
+    local reloadPlacement = force or bar.placementOwner ~= config
+    local skin = cfg.followTheme and A.appliedThemeSkin or cfg.skinId
+    local changed = bar.appliedSkin ~= skin or not Fonts.Equal(bar.cfg, cfg)
+    if not changed and not reloadPlacement and bar.built and bar.active then return end
     bar.registered = true
-    local holder = assert(A:PrepareHolder(bar.kind, cfg), "player aura layout unavailable")
+    local holder = assert(A:PrepareHolder(bar.kind, cfg, reloadPlacement), "player aura layout unavailable")
+    bar.placementOwner = config
     bar.holder = holder
     if not changed and bar.built then return end
     local previous = bar.cfg
@@ -398,7 +421,7 @@ local function Configure(bar, cfg, original, force)
             snapshot[key] = value
         end
     end
-    bar.cfg = snapshot
+    bar.cfg, bar.appliedSkin = snapshot, skin
     if not bar.built then
         assert(not bar.container, "incomplete player aura container")
         CreateContainer(bar)
@@ -553,6 +576,18 @@ local function OnWorld()
     A:Refresh("world")
 end
 
+-- 整个组件只注册一次。配色变化、固定皮肤及未接管的栏无需重绘。
+function A:RefreshTheme()
+    if not listening then return end
+    local skin = self:GetThemeSkinId()
+    for _, bar in pairs(bars) do
+        if bar.active and bar.cfg and bar.cfg.followTheme and bar.appliedSkin ~= skin then
+            self:Refresh("theme")
+            return
+        end
+    end
+end
+
 local function Watch(enable)
     if enable == listening then return end
     listening = enable
@@ -560,6 +595,7 @@ local function Watch(enable)
         Event:OffOwner(watcher)
         return
     end
+    if not A.gui2ThemeRegistered then YUI.GUI2:RegisterThemeObject(A) end
     local options = { moduleId = Native.MODULE_ID, traceName = "NativeInterface:player-auras" }
     Event:On("PLAYER_ENTERING_WORLD", OnWorld, watcher, options)
     Event:On("WEAPON_SLOT_CHANGED", OnEquipment, watcher, options)
@@ -606,6 +642,8 @@ function A:Refresh(reason)
         return
     end
     local force = reason == "profile-changed" or reason == "config-transfer"
+    -- 战斗中追加的原生按钮也沿用上次实际应用的主题，避免同栏混用两种轮廓。
+    self.appliedThemeSkin = self:GetThemeSkinId()
     local unit = CurrentUnit()
     local buffs, debuffs = bars.buffs, bars.debuffs
     buffs.nativeEnchants = CheckEnchants()
@@ -614,9 +652,9 @@ function A:Refresh(reason)
         if buffs.active or buffs.registered then Release(buffs) end
         b = "enchants"
     else
-        b = TryBar(buffs, cfg.buffs, BuffFrame, unit, force)
+        b = TryBar(buffs, cfg, BuffFrame, unit, force)
     end
-    local d = TryBar(debuffs, cfg.debuffs, DebuffFrame, unit, force)
+    local d = TryBar(debuffs, cfg, DebuffFrame, unit, force)
     if b == d then SetStatus(b)
     elseif b == "enchants" and d == "active" then SetStatus("enchants")
     elseif b == "active" or d == "active" then SetStatus("partial")

@@ -302,6 +302,7 @@ YUI.Locale:Register("YActionBar", "zhTW", {
     ["settings.effect_on"] = "開啟",
     ["settings.effect_off"] = "關閉",
     ["settings.form_paging"] = "職業狀態翻頁",
+    ["settings.prowl_paging"] = "獵豹潛行翻頁",
     ["settings.form_paging_tooltip"] = "勾選的專精隨潛行、姿態或形態自動翻頁。",
     ["settings.form_paging_warning"] = "關閉後，快捷列1無法按住連續施法。",
     ["settings.paging_all"] = "全部開啟",

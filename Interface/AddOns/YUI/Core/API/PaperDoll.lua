@@ -208,7 +208,7 @@ end
 
 -- Cold, visible-slot reader. Reuses caller storage; restricted fields are omitted.
 -- Durability is player-only: the inventory API has no unit argument.
-function PaperDoll.ReadSlotDisplay(unit, slotID, link, target, bag, tooltipData)
+function PaperDoll.ReadSlotDisplay(unit, slotID, link, target, bag, tooltipData, knownStats)
     target = target or {}
     target.link, target.level, target.quality, target.enchant, target.durability = nil, nil, nil, nil, nil
     target.itemID, target.pending = nil, false
@@ -288,7 +288,10 @@ function PaperDoll.ReadSlotDisplay(unit, slotID, link, target, bag, tooltipData)
     -- Older tooltips expose text only. Preserve socket order and resolve filled gems.
     if #target.gems == 0 then
         local itemAPI = _G.C_Item or {}
-        local stats = select(1, SafeCall(itemAPI.GetItemStats or _G.GetItemStats, link))
+        local stats = knownStats
+        if not IsSecretValue(stats) and stats == nil then
+            stats = select(1, SafeCall(itemAPI.GetItemStats or _G.GetItemStats, link))
+        end
         if not IsSecretValue(stats) and type(stats) == "table" then
             for _, color in ipairs({ "META", "RED", "YELLOW", "BLUE", "PRISMATIC", "COGWHEEL", "HYDRAULIC" }) do
                 local count = stats["EMPTY_SOCKET_" .. color]
@@ -370,13 +373,15 @@ local function NormalizeItemInfo(link)
         equipLoc = info.equipLoc,
         expansionID = info.expansionID,
     }
-
     for key, value in pairs(normalized) do
         if IsSecretValue(value) then
             normalized[key] = nil
         end
     end
-
+    if YUI.IsForever then
+        if IsSecretValue(info.setID) then normalized.setRestricted = true
+        elseif type(info.setID) == "number" and info.setID > 0 then normalized.setID = info.setID end
+    end
     return normalized
 end
 
@@ -908,6 +913,13 @@ function PaperDoll.GetEquipmentSummaryProfile(classToken)
     return FOREVER_SUMMARY_PROFILES[classToken]
 end
 
+-- Forever 1.60.1.71542: ItemDocumentation.lua:653/939. Only queried on set changes.
+function PaperDoll.GetEquipmentSetName(setID)
+    if not YUI.IsForever or IsSecretValue(setID) or type(setID) ~= "number" then return end
+    local name = SafeCall(C_Item and C_Item.GetItemSetInfo, setID)
+    if not IsSecretValue(name) and type(name) == "string" and name ~= "" then return name end
+end
+
 function PaperDoll.ReadEquipmentSlot(unit, definition, target)
     target = target or {}
     definition = definition or {}
@@ -918,6 +930,7 @@ function PaperDoll.ReadEquipmentSlot(unit, definition, target)
     target.slotID = slotID
     target.link = nil
     target.itemID = nil
+    target.setID, target.setRestricted = nil, nil
     target.icon = slot.texture
     target.quality = nil
     target.name = nil
@@ -1005,6 +1018,7 @@ function PaperDoll.ReadEquipmentSlot(unit, definition, target)
         target.quality = target.quality or info.quality
         target.level = info.level
         target.itemID = target.itemID or info.itemID
+        target.setID, target.setRestricted = info.setID, info.setRestricted
     end
 
     target.upgrade = YUI.IsRetail and NormalizeItemUpgradeInfo(link) or nil
@@ -1041,7 +1055,7 @@ function PaperDoll.ReadEquipmentSlot(unit, definition, target)
                 if type(universalSpellPower) == "number" then
                     target.summaryStats.healing = math.max(target.summaryStats.healing, universalSpellPower)
                 end
-                target._slotDisplay = PaperDoll.ReadSlotDisplay(unit, slotID, link, target._slotDisplay, nil, tooltipData)
+                target._slotDisplay = PaperDoll.ReadSlotDisplay(unit, slotID, link, target._slotDisplay, nil, tooltipData, itemStats)
                 target.slotDisplay = target._slotDisplay
             end
             target.secondaryStats = ReadSecondaryStats(itemStats, target.secondaryStats)
@@ -1073,6 +1087,7 @@ function PaperDoll.ReadEquipment(unit, target)
         for index, definition in ipairs(SLOT_DEFINITIONS) do
             target.slots[index] = target.slots[index] or {}
             target.slots[index].key = definition.key
+            target.slots[index].setID, target.slots[index].setRestricted = nil, nil
             target.slots[index].available = false
             target.slots[index].pending = false
             target.slots[index].secret = false

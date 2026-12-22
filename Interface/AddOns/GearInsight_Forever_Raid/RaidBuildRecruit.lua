@@ -698,3 +698,33 @@ if C_Timer and C_Timer.NewTicker then
         end
     end)
 end
+
+-- 12-21 BOSS 一键切队：显式点击「通知双修」后私聊带 @双修 或 :任务 的团员（默认不自动发）
+function Rec.WhisperBossSpecs(name)
+    name = name or RB.activeBoss
+    local e = RB.BossGroup and RB.BossGroup(name)
+    if not e or not (e.spec or e.note) then
+        R.Print(L("当前 BOSS 没有设置双修或个人任务提醒", "No dual-spec or note entries for this boss"))
+        return 0
+    end
+    local units = API.inRaid() and S.Units() or {}
+    local used, sent = {}, 0
+    for g = 1, 5 do
+        for _, nm in ipairs(e.g[g] or {}) do
+            local sp = e.spec and e.spec[nm]
+            local nt = e.note and e.note[nm]
+            if sp or nt then
+                local m = RB._MatchUnit and RB._MatchUnit(nm, units, used)
+                local target = m and m.name or nm
+                if m then used[m.key] = true end
+                local msg = string.format(L("打 %s", "For %s"), name)
+                if sp then msg = msg .. string.format(L("，请切【%s】", ", switch to [%s]"), sp) end
+                if nt then msg = msg .. " · " .. nt end
+                if SendChatMessage then pcall(SendChatMessage, msg, "WHISPER", nil, target) end
+                sent = sent + 1
+            end
+        end
+    end
+    R.Print(string.format(L("【%s】已私聊通知 %d 位团员（双修/任务）", "[%s] whispered %d member(s)"), name, sent))
+    return sent
+end

@@ -158,6 +158,7 @@ function RC.Shutdown()
     RC.live = nil
     for _, x in pairs(RC.Parts()) do if x.Shutdown then pcall(x.Shutdown) end end
     if RC.UI and RC.UI.HideCard then pcall(RC.UI.HideCard) end
+    if RC.UI and RC.UI.HideTip then pcall(RC.UI.HideTip) end
     if R.BW and R.BW.NoteClear then pcall(R.BW.NoteClear) end
     local names = {}
     for k in pairs(laters) do names[#names + 1] = k end
@@ -235,6 +236,15 @@ function RC.Boss(key)
     local x = RC.IndexOf(key)
     local def = x and RC.LoadRaid(x.key)
     return def and def.byKey[key] or nil, def
+end
+-- 手动弹出 / 切换指定首领的开荒经验卡（如 /gi 索尼娅 或设置预览按钮）
+function RC.ShowBossTip(bossKey, raidKey, preview)
+    local U = RC.UI
+    if not (U and U.TipCard) then return false end
+    if U.TipShown and U.TipShown() and U.tipKey == bossKey then U.HideTip(); return false end
+    local def = RC.LoadRaid(raidKey or "deeps")
+    local b = def and def.byKey and def.byKey[bossKey]
+    return b and U.TipCard(b, preview ~= false) or false
 end
 -- 目录里所有首领：{ { key, 中, 英, 副本目录项 } }
 function RC.BossList()

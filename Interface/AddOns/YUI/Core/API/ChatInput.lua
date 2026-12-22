@@ -318,14 +318,25 @@ function ChatInput.GetZoneChannelAction(zoneChannelId)
     end
 end
 
--- A successful join returns the name to register with the chat window.
+-- 无限服由客户端在加入时绑定默认窗口。插件调用 ChatFrameMixin:AddChannel
+-- 会写入暴雪处理频道通知时读取的 channelList 和 zoneChannelList。
+function ChatInput.JoinDefaultChannel(name)
+    if not YUI.IsForever then return _G.JoinPermanentChannel(name) end
+    local frame = _G.DEFAULT_CHAT_FRAME
+    if not frame or type(frame.GetID) ~= "function" then return nil end
+    local id = frame:GetID()
+    if not IsSafeValue(id) or type(id) ~= "number" or id < 1 or floor(id) ~= id then return nil end
+    return _G.JoinPermanentChannel(name, "", id, 1)
+end
+
+-- Preserve the resolved name on join and no name on leave.
 function ChatInput.ToggleZoneChannel(zoneChannelId)
     local action, name = ChatInput.GetZoneChannelAction(zoneChannelId)
     if action == "leave" then
         local ok, result = pcall(_G.LeaveChannelByName, name)
         if ok and IsSafeValue(result) and result ~= false then return true end
     elseif action == "join" then
-        local ok, joinedZoneId, joinedName = pcall(_G.JoinPermanentChannel, name)
+        local ok, joinedZoneId, joinedName = pcall(ChatInput.JoinDefaultChannel, name)
         if ok and IsSafeValue(joinedZoneId) and joinedZoneId == zoneChannelId then
             if IsSafeValue(joinedName) and type(joinedName) == "string" and joinedName ~= "" then
                 return true, joinedName

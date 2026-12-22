@@ -263,7 +263,8 @@ local gearInsightOwned = {
     reason = "Details owns combat analysis, including its death log." },
   { id = "bosswarn", key = "BossWarn", owner = "DBM-Core", label = "Heaven's Wrath countdown, flash and sound",
     reason = "DBM owns boss warnings and timers." },
-  { id = "raidcmd", key = "RaidCmd", owner = "DBM-Core", label = "Raid command boss alerts, boss panel, entrance tip and recap card",
+  -- 1.15.1 adds a boss tips card that opens at the pull.
+  { id = "raidcmd", key = "RaidCmd", owner = "DBM-Core", label = "Raid command boss alerts, boss panel, entrance tip, boss tips card and recap card",
     reason = "DBM owns boss warnings and timers; the leader tools stay available." },
   -- 1.14.16: also loads the Raid module at every raid entry, past the raid switches above.
   { id = "wostears", key = "WosTears", owner = "DBM-Core", label = "Corrupted Tears wave timer, alert and sound (Well of Sorrow)",

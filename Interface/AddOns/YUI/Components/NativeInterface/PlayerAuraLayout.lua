@@ -159,7 +159,7 @@ local function PlaceBar(bar, oldPoint, changed)
     return true
 end
 
-function A:PrepareHolder(kind, cfg)
+function A:PrepareHolder(kind, cfg, reloadPlacement)
     local layout, gui, id = YUI.Layout, YUI.GUI2, self.layoutIds[kind]
     if not (id and gui and gui.CreateFrame and layout and layout.RegisterFrame)
         or Security.InCombatLockdown() then return end
@@ -174,7 +174,8 @@ function A:PrepareHolder(kind, cfg)
     elseif resized then
         bar.holder:SetSize(width, height)
     end
-    local oldPoint = bar.point
+    -- 新配置自带 YMove 位置，不按上一套配置的增长方向折算。
+    local oldPoint = not reloadPlacement and bar.point
     bar.cfg, bar.point, bar.width, bar.height = cfg, point, width, height
     if not PlaceBar(bar, oldPoint, resized or oldPoint ~= point) then return end
     if bar.previewing then ArrangeSamples(bar) end

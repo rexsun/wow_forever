@@ -807,6 +807,7 @@ function MT.Toggle(v)
     if v == nil then v = MT.Off() end
     ns.SetFeature("mounttrinket", v and true or false)   -- 主插件 MountStub.lua 的 set 会当场补做（换上 / 换回）
     MT.BtnUpdate()
+    if ns.RefreshSettings then pcall(ns.RefreshSettings) end
     MT.Say(v and L("上马自动换胡萝卜：开", "Mount trinket swap: on") or L("上马自动换胡萝卜：关", "Mount trinket swap: off"))
     return v
 end
@@ -1087,6 +1088,7 @@ function MT.MenuRow(m, i)
     if r then return r end
     r = CreateFrame("Button", nil, m)
     r:SetHeight(MT.ROW_H)
+    if r.RegisterForClicks then r:RegisterForClicks("LeftButtonUp") end   -- 12-22 GI-487：12.0 裸 Button 不注册左键不触发 OnClick，右键菜单「关掉上马换装」点不动
     local hl = r:CreateTexture(nil, "HIGHLIGHT"); hl:SetAllPoints(); hl:SetColorTexture(1, 0.82, 0, 0.12)
     r.chk = r:CreateTexture(nil, "ARTWORK"); r.chk:SetSize(20, 20); r.chk:SetPoint("LEFT", 2, 0); r.chk:SetTexture(CHK_UP)
     r.tick = r:CreateTexture(nil, "OVERLAY"); r.tick:SetSize(20, 20); r.tick:SetPoint("CENTER", r.chk, "CENTER"); r.tick:SetTexture(CHK_ON)
@@ -1119,7 +1121,7 @@ function MT.MenuBuild()
         m:SetScript("OnShow", function(self) pcall(self.RegisterEvent, self, "GLOBAL_MOUSE_DOWN") end)
         m:SetScript("OnHide", function(self) pcall(self.UnregisterEvent, self, "GLOBAL_MOUSE_DOWN") end)
         m:SetScript("OnEvent", function(self)
-            local over = function(f) local ok, v = pcall(f.IsMouseOver, f); return ok and v end
+            local over = function(f) local ok, v = pcall(f.IsMouseOver, f); return ok and not (ns.Secret and ns.Secret(v)) and v end
             if not over(self) and not (MT.btn and over(MT.btn)) then self:Hide() end
         end)
         if UISpecialFrames then table.insert(UISpecialFrames, "GearInsightForeverMountMenu") end   -- Esc 关
@@ -1364,7 +1366,7 @@ MT.ev = ev   -- 测试用
 -- /gi 上马饰品 [开|关] · /gi mounttrinket [on|off]：不带参数 = 切换（主插件 MountStub.lua 放的是占位：先加载本子插件再转过来）
 ns.ExtraSlash = ns.ExtraSlash or {}
 ns.ExtraSlash["上马饰品"] = function(rest, raw)
-    local r, c = (rest or ""):gsub("%s", ""), (raw or ""):gsub("%s", "")   -- rest 已转小写；中文按原样（raw）认
+    local r, c = (rest or ""):gsub("[ \t\r\n]+", ""), (raw or ""):gsub("[ \t\r\n]+", "")   -- rest 已转小写；中文按原样（不用 %s 免得区域设置吃字节）
     if r:find("reset", 1, true) or (raw or ""):find("复位", 1, true) then   -- 11-23 图标拖丢了 / 被挡住：回到默认位置
         MT.BtnReset()
         ns.Print(L("胡萝卜开关图标：已回到默认位置（屏幕中间偏右下），按住左键可以拖", "Carrot icon reset to the default position - drag with the left button"))
@@ -1382,8 +1384,10 @@ ns.ExtraSlash["上马饰品"] = function(rest, raw)
         return
     end
     local on = not MT.Off()
-    local v = r == "on" or c == "开" or (r ~= "off" and c ~= "关" and not on)
+    local off = r == "off" or c == "关" or c == "关闭" or c == "关掉"
+    local v = r == "on" or c == "开" or c == "开启" or c == "打开" or (not off and not on)
     ns.SetFeature("mounttrinket", v)   -- 11-24 换上 / 换回都由 MountStub.lua 的 set 当场补做（战斗中 = 脱战后）
+    if ns.RefreshSettings then pcall(ns.RefreshSettings) end
     on = not MT.Off()
     ns.Print(L("上马自动换饰品：", "Mount trinket swap: ") .. (on and L("开", "on") or L("关", "off"))
         .. L("（上马换上胡萝卜 / 马刺靴子 / 骑乘手套，下马换回原装备；屏幕上的图标左键也能开关、右键选换哪几格；设置 → 通用「上马自动换胡萝卜」）", " (Carrot / spur boots / riding gloves while mounted, your gear back on dismount; also the icon on screen - right-click picks slots; Settings > General > Mount trinket swap)"))

@@ -302,6 +302,7 @@ YUI.Locale:Register("YActionBar", "enUS", {
     ["settings.effect_on"] = "On",
     ["settings.effect_off"] = "Off",
     ["settings.form_paging"] = "Class state paging",
+    ["settings.prowl_paging"] = "Cat Form Prowl paging",
     ["settings.form_paging_tooltip"] = "Checked specializations automatically page with stealth, stances or forms.",
     ["settings.form_paging_warning"] = "Disabling this prevents press-and-hold repeat casting on bar 1.",
     ["settings.paging_all"] = "All enabled",
