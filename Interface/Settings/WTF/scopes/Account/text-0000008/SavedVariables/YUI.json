@@ -50916,6 +50916,445 @@
                                   }
                                 ]
                               }
+                            },
+                            {
+                              "key": {
+                                "$text": "text-0006056"
+                              },
+                              "value": {
+                                "$table": [
+                                  {
+                                    "key": {
+                                      "$text": "text-0000499"
+                                    },
+                                    "value": false
+                                  },
+                                  {
+                                    "key": {
+                                      "$text": "text-0000540"
+                                    },
+                                    "value": {
+                                      "$table": [
+                                        {
+                                          "key": {
+                                            "$text": "text-0000613"
+                                          },
+                                          "value": {
+                                            "$number": "number-0000355"
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0001396"
+                                          },
+                                          "value": {
+                                            "$number": "number-0000346"
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0001837"
+                                          },
+                                          "value": {
+                                            "$text": "text-0006059"
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0002518"
+                                          },
+                                          "value": {
+                                            "$number": "number-0000009"
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0002920"
+                                          },
+                                          "value": {
+                                            "$table": [
+                                              {
+                                                "key": {
+                                                  "$text": "text-0002935"
+                                                },
+                                                "value": {
+                                                  "$table": [
+                                                    {
+                                                      "key": {
+                                                        "$text": "text-0000494"
+                                                      },
+                                                      "value": true
+                                                    },
+                                                    {
+                                                      "key": {
+                                                        "$text": "text-0001416"
+                                                      },
+                                                      "value": {
+                                                        "$text": "text-0001417"
+                                                      }
+                                                    }
+                                                  ]
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0002924"
+                                          },
+                                          "value": {
+                                            "$text": "text-0002935"
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0003013"
+                                          },
+                                          "value": {
+                                            "$text": "text-0006073"
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0006058"
+                                          },
+                                          "value": {
+                                            "$number": "number-0000071"
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0006060"
+                                          },
+                                          "value": false
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0006061"
+                                          },
+                                          "value": {
+                                            "$text": "text-0006062"
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0006063"
+                                          },
+                                          "value": true
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0006064"
+                                          },
+                                          "value": {
+                                            "$text": "text-0000843"
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0006065"
+                                          },
+                                          "value": {
+                                            "$table": [
+                                              {
+                                                "key": {
+                                                  "$number": "number-0000004"
+                                                },
+                                                "value": {
+                                                  "$number": "number-0000004"
+                                                }
+                                              },
+                                              {
+                                                "key": {
+                                                  "$number": "number-0000009"
+                                                },
+                                                "value": {
+                                                  "$number": "number-0001556"
+                                                }
+                                              },
+                                              {
+                                                "key": {
+                                                  "$number": "number-0000025"
+                                                },
+                                                "value": {
+                                                  "$number": "number-0001557"
+                                                }
+                                              },
+                                              {
+                                                "key": {
+                                                  "$number": "number-0000075"
+                                                },
+                                                "value": {
+                                                  "$number": "number-0000004"
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0006066"
+                                          },
+                                          "value": {
+                                            "$number": "number-0000004"
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0006067"
+                                          },
+                                          "value": {
+                                            "$number": "number-0000002"
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0006068"
+                                          },
+                                          "value": true
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0006069"
+                                          },
+                                          "value": {
+                                            "$number": "number-0000002"
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0006070"
+                                          },
+                                          "value": {
+                                            "$number": "number-0000626"
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0006072"
+                                          },
+                                          "value": {
+                                            "$number": "number-0000156"
+                                          }
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  {
+                                    "key": {
+                                      "$text": "text-0006057"
+                                    },
+                                    "value": {
+                                      "$table": [
+                                        {
+                                          "key": {
+                                            "$text": "text-0000613"
+                                          },
+                                          "value": {
+                                            "$number": "number-0000350"
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0001396"
+                                          },
+                                          "value": {
+                                            "$number": "number-0000346"
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0001837"
+                                          },
+                                          "value": {
+                                            "$text": "text-0006059"
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0002518"
+                                          },
+                                          "value": {
+                                            "$number": "number-0000009"
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0002920"
+                                          },
+                                          "value": {
+                                            "$table": [
+                                              {
+                                                "key": {
+                                                  "$text": "text-0002935"
+                                                },
+                                                "value": {
+                                                  "$table": [
+                                                    {
+                                                      "key": {
+                                                        "$text": "text-0000494"
+                                                      },
+                                                      "value": true
+                                                    },
+                                                    {
+                                                      "key": {
+                                                        "$text": "text-0001416"
+                                                      },
+                                                      "value": {
+                                                        "$text": "text-0001417"
+                                                      }
+                                                    }
+                                                  ]
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0002924"
+                                          },
+                                          "value": {
+                                            "$text": "text-0002935"
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0003013"
+                                          },
+                                          "value": {
+                                            "$text": "text-0006071"
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0006058"
+                                          },
+                                          "value": {
+                                            "$number": "number-0000072"
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0006060"
+                                          },
+                                          "value": false
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0006061"
+                                          },
+                                          "value": {
+                                            "$text": "text-0006062"
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0006063"
+                                          },
+                                          "value": true
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0006064"
+                                          },
+                                          "value": {
+                                            "$text": "text-0000843"
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0006065"
+                                          },
+                                          "value": {
+                                            "$table": [
+                                              {
+                                                "key": {
+                                                  "$number": "number-0000004"
+                                                },
+                                                "value": {
+                                                  "$number": "number-0000004"
+                                                }
+                                              },
+                                              {
+                                                "key": {
+                                                  "$number": "number-0000009"
+                                                },
+                                                "value": {
+                                                  "$number": "number-0001556"
+                                                }
+                                              },
+                                              {
+                                                "key": {
+                                                  "$number": "number-0000025"
+                                                },
+                                                "value": {
+                                                  "$number": "number-0001557"
+                                                }
+                                              },
+                                              {
+                                                "key": {
+                                                  "$number": "number-0000075"
+                                                },
+                                                "value": {
+                                                  "$number": "number-0000004"
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0006066"
+                                          },
+                                          "value": {
+                                            "$number": "number-0000626"
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0006067"
+                                          },
+                                          "value": {
+                                            "$number": "number-0000002"
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0006068"
+                                          },
+                                          "value": true
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0006069"
+                                          },
+                                          "value": {
+                                            "$number": "number-0000002"
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0006070"
+                                          },
+                                          "value": {
+                                            "$number": "number-0000004"
+                                          }
+                                        },
+                                        {
+                                          "key": {
+                                            "$text": "text-0006072"
+                                          },
+                                          "value": {
+                                            "$number": "number-0000072"
+                                          }
+                                        }
+                                      ]
+                                    }
+                                  }
+                                ]
+                              }
                             }
                           ]
                         }

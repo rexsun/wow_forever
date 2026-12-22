@@ -9333,6 +9333,14 @@
               "$table": [
                 {
                   "key": {
+                    "$text": "text-0000530"
+                  },
+                  "value": {
+                    "$number": "number-0001561"
+                  }
+                },
+                {
+                  "key": {
                     "$text": "text-0001601"
                   },
                   "value": {
@@ -9386,6 +9394,55 @@
                   },
                   "value": {
                     "$number": "number-0000071"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0006053"
+                  },
+                  "value": {
+                    "$table": [
+                      {
+                        "key": {
+                          "$text": "text-0006054"
+                        },
+                        "value": {
+                          "$number": "number-0001554"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$text": "text-0006055"
+                        },
+                        "value": {
+                          "$number": "number-0000163"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$text": "text-0006074"
+                        },
+                        "value": {
+                          "$number": "number-0001558"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$text": "text-0006075"
+                        },
+                        "value": {
+                          "$number": "number-0001559"
+                        }
+                      },
+                      {
+                        "key": {
+                          "$text": "text-0006076"
+                        },
+                        "value": {
+                          "$number": "number-0001560"
+                        }
+                      }
+                    ]
                   }
                 }
               ]
