@@ -2,6 +2,19 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-24 - Keep YUI's Group Finder+ from tainting Blizzard's group finder (local patches)
+
+- Problem: `Blizzard_LFGVanilla_Browse.lua` errors on group finder results ("attempt to compare a secret number value (execution tainted by 'YUI')", lines 373, 483 and 489), about 130 in the 2026-12-24 session and since 2026-12-18. Search results can carry secret values, which Blizzard's own code may compare but code running as an addon may not. The client build is 1.60.1.71619; the line numbers were matched against Blizzard's published source for that build.
+- Three routes in YUI v382 made Blizzard's result list run as YUI. The log names only YUI, not the route, so all three are closed (`YUI/Core/API/GroupFinder.lua`, six entries):
+  - YUI replaced the queue eye's `ShowLFGFrame` method. In combat or with chat locked its own finder stays closed and Blizzard's window opened as YUI. It is now a secure post-hook: Blizzard's window opens first and is swapped for YUI's when that can open.
+  - YUI fills in Blizzard's listing form to post a group. The form's own handler then ran Blizzard's search and result list as YUI. From the first use in a session, YUI refreshes the form itself, without that search.
+  - A search that fails inside YUI's own call refreshed Blizzard's list at once. The list's two search events are paused for the length of that call.
+- Two blocked calls right after entering an instance, where chat is locked: YUI's trade whisper (`TradeHistory.lua`) and GearInsight leaving its layer channel (`GearInsight_Forever/Layer.lua`). Both now skip the call while chat is locked. The whisper is not sent later; GearInsight leaves the channel at its next check.
+- Trade-offs: after YUI's posting form has been used, posting from Blizzard's own window stays on the listing tab instead of switching to the results until the next `/reload`. Clicking the eye plays Blizzard's window sounds as well. The rare fallback in the eye's right-click menu, when YUI's finder fails to open, still opens Blizzard's window as YUI.
+- Local patches: 43 in total. Tests, written first and failing before the patches: five in `tools/test_apply_addon_patches.py`, three of which run the installed `GroupFinder.lua` in Lua against stub frames.
+- Verification: the 158 guard tests, 162 pytest tests and the patch check pass; the three patched files compile under Lua 5.1.
+- Not yet checked in game: `/reload`, post a group from Group Finder+, click the queue eye inside and outside an instance, then search from Blizzard's window; no new `Blizzard_LFGVanilla_Browse.lua` error should appear.
+
 ## 2026-12-22 - Update two addon packages (OverlapSettingsGuard 0.52.1)
 
 - Update YUI v381 to v382 ([Forever source](https://www.wclbox.com/games/1/PluginItem/17520?version=9), 2026-12-22, stable) and GearInsight Forever 1.15.0 to 1.15.1 (beta channel, which counts for it, [file 10516995](https://www.curseforge.com/wow/addons/gearinsight-forever/files/10516995), 2026-12-22). Replaced folders hold the release contents, with the local patches reapplied. Every TOC keeps Interface 16001 and changes only its version.

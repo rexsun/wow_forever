@@ -423,30 +423,23 @@ local function CanInteract()
     return not Security.InCombatLockdown() and not API.IsRestricted()
 end
 
-local restoreQueueToggle
+-- Local patch of this pack: a replaced method makes Blizzard's window run as YUI, so Blizzard
+-- opens its window first and this secure post-hook swaps it for YUI's when that one can open.
+local queueToggleOpen, queueToggleHooked
 
 function API.SetQueueToggleRoute(open)
-    if restoreQueueToggle then
-        restoreQueueToggle()
-        restoreQueueToggle = nil
-    end
+    queueToggleOpen = YUI.IsForever and open or nil
     local button = _G.QueueStatusButton
-    if not YUI.IsForever or not open or not button or (button.IsForbidden and button:IsForbidden()) then return end
-    local native = button.ShowLFGFrame
-    if type(native) ~= "function" then return end
+    if queueToggleHooked or not queueToggleOpen or not button or (button.IsForbidden and button:IsForbidden())
+        or type(button.ShowLFGFrame) ~= "function" then return end
+    queueToggleHooked = true
     -- The eye passes true for its group finder toggle. The other queue actions stay in OnClick.
-    local function toggleFinder(owner, toggle, ...)
-        if open and owner == button and Public(toggle, "boolean") == true and CanInteract() and open() then return end
-        MarkLFGAction("lfgEyeObserved")
-        return Security.SecureCallFunction(native, owner, toggle, ...)
-    end
-    button.ShowLFGFrame = toggleFinder
-    restoreQueueToggle = function()
-        open = nil
-        if not (button.IsForbidden and button:IsForbidden()) and button.ShowLFGFrame == toggleFinder then
-            button.ShowLFGFrame = native
-        end
-    end
+    hooksecurefunc(button, "ShowLFGFrame", function(_, toggle)
+        if not queueToggleOpen or Public(toggle, "boolean") ~= true or not CanInteract() then return end
+        if not queueToggleOpen() then return end
+        local frame = _G.LFGParentFrame
+        if frame and frame:IsShown() then pcall(_G.HideUIPanel, frame) end
+    end)
 end
 
 function API.RouteQueueView(canOpen, open)
@@ -482,6 +475,23 @@ local function MarkSearchSource(collector, source)
     return true, previous
 end
 
+-- Local patch of this pack: a search can fail inside this call, and Blizzard's result list would
+-- then refresh as YUI. Later results reach it untouched.
+local function PauseNativeResults()
+    local browse, paused = YUI.IsForever and _G.LFGBrowseFrame, {}
+    if browse and not browse:IsForbidden() then
+        for _, event in ipairs({ "LFG_LIST_SEARCH_FAILED", "LFG_LIST_SEARCH_RESULTS_RECEIVED" }) do
+            if browse:IsEventRegistered(event) then
+                browse:UnregisterEvent(event)
+                paused[#paused + 1] = event
+            end
+        end
+    end
+    return function()
+        for _, event in ipairs(paused) do browse:RegisterEvent(event) end
+    end
+end
+
 local function Search(category, activities, source)
     if not CanInteract() or Security.IsSecretValue(activities) then return false end
     local id = Integer(category)
@@ -497,7 +507,9 @@ local function Search(category, activities, source)
         local marked, active, previous = pcall(MarkSearchSource, collector, source or "signal-manual")
         if marked and active then tracing, previousSource = true, previous end
     end
+    local resumeNativeResults = PauseNativeResults()
     local ok, result = pcall(search, id, filter, 0, nil, nil, nil, selected)
+    resumeNativeResults()
     if tracing then pcall(rawset, collector, "lfgSearchSource", previousSource) end
     return ok and Public(result, "boolean") ~= false
 end
@@ -578,11 +590,40 @@ local function CanOpenNativeListing()
     return true
 end
 
+-- Local patch of this pack: once YUI fills in Blizzard's listing form, the form's active-entry
+-- handler runs as YUI and takes Blizzard's search and result list with it. YUI refreshes the form
+-- itself instead, without that search, for the rest of the session.
+local listingIsolated, listingPosted
+local function IsolateNativeListing()
+    local editor = YUI.IsForever and _G.LFGListingFrame
+    if listingIsolated or not editor or editor:IsForbidden() then return end
+    listingIsolated = true
+    editor:UnregisterEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE")
+    if editor.PostButton then
+        editor.PostButton:HookScript("OnClick", function() listingPosted = true end)
+    end
+    YUI.Event:On("LFG_LIST_ACTIVE_ENTRY_UPDATE", function()
+        local posted = listingPosted
+        listingPosted = nil
+        if Public(Read(LFG().HasActiveEntryInfo), "boolean") ~= true then
+            pcall(function() editor:SetDirty(editor:IsAnyActivitySelected()) end)
+            return
+        end
+        pcall(editor.LoadActiveEntry, editor)
+        if not posted then return end
+        if _G.PlaySound and _G.SOUNDKIT then pcall(_G.PlaySound, _G.SOUNDKIT.PVP_ENTER_QUEUE) end
+        -- Blizzard's switch to its result list used to hide the form, which closes YUI's composer.
+        if API.IsNativePublisherVisible() then editor:Hide() end
+    end, API)
+end
+
 function API.OpenNativeListing()
     if not CanOpenNativeListing() then return false end
     local ok, frame, content
     if YUI.IsForever and type(_G.LFGVanilla_ShowFrame) == "function" then
         MarkLFGAction("lfgListingObserved")
+        IsolateNativeListing()
+        if type(_G.LFGParentFrameTab1_OnClick) == "function" then pcall(_G.LFGParentFrameTab1_OnClick) end
         ok = pcall(_G.LFGVanilla_ShowFrame, 1)
         frame, content = _G.LFGParentFrame, _G.LFGListingFrame
     elseif YUI.IsRetail and type(_G.PVEFrame_ShowFrame) == "function" and _G.LFGListPVEStub then
@@ -1073,6 +1114,7 @@ local function PrepareCompactPublisher(session, draft, slots)
     ParkCompactPublisher(frame)
     -- Run native OnShow initialization off-screen without registering a UIPanel.
     MarkLFGAction("lfgCompactObserved")
+    IsolateNativeListing()
     _G.LFGParentFrameTab1_OnClick()
     frame:Show()
     return frame:IsShown() and session.content:IsVisible() and OpenCompactPublisher(session, draft, slots)

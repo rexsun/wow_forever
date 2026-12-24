@@ -134,6 +134,108 @@ end
 """
 
 
+# YUI's Group Finder+ made Blizzard's group finder run as YUI, so every search result with a secret
+# name width threw in Blizzard_LFGVanilla_Browse.lua (BugGrabber, 2026-12-18 to 12-24). Three routes
+# led there: YUI replaced the queue eye's method, so the native window opened as YUI whenever YUI's
+# finder could not (in combat or with chat locked); YUI fills in Blizzard's listing form, whose
+# active-entry handler then runs Blizzard's search and result list; and a search that fails inside
+# YUI's own call refreshes that list at once.
+GROUP_FINDER_EYE_UPSTREAM = """local restoreQueueToggle
+
+function API.SetQueueToggleRoute(open)
+    if restoreQueueToggle then
+        restoreQueueToggle()
+        restoreQueueToggle = nil
+    end
+    local button = _G.QueueStatusButton
+    if not YUI.IsForever or not open or not button or (button.IsForbidden and button:IsForbidden()) then return end
+    local native = button.ShowLFGFrame
+    if type(native) ~= "function" then return end
+    -- The eye passes true for its group finder toggle. The other queue actions stay in OnClick.
+    local function toggleFinder(owner, toggle, ...)
+        if open and owner == button and Public(toggle, "boolean") == true and CanInteract() and open() then return end
+        MarkLFGAction("lfgEyeObserved")
+        return Security.SecureCallFunction(native, owner, toggle, ...)
+    end
+    button.ShowLFGFrame = toggleFinder
+    restoreQueueToggle = function()
+        open = nil
+        if not (button.IsForbidden and button:IsForbidden()) and button.ShowLFGFrame == toggleFinder then
+            button.ShowLFGFrame = native
+        end
+    end
+end
+"""
+
+GROUP_FINDER_EYE = """-- Local patch of this pack: a replaced method makes Blizzard's window run as YUI, so Blizzard
+-- opens its window first and this secure post-hook swaps it for YUI's when that one can open.
+local queueToggleOpen, queueToggleHooked
+
+function API.SetQueueToggleRoute(open)
+    queueToggleOpen = YUI.IsForever and open or nil
+    local button = _G.QueueStatusButton
+    if queueToggleHooked or not queueToggleOpen or not button or (button.IsForbidden and button:IsForbidden())
+        or type(button.ShowLFGFrame) ~= "function" then return end
+    queueToggleHooked = true
+    -- The eye passes true for its group finder toggle. The other queue actions stay in OnClick.
+    hooksecurefunc(button, "ShowLFGFrame", function(_, toggle)
+        if not queueToggleOpen or Public(toggle, "boolean") ~= true or not CanInteract() then return end
+        if not queueToggleOpen() then return end
+        local frame = _G.LFGParentFrame
+        if frame and frame:IsShown() then pcall(_G.HideUIPanel, frame) end
+    end)
+end
+"""
+
+GROUP_FINDER_PAUSE = """-- Local patch of this pack: a search can fail inside this call, and Blizzard's result list would
+-- then refresh as YUI. Later results reach it untouched.
+local function PauseNativeResults()
+    local browse, paused = YUI.IsForever and _G.LFGBrowseFrame, {}
+    if browse and not browse:IsForbidden() then
+        for _, event in ipairs({ "LFG_LIST_SEARCH_FAILED", "LFG_LIST_SEARCH_RESULTS_RECEIVED" }) do
+            if browse:IsEventRegistered(event) then
+                browse:UnregisterEvent(event)
+                paused[#paused + 1] = event
+            end
+        end
+    end
+    return function()
+        for _, event in ipairs(paused) do browse:RegisterEvent(event) end
+    end
+end
+
+"""
+
+GROUP_FINDER_ISOLATE = """-- Local patch of this pack: once YUI fills in Blizzard's listing form, the form's active-entry
+-- handler runs as YUI and takes Blizzard's search and result list with it. YUI refreshes the form
+-- itself instead, without that search, for the rest of the session.
+local listingIsolated, listingPosted
+local function IsolateNativeListing()
+    local editor = YUI.IsForever and _G.LFGListingFrame
+    if listingIsolated or not editor or editor:IsForbidden() then return end
+    listingIsolated = true
+    editor:UnregisterEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE")
+    if editor.PostButton then
+        editor.PostButton:HookScript("OnClick", function() listingPosted = true end)
+    end
+    YUI.Event:On("LFG_LIST_ACTIVE_ENTRY_UPDATE", function()
+        local posted = listingPosted
+        listingPosted = nil
+        if Public(Read(LFG().HasActiveEntryInfo), "boolean") ~= true then
+            pcall(function() editor:SetDirty(editor:IsAnyActivitySelected()) end)
+            return
+        end
+        pcall(editor.LoadActiveEntry, editor)
+        if not posted then return end
+        if _G.PlaySound and _G.SOUNDKIT then pcall(_G.PlaySound, _G.SOUNDKIT.PVP_ENTER_QUEUE) end
+        -- Blizzard's switch to its result list used to hide the form, which closes YUI's composer.
+        if API.IsNativePublisherVisible() then editor:Hide() end
+    end, API)
+end
+
+"""
+
+
 @dataclass(frozen=True)
 class Patch:
     file: str
@@ -369,6 +471,52 @@ PATCHES = (
         '    if knownChest or cursor == "chest" or ReadBoolean(UnitHasLootInteraction, unit) == true\n'
         '        or ((cursor == nil or cursor == "interact")\n'
         "            and not (questObjectRelations and questObjectRelations[objectID]) and HasChestName(unit)) then\n",
+    ),
+    Patch("YUI/Core/API/GroupFinder.lua", GROUP_FINDER_EYE_UPSTREAM, GROUP_FINDER_EYE),
+    Patch(
+        "YUI/Core/API/GroupFinder.lua",
+        "local function Search(category, activities, source)\n",
+        GROUP_FINDER_PAUSE + "local function Search(category, activities, source)\n",
+    ),
+    Patch(
+        "YUI/Core/API/GroupFinder.lua",
+        "    local ok, result = pcall(search, id, filter, 0, nil, nil, nil, selected)\n",
+        "    local resumeNativeResults = PauseNativeResults()\n"
+        "    local ok, result = pcall(search, id, filter, 0, nil, nil, nil, selected)\n"
+        "    resumeNativeResults()\n",
+    ),
+    Patch(
+        "YUI/Core/API/GroupFinder.lua",
+        "function API.OpenNativeListing()\n",
+        GROUP_FINDER_ISOLATE + "function API.OpenNativeListing()\n",
+    ),
+    # Selecting the listing tab first keeps a result list left open last time from showing as YUI.
+    Patch(
+        "YUI/Core/API/GroupFinder.lua",
+        "        ok = pcall(_G.LFGVanilla_ShowFrame, 1)\n",
+        "        IsolateNativeListing()\n"
+        '        if type(_G.LFGParentFrameTab1_OnClick) == "function" then pcall(_G.LFGParentFrameTab1_OnClick) end\n'
+        "        ok = pcall(_G.LFGVanilla_ShowFrame, 1)\n",
+    ),
+    Patch(
+        "YUI/Core/API/GroupFinder.lua",
+        "    _G.LFGParentFrameTab1_OnClick()\n    frame:Show()\n",
+        "    IsolateNativeListing()\n    _G.LFGParentFrameTab1_OnClick()\n    frame:Show()\n",
+    ),
+    # Instances lock chat: the game blocks these calls there and logs an error for each.
+    Patch(
+        "YUI/Components/TradeEnhancement/TradeHistory/TradeHistory.lua",
+        '    if type(sender) ~= "function" then return false end\n',
+        '    if type(sender) ~= "function" then return false end\n'
+        "    local lockdown = _G.C_ChatInfo and _G.C_ChatInfo.InChatMessagingLockdown\n"
+        '    local locked = type(lockdown) == "function" and lockdown()\n'
+        "    if Security.IsSecretValue(locked) or locked then return false end\n",
+    ),
+    Patch(
+        "GearInsight_Forever/Layer.lua",
+        "local function leave(name, any)\n",
+        "local function leave(name, any)\n"
+        "    if C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() then return end\n",
     ),
 )
 

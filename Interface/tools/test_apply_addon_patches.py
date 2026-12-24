@@ -312,6 +312,130 @@ class ApplyAddonPatchesTests(unittest.TestCase):
                 self.assertEqual(classify(object_id, name, cursor), ("none", False))
         self.assertEqual(classify(900000, None, "LootAll"), ("chest", False))
 
+    def _group_finder(self):
+        lua = self._lua()
+        lua.execute(
+            """
+            log, listeners, restricted, hasEntry = {}, {}, false, false
+            local function frame(events)
+              local f = { events = {}, scripts = {}, shown = false, points = {} }
+              for _, event in ipairs(events or {}) do f.events[event] = true end
+              function f:IsForbidden() return false end
+              function f:IsProtected() return false end
+              function f:RegisterEvent(event) self.events[event] = true end
+              function f:UnregisterEvent(event) self.events[event] = nil end
+              function f:IsEventRegistered(event) return self.events[event] == true end
+              function f:HookScript(script, handler) self.scripts[script] = handler end
+              function f:IsShown() return self.shown end
+              function f:IsVisible() return self.shown end
+              function f:GetAlpha() return 1 end
+              function f:Show() self.shown = true end
+              function f:Hide() self.shown = false end
+              return f
+            end
+            function hooksecurefunc(owner, name, hook)
+              local native = owner[name]
+              hooked = (hooked or 0) + 1
+              owner[name] = function(...) native(...); hook(...) end
+            end
+            YUI = { IsForever = true, API = { Security = {
+              IsSecretValue = function() return false end, CanAccessTable = function() return true end,
+              InCombatLockdown = function() return false end,
+              SecureCallFunction = function(fn, ...) return fn(...) end,
+            } }, Event = {} }
+            function YUI.Event:On(event, handler) listeners[event] = handler end
+            C_ChatInfo = { InChatMessagingLockdown = function() return restricted end }
+            C_LFGInfo = { CanPlayerUsePremadeGroup = function() return true end }
+            C_LFGList = {
+              HasActiveEntryInfo = function() return hasEntry end,
+              Search = function() duringSearch = next(LFGBrowseFrame.events) == nil; return true end,
+            }
+            LFGParentFrame, LFGListingFrame = frame(), frame({ "LFG_LIST_ACTIVE_ENTRY_UPDATE", "GROUP_LEFT" })
+            LFGBrowseFrame = frame({ "LFG_LIST_SEARCH_FAILED", "LFG_LIST_SEARCH_RESULTS_RECEIVED" })
+            LFGListingFrame.PostButton = frame()
+            function LFGListingFrame:LoadActiveEntry() log[#log + 1] = "load" end
+            function LFGListingFrame:IsAnyActivitySelected() return true end
+            function LFGListingFrame:SetDirty(value) log[#log + 1] = "dirty:" .. tostring(value) end
+            function LFGParentFrameTab1_OnClick() log[#log + 1] = "tab1"; LFGListingFrame.shown = true end
+            function LFGVanilla_ShowFrame(tab) log[#log + 1] = "show" .. tab; LFGParentFrame.shown = true end
+            function HideUIPanel(panel) panel:Hide() end
+            QueueStatusButton = frame()
+            function QueueStatusButton:ShowLFGFrame(toggle) log[#log + 1] = "native"; LFGParentFrame.shown = true end
+            """
+        )
+        source = (ADDONS / "YUI/Core/API/GroupFinder.lua").read_text(encoding="utf-8")
+        lua.eval('function(source) return assert(load(source, "GroupFinder.lua"))("YUI", YUI) end')(source)
+        return lua
+
+    def test_installed_group_finder_leaves_the_queue_eye_to_blizzard(self) -> None:
+        lua = self._group_finder()
+        lua.execute(
+            """
+            opened = 0
+            local function open() opened = opened + 1; return true end
+            YUI.API.GroupFinder.SetQueueToggleRoute(open)
+            YUI.API.GroupFinder.SetQueueToggleRoute()
+            YUI.API.GroupFinder.SetQueueToggleRoute(open)
+            """
+        )
+        g = lua.globals()
+        self.assertEqual(g.hooked, 1, "a plain method write would run Blizzard's window as YUI")
+        lua.execute("QueueStatusButton:ShowLFGFrame(true)")
+        self.assertEqual((g.opened, g.LFGParentFrame.shown), (1, False))
+        lua.execute("QueueStatusButton:ShowLFGFrame()")
+        self.assertEqual((g.opened, g.LFGParentFrame.shown), (1, True))
+        lua.execute("restricted = true; QueueStatusButton:ShowLFGFrame(true)")
+        self.assertEqual((g.opened, g.LFGParentFrame.shown), (1, True))
+        lua.execute(
+            "restricted = false; YUI.API.GroupFinder.SetQueueToggleRoute(); QueueStatusButton:ShowLFGFrame(true)"
+        )
+        self.assertEqual((g.opened, g.LFGParentFrame.shown), (1, True))
+
+    def test_installed_group_finder_keeps_its_listing_form_away_from_the_result_list(self) -> None:
+        lua = self._group_finder()
+        lua.execute("result = YUI.API.GroupFinder.OpenNativeListing()")
+        g = lua.globals()
+        self.assertTrue(g.result)
+        self.assertEqual(list(g.log.values()), ["tab1", "show1"], "Browse must be off before the window shows")
+        self.assertIsNone(g.LFGListingFrame.events["LFG_LIST_ACTIVE_ENTRY_UPDATE"])
+        self.assertTrue(g.LFGListingFrame.events["GROUP_LEFT"])
+        lua.execute("log = {}; hasEntry = true; listeners.LFG_LIST_ACTIVE_ENTRY_UPDATE()")
+        self.assertEqual(list(g.log.values()), ["load"])
+        lua.execute("log = {}; hasEntry = false; listeners.LFG_LIST_ACTIVE_ENTRY_UPDATE()")
+        self.assertEqual(list(g.log.values()), ["dirty:true"])
+        lua.execute(
+            """
+            YUI.API.GroupFinder.IsNativePublisherVisible = function() return true end
+            hasEntry = true; listeners.LFG_LIST_ACTIVE_ENTRY_UPDATE(); openAfterOthersUpdate = LFGListingFrame.shown
+            LFGListingFrame.PostButton.scripts.OnClick(); listeners.LFG_LIST_ACTIVE_ENTRY_UPDATE()
+            """
+        )
+        self.assertTrue(g.openAfterOthersUpdate, "only the player's own post closes the form")
+        self.assertFalse(g.LFGListingFrame.shown)
+
+    def test_installed_group_finder_pauses_the_result_list_during_its_own_search(self) -> None:
+        lua = self._group_finder()
+        lua.execute("result = YUI.API.GroupFinder.SearchFromClick(2, { 797 })")
+        g = lua.globals()
+        self.assertTrue(g.result)
+        self.assertTrue(g.duringSearch)
+        self.assertEqual(
+            sorted(g.LFGBrowseFrame.events.keys()), ["LFG_LIST_SEARCH_FAILED", "LFG_LIST_SEARCH_RESULTS_RECEIVED"]
+        )
+
+    def test_installed_compact_publisher_isolates_the_listing_form_before_touching_it(self) -> None:
+        text = (ADDONS / "YUI/Core/API/GroupFinder.lua").read_text(encoding="utf-8")
+        body = text[text.index("local function PrepareCompactPublisher(") : text.index("function API.OpenNativePublisher(")]
+        self.assertLess(body.index("IsolateNativeListing()"), body.index("_G.LFGParentFrameTab1_OnClick()"))
+
+    def test_installed_chat_calls_wait_while_chat_is_locked(self) -> None:
+        trade = (ADDONS / "YUI/Components/TradeEnhancement/TradeHistory/TradeHistory.lua").read_text(encoding="utf-8")
+        send = trade[trade.index("local function SendWhisper(") : trade.index("local function OnReceipt(")]
+        self.assertLess(send.index("InChatMessagingLockdown"), send.index("pcall(sender"))
+        layer = (ADDONS / "GearInsight_Forever/Layer.lua").read_text(encoding="utf-8")
+        leave = layer[layer.index("local function leave(name, any)") : layer.index("function LY.SyncPub()")]
+        self.assertLess(leave.index("InChatMessagingLockdown"), leave.index("leftAt[name] = now()"))
+
     def test_installed_auctionator_logout_saves_the_live_price_database(self) -> None:
         text = (ADDONS / "Auctionator/Source/Variables/Main.lua").read_text(encoding="utf-8")
         self.assertNotIn("readyParts = AUCTIONATOR_PRICE_DATABASE[realm]", text)

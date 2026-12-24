@@ -227,6 +227,9 @@ local function SendWhisper(offer)
     if #message > CHAT_BYTES then return false end
     local sender = _G.C_ChatInfo and _G.C_ChatInfo.SendChatMessage or _G.SendChatMessage
     if type(sender) ~= "function" then return false end
+    local lockdown = _G.C_ChatInfo and _G.C_ChatInfo.InChatMessagingLockdown
+    local locked = type(lockdown) == "function" and lockdown()
+    if Security.IsSecretValue(locked) or locked then return false end
     local ok, result = pcall(sender, message, "WHISPER", nil, offer.party)
     return ok and not Security.IsSecretValue(result) and result ~= false
 end

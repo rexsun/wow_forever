@@ -657,6 +657,7 @@ local leftAt = {}   -- GI-287：插件自己退的频道 → 时间（YOU_LEFT �
 --   原来只退 GetChannelName 有编号的 → 这些永远退不掉、跨登录一直占着格子（客户端频道格 MaxChatChannels=20）。
 --   any = 列表里看到的插件频道不管有没有编号都退；同一个名字 10 分钟最多退一次（退不掉也不刷）
 local function leave(name, any)
+    if C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() then return end
     if name and LeaveChannelByName and (chanIndex(name) or any and now() - (leftAt[name] or -999) > 600) then leftAt[name] = now(); pcall(LeaveChannelByName, name); return true end
 end
 -- 让「我在的公共频道」= 这张图的频道。返回 true = 现在已经在这张图的频道里
