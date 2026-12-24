@@ -103,9 +103,8 @@ local function mk(i, cn, en)
         m[i] = v and true or false
         t.mk = m
     end
-    local ic = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_" .. i .. ":0|t "
     return { type = "check", id = "raid.fmm" .. i, indent = 36, keys = "真菌 真菌感染 可用标记 " .. cn .. " " .. en, get = f, set = f,
-        text = function() return ic .. ns.L("可用标记：" .. cn, "Use mark: " .. en) end }
+        text = function() return "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_" .. i .. ":0|t " .. ns.L("可用标记：" .. cn, "Use mark: " .. en) end }
 end
 ns.RegisterSettings({ key = "raid", order = 47.8, data = "general", alsoPage = "raid",
     title = function() return ns.L("团本（团队扫描 · 金团账本 · 战斗日志）", "Raids (scan / gold run / combat log)") end, short = function() return ns.L("团本", "Raids") end,
@@ -157,6 +156,8 @@ pcall(ev.RegisterEvent, ev, "PLAYER_ENTERING_WORLD")
 pcall(ev.RegisterEvent, ev, "ZONE_CHANGED_NEW_AREA")
 pcall(ev.RegisterEvent, ev, "CHAT_MSG_ADDON")
 pcall(ev.RegisterEvent, ev, "BANKFRAME_OPENED")
+pcall(ev.RegisterEvent, ev, "BANKFRAME_CLOSED")
+local bankOpen = false
 ev:HookScript("OnEvent", function(_, e, a1, a2, a3, a4)
     if e == "CHAT_MSG_ADDON" then
         if a1 == "GIBagChk" and type(a2) == "string" and a2:sub(1, 2) == "Q|" and ns.Raid == nil and ns.db then
@@ -165,51 +166,57 @@ ev:HookScript("OnEvent", function(_, e, a1, a2, a3, a4)
         end
         return
     end
+    if e == "BANKFRAME_CLOSED" then bankOpen = false; return end
     if e == "BANKFRAME_OPENED" then
+        bankOpen = true
         local pr = ns.db and ns.db.raidPrep
         if ns.Raid == nil and type(pr) == "table" and pr.bankAlert ~= false then
-            local R = load()
-            if R and R.Prep and R.Prep.UI and R.Prep.UI.RefreshBankStrip then
-                R.Prep.bankOpen = true
-                pcall(R.Prep.UI.RefreshBankStrip)
+            local function run()
+                if not bankOpen or ns.Raid ~= nil then return end
+                local R = load()
+                if R and R.Prep and R.Prep.UI and R.Prep.UI.RefreshBankStrip then
+                    R.Prep.bankOpen = true
+                    pcall(R.Prep.UI.RefreshBankStrip)
+                end
             end
+            if C_Timer and C_Timer.After then C_Timer.After(0.15, run) else run() end
         end
         return
     end
     if (e ~= "PLAYER_ENTERING_WORLD" and e ~= "ZONE_CHANGED_NEW_AREA") or not ns.db then return end
     local cl, s, w = ns.db.raidCLog, ns.db.raidScan, ns.db.raidWarn
-    local rd = GetInstanceInfo and select(2, GetInstanceInfo()) == "raid"
+    local iNm, iTp, iId
+    if GetInstanceInfo then iNm, iTp, _, _, _, _, _, iId = GetInstanceInfo() end
+    local rd = iTp == "raid"
+    local hyjal = tonumber(iId) == 2981 or (rd and type(iNm) == "string" and (iNm:find("海加尔", 1, true) or iNm:find("海加爾", 1, true) or iNm:lower():find("hyjal", 1, true)))
     if rd and not (cl and cl.on == false and cl.rec == false) then
         local R = load()
         if R and R.CLCheck then pcall(R.CLCheck) end
     end
-    local fm, dl = ns.db.raidFungal, ns.db.raidDeath
-    if rd and (not (w and w.on == false) or not (fm and fm.on == false) or not (dl and dl.on == false)) then load() end   -- 苍穹之怒 / 真菌感染 / 死亡记录：任一开着团本里就加载（子插件自己按进出团本注册 UNIT_AURA / CLEU）
+    local fm, dl, rt = ns.db.raidFungal, ns.db.raidDeath, ns.db.raidTools
+    if (rd and (not (w and w.on == false) or not (fm and fm.on == false) or not (dl and dl.on == false))) or (hyjal and not (rt and rt.hyjalAuto == false)) then load() end   -- 苍穹之怒 / 真菌感染 / 死亡记录 / 进海山团队工具：任一开着团本里就加载
     local i = s and s.on ~= false and (s.rosterAlert ~= false or s.ai) and type(s.imports) == "table" and s.imports[1]
-    if e == "PLAYER_ENTERING_WORLD" and type(i) == "table" and time() - (tonumber(i.at) or 0) < 43200 then load() end
+    if e == "PLAYER_ENTERING_WORLD" and ((s and s.on ~= false and s.ai and s.aiOpen) or (type(i) == "table" and time() - (tonumber(i.at) or 0) < 43200)) then load() end
     local pr = ns.db.raidPrep
     if e == "PLAYER_ENTERING_WORLD" and type(pr) == "table" and pr.remind ~= false and type(pr.sched) == "table" and (tonumber(pr.sched.day) or 0) > 0 then load() end
 end)
--- /gi prep 或 /gi 备战：随时随地打开团员开团前备战自检
 local origSlash = SlashCmdList and SlashCmdList.GEARINSIGHTFOREVER
 if type(origSlash) == "function" then
     SlashCmdList.GEARINSIGHTFOREVER = function(msg, ...)
         local low = tostring(msg or ""):match("^%s*(.-)%s*$"):lower()
+        local cmCmd, cmRest = low:match("^([^ \t]+)[ \t]*(.*)$")
         if low == "prep" or low == "备战" or low == "備戰" then
-            local R = load()
-            if R and R.Page and R.Page.Open then R.Page.Open("prep") end
-            return
-        end
-        if low == "sonya" or low == "索尼娅" or low == "索尼婭" then
-            local R = load()
-            local RC = R and R.CMD and R.CMD.Load and R.CMD.Load()
-            if RC and RC.ShowBossTip then RC.ShowBossTip("deeps_sonya", "deeps", true) end
-            return
-        end
-        if low == "bossgrp" or low == "切队" or low == "切隊" then
-            local R = load()
-            if R and R.RB and R.RB.UI and R.RB.UI.ToggleBossBar then R.RB.UI.ToggleBossBar() end
-            return
+            local R = load(); if R and R.Page and R.Page.Open then R.Page.Open("prep") end; return
+        elseif low == "tools" or low == "raidtools" or low == "工具" or low == "团队工具" or low == "團隊工具" then
+            local R = load(); if R and R.Page and R.Page.Open then R.Page.Open("tools") end; return
+        elseif low == "bossgrp" or low == "切队" or low == "切隊" then
+            local R = load(); if R and R.RB and R.RB.UI and R.RB.UI.ToggleBossBar then R.RB.UI.ToggleBossBar() end; return
+        elseif low == "zu" or low == "进组" or low == "進組" then
+            local R = load(); if R and R.AI and R.AI.Toggle then R.AI.Toggle() end; return
+        elseif low == "sonya" or low == "索尼娅" or low == "索尼婭" then
+            local R = load(); local RC = R and R.CMD and R.CMD.Load and R.CMD.Load(); if RC and RC.ShowBossTip then RC.ShowBossTip("deeps_sonya", "deeps", true) end; return
+        elseif cmCmd == "curse" or cmCmd == "诅咒" or cmCmd == "詛咒" then
+            local R = load(); if R and R.CM and R.CM.Slash then R.CM.Slash(cmRest) end; return
         end
         return origSlash(msg, ...)
     end

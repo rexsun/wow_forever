@@ -11,7 +11,7 @@ L:SetGeneralLocalization{
 }
 
 L:SetOptionLocalization{
-	DodgeSnowballText = "Показывать крупный текст \"Уклоняйтесь от снежка!\", когда $spell:1302770 выбирает вас целью (без звука: игра скрывает имя цели)"
+	DodgeSnowballText = "Показывать крупный текст \"Уклоняйтесь от снежка!\", когда $spell:1302770 выбирает Вас целью (без звука: игра скрывает имя цели)"
 }
 
 L:SetMiscLocalization{
@@ -39,13 +39,23 @@ L:SetGeneralLocalization{
 L = DBM:GetModLocalization("TormentoftheSayaad")
 
 L:SetGeneralLocalization{
-	name = "Torment of the Sayaad" -- CHECK
+	name = "Равий и Дарлисса"
 }
 
 L = DBM:GetModLocalization("DellynarSongwood")
 
 L:SetGeneralLocalization{
 	name = "Дел'линар Лесная Песнь"
+}
+
+L:SetWarningLocalization{
+	SpecWarnOrbGroup1 = "Чародейская сфера (%s) - перекройте, группа 1",
+	SpecWarnOrbGroup2 = "Чародейская сфера (%s) - перекройте, группа 2"
+}
+
+L:SetOptionLocalization{
+	SpecWarnOrbGroup1 = "Спецпредупреждение \"перекройте\" для $spell:1295752 для группы 1 (нечётные сферы: 1, 3, 5, ...)",
+	SpecWarnOrbGroup2 = "Спецпредупреждение \"перекройте\" для $spell:1295752 для группы 2 (чётные сферы: 2, 4, 6, ...)"
 }
 
 L = DBM:GetModLocalization("SonyaDarkhallow")
@@ -57,13 +67,19 @@ L:SetGeneralLocalization{
 L = DBM:GetModLocalization("Umbrinoth")
 
 L:SetGeneralLocalization{
-	name = "Umbrinoth" -- CHECK
+	name = "Мраконот"
 }
 
 L = DBM:GetModLocalization("WellofSorrow")
 
 L:SetGeneralLocalization{
 	name = "Купель скорби"
+}
+
+L = DBM:GetModLocalization("BarrowDeepsTrash")
+
+L:SetGeneralLocalization{
+	name = "Трэш: Обитель"
 }
 
 -----------------------------
@@ -145,4 +161,18 @@ L = DBM:GetModLocalization("TheWildKing")
 
 L:SetGeneralLocalization{
 	name = "Дикий Король"
+}
+
+L = DBM:GetModLocalization("HyjalSummitTrash")
+
+L:SetGeneralLocalization{
+	name = "Трэш: Вершина Хиджала"
+}
+
+L:SetTimerLocalization{
+	TimerFlight = "Полёт"
+}
+
+L:SetOptionLocalization{
+	TimerFlight = "Таймер полёта"
 }

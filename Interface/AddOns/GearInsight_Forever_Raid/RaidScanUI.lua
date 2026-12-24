@@ -101,16 +101,20 @@ local function buildRoster(p)
     p.imp = btn(p, 60, L("导入", "Import")); p.imp:SetPoint("LEFT", p.src, "RIGHT", 4, 0)
     p.imp:SetScript("OnClick", function() U.OpenImport() end)
     p.invAll = btn(p, 120, ""); p.invAll:SetPoint("LEFT", p.imp, "RIGHT", 4, 0)
-    p.invAll:SetScript("OnClick", function()
-        local r = J.InviteAll()
+    if p.invAll.RegisterForClicks then p.invAll:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
+    p.invAll:SetScript("OnClick", function(_, mb)
+        local incUnk = (mb == "RightButton")
+        local r = J.InviteAll(incUnk)
         if r.sent > 0 then ns.Raid.Print(string.format(L("名单：已邀请 %d 人%s", "Invited %d%s"), r.sent, (r.left or 0) > 0 and string.format(L("，还剩 %d 人（第一个人进队转团后再点一次）", ", %d left"), r.left) or ""))
         elseif r.why == "notlead" then ns.Raid.Print(L("名单：你不是团长 / 助理，不能邀请", "Not leader / assist"))
         elseif r.errs and #r.errs > 0 then ns.Raid.Print(L("名单：邀请失败 ", "Invite failed ") .. r.errs[1])
-        else ns.Raid.Print(L("名单：没有在线、还没进团的人", "No one to invite")) end
+        else ns.Raid.Print(incUnk and L("名单：没有可邀请的在线或未知成员", "No online or unknown players to invite") or L("名单：没有确认在线的正式成员（右键本按钮可试邀非公会/非好友的「未知」成员）", "No online members (right-click to try unknown members)")) end
         U.Refresh()
     end)
-    tip(p.invAll, L("一键邀请", "Invite all"), { L("邀请名单里在线（公会名册 / 好友能看到）、还没进团的人，用全名。没组队时先拉 4 个，有人进队后自动转团队，再点一次拉剩下的；已在小队且是队长时先转团队再拉。60 秒内不重复邀同一个人。替补不在一键邀请里，要拉替补在那一行单点「邀请」。",
-        "Invites listed players who are online and not in the group.") })
+    tip(p.invAll, L("一键邀请", "Invite all"), {
+        L("左键：邀请名单里确认在线（公会 / 角色好友 / 战网好友 / 最近密语或频道发言）、还没进团的正式成员，用全名。", "Left-click: invite confirmed online formal members."),
+        L("右键：顺便试邀非公会 / 非好友的「未知」正式成员一次（未在线的系统反馈后自动标为离线）。", "Right-click: also try inviting unknown non-guild formal members once."),
+        L("没组队时先拉 4 个，有人进队后自动转团队，再点一次拉剩下的；60 秒内不重复邀同一个人；替补可在行尾单点邀请。", "Auto-converts to raid after first join. 60s cooldown per player.") })
     p.rrows = {}
     for i = 1, RROWS do
         local r = CreateFrame("Frame", nil, p)
@@ -376,8 +380,10 @@ function U.RefreshRoster()
     end
     local cmp = J.Compare(list)
     local q = J.Queue(cmp)
+    local qAll = J.Queue(cmp, true)
+    local unkQ = #qAll - #q
     p.head:SetText(string.format(L("名单对照：%s", "Roster: %s"), list.title ~= "" and list.title or L("（没标题）", "(untitled)")))
-    p.rhead:SetText(string.format(L("正式 %d 人" .. ((cmp.race or 0) > 0 and (" + |cffff9933同时邀请中 " .. cmp.race .. "|r") or "") .. " + |cffffd200替补 %d|r · |cff33ff99已在团 %d|r · |cff66bbff在线 %d|r · |cff777777离线 %d|r · |cff999999未知 %d|r（名册 / 好友都看不到；不会自动 /who；替补不进一键邀请）",
+    p.rhead:SetText(string.format(L("正式 %d 人" .. ((cmp.race or 0) > 0 and (" + |cffff9933同时邀请中 " .. cmp.race .. "|r") or "") .. " + |cffffd200替补 %d|r · |cff33ff99已在团 %d|r · |cff66bbff在线 %d|r · |cff777777离线 %d|r · |cff999999未知 %d|r（公会 / 角色与战网好友 / 密语可识别；未知可直接点「试邀」或右键一键邀请）",
         "%d main + %d subs · in group %d · online %d · offline %d · unknown %d"), cmp.main or 0, cmp.bench or 0, cmp.inGroup, cmp.online, cmp.offline, cmp.unknown))
     local parts = {}
     local noShow = {}
@@ -392,9 +398,9 @@ function U.RefreshRoster()
     if list.src == "event" and ns.Raid.GIScanOn() then parts[#parts + 1] = L("|cff999999这份是 GuildInsight 同步来的名单：上线提示由 GuildInsight 发，这里不重复|r", "|cff999999Synced list: GuildInsight sends the login alerts|r") end
     p.rsum:SetText(#parts > 0 and table.concat(parts, "\n") or L("|cff33ff99名单里的人都到了|r", "|cff33ff99Everyone listed is here|r"))
     local canInv = S.Opt("rosterInvite") and J.CanLead()
-    p.invAll:SetText(string.format(L("一键邀请 %d", "Invite all %d"), #q))
+    p.invAll:SetText((#q == 0 and unkQ > 0) and string.format(L("右键试邀 %d", "R-try %d"), unkQ) or string.format(L("一键邀请 %d", "Invite all %d"), #q))
     p.invAll:SetShown(S.Opt("rosterInvite") and true or false)
-    if p.invAll.SetEnabled then p.invAll:SetEnabled(canInv and #q > 0) end
+    if p.invAll.SetEnabled then p.invAll:SetEnabled(canInv and (#q > 0 or unkQ > 0)) end
     -- 没进团的排前面（在线 → 未知 → 离线），已在团的放后面（⛔ 只按状态排，不按任何「分」）
     local ORDER = { online = 1, unknown = 2, offline = 3, group = 4 }
     local rows = {}
@@ -415,12 +421,15 @@ function U.RefreshRoster()
             local pp = row.p
             local t = (pp.c and ("|cff" .. cnColor(pp.c) .. pp.n .. "|r") or ("|cffffffff" .. pp.n .. "|r"))
             t = t .. "  " .. ROLE_TXT(pp.r) .. (pp.state == "r" and L(" |cffff9933同时邀请中|r", " |cffff9933racing|r") or pp.st == "bench" and L(" |cffffd200替补|r", " |cffffd200bench|r") or "") .. "   " .. ST_TXT(row.st)
-            if row.via == "friend" then t = t .. L(" |cff999999(好友)|r", " |cff999999(friend)|r") end
+            local viaTag = ({ friend = L(" (好友)", " (friend)"), bnet = L(" (战网)", " (BNet)"),
+                whisper = L(" (密语)", " (whisper)"), chat = L(" (频道)", " (chat)"), inv = L(" (试邀未在线)", " (offline)") })[row.via or ""]
+            if viaTag then t = t .. "|cff999999" .. viaTag .. "|r" end
             if row.me then t = t .. L(" |cff66bbff(我)|r", " |cff66bbff(me)|r") end
             local inv = recent[row.key] and API.now() - recent[row.key] < J.REINVITE
             if inv then t = t .. L("  |cff999999刚邀请过|r", "  |cff999999invited|r") end
             r.t:SetText(t)
-            r.inv:SetShown(canInv and row.st == "online" and not row.me and not inv)
+            if r.inv.SetText then r.inv:SetText(row.st == "unknown" and L("试邀", "Try") or L("邀请", "Invite")) end
+            r.inv:SetShown(canInv and (row.st == "online" or row.st == "unknown") and not row.me and not inv)
             r:Show()
         else r:Hide() end
     end

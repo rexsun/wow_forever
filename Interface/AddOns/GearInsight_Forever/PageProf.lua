@@ -348,12 +348,98 @@ function Shop.QuickMerchantRows()
     return rows, total
 end
 -- 拍卖行：要的里面能上拍卖行的（物品信息没缓存 = 先列上）
+-- 12-22 若玩家从专业助手推送了自定义范围清单（Shop.customAH），优先按该范围实时扣减背包数量展示
 function Shop.QuickAHRows()
+    if Shop.customAH and type(Shop.customAH.items) == "table" then
+        local rows = {}
+        for _, it in ipairs(Shop.customAH.items) do
+            local lack = (it.recipe or it.book) and (Shop.Have(it.id) == 0 and 1 or 0) or math.max(0, (it.need or 0) - Shop.Have(it.id))
+            if lack > 0 and Shop.CanAH(it.id) ~= false then
+                local e = { id = it.id, need = lack, recipe = it.recipe, book = it.book, hint = it.hint, key = it.key, f = it.f, t = it.t, tier = it.tier }
+                rows[#rows + 1] = { e = e, n = lack }
+            end
+        end
+        return rows
+    end
     local rows = {}
     for _, e in ipairs(Shop.Needs()) do
         if Shop.CanAH(e.id) ~= false then rows[#rows + 1] = { e = e, n = e.need } end
     end
     return rows
+end
+
+-- ---------- 12-22 拍卖行购物清单：Auctionator 直连 + 导入串 + 自定义范围同步 ----------
+function Shop.HasAuctionator()
+    local A = _G.Auctionator
+    return A ~= nil and A.API ~= nil and A.API.v1 ~= nil and type(A.API.v1.CreateShoppingList) == "function"
+end
+
+function Shop.AuctionatorTerm(name, qty)
+    local q = math.max(0, math.floor(tonumber(qty) or 0))
+    local A = _G.Auctionator
+    if A and A.API and A.API.v1 and type(A.API.v1.ConvertToSearchString) == "function" then
+        local ok, s = pcall(A.API.v1.ConvertToSearchString, "GearInsight", { searchString = name, isExact = true, quantity = q > 0 and q or nil })
+        if ok and type(s) == "string" and s ~= "" then return s end
+    end
+    return '"' .. tostring(name) .. '";;;;;;;;;;;;;' .. (q > 0 and tostring(q) or "")
+end
+
+function Shop.ListName(key, from, to)
+    local nm = (P() and P().Name and P().Name(key)) or tostring(key or "")
+    return "GI-" .. nm .. " " .. tostring(from or 1) .. "-" .. tostring(to or 300)
+end
+
+function Shop.BuildShoppingExport(plan)
+    if not plan then return "", "", {}, 0 end
+    local listName = Shop.ListName(plan.key, plan.from, plan.to)
+    local terms, plain, pending = {}, { listName }, 0
+    for _, it in ipairs(plan.ah or {}) do
+        local qty = tonumber(it.lack) or tonumber(it.need) or 0
+        if qty > 0 then
+            local nm = Shop.SearchName(it.id, it.hint or qhint(it))
+            if nm then
+                terms[#terms + 1] = Shop.AuctionatorTerm(nm, qty)
+                plain[#plain + 1] = nm .. " ×" .. qty
+            else
+                pending = pending + 1
+            end
+        end
+    end
+    local imp = #terms > 0 and (listName .. "^" .. table.concat(terms, "^")) or ""
+    return imp, table.concat(plain, "\n"), terms, pending
+end
+
+function Shop.PushAuctionator(plan)
+    local imp, _, terms, pending = Shop.BuildShoppingExport(plan)
+    local listName = Shop.ListName(plan and plan.key, plan and plan.from, plan and plan.to)
+    if #terms == 0 then
+        return false, pending > 0 and "loading" or "empty", listName, 0, imp, pending
+    end
+    if not Shop.HasAuctionator() then
+        return false, "no_addon", listName, #terms, imp, pending
+    end
+    local ok, err = pcall(_G.Auctionator.API.v1.CreateShoppingList, "GearInsight", listName, terms)
+    if not ok then
+        return false, tostring(err), listName, #terms, imp, pending
+    end
+    return true, "ok", listName, #terms, imp, pending
+end
+
+function Shop.SetCustomAH(plan)
+    if not plan then Shop.customAH = nil; return end
+    Shop.customAH = {
+        key = plan.key, from = plan.from, to = plan.to,
+        title = Shop.ListName(plan.key, plan.from, plan.to),
+        items = plan.ah or {},
+    }
+    Shop.qFilter = nil
+    Shop.qPage = 1
+end
+
+function Shop.ClearCustomAH()
+    Shop.customAH = nil
+    Shop.qFilter = nil
+    Shop.qPage = 1
 end
 -- 11-15 用户截图「数量」：写清楚 要买几个（商人按组凑整后的件数）+ 包里已有几个
 -- 11-16 用户截图「这里标记出来是什么专业，多少-多少的，对应好」：每行右边写哪个专业、哪一段技能
@@ -506,7 +592,8 @@ function Shop.QuickShow(kind, force)
         return false
     end
     f.kind = kind
-    f.title:SetText(kind == "merchant" and ns.L("专业路线 · 这个商人有卖", "Your profession route - sold here") or ns.L("专业路线 · 拍卖行找", "Your profession route - on the AH"))
+    f.title:SetText(kind == "merchant" and ns.L("专业路线 · 这个商人有卖", "Your profession route - sold here")
+        or (Shop.customAH and (Shop.customAH.title .. ns.L(" · 拍卖行清单", " - AH list")) or ns.L("专业路线 · 拍卖行找", "Your profession route - on the AH")))
     -- 12-21 多个专业同时有缺料时（比如烹饪+炼金已占满 10 行把急救挤掉）：顶部出专业筛选页签 + 超 10 行可翻页 / 滚轮
     local pkeys, pcnt = {}, {}
     for _, d in ipairs(rows) do
@@ -599,6 +686,34 @@ function Shop.QuickShow(kind, force)
             ns.Print(ns.L("已买：", "Bought: ") .. table.concat(done, ns.L("、", ", ")) .. ns.L("（", " (") .. money(total) .. ns.L("）", ")"))
             if C_Timer and C_Timer.After then C_Timer.After(0.6, function() if Shop.QuickVisible("merchant") then Shop.QuickShow("merchant", true) end end) end
         end)
+        f.all:Show()
+        h = h + 26
+    elseif kind == "ah" and (Shop.customAH or Shop.HasAuctionator()) then
+        f.all:ClearAllPoints(); f.all:SetPoint("TOPLEFT", f.x0, -h - 2)
+        if Shop.customAH then
+            f.all:SetText(ns.L("切回当前段默认列表", "Back to current bracket"))
+            f.all:SetScript("OnClick", function()
+                Shop.ClearCustomAH()
+                Shop.QuickShow("ah", true)
+            end)
+        else
+            f.all:SetText(ns.L("写入 Auctionator 清单", "Send to Auctionator"))
+            f.all:SetScript("OnClick", function()
+                local items = {}
+                for _, d in ipairs(view) do
+                    if d.e then items[#items + 1] = { id = d.e.id, lack = d.n or d.e.need or 1, hint = qhint(d.e), recipe = d.e.recipe, book = d.e.book } end
+                end
+                local key = (Shop.qFilter or (view[1] and view[1].e and view[1].e.key)) or "prof"
+                local f0 = view[1] and view[1].e and view[1].e.f or 1
+                local t0 = view[1] and view[1].e and view[1].e.t or 300
+                local ok, why, lnm, cnt = Shop.PushAuctionator({ key = key, from = f0, to = t0, ah = items })
+                if ok then
+                    ns.Print(string.format(ns.L("已写入 Auctionator 购物清单「%s」（%d 项含数量）", "Sent %d items with quantities to Auctionator list \"%s\""), cnt, lnm))
+                elseif why == "loading" then
+                    ns.Print(ns.L("部分物品名还在加载，过 1 秒再点一次", "Some item names are still loading - click again in 1s"))
+                end
+            end)
+        end
         f.all:Show()
         h = h + 26
     else

@@ -223,6 +223,7 @@ local gearInsightGroup = {
     reason = "YUI owns group tools and the raid-marker bar; GearInsight must not set raid marks on its own." },
   -- 1.14.13: off by default; a backstop because each invites, whispers or moves players without a click.
   -- 1.15.0 adds roster detection, off by default, which invites roster members and converts to a raid.
+  -- 1.15.5 adds an open mode, off by default, that invites anyone who whispers the keyword.
   { id = "raidautoinv", key = "RaidAutoInv", label = "Raid auto-invite by keyword or roster, auto-reply whispers and auto-arranged groups",
     reason = "YUI owns chat and group tools; invites, replies and group moves stay manual." },
   -- 1.14.13: loads with the Group module and opens its panel at every instance entry.
@@ -243,6 +244,12 @@ local gearInsightGroup = {
   -- 1.15.0: the strip loads the Raid module at every bank visit unless bankAlert is false.
   { id = "raidprep", key = "RaidPrep", label = "Raid prep consumables strip at the bank and login reminder banner",
     reason = "YUI Bags owns the bank window; GearInsight must not open a strip beside it or a banner at login on its own. /gi prep still opens the raid prep page." },
+  -- 1.15.5: nil reads as on. The Raid module opens the monitor in raids and, in Hyjal Summit, the leader bars.
+  { id = "raidtools", key = "RaidTools", label = "Warlock curse monitor with its missing-curse sound, and raid bars that open by themselves in Hyjal Summit",
+    reason = "YUI owns group tools; GearInsight must not open leader bars or play a warning sound in raids on its own. /gi curse, /gi bossgrp and /gi tools still open them." },
+  -- 1.15.5: nil reads as on. Loads the Bag module at every trade and mailbox.
+  { id = "tradelog", key = "TradeLog", label = "Trade and mail log with trade alerts",
+    reason = "YUI's Trade History owns the trade log; GearInsight must not keep a second one, record your mail or show alerts over a trade. /gi trade still opens its window." },
 }
 
 -- Early, because each is read when its window, tooltip or button first appears after login.

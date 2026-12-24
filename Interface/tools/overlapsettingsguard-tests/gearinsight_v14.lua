@@ -35,7 +35,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     { id = "gi.raidcmd", values = { raidCmd = { alert = false, panel = false, tip = false, recap = false, bosstip = false } }, owner = "DBM-Core" },
     { id = "gi.deathlog", values = { raidDeath = { on = false } }, owner = "Details" },
     -- 1.15.0 adds roster detection (raidBuild.listDetect, off by default), which invites and converts to raid.
-    { id = "gi.raidautoinv", values = { raidScan = { ai = false, aiReply = false, grpAuto = false },
+    -- 1.15.5 adds an open mode (raidScan.aiOpen, off by default) that invites anyone who whispers the keyword.
+    { id = "gi.raidautoinv", values = { raidScan = { ai = false, aiOpen = false, aiReply = false, grpAuto = false },
       raidBuild = { listDetect = false } }, owner = "YUI" },
     -- 1.14.13: on by default once the Group module loads, or for Hunters at login.
     { id = "gi.lockout", values = { lockout = { on = false } }, owner = "YUI" },
@@ -49,6 +50,10 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     { id = "gi.avturnin", values = { pvpbg = { avTurnIn = false } }, owner = "YUI" },
     -- 1.15.0: a consumables strip at every bank visit (beside YUI Bags) and a login banner in rested areas.
     { id = "gi.raidprep", values = { raidPrep = { remind = false, bankAlert = false } }, owner = "YUI" },
+    -- 1.15.5: a curse monitor with a warning sound that opens in raids, and raid bars that open in Hyjal Summit.
+    { id = "gi.raidtools", values = { raidCurse = { on = false }, raidTools = { hyjalAuto = false } }, owner = "YUI" },
+    -- 1.15.5: records every trade and mail and shows trade alerts; guard is read even while on is false.
+    { id = "gi.tradelog", values = { tradeLog = { on = false, guard = false } }, owner = "YUI" },
   }
   local BUFFASK = { buffAsk = { auto = false, field = false, dmode = "off", ss = false } }
 
@@ -88,7 +93,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       raidCmd = { boss = "chillhowl", strip = true }, lockout = { shown = true }, wheel = { dockPos = { 1, 2 } },
       raidScan = { aiWords = "zu" }, trkRemind = { snd = false },
       raidTears = { pos = 4 }, soulstone = { tell = false }, pvpbg = { avMap = false, lock = true },
-      raidPrep = { sched = { day = 3 } }, raidBuild = { recNote = "LF tank" } }
+      raidPrep = { sched = { day = 3 } }, raidBuild = { recNote = "LF tank" },
+      raidCurse = { sound = false }, raidTools = { hyjalCM = true }, tradeLog = { bigGold = 50 } }
   end
 
   local function Saved(db)
@@ -111,7 +117,9 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     gi.Lockout = { Disable = count("lockout") }
     gi.Wheel = { Disable = count("wheel") }
     gi.Soulstone = { Refresh = count("soulstone") }
-    gi.Raid = { WT = { Zone = count("tears") }, Prep = { UI = { HideBankStrip = count("bankStrip") } } }
+    gi.Raid = { WT = { Zone = count("tears") }, Prep = { UI = { HideBankStrip = count("bankStrip") } },
+      CM = { Hide = count("curses") } }
+    gi.TradeLog = { UI = { HideAlert = count("tradeAlert") } }
     gi.MountTrinket = { Sync = count("mtSync"), BtnUpdate = count("mtBtn") }
     gi.AuraRemind = { SetOn = onSwitch("auraRemind", "on"), Refresh = count("aura") }
     gi.AmmoRemind = { SetOn = onSwitch("ammoRemind", "on"), Update = count("ammo") }
@@ -180,6 +188,9 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     eq(db.pvpbg.lock, true, "battleground frame lock kept")
     eq(db.raidPrep.sched.day, 3, "raid day kept")
     eq(db.raidBuild.recNote, "LF tank", "recruit note kept")
+    eq(db.raidCurse.sound, false, "curse monitor sound choice kept")
+    eq(db.raidTools.hyjalCM, true, "Hyjal tool choice kept")
+    eq(db.tradeLog.bigGold, 50, "trade alert gold threshold kept")
     local gi = BuildGI(db)
     w.Login()
     for _, rule in ipairs(RULES) do eq(StatusOf(w.ns.Check(), rule.id), "off", rule.id) end
@@ -202,7 +213,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       prep = calls.prep or 0, dnav = calls.dnav or 0, bags = calls.bags or 0, sync = calls.sync or 0,
       trinketWin = calls.trinketWin or 0, lockout = calls.lockout or 0, wheel = calls.wheel or 0,
       soulstone = calls.soulstone or 0, tears = calls.tears or 0, hyjal = calls.hyjal or 0,
-      bankStrip = calls.bankStrip or 0 }
+      bankStrip = calls.bankStrip or 0, curses = calls.curses or 0, tradeAlert = calls.tradeAlert or 0 }
     gi.TradeReceipt.SetOn(true)
     w.RunTimers()
     eq(db.ui.tradeReceipt2, false, "trade receipt whisper is reverted")
@@ -254,6 +265,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     db.ui.trinketHyjal = nil
     db.raidCmd.bosstip = true
     db.raidPrep.remind, db.raidPrep.bankAlert, db.raidBuild.listDetect = true, true, true
+    db.raidScan.aiOpen, db.raidCurse.on, db.raidTools.hyjalAuto = true, true, nil
+    db.tradeLog.on, db.tradeLog.guard = true, true
     w.Tick()
     for _, rule in ipairs(RULES) do AssertValues(db, rule.values, rule.id .. " after settings-page edits") end
     AssertValues(db, BUFFASK, "gi.buffask after settings-page edits")
@@ -264,6 +277,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     ok((calls.tears or 0) > before.tears, "a running tears timer is stopped")
     ok((calls.hyjal or 0) > before.hyjal, "a shown Hyjal trinket bar is hidden")
     ok((calls.bankStrip or 0) > before.bankStrip, "a shown bank consumables strip is hidden")
+    ok((calls.curses or 0) > before.curses, "a shown curse monitor is hidden")
+    ok((calls.tradeAlert or 0) > before.tradeAlert, "a shown trade alert is hidden")
   end)
 
   test("GearInsight 1.4 rules are inactive without their owners", function()
@@ -284,6 +299,9 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     eq(db.pvpbg.avTurnIn, nil)
     eq(db.raidPrep.remind, nil)
     eq(db.raidBuild.listDetect, nil)
+    eq(db.raidCurse.on, nil)
+    eq(db.raidTools.hyjalAuto, nil)
+    eq(db.tradeLog.on, nil)
     for _, rule in ipairs(RULES) do eq(StatusOf(w.ns.Check(), rule.id), "inactive", rule.id) end
   end)
 
@@ -386,7 +404,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     has("../GearInsight_Forever_RaidCmd/RaidCmdFight.lua", {
       "if not (b and b.tips and M.DB().bosstip and RC.UI and RC.UI.TipCard) then return false end" })
     has("../GearInsight_Forever_Raid/RaidAutoInv.lua", {
-      "local DEF = { ai = false, aiWords = \"zu\", aiAny = false, aiBench = false, aiReply = false, aiWait = \"\", aiFull = \"\", grpAuto = false }" })
+      "local DEF = { ai = false, aiOpen = false, aiWords = \"zu\", aiAny = false, aiBench = false, aiReply = false, aiWait = \"\", aiFull = \"\", grpAuto = false }" })
     has("../GearInsight_Forever_Group/LockoutHook.lua", {
       "local function on() local d = ns.db and ns.db.lockout; return d == nil or d.on ~= false end" })
     has("../GearInsight_Forever_Lockout/Lockout.lua", { "ns.Lockout = Lk", "function Lk.Disable()" })
@@ -438,6 +456,26 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     has("../GearInsight_Forever_Raid/RaidBuildRecruit.lua", {
       'if type(d.listDetect) ~= "boolean" then d.listDetect = false end',
       "function Rec.ListDetectOn() return Rec.DB().listDetect and true or false end" })
+    -- 1.15.5: RaidStub loads the Raid module in Hyjal unless hyjalAuto is false; the monitor opens in other raids
+    -- unless raidCurse.on is false. nil reads as on for both.
+    has("RaidStub.lua", { "or (hyjal and not (rt and rt.hyjalAuto == false)) then load() end" })
+    has("../GearInsight_Forever_Raid/RaidTools.lua", { "R.Tools = T", "local d = ns.db and ns.db.raidTools",
+      "if d.hyjalAuto == false then return false end", "if hyjal and T.HyjalAuto() then" })
+    has("../GearInsight_Forever_Raid/CurseMon.lua", { "R.CM = CM", "local d = ns.db and ns.db.raidCurse",
+      "function CM.On() return CM.DB().on ~= false end", "if CM.On() and want then", "function CM.Hide()" })
+    has("../GearInsight_Forever_Raid/RaidAutoInv.lua", { "if not d.ai or flag == \"GM\" then return \"ignore\" end",
+      "local list, open = AI.List(), d.aiOpen and true or false" })
+    -- 1.15.5: BagStub loads the Bag module at every trade and mailbox unless tradeLog.on is false.
+    has("BagStub.lua", { "local d = ns.db and ns.db.tradeLog",
+      'if type(d) == "table" and d.on == false then return end' })
+    has("../GearInsight_Forever_Bag/TradeLog.lua", { "ns.TradeLog = TL",
+      "function TL.On() return TL.DB().on ~= false end", "function TL.GuardOn() return TL.DB().guard ~= false end",
+      "if not TL.GuardOn() or not sstr(msg) then return false end", "if not (TL.On() and TL.MailOn()) then return nil end",
+      "    if not TL.On() then return false end\n" })
+    has("../GearInsight_Forever_Bag/TradeLogUI.lua", { "TL.UI = U", "function U.HideAlert()" })
+    local trades = ReadFile(root .. "../YUI/Components/TradeEnhancement/TradeEnhancement.lua")
+    ok(trades:find("self:Configure(enabled and db.tradeHistory == true, enabled and db.tradeWhisper == true)", 1, true),
+      "YUI's Trade History owns the trade log")
     local hudDefaults = ReadFile(root .. "../YUI/Products/YHUD/Product/Defaults.lua")
     ok(hudDefaults:find("trinkets.enabled = NormalizeBoolean(trinkets.enabled, true)", 1, true), "YUI's HUD shows trinkets by default")
   end)

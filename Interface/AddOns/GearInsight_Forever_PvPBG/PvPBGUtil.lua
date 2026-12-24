@@ -512,8 +512,8 @@ function U.ABLine()
     return { string.format(L("AI战局：%s %s胜%s", "AI: %s wins in %s%s"), M.FName(win), mmss(eta), extra), string.format(L("胜率%d%%", "%d%%"), wp), r, g, bl, wp / 100 }
 end
 
--- ---------- 5. 荣誉 & 奥山声望效率追踪 + 战后总结卡 ----------
-local AV_FACTION = { Alliance = 730, Horde = 729 }   -- 雷矛卫队 / 霜狼氏族
+-- ---------- 5. 荣誉 & 战场声望效率追踪（奥山 / 战歌 / 阿拉希）+ 战后总结卡 ----------
+local BG_FID = { AVA = 730, AVH = 729, WSGA = 890, WSGH = 889, ABA = 509, ABH = 510 }
 local STANDINGS = { L("仇恨", "Hated"), L("敌对", "Hostile"), L("冷淡", "Unfriendly"), L("中立", "Neutral"),
     L("友善", "Friendly"), L("尊敬", "Honored"), L("崇敬", "Revered"), L("崇拜", "Exalted") }
 
@@ -539,8 +539,8 @@ local function daily()
 end
 U.Daily = daily
 
-function U.ReadAVRep()
-    local fid = AV_FACTION[M.MyFaction()]
+function U.ReadAVRep(map)
+    local fid = BG_FID[(map or M.map or "") .. (M.MyFaction() == "Alliance" and "A" or "H")]
     if not fid then return nil end
     if C_Reputation and C_Reputation.GetFactionDataByID then
         local ok, d = pcall(C_Reputation.GetFactionDataByID, fid)
@@ -580,8 +580,8 @@ end
 function U.OnRepMsg(msg)
     if not M.active or type(msg) ~= "string" or secret(msg) then return end
     local s = T.Clean(msg) or ""
-    local low = T.Low(s)
-    if not T.Has(low, { "雷矛", "霜狼", "stormpike", "frostwolf" }) then return end
+    local rname = U.ReadAVRep()
+    if not (rname and s:find(rname, 1, true)) and not T.Has(T.Low(s), { "雷矛", "霜狼", "stormpike", "frostwolf" }) then return end
     local n = tonumber(s:match("提高了%s*(%d+)") or s:match("increased by%s*(%d+)") or s:match("(%d+)"))
     if n and n > 0 then
         U.mRep = (U.mRep or 0) + n
@@ -602,7 +602,7 @@ function U.DailyRecapText()
         string.format(L("荣誉 %d", "Honor %d"), d.honor or 0)
             .. (hph > 0 and string.format("(%d/h)", hph) or ""),
     }
-    if (d.rep or 0) > 0 then parts[#parts + 1] = string.format(L("奥山声望 +%d", "AV Rep +%d"), d.rep) end
+    if (d.rep or 0) > 0 then parts[#parts + 1] = string.format(L("战场声望 +%d", "BG Rep +%d"), d.rep) end
     if d.fastestWin then parts[#parts + 1] = string.format(L("最快胜场 %s", "Fastest %s"), mmss(d.fastestWin)) end
     if (d.streak or 0) >= 2 then parts[#parts + 1] = string.format(L("%d连胜", "%d streak"), d.streak) end
     return table.concat(parts, " · ")
@@ -664,18 +664,18 @@ function U.ShowDailyCard(matchEnd)
     local wr = d.games > 0 and math.floor((d.wins or 0) * 100 / d.games + 0.5) or 0
     if matchEnd then
         f.title:SetText(string.format(L("战场结束：%s（用时 %s）", "Match Over: %s (%s)"), matchEnd.won and L("|cff44ff55胜利|r", "|cff44ff55Victory|r") or L("|cffff5544失败|r", "|cffff5544Defeat|r"), mmss(matchEnd.dur or 0)))
-        local repTxt = (M.map == "AV" and (U.mRep or 0) > 0) and string.format(L(" · 声望 +%d", " · Rep +%d"), U.mRep) or ""
+        local repTxt = (U.mRep or 0) > 0 and string.format(L(" · 声望 +%d", " · Rep +%d"), U.mRep) or ""
         f.l1:SetText(string.format(L("本场：荣誉 +%d · 击杀 %d%s", "Match: Honor +%d · HK %d%s"), U.mHonor or 0, U.mHK or 0, repTxt))
     else
         f.title:SetText(string.format(L("今日战场战绩统计（%s）", "Today's BG Stats (%s)"), d.day or ""))
-        local repTxt = (M.map == "AV" and (U.mRep or 0) > 0) and string.format(L(" · 声望 +%d", " · Rep +%d"), U.mRep) or ""
+        local repTxt = (U.mRep or 0) > 0 and string.format(L(" · 声望 +%d", " · Rep +%d"), U.mRep) or ""
         f.l1:SetText(string.format(L("当前场：已打 %s · 荣誉 +%d · 击杀 %d%s", "Current: %s · Honor +%d · HK %d%s"), mmss(dur), U.mHonor or 0, U.mHK or 0, repTxt))
     end
     f.l2:SetText(string.format(L("今日战绩：%d胜 %d负（胜率 %d%%）· 荣誉 %d（%d/h）", "Today: %dW-%dL (%d%%) · %d Honor (%d/h)"), d.wins or 0, d.losses or 0, wr, d.honor or 0, hph))
     local stStr = (d.streak or 0) >= 2 and string.format(L(" · %d连胜", " · %dW streak"), d.streak)
         or ((d.streak or 0) <= -2 and string.format(L(" · %d连败", " · %dL streak"), -d.streak) or "")
     local fastStr = d.fastestWin and string.format(L(" · 最快胜场 %s", " · Fastest %s"), mmss(d.fastestWin)) or ""
-    f.l3:SetText(string.format(L("奥山声望：+%d%s%s", "AV Rep: +%d%s%s"), d.rep or 0, fastStr, stStr))
+    f.l3:SetText(string.format(L("战场声望：+%d%s%s", "BG Rep: +%d%s%s"), d.rep or 0, fastStr, stStr))
     f.l3:SetTextColor(0.45, 0.96, 0.62)
     f.l4:SetText(matchEnd and L("左键复制战绩发群/战场 · 右键关闭（10秒自动收起）", "Left: copy recap · Right: close (auto-hides in 10 s)")
         or L("左键复制今日战绩发群/战场 · 右键关闭", "Left: copy daily recap · Right: close"))
@@ -706,8 +706,8 @@ function U.CheckWinner()
         d.streak = (d.streak or 0) <= 0 and ((d.streak or 0) - 1) or -1
     end
     d.secs = (d.secs or 0) + math.floor(dur)
-    -- 同步未捕获的结算奥山声望差值
-    if M.map == "AV" and U.mRep0 then
+    -- 同步未捕获的结算战场声望差值（奥山 / 战歌 / 阿拉希）
+    if U.mRep0 and (M.map == "AV" or M.map == "WSG" or M.map == "AB") then
         local _, _, _, _, val = U.ReadAVRep()
         if val and (val - U.mRep0) > (U.mRep or 0) then
             local extra = (val - U.mRep0) - (U.mRep or 0)
@@ -733,16 +733,17 @@ function U.StatsLines()
         right, 1, 0.85, 0.35, nil,
         { kind = "stats", callout = U.DailyRecapText(), d = d, hph = hph }
     }
-    if M.map == "AV" then
+    if M.map == "AV" or M.map == "WSG" or M.map == "AB" then
         local rname, stand, bmin, bmax, val = U.ReadAVRep()
         if val then
+            local isAV = (M.map == "AV")
             local gained = U.mRep0 and math.max(U.mRep or 0, val - U.mRep0) or (U.mRep or 0)
             local toEx = math.max(0, 42000 - val)
             local stName = STANDINGS[stand] or ""
             local bagRep, bagDet = 0, nil
-            if M.AV and M.AV.BagRepValue then bagRep, bagDet = M.AV.BagRepValue() end
+            if isAV and M.AV and M.AV.BagRepValue then bagRep, bagDet = M.AV.BagRepValue() end
             local afterBag = math.max(0, toEx - bagRep)
-            local avgPerGame = (d.games > 0 and (d.rep or 0) > 0) and (d.rep / d.games) or (gained >= 50 and gained or nil)
+            local avgPerGame = (d.games > 0 and (d.rep or 0) > 0) and (d.rep / d.games) or (gained >= 35 and gained or nil)
             local estGames = (afterBag > 0 and avgPerGame and avgPerGame > 0) and math.max(1, math.ceil(afterBag / avgPerGame)) or nil
             local totRepToday = (d.rep or 0) + (U.mRep0 and math.max(0, (val - U.mRep0) - (U.mRep or 0)) or 0)
             local rph = (totalSecs >= 180 and totRepToday > 0) and (totRepToday * 3600 / totalSecs) or nil
@@ -756,14 +757,15 @@ function U.StatsLines()
                 leftStr = string.format(L("差%d", "%d left"), toEx)
             end
             local bagTag = bagRep > 0 and string.format(L(" 包+%d", " Bag+%d"), bagRep) or ""
+            local repTitle = rname or L("战场声望", "BG Rep")
             local repCall = string.format(L("%s %s：距崇拜差 %d%s", "%s %s: %d to Exalted%s"),
-                rname or L("奥山声望", "AV Rep"), stName, toEx,
+                repTitle, stName, toEx,
                 bagRep > 0 and string.format(L("（包里可交 +%d）", " (bags +%d)"), bagRep) or "")
             out[#out + 1] = {
-                string.format("%s %s +%d%s", rname or L("奥山声望", "AV Rep"), stName, gained, bagTag),
+                string.format("%s %s +%d%s", repTitle, stName, gained, bagTag),
                 leftStr, 0.35, 0.95, 0.55,
                 math.max(0, math.min(1, val / 42000)),
-                { kind = "rep", rname = rname or L("奥山声望", "AV Rep"), stand = stName, val = val, toEx = toEx, bagRep = bagRep, bagDet = bagDet, estGames = estGames, estHours = estHours, callout = repCall }
+                { kind = "rep", isAV = isAV, rname = repTitle, stand = stName, val = val, toEx = toEx, bagRep = bagRep, bagDet = bagDet, estGames = estGames, estHours = estHours, callout = repCall }
             }
         end
     end

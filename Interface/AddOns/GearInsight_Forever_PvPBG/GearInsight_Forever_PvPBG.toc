@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever battleground helper: enemy frames (class color, health when seen, target / focus, dead; click to target), flag carriers with hold time (click to target), base / tower capture timers. Loaded only inside battlegrounds by the Group beacon
 ## Notes-zhCN: GearInsight 无限版战场助手：敌方框体（职业色、看到时的血量、目标 / 焦点、死亡，点一下选中）、扛旗提示（谁拿着旗 + 持旗时间，点一下选中）、据点 / 烧塔计时；只在战场里由组队信标加载
 ## Author: GearInsight
-## Version: 1.15.1
+## Version: 1.15.5
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\INV_BannerPVP_02

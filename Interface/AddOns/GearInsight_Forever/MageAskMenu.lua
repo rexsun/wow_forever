@@ -109,9 +109,10 @@ end
 
 MA.hooked = false
 function MA.Hook()
-    if MA.hooked or not (Menu and Menu.ModifyMenu) then return false end
+    if MA.hooked or not (Menu and Menu.ModifyMenu) or (ns.IsGamePad and ns.IsGamePad()) then return false end
     for _, tag in ipairs(MA.MENU_TAGS) do
         Menu.ModifyMenu(tag, function(_, root, ctx)
+            if not MA.Enabled() or (ns.IsGamePad and ns.IsGamePad()) then return end
             local ok, can = pcall(MA.CanAsk, ctx)
             if not ok or not can then return end
             local name, lv = MA.Name(ctx), MA.TargetLevel(ctx)

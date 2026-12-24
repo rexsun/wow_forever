@@ -38,7 +38,7 @@ L:SetGeneralLocalization{
 L = DBM:GetModLocalization("TormentoftheSayaad")
 
 L:SetGeneralLocalization{
-	name = "Torment of the Sayaad"
+	name = "Ravus and Darlissa"
 }
 
 L = DBM:GetModLocalization("DellynarSongwood")
@@ -148,6 +148,10 @@ L = DBM:GetModLocalization("CouncilofThorns")
 
 L:SetGeneralLocalization{
 	name = "Council of Thorns"
+}
+
+L:SetMiscLocalization{
+	Baelin = "Baelin Ashleaf"
 }
 
 L = DBM:GetModLocalization("NythustheDreambound")

@@ -39,13 +39,23 @@ L:SetGeneralLocalization{
 L = DBM:GetModLocalization("TormentoftheSayaad")
 
 L:SetGeneralLocalization{
-	name = "Torment of the Sayaad" -- CHECK
+	name = "拉弗斯和妲莉莎"
 }
 
 L = DBM:GetModLocalization("DellynarSongwood")
 
 L:SetGeneralLocalization{
 	name = "德萊納‧歌木"
+}
+
+L:SetWarningLocalization{
+	SpecWarnOrbGroup1 = "秘法光球 (%s) - 踩圈分擔，第1組",--AI translated (check me)
+	SpecWarnOrbGroup2 = "秘法光球 (%s) - 踩圈分擔，第2組"--AI translated (check me)
+}
+
+L:SetOptionLocalization{
+	SpecWarnOrbGroup1 = "特別提示：第1組需要去踩圈分擔$spell:1295752時（單數光球：1、3、5……）",--AI translated (check me)
+	SpecWarnOrbGroup2 = "特別提示：第2組需要去踩圈分擔$spell:1295752時（雙數光球：2、4、6……）"--AI translated (check me)
 }
 
 L = DBM:GetModLocalization("SonyaDarkhallow")
@@ -57,13 +67,19 @@ L:SetGeneralLocalization{
 L = DBM:GetModLocalization("Umbrinoth")
 
 L:SetGeneralLocalization{
-	name = "Umbrinoth" -- CHECK
+	name = "奧里諾斯"
 }
 
 L = DBM:GetModLocalization("WellofSorrow")
 
 L:SetGeneralLocalization{
 	name = "悲傷之井"
+}
+
+L = DBM:GetModLocalization("BarrowDeepsTrash")
+
+L:SetGeneralLocalization{
+	name = "地深獸穴小怪"--AI translated (check me)
 }
 
 -----------------------------
@@ -145,4 +161,18 @@ L = DBM:GetModLocalization("TheWildKing")
 
 L:SetGeneralLocalization{
 	name = "荒野之王"
+}
+
+L = DBM:GetModLocalization("HyjalSummitTrash")
+
+L:SetGeneralLocalization{
+	name = "海加爾山之巔小怪"--AI translated (check me)
+}
+
+L:SetTimerLocalization{
+	TimerFlight = "飛行"--AI translated (check me)
+}
+
+L:SetOptionLocalization{
+	TimerFlight = "計時條：飛行"--AI translated (check me)
 }

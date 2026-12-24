@@ -298,16 +298,17 @@ local function box(key, title)
                             GameTooltip:AddLine(string.format("  %s ×%d  →  +%d", it.name, it.count, it.rep), 0.82, 0.90, 0.95)
                         end
                     end
-                else
+                elseif act.isAV then
                     GameTooltip:AddLine(L("背包暂无可折算声望的奥山物资", "No AV turn-in items in bags yet"), 0.68, 0.72, 0.78)
                 end
-                GameTooltip:AddLine(L("左键：地图标记交物资 NPC · 右键：复制声望进度", "Left: pin turn-in NPC · Right: copy rep progress"), 0.65, 0.65, 0.65)
+                GameTooltip:AddLine(act.isAV and L("左键：地图标记交物资 NPC · 右键：复制声望进度", "Left: pin turn-in NPC · Right: copy rep progress")
+                    or L("右键：复制声望进度", "Right: copy rep progress"), 0.65, 0.65, 0.65)
             elseif act and act.kind == "stats" then
                 local d = act.d or {}
                 local wr = (d.games or 0) > 0 and math.floor((d.wins or 0) * 100 / d.games + 0.5) or 0
                 GameTooltip:AddLine(L("今日战场战绩统计", "Today's BG Statistics"), 1, 0.85, 0.35)
                 GameTooltip:AddLine(string.format(L("战绩：%d 胜 %d 负（胜率 %d%%）", "Record: %dW-%dL (%d%%)"), d.wins or 0, d.losses or 0, wr), 1, 1, 1)
-                GameTooltip:AddLine(string.format(L("荣誉：%d（%d/小时）· 奥山声望：+%d", "Honor: %d (%d/hr) · AV Rep: +%d"), d.honor or 0, act.hph or 0, d.rep or 0), 0.85, 0.95, 0.85)
+                GameTooltip:AddLine(string.format(L("荣誉：%d（%d/小时）· 战场声望：+%d", "Honor: %d (%d/hr) · BG Rep: +%d"), d.honor or 0, act.hph or 0, d.rep or 0), 0.85, 0.95, 0.85)
                 if d.fastestWin then GameTooltip:AddLine(string.format(L("今日最快胜场：%s", "Fastest win today: %s"), mmss(d.fastestWin)), 0.45, 1, 0.65) end
                 if (d.streak or 0) >= 2 then GameTooltip:AddLine(string.format(L("当前连胜：%d 场", "Current streak: %dW"), d.streak), 0.4, 1, 0.5) end
                 GameTooltip:AddLine(L("左键：展开 / 收起今日战绩卡片 · 右键：复制今日战绩", "Left: toggle daily card · Right: copy recap"), 0.65, 0.65, 0.65)
@@ -346,7 +347,7 @@ local function box(key, title)
                 elseif act.kind == "race" then
                     if btn == "LeftButton" and act.callout then M.SendBG(act.callout); return end
                 elseif act.kind == "rep" then
-                    if btn == "LeftButton" and M.AV and M.AV.PinTurnInNPC then M.AV.PinTurnInNPC(); return
+                    if btn == "LeftButton" and act.isAV and M.AV and M.AV.PinTurnInNPC then M.AV.PinTurnInNPC(); return
                     elseif btn == "RightButton" and act.callout then M.SendBG(act.callout); return end
                 elseif act.kind == "stats" then
                     if btn == "LeftButton" and M.Util and M.Util.ShowDailyCard then M.Util.ShowDailyCard(); return

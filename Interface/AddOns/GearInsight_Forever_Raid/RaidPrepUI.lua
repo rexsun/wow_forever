@@ -140,13 +140,9 @@ function U.RefreshBankStrip()
         f.cls:SetScript("OnClick", function() f:Hide() end)
         bankStrip = f
     end
+    -- ⛔ 绝不锚定或读取暴雪 BankFrame（12.0 银行界面 / 购买栏位受保护，锚定到 BankFrame 会导致 ADDON_ACTION_FORBIDDEN）
     bankStrip:ClearAllPoints()
-    local bf = rawget(_G, "BankFrame")
-    if bf and bf.IsShown and bf:IsShown() then
-        bankStrip:SetPoint("BOTTOMLEFT", bf, "TOPLEFT", 0, 6)
-    else
-        bankStrip:SetPoint("TOP", UIParent, "TOP", 0, -64)
-    end
+    bankStrip:SetPoint("TOP", UIParent, "TOP", 0, -64)
     bankStrip.t1:SetText(string.format(L("团本银行取货提醒（%s）· 从银行取出以下 %d 项：", "Bank pickup (%s) · Take %d items:"), P.RaidName(raid), #ev.bankPickup))
     local parts = {}
     for i = 1, math.min(6, #ev.bankPickup) do

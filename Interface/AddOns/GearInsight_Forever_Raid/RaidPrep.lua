@@ -486,17 +486,30 @@ function P.Init()
     local fr = CreateFrame("Frame")
     P.frame = fr
     API.regEvents(fr, { "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "BAG_UPDATE_DELAYED", "CHAT_MSG_ADDON", "PLAYER_ENTERING_WORLD" })
+    local bankQueued = false
+    local function scheduleBankStrip()
+        if not (C_Timer and C_Timer.After) then
+            if P.bankOpen and P.DB().bankAlert and P.UI and P.UI.RefreshBankStrip then pcall(P.UI.RefreshBankStrip) end
+            return
+        end
+        if bankQueued then return end
+        bankQueued = true
+        C_Timer.After(0.1, function()
+            bankQueued = false
+            if P.bankOpen and P.DB().bankAlert and P.UI and P.UI.RefreshBankStrip then pcall(P.UI.RefreshBankStrip) end
+        end)
+    end
     fr:SetScript("OnEvent", function(_, e, a1, a2, a3, a4)
         if e == "CHAT_MSG_ADDON" then
             pcall(P.OnAddon, a1, a2, a3, a4)
         elseif e == "BANKFRAME_OPENED" then
             P.bankOpen = true
-            if P.DB().bankAlert and P.UI and P.UI.RefreshBankStrip then pcall(P.UI.RefreshBankStrip) end
+            scheduleBankStrip()
         elseif e == "BANKFRAME_CLOSED" then
             P.bankOpen = false
             if P.UI and P.UI.HideBankStrip then pcall(P.UI.HideBankStrip) end
         elseif e == "BAG_UPDATE_DELAYED" then
-            if P.bankOpen and P.DB().bankAlert and P.UI and P.UI.RefreshBankStrip then pcall(P.UI.RefreshBankStrip) end
+            if P.bankOpen and P.DB().bankAlert then scheduleBankStrip() end
             if P.UI and P.UI.IsShown and P.UI.IsShown() then pcall(P.UI.Refresh) end
         elseif e == "PLAYER_ENTERING_WORLD" then
             if C_Timer and C_Timer.After then

@@ -23,7 +23,7 @@ M.ADDON = "GearInsight_Forever_RaidCmd"
 --   strip 团长指挥条 · call 接收团长口令 · rw 口令同时发团队警告（对外发言，默认关）· drill 接受全团演练
 --   另存：boss 选的首领 · tipAt 入口提示时间 · pos / barPos 面板和指挥条的位置。⛔ 存档里没有任何队友的数据
 local DEF = { on = true, card = true, rep = true, say = false, tip = true, bosstip = true,
-    alert = true, snd = true, panel = true, strip = true, call = true, rw = false, drill = true, lock = false,
+    alert = true, snd = true, panel = true, strip = false, call = true, rw = false, drill = true, lock = false,
     -- 12-12 第 3 批（协调）：指挥模式默认关（开了才有自动标记）；复盘发团队频道默认关
     mode = false, mark = true, rot = true, cdrep = true, slow = true, gap = true, late = true, recap = true, post = false }
 function M.DB()
@@ -31,6 +31,7 @@ function M.DB()
     db.raidCmd = type(db.raidCmd) == "table" and db.raidCmd or {}
     local d = db.raidCmd
     for k, v in pairs(DEF) do if d[k] == nil then d[k] = v end end
+    if not db._raidStripOff then db._raidStripOff = true; d.strip = false end
     return d
 end
 function M.On() return M.DB().on and true or false end

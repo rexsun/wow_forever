@@ -133,9 +133,18 @@ function A.TierSource(t)
         ns.L(n[8], n[9]), ns.L(n[4], n[5]), n[2], n[3])
     return string.format(ns.L(src.zh, src.en), where, ns.L(n[6], n[7])), { ui = n[1], x = n[2], y = n[3], name = ns.L(n[4], n[5]) }
 end
--- 某种弹药的需求等级：档位表里有就直接用，没有问客户端；读不出 → nil
+-- 12-23 无限服 60 级专属弹药与奥山弹药（不等 GetItemInfo 异步缓存，避免误报去换 52 级瑟银之箭）
+local EXTRA_REQ = {
+    [274387] = 60, -- 迅捷羽毛箭 (Swiftfeather Arrow)
+    [274388] = 60, -- 迅捷打击弹 (Swiftstrike Shot)
+    [19316]  = 52, -- 冰线箭矢 (Ice Threaded Arrow，满级常用，不强推换瑟银)
+    [19317]  = 52, -- 冰线枪弹 (Ice Threaded Bullet)
+    [10513]  = 40, -- 秘银螺旋弹
+}
+-- 某种弹药的需求等级：档位表 / 无限服已知弹药表优先，没有再问客户端；读不出 → nil
 function A.ReqOf(id)
     if not id then return nil end
+    if EXTRA_REQ[id] then return EXTRA_REQ[id] end
     for _, list in pairs(A.TIERS) do
         for _, t in ipairs(list) do if t[2] == id then return t[1] end end
     end

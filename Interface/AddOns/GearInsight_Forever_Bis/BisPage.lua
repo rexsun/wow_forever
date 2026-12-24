@@ -584,8 +584,9 @@ enchTip = function(self, cc)   -- cc：详情面板某一行（看第 show 个�
         local ok = T.SetSpellByID and pcall(T.SetSpellByID, T, inf.spell)
         local f, r = ok and ns.zh and GameTooltipTextLeft1, ns.SpellNameRaw(inf.spell)   -- 原生提示标题里是客户端没汉化的英文附魔名 → 换成中文名
         local x = f and f:GetText()
+        if x and (ns.Secret and ns.Secret(x)) then x = nil end
         local a, b = x and r and x:find(r, 1, true)
-        if a then f:SetText(x:sub(1, a - 1) .. enchName(inf) .. x:sub(b + 1)) end
+        if type(a) == "number" and type(b) == "number" then f:SetText(x:sub(1, a - 1) .. enchName(inf) .. x:sub(b + 1)) end
         if not ok or (T:NumLines() or 0) == 0 then T:AddLine(enchName(inf), 1, 1, 1) end
         T:AddLine(" ")
         T:AddLine("|cff33ff99GI|r " .. string.format(ns.L("推荐：%s（%s）· 第 %d 名 %s", "Pick: %s (%s) - #%d %s"), enchName(inf), inf.eff, e.rank, pctTxt(e.pct)), 1, 0.82, 0, true)

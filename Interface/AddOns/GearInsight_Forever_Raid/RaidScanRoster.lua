@@ -28,11 +28,14 @@ ns.RaidScanRoster = J
 local S = ns.RaidScan
 
 J.REINVITE = 60
+J.SEEN_TTL = 600              -- 秒：密语 / 频道发言认出在线的缓存时长
+J.OFF_TTL = 300               -- 秒：试邀返回「未在线」后记为离线的缓存时长
 J.IMPORT_KEEP = 5
 J.IMPORT_TTL = 12 * 3600      -- 导入的名单 12 小时内算「当前」
 J.WATCH_BEFORE = 2 * 3600     -- 同步包这场：开团前 2 小时 ～
 J.WATCH_AFTER = 3 * 3600      -- 开团后 3 小时 盯上线
 J.TICK = 30                   -- 秒：盯上线时多久要一次公会名册（不是 OnUpdate，是 C_Timer.NewTicker）
+J.seen = {}                   -- [key] = { name, on, at, via = "whisper"|"chat"|"inv" }
 
 function J.DB()
     local s = S.DB()
@@ -147,6 +150,7 @@ function J.Import(text)
     while #d.imports > J.IMPORT_KEEP do table.remove(d.imports) end
     d.src = "import"
     J.prev = nil
+    J._rkAt = nil
     return p
 end
 
@@ -177,9 +181,50 @@ function J.Current()
     end
     return nil
 end
-function J.SetSource(src) J.DB().src = src; J.prev = nil end
+function J.SetSource(src) J.DB().src = src; J.prev = nil; J._rkAt = nil end
 
--- 在线来源：公会名册 + 好友列表 → key → { name（邀请用全名）, on, via }
+local function isSec(v) return v ~= nil and issecretvalue ~= nil and issecretvalue(v) end
+
+-- 记录非公会 / 非好友成员的近期在线或试邀离线状态（只收在当前名单里的人，防止陌生人撑大表）
+function J.NoteSeen(name, online, via)
+    if isSec(name) or type(name) ~= "string" or name == "" then return false end
+    local k = S.Key(name)
+    if k == "" then return false end
+    J.seen[k] = { name = S.Short(name), on = online and true or false, at = API.now(), via = via or "chat" }
+    return true
+end
+
+local function inCurrentRoster(name)
+    if isSec(name) or type(name) ~= "string" or name == "" then return false end
+    local now = API.now()
+    if not J._rkMap or not J._rkAt or now - J._rkAt >= 5 then
+        local map = {}
+        local list = J.Current()
+        if list and type(list.ppl) == "table" then
+            for _, p in ipairs(list.ppl) do
+                if type(p) == "table" and not isSec(p.n) and type(p.n) == "string" and p.n ~= "" then
+                    map[S.Key(p.n)] = true
+                end
+            end
+        end
+        J._rkMap, J._rkAt = map, now
+    end
+    return J._rkMap[S.Key(name)] == true
+end
+
+local function parseOfflineSys(msg)
+    if isSec(msg) or type(msg) ~= "string" or msg == "" then return nil end
+    return msg:match("未找到名为「(.-)」的在线玩家")
+        or msg:match("未找到名为“(.-)”的在线玩家")
+        or msg:match("未找到名为'(.-)'的在线玩家")
+        or msg:match("找不到名为「(.-)」的在线玩家")
+        or msg:match("找不到名为“(.-)”的在线玩家")
+        or msg:match("找不到名为'(.-)'的在线玩家")
+        or msg:match("未找到名為「(.-)」的在線玩家")
+        or msg:match("No player named '(.-)' is currently playing")
+end
+
+-- 在线来源：公会名册 + 游戏内好友 + 战网好友 + 近期密语/频道活动或试邀反馈 → key → { name（邀请用全名）, on, via }
 function J.OnlineMap()
     local map = {}
     for _, m in ipairs(API.roster()) do
@@ -194,6 +239,40 @@ function J.OnlineMap()
                 local k = S.Key(f.name)
                 if not (map[k] and map[k].on) then map[k] = { name = S.Short(f.name), on = f.connected and true or false, via = "friend" } end
             end
+        end
+    end
+    -- 12-22 战网实名好友（跨公会外援常见加的是战网好友而非角色好友）
+    local BN = rawget(_G, "C_BattleNet")
+    if type(BN) == "table" and BN.GetNumFriends and BN.GetFriendAccountInfo then
+        local function addGA(ga)
+            if type(ga) == "table" and ga.isOnline and (ga.clientProgram == "WoW" or ga.clientProgram == nil)
+                and type(ga.characterName) == "string" and not (issecretvalue and issecretvalue(ga.characterName))
+                and ga.characterName ~= "" then
+                local k = S.Key(ga.characterName)
+                if not (map[k] and map[k].on) then map[k] = { name = S.Short(ga.characterName), on = true, via = "bnet" } end
+            end
+        end
+        local ok, bn = pcall(BN.GetNumFriends)
+        for i = 1, (ok and tonumber(bn) or 0) do
+            local ok2, acc = pcall(BN.GetFriendAccountInfo, i)
+            if ok2 and type(acc) == "table" then addGA(acc.gameAccountInfo) end
+            if BN.GetFriendNumGameAccounts and BN.GetFriendGameAccountInfo then
+                local ok3, ng = pcall(BN.GetFriendNumGameAccounts, i)
+                for j = 1, (ok3 and tonumber(ng) or 0) do
+                    local ok4, ga = pcall(BN.GetFriendGameAccountInfo, i, j)
+                    if ok4 then addGA(ga) end
+                end
+            end
+        end
+    end
+    -- 12-22 近期密语/聊天确认在线，或试邀收到「未在线」反馈
+    local now = API.now()
+    for k, v in pairs(J.seen) do
+        local ttl = v.on and J.SEEN_TTL or J.OFF_TTL
+        if now - (v.at or 0) > ttl then
+            J.seen[k] = nil
+        elseif not map[k] or (v.on and not map[k].on) then
+            map[k] = { name = v.name, on = v.on, via = v.via }
         end
     end
     return map
@@ -269,12 +348,14 @@ function J.CanLead()
     return API.isLeader() or (UnitIsGroupAssistant and UnitIsGroupAssistant("player")) and true or false
 end
 
-function J.Queue(cmp)
+function J.Queue(cmp, includeUnknown)
     cmp = cmp or J.Compare()
     local d, now, q = J.DB(), API.now(), {}
     for _, row in ipairs(cmp.rows) do
         -- 12-11 用户：「替补不要直接组」—— 替补（state b）不进一键邀请，只能在行上单点「邀请」
-        if row.st == "online" and not row.me and row.p.st ~= "bench" and now - (tonumber(d.invited[row.key]) or 0) >= J.REINVITE then q[#q + 1] = row end
+        -- 12-22 includeUnknown=true（右键一键邀请）：同时试邀非公会/非好友的「未知」正式成员
+        local okSt = row.st == "online" or (includeUnknown and row.st == "unknown")
+        if okSt and not row.me and row.p.st ~= "bench" and now - (tonumber(d.invited[row.key]) or 0) >= J.REINVITE then q[#q + 1] = row end
     end
     return q
 end
@@ -297,12 +378,12 @@ function J.InviteRow(row)
     return true
 end
 
-function J.InviteAll()
+function J.InviteAll(includeUnknown)
     local res = { sent = 0, errs = {} }
     J.lastInvite = res
     if not S.Opt("rosterInvite") then res.why = "off"; return res end
     if not J.CanLead() then res.why = "notlead"; return res end
-    local q = J.Queue()
+    local q = J.Queue(nil, includeUnknown)
     if #q == 0 then res.why = "none"; return res end
     local cap
     if API.inRaid() then cap = room()
@@ -354,12 +435,34 @@ function J.CheckOnline()
     return came
 end
 
+local chkQueued, chkUI = false, false
+local function scheduleCheck(refreshUI)
+    if refreshUI then chkUI = true end
+    if API.inCombat() then return end
+    if not (C_Timer and C_Timer.After) then
+        pcall(J.CheckOnline)
+        if chkUI and S.UI and S.UI.IsShown and S.UI.IsShown() and S.UI.Refresh then pcall(S.UI.Refresh) end
+        chkUI = false
+        return
+    end
+    if chkQueued then return end
+    chkQueued = true
+    C_Timer.After(2, function()
+        chkQueued = false
+        local doUI = chkUI; chkUI = false
+        if API.inCombat() then return end
+        pcall(J.CheckOnline)
+        if doUI and S.UI and S.UI.IsShown and S.UI.IsShown() and S.UI.Refresh then pcall(S.UI.Refresh) end
+    end)
+end
+
 function J.Init()
     J.DB()
     local fr = CreateFrame("Frame")
     J.frame = fr
-    API.regEvents(fr, { "GUILD_ROSTER_UPDATE", "FRIENDLIST_UPDATE", "GROUP_ROSTER_UPDATE" })
-    fr:SetScript("OnEvent", function(_, e)
+    API.regEvents(fr, { "GUILD_ROSTER_UPDATE", "FRIENDLIST_UPDATE", "BN_FRIEND_ACCOUNT_ONLINE", "BN_FRIEND_INFO_CHANGED",
+        "GROUP_ROSTER_UPDATE", "CHAT_MSG_WHISPER", "CHAT_MSG_SAY", "CHAT_MSG_YELL", "CHAT_MSG_CHANNEL", "CHAT_MSG_SYSTEM" })
+    fr:SetScript("OnEvent", function(_, e, a1, a2)
         if e == "GROUP_ROSTER_UPDATE" then
             -- 一键邀请时还没组队、人数超 5：第一个人进队后转团队（只在我是队长、还没转时）
             if ns.Raid.pendingRaid and API.inGroup() and not API.inRaid() and API.isLeader() and not API.inCombat() then
@@ -367,8 +470,23 @@ function J.Init()
                 API.convertToRaid()
             end
             return
+        elseif e == "CHAT_MSG_WHISPER" or e == "CHAT_MSG_SAY" or e == "CHAT_MSG_YELL" or e == "CHAT_MSG_CHANNEL" then
+            if e ~= "CHAT_MSG_WHISPER" and API.inCombat() then return end
+            if not isSec(a2) and type(a2) == "string" and a2 ~= "" and inCurrentRoster(a2) then
+                J.NoteSeen(a2, true, e == "CHAT_MSG_WHISPER" and "whisper" or "chat")
+                scheduleCheck(true)
+            end
+            return
+        elseif e == "CHAT_MSG_SYSTEM" then
+            if isSec(a1) or type(a1) ~= "string" then return end
+            local off = parseOfflineSys(a1)
+            if off and inCurrentRoster(off) then
+                J.NoteSeen(off, false, "inv")
+                if S.UI and S.UI.IsShown and S.UI.IsShown() and S.UI.Refresh then pcall(S.UI.Refresh) end
+            end
+            return
         end
-        pcall(J.CheckOnline)
+        scheduleCheck(e == "BN_FRIEND_ACCOUNT_ONLINE" or e == "BN_FRIEND_INFO_CHANGED")
     end)
     -- 盯上线时每 30 秒要一次公会名册（名册变化走上面的事件）；不盯就什么都不做（C_Timer.NewTicker，不是 OnUpdate）
     if C_Timer and C_Timer.NewTicker then

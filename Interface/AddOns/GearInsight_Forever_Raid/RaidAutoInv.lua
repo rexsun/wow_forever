@@ -43,7 +43,7 @@ AI.stats = { inv = 0, wait = 0, bench = 0, full = 0, notLead = 0, rate = 0, repl
 AI.pend = {}
 
 -- 存档：和团队扫描同一个 ns.db.raidScan（账号级）；aiWait / aiFull 空 = 用默认文字（跟着对外语言走）
-local DEF = { ai = false, aiWords = "zu", aiAny = false, aiBench = false, aiReply = false, aiWait = "", aiFull = "", grpAuto = false }
+local DEF = { ai = false, aiOpen = false, aiWords = "zu", aiAny = false, aiBench = false, aiReply = false, aiWait = "", aiFull = "", grpAuto = false }
 AI.DEFAULTS = DEF
 function AI.DB()
     local s = S.DB()
@@ -211,33 +211,35 @@ local function size() return tonumber((call(GetNumGroupMembers))) or 0 end
 -- ---------- 收到密语 ----------
 -- 返回处理结果（测试 / 页面统计用）：ignore / self / ingroup / notlisted / bench / notlead / full / cd / rate / invited
 function AI.OnWhisper(msg, sender, flag)
-    if type(sender) ~= "string" or sender == "" or type(msg) ~= "string" then return "ignore" end
     if issecretvalue and (issecretvalue(msg) or issecretvalue(sender)) then return "ignore" end
+    if type(sender) ~= "string" or sender == "" or type(msg) ~= "string" then return "ignore" end
     local d = AI.DB()
     if not d.ai or flag == "GM" then return "ignore" end
-    local list = AI.List()
-    if not list then return "ignore" end
+    local list, open = AI.List(), d.aiOpen and true or false
+    if not list and not open then return "ignore" end
     if S.Key(sender) == S.Key(API.me()) then return "self" end
     local hit = AI.Match(msg)
-    local p = AI.Find(list, sender)
+    local p = list and AI.Find(list, sender) or nil
     if not hit and not (p and d.aiAny) then return "ignore" end
     if AI.InGroup(sender) then return "ingroup" end
     local who = R.Short(sender)
-    if not p then
-        AI.stats.wait = AI.stats.wait + 1
-        local sent = AI.Reply(sender, "wait")
-        note(sender, string.format(L("自动进组：|cffffd200%s|r 不在名单里%s", "Auto-invite: %s is not on the list%s"), who, sent and L("（已回「", " (replied \"") .. AI.Text("wait") .. L("」）", "\")") or ""))
-        return "notlisted"
-    end
-    if p.st == "bench" and (p.state == "r" or not d.aiBench) then   -- 「同时邀请中」（r，还没确认抢到位）即使开了「替补也拉」也不自动拉
-        AI.stats.bench = AI.stats.bench + 1
-        local sent = AI.Reply(sender, "wait")
-        note(sender, string.format(L("自动进组：|cffffd200%s|r 是替补，没拉%s（设置里可打开「替补也拉」）", "Auto-invite: %s is a sub, not invited%s"), who, sent and L("，已回「", ", replied \"") .. AI.Text("wait") .. L("」", "\"") or ""))
-        return "bench"
+    if not open then
+        if not p then
+            AI.stats.wait = AI.stats.wait + 1
+            local sent = AI.Reply(sender, "wait")
+            note(sender, string.format(L("自动进组：|cffffd200%s|r 不在名单里%s", "Auto-invite: %s is not on the list%s"), who, sent and L("（已回「", " (replied \"") .. AI.Text("wait") .. L("」）", "\")") or ""))
+            return "notlisted"
+        end
+        if p.st == "bench" and (p.state == "r" or not d.aiBench) then   -- 「同时邀请中」（r，还没确认抢到位）即使开了「替补也拉」也不自动拉
+            AI.stats.bench = AI.stats.bench + 1
+            local sent = AI.Reply(sender, "wait")
+            note(sender, string.format(L("自动进组：|cffffd200%s|r 是替补，没拉%s（设置里可打开「替补也拉」）", "Auto-invite: %s is a sub, not invited%s"), who, sent and L("，已回「", ", replied \"") .. AI.Text("wait") .. L("」", "\"") or ""))
+            return "bench"
+        end
     end
     if not J.CanLead() then
         AI.stats.notLead = AI.stats.notLead + 1
-        note(sender, string.format(L("自动进组：|cffffd200%s|r 在名单里想进组，你不是团长 / 助理，拉不了", "Auto-invite: %s is listed, but you're not leader / assist"), who))
+        note(sender, string.format(L("自动进组：|cffffd200%s|r 想进组，你不是团长 / 助理，拉不了", "Auto-invite: %s wants in, but you're not leader / assist"), who))
         return "notlead"
     end
     if API.inRaid() and size() >= AI.Cap() then
@@ -265,9 +267,9 @@ local function send(n, p)
     AI.pend[S.Key(n)] = { tried = { n }, alt = altName(n), at = clock(), p = p }
     local ok, err = pcall(API.invite, n)
     if not ok then R.Print(L("自动进组：邀请出错 ", "Auto-invite error ") .. tostring(err)); return end
-    J.DB().invited[S.Key(p.n)] = API.now()
+    if p and p.n then J.DB().invited[S.Key(p.n)] = API.now() end
     AI.stats.inv = AI.stats.inv + 1
-    local role = ({ tank = L("坦", "T"), heal = L("治", "H"), dps = L("输出", "D") })[p.r or ""]
+    local role = p and ({ tank = L("坦", "T"), heal = L("治", "H"), dps = L("输出", "D") })[p.r or ""] or nil
     R.Print(string.format(L("自动进组：已邀请 |cff33ff99%s|r%s", "Auto-invite: invited %s%s"), R.Short(n), role and ("（" .. role .. "）") or ""))
     if S.UI and S.UI.Refresh then pcall(S.UI.Refresh) end
 end
@@ -382,13 +384,16 @@ end
 function AI.Toggle(on)
     local d = AI.DB()
     if on == nil then on = not d.ai end
+    local list, why = AI.List()
+    if on and not list and not d.aiOpen then d.aiOpen = true end
     AI.Set("ai", on and true or false)
     if not on then R.Print(L("自动接密语进组：|cff999999已关|r", "Auto-invite: |cff999999OFF|r")); return false end
-    local list, why = AI.List()
-    R.Print(string.format(L("自动接密语进组：|cff33ff99已开|r —— 名单里的人密你「%s」就自动拉进团%s", "Auto-invite: |cff33ff99ON|r (keyword: %s)%s"), table.concat(AI.Words(), " / "),
-        d.aiReply and string.format(L("；不在名单的回「%s」", "; others get \"%s\""), AI.Text("wait")) or L("；自动回复没开（设置里开）", "; auto-reply off")))
-    if not list then R.Print(why == "old" and L("|cffffd200当前名单已过期（导入超过 12 小时 / 开打前后 6 小时外），重新导入后才会自动拉|r", "|cffffd200The list is stale; import again|r")
-        or L("|cffffd200还没有名单：团本页签「团队扫描 → 名单对照 → 导入」粘贴网站复制的导入串|r", "|cffffd200No list yet: import one first|r")) end
+    if d.aiOpen then
+        R.Print(string.format(L("自动接密语进组：|cff33ff99已开（不限名单）|r —— 任何人密你「%s」直接拉进团", "Auto-invite: |cff33ff99ON (open)|r (%s)"), table.concat(AI.Words(), " / ")))
+    else
+        R.Print(string.format(L("自动接密语进组：|cff33ff99已开|r —— 名单里的人密你「%s」就自动拉进团%s", "Auto-invite: |cff33ff99ON|r (keyword: %s)%s"), table.concat(AI.Words(), " / "),
+            d.aiReply and string.format(L("；不在名单的回「%s」", "; others get \"%s\""), AI.Text("wait")) or L("；自动回复没开（设置里开）", "; auto-reply off")))
+    end
     local g = R.GI()
     local jin = g and type(g.JinInv) == "table" and g.JinInv.DB and select(2, pcall(g.JinInv.DB))
     if type(jin) == "table" and jin.on then R.Print(L("|cffffd200GuildInsight 的「密口令进组」也开着：它会给所有密口令的人发邀请，建议关掉一个|r", "|cffffd200GuildInsight whisper-invite is also on; turn one off|r")) end
@@ -412,16 +417,17 @@ function AI.Bar(p)
     local b = CreateFrame("Frame", nil, p)
     b:SetSize(650, 20); b:SetPoint("TOPLEFT", 0, -410)
     p.aiBar = b
-    b.tog = R.TextButton(b, "", 170, 20); b.tog:SetPoint("LEFT", 0, 0)
+    b.tog = R.TextButton(b, "", 124, 20); b.tog:SetPoint("LEFT", 0, 0)
     b.tog:SetScript("OnClick", function() AI.Toggle() end)
     tipOn(b.tog, L("自动接密语进组", "Auto-invite by whisper"), function() return {
-        L("开着且有当前名单时：名单里的人密你口令就直接拉进团（没组队先拉、有人进队自动转团队；我不是团长 / 助理只提示）。", "Listed players who whisper the keyword get invited."),
-        L("口令：", "Keyword: ") .. table.concat(AI.Words(), " / ") .. L("　名单里的人密任何话都拉：", "  any message: ") .. (AI.DB().aiAny and L("开", "on") or L("关", "off"))
-            .. L("　替补也拉：", "  subs: ") .. (AI.DB().aiBench and L("开", "on") or L("关", "off")),
-        L("不在名单 / 替补：", "Not listed / subs: ") .. (AI.DB().aiReply and (L("回「", "reply \"") .. AI.Text("wait") .. L("」", "\"")) or L("不回（自动回复没开）", "no reply (auto-reply off)")),
+        L("开着时：密口令直接拉进团（没组队先拉、有人进队自动转团队；/gi zu 随时开关）。", "Whisper keyword to auto-invite (/gi zu)."),
+        L("口令：", "Keyword: ") .. table.concat(AI.Words(), " / ") .. L("　范围：", "  Scope: ") .. (AI.DB().aiOpen and L("不限名单", "Any") or L("仅名单", "List")),
         L("口令、回复文字、替补等在「设置」（团本组，搜「进组」）。", "More in Settings (Raids).") } end)
+    b.open = R.TextButton(b, "", 66, 20); b.open:SetPoint("LEFT", b.tog, "RIGHT", 4, 0)
+    b.open:SetScript("OnClick", function() AI.Set("aiOpen", not AI.DB().aiOpen) end)
+    tipOn(b.open, L("进组范围", "Invite scope"), { L("不限名单：不用排团名单，任何人密口令（默认 zu）直接拉。仅名单：只拉当前排团名单里的人。", "Any: no roster needed. List: roster only.") })
     b.st = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    b.st:SetPoint("LEFT", 176, 0); b.st:SetWidth(270); b.st:SetJustifyH("LEFT")
+    b.st:SetPoint("LEFT", 198, 0); b.st:SetWidth(250); b.st:SetJustifyH("LEFT")
     if b.st.SetWordWrap then b.st:SetWordWrap(false) end
     b.auto = R.TextButton(b, "", 120, 20); b.auto:SetPoint("RIGHT", 0, 0)
     b.auto:SetScript("OnClick", function() AI.Set("grpAuto", not AI.DB().grpAuto) end)
@@ -434,13 +440,16 @@ function AI.BarRefresh(p)
     local b = rawget(p, "aiBar")
     if not b then return end
     local d = AI.DB()
-    b.tog:SetText(L("自动接密语进组：", "Auto-invite: ") .. (d.ai and L("|cff33ff99开|r", "|cff33ff99on|r") or L("|cff999999关|r", "|cff999999off|r")))
+    b.tog:SetText(L("密语进组：", "Auto-inv: ") .. (d.ai and L("|cff33ff99开|r", "|cff33ff99on|r") or L("|cff999999关|r", "|cff999999off|r")))
+    b.open:SetText(d.aiOpen and L("|cff33ff99不限名单|r", "|cff33ff99Any|r") or L("|cff999999仅名单|r", "|cff999999List|r"))
     b.auto:SetText(L("到齐自动调：", "Auto-arrange: ") .. (d.grpAuto and L("|cff33ff99开|r", "|cff33ff99on|r") or L("|cff999999关|r", "|cff999999off|r")))
     local list, why = AI.List()
-    local t
-    if not list then t = why == "old" and L("|cffffd200名单已过期，重新导入|r", "|cffffd200List is stale|r") or L("|cff999999没有名单|r", "|cff999999No list|r")
+    local st, t = AI.stats, nil
+    if d.aiOpen then
+        t = string.format(L("不限名单 · 口令 %s · 已邀 %d", "Any · kw %s · invited %d"), table.concat(AI.Words(), "/"), st.inv)
+        if d.ai and not J.CanLead() then t = t .. L(" · |cffff6060不是团长/助理|r", " · |cffff6060not lead|r") end
+    elseif not list then t = why == "old" and L("|cffffd200名单过期，点「不限名单」直接用|r", "|cffffd200Stale; click Any|r") or L("|cff999999无名单，点「不限名单」直接用|r", "|cff999999No list; click Any|r")
     else
-        local st = AI.stats
         t = string.format(L("口令 %s · 已邀 %d · 名单外 %d · 替补 %d", "kw %s · invited %d · not listed %d · subs %d"), table.concat(AI.Words(), "/"), st.inv, st.wait, st.bench)
         if d.ai and not J.CanLead() then t = t .. L(" · |cffff6060不是团长/助理|r", " · |cffff6060not lead|r") end
     end
@@ -458,7 +467,8 @@ function AI.AppendSettings()
         add({ type = "check", id = id, indent = ind, keys = kw, text = function() return L(cn, en) end,
             get = function() return AI.DB()[k] and true or false end, set = function(v) AI.Set(k, v and true or false) end })
     end
-    chk("raid.ai", "ai", nil, "按排团名单自动接密语进组（名单里的人密口令直接拉；默认关）", "Auto-invite listed players who whisper the keyword (off by default)", "自动 进组 邀请 密语 口令 名单 排团 拉人 zu invite")
+    chk("raid.ai", "ai", nil, "自动接密语进组（密口令直接拉；默认关；/gi zu 开关）", "Auto-invite by whisper keyword (/gi zu; off by default)", "自动 进组 邀请 密语 口令 名单 排团 拉人 zu invite")
+    chk("raid.aiopen", "aiOpen", 18, "不限名单：不依赖排团名单，任何人密口令直接拉进组", "Open mode: invite anyone whispering the keyword", "进组 不限名单 直接 口令 zu")
     add({ type = "edit", id = "raid.aiwords", indent = 18, keys = "进组 口令 密语 zu keyword", w = 200,
         text = function() return L("进组口令：", "Keyword:") end,
         get = function() return AI.DB().aiWords end, set = function(v) AI.SetWords(v) end })

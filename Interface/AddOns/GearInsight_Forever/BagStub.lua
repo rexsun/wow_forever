@@ -33,6 +33,7 @@ end
 function ns.BagHas(file)
     if file == "Trash.lua" and loaded("Trash") then return true end
     if file == "SellJunk.lua" and loaded("SellJunk") then return true end
+    if file == "TradeLog.lua" and loaded("TradeLog") then return true end
     if not M then return false end
     return M:Active(file) and true or false
 end
@@ -46,6 +47,7 @@ if M then
     M:Slash({ "摧毁", "trash" }, "Trash.lua")
     M:Slash({ "卖", "sell", "卖垃圾" }, "SellJunk.lua")
     M:Slash({ "itemprobe" }, "ItemProbe.lua")   -- 11-24 1.5.1 内核减肥：物品接口探针（开发诊断）从 Perf.lua 搬进子插件
+    M:Slash({ "交易", "trade" }, "TradeLog.lua")
     M:Shell("SellJunkOpen", { file = "SellJunk.lua" })   -- 背包上的「卖垃圾」按钮
     M:Shell("TrashFullTip", { file = "Trash.lua" })      -- 背包满提示（要扫背包找最便宜的那件）
     M:Shell("SellJunkMerchant", { file = "SellJunk.lua" })   -- 开商人：弹面板 / 自动卖灰
@@ -236,8 +238,20 @@ table.insert(ns.modules, function() pcall(A.HookTooltip) end)
 -- ---------- 事件 ----------
 local ev = CreateFrame("Frame")
 ns._BagStubEv = ev   -- 测试用
-for _, e in ipairs({ "PLAYER_LOGIN", "BAG_UPDATE", "BAG_UPDATE_DELAYED", "MERCHANT_SHOW", "MERCHANT_CLOSED" }) do
+for _, e in ipairs({ "PLAYER_LOGIN", "BAG_UPDATE", "BAG_UPDATE_DELAYED", "MERCHANT_SHOW", "MERCHANT_CLOSED", "TRADE_SHOW", "MAIL_SHOW" }) do
     pcall(ev.RegisterEvent, ev, e)   -- ⛔ 容错注册：客户端没有的事件名会报错
+end
+local function wakeTradeLog(kind)
+    local d = ns.db and ns.db.tradeLog
+    if type(d) == "table" and d.on == false then return end
+    if loaded("TradeLog") or not ns.BagHas("TradeLog.lua") then return end
+    after(0.05, function()
+        if loaded("TradeLog") or (InCombatLockdown and call(InCombatLockdown)) then return end
+        if ns.BagLoad(true) and ns.TradeLog then
+            if kind == "trade" and ns.TradeLog.OnTradeShow then pcall(ns.TradeLog.OnTradeShow)
+            elseif kind == "mail" and ns.TradeLog.OnMailShow then pcall(ns.TradeLog.OnMailShow) end
+        end
+    end)
 end
 local dirtyAt
 ev:SetScript("OnUpdate", function()
@@ -261,6 +275,10 @@ ev:SetScript("OnEvent", function(_, e)
         merchant = false
         local S = loaded("SellJunk")
         if S and S.OnCloseMerchant then pcall(S.OnCloseMerchant) end
+    elseif e == "TRADE_SHOW" then
+        wakeTradeLog("trade")
+    elseif e == "MAIL_SHOW" then
+        wakeTradeLog("mail")
     end
 end)
 ns._BagStubEvent = ev:GetScript("OnEvent")   -- 测试用

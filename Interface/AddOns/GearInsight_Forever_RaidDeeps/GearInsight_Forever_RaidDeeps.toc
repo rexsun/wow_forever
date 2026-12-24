@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever raid module for Barrow Deeps: data and rules only (loaded inside the raid or when you pick one of its bosses in Command)
 ## Notes-zhCN: GearInsight 无限版「团长指挥」的深穴副本模块：只有数据和规则（战术卡 / 专属岗位 / 任务文案）；进深穴或在「指挥」里选了深穴首领时才加载
 ## Author: GearInsight
-## Version: 1.15.1
+## Version: 1.15.5
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\INV_Misc_Note_01

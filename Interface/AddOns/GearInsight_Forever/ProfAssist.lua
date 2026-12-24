@@ -242,6 +242,133 @@ function A.CraftPlan(key, rank)
     return plan
 end
 
+-- 12-22 按自选技能范围 [from, to] 聚合冲级材料 + 缺的图纸/教材（供拍卖行购物清单 & Auctionator 导入用）
+--   · 支持任意起止点数（如 1-75 / 1-150 / 1-225 / 1-300 / 自定义 59-175）；
+--   · 优先走 A.Account（自产半成品如螺栓/布卷/火药自动折成原料、不重复算，并先抵包里已有的半成品）；
+--   · 通过 ProfSolve.DefaultPrice 区分无限量商人直购材料（src == "v"，如弱效助熔剂 / 空瓶 / 粗线），避免去拍卖行当冤大头。
+local function isVendorMat(id)
+    local s = SV()
+    if not (s and s.DefaultPrice) then return false end
+    local _, src = s.DefaultPrice(id)
+    return src == "v"
+end
+
+function A.RangePlan(key, from, to, opts)
+    local p = D().profs[key]
+    if not p or not p.route or #p.route == 0 then return nil end
+    opts = opts or {}
+    local exclVendor = opts.excludeVendor ~= false
+    local incRec = opts.includeRecipes ~= false
+    local bufPct = opts.bufferPct
+    if bufPct == nil then bufPct = 20 end
+    bufPct = math.max(0, math.min(50, tonumber(bufPct) or 0))
+    local Shop = ns.ProfShop
+    local haveFn = function(id) return (Shop and Shop.Have and Shop.Have(id)) or bag(id) or 0 end
+    local knownFn = function(sp) return Shop and Shop.Known and Shop.Known(sp) or false end
+
+    local f0 = math.max(1, math.min(299, math.floor(tonumber(from) or 1)))
+    local t0 = math.max(f0 + 1, math.min(300, math.floor(tonumber(to) or 300)))
+    local acc, parts, partsOk = newAcc(), {}, SV() ~= nil
+    local recList, recSeen = {}, {}
+
+    for _, st in ipairs(p.route) do
+        if st.f and st.t and st.f < t0 and st.t > f0 then
+            local lo = math.max(st.f, f0)
+            local hi = math.min(st.t, t0)
+            local info = AD().steps[key] and AD().steps[key][st.f]
+            if info and info.sp ~= st.sp then info = nil end
+            local c
+            if lo == st.f and hi == st.t then
+                c = st.c
+            else
+                local e = info and A.Expect(st.y, st.gr, lo, hi)
+                if e then
+                    c = math.min(st.c, math.max(1, math.ceil(e - 1e-9)))
+                else
+                    c = math.max(1, math.ceil(st.c * (hi - lo) / math.max(1, st.t - st.f)))
+                end
+            end
+            local mats
+            if info then
+                mats = {}
+                for _, mt in ipairs(info.pm) do mats[#mats + 1] = { mt[1], mt[2] * c } end
+            elseif lo == st.f and hi == st.t then
+                mats = st.m
+            else
+                mats = {}
+                local ratio = c / math.max(1, st.c)
+                for _, mt in ipairs(st.m or {}) do mats[#mats + 1] = { mt[1], math.max(1, math.ceil(mt[2] * ratio - 1e-9)) } end
+            end
+            addMats(acc, mats)
+            if c and c > 0 then parts[#parts + 1] = { st.sp, c } else partsOk = false end
+
+            if incRec and ns.ProfRecipeBySpell and Shop and Shop.RecipeItem then
+                local rr = ns.ProfRecipeBySpell(st.sp)
+                local rid = rr and rr[14] ~= 1 and Shop.RecipeItem(rr)
+                if rid and not recSeen[rid] and not knownFn(st.sp) and haveFn(rid) == 0 then
+                    recSeen[rid] = true
+                    recList[#recList + 1] = { id = rid, need = 1, have = 0, lack = 1, recipe = rr, hint = ns.L(rr[2], rr[3]), key = key, f = f0, t = t0 }
+                end
+            end
+        end
+    end
+
+    -- 范围内要买的档位教材（中级烹饪教材 / 中级急救教材等）
+    if incRec and A.BookOf and p.tiers then
+        for i, tier in ipairs(p.tiers) do
+            local sk = tonumber(tier.sk) or 0
+            local cap = tonumber(tier.cap) or 0
+            if i > 1 and t0 > sk and f0 < cap then
+                local b = A.BookOf(tier)
+                if b and not recSeen[b.item] and haveFn(b.item) == 0 then
+                    recSeen[b.item] = true
+                    recList[#recList + 1] = { id = b.item, need = 1, have = 0, lack = 1, book = b.book, hint = b.book, tier = tier, key = key, f = f0, t = t0 }
+                end
+            end
+        end
+    end
+
+    local rows, cost, make = nil, nil, nil
+    if partsOk and #parts > 0 then rows, cost, make = A.Account(key, parts) end
+    local raw = rows or finishAcc(acc)
+    local all, ah, vendor = {}, {}, {}
+
+    -- 先放图纸/教材（数量 1）
+    for _, rc in ipairs(recList) do
+        local canAH = not (Shop and Shop.CanAH and Shop.CanAH(rc.id) == false)
+        if canAH then ah[#ah + 1] = rc end
+    end
+
+    for _, r in ipairs(raw) do
+        local baseNeed = r.need or 0
+        local recNeed = (bufPct > 0 and baseNeed > 0) and math.ceil(baseNeed * (1 + bufPct / 100) - 1e-9) or baseNeed
+        local hv = haveFn(r.item)
+        local lack = math.max(0, recNeed - hv)
+        local isV = isVendorMat(r.item)
+        local e = { id = r.item, item = r.item, baseNeed = baseNeed, need = recNeed, have = hv, lack = lack, vendor = isV, key = key, f = f0, t = t0 }
+        all[#all + 1] = e
+        if lack > 0 then
+            if isV then
+                vendor[#vendor + 1] = e
+                if not exclVendor and not (Shop and Shop.CanAH and Shop.CanAH(e.id) == false) then
+                    ah[#ah + 1] = e
+                end
+            else
+                if not (Shop and Shop.CanAH and Shop.CanAH(e.id) == false) then
+                    ah[#ah + 1] = e
+                end
+            end
+        end
+    end
+
+    return {
+        key = key, from = f0, to = t0,
+        all = all, ah = ah, vendor = vendor, recipes = recList,
+        cost = cost, make = make, deducted = rows ~= nil,
+        excludeVendor = exclVendor, includeRecipes = incRec, bufferPct = bufPct,
+    }
+end
+
 -- 下一档去哪学：{ tier, idx, ready = 技能够了, lvOk = 等级够了, needSkill, needLevel }
 function A.NextTier(key, s, level)
     if not s then

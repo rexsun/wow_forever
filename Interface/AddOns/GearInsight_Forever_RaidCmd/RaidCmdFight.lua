@@ -563,7 +563,7 @@ end
 
 -- ---------- 开战 / 结束（引擎主文件把事件转过来）----------
 local function matchName(b, nm)
-    if type(nm) ~= "string" or nm == "" or sec(nm) then return false end
+    if sec(nm) or type(nm) ~= "string" or nm == "" then return false end
     if nm == b.zh or nm == b.en then return true end
     for _, a in ipairs(b.aka or {}) do if nm == a then return true end end
     if type(b.zh) == "string" and b.zh ~= "" and nm:find(b.zh, 1, true) then return true end
@@ -617,7 +617,7 @@ function F.Pull()
         local units = { "boss1", "boss2", "boss3", "boss4", "boss5", "target" }
         for _, u in ipairs(units) do
             local ok, nm = pcall(UnitName, u)
-            if ok and type(nm) == "string" and nm ~= "" and not sec(nm) then
+            if ok and not sec(nm) and type(nm) == "string" and nm ~= "" then
                 for _, b in ipairs(def.bosses) do
                     if b.tips and matchName(b, nm) then return popTip(b, "regen") end
                 end

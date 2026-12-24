@@ -467,6 +467,7 @@ local function renderCraft(key, s)
     if not plan then return end
     anchorRow()
     nextTierRow(key, s)
+    if ns.ProfShopListRow then ns.ProfShopListRow(key, rank) end
     if key == "cooking" then foodRows(rank) end
     for _, seg in ipairs(plan.segs) do
         if seg.state == "done" and not showAll then
@@ -776,3 +777,345 @@ function ns.ProfAssistRefresh(page, tab)
 end
 
 ns._ProfAssistShowAll = function(v) if v ~= nil then showAll = v end return showAll end   -- 测试用
+
+-- ---------- 12-22 按自选冲级范围生成拍卖行购物清单（含精确数量 · 直连 Auctionator / GI 快捷窗 / 复制导入串）----------
+local slFrame
+local SL_MAX = 8
+local slSt = { key = nil, rank = nil, from = 1, to = 75, exclVendor = true, incRec = true, bufPct = 20, page = 1, copyMode = nil, plan = nil }
+
+local function defaultRange(rank)
+    local r = math.max(1, math.min(299, math.floor(tonumber(rank) or 1)))
+    local targets = { 75, 150, 225, 300 }
+    for _, t in ipairs(targets) do
+        if r < t then return r, t end
+    end
+    return 1, 300
+end
+
+local function slMakeBtn(parent, txt, w, h, fn)
+    local b = ns.Button and ns.Button(parent, txt, w, h) or CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    b:SetSize(w, h); b:SetText(txt)
+    if b.RegisterForClicks then pcall(b.RegisterForClicks, b, "LeftButtonUp") end
+    if fn then b:SetScript("OnClick", fn) end
+    return b
+end
+
+local function slBuild()
+    if slFrame then return slFrame end
+    local f = CreateFrame("Frame", "GIFProfShopList", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    f:SetSize(468, 360); f:SetPoint("CENTER", UIParent, "CENTER", 140, 20); f:SetFrameStrata("DIALOG")
+    f:SetMovable(true); f:EnableMouse(true); f:SetClampedToScreen(true)
+    f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+    if f.SetBackdrop then
+        pcall(f.SetBackdrop, f, { bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
+        f:SetBackdropColor(0.05, 0.06, 0.09, 0.96); f:SetBackdropBorderColor(1, 0.82, 0.15, 0.85)
+    end
+
+    f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    f.title:SetPoint("TOPLEFT", 10, -8); f.title:SetWidth(410); f.title:SetJustifyH("LEFT")
+
+    local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+    close:SetSize(22, 22); close:SetPoint("TOPRIGHT", -2, -2)
+    close:SetScript("OnClick", function() f:Hide() end)
+
+    -- 快捷范围档位 + 多备5%防不够开关
+    f.quickBtns = {}
+    local presets = {
+        { lbl = ns.L("到75", "To 75"), to = 75, w = 52 },
+        { lbl = ns.L("到150", "To 150"), to = 150, w = 54 },
+        { lbl = ns.L("到225", "To 225"), to = 225, w = 54 },
+        { lbl = ns.L("到300", "To 300"), to = 300, w = 54 },
+        { lbl = ns.L("1-300全套", "Full 1-300"), from = 1, to = 300, w = 74 },
+    }
+    local qx = 10
+    for _, pr in ipairs(presets) do
+        local bw = pr.w or 54
+        local b = slMakeBtn(f, pr.lbl, bw, 20, function()
+            local base = pr.from or math.max(1, math.min(pr.to - 1, tonumber(slSt.rank) or 1))
+            slSt.from, slSt.to, slSt.page = base, pr.to, 1
+            ns.ProfShopListRefresh()
+        end)
+        b:SetPoint("TOPLEFT", qx, -30)
+        b._pr = pr
+        f.quickBtns[#f.quickBtns + 1] = b
+        qx = qx + bw + 4
+    end
+    f.bufBtn = slMakeBtn(f, "", 104, 20, function()
+        slSt.bufPct = (slSt.bufPct or 0) > 0 and 0 or 20
+        ns.ProfShopListRefresh()
+    end)
+    f.bufBtn:SetPoint("TOPRIGHT", -10, -30)
+
+    -- 自定义起止输入框 + 筛选开关
+    local lblF = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    lblF:SetPoint("TOPLEFT", 10, -58); lblF:SetText(ns.L("从", "From"))
+    local fromBox = CreateFrame("EditBox", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    fromBox:SetSize(40, 20); fromBox:SetPoint("LEFT", lblF, "RIGHT", 4, 0)
+    fromBox:SetAutoFocus(false); fromBox:SetNumeric(true); fromBox:SetMaxLetters(3)
+    if fromBox.SetFontObject then fromBox:SetFontObject("GameFontHighlightSmall") end
+    if fromBox.SetBackdrop then pcall(fromBox.SetBackdrop, fromBox, { bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 }); fromBox:SetBackdropColor(0.1, 0.12, 0.16, 1); fromBox:SetBackdropBorderColor(0.45, 0.45, 0.5, 0.9) end
+    f.fromBox = fromBox
+
+    local lblT = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    lblT:SetPoint("LEFT", fromBox, "RIGHT", 6, 0); lblT:SetText(ns.L("到", "to"))
+    local toBox = CreateFrame("EditBox", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    toBox:SetSize(40, 20); toBox:SetPoint("LEFT", lblT, "RIGHT", 4, 0)
+    toBox:SetAutoFocus(false); toBox:SetNumeric(true); toBox:SetMaxLetters(3)
+    if toBox.SetFontObject then toBox:SetFontObject("GameFontHighlightSmall") end
+    if toBox.SetBackdrop then pcall(toBox.SetBackdrop, toBox, { bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 }); toBox:SetBackdropColor(0.1, 0.12, 0.16, 1); toBox:SetBackdropBorderColor(0.45, 0.45, 0.5, 0.9) end
+    f.toBox = toBox
+
+    local function applyInput()
+        local fv = tonumber(fromBox:GetText()) or slSt.from or 1
+        local tv = tonumber(toBox:GetText()) or slSt.to or 300
+        fv = math.max(1, math.min(299, math.floor(fv)))
+        tv = math.max(fv + 1, math.min(300, math.floor(tv)))
+        slSt.from, slSt.to, slSt.page = fv, tv, 1
+        if fromBox.ClearFocus then fromBox:ClearFocus() end
+        if toBox.ClearFocus then toBox:ClearFocus() end
+        ns.ProfShopListRefresh()
+    end
+    fromBox:SetScript("OnEnterPressed", applyInput)
+    toBox:SetScript("OnEnterPressed", applyInput)
+
+    f.calcBtn = slMakeBtn(f, ns.L("重算", "Calc"), 46, 20, applyInput)
+    f.calcBtn:SetPoint("LEFT", toBox, "RIGHT", 6, 0)
+
+    f.vendBtn = slMakeBtn(f, "", 126, 20, function()
+        slSt.exclVendor = not slSt.exclVendor; slSt.page = 1
+        ns.ProfShopListRefresh()
+    end)
+    f.vendBtn:SetPoint("LEFT", f.calcBtn, "RIGHT", 8, 0)
+
+    f.recBtn = slMakeBtn(f, "", 102, 20, function()
+        slSt.incRec = not slSt.incRec; slSt.page = 1
+        ns.ProfShopListRefresh()
+    end)
+    f.recBtn:SetPoint("LEFT", f.vendBtn, "RIGHT", 4, 0)
+
+    -- 预览列表行
+    f.rows = {}
+    for i = 1, SL_MAX do
+        local r = CreateFrame("Frame", nil, f)
+        r:SetSize(448, 22); r:SetPoint("TOPLEFT", 10, -84 - (i - 1) * 23)
+        r.bg = r:CreateTexture(nil, "BACKGROUND"); r.bg:SetAllPoints()
+        if r.bg.SetColorTexture then r.bg:SetColorTexture(0.08, 0.09, 0.13, (i % 2 == 0) and 0.65 or 0.42) end
+        r.ic = r:CreateTexture(nil, "ARTWORK"); r.ic:SetSize(18, 18); r.ic:SetPoint("LEFT", 3, 0)
+        r.name = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        r.name:SetPoint("LEFT", r.ic, "RIGHT", 6, 0); r.name:SetWidth(230); r.name:SetJustifyH("LEFT")
+        if r.name.SetWordWrap then r.name:SetWordWrap(false) end
+        r.qty = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        r.qty:SetPoint("RIGHT", -6, 0); r.qty:SetWidth(185); r.qty:SetJustifyH("RIGHT")
+        r:Hide()
+        f.rows[i] = r
+    end
+
+    if f.EnableMouseWheel then
+        f:EnableMouseWheel(true)
+        f:SetScript("OnMouseWheel", function(self, delta)
+            local pages = self._pages or 1
+            if pages <= 1 then return end
+            local np = math.max(1, math.min(pages, (slSt.page or 1) + (delta > 0 and -1 or 1)))
+            if np ~= slSt.page then slSt.page = np; ns.ProfShopListRefresh() end
+        end)
+    end
+
+    f.pgPrev = slMakeBtn(f, ns.L("上页", "Prev"), 46, 18, function() if slSt.page > 1 then slSt.page = slSt.page - 1; ns.ProfShopListRefresh() end end)
+    f.pgPrev:SetPoint("TOPLEFT", 10, -270)
+    f.pgNext = slMakeBtn(f, ns.L("下页", "Next"), 46, 18, function() if slSt.page < (f._pages or 1) then slSt.page = slSt.page + 1; ns.ProfShopListRefresh() end end)
+    f.pgNext:SetPoint("LEFT", f.pgPrev, "RIGHT", 4, 0)
+    f.summary = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    f.summary:SetPoint("LEFT", f.pgNext, "RIGHT", 8, 0); f.summary:SetWidth(340); f.summary:SetJustifyH("LEFT")
+
+    -- 底部三大动作按钮
+    f.auctBtn = slMakeBtn(f, ns.L("写入 Auctionator 清单", "Send to Auctionator"), 154, 24, function()
+        local S = ns.ProfShop
+        if not (S and slSt.plan) then return end
+        local ok, why, lnm, cnt, imp, pend = S.PushAuctionator(slSt.plan)
+        if ok then
+            ns.Print(string.format(ns.L("已写入 Auctionator 购物清单「%s」（%d 项含精确数量）%s", "Created Auctionator list \"%s\" (%d items with quantities)%s"),
+                lnm, cnt, pend > 0 and string.format(ns.L("，另有 %d 项待加载", ", %d still loading"), pend) or ""))
+        elseif why == "no_addon" then
+            slSt.copyMode = "auct"
+            ns.ProfShopListRefresh()
+            ns.Print(ns.L("未检测到 Auctionator：已生成导入串放在下方，按 Ctrl+C 复制", "Auctionator not found: import string ready below (Ctrl+C)"))
+        elseif why == "loading" then
+            ns.Print(ns.L("物品名还在加载，过 1 秒再点一次", "Item names are still loading - click again in 1s"))
+        elseif why == "empty" then
+            ns.Print(ns.L("这个范围背包里材料已经够了，没有需要上拍卖行买的", "You already have everything needed for this range"))
+        else
+            ns.Print(ns.L("写入 Auctionator 失败：", "Auctionator error: ") .. tostring(why))
+        end
+    end)
+    f.auctBtn:SetPoint("TOPLEFT", 10, -296)
+
+    f.quickBtn = slMakeBtn(f, ns.L("推到 GI 拍卖行窗", "Sync GI AH Panel"), 144, 24, function()
+        local S = ns.ProfShop
+        if not (S and slSt.plan) then return end
+        if #(slSt.plan.ah or {}) == 0 then
+            ns.Print(ns.L("这个范围没有需要上拍卖行买的材料", "Nothing to buy on the AH for this range"))
+            return
+        end
+        S.SetCustomAH(slSt.plan)
+        S.QuickShow("ah", true)
+        ns.Print(string.format(ns.L("已同步到 GI 拍卖行快捷窗：%s（%d 项）", "Synced to GI AH quick window: %s (%d items)"), S.ListName(slSt.plan.key, slSt.plan.from, slSt.plan.to), #slSt.plan.ah))
+    end)
+    f.quickBtn:SetPoint("LEFT", f.auctBtn, "RIGHT", 6, 0)
+
+    f.copyBtn = slMakeBtn(f, ns.L("复制导入串", "Copy String"), 138, 24, function()
+        if slSt.copyMode == "auct" then slSt.copyMode = "plain"
+        elseif slSt.copyMode == "plain" then slSt.copyMode = nil
+        else slSt.copyMode = "auct" end
+        ns.ProfShopListRefresh()
+    end)
+    f.copyBtn:SetPoint("LEFT", f.quickBtn, "RIGHT", 6, 0)
+
+    -- 可选复制框（点「复制导入串」展开，支持 Ctrl+C）
+    local cpBox = CreateFrame("EditBox", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    cpBox:SetSize(448, 24); cpBox:SetPoint("TOPLEFT", 10, -328)
+    cpBox:SetAutoFocus(false)
+    if cpBox.SetFontObject then cpBox:SetFontObject("GameFontHighlightSmall") end
+    if cpBox.SetBackdrop then pcall(cpBox.SetBackdrop, cpBox, { bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 }); cpBox:SetBackdropColor(0.08, 0.1, 0.14, 1); cpBox:SetBackdropBorderColor(0.3, 0.75, 0.55, 0.9) end
+    cpBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    cpBox:Hide()
+    f.cpBox = cpBox
+
+    f:Hide()
+    slFrame = f
+    return f
+end
+
+function ns.ProfShopListRefresh()
+    local f = slFrame
+    if not (f and f:IsShown() and slSt.key) then return end
+    local S = ns.ProfShop
+    local plan = A.RangePlan and A.RangePlan(slSt.key, slSt.from, slSt.to, { excludeVendor = slSt.exclVendor, includeRecipes = slSt.incRec, bufferPct = slSt.bufPct })
+    slSt.plan = plan
+    local pname = (P() and P().Name and P().Name(slSt.key)) or slSt.key
+    f.title:SetText(GOLD .. pname .. ns.L(" · 拍卖行购物清单", " - AH Shopping List") .. "|r"
+        .. (slSt.rank and ("  " .. GREEN .. ns.L("当前 ", "now ") .. slSt.rank .. "|r") or ""))
+    f.fromBox:SetText(tostring(slSt.from))
+    f.toBox:SetText(tostring(slSt.to))
+    f.bufBtn:SetText((slSt.bufPct or 0) > 0 and (GREEN .. ns.L("多备20%:开", "+20% buf:ON") .. "|r") or (GREY .. ns.L("多备20%:关", "+20% buf:OFF") .. "|r"))
+    f.vendBtn:SetText(slSt.exclVendor and (GREEN .. ns.L("剔除商人货:开", "Skip vendor:ON") .. "|r") or (GREY .. ns.L("剔除商人货:关", "Skip vendor:OFF") .. "|r"))
+    f.recBtn:SetText(slSt.incRec and (GREEN .. ns.L("含图纸:开", "Recipes:ON") .. "|r") or (GREY .. ns.L("含图纸:关", "Recipes:OFF") .. "|r"))
+
+    -- 合并展示行：先拍卖行要买，再商人直购参考
+    local rows = {}
+    if plan then
+        for _, it in ipairs(plan.ah or {}) do rows[#rows + 1] = { it = it, kind = (it.recipe or it.book) and "rec" or "ah" } end
+        if slSt.exclVendor then
+            for _, it in ipairs(plan.vendor or {}) do rows[#rows + 1] = { it = it, kind = "vend" } end
+        end
+    end
+
+    local pages = math.max(1, math.ceil(#rows / SL_MAX))
+    slSt.page = math.max(1, math.min(pages, slSt.page or 1))
+    f._pages = pages
+    local off = (slSt.page - 1) * SL_MAX
+
+    for i = 1, SL_MAX do
+        local r, d = f.rows[i], rows[off + i]
+        if d then
+            local it = d.it
+            local ic = S and S.Icon and S.Icon(it.id) or "Interface\\Icons\\INV_Misc_QuestionMark"
+            local nm = (S and S.Name and S.Name(it.id, it.hint)) or A.ItemName(it.id)
+            local tag = d.kind == "rec" and (GOLD .. ns.L("[图纸] ", "[Recipe] ") .. "|r")
+                or d.kind == "vend" and (BLUE .. ns.L("[商人] ", "[Vendor] ") .. "|r") or ""
+            r.ic:SetTexture(ic)
+            r.name:SetText(tag .. nm)
+            if d.kind == "rec" then
+                r.qty:SetText(GOLD .. ns.L("买 1 张", "Buy 1") .. "|r")
+            elseif d.kind == "vend" then
+                r.qty:SetText(BLUE .. string.format(ns.L("商人买 %d（已有 %d）", "Vendor %d (have %d)"), it.lack, it.have or 0) .. "|r")
+            else
+                r.qty:SetText((it.have and it.have > 0 and (GREY .. string.format(ns.L("包里%d · ", "bag %d - "), it.have) .. "|r") or "")
+                    .. RED .. string.format(ns.L("买 %d", "Buy %d"), it.lack) .. "|r"
+                    .. GREY .. string.format(ns.L("（共%d）", " (of %d)"), it.need) .. "|r")
+            end
+            r:Show()
+        else
+            r:Hide()
+        end
+    end
+
+    local ahN = plan and #(plan.ah or {}) or 0
+    local vN = plan and #(plan.vendor or {}) or 0
+    local bufTag = (slSt.bufPct or 0) > 0 and ns.L("（已多备20%）", " (+20% buf)") or ""
+    f.summary:SetText(string.format(ns.L("%d-%d：拍卖行 %d 种 · 商人 %d 种%s（第 %d/%d 页）", "%d-%d: %d AH, %d vendor%s (p.%d/%d)"),
+        slSt.from, slSt.to, ahN, vN, bufTag, slSt.page, pages))
+    f.pgPrev:SetShown(pages > 1); f.pgNext:SetShown(pages > 1)
+    if S and S.HasAuctionator and S.HasAuctionator() then
+        f.auctBtn:SetText(GREEN .. ns.L("写入 Auctionator 清单", "Send to Auctionator") .. "|r")
+    else
+        f.auctBtn:SetText(ns.L("生成 Auctionator 串", "Build Auctionator Str"))
+    end
+
+    if slSt.copyMode and S and plan then
+        local imp, plain = S.BuildShoppingExport(plan)
+        f.cpBox:SetText(slSt.copyMode == "plain" and plain:gsub("\n", " | ") or imp)
+        f.cpBox:Show()
+        if f.cpBox.HighlightText then pcall(f.cpBox.HighlightText, f.cpBox) end
+        f.copyBtn:SetText(slSt.copyMode == "auct" and ns.L("切纯文本", "Plain Text") or ns.L("收起复制框", "Hide Copy"))
+        f:SetHeight(362)
+    else
+        f.cpBox:Hide()
+        f.copyBtn:SetText(ns.L("复制导入串", "Copy String"))
+        f:SetHeight(330)
+    end
+end
+
+function ns.ProfShopListOpen(key, rank, customFrom, customTo, openCopy)
+    if not (A.Ready() and key and A.KIND[key] == "craft") then return false end
+    local r = rank
+    if r == nil and P() and P().Skills then
+        local s = (P().Skills() or {})[key]
+        r = type(s) == "table" and tonumber(s.r) or nil
+    end
+    local f0, t0 = defaultRange(r)
+    if customFrom and customTo then
+        slSt.from = math.max(1, math.min(299, math.floor(tonumber(customFrom) or f0)))
+        slSt.to = math.max(slSt.from + 1, math.min(300, math.floor(tonumber(customTo) or t0)))
+    elseif slSt.key ~= key then
+        slSt.from, slSt.to = f0, t0
+    else
+        slSt.from = math.max(1, slSt.from or f0)
+        slSt.to = math.max(slSt.from + 1, slSt.to or t0)
+    end
+    slSt.key, slSt.rank, slSt.page = key, r, 1
+    if openCopy then slSt.copyMode = "auct" end
+    local f = slBuild()
+    f:Show()
+    ns.ProfShopListRefresh()
+    return true
+end
+
+function ns.ProfShopListRow(key, rank)
+    local ui = UI()
+    if not (ui and A.RangePlan) then return end
+    local f0, t0 = defaultRange(rank)
+    local t = GOLD .. ns.L("拍卖行购物清单（按冲级范围生成，含数量）", "AH Shopping List (pick range, with quantities)") .. "|r"
+    local sub = string.format(ns.L("默认 %d-%d · 可选到 75 / 150 / 225 / 300 或自定义起止 · 自动剔除商人便宜货，一键写入 Auctionator / GI 快捷窗",
+        "Default %d-%d - pick 75/150/225/300 or custom - skips vendor mats, 1-click Auctionator / GI AH panel"), f0, t0)
+    ui.item("Interface\\Icons\\INV_Misc_Coin_02", t, sub, { t, sub, ns.L("命令：/gi 购物清单（或 /gi shoplist）", "Command: /gi shoplist") }, nil, function()
+        ns.ProfShopListOpen(key, rank)
+    end, ns.L("购物清单", "Shop List"))
+end
+
+ns.ExtraSlash = ns.ExtraSlash or {}
+local function shopListSlash()
+    local k = curKey
+    local skills = P() and P().Skills and P().Skills() or {}
+    if not (k and A.KIND[k] == "craft") then
+        for _, ck in ipairs(A.CRAFT or {}) do
+            local s = skills[ck]
+            if type(s) == "table" and (tonumber(s.r) or 300) < 300 then k = ck; break end
+        end
+    end
+    k = k or "engineering"
+    ns.ProfShopListOpen(k)
+end
+ns.ExtraSlash["购物清单"] = shopListSlash
+ns.ExtraSlash.shoplist = shopListSlash

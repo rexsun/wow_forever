@@ -82,8 +82,8 @@ function D.ByName(n)
         local function nameOf(id)
             local ok, v
             if C_Spell and C_Spell.GetSpellName then ok, v = pcall(C_Spell.GetSpellName, id) end
-            if (not ok or type(v) ~= "string" or v == "") and GetSpellInfo then ok, v = pcall(GetSpellInfo, id) end
-            if ok and type(v) == "string" and v ~= "" and not (issecretvalue and issecretvalue(v)) then return v end
+            if (not ok or (issecretvalue and issecretvalue(v)) or type(v) ~= "string" or v == "") and GetSpellInfo then ok, v = pcall(GetSpellInfo, id) end
+            if ok and not (issecretvalue and issecretvalue(v)) and type(v) == "string" and v ~= "" then return v end
             return nil
         end
         for id, v in pairs(BYID) do

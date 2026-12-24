@@ -8,7 +8,7 @@ ns._ModFiles = {
   info = { ["BindQR.lua"] = true, ["NewsData.lua"] = true, ["PageNews.lua"] = true, ["PageAdvanced.lua"] = true, ["Supporters.lua"] = true, ["Offsite.lua"] = true, ["Report.lua"] = true, ["PageBoard.lua"] = true, ["DnavPortraitData.lua"] = true, ["DnavRouteData.lua"] = true, ["DnavZoom.lua"] = true, ["DnavLoot.lua"] = true, ["InfoInit.lua"] = true },
   groupui = { ["QuestMatesUI.lua"] = true, ["QuestMatesChanUI.lua"] = true, ["DungeonChat.lua"] = true, ["LfgRaids.lua"] = true, ["LfgSolo.lua"] = true, ["BuffAskDiag.lua"] = true },
   mage = { ["MageWater.lua"] = true, ["SoulstoneAsk.lua"] = true, ["AskTypo.lua"] = true, ["SoulstoneParty.lua"] = true },
-  bag = { ["MerchantDockUI.lua"] = true, ["Trash.lua"] = true, ["SellJunk.lua"] = true, ["ItemProbe.lua"] = true, ["BagInit.lua"] = true },
+  bag = { ["MerchantDockUI.lua"] = true, ["Trash.lua"] = true, ["SellJunk.lua"] = true, ["ItemProbe.lua"] = true, ["TradeLog.lua"] = true, ["TradeLogUI.lua"] = true, ["BagInit.lua"] = true },
   xp = { ["XpSupply.lua"] = true, ["PageXp.lua"] = true, ["XpInit.lua"] = true },
   gate = { ["GatePop.lua"] = true, ["GateChainsData.lua"] = true, ["GateList.lua"] = true, ["CampAsk.lua"] = true, ["RareCall.lua"] = true, ["GateInit.lua"] = true },
   layerui = { ["LayerCredit.lua"] = true, ["LayerLxData.lua"] = true, ["LayerLx.lua"] = true, ["LayerOrb.lua"] = true, ["LayerProfCD.lua"] = true, ["LayerPub.lua"] = true },

@@ -384,7 +384,7 @@ function MT.Plan(zi)
         local tgt, tv
         for _, sl in ipairs(CAT[e.c]) do   -- 值最低的那格；一样低：空格优先（上饰品栏先），都有东西 = 下饰品栏 14
             local v = cur[sl]
-            if not plan[sl] and not (MT.AC and MT.AC.Lock(sl)) and (not tgt or v < tv or (v == tv and inv(tgt) ~= nil)) then tgt, tv = sl, v end
+            if not plan[sl] and not (MT.slotSkip and MT.slotSkip[sl]) and not (MT.AC and MT.AC.Lock(sl)) and (not tgt or v < tv or (v == tv and inv(tgt) ~= nil)) then tgt, tv = sl, v end
         end
         if tgt and e.v > tv then
             plan[tgt] = { slot = tgt, e = e, keys = e.keys, m = true }
@@ -642,7 +642,7 @@ function MT.Check(p)
             return true
         end
     end
-    if p.z then   -- 委任徽章确认戴上了：之后那格不是它了 = 玩家自己摘的（换失败不算）
+    do   -- 确认戴上了：之后那格不是它了 = 玩家或外部插件换过（换失败不算）；12-22 坐骑装也记 w 避免和其它换装插件抢格死循环
         local r = MT.Rec()
         if r and r[sl] then r[sl].w = true; MT.SaveRec(r) end
     end
@@ -675,6 +675,30 @@ function MT.Step()
                 elseif not wearing(sl, r[sl][2], r[sl].e) then
                     MT.Log("清记录（已不在该格）" .. (SLOTN[sl] or { tostring(sl) })[1] .. " 现=" .. tostring(cur) .. " 记=" .. tostring(r[sl][2]))
                     if MT.AC then MT.AC.Lost(r[sl]) end
+                    if mounted() and r[sl].w and not r[sl].z then
+                        MT.slotSkip = MT.slotSkip or {}
+                        MT.slotSkip[sl] = true   -- 12-22 骑着马时玩家或外部插件换走该格：本次骑乘不再抢回
+                        local t = now()
+                        if t > 0 then
+                            MT.osc = MT.osc or {}
+                            local h = MT.osc[sl] or {}
+                            MT.osc[sl] = h
+                            h[#h + 1] = t
+                            while #h > 0 and t - h[1] > 15 do table.remove(h, 1) end
+                            if #h >= 2 then
+                                MT.hold = true
+                                MT.Log("防冲突熔断：" .. (SLOTN[sl] or { tostring(sl) })[1] .. " 短时间被反复换走，已暂停本次上马换装")
+                                if not MT.oscWarned then
+                                    MT.oscWarned = true
+                                    local df = C_AddOns and C_AddOns.IsAddOnLoaded and select(2, pcall(C_AddOns.IsAddOnLoaded, "DungeonsForever"))
+                                    ns.Print(df and L("检测到饰品/坐骑装短时间反复切换，已暂停本次上马换装（同时加载了 DungeonsForever，请在其中关闭「胡萝卜提醒/上马自动换装」或关掉 GI 上马换装，避免两插件抢格）",
+                                        "Mount gear swapped repeatedly - paused for this mount (DungeonsForever is also loaded; disable auto-carrot in one of them to avoid conflict)")
+                                        or L("检测到饰品/坐骑装短时间反复切换，已暂停本次上马换装（可能与其他自动换饰品插件冲突，关闭其中一个即可）",
+                                        "Mount gear swapped repeatedly - paused for this mount (likely conflicting with another trinket-swap addon)"))
+                                end
+                            end
+                        end
+                    end
                     r[sl] = nil
                 end
             end
@@ -728,7 +752,7 @@ end
 function MT.Sync()
     local m = mounted()
     if m == MT.was and not MT.wait then return false end
-    if m ~= MT.was then MT.tries, MT.hold = nil, nil; if not m then MT.fb = true end; if MT.logM ~= m then MT.logM = m; MT.Log((m and "上马" or "下马") .. (MT.Busy() and "（战斗 / 读条中，稍后再换）" or "")) end end   -- 上下马一次：重试次数 /「立即换回」清零
+    if m ~= MT.was then MT.tries, MT.hold, MT.slotSkip = nil, nil, nil; if not m then MT.fb = true end; if MT.logM ~= m then MT.logM = m; MT.Log((m and "上马" or "下马") .. (MT.Busy() and "（战斗 / 读条中，稍后再换）" or "")) end end   -- 上下马一次：重试次数 /「立即换回」/ 单格跳过清零
     if MT.Busy() then if MT.AC then pcall(MT.AC.Want, true) end; MT.wait = true; MT.Later(); pcall(MT.BtnUpdate); return false end
     MT.was, MT.wait = m, nil
     if MT.stepping then return false end   -- 正在一步步换：那条链自己会按新状态走

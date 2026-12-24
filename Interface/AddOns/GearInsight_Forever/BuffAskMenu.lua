@@ -161,9 +161,10 @@ end
 
 BM.hooked = false
 function BM.Hook()
-    if BM.hooked or not (Menu and Menu.ModifyMenu) then return false end
+    if BM.hooked or not (Menu and Menu.ModifyMenu) or (ns.IsGamePad and ns.IsGamePad()) then return false end
     for _, tag in ipairs(BM.MENU_TAGS) do
         Menu.ModifyMenu(tag, function(_, root, ctx)
+            if not BM.Enabled() or (ns.IsGamePad and ns.IsGamePad()) then return end
             pcall(BM.Note, tag, ctx)
             local ok, list = pcall(BM.Wants, ctx)
             if not ok or not list then return end
@@ -203,8 +204,9 @@ function BM.Diag(unit)
     local cls, lv = BM.TargetClass(ctx), BM.TargetLevel(ctx)
     local list, why = BM.Wants(ctx)
     local BA = ns.BuffAsk
-    ns.Print(string.format("右键要BUFF诊断：目标 %s · 职业 %s · 等级 %s · 组队模块 %s · 结果：%s",
+    ns.Print(string.format("右键要BUFF诊断：目标 %s · 职业 %s · 等级 %s · 组队模块 %s · 钩子 %s · 手柄 %s · 结果：%s",
         tostring(ctx.name), tostring(cls), tostring(lv), BA and "已加载" or "未加载",
+        BM.hooked and "已挂" or "未挂", (ns.IsGamePad and ns.IsGamePad()) and "是" or "否",
         list and (#list > 0 and ("会出「" .. BM.Label(list) .. "」") or "会出「找他要BUFF」（组队没加载，点了再判断）") or ("不出 —— " .. (WHY[why] or tostring(why)))))
     local r = BM.last
     if r then

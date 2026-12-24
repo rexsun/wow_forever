@@ -1,6 +1,6 @@
 local mod	= DBM:NewMod("OldGloomlurker", "DBM-Raids-Forever", 2)
 
-mod:SetRevision("20261217232243")
+mod:SetRevision("20261223222126")
 --mod.logsNeeded = true
 mod:SetCreatureID(250070)
 mod:SetEncounterID(3338)
@@ -21,12 +21,18 @@ local timerGruesomeWailCD		= mod:NewVarTimer("v15.8-19.4", 1271848, nil, "Healer
 mod.vb.beseechCount = 0
 mod.vb.blowCount = 0
 
+--The next bar starts when the current one ends, at the Horror's spawn
+---@param self DBMMod
+local function beseechTheMistsTimer(self)
+	timerBeseechTheMistsCD:Start(43.7, self.vb.beseechCount + 1)
+end
+
 ---@param self DBMMod
 local function beseechTheMists(self)
 	self.vb.beseechCount = self.vb.beseechCount + 1
 	specWarnBeseechTheMists:Show()
 	specWarnBeseechTheMists:Play("mobsoon")
-	timerBeseechTheMistsCD:Start(43.7 + 3, self.vb.beseechCount + 1)
+	self:Schedule(3, beseechTheMistsTimer, self)
 	self:Schedule(43.7, beseechTheMists, self)
 end
 

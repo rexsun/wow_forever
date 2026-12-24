@@ -63,7 +63,7 @@ local SETTINGS = {
   -- 1.15.1: popTip reads bosstip at each pull; /gi sonya opens the card without reading it.
   RaidCmd = { values = { raidCmd = { alert = false, panel = false, tip = false, recap = false, bosstip = false } } },
   DeathLog = { values = { raidDeath = { on = false } } },
-  RaidAutoInv = { values = { raidScan = { ai = false, aiReply = false, grpAuto = false }, raidBuild = { listDetect = false } } },
+  RaidAutoInv = { values = { raidScan = { ai = false, aiOpen = false, aiReply = false, grpAuto = false }, raidBuild = { listDetect = false } } },
   -- LockoutHook loads the tracker when the Group module loads while lockout.on is not false.
   Lockout = { values = { lockout = { on = false } }, apply = function(gi) Call(gi.Lockout, "Disable") end },
   -- v = 2 marks WheelHook's one-time migration as done, which would otherwise switch the wheel on.
@@ -83,6 +83,14 @@ local SETTINGS = {
       local prep = type(gi.Raid) == "table" and gi.Raid.Prep
       Call(type(prep) == "table" and prep.UI, "HideBankStrip")
     end },
+  -- 1.15.5: RaidStub loads the Raid module in Hyjal unless hyjalAuto is false; CM.Zone opens the monitor in
+  -- any raid unless raidCurse.on is false. Slash commands and the Tools page open the bars without reading either.
+  RaidTools = { values = { raidCurse = { on = false }, raidTools = { hyjalAuto = false } },
+    apply = function(gi) if type(gi.Raid) == "table" then Call(gi.Raid.CM, "Hide") end end },
+  -- 1.15.5: BagStub loads the Bag module at a trade or mailbox unless on is false. The alerts read only guard,
+  -- so they would still run once something else has loaded that module.
+  TradeLog = { values = { tradeLog = { on = false, guard = false } },
+    apply = function(gi) Call(type(gi.TradeLog) == "table" and gi.TradeLog.UI, "HideAlert") end },
   -- Prep lives in the load-on-demand Xp module.
   XpPrep = { values = { xpcheck = { prep = false } },
     apply = function(gi) Call(type(gi.XpCheck) == "table" and gi.XpCheck.Prep, "Hide") end },

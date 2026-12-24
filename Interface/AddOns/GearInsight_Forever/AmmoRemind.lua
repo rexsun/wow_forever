@@ -107,6 +107,7 @@ end
 local RANK = { ok = 0, warn = 1, urgent = 2, empty = 3 }
 
 local function kindName(k) return k == BULLET and L("子弹", "bullets") or L("箭", "arrows") end
+local function bagName(k) return k == BULLET and L("弹药袋", "ammo pouch") or L("箭袋", "quiver") end
 local function zoneOf(ui0) return ns.Trainers and ns.Trainers.ZoneName and ns.Trainers.ZoneName(ui0) or "" end
 
 -- ⑦ 你这个等级该用的那档（{ lv, id, zh, en, dps }）和按它筛的最近商人
@@ -410,16 +411,32 @@ local function buildWin()
     f:SetScript("OnEnter", function(self)
         local st = R.State()
         if not st or not GameTooltip then return end
+        R.Draw(st)
+        if not self:IsShown() then return end
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:AddLine(string.format(L("%s：%d 发", "%s: %d"), kindName(st.want), st.count), 1, 1, 1)
         local rm = R.Room(st)
-        if rm then GameTooltip:AddLine(string.format(L("最多能买 %d 发（箭袋 %d + 背包 %d）；补到 %d 差 %d", "Can buy %d (quiver %d + bags %d); to %d: %d short"), rm.room, rm.q, rm.b, R.Get("full"), rm.short), 1, 1, 1, true) end
+        if rm then
+            if rm.quiver then
+                local bn = bagName(st.want)
+                if rm.q <= 0 then
+                    GameTooltip:AddLine(string.format(L("%s：%d / %d（已满）", "%s: %d / %d (full)"), bn, rm.count, rm.max), 0.3, 1, 0.45)
+                else
+                    GameTooltip:AddLine(string.format(L("%s：%d / %d（还差 %d 发 · 约 %d 组）", "%s: %d / %d (%d short, ~%d stacks)"), bn, rm.count, rm.max, rm.q, math.ceil(rm.q / (rm.per or 200))), 1, 0.85, 0.3, true)
+                end
+                if rm.b > 0 then
+                    GameTooltip:AddLine(string.format(L("普通背包还可额外放 %d 发（合计 %d）", "Bags can hold %d more (%d total)"), rm.b, rm.room), 0.65, 0.65, 0.65)
+                end
+            else
+                GameTooltip:AddLine(string.format(L("最多能买 %d 发；补到 %d 差 %d", "Can buy %d; to %d: %d short"), rm.room, rm.target, rm.short), 1, 1, 1)
+            end
+        end
         if st.mismatch then GameTooltip:AddLine(string.format(L("弹药栏装的是%s，打不出去", "Ammo slot has %s - won't fire"), kindName(st.loaded)), 1, 0.3, 0.3, true) end
         if st.upgrade then GameTooltip:AddLine(upgradeText(st.upgrade), 0.25, 1, 0.25, true) end
         local m = R.Minutes(st.count)
         if m then GameTooltip:AddLine(string.format(L("按你最近的打法约够打 %d 分钟战斗", "~%d min of combat at your pace"), m), 1, 1, 1) end
-        GameTooltip:AddLine(string.format(L("提醒线：少于 %d 黄、少于 %d 红；商人那里一键补到 %d", "Warn under %d, urgent under %d; top up to %d at vendors"),
-            R.Get("warn"), R.Get("urgent"), R.Get("full")), 0.75, 0.75, 0.75, true)
+        GameTooltip:AddLine(string.format(L("提醒线：少于 %d 黄、少于 %d 红；商人处补满%s（%d 发）", "Warn < %d, urgent < %d; vendor tops up %s (%d)"),
+            R.Get("warn"), R.Get("urgent"), (rm and rm.quiver) and bagName(st.want) or "", (rm and rm.target) or R.Get("full")), 0.75, 0.75, 0.75, true)
         local near = nearestText(st.want)
         if near then GameTooltip:AddLine(L("最近的：", "Nearest: ") .. near, 1, 1, 1, true) end
         GameTooltip:AddLine(L("左键选商人插旗  ·  右键永久关闭  ·  拖拽移动", "Left: pick a vendor  ·  Right: close for good  ·  Drag: move"), 0.25, 0.9, 0.35, true)
@@ -473,7 +490,8 @@ function R.Draw(st)
     ui.badge:SetWidth(math.max(18, (w or 8) + 8))
     local m = R.Minutes(st.count)
     local rm = always and not st.mismatch and R.Room(st)
-    ui.time:SetText(st.mismatch and L("不配", "wrong") or (rm and "+" .. rm.room) or (up and tierName(st.upgrade)) or (m and string.format("%dm", m)) or kindName(st.want))
+    local rmTxt = rm and (rm.quiver and (rm.q <= 0 and L("已满", "Full") or ("+" .. rm.q)) or ("+" .. rm.room)) or nil
+    ui.time:SetText(st.mismatch and L("不配", "wrong") or rmTxt or (up and tierName(st.upgrade)) or (m and string.format("%dm", m)) or kindName(st.want))
     if up then ui.time:SetTextColor(0.3, 1, 0.3) elseif red then ui.time:SetTextColor(1, 0.3, 0.25) elseif lv == 0 then ui.time:SetTextColor(1, 1, 1) else ui.time:SetTextColor(1, 0.82, 0) end
     win:Show()
 end
@@ -582,11 +600,14 @@ function R.Capacity(st)
     return cap
 end
 
--- ⑩ 最多能买（箭袋 q + 普通包 b = room）+ 补到 full 还差 short；读不出背包 → nil
+-- ⑩ 最多能买（箭袋 q + 普通包 b = room）+ 补满目标 target 与缺口 short；读不出背包 → nil
 function R.Room(st)
     st = st or R.State()
     local cap = st and C_Container and C_Container.GetContainerItemInfo and R.Capacity(st)
-    if cap then cap.short = math.max(0, R.Get("full") - (st.mismatch and 0 or st.count)) end
+    if cap then
+        cap.target = cap.quiver and cap.max or R.Get("full")
+        cap.short = cap.quiver and math.max(0, (cap.max or 0) - (cap.count or 0)) or math.max(0, R.Get("full") - (st.mismatch and 0 or st.count))
+    end
     return cap or nil
 end
 
@@ -754,7 +775,6 @@ local function center(msg)
     end
     if UIErrorsFrame and UIErrorsFrame.AddMessage then pcall(UIErrorsFrame.AddMessage, UIErrorsFrame, msg, 1, 0.82, 0.1) end
 end
-local function bagName(k) return k == BULLET and L("弹药袋", "ammo pouch") or L("箭袋", "quiver") end
 function R.CityText(cap)
     -- 11-26 用户截图「写上补多少个」：还差几发 + 约几组（按每组上限往上取整）
     local need = math.max(0, (cap.max or 0) - (cap.count or 0))

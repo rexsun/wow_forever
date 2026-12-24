@@ -1,6 +1,6 @@
 local mod	= DBM:NewMod("DellynarSongwood", "DBM-Raids-Forever", 1)
 
-mod:SetRevision("20261220225658")
+mod:SetRevision("20261223125835")
 mod.logsNeeded = true
 mod:SetEncounterID(3487)
 mod:SetCreatureID(259911)
@@ -60,7 +60,7 @@ local function advanceSeen(self, t)
 	self:Unschedule(advanceFallback)
 	local since = GetTime() - t
 	specWarnInexorableAdvance:Show(DBM_COMMON_L.BACK)
-	specWarnInexorableAdvance:Play("backward")
+	specWarnInexorableAdvance:Play("movesoon")
 	timerInexorableAdvanceCD:Stop()
 	timerArcaneOrbCD:Stop()
 	timerArcaneOrbCD:Start(("v%.1f-%.1f"):format(31.3 - since, 33.9 - since), self.vb.orbCount + 1)

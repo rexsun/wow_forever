@@ -2,6 +2,33 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-24 - Update two addon packages (OverlapSettingsGuard 0.53.0)
+
+- Update GearInsight Forever 1.15.1 to 1.15.5 (beta channel, which counts for it, [file 10580984](https://www.curseforge.com/wow/addons/gearinsight-forever/files/10580984), 2026-12-24) and DBM-Raids-Forever r846 to r847 ([DBM-Vanilla release r847](https://github.com/DeadlyBossMods/DBM-Vanilla/releases/tag/r847), `DBM-Vanilla_Forever-r847.zip`, 2026-12-23, stable). Replaced folders hold the release contents, with the local patches reapplied. Every TOC keeps Interface 16001; load conditions are unchanged.
+- Held: MapUtils 1.10.87 (forever build, [file 10551896](https://www.curseforge.com/wow/addons/maputils/files/10551896), 2026-12-23) stays at 1.10.65, for the same reason as 1.10.78 and 1.10.84. Its error reporter (`libs/D4Lib/D4Errors.lua`, byte-identical to 1.10.84's) still joins a password-protected hidden chat channel by itself while a MapUtils error is saved and unsent, and no setting turns it off.
+- GearInsight 1.15.2-1.15.5 review:
+  - On by default, now kept off: a Warlock curse monitor (`GearInsight_Forever_Raid/CurseMon.lua`) that opens by itself in Hyjal Summit and in other raids that have a Warlock or that you lead or assist, with a raid-warning sound when a watched curse is missing, and a Tools module (`RaidTools.lua`) that loads the Raid module in Hyjal Summit and opens the monitor and, once groups are saved, the boss group bar there.
+  - On by default, now kept off: a trade and mail log (`GearInsight_Forever_Bag/TradeLog.lua`) that loads the Bag module at every trade and mailbox, records up to 300 entries and shows a bar, chat line and sound when a trade partner lowers the gold or changes items after you accept, or when you give 100 gold or more. YUI's Trade History already logs trades. YUI has no mail log and no such alert, so both are lost with it.
+  - Off by default, now held as a backstop: an open mode of the whisper auto-invite (`raidScan.aiOpen`), which invites anyone who whispers the keyword. The auto-invite itself was already held off.
+  - Left on: a hidden `GICurse` addon message to the group when a Warlock with the Raid module loaded casts one of four curses (owner decision of 2026-11-30); the raid roster check also reads Battle.net friends, whispers and channel chat to see who is online, and sends nothing; the leader call strip is now off by default and gains a close button.
+  - Click-only: a profession shopping list for a skill range that can create an Auctionator list, a right-click on Invite all that also tries roster members whose status is unknown, and whispers and posts from the curse monitor and trade log buttons.
+  - Fixes: the bank strip no longer anchors to Blizzard's bank frame, crafting from the leveling panel no longer closes the profession window, the mount swap (off here) stops fighting other swap addons, and the unit right-click entries step aside only while a gamepad cursor or ConsolePort is in use. Best-in-slot, quest chain and pet taming data are updated.
+  - No chat posts or whispers without a click, CVar writes, key bindings, raid marks or login windows. What's New 1.15.5 is held by `QuietLogin.lua`.
+- DBM-Raids-Forever r847 review, no guard rule needed: Council of Thorns gets a Tiger's Fury dispel warning and timer, Tracker Stillwind Multi-Shot and Howling Wind warnings with a Multi-Shot timer, and Time-Lost Battalion ground-effect and Arcane Bloom sounds. Bandalar's Heaven's Wrath warning now follows his cast. Torment of the Sayaad is renamed Ravus and Darlissa, and the option labels new in r846 are translated, zhTW included. No yells, raid icons, syncs, chat or CVar writes. DBM-Core 12.1.30 has every function it calls and the VV voice pack every sound it plays.
+- Guard 0.53.0, 95 rules (two new, one extended):
+  - `gi.raidtools` (GearInsight_Forever, YUI, before login) writes `raidCurse.on = false` and `raidTools.hyjalAuto = false`; its refresh hides a shown monitor. `/gi curse`, `/gi bossgrp` and `/gi tools` still open the bars.
+  - `gi.tradelog` (GearInsight_Forever, YUI, before login) writes `tradeLog.on = false` and `tradeLog.guard = false`, because the alerts do not read `on`; its refresh hides a shown alert. `/gi trade` still opens the window.
+  - `gi.raidautoinv` also writes `raidScan.aiOpen = false`.
+  - Tests, written first and failing before the rules: the `gearinsight_v14.lua` rule table (owners, pre-login write with other choices kept, first run, revert, inactive without YUI) and source pins on the switches, their defaults and the load checks in `RaidStub.lua` and `BagStub.lua`. One source pin follows the new auto-invite defaults table.
+- Local patches: 43, all at their anchors; `tools/apply_addon_patches.py` is unchanged.
+- Backup: `WoW Addon Backups/_forever_/daily-20261224-130009` (taken by the day's automatic run).
+- Verification:
+  - 3,453 Lua files under AddOns compile under Lua 5.1.
+  - 158 guard tests pass; the rule count is 95.
+  - 163 pytest tests and the patch check (43 patches) pass.
+  - The adoption suite, wizard (100), sync (250), helper (3) and watcher (43) checks pass.
+  - Nothing was run in game or checked at the three supported resolutions.
+
 ## 2026-12-24 - Settings export ignores learned flight times
 
 - Problem: EllesmereUI Forever Essentials' flight timer relearns route times and the average flight speed at every landing, so `EllesmereUI.json` and `public-map.env` changed after any session with a flight.

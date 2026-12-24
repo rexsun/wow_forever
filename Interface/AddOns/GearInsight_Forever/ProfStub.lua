@@ -355,6 +355,13 @@ for _, c in ipairs({ "专业购买", "profshop" }) do
         elseif S and S.AHOpen and S.AHOpen() then S.QuickShow("ah", true) end
     end
 end
+for _, c in ipairs({ "购物清单", "購物清單", "shoplist" }) do
+    ns.ExtraSlash[c] = function()
+        if not ns.ProfShopListOpen then pcall(ns.ProfLoad) end
+        local fn = ns.ExtraSlash and ns.ExtraSlash[c]
+        if type(fn) == "function" and ns.ProfShopListOpen then fn() end
+    end
+end
 
 -- 11-17 用户「这些弹出的功能都确保能永久关闭」：按需加载的子插件里会自己弹出来的东西，关掉后这个子插件登录时可能就不加载了，
 --   真模块的「窗口与提醒」条目也就没了 → 这里放同 key 的占位：读存档显示状态，点「打开」写回存档再加载子插件（真模块加载后用同一个 key 顶替）

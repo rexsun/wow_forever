@@ -187,16 +187,18 @@ function X.CanCraft(s)
 end
 
 -- 选中这个配方 + 数量框填好（不制造）
-function X.Select(s, n)
+-- ⛔ 12-22 修复（用户截图「点了为啥直接关闭了」）：12.x ProfessionsFrame 已经开着时直接调 C_TradeSkillUI.OpenRecipe(sp) 会触发暴雪关窗，
+--   连带挂在 CraftingPage 上的 GI 冲级一起关掉；优先走已开窗口里的 RecipeList:SelectRecipe(info, true)；一键制造路径（noOpen=true）绝不调 OpenRecipe。
+function X.Select(s, n, noOpen)
     local c = C()
     local ok = false
-    if c and c.OpenRecipe then ok = pcall(c.OpenRecipe, s.st.sp) end
     local _, page = X.Host()
     local rl = page and rawget(page, "RecipeList")
-    if not ok and rl and rl.SelectRecipe then
+    if rl and rl.SelectRecipe then
         local info = X.Recipe(s.st.sp)
         if info then ok = pcall(rl.SelectRecipe, rl, info, true) end
     end
+    if not ok and not noOpen and c and c.OpenRecipe then ok = pcall(c.OpenRecipe, s.st.sp) end
     local function fill()
         local _, pg = X.Host()
         local box = pg and rawget(pg, "CreateMultipleInputBox")
@@ -217,9 +219,10 @@ function X.Craft(s)
             or ns.L("专业窗口里没认出这个配方，请在列表里自己找：", "The profession window doesn't know this recipe - find it in the list: ") .. ns.L(s.st.zh, s.st.en))
         return false
     end
-    X.Select(s, n)
+    local can = X.CanCraft(s)
+    X.Select(s, n, can)
     if not (n and n > 0) then ns.Print(ns.L("材料不够做一个，已选中配方", "Not enough mats for one - recipe selected")); return false end
-    if not X.CanCraft(s) then return false end
+    if not can then return false end
     X.armed = GetTime and GetTime() or 0
     local ok = pcall(C().CraftRecipe, s.st.sp, n)
     if ok then ns.Print(string.format(ns.L("开始做 %s ×%d", "Crafting %s x%d"), ns.L(s.st.zh, s.st.en), n)) end
@@ -295,8 +298,64 @@ function X.Build()
     f.re = fs(f, "GameFontNormalSmall"); f.re:SetWidth(0); f.re:SetText(ns.L("点（回车）", "(Enter)")); f.re:SetPoint("LEFT", f.rt, "RIGHT", 4, 0)
     f.next = fs(f); f.next:SetTextColor(0.75, 0.75, 0.75)
     f.total = fs(f)
+    -- 12-22 用户截图「我怎么能一键把这所以都加到拍卖行list」：合计材料下方直接给「一键加拍卖行清单(+20%)」+「清单详情」
+    f.ahList = btn(f, 158, ns.L("一键加拍卖行清单(+20%)", "Add to AH List (+20%)"), function() X.PushAHList() end)
+    f.ahList:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:AddLine(ns.L("一键把上方范围的缺料（默认多备20%、自动剔除商人便宜货）写入 Auctionator 购物清单并同步到 GI 拍卖行窗",
+            "1-click sends missing mats for this range (+20% buffer, skips cheap vendor mats) to your Auctionator shopping list and GI AH panel"), 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    f.ahList:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    f.ahList:Hide()
+    f.ahDetail = btn(f, 74, ns.L("清单详情", "Details"), function() X.OpenAHList() end)
+    f.ahDetail:Hide()
     f:Hide()
     return f
+end
+
+function X.PushAHList()
+    if not cur then return false end
+    local key, rank = cur.key, cur.rank
+    local from, to = X.Range(key, rank)
+    local a, S = A(), ns.ProfShop
+    if not (a and a.RangePlan and S) then return false end
+    local rp = a.RangePlan(key, from, to, { excludeVendor = true, includeRecipes = true, bufferPct = 20 })
+    if not rp or #(rp.ah or {}) == 0 then
+        ns.Print(ns.L("这个范围背包材料已经够了，没有要上拍卖行买的", "You already have everything needed on the AH for this range"))
+        return false
+    end
+    S.SetCustomAH(rp)
+    local ok, why, lnm, cnt, _, pend = S.PushAuctionator(rp)
+    local vnote = ""
+    if rp.vendor and #rp.vendor > 0 then
+        local vs = {}
+        for _, v in ipairs(rp.vendor) do vs[#vs + 1] = a.ItemName(v.id) .. "×" .. v.lack end
+        vnote = ns.L("；商人直购：", "; vendor: ") .. table.concat(vs, ns.L("、", ", "))
+    end
+    if ok then
+        ns.Print(string.format(ns.L("已一键加入 Auctionator 购物清单「%s」（%d 项，已多备20%%）%s%s",
+            "Added to Auctionator list \"%s\" (%d items, +20%%)%s%s"),
+            lnm, cnt, pend > 0 and string.format(ns.L("，另有 %d 项待加载", ", %d loading"), pend) or "", vnote))
+        if S.AHOpen and S.AHOpen() and S.QuickShow then pcall(S.QuickShow, "ah", true) end
+        return true
+    elseif why == "no_addon" then
+        if ns.ProfShopListOpen then ns.ProfShopListOpen(key, rank, from, to, true) end
+        ns.Print(ns.L("未检测到 Auctionator：已同步到 GI 拍卖行窗并打开导入串", "Auctionator not found: synced GI AH panel and opened export string"))
+        return true
+    elseif why == "loading" then
+        ns.Print(ns.L("部分物品名还在加载，过 1 秒再点一次", "Some item names are still loading - click again in 1s"))
+        return false
+    end
+    ns.Print(ns.L("写入 Auctionator 失败：", "Auctionator error: ") .. tostring(why))
+    return false
+end
+
+function X.OpenAHList()
+    if not cur then return false end
+    local from, to = X.Range(cur.key, cur.rank)
+    if ns.ProfShopListOpen then return ns.ProfShopListOpen(cur.key, cur.rank, from, to) end
+    return false
 end
 
 -- 数字框回车 / 失去焦点：记下范围（Esc = 不改）
@@ -395,12 +454,18 @@ function X.Render()
             .. (plan.short > 0 and (RED .. string.format(ns.L("缺 %d 样", "%d short"), plan.short) .. "|r") or (GREEN .. ns.L("都够了", "all in bags") .. "|r"))
             .. "\n" .. table.concat(ms, ns.L("、", ", ")))
         f.total:ClearAllPoints(); f.total:SetPoint("TOPLEFT", 8, y); f.total:Show()
-        y = y - (f.total:GetStringHeight() or 12) - 2
+        y = y - (f.total:GetStringHeight() or 12) - 4
+        if f.ahList then
+            f.ahList:ClearAllPoints(); f.ahList:SetPoint("TOPLEFT", 8, y); f.ahList:Show()
+            f.ahDetail:ClearAllPoints(); f.ahDetail:SetPoint("LEFT", f.ahList, "RIGHT", 6, 0); f.ahDetail:Show()
+            y = y - 24
+        end
     else
         f.next:SetText(GREY .. ns.L("这一段路线上没有要做的", "Nothing on the route in this range") .. "|r")
         f.next:ClearAllPoints(); f.next:SetPoint("TOPLEFT", 8, y); f.next:Show()
         y = y - (f.next:GetStringHeight() or 12) - 2
         f.total:Hide()
+        if f.ahList then f.ahList:Hide(); f.ahDetail:Hide() end
     end
     f:SetHeight(-y + 6)
     f:Show()

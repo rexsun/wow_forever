@@ -312,11 +312,28 @@ function IM.SetEnabled(on)
     ns.db.ui.inviteMenu = on and true or false
 end
 
+-- 12-22 手柄模式（ConsolePort / 正在用手柄光标或视角）避让：12.0 引擎里 Menu.ModifyMenu 改动暴雪单位右键菜单会污染手柄 UI 导航并报「插件导致界面行为失效」
+-- 12-24 修正：不以 C_GamePad.IsEnabled() / GamePadEnable CVar 判定——插着手柄/磁轴键盘/虚拟手柄的键鼠玩家也会返回 true，导致右键要水/要BUFF/邀请入会全部消失
+function ns.IsGamePad()
+    if rawget(_G, "ConsolePort") then return true end
+    local igc = rawget(_G, "IsGamePadCursorControlEnabled")
+    if igc then
+        local ok, v = pcall(igc)
+        if ok and v and not secret(v) then return true end
+    end
+    local igf = rawget(_G, "IsGamePadFreelookEnabled")
+    if igf then
+        local ok, v = pcall(igf)
+        if ok and v and not secret(v) then return true end
+    end
+    return false
+end
+
 function IM.Hook()
-    if IM.hooked or not (Menu and Menu.ModifyMenu) then return false end
+    if IM.hooked or not (Menu and Menu.ModifyMenu) or ns.IsGamePad() then return false end
     for _, tag in ipairs(IM.MENU_TAGS) do
         Menu.ModifyMenu(tag, function(_, root, ctx)
-            if not IM.Enabled() then return end
+            if not IM.Enabled() or ns.IsGamePad() then return end
             local ok, can = pcall(IM.CanInvite, ctx)
             if not ok or not can then return end
             local name = IM.Target(ctx)

@@ -249,6 +249,24 @@ function K.Update()
         extra("mode", L("指挥模式：", "Command: ") .. (on and ("|cff60d060" .. L("开", "on") .. "|r") or L("关", "off")), function() Co.SetMode(not Co.Mode()) end)
         extra("recap", Co.last and L("复盘", "Recap") or nil, function() Co.ShowRecap() end)
     end
+    if not rawget(bar, "closeBtn") then
+        local cb = ns.Button(bar, "X", 20, 20)
+        cb:SetScript("OnClick", function()
+            M.DB().strip = false
+            K.Update()
+            if ns.Print then ns.Print(L("团长指挥条：已关闭（/gi set 指挥条 可重新打开）", "Leader call strip: closed (/gi set strip to re-enable)")) end
+        end)
+        cb:SetScript("OnEnter", function(self)
+            if not GameTooltip then return end
+            GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
+            GameTooltip:SetText(L("关闭团长指挥条（/gi set 指挥条 可重新打开）", "Close leader call strip (/gi set strip to re-enable)"))
+            GameTooltip:Show()
+        end)
+        cb:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+        bar.closeBtn = cb
+    end
+    bar.closeBtn:ClearAllPoints(); bar.closeBtn:SetPoint("LEFT", x + 4, 0); bar.closeBtn:Show()
+    x = x + 26
     bar:SetWidth(x + 4)
     K.n = #list
     if not bar:IsShown() then bar:Show() end

@@ -8,6 +8,7 @@ Quarterly logs:
 
 ## 2026 Q4
 
+- 2026-12-24 · **GearInsight Forever 1.15.5, DBM-Raids-Forever r847, OverlapSettingsGuard 0.53.0 (MapUtils 1.10.87 held)**: [Update two addon packages (OverlapSettingsGuard 0.53.0)](AddOns/updates-2026-Q4.md#2026-12-24---update-two-addon-packages-overlapsettingsguard-0530)
 - 2026-12-24 · **Settings export**: [Settings export ignores learned flight times](AddOns/updates-2026-Q4.md#2026-12-24---settings-export-ignores-learned-flight-times)
 - 2026-12-24 · **YUI and GearInsight Forever local patches**: [Keep YUI's Group Finder+ from tainting Blizzard's group finder](AddOns/updates-2026-Q4.md#2026-12-24---keep-yuis-group-finder-from-tainting-blizzards-group-finder-local-patches)
 - 2026-12-22 · **YUI v382, GearInsight Forever 1.15.1, OverlapSettingsGuard 0.52.1 (MapUtils 1.10.84 held)**: [Update two addon packages (OverlapSettingsGuard 0.52.1)](AddOns/updates-2026-Q4.md#2026-12-22---update-two-addon-packages-overlapsettingsguard-0521)

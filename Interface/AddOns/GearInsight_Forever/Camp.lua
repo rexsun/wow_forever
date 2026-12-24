@@ -495,9 +495,23 @@ ns.ExtraSlash.camp = campSlash
 if ns.RegisterWindow then ns.RegisterWindow({ key = "campPop", order = 35, title = function() return L("帐篷蹭露营弹窗", "Tent prompt") end,
     state = function()
         if not CP.Enabled() then return L("已关闭", "Closed") end
+        if ns.QuietToday and ns.QuietToday() then return L("今天已静音（点过「今天不弹」，明天恢复）", "Muted today (resumes tomorrow)") end
+        local d = CP.DB()
+        if not d.maxLv and (tonumber(UnitLevel and UnitLevel("player")) or 0) >= CP.MAX_LV then return L("满级默认不弹（需点「满级也弹」）", "Off at max level (enable at 60)") end
+        if d.ctrlOnly then return L("需按住 Ctrl 指帐篷才弹", "Hold Ctrl + mouseover tent") end
+        if not CP.Show and ns.ModuleAvailable and not ns.ModuleAvailable("gate") then return L("缺少子插件 GearInsight_Forever_Gate", "Missing GearInsight_Forever_Gate") end
         return L("鼠标指到别人的帐篷时弹出", "Pops up when you mouse over someone's tent")
     end,
     actions = function()
         local on = CP.Enabled()
-        return { { text = on and L("关闭", "Turn off") or L("打开", "Turn on"), fn = function() CP.SetOn(not on) end } }
+        local list = { { text = on and L("关闭", "Turn off") or L("打开", "Turn on"), fn = function() CP.SetOn(not on) end } }
+        if on then
+            local d = CP.DB()
+            if not d.maxLv and (tonumber(UnitLevel and UnitLevel("player")) or 0) >= CP.MAX_LV then
+                list[#list + 1] = { text = L("满级也弹", "Enable at 60"), fn = function() d.maxLv = true end }
+            elseif d.ctrlOnly then
+                list[#list + 1] = { text = L("取消按Ctrl", "Disable Ctrl-only"), fn = function() d.ctrlOnly = nil end }
+            end
+        end
+        return list
     end }) end

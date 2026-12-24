@@ -870,6 +870,9 @@ end
 ns.RegisterSettings({ key = "trade", order = 25, data = "general", avail = function() return ns.TradeReceipt ~= nil end,
     title = function() return L("交易回执", "Trade receipt") end, short = function() return L("交易回执", "Trade receipt") end,
     items = {
+        { type = "button", id = "trade.open", w = 180, keys = "交易助手 交易记录 邮件 防骗 trade",
+          text = function() return L("打开交易助手（/gi 交易）", "Open Trade Helper (/gi trade)") end,
+          click = function() if ns.BagLoad then ns.BagLoad(true) end; if ns.TradeLog and ns.TradeLog.UI then ns.TradeLog.UI.Show() end end },
         { type = "check", id = "trade.on", text = function() return L("交易成功后自动私聊对方交易回执（写明给了什么；默认关）", "Auto-whisper a trade receipt to your partner after a trade (what you gave; off by default)") end,
           get = function() return TRC().On() end, set = function(v) TRC().SetOn(v) end },
         { type = "check", id = "trade.got", indent = 18, text = function() return L("回执里也写我收到了什么", "Also list what you received") end,

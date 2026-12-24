@@ -57,7 +57,7 @@ function M.Beasts(fid)
             if type(ob) == "table" then
                 local o = idx[id]
                 if o then
-                    for k, v in pairs(ob) do if k ~= "fam" then o[k] = v end end
+                    for k, v in pairs(ob) do if k ~= "fam" and not (k == "t" and o.tn) then o[k] = v end end
                     o.obs, o.nocn = true, ob.cn == nil and o.nocn or nil
                 elseif ob.fam == fid then
                     o = copy(ob); o.id = id; o.obs = true; o.fam = nil
