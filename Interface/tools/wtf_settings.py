@@ -47,6 +47,8 @@ EXCLUDED_PATHS = {
         {('__details_backup',), ('__details_debug',), ('_detalhes_global', 'boss_mods_timers', 'latest_boss_mods_access'),
          ('_detalhes_global', 'tutorial', 'logons'), ('_detalhes_global', 'tutorial', 'main_help_button')}
         | {('_detalhes_global', key) for key in DETAILS_RUNTIME}),
+    # Forever Essentials' flight timer relearns route times and flight speed at every landing.
+    'EllesmereUI.lua': frozenset({('EllesmereUIDB', 'flightTimer', 'times'), ('EllesmereUIDB', 'flightTimer', 'speed')}),
     'GatherLite.lua': frozenset({('GatherLiteSettings', 'global', 'nodes')}),
     'WaypointUI.lua': frozenset({('WaypointDB_Global', 'lastLoadedVersion')}),
     # Groupmates' keystones and the times install reminders were dismissed on this machine.

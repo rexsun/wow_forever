@@ -2,6 +2,13 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-24 - Settings export ignores learned flight times
+
+- Problem: EllesmereUI Forever Essentials' flight timer relearns route times and the average flight speed at every landing, so `EllesmereUI.json` and `public-map.env` changed after any session with a flight.
+- Fix in `tools/wtf_settings.py`: `flightTimer.times` and `flightTimer.speed` are excluded, and Restore keeps their live values. The timer's size and position are settings and stay included.
+- Trade-off: other machines no longer receive new route times; each learns its own.
+- Test, written first and failing before the fix: `test_ellesmere_learned_flight_data_excluded_and_kept_live`.
+
 ## 2026-12-24 - Keep YUI's Group Finder+ from tainting Blizzard's group finder (local patches)
 
 - Problem: `Blizzard_LFGVanilla_Browse.lua` errors on group finder results ("attempt to compare a secret number value (execution tainted by 'YUI')", lines 373, 483 and 489), about 130 in the 2026-12-24 session and since 2026-12-18. Search results can carry secret values, which Blizzard's own code may compare but code running as an addon may not. The client build is 1.60.1.71619; the line numbers were matched against Blizzard's published source for that build.

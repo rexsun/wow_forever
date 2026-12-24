@@ -642,6 +642,20 @@ class SettingsTests(unittest.TestCase):
         for wanted in ('specProfiles', 'Font', '_migrations'):
             self.assertIn(wanted, readable)
 
+    def test_ellesmere_learned_flight_data_excluded_and_kept_live(self):
+        eui = self.saved / 'EllesmereUI.lua'
+        eui.write_text('EllesmereUIDB={flightTimer={times={["23:40"]=416.8},speed=30.3,width=500}}')
+        self.export()
+        readable = MODULE.readable_snapshot(self.output, self.state)
+        for unwanted in ('times', '23:40', 'speed'):
+            self.assertNotIn(unwanted, readable)
+        self.assertIn('width', readable)
+
+        eui.write_text('EllesmereUIDB={flightTimer={times={["23:40"]=416.9,["3203:17"]=328.5},speed=30.2,width=400}}')
+        MODULE.restore_settings(self.game, self.state)
+        self.assertEqual(MODULE.parse_lua(eui.read_text())['EllesmereUIDB']['flightTimer'],
+                         {'times': {'23:40': 416.9, '3203:17': 328.5}, 'speed': 30.2, 'width': 500})
+
     def test_runtime_markers_in_ellesmere_dbm_mods_and_yui_config_sets_excluded_and_kept_live(self):
         (self.saved / 'EllesmereUI.lua').write_text('EllesmereUIDB={cogSeen="abcde",inlineCogTipSeen=true,activeProfile="Default"}')
         dbm = self.saved / 'DBM-Party-Vanilla.lua'
