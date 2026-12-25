@@ -2,6 +2,14 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-25 - Startup raid graphics profile off (OverlapSettingsGuard 0.53.1)
+
+- Added `RAIDsettingsEnabled 0` as the guard's thirteenth startup console setting, applied last, once per login or reload. The client then uses the normal graphics settings everywhere instead of the separate Raid and Battleground profile. The other twelve values, their order and timing are unchanged.
+- Reason: on 2026-12-24 the client logged a render settings change at every Scholomance entry and exit, and at none for Stratholme, on an evening with lag in Scholomance. The stored raid profile has higher shadows than the normal one (quality 4 against 0, texture size 2048 against 512). That the change was the raid profile, and that it caused the lag, is inferred and not measured.
+- Trade-off: raid settings that were lower than the normal ones (SSAO, particles, compute effects, liquid and spell density) no longer apply in raids and battlegrounds. The stored raid values are kept.
+- No overlap rule changes (95 rules): among the installed addons only EllesmereUI writes `RAIDsettingsEnabled`, in its click-only graphics Optimize and Restore actions, and Optimize writes the same value.
+- Verification: the startup CVar order test was updated first and failed, then passed; 158 guard tests pass. The CVar name is present in the installed client. Nothing was run in game; the value is the same at 1080p, 1440p and 4K.
+
 ## 2026-12-24 - Update two addon packages (OverlapSettingsGuard 0.53.0)
 
 - Update GearInsight Forever 1.15.1 to 1.15.5 (beta channel, which counts for it, [file 10580984](https://www.curseforge.com/wow/addons/gearinsight-forever/files/10580984), 2026-12-24) and DBM-Raids-Forever r846 to r847 ([DBM-Vanilla release r847](https://github.com/DeadlyBossMods/DBM-Vanilla/releases/tag/r847), `DBM-Vanilla_Forever-r847.zip`, 2026-12-23, stable). Replaced folders hold the release contents, with the local patches reapplied. Every TOC keeps Interface 16001; load conditions are unchanged.
