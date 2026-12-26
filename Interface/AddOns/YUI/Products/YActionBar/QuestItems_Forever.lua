@@ -469,14 +469,16 @@ end
 -- One item can belong to several quests. Aggregate native area information
 -- before starting a leave deadline, so one source cannot remove another source.
 function Items:Collect(now)
-    local rows, pending, incomplete, positionQuest, positionInside
+    local rows, pending, incomplete, positionQuest, positionInside, sitQuest
     if self.testData then
         rows = self.testData.rows
     else
-        rows, pending, incomplete, positionQuest, positionInside = API.ReadLog(self.questRows)
+        rows, pending, incomplete, positionQuest, positionInside, sitQuest =
+            API.ReadLog(self.questRows, Camp and Camp.active and Camp.sitQuests)
     end
+    if Camp then Camp:SetSitQuest(sitQuest) end
     -- An unreadable or partial result must still retry on the next combat exit.
-    self.questItemsKnownEmpty = rows ~= nil and #rows == 0 and not incomplete and not pending
+    self.questItemsKnownEmpty = rows ~= nil and #rows == 0 and not incomplete and not pending and not sitQuest
     self:SyncPositionWatch(not self.editing and positionQuest or nil, positionInside)
     if not rows then return nil end
     if not self.testData then
@@ -746,11 +748,14 @@ function Items:Refresh()
     local now = GetTime()
     SyncTracking()
     SyncCamp()
-    if Camp then Camp:Update(now) end
     self.pending = true
-    if InCombat() or self.hovered or self.menuTargets then return end
+    if InCombat() or self.hovered or self.menuTargets then
+        if Camp then Camp:Update(now) end
+        return
+    end
     local visible, ids, deadline
     if Config().showQuestItems == false then
+        if Camp then Camp:SetSitQuest(nil) end
         visible, ids, deadline = EMPTY, EMPTY, nil
         self.questDirty = true
         self.pendingItemData = nil
@@ -768,6 +773,7 @@ function Items:Refresh()
     else
         visible, ids, deadline = self.visibleCache, self.idsCache, self.deadlineCache
     end
+    if Camp then Camp:Update(now) end
     if not visible then
         self:StopFades()
         -- The enabled editor mover does not depend on readable quest candidates.

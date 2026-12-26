@@ -1,6 +1,6 @@
 local YUI = _G.YUI
 local Locale = YUI and YUI.Locale
-if not Locale then return end
+if not Locale or not YUI.YQuestTracker then return end
 
 local values = {
     ["product.title"] = { "Quest Tracker", "任务追踪", "任務追蹤" },
@@ -152,7 +152,6 @@ local values = {
     ["item.unavailable"] = { "This item is currently unavailable.", "该道具当前不可用。", "此物品目前無法使用。" },
     ["group.pinned"] = { "Pinned", "已置顶", "已置頂" },
     ["group.dungeon"] = { "Dungeons", "地下城", "地城" },
-    ["dungeon.sunkenTemple"] = { "The Temple of Atal'Hakkar", "沉没的神庙", "沉沒的神廟" },
     ["group.remote"] = { "Other zones", "其他区域", "其他區域" },
     ["region.unknown"] = { "Unknown zone", "未知地区", "未知地區" },
     ["state.on"] = { "On", "开启", "開啟" },
@@ -175,6 +174,62 @@ local values = {
     ["fallback.guideUnavailable"] = { "The Polestar quest guide is unavailable.", "Polestar 任务指南暂不可用。", "Polestar 任務指南暫不可用。" },
     ["fallback.guideTabsFull"] = { "Close a Polestar guide tab before opening another.", "请先关闭一个 Polestar 指南标签页再试。", "請先關閉一個 Polestar 指南分頁再試。" },
 }
+
+-- Log headers use the client language even when YUI displays a different locale.
+local dungeonNames = {
+    [33] = { "Shadowfang Keep", "影牙城堡", "影牙城堡" },
+    [34] = { "The Stockade", "暴风城监狱", "暴風城監獄" },
+    [36] = { "The Deadmines", "死亡矿井", "死亡礦坑" },
+    [43] = { "Wailing Caverns", "哀嚎洞穴", "哀嚎洞穴" },
+    [47] = { "Razorfen Kraul", "剃刀沼泽", "剃刀沼澤" },
+    [48] = { "Blackfathom Deeps", "黑暗深渊", "黑暗深淵" },
+    [70] = { "Uldaman", "奥达曼", "奧達曼" },
+    [90] = { "Gnomeregan", "诺莫瑞根", "諾姆瑞根" },
+    [109] = { "The Temple of Atal'Hakkar", "沉没的神庙", "沉沒的神廟" },
+    [129] = { "Razorfen Downs", "剃刀高地", "剃刀高地" },
+    [189] = { "Scarlet Monastery", "血色修道院", "血色修道院" },
+    [209] = { "Zul'Farrak", "祖尔法拉克", "祖爾法拉克" },
+    [229] = { "Blackrock Spire", "黑石塔", "黑石塔" },
+    [230] = { "Blackrock Depths", "黑石深渊", "黑石深淵" },
+    [249] = { "Onyxia's Lair", "奥妮克希亚的巢穴", "奧妮克希亞的巢穴" },
+    [289] = { "Scholomance", "通灵学院", "通靈學院" },
+    [329] = { "Stratholme", "斯坦索姆", "斯坦索姆" },
+    [349] = { "Maraudon", "玛拉顿", "瑪拉頓" },
+    [389] = { "Ragefire Chasm", "怒焰裂谷", "怒焰裂谷" },
+    [429] = { "Dire Maul", "厄运之槌", "厄運之槌" },
+    [2784] = { "Demon Fall Canyon", "屠魔峡谷", "屠魔峽谷" },
+    [2875] = { "Karazhan Crypts", "卡拉赞墓穴", "卡拉贊墓穴" },
+    [2959] = { "City of Dalaran", "达拉然城", "達拉然城" },
+    [2970] = { "The Drowned City", "沉没之城", "沉沒之城" },
+    [2974] = { "Blackmaw Hold", "黑喉要塞", "黑喉要塞" },
+    [2981] = { "Hyjal Summit", "海加尔峰", "海加爾山之巔" },
+    [2994] = { "Alcaz Prison", "奥卡兹监狱", "奧卡茲監獄" },
+    [2998] = { "Excavation Site: Wetlands", "挖掘场：湿地", "挖掘場：濕地" },
+    [2999] = { "Ruins of Lordaeron", "洛丹伦废墟", "羅德隆廢墟" },
+    [3001] = { "The Shaper's Terrace", "塑造者之台", "塑造者之臺" },
+    [3039] = { "Krol'dok Stronghold", "克罗多克要塞", "克羅多克要塞" },
+    [3052] = { "The Barrow Deeps", "深穴", "深穴" },
+    [3065] = { "The Hall of Thanes", "领主大厅", "領主大廳" },
+    [3109] = { "Manor Mistmantle", "密斯特曼托庄园", "密斯特曼托莊園" },
+}
+local dungeonIDs = {
+    ["监狱"] = 34, ["監獄"] = 34, ["The Stockades"] = 34, ["Stormwind Stockade"] = 34,
+    ["Deadmines"] = 36, ["死亡礦井"] = 36, ["諾莫瑞根"] = 90,
+    ["Sunken Temple"] = 109, ["Temple of Atal'Hakkar"] = 109, ["阿塔哈卡神廟"] = 109,
+    ["挖掘場：溼地"] = 2998, ["洛丹倫廢墟"] = 2999,
+    ["塑造者平台"] = 3001, ["塑造者平臺"] = 3001,
+    ["Shaper's Terrace"] = 3001, ["Hall of Thanes"] = 3065,
+    ["Onyxia’s Lair"] = 249, ["奥妮克希亚巢穴"] = 249, ["奧妮克希亞巢穴"] = 249,
+    ["海加爾峰"] = 2981, ["Barrow Deeps"] = 3052,
+}
+local dungeonKeys = { [34] = "dungeon.stockade", [109] = "dungeon.sunkenTemple" }
+for id, names in pairs(dungeonNames) do
+    local key = dungeonKeys[id] or ("dungeon." .. id)
+    dungeonKeys[id], values[key] = key, names
+    for _, name in ipairs(names) do dungeonIDs[name] = id end
+end
+YUI.YQuestTracker.DungeonIDsByName = dungeonIDs
+YUI.YQuestTracker.DungeonKeys = dungeonKeys
 
 for index, language in ipairs({ "enUS", "zhCN", "zhTW" }) do
     if not Locale.ShouldLoad or Locale:ShouldLoad(language) then

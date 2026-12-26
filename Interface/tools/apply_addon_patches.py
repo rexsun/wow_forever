@@ -104,26 +104,22 @@ end
 
 
 # Interaction Glow recognises a closed chest by a loot cursor, but many show the generic interact
-# cursor and report no loot until opened. Upstream lists five of those; the rest got no glow, and
-# those that can drop a quest item were hidden as finished quest objects. IDs: GatherLite's
-# Forever-verified containers and Wowhead's Classic container list (2026-12-21).
-GLOW_CHESTS = """-- Local patch of this pack: world, dungeon and locked chests, not quest-only containers.
-local chests = {}
-for _, id in ipairs({
-    2039, 2843, 2849, 2850, 2852, 2855, 2857, 3714, 4149, 19021, 74448, 75293, 75298, 75299, 75300,
-    103821, 105570, 105578, 105579, 106318, 106319, 123329, 123330, 123331, 123332, 123333,
-    131978, 131979, 141596, 153451, 153453, 153454, 153461, 153462, 153463, 153464, 153468, 153469,
-    160836, 160845, 161495, 169243, 176944, 177790, 177792, 177794, 177844, 178244, 178245, 178246,
-    179486, 179487, 179488, 179489, 179490, 179491, 179492, 179493, 179494, 179496, 179497, 179498,
-    179501, 179516, 179545, 179564, 179697, 179703, 180690, 180691, 181366, 626718, 626752,
-}) do chests[id] = true end
--- Forever adds chests no list has yet. Whole nouns only: a mailbox also ends in the Chinese "box".
+# cursor and report no loot until opened. v383 lists most of them and learns others when they are
+# looted, but only counts a few nouns, and most of those only with the pickup cursor, so an unlisted
+# chest or lockbox still gets no glow before its first opening. The Prince's Chest (179545) can drop a
+# quest item and is not on upstream's list, so it would be hidden once that quest is done.
+GLOW_CHESTS_UPSTREAM = "[181083] = true, [181366] = true,\n}\n"
+
+GLOW_CHESTS = """[181083] = true, [181366] = true,
+    [179545] = true, -- local patch of this pack: The Prince's Chest
+}
+-- Local patch of this pack: Forever adds chests no list has yet. Whole nouns only: a mailbox also
+-- ends in the Chinese "box".
 local chestNames = {
     "chest$", "footlocker$", "strongbox$", "lockbox$", "coffer$",
     "箱子$", "寶箱$", "宝箱$", "提箱$", "保險箱$", "保险箱$", "儲物箱$", "储物箱$",
 }
-local function HasChestName(unit)
-    local name = Adapter.ReadName(unit)
+local function HasChestName(name)
     if not name then return false end
     name = name:lower()
     for _, pattern in ipairs(chestNames) do
@@ -459,18 +455,16 @@ PATCHES = (
         "        f:SetPoint(d[1], UIParent, d[4] or d[1], d[2] / s, d[3] / s)\n"
         "    end\n",
     ),
+    Patch("YUI/Components/InteractionGlow/API_Forever.lua", GLOW_CHESTS_UPSTREAM, GLOW_CHESTS),
+    # "eligible" leaves out containers with quest relations and the look-alikes upstream lists; one that
+    # only dropped quest items has already returned. The object ID lets upstream learn the chest.
     Patch(
         "YUI/Components/InteractionGlow/API_Forever.lua",
-        "local chests = { [2849] = true, [2850] = true, [179486] = true, [179487] = true, [179488] = true }\n",
-        GLOW_CHESTS,
-    ),
-    # A container with quest relations stays a quest object, so a name match must not claim it.
-    Patch(
-        "YUI/Components/InteractionGlow/API_Forever.lua",
-        '    if knownChest or cursor == "chest" or ReadBoolean(UnitHasLootInteraction, unit) == true then\n',
-        '    if knownChest or cursor == "chest" or ReadBoolean(UnitHasLootInteraction, unit) == true\n'
-        '        or ((cursor == nil or cursor == "interact")\n'
-        "            and not (questObjectRelations and questObjectRelations[objectID]) and HasChestName(unit)) then\n",
+        "    if gathered[objectID] then return end\n",
+        "    if gathered[objectID] then return end\n"
+        '    if eligible and (cursor == nil or cursor == "interact") and HasChestName(name) then\n'
+        '        return "chest", blocked, nil, objectID\n'
+        "    end\n",
     ),
     Patch("YUI/Core/API/GroupFinder.lua", GROUP_FINDER_EYE_UPSTREAM, GROUP_FINDER_EYE),
     Patch(

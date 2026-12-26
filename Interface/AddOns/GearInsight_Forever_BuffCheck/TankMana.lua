@@ -30,6 +30,10 @@ local function inCombat() return ask(InCombatLockdown) and true or false end
 
 local WHITE = "Interface\\Buttons\\WHITE8X8"
 local NO_MANA = { WARRIOR = true, ROGUE = true, DEATHKNIGHT = true }
+local SECRET_CLS_PRI = { PRIEST = 2, SHAMAN = 3, PALADIN = 3, DRUID = 3, MAGE = 4, WARLOCK = 5, HUNTER = 6 }
+local MAX_SECRET_BARS = 8
+local SECRET_ROW_H = 16
+local SECRET_ROW_GAP = 1
 local CLASS_RGB = {
     WARRIOR = { 0.78, 0.61, 0.43 }, PALADIN = { 0.96, 0.55, 0.73 }, HUNTER = { 0.67, 0.83, 0.45 },
     ROGUE = { 1, 0.96, 0.41 }, PRIEST = { 1, 1, 1 }, SHAMAN = { 0, 0.44, 0.87 },
@@ -181,8 +185,8 @@ function TM.Scan()
     local units = groupUnits()
     local totCur, totMax, manaCount = 0, 0, 0
     local healCur, healMax, healCount = 0, 0, 0
-    local drinkCount, deadCount, secretCount = 0, 0, 0
-    local members = {}
+    local drinkCount, deadCount, secretCount, healSecretCount = 0, 0, 0, 0
+    local members, secretUnits = {}, {}
     for _, u in ipairs(units) do
         if ask(UnitExists, u) and ask(UnitIsConnected, u) ~= false then
             local _, cls = ask2(UnitClass, u)
@@ -212,12 +216,14 @@ function TM.Scan()
                         if drk then drinkCount = drinkCount + 1 end
                         members[#members + 1] = { name = nm, cls = cls, role = role, pct = pct, cur = cur, mx = mx, drinking = drk }
                     elseif (ok1 and secret(rawCur)) or (ok2 and secret(rawMax)) then
-                        -- 12.0 战斗中队友蓝量保密：尝试 UnitPowerPercent，若也保密则记为 secretCount
+                        -- 12.0 保密值：先试 UnitPowerPercent 能否拿明文，若也保密则交给 12.0 原生 StatusBar 实时直显
                         local pp
                         if UnitPowerPercent then
                             local okp, v = pcall(UnitPowerPercent, u, 0)
                             if okp and num(v) then pp = (v <= 1) and math.floor(v * 100 + 0.5) or math.floor(v + 0.5) end
                         end
+                        local drk = isDrinking(u)
+                        if drk then drinkCount = drinkCount + 1 end
                         if pp then
                             pp = math.max(0, math.min(100, pp))
                             totCur = totCur + pp
@@ -228,9 +234,11 @@ function TM.Scan()
                                 healMax = healMax + 100
                                 healCount = healCount + 1
                             end
-                            members[#members + 1] = { name = nm, cls = cls, role = role, pct = pp }
+                            members[#members + 1] = { name = nm, cls = cls, role = role, pct = pp, drinking = drk }
                         else
                             secretCount = secretCount + 1
+                            if role == "HEALER" then healSecretCount = healSecretCount + 1 end
+                            secretUnits[#secretUnits + 1] = { unit = u, name = nm, cls = cls, role = role, drinking = drk }
                         end
                     end
                 end
@@ -240,6 +248,12 @@ function TM.Scan()
     table.sort(members, function(a, b)
         if a.dead ~= b.dead then return not a.dead end
         if a.pct ~= b.pct then return a.pct < b.pct end
+        return (a.name or "") < (b.name or "")
+    end)
+    table.sort(secretUnits, function(a, b)
+        local pa = (a.role == "HEALER") and 1 or (SECRET_CLS_PRI[a.cls or ""] or 7)
+        local pb = (b.role == "HEALER") and 1 or (SECRET_CLS_PRI[b.cls or ""] or 7)
+        if pa ~= pb then return pa < pb end
         return (a.name or "") < (b.name or "")
     end)
     local res = {
@@ -252,9 +266,11 @@ function TM.Scan()
         drinkCount = drinkCount,
         deadCount = deadCount,
         secretCount = secretCount,
+        healSecretCount = healSecretCount,
+        secretUnits = secretUnits,
         members = members,
     }
-    if res.totalPct == nil and secretCount > 0 and TM.last and TM.last.totalPct ~= nil then
+    if res.totalPct == nil and secretCount > 0 and inCombat() and TM.last and TM.last.totalPct ~= nil then
         res.totalPct = TM.last.totalPct
         res.healPct = TM.last.healPct
         res.manaCount = TM.last.manaCount
@@ -349,6 +365,7 @@ local function ensureWin()
     subR:SetJustifyH("RIGHT")
 
     f.bar, f.acc, f.lbl, f.pct, f.subL, f.subR = bar, acc, lbl, pct, subL, subR
+    f.srows = {}
 
     f:SetScript("OnDragStart", function(self)
         if TM.DB().lock then return end
@@ -410,6 +427,15 @@ local function ensureWin()
                     end
                 end
             end
+        elseif st.secretCount and st.secretCount > 0 then
+            GameTooltip:AddLine(string.format(L("12.0 副本实时蓝条模式（%d 名有蓝队友）", "12.0 Live Mana Bars (%d mana players)"), st.secretCount), 0.40, 0.85, 1)
+            GameTooltip:AddLine(L("12.0 引擎副本内法力为保密值，无法求和统计总%，已改用原生进度条实时直显每位治疗 / 法系蓝量。", "In 12.0 instances mana is a secret value and cannot be summed; showing live per-unit mana bars instead."), 0.78, 0.82, 0.88, true)
+            if st.drinkCount > 0 then
+                GameTooltip:AddLine(string.format(L("正在喝水：%d 人", "Drinking: %d"), st.drinkCount), 0.35, 0.90, 1)
+            end
+            if st.deadCount > 0 then
+                GameTooltip:AddLine(string.format(L("有蓝队友阵亡：%d 人", "Dead mana players: %d"), st.deadCount), 1, 0.42, 0.42)
+            end
         else
             GameTooltip:AddLine(L("当前队伍中暂无可读取的有蓝职业", "No readable mana players in group"), 0.72, 0.75, 0.80)
         end
@@ -423,6 +449,79 @@ local function ensureWin()
     return f
 end
 
+local function getSecretRow(f, i)
+    local r = f.srows[i]
+    if r then return r end
+    local sb = CreateFrame("StatusBar", nil, f)
+    sb:SetHeight(SECRET_ROW_H)
+    sb:SetStatusBarTexture(WHITE)
+    sb:SetMinMaxValues(0, 1)
+    sb:SetValue(0)
+    if sb.EnableMouse then sb:EnableMouse(false) end
+    local trk = sb:CreateTexture(nil, "BACKGROUND")
+    trk:SetTexture(WHITE)
+    trk:SetAllPoints(sb)
+    trk:SetVertexColor(0.08, 0.10, 0.15, 0.88)
+    local nm = fs(sb, "GameFontHighlightSmall")
+    nm:SetPoint("LEFT", sb, "LEFT", 4, 0)
+    nm:SetPoint("RIGHT", sb, "RIGHT", -42, 0)
+    nm:SetJustifyH("LEFT")
+    local pv = fs(sb, "GameFontHighlightSmall")
+    pv:SetPoint("RIGHT", sb, "RIGHT", -3, 0)
+    pv:SetJustifyH("RIGHT")
+    sb:Hide()
+    r = { bar = sb, nm = nm, pct = pv }
+    f.srows[i] = r
+    return r
+end
+
+local function hideSecretRows(f)
+    for _, r in ipairs(f.srows or {}) do r.bar:Hide() end
+end
+
+local function feedSecretBar(r, su)
+    local u = su.unit
+    local cr, cg, cb = clsRGB(su.cls)
+    local tag = su.role == "HEALER" and L("[治]", "[H]") or ""
+    local drk = su.drinking and L("·水", " D") or ""
+    r.nm:SetText(tag .. (su.name or "") .. drk)
+    r.nm:SetTextColor(cr, cg, cb)
+    r.bar:SetStatusBarColor(cr * 0.65 + 0.08, cg * 0.65 + 0.16, cb * 0.65 + 0.28, 0.68)
+
+    local okM, rawMax = pcall(UnitPowerMax, u, 0)
+    local okC, rawCur = pcall(UnitPower, u, 0)
+    local fed = false
+    if okM and okC and rawMax ~= nil and rawCur ~= nil then
+        local m1 = pcall(r.bar.SetMinMaxValues, r.bar, 0, rawMax)
+        local m2 = m1 and pcall(r.bar.SetValue, r.bar, rawCur)
+        fed = m2 and true or false
+    end
+    if not fed then
+        r.bar:SetMinMaxValues(0, 1)
+        r.bar:SetValue(0)
+    end
+
+    local okP = false
+    if UnitPowerPercent then
+        if CurveConstants and CurveConstants.ScaleTo100 then
+            local ok1, v1 = pcall(UnitPowerPercent, u, 0, false, CurveConstants.ScaleTo100)
+            if ok1 and v1 ~= nil then okP = pcall(r.pct.SetFormattedText, r.pct, "%d%%", v1) end
+            if not okP then
+                local ok2, v2 = pcall(UnitPowerPercent, u, 0, true, CurveConstants.ScaleTo100)
+                if ok2 and v2 ~= nil then okP = pcall(r.pct.SetFormattedText, r.pct, "%d%%", v2) end
+            end
+        end
+        if not okP then
+            local ok3, v3 = pcall(UnitPowerPercent, u, 0)
+            if ok3 and v3 ~= nil then okP = pcall(r.pct.SetFormattedText, r.pct, "%.0f%%", v3) end
+        end
+    end
+    if not okP then
+        r.pct:SetText(su.drinking and L("喝水", "Drk") or "")
+    end
+    r.pct:SetTextColor(0.92, 0.96, 1)
+end
+
 function TM.Update()
     if not TM.ShouldShow() then
         if TM.win then TM.win:Hide() end
@@ -431,17 +530,58 @@ function TM.Update()
     local f = ensureWin()
     local st = TM.Scan()
     if st.totalPct == nil then
+        local sus = st.secretUnits or {}
+        if st.secretCount > 0 and #sus > 0 then
+            -- 12.0 实时蓝条模式：副本中 UnitPower 为保密值，直接用原生 StatusBar + UnitPowerPercent 实时显示每位治疗 / 法系蓝量
+            local showN = math.min(MAX_SECRET_BARS, #sus)
+            local extra = #sus - showN
+            local hdr = st.healSecretCount > 0
+                and string.format(L("团队蓝量 · %d人%s", "Team Mana · %d%s"), #sus, extra > 0 and ("+" .. extra) or "")
+                or string.format(L("团队蓝量 · %d人", "Team Mana · %d"), #sus)
+            f.lbl:SetText(hdr)
+            f.lbl:SetTextColor(0.45, 0.86, 1)
+            local statusTxt, sr, sg, sb = L("实时", "Live"), 0.35, 0.95, 0.55
+            if inCombat() then statusTxt, sr, sg, sb = L("战斗中", "Combat"), 1, 0.82, 0.24
+            elseif st.drinkCount > 0 then statusTxt, sr, sg, sb = string.format(L("喝水%d", "Drk%d"), st.drinkCount), 0.40, 0.92, 1
+            elseif st.deadCount > 0 then statusTxt, sr, sg, sb = string.format(L("%d亡", "%dD"), st.deadCount), 1, 0.42, 0.42 end
+            f.pct:SetText(statusTxt)
+            f.pct:SetTextColor(sr, sg, sb)
+            f.pct:SetAlpha(1)
+            f.bar:SetValue(0)
+            f.acc:SetVertexColor(0.24, 0.72, 1, 0.95)
+            f.subL:SetText("")
+            f.subR:SetText("")
+            local y = -23
+            for i = 1, showN do
+                local r = getSecretRow(f, i)
+                r.bar:ClearAllPoints()
+                r.bar:SetPoint("TOPLEFT", f, "TOPLEFT", 6, y)
+                r.bar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -5, y)
+                feedSecretBar(r, sus[i])
+                r.bar:Show()
+                y = y - (SECRET_ROW_H + SECRET_ROW_GAP)
+            end
+            for i = showN + 1, #(f.srows or {}) do f.srows[i].bar:Hide() end
+            f:SetHeight(math.max(H, -y + 4))
+            f:Show()
+            return
+        end
+        hideSecretRows(f)
+        f:SetHeight(H)
         f.lbl:SetText(L("团队蓝量", "Team Mana"))
         f.pct:SetText("--")
         f.pct:SetTextColor(0.65, 0.68, 0.72)
         f.bar:SetValue(0)
         f.acc:SetVertexColor(0.45, 0.48, 0.55, 0.8)
-        f.subL:SetText(st.secretCount > 0 and L("战斗中蓝量保密", "Secret in combat") or L("队内暂无有蓝职业", "No mana players"))
+        f.subL:SetText(st.secretCount > 0 and L("蓝量保密", "Mana secret") or L("队内暂无有蓝职业", "No mana players"))
         f.subL:SetTextColor(0.68, 0.72, 0.78)
         f.subR:SetText("")
         f:Show()
         return
     end
+
+    hideSecretRows(f)
+    f:SetHeight(H)
 
     local r, g, b = pctRGB(st.totalPct)
     f.lbl:SetText(string.format(L("团队蓝量 · %d人", "Team Mana · %d"), st.manaCount))
@@ -512,6 +652,7 @@ for _, e in ipairs({
     "UNIT_POWER_UPDATE", "UNIT_MAXPOWER", "UNIT_AURA", "UNIT_CONNECTION", "UNIT_HEALTH",
     "GROUP_ROSTER_UPDATE", "PLAYER_ROLES_ASSIGNED", "UPDATE_SHAPESHIFT_FORM",
     "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED",
+    "ENCOUNTER_START", "ENCOUNTER_END",
 }) do
     pcall(ev.RegisterEvent, ev, e)
 end
@@ -521,8 +662,9 @@ ev:SetScript("OnEvent", function(_, e, a1, a2)
         if isGroupUnit(a1) and (a2 == nil or secret(a2) or a2 == "MANA") then TM.Queue() end
     elseif e == "UNIT_AURA" or e == "UNIT_CONNECTION" or e == "UNIT_HEALTH" then
         if isGroupUnit(a1) then TM.Queue() end
-    elseif e == "PLAYER_REGEN_ENABLED" then
+    elseif e == "PLAYER_REGEN_ENABLED" or e == "ENCOUNTER_END" then
         pcall(TM.Update)
+        if C_Timer and C_Timer.After then C_Timer.After(0.6, function() pcall(TM.Update) end) end
     else
         if e == "GROUP_ROSTER_UPDATE" and not ask(IsInGroup) then TM.last, TM.manual = nil, nil end
         TM.Queue()

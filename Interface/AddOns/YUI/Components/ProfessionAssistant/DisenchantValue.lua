@@ -112,7 +112,7 @@ Estimate = function(results)
     local cached = estimateByBand[results]
     if cached then return cached end
 
-    -- 团本掉落的概率和数量未知，只为 Shift 提示提供材料单价。
+    -- 未设定概率的材料只为 Shift 提示提供单价。
     if results.unconfirmed then
         local prices = {}
         for index, result in ipairs(results) do
@@ -125,15 +125,21 @@ Estimate = function(results)
     end
 
     local total, priced, oldest, unknownAge = 0, 0, 0, false
-    local lowest, highest = math.huge, 0
+    local lowest, highest = results.combined and 0 or math.huge, 0
     local unitPrices = {}
     for index, result in ipairs(results) do
         local quote = GetQuote(result.itemID)
         if quote then
             unitPrices[index] = quote.price
             total = total + result.probability * (result.min + result.max) * quote.price / 200
-            lowest = math.min(lowest, result.min * quote.price)
-            highest = math.max(highest, result.max * quote.price)
+            if results.combined then
+                -- 同次可得的材料累加上限，下限只计必得部分。
+                if result.probability == 100 then lowest = lowest + result.min * quote.price end
+                highest = highest + result.max * quote.price
+            else
+                lowest = math.min(lowest, result.min * quote.price)
+                highest = math.max(highest, result.max * quote.price)
+            end
             priced = priced + 1
             if quote.days then oldest = math.max(oldest, quote.days) else unknownAge = true end
         end

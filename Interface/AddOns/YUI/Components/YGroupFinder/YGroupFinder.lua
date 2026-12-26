@@ -267,6 +267,7 @@ local transferFields = {
     groupFinderSkin = "string",
     groupFinderFloating = "boolean",
     groupFinderSearchOnOpen = "boolean",
+    groupFinderFavoriteFirst = "boolean",
     groupFinderWhisperEnabled = "boolean",
     groupFinderWhisperTemplate = "string",
     groupFinderWhisperMaxLevelTemplate = "string",
@@ -282,22 +283,35 @@ local transferPaths = {}
 for path in pairs(transferFields) do transferPaths[#transferPaths + 1] = path end
 table.sort(transferPaths)
 
+local addedPreferences = {
+    [3] = "groupFinderFloating",
+    [4] = "groupFinderSearchOnOpen",
+    [5] = "groupFinderFavoriteFirst",
+}
+
 local function MigrateTransfer(payload, version)
-    if version == 2 or version == 3 then
-        if type(payload) ~= "table" or type(payload.present) ~= "table" or type(payload.data) ~= "table"
-            or payload.present.groupFinderSearchOnOpen ~= nil or payload.data.groupFinderSearchOnOpen ~= nil
-            or version == 2 and (payload.present.groupFinderFloating ~= nil or payload.data.groupFinderFloating ~= nil) then
+    if version >= 2 then
+        if type(payload) ~= "table" or type(payload.present) ~= "table" or type(payload.data) ~= "table" then
             return nil, "invalid_module_payload"
         end
         -- Preserve local preferences that older exports could not include.
         local profile = YUI.DB:GetProfile(PRODUCT_ID)
         if not profile then return nil, "profile_unavailable" end
-        if version == 2 then
-            payload.present.groupFinderFloating = profile.groupFinderFloating ~= nil
-            payload.data.groupFinderFloating = profile.groupFinderFloating
+        for added, path in pairs(addedPreferences) do
+            if version < added then
+                if payload.present[path] ~= nil or payload.data[path] ~= nil then return nil, "invalid_module_payload" end
+                payload.present[path] = profile[path] ~= nil
+                payload.data[path] = profile[path]
+            end
         end
-        payload.present.groupFinderSearchOnOpen = profile.groupFinderSearchOnOpen ~= nil
-        payload.data.groupFinderSearchOnOpen = profile.groupFinderSearchOnOpen
+        -- 旧个人数据只有隐藏名单。缺少收藏与主动备份空收藏含义不同。
+        local personal = payload.personalData
+        if personal ~= nil then
+            if type(personal) ~= "table" or personal.schemaVersion ~= 1 or type(personal.data) ~= "table" then
+                return nil, "invalid_personal_data"
+            end
+            personal.schemaVersion, personal.data = 2, { leaders = personal.data }
+        end
         return payload
     end
     -- Version 1 shipped only the switch and an unused component config path.
@@ -326,17 +340,95 @@ local function MigrateTransfer(payload, version)
     return payload
 end
 
-local function NormalizeHiddenLeaders(data)
-    if type(data) ~= "table" then return nil, "invalid_personal_data" end
-    local leaders = {}
-    for name, class in pairs(data) do
-        if type(name) ~= "string" or #name > 256 or not name:find("%S") or name:find("[%c|]")
-            or (class ~= true and (type(class) ~= "string" or #class > 24 or not class:match("^[A-Z]+$"))) then
-            return nil, "invalid_personal_data"
+local function ValidClass(class)
+    return type(class) == "string" and #class <= 24 and class:match("^[A-Z]+$")
+end
+
+local function ValidText(text, maxChars)
+    if type(text) ~= "string" or #text > 256 or text:find("[%c|]") then return false end
+    -- UTF-8 按字符计数，拒绝孤立续字节、过长编码和无效码点。
+    local count, index = 0, 1
+    while index <= #text do
+        count = count + 1
+        if maxChars and count > maxChars then return false end
+        local first, second = text:byte(index, index + 1)
+        local size
+        if first < 128 then size = 1
+        elseif first < 194 or first > 244 then return false
+        elseif first < 224 then size = 2
+        elseif first < 240 then size = 3
+        else size = 4 end
+        for offset = 1, size - 1 do
+            local byte = text:byte(index + offset)
+            if not byte or byte < 128 or byte > 191 then return false end
         end
-        leaders[name] = class
+        if first == 224 and second < 160 or first == 237 and second >= 160
+            or first == 240 and second < 144 or first == 244 and second >= 144 then return false end
+        index = index + size
     end
-    return leaders
+    return true
+end
+
+local function ValidName(name)
+    return ValidText(name) and name:find("%S")
+end
+
+local monthDays = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 }
+local function ValidDate(value)
+    if type(value) ~= "string" then return false end
+    local year, month, day = value:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)$")
+    if not year then return false end
+    year, month, day = tonumber(year), tonumber(month), tonumber(day)
+    local days = monthDays[month]
+    if month == 2 and year % 4 == 0 and (year % 100 ~= 0 or year % 400 == 0) then days = 29 end
+    return year > 0 and days and day >= 1 and day <= days
+end
+
+local favoriteFields = { class = true, level = true, source = true, date = true, tags = true, note = true }
+function Finder.IsValidFavorite(name, record)
+    if not ValidName(name) or type(record) ~= "table" or type(record.tags) ~= "table" then return false end
+    for key in pairs(record) do
+        if not favoriteFields[key] then return false end
+    end
+    if record.class ~= nil and not ValidClass(record.class) then return false end
+    local level = record.level
+    if level ~= nil and (type(level) ~= "number" or level < 1 or level % 1 ~= 0) then return false end
+    if record.source ~= nil and not ValidName(record.source) then return false end
+    if record.date ~= nil and not ValidDate(record.date) then return false end
+    if record.note ~= nil and not ValidText(record.note, 50) then return false end
+    for tag, selected in pairs(record.tags) do
+        if type(tag) ~= "number" or tag % 1 ~= 0 or tag < 1 or tag > 18 or selected ~= true then return false end
+    end
+    return true
+end
+
+local function NormalizePersonalData(data)
+    if type(data) ~= "table" or type(data.leaders) ~= "table"
+        or data.favorites ~= nil and type(data.favorites) ~= "table" then return nil, "invalid_personal_data" end
+    for key in pairs(data) do
+        if key ~= "leaders" and key ~= "favorites" then return nil, "invalid_personal_data" end
+    end
+    for name, class in pairs(data.leaders) do
+        if not ValidName(name) or class ~= true and not ValidClass(class) then return nil, "invalid_personal_data" end
+    end
+    if data.favorites then
+        for name, record in pairs(data.favorites) do
+            if not Finder.IsValidFavorite(name, record) then return nil, "invalid_personal_data" end
+        end
+    end
+    return data
+end
+
+local function SnapshotPersonalData()
+    local favorites, code = Finder:SnapshotFavorites()
+    if not favorites then return nil, code end
+    return { leaders = Finder:SnapshotHiddenLeaders().leaders, favorites = favorites }
+end
+
+local function ReplacePersonalData(data)
+    local ok, code = Finder:ReplaceHiddenLeaders(data.leaders)
+    if not ok or data.favorites == nil then return ok, code end
+    return Finder:ReplaceFavorites(data.favorites)
 end
 
 YUI.Components:RegisterFeature(FEATURE_KEY, {
@@ -355,7 +447,7 @@ YUI.Components:RegisterFeature(FEATURE_KEY, {
     modSwitchImageCrop = false,
     versions = { forever = true },
     transfer = {
-        schemaVersion = 4,
+        schemaVersion = 5,
         clients = { forever = true },
         dataRoot = "profile",
         dataPaths = transferPaths,
@@ -368,12 +460,17 @@ YUI.Components:RegisterFeature(FEATURE_KEY, {
         end,
         refresh = function() Finder:RefreshTransferredSettings() end,
         personalData = {
-            schemaVersion = 1,
-            capture = function() return NormalizeHiddenLeaders(Finder:SnapshotHiddenLeaders().leaders or {}) end,
-            normalize = NormalizeHiddenLeaders,
-            snapshot = function() return Finder:SnapshotHiddenLeaders() end,
-            apply = function(leaders) return Finder:ReplaceHiddenLeaders(leaders) end,
-            restore = function(snapshot) return Finder:ReplaceHiddenLeaders(snapshot.leaders) end,
+            schemaVersion = 2,
+            capture = function()
+                local data, code = SnapshotPersonalData()
+                if not data then return nil, code end
+                data.leaders = data.leaders or {}
+                return NormalizePersonalData(data)
+            end,
+            normalize = NormalizePersonalData,
+            snapshot = SnapshotPersonalData,
+            apply = ReplacePersonalData,
+            restore = ReplacePersonalData,
         },
     },
     GetOptions = function()
@@ -427,6 +524,11 @@ YUI.Components:RegisterFeature(FEATURE_KEY, {
                 local profile = YUI.DB:GetProfile(PRODUCT_ID)
                 if profile then profile.groupFinderSearchOnOpen = value == true end
             end,
+        }
+        fields[#fields + 1] = {
+            type = "checkbox", label = Finder.L["settings.favorite_first"],
+            get = function() return Finder:IsFavoriteFirstEnabled() end,
+            set = function(value) Finder:SetFavoriteFirstEnabled(value) end,
         }
         return {
             DisplayGrid(fields),

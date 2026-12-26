@@ -1,6 +1,34 @@
 -- Generated from Docs/Products/YUI/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("suite", {
+-- YUI-Notes-Record: v383|forever|138c558a0da85019a3189708601f9d0994aa0ac602eeee3f7e58fd4f067176b5
+    {
+        version = "v383",
+        date = "2026-12-25",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "新增：升级经验条 四款新样式，支持练级增益监控和击杀数预估。",
+                "新增：动作条 自动添加新学会的主动技能，跳过职业条已有技能。",
+                "新增：信标集合石 可收藏队长，按地区筛选玩家。",
+                "优化：角色界面 属性栏全面焕新，常显五项基础属性和移动速度。",
+                "优化：交互光效 自动学习宝箱，减少采集和任务掉落误判。",
+                "优化：副本监控 校准首领技能倒计时，改善换坦和战复后的提醒。",
+                "修复：任务追踪 副本及入口地区的「本区」筛选不准确。",
+                "修复：玩家光环 临期闪烁异常及右键误取消其他武器效果的问题。",
+            },
+            enUS = {
+                "Added: XP Bar Four new styles, XP buff tracking and estimated kills to level up.",
+                "Added: Action Bars New active spells fill empty slots unless on a class bar.",
+                "Added: Beacon Save favorite leaders and filter players by zone.",
+                "Improved: Character Window Redesigned stats panel with five base stats and movement speed.",
+                "Improved: Interaction Glow Learns new chests with fewer false positives.",
+                "Improved: Raid Monitors Updated boss timers and tank swap and battle rez alerts.",
+                "Fixed: Quest Tracker Incorrect local quests in and near instances.",
+                "Fixed: Player Auras Incorrect expiry flashes and weapon buff removal.",
+            },
+        },
+    },
 -- YUI-Notes-Record: v382|forever|64c95aa540b8fed7fb1e12cbd372d061068987a2463d478356551b8490ab3c3a
     {
         version = "v382",
@@ -206,34 +234,6 @@ CL:Register("suite", {
                 "Custom spell cooldowns follow the highest learned rank by default, with an option to lock the rank.",
                 "Pick and preview separate sounds for entering and leaving combat.",
                 "Fixed the Polestar route tab failing to reopen the guide inside instances.",
-            },
-        },
-    },
--- YUI-Notes-Record: v373|forever|de8938fa22f0785a7fcdb4e56d878fea472daf920271cf5e4546b5251f29497a
-    {
-        version = "v373",
-        date = "2026-12-06",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "「寻求组队+」可按名称查找活动并多选，推荐副本与筛选同步。",
-                "小地图新增「寻求组队+」入口。",
-                "信息条新增「爆本统计」，显示五人副本的预计剩余次数。",
-                "新增双倍经验用完提醒。",
-                "优化任务完成提示、限时倒计时和悬停任务道具后的滚动恢复。",
-                "任务物品清理显示声望交付和军需官兑换用途，专业物品提示显示库存。",
-                "补齐四处飞行点及航线，小地图声望条显示当前值和目标值。",
-                "修复部分任务道具到达指定地点后仍未出现在动作条的问题。",
-            },
-            enUS = {
-                "Group Finder+ lets you find and select multiple activities by name, with dungeon recommendations synced to your filters.",
-                "Added a minimap button for Group Finder+.",
-                "Added Dungeon Lockout to the info bar to show estimated remaining entries for five-player dungeons.",
-                "Added a notification when rested XP runs out.",
-                "Improved quest completion notices, timers, and hover scroll restoration.",
-                "Quest cleanup shows reputation turn-ins and vendor uses, and profession tooltips show stock.",
-                "Added four flight points and routes, and reputation bars now show current and target values.",
-                "Fixed quest items missing from the action bar in some areas.",
             },
         },
     },

@@ -486,10 +486,14 @@ local function savePos()
     local p, _, _, x, y = float:GetPoint()
     AB.DB().pos = { p or "CENTER", x or 0, y or 0 }
 end
+local function clickAct(down)
+    if down == nil or not GetCVarBool then return true end
+    return (down and true or false) == (GetCVarBool("ActionButtonUseKeyDown") and true or false)
+end
 local function secureBtn(parent)
     local b = CreateFrame("Button", AB.BTN, parent, "SecureActionButtonTemplate,UIPanelButtonTemplate")
     b:SetSize(224, 30)
-    if b.RegisterForClicks then b:RegisterForClicks("AnyDown") end
+    if b.RegisterForClicks then b:RegisterForClicks("AnyUp", "AnyDown") end
     if ns.SkinButton then ns.SkinButton(b) end
     -- 左边 BUFF 图标 + 右下角人数；文字挪到图标右边
     local ic = b:CreateTexture(nil, "ARTWORK")
@@ -501,12 +505,12 @@ local function secureBtn(parent)
     b.count = ct
     local fs = b.GetFontString and b:GetFontString()
     if fs then fs:ClearAllPoints(); fs:SetPoint("LEFT", b, "LEFT", 32, 0); fs:SetPoint("RIGHT", b, "RIGHT", -6, 0) end
-    b:SetScript("PreClick", function()
-        if combat() then return end
+    b:SetScript("PreClick", function(_, _, down)
+        if not clickAct(down) or combat() then return end
         AB.Refresh()   -- 脱战时现挑一次，属性对准现在最该上的人
     end)
-    b:SetScript("PostClick", function(self)
-        if combat() then return end   -- 战斗中按的是「当前目标」：放没放客户端自己会报
+    b:SetScript("PostClick", function(self, _, down)
+        if not clickAct(down) or combat() then return end   -- 战斗中按的是「当前目标」：放没放客户端自己会报
         local nx = rawget(self, "_abNext")
         local a = rawget(self, "_abAttr")
         if not (nx and a and a.type) then AB.SayEmpty(); return end

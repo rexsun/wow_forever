@@ -584,7 +584,9 @@ local function IsNormalizedNativeInterfaceConfig(config)
         or type(rawget(config, "socialListCompact")) ~= "boolean"
         or type(rawget(config, "currentGameFirst")) ~= "boolean"
         or rawget(config, "socialFontSize") ~= NativeSocialFontSize(config)
-        or type(rawget(config, "characterBottomTabs")) ~= "boolean") then return false end
+        or type(rawget(config, "characterBottomTabs")) ~= "boolean"
+        or type(rawget(config, "characterStatsEnabled")) ~= "boolean"
+        or type(rawget(config, "characterStatsSelections")) ~= "table") then return false end
     if YUI.IsRetail == true then
         for _, key in ipairs(RETAIL_NATIVE_INTERFACE_KEYS) do
             if type(config[key]) ~= "boolean" then return false end
@@ -597,7 +599,8 @@ local function IsNormalizedNativeInterfaceConfig(config)
             or key == "windowMovement" or key == "fixBagSortButton" or key == "fixProfessionsIcon" or key == "questLootSparkles"
             or key == "hideRaidManager" or key == "manageErrorMessages"
             or key == "friendsEnhancementEnabled" or key == "characterEnhancementEnabled"
-            or key == "socialListCompact" or key == "currentGameFirst" or key == "socialFontSize" or key == "characterBottomTabs")
+            or key == "socialListCompact" or key == "currentGameFirst" or key == "socialFontSize" or key == "characterBottomTabs"
+            or key == "characterStatsEnabled" or key == "characterStatsSelections")
         if expected[key] ~= true and not foreverField then return false end
     end
     return true
@@ -612,6 +615,29 @@ local function NativeInterfaceConfigsEqual(left, right)
         if left[key] ~= value then return false end
     end
     return true
+end
+
+local function MigrateCharacterStats(candidate, current, components)
+    local enabled, selections
+    if type(current) == "table" then
+        enabled = rawget(current, "characterStatsEnabled")
+        selections = rawget(current, "characterStatsSelections")
+    end
+    -- 显式布尔值标记已迁移。空的手选表可能被存档清理，不能再从工具箱补回。
+    if type(enabled) ~= "boolean" then
+        local panel = components and components.CharacterStatsPanel_Config
+        local legacy = type(panel) == "table" and panel.forever
+        enabled = not (components and (components.__toolboxEnabled == false or components.CharacterStatsPanel == false))
+            and not (type(legacy) == "table" and legacy.sheetEnabled == false)
+        if type(selections) ~= "table" and type(legacy) == "table" and type(legacy.selections) == "table" then
+            selections = {}
+            for identity, preset in pairs(legacy.selections) do
+                if type(identity) == "string" and type(preset) == "string" then selections[identity] = preset end
+            end
+        end
+    end
+    candidate.characterStatsEnabled = enabled
+    candidate.characterStatsSelections = type(selections) == "table" and selections or {}
 end
 
 local function BuildNativeInterfaceCandidate(profile)
@@ -668,6 +694,7 @@ local function BuildNativeInterfaceCandidate(profile)
         candidate.manageErrorMessages = type(current) == "table" and current.manageErrorMessages == true or false
         candidate.friendsEnhancementEnabled = type(current) ~= "table" or rawget(current, "friendsEnhancementEnabled") ~= false
         candidate.characterEnhancementEnabled = type(current) ~= "table" or rawget(current, "characterEnhancementEnabled") ~= false
+        MigrateCharacterStats(candidate, current, components)
         candidate.socialListCompact = type(current) ~= "table" or rawget(current, "socialListCompact") ~= false
         candidate.currentGameFirst = type(current) ~= "table" or rawget(current, "currentGameFirst") ~= false
         candidate.socialFontSize = NativeSocialFontSize(current)

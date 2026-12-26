@@ -598,7 +598,70 @@ local function RevertLockout()
   return true, false
 end
 
+-- YActionBar reads a missing interaction.autoAddSpells as on.
+local function AddSpellsOn(bars)
+  return type(bars.interaction) ~= "table" or bars.interaction.autoAddSpells ~= false
+end
+
+local function AddSpellsState()
+  local live, problem = LiveProfile()
+  if not live then return nil, problem end
+  local yab = _G.YUI.YActionBar
+  local runtime = type(yab) == "table" and yab.RankUpgrade
+  if not (type(runtime) == "table" and type(runtime.SetAddEnabled) == "function"
+    and type(yab.GetDB) == "function") then
+    return nil, "YUI auto-add spells API is unavailable"
+  end
+  local active = yab:GetDB()
+  if not (type(active) == "table" and type(active.interaction) == "table") then
+    return nil, "YUI action bars have not finished loading"
+  end
+  local stored = {}
+  for _, profile in ipairs(Profiles(live)) do
+    local bars = profile.store.YActionBar
+    if type(bars) == "table" and bars ~= active then
+      stored[#stored + 1] = { name = profile.name, bars = bars }
+    end
+  end
+  return { yab = yab, runtime = runtime, active = active, stored = stored }
+end
+
+local function ReadAddSpells()
+  local state, problem = AddSpellsState()
+  if not state then return nil, problem end
+  if AddSpellsOn(state.active) then return true end
+  for _, profile in ipairs(state.stored) do
+    if AddSpellsOn(profile.bars) then return true end
+  end
+  return false
+end
+
+-- Like YUI's own checkbox: the switch stops the running watcher, and the active config set gets the
+-- same value so that applying it does not switch the feature back on. A failed set write is not an
+-- error, because the periodic check catches a set applied later.
+local function RevertAddSpells()
+  local state, problem = AddSpellsState()
+  if not state then return false, problem end
+  local names = {}
+  for _, profile in ipairs(state.stored) do
+    if AddSpellsOn(profile.bars) then
+      Ensure(profile.bars, "interaction").autoAddSpells = false
+      if profile.name ~= "active profile" then names[#names + 1] = profile.name end
+    end
+  end
+  if AddSpellsOn(state.active) then
+    state.runtime:SetAddEnabled(false)
+    local sets = state.yab.ConfigSets
+    if type(sets) == "table" and type(sets.SaveActiveGlobalSetting) == "function" then
+      pcall(sets.SaveActiveGlobalSetting, sets, "interaction", "autoAddSpells", false, "settings:auto-add-spells")
+    end
+  end
+  table.sort(names)
+  return true, false, names
+end
+
 local OWN = {
+  AutoAddSpells = { read = ReadAddSpells, revert = RevertAddSpells },
   CityNameplates = { read = ReadCity, revert = RevertCity },
   InviteGuard = { read = ReadInvite, revert = RevertInvite },
   LockoutAnnounce = { read = ReadLockout, revert = RevertLockout },
@@ -715,5 +778,10 @@ function adapter.Watch(onChange)
   local plates = _G.YUI and _G.YUI.UtilityToolsNameplates
   if type(plates) == "table" and type(plates.SetCitySetting) == "function" then
     hooksecurefunc(plates, "SetCitySetting", onChange)
+  end
+  local bars = _G.YUI and _G.YUI.YActionBar
+  local spells = type(bars) == "table" and bars.RankUpgrade
+  if type(spells) == "table" and type(spells.SetAddEnabled) == "function" then
+    hooksecurefunc(spells, "SetAddEnabled", onChange)
   end
 end

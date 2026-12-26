@@ -2,6 +2,7 @@ local ADDON_NAME, addonTable = ...
 local YUI = _G.YUI or addonTable
 if not YUI or not (YUI.IsForever or YUI.IsRetail) or not YUI.Components or not YUI.GUI2 then return end
 local Components, GUI2, Model = YUI.Components, YUI.GUI2, YUI.ExperienceBarModel
+local Styles, Buffs = YUI.ExperienceBarStyles, YUI.ExperienceBarBuffs
 local L = YUI.Locale:Get("ExperienceBar")
 local PRODUCT = YUI:GetAddonProductId(ADDON_NAME, "suite") or "suite"
 local KEY, LAYOUT, MODULE = "ExperienceBar", "yui.component.experiencebar", "component.experiencebar"
@@ -10,24 +11,29 @@ local Native = YUI.API and YUI.API.BlizzardUI
 local System = YUI.API and YUI.API.System
 local RESTED_NOTICE_INTERVAL = 600
 local defaults = {
+    barStyle = "original", textLayout = "classic", styleHeight = 4,
+    buffPosition = "bl", buffSize = 30,
     layout = "left", ring = "fineSilver", width = 400, diameter = 48, height = 20,
     font = "默认", outline = "OUTLINE", shadow = true,
     textStyle = "outlineShadow", detailFont = "默认", detailTextStyle = "none",
     levelSize = 20, barSize = 14, detailSize = 14, barTextOffsetY = 16,
-    detailBackgroundAlpha = 0.7,
-    levelTextOffsetX = 0, levelTextOffsetY = 0,
+    detailBackgroundAlpha = 0.9, showDetailHints = true, showDetailLevel = true,
+    levelFormat = "auto", showLevel = true, showNextLevel = true, showRestedPercent = true,
+    showBuffCount = true, showBuffTime = true, showBuffMissing = true,
+    levelTextOffsetX = 0, levelTextOffsetY = 0, barTextOffsetX = 0, etaTextOffsetX = 0,
+    textOffsets = {},
     levelColor = { 1, 0.85, 0.52, 1 }, barColor = { 1, 1, 1, 1 }, detailColor = { 239/255, 239/255, 239/255, 1 },
     texture = " |cFFFF00FFY|r|cFFFF6666U|r|cFFFF9900I|r |CFFBA55D3Solid|r", gradient = false, vertical = false,
     startColor = { 167/255, 76/255, 235/255, 1 }, endColor = { 167/255, 76/255, 235/255, 1 },
     backgroundColor = { 0.055, 0.047, 0.067, 1 },
     borderColor = { 0.32, 0.34, 0.38, 1 },
-    hideMax = true, hideNative = true, showPercent = true, showETA = true,
+    hideMax = true, hideNative = true, showPercent = true, showETA = true, showKills = true,
     hoverEnabled = true, pinEnabled = true, showCompleted = true,
     showRested = true, notifyRestedDepleted = true,
     restedColor = { 44/255, 146/255, 235/255, 1 }, questColor = { 244/255, 139/255, 52/255, 1 },
     restedGradient = false, restedVertical = false, restedEndColor = { 44/255, 146/255, 235/255, 1 },
     questGradient = false, questVertical = false, questEndColor = { 244/255, 139/255, 52/255, 1 },
-    details = { xp = true, remaining = true, rate = true, rested = true,
+    details = { xp = true, remaining = true, rate = true, rested = true, kills = true,
         completed = true, incomplete = true, projected = true,
         levelTime = true, sessionTime = true, gained = true },
 }
@@ -54,42 +60,68 @@ local rings = {
 local ringOrder = { "thin", "services", "portrait", "faceted", "medal", "stable", "journeys", "fineSilver", "islandRing", "challengeRing", "braid", "laurel", "runic", "arcane", "gear", "cross", "frost" }
 
 local layouts = { left = true, right = true, center = true, plain = true }
+local buffPositions = { left = true, right = true, bl = true, br = true, tl = true, tr = true }
+local buffOptions = { showBuffs = true }
+local body, hasBuffs, buffMode, modern
 local cornerBits = { left = 10, right = 5, center = 5, plain = 15 }
-local detailKeys = { "xp", "remaining", "rate", "rested", "completed", "incomplete", "projected", "levelTime", "sessionTime", "gained" }
+local detailKeys = { "xp", "remaining", "rate", "rested", "completed", "incomplete", "projected", "levelTime", "sessionTime", "gained", "kills" }
 local owner, state = {}, {}
 local active, preview, pinned, hovering = false, false, false, false
-local frame, track, fill, badge, ring, levelText, percentText, etaText, panel, hint
+local frame, track, fill, badge, ring, levelText, percentText, panel, hint
+local originalText = {}
+local panelDragging, panelDragged = false, false
 local prediction
 local secondFill, secondPrediction
 local restedOverlay, secondRestedOverlay
 local questMarker, secondQuestMarker
 local colorPreview = false
 local previewStats = { xp = 210000, maximum = 600000, gained = 36000, started = 0, levelSeconds = 2400, levelTimeAt = 720 }
+local function PreviewSeconds() return modern and 2280 or 7800 end
 local dragging, suppressClick = false, false
 local well, backing, secondTrack, secondWell
 local rows = {}
-local detailGroups = { { "xp", "remaining", "rested" }, { "completed", "incomplete", "projected" }, { "rate", "gained", "sessionTime", "levelTime" } }
+local summary = {}
+local detailGroups = { { "xp", "remaining", "rested", "kills" }, { "completed", "incomplete", "projected" }, { "rate", "gained", "sessionTime", "levelTime" } }
 local separators = {}
 local joins = {}
 local trackPixel
 local db, pending, leaveTimer, timeTimer
+local timeDue, bonusExpiry
 local restedNoticeEnabled, restedCheckPending, hadRestedXP = false, false, nil
 local enteredWorld = false
 local etaRefreshNeeded = false
 local questsDirty, completed, incomplete = true, nil, nil
 local refreshCount, eventCount, listeners = 0, 0, 0
 local Render, ApplyAppearance, SyncTimeRefresh
+local levelFormats = { auto = true, lv = true, suffix = true, number = true }
 
 local function Now() return GetTime() end
+local function TextOffset(value, fallback)
+    return math.max(-40, math.min(40, tonumber(value) or fallback or 0))
+end
+
 local function Config()
     local config = Components:EnsureConfig("ExperienceBar_Config", defaults, PRODUCT)
+    if not Styles or not Styles.ValidStyle(config.barStyle) then config.barStyle = defaults.barStyle end
+    if not Styles or not Styles.ValidLayout(config.textLayout) then config.textLayout = defaults.textLayout end
+    config.styleHeight = math.max(4, math.min(64, tonumber(config.styleHeight) or defaults.styleHeight))
+    config.buffPosition = buffPositions[config.buffPosition] and config.buffPosition or defaults.buffPosition
+    config.buffSize = math.max(20, math.min(64, tonumber(config.buffSize) or defaults.buffSize))
+    if type(config.showBuffs) ~= "boolean" then config.showBuffs = nil end
     config.layout = layouts[config.layout] and config.layout or defaults.layout
     config.ring = rings[config.ring] and config.ring or defaults.ring
     config.levelSize = math.max(12, math.min(36, tonumber(config.levelSize) or defaults.levelSize))
-    config.levelTextOffsetX = math.max(-40, math.min(40, tonumber(config.levelTextOffsetX) or defaults.levelTextOffsetX))
-    config.levelTextOffsetY = math.max(-40, math.min(40, tonumber(config.levelTextOffsetY) or defaults.levelTextOffsetY))
+    if not levelFormats[config.levelFormat] then config.levelFormat = "auto" end
+    config.levelTextOffsetX = TextOffset(config.levelTextOffsetX)
+    config.levelTextOffsetY = TextOffset(config.levelTextOffsetY)
     config.barSize = math.max(9, math.min(22, tonumber(config.barSize) or defaults.barSize))
+    config.barTextOffsetX = TextOffset(config.barTextOffsetX)
     config.barTextOffsetY = math.max(-20, math.min(20, tonumber(config.barTextOffsetY) or defaults.barTextOffsetY))
+    config.etaTextOffsetX = TextOffset(config.etaTextOffsetX)
+    -- 旧配置的两段文字共用一个 Y。首次读取后分别调节，保留原有位置。
+    config.etaTextOffsetY = TextOffset(config.etaTextOffsetY, config.barTextOffsetY)
+    if type(config.textOffsets) ~= "table" then config.textOffsets = {} end
+    if type(config.textOffsets[config.textLayout]) ~= "table" then config.textOffsets[config.textLayout] = nil end
     config.detailSize = math.max(9, math.min(20, tonumber(config.detailSize) or defaults.detailSize))
     config.detailBackgroundAlpha = math.max(0, math.min(1, tonumber(config.detailBackgroundAlpha) or defaults.detailBackgroundAlpha))
     if config.outline ~= "" and config.outline ~= "OUTLINE" and config.outline ~= "THICKOUTLINE" then config.outline = "OUTLINE" end
@@ -111,10 +143,49 @@ local function Config()
     return config
 end
 
+-- Until explicitly selected, the original profile keeps its exact footprint.
+local function WantsBuffs(config)
+    if config.showBuffs ~= nil then return config.showBuffs end
+    return config.barStyle ~= "original"
+end
+
+local function StopBuffs()
+    if buffMode then Buffs:Stop(); buffMode = nil end
+    bonusExpiry = nil
+end
+
+local function Flush()
+    pending = nil
+    if active then Render() end
+end
+
+local function QueueRefresh()
+    if not active or pending then return end
+    pending = C_Timer.NewTimer(0.05, Flush)
+end
+
+local function SyncBuffs(force)
+    if not Buffs or not Buffs.supported or not frame:IsVisible() then return end
+    local sample = preview or colorPreview
+    local needsKills = db.showKills or (db.details.kills and (pinned or (hovering and db.hoverEnabled)))
+    local mode = hasBuffs and (sample and "preview" or "live")
+        or (not sample and needsKills and "bonus")
+    if not mode then return StopBuffs() end
+    if force or buffMode ~= mode then
+        Buffs:Apply(hasBuffs and body or frame, buffOptions, sample, QueueRefresh)
+        buffMode = mode
+    end
+end
+
+local function BadgeLayout()
+    return db.showLevel and db.layout or "plain"
+end
+
 local function CancelTimers()
     if pending then pending:Cancel(); pending = nil end
     if leaveTimer then leaveTimer:Cancel(); leaveTimer = nil end
     if timeTimer then timeTimer:Cancel(); timeTimer = nil end
+    timeDue = nil
 end
 
 local function Text(region, value)
@@ -174,20 +245,35 @@ end
 
 local function SetDetails(show)
     if panel then panel:SetShown((show or colorPreview) and frame:IsShown()) end
+    if not show and buffMode == "bonus" and not db.showKills then StopBuffs() end
     if SyncTimeRefresh then SyncTimeRefresh() end
 end
 
 local function OnTimeRefresh()
-    timeTimer = nil
+    timeTimer, timeDue = nil, nil
     if active then Render() end
 end
 
 SyncTimeRefresh = function()
-    local detailTime = panel and panel:IsShown() and (db.details.rate or db.details.levelTime or db.details.sessionTime)
-    local needed = active and frame and frame:IsShown() and not preview and not colorPreview
-        and ((db.showETA and etaRefreshNeeded) or detailTime)
-    if needed and not timeTimer then timeTimer = C_Timer.NewTimer(60, OnTimeRefresh)
-    elseif not needed and timeTimer then timeTimer:Cancel(); timeTimer = nil end
+    local visible = active and frame and frame:IsShown() and not preview and not colorPreview
+    local details = visible and panel and panel:IsShown()
+    local clock = visible and ((db.showETA and etaRefreshNeeded)
+        or (details and (db.details.rate or db.details.levelTime or db.details.sessionTime)))
+    local expires = visible and (db.showKills or (details and db.details.kills)) and bonusExpiry
+    -- 时间信息与加成到期共用一个唤醒点。普通经验更新不能把已有的分钟刷新推迟。
+    if not clock and not expires then
+        if timeTimer then timeTimer:Cancel(); timeTimer, timeDue = nil, nil end
+        return
+    end
+    local now = Now()
+    local due = clock and now + 60 or expires
+    if expires and expires < due then due = expires end
+    if timeTimer then
+        if timeDue == due or (clock and timeDue < due) then return end
+        timeTimer:Cancel()
+    end
+    timeDue = due
+    timeTimer = C_Timer.NewTimer(math.max(0.05, due - now), OnTimeRefresh)
 end
 
 local function SessionStore()
@@ -219,7 +305,7 @@ end
 
 local function FinishLeave()
     leaveTimer = nil
-    if not hovering and not pinned then SetDetails(false) end
+    if not hovering and not pinned and not panelDragging then SetDetails(false) end
 end
 
 local function Enter()
@@ -238,13 +324,78 @@ local function OpenSettings()
     if YUI.Settings and YUI.Settings.OpenComponentFeature then YUI.Settings:OpenComponentFeature(KEY) end
 end
 
-local function Click(_, button)
+local function Click(self, button)
+    if self == panel and panelDragged and button ~= "RightButton" then panelDragged = false; return end
     if suppressClick then suppressClick = false; return end
     if button == "RightButton" then OpenSettings(); return end
     if not db.pinEnabled and not pinned then return end
     pinned = not pinned
     Render()
     SetDetails(pinned or (hovering and db.hoverEnabled))
+end
+
+local function RefreshPanel()
+    if not active and not preview and not colorPreview then
+        if panel.SetCornerRadius then panel:SetCornerRadius(0) end
+        return
+    end
+    local r, g, b = GUI2:GetColor("color.surface.popup")
+    panel.background:SetColorTexture(r, g, b, db.detailBackgroundAlpha)
+    panel.pinned = pinned and not colorPreview
+    if panel.pinned then
+        GUI2:SetBorderColor(panel, 1, .78, .32, .96)
+    else
+        GUI2:SetBorderColor(panel, "color.border.default")
+    end
+    if panel.SetCornerRadius then
+        local mode = db.detailCornerMode
+        panel:SetCornerRadius(mode == "square" and 0 or mode == "rounded" and 6 or nil)
+    end
+end
+
+-- 保存相对屏幕左上角的位置。面板内容和界面缩放都可能变化，重排时再次限位。
+local function PositionPanel(save)
+    if panelDragging then return end
+    local position = db.detailPosition
+    local scale = panel:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    local width, height = UIParent:GetWidth() / scale, UIParent:GetHeight() / scale
+    local x, y
+    if save then
+        local top = panel:GetTop()
+        x, y = panel:GetLeft(), top and height - top
+    elseif type(position) == "table" then
+        x, y = Model.Number(position.x), Model.Number(position.y)
+    end
+    panel:ClearAllPoints()
+    if x and y then
+        x = math.max(0, math.min(x, width - panel:GetWidth()))
+        y = math.max(0, math.min(y, height - panel:GetHeight()))
+        panel:SetPoint("TOPLEFT", UIParent, "TOPLEFT", x, -y)
+        if save then db.detailPosition = { x = x, y = y } end
+        return
+    end
+    local below = not frame:GetBottom() or frame:GetBottom() > panel:GetHeight() + 12
+    local anchor = modern and "LEFT" or db.layout == "right" and "RIGHT" or db.layout == "center" and "" or "LEFT"
+    panel:SetPoint((below and "TOP" or "BOTTOM") .. anchor, frame, (below and "BOTTOM" or "TOP") .. anchor, 0, below and -4 or 4)
+end
+
+local function StartPanelDrag()
+    if panelDragging or not panel:IsVisible() then return end
+    if leaveTimer then leaveTimer:Cancel(); leaveTimer = nil end
+    panelDragging, panelDragged = true, true
+    panel:StartMoving()
+end
+
+local function StopPanelDrag(cancel)
+    if not panelDragging then return end
+    panelDragging = false
+    panel:StopMovingOrSizing()
+    panel:SetUserPlaced(false)
+    if cancel then panelDragged = false; return end
+    PositionPanel(true)
+    if active and db.pinEnabled and not colorPreview then pinned = true end
+    Render()
+    if not hovering and not pinned then SetDetails(false) end
 end
 
 local function StopPreviewDrag(cancel)
@@ -274,6 +425,8 @@ local function FitCornerRadius(region, requested)
     return math.max(0, math.floor(math.min(requested, (math.min(short, snapped) - 1) / 2)))
 end
 
+local LayoutForecast
+
 local function RefreshTrack(surface)
     local second = surface == secondTrack
     local bar, background = second and secondFill or fill, second and secondWell or well
@@ -282,7 +435,7 @@ local function RefreshTrack(surface)
     if not (GUI2.InitTextureCorners and GUI2.AddCornerLayer and GUI2.GetThemeCornerRadius) then return end
 
     local radius = 0
-    if (active or preview or colorPreview) and (not second or db.layout == "center") and db.cornerMode ~= "square" then
+    if not modern and (active or preview or colorPreview) and (not second or BadgeLayout() == "center") and db.cornerMode ~= "square" then
         radius = FitCornerRadius(surface, db.cornerMode == "rounded" and 4 or GUI2:GetThemeCornerRadius("bar"))
     end
     local join = joins[second and 2 or 1]
@@ -307,7 +460,7 @@ local function RefreshTrack(surface)
         for _, texture in ipairs(join) do GUI2:AddCornerLayer(bar, texture) end
     end
     if not (join.outer and surface.SetCornerRadius and bar.SetCornerRadius) then return end
-    local bits = second and 10 or cornerBits[db.layout]
+    local bits = second and 10 or cornerBits[BadgeLayout()]
     local rounded = surface:SetCornerRadius(radius, bits)
     local inner = rounded and FitCornerRadius(background, radius - trackPixel) or 0
     local clipped = bar:SetCornerRadius(inner, bits)
@@ -316,6 +469,20 @@ local function RefreshTrack(surface)
         surface:SetCornerRadius(0)
         bar:SetCornerRadius(0)
         rounded = false
+    end
+    local endRadius = rounded and clipped and inner or 0
+    local xp = bar:GetStatusBarTexture()
+    local quest = second and secondPrediction or prediction
+    local reserve = second and secondRestedOverlay or restedOverlay
+    local previous = xp.endRadius
+    Styles.ForecastCorners(xp, nil, endRadius)
+    Styles.ForecastCorners(quest, nil, endRadius)
+    Styles.ForecastCorners(reserve, nil, endRadius)
+    -- 主题与边角开关可单独刷新，不能等到下次经验变化再补齐接缝。
+    if previous ~= xp.endRadius and not modern and bar:IsVisible() then
+        local split, width = BadgeLayout() == "center", bar:GetWidth()
+        if quest:IsShown() then LayoutForecast(bar, xp, width, quest, split) end
+        if reserve:IsShown() then LayoutForecast(bar, xp, width, reserve, split) end
     end
     if rounded then
         local bg = db.backgroundColor
@@ -326,8 +493,12 @@ local function RefreshTrack(surface)
 end
 
 local function HideBar()
+    StopPanelDrag(true)
+    StopBuffs()
+    if Styles then Styles.Hide() end
     frame:Hide()
     panel:Hide()
+    RefreshPanel()
     if joins[1].outer then RefreshTrack(track) end
     if joins[2].outer then RefreshTrack(secondTrack) end
 end
@@ -341,7 +512,10 @@ local function EnsureFrame()
     frame:RegisterForDrag("LeftButton")
     frame:SetScript("OnDragStart", StartPreviewDrag)
     frame:SetScript("OnDragStop", function() StopPreviewDrag(false) end)
-    frame:SetScript("OnHide", function() StopPreviewDrag(true) end)
+    frame:SetScript("OnHide", function() StopPreviewDrag(true); StopBuffs() end)
+    frame:SetScript("OnShow", function()
+        if active or preview or colorPreview then SyncBuffs() end
+    end)
     frame:SetScript("OnEnter", Enter)
     frame:SetScript("OnLeave", Leave)
     frame:SetScript("OnClick", Click)
@@ -359,16 +533,16 @@ local function EnsureFrame()
     secondWell:SetPoint("CENTER", secondTrack, "CENTER")
     fill = CreateFrame("StatusBar", nil, track)
     fill:SetMinMaxValues(0, 1)
-    restedOverlay = GUI2:CreateTexture(fill, { layer = "OVERLAY", subLevel = 1 })
+    restedOverlay = GUI2:CreateTexture(fill, { layer = "BORDER", subLevel = 1 })
     restedOverlay:Hide()
-    prediction = GUI2:CreateTexture(fill, { layer = "OVERLAY" })
+    prediction = GUI2:CreateTexture(fill, { layer = "BORDER" })
     prediction:SetColorTexture(0.92, 0.72, 0.30, 0.40)
     prediction:Hide()
     secondFill = CreateFrame("StatusBar", nil, secondTrack)
     secondFill:SetMinMaxValues(0, 1)
-    secondRestedOverlay = GUI2:CreateTexture(secondFill, { layer = "OVERLAY", subLevel = 1 })
+    secondRestedOverlay = GUI2:CreateTexture(secondFill, { layer = "BORDER", subLevel = 1 })
     secondRestedOverlay:Hide()
-    secondPrediction = GUI2:CreateTexture(secondFill, { layer = "OVERLAY" })
+    secondPrediction = GUI2:CreateTexture(secondFill, { layer = "BORDER" })
     secondPrediction:SetColorTexture(0.92, 0.72, 0.30, 0.40)
     secondPrediction:Hide()
     questMarker = GUI2:CreateTexture(fill, { layer = "OVERLAY", subLevel = 2 })
@@ -407,11 +581,24 @@ local function EnsureFrame()
     levelText:SetPoint("CENTER")
     levelText:SetTextColor(1, 0.85, 0.52)
     percentText = GUI2:CreateText(fill, "", 12)
-    etaText = GUI2:CreateText(fill, "", 12)
-    panel = GUI2:CreateFrame(frame, { type = "Button", template = "BackdropTemplate", strata = "TOOLTIP" })
-    panel:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 12, insets = { left = 3, right = 3, top = 3, bottom = 3 } })
-    panel:SetBackdropBorderColor(0.55, 0.46, 0.31, 1)
-    panel:SetWidth(300)
+    originalText.percent = percentText
+    originalText.eta = GUI2:CreateText(fill, "", 12)
+    panel = GUI2:CreateFrame(frame, { type = "Button", strata = "TOOLTIP" })
+    panel:SetSize(300, 120)
+    panel.background = GUI2:CreateTexture(panel, { layer = "BACKGROUND", subLevel = -6 })
+    panel.background:SetAllPoints(panel)
+    GUI2:CreateBorder(panel, "color.border.default")
+    if GUI2.InitTextureCorners then
+        GUI2:InitTextureCorners(panel, panel.background, { radius = 0, ignoreTheme = true }, "panel")
+    end
+    panel.RefreshTheme = RefreshPanel
+    panel:SetMovable(true)
+    panel:SetClampedToScreen(true)
+    panel:RegisterForDrag("LeftButton")
+    panel:SetScript("OnMouseDown", function() panelDragged = false end)
+    panel:SetScript("OnDragStart", StartPanelDrag)
+    panel:SetScript("OnDragStop", function() StopPanelDrag(false) end)
+    panel:SetScript("OnHide", function() StopPanelDrag(true) end)
     panel:EnableMouse(true)
     panel:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     panel:SetScript("OnEnter", Enter)
@@ -445,8 +632,22 @@ local function EnsureFrame()
         if GameTooltip and GameTooltip:IsOwned(help) then YUI.HideGameTooltip() end
     end)
     rows.levelTime.help = help
+    summary.level = GUI2:CreateText(panel, "", 16, "LEFT")
+    summary.level:SetPoint("TOPLEFT", panel, "TOPLEFT", 14, -12)
+    summary.time = GUI2:CreateText(panel, "", 14, "RIGHT")
+    summary.track = GUI2:CreateTexture(panel, { layer = "BORDER", subLevel = 0 })
+    summary.track:SetColorTexture(.21, .21, .29, 1)
+    summary.xp = GUI2:CreateTexture(panel, { layer = "BORDER", subLevel = 1 })
+    summary.xp:SetPoint("LEFT", summary.track, "LEFT")
+    summary.quest = GUI2:CreateTexture(panel, { layer = "BORDER", subLevel = 2 })
+    GUI2:ApplyTexturePixelPolicy(summary.xp)
+    GUI2:ApplyTexturePixelPolicy(summary.quest)
     hint = GUI2:CreateText(panel, "", 11)
     hint:SetPoint("BOTTOM", 0, 10)
+    summary.killNote = GUI2:CreateText(panel, "", 12, "LEFT")
+    originalText.badgeLevel = levelText
+    originalText.plainLevel = GUI2:CreateText(fill, "", 12)
+    Styles.CreateForecast(originalText, fill)
     panel:Hide()
     if YUI.Layout then
         YUI.Layout:RegisterFrame(LAYOUT, {
@@ -500,25 +701,22 @@ local function StyleText(region, size, color, detail)
     region:SetShadowOffset(shadow and 1 or 0, shadow and -1 or 0)
 end
 
-ApplyAppearance = function()
-    db = Config()
-    forecastColors.rested = { db.restedColor, db.restedGradient and db.restedEndColor or db.restedColor, db.restedVertical }
-    forecastColors.quest = { db.questColor, db.questGradient and db.questEndColor or db.questColor, db.questVertical }
-    EnsureFrame()
-    panel:SetBackdropColor(0.045, 0.04, 0.065, db.detailBackgroundAlpha)
-    local plain = db.layout == "plain"
+local function ApplyOriginal(container)
+    if Styles then Styles.Hide() end
+    track:Show()
+    local layout = BadgeLayout()
+    local plain = layout == "plain"
     local asset = rings[db.ring]
     local pixel = GUI2:GetPixelSize(track, 1, 1)
     trackPixel = pixel
-    local diameter, center, start, width, secondStart = Model.JoinGeometry(db.layout, db.width, db.diameter, db.height, asset[7], pixel)
-    frame:SetSize(db.width, plain and db.height or math.max(db.height, diameter))
-    local split = db.layout == "center"
+    local diameter, center, start, width, secondStart = Model.JoinGeometry(layout, db.width, db.diameter, db.height, asset[7], pixel)
+    local split = layout == "center"
     track:ClearAllPoints()
-    track:SetPoint("LEFT", frame, "LEFT", start, 0)
+    track:SetPoint("LEFT", container, "LEFT", start, 0)
     track:SetSize(width, db.height)
     well:SetSize(width - 2 * pixel, db.height - 2 * pixel)
     secondTrack:ClearAllPoints()
-    secondTrack:SetPoint("LEFT", frame, "LEFT", secondStart, 0)
+    secondTrack:SetPoint("LEFT", container, "LEFT", secondStart, 0)
     secondTrack:SetSize(width, db.height)
     secondTrack:SetShown(split)
     secondWell:SetSize(width - 2 * pixel, db.height - 2 * pixel)
@@ -526,7 +724,7 @@ ApplyAppearance = function()
     well:SetColorTexture(bg[1], bg[2], bg[3], bg[4])
     secondWell:SetColorTexture(bg[1], bg[2], bg[3], bg[4])
     badge:ClearAllPoints()
-    badge:SetPoint("CENTER", frame, "LEFT", center, 0)
+    badge:SetPoint("CENTER", container, "LEFT", center, 0)
     badge:SetSize(diameter, diameter)
     badge:SetShown(not plain)
     local ratio = asset[6]
@@ -540,7 +738,10 @@ ApplyAppearance = function()
         -- Keep the native region registered with the shared mask on material changes.
         local texture = joins[index].outer and bar:GetStatusBarTexture()
         if texture then texture:SetTexture(path) else bar:SetStatusBarTexture(path) end
-        GUI2:ApplyTexturePixelPolicy(bar:GetStatusBarTexture())
+        texture = bar:GetStatusBarTexture()
+        -- 任务、双倍、当前经验、任务刻线依次叠放。
+        texture:SetDrawLayer("ARTWORK", 0)
+        GUI2:ApplyTexturePixelPolicy(texture)
     end
     for _, overlay in ipairs({ prediction, secondPrediction, restedOverlay, secondRestedOverlay }) do
         overlay:SetTexture(path)
@@ -555,8 +756,8 @@ ApplyAppearance = function()
     secondFill:ClearAllPoints()
     -- The background overlaps the badge, but progress uses only unobscured pixels.
     local extent = diameter * math.min(1, ratio) / 2 + pixel
-    local leftInset = db.layout == "left" and math.max(0, center + extent - start - pixel) or 0
-    local rightInset = (db.layout == "right" or split) and math.max(0, start + width - pixel - center + extent) or 0
+    local leftInset = layout == "left" and math.max(0, center + extent - start - pixel) or 0
+    local rightInset = (layout == "right" or split) and math.max(0, start + width - pixel - center + extent) or 0
     local secondInset = split and math.max(0, center + extent - secondStart - pixel) or 0
     fill:SetPoint("TOPLEFT", well, "TOPLEFT", leftInset, 0)
     fill:SetPoint("BOTTOMRIGHT", well, "BOTTOMRIGHT", -rightInset, 0)
@@ -566,7 +767,7 @@ ApplyAppearance = function()
     -- Extend the edge sample under the badge without counting occluded pixels as XP.
     for index, join in ipairs(joins) do
         local bar, background = index == 1 and fill or secondFill, index == 1 and well or secondWell
-        local atLeft = index == 2 or db.layout == "left"
+        local atLeft = index == 2 or layout == "left"
         join.enabled = not plain and (index == 1 or split)
         join.atLeft = atLeft
         join.edge = atLeft and (index == 2 and 0.5 or 0) or (split and 0.5 or 1)
@@ -588,46 +789,177 @@ ApplyAppearance = function()
     RefreshTrack(track)
     RefreshTrack(secondTrack)
     percentText:ClearAllPoints()
-    etaText:ClearAllPoints()
     local radius = diameter / 2
-    if db.layout == "center" then
-        percentText:SetPoint("CENTER", frame, "LEFT", (db.width / 2 - radius) / 2, db.barTextOffsetY)
-        etaText:SetPoint("CENTER", frame, "RIGHT", -(db.width / 2 - radius) / 2, db.barTextOffsetY)
+    originalText.pixel, originalText.centered = pixel, split
+    originalText.showLevel, originalText.levelFormat = db.showLevel, db.levelFormat
+    originalText.layout, originalText.badgeWidth = layout, math.max(1, diameter * asset[7] * 2 - 2)
+    originalText.percentX, originalText.percentY = 8 + db.barTextOffsetX, db.barTextOffsetY
+    originalText.anchor, originalText.y = split and container or fill, db.etaTextOffsetY
+    if split then
+        percentText:SetPoint("CENTER", container, "LEFT", (db.width / 2 - radius) / 2 + db.barTextOffsetX, db.barTextOffsetY)
+        originalText.available = math.max(1, db.width / 2 - radius - 8)
+        originalText.x = -(db.width / 2 - radius) / 2 + db.etaTextOffsetX
     else
-        percentText:SetPoint("LEFT", fill, "LEFT", 8, db.barTextOffsetY)
-        etaText:SetPoint("RIGHT", fill, "RIGHT", -8, db.barTextOffsetY)
+        percentText:SetPoint("LEFT", fill, "LEFT", 8 + db.barTextOffsetX, db.barTextOffsetY)
+        originalText.available = math.max(1, width - 2 * pixel - leftInset - rightInset - 22)
+        originalText.x = -8 + db.etaTextOffsetX
     end
     StyleText(levelText, db.levelSize, db.levelColor)
+    StyleText(originalText.plainLevel, db.levelSize, db.levelColor)
+    originalText.plainLevel:ClearAllPoints()
+    originalText.plainLevel:SetPoint("LEFT", fill, "LEFT", 8 + db.levelTextOffsetX, db.barTextOffsetY + db.levelTextOffsetY)
     levelText:ClearAllPoints()
     levelText:SetPoint("CENTER", badge, "CENTER", db.levelTextOffsetX, db.levelTextOffsetY)
     StyleText(percentText, db.barSize, db.barColor)
-    StyleText(etaText, db.barSize, db.barColor)
+    Styles.ConfigureForecast(originalText, db.barSize, StyleText, db.barColor)
+    PaintFill(fill, 0, split and 0.5 or 1)
+    PaintFill(secondFill, 0.5, 1)
+    return plain and db.height or math.max(db.height, diameter)
+end
+
+-- The mover and the details panel follow the combined footprint. The saved
+-- width always measures the XP widget, irrespective of icon size or position.
+local function SizeBar(container, height)
+    if container == frame then frame:SetSize(db.width, height); return end
+    -- On the plain original track the percentage can sit entirely outside
+    -- the artwork. Leave it clear of icons placed above or below the bar.
+    if not modern and hasBuffs and (db.showPercent or db.showETA or db.showKills or db.layout == "plain" or colorPreview) then
+        local offset = math.max(math.abs(db.barTextOffsetY), (db.showETA or db.showKills or colorPreview) and math.abs(db.etaTextOffsetY) or 0)
+        height = math.max(height, 2 * offset + db.barSize + 2)
+    end
+    local w, h, x, y = db.width, height, 0, 0
+    if hasBuffs then
+        local pos, size = db.buffPosition, db.buffSize
+        local groupWidth, groupHeight = Buffs:Dimensions(container, size, not db.showBuffMissing and not db.showBuffTime)
+        if pos == "left" or pos == "right" then
+            local extra = groupWidth + 14
+            w, h = w + extra, math.max(h, groupHeight)
+            x, y = pos == "left" and extra or 0, (h - height) / 2
+        else
+            h = h + groupHeight + 9
+            if pos == "tl" or pos == "tr" then y = groupHeight + 9 end
+        end
+    end
+    frame:SetSize(w, h)
+    container:SetSize(db.width, height)
+    container:ClearAllPoints()
+    container:SetPoint("TOPLEFT", frame, "TOPLEFT", x, -y)
+end
+
+ApplyAppearance = function()
+    db = Config()
+    forecastColors.rested = { db.restedColor, db.restedGradient and db.restedEndColor or db.restedColor, db.restedVertical }
+    forecastColors.quest = { db.questColor, db.questGradient and db.questEndColor or db.questColor, db.questVertical }
+    EnsureFrame()
+    RefreshPanel()
+    modern = db.barStyle ~= "original"
+    local enabled = Buffs and Buffs.supported and WantsBuffs(db)
+    hasBuffs = enabled
+    buffOptions.showBuffs = enabled
+    buffOptions.buffPosition, buffOptions.buffSize = db.buffPosition, db.buffSize
+    buffOptions.showBuffMissing, buffOptions.showBuffTime, buffOptions.showBuffCount = db.showBuffMissing, db.showBuffTime, db.showBuffCount
+    if (modern or hasBuffs) and not body then body = GUI2:CreateFrame(frame, { mouse = false }) end
+    if body then body:SetShown(modern or hasBuffs or false) end
+    if modern then
+        if track:IsShown() and joins[1].outer then RefreshTrack(track) end
+        if secondTrack:IsShown() and joins[2].outer then RefreshTrack(secondTrack) end
+        track:Hide()
+        secondTrack:Hide()
+        badge:Hide()
+        trackPixel = GUI2:GetPixelSize(track, 1, 1)
+        SizeBar(body, Styles.Apply(body, db, StyleText, PaintTexture, TextOffset))
+    else
+        local container = hasBuffs and body or frame
+        SizeBar(container, ApplyOriginal(container))
+    end
+    if buffMode then SyncBuffs(true) end
     for _, row in pairs(rows) do
         StyleText(row.label, db.detailSize, db.detailColor, true)
         StyleText(row.value, db.detailSize, db.detailColor, true)
     end
-    StyleText(hint, math.max(9, db.detailSize - 1), db.detailColor, true)
-    GUI2:SetTextColorKey(hint, "color.tooltip.success")
-    PaintFill(fill, 0, split and 0.5 or 1)
-    PaintFill(secondFill, 0.5, 1)
+    summary.color = modern and Styles.ProgressColor(db.barStyle) or db.startColor
+    StyleText(summary.level, db.detailSize + 2, db.levelColor, true)
+    StyleText(summary.time, db.detailSize, db.detailColor, true)
+    summary.time:ClearAllPoints()
+    summary.time:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -14, -13)
+    summary.header = nil
+    summary.xp:SetColorTexture(unpack(summary.color))
+    summary.quest:SetColorTexture(unpack(db.questColor))
+    StyleText(summary.killNote, math.max(11, db.detailSize - 1), db.detailColor, true)
+    StyleText(hint, math.max(12, db.detailSize - 1), db.detailColor, true)
+    hint:SetTextColor(1, 1, 1, 1)
+    hint:SetShadowColor(0, 0, 0, 1)
+    hint:SetShadowOffset(1, -1)
     if YUI.Layout then YUI.Layout:RefreshFrame(LAYOUT) end
 end
 
-local function FillDetails(now, rate, eta, rested)
+local function ProjectedXP(sample, reward, canLevel)
+    if not canLevel or not sample.xp or not reward or reward <= 0 then return "—" end
+    local projected = sample.xp + reward
+    if projected >= sample.maximum then
+        local extra = projected - sample.maximum
+        return Tint(extra > 0 and string.format(L["detail.overflow"], Number(extra)) or L["detail.levelUp"], db.questColor)
+    end
+    return Percent(sample.xp, false, sample.maximum) .. " → " .. Tint(Percent(projected, false, sample.maximum), db.questColor)
+end
+
+-- 双倍是储备，不能与已完成任务相加。摘要仅绘制实际经验和可交任务能填满的部分。
+local function SummaryMeter(sample, reward, width, visible)
+    summary.track:SetShown(visible)
+    if not visible then summary.xp:Hide(); summary.quest:Hide(); return end
+    local height = 3
+    local at = width * sample.xp / sample.maximum
+    local gain = math.min(width - at, width * (reward or 0) / sample.maximum)
+    summary.track:SetSize(width, height)
+    summary.xp:SetShown(at > 0)
+    if at > 0 then summary.xp:SetSize(at, height) end
+    summary.quest:SetShown(gain > 0)
+    if gain > 0 then
+        summary.quest:ClearAllPoints()
+        summary.quest:SetPoint("LEFT", summary.track, "LEFT", at, 0)
+        summary.quest:SetSize(gain, height)
+    end
+end
+
+local function FillDetails(now, rate, eta, rested, level, atMax, locked, kills, perKill, bonus, food, stacks)
     local state = colorPreview and previewStats or state
-    local y = -14
-    local contentWidth = 272
     local wantsQuests = db.details.completed or db.details.incomplete or db.details.projected
     if wantsQuests and questsDirty and not colorPreview then ScanQuests() end
     local completed, incomplete = completed, incomplete
-    if colorPreview then now, rate, rested, completed, incomplete = 720, 180000, 120000, 240000, 90000 end
+    if colorPreview then
+        now, rested, completed, incomplete = 720, 120000, 240000, 90000
+        level, atMax, locked = (not atMax and level) or 24, false, false
+        eta = PreviewSeconds()
+        rate = (state.maximum - state.xp) * 3600 / eta
+        state.gained = rate * now / 3600
+    end
+    local canLevel = not atMax and not locked
+    local title = level and string.format(L["level.short"], level) or L["name"]
+    if level and canLevel then title = title .. "  →  " .. string.format(L["level.short"], level + 1) end
+    local status = atMax and L["maxLevel"] or locked and L["locked"] or ""
+    if canLevel and db.showETA then
+        status = eta and string.format(L["detail.eta"], Duration(eta, true)) or L["sampling"]
+    end
+    if panel.pinned ~= (pinned and not colorPreview) then RefreshPanel() end
+    Text(summary.level, db.showDetailLevel and title or "")
+    Text(summary.time, status)
+    local contentWidth = math.max(272, summary.level:GetStringWidth() + summary.time:GetStringWidth() + 20)
+    local meter = db.details.xp and state.xp ~= nil and not atMax
+    local header = db.showDetailLevel or status ~= ""
+    local y = (header and -db.detailSize - 12 or 0) - (meter and 24 or 14)
+    if summary.header ~= header then
+        summary.header = header
+        summary.track:ClearAllPoints()
+        summary.track:SetPoint("TOPLEFT", panel, "TOPLEFT", 14, header and -db.detailSize - 22 or -10)
+    end
+    summary.killNote:SetShown(db.details.kills and kills ~= nil)
     local groupsShown = 0
     for _, separator in ipairs(separators) do separator:Hide() end
     for _, group in ipairs(detailGroups) do
         local groupShown = false
         for _, key in ipairs(group) do
             local row = rows[key]
-            local show = colorPreview or db.details[key] == true
+            local show = db.details[key] == true and (key ~= "kills" or kills ~= nil)
             row.label:SetShown(show); row.value:SetShown(show)
             if row.help then row.help:SetShown(show) end
             if show then
@@ -645,17 +977,17 @@ local function FillDetails(now, rate, eta, rested)
                     groupsShown, groupShown = groupsShown + 1, true
                 end
                 local value
-                if key == "xp" then value = WithPercent(state.xp, false, state.maximum, db.startColor,
+                if key == "xp" then value = WithPercent(state.xp, false, state.maximum, summary.color,
                     Number(state.xp) .. " / " .. Number(state.maximum))
                 elseif key == "remaining" then value = WithPercent(state.xp and state.maximum - state.xp, false, state.maximum)
                 elseif key == "rate" then
                     value = rate and string.format(L["perHour"], Number(rate)) or L["sampling"]
                     if rate and now - state.started < 300 then value = value .. Tint(" · " .. L["sampling"], db.detailColor) end
                 elseif key == "rested" then value = WithPercent(rested, false, state.maximum, db.restedColor)
+                elseif key == "kills" then value = string.format(L["detail.killCount"], Number(kills))
                 elseif key == "completed" then value = WithPercent(completed, true, state.maximum, db.questColor)
                 elseif key == "incomplete" then value = WithPercent(incomplete, true, state.maximum)
-                elseif key == "projected" then value = state.xp and completed
-                    and Percent(state.xp, false, state.maximum) .. " → " .. Tint(Percent(state.xp + completed, false, state.maximum), db.questColor) or "—"
+                elseif key == "projected" then value = ProjectedXP(state, completed, canLevel)
                 elseif key == "levelTime" then value = state.levelSeconds and Duration(state.levelSeconds + now - state.levelTimeAt) or L["detail.unavailable"]
                 elseif key == "sessionTime" then value = Duration(now - state.started)
                 elseif key == "gained" then value = Number(state.gained) end
@@ -667,20 +999,61 @@ local function FillDetails(now, rate, eta, rested)
                 Text(row.value, value)
                 contentWidth = math.max(contentWidth, row.label:GetStringWidth() + row.value:GetStringWidth() + 24)
                 y = y - db.detailSize - 8
+                if key == "kills" then
+                    local note = string.format(L["detail.perKill"], Number(perKill))
+                    if food then note = note .. " · " .. L["detail.foodBonus"] end
+                    if stacks > 0 then note = note .. " · " .. string.format(L["detail.bagBonus"], stacks, stacks) end
+                    if bonus > 0 then note = note .. " · " .. string.format(L["detail.restBonus"], Number(bonus)) end
+                    Text(summary.killNote, note)
+                    summary.killNote:ClearAllPoints()
+                    summary.killNote:SetPoint("TOPLEFT", panel, "TOPLEFT", 14, y)
+                    contentWidth = math.max(contentWidth, summary.killNote:GetStringWidth())
+                    y = y - math.max(11, db.detailSize - 1) - 8
+                end
             end
         end
     end
-    Text(hint, (colorPreview and L["preview.short"] or pinned and L["unpin"] or L["pin"]) .. "\n" .. L["rightClick"])
-    contentWidth = math.max(contentWidth, hint:GetStringWidth())
-    panel:SetHeight(-y + 18 + 2 * math.max(9, db.detailSize - 1))
-    panel:SetWidth(contentWidth + 28)
-    panel:ClearAllPoints()
-    local below = not frame:GetBottom() or frame:GetBottom() > panel:GetHeight() + 12
-    local anchor = db.layout == "right" and "RIGHT" or db.layout == "center" and "" or "LEFT"
-    panel:SetPoint((below and "TOP" or "BOTTOM") .. anchor, frame, (below and "BOTTOM" or "TOP") .. anchor, 0, below and -4 or 4)
+    hint:SetShown(db.showDetailHints)
+    if db.showDetailHints then
+        local action = colorPreview and L["preview.short"] or pinned and ("|cffffcf60" .. L["pinned"] .. "|r  " .. L["unpin"]) or db.pinEnabled and L["pin"]
+        Text(hint, (action and action .. "   ·   " or "") .. L["drag"] .. "   ·   " .. L["rightClick"])
+        contentWidth = math.max(contentWidth, hint:GetStringWidth())
+    end
+    local showReward = canLevel and (db.details.completed or db.details.projected)
+    SummaryMeter(state, showReward and completed, contentWidth, meter)
+    panel:SetSize(contentWidth + 28, -y + (db.showDetailHints and 17 + math.max(12, db.detailSize - 1) or 6))
+    PositionPanel()
 end
 
-local function ShowSegment(bar, overlay, fraction, predicted, index, split)
+LayoutForecast = function(bar, xp, width, overlay, split)
+    local first, last = overlay.first, overlay.last
+    if width <= 0 then return end
+    -- 预测段只向左延伸到当前经验圆弧的起点。右端、渐变和纹理坐标仍按真实进度定位。
+    local pad = xp.endRadius and xp.endSpan >= 1 and math.min(xp.endRadius, xp.endSpan) or 0
+    local edge = first > 0 and xp or bar
+    overlay:ClearAllPoints()
+    overlay:SetPoint("TOPLEFT", edge, first > 0 and "TOPRIGHT" or "TOPLEFT", -pad, 0)
+    overlay:SetPoint("BOTTOMLEFT", edge, first > 0 and "BOTTOMRIGHT" or "BOTTOMLEFT", -pad, 0)
+    local span = width * (last - first)
+    overlay:SetWidth(span + pad)
+    Styles.ForecastEnd(overlay, span, last >= 1)
+    first = math.max(0, first - pad / width)
+    overlay:SetTexCoord(first, last, 0, 1)
+    local colors = (overlay == restedOverlay or overlay == secondRestedOverlay) and forecastColors.rested or forecastColors.quest
+    local offset, scale = bar == secondFill and 0.5 or 0, split and 0.5 or 1
+    PaintTexture(overlay, colors[1], colors[2], offset + first * scale, offset + last * scale, colors[3])
+end
+
+local function ShowForecast(bar, xp, width, overlay, split, value, last)
+    local visible = last > value and width > 0
+    overlay:SetShown(visible)
+    if visible then
+        overlay.first, overlay.last = value, last
+        LayoutForecast(bar, xp, width, overlay, split)
+    end
+end
+
+local function ShowSegment(bar, fraction, predicted, restedFraction, index, split)
     local _, value = Model.SegmentRange(0, fraction, index, split)
     local width = bar:GetWidth()
     -- Keep tiny nonzero XP visible without changing its reported numeric value.
@@ -691,21 +1064,11 @@ local function ShowSegment(bar, overlay, fraction, predicted, index, split)
     local texture = bar:GetStatusBarTexture()
     texture:SetTexCoord(0, value, 0, 1)
     if texture:IsShown() ~= (value > 0) then texture:SetShown(value > 0) end
-    local first, last = Model.SegmentRange(fraction, math.min(1, fraction + predicted), index, split)
-    first = math.max(first, value)
-    overlay:SetShown(last > first and width > 0)
-    if last > first and width > 0 then
-        overlay:ClearAllPoints()
-        local edge = value > 0 and texture or bar
-        local top, bottom = value > 0 and "TOPRIGHT" or "TOPLEFT", value > 0 and "BOTTOMRIGHT" or "BOTTOMLEFT"
-        overlay:SetPoint("TOPLEFT", edge, top, 0, 0)
-        overlay:SetPoint("BOTTOMLEFT", edge, bottom, 0, 0)
-        overlay:SetWidth(width * (last - first))
-        overlay:SetTexCoord(first, last, 0, 1)
-        local colors = (overlay == restedOverlay or overlay == secondRestedOverlay) and forecastColors.rested or forecastColors.quest
-        local offset, scale = split and (index - 1) * 0.5 or 0, split and 0.5 or 1
-        PaintTexture(overlay, colors[1], colors[2], offset + first * scale, offset + last * scale, colors[3])
-    end
+    Styles.ForecastEnd(texture, width * value, value >= 1)
+    local _, restedEnd = Model.SegmentRange(fraction, math.min(1, fraction + restedFraction), index, split)
+    local _, questEnd = Model.SegmentRange(fraction, math.min(1, fraction + predicted), index, split)
+    ShowForecast(bar, texture, width, index == 2 and secondRestedOverlay or restedOverlay, split, value, restedEnd)
+    ShowForecast(bar, texture, width, index == 2 and secondPrediction or prediction, split, value, questEnd)
 end
 
 local function ShowQuestMarker(bar, marker, show, position)
@@ -722,6 +1085,26 @@ local function ShowQuestMarker(bar, marker, show, position)
         end
     end
     if marker:IsShown() ~= shown then marker:SetShown(shown) end
+end
+
+local function ShowOriginal(fraction, predicted, restedFraction, showQuestMarker, questEnd)
+    for _, join in ipairs(joins) do
+        local edge = join.edge
+        local normal = fraction > 0 and (fraction > edge or not join.atLeft and fraction == edge)
+        join[1]:SetShown(join.enabled and normal)
+        join[2]:SetShown(join.enabled and not normal and predicted > 0 and fraction <= edge
+            and (fraction + predicted > edge or not join.atLeft and fraction + predicted == edge))
+        join[3]:SetShown(join.enabled and not normal and restedFraction > 0 and fraction <= edge
+            and (fraction + restedFraction > edge or not join.atLeft and fraction + restedFraction == edge))
+    end
+    local split = BadgeLayout() == "center"
+    ShowSegment(fill, fraction, predicted, restedFraction, 1, split)
+    if split then
+        ShowSegment(secondFill, fraction, predicted, restedFraction, 2, true)
+    end
+    local endsOnSecondBar = split and questEnd > 0.5
+    ShowQuestMarker(fill, questMarker, showQuestMarker and not endsOnSecondBar, split and questEnd * 2 or questEnd)
+    ShowQuestMarker(secondFill, secondQuestMarker, showQuestMarker and endsOnSecondBar, questEnd * 2 - 1)
 end
 
 Render = function()
@@ -744,40 +1127,52 @@ Render = function()
     local checkRested = restedCheckPending and canObserveRested
     restedCheckPending = false
     if not canObserveRested then hadRestedXP = nil end
-    if not shown then panel:Hide(); pinned = false; hovering = false; SyncTimeRefresh(); return end
+    if not shown then
+        StopBuffs()
+        if modern then Styles.Hide() end
+        panel:Hide(); pinned = false; hovering = false; SyncTimeRefresh(); return
+    end
+    SyncBuffs()
     local rate, eta = Model.Estimate(state, now, locked)
     local fraction = valid and state.xp / state.maximum or 0
     if preview and (not valid or atMax) then fraction = 0.482 end
     if colorPreview then fraction = 0.35 end
-    Text(levelText, Number(colorPreview and (level or 88) or level))
     local rested = Model.ReadRestedXP()
     if rested == nil then
         hadRestedXP = nil
     elseif checkRested then
         ObserveRestedXP(rested)
     end
+    local detailRested = rested
     rested = rested or 0
     local percent = (colorPreview or valid or preview) and string.format("%.1f%%", fraction * 100) or "—"
-    if colorPreview or (db.showRested and valid and rested > 0) then
+    if db.showRestedPercent and (colorPreview or (db.showRested and valid and rested > 0)) then
         local r = db.restedColor
         percent = percent .. string.format(" |cff%02x%02x%02x(+%.1f%%)|r",
             math.floor(r[1] * 255 + 0.5), math.floor(r[2] * 255 + 0.5), math.floor(r[3] * 255 + 0.5),
             colorPreview and 20 or rested / maximum * 100)
     end
-    if not db.showPercent and not colorPreview then percent = "" end
-    if db.layout == "plain" then percent = string.format(L["level"], Number(level)) .. "  ·  " .. percent end
-    Text(percentText, percent)
-    local estimate = eta and Duration(eta, true)
-    if eta and now - state.started < 300 then
-        estimate = eta >= 3600 and string.format(L["time.hours"], math.floor(eta / 3600 + 0.5)) or estimate
-        estimate = string.format(L["eta.early"], estimate)
-    elseif eta then estimate = string.format(L["eta"], estimate) end
-    if colorPreview then estimate = string.format(L["eta"], Duration(7800, true)) end
-    Text(etaText, estimate or "")
-    etaText:SetShown(colorPreview or (db.showETA and eta ~= nil and not atMax))
+    if not db.showPercent then percent = "" end
+    local shownLevel = colorPreview and (atMax or not level) and 24 or level
+    local estimate, kills, perKill, bonus = "", nil, nil, nil
+    local food, stacks = false, 0
+    local detailsVisible = colorPreview or pinned or (hovering and db.hoverEnabled)
+    if buffMode then food, stacks, bonusExpiry = Buffs:GetBonuses(now) end
+    if colorPreview then
+        if db.showETA then estimate = Model.CompactTime(PreviewSeconds()) end
+        kills, perKill, bonus = Model.KillsToLevel(shownLevel, previewStats.maximum - previewStats.xp, 120000, food, stacks)
+    elseif canObserveRested then
+        if db.showETA then estimate = Model.CompactTime(eta) end
+        if db.showKills or (detailsVisible and db.details.kills) then
+            kills, perKill, bonus = Model.KillsToLevel(level, state.maximum - state.xp, detailRested, food, stacks)
+        end
+    end
+    if not kills then bonusExpiry = nil end
+    local killText = db.showKills and kills and tostring(kills) or ""
     if db.showCompleted and questsDirty then ScanQuests() end
     local questXP = db.showCompleted and valid and completed or 0
     local predicted, questEnd = 0, fraction
+    local showQuestMarker = false
     local restedFraction = db.showRested and valid and math.min(1 - fraction, rested / maximum) or 0
     if colorPreview then
         predicted, restedFraction = 0.40, 0.20
@@ -788,47 +1183,27 @@ Render = function()
         if projectedXP > maximum then
             predicted = 1 - fraction
             questEnd = (projectedXP % maximum) / maximum
+            showQuestMarker = true
         else
             predicted = questXP / maximum
             questEnd = projectedXP / maximum
+            -- 直接比较经验值，避免条尾截断或像素取整误判完全覆盖。
+            showQuestMarker = db.showRested and rested >= questXP
         end
     end
-    for _, join in ipairs(joins) do
-        local edge = join.edge
-        local normal = fraction > 0 and (fraction > edge or not join.atLeft and fraction == edge)
-        join[1]:SetShown(join.enabled and normal)
-        join[2]:SetShown(join.enabled and not normal and predicted > 0 and fraction <= edge
-            and (fraction + predicted > edge or not join.atLeft and fraction + predicted == edge))
-        join[3]:SetShown(join.enabled and not normal and restedFraction > 0 and fraction <= edge
-            and (fraction + restedFraction > edge or not join.atLeft and fraction + restedFraction == edge))
+    if modern then
+        Styles.Render(shownLevel, atMax and not colorPreview, percent, estimate,
+            fraction, predicted, restedFraction, showQuestMarker, questEnd, colorPreview or preview, killText)
+    else
+        Styles.RenderOriginalText(originalText, percent, estimate, killText, shownLevel)
+        ShowOriginal(fraction, predicted, restedFraction, showQuestMarker, questEnd)
     end
-    local split = db.layout == "center"
-    ShowSegment(fill, restedOverlay, fraction, restedFraction, 1, split)
-    ShowSegment(fill, prediction, fraction, predicted, 1, split)
-    if split then
-        ShowSegment(secondFill, secondRestedOverlay, fraction, restedFraction, 2, true)
-        ShowSegment(secondFill, secondPrediction, fraction, predicted, 2, true)
-    end
-    local showQuestMarker = colorPreview or questXP > 0
-    local endsOnSecondBar = split and questEnd > 0.5
-    ShowQuestMarker(fill, questMarker, showQuestMarker and not endsOnSecondBar, split and questEnd * 2 or questEnd)
-    ShowQuestMarker(secondFill, secondQuestMarker, showQuestMarker and endsOnSecondBar, questEnd * 2 - 1)
-    if colorPreview or pinned or (hovering and db.hoverEnabled) then
-        FillDetails(now, rate, eta, rested)
+    if detailsVisible then
+        FillDetails(now, rate, eta, detailRested, level, atMax, locked, kills, perKill, bonus, food, stacks)
         SetDetails(true)
     end
     refreshCount = refreshCount + 1
     SyncTimeRefresh()
-end
-
-local function Flush()
-    pending = nil
-    if active then Render() end
-end
-
-local function QueueRefresh()
-    if not active or pending then return end
-    pending = C_Timer.NewTimer(0.05, Flush)
 end
 
 local function OnEvent(event, arg1, arg2)
@@ -869,12 +1244,15 @@ local function ApplyNative()
 end
 
 local function Toggle(enabled)
+    StopPanelDrag(true)
     StopPreviewDrag(true)
+    StopBuffs()
     YUI.Event:OffOwner(owner)
     CancelTimers()
     listeners = 0
     local wasActive = active
     active, preview, pinned, hovering = enabled == true, false, false, false
+    if panel then panel:Hide() end
     colorPreview = false
     db = Config()
     ResetRestedNotice(active and db.notifyRestedDepleted == true)
@@ -893,6 +1271,7 @@ local function Toggle(enabled)
 end
 
 local function Change()
+    StopPanelDrag(true)
     StopPreviewDrag(true)
     CancelTimers()
     local notify = active and db.notifyRestedDepleted == true
@@ -931,19 +1310,23 @@ function Feature:GetOptions()
         local field = extra or {}
         field.type, field.label, field.fontStyleSource = kind, L["setting." .. key], key
         field.get = function() return Config()[key] end
-        if key == "cornerMode" then
+        if key == "cornerMode" or key == "detailCornerMode" then
             field.get = function()
-                local mode = Config().cornerMode
+                local mode = Config()[key]
                 return (mode == "square" or mode == "rounded") and mode or "theme"
             end
             field.set = function(value)
                 db = Config()
-                db.cornerMode = (value == "square" or value == "rounded") and value or nil
+                db[key] = (value == "square" or value == "rounded") and value or nil
                 if frame and (active or preview or colorPreview) then
+                    if key == "detailCornerMode" then RefreshPanel(); return end
                     RefreshTrack(track)
                     RefreshTrack(secondTrack)
                 end
             end
+        elseif key == "showBuffs" then
+            field.get = function() return WantsBuffs(Config()) end
+            field.set = function(value) Config().showBuffs = value == true; Change() end
         elseif key == "notifyRestedDepleted" then
             field.set = function(value)
                 Config()[key] = value
@@ -955,7 +1338,8 @@ function Feature:GetOptions()
         else
             field.set = function(value) Config()[key] = value; Change() end
         end
-        if key == "layout" or key == "gradient" or key == "restedGradient" or key == "questGradient" then
+        if key == "layout" or key == "gradient" or key == "restedGradient" or key == "questGradient"
+            or key == "barStyle" or key == "showBuffs" or key == "textLayout" then
             field.onChange = function() if Feature.RefreshCurrentModule then Feature.RefreshCurrentModule() end end
         end
         return field
@@ -973,6 +1357,7 @@ function Feature:GetOptions()
             if field.type == "slider" then field.inline, field.inputWidth = true, 48 end
             if field.type ~= "checkbox" and field.type ~= "button" then
                 field.inlineLabel, field.labelWidth, field.controlWidth, field.gap = true, 140, 180, 0
+                field.labelJustifyH = "LEFT"
             end
         end
         return { type = "row", gap = 18, children = children }
@@ -986,19 +1371,58 @@ function Feature:GetOptions()
             { text = L["font.damage"], value = "damage", fontPath = DAMAGE_TEXT_FONT },
         } })
     end
+    local original = db.barStyle == "original"
+    local function OffsetSlider(key)
+        local limit = original and key == "barTextOffsetY" and 20 or 40
+        local field = Field("slider", key, { min = -limit, max = limit, step = 1 })
+        if original then return field end
+        field.get = function()
+            local config = Config()
+            local offsets = config.textOffsets[config.textLayout]
+            return TextOffset(offsets and offsets[key])
+        end
+        field.set = function(value)
+            local config = Config()
+            local layouts, mode = config.textOffsets, config.textLayout
+            layouts[mode] = layouts[mode] or {}
+            layouts[mode][key] = TextOffset(value)
+            Change()
+        end
+        return field
+    end
+    local function Offsets(prefix)
+        return Row(OffsetSlider(prefix .. "TextOffsetX"), OffsetSlider(prefix .. "TextOffsetY"))
+    end
     local options = {
         Section("layout"),
-        Row(Field("dropdown", "layout", { options = Choices("layout.", { "left", "right", "center", "plain" }) }),
-            Field("dropdown", "ring", { options = Choices("ring.", ringOrder), disabled = db.layout == "plain" })),
-        Row(Field("slider", "width", { min = 300, max = 700, step = 1 }), Field("slider", "height", { min = 4, max = 64, step = 1 })),
-        Row(Field("slider", "diameter", { min = 36, max = 80, step = 1, tooltip = L["setting.diameter.tooltip"], disabled = db.layout == "plain" })),
-        Section("track"),
-        Row(Field("dropdown", "cornerMode", { options = Choices("corner.", { "theme", "square", "rounded" }) })),
-        Row(Field("color", "backgroundColor", { hasAlpha = true }), Field("color", "borderColor", { hasAlpha = true })),
-        Section("fill"),
-        Row(Field("texture", "texture")),
-        Row(Field("checkbox", "gradient"), Field("checkbox", "vertical", { disabled = not db.gradient })),
-        Row(Field("color", "startColor", { hasAlpha = true }), Field("color", "endColor", { hasAlpha = true, disabled = not db.gradient })),
+        Row(Field("dropdown", "barStyle", { options = Choices("style.", { "original", "wind", "line", "orbit", "ribbon" }) }),
+            Field("dropdown", "textLayout", { options = Choices("textLayout.", { "classic", "equal", "level", "sym", "straight" }), disabled = original })),
+        Row(Field("slider", "width", { min = 300, max = 700, step = 1 }),
+            Field("slider", original and "height" or "styleHeight", { min = 4, max = 64, step = 1 })),
+    }
+    local function Add(item) options[#options + 1] = item end
+    if original then
+        Add(Row(Field("dropdown", "layout", { options = Choices("layout.", { "left", "right", "center", "plain" }) }),
+            Field("dropdown", "ring", { options = Choices("ring.", ringOrder), disabled = db.layout == "plain" })))
+        Add(Row(Field("slider", "diameter", { min = 36, max = 80, step = 1, tooltip = L["setting.diameter.tooltip"], disabled = db.layout == "plain" })))
+        Add(Section("track"))
+        Add(Row(Field("dropdown", "cornerMode", { options = Choices("corner.", { "theme", "square", "rounded" }) })))
+        Add(Row(Field("color", "backgroundColor", { hasAlpha = true }), Field("color", "borderColor", { hasAlpha = true })))
+        Add(Section("fill"))
+        Add(Row(Field("texture", "texture")))
+        Add(Row(Field("checkbox", "gradient"), Field("checkbox", "vertical", { disabled = not db.gradient })))
+        Add(Row(Field("color", "startColor", { hasAlpha = true }), Field("color", "endColor", { hasAlpha = true, disabled = not db.gradient })))
+    end
+    if Buffs and Buffs.supported then
+        local disabled = not WantsBuffs(db)
+        Add(Section("buffs"))
+        Add(Row(Field("checkbox", "showBuffs", { tooltip = L["setting.showBuffs.tooltip"] }), Field("dropdown", "buffPosition", {
+            options = Choices("buffPosition.", { "right", "left", "bl", "br", "tl", "tr" }), disabled = disabled })))
+        Add(Row(Field("slider", "buffSize", { min = 20, max = 64, step = 1, disabled = disabled }),
+            Field("checkbox", "showBuffMissing", { disabled = disabled })))
+        Add(Row(Field("checkbox", "showBuffCount", { disabled = disabled }), Field("checkbox", "showBuffTime", { disabled = disabled })))
+    end
+    local shared = {
         Section("restedFill"),
         Row(Field("checkbox", "showRested"),
             Field("checkbox", "notifyRestedDepleted", { tooltip = L["setting.notifyRestedDepleted.tooltip"] })),
@@ -1009,18 +1433,29 @@ function Feature:GetOptions()
         Row(Field("checkbox", "questGradient"), Field("checkbox", "questVertical", { disabled = not db.questGradient })),
         Row(Field("color", "questColor", { hasAlpha = true }), Field("color", "questEndColor", { hasAlpha = true, disabled = not db.questGradient })),
         Section("barText"),
+        Row(Field("checkbox", "showLevel"), Field("dropdown", "levelFormat", { options = Choices("levelFormat.", { "auto", "lv", "suffix", "number" }) })),
+        not original and db.textLayout == "sym" and Row(Field("checkbox", "showNextLevel")),
         Row(Font("font"), Field("dropdown", "textStyle", { options = GUI2.Form:BuildFontOutlineOptions() })),
         Row(Field("slider", "levelSize", { min = 12, max = 36, step = 1 }), Field("color", "levelColor", { hasAlpha = true })),
-        Row(Field("slider", "levelTextOffsetX", { min = -40, max = 40, step = 1 }), Field("slider", "levelTextOffsetY", { min = -40, max = 40, step = 1 })),
+        Offsets("level"),
         Row(Field("slider", "barSize", { min = 9, max = 22, step = 1 }), Field("color", "barColor", { hasAlpha = true })),
-        Row(Field("slider", "barTextOffsetY", { min = -20, max = 20, step = 1 })),
-        Row(Field("checkbox", "showPercent"), Field("checkbox", "showETA")),
+        Offsets("bar"),
+        Offsets("eta"),
+        Row(Field("checkbox", "showPercent"), Field("checkbox", "showRestedPercent")),
+        Row(Field("checkbox", "showKills", { tooltip = L["setting.showKills.tooltip"] }), Field("checkbox", "showETA")),
         Section("detailText"),
-        Row(Field("slider", "detailBackgroundAlpha", { min = 0, max = 1, step = 0.01, precision = 2, tooltip = L["setting.detailBackgroundAlpha.tooltip"] })),
+        Row(Field("slider", "detailBackgroundAlpha", { min = 0, max = 1, step = 0.01, precision = 2, tooltip = L["setting.detailBackgroundAlpha.tooltip"] }),
+            Field("dropdown", "detailCornerMode", { options = Choices("corner.", { "theme", "square", "rounded" }) })),
+        Row({ type = "button", label = L["setting.resetDetailPosition"], onClick = function()
+            Config().detailPosition = nil
+            Change()
+        end }),
         Row(Font("detailFont"), Field("dropdown", "detailTextStyle", { options = GUI2.Form:BuildFontOutlineOptions() })),
         Row(Field("slider", "detailSize", { min = 9, max = 20, step = 1 }), Field("color", "detailColor", { hasAlpha = true })),
         Section("details"),
+        Row(Field("checkbox", "showDetailLevel"), Field("checkbox", "showDetailHints")),
     }
+    for _, item in ipairs(shared) do if item then Add(item) end end
     local function DetailField(key)
         return { type = "checkbox", label = L["detail." .. key],
             get = function() return Config().details[key] == true end,
@@ -1034,7 +1469,8 @@ function Feature:GetOptions()
     options[#options + 1] = Row(Field("checkbox", "hideMax"), Field("checkbox", "hideNative"))
     options[#options + 1] = { type = "button", label = L["setting.reset"], onClick = function()
         local config = Config()
-        config.cornerMode = nil
+        config.cornerMode, config.showBuffs, config.etaTextOffsetY = nil, nil, nil
+        config.detailCornerMode, config.detailPosition = nil, nil
         for key, value in pairs(defaults) do
             if type(value) == "table" then
                 config[key] = {}
@@ -1055,6 +1491,7 @@ function Feature:GetOptions()
 end
 
 function Feature:OnSettingsLeave()
+    StopPanelDrag(true)
     StopPreviewDrag(true)
     if leaveTimer then leaveTimer:Cancel(); leaveTimer = nil end
     hovering = false
@@ -1063,8 +1500,11 @@ function Feature:OnSettingsLeave()
 end
 
 function Feature:GetStats()
-    return { active = active, listeners = listeners, pending = pending ~= nil,
-        timers = (pending and 1 or 0) + (leaveTimer and 1 or 0) + (timeTimer and 1 or 0), events = eventCount,
+    local buffListeners, buffTimers = 0, 0
+    if buffMode then buffListeners, buffTimers = Buffs:Stats() end
+    return { active = active, listeners = listeners + buffListeners, pending = pending ~= nil,
+        timers = (pending and 1 or 0) + (leaveTimer and 1 or 0) + (timeTimer and 1 or 0) + buffTimers, events = eventCount,
+        buffListeners = buffListeners, buffTimers = buffTimers,
         timeRefresh = timeTimer ~= nil,
         refreshes = refreshCount, rows = #detailKeys, idleTickers = 0 }
 end

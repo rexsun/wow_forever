@@ -156,6 +156,22 @@ function API.GetPlayer()
     return { level = Integer(level), class = ok and Public(class, "string"), className = ok and Public(className, "string") }
 end
 
+local function AreaName(value)
+    local name = Public(value, "string")
+    if name and name:find("%S") then return name end
+end
+
+function API.GetPlayerZone()
+    if not YUI.IsForever then return end
+    return AreaName(Read(_G.GetRealZoneText)) or AreaName(Read(_G.GetZoneText))
+end
+
+function API.GetAreaName(areaID)
+    if YUI.IsForever and Integer(areaID) then
+        return AreaName(Read(_G.C_Map and _G.C_Map.GetAreaInfo, areaID))
+    end
+end
+
 function API.GetEffectiveLevel()
     local value = Read(UnitEffectiveLevel, "player")
     return Integer(value)
@@ -225,21 +241,23 @@ local function NormalizeRoles(raw)
     }
 end
 
-local function NormalizeMember(raw)
+local function NormalizeMember(raw, roster)
     raw = Table(raw)
     if not raw then return end
+    local isLeader = Public(raw.isLeader, "boolean")
     return {
         name = Public(raw.name, "string"), specName = Public(raw.specName, "string"),
+        areaName = YUI.IsForever and (not roster or isLeader) and AreaName(raw.areaName) or nil,
         level = Integer(raw.level), class = Public(raw.classFilename, "string"),
         role = Public(raw.assignedRole, "string"),
         roles = NormalizeRoles(raw.lfgRoles),
-        isLeader = Public(raw.isLeader, "boolean"),
+        isLeader = isLeader,
     }
 end
 
-local function Member(func, ...)
+local function Member(func, roster, ...)
     local raw = Read(func, ...)
-    local ok, normalized = pcall(NormalizeMember, raw)
+    local ok, normalized = pcall(NormalizeMember, raw, roster)
     if ok then return normalized end
 end
 
@@ -318,18 +336,21 @@ function API.GetResult(id, withRoster)
     local entry, reason = Entry(api.GetSearchResultInfo, true, id)
     if not entry or not withRoster then return entry, reason end
     entry.id = id
-    local lead = Member(api.GetSearchResultLeaderInfo, id)
+    local lead = Member(api.GetSearchResultLeaderInfo, false, id)
     if entry.members == 1 then
-        local solo = Member(api.GetSearchResultPlayerInfo, id, 1) or lead
+        local solo = Member(api.GetSearchResultPlayerInfo, false, id, 1) or lead
         if solo then
             entry.level, entry.class, entry.roles, entry.specName = solo.level, solo.class, solo.roles, solo.specName
+            entry.areaName = solo.areaName or (lead and lead.areaName)
         end
     else
-        if lead then entry.level, entry.class = lead.level, lead.class end
+        if lead then entry.level, entry.class, entry.areaName = lead.level, lead.class, lead.areaName end
         entry.roster = {}
         if entry.members <= 10 then
             for index = 1, entry.members do
-                entry.roster[index] = Member(api.GetSearchResultPlayerInfo, id, index) or false
+                entry.roster[index] = Member(api.GetSearchResultPlayerInfo, true, id, index) or false
+                local member = entry.roster[index]
+                if member and member.isLeader and not entry.areaName then entry.areaName = member.areaName end
             end
         end
     end

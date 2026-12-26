@@ -4401,8 +4401,8 @@ local function RenderKeyHeldSetting(parent, x, y, width)
         T("settings.key_held_tooltip", "开启后，持续按住按键可连续施放支持此功能的法术，松开停止。直接修改游戏 CVar：ActionButtonUseKeyHeldSpell，与游戏设置同步，不随 YUI 配置方案保存或切换。战斗中无法修改。"))
 end
 
-local function RenderRankUpgradeSetting(parent, db, x, y, width)
-    local field = {
+local function RenderSpellSettings(parent, db, x, y, width)
+    local upgrade = {
         type = "checkbox",
         label = T("settings.auto_rank_upgrade"),
         tooltip = T("settings.auto_rank_upgrade_tooltip"),
@@ -4437,9 +4437,27 @@ local function RenderRankUpgradeSetting(parent, db, x, y, width)
             end
         end,
     }
-    local height = RenderAligned(parent, { field }, x, y, width, 1, { bodyWidth = 24, minBodyWidth = 24 })
-    if field.widget and field.widget.SetHitRectInsets then
-        field.widget:SetHitRectInsets(-(ALIGNED_LAYOUT.labelWidth + ALIGNED_LAYOUT.labelGap), 0, 0, 0)
+    local add = {
+        type = "checkbox",
+        label = T("settings.auto_add_spells"),
+        tooltip = T("settings.auto_add_spells_tooltip"),
+        default = true,
+        get = function() return db.interaction.autoAddSpells ~= false end,
+        set = function(value)
+            local yab = GetYAB()
+            if not (yab and yab.RankUpgrade) then return end
+            local enabled = value == true
+            if (db.interaction.autoAddSpells ~= false) == enabled then return end
+            yab.RankUpgrade:SetAddEnabled(enabled)
+            PatchGlobalConfigSetSetting("interaction", "autoAddSpells", enabled, "settings:auto-add-spells")
+        end,
+    }
+    local fields = { upgrade, add }
+    local height = RenderAligned(parent, fields, x, y, width, 1, { bodyWidth = 24, minBodyWidth = 24 })
+    for _, field in ipairs(fields) do
+        if field.widget and field.widget.SetHitRectInsets then
+            field.widget:SetHitRectInsets(-(ALIGNED_LAYOUT.labelWidth + ALIGNED_LAYOUT.labelGap), 0, 0, 0)
+        end
     end
     return height + ALIGNED_LAYOUT.rowGap
 end
@@ -4763,15 +4781,13 @@ local function RenderCurrentOptions(parent, cfg, formWidth, onRerender, db)
         local rankAlongside = rankUpgrade and secondColumn
         if rankUpgrade then y = -10 end
         local stateFieldsY = y
-        local firstRowHeight = RenderKeyDownSetting(parent, x, y, rankAlongside and leftColumnWidth or sectionWidth,
+        y = y - RenderKeyDownSetting(parent, x, y, rankAlongside and leftColumnWidth or sectionWidth,
             rankAlongside and { bodyWidth = 24, minBodyWidth = 24 } or nil)
         if rankAlongside then
-            firstRowHeight = math.max(firstRowHeight,
-                RenderRankUpgradeSetting(parent, db, stateX, y, stateWidth))
+            stateFieldsY = stateFieldsY - RenderSpellSettings(parent, db, stateX, stateFieldsY, stateWidth)
+        elseif rankUpgrade then
+            y = y - RenderSpellSettings(parent, db, x, y, sectionWidth)
         end
-        y = y - firstRowHeight
-        if rankAlongside then stateFieldsY = y end
-        if rankUpgrade and not rankAlongside then y = y - RenderRankUpgradeSetting(parent, db, x, y, sectionWidth) end
         if HasClientCapability("heldBindings") then
             y = y - RenderKeyHeldSetting(parent, x, y, sectionWidth)
         end

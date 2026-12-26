@@ -14,6 +14,10 @@ function Model.QuestTitle(quest)
 end
 
 local function IsCurrentDungeon(snapshot, row)
+    if row.finishedHere then return false end
+    if row.instanceID and snapshot.currentInstanceID then
+        return row.instanceID == snapshot.currentInstanceID
+    end
     return row.dungeon and (
         (snapshot.currentDungeonMapID ~= nil and snapshot.currentDungeonMapID == row.instanceMapID)
         or (snapshot.currentDungeon ~= nil and snapshot.currentDungeon == row.instance))
@@ -25,16 +29,18 @@ local function IsCurrentArea(snapshot, id, name)
 end
 
 local function IsLocal(snapshot, row)
-    return IsCurrentDungeon(snapshot, row) or IsCurrentArea(snapshot, row.areaId, row.areaName)
+    if row.finishedHere then return false end
+    if snapshot.inRaid or (row.instanceID and snapshot.inDungeon) then return IsCurrentDungeon(snapshot, row) end
+    return row.atEntrance or IsCurrentDungeon(snapshot, row) or IsCurrentArea(snapshot, row.areaId, row.areaName)
 end
 
 local function IsTurnInFromHere(snapshot, row)
-    return row.ready and not row.dungeon and row.areaId ~= nil
+    return row.ready and not snapshot.inRaid and not row.dungeon and row.areaId ~= nil
         and IsCurrentArea(snapshot, row.objectiveAreaId, row.objectiveAreaName or row.logAreaName)
 end
 
 local function IsProgressLocal(snapshot, row, here)
-    if snapshot.inDungeon and (snapshot.currentDungeonMapID or snapshot.currentDungeon) then
+    if snapshot.inDungeon and (snapshot.currentInstanceID or snapshot.currentDungeonMapID or snapshot.currentDungeon) then
         return IsCurrentDungeon(snapshot, row)
     end
     if here ~= nil then return here end

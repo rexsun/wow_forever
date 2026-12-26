@@ -341,7 +341,7 @@ function SS.Build()
     f.close = x
     local b = CreateFrame("Button", SS.BTN, f, "SecureActionButtonTemplate,UIPanelButtonTemplate")
     b:SetSize(234, 22); b:SetPoint("BOTTOM", f, "BOTTOM", 0, 7)
-    if b.RegisterForClicks then b:RegisterForClicks("AnyDown") end
+    if b.RegisterForClicks then b:RegisterForClicks("AnyUp", "AnyDown") end
     if ns.SkinButton then ns.SkinButton(b) end
     b:SetScript("OnEnter", function(self)
         local st = SS.st or {}

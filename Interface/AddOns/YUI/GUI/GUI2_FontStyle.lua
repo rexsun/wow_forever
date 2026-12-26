@@ -145,7 +145,7 @@ function Style:MergeOptions(options, rules)
                         local height = inline and 26 or 46
                         local row = GUI:CreateFrame(parent, {width=total,height=height})
                         row:SetPoint("TOPLEFT", x, y)
-                        local label = GUI:CreateText(row, item.label, "font.size.md", "color.text.primary")
+                        local label = GUI:CreateText(row, item.label, "font.size.md", "color.text.primary", item.labelJustifyH)
                         label:SetPoint("TOPLEFT", 0, 0)
                         local offset = inline and math.min(item.labelWidth or 100, total-Style.MIN_CONTROL_WIDTH) or 0
                         label:SetWidth(inline and offset-8 or total)

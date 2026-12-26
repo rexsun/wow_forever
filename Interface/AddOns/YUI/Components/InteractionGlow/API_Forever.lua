@@ -44,23 +44,46 @@ local blockedByFileID = {
 }
 local cursorByName, blockedByName = {}, {}
 -- Known containers can have a generic cursor and no loot evidence until opened.
--- Local patch of this pack: world, dungeon and locked chests, not quest-only containers.
-local chests = {}
-for _, id in ipairs({
-    2039, 2843, 2849, 2850, 2852, 2855, 2857, 3714, 4149, 19021, 74448, 75293, 75298, 75299, 75300,
-    103821, 105570, 105578, 105579, 106318, 106319, 123329, 123330, 123331, 123332, 123333,
-    131978, 131979, 141596, 153451, 153453, 153454, 153461, 153462, 153463, 153464, 153468, 153469,
-    160836, 160845, 161495, 169243, 176944, 177790, 177792, 177794, 177844, 178244, 178245, 178246,
-    179486, 179487, 179488, 179489, 179490, 179491, 179492, 179493, 179494, 179496, 179497, 179498,
-    179501, 179516, 179545, 179564, 179697, 179703, 180690, 180691, 181366, 626718, 626752,
-}) do chests[id] = true end
--- Forever adds chests no list has yet. Whole nouns only: a mailbox also ends in the Chinese "box".
+-- 仅收录可独立拾取或开锁的箱子。任务专用容器仍由任务进度决定是否显示。
+-- 数字 ID 来源与筛选说明见 Docs/Components/InteractionGlow/quest-object-relations.md。
+local chests = {
+    -- 野外宝箱、铁箍箱、秘银箱及阵营宝箱
+    [2039] = true, [2843] = true, [2844] = true, [2845] = true, [2846] = true, [2847] = true,
+    [2849] = true, [2850] = true, [2851] = true, [2852] = true, [2853] = true, [2854] = true,
+    [2855] = true, [2856] = true, [2857] = true, [3714] = true, [3715] = true, [4095] = true,
+    [4096] = true, [4148] = true, [4149] = true, [74447] = true, [74448] = true, [75293] = true,
+    [75295] = true, [75296] = true, [75297] = true, [75298] = true, [75299] = true, [75300] = true,
+    [105570] = true, [105571] = true, [105577] = true, [105578] = true, [105579] = true, [105580] = true,
+    [105581] = true, [106318] = true, [106319] = true, [111095] = true, [131978] = true, [131979] = true,
+    [153451] = true, [153453] = true, [153454] = true, [153455] = true, [153457] = true, [153458] = true,
+    [153461] = true, [153462] = true, [153463] = true, [153464] = true, [153465] = true, [153468] = true,
+    [153469] = true, [626718] = true, [626752] = true, [673725] = true,
+    -- 提箱、练习锁箱及各级上锁的储物箱
+    [123330] = true, [123331] = true, [123332] = true, [123333] = true, [178244] = true, [178245] = true,
+    [178246] = true, [179486] = true, [179487] = true, [179488] = true, [179489] = true, [179490] = true,
+    [179491] = true, [179492] = true, [179493] = true, [179494] = true, [179495] = true, [179496] = true,
+    [179497] = true, [179498] = true,
+    -- 武器、护甲、食品、零件和补给箱（不含同名陷阱）
+    [3660] = true, [3661] = true, [3662] = true, [3689] = true, [3690] = true, [3691] = true,
+    [3692] = true, [3693] = true, [3694] = true, [3695] = true, [3696] = true, [3697] = true,
+    [3698] = true, [3699] = true, [3701] = true, [3702] = true, [3703] = true, [3704] = true,
+    [3707] = true, [3708] = true, [3709] = true, [3710] = true, [3712] = true, [3713] = true,
+    [3719] = true, [19019] = true, [19020] = true, [142191] = true, [153470] = true, [153471] = true,
+    [153472] = true, [153473] = true, [176224] = true, [181085] = true,
+    -- 特殊宝藏、竞技场和副本战利品箱
+    [3642] = true, [19021] = true, [103821] = true, [141596] = true, [141979] = true, [142184] = true,
+    [152608] = true, [152618] = true, [160836] = true, [160845] = true, [161495] = true, [169243] = true,
+    [176944] = true, [179501] = true, [179516] = true, [179564] = true, [179697] = true, [179703] = true,
+    [180690] = true, [180691] = true, [181074] = true, [181083] = true, [181366] = true,
+    [179545] = true, -- local patch of this pack: The Prince's Chest
+}
+-- Local patch of this pack: Forever adds chests no list has yet. Whole nouns only: a mailbox also
+-- ends in the Chinese "box".
 local chestNames = {
     "chest$", "footlocker$", "strongbox$", "lockbox$", "coffer$",
     "箱子$", "寶箱$", "宝箱$", "提箱$", "保險箱$", "保险箱$", "儲物箱$", "储物箱$",
 }
-local function HasChestName(unit)
-    local name = Adapter.ReadName(unit)
+local function HasChestName(name)
     if not name then return false end
     name = name:lower()
     for _, pattern in ipairs(chestNames) do
@@ -68,6 +91,23 @@ local function HasChestName(unit)
     end
     return false
 end
+-- 物体缓存中与容器同名的任务入口、场景装饰和陷阱。仍保留原生分类。
+local skipInference = {
+    [35] = true, [261] = true, [288] = true, [1561] = true, [1627] = true, [2734] = true,
+    [2908] = true, [3239] = true, [3643] = true, [19878] = true, [32569] = true, [35251] = true,
+    [50961] = true, [105176] = true, [112948] = true, [122088] = true, [123329] = true, [124072] = true,
+    [130126] = true, [141980] = true, [144111] = true, [166872] = true, [175534] = true, [175535] = true,
+    [175536] = true, [175537] = true, [175587] = true, [176225] = true, [176231] = true, [176304] = true,
+    [176307] = true, [176308] = true, [176309] = true, [176317] = true, [177490] = true, [177544] = true,
+    [177786] = true, [177790] = true, [177792] = true, [177794] = true, [178442] = true, [178464] = true,
+    [178504] = true, [178646] = true, [179345] = true, [180024] = true, [180642] = true, [181238] = true,
+    [181239] = true, [182076] = true, [611086] = true, [617935] = true, [639767] = true, [642320] = true,
+    [642451] = true, [650928] = true, [656157] = true, [656789] = true, [658115] = true, [658116] = true,
+    [658117] = true, [694477] = true,
+}
+local learnedChests
+-- 只在当前会话保留反例，不把一次任务掉落写成永久排除。
+local gathered, questLootOnly = {}, {}
 local FISHING_BOBBER, FISHING_ICON = 35591, 136245
 local gatheringSkills = { ore = 186, herb = 182 }
 local cursorProbe
@@ -558,7 +598,7 @@ local function HasQuestEvidence(guid, unit)
     end
     -- A quest object can use the generic interact cursor without a loot flag.
     -- Require an exact name from an unfinished collection objective.
-    return name ~= nil and activeObjectNames ~= nil and activeObjectNames[name] == true
+    return name ~= nil and activeObjectNames ~= nil and activeObjectNames[name] == true, name
 end
 
 function Adapter.ResetQuestEvidence()
@@ -574,6 +614,67 @@ local function HasCollectedBook(book)
     return count and count > 0
 end
 
+function Adapter.SetLearnedChests(ids)
+    learnedChests = ids
+end
+
+-- 只缓存上一个名称的判断，避免光标更新时反复拆词。名称本身不写入账号。
+local lastName, lastHint
+local endings = {
+    ["宝箱"] = "chest", ["寶箱"] = "chest", ["宝藏箱"] = "chest", ["寶藏箱"] = "chest",
+    ["箱子"] = "pickup", ["提箱"] = "pickup", ["储物箱"] = "pickup", ["儲物箱"] = "pickup",
+    ["锁箱"] = "pickup", ["鎖箱"] = "pickup",
+    ["物资箱"] = "loot", ["物資箱"] = "loot", ["补给箱"] = "loot", ["補給箱"] = "loot",
+    ["食品箱"] = "loot", ["武器箱"] = "loot", ["护甲箱"] = "loot", ["護甲箱"] = "loot",
+    ["宝藏"] = "loot", ["寶藏"] = "loot", ["财宝"] = "loot", ["財寶"] = "loot",
+    chest = "chest", footlocker = "chest", strongbox = "chest", lockbox = "pickup",
+    crate = "loot", coffer = "loot",
+}
+local function ContainerHint(name)
+    if not name or name == "箱子" then return end
+    if name == lastName then return lastHint end
+    lastName = name
+    if name:byte(-1) >= 128 then
+        -- 中文后缀为两个或三个 UTF-8 汉字。
+        lastHint = endings[name:sub(-6)] or endings[name:sub(-9)]
+    else
+        local word = name:match(" (%a+)$")
+        lastHint = word and endings[word:lower()]
+    end
+    return lastHint
+end
+
+-- 仅对候选物体的拾取事件调用。来源必须唯一且指向刚才的同一个实例。
+function Adapter.CheckChestLoot(guid, objectID)
+    if not (GetNumLootItems and GetLootSourceInfo and GetLootSlotInfo and GetLootSlotType)
+        or ReadBoolean(IsFishingLoot) ~= false or IsFishing() then return false end
+    local ok, count = pcall(GetNumLootItems)
+    count = ok and Security.SafeNumber(count)
+    if not count or count < 0 or count > 32 then return false end
+    if count == 0 then return nil end -- LOOT_READY 可能早于槽位就绪
+    local itemType = Enum and Enum.LootSlotType and Enum.LootSlotType.Item or LOOT_SLOT_ITEM
+    if not itemType then return false end
+    local ordinary, hasItem = false, false
+    for slot = 1, count do
+        local read, slotType = pcall(GetLootSlotType, slot)
+        slotType = read and Security.SafeNumber(slotType)
+        if not slotType or slotType == 0 then return false end
+        if slotType == itemType then
+            local found, source, quantity, extra = pcall(GetLootSourceInfo, slot)
+            if not found or Security.SafeString(source) ~= guid or Security.IsSecretValue(extra)
+                or extra ~= nil or (Security.SafeNumber(quantity) or 0) <= 0 then return false end
+            local valid, _, _, _, _, _, _, quest, questID = pcall(GetLootSlotInfo, slot)
+            if not valid or Security.IsSecretValue(questID) then return false end
+            quest = Security.SafeBoolean(quest)
+            if quest == nil then return false end
+            hasItem = true
+            if not quest and (questID == nil or questID == 0) then ordinary = true end
+        end
+    end
+    if hasItem and objectID then questLootOnly[objectID] = not ordinary or nil end
+    return ordinary
+end
+
 function Adapter.Classify(guid, unit, showQuest)
     unit = unit or UNIT
     local objectID = guid and tonumber(guid:match("^GameObject%-[^%-]+%-[^%-]+%-[^%-]+%-[^%-]+%-(%d+)%-"))
@@ -587,6 +688,8 @@ function Adapter.Classify(guid, unit, showQuest)
         return
     end
     local gathering = gatheringSkills[cursor]
+    -- 采集结束时光标可能切回拾取。后续同 ID 不再参与宝箱推断。
+    if objectID and (gathering or cursor == "bobber") then gathered[objectID] = true end
     if gathering then
         if IsTrained(gathering) ~= false then return cursor, blocked end
         return
@@ -597,18 +700,38 @@ function Adapter.Classify(guid, unit, showQuest)
         if IsFishing() and ReadPlayerOwnership(unit) == true then return "bobber", blocked end
         return
     end
+    local relations = questObjectRelations and questObjectRelations[objectID]
     local knownChest = chests[objectID]
-    local needed = QuestObjectNeeded(questObjectRelations and questObjectRelations[objectID])
-    if knownChest and (needed == false or showQuest == false) then return "chest", blocked end
+    local eligible = not knownChest and objectID and objectID > 0 and not relations
+        and not skipInference[objectID] and not gathered[objectID]
+    if eligible and learnedChests then knownChest = learnedChests[objectID] == true end
+    if knownChest and showQuest == false then return "chest", blocked end
+    local needed = QuestObjectNeeded(relations)
+    if knownChest and needed == false then return "chest", blocked end
     if needed ~= nil then return "quest", blocked, not needed end
     if cursor == "quest" then return "quest", blocked end
-    if ReadBoolean(C_QuestLog and C_QuestLog.UnitIsRelatedToActiveQuest, unit) == true
-        or HasQuestEvidence(guid, unit) then
+    if ReadBoolean(C_QuestLog and C_QuestLog.UnitIsRelatedToActiveQuest, unit) == true then
         return "quest", blocked
     end
-    if knownChest or cursor == "chest" or ReadBoolean(UnitHasLootInteraction, unit) == true
-        or ((cursor == nil or cursor == "interact")
-            and not (questObjectRelations and questObjectRelations[objectID]) and HasChestName(unit)) then
-        return "chest", blocked
+    local related, name = HasQuestEvidence(guid, unit)
+    if related then return "quest", blocked end
+    if knownChest then return "chest", blocked end
+    local hint = eligible and (cursor == "interact" or cursor == "pickup") and ContainerHint(name)
+    -- 纯任务掉落后仍可复核下一次开箱，但不再仅凭名称或拾取光标点亮。
+    if eligible and questLootOnly[objectID] then
+        return nil, nil, nil, (cursor == "chest" or hint) and objectID
     end
+    if cursor == "chest" then return "chest", blocked, nil, eligible and objectID end
+    if gathered[objectID] then return end
+    if eligible and (cursor == nil or cursor == "interact") and HasChestName(name) then
+        return "chest", blocked, nil, objectID
+    end
+    if hint == "chest" or (hint == "pickup" and cursor == "pickup") then
+        return "chest", blocked, nil, objectID
+    end
+    -- 原生拾取标记也可能来自采集点，单凭这个标记不能永久学习。
+    if ReadBoolean(UnitHasLootInteraction, unit) == true then
+        return "chest", blocked, nil, hint and objectID
+    end
+    if hint then return nil, nil, nil, objectID end
 end

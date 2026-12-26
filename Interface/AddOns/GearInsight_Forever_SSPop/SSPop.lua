@@ -108,7 +108,8 @@ function G.SecOn(f, who)
     local b = G.sec
     if not b then
         b = CreateFrame("Button", "GearInsightForeverSSPopTarget", UIParent, "SecureActionButtonTemplate")
-        if b.RegisterForClicks then b:RegisterForClicks("AnyDown") end
+        if b.RegisterForClicks then b:RegisterForClicks("AnyUp") end
+        b:SetAttribute("useOnKeyDown", false)
         b:SetFrameStrata("DIALOG")
         b:SetScript("PreClick", function(self)   -- 要 BUFF 框被别的提示借走了：这一下不 /target（脱战才能改属性）
             if not G.Ours() and not inCombat() then self:SetAttribute("type1", nil) end

@@ -1086,7 +1086,7 @@ end
 local function secureBtn(name, parent, w, h, reshow)
     local b = CreateFrame("Button", name, parent or UIParent, "SecureActionButtonTemplate,UIPanelButtonTemplate")
     b:SetSize(w, h)
-    if b.RegisterForClicks then b:RegisterForClicks("AnyDown") end
+    if b.RegisterForClicks then b:RegisterForClicks("AnyUp", "AnyDown") end
     if RegisterStateDriver and b.SetAttribute then
         b:SetAttribute("_onstate-gimwcombat", reshow and [[ if newstate == "1" then self:Hide() else self:Show() end ]] or [[ if newstate == "1" then self:Hide() end ]])
         RegisterStateDriver(b, "gimwcombat", "[combat] 1; 0")
@@ -1136,7 +1136,8 @@ function MW.BuildGiveBtn()
     local b = secureBtn("GearInsightForeverMageGive", UIParent, 260, 26)
     b:SetFrameStrata("DIALOG")
     b:SetText(L("给他吃喝", "Give food / water"))
-    b:SetScript("PreClick", function(self, mb)
+    b:SetScript("PreClick", function(self, mb, down)
+        if down ~= nil and GetCVarBool and (down and true or false) ~= (GetCVarBool("ActionButtonUseKeyDown") and true or false) then return end
         self.plan, self.never = nil, false
         if combat() then return end
         -- 11-17「确保能永久关闭」：右键 = 以后不出这个按钮（不放东西）
@@ -1152,7 +1153,8 @@ function MW.BuildGiveBtn()
         self:SetAttribute("macrotext", p.macro)
         self.plan = p
     end)
-    b:SetScript("PostClick", function(self)
+    b:SetScript("PostClick", function(self, _, down)
+        if down ~= nil and GetCVarBool and (down and true or false) ~= (GetCVarBool("ActionButtonUseKeyDown") and true or false) then return end
         if rawget(self, "never") then self.never = false; MW.GiveNever(); return end   -- rawget：别读到框体元表上的同名方法
         local p = self.plan
         self.plan = nil

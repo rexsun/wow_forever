@@ -405,7 +405,19 @@ function X.Render()
     if stn ~= "" then notes[#notes + 1] = GREY .. stn .. "|r" end
     if maxR and rank >= maxR and rank < 300 then notes[#notes + 1] = RED .. string.format(ns.L("技能到上限 %d：先去学下一档（完整路线里有去哪学）", "Capped at %d: train the next rank first (see the full route)"), maxR) .. "|r" end
     local n, learned, avail = X.Count(s)
-    if info and not learned then notes[#notes + 1] = RED .. ns.L("还没学这个配方：完整路线里有去哪学", "Recipe not learned yet: see the full route") .. "|r" end
+    if info and not learned then
+        local ttxt
+        if st.src == "trainer" and ns.ProfTrain and ns.ProfTrain.RecipeWhere then
+            local rr = ns.ProfRecipeBySpell and ns.ProfRecipeBySpell(st.sp)
+            local ok, txt = pcall(ns.ProfTrain.RecipeWhere, key, (rr and rr[4]) or st.f)
+            if ok and type(txt) == "string" and txt ~= "" then ttxt = txt end
+        end
+        if ttxt then
+            notes[#notes + 1] = RED .. ns.L("还没学这个配方：找训练师 ", "Recipe not learned: train at ") .. ttxt .. "|r"
+        else
+            notes[#notes + 1] = RED .. ns.L("还没学这个配方：完整路线里有去哪学", "Recipe not learned yet: see the full route") .. "|r"
+        end
+    end
     f.note:SetText(table.concat(notes, "\n"))
     local y = -60 - (f.mats:GetStringHeight() or 12) - 3 - ((#notes > 0) and ((f.note:GetStringHeight() or 12) + 3) or 0) - 4
     f.make:ClearAllPoints(); f.make:SetPoint("TOPLEFT", 8, y)

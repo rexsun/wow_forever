@@ -114,7 +114,7 @@ end
 function A:Reconcile()
     self.scheduled = nil
     local failed, pending, removalFailed, issue = false, nil, false, nil
-    local blockedRaid
+    local blockedRaid, unconfirmedTank
     for key, active in pairs(self.registrations) do
         local wanted = self.desired[key]
         if not wanted or wanted.native or not Same(active, wanted) then
@@ -135,6 +135,10 @@ function A:Reconcile()
             local id, code
             if wanted.raid and blockedRaid and blockedRaid[wanted.uid] then
                 code = 'aura-sound-removal-failed'
+            elseif wanted.raid and self.retries > 0 and (wanted.issue == 'aura-sound-combat-pending'
+                or wanted.issue == 'aura-sound-restriction-pending') then
+                -- 旧槽注销重试不必重查整团待装项。解限事件会重置重试计数。
+                code = wanted.issue
             elseif not self.api.RegisterAura or wanted.raid and not self.api.SupportsRaidAura then
                 code = 'aura-sound-unavailable'
             else
@@ -149,6 +153,8 @@ function A:Reconcile()
             else
                 wanted.issue = code or 'aura-sound-registration-failed'
                 if code == 'aura-sound-combat-pending' or code == 'aura-sound-restriction-pending' then pending = code
+                elseif wanted.raid and code == 'aura-sound-tank-unconfirmed' then
+                    unconfirmedTank, issue = true, code
                 elseif wanted.issue == 'aura-sound-registration-failed' then failed = true
                 else issue = wanted.issue end
             end
@@ -160,8 +166,11 @@ function A:Reconcile()
     end
     self.lastIssue = removalFailed and 'aura-sound-removal-failed'
         or pending or failed and 'aura-sound-registration-failed' or issue
+    -- 名单可能早于可公开的坦克身份。只延后核验一次，仍不明确就等下次名单刷新。
+    -- 新槽等待脱战不应阻止旧团本槽注销，否则换位后可能继续为错误的队友发声。
     self:Listen(pending or failed)
-    if failed and not pending and self.retries < MAX_RETRIES then
+    local retry = blockedRaid or not pending and (failed or unconfirmedTank and self.retries == 0)
+    if retry and self.retries < MAX_RETRIES then
         self.retries = self.retries + 1
         self:Schedule(RETRY_DELAY)
     elseif not failed and not pending then
@@ -241,12 +250,22 @@ function A:Install(immediate)
     return self.lastIssue == nil, self.lastIssue
 end
 
-function A:SyncRaid(requests, owner)
+-- 死亡时只能沿用获胜且仍有真实句柄的团本规则。职业规则、待注册、
+-- 注销失败的旧槽，以及音频或节流已经改变的槽都不能借此重新注册。
+function A:HasRaidHandle(slot, wanted)
+    local active = self.registrations[slot]
+    return active and active.raid and active.uid == wanted.uid and Same(active, wanted)
+        and self.raid and self.raid[slot] == self.desired[slot] and Same(self.raid[slot], wanted)
+end
+
+function A:SyncRaid(requests, owner, dead)
     if not next(requests) then
         if not self.raidOwner then return true end
         requests = nil
     end
     self.raid, self.raidOwner = requests, owner
+    -- 团本死亡通知可能早于职业停机。合并清场，避免先安装待更新的职业声音再注销。
+    if dead and next(self.skills) then return self:Clear(true) end
     return self:Install(true)
 end
 

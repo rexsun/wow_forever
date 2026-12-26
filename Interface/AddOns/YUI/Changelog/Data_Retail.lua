@@ -1,6 +1,26 @@
 -- Generated from Docs/Products/YUI/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("suite", {
+-- YUI-Notes-Record: v383|mainline|7accec767c6d8bc5222b66baf74873b231ff1973e86dab861e6e99f7b6d1d0f0
+    {
+        version = "v383",
+        date = "2026-12-25",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "新增：升级经验条 四款新样式，可预估升级所需击杀数。",
+                "修改：玩家光环 增益和减益图标默认使用中等边框。",
+                "修复：玩家光环 即将到期时的闪烁提示异常。",
+                "修复：姿态条 新学的姿态可能显示空白图标。",
+            },
+            enUS = {
+                "Added: XP Bar Four new styles and estimated kills to level up.",
+                "Changed: Player Auras Buffs and debuffs default to medium borders.",
+                "Fixed: Player Auras Incorrect expiry flashes.",
+                "Fixed: Stance Bar New stances could appear without icons.",
+            },
+        },
+    },
 -- YUI-Notes-Record: v382|mainline|6dba2fe0e61ecc08a5a527b4e564f2797c0750a8ee1218423ffc31b2d3321e83
     {
         version = "v382",
@@ -160,20 +180,6 @@ CL:Register("suite", {
             enUS = {
                 "Right-click General or Trade on the Chat Bar to join or leave.",
                 "Fixed grouped buttons failing to rearrange when the vehicle exit button appears or disappears.",
-            },
-        },
-    },
--- YUI-Notes-Record: v371.2|mainline|5e721ca8513a25bdd9f492f0edcd51848eaa8ded04e32380289ca2230582d102
-    {
-        version = "v371.2",
-        date = "2026-12-03",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "YUI 接管正式服小地图时，自动隐藏「活动」按钮。",
-            },
-            enUS = {
-                "Hide the Activity button when YUI manages the Retail minimap.",
             },
         },
     },

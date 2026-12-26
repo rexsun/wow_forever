@@ -2,6 +2,34 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-26 - Update four addon packages (OverlapSettingsGuard 0.54.0)
+
+- Update YUI v382 to v383 ([Forever source](https://www.wclbox.com/games/1/PluginItem/17520?version=9), 2026-12-25, stable), GearInsight Forever 1.15.5 to 1.15.7 (beta channel, which counts for it, [file 10618912](https://www.curseforge.com/wow/addons/gearinsight-forever/files/10618912), 2026-12-26), Auctionator 360 to 361 ([file 10609357](https://www.curseforge.com/wow/addons/auctionator/files/10609357), 2026-12-25, stable) and GatherLite 8.5.5 to 8.5.6 ([file 10596018](https://www.curseforge.com/wow/addons/gatherlite/files/10596018), 2026-12-25, stable). Replaced folders hold the release contents, with the local patches reapplied. Every TOC keeps Interface 16001 and changes only its version.
+- Held: MapUtils 1.10.87 (forever build, [file 10551896](https://www.curseforge.com/wow/addons/maputils/files/10551896), 2026-12-23) stays at 1.10.65; it is still the newest release and was held on 2026-12-24 because its error reporter joins a hidden chat channel by itself and no setting turns it off.
+- YUI v383 review:
+  - On by default, now kept off: newly learned active spells are placed in the first empty slot of a visible action bar without a click (`YActionBar.interaction.autoAddSpells`). The automatic rank upgrade of spells already on the bars is unchanged and stays on.
+  - On by default, left on, display only: a character stats panel that replaces the look of Blizzard's on the character window (`characterStatsEnabled`; it was a separate toolbox panel, and a panel switched off there stays off), and an estimate of kills to the next level on the experience bar.
+  - Experience bar: four new styles and experience-buff icons. The original style stays the default, without the icons. The details panel can be dragged.
+  - Group Finder+: private favorites for group leaders (shown first, stored account-wide on this computer; the settings export does not include them), zone filters and level suggestions when posting. Nothing is sent without a click.
+  - Interaction Glow: a list of about 130 chests, and it learns a new chest when you loot ordinary items from it (account-wide, not in the settings export).
+  - The quest tracker's current-zone filter matches dungeon and raid quests to the zone of their entrance, the camp button guides The Great Outdoors quests, the map shows an alchemy supplies vendor, and the beta raid monitor (still off until opted in) gets corrected timers.
+  - No new chat or addon messages, console settings, key bindings, invites, purchases or login windows.
+- GearInsight 1.15.6-1.15.7 review, no new guard rule needed: the tank mana window shows a bar per healer and caster where the game hides mana values; secure buttons work with "cast on key down" on or off; trainer directions for profession recipes are corrected; hiding friendly nameplates in capitals now also works at a login inside one (kept off by `gi.cityplates`). What's New 1.15.7 is held by `QuietLogin.lua`.
+- Auctionator 361 saves the price database in chunks of 750 items instead of 10,000, to spread the work after the auction house closes. Versions since 355 read either size. It uses `table.create`, whose usage text is present in the installed client.
+- GatherLite 8.5.6 adds 1,009 gathering locations (42,533 in total), Marefoil, and more Stranglekelp, Icecap, Dreamfoil, Mountain Silversage and Thorium variants.
+- Guard 0.54.0, 96 rules (one new): `yui.autoaddspells` (YUI, after login) switches the feature off through YUI's own setter in the active profile, in stored profiles and in the active config set. Tests, written first and failing before the rule, are in `yui_v383.lua`: every profile, the config set, a missing API, inactive without YUI, and source pins.
+- Local patches: 43. Two in `YUI/Components/InteractionGlow/API_Forever.lua` were re-anchored because v383 rewrote that code:
+  - The chest list is now upstream's plus The Prince's Chest (179545). Five IDs of the old local list are dropped as quest-only containers: Baelog's Chest (123329) and the Strange Lockboxes (177790, 177792, 177794, 177844). Upstream excludes the first four itself; GearInsight's quest data lists 177844 with 177790 as the source of a quest item.
+  - The match on chest names now also skips the look-alikes upstream excludes and objects that only dropped quest items this session, and a chest matched by name can be learned.
+  - The tests follow: Alliance Chest (3715) counts as a chest, as upstream now lists it.
+- Backup: `WoW Addon Backups/_forever_/daily-20261226-130012`.
+- Verification:
+  - 3,457 Lua files under AddOns compile under Lua 5.1.
+  - 164 guard tests pass; the rule count is 96.
+  - 163 pytest tests, the 10 price feed tests and the patch check (43 patches) pass.
+  - The adoption suite, wizard (100), sync (250), helper (3) and watcher (43) checks pass.
+  - Nothing was run in game or checked at the three supported resolutions.
+
 ## 2026-12-25 - Startup raid graphics profile off (OverlapSettingsGuard 0.53.1)
 
 - Added `RAIDsettingsEnabled 0` as the guard's thirteenth startup console setting, applied last, once per login or reload. The client then uses the normal graphics settings everywhere instead of the separate Raid and Battleground profile. The other twelve values, their order and timing are unchanged.

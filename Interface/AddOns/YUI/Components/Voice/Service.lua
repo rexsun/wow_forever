@@ -1213,7 +1213,10 @@ end
 
 function Runtime:StopSkills(reason, keepRaid)
     self.playback:Hold(self)
-    if S.RaidRules and not keepRaid then S:RunRaidCallback(S.RaidRules.Suspend, S.RaidRules) end
+    if S.RaidRules and not keepRaid then
+        local ok, retained = S:RunRaidCallback(S.RaidRules.Suspend, S.RaidRules, reason == 'PLAYER_DEAD')
+        keepRaid = ok and retained
+    end
     if S.DebugTiming and S.DebugTiming.enabled then S.DebugTiming:Record('context-stop',reason) end
     if S.LegacyMigration and S.LegacyMigration.Cancel then S.LegacyMigration:Cancel(self) end
     self.traitSnapshot = nil

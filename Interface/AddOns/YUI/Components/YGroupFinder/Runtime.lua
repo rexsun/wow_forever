@@ -11,9 +11,9 @@ local state = {
     dungeons = {}, scope = "all", query = "", skin = "native", searchStatus = "idle",
     resultFilters = { team = {}, player = {} }, playerSort = "native",
     activityDraft = YUI.IsForever and {} or nil, recommendedActivities = {},
-    hiddenLeaderRevision = 0,
+    hiddenLeaderRevision = 0, favoriteRevision = 0,
 }
-local hiddenLeaders
+local hiddenLeaders, favorites, favoriteDraft
 local rosterUpdates = {}
 local activityCache = {}
 local availableCategories, snapshots = {}, {}
@@ -86,6 +86,17 @@ local function HiddenLeaderStore(create)
         global.groupFinderHiddenLeaders = {}
     end
     return global.groupFinderHiddenLeaders
+end
+
+local function FavoriteGlobal()
+    local db = YUI.IsForever and YUI.DB
+    return db and db.GetGlobal and db:GetGlobal(PRODUCT_ID)
+end
+
+local function FavoriteStore()
+    local global = FavoriteGlobal()
+    local saved = global and global.groupFinderFavorites
+    if type(saved) == "table" and next(saved) then return saved end
 end
 
 local function LoadActivitySelection()
@@ -184,6 +195,7 @@ local function CancelPublishSearch()
 end
 
 local function ClearResults()
+    favoriteDraft = nil
     CancelSearchTimeout()
     CancelSearchFeedback()
     rows, rowIDs, batchIDs = {}, {}, {}
@@ -264,6 +276,7 @@ local function BuildRow(entry, category)
     end
     if category and not first then return end
     entry.activity = table.concat(names, ", ")
+    if Finder.Locations and entry.areaName then entry.zoneID = Finder.Locations.Resolve(entry.areaName) end
     if #entry.activityIDs > 1 then entry.activityNames = names end
     entry.levelColor = LevelColor(entry.level)
     entry.kind = entry.members > 1 and "team" or "player"
@@ -294,6 +307,7 @@ end
 local function SameRow(old, fresh)
     if not old or not fresh then return old == fresh end
     if old.name ~= fresh.name or old.activity ~= fresh.activity or old.level ~= fresh.level
+        or old.areaName ~= fresh.areaName
         or old.levelColor ~= fresh.levelColor
         or old.class ~= fresh.class or old.specName ~= fresh.specName or old.style ~= fresh.style or old.comment ~= fresh.comment
         or old.commentMarkup ~= fresh.commentMarkup
@@ -346,6 +360,9 @@ local function UpdateActivities()
         for _, id in ipairs(state.own.activityIDs) do ownIDs[id] = true end
     end
     local player = API.GetPlayer()
+    if Finder.Locations and not restricted then
+        player.zoneID = Finder.Locations.Resolve(API.GetPlayerZone())
+    end
     state.player = player
     local useInstanceLevels = state.categoryID == DUNGEON_CATEGORY_ID or state.categoryID == RAID_CATEGORY_ID
     for _, id in ipairs(API.GetActivityIDs(state.categoryID)) do
@@ -479,6 +496,7 @@ local function MakeReadOnly(cache, list)
             display.levelColor = LevelColor(row.level)
             cache.displayRows[row.id] = display
         end
+        display.proximity = row.proximity
         list[index] = display
     end
 end
@@ -536,10 +554,13 @@ local function Render()
     local filters = YUI.IsForever and state.resultFilters
     local canFilterPlayerComposition = YUI.IsForever and state.categoryID == DUNGEON_CATEGORY_ID
     local canFilterTeamComposition = canFilterPlayerComposition or (YUI.IsForever and state.categoryID == RAID_CATEGORY_ID)
-    local sort = YUI.IsForever and state.playerSort
+    local locations = Finder.Locations and Finder.Locations.Prepare(state, activityCache)
+    local sort = locations and locations.sort or YUI.IsForever and state.playerSort
     local team, solo = filters and filters.team, filters and filters.player
     local teamCount = team and team.hideMultiActivity and 1 or 0
+    if team and team.favoritesOnly then teamCount = teamCount + 1 end
     local playerCount = solo and (solo.minLevel or solo.maxLevel) and 1 or 0
+    if locations and locations.filter then playerCount = playerCount + 1 end
     if solo and solo.tank then playerCount = playerCount + 1 end
     if solo and solo.healer then playerCount = playerCount + 1 end
     if canFilterTeamComposition then
@@ -554,17 +575,21 @@ local function Render()
     end
     state.canFilterTeamComposition, state.canFilterPlayerComposition = canFilterTeamComposition, canFilterPlayerComposition
     state.teamFilterCount, state.playerFilterCount = teamCount, playerCount
+    state.favorites = state.searchStatus ~= "restricted" and favorites or nil
+    local favoriteFirst = state.favorites and Finder:IsFavoriteFirstEnabled()
     local limitedTeams, limitedPlayers
     if cache then
         state.searchStatus = "ready"
         state.teams, state.players, limitedTeams, limitedPlayers = Model.Filter(cache.rows, cache.ids, selection, state.style, state.query,
-            filters, canFilterTeamComposition, canFilterPlayerComposition, state.player, sort, hiddenLeaders)
+            filters, canFilterTeamComposition, canFilterPlayerComposition, state.player, sort, hiddenLeaders, locations,
+            state.favorites, favoriteFirst)
         MakeReadOnly(cache, state.teams)
         MakeReadOnly(cache, state.players)
     else
         local subset = state.searchStatus == "ready" and rowIDs or {}
         state.teams, state.players, limitedTeams, limitedPlayers = Model.Filter(rows, subset, RequestedActivities(), state.style, state.query,
-            filters, canFilterTeamComposition, canFilterPlayerComposition, state.player, sort, hiddenLeaders)
+            filters, canFilterTeamComposition, canFilterPlayerComposition, state.player, sort, hiddenLeaders, locations,
+            state.favorites, favoriteFirst)
     end
     state.slowSearch = IsSlowSearch()
     state.queryMayMissNotes = (state.scope ~= "player" and limitedTeams) or (state.scope ~= "team" and limitedPlayers)
@@ -1127,6 +1152,23 @@ function Finder:IsSearchOnOpenEnabled()
     return not profile or profile.groupFinderSearchOnOpen ~= false
 end
 
+function Finder:IsFavoriteFirstEnabled()
+    local profile = YUI.IsForever and YUI.DB and YUI.DB:GetProfile(PRODUCT_ID)
+    return not profile or profile.groupFinderFavoriteFirst ~= false
+end
+
+function Finder:SetFavoriteFirstEnabled(value)
+    if not YUI.IsForever or YUI.API.Security.IsSecretValue(value) or type(value) ~= "boolean" then return end
+    local profile = YUI.DB and YUI.DB:GetProfile(PRODUCT_ID)
+    if not profile or (profile.groupFinderFavoriteFirst ~= false) == value then return end
+    profile.groupFinderFavoriteFirst = value
+    state.favoriteRevision = state.favoriteRevision + 1
+    if self.open then
+        CheckRestrictions()
+        Render()
+    end
+end
+
 function Finder:Open()
     if not self.enabled or self.open then return end
     local reason = self:GetOpenBlockReason()
@@ -1136,6 +1178,7 @@ function Finder:Open()
     if self.floatingActive then self:StopFloatingWatch() end
     if YUI.IsForever then
         hiddenLeaders = HiddenLeaderStore()
+        favorites = FavoriteStore()
         local preferences = BrowsePreferences()
         state.categoryID = type(preferences.categoryID) == "number" and preferences.categoryID or nil
         state.showAll = preferences.showAll == true
@@ -1194,7 +1237,8 @@ function Finder:Close(forgetSnapshots)
     activityCache = {}
     levelColors, effectiveLevel, levelColorsDirty = {}, nil, false
     state.own, state.teams, state.players = nil, {}, {}
-    hiddenLeaders = nil
+    state.locations = nil
+    hiddenLeaders, favorites, state.favorites = nil, nil, nil
     ClearDungeonCards()
     state.queryMayMissNotes = nil
     renderQueued = false
@@ -1302,14 +1346,20 @@ function Finder:ToggleResultFilter(scope, key, condition)
         or (scope == "player" and state.canFilterPlayerComposition)
     local filters = state.resultFilters[scope]
     local updated = {
-        hideMultiActivity = filters.hideMultiActivity, differentClass = filters.differentClass,
+        favoritesOnly = filters.favoritesOnly, hideMultiActivity = filters.hideMultiActivity, differentClass = filters.differentClass,
         differentArmor = filters.differentArmor, tank = filters.tank, healer = filters.healer,
-        minLevel = filters.minLevel, maxLevel = filters.maxLevel,
+        minLevel = filters.minLevel, maxLevel = filters.maxLevel, area = filters.area,
     }
     if key == "clear" then
         updated = {}
-    elseif key == "hideMultiActivity" and scope == "team" then
-        updated.hideMultiActivity = not filters.hideMultiActivity or nil
+    elseif scope == "player" and key == "area" and state.locations then
+        if condition ~= "all" and condition ~= "localZone" and condition ~= "localNear"
+            and condition ~= "dungeon" and condition ~= "dungeonNear" then return end
+        if not Finder.Locations.Available(state.locations, condition) then return end
+        updated.area = condition ~= "all" and condition or nil
+        if updated.area == filters.area then return end
+    elseif scope == "team" and (key == "hideMultiActivity" or key == "favoritesOnly") then
+        updated[key] = not filters[key] or nil
     elseif scope == "player" and (key == "tank" or key == "healer") and condition == nil then
         updated[key] = not filters[key] or nil
     elseif canFilterComposition then
@@ -1345,15 +1395,18 @@ function Finder:SetPlayerLevelRange(lowText, highText)
     if player.minLevel == low and player.maxLevel == high then return false end
     state.resultFilters = { team = previous.team, player = {
         differentClass = player.differentClass, differentArmor = player.differentArmor,
-        tank = player.tank, healer = player.healer, minLevel = low, maxLevel = high,
+        tank = player.tank, healer = player.healer, area = player.area, minLevel = low, maxLevel = high,
     } }
     Render()
     return true
 end
 
 function Finder:SetPlayerSort(sort)
-    if not self.open or not YUI.IsForever or state.scope ~= "player" or state.playerSort == sort then return end
-    if sort ~= "native" and sort ~= "levelDesc" and sort ~= "levelAsc" then return end
+    if not self.open or not YUI.IsForever or state.scope ~= "player"
+        or YUI.API.Security.IsSecretValue(sort) or state.playerSort == sort then return end
+    if sort == "localZone" or sort == "dungeon" then
+        if not state.locations or not Finder.Locations.Available(state.locations, sort) then return end
+    elseif sort ~= "native" and sort ~= "levelDesc" and sort ~= "levelAsc" then return end
     state.playerSort = sort
     Render()
 end
@@ -1775,12 +1828,30 @@ local function ApplyPublisherSelection(draft)
     return synced and not draft.unavailable
 end
 
+function Finder:SetPublisherRecommendations(clear)
+    local draft = state.publishDraft
+    if not draft or draft.unavailable or not draft.choices or draft.category ~= 2 then return end
+    local changed = false
+    for _, entry in ipairs(draft.choices) do
+        if clear and draft.selected[entry.id] then
+            draft.selected[entry.id], changed = nil, true
+        elseif not clear and entry.distance == 0 and not draft.selected[entry.id] then
+            draft.selected[entry.id], changed = true, true
+        end
+    end
+    if changed then
+        draft.selectionRevision = (draft.selectionRevision or 0) + 1
+        ApplyPublisherSelection(draft)
+    end
+end
+
 function Finder:SetPublisherActivity(id)
     local draft = state.publishDraft
     if not draft or draft.unavailable or YUI.API.Security.IsSecretValue(id) then return end
     for _, activity in ipairs(draft.activities) do
         if activity.id == id then
             Model.SetActivity(draft.selected, id)
+            draft.selectionRevision = (draft.selectionRevision or 0) + 1
             ApplyPublisherSelection(draft)
             return
         end
@@ -1842,6 +1913,10 @@ function Finder:Publish()
     if not draft.unavailable then
         local view = self.View
         local _, _, compact = API.OpenNativePublisher(view:GetPublisherHost(), DisplayChanged, draft, view:GetPublisherSlots())
+        if compact and draft.category == 2 then
+            draft.level = API.GetPlayer().level
+            draft.choices = Finder.Dungeons:PublisherChoices(draft.activities, draft.level)
+        end
         if not compact then MarkCompactPublisherUnavailable(draft) end
         Render()
     end
@@ -1933,6 +2008,25 @@ function Finder:Invite(id, displayedName)
     if not accepted then ResultActionFailed(id, reason) end
 end
 
+local function LiveTeam(id, name)
+    local entry = API.GetResult(id)
+    if entry and entry.name == name and entry.members > 1 then return entry end
+    ResultActionFailed(id, "changed")
+end
+
+local function FavoriteMetadata(row, entry)
+    -- 多活动招募优先记录当前筛选命中的活动，不保存招募文案或结果 ID。
+    local source
+    for _, id in ipairs(entry.activityIDs) do
+        local activity = Activity(id)
+        if activity and activity.category == state.categoryID then
+            source = source or activity.name
+            if state.selected[id] then source = activity.name; break end
+        end
+    end
+    return { class = row.class, level = row.level, source = source, date = date("%Y-%m-%d"), tags = {}, note = "" }
+end
+
 function Finder:RunTeamAction(action, id, displayedName)
     local isSecret = YUI.API.Security.IsSecretValue
     if not YUI.IsForever or not self.open or state.publishing or isSecret(id) or isSecret(action)
@@ -1944,11 +2038,14 @@ function Finder:RunTeamAction(action, id, displayedName)
     if action == "report" then
         local accepted, reason = API.RunTeamAction(action, id, displayedName)
         if not accepted then ResultActionFailed(id, reason) end
-    elseif action == "hide" then
+    elseif action == "hide" or action == "favorite" then
         if YUI.API.Security.InCombatLockdown() or (hiddenLeaders and hiddenLeaders[displayedName]) then return end
-        local entry = API.GetResult(id)
-        if not entry or entry.name ~= displayedName or entry.members <= 1 then
-            ResultActionFailed(id, "changed")
+        if action == "favorite" and favorites and favorites[displayedName] then return end
+        local entry = LiveTeam(id, displayedName)
+        if not entry then return end
+        if action == "favorite" then
+            favoriteDraft = { id = id, name = displayedName }
+            self.View:EditFavorite(displayedName, FavoriteMetadata(row, entry), true)
             return
         end
         hiddenLeaders = hiddenLeaders or HiddenLeaderStore(true)
@@ -1957,6 +2054,132 @@ function Finder:RunTeamAction(action, id, displayedName)
         state.hiddenLeaderRevision = state.hiddenLeaderRevision + 1
         Render()
     end
+end
+
+function Finder:CancelFavoriteDraft()
+    favoriteDraft = nil
+end
+
+local function FavoriteNote(note)
+    if not note then return "" end
+    note = note:gsub("[%c|]", "")
+    local count = 0
+    for index in note:gmatch("()[^\128-\191]") do
+        count = count + 1
+        if count > 50 then return note:sub(1, index - 1) end
+    end
+    return note
+end
+
+local function ReadableTable(value)
+    local security = YUI.API.Security
+    return not security.IsSecretValue(value) and type(value) == "table"
+        and (not security.CanAccessTable or security.CanAccessTable(value) ~= false)
+end
+
+local function CopyFavorite(record, metadata)
+    if not ReadableTable(record) then return end
+    local secret = YUI.API.Security.IsSecretValue
+    local note, tags = record.note, record.tags
+    if secret(note) or note ~= nil and type(note) ~= "string"
+        or secret(tags) or tags ~= nil and not ReadableTable(tags) then return end
+    if secret(metadata.class) or secret(metadata.level) or secret(metadata.source) or secret(metadata.date) then return end
+    local selected = {}
+    if tags then
+        for id = 1, 18 do
+            local value = tags[id]
+            if secret(value) then return end
+            if value == true then selected[id] = true end
+        end
+    end
+    return { class = metadata.class, level = metadata.level, source = metadata.source, date = metadata.date,
+        tags = selected, note = FavoriteNote(note) }
+end
+
+local function FavoritesChanged(global)
+    local saved = global.groupFinderFavorites
+    if saved and not next(saved) then global.groupFinderFavorites = nil end
+    favorites = Finder.open and global.groupFinderFavorites or nil
+    state.favoriteRevision = state.favoriteRevision + 1
+    if Finder.open then Render() end
+end
+
+local function CanEditFavorite(name)
+    if not YUI.IsForever or not Finder.enabled or not Finder.open or state.publishing
+        or YUI.API.Security.IsSecretValue(name) or type(name) ~= "string" then return false end
+    if CheckRestrictions() then Render(); return false end
+    return not unreadableBatch
+end
+
+function Finder:SaveFavorite(name, record, isNew)
+    if not CanEditFavorite(name) or YUI.API.Security.IsSecretValue(isNew) then return false end
+    local global = FavoriteGlobal()
+    if not global then return false end
+    local metadata = favorites and favorites[name]
+    if isNew then
+        local draft = favoriteDraft
+        if metadata or not draft or draft.name ~= name or Status() ~= "ready" or YUI.API.Security.InCombatLockdown()
+            or hiddenLeaders and hiddenLeaders[name] then return false end
+        local row = rows[draft.id]
+        if not row or row.name ~= name or row.members <= 1 then return false end
+        local entry = LiveTeam(draft.id, name)
+        if not entry then favoriteDraft = nil; return false end
+        metadata = FavoriteMetadata(row, entry)
+    elseif not metadata then
+        return false
+    end
+    local saved = CopyFavorite(record, metadata)
+    if not saved then return false end
+    favoriteDraft = nil
+    local map = favorites or {}
+    map[name] = saved
+    global.groupFinderFavorites = map
+    FavoritesChanged(global)
+    return true
+end
+
+function Finder:RemoveFavorite(name)
+    if not CanEditFavorite(name) or not favorites or not favorites[name] then return false end
+    local global = FavoriteGlobal()
+    if not global then return false end
+    favorites[name] = nil
+    FavoritesChanged(global)
+    return true
+end
+
+local function CopyFavorites(map)
+    local copy = {}
+    if not ReadableTable(map) then return end
+    for name, record in pairs(map) do
+        if YUI.API.Security.IsSecretValue(name) then return end
+        local saved = CopyFavorite(record, record)
+        -- 检查原记录，避免草稿的截断和标签过滤掩盖已损坏的备份。
+        if not saved or not Finder.IsValidFavorite(name, record) then return end
+        copy[name] = saved
+    end
+    return copy
+end
+
+function Finder:SnapshotFavorites()
+    local global = FavoriteGlobal()
+    if not global then return nil, "profile_unavailable" end
+    local saved = global.groupFinderFavorites
+    if saved == nil then return {} end
+    local copy = CopyFavorites(saved)
+    if not copy then return nil, "invalid_personal_data" end
+    return copy
+end
+
+function Finder:ReplaceFavorites(map)
+    local global = FavoriteGlobal()
+    if not global then return nil, "profile_unavailable" end
+    local copy = CopyFavorites(map)
+    if not copy then return nil, "invalid_personal_data" end
+    if self.open then CheckRestrictions() end
+    favoriteDraft = nil
+    global.groupFinderFavorites = copy
+    FavoritesChanged(global)
+    return true
 end
 
 function Finder:GetHiddenLeaders()

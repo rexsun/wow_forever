@@ -227,7 +227,9 @@ end
 -- confirmed items for that quest and allow other quests to refresh.
 -- pending[itemID] is true for missing item data and false for an unreadable count.
 -- Results four and five identify the tracked quest needing position samples and its current area state.
-function QuestItems.ReadLog(previous)
+-- The optional sixth result is an unfinished, in-area action quest. It needs
+-- neither a special item nor a watch entry and never participates in pinning.
+function QuestItems.ReadLog(previous, areaActions)
     local api = _G.C_QuestLog
     if not api then return nil end
     local count = Integer(Read(api.GetNumQuestLogEntries))
@@ -242,7 +244,7 @@ function QuestItems.ReadLog(previous)
     tracked = CustomWatches(tracked)
     local result, pending = {}, nil
     local incomplete, previousByQuest
-    local positionQuest, positionInside
+    local positionQuest, positionInside, actionQuest
     local function ResolveArea(questID)
         if questID == positionQuest then return positionInside end
         local inside, needsPosition = QuestItems.IsInside(questID)
@@ -280,6 +282,9 @@ function QuestItems.ReadLog(previous)
         if questID and questID > 0 then
             local link, texture, charges, showWhenComplete, readable = Read(_G.GetQuestLogSpecialItemInfo, index)
             local complete = Read(api.IsComplete, questID)
+            if areaActions and areaActions[questID] and complete == false and QuestItems.IsInside(questID) == true then
+                actionQuest = questID
+            end
             local itemID = type(link) == "string" and Integer(tonumber(link:match("item:(%d+)"))) or nil
             if itemID == 0 then itemID = nil end
             if not readable or type(complete) ~= "boolean" or ((link ~= nil or texture ~= nil) and not itemID) then
@@ -326,7 +331,7 @@ function QuestItems.ReadLog(previous)
             end
         end
     end
-    return result, pending, incomplete, positionQuest, positionInside
+    return result, pending, incomplete, positionQuest, positionInside, actionQuest
 end
 
 -- Native cooldowns resolve the current quest index without allocating a table.

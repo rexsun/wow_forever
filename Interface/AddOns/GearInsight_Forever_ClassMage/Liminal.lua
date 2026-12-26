@@ -458,7 +458,7 @@ function LM.BuildBtn()
     if LM.btn or combat() then return LM.btn end
     local b = CreateFrame("Button", LM.BTN, UIParent, "SecureActionButtonTemplate,UIPanelButtonTemplate")
     b:SetSize(200, 26)
-    if b.RegisterForClicks then b:RegisterForClicks("AnyDown") end
+    if b.RegisterForClicks then b:RegisterForClicks("AnyUp", "AnyDown") end
     b:SetAttribute("type", "item")
     b:SetAttribute("item", "item:" .. LM.ITEM)
     if RegisterStateDriver and b.SetAttribute then
@@ -468,7 +468,8 @@ function LM.BuildBtn()
     end
     if ns.SkinButton then ns.SkinButton(b) end
     b:SetText(L("用阈限通行卷轴", "Use Liminal scroll"))
-    b:SetScript("PostClick", function()
+    b:SetScript("PostClick", function(_, _, down)
+        if down ~= nil and GetCVarBool and (down and true or false) ~= (GetCVarBool("ActionButtonUseKeyDown") and true or false) then return end
         if combat() then return end
         LM.used = { at = now(), zone = LM.MyZone() }
     end)

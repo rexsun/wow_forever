@@ -15,11 +15,20 @@ local positions = {
     BOTTOMLEFT = {1, 1}, BOTTOM = {0, 1}, BOTTOMRIGHT = {-1, 1},
     BELOW = {1, 2},
 }
+local defaultBorder = "medium"
+local oldSkinOptions = { ["minimal-rounded"] = { border = "thin", shadow = true } }
+
+local function EnsureBorder(options, id)
+    local skin = options[id]
+    if not skin then skin = {}; options[id] = skin end
+    if skin.border == nil then skin.border = defaultBorder end
+end
+
 local function BarDefaults(buff)
     return {
         size = buff and 30 or 36, perRow = buff and 12 or 8, gap = 2, direction = "LEFT_DOWN",
         followTheme = true, skinId = "minimal-rounded",
-        skinOptions = { ["minimal-rounded"] = { border = "thin", shadow = true } },
+        skinOptions = { ["minimal-rounded"] = { border = defaultBorder, shadow = true } },
         showTime = true, showCount = true, showSwipe = false,
         timeSize = buff and 12 or 14, timeFormat = buff and "compact" or "smart",
         timePoint = "BELOW", timeX = 0, timeY = 0,
@@ -86,7 +95,7 @@ end
 
 -- 只在载入配置与导入时检查嵌套外观，界面上的写入另由两个标准组件校验。
 local initialized = setmetatable({}, { __mode = "k" })
-local function NormalizeAppearance(bar, base, strict)
+local function NormalizeAppearance(bar, base, strict, migrateBorder)
     if not strict and initialized[bar] then return true end
     for key, value in pairs(bar) do
         local attr = optionalFonts[key]
@@ -113,6 +122,12 @@ local function NormalizeAppearance(bar, base, strict)
         if strict then return false end
         bar.followTheme = false
     end
+    -- 旧版把细边框写进了默认配置。仅一次升级完整匹配的跟随主题配方，保留其他手选值。
+    local id = Valid("skinId", bar.skinId) and bar.skinId or base.skinId
+    if migrateBorder and bar.followTheme and id == base.skinId and Fonts.Equal(bar.skinOptions, oldSkinOptions) then
+        bar.skinOptions[id].border = defaultBorder
+    end
+    EnsureBorder(bar.skinOptions, id)
     -- 旧版缺省层数颜色为模块白色，缺省计时格式为紧凑，导入时同样保留。
     if bar.countSize and bar.countColor == nil then bar.countColor = { mode = "state" } end
     if bar.timeFormat == nil then bar.timeFormat = "compact" end
@@ -134,9 +149,10 @@ local function Normalize(config, strict)
     end
     if strict then
         for key in pairs(config) do
-            if key ~= "enabled" and not A.layoutIds[key] then return end
+            if key ~= "enabled" and key ~= "_migrationVersion" and not A.layoutIds[key] then return end
         end
         if type(config.enabled) ~= "boolean" then return end
+        if config._migrationVersion ~= nil and config._migrationVersion ~= 1 then return end
     end
     config.enabled = config.enabled == true
     for _, kind in ipairs(kinds) do
@@ -146,7 +162,7 @@ local function Normalize(config, strict)
             bar = Fonts.Copy(base)
             config[kind] = bar
         end
-        if not NormalizeAppearance(bar, base, strict) then return end
+        if not NormalizeAppearance(bar, base, strict, config._migrationVersion == nil) then return end
         for key, value in pairs(base) do
             if type(value) ~= "table" and not Valid(key, bar[key]) then
                 if strict then return end
@@ -154,6 +170,7 @@ local function Normalize(config, strict)
             end
         end
     end
+    if config._migrationVersion == nil then config._migrationVersion = 1 end
     return config
 end
 
@@ -175,7 +192,10 @@ function A:SetOption(kind, key, value)
         local bar = config[kind]
         if key == "followTheme" then return false end
         if bar[key] == value and not (key == "skinId" and bar.followTheme) then return true end
-        if key == "skinId" then bar.followTheme = false end
+        if key == "skinId" then
+            bar.followTheme = false
+            EnsureBorder(bar.skinOptions, value)
+        end
         if key == "timePoint" or key == "countPoint" then
             local prefix = key == "timePoint" and "time" or "count"
             bar[prefix .. "X"], bar[prefix .. "Y"] = PositionOffset(kind, prefix, value)
@@ -198,11 +218,10 @@ function A:SetSkin(kind, patch)
         -- 同系形状切换会带入配方默认值，保留尚未手动覆盖的类型色。
         local previous = bar.skinOptions[bar.skinId]
         local nextSkin = options[patch.skinId]
-        if nextSkin then
-            if not (previous and previous.borderColor) then nextSkin.borderColor = nil end
-            if not (previous and previous.border) then nextSkin.border = nil end
-        end
+        if nextSkin and not (previous and previous.borderColor) then nextSkin.borderColor = nil end
     end
+    -- 皮肤齿轮的“恢复默认”会清空参数，避免回落到公共皮肤的细边框。
+    EnsureBorder(options, patch.skinId)
     bar.followTheme = patch.followTheme == true and patch.skinId == self:GetThemeSkinId()
     bar.skinId, bar.skinOptions = patch.skinId, options
     self:Refresh("skin")
@@ -230,6 +249,10 @@ local Security = YUI.API.Security
 local Unit = YUI.API.Unit
 local Event = YUI.Event
 local bars = { buffs = { kind = "buffs" }, debuffs = { kind = "debuffs" } }
+local weapons = {
+    [16] = { imbue = {}, temporary = {} },
+    [17] = { imbue = {}, temporary = {} },
+}
 local stats = { created = 0, layouts = 0, failures = 0, switches = 0 }
 local status, pending, listening = "off", false, false
 local watcher, recovery = {}, {}
@@ -293,10 +316,89 @@ local function PrepareOriginal(bar, frame)
     bar.original = frame
 end
 
+-- 只借用暴雪已有的武器按钮。保存几何与原画透明度，不写入按钮数据、脚本或安全属性。
+local weaponParts = { "Icon", "TempEnchantBorder", "Duration", "Count" }
+local function SaveWeaponGeometry(cell, button)
+    assert(button:GetNumPoints() == 1, "unexpected weapon anchors")
+    local point, relative, relativePoint, x, y = button:GetPoint(1)
+    cell.point, cell.relative, cell.relativePoint = point, relative, relativePoint
+    cell.x, cell.y = x, y
+    cell.width, cell.height = button:GetSize()
+    cell.scale = button:GetScale()
+end
+
+local function RestoreWeapon(cell)
+    local button = cell.weaponButton
+    A:HideWeaponEffect(cell)
+    assert(Usable(button), "cannot restore restricted weapon button")
+    button:ClearAllPoints()
+    button:SetParent(cell.parent)
+    button:SetScale(cell.scale)
+    button:SetSize(cell.width, cell.height)
+    button:SetPoint(cell.point, cell.relative, cell.relativePoint, cell.x, cell.y)
+    button:SetAlpha(cell.alpha)
+    for part, alpha in pairs(cell.art) do
+        part:SetAlpha(alpha)
+        cell.art[part] = nil
+    end
+    cell.parent, cell.layout = nil, nil
+end
+
+local function ReleaseWeapons(bar, keep, releasing)
+    if not bar.weaponCells then return end
+    local failed
+    for index = #bar.weaponCells, keep + 1, -1 do
+        local cell = bar.weaponCells[index]
+        if cell.parent then
+            local ok, err = pcall(RestoreWeapon, cell)
+            if not ok then failed = err end
+        end
+    end
+    bar.weaponCount = keep
+    -- 原按钮一旦受限，必须连同持有它的外框一起隐藏，防止留下透明点击区。
+    bar.restorePending = failed ~= nil
+    if failed then
+        if not releasing then error(failed) end
+        Fail(failed)
+    end
+end
+
+local function AttachWeapon(bar, button, index)
+    local cell = bar.weaponCells[index]
+    if not cell or cell.weaponButton ~= button then
+        if cell and cell.parent then RestoreWeapon(cell) end
+        cell = A:CreateWeaponEffect(button)
+        cell.art = {}
+        bar.weaponCells[index] = cell
+        stats.created = stats.created + 1
+    end
+    if not cell.parent then
+        assert(button:GetParent() == bar.original.AuraContainer, "weapon button is in use")
+        SaveWeaponGeometry(cell, button)
+        cell.alpha = button:GetAlpha()
+        cell.parent = button:GetParent()
+        for _, key in ipairs(weaponParts) do
+            local part = button[key]
+            cell.art[part] = part:GetAlpha()
+            part:SetAlpha(0)
+        end
+        -- 原生界面先前可能已经启用本组件的换肤包装。
+        local wrapper = button.SkinnedIcon and button.SkinnedIcon:GetParent()
+        if wrapper and wrapper ~= button and wrapper:GetParent() == button then
+            cell.art[wrapper] = wrapper:GetAlpha()
+            wrapper:SetAlpha(0)
+        end
+        button:SetParent(bar.weaponRoot)
+        button:SetAlpha(1)
+    end
+    return cell
+end
+
 local function RestoreDisplay(bar)
     local wasActive = bar.active
     bar.active = false
     if bar.holder then bar.holder:Hide() end
+    ReleaseWeapons(bar, 0, true)
     for _, frame in ipairs(bar.targets or {}) do
         local entry = hooks[frame]
         if entry.claimed then
@@ -324,6 +426,7 @@ local function Claim(bar)
     bar.container:SetEnabled(true)
     assert(not bar.broken, "player aura activation failed")
     bar.container:SetShown(not bar.preview)
+    if bar.weaponRoot then bar.weaponRoot:SetShown(not bar.preview) end
     bar.holder:Show()
     assert(A:SetLayoutEnabled(bar.kind, true), "player aura layout registration failed")
     for _, frame in ipairs(bar.targets) do
@@ -340,9 +443,18 @@ function A:SetPreviewing(kind, preview)
     local bar = bars[kind]
     bar.preview = preview == true
     if bar.container then bar.container:SetShown(not bar.preview) end
+    if bar.weaponRoot then bar.weaponRoot:SetShown(not bar.preview) end
 end
 
 local function InitButton(bar, button, enchant)
+    if YUI.IsForever and enchant then
+        -- 该占位按钮只按栏位取消，绝不允许它接收悬停或右键，也不在它上面绘制。
+        button:SetSize(32, 32)
+        button:SetMouseMotionEnabled(false)
+        button:SetMouseClickEnabled(false)
+        button:SetCancelAuraButtons(nil)
+        return
+    end
     local cancel = bar.kind == "buffs"
     button:SetMouseMotionEnabled(true)
     button:SetMouseClickEnabled(cancel)
@@ -456,41 +568,175 @@ local function Configure(bar, config, original, force)
         lineSpacing = (gap + timeHeight) / scale, groupSpacing = gap / scale,
         groupLineSpacing = (gap + timeHeight) / scale,
     }
-    c:SetAuraGroupLayout("player", layout)
+    if bar.kind == "buffs" and YUI.IsForever then
+        if not bar.weaponRoot then
+            bar.weaponCells = {}
+            bar.weaponRoot = YUI.GUI2:CreateFrame(holder, { width = 1, height = 1, mouse = false })
+        end
+        bar.weaponRoot:SetScale(scale)
+        bar.weaponRoot:ClearAllPoints()
+        bar.weaponRoot:SetPoint(point, holder, point, 0, up and timeHeight / scale or 0)
+        layout.groupSpacing = 0
+        bar.baseLayout, bar.extraCount = layout, nil
+    else
+        c:SetAuraGroupLayout("player", layout)
+    end
     if bar.kind == "buffs" then c:SetItemEnchantmentLayout(layout) end
     bar.laidOut = true
     stats.layouts = stats.layouts + 1
 end
 
--- 容器每个装备位只有一个格子。双效果或数据不一致时，整条增益交还系统。
-local weapon = { imbue = {}, temporary = {} }
+local function HasNativeWeaponEffect(slot)
+    local visible = C_PaperDollInfo.GetTemporaryEnchantmentInfo(slot)
+    if Security.IsSecretValue(visible) then return nil end
+    if not visible then return false end
+    if not Security.CanAccessTable(visible) then return nil end
+    return Security.SafeBoolean(visible.hasExpirationTime)
+end
+
+-- 同一个原生按钮同时提供显示数据和交互。收起或换装时队列和已分配的按钮可能不同。
+local function MatchesWeaponButton(button, info)
+    return Usable(button) and not Security.IsSecretValue(info) and type(info) == "table"
+        and Security.CanAccessTable(info) and Security.SafeString(info.auraType) == "TempEnchant"
+        and Security.SafeString(button.auraType) == "TempEnchant"
+        and not Security.IsSecretValue(button.buttonInfo) and button.buttonInfo == info
+        and not Security.IsSecretValue(info.OnCancel) and type(info.OnCancel) == "function"
+        and not Security.IsSecretValue(button.isExample) and not button.isExample
+        and Security.SafeBoolean(button:IsShown()) == true
+end
+
+local function ReadWeaponButtons(count)
+    local frame = BuffFrame
+    local frames, list = frame and frame.auraFrames, frame and frame.auraInfo
+    if not frames or not list or not frame.UpdateAuraButtons or not frame.UpdateGridLayout or not hooksecurefunc then
+        return false
+    end
+    local following = list[count + 1]
+    if Security.IsSecretValue(following) or (following and Security.CanAccessTable(following)
+        and Security.SafeString(following.auraType) == "TempEnchant") then return false end
+    local main, off, ranged = 0, 0, 0
+    for i = 1, count do
+        local button, info = frames[i], list[i]
+        if not MatchesWeaponButton(button, info) then return false end
+        local slot = Security.SafeNumber(info.ID)
+        if slot == 16 then main = main + 1
+        elseif slot == 17 then off = off + 1
+        elseif slot == 18 then ranged = ranged + 1
+        else return false end
+        local icon = Security.SafeNumber(info.texture) or Security.SafeString(info.texture)
+        local expires = Security.SafeNumber(info.expirationTime)
+        if not icon or icon == 0 or not expires then return false end
+        local row = weapons[i]
+        if not row then row = {}; weapons[i] = row end
+        row.button, row.slot, row.icon = button, slot, icon
+        row.charges, row.expires = Security.SafeNumber(info.count) or 0, expires
+    end
+    return main == weapons[16].count and off == weapons[17].count and ranged == weapons.ranged
+end
+
+-- 自定义容器的武器槽只用于排版。校验原生按钮数量，避免收起、换装或读取受限时交叉覆盖。
 local function NeedsOriginalEnchants()
     local item = YUI.API.Item
     if not (item and item.ReadWeaponEnchants and C_PaperDollInfo and C_PaperDollInfo.GetTemporaryEnchantmentInfo) then
         return YUI.IsForever == true
     end
+    local nativeCount, extraCount = 0, 0
     for slot = 16, 17 do
+        local weapon = weapons[slot]
+        weapon.count = 0
         local data, supported = item.ReadWeaponEnchants(slot, weapon)
         if not supported then return YUI.IsForever == true end
         if not data then return true end
         local first, second = data.imbue, data.temporary
-        if first.hasEnchant == nil or second.hasEnchant == nil or (first.hasEnchant and second.hasEnchant) then
-            return true
-        end
+        if first.hasEnchant == nil or second.hasEnchant == nil then return true end
         local active = first.hasEnchant and first or second.hasEnchant and second
         if active then
             local visible = C_PaperDollInfo.GetTemporaryEnchantmentInfo(slot)
-            if Security.IsSecretValue(visible) or not visible or not Security.CanAccessTable(visible) or not active.enchantID
-                or Security.SafeNumber(visible.enchantID) ~= active.enchantID
+            if Security.IsSecretValue(visible) or not visible or not Security.CanAccessTable(visible)
                 or Security.SafeBoolean(visible.hasExpirationTime) ~= true then return true end
+            local id = Security.SafeNumber(visible.enchantID)
+            if not id then return true end
+            nativeCount = nativeCount + 1
+            weapon.count = 1
+            if first.hasEnchant and second.hasEnchant then
+                if not YUI.IsForever or not first.enchantID or not second.enchantID
+                    or (id ~= first.enchantID and id ~= second.enchantID) then return true end
+                weapon.count = 2
+                extraCount = extraCount + 1
+            elseif id ~= active.enchantID then
+                return true
+            end
         end
     end
+    if YUI.IsForever then
+        if nativeCount == 1 and HasNativeWeaponEffect(weapons[16].count == 0 and 16 or 17) ~= false then return true end
+        local ranged = AuraContainerItemEnchantmentSlot.Ranged ~= nil and HasNativeWeaponEffect(INVSLOT_RANGED or 18)
+        if ranged == nil then return true end
+        weapons.ranged = ranged and 1 or 0
+        nativeCount = nativeCount + weapons.ranged
+        if nativeCount > 0 and not ReadWeaponButtons(nativeCount + extraCount) then
+            -- 装备事件可能先于原生按钮更新。仅在下一次原生分配完成后再核对一次。
+            bars.buffs.retryWeapons = true
+            return true
+        end
+    end
+    weapons.nativeCount, weapons.extraCount = nativeCount, extraCount
     return false
 end
 
 local function CheckEnchants()
+    bars.buffs.retryWeapons = nil
     local ok, native = pcall(NeedsOriginalEnchants)
     return not ok or native
+end
+
+local function PlaceWeapon(bar, cell, index)
+    local cfg, layout = bar.cfg, bar.baseLayout
+    local point, button = points[cfg.direction], cell.weaponButton
+    local step, row = 32 + layout.elementSpacing, 32 + layout.lineSpacing
+    local dx = (point == "TOPLEFT" or point == "BOTTOMLEFT") and step or -step
+    local dy = (point == "BOTTOMLEFT" or point == "BOTTOMRIGHT") and row or -row
+    button:ClearAllPoints()
+    button:SetScale(1)
+    button:SetSize(32, 32)
+    button:SetPoint(point, bar.weaponRoot, point, ((index - 1) % cfg.perRow) * dx, math.floor((index - 1) / cfg.perRow) * dy)
+    cell.layout = layout
+end
+
+-- 每个栏位已有一个不可交互的占位。只为同槽第二项留出额外空间，跨行时普通增益另起一行。
+local function SyncWeaponEffects(bar)
+    local cfg, layout = bar.cfg, bar.baseLayout
+    local count, lead = weapons.extraCount, weapons.nativeCount
+    if lead == 0 and bar.extraCount == 0 and bar.weaponCount == 0 and not bar.restorePending then return end
+    local perRow = cfg.perRow
+    local step, row = 32 + layout.elementSpacing, 32 + layout.lineSpacing
+    local overflow = 0
+    if count > 0 then
+        overflow = math.floor((lead + count - 1) / perRow) - math.floor((lead - 1) / perRow)
+    end
+    if bar.extraCount ~= count or bar.extraRows ~= overflow then
+        local group = layout
+        if count > 0 then
+            group = {
+                elementWidth = 32, elementHeight = 32,
+                elementSpacing = layout.elementSpacing, lineSpacing = layout.lineSpacing,
+                groupSpacing = count * step, forceNewLine = overflow > 0,
+                groupLineSpacing = layout.lineSpacing + overflow * row,
+            }
+        end
+        bar.container:SetAuraGroupLayout("player", group)
+        if bar.extraCount ~= nil then stats.layouts = stats.layouts + 1 end
+        bar.extraCount, bar.extraRows = count, overflow
+    end
+    local total = lead + count
+    ReleaseWeapons(bar, total)
+    for i = 1, total do
+        local data = weapons[i]
+        local cell = AttachWeapon(bar, data.button, i)
+        if cell.layout ~= layout then PlaceWeapon(bar, cell, i) end
+        A:UpdateWeaponEffect(cell, cfg, data.slot, data.icon, data.charges, data.expires)
+    end
+    bar.weaponCount = total
 end
 
 local function CurrentUnit()
@@ -516,6 +762,7 @@ end
 local function ReconcileBar(bar, cfg, original, unit, force)
     if Occupied(bar, original) then return "conflict" end
     Configure(bar, cfg, original, force)
+    if bar.kind == "buffs" and YUI.IsForever then SyncWeaponEffects(bar) end
     ApplyUnit(bar, unit)
     Claim(bar)
     return "active"
@@ -545,16 +792,80 @@ end
 local function OnEquipment()
     if not listening then return end
     local native = CheckEnchants()
-    if native == bars.buffs.nativeEnchants then return end
+    local buffs = bars.buffs
+    if native == buffs.nativeEnchants then
+        if native or not YUI.IsForever or not buffs.active then return end
+        -- 沿用已应用的配置，战斗中也只更新显示，不调整受保护的点击属性。
+        local ok, err = pcall(SyncWeaponEffects, buffs)
+        if ok then return end
+        Fail(err)
+        native = true
+    end
     if Security.InCombatLockdown() then
-        -- 已接管的原增益宿主不受保护。优先保证刚获得的第二项不会丢失。
+        -- 无法核对时先恢复不受保护的原增益宿主，脱战后重新确认。
         if native and bars.buffs.active and Usable(bars.buffs.original) then
             RestoreDisplay(bars.buffs)
         end
         Defer()
         return
     end
-    A:Refresh("equipment")
+    A:Refresh("equipment", native)
+end
+
+-- 暴雪会复用前几枚按钮。效果变化后若原按钮已转作普通增益，必须在同一轮更新归还。
+-- 普通光环更新只核对已借用的按钮，不扫描增益列表，也不重复读取装备。
+local function WeaponButtonsChanged(bar)
+    local list, frames = bar.original.auraInfo, bar.original.auraFrames
+    for i = 1, bar.weaponCount do
+        local cell = bar.weaponCells[i]
+        local button, info = frames[i], list[i]
+        if not MatchesWeaponButton(button, info) or button ~= cell.weaponButton
+            or Security.SafeNumber(info.ID) ~= cell.slot
+            or (Security.SafeNumber(info.texture) or Security.SafeString(info.texture)) ~= cell.iconID
+            or (Security.SafeNumber(info.count) or 0) ~= cell.charges then return true end
+        local expires = Security.SafeNumber(info.expirationTime)
+        if not expires or math.abs(expires - cell.expires) > 0.25 then return true end
+    end
+    return false
+end
+
+local function OnNativeButtons(frame)
+    local bar = bars.buffs
+    if not listening or frame ~= BuffFrame then return end
+    if bar.retryWeapons then
+        -- 收起时长效按钮尚未分配，期间的刷新不能用掉展开后的这次核对。
+        if frame.IsExpanded and Security.SafeBoolean(frame:IsExpanded()) ~= true then return end
+        OnEquipment()
+        bar.retryWeapons = nil
+        return
+    end
+    if not bar.active or frame ~= bar.original or not bar.weaponCount or bar.weaponCount == 0 then return end
+    local ok, changed = pcall(WeaponButtonsChanged, bar)
+    if not ok or changed then OnEquipment() end
+end
+
+-- 原生网格更新可能发生在新队列生成后、按钮分配前。只刷新几何，不在这里读取半更新的效果。
+local function ReanchorWeapons(bar)
+    for i = 1, bar.weaponCount do
+        local cell = bar.weaponCells[i]
+        local button = cell.weaponButton
+        assert(Usable(button), "cannot reanchor restricted weapon button")
+        if select(2, button:GetPoint(1)) ~= bar.weaponRoot then
+            SaveWeaponGeometry(cell, button)
+            PlaceWeapon(bar, cell, i)
+        end
+    end
+end
+
+local function OnNativeGrid(frame)
+    local bar = bars.buffs
+    if not bar.active or frame ~= bar.original or not bar.weaponCount or bar.weaponCount == 0 then return end
+    local ok, err = pcall(ReanchorWeapons, bar)
+    if not ok then
+        Fail(err)
+        RestoreDisplay(bar)
+        if Security.InCombatLockdown() then Defer() else A:Refresh("equipment", true) end
+    end
 end
 
 local function OnUnit()
@@ -595,6 +906,12 @@ local function Watch(enable)
         Event:OffOwner(watcher)
         return
     end
+    if YUI.IsForever and BuffFrame and BuffFrame.UpdateAuraButtons and BuffFrame.UpdateGridLayout
+        and hooksecurefunc and not bars.buffs.weaponHooked then
+        hooksecurefunc(BuffFrame, "UpdateAuraButtons", OnNativeButtons)
+        hooksecurefunc(BuffFrame, "UpdateGridLayout", OnNativeGrid)
+        bars.buffs.weaponHooked = true
+    end
     if not A.gui2ThemeRegistered then YUI.GUI2:RegisterThemeObject(A) end
     local options = { moduleId = Native.MODULE_ID, traceName = "NativeInterface:player-auras" }
     Event:On("PLAYER_ENTERING_WORLD", OnWorld, watcher, options)
@@ -620,7 +937,7 @@ local function Ready()
     return Unit.EnsureFilteredAuraDisplay()
 end
 
-function A:Refresh(reason)
+function A:Refresh(reason, nativeEnchants)
     local cfg = Native.runtimeEnabled and self:GetConfig()
     local enabled = cfg and cfg.enabled
     if not enabled and not listening and not pending then SetStatus("off") return end
@@ -646,7 +963,8 @@ function A:Refresh(reason)
     self.appliedThemeSkin = self:GetThemeSkinId()
     local unit = CurrentUnit()
     local buffs, debuffs = bars.buffs, bars.debuffs
-    buffs.nativeEnchants = CheckEnchants()
+    if reason ~= "equipment" or nativeEnchants == nil then nativeEnchants = CheckEnchants() end
+    buffs.nativeEnchants = nativeEnchants
     local b
     if buffs.nativeEnchants then
         if buffs.active or buffs.registered then Release(buffs) end

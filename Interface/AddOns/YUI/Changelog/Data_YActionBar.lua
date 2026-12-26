@@ -1,6 +1,38 @@
 -- Generated from Docs/Products/YUI_YActionBar/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("yactionbar", {
+-- YUI-Notes-Record: yactionbar-127|forever|90263ccec106f7a402f8940826203f87bd95641930de9b66842c3be668631177
+    {
+        version = "yactionbar-127",
+        date = "2026-12-25",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "新增：动作条 自动添加新学会的主动技能，跳过职业条已有技能。",
+                "新增：任务与营火 「广阔天地」任务支持坐下按钮和操作提示。",
+                "修复：姿态条 新学的姿态可能显示空白图标。",
+            },
+            enUS = {
+                "Added: Action Bars New active spells fill empty slots unless on a class bar.",
+                "Added: Quests & Campfire A Sit button and instructions for The Great Outdoors.",
+                "Fixed: Stance Bar New stances could appear without icons.",
+            },
+        },
+    },
+-- YUI-Notes-Record: yactionbar-127|mainline|68186b03e2802858ed74a809de84754ea07acae12624829069f23a63ce31ce99
+    {
+        version = "yactionbar-127",
+        date = "2026-12-25",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "修复：姿态条 新学的姿态可能显示空白图标。",
+            },
+            enUS = {
+                "Fixed: Stance Bar New stances could appear without icons.",
+            },
+        },
+    },
 -- YUI-Notes-Record: yactionbar-126|forever|128958b00a5fe8a1f960abf6fba37dccc9254a04750ce2976a13887e4494f111
     {
         version = "yactionbar-126",
@@ -298,38 +330,6 @@ CL:Register("yactionbar", {
                 "适配新版 YUI 系列插件。",
             },
             enUS = {
-                "Updated compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: yactionbar-117|forever|248beb3ab1742cc6801bb5fae40df299c54c7a9cc299af9683412da0e84ad4ec
-    {
-        version = "yactionbar-117",
-        date = "2026-11-13",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "修复法师智力与护甲增益在战斗中的倒计时和缺失提示。",
-                "适配新版 YUI 系列插件。",
-            },
-            enUS = {
-                "Fixed combat countdowns and missing-buff alerts for Mage Intellect and armor buffs.",
-                "Updated compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: yactionbar-116|mainline|08ac3bcbcd4968791edded8a0c9e6a8f9f4dc6d819e30919ad971d125fa690a1
-    {
-        version = "yactionbar-116",
-        date = "2026-11-12",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "修复特殊动作条分组中，已隐藏按钮仍占用空间。",
-                "适配新版 YUI 系列插件。",
-            },
-            enUS = {
-                "Fixed hidden buttons still taking up space in special action-bar groups.",
                 "Updated compatibility with newer YUI addons.",
             },
         },

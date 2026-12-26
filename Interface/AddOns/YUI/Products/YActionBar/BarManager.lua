@@ -9520,10 +9520,13 @@ function BarManager:RefreshSpecialRecord(kind, db, reconcileAttempted, reconcile
             if button then self:RefreshPetButton(button, index, db) end
         end
     elseif kind == "stance" then
+        -- Layout creates the visual for each newly learned form before its first update.
+        self:RefreshSpecialLayoutIfNeeded(kind, record, db)
         for index = 1, refreshCount do
             local button = record.buttons and record.buttons[index]
             if button then self:RefreshStanceButton(button, index, db) end
         end
+        return
     elseif kind == "possess" then
         for index = 1, refreshCount do
             local button = record.buttons and record.buttons[index]

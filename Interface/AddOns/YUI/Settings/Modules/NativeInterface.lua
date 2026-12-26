@@ -233,6 +233,32 @@ local function EnhancementOptions(master, settingsLabel, fields, help, controlle
     return options
 end
 
+local function AddCharacterPlaystyle(fields, native, stats)
+    if not (native and native.GetCharacterPlaystyleField) then return end
+    local playstyle = native:GetCharacterPlaystyleField()
+    if not playstyle then return end
+    local disabled = stats.disabled or not stats.get()
+    local manual = playstyle.get() ~= "AUTO"
+    if not manual then
+        fields[#fields + 1] = {
+            type = "text", label = T(playstyle.recognized and "character.playstyle_auto" or "character.playstyle_default"):format(playstyle.currentName),
+            colorKey = disabled and "color.text.disabled" or "color.text.secondary", justify = "LEFT",
+        }
+    end
+    fields[#fields + 1] = {
+        type = "checkbox", text = T("character.playstyle"), searchKey = "character.playstyle",
+        width = 280, disabled = disabled, onChange = stats.onChange,
+        get = function() return playstyle.get() ~= "AUTO" end,
+        set = playstyle.setManual,
+    }
+    if manual then
+        playstyle.label, playstyle.searchKey = T("character.playstyle_choice"), "character.playstyle_choice"
+        playstyle.width, playstyle.inlineLabel, playstyle.labelWidth = 320, true, 100
+        playstyle.disabled = disabled
+        fields[#fields + 1] = playstyle
+    end
+end
+
 local function AddPlayerAuraSection(Section)
     local Native = _G.YUI and _G.YUI.NativeInterface
     local A = Native and Native.PlayerAuras
@@ -434,6 +460,9 @@ end
 
 -- 设置模块早于组件加载，构建搜索索引时再判断入口是否可用。
 if IS_SUITE and (YUI.IsForever or YUI.IsRetail) and S.Search then
+    if YUI.IsForever then
+        S.Search:RegisterCatalog(SETTINGS_MODULE_ID, "NativeInterface", "", "character.stats_enabled\ncharacter.playstyle")
+    end
     S.Search:RegisterCatalog(SETTINGS_MODULE_ID, "NativeInterface", "playerAuras", [[
 player_auras.title
 player_auras.enabled
@@ -507,10 +536,23 @@ local function Render(parent)
                 set = function(size) if native then native:SetOption("socialFontSize", size) end end },
             Checkbox("currentGameFirst", "social.current_game_first", "social.current_game_first.help"),
         }, friendsHelp, friendsOwner))
-        Section("character", "section.character", "section.enhancements", EnhancementOptions(
-            RefreshingCheckbox("characterEnhancementEnabled", "character.enabled", "enhancement.enabled.help"), "character.navigation", {
+        local characterFields = {
             Checkbox("characterBottomTabs", "character.bottom_tabs", "character.bottom_tabs.tooltip"),
-        }, table.concat(characterHelp, "\n"), characterOwner and inspectOwner))
+        }
+        local stats = RefreshingCheckbox("characterStatsEnabled", "character.stats_enabled", "character.stats_enabled.tooltip")
+        stats.disabled = characterOwner ~= nil
+        local config = native and native:GetConfig()
+        local setStats = stats.set
+        stats.set = function(value)
+            if native and native:GetConfig() == config then setStats(value) end
+        end
+        characterFields[#characterFields + 1] = { type = "divider", label = T("character.stats"), alignLeft = true, width = 620 }
+        characterFields[#characterFields + 1] = stats
+        AddCharacterPlaystyle(characterFields, native, stats)
+        if not characterOwner then characterHelp[#characterHelp + 1] = T("character.stats.help") end
+        Section("character", "section.character", "section.enhancements", EnhancementOptions(
+            RefreshingCheckbox("characterEnhancementEnabled", "character.enabled", "enhancement.enabled.help"), "character.navigation",
+            characterFields, table.concat(characterHelp, "\n"), characterOwner and inspectOwner))
     else
         visibility[#visibility + 1] = Checkbox("hideBuffCollapseButton", "hide.buff_collapse", "hide.buff_collapse.tooltip")
     end

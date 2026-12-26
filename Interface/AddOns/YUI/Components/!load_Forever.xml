@@ -19,6 +19,8 @@
     <Include file="CharacterStatsPanel\Locales\!load.xml"/>
     <Script file="CharacterStatsPanel\ForeverData.lua"/>
     <Script file="CharacterStatsPanel\Forever.lua"/>
+    <Script file="CharacterStatsPanel\CharacterSheetLayout_Forever.lua"/>
+    <Script file="CharacterStatsPanel\CharacterSheet_Forever.lua"/>
     <Script file="CharacterStatsPanel\CharacterStatsPanel.lua"/>
     <Script file="ChatBar\ChatBar.lua"/>
     <Script file="NativeInterface\NativeInterface.lua"/>

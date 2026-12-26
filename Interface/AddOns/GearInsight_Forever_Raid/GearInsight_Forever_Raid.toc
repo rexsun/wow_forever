@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever Raids tab: raid scan (buffs / flasks / food / roster), gold-run ledger (export for the website), advanced combat log check. Loads when you open the tab or enter a raid
 ## Notes-zhCN: GearInsight 无限版「团本」页签：团队扫描（BUFF / 合剂 / 食物 / 名单）· 金团账本（导出串到网站上传）· 高级战斗日志检查；点开页签 / 进团本才加载
 ## Author: GearInsight
-## Version: 1.15.5
+## Version: 1.15.7
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\INV_Misc_Head_Dragon_01

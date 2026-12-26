@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever boss talents: the most used builds of top players per new-raid boss (WCL rankings), set one as your talent plan or copy the code. Loaded when you open it from the Talents page
 ## Notes-zhCN: GearInsight 无限版「BOSS 天赋」：新团本每个首领顶尖玩家最常用的配点（WCL 排行），一键设为天赋计划 / 复制配点码；在天赋页点开才加载
 ## Author: GearInsight
-## Version: 1.15.5
+## Version: 1.15.7
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\Ability_Marksmanship

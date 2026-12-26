@@ -1108,10 +1108,11 @@ local function BindSnow(tile, row, cfg, clock, stacked)
         max(snow.large.frame:GetHeight(), snow.small.frame:GetHeight())
 end
 
-local function Visible(layer)
+local function Visible(layer, team)
     if layer == sample then return sample.parent and sample.parent:IsVisible() end
     if layer == preview then return View.edit or View.ghost end
-    return View.ctx and View.ctx.boss and not View.ctx.dead and not (View.edit or View.ghost)
+    return View.ctx and View.ctx.boss and (not View.ctx.dead or team and View.ctx.watchRaid)
+        and not (View.edit or View.ghost)
 end
 
 -- 状态只在施法开始、公开判定变化和撤销时提交。受限判定不读回、不比较。
@@ -1686,7 +1687,7 @@ local function ReadLiveAxis(ctx,c,why)
     if not mode then return end
     c.frameMode = mode
     if why ~= 13 and why ~= 14 then
-        if ctx.pull and ctx.pull.dead then why = 8
+        if ctx.pull and ctx.pull.dead and not ctx.pull.watchRaid then why = 8
         elseif View.edit or View.ghost then why = 9
         elseif not cfg or not cfg.show then why = 7
         elseif shown and not visible then why = 10
@@ -1771,7 +1772,7 @@ do
             c.painted[kind] = list
         end
         local cfg = live.config and live.config.layout[group]
-        local override = ctx.pull and ctx.pull.dead and 8 or (View.edit or View.ghost) and 9
+        local override = ctx.pull and ctx.pull.dead and not ctx.pull.watchRaid and 8 or (View.edit or View.ghost) and 9
             or (not cfg or not cfg.show) and 7 or why == 12 and 12
         local closing = why == 13 or why == 14
         c.paintPass = (c.paintPass or 0)+1
@@ -1887,7 +1888,8 @@ Render = function(layer, kind, clock, incremental, axisReason)
         local broad = SyncNative()
         DrawNative(broad, false)
         local ctx = HUD.RaidContext
-        if kind == "ring" and ctx and ctx.capture and ctx.RecordAuraRoute then
+        -- 公开行自然到期后可能没有新的 UNIT_AURA，仍要记录本次复位的外框。
+        if (kind == "ring" or axisReason == 2) and ctx and ctx.capture and ctx.RecordAuraRoute then
             pcall(ReportRoutes, ctx, broad, clock)
         end
     end
@@ -1901,7 +1903,7 @@ Render = function(layer, kind, clock, incremental, axisReason)
     if design and preview.tempKind == kind then cfg = preview.temp end
     local empty = design and rows[1] and rows[1].placeholder
     local editing = design and (View.anchoring or Editing(kind))
-    if not (Visible(layer) and cfg and (cfg.show or inline or editing or empty and View.full) and rows[1]) then
+    if not (Visible(layer,true) and cfg and (cfg.show or inline or editing or empty and View.full) and rows[1]) then
         HideTile(tile)
         if layer == live and kind == "aura" and targetIcon.item then PlaceTargetIcon() end
         if layer == live and kind == "timeline" then LiveAxis(axisReason) end
@@ -2148,7 +2150,7 @@ local BuildPreview
 -- 一个 owner/key 负责数字和到期切换。连续走条由客户端驱动。
 local CLOCK_INTERVAL, CLOCK_KEY = .10, "raid-view-clock"
 local function LayerWake(layer, now, deadline)
-    if not Visible(layer) then return deadline end
+    if not Visible(layer,true) then return deadline end
     for _, kind in ipairs(kinds) do
         local tile, rows = layer.tiles[kind], layer.rows[kind]
         if tile and tile.frame:IsShown() and (layer ~= preview or Moving(kind)) then
@@ -2184,7 +2186,7 @@ local function ClockFired(_, _, now)
     if View.animate then
         if View.full and now >= View.previewEnd then BuildPreview(now)
         else UpdateLayer(preview, now) end
-    elseif Visible(live) then UpdateLayer(live, now) end
+    elseif Visible(live,true) then UpdateLayer(live, now) end
     if Visible(sample) then UpdateLayer(sample, now) end
     SyncClock(now)
 end
@@ -2262,6 +2264,11 @@ local function PlayerTarget(item, spell, mode)
     local text = item.id == 1308207 and T("gazeTarget"):format(name) or T("castTarget"):format(spell, name)
     return mode == "all" and text or T("castMine"):format(text)
 end
+local function TankName(item, index, reversed)
+    local second = index == 2
+    if reversed then second = not second end
+    return T(second and "tankExact2" or "tankExact"):format(item.name)
+end
 local function Record(kind, item, key, at, span, opts, visual)
     local provisional = opts and opts.provisional
     local moveHint = kind == "alert" and opts and opts.moveHint == true
@@ -2291,7 +2298,7 @@ local function Record(kind, item, key, at, span, opts, visual)
         text = PlayerTarget(item, item.name, targetMode)
     end
     return { item = item, uid = tank and key or item.uid, key = key, targetMode = targetMode,
-        name = tank and T(opts and opts.tankSlot == 2 and "tankExact2" or "tankExact"):format(item.name) or hint or item.name,
+        name = tank and TankName(item, opts and opts.tankSlot, opts and opts.token and View.tankReversed) or hint or item.name,
         tank = tank,
         provisional = provisional, text = text, smallText = small, moveHint = moveHint, countdown = countdown,
         soulHint = kind == "ring" and not provisional and SoulRing(item),
@@ -2332,10 +2339,16 @@ local function Put(kind, item, key, at, span, opts, visual, count, instance, dis
     end
     local index, prev = Find(rows, key)
     if opts and opts.provisional and prev and not prev.provisional and (not prev.at or prev.at > Now()) then return end
-    if prev and prev.at == at and prev.count == count and prev.instance == instance and prev.uid == item.uid
+    -- 副坦的 key 已区分两个槽，opts 是常驻槽状态，重复通知不重排。
+    if prev and prev.at == at and prev.count == count and prev.instance == instance
         and prev.dispel == dispel and prev.selfSource == selfSource and not prev.provisional
-        and (not opts and not prev.moveHint or opts and opts.moveHint and prev.moveHint) then return end
+        and (prev.tank and prev.item == item or prev.uid == item.uid
+            and (not opts and not prev.moveHint or opts and opts.moveHint and prev.moveHint)) then return end
     local row = Record(kind, item, key, at, span, opts, visual)
+    if row.tank then
+        row.tankSlot = opts and opts.tankSlot or 1
+        row.tankUnit = View.ctx.otherTanks[row.tankSlot]
+    end
     -- 同一光环刷新、叠层或点名转为本人确认时不重播。
     if prev and prev.uid == row.uid and prev.entered and prev.instance == instance
         and (prev.at == at or kind == "aura" and (not prev.at or prev.at > Now())) then
@@ -2544,7 +2557,8 @@ local function Attunement(item)
     return item.boss == 3484 and item.id == 1304518
 end
 function View:Show(item, kind, seconds, opts)
-    if not (self.ctx and not self.ctx.dead and item and self.ctx.boss == item.boss) then
+    if not (self.ctx and item and (not self.ctx.dead or self.ctx.watchRaid and item.raidWide)
+        and self.ctx.boss == item.boss) then
         return self:Refused(item,kind,self.ctx and self.ctx.dead and 8 or 10)
     end
     if opts and opts.provisional and SoulRing(item) then return self:Refused(item,kind,10) end
@@ -2569,7 +2583,13 @@ function View:Show(item, kind, seconds, opts)
     if not (capacity[kind] and live.config and live.config.layout[kind].show) then return self:Refused(item,kind,7) end
     if item.source == "otherTank" and kind == "aura" then
         -- 两名坦克可同时持有同号、甚至同一实例序号的减益。
-        local key = opts and opts.key or item.uid
+        local index = opts and opts.tankSlot or 1
+        local token = self.ctx.otherTanks and self.ctx.otherTanks[index]
+        if item ~= self.tankItem or not token or index ~= 1 and index ~= 2 or opts and opts.token and opts.token ~= token then
+            return self:Refused(item,kind,10)
+        end
+        if self.tanks[index] then self:SetTankFallback(nil, nil, index) end
+        local key = index == 2 and self.tankKey2 or item.uid
         local at = type(seconds) == "number" and seconds > 0 and Now() + seconds or nil
         return Put(kind, item, key, at, seconds, opts, visual, opts and opts.count)
     end
@@ -2615,7 +2635,8 @@ function View:SetTimeline(input)
     local now = Now()
     -- Runtime may republish unchanged deadlines after an unrelated roster or
     -- native event. Preserve the bound bars and their running clocks.
-    local canShow = self.ctx and not self.ctx.dead and self.ctx.boss and live.config and live.config.layout.timeline.show
+    local canShow = self.ctx and (not self.ctx.dead or self.ctx.watchRaid) and self.ctx.boss
+        and live.config and live.config.layout.timeline.show
     -- 界面时钟可能已经移除了到期行。先同步记录，避免相同行快速返回吞掉结束时刻。
     local ctx = HUD.RaidContext
     local why
@@ -3128,8 +3149,17 @@ function View:ShowGazeTarget(item, unit)
     return self:ShowCastTarget(item, unit, 3, api.SpellTargetName(unit))
 end
 local function AuraVisual(ctx, item)
-    if item.source ~= "aura" or item.unit and item.unit ~= "player" then return end
-    return RoleVisual(ctx, item.targetOwner or item)
+    if ctx.dead or item.source ~= "aura" or item.unit and item.unit ~= "player" then return end
+    local visual = RoleVisual(ctx, item.targetOwner or item)
+    -- 改到其他组件的提醒由机制层负责。点名交接和夺魂圆环仍可使用本人图标。
+    if visual and (visual.view == "aura" or item.targetOwner or visual.view == "ring" and SoulRing(item)) then
+        return visual
+    end
+end
+local function TankAuraEnabled(ctx, item)
+    if ctx.dead or ctx.role ~= "T" or not (ctx.otherTanks and ctx.otherTanks[1]) or not live.config.layout.aura.show then return false end
+    local choice = RoleVisual(ctx, item)
+    return choice and choice.on and choice.view == "aura"
 end
 -- 开读与命中同号的单体法术沿用点名所属项目的开关。只扩展本人图标，不加入机制或计时目录。
 local iconLists = {}
@@ -3173,7 +3203,14 @@ local function HasCastVisual(ctx, encounter)
     end
     return false
 end
-local hyjalLanes = { [3340]=true, [3341]=true, [3343]=true, [3346]=true, [3348]=true, [3349]=true }
+-- 根须、奥术绽放、瘴气和虫群都有外来来源样本，不能要求有首领或职责标记。
+-- 仅用于本人受限减益。副坦按各自的目录设置，古树的自身和外来效果单独处理。
+local hyjalLanes = {
+    [3337]=true, [3339]=true, [3340]=true, [3341]=true, [3343]=true,
+    [3345]=true, [3346]=true, [3347]=true, [3348]=true, [3349]=true,
+}
+-- 每场只保这一项的兜底资格。同场的其他减益及同名地面效果不继承优先级。
+local externalPriority = { [3337]=1250381, [3339]=1313330, [3345]=1298627, [3347]=1289133 }
 local function HyjalExternal(ctx)
     return ctx and (hyjalLanes[ctx.boss] or ctx.boss == 3344 and View.native.all ~= nil)
 end
@@ -3197,10 +3234,8 @@ local function NativeKey(item, ids, encounter)
     if item.id == 1258971 or item.dispelType == "Disease" then return "disease", "dispel" end
     if item.isBossAura == true then return "boss", "boss" end
     -- 独立预热两种不可变筛选条件，同一副本跨首领时不改原生容器。
-    if encounter and encounter.externalDebuffs then
-        if HyjalExternal(encounter) then return "hyjalExternal", "external" end
-        return "external", "external"
-    end
+    if encounter and hyjalLanes[encounter.boss] then return "hyjalExternal", "external" end
+    if encounter and encounter.externalDebuffs then return "external", "external" end
     return "shared", "encounter"
 end
 local function NativeInitializer(entry, item)
@@ -3283,6 +3318,7 @@ local function HealthyHandle(entry)
     Unit.ReleaseFilteredAuraDisplay(handle)
     entry.handle, entry.spec.parked = nil, nil
     entry.reason, entry.shown = "player-harmful-bind-failed", false
+    if entry.tank then entry.failed = true end
     View.prewarmPending = true
     View.nativeCount = View.nativeCount - 1
 end
@@ -3317,7 +3353,8 @@ local function PrepareNative(key, mode, item, ids, token, tankSlot)
             end
         end
         local w, h, cols, gapX, gapY = AuraSize(look)
-        if token then cols = min(3, cols) end
+        -- 副坦外来栏需容纳同时存在的第四项（如撕裂）。仍限预热时配置的一行，不扩充职责栏。
+        if token then cols = min(mode == "external" and 4 or 3, cols) end
         if look.detail and label then
             if not View.nativeMeasure then
                 View.nativeMeasure = Label(_G.UIParent, 13)
@@ -3413,10 +3450,8 @@ local function Prewarm(ctx, raid)
         if not ctx.boss or boss.boss == ctx.boss then
             for _, item in ipairs(AuraItems(boss)) do
                 local visual = AuraVisual(ctx, item)
-                if item.source == "otherTank" and ctx.role == "T" and ctx.otherTanks and ctx.otherTanks[1]
-                    and Unit.CreateRaidHarmfulGroup and live.config.layout.aura.show then
-                    local choice = RoleVisual(ctx, item)
-                    if choice and choice.on and choice.view == "aura" then
+                if item.source == "otherTank" and Unit.CreateRaidHarmfulGroup then
+                    if TankAuraEnabled(ctx, item) then
                         local exact = NativeKey(item, item.ids) == item.uid
                         local mode = boss.externalDebuffs and "external" or "role"
                         local key = boss.externalDebuffs and "tankExternal" or "tankRole"
@@ -3441,6 +3476,11 @@ local function Prewarm(ctx, raid)
                         local key, mode = NativeKey(item, ids, boss)
                         PrepareNative(key, mode, item, ids)
                         if View.stopped then return end
+                        if mode == "exact" and externalPriority[boss.boss] == item.id then
+                            PrepareNative("hyjalExternal", "external", item, ids)
+                            if View.stopped then return end
+                            key = "hyjalExternal"
+                        end
                         if key == "hyjalExternal" or key == "all" then
                             PrepareNative("shared", "encounter", item, ids)
                             if View.stopped then return end
@@ -3481,15 +3521,20 @@ local function NeedsNative(obs)
 end
 SyncNative = function()
     local shared, disease, boss, external, priority, mixed = false, false, false, nil, false, false
+    local preferred, preferredExact
     for _, obs in ipairs(View.observers) do
         if obs.nativeKey and NeedsNative(obs) then
             shared = shared or obs.nativeKey == "shared"
             mixed = mixed or obs.nativeKey == "all"
-            if obs.nativeKey == "hyjalExternal" then
+            if externalPriority[obs.item.boss] == obs.item.id then
+                preferred = obs.item
+                preferredExact = obs.nativeKey == preferred.uid and HealthyHandle(View.native[obs.nativeKey])
+            elseif obs.nativeKey == "hyjalExternal" then
                 external = obs.nativeKey
                 local id = obs.item.id
+                -- 刺穿护甲能和锯齿钩刺重叠。任一仍需外来栏时，另一项公开不能让整栏消失。
                 priority = priority or id == 1315237 or id == 1269603 or id == 1327369
-                    or id == 1272973 or id == 1271351 or id == 1271352 or id == 1287976 or SoulRing(obs.item)
+                    or id == 1272973 or id == 1271351 or id == 1271352 or id == 1287976 or id == 1288908 or SoulRing(obs.item)
             elseif obs.nativeKey == "external" then external = obs.nativeKey end
             disease = disease or obs.nativeKey == "disease"
             boss = boss or obs.nativeKey == "boss"
@@ -3497,7 +3542,8 @@ SyncNative = function()
     end
     -- 主栏只开一类。可选的自身来源格单独判定，与外来来源栏互斥。
     -- 古树的感染、留痕来自自身，吐息来自外部。仅感染受限时仍用疾病筛选。
-    local broad = mixed and "all" or shared and "shared" or external or disease and boss and "shared"
+    local broad = mixed and "all" or shared and "shared" or external
+        or preferred and not preferredExact and "hyjalExternal" or disease and boss and "shared"
         or disease and "disease" or boss and "boss"
     View.blockedLane, View.blockedWhy = nil, nil
     local category = broad and View.native[broad]
@@ -3515,7 +3561,16 @@ SyncNative = function()
         end
         return
     end
-    -- 关键个人减益仍受限时，不能为了避开一个可能重复的图标关掉其余整栏。
+    -- 精确格不受分类栏满格影响。只有确认排除后才并排，否则普通分类栏退让。
+    -- 精确格不可用时才优先保栏，宁可混入其他图标也不撤下仍受限的关键项。
+    if preferred then
+        if ExcludesItem(handle, preferred) then
+            if not external then return end
+        elseif preferredExact then
+            View.blockedLane, View.blockedWhy = broad, "duplicate"
+            return
+        else return broad end
+    end
     if priority then return broad end
     -- 只按仍在显示的本人减益避重。观测快照可能早于倒计时到期，副坦与本人也可能同号。
     for _, row in ipairs(live.rows.aura) do
@@ -3560,11 +3615,9 @@ local function PositionNative(entry, index, total, cfg, exactWidth)
         dy = -_G.UIParent:GetHeight() * cfg.y / (scale * 100) + dy
     end
     -- 名单重发也会强制刷新。比较实际落点，保留缩放、换行和锚点切换。
-    if not entry.tank and HyjalExternal(View.ctx) then
-        if entry.shown and entry.anchor == anchor and entry.dx == dx and entry.dy == dy
-            and entry.scale == scale and entry.opacity == cfg.opacity then return end
-        entry.anchor, entry.dx, entry.dy, entry.scale, entry.opacity = anchor, dx, dy, scale, cfg.opacity
-    end
+    if entry.shown and entry.anchor == anchor and entry.dx == dx and entry.dy == dy
+        and entry.scale == scale and entry.opacity == cfg.opacity then return end
+    entry.anchor, entry.dx, entry.dy, entry.scale, entry.opacity = anchor, dx, dy, scale, cfg.opacity
     frame:SetScale(scale)
     frame:ClearAllPoints()
     if anchor then
@@ -3578,19 +3631,20 @@ local function DrawTank(force)
     local tanks = View.tanks
     if not (tanks[1] or tanks[2]) then return end
     local cfg = live.config and live.config.layout.aura
-    local active = cfg and cfg.show and Visible(live)
+    local active = cfg and cfg.show and Visible(live) and not View.ctx.dead
     local total = tanks[1] and tanks[2] and 2 or 1
     for i = 1, 2 do
         local entry = tanks[i]
         if entry then
             local show = active and HealthyHandle(entry) ~= nil or false
             if show and (force or not entry.shown or entry.publicCount ~= #live.rows.aura or entry.total ~= total) then
-                PositionNative(entry, i, total, cfg, 0)
+                PositionNative(entry, entry.tank, total, cfg, 0)
                 entry.publicCount, entry.total = #live.rows.aura, total
             end
             if entry.shown ~= show then
                 entry.shown = show
                 entry.parent:SetShown(show)
+                if tanks[i] ~= entry then return end
                 if entry.item then View:HostFeedback(entry.item,6,i,entry.parent) end
             end
         end
@@ -3599,14 +3653,14 @@ end
 
 local function TankSlot(item, token, index)
     local native = View.native
-    local exact = native[index == 2 and item.uid .. ":2" or item.uid]
+    local exact = native[index == 2 and View.tankKey2 or item.uid]
     local external = View.tankExternal
     local broad = external and "tankExternal" or "tankRole"
     local category = native[index == 2 and broad .. ":2" or broad]
     local handle = exact and exact.tank and HealthyHandle(exact)
     if handle and handle.unit == token then return exact end
     -- 战中名单序号可能双向移动。只复用绑定在该单位的预热槽，优先精确筛选。
-    local alternate = native[index == 2 and item.uid or item.uid .. ":2"]
+    local alternate = native[index == 2 and item.uid or View.tankKey2]
     handle = alternate and alternate.tank and HealthyHandle(alternate)
     if handle and handle.unit == token then return alternate end
     handle = HealthyHandle(category)
@@ -3619,7 +3673,7 @@ end
 
 function View:TankMode(item, token)
     local units = self.ctx and self.ctx.otherTanks
-    if not token or not units then return 0 end
+    if not token or not units or not item or item ~= self.tankItem then return 0 end
     local index = units[1] == token and 1 or units[2] == token and 2
     local entry = index and TankSlot(item, token, index)
     return entry and (entry.mode == "exact" and 4 or 8) or 0
@@ -3627,6 +3681,7 @@ end
 
 -- 只看预热绑定和外层显隐，不用受限按钮的数量、层数或位置推断命中。
 function View:SetTankFallback(item, token, index)
+    if (item and item ~= self.tankItem) or (token and not item) then return 16 end
     if not index and not token then
         for i = 1, 2 do
             if self.tanks[i] then self:SetTankFallback(nil, nil, i) end
@@ -3636,9 +3691,10 @@ function View:SetTankFallback(item, token, index)
     local ctx, nextEntry, reason = self.ctx
     local units = ctx and ctx.otherTanks
     index = index or (units and units[2] == token and 2 or 1)
+    -- 迟到的旧名单或错误槽位不能撤掉正在显示的另一人。
+    if (index ~= 1 and index ~= 2) or (token and (not units or units[index] ~= token)) then return 16 end
     local old = self.tanks[index]
-    if token and units and not ctx.dead and ctx.role == "T" and ctx.boss == item.boss
-        and units[index] == token and live.config and live.config.layout.aura.show then
+    if token and not ctx.dead and ctx.role == "T" and ctx.boss == item.boss and live.config and live.config.layout.aura.show then
         if old and old.item == item and old.handle and old.handle.unit == token and HealthyHandle(old) then
             nextEntry = old
         else
@@ -3653,7 +3709,11 @@ function View:SetTankFallback(item, token, index)
         end
         self.tanks[index] = nextEntry
         if nextEntry then nextEntry.item, nextEntry.activeSlot = item, index end
+        if nextEntry and live.rows.aura[1] then self:Hide("aura", index == 2 and self.tankKey2 or item.uid) end
         DrawTank(false)
+        -- SetShown 可同步触发精确格失效并改走分类栏，返回回调后的最终路径。
+        if nextEntry and not self.tanks[index] then reason = 256 end
+        nextEntry = self.tanks[index]
     end
     if not nextEntry then
         if item and token then self:HostFeedback(item,6,index,nil,11) end
@@ -3667,18 +3727,19 @@ function View:TankBindingFailed(entry)
     local ctx, item, index = HUD.RaidContext, entry.item, entry.activeSlot
     local token = entry.mode == "exact" and self.ctx and self.ctx.otherTanks[index]
     local route = self:SetTankFallback(item, token or nil, index)
+    if route == 16 then route = 256 end
     local obs = ctx and ctx.pull and ctx.pull.swapObserver
     if obs and obs.item == item and obs.slots[index] then obs.slots[index].route = route end
     if ctx and ctx.capture and ctx.RecordTankRoute and item then
         ctx:RecordTankRoute(item, 256, index)
-        ctx:RecordTankRoute(item, route, index)
+        if route ~= 256 then ctx:RecordTankRoute(item, route, index) end
     end
 end
 
 DrawNative = function(broad, force)
     DrawTank(force)
     local cfg = live.config and live.config.layout.aura
-    local active = cfg and cfg.show and Visible(live)
+    local active = cfg and cfg.show and Visible(live) and not View.ctx.dead
     local category = broad and View.native[broad].handle
     local exactCount, exactWidth = 0, 0
     for _, obs in ipairs(View.observers) do
@@ -3906,6 +3967,7 @@ function View:Reset()
     ClearTargetIcon()
     targetIcon.finished, targetIcon.handoff = nil, nil
     self:SetTankFallback()
+    self.tankItem, self.tankKey2, self.tankReversed = nil, nil, nil
     for id in pairs(practice.bindings) do practice.bindings[id] = nil end
     self:SetPracticeTarget(false)
     Watch(false)
@@ -3921,7 +3983,8 @@ function View:SetContext(ctx)
     if Faulted() or self.stopped and not ctx then return end
     self.stopped = nil
     local old = self.ctx
-    if not ctx or not old or ctx.epoch ~= old.epoch or ctx.map ~= old.map or ctx.boss ~= old.boss or ctx.dead then self:Reset() end
+    if not ctx or not old or ctx.epoch ~= old.epoch or ctx.map ~= old.map or ctx.boss ~= old.boss
+        or ctx.dead and (not old.dead or not ctx.watchRaid) then self:Reset() end
     if not ctx or old and old.map ~= ctx.map then ParkNative() end
     for i = 1, 2 do
         local entry = self.tanks[i]
@@ -3992,6 +4055,8 @@ function View:SetContext(ctx)
                 local visual = settings:Visual(item.targetOwner or item, false)
                 local role = visual.roles or item.who
                 if not visual.on or not live.config.layout[kind].show or rows[i].snowHint and not SnowEnabled(ctx, item) or
+                    rows[i].tank and (visual.view ~= "aura" or ctx.role ~= "T" or not ctx.otherTanks
+                        or rows[i].tankUnit ~= ctx.otherTanks[rows[i].tankSlot]) or
                     rows[i].soulHint and visual.view ~= "ring" or
                     rows[i].moveHint and not AlertVisual(ctx, item) or
                     role and role ~= "ALL" and (not ctx.role or not role:find(ctx.role, 1, true)) then
@@ -4001,8 +4066,9 @@ function View:SetContext(ctx)
         end
     end
     for _, obs in ipairs(self.observers) do obs.keep = false end
-    local watch = false
+    local watch, tankItem = false, nil
     for _, item in ipairs(AuraItems(encounter)) do
+        if item.source == "otherTank" and TankAuraEnabled(ctx, item) then tankItem = item end
         local visual = AuraVisual(ctx, item)
         if visual then
             if visual.on and live.config.layout[visual.view].show and (not item.targetOwner or live.config.layout.aura.show) then
@@ -4024,6 +4090,23 @@ function View:SetContext(ctx)
                     if not item.stacks then playerSources[obs.ids[1]] = obs end
                 end
             end
+        end
+    end
+    -- 两个副坦槽共用本场换坦项。本人同号光环或已关闭的旧项目不能接管预热槽。
+    if self.tankItem ~= tankItem then
+        self:SetTankFallback()
+        self.tankItem = tankItem
+        self.tankKey2 = tankItem and tankItem.uid .. ":2"
+    end
+    -- 战中原生标题不能改。公开行沿用预热时的副坦编号，撤销仍按当前名单槽位。
+    local tanks = ctx.otherTanks
+    local first = tankItem and TankSlot(tankItem, tanks[1], 1)
+    local second = tankItem and not first and tanks[2] and TankSlot(tankItem, tanks[2], 2)
+    local reversed = first and first.tank == 2 or second and second.tank == 1 or false
+    if self.tankReversed ~= reversed then
+        self.tankReversed = reversed
+        for _, row in ipairs(live.rows.aura) do
+            if row.tank then row.name = TankName(row.item, row.tankSlot, reversed) end
         end
     end
     for i = #self.observers, 1, -1 do
@@ -4212,9 +4295,11 @@ function View:Stop()
     StopLayer(live)
     StopLayer(preview)
     StopLayer(sample)
-    self.tanks[1], self.tanks[2], self.tankExternal = nil, nil, nil
+    self.tanks[1], self.tanks[2], self.tankExternal, self.tankItem = nil, nil, nil, nil
+    self.tankKey2, self.tankReversed = nil, nil
     for _, entry in pairs(self.native) do
         local handle = entry.handle
+        entry.item, entry.activeSlot = nil, nil
         entry.handle, entry.shown, entry.attempt, entry.index = nil, false, nil, nil
         pcall(entry.parent.Hide, entry.parent)
         if handle then

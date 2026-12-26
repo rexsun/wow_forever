@@ -89,7 +89,7 @@ local raids = {
             { key = "enrage", icon = 134376, category = "enrage",
               first = 300, duration = 0, observeEdge = "success" },
             { key = "flood", id = 1293569, itemKey = "flood",
-              first = 21.8, firstWindow = 1.5, duration = 0, observeEdge = "start", observedPeriod = 26.8, window = 4 },
+              first = 23, firstWindow = 2.5, duration = 0, observeEdge = "start", observedPeriod = 26.8, window = 4 },
         } },
         { boss = 3484, items = {
             { key = "wounds", category = "debuff", id = 1303673, icon = 132093, kind = "aura", source = "aura", who = "T",
@@ -257,9 +257,9 @@ local raids = {
             { key = "scream", id = 1263086, icon = 1035041, itemKey = "scream", alertKey = "screamPrep",
               first = 14, duration = 2, offset = 2, observeEdge = "start" },
             { key = "spit", id = 1263726, icon = 136016, category = "avoid", resolveIcon = true,
-              first = 8.1, duration = 0, observeEdge = "start", observedPeriod = 15.4, tolerance = 3.5 },
+              first = 8.1, duration = 0, observeEdge = "start", observedPeriod = 17.5, window = 2.5, tolerance = 3.5 },
             { key = "miasma", id = 1298627, itemKey = "miasma",
-              first = 13.5, firstWindow = 1.5, duration = 0, observeEdge = "success" },
+              first = 14.2, firstWindow = 2, duration = 0, observeEdge = "success" },
             { key = "returning", icon = 1035041, category = "timeline",
               first = 32.5, duration = 0, onEvidence = true },
         } },
@@ -281,7 +281,7 @@ local raids = {
               first = 6.7, firstWindow = 1, duration = 0, observeEdge = "start",
               observedPeriod = 11.5, window = 4.5 },
             { key = "haunt", id = 1269872, icon = 136163, category = "target", resolveIcon = true,
-              first = 22.5, firstWindow = 2, duration = 0, observeEdge = "start" },
+              first = 20.5, firstWindow = 2, duration = 0, observeEdge = "start" },
             { key = "souls", icon = 4914679, category = "adds",
               first = 5, duration = 0, onEvidence = true },
             { key = "tetherEnd", icon = 136163, category = "timeline",
@@ -334,7 +334,7 @@ local raids = {
             { key = "reinforcements", icon = 135825, category = "summon",
               first = 20, duration = 0, period = 60 },
             { key = "kindling", id = 1290729, itemKey = "kindling",
-              first = 17, firstWindow = 2, duration = 0, observeEdge = "success" },
+              first = 16.7, firstWindow = 5.2, duration = 0, observeEdge = "success" },
             { key = "boulder", id = 1291080, itemKey = "boulder",
               first = 17.5, duration = 0, observeEdge = "start", onEvidence = true, observedPeriod = 17.5, window = 3 },
             { key = "avalanche", id = 1291107, itemKey = "avalanche",
@@ -349,11 +349,11 @@ local raids = {
               audio = false, visual = true, status = "add", level = "log" },
         }, timers = {
             { key = "ricochet", id = 1272758, icon = 132381, category = "spread", resolveIcon = true,
-              first = 9, firstWindow = 1, duration = 0, observeEdge = "start", observedPeriod = 8.5, window = 2.5,
+              first = 10.4, firstWindow = 2, duration = 0, observeEdge = "start", observedPeriod = 8.5, window = 2.5,
               cancelIDs = { 1272794 }, resumedPeriod = 10.7 },
             { key = "charged", id = 1272771, icon = 132222, category = "avoid", resolveIcon = true,
-              first = 11.3, firstWindow = 1, duration = 0, observeEdge = "start", observedPeriod = 15.8, tolerance = 4.5, window = 3,
-              cancelIDs = { 1272794 } },
+              first = 12.5, firstWindow = 2, duration = 0, observeEdge = "start", observedPeriod = 15.8, tolerance = 4.5, window = 3,
+              cancelIDs = { 1272794 }, resumedPeriod = 16.5 },
             { key = "ruin", id = 1272973, itemKey = "ruin",
               first = 26, duration = 0, observeEdge = "success", onEvidence = true, observedPeriod = 26, window = 6 },
         } },
@@ -403,6 +403,8 @@ local raids = {
               audio = false, visual = true, visualOnly = true, status = "base", level = "log", edge = "auraAdded", duration = 10 },
             { key = "timeline", category = "timeline", icon = 134376, kind = "timeline", source = "timeline", who = "ALL",
               audio = false, visual = true, status = "base", level = "log" },
+            { key = "moonWrath", category = "avoid", id = 1306794, icon = 5927624, kind = "cast", source = "cast", who = "ALL",
+              audio = false, visual = true, visualOnly = true, status = "add", level = "log", duration = 5 },
         }, timers = {
             { key = "crystal", id = 1293889, icon = 429385, itemKey = "crystal", alertKey = "crystalPrep",
               first = 3.6, duration = 0, observeEdge = "success",
@@ -481,7 +483,7 @@ local raids = {
         }, timers = {
             { key = "breath", id = 1315237, icon = 1029009, itemKey = "breath",
               first = 17, duration = 3, offset = 3, observeEdge = "start",
-              observedPeriod = 18, tolerance = 4, anchorIDs = { 1270643 }, anchorDelay = 11.4 },
+              observedPeriod = 18, tolerance = 4, anchorIDs = { 1270643 }, anchorDelay = 12 },
             { key = "dream", id = 1270643, icon = 840198, itemKey = "dream",
               first = 55, duration = 5, offset = 5, observeEdge = "start" },
             { key = "wake", id = 1270648, icon = 1394953, itemKey = "wake", alertKey = "wakePrep",
@@ -607,6 +609,10 @@ function catalog:Ensure()
                 if resolveItems then ResolveIcon(item) end
                 item.map, item.boss = raid.map, boss.boss
                 item.uid = bossPrefix .. item.key
+                -- 倒地后仍可旁观全团的读条和阶段。个人、指派和指定职责不随之开放。
+                item.raidWide = item.who == "ALL" and not (boss.practice or item.personal
+                    or item.requiresAssignment or item.castTarget or item.edge == "firstOrPersonal")
+                    and (item.source == "cast" or item.source == "timer" or item.source == "phase")
                 byUID[item.uid] = item
                 item.ids = item.ids or (item.id and { item.id } or {})
                 SetCategory(item)

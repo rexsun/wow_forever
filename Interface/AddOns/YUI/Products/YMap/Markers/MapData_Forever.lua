@@ -153,6 +153,10 @@ Data:RegisterGroup(2521, "profession.129", nil, {
 })
 Data.groups = {}
 
+Data:RegisterGroup(1437, "collection.potions_herbs", nil, {
+    "forever.1437.kixxle", 0.502, 0.377,
+}, { "collection.potions_herbs.kixxle.tip" })
+
 -- 声望军需官。海加尔守护者的两位商人共用永恒之巅的标记。
 Data:RegisterGroup(1452, "collection.quartermaster.watchers", nil, {
     "forever.1452.quartermaster.watchers", 0.529, 0.404,

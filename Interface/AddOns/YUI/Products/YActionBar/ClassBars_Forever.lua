@@ -1843,6 +1843,90 @@ function Bars:OnEvent(event, ...)
     end
 end
 
+-- 法师增益按名称施放，只核对左右键实际绑定的技能和对应的已学等级。
+local function MageBuffProvides(base, spellID)
+    local ranks = YAB.MageData.buffRanks[base]
+    if not ranks then return false end
+    for _, rank in ipairs(ranks) do
+        if rank == spellID then return YAB.MageTools:GetTooltipSpell(base) == spellID end
+    end
+    return false
+end
+
+local function MageProvides(button, key, spellID)
+    local mage, data = YAB.MageTools, YAB.MageData
+    if key == "scroll" then
+        return spellID == data.comprehendSpellID and Security.SafeString(button:GetAttribute("type1")) == "macro"
+    end
+    local intellect = key == "intellect"
+    local left = intellect and data.intellectSpellID or mage.armorLeft
+    local right = intellect and data.brillianceSpellID or mage.armorRight
+    return (MageBuffProvides(left, spellID) and Security.SafeString(button:GetAttribute("type1")) == "spell")
+        or (MageBuffProvides(right, spellID) and Security.SafeString(button:GetAttribute("type2")) == "spell")
+end
+
+local function TotemProvides(totems, entry, spellID)
+    if entry.spellID == spellID then return true end
+    local panel = entry.slot and entry.slot + 1 or entry.role == "summon" and 1
+    if panel then
+        for index = 1, totems.panels[panel].choiceCount do
+            local choice = totems.choices[panel][index]
+            if totems.states[choice].spellID == spellID then return true end
+        end
+    end
+    return false
+end
+
+-- 技能书变化后，按钮可能还在等下一帧的结构刷新。
+function Bars:IsSpellRefreshPending()
+    local id = YAB.ClassTools:GetPlayerBarId()
+    return self.active[id] and (self.configDirty[id] or id == "aspects" and self.structureDirty)
+        or id == "paladinTools" and self.active.paladinBlessings and self.configDirty.paladinBlessings
+end
+
+-- 仅在自动添加候选技能时读取已构建的动作。菜单可收起，池中退役的按钮和监控光环不算。
+function Bars:ProvidesSpell(spellID)
+    spellID = Number(spellID)
+    local manager, tools = YAB.BarManager, YAB.ClassTools
+    if not spellID or spellID <= 0 or spellID % 1 ~= 0 or not manager.runtimeActive
+        or manager.bindPresentationActive or not YAB:GetDB().enabled then return false end
+    local id = tools:GetPlayerBarId()
+    if id == "paladinTools" and self.active.paladinBlessings then
+        local team = YAB.PaladinBlessings
+        local config = Config("paladinBlessings")
+        if config and config.enabled and team and team.entry and team.entry.enabled and team.spells[spellID] then return true end
+    end
+    local record = self.active[id] and manager.bars[id]
+    local config = record and Config(id)
+    if not (config and config.enabled) or record.classBarEditing then return false end
+    local utility = YAB.UtilityTools
+    for _, button in ipairs(record.buttons) do
+        local meta = YAB.SecureFactory:GetButtonMeta(button)
+        local key = meta and meta.classToolKey
+        if key and tools:IsButtonEnabled(id, key, config) then
+            local entry = utility and utility.states[button]
+            if entry then
+                local variant = entry.byValue and entry.byValue[spellID]
+                if entry.enabled and (entry.right == spellID or variant and variant.spellID == spellID) then return true end
+            elseif id == "aspects" then
+                local aspect = self.states[button]
+                if aspect and aspect.known and aspect.spellID == spellID then return true end
+            elseif id == "mageTools" then
+                if MageProvides(button, key, spellID) then return true end
+            elseif id == "totems" then
+                local totem = self.totems.states[button]
+                if totem and totem.known and TotemProvides(self.totems, totem, spellID) then return true end
+            end
+        end
+    end
+    if id == "aspects" and record.petUtilityToggle and tools:IsButtonEnabled(id, "pet", config) then
+        for _, button in ipairs(self.petUtilities.buttons) do
+            if self.petUtilities.states[button].spellID == spellID then return true end
+        end
+    end
+    return false
+end
+
 function Bars:GetStats()
     local main, choices = 0, 0
     for _ in pairs(self.totems.main) do main = main + 1 end

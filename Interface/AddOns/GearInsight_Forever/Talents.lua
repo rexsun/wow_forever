@@ -601,11 +601,15 @@ local function talentFrameShown()
     return findTalentFrame(true) ~= nil
 end
 
--- ⛔ 只认按下（10-16《无限》实测：AnyDown 能打开；以前「没检测到就自动换成 AnyUp」反而把按钮弄坏了 —— 检测认错了面板名，
---   换成 AnyUp 后这台客户端根本不触发）。正式服仪表盘同样结论（DashSecure.lua）。
+local function clickAct(down)
+    if down == nil or not GetCVarBool then return true end
+    return (down and true or false) == (GetCVarBool("ActionButtonUseKeyDown") and true or false)
+end
+
+-- 12-26 兼容 ActionButtonUseKeyDown=0/1 两种设置：同时注册 AnyUp/AnyDown，PreClick/PostClick 按当前相位执行
 local function setClickMode(b)
     if ns.db.ui then ns.db.ui.talentOpenUp = nil end   -- 清掉 10-16 测试包自动换出来的旧设置
-    b:RegisterForClicks("AnyDown")
+    b:RegisterForClicks("AnyUp", "AnyDown")
 end
 
 local function buildOpener()
@@ -623,11 +627,13 @@ local function buildOpener()
     setClickMode(b)
     RegisterStateDriver(b, "gicombat", "[combat] 1; 0")
     b:SetAttribute("_onstate-gicombat", [[ if newstate == "1" then self:Hide() end ]])
-    b:SetScript("PreClick", function(self)
+    b:SetScript("PreClick", function(self, _, down)
+        if not clickAct(down) then return end
         self.wasShown = talentFrameShown()
         if self.step then target = { tab = self.step.tab, row = self.step.row, col = self.step.col, name = self.step.name, tree = self.step.tree } end
     end)
-    b:SetScript("PostClick", function(self)
+    b:SetScript("PostClick", function(self, _, down)
+        if not clickAct(down) then return end
         local st, was = self.step, self.wasShown
         C_Timer.After(0.4, function()
             local now = talentFrameShown()

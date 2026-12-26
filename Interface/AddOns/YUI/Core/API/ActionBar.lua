@@ -1,4 +1,12 @@
-local _, YUI = ...
+local addonName, addonTable = ...
+local YUI = _G.YUI or addonTable
+local state = _G.YUI_CORE_EMBED_STATE and _G.YUI_CORE_EMBED_STATE[addonName]
+local supplement = state and not state.loadCore
+if supplement then
+    if not state.productEnabled or state.productId ~= "yactionbar" or not YUI.IsForever then return end
+    local existing = YUI.API.ActionBar
+    if existing.ReadSpellSlotIndex and existing.AddSpellToEmptySlot then return end
+end
 
 YUI.API = YUI.API or {}
 
@@ -26,6 +34,95 @@ local function SafeString(value)
     if IsSecretValue(value) or type(value) ~= "string" then return nil end
     return value
 end
+
+local function ReadActionInfo(slot)
+    local modern = _G.C_ActionBar and _G.C_ActionBar.GetActionInfo
+    local reader = type(modern) == "function" and modern or _G.GetActionInfo
+    if type(reader) ~= "function" then return nil, "api-unavailable" end
+
+    local ok, actionType, actionID, actionSubType = pcall(reader, slot)
+    if not ok then return nil, "api-error" end
+    if IsSecretValue(actionType)
+        or IsSecretValue(actionID)
+        or IsSecretValue(actionSubType) then
+        return nil, "restricted"
+    end
+    if actionType == nil then return nil, "empty" end
+    actionType = SafeString(actionType)
+    if not actionType then return nil, "invalid-action-type" end
+    return actionType, actionID, actionSubType
+end
+
+-- Forever regular/bonus player pages end at page 15; special pages start at 16.
+-- One cold scan supplies both highest-rank presence and candidate slots.
+local function ReadSpellSlotIndex(self, emptySlots)
+    if not YUI.IsForever then return nil, "unsupported-client" end
+    local slots, counts = {}, {}
+    for slot = 1, 180 do
+        local actionType, id = ReadActionInfo(slot)
+        if not actionType and id ~= "empty" then return nil, id end
+        if emptySlots and not actionType then
+            emptySlots[slot] = true
+        elseif actionType == "spell" then
+            id = SafeNumber(id)
+            if not id then return nil, "restricted" end
+            slots[#slots + 1] = { slot = slot, spellID = id }
+            counts[id] = (counts[id] or 0) + 1
+        end
+    end
+    return slots, counts
+end
+
+local function MatchesSpellSlot(slot, expectedID)
+    local actionType, id = ReadActionInfo(slot)
+    if expectedID then return actionType == "spell" and SafeNumber(id) == expectedID end
+    if actionType or id ~= "empty" then return false end
+    local hasAction = (_G.C_ActionBar and _G.C_ActionBar.HasAction) or _G.HasAction
+    if type(hasAction) ~= "function" then return false end
+    local ok, occupied = pcall(hasAction, slot)
+    return ok and not IsSecretValue(occupied) and occupied == false
+end
+
+-- Never clear a pre-existing cursor. Recheck the source after pickup, and report
+-- success only after reading back the requested spell from the destination.
+local function WriteSpellSlot(self, slot, expectedID, targetID)
+    if not YUI.IsForever then return false, "unsupported-client" end
+    slot, targetID = SafeNumber(slot), SafeNumber(targetID)
+    if not slot or slot < 1 or slot > 180 or slot % 1 ~= 0 or not targetID then return false, "invalid-argument" end
+    local security = YUI.API and YUI.API.Security
+    if not security or security.InCombatLockdown() then return false, "combat-lockdown" end
+    if not self:IsCursorEmpty() then return false, "cursor-busy" end
+    local spell = YUI.API and YUI.API.Spell
+    if not spell or spell.GetKnownState(targetID) ~= true then return false, "unknown-spell" end
+    if not (_G.C_Spell and _G.C_Spell.PickupSpell and _G.PlaceAction and _G.ClearCursor) then
+        return false, "api-unavailable"
+    end
+    if not MatchesSpellSlot(slot, expectedID) then return false, "slot-changed" end
+    local picked = security.SafeCall("ActionBar rank pickup", _G.C_Spell.PickupSpell, targetID)
+    if not picked then return false, "pickup-failed" end
+    local cursorOK, cursorType = pcall(_G.GetCursorInfo)
+    if not cursorOK or IsSecretValue(cursorType) then return false, "restricted" end
+    if cursorType ~= "spell" then return false, "pickup-failed" end
+    if security.InCombatLockdown() or not MatchesSpellSlot(slot, expectedID) then
+        security.SafeCall("ActionBar rank cancel pickup", _G.ClearCursor)
+        return false, "slot-changed"
+    end
+    local placed = security.SafeCall("ActionBar rank place", _G.PlaceAction, slot)
+    security.SafeCall("ActionBar rank clear pickup", _G.ClearCursor)
+    local actionType, id = ReadActionInfo(slot)
+    if placed and actionType == "spell" and SafeNumber(id) == targetID then return true end
+    return false, "placement-unconfirmed"
+end
+
+local function AddSpellToEmptySlot(self, slot, targetID)
+    return WriteSpellSlot(self, slot, nil, targetID)
+end
+
+-- Core 53–55 的旧扫描只返回技能。补齐新入口，保留首载者的扫描、升阶和其他接口。
+ActionBar.ReadSpellSlotIndex = ActionBar.ReadSpellSlotIndex or ReadSpellSlotIndex
+ActionBar.AddSpellToEmptySlot = ActionBar.AddSpellToEmptySlot or AddSpellToEmptySlot
+if supplement then return end
+ActionBar.ReadPlayerSpellSlots = ReadSpellSlotIndex
 
 -- Cold Forever configuration reads. Slot identities belong to the game, not UI frames.
 function ActionBar:GetMultiCastActionSlot(page, slot)
@@ -126,24 +223,6 @@ local function ClearResult(result)
         result[key] = nil
     end
     return result
-end
-
-local function ReadActionInfo(slot)
-    local modern = _G.C_ActionBar and _G.C_ActionBar.GetActionInfo
-    local reader = type(modern) == "function" and modern or _G.GetActionInfo
-    if type(reader) ~= "function" then return nil, "api-unavailable" end
-
-    local ok, actionType, actionID, actionSubType = pcall(reader, slot)
-    if not ok then return nil, "api-error" end
-    if IsSecretValue(actionType)
-        or IsSecretValue(actionID)
-        or IsSecretValue(actionSubType) then
-        return nil, "restricted"
-    end
-    if actionType == nil then return nil, "empty" end
-    actionType = SafeString(actionType)
-    if not actionType then return nil, "invalid-action-type" end
-    return actionType, actionID, actionSubType
 end
 
 local function ReadMacroSpellID(macroIndex)
@@ -317,55 +396,10 @@ function ActionBar:IsCursorEmpty()
     return cursorType == nil, cursorType and "cursor-busy" or nil
 end
 
--- Forever regular/bonus player pages end at page 15; special pages start at 16.
--- One cold scan supplies both highest-rank presence and candidate slots.
-function ActionBar:ReadPlayerSpellSlots()
-    if not YUI.IsForever then return nil, "unsupported-client" end
-    local slots, counts = {}, {}
-    for slot = 1, 180 do
-        local actionType, id = ReadActionInfo(slot)
-        if not actionType and id ~= "empty" then return nil, id end
-        if actionType == "spell" then
-            id = SafeNumber(id)
-            if not id then return nil, "restricted" end
-            slots[#slots + 1] = { slot = slot, spellID = id }
-            counts[id] = (counts[id] or 0) + 1
-        end
-    end
-    return slots, counts
-end
-
--- Never clear a pre-existing cursor. Recheck the source after pickup, and report
--- success only after reading back the requested spell from the destination.
 function ActionBar:ReplaceSpellSlot(slot, expectedID, targetID)
-    if not YUI.IsForever then return false, "unsupported-client" end
-    slot, expectedID, targetID = SafeNumber(slot), SafeNumber(expectedID), SafeNumber(targetID)
-    if not slot or not expectedID or not targetID then return false, "invalid-argument" end
-    local security = YUI.API and YUI.API.Security
-    if not security or security.InCombatLockdown() then return false, "combat-lockdown" end
-    if not self:IsCursorEmpty() then return false, "cursor-busy" end
-    local spell = YUI.API and YUI.API.Spell
-    if not spell or spell.GetKnownState(targetID) ~= true then return false, "unknown-spell" end
-    if not (_G.C_Spell and _G.C_Spell.PickupSpell and _G.PlaceAction and _G.ClearCursor) then
-        return false, "api-unavailable"
-    end
-    local actionType, id = ReadActionInfo(slot)
-    if actionType ~= "spell" or SafeNumber(id) ~= expectedID then return false, "slot-changed" end
-    local picked = security.SafeCall("ActionBar rank pickup", _G.C_Spell.PickupSpell, targetID)
-    if not picked then return false, "pickup-failed" end
-    local cursorOK, cursorType = pcall(_G.GetCursorInfo)
-    if not cursorOK or IsSecretValue(cursorType) then return false, "restricted" end
-    if cursorType ~= "spell" then return false, "pickup-failed" end
-    actionType, id = ReadActionInfo(slot)
-    if security.InCombatLockdown() or actionType ~= "spell" or SafeNumber(id) ~= expectedID then
-        security.SafeCall("ActionBar rank cancel pickup", _G.ClearCursor)
-        return false, "slot-changed"
-    end
-    local placed = security.SafeCall("ActionBar rank place", _G.PlaceAction, slot)
-    security.SafeCall("ActionBar rank clear pickup", _G.ClearCursor)
-    actionType, id = ReadActionInfo(slot)
-    if placed and actionType == "spell" and SafeNumber(id) == targetID then return true end
-    return false, "placement-unconfirmed"
+    expectedID = SafeNumber(expectedID)
+    if not expectedID then return false, "invalid-argument" end
+    return WriteSpellSlot(self, slot, expectedID, targetID)
 end
 
 function ActionBar:ReadMacroBody(macroIndex)

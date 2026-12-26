@@ -2,6 +2,8 @@ local _, YUI = ...
 YUI = _G.YUI or YUI
 if not YUI or not (YUI.IsRetail or YUI.IsWrath or YUI.IsForever) then return end
 local GUI, API = YUI.GUI2, YUI.API.PaperDoll
+local Forever, Security = YUI.IsForever, YUI.API.Security
+local IsSecret = Security.IsSecretValue or _G.issecretvalue or function() return false end
 local unpack = unpack or table.unpack
 local Overlays = {}
 YUI.CharacterEquipmentOverlays = Overlays
@@ -40,6 +42,73 @@ local settingsButton, previewButton
 local weaponNames = { "MainHand", "SecondaryHand", "Ranged", "Ammo" }
 local WEAPON_BOTTOM_INSET = 32
 
+local function InCombat()
+    local check = Forever and Security.InCombatLockdown or InCombatLockdown
+    return check and check() or false
+end
+
+-- 原生槽只读时允许受保护。写入前单独检查实际要修改的对象，权限不跨刷新缓存。
+local function CheckAccess(object, write, combat, aspect)
+    if object.CanBeAccessedInContext then
+        local allowed = object:CanBeAccessedInContext()
+        if IsSecret(allowed) or allowed ~= true then return false end
+    end
+    if object.IsForbidden then
+        local blocked = object:IsForbidden()
+        if IsSecret(blocked) or blocked ~= false then return false end
+    end
+    if write and object.CanChangeProtectedState then
+        local allowed = object:CanChangeProtectedState()
+        if IsSecret(allowed) or allowed ~= true then return false end
+    end
+    if write and combat and object.IsProtected then
+        local protected = object:IsProtected()
+        if IsSecret(protected) or protected ~= false then return false end
+    end
+    if aspect and object.HasAnyForbiddenAspects then
+        local blocked = object:HasAnyForbiddenAspects(aspect)
+        if IsSecret(blocked) or blocked ~= false then return false end
+    end
+    return true
+end
+
+local function Accessible(object, write, combat, aspect)
+    if not Forever then return object ~= nil end
+    if IsSecret(object) or not object then return false end
+    local ok, allowed = pcall(CheckAccess, object, write, combat, aspect)
+    return ok and allowed
+end
+Overlays.CanAccessFrame = Accessible
+
+local aspects = Forever and Enum and Enum.ForbiddenAspect
+local function CanHook(object)
+    return Accessible(object, false, false, aspects and aspects.ScriptBindings) and type(object.HookScript) == "function"
+end
+
+local function Shown(object)
+    if not Accessible(object) or type(object.IsShown) ~= "function" then return false end
+    local shown = object:IsShown()
+    return (not Forever or not IsSecret(shown)) and shown
+end
+
+local function NativeChild(frame, parent)
+    if not parent or not frame.GetParent then return true end
+    local actual = frame:GetParent()
+    return not IsSecret(actual) and actual == parent
+end
+
+-- 仅处理仍属于原生装备容器的按钮。保留全局名的换肤也可能把槽位移到另一窗口。
+local function SlotContainer(prefix)
+    local character = prefix == "Character"
+    local host = _G[prefix .. "Frame"]
+    local doll = _G[character and "PaperDollFrame" or "InspectPaperDollFrame"]
+    local items = _G[character and "PaperDollItemsFrame" or "InspectPaperDollItemsFrame"]
+    if not Accessible(host) or not NativeChild(host, UIParent)
+        or not Accessible(doll) or not NativeChild(doll, host) then return end
+    if items and (not Accessible(items) or not NativeChild(items, doll)) then return end
+    return items or doll
+end
+
 local function SamePoint(button, point)
     if button:GetNumPoints() ~= 1 then return false end
     local a, b, c, x, y = button:GetPoint(1)
@@ -48,7 +117,8 @@ end
 
 local function RestoreLayout(layout)
     for _, entry in ipairs(layout) do
-        if SamePoint(entry.button, entry.applied) then
+        if Accessible(entry.button, true) and (not Forever or NativeChild(entry.button, entry.parent))
+            and SamePoint(entry.button, entry.applied) then
             entry.button:ClearAllPoints()
             for _, point in ipairs(entry.original) do entry.button:SetPoint(unpack(point)) end
         end
@@ -56,7 +126,7 @@ local function RestoreLayout(layout)
 end
 
 local function RestoreWeaponLayouts()
-    if InCombatLockdown and InCombatLockdown() then
+    if InCombat() then
         if YUI.Event and not restorePending and next(weaponLayouts) then
             restorePending = true
             YUI.Event:Once("PLAYER_REGEN_ENABLED", RestoreWeaponLayouts, layoutRestoreOwner)
@@ -75,7 +145,7 @@ local function GetWeaponStride(gemSize)
     return math.max(80, 40 + gemSize * 2 + GEM_GAP + 8) - gemSize / 2
 end
 
-local function LayoutWeapons(prefix, db)
+local function LayoutWeapons(prefix, db, container)
     if restorePending and YUI.Event then YUI.Event:OffOwner(layoutRestoreOwner); restorePending = false end
     if InCombatLockdown and InCombatLockdown() then return end
     local gemSize = math.max(8, math.min(24, tonumber(db.slotGemSize) or 16))
@@ -83,7 +153,8 @@ local function LayoutWeapons(prefix, db)
     local signature = stride * 100
     for index, name in ipairs(weaponNames) do
         local button = _G[prefix .. name .. "Slot"]
-        if button and button:IsShown() then signature = signature + 2 ^ index end
+        if button and Forever and (not Accessible(button, true) or not NativeChild(button, container)) then return end
+        if Shown(button) then signature = signature + 2 ^ index end
     end
     local current = weaponLayouts[prefix]
     if current then
@@ -95,31 +166,39 @@ local function LayoutWeapons(prefix, db)
     if not first or not first.GetNumPoints or first:GetNumPoints() == 0 then return end
     local left = _G[prefix .. "WristSlot"] or _G[prefix .. "HeadSlot"]
     local right = _G[prefix .. "Trinket1Slot"] or _G[prefix .. "HandsSlot"]
-    if not left or not right then return end
+    if not Accessible(left) or not Accessible(right) then return end
+    if Forever and (not NativeChild(left, container) or not NativeChild(right, container)) then return end
     local scale = first:GetEffectiveScale()
     local lx, ly = left:GetCenter()
     local rx, ry = right:GetCenter()
     local _, baseline = first:GetCenter()
-    if not lx or not rx or not baseline then return end
-    lx, ly = lx * left:GetEffectiveScale() / scale, ly * left:GetEffectiveScale() / scale
-    rx, ry = rx * right:GetEffectiveScale() / scale, ry * right:GetEffectiveScale() / scale
+    if Forever and (IsSecret(lx) or IsSecret(ly) or IsSecret(rx) or IsSecret(ry)
+        or IsSecret(baseline) or IsSecret(scale) or not scale or scale <= 0) then return end
+    if not lx or not ly or not rx or not ry or not baseline then return end
+    local leftScale, rightScale = left:GetEffectiveScale(), right:GetEffectiveScale()
+    if Forever and (IsSecret(leftScale) or IsSecret(rightScale) or not leftScale or not rightScale) then return end
+    lx, ly = lx * leftScale / scale, ly * leftScale / scale
+    rx, ry = rx * rightScale / scale, ry * rightScale / scale
     local host = _G[prefix .. "Frame"]
+    if Forever and host and not Accessible(host) then return end
     local bottom = host and host:GetBottom()
+    if Forever and IsSecret(bottom) then return end
     if bottom then
         -- The panel bottom owns this row: the native baseline must not prevent downward placement.
-        baseline = bottom * host:GetEffectiveScale() / scale
-            + WEAPON_BOTTOM_INSET + first:GetHeight() / 2
+        local hostScale, height = host:GetEffectiveScale(), first:GetHeight()
+        if Forever and (IsSecret(hostScale) or IsSecret(height) or not hostScale or not height) then return end
+        baseline = bottom * hostScale / scale + WEAPON_BOTTOM_INSET + height / 2
     end
     local center = (lx + rx) / 2
     local ranged = _G[prefix .. "RangedSlot"]
-    local hasRanged = ranged and ranged:IsShown()
+    local hasRanged = Shown(ranged)
     local layout = { signature = signature }
     for _, name in ipairs(weaponNames) do
         local button = _G[prefix .. name .. "Slot"]
-        if button and button:IsShown() and button.GetNumPoints then
+        if Shown(button) and button.GetNumPoints then
             local original = {}
             for i = 1, button:GetNumPoints() do original[i] = {button:GetPoint(i)} end
-            layout[#layout + 1] = { button = button, original = original, name = name }
+            layout[#layout + 1] = { button = button, original = original, name = name, parent = container }
         end
     end
     if #layout == 0 then return end
@@ -173,7 +252,9 @@ local function ReadStyle(db, key, target)
 end
 
 local function SetText(region, text)
-    if (region:GetText() or "") ~= text then region:SetText(text) end
+    local current = region:GetText()
+    if Forever and IsSecret(current) then return end
+    if (current or "") ~= text then region:SetText(text) end
 end
 
 local function FormatEnchantStat(part, labels)
@@ -227,19 +308,29 @@ local function FormatEnchant(text)
         if not short then return text end
         parts[#parts + 1] = short
     end
+    -- 只有整条都识别为数值属性才分行，原始提示和末尾品质图标保持完整。
+    if YUI.IsForever and (#parts == 2 or #parts == 3) then
+        return table.concat(parts, "\n") .. (badge or ""), #parts
+    end
     return table.concat(parts, " / ") .. (badge or "")
 end
 
-local function Acquire(button, left, flyout, weapon)
+local function Acquire(button, left, flyout, weapon, combat)
     local record = records[button]
     if record then return record end
     -- Creating a child of a protected slot is deferred until out of combat.
-    if InCombatLockdown and InCombatLockdown() then return nil end
+    if combat or InCombat() then return nil end
+    if Forever and not Accessible(button, true) then return nil end
     local frame = GUI:CreateFrame(button, { width = 1, height = 1 })
+    if Forever then frame:Hide() end
     frame:SetAllPoints(button)
     frame:EnableMouse(false)
     record = { frame = frame, button = button, left = left, flyout = flyout, weapon = weapon, data = {}, gems = {} }
-    records[button] = record
+    if Forever then
+        record.data.gems, record.data.pendingItems = {}, {}
+        record.liveData = record.data
+        record.levelStyle, record.durabilityStyle = {}, {}
+    end
     record.level = GUI:CreateText(frame, "", 12, "color.text.primary", left and "RIGHT" or "LEFT")
     record.enchant = GUI:CreateText(frame, "", 10, "color.text.primary", left and "RIGHT" or "LEFT")
     record.durability = GUI:CreateText(frame, "", 11, "color.text.primary", "CENTER")
@@ -250,6 +341,7 @@ local function Acquire(button, left, flyout, weapon)
     record.durability.gui2ColorKey = nil
     record.enchant:SetWordWrap(false)
     if record.enchant.SetMaxLines then record.enchant:SetMaxLines(1) end
+    record.enchantStyle = { lines = 1, raise = 0 }
     record.enchant:SetWidth(0)
     if YUI.IsForever then
         record.level:SetJustifyH("LEFT")
@@ -268,7 +360,13 @@ local function Acquire(button, left, flyout, weapon)
         record.gems[index] = gem
         gem:Hide()
     end
-    if weapon then
+    records[button] = record
+    return record
+end
+
+local function HookWeaponPreview(button, record)
+    if not record.previewHooked and CanHook(button) then
+        record.previewHooked = true
         button:HookScript("OnEnter", function()
             local tooltip = _G.GameTooltip
             if not preview or not record.active or record.data.link ~= "preview" or not tooltip then return end
@@ -285,6 +383,12 @@ local function Acquire(button, left, flyout, weapon)
             end
         end)
     end
+end
+
+local function AcquireSlot(button, slot, combat)
+    local id = slot[2]
+    local record = Acquire(button, slot[3], false, id >= 16 and id <= 18 and id, combat)
+    if record and record.weapon then record.weaponAnchor = button end
     return record
 end
 
@@ -343,8 +447,17 @@ local function Place(record, key, style, x, y)
     end
 end
 
+local function PublicDimension(value)
+    if type(value) == "number" and not IsSecret(value) then return value end
+end
+
 local function GetCenterX(frame)
-    local x = frame and frame.GetCenter and frame:GetCenter()
+    if not Accessible(frame) or not frame.GetCenter then return end
+    local x = frame:GetCenter()
+    if Forever then
+        local scale = PublicDimension(frame:GetEffectiveScale())
+        return PublicDimension(x) and scale and x * scale
+    end
     return x and x * frame:GetEffectiveScale()
 end
 
@@ -354,47 +467,125 @@ local function GetEnchantWidth(record, centerX, gemSize)
 
     local button = record.button
     local slotX = button:GetCenter()
+    if Forever then slotX = PublicDimension(slotX) end
     if not slotX then return nil end
-    local center = centerX / button:GetEffectiveScale()
+    local scale, width = button:GetEffectiveScale(), button:GetWidth()
+    if Forever and (not PublicDimension(scale) or scale <= 0 or not PublicDimension(width)) then return nil end
+    local center = centerX / scale
     local distance = record.left and slotX - center or center - slotX
-    return math.max(0, math.floor(distance - button:GetWidth() / 2 - styles.enchant.x - ENCHANT_GAP / 2))
+    return math.max(0, math.floor(distance - width / 2 - styles.enchant.x - ENCHANT_GAP / 2))
 end
 
-local function RenderEnchant(record, source, width)
-    if record.enchantSource ~= source then
-        record.enchantSource = source
-        record.enchantDisplay = FormatEnchant(source)
+local function FitEnchant(region, cache, text, lines, width, heightLimit)
+    if cache.lines ~= lines then
+        region:SetWordWrap(lines > 1)
+        if region.SetMaxLines then region:SetMaxLines(lines) end
+        cache.lines = lines
     end
-    local text, region, style, cache = record.enchantDisplay, record.enchant, styles.enchant, record.enchantStyle
-    if cache.text == text and cache.width == width and cache.baseSize == style.size
-        and cache.font == style.font and cache.outline == style.outline then return end
-
     if cache.clipped then region:SetWidth(0) end
     SetText(region, width == 0 and "" or text)
-    local size = style.size
-    ApplyTextFont(region, style, cache, size)
-    cache.clipped = false
-    if width and width > 0 and text ~= "" then
-        local getWidth = region.GetUnboundedStringWidth or region.GetStringWidth
-        local textWidth = getWidth(region)
-        while size > ENCHANT_MIN_SIZE and textWidth > width do
-            size = size - 1
-            ApplyTextFont(region, style, cache, size)
-            textWidth = getWidth(region)
+    local style = styles.enchant
+    local minimum = math.min(ENCHANT_MIN_SIZE, style.size)
+    local start = heightLimit and math.min(style.size, math.max(minimum, math.floor(heightLimit / lines))) or style.size
+    local getWidth = region.GetUnboundedStringWidth or region.GetStringWidth
+    local measureWidth = width and width > 0 and text ~= ""
+    for size = start, minimum, -1 do
+        ApplyTextFont(region, style, cache, size)
+        local measured, height
+        if measureWidth then
+            measured = getWidth(region)
+            if YUI.IsForever then measured = PublicDimension(measured) end
         end
-        if textWidth > width then
-            -- The native single-line ellipsis preserves UTF-8 text and inline quality icons.
-            region:SetWidth(width)
-            cache.clipped = true
+        if heightLimit then
+            height = region.GetStringHeight and PublicDimension(region:GetStringHeight())
+            if not height or height <= 0 then height = lines * size end
+        end
+        -- 受限宽度直接用槽位限宽，不因测不到宽度反复缩字。
+        if size == minimum or ((not measured or measured <= width) and (not height or height <= heightLimit)) then
+            cache.clipped = measureWidth and (not measured or measured > width)
+            if cache.clipped then region:SetWidth(width) end
+            return height
         end
     end
-    cache.text, cache.width, cache.baseSize = text, width, style.size
 end
 
-local function Render(record, db, flyout, centerX)
+local function RenderEnchant(record, source, width, y, gemSize, gemY)
+    if record.enchantSource ~= source then
+        record.enchantSource = source
+        record.enchantDisplay, record.enchantLines = FormatEnchant(source)
+    end
+    local text, region, style, cache = record.enchantDisplay, record.enchant, styles.enchant, record.enchantStyle
+    local lines, inset = record.enchantLines or 1
+    if lines > 1 then
+        inset = 0
+        if record.weapon then
+            inset = -y
+        elseif gemSize then
+            -- 宝石在同侧上方，按下缘预留空间。
+            inset = math.max(0, math.ceil((styles.level.size + gemSize) / 2 - styles.level.y - gemY))
+        end
+    end
+    if cache.text == text and cache.width == width and cache.baseSize == style.size and cache.inset == inset
+        and cache.font == style.font and cache.outline == style.outline then return cache.raise end
+
+    local bottom, height
+    if lines > 1 then
+        -- 侧栏可借用原生槽间距的两点，武器在面板底部留一点。
+        bottom = record.weapon and WEAPON_BOTTOM_INSET - 1 or (PublicDimension(record.button:GetHeight()) or 36) + 2
+        local heightLimit = bottom - inset
+        local minimum = math.min(ENCHANT_MIN_SIZE, style.size)
+        while lines > 1 do
+            if heightLimit >= lines * minimum then
+                height = FitEnchant(region, cache, text, lines, width, heightLimit)
+                if height <= heightLimit then break end
+            end
+            text = text:gsub("\n", " / ", 1)
+            lines = lines - 1
+        end
+    end
+    if lines == 1 then FitEnchant(region, cache, text, lines, width) end
+    cache.text, cache.width, cache.baseSize, cache.inset = record.enchantDisplay, width, style.size, inset
+    cache.raise = 0
+    if lines > 1 and not record.weapon then
+        -- 围绕原单行位置展开，额外偏移仍由玩家设置决定。
+        local top = STYLE_DEFAULTS.enchant.y + math.floor((height - cache.size) / 2)
+        cache.raise = math.min(-inset, math.max(top, math.ceil(height - bottom))) - STYLE_DEFAULTS.enchant.y
+    end
+    return cache.raise
+end
+
+local function CheckCombatRegions(record, gemLimit)
+    if not CheckAccess(record.level, true, true) or not CheckAccess(record.enchant, true, true)
+        or not CheckAccess(record.durability, true, true) then return false end
+    for i = 1, gemLimit do
+        if not CheckAccess(record.gems[i], true, true, aspects and aspects.SetTexture) then return false end
+    end
+    return true
+end
+
+local function HideRecord(record, combat)
+    record.active = false
+    if Forever and (not record.shown or not Accessible(record.frame, true, combat)) then return end
+    record.frame:Hide()
+    record.shown, record.inspectGUID = false, nil
+end
+
+local function Render(record, db, flyout, centerX, combat)
     local data = record.data
-    if not data.link then record.frame:Hide(); return end
+    if not data.link then
+        if not Forever or record.shown then record.frame:Hide(); record.shown = false end
+        return
+    end
+    local count = not flyout and db.slotGems ~= false and #data.gems or 0
+    -- 战斗只接触可见及需要清空的宝石，脱战仍同步全部图标的配置。
+    local combatDisplay = Forever and combat
+    local gemLimit = combatDisplay and math.max(count, record.gemCount or 0) or 4
+    if combatDisplay then
+        local ok, allowed = pcall(CheckCombatRegions, record, gemLimit)
+        if not ok or not allowed then record.active = false; return end
+    end
     local size = Number(db.slotGemSize, 16, 8, 24)
+    local enchantX, enchantY = styles.enchant.x, styles.enchant.y
     if record.weapon then
         if not record.weaponLevelWidthSet then
             record.level:SetWidth(36)
@@ -403,14 +594,17 @@ local function Render(record, db, flyout, centerX)
         local levelY = styles.level.y + 2
         Place(record, "level", styles.level, styles.level.x - 8, levelY)
         local enchantGap = YUI.IsForever and 3 or styles.level.size
-        Place(record, "enchant", styles.enchant, styles.enchant.x - 8,
-            styles.enchant.y + 20 + levelY - enchantGap)
+        enchantX, enchantY = enchantX - 8, enchantY + 20 + levelY - enchantGap
     else
         Place(record, "level", styles.level,
             flyout and Number(db.slotFlyoutOffsetX, 0, -40, 60) or styles.level.x,
             flyout and Number(db.slotFlyoutOffsetY, -3, -60, 40) or styles.level.y)
-        Place(record, "enchant", styles.enchant, styles.enchant.x, styles.enchant.y)
     end
+    local x, y = Number(db.slotGemOffsetX, 4, -40, 60), Number(db.slotGemOffsetY, 0, -40, 40)
+    local enchant = not flyout and db.slotEnchant ~= false and data.enchant or ""
+    local raise = RenderEnchant(record, enchant, enchant ~= "" and GetEnchantWidth(record, centerX, size) or nil,
+        enchantY, count > 0 and size, y)
+    Place(record, "enchant", styles.enchant, enchantX, enchantY + raise)
     Place(record, "durability", styles.durability, styles.durability.x, styles.durability.y - 2)
     local level = ((flyout and db.slotFlyout ~= false) or (not flyout and db.slotItemLevel ~= false))
         and data.level and tostring(math.floor(data.level + 0.5)) or ""
@@ -424,17 +618,13 @@ local function Render(record, db, flyout, centerX)
         end
     end
     SetText(record.level, level)
-    local enchant = not flyout and db.slotEnchant ~= false and data.enchant or ""
-    RenderEnchant(record, enchant, enchant ~= "" and GetEnchantWidth(record, centerX, size) or nil)
-    local count = not flyout and db.slotGems ~= false and #data.gems or 0
-    local x, y = Number(db.slotGemOffsetX, 4, -40, 60), Number(db.slotGemOffsetY, 0, -40, 40)
-    for index = 1, 4 do
+    for index = 1, gemLimit do
         local gem, icon = record.gems[index], index <= count and data.gems[index] or nil
-        if record.gemSize ~= size or record.gemX ~= x or record.gemY ~= y
+        if (not combatDisplay or index <= count) and (record.gemSize ~= size or record.gemX ~= x or record.gemY ~= y
             or record.gemAnchor ~= record.weaponAnchor or record.gemCount ~= count
             or record.gemAnchorX ~= styles.enchant.x or record.gemAnchorY ~= styles.enchant.y
             or record.gemAnchorSize ~= styles.enchant.size or record.gemLevelSize ~= styles.level.size
-            or record.gemLevelY ~= styles.level.y then
+            or record.gemLevelY ~= styles.level.y) then
             gem:SetSize(size, size)
             gem:ClearAllPoints()
             if record.weapon then
@@ -466,14 +656,46 @@ local function Render(record, db, flyout, centerX)
     record.gemLevelY = styles.level.y
     local durability = (not YUI.IsForever or not flyout) and db.slotDurability ~= false and data.durability or nil
     SetText(record.durability, durability and durability < 1 and string.format("%d%%", math.floor(durability * 100 + 0.5)) or "")
-    record.frame:Show()
+    if not Forever or not record.shown then record.frame:Show(); record.shown = true end
+end
+
+local function CharacterSheetStyle()
+    local provider = _G.EllesmereUI
+    if not provider or type(provider.GetBlizzWindowStyle) ~= "function" then return end
+    local ok, style = pcall(provider.GetBlizzWindowStyle, "charsheet")
+    if ok and not IsSecret(style) and type(style) == "string" then return style end
+end
+
+function Overlays:IsCharacterSheetSkinned()
+    local style = CharacterSheetStyle()
+    return style == "eui" or style == "modern"
 end
 
 function Overlays:IsSuppressed()
-    local provider = _G.EllesmereUI
-    if not provider or type(provider.GetBlizzWindowStyle) ~= "function" then return false end
-    local ok, style = pcall(provider.GetBlizzWindowStyle, "charsheet")
-    return ok and type(style) == "string" and style ~= "" and style ~= "off"
+    -- 保留原生外观时也可能提供槽位标注，未知的已启用样式仍按槽位冲突处理。
+    local style = CharacterSheetStyle()
+    return style ~= nil and style ~= "" and style ~= "off"
+end
+
+local function SlotsEnabled(db)
+    return db.slotItemLevel ~= false or db.slotEnchant ~= false or db.slotGems ~= false or db.slotDurability ~= false
+end
+
+-- 只补已载入按钮的隐藏子层，不打开窗口、不扫装备、不动原生锚点。
+function Overlays:PrepareForever(db)
+    if not Forever or not db or InCombat() or not SlotsEnabled(db) or self:IsSuppressed() then return end
+    for _, prefix in ipairs(prefixes) do
+        local container = SlotContainer(prefix)
+        if container then
+            for _, slot in ipairs(slots) do
+                local button = _G[prefix .. slot[1] .. "Slot"]
+                if not IsSecret(button) and button and not records[button] and Accessible(button)
+                    and NativeChild(button, container) then
+                    AcquireSlot(button, slot, false)
+                end
+            end
+        end
+    end
 end
 
 function Overlays:IsPreviewing() return preview == true end
@@ -486,12 +708,17 @@ function Overlays:BindPreviewButton(button)
     end)
 end
 
-local function UpdateSettingsButton()
+local function UpdateSettingsButton(combat)
     local host = _G.CharacterFrame
-    if not host or not GUI.CreateBlizzardIconButton then return end
+    if not GUI.CreateBlizzardIconButton or not Accessible(host) then return end
+    if settingsButton and not Accessible(settingsButton, true, combat) then return end
+    if Forever and not NativeChild(host, UIParent) then
+        if settingsButton and settingsButton:IsShown() then settingsButton:Hide() end
+        return
+    end
     local created = false
     if not settingsButton then
-        if InCombatLockdown and InCombatLockdown() then return end
+        if combat then return end
         local atlas = "Warfronts-BaseMapIcons-Empty-Workshop-Minimap"
         local hasAtlas, atlasInfo
         if C_Texture and type(C_Texture.GetAtlasInfo) == "function" then
@@ -514,7 +741,7 @@ local function UpdateSettingsButton()
         created = true
     end
     -- 标题栏可在显示或换肤后重排层级；仅在创建时置顶会留下被遮挡的命中区域。
-    if (created or YUI.IsForever) and not (InCombatLockdown and InCombatLockdown()) then
+    if (created or YUI.IsForever) and not combat then
         local close = host.CloseButton or _G.CharacterFrameCloseButton
         local point, relative, relativePoint, x, y = "RIGHT", close, "LEFT", -5, 0
         if not close then point, relative, relativePoint, x, y = "TOPRIGHT", host, "TOPRIGHT", -40, -6 end
@@ -536,23 +763,25 @@ local function UpdateSettingsButton()
         end
         if settingsButton:GetFrameLevel() ~= level then settingsButton:SetFrameLevel(level) end
     end
-    settingsButton:SetShown(_G.PaperDollFrame and _G.PaperDollFrame:IsShown())
+    local shown = Shown(_G.PaperDollFrame)
+    if not Forever or settingsButton:IsShown() ~= shown then settingsButton:SetShown(shown) end
 end
 
 function Overlays:StopPreview()
     preview, previewDB = false, nil
-    if previewButton then previewButton:SetText(T("preview.random")) end
+    local combat = Forever and InCombat()
+    if Accessible(previewButton, true, combat) then previewButton:SetText(T("preview.random")) end
     if previewTooltipOwner then
-        if _G.GameTooltip then _G.GameTooltip:Hide() end
+        if Accessible(_G.GameTooltip, true, combat) then _G.GameTooltip:Hide() end
         previewTooltipOwner = nil
     end
-    if banner then banner:Hide() end
+    if Accessible(banner, true, combat) then banner:Hide() end
     for key in pairs(previewItems) do previewItems[key] = nil end
 end
 
 function Overlays:Preview(db)
     if self:IsSuppressed() then self:Refresh(db); return end
-    if InCombatLockdown and InCombatLockdown() then return end
+    if InCombat() then return end
     if not (_G.PaperDollFrame and _G.PaperDollFrame:IsShown()) and _G.ToggleCharacter then
         ToggleCharacter("PaperDollFrame")
     end
@@ -587,33 +816,59 @@ end
 -- IsShown on PaperDollFrame remains true under a closed CharacterFrame.
 -- Its OnShow hook refreshes the slots when the parent becomes visible again.
 local function Visible(frame)
-    if not frame then return false end
-    if frame.IsVisible then return frame:IsVisible() end
-    return frame:IsShown()
+    if not Accessible(frame) then return false end
+    local read = frame.IsVisible or frame.IsShown
+    if type(read) ~= "function" then return false end
+    local visible = read(frame)
+    return (not Forever or not IsSecret(visible)) and visible
 end
 
-function Overlays:Refresh(db)
+local function VisibleSlots(prefix)
+    if prefix == "Character" then
+        if (not Forever or Visible(_G.CharacterFrame)) and Visible(_G.PaperDollFrame) then
+            return "player", _G.PaperDollFrame
+        end
+        return
+    end
+    local host = _G.InspectFrame
+    if not Visible(host) then return end
+    local doll = _G.InspectPaperDollFrame or (not Forever and host)
+    if not doll or not Visible(doll) then return end
+    local unit = host.unit
+    if not Forever then return unit, doll end
+    if IsSecret(unit) or type(unit) ~= "string" or unit == "" then return end
+    local getGUID = YUI.API.Unit and YUI.API.Unit.UnitGUID
+    if not getGUID then return end
+    local ok, guid = pcall(getGUID, unit)
+    if ok and not IsSecret(guid) and type(guid) == "string" and guid ~= "" then return unit, doll, guid end
+end
+
+function Overlays:Refresh(db, suppressInspect)
     flyoutComparisonActive = false
-    UpdateSettingsButton()
+    local combat = InCombat()
+    UpdateSettingsButton(combat)
     local suppressed = self:IsSuppressed()
     if suppressed then
         self:StopPreview()
         RestoreWeaponLayouts()
     end
-    if preview and (db ~= previewDB or not (_G.PaperDollFrame and _G.PaperDollFrame:IsShown())) then self:StopPreview() end
+    if preview and (db ~= previewDB or not Shown(_G.PaperDollFrame)) then self:StopPreview() end
     for key, target in pairs(styles) do ReadStyle(db, key, target) end
-    if db.slotItemLevel == false and db.slotFlyout == false and db.slotEnchant == false and db.slotGems == false and db.slotDurability == false then
+    local slotsEnabled = SlotsEnabled(db)
+    if not slotsEnabled and db.slotFlyout == false then
         self:StopPreview()
         RestoreWeaponLayouts()
-        for _, record in pairs(records) do record.active = false; record.frame:Hide() end
+        for _, record in pairs(records) do HideRecord(record, combat) end
         return
     end
     for _, record in pairs(records) do record.active = false end
     for _, prefix in ipairs(prefixes) do
-        local host = prefix == "Character" and _G.PaperDollFrame or _G.InspectFrame
-        local unit = prefix == "Character" and "player" or (host and host.unit)
-        local paperDoll = prefix == "Inspect" and _G.InspectPaperDollFrame or host
-        if not suppressed and unit and Visible(host) and (paperDoll == host or Visible(paperDoll)) then
+        local unit, paperDoll, guid
+        if not suppressed and (not Forever or (slotsEnabled and not (suppressInspect and prefix == "Inspect"))) then
+            unit, paperDoll, guid = VisibleSlots(prefix)
+        end
+        local container = Forever and unit and SlotContainer(prefix)
+        if unit and (not Forever or container) then
             local centerX
             if db.slotEnchant ~= false then
                 local model = _G.InspectModelFrame
@@ -622,22 +877,25 @@ function Overlays:Refresh(db)
             end
             for _, slot in ipairs(slots) do
                 local button = _G[prefix .. slot[1] .. "Slot"]
-                if button and button:IsShown() then
-                    local record = Acquire(button, slot[3], false, slot[2] >= 16 and slot[2] <= 18 and slot[2])
-                    if record then
-                        if record.weapon then record.weaponAnchor = button end
+                if Shown(button) and (not Forever or NativeChild(button, container)) then
+                    local record = AcquireSlot(button, slot, combat)
+                    if record and Accessible(record.frame, true, combat) then
+                        if record.weapon and (not Forever or (preview and not combat and prefix == "Character")) then
+                            HookWeaponPreview(button, record)
+                        end
                         record.active = true
-                        if preview and unit == "player" then
+                        record.inspectGUID = guid
+                        if preview and unit == "player" and (not Forever or prefix == "Character") then
                             record.data = previewItems[slot[2]]
                         else
-                            if record.data.link == "preview" then record.data = {} end
+                            if record.data.link == "preview" then record.data = record.liveData or {} end
                             API.ReadSlotDisplay(unit, slot[2], nil, record.data)
                         end
-                        Render(record, db, false, centerX)
+                        Render(record, db, false, centerX, combat)
                     end
                 end
             end
-            LayoutWeapons(prefix, db)
+            if not Forever or not combat then LayoutWeapons(prefix, db, container) end
         end
     end
     local flyout = _G.EquipmentFlyoutFrame
@@ -650,40 +908,59 @@ function Overlays:Refresh(db)
             end
         end
         for _, button in ipairs(flyout.buttons or {}) do
-            if button:IsShown() then
-                local record = Acquire(button, false, true)
-                if record then
+            if Shown(button) then
+                local record = Acquire(button, false, true, nil, combat)
+                if record and Accessible(record.frame, true, combat) then
                     record.active = true
                     API.ReadFlyoutDisplay(button.location, record.data)
-                    Render(record, db, true)
+                    Render(record, db, true, nil, combat)
                 end
             end
         end
     end
-    for _, record in pairs(records) do if not record.active then record.frame:Hide() end end
+    for _, record in pairs(records) do if not record.active then HideRecord(record, combat) end end
 end
 
 function Overlays:HasPending(itemID)
     if flyoutComparisonActive and flyoutEquipped.pending and flyoutEquipped.itemID == itemID then return true end
     for button, record in pairs(records) do
-        if record.active and button:IsShown() and record.data.pending
-            and (record.data.itemID == itemID or (record.data.pendingItems and record.data.pendingItems[itemID])) then return true end
+        if record.active and record.data.pending and (record.data.itemID == itemID
+            or (record.data.pendingItems and record.data.pendingItems[itemID])) then
+            local guid
+            if record.inspectGUID then
+                local _, _, current = VisibleSlots("Inspect")
+                guid = current
+            end
+            if guid == record.inspectGUID and Shown(button) then return true end
+        end
     end
     return false
 end
 
 function Overlays:Hook(refresh)
+    if Forever and InCombat() then return end
     local host = _G.PaperDollFrame
-    if host and not hooks[host] then
+    if host and not hooks[host] and CanHook(host) then
         hooks[host] = true
         host:HookScript("OnHide", function() self:StopPreview(); refresh() end)
+    end
+    local inspect = _G.InspectFrame
+    if Forever and inspect and not hooks[inspect] and CanHook(inspect) then
+        hooks[inspect] = true
+        -- 同一帧关窗再观察时，合并刷新之前不能让上一人的子层随父窗口重新出现。
+        inspect:HookScript("OnHide", function()
+            local combat = InCombat()
+            for _, record in pairs(records) do
+                if record.inspectGUID then HideRecord(record, combat) end
+            end
+        end)
     end
     if not flyoutHooked and type(EquipmentFlyout_UpdateItems) == "function" and hooksecurefunc then
         hooksecurefunc("EquipmentFlyout_UpdateItems", refresh)
         flyoutHooked = true
     end
     local flyout = _G.EquipmentFlyoutFrame
-    if flyout and not hooks[flyout] then
+    if flyout and not hooks[flyout] and CanHook(flyout) then
         hooks[flyout] = true
         flyout:HookScript("OnShow", refresh)
         flyout:HookScript("OnHide", refresh)
@@ -693,9 +970,10 @@ end
 function Overlays:Hide(keepSettingsButton)
     flyoutComparisonActive = false
     self:StopPreview()
-    if settingsButton and not keepSettingsButton then settingsButton:Hide() end
+    local combat = Forever and InCombat()
+    if not keepSettingsButton and Accessible(settingsButton, true, combat) then settingsButton:Hide() end
     RestoreWeaponLayouts()
-    for _, record in pairs(records) do record.active = false; record.frame:Hide() end
+    for _, record in pairs(records) do HideRecord(record, combat) end
 end
 
 -- Settings are cold-built. Each field applies only the visible overlay state.

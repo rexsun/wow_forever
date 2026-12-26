@@ -307,7 +307,8 @@ end
 --   右键 = 菜单（说灵魂石情况 / 密术士要 / 设置，贴在框旁边、不盖框）；左键快到期 / 没了的那一行 = 私聊上石头的术士补（Shift = 队伍里说，话在 _SSPop）
 --   左键点正常的行只 /target（安全按钮），不加载
 local lastLocks
-local function menu(self, mb)
+local function menu(self, mb, down)
+    if down ~= nil and GetCVarBool and (down and true or false) ~= (GetCVarBool("ActionButtonUseKeyDown") and true or false) then return end
     local r = rawget(self, "row")
     if mb ~= "RightButton" and not (mb == "LeftButton" and r and P.Look(r) ~= "ok") then return end
     if not P.menu then pcall((C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn, "GearInsight_Forever_SSMenu") end
@@ -316,7 +317,7 @@ end
 local function rowButton(i)
     local b = CreateFrame("Button", "GearInsightForeverSSPartyRow" .. i, win, "SecureActionButtonTemplate")
     b:SetHeight(16)
-    if b.RegisterForClicks then b:RegisterForClicks("AnyDown") end
+    if b.RegisterForClicks then b:RegisterForClicks("AnyUp", "AnyDown") end
     b.glow = b:CreateTexture(nil, "BACKGROUND")
     b.glow:SetAllPoints(b); b.glow:SetColorTexture(1, 1, 1, 1); b.glow:SetAlpha(0)
     b.pulse = newPulse(b.glow)

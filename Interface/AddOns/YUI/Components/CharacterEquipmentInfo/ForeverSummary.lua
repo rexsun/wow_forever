@@ -406,6 +406,17 @@ function Summary:InspectReady(card, guid)
     if not host or UnitGUID(host.unit) ~= guid then return end
     card.foreverInspectReadyGUID = guid
     card.foreverTalentDirty = true
+    return true
+end
+function Summary:IsCurrentInspection(card, unit)
+    local guid = UnitGUID(unit)
+    if guid and guid == card.foreverInspectReadyGUID then return true end
+    if card.foreverUnitGUID or card.foreverInspectReadyGUID then
+        self:ResetInspection(card)
+        self:HideTooltip(card)
+        card.foreverManualTree, card.foreverUnitGUID = nil, nil
+    end
+    return false
 end
 function Summary:InspectShown(card)
     local host = _G.InspectFrame

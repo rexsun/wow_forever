@@ -26,6 +26,8 @@ local TalentAPI = YUI.API and YUI.API.Talent or API
 local UnitAPI = YUI.API and YUI.API.Unit or API
 local PaperDollAPI = YUI.API and YUI.API.PaperDoll
 local Forever = YUI.IsForever and YUI.CharacterStatsPanelForever
+local Sheet = Forever and Forever.Sheet
+local standaloneSheet = PRODUCT_ID == "toolbox" and Sheet
 local Animation = YUI.Animation
 local PLAYER_UNIT_FILTER = { unit = "player" }
 local PLAYER_PET_UNIT_FILTER = YUI.IsForever and { units = { "player", "pet" } }
@@ -971,7 +973,7 @@ local function SetTextColorCached(fontString, r, g, b, a)
     fontString._yuiStatsColorA = a
 end
 
-local function ApplyStatColorStyle(line, style, r, g, b)
+local function ApplyStatColorStyle(line, style, r, g, b, valueBrightness)
     style = NormalizeColorStyle(style)
     r, g, b = r or 1, g or 1, b or 1
 
@@ -984,11 +986,9 @@ local function ApplyStatColorStyle(line, style, r, g, b)
         SetTextColorCached(line.label, 1, 1, 1)
     end
 
-    if valueColored then
-        SetTextColorCached(line.value, r, g, b)
-    else
-        SetTextColorCached(line.value, 1, 1, 1)
-    end
+    if not valueColored then r, g, b = 1, 1, 1 end
+    if valueBrightness then r, g, b = r * valueBrightness, g * valueBrightness, b * valueBrightness end
+    SetTextColorCached(line.value, r, g, b)
 end
 
 local function SetTextIfChanged(fontString, text, fallbackWidth)
@@ -1044,9 +1044,9 @@ local SECRET_MOVEMENT_SPEED_OPTIONS = {
     },
 }
 
-local function SetSecretMovementSpeedText(fontString, yardsPerSec)
+local function SetSecretMovementSpeedText(fontString, yardsPerSec, options)
     fontString._yuiStatsTextIsSecret = true
-    fontString:SetText(AbbreviateNumbers(yardsPerSec, SECRET_MOVEMENT_SPEED_OPTIONS))
+    fontString:SetText(AbbreviateNumbers(yardsPerSec, options or SECRET_MOVEMENT_SPEED_OPTIONS))
 end
 
 local function SetVersatilitySecretText(
@@ -2118,6 +2118,10 @@ if cpuWatchdog and cpuWatchdog.RegisterProbe then
             return {
                 listeners = Module.dataListeners or 0,
                 pendingRefresh = Module.pendingRefreshTimer ~= nil,
+                sheetVisible = Sheet and Sheet.watching or false,
+                sheetPending = Sheet and Sheet.pendingRefresh ~= nil or false,
+                sheetRefreshes = Sheet and Sheet.refreshes or 0,
+                sheetWrites = Sheet and Sheet.writes or 0,
                 speedTicker = Module.speedTicker ~= nil,
                 panelShown = Module.statsFrame and Module.statsFrame:IsShown() or false,
             }
@@ -2357,10 +2361,17 @@ function Module:Toggle()
     return true
 end
 
+-- 工具箱单体没有暴雪界面模块，继续使用自己的设置。
+local function ApplyStandaloneSheet(module)
+    local config = module.enabled and module.settings.forever
+    standaloneSheet.Apply(config and config.sheetEnabled ~= false and config.selections or nil)
+end
+
 function Module:SetEnabled(enabled)
     enabled = enabled == true
     if self.enabled == enabled and self.settings then
         self:UpdateVisibility()
+        if standaloneSheet then ApplyStandaloneSheet(self) end
         return
     end
 
@@ -2369,6 +2380,7 @@ function Module:SetEnabled(enabled)
         YUI.Layout:InvalidateAnchorProvider(STATS_LAYOUT_ID)
     end
     self:EnsureSettings()
+    if standaloneSheet then ApplyStandaloneSheet(self) end
     if enabled then
         self.lifecycleOwner = self.lifecycleOwner or { traceName = "CharacterStatsPanel:lifecycle" }
         self.dataOwner = self.dataOwner or { traceName = "CharacterStatsPanel:data" }
@@ -2522,6 +2534,9 @@ local FOREVER_RENDER = Forever and {
         return NormalizeFontValue(font, LibStub("LibSharedMedia-3.0"))
     end,
 }
+
+-- 仅打开角色栏时，常驻面板可能从未创建。
+if Sheet then Sheet.render = FOREVER_RENDER end
 
 function Module:CreateStatsFrame()
     local f = GUI2:CreateFrame(UIParent, { name = "YBarStatsFrame" })

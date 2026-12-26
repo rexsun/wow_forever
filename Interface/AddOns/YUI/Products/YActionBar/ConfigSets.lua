@@ -1071,6 +1071,7 @@ function ConfigSets:Capture(scopeIds, context)
             },
         }
         if Client.rankUpgrade == true then
+            data.global.interaction.autoAddSpells = not db.interaction or db.interaction.autoAddSpells ~= false
             data.global.interaction.autoRankUpgrade = not db.interaction or db.interaction.autoRankUpgrade ~= false
         end
     end
@@ -1271,7 +1272,8 @@ local function NormalizeGlobalBucket(source)
     end
     if source.interaction ~= nil then
         ok, err = ValidateKeys(source.interaction, {
-            tooltipMode = true, autoRankUpgrade = true, prowlPaging = true, formPagingSpecs = true, visibilityShortcutBars = true,
+            tooltipMode = true, autoAddSpells = true, autoRankUpgrade = true,
+            prowlPaging = true, formPagingSpecs = true, visibilityShortcutBars = true,
         }, "global.interaction")
         if not ok then return nil, err end
         local value = source.interaction.tooltipMode
@@ -1286,11 +1288,18 @@ local function NormalizeGlobalBucket(source)
         mask, maskError = NormalizeVisibilityShortcutBars(source.interaction.visibilityShortcutBars)
         if not mask then return nil, maskError end
         result.interaction.visibilityShortcutBars = mask
+        local addSpells = source.interaction.autoAddSpells
+        if addSpells ~= nil and type(addSpells) ~= "boolean" then
+            return nil, "global.interaction.autoAddSpells: invalid value"
+        end
         local upgrade = source.interaction.autoRankUpgrade
         if upgrade ~= nil and type(upgrade) ~= "boolean" then
             return nil, "global.interaction.autoRankUpgrade: invalid value"
         end
-        if Client.rankUpgrade == true then result.interaction.autoRankUpgrade = upgrade end
+        if Client.rankUpgrade == true then
+            result.interaction.autoAddSpells = addSpells ~= false
+            result.interaction.autoRankUpgrade = upgrade
+        end
     end
     if source.blizzardUI ~= nil then
         ok, err = ValidateKeys(source.blizzardUI, {
@@ -1777,13 +1786,17 @@ local GLOBAL_PATHS = {
     ["interaction.visibilityShortcutBars"] = true,
     ["specialGrouping.mode"] = true,
 }
-if Client.rankUpgrade == true then GLOBAL_PATHS["interaction.autoRankUpgrade"] = true end
+if Client.rankUpgrade == true then
+    GLOBAL_PATHS["interaction.autoAddSpells"] = true
+    GLOBAL_PATHS["interaction.autoRankUpgrade"] = true
+end
 
 local function GetGlobalPathValue(bucket, path)
     local section, field = path:match("^([%w_]+)%.([%w_]+)$")
     if section and bucket[section] then
         local value = bucket[section][field]
-        if value == nil and Client.rankUpgrade == true and path == "interaction.autoRankUpgrade" then return true end
+        if value == nil and Client.rankUpgrade == true
+            and (path == "interaction.autoAddSpells" or path == "interaction.autoRankUpgrade") then return true end
         if value == nil and path == "appearance.assistedHighlight" then return true end
         if value == nil and path == "appearance.showActionState" then return true end
         if value == nil and (path == "interaction.formPagingSpecs" or path == "interaction.visibilityShortcutBars") then
@@ -1813,6 +1826,7 @@ local function NormalizeSparseGlobalBucket(source)
             or path == "interaction.visibilityShortcutBars" and type(value) == "table"
             or path == "interaction.tooltipMode" and VALID_TOOLTIP_MODE[value]
             or path == "specialGrouping.mode" and VALID_GROUPING_MODE[value]
+            or path == "interaction.autoAddSpells" and type(value) == "boolean"
             or path == "interaction.autoRankUpgrade" and type(value) == "boolean"
             or legacyProwl and type(value) == "boolean"
             or path == "appearance.assistedHighlight" and type(value) == "boolean"
@@ -1995,12 +2009,13 @@ function ConfigSets:MaterializeSparse(data, scopeIds)
                 if target.appearance.showActionState == nil then target.appearance.showActionState = true end
                 target.interaction.formPagingSpecs = {}
                 target.interaction.visibilityShortcutBars = {}
+                if Client.rankUpgrade == true then
+                    target.interaction.autoAddSpells = true
+                    target.interaction.autoRankUpgrade = true
+                end
                 for path, value in pairs(normalized.global) do
                     local section, field = path:match("^([%w_]+)%.([%w_]+)$")
                     target[section][field] = CopyValue(value)
-                end
-                if Client.rankUpgrade == true and target.interaction.autoRankUpgrade == nil then
-                    target.interaction.autoRankUpgrade = true
                 end
             elseif scopeId == "screenPosition" then
                 for layoutId, placement in pairs(normalized.screenPosition) do
@@ -2224,11 +2239,19 @@ local function ApplyGlobalScope(db, bucket, result)
         result.changed = true
         result.tooltipModeChanged = true
     end
-    if Client.rankUpgrade == true and bucket.interaction and bucket.interaction.autoRankUpgrade ~= nil
-        and db.interaction.autoRankUpgrade ~= bucket.interaction.autoRankUpgrade then
-        db.interaction.autoRankUpgrade = bucket.interaction.autoRankUpgrade
-        result.changed = true
-        result.autoRankUpgradeChanged = true
+    if Client.rankUpgrade == true and bucket.interaction then
+        local addSpells = bucket.interaction.autoAddSpells
+        if addSpells ~= nil and db.interaction.autoAddSpells ~= addSpells then
+            db.interaction.autoAddSpells = addSpells
+            result.changed = true
+            result.autoAddSpellsChanged = true
+        end
+        local upgrade = bucket.interaction.autoRankUpgrade
+        if upgrade ~= nil and db.interaction.autoRankUpgrade ~= upgrade then
+            db.interaction.autoRankUpgrade = upgrade
+            result.changed = true
+            result.autoRankUpgradeChanged = true
+        end
     end
     if bucket.specialGrouping and db.specialGrouping.mode ~= bucket.specialGrouping.mode then
         db.specialGrouping.mode = bucket.specialGrouping.mode
@@ -2506,7 +2529,9 @@ function ConfigSets:Refresh(reason, result, context)
 
     ok, err = ApplyPendingPlacements(result, pendingPlacements)
     if not ok then return false, err end
-    if result.autoRankUpgradeChanged and YAB.RankUpgrade then YAB.RankUpgrade:SyncEnabled() end
+    if (result.autoAddSpellsChanged or result.autoRankUpgradeChanged) and YAB.RankUpgrade then
+        YAB.RankUpgrade:SyncEnabled()
+    end
     CompleteSnapshotExtension(result, context)
     return {
         snapshotExtension = result.snapshotExtension,

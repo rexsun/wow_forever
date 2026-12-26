@@ -1,6 +1,42 @@
 -- Generated from Docs/Products/YUI_YHUD/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("yhud", {
+-- YUI-Notes-Record: halo-130|forever|d2eac517bd08ad76b841aae84238e4a3b2452b9ea570c6709c851e253752253e
+    {
+        version = "halo-130",
+        date = "2026-12-25",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "新增：海加尔峰 女猎手的「月神之怒」施法提醒。",
+                "优化：首领时间轴 校准转阶段和连续施法的倒计时。",
+                "优化：副本监控 倒地后仍可查看全团提醒，改善战复后的个人和换坦提醒。",
+                "修复：副本监控 切换目标后可能遗漏施法目标提示。",
+                "修复：深穴 索尼娅的「笼罩之影」偶尔误报。",
+            },
+            enUS = {
+                "Added: Hyjal Summit Cast alerts for the huntresses’ Lunar Rage.",
+                "Improved: Boss Timeline Adjusted timers for phase changes and consecutive casts.",
+                "Improved: Raid Monitors Keep raid-wide alerts while dead and improve personal and tank swap alerts after a battle resurrection.",
+                "Fixed: Raid Monitors Switching targets could hide the target of a cast.",
+                "Fixed: The Barrow Deeps False alerts for Sonya’s Enveloping Shadows.",
+            },
+        },
+    },
+-- YUI-Notes-Record: halo-130|mainline|1edb9ad059296dedefaddb67515650903c9f974675194df3c5ab926dfb4f85e4
+    {
+        version = "halo-130",
+        date = "2026-12-25",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "优化：监控台 改善与新版 Nova 工具箱的兼容性。",
+            },
+            enUS = {
+                "Improved: Halo Better compatibility with the latest Nova Toolbox.",
+            },
+        },
+    },
 -- YUI-Notes-Record: halo-129|forever|78bf37d40708048f2850e6c103c7abb2528d6b9c54196451969ebb55d4a2843d
     {
         version = "halo-129",
@@ -269,38 +305,6 @@ CL:Register("yhud", {
             enUS = {
                 "Aura monitors now match glow rules against readable stack counts.",
                 "Fixed the color picker closing unexpectedly while editing glow rules.",
-            },
-        },
-    },
--- YUI-Notes-Record: halo-120|forever|65f2cb7499898ce5b6c73ab203a623387f530a850d88b59cbe425b93e686412e
-    {
-        version = "halo-120",
-        date = "2026-11-13",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "光环监控支持按可读取的层数匹配发光规则。",
-                "修复奥术冲击增益监控的层数和倒计时显示。",
-                "修复发光规则取色时选择器意外关闭。",
-            },
-            enUS = {
-                "Aura monitors now match glow rules against readable stack counts.",
-                "Fixed stack counts and countdowns for Arcane Blast buff monitoring.",
-                "Fixed the color picker closing unexpectedly while editing glow rules.",
-            },
-        },
-    },
--- YUI-Notes-Record: halo-119|mainline|ba2763fa2e5cb215c0c433457fd5ab1ac39476f782660fb0b3087b8bc3004702
-    {
-        version = "halo-119",
-        date = "2026-11-12",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "适配新版 YUI 系列插件。",
-            },
-            enUS = {
-                "Updated compatibility with newer YUI addons.",
             },
         },
     },

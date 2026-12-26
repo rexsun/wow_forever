@@ -338,14 +338,17 @@ function MC.BuildCast()
     local b = CreateFrame("Button", "GearInsightForeverConjCast", UIParent, "SecureActionButtonTemplate")
     b:SetFrameStrata("FULLSCREEN_DIALOG")
     if b.SetHighlightTexture then b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD") end
-    if b.RegisterForClicks then b:RegisterForClicks("AnyDown") end
+    if b.RegisterForClicks then b:RegisterForClicks("AnyUp", "AnyDown") end
     if RegisterStateDriver and b.SetAttribute then
         b:SetAttribute("_onstate-giconj", [[ if newstate == "1" then self:Hide() end ]])
         RegisterStateDriver(b, "giconj", "[combat] 1; 0")
     end
     b:SetScript("OnEnter", function(self) local a = rg(self, "anchor"); if a then MC.Tip(a, self) end end)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    b:SetScript("PostClick", function(self) pcall(MC.Casted, rg(self, "anchor")) end)
+    b:SetScript("PostClick", function(self, _, down)
+        if down ~= nil and GetCVarBool and (down and true or false) ~= (GetCVarBool("ActionButtonUseKeyDown") and true or false) then return end
+        pcall(MC.Casted, rg(self, "anchor"))
+    end)
     b:SetScript("OnUpdate", function(self)
         if combat() then return end
         local a = rg(self, "anchor")

@@ -598,7 +598,8 @@ function Window:CreateChangelog(page)
     self.changelogScroll=scroll
     local sections={
         {"FOREVER GATHERING DATABASE",{
-            "Added 674 verified gathering locations across 42 maps (399 herbs, 205 mining nodes, and 70 containers). The Forever database now contains 41,524 locations.",
+            "Added 1,009 verified gathering locations across 43 maps (588 herbs, 331 mining nodes, and 90 containers). The Forever database now contains 42,533 locations.",
+            "Added Marefoil with 46 map locations and enabled tracking for additional Stranglekelp and Icecap variants, Wilting Dreamfoil, Wilting Mountain Silversage, and Gem-Encrusted Thorium Vein.",
         }},
     }
     local y=0

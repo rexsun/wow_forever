@@ -135,6 +135,28 @@ local function MatchTeam(row, ownClass, ownArmor, tank, healer)
     return MatchRole(tank, hasTank, rolesComplete) and MatchRole(healer, hasHealer, rolesComplete)
 end
 
+-- 地区只有同区、邻区、其他、未知四档。按原始顺序填入各档，不需要比较排序或行号表。
+local function SortByArea(players)
+    local offsets = { [0] = 0, 0, 0, 0 }
+    local last, sorted = 0, true
+    for _, entry in ipairs(players) do
+        local rank = entry.proximity
+        if rank < last then sorted = false end
+        offsets[rank], last = offsets[rank] + 1, rank
+    end
+    if sorted then return players end
+    local ordered, total = {}, 0
+    for rank = 0, 3 do
+        offsets[rank], total = total, total + offsets[rank]
+    end
+    for _, entry in ipairs(players) do
+        local rank = entry.proximity
+        local index = offsets[rank] + 1
+        ordered[index], offsets[rank] = entry, index
+    end
+    return ordered
+end
+
 local function SortPlayers(players, sort)
     local descending = sort == "levelDesc"
     local order = {}
@@ -148,13 +170,17 @@ local function SortPlayers(players, sort)
     end)
 end
 
-function Model.Filter(rows, ids, selection, style, query, filters, teamComposition, playerComposition, player, sort, hiddenLeaders)
+function Model.Filter(rows, ids, selection, style, query, filters, teamComposition, playerComposition, player, sort,
+    hiddenLeaders, locations, favorites, favoriteFirst)
     local teams, players = {}, {}
+    local promoted
     local limitedTeams, limitedPlayers = false, false
     local filtered = next(selection) ~= nil
     local match = query:match("^%s*(.-)%s*$"):lower()
     local team, solo = filters and filters.team, filters and filters.player
     local hideMultiActivity = team and team.hideMultiActivity
+    local favoritesOnly = team and team.favoritesOnly
+    if not favoritesOnly and not favoriteFirst then favorites = nil end
     local minLevel, maxLevel = solo and solo.minLevel, solo and solo.maxLevel
     local soloTank, soloHealer = solo and solo.tank, solo and solo.healer
     team, solo = teamComposition and team, playerComposition and solo
@@ -173,23 +199,42 @@ function Model.Filter(rows, ids, selection, style, query, filters, teamCompositi
             local matched = match == "" or MatchText(row, match)
             if matched or row.commentMarkup then
                 if row.members > 1 then
+                    local favorite = favorites and favorites[row.name]
                     if (not hideMultiActivity or #row.activityIDs <= 1) and not (hiddenLeaders and hiddenLeaders[row.name])
+                        and (not favoritesOnly or favorite)
                         and (not (teamClass or teamArmor or tank or healer)
                             or MatchTeam(row, teamClass, teamArmor, tank, healer))
+                        and (not locations or Finder.Locations.Match(row, locations))
                     then
-                        if matched then teams[#teams + 1] = row else limitedTeams = true end
+                        if not matched then
+                            limitedTeams = true
+                        elseif favorite and favoriteFirst and not favoritesOnly then
+                            promoted = promoted or {}
+                            promoted[#promoted + 1] = row
+                        else
+                            teams[#teams + 1] = row
+                        end
                     end
                 elseif (not (minLevel or maxLevel) or row.level and (not minLevel or row.level >= minLevel)
                     and (not maxLevel or row.level <= maxLevel))
                     and (not (soloTank or soloHealer) or row.roles
                         and (soloTank and row.roles.tank == true or soloHealer and row.roles.healer == true))
                     and canMatchSolo and MatchMember(row, needsSoloClass and class, needsSoloArmor and playerArmor)
+                    and (not locations or Finder.Locations.Match(row, locations))
                 then
                     if matched then players[#players + 1] = row else limitedPlayers = true end
                 end
             end
         end
     end
-    if #players > 1 and (sort == "levelAsc" or sort == "levelDesc") then SortPlayers(players, sort) end
+    -- 两组都保留客户端顺序，不改写实时结果或缓存的 ID 列表。
+    if promoted then
+        for _, row in ipairs(teams) do promoted[#promoted + 1] = row end
+        teams = promoted
+    end
+    if #players > 1 then
+        if sort == "levelAsc" or sort == "levelDesc" then SortPlayers(players, sort)
+        elseif locations and (sort == "localZone" or sort == "dungeon") then players = SortByArea(players) end
+    end
     return teams, players, limitedTeams, limitedPlayers
 end

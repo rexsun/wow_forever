@@ -1085,6 +1085,7 @@ YAB.Defaults = {
     },
     interaction = {
         tooltipMode = "always",
+        autoAddSpells = Client.rankUpgrade == true and true or nil,
         autoRankUpgrade = Client.rankUpgrade == true and true or nil,
     },
     specialGrouping = {

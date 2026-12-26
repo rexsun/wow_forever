@@ -1,6 +1,24 @@
 -- Generated from Docs/Products/YUI_GroupFinder/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("group_finder", {
+-- YUI-Notes-Record: ygf-4|forever|de3b41381b91c90e351fea8ca7b6ad74bf2ef2ee771bbebc003a77fc0fc123d0
+    {
+        version = "ygf-4",
+        date = "2026-12-25",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "新增：队长收藏 支持标签、备注和优先显示。",
+                "新增：玩家列表 可按地区筛选，优先显示附近玩家。",
+                "优化：发布招募 按等级推荐副本，支持简称搜索。",
+            },
+            enUS = {
+                "Added: Favorite Leaders Tag leaders, add notes and show favorites first.",
+                "Added: Player List Filter by zone and show nearby players first.",
+                "Improved: Listings Get dungeon suggestions for your level and search by abbreviation.",
+            },
+        },
+    },
 -- YUI-Notes-Record: ygf-3|forever|b19212f3ad43766c296ac9446aa94bf37c6c2ae7308aec7d9366291d0e658d41
     {
         version = "ygf-3",

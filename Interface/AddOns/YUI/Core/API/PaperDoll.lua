@@ -1485,6 +1485,12 @@ if YUI.IsForever then
         return Restriction(value) == false
     end
 
+    -- Camelot/PaperDollFrame.lua:990–996 先检查双持。空副手时 UnitDamage 也可能返回非零区间。
+    function PaperDoll.IsForeverDualWielding()
+        local dual, ok = SafeCall(IsDualWielding)
+        return ok and IsPublic(dual) and dual == true
+    end
+
     local function Number(value)
         local restricted = Restriction(value)
         if restricted == true then return nil, true end
@@ -1519,10 +1525,20 @@ if YUI.IsForever then
         return Sum(subtotal, negative)
     end
 
-    local function Hit(rating, modifier)
+    local function Hit(rating, modifier, withParts)
         rating = Number(rating)
         if rating == nil then return nil end
-        return Sum(ReadNumber(GetCombatRatingBonus, 1, rating), ReadNumber(modifier, 1))
+        local bonus, other = ReadNumber(GetCombatRatingBonus, 1, rating), ReadNumber(modifier, 1)
+        if not withParts then return Sum(bonus, other) end
+        -- 只有当次公开的零可以省略。受限分项只交给文字控件，不能用旧值推断。
+        local a, hiddenA = Number(bonus)
+        local b, hiddenB = Number(other)
+        if a and b then return a + b, nil, a, b end
+        if a == 0 and hiddenB then return other, "secret", a, other end
+        if b == 0 and hiddenA then return bonus, "secret", bonus, b end
+        if not hiddenA then bonus = a end
+        if not hiddenB then other = b end
+        return nil, "restricted", bonus, other
     end
 
     local function ManaRegen(index)
@@ -1530,6 +1546,20 @@ if YUI.IsForever then
         local value, restricted = Number(raw)
         if restricted then return raw, "per_second" end
         if value ~= nil then return value * 5 end
+    end
+
+    -- 角色页使用对应移动方式的速度上限，站立时仍显示跑速。受限时原样交给原生格式器。
+    local function SheetSpeed(unit)
+        if type(GetUnitSpeed) ~= "function" then return end
+        local _, run, flight, swim = GetUnitSpeed(unit)
+        local swimming = IsSwimming and IsSwimming(unit)
+        local flying = IsFlying and IsFlying(unit)
+        if not IsPublic(swimming) or not IsPublic(flying) then return nil, "restricted" end
+        local raw = run
+        if swimming then raw = swim elseif flying then raw = flight end
+        local value, restricted = Number(raw)
+        if restricted then return raw, "secret_speed" end
+        if value ~= nil then return value / 7 * 100 end
     end
 
     -- Forever 1.60.1.71139: Camelot/PaperDollFrame.lua:1074-1102 takes the
@@ -1562,10 +1592,10 @@ if YUI.IsForever then
         sp_frost = function() return ReadNumber(GetSpellBonusDamage, 1, 5) end,
         sp_shadow = function() return ReadNumber(GetSpellBonusDamage, 1, 6) end,
         sp_arcane = function() return ReadNumber(GetSpellBonusDamage, 1, 7) end,
-        hit_melee = function() return Hit(CR_HIT_MELEE, GetHitModifier) end,
-        hit_offhand = function() return Hit(CR_HIT_MELEE, GetOffhandHitModifier) end,
-        hit_ranged = function() return Hit(CR_HIT_RANGED, GetRangedHitModifier) end,
-        hit_spell = function() return Hit(CR_HIT_SPELL, GetSpellHitModifier) end,
+        hit_melee = function(_, parts) return Hit(CR_HIT_MELEE, GetHitModifier, parts) end,
+        hit_offhand = function(_, parts) return Hit(CR_HIT_MELEE, GetOffhandHitModifier, parts) end,
+        hit_ranged = function(_, parts) return Hit(CR_HIT_RANGED, GetRangedHitModifier, parts) end,
+        hit_spell = function(_, parts) return Hit(CR_HIT_SPELL, GetSpellHitModifier, parts) end,
         crit_melee = function() return ReadNumber(GetCritChance, 1) end,
         crit_ranged = function() return ReadNumber(GetRangedCritChance, 1) end,
         crit_spell = function() return ReadNumber(GetSpellCritChance, 1) end,
@@ -1575,6 +1605,8 @@ if YUI.IsForever then
         expertise = function() return ReadNumber(GetExpertise, 1) end,
         expertise_off = function() return ReadNumber(GetExpertise, 2) end,
         hp = function(unit) return ReadNumber(UnitHealthMax, 1, unit) end,
+        power = function(unit) return ReadNumber(UnitPowerMax, 1, unit) end,
+        movespeed = SheetSpeed,
         mana = function(unit) return ReadNumber(UnitPowerMax, 1, unit, 0) end,
         armor = function(unit) return ReadNumber(UnitArmor, 2, unit) end,
         defense = function(unit)
@@ -1676,9 +1708,21 @@ if YUI.IsForever then
     end
 
     -- Public numbers by default; percentages are percentage points, regen is mana per 5 seconds.
-    -- The opt-in display path returns raw values with "secret" or "per_second" for native
+    -- The display path returns raw values with "secret", "secret_speed" or "per_second" for native
     -- formatting, or nil with "restricted" when the total requires Lua arithmetic.
     -- Global player APIs are never reused for another unit.
+    -- 角色栏单独请求一次合计与两项明细。普通数值调用和常驻面板不接收额外返回值。
+    local hitReaders = {
+        hit_melee = readers.hit_melee, hit_offhand = readers.hit_offhand,
+        hit_ranged = readers.hit_ranged, hit_spell = readers.hit_spell,
+    }
+    function PaperDoll.ReadForeverSheetHit(id)
+        if not IsPublic(id) or not hitReaders[id] then return end
+        local total, ok, mode, bonus, other = SafeCall(hitReaders[id], "player", true)
+        if not ok then return nil, "restricted" end
+        return total, mode, bonus, other
+    end
+
     -- No events, caches or result tables are created by this on-demand reader.
     function PaperDoll.ReadForeverStat(id, unit, forDisplay)
         if not IsPublic(id) or type(id) ~= "string" or not IsPublic(unit) then return nil end

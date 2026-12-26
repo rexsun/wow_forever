@@ -244,7 +244,7 @@ class ApplyAddonPatchesTests(unittest.TestCase):
                 Item = { GetNameByID = function() return "Item" end, GetCount = function() return 0 end },
               },
               Data = { Forever = { LibraryBooks = {}, QuestObjectRelations = {
-                [2852] = { 715, 929, 5 }, [3715] = { 900, 930, 1 }, [900001] = { 900, 930, 1 },
+                [2852] = { 715, 929, 5 }, [900001] = { 900, 930, 1 },
               } } },
             }
             C_QuestLog = {
@@ -286,6 +286,7 @@ class ApplyAddonPatchesTests(unittest.TestCase):
         chests = {
             "battered": 106318, "solid": 153453, "large solid": 153464, "mithril": 131978,
             "practice lockbox": 178244, "strongbox": 123330, "footlocker": 179498, "forever dented": 626718,
+            "prince's chest": 179545,
         }
         for label, object_id in chests.items():
             for cursor in ("Interact", "UnableInteract", None):
@@ -297,7 +298,8 @@ class ApplyAddonPatchesTests(unittest.TestCase):
 
     def test_installed_interaction_glow_marks_unlisted_chests_by_name(self) -> None:
         classify = self._interaction_glow()
-        for name in ("Weathered Chest", "Iron Footlocker", "凹陷的箱子", "生苔的提箱", "聯盟保險箱", "联盟保险箱"):
+        for name in ("Weathered Chest", "Iron Footlocker", "凹陷的箱子", "生苔的提箱", "聯盟保險箱", "联盟保险箱",
+                     "Iron Lockbox", "Dusty Coffer"):
             with self.subTest(name):
                 self.assertEqual(classify(900000, name, "Interact"), ("chest", False))
 
@@ -306,7 +308,7 @@ class ApplyAddonPatchesTests(unittest.TestCase):
         for object_id, name, cursor in (
             (900000, "Mailbox", "Interact"), (900000, "郵箱", "Interact"), (900000, "Forge", "Interact"),
             (900000, None, "Interact"),
-            (3715, "Alliance Chest", "Interact"), (900001, "Quest Chest", "Interact"),
+            (900001, "Quest Chest", "Interact"), (177790, "Strange Lockbox", "Interact"),
         ):
             with self.subTest(name, object_id=object_id, cursor=cursor):
                 self.assertEqual(classify(object_id, name, cursor), ("none", False))

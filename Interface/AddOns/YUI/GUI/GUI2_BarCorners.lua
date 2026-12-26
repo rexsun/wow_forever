@@ -654,7 +654,12 @@ function GUI:ApplyStaticCorners(frame, radius, bits, restyled)
     local width, height = bounds:GetWidth(), bounds:GetHeight()
     local pixel = self:GetPixelSize(frame, 1, 1)
     local short = math.floor(math.min(width, height) / pixel + .5) * pixel
-    radius = math.min(radius, math.floor((short - 1) / 2))
+    if texture and frame.gui2CornerFillOnly and frame.gui2CornerKind == "capsule" then
+        -- 无边框细条可让两段圆弧在中间相接。保留小数半径，2.5 高的条也能得到圆头。
+        radius = math.min(radius, width * .5, height * .5)
+    else
+        radius = math.min(radius, math.floor((short - 1) / 2))
+    end
     local partial = edges and frame.gui2BorderSides ~= nil
     local thickness = edges and (edges.widthPixels or self:GetMetric(edges.widthKey, 1)) or 0
     local border = edges and not partial and self:GetPixelSize(frame, thickness, 1) or 0

@@ -600,18 +600,110 @@ end
 -- QuestTag includes separate dungeon, heroic and raid values on this build.
 local dungeonTags = { [62] = true, [81] = true, [85] = true, [88] = true, [89] = true }
 
--- These class quest finales have objectives in the Sunken Temple and turn-ins outside it.
-local sunkenTempleClassQuests = {
-    [8232] = true, -- The Green Drake
-    [8236] = true, -- The Azure Key
-    [8253] = true, -- Destroy Morphaz
-    [8257] = true, -- Blood of Morphaz
-    [8413] = true, -- Da Voodoo
-    [8418] = true, -- Forging the Mightstone
-    [8422] = true, -- Trolls of a Feather
-    [8425] = true, -- Voodoo Feathers
-    [9053] = true, -- A Better Ingredient
+-- Forever: instance ID -> outdoor UI map. Portals inside another instance are excluded.
+local dungeonEntrances = {
+    [33] = 1421, [34] = 1453, [36] = 1436, [43] = 1413, [47] = 1413, [48] = 1440,
+    [70] = 1418, [90] = 1426, [109] = 1435, [129] = 1413, [189] = 1420, [209] = 1446,
+    [229] = 1428, [230] = 1427, [289] = 1422, [329] = 1423, [349] = 1443, [389] = 1454,
+    [429] = 1444, [2784] = 1440, [2875] = 1430, [2959] = 1416, [2970] = 1434,
+    [2974] = 1447, [2994] = 1445, [2998] = 1437, [2999] = 1420, [3001] = 1449,
+    [3039] = 2548, [3065] = 1455, [3109] = 1431,
 }
+local raidEntrances = { [249] = 1445, [2981] = 2482, [3052] = 2482 }
+local otherEntrance = { [229] = 1427, [230] = 1428, [3052] = 1452 }
+local dungeonIDs = P.DungeonIDsByName or EMPTY
+
+-- A raid step can point to a different instance for turn-in (Quel'Serrar in Dire Maul).
+local raidQuests = {
+    [7509] = 249, [7635] = 249,
+    [93314] = 2981, [99600] = 2981, [99602] = 2981,
+    [97267] = 3052, [97273] = 3052,
+}
+
+-- Objectives filed under a class, profession or a different zone. Keep the native destination.
+local questDungeon = {
+    [377] = 34, [378] = 34, [386] = 34, [387] = 34, [388] = 34, [391] = 34,
+    [1701] = 47, [1838] = 47, [96264] = 47, -- Phlogiston, Elemental Aid
+    [1951] = 189, [1956] = 70, [4143] = 109,
+    [5305] = 329, [5306] = 229, [5307] = 329, [5526] = 429,
+    [7629] = 289, [7631] = 429, [7647] = 289, [7668] = 289, [8258] = 289,
+    [8232] = 109, [8236] = 109, [8253] = 109, [8257] = 109, [8413] = 109,
+    [8418] = 109, [8422] = 109, [8425] = 109, [9053] = 109,
+    [8994] = 229, [78261] = 33, [78676] = 189, [80411] = 209,
+    [96076] = 429, [96609] = 2959,
+}
+
+-- Each route is { instance ID, required item ID, ... }. No objective order assumptions.
+local multiDungeon = {
+    [1654] = { { 36, 6994 }, { 33, 6895 } },
+    [1740] = { { 48, 6914 }, { 33, 6915 } },
+    [8961] = { { 230, 21987 }, { 229, 21988 } },
+    [96075] = { { 229, 272017, 272018 }, { 230, 272019 } },
+    [96087] = { { 289, 272023 }, { 329, 272024, 272025 } },
+    [96088] = { { 109, 272026 }, { 2974, 272027 }, { 3001, 272028 } },
+}
+
+local function DungeonItemFinished(itemID, objectives)
+    local name
+    for _, objective in ipairs(objectives) do
+        if objective.finished and objective.kind == "item" then
+            -- The large fragment contains the other item's full English name.
+            if itemID == 6914 or itemID == 6915 then
+                if objective.required == (itemID == 6914 and 3 or 1) then return true end
+            else
+                local item = YUI.API and YUI.API.Item
+                name = name or Text(Read(item and item.GetNameByID, itemID))
+                if not name then return false end
+                if objective.text:find(name, 1, true) then return true end
+            end
+        end
+    end
+    return false
+end
+
+local function RouteFinished(route, objectives)
+    for index = 2, #route do
+        if not DungeonItemFinished(route[index], objectives) then return false end
+    end
+    return true
+end
+
+local function AtEntrance(context, id)
+    if context.inInstance then return false end
+    local main, other = dungeonEntrances[id] or raidEntrances[id], otherEntrance[id]
+    if context.region then return context.region.id == main or context.region.id == other end
+    -- A continent map alone has no zone ID. Compare client names, not the display locale.
+    if not context.regionName then return false end
+    local area = GetMap(context, main)
+    if area and area.name == context.regionName then return true end
+    area = other and GetMap(context, other)
+    return area ~= nil and area.name == context.regionName
+end
+
+local function SelectDungeon(context, routes, ready, objectives, nativeID)
+    local preferred, finishedHere
+    for _, route in ipairs(routes) do
+        local id = route[1]
+        local here = context.instanceID == id or AtEntrance(context, id)
+        if ready or not RouteFinished(route, objectives) then
+            if here then return id end
+            if not preferred or id == nativeID then preferred = id end
+        elseif here then
+            finishedHere = true
+        end
+    end
+    -- A non-dungeon objective can still be open after every dungeon item has been collected.
+    return preferred or routes[1][1], finishedHere
+end
+
+local function DungeonName(context, id)
+    if context.lastDungeonID == id then return context.lastDungeonName end
+    local name = id == 109 and Text(Read(_G.GetRealZoneText, id))
+    local key = P.DungeonKeys and P.DungeonKeys[id]
+    name = name or (key and P:T(key))
+    context.lastDungeonID, context.lastDungeonName = id, name
+    return name
+end
 
 local function ReadRow(context, info, id, index, header)
     local log = context.log
@@ -625,8 +717,7 @@ local function ReadRow(context, info, id, index, header)
 
     local tag = Read(log.GetQuestTagInfo, id)
     local tagID = IsTable(tag) and Integer(Public(tag.tagID))
-    local templeClassQuest = sunkenTempleClassQuests[id] == true
-    local dungeon = templeClassQuest or dungeonTags[tagID] == true
+    local objectives = ReadObjectives(log, id)
     local elite = Boolean(Read(log.IsEliteQuest, id))
     if elite == nil then elite = tagID == 1 or (IsTable(tag) and Public(tag.isElite) == true) end
 
@@ -634,10 +725,24 @@ local function ReadRow(context, info, id, index, header)
     if failed then waypoint = nil end
     local area, instance = GetRegion(context, map)
     local instanceName = instance and instance.name
-    if dungeon and not instance and (templeClassQuest or id == 4143) then
-        instanceName = Text(Read(_G.GetRealZoneText, 109)) or P:T("dungeon.sunkenTemple")
-        if templeClassQuest then area = GetMap(context, 1435) or area end
+    local nativeID = instanceName and dungeonIDs[instanceName]
+    local instanceID, finishedHere = raidQuests[id]
+    if multiDungeon[id] then
+        -- A single navigation destination cannot describe every active dungeon objective.
+        instanceID, finishedHere = SelectDungeon(context, multiDungeon[id], ready, objectives, nativeID)
+    elseif not instanceID then
+        local logID = questDungeon[id] or dungeonIDs[header]
+        -- A waypoint or turn-in can cross between a raid and a five-player dungeon.
+        if not instance or (raidEntrances[nativeID] and dungeonEntrances[logID])
+            or (dungeonEntrances[nativeID] and raidEntrances[logID]) then
+            instanceID = logID
+        else
+            instanceID = nativeID
+        end
     end
+    if instanceID and instanceID ~= nativeID then instance, instanceName = nil, nil end
+    local dungeon = instanceID ~= nil or dungeonTags[tagID] == true
+    if instanceID then instanceName = DungeonName(context, instanceID) or instanceName end
     if nativeWaypoint and not failed and not dungeon and area and not instance then
         area = GetWaypointObjectiveRegion(context, id, area) or area
     end
@@ -672,7 +777,6 @@ local function ReadRow(context, info, id, index, header)
     if not failed then item, itemID = ReadItem(context, id, index, ready) end
     if item or itemID then TrackItem(context, itemID) end
     if itemID and not item then context.pendingBagItem = true end
-    local objectives = ReadObjectives(log, id)
     -- The Ancient Egg is collected in Jintha'Alor even when the map supplies only a travel waypoint.
     if id == 4787 and not (ready or failed or dungeon) and #objectives == 1 and not objectives[1].finished then
         local hinterlands = GetMap(context, 1425)
@@ -683,6 +787,8 @@ local function ReadRow(context, info, id, index, header)
         r = r, g = g, b = b,
         elite = elite == true,
         dungeon = dungeon, instance = dungeon and (instanceName or header) or nil,
+        instanceID = instanceID, atEntrance = instanceID and AtEntrance(context, instanceID),
+        finishedHere = finishedHere,
         instanceMapID = dungeon and instance and instance.id or nil,
         areaId = area and area.id or (fromLog and context.region and context.region.id) or nil,
         areaName = area and area.name or header, logAreaName = header,
@@ -892,12 +998,30 @@ function Data:Read(previous, provingScore)
     context.region = region
     context.regionName = context.region and context.region.name or Text(Read(_G.GetRealZoneText))
     local system = YUI.API and YUI.API.System
-    local inDungeon, currentDungeon, currentDungeonMapID = false
+    local inDungeon, inRaid = false, false
+    local currentDungeon, currentDungeonMapID, currentInstanceID
     if system and system.GetCombatLogContext then
-        local kind, _, _, name = system.GetCombatLogContext()
-        inDungeon = kind == "party"
-        if inDungeon then
-            currentDungeon = Text(name)
+        local kind, _, instanceID, name = system.GetCombatLogContext()
+        -- Only five-player instances override the saved filter. Both kinds own their local quests.
+        inDungeon, inRaid = kind == "party", kind == "raid"
+        if inDungeon or inRaid then
+            context.inInstance = true
+            -- Ignore stale names and maps from the other instance type during a transition.
+            local otherKind = inRaid and dungeonEntrances or raidEntrances
+            currentDungeon, currentInstanceID = Text(name), ID(Public(instanceID))
+            if otherKind[currentInstanceID] then currentInstanceID = nil end
+            if otherKind[dungeonIDs[currentDungeon]] then currentDungeon = nil end
+            if playerInstance and otherKind[dungeonIDs[playerInstance.name]] then playerInstance = nil end
+            currentInstanceID = currentInstanceID or dungeonIDs[currentDungeon]
+                or (playerInstance and dungeonIDs[playerInstance.name])
+            if inRaid and not currentInstanceID then
+                local zoneID = dungeonIDs[context.regionName]
+                if raidEntrances[zoneID] then currentInstanceID = zoneID end
+            end
+            if inRaid and not currentDungeon and currentInstanceID then
+                currentDungeon = DungeonName(context, currentInstanceID)
+            end
+            context.instanceID = currentInstanceID
             currentDungeonMapID = playerInstance and playerInstance.id
         end
     end
@@ -939,7 +1063,8 @@ function Data:Read(previous, provingScore)
     return {
         entries = entries, byID = byID, count = count, capacity = capacity,
         currentArea = context.region and context.region.id, currentAreaName = context.regionName,
-        inDungeon = inDungeon, currentDungeon = currentDungeon, currentDungeonMapID = currentDungeonMapID,
+        inDungeon = inDungeon, inRaid = inRaid, currentDungeon = currentDungeon, currentDungeonMapID = currentDungeonMapID,
+        currentInstanceID = currentInstanceID,
         navigation = navigation, pendingPopups = popups, scenario = self:ReadScenario(provingScore),
         questItemIDs = context.questItemIDs, logLength = length,
         bagCounts = context.bagCounts, pendingBagItem = context.pendingBagItem,

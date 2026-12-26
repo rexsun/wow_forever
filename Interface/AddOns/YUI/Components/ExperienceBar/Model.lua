@@ -18,6 +18,13 @@ function Model.ReadNumber(func, ...)
     if ok then return Model.Number(value) end
 end
 
+-- 文字列至少容纳 12 号倒计时和描边。图标在列内居中，外框与拖动范围共用这份尺寸。
+function Model.BuffDimensions(size, noCaption, captionWidth, captionHeight)
+    if noCaption then return 2 * size + 2, size, size end
+    local column = math.max(26, size, math.ceil(captionWidth or 0) + 2)
+    return 2 * column + 2, size + math.max(15, math.ceil(captionHeight or 0) + 2), column
+end
+
 function Model.ReadRestedXP()
     if type(GetXPExhaustion) ~= "function" then return nil end
     local ok, value = pcall(GetXPExhaustion)
@@ -65,6 +72,34 @@ function Model.Estimate(state, now, locked)
     if locked or not state.xp or elapsed < 30 or state.gained <= 0 then return nil, nil end
     local rate = state.gained * 3600 / elapsed
     return rate, (state.maximum - state.xp) * 3600 / rate
+end
+
+-- GameTables/xp.txt 的 PerKill，wowf 1.60.1.71619、wow 12.1.7.71586。
+-- 只估算单人同级普通怪。双倍条含基础经验，只有一半能抵扣所需的基础经验。
+function Model.KillsToLevel(level, remaining, rested, food, stacks)
+    level, remaining, rested = Model.Number(level), Model.Number(remaining), Model.Number(rested)
+    if not level or level < 1 or level % 1 ~= 0 or not remaining or remaining <= 0 or not rested or rested < 0 then return end
+    local base
+    if YUI.IsForever and level <= 100 then
+        base = 5 * level + 45
+    elseif YUI.IsRetail and level <= 89 then
+        base = 5 * level + (level < 80 and 15 or 50)
+    else
+        return
+    end
+    -- 两种击杀加成按当前数值合计，假定持续到升级。按每只怪取整。
+    local extra = YUI.IsForever and ((food and 5 or 0) + (stacks or 0)) or 0
+    local perKill = math.floor(base * (100 + extra) / 100)
+    local bonus = math.min(math.floor(rested / 2), math.floor(remaining / 2))
+    return math.ceil((remaining - bonus) / perKill), perKill, bonus
+end
+
+function Model.CompactTime(seconds)
+    if not seconds or seconds <= 0 then return "" end
+    if seconds < 60 then return math.ceil(seconds) .. "s" end
+    if seconds < 3600 then return math.ceil(seconds / 60) .. "m" end
+    local tenths = math.floor(seconds / 360 + .5)
+    return string.format("%d.%dh", math.floor(tenths / 10), tenths % 10)
 end
 
 function Model.Save(state, now)

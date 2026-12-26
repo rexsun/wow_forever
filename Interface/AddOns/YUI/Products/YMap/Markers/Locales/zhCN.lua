@@ -108,6 +108,8 @@ YUI.Locale:Register("YMapMarkers", "zhCN", {
     ["category.profession"] = "专业设施",
     ["category.equipment"] = "装备服务",
     ["category.collection"] = "收藏与商人",
+    ["collection.potions_herbs"] = "炼金材料商人",
+    ["collection.potions_herbs.kixxle.tip"] = "吉克斯勒（药剂和草药），出售炼金用瓶及草药。",
     ["collection.quartermaster.watchers"] = "守望者军需官",
     ["collection.quartermaster.watchers.tip"] = "妮兰娜·锐眼出售守望者戒指。声望达尊敬后可购买「精致的花丝饰物」，用于制作深穴内门钥匙。",
     ["collection.quartermaster.guardians_of_hyjal"] = "海加尔守护者军需官",

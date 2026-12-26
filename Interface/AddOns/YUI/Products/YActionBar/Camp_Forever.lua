@@ -7,6 +7,9 @@ if not (YAB and YAB.Client and YAB.Client.questItems == true) then return end
 local Camp = { pool = {}, entries = setmetatable({}, { __mode = "k" }), observed = {},
     facilities = {}, effects = {}, passes = 0, auraDirty = true, inventoryDirty = true }
 YAB.Camp = Camp
+-- The Great Outdoors. A tutorial fire can have a quest blob but no nearby aura.
+Camp.sitQuests = { [95998] = true, [96101] = true, [96604] = true, [96605] = true,
+    [96606] = true, [96607] = true, [96608] = true }
 local Item, Unit, Profession = YUI.API.Item, YUI.API.Unit, YUI.API.Profession
 local Security = YUI.API.Security
 local TOY, SLEEPING_BAG, SLEEPING_BENEFIT = 288185, 211527, 429959
@@ -246,6 +249,12 @@ function Camp:HasContext()
     return self.active == true and (self.near ~= nil or self.rest ~= nil or Future(self.holdUntil, GetTime()) ~= nil)
 end
 
+function Camp:SetSitQuest(questID)
+    if self.sitQuest == questID then return end
+    if self.sitQuest and not self.near then self:ClearWaiting() end
+    self.sitQuest = questID
+end
+
 function Camp:NextDeadline(now)
     if not self.active then return nil end
     local nextAt = Earlier(Future(self.holdUntil, now), Future(self.waitUntil, now))
@@ -285,7 +294,7 @@ function Camp:Update(now)
 end
 
 function Camp:GetSignature()
-    if not self.active or not self:HasContext() then return "" end
+    if not self:HasContext() then return self.sitQuest and "sit" or "" end
     local keys = { "sit", Count(SLEEPING_BAG) > 0 and "sleep" or "", self.toyOwned and "toy" or "", self.fatigue and "fatigue" or "" }
     for _, row in ipairs(self.facilities) do keys[#keys + 1] = row.id end
     return table.concat(keys, ":")
@@ -295,7 +304,8 @@ function Camp:IsButton(button) return self.entries[button] ~= nil end
 
 function Camp:IsWanted(button)
     local entry = self.entries[button]
-    if not entry or not self.active or not self:HasContext() then return false end
+    if not entry or not self.active then return false end
+    if not self:HasContext() then return entry.key == "sit" and self.sitQuest ~= nil end
     if entry.key == "sleep" then return Count(SLEEPING_BAG) > 0 end
     if entry.key == "toy" then return self.toyOwned end
     if entry.key == "fatigue" then return self.fatigue ~= nil end
@@ -384,7 +394,15 @@ function Camp:Tooltip(button)
     GameTooltip:SetOwner(button, "ANCHOR_NONE")
     if entry.key == "sit" then
         local buff = self.benefit or self.effects[1]
-        if self.rest then
+        if self.sitQuest then
+            GameTooltip:SetText(Text("sit"))
+            if self.rest then
+                AddLine(Text("keep_resting"))
+            elseif self.waitStartedAt and self.waitReady then
+                AddLine(Text("waiting_retry"), "color.state.warning")
+            end
+            AddLine(Text("quest_sit_help"))
+        elseif self.rest then
             if not ShowAura(self.rest) then
                 GameTooltip:SetText(Text("resting"))
                 GameTooltip:AddLine(Text("keep_resting"), 1, 1, 1, true)
@@ -425,7 +443,7 @@ function Camp:Tooltip(button)
             GameTooltip:SetText(Text("sit"))
             AddLine(Text(not self.near and "no_signal" or "sit_help"))
         end
-        if not self.rest and self.near then self:TooltipPreview(buff ~= nil) end
+        if not self.sitQuest and not self.rest and self.near then self:TooltipPreview(buff ~= nil) end
     elseif entry.key == "toggle" then
         GameTooltip:SetText(Text("facilities"))
         local carried = 0
@@ -564,7 +582,7 @@ end
 
 function Camp:Actions(button, editing)
     local entry = self.entries[button]
-    local enabled = not editing and self.active and (self.near or self.rest)
+    local enabled = not editing and self.active and (self.near or self.rest or (entry.key == "sit" and self.sitQuest))
     local canUse = enabled and (not entry.id or (entry.key == "toy" and self.toyOwned)
         or (entry.key ~= "toy" and self.allowed and self.allowed[entry.id] and Count(entry.id) > 0))
     local mode = editing and "edit" or entry.key == "sit" and (canUse and not self.rest
@@ -613,9 +631,11 @@ function Camp:RefreshVisuals()
         if entry.key == "sit" then
             local waiting = self.waitStartedAt ~= nil and not self.rest
             aura = self.rest
-            if not aura and not waiting then aura = self.benefit or self.effects[1] end
+            local guiding = self.sitQuest ~= nil and not editing
+            if not aura and not waiting and not guiding then aura = self.benefit or self.effects[1] end
             state.texture = aura and aura.icon or FIRE_ICON
-            state.usable = aura ~= nil or (not combat and self.near ~= nil)
+            state.usable = aura ~= nil or (not combat and (self.near ~= nil or guiding))
+            state.procGlow = guiding and not combat and not self.rest and (not waiting or self.waitReady == true)
             local count = self:ObservedCount()
             local badge = (editing or aura) and ""
                 or waiting and (self.waitReady and "" or "…") or count > 0 and (entry.compact and tostring(count)
@@ -704,12 +724,15 @@ function Camp:Apply(record, editing)
         end)
         self.hookedHolders[record.holder] = true
     end
-    if self.active and (editing or self:HasContext()) then
+    local fullCamp = editing or self:HasContext()
+    if self.active and (fullCamp or self.sitQuest) then
         local keys = { "sit" }
-        if Count(SLEEPING_BAG) > 0 or editing then keys[#keys + 1] = "sleep" end
-        if self.toyOwned or editing then keys[#keys + 1] = "toy" end
-        if self.fatigue or editing then keys[#keys + 1] = "fatigue" end
-        if #self.facilities > 0 or editing then keys[#keys + 1] = "toggle" end
+        if fullCamp then
+            if Count(SLEEPING_BAG) > 0 or editing then keys[#keys + 1] = "sleep" end
+            if self.toyOwned or editing then keys[#keys + 1] = "toy" end
+            if self.fatigue or editing then keys[#keys + 1] = "fatigue" end
+            if #self.facilities > 0 or editing then keys[#keys + 1] = "toggle" end
+        end
         for _, key in ipairs(keys) do
             local id = key == "toy" and TOY or key == "sleep" and SLEEPING_BAG or nil
             local button = self:EnsureButton(record, key, id)
@@ -722,7 +745,7 @@ function Camp:Apply(record, editing)
                 button:Show()
             end
         end
-        if #self.facilities > 0 and not editing then
+        if fullCamp and #self.facilities > 0 and not editing then
             if not self.panel then
                 self.panel = YUI.GUI2:CreateFrame(record.holder, { width = 1, height = 1, mouse = true })
                 self.panel:SetClampedToScreen(true)
@@ -967,6 +990,7 @@ function Camp:Stop()
     if self.frame then self.frame:UnregisterAllEvents(); self.frame:SetScript("OnEvent", nil) end
     wipe(self.observed)
     self.near, self.rest, self.benefit, self.fatigue = nil, nil, nil, nil
+    self.sitQuest = nil
     self.sleepingBenefit = nil
     self:ClearWaiting()
     self.holdUntil, self.nextAt, self.pendingCollapse, self.panelDirection, self.pendingPlacement = nil, nil, nil, nil, nil

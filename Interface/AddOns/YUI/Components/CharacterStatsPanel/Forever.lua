@@ -6,6 +6,7 @@ local Data = YUI.CharacterStatsPanelForeverData
 if not Data then return end
 local Forever = {}
 YUI.CharacterStatsPanelForever = Forever
+local standalone = (YUI.GetAddonProductId and YUI:GetAddonProductId(addonName, "suite") or YUI.ProductId) == "toolbox"
 local Talent = YUI.API.Talent
 local PaperDoll = YUI.API.PaperDoll
 local Security = YUI.API.Security
@@ -16,6 +17,7 @@ local floor, format = math.floor, string.format
 local unpack = unpack or table.unpack
 local RESIDENT, DETAIL, HIDDEN = "RESIDENT", "DETAIL", "HIDDEN"
 local OPTION_DEFAULTS = {
+    sheetEnabled = true,
     enlargeCore = true, rowGap = 0, orientation = "VERTICAL",
     valueAlignment = "RIGHT", valueColumnGap = 12,
     showNames = true, showIcons = false, showMeters = false, iconSize = 22, meterYOffset = 0,
@@ -28,6 +30,7 @@ local MAX_METER_TARGET = 1000000
 local METER_HEIGHT, METER_GAP, ICON_GAP = 3, 3, 6
 local HORIZONTAL_CELL_INSET = 2
 local METER_Y_OFFSET_LIMIT = 8
+local CACHE_BRIGHTNESS = .85
 local BuildOverview, OpenOverview
 local RESOURCE_KEYS = { hp = "healthDisplay", mana = "manaDisplay" }
 local DEFAULT_RESOURCE_MODE = "CURRENT"
@@ -215,6 +218,11 @@ end
 
 local SECRET_NUMBER = NumberFormat(1)
 local SECRET_REGEN = NumberFormat(5)
+-- 属性栏的移速只有整数百分比。常驻面板继续保留一位小数。
+local SHEET_SPEED = { breakpointData = { {
+    breakpoint = 0, abbreviation = "%", abbreviationIsGlobal = false,
+    significandDivisor = 7 / 100 / (1 + 1e-11), fractionDivisor = 1,
+} } }
 
 local function StatPercentFormat(def, detailed)
     -- Camelot rounds the block row to a whole percent and shows tenths in its tooltip.
@@ -228,9 +236,13 @@ local function FormatStatValue(value, def, detailed)
     return format(pattern, value)
 end
 
-local function ReadStatDisplay(module, def, detailed)
+local function ReadStatDisplay(module, def, detailed, sheet)
     local id = def.id
-    if id == "movespeed" then
+    -- 角色栏已按双持状态排版。工具箱保留手动常驻的行位，自动关联的提示则省略空副手。
+    if not sheet and (id == "off_damage" or id == "off_speed") and not PaperDoll.IsForeverDualWielding() then
+        return "—", nil, "unequipped"
+    end
+    if id == "movespeed" and not sheet then
         local value, mode = module.foreverRenderHooks.readMovementSpeed()
         if mode then return "—", nil, mode, value end
         return value and FormatStatValue(value, def, detailed) or "—", value
@@ -244,16 +256,25 @@ local function ReadStatDisplay(module, def, detailed)
         end
         return "—"
     end
-    local value, mode = Forever.Read(id, true)
-    if mode == "secret" or mode == "per_second" then return "—", nil, mode, value end
+    local value, mode
+    if not sheet and PaperDoll and PaperDoll.ReadForeverSheetHit and id:match("^hit_") then
+        -- 复用角色栏的分项判定。仅当次确定为零的分项可省略，不借用其他命中类型的合计。
+        value, mode = PaperDoll.ReadForeverSheetHit(id)
+        if not mode then value = PublicNumber(value) end
+    else
+        value, mode = Forever.Read(id, true)
+    end
+    if mode == "secret" or mode == "per_second" or mode == "secret_speed" then return "—", nil, mode, value end
     local last = module.foreverLastPublicStats
     if value ~= nil then
         if not last then last = {}; module.foreverLastPublicStats = last end
-        last[id] = value
+        if not sheet or (id ~= "power" and not id:match("^pet_")) then last[id] = value end
+        if sheet then return value, value end
         return FormatStatValue(value, def, detailed), value
     end
+    if mode == "restricted" and sheet then return nil, nil, mode end
     if mode == "restricted" and last and last[id] ~= nil then
-        return FormatStatValue(last[id], def, detailed) .. "*", nil, "cached"
+        return FormatStatValue(last[id], def, detailed), nil, "cached"
     end
     return "—"
 end
@@ -284,12 +305,41 @@ local function PaintStatText(hooks, text, def, mode, first, second, detailed)
     return true
 end
 
-function Forever.PaintCharacterSheetStat(state, sink, text, def)
-    local display, _, mode, first, second = ReadStatDisplay(state, def, true)
-    if not PaintStatText(sink, text, def, mode, first, second, true) then
-        sink.text(text, display)
+-- 角色栏分开读取和绘制，以便在使用缓存前优先显示原生已计算的同名合计。
+function Forever.ReadCharacterSheetStat(state, def)
+    -- 明细只经过当前这次读取和绘制，不写入常驻面板或最近可读值表。
+    if def.id:match("^hit_") and PaperDoll.ReadForeverSheetHit then
+        local total, mode, bonus, other = PaperDoll.ReadForeverSheetHit(def.id)
+        if mode then return nil, nil, mode, total, nil, bonus, other end
+        local value = PublicNumber(total)
+        if not value then return nil, nil, "restricted", nil, nil, bonus, other end
+        if not state.foreverLastPublicStats then state.foreverLastPublicStats = {} end
+        state.foreverLastPublicStats[def.id] = value
+        return value, value, nil, nil, nil, bonus, other
     end
-    return mode == "cached"
+    return ReadStatDisplay(state, def, false, true)
+end
+
+function Forever.CachedSheetText(state, def)
+    local last = state.foreverLastPublicStats
+    local id = def.id
+    if not last or id == "power" or id:match("^pet_") then return end
+    local value = PublicNumber(last[id])
+    if value then return FormatStatValue(value, def, false) end
+end
+
+function Forever.PaintCharacterSheetStat(sink, text, def, mode, first, second)
+    if not sink or (mode ~= "secret_speed" and not text.SetFormattedText) then return false end
+    if mode == "secret_speed" then
+        if type(AbbreviateNumbers) ~= "function" then return false end
+        sink.secretSpeedText(text, first, SHEET_SPEED)
+        return true
+    end
+    if mode == "secret" and not def.percent then
+        sink.secretText(text, def.id:match("_speed$") and "%.2f" or "%.0f", 1, first)
+        return true
+    end
+    return PaintStatText(sink, text, def, mode, first, second, false)
 end
 
 local function SameParameter(value, default)
@@ -416,7 +466,7 @@ end
 
 function Forever.GetOption(config, key)
     local value = config[key]
-    if key == "enlargeCore" or key == "showNames" then return value ~= false end
+    if key == "enlargeCore" or key == "showNames" or key == "sheetEnabled" then return value ~= false end
     if key == "rowGap" then return type(value) == "number" and math.max(0, value) or 0 end
     if key == "orientation" then return value == "HORIZONTAL" and value or "VERTICAL" end
     if key == "valueAlignment" then return value == "LEFT" and value or OPTION_DEFAULTS[key] end
@@ -533,24 +583,83 @@ local function GetFeralPreset(info, manual)
 end
 
 local function GetTalentIdentity(class)
-    local group = PublicNumber(Talent.GetActiveTalentGroup and Talent.GetActiveTalentGroup())
     local configID = PublicNumber(Talent.GetCurrentConfigID and Talent.GetCurrentConfigID())
-    return class .. ":" .. (configID and ("config:" .. configID) or (group and ("group:" .. group) or "unassigned"))
+    if configID then return class .. ":config:" .. configID end
+    local group = PublicNumber(Talent.GetActiveTalentGroup and Talent.GetActiveTalentGroup())
+    return class .. ":" .. (group and ("group:" .. group) or "unassigned")
 end
 
-function Forever.Resolve(module)
-    if module.foreverContext and not module.foreverIdentityDirty then return module.foreverContext end
-    if module.foreverContext and InCombat() then return module.foreverContext end
+-- 原生角色栏只读取玩法，不触发常驻面板的字段整理或临时视图切换。
+function Forever.ResolvePreset(config)
     local class = Unit.GetClassToken("player")
-    if type(class) ~= "string" then return nil end
+    if not IsPublic(class) or type(class) ~= "string" then return nil end
     local recommended, info = GetTreePreset(class)
     local identity = GetTalentIdentity(class)
-    local config = Forever.EnsureSettings(module.settings)
     local manual = config.selections[identity]
     local feral = recommended == "cat" and GetFeralPreset(info, manual) or nil
     local preset = FindPreset(class, manual)
     local automatic = not preset
     preset = preset or FindPreset(class, feral or recommended) or (Data.presets[class] and Data.presets[class][1])
+    return class, preset, identity, automatic, recommended, feral
+end
+
+function Forever.IsPlaystyleSelection(identity, value)
+    if type(identity) ~= "string" or type(value) ~= "string" then return false end
+    local class = identity:match("^([A-Z]+):config:%d+$") or identity:match("^([A-Z]+):group:%d+$")
+        or identity:match("^([A-Z]+):unassigned$")
+    return class ~= nil and FindPreset(class, value) ~= nil
+end
+
+-- 两个设置页共用职业与天赋识别，仅写入各自绑定的玩法表。
+function Forever.PlaystyleField(selections, context, isCurrent, changed)
+    local class, preset, automatic, tree, feral
+    if context then
+        class, preset, automatic, tree, feral = context.class, context.preset, context.automatic, context.treePreset, context.feral
+    else
+        local identity
+        class, preset, identity, automatic, tree, feral = Forever.ResolvePreset({ selections = selections })
+    end
+    if not preset then return end
+    local options = {}
+    if context then
+        local autoText = T("forever.automatic")
+        if automatic and (tree ~= "cat" or feral) then autoText = autoText .. " · " .. T(preset.nameKey) end
+        options[1] = { text = autoText, value = "AUTO" }
+    end
+    for _, entry in ipairs(Data.presets[class]) do
+        options[#options + 1] = { text = T(entry.nameKey), value = entry.id }
+    end
+    local field = { type = "dropdown", label = T("forever.playstyle"), options = options,
+        get = function()
+            local value = selections[GetTalentIdentity(class)]
+            return FindPreset(class, value) and value or "AUTO"
+        end,
+        set = function(value)
+            if not isCurrent() or (value ~= "AUTO" and not FindPreset(class, value)) then return end
+            local identity = GetTalentIdentity(class)
+            if (selections[identity] or "AUTO") == value then return end
+            selections[identity] = value ~= "AUTO" and value or nil
+            changed()
+        end }
+    if not context then
+        field.currentName = T(preset.nameKey)
+        field.recognized = tree ~= nil and (tree ~= "cat" or feral ~= nil)
+        field.setManual = function(enabled)
+            if not isCurrent() or enabled == (field.get() ~= "AUTO") then return end
+            if not enabled then field.set("AUTO"); return end
+            -- 页面打开期间可能切换天赋，锁定当前实际使用的玩法。
+            local _, current = Forever.ResolvePreset({ selections = selections })
+            if current then field.set(current.id) end
+        end
+    end
+    return field
+end
+
+function Forever.Resolve(module)
+    if module.foreverContext and not module.foreverIdentityDirty then return module.foreverContext end
+    if module.foreverContext and InCombat() then return module.foreverContext end
+    local config = Forever.EnsureSettings(module.settings)
+    local class, preset, identity, automatic, recommended, feral = Forever.ResolvePreset(config)
     if not preset then return nil end
     local profileKey = class .. ":" .. preset.id
     local profile = config.profiles[profileKey]
@@ -573,6 +682,10 @@ end
 
 local function RelatedAllowed(context, source, id)
     local class, preset = context.class, context.preset.id
+    if source == "armor" then
+        if id == "armorpen" then return preset == "protection" or preset == "bear" end
+        if id == "piercing" then return class == "PALADIN" and preset == "protection" end
+    end
     local agilityAP = class == "ROGUE" or class == "HUNTER" or (class == "DRUID" and preset == "cat")
     if (source == "ap" and id == "agi") or (source == "agi" and id == "ap") then return agilityAP end
     if source == "agi" and id == "rap" then return class == "HUNTER" end
@@ -585,7 +698,7 @@ local function RelatedAllowed(context, source, id)
 end
 
 function Forever.DefaultMode(context, id)
-    if Contains(context.preset.rows, id) then return RESIDENT end
+    if context.preset.order[id] then return RESIDENT end
     if id == "str" or id == "agi" or id == "sta" or id == "int" or id == "spirit" then return DETAIL end
     for _, rowID in ipairs(context.preset.rows) do
         local definition = Data.byID[rowID]
@@ -607,7 +720,7 @@ end
 
 local function Order(context, def, index)
     local field = FieldOverride(context, def.id)
-    return field and PublicNumber(tonumber(field.order)) or Contains(context.preset.rows, def.id) or (100 + index)
+    return field and PublicNumber(tonumber(field.order)) or context.preset.order[def.id] or (100 + index)
 end
 
 local function ViewContext(module)
@@ -636,18 +749,22 @@ function Forever.SaveProfile(context)
     end
     for index, def in ipairs(Data.definitions) do
         local field = fields[def.id]
+        local defaultOrder = context.preset.order[def.id] or 100 + index
         if field then
             local mode = field.mode
-            if (mode ~= RESIDENT and mode ~= DETAIL and mode ~= HIDDEN) or mode == Forever.DefaultMode(context, def.id) then
+            -- 手选的穿透详情在任意行可见，不能压缩成只跟随治疗或护甲的默认详情。
+            local extraDetail = mode == DETAIL and (def.id == "armorpen" or def.id == "piercing")
+            if (mode ~= RESIDENT and mode ~= DETAIL and mode ~= HIDDEN)
+                or (not extraDetail and mode == Forever.DefaultMode(context, def.id)) then
                 field.mode = nil
             end
             field.order = PublicNumber(tonumber(field.order))
-            if field.order == (Contains(context.preset.rows, def.id) or 100 + index) then field.order = nil end
+            if field.order == defaultOrder then field.order = nil end
             if not next(field) then fields[def.id] = nil end
         end
         if Forever.Mode(context, def.id) == RESIDENT then
             current[#current + 1] = { id = def.id, order = Order(context, def, index), index = index }
-            defaults[#defaults + 1] = { id = def.id, order = Contains(context.preset.rows, def.id) or 100 + index, index = index }
+            defaults[#defaults + 1] = { id = def.id, order = defaultOrder, index = index }
         end
     end
     local function Less(a, b) return a.order == b.order and a.index < b.index or a.order < b.order end
@@ -698,6 +815,8 @@ local function BuildPlan(context)
         or (Contains(context.preset.rows, "hit_ranged") and "ranged" or "spell")
     for _, row in ipairs(plan.rows) do
         local id = row.def.id
+        row.hideAtZero = not row.core and ((row.def.percent and id ~= "movespeed")
+            or id == "armorpen" or id == "piercing" or id == "block_value")
         row.shortKey = row.def.shortKey
         if spellRows == 1 and id:match("^sp_") then row.shortKey = "forever.spell_power" end
         for _, kind in ipairs({ "hit", "crit", "haste" }) do
@@ -1007,10 +1126,14 @@ local function AddResourceTooltipLine(tooltip, hooks, title, state, mode, r, g, 
     return text
 end
 
-local function AddStatTooltipLine(tooltip, module, hooks, def, r, g, b, vr, vg, vb)
+local function AddStatTooltipLine(tooltip, module, hooks, def, related, r, g, b, vr, vg, vb)
     local display, _, mode, first, second = ReadStatDisplay(module, def, true)
+    if mode == "unequipped" and related then return end
+    if mode == "cached" then
+        vr, vg, vb = vr * CACHE_BRIGHTNESS, vg * CACHE_BRIGHTNESS, vb * CACHE_BRIGHTNESS
+    end
     tooltip:AddDoubleLine(T(def.nameKey), display, r, g, b, vr, vg, vb)
-    if hooks and mode and mode ~= "cached" then
+    if hooks and mode and mode ~= "cached" and mode ~= "unequipped" then
         local text = GetTooltipValueText(tooltip)
         if text then PaintStatText(hooks, text, def, mode, first, second, true) end
     end
@@ -1027,7 +1150,10 @@ function Forever.ShowTooltip(module, line)
     tooltip:SetOwner(line, "ANCHOR_RIGHT")
     tooltip:ClearLines()
     local labelR, labelG, labelB = line.label:GetTextColor()
-    local valueR, valueG, valueB = line.value:GetTextColor()
+    -- 提示会重新读取数值，按本次读数决定亮度，不能再次乘上已变暗的行颜色。
+    local valueR, valueG, valueB = Forever.GetColor(context.config, def.id)
+    local style = module.settings.appearanceStyle
+    if style == "WHITE" or style == "LABEL_COLORED" then valueR, valueG, valueB = 1, 1, 1 end
     local resource = not line.foreverOverview and RESOURCE_KEYS[def.id]
     local hooks = module.foreverRenderHooks
     local state = resource and hooks and module.foreverResourceStates and module.foreverResourceStates[def.id]
@@ -1036,7 +1162,7 @@ function Forever.ShowTooltip(module, line)
         module.foreverResourceTipCurrent = AddResourceTooltipLine(tooltip, hooks, T(def.shortKey),
             state, "CURRENT", labelR, labelG, labelB, valueR, valueG, valueB)
     else
-        hasCachedValue = AddStatTooltipLine(tooltip, module, hooks, def, labelR, labelG, labelB, valueR, valueG, valueB)
+        hasCachedValue = AddStatTooltipLine(tooltip, module, hooks, def, false, labelR, labelG, labelB, valueR, valueG, valueB)
     end
     tooltip:AddLine(" ")
     local seen = module.foreverTooltipSeen or {}
@@ -1049,18 +1175,19 @@ function Forever.ShowTooltip(module, line)
             state, "MAX", labelR, labelG, labelB, valueR, valueG, valueB)
         hasDetails = true
     end
-    local function Add(id)
+    local function Add(id, related)
         local other = Data.byID[id]
         if other and not seen[id] and Forever.Mode(context, id) ~= HIDDEN then
             seen[id] = true
-            hasDetails = true
             local r, g, b = Forever.GetLabelColor(module.settings, context.config, id)
-            local cached = AddStatTooltipLine(tooltip, module, hooks, other, r, g, b, Forever.GetColor(context.config, id))
+            local cached = AddStatTooltipLine(tooltip, module, hooks, other, related, r, g, b, Forever.GetColor(context.config, id))
+            if cached == nil then return end
+            hasDetails = true
             hasCachedValue = hasCachedValue or cached
         end
     end
     for _, id in ipairs(def.related or {}) do
-        if RelatedAllowed(context, def.id, id) then Add(id) end
+        if RelatedAllowed(context, def.id, id) then Add(id, true) end
     end
     local weapon = def.id:match("^(.-)_skill$")
     if weapon then
@@ -1298,47 +1425,54 @@ function Forever.Update(module, hooks)
         rowHeight = valueHeight + nameHeight + meterSpace + horizontalIconSpace
     end
     local widestLabel, widestValue = 0, 0
+    local combat = InCombat()
     for index, row in ipairs(plan.rows) do
         local line, id = frame.lines[index], row.def.id
-        local valueSize = row.core and enlargeCore and valueHeight - 3 or valueFontSize
-        hooks.shown(line.label, showNames)
-        hooks.textWidth(line.value, 0)
-        local labelWidth = 0
-        if showNames then
-            hooks.textWidth(line.label, 0)
-            hooks.font(line.label, fontPath, fontSize, settings.fontEffect)
-            labelWidth = hooks.text(line.label, T(row.shortKey)) or fontSize * 2
-        end
-        hooks.font(line.value, valueFont, valueSize, valueEffect, valueMonochrome)
-        local valueWidth, value
-        if RESOURCE_KEYS[id] then
-            local mode = ResourceMode(config, id)
-            resourceLines[id] = line
-            PaintResourceText(hooks, line.value, ReadResource(module, id), mode)
-            -- Reserve space independently of live or restricted resource values.
-            valueWidth = ResourceTextWidth(mode, valueSize)
-        elseif id == "movespeed" then
-            frame.speedLineValue = line.value
-            valueWidth = valueSize * 4
-        else
-            local display, mode, first, second
+        local display, value, mode, first, second
+        -- 行位只由脱战可读值决定。保留原计划与控件索引，隐藏行不参与排版或测宽。
+        if not RESOURCE_KEYS[id] and id ~= "movespeed" and not (combat and row.zeroHidden) then
             display, value, mode, first, second = ReadStatDisplay(module, row.def)
-            if PaintStatText(hooks, line.value, row.def, mode, first, second) then
+            if row.hideAtZero and not combat and not mode then
+                row.zeroHidden = value == 0
+            end
+        end
+        if not row.zeroHidden then
+            line.foreverCached = mode == "cached"
+            local valueSize = row.core and enlargeCore and valueHeight - 3 or valueFontSize
+            hooks.shown(line.label, showNames)
+            hooks.textWidth(line.value, 0)
+            local labelWidth = 0
+            if showNames then
+                hooks.textWidth(line.label, 0)
+                hooks.font(line.label, fontPath, fontSize, settings.fontEffect)
+                labelWidth = hooks.text(line.label, T(row.shortKey)) or fontSize * 2
+            end
+            hooks.font(line.value, valueFont, valueSize, valueEffect, valueMonochrome)
+            local valueWidth
+            if RESOURCE_KEYS[id] then
+                local resourceMode = ResourceMode(config, id)
+                resourceLines[id] = line
+                PaintResourceText(hooks, line.value, ReadResource(module, id), resourceMode)
+                valueWidth = ResourceTextWidth(resourceMode, valueSize)
+            elseif id == "movespeed" then
+                frame.speedLineValue = line.value
+                valueWidth = valueSize * 4
+            elseif PaintStatText(hooks, line.value, row.def, mode, first, second) then
                 if horizontal or valuesLeft then
                     valueWidth = hooks.safeWidth(line.value, valueSize * (mode == "range" and 8 or 4))
                 end
             else
                 valueWidth = hooks.text(line.value, display)
             end
-        end
-        local target = showMeters and value and Forever.GetMeterTarget(config, row.def) or nil
-        line.foreverMeterTarget, line.foreverMeterValue = target, target and value or nil
-        if horizontal then
-            local contentWidth = math.max(1, labelWidth, valueWidth or valueSize * 4, appearance and appearance.width or 0)
-            line.foreverCellWidth = math.min(screenWidth, math.ceil(contentWidth) + HORIZONTAL_CELL_INSET * 2)
-        elseif valuesLeft then
-            widestLabel = math.max(widestLabel, labelWidth)
-            widestValue = math.max(widestValue, valueWidth or valueSize * 4)
+            local target = showMeters and value and Forever.GetMeterTarget(config, row.def) or nil
+            line.foreverMeterTarget, line.foreverMeterValue = target, target and value or nil
+            if horizontal then
+                local contentWidth = math.max(1, labelWidth, valueWidth or valueSize * 4, appearance and appearance.width or 0)
+                line.foreverCellWidth = math.min(screenWidth, math.ceil(contentWidth) + HORIZONTAL_CELL_INSET * 2)
+            elseif valuesLeft then
+                widestLabel = math.max(widestLabel, labelWidth)
+                widestValue = math.max(widestValue, valueWidth or valueSize * 4)
+            end
         end
     end
     local valueX
@@ -1348,13 +1482,14 @@ function Forever.Update(module, hooks)
         width = math.max(1, valueX + widestValue)
     end
     local rowPitch = rowHeight + rowGap
-    local nextX, slot = 0, 0
+    local nextX, slot, visible = 0, 0, 0
     local frameWidth = horizontal and 1 or width
     for index, line in ipairs(frame.lines) do
         local row = plan.rows[index]
-        if row then
+        if row and not row.zeroHidden then
             local cellWidth = horizontal and line.foreverCellWidth or width
-            local x, y = 0, -(index - 1) * rowPitch
+            local x, y = 0, -visible * rowPitch
+            visible = visible + 1
             if horizontal then
                 if nextX > 0 and nextX + cellWidth > screenWidth then
                     nextX, slot = 0, slot + 1
@@ -1371,7 +1506,7 @@ function Forever.Update(module, hooks)
             hooks.size(line, cellWidth, rowHeight)
             local id = row.def.id
             local r, g, b = Forever.GetColor(config, id)
-            hooks.color(line, settings.appearanceStyle, r, g, b)
+            hooks.color(line, settings.appearanceStyle, r, g, b, line.foreverCached and CACHE_BRIGHTNESS)
             if line.foreverValueAlignment ~= valueAlignment then
                 line.label:SetJustifyH(horizontal and "CENTER" or "LEFT")
                 line.value:SetJustifyH(valueAlignment)
@@ -1419,7 +1554,7 @@ function Forever.Update(module, hooks)
     for id, bar in pairs(module.foreverResourceMeters) do
         if not showMeters or not resourceLines[id] then hooks.shown(bar, false) end
     end
-    local rowCount = horizontal and slot + 1 or math.max(#plan.rows, 1)
+    local rowCount = horizontal and slot + 1 or math.max(visible, 1)
     hooks.size(frame, frameWidth, rowCount * rowHeight + (rowCount - 1) * rowGap)
     hooks.size(frame.contentFrame, frameWidth, frame:GetHeight())
     hooks.scale(frame.contentFrame, 1)
@@ -2074,6 +2209,7 @@ do
             hooks.font(line.label, font, labelFontSize, OVERVIEW_FONT_EFFECT)
             hooks.font(line.value, valueFont, numericSize, OVERVIEW_FONT_EFFECT, valueMonochrome)
             local red, green, blue = Forever.GetColor(view.config, row.def.id)
+            line.foreverCached = false
             hooks.color(line, settings.appearanceStyle, red, green, blue)
             hooks.text(line.label, T(row.shortKey))
             local labelWidth = math.max(1, row.width - labelInset - (compact and 0 or valueWidth + 4))
@@ -2134,8 +2270,15 @@ do
         if not popup.layout then return end
         for index, row in ipairs(popup.layout.rows) do
             if row.def.id ~= "movespeed" then
-                local text = popup.rows[index].value
+                local line = popup.rows[index]
+                local text = line.value
                 local display, _, mode, first, second = ReadStatDisplay(module, row.def, true)
+                local cached = mode == "cached"
+                if line.foreverCached ~= cached then
+                    local r, g, b = Forever.GetColor(line.foreverContext.config, row.def.id)
+                    hooks.color(line, module.settings.appearanceStyle, r, g, b, cached and CACHE_BRIGHTNESS)
+                    line.foreverCached = cached
+                end
                 if not PaintStatText(hooks, text, row.def, mode, first, second, true) then hooks.text(text, display) end
             end
         end
@@ -2276,14 +2419,6 @@ function Forever.GetOptions(module, feature, shared)
         return { type = "divider", label = T(key), alignLeft = true, collapsible = true,
             collapseKey = "component.character_stats_panel.compact." .. key, collapsed = false }
     end
-    local autoText = T("forever.automatic")
-    if context.automatic and (context.treePreset ~= "cat" or context.feral) then
-        autoText = autoText .. " · " .. T(context.preset.nameKey)
-    end
-    local presetOptions = { { text = autoText, value = "AUTO" } }
-    for _, preset in ipairs(Data.presets[context.class]) do
-        presetOptions[#presetOptions + 1] = { text = T(preset.nameKey), value = preset.id }
-    end
     local config = context.config
     local gui = YUI.GUI2
     local options = {}
@@ -2316,26 +2451,37 @@ function Forever.GetOptions(module, feature, shared)
                 module:UpdateStatsPanel()
             end }
     end
-    AddGrid({
+    local function IsCurrent() return module.settings and module.settings.forever == config end
+    local basics = {
+        { type = "checkbox", label = T("forever.panel_shown"), span = not standalone and "full" or nil,
+            get = function() return module.settings.panelShown ~= false end,
+            set = function(value)
+                if not IsCurrent() then return end
+                module:SetPanelShown(value == true)
+            end },
         { type = "segmented", label = T("stats.settings.panel_orientation"),
             items = { { text = T("stats.option.vertical"), value = "VERTICAL" },
                 { text = T("stats.option.horizontal"), value = "HORIZONTAL" } },
             get = function() return Forever.GetOption(config, "orientation") end,
             set = function(value) Forever.SetOption(config, "orientation", value); Refresh(true) end },
-        { type = "dropdown", label = T("forever.playstyle"), options = presetOptions,
-            get = function() return config.selections[GetTalentIdentity(context.class)] or "AUTO" end,
-            set = function(value)
-                if not module.settings or module.settings.forever ~= config then return end
-                config.selections[GetTalentIdentity(context.class)] = value ~= "AUTO" and value or nil
-                Refresh(true)
-            end },
+        Forever.PlaystyleField(config.selections, context, IsCurrent, function()
+            if standalone and Forever.Sheet and Forever.Sheet.selections == config.selections then Forever.Sheet.RefreshPreset() end
+            Refresh(true)
+        end),
         ResourceField("hp"), ResourceField("mana"),
-    })
+    }
+    if standalone and Forever.Sheet then
+        table.insert(basics, 1, { type = "checkbox", label = T("forever.sheet_enabled"),
+            get = function() return Forever.GetOption(module.settings.forever, "sheetEnabled") end,
+            set = function(value)
+                if not IsCurrent() then return end
+                Forever.SetOption(config, "sheetEnabled", value == true)
+                Forever.Sheet.Apply(module.enabled and value == true and config.selections or nil)
+            end })
+    end
+    AddGrid(basics)
     options[#options + 1] = { type = "row", gap = 12, rowGap = 8,
         children = {
-            { type = "checkbox", label = T("stats.settings.panel_shown"), width = 150,
-                get = function() return module.settings.panelShown ~= false end,
-                set = function(value) module:SetPanelShown(value == true) end },
             { type = "checkbox", label = T("forever.show_names"), width = 140,
                 get = function() return Forever.GetOption(config, "showNames") end,
                 set = function(value) Forever.SetOption(config, "showNames", value == true); Refresh(true) end },

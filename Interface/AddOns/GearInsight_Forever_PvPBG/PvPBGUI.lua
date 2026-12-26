@@ -408,7 +408,7 @@ local function newRow(i)
     local f = M.boxes.enemy
     local b = CreateFrame("Button", "GIFvPvPEnemyBtn" .. i, f, "SecureActionButtonTemplate")
     b.idx = i
-    b:RegisterForClicks("AnyUp")
+    b:RegisterForClicks("AnyUp", "AnyDown")
     b:SetSize(RW, RH)
     local edge = tex(b, "BACKGROUND", 0, 0, 0, 0.9)
     edge:SetPoint("TOPLEFT", b, "TOPLEFT", -1, 1)
@@ -499,7 +499,7 @@ local function newFlagRow(i)
     local f = M.boxes.flag
     local b = CreateFrame("Button", "GIFvPvPFlagBtn" .. i, f, "SecureActionButtonTemplate")
     b.idx, b.side, b.ours = i, false, false
-    b:RegisterForClicks("AnyUp")
+    b:RegisterForClicks("AnyUp", "AnyDown")
     b:SetSize(FW, FH)
     local bg = tex(b, "BACKGROUND", 0.04, 0.04, 0.05, 0.82)
     bg:SetAllPoints(b)

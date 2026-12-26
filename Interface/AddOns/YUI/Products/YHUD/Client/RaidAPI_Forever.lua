@@ -177,6 +177,10 @@ function API.SameBoss(unit)
     return Read(_G.UnitIsUnit, unit, "boss1") == true
 end
 
+function API.SameUnit(unit, other)
+    return Read(_G.UnitIsUnit, unit, other) == true
+end
+
 function API.IsTarget(unit)
     return unit == "target" or Read(_G.UnitIsUnit, unit, "target") == true
 end
@@ -194,7 +198,19 @@ function API.IsPeer(unit)
     return Read(_G.UnitIsUnit, unit, "player") == false
 end
 
--- 仅在名单复核时比较同一团队槽位。不可读时不能视为仍是原成员。
+function API.RaidSize()
+    if Read(_G.IsInRaid) ~= true then return 0 end
+    return math.min(40, Number(Read(_G.GetNumGroupMembers)) or 0)
+end
+
+-- 只用于议会匿名首领的候选筛选，未知资源不能当法力。
+function API.UsesMana(unit)
+    local api = YUI.API and YUI.API.Unit
+    local mana = _G.Enum and _G.Enum.PowerType and _G.Enum.PowerType.Mana
+    return mana ~= nil and api and Read(api.GetPowerType, unit) == mana
+end
+
+-- 仅在内存比较同一团队槽位。不可读时不能视为仍是原成员。
 function API.PeerIdentity(unit)
     local guid = Read(_G.UnitGUID, unit)
     if type(guid) == "string" and guid:match("^Player%-") then return guid end

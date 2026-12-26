@@ -98,6 +98,7 @@ Data.types = {
     ["travel.tram"] = { atlas = "Vehicle-SilvershardMines-MineCartBlue", labelKey = "travel.tram", category = "travel", icon = "Interface\\Icons\\Spell_Arcane_TeleportStormWind" },
 }
 if YUI.IsForever then
+    Data.types["collection.potions_herbs"] = { labelKey = "collection.potions_herbs", category = "collection", icon = "Interface\\Icons\\Trade_Alchemy", iconShape = "circle" }
     Data.types["collection.quartermaster.watchers"] = { labelKey = "collection.quartermaster.watchers", category = "collection", icon = QUARTERMASTER_ICON, iconShape = "circle" }
     Data.types["collection.quartermaster.guardians_of_hyjal"] = { labelKey = "collection.quartermaster.guardians_of_hyjal", category = "collection", icon = QUARTERMASTER_ICON, iconShape = "circle" }
     Data.types["collection.quartermaster.barkskin_burrow"] = { labelKey = "collection.quartermaster.barkskin_burrow", category = "collection", icon = QUARTERMASTER_ICON, iconShape = "circle" }

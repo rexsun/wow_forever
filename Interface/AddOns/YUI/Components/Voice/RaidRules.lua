@@ -357,9 +357,9 @@ function R:PublishAuras(_, desired, registrations, same)
     return next(states) ~= nil
 end
 
-local function CompileEvents(active, boss, ctx, rows, caller)
+local function CompileEvents(active, boss, ctx, rows, caller, watching)
     for _, item in ipairs(boss.items) do
-        if not Native(item) and Verified(item) then
+        if (not watching or item.raidWide) and not Native(item) and Verified(item) then
             local row = Effective(item, rows[item.uid] or {})
             if row.enabled and Accepts(item, row, ctx, caller) then
                 local old = R.active[item.uid]
@@ -375,34 +375,68 @@ local function CompileEvents(active, boss, ctx, rows, caller)
     end
 end
 
-function R:Refresh(callerOnly)
+local function PlayerDead(ctx)
+    if ctx.dead then return true end
+    -- 退战后没有首领战的死亡快照。释放灵魂也会收到 PLAYER_ALIVE。
+    local events = YUI.API and YUI.API.SoundEvents
+    if not ctx.boss and events and events.Dead then return events.Dead('player') end
+    local unit = YUI.API and YUI.API.Unit
+    return unit and unit.IsDead and unit.IsDead('player') or false
+end
+
+-- 倒地不拆本团本已生效的本人和换坦声音。名单与开关重新核对，
+-- 只沿用同一槽的原句柄，不能新装，也不能让死亡清除效果触发消失音。
+local function KeepRaidHandles(aura, requests, members)
+    for slot, wanted in pairs(requests) do
+        if (wanted.unit ~= 'player' and not wanted.options.confirmedOtherTank)
+            or (wanted.event ~= 'auraAdded' and wanted.event ~= 'auraApplicationsIncreased')
+            or not aura:HasRaidHandle(slot, wanted) then requests[slot] = nil end
+    end
+    for i = #members, 1, -1 do
+        if not requests[members[i].slot] then
+            members[i] = members[#members]
+            members[#members] = nil
+        end
+    end
+end
+
+function R:Refresh(callerOnly, playerDied)
     local runtime, ctx = S.Runtime, self.context
     if callerOnly and not ctx then return end
     local enabled = self:IsEnabled()
     local prefs = enabled and ctx and runtime and runtime.active and S:GetPreferences()
     local raid = ctx and self.provider and self.provider:GetRaid(ctx.map)
-    local unit = YUI.API and YUI.API.Unit
-    local playable = raid and not ctx.dead and prefs and prefs.enabled
-        and not (unit and unit.IsDead and unit.IsDead('player'))
+    local aura = runtime and runtime.auraPlayback
+    local enabledHere = raid and prefs and prefs.enabled
+    local dead = playerDied or enabledHere and PlayerDead(ctx)
+    local playable = enabledHere and dead == false
+    local watching = enabledHere and dead and ctx.dead and ctx.watchRaid and ctx.boss and ctx.epoch
+    -- 两个死亡回调先后顺序不固定。战斗、地图或职责变化时不沿用旧注册。
+    local prior = self.nativeContext
+    local retain = enabledHere and dead and not callerOnly and aura and aura.raidOwner == self
+        and prior and ctx.boss and ctx.epoch and prior.epoch == ctx.epoch and prior.map == ctx.map
+        and prior.boss == ctx.boss and prior.role == ctx.role
     local caller = playable and ctx.rank and S.IsRaidCallerEnabled and S:IsRaidCallerEnabled(ctx.rank) or false
     if callerOnly and self.caller == caller then return end
     local rows, why
-    if playable and S.RuleStore and S.RuleStore.ReadRaid then rows, why = S.RuleStore:ReadRaid() end
+    if (playable or retain or watching) and S.RuleStore and S.RuleStore.ReadRaid then rows, why = S.RuleStore:ReadRaid() end
     self.issue = playable and not rows and (why or 'raid-storage-unavailable') or nil
     self.resumePending = enabled and ctx and not playable or nil
     self.caller = caller and rows ~= nil
     local active, requests, members = {}
     if not callerOnly then requests, members = {}, {} end
-    if playable and rows then
+    if rows then
         for _, boss in ipairs(raid.bosses) do
-            if boss.boss == ctx.boss then CompileEvents(active, boss, ctx, rows, caller) end
+            local current = boss.boss == ctx.boss
+            if current and (playable or watching) then CompileEvents(active, boss, ctx, rows, caller, watching) end
             -- Rank never grants a player aura or another tank's handoff.
-            if not callerOnly then
+            if not callerOnly and (playable or retain and not boss.practice) then
                 for _, item in ipairs(boss.items) do
                     -- A manual practice pull may have no public caster identity.
                     -- Keep the event owner as fallback only if binding fails.
-                    local targetTest = boss.practice and boss.boss == ctx.boss and item.testTargetAura
-                    if (Native(item) or targetTest) and Verified(item) then
+                    local targetTest = boss.practice and current and item.testTargetAura
+                    if (Native(item) or targetTest) and Verified(item)
+                        and (playable or item.source == 'aura' and not item.helpful or item.source == 'otherTank') then
                         local override = rows[item.uid]
                         local row = Effective(item, override or {})
                         if row.enabled and Accepts(item, row, ctx, false) then
@@ -413,11 +447,12 @@ function R:Refresh(callerOnly)
             end
         end
     end
-    self:ReplaceActive(active, not enabled)
+    self:ReplaceActive(active, not enabled or dead)
     if callerOnly then return end
+    if retain then KeepRaidHandles(aura, requests, members) end
     self.native = members
-    local aura = runtime and runtime.auraPlayback
-    if aura and aura.SyncRaid then aura:SyncRaid(requests,self)
+    self.nativeContext = #members > 0 and ctx or nil
+    if aura and aura.SyncRaid then aura:SyncRaid(requests, self, dead)
     elseif #members > 0 then self.status, self.issue = {}, 'aura-sound-unavailable' end
 end
 
@@ -435,10 +470,14 @@ function R:ReplaceActive(active, stopPreview)
     self.active = active
 end
 
-function R:Suspend()
+function R:Suspend(playerDied)
+    if playerDied and self.context and self.context.boss then
+        self:Refresh(false, true)
+        return true
+    end
     self:ReplaceActive({}, true)
     self.caller = false
-    self.native = {}
+    self.native, self.nativeContext = {}, nil
     self.resumePending = self.context ~= nil
 end
 
@@ -446,7 +485,7 @@ end
 -- or leave the shared queue held if a raid cancellation failed mid-batch.
 function R:Quarantine()
     local runtime, active = S.Runtime, self.active
-    self.context, self.resumePending, self.caller = nil, nil, false
+    self.context, self.nativeContext, self.resumePending, self.caller = nil, nil, nil, false
     self.active, self.native, self.status = {}, {}, {}
     local playback = runtime and runtime.playback
     if playback then

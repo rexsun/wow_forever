@@ -221,8 +221,8 @@ function A.LayoutInsignia(show)
                 o.pos.insignia = { x = math.floor(x * s + 0.5), y = math.floor(y * s + 0.5) }
             end
         end)
-        b:SetScript("PostClick", function(_, mouseBtn)
-            if mouseBtn == "RightButton" and A.M and A.M.OpenSettings then A.M.OpenSettings("insignia") end
+        b:SetScript("PostClick", function(_, mouseBtn, down)
+            if mouseBtn == "RightButton" and not down and A.M and A.M.OpenSettings then A.M.OpenSettings("insignia") end
         end)
         b:SetScript("OnEnter", function(self)
             if not GameTooltip then return end

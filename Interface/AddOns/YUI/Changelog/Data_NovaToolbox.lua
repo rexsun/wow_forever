@@ -1,6 +1,48 @@
 -- Generated from Docs/Products/YUI_NovaToolbox/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("toolbox", {
+-- YUI-Notes-Record: nova-151|forever|9b37184e2feec3ee587fe1ac34bfb8fa20d162a20022d57cdc9bd474acfdda09
+    {
+        version = "nova-151",
+        date = "2026-12-25",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "新增：升级经验条 四款新样式，支持练级增益监控和击杀数预估。",
+                "新增：信标集合石 可收藏队长，按地区筛选玩家。",
+                "新增：地图标记 湿地炼金材料商人吉克斯勒的位置。",
+                "优化：角色界面 属性栏全面焕新，常显五项基础属性和移动速度。",
+                "优化：属性面板 战斗中优先显示实时命中率。",
+                "优化：装备观察 多属性附魔可自动换行。",
+                "优化：交互光效 自动学习宝箱，减少采集和任务掉落误判。",
+                "修复：专业助手 补全部分团本紫装的分解材料和估值。",
+            },
+            enUS = {
+                "Added: XP Bar Four new styles, XP buff tracking and estimated kills to level up.",
+                "Added: Beacon Save favorite leaders and filter players by zone.",
+                "Added: Map Markers Find Kixxle, the alchemy vendor in the Wetlands.",
+                "Improved: Character Window Redesigned stats panel with five base stats and movement speed.",
+                "Improved: Stats Panel Live hit chance takes priority in combat.",
+                "Improved: Inspect Enchants with multiple stats now wrap to fit.",
+                "Improved: Interaction Glow Learns new chests with fewer false positives.",
+                "Fixed: Profession Assistant Missing disenchant results and estimates for some raid epics.",
+            },
+        },
+    },
+-- YUI-Notes-Record: nova-151|mainline|fd41d771348a8ee6ddd81e599999c190ff0ce2476b1c599cf43941ca704017c5
+    {
+        version = "nova-151",
+        date = "2026-12-25",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "新增：升级经验条 四款新样式，可预估升级所需击杀数。",
+            },
+            enUS = {
+                "Added: XP Bar Four new styles and estimated kills to level up.",
+            },
+        },
+    },
 -- YUI-Notes-Record: nova-150|forever|39c6c98708f20024a29cf66e0f26f6e58051b8dfbda97808aca58a87e0178043
     {
         version = "nova-150",
@@ -376,42 +418,6 @@ CL:Register("toolbox", {
                 "Addon Assistant can now remove uninstalled addon records from a profile.",
                 "Fixed incorrect “New” markers and group-status displays in Addon Assistant.",
                 "Fixed the filter button not turning gray when map markers are hidden.",
-            },
-        },
-    },
--- YUI-Notes-Record: nova-141|forever|2a7ca41d8fb80e07e781f29621e219b2233e00de79948427f1c9e0e8d6ca8c64
-    {
-        version = "nova-141",
-        date = "2026-11-14",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "购物助手调整为五页分类，并补充合剂、防护药水和功能药水。",
-                "插件助手支持清理方案中未安装插件的记录。",
-                "修复插件助手“新”标记误判及分组启用状态显示。",
-                "修复隐藏地图标记后，筛选按钮未同步灰显的问题。",
-            },
-            enUS = {
-                "Reorganized Auction Helper into five tabs and added flasks, protection potions, and utility potions.",
-                "Addon Assistant can now remove uninstalled addon records from a profile.",
-                "Fixed incorrect “New” markers and group-status displays in Addon Assistant.",
-                "Fixed the filter button not turning gray when map markers are hidden.",
-            },
-        },
-    },
--- YUI-Notes-Record: nova-140|mainline|3962d014bb9bab0af0084f796e0f4f08fc96a2f42119c178a624346452e42d7a
-    {
-        version = "nova-140",
-        date = "2026-11-13",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "修复插件助手原生样式的标题装饰被裁剪。",
-                "适配新版 YUI 系列插件。",
-            },
-            enUS = {
-                "Fixed clipped title decorations in Addon Assistant's native style.",
-                "Updated compatibility with newer YUI addons.",
             },
         },
     },

@@ -305,7 +305,7 @@ function AR.Build()
     f.close = x
     local b = CreateFrame("Button", AR.BTN, f, "SecureActionButtonTemplate,UIPanelButtonTemplate")
     b:SetSize(184, 24); b:SetPoint("BOTTOM", f, "BOTTOM", 0, 7)
-    if b.RegisterForClicks then b:RegisterForClicks("AnyDown") end
+    if b.RegisterForClicks then b:RegisterForClicks("AnyUp", "AnyDown") end
     if ns.SkinButton then ns.SkinButton(b) end
     b:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")

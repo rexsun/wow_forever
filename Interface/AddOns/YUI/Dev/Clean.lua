@@ -185,6 +185,7 @@ local function ClearGroupFinderPersonalData(global)
 
     global.groupFinderBetaNoticeSeen = nil
     global.groupFinderHiddenLeaders = nil
+    global.groupFinderFavorites = nil
     local db = YUI.DB and YUI.DB.GetAceDB and YUI.DB:GetAceDB(YUI.ProductId or "suite")
     local character, profile = db and db.char, db and db.profile
     if character then

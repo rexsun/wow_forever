@@ -2,6 +2,7 @@
     <Include file="Locales\!load.xml"/>
     <Script file="Model.lua"/>
     <Script file="Dungeons.lua"/>
+    <Script file="Locations.lua"/>
     <Script file="Runtime.lua"/>
     <Script file="View.lua"/>
     <Script file="Floating.lua"/>

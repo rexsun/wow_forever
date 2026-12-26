@@ -49,7 +49,7 @@ Define("int", BLUE, false, { "mana", "crit_spell" })
 Define("spirit", SPIRIT, false, { "regen_cast", "regen_idle" })
 Define("ap", RED, false, { "str", "agi", "main_damage", "off_damage" })
 Define("rap", RED, false, { "agi", "ranged_damage" })
-Define("healing", HEALING, false, {  })
+Define("healing", HEALING, false, { "piercing" })
 Define("sp_holy", SPELL, false, { "sp_fire", "sp_nature", "sp_frost", "sp_shadow", "sp_arcane" })
 Define("sp_fire", SPELL, false, { "sp_holy", "sp_nature", "sp_frost", "sp_shadow", "sp_arcane", "sp_frostfire" })
 Define("sp_nature", SPELL, false, { "sp_holy", "sp_fire", "sp_frost", "sp_shadow", "sp_arcane" })
@@ -71,7 +71,7 @@ Define("expertise", EXPERTISE, true, { "expertise_off" })
 Define("expertise_off", EXPERTISE, true, { "expertise" })
 Define("hp", WHITE, false, { "sta" })
 Define("mana", BLUE, false, { "int" })
-Define("armor", ARMOR, false, { "agi" })
+Define("armor", ARMOR, false, { "agi", "armorpen", "piercing" })
 Define("defense", DEFENSE, false, {  })
 Define("dodge", DODGE, true, { "agi" })
 Define("parry", PARRY, true, {  })
@@ -147,6 +147,23 @@ local function CopyIDs(ids)
     return result
 end
 
+local overviewStyles = {
+    WARRIOR = { arms = "melee", fury = "melee", protection = "melee" },
+    PALADIN = { holy = "healing", protection = "hybrid", retribution = "hybrid" },
+    HUNTER = { beast = "ranged", marks = "ranged", survival = "melee" },
+    ROGUE = { assassination = "melee", combat = "melee", subtlety = "melee" },
+    PRIEST = { discipline = "healing", holy = "healing", shadow = "spell", smite = "spell" },
+    SHAMAN = { elemental = "spell", enhancement = "hybrid", restoration = "healing" },
+    MAGE = { arcane = "spell", fire = "spell", frost = "spell", frostfire = "spell" },
+    WARLOCK = { affliction = "spell", demonology = "spell", destruction = "spell" },
+    DRUID = { balance = "spell", cat = "melee", bear = "melee", restoration = "healing" },
+}
+
+local penetration = {
+    melee = { "armorpen" }, ranged = { "armorpen" }, spell = { "piercing" },
+    hybrid = { "armorpen", "piercing" },
+}
+
 local function Preset(classFile, id, rows, core)
     local entries = Data.presets[classFile]
     if not entries then
@@ -154,11 +171,27 @@ local function Preset(classFile, id, rows, core)
         Data.presets[classFile] = entries
     end
     local residentRows = CopyIDs(rows)
+    -- 旧配置只保存偏离默认的序号。新行排在两个旧序号之间，保留移速和手排字段的相对顺序。
+    local order = { movespeed = #rows + 1 }
+    for index, stat in ipairs(rows) do order[stat] = index end
+    -- 增强、惩戒和生存沿用旧序号，在近战暴击与精准之间加入近战急速。
+    if order.crit_melee and not order.haste_melee then
+        table.insert(residentRows, order.crit_melee + 1, "haste_melee")
+        order.haste_melee = order.crit_melee + .5
+    end
+    local extra = penetration[overviewStyles[classFile][id]]
+    if extra and id ~= "protection" and id ~= "bear" then
+        for index, stat in ipairs(extra) do
+            residentRows[#residentRows + 1] = stat
+            order[stat] = #rows + index / (#extra + 1)
+        end
+    end
     residentRows[#residentRows + 1] = "movespeed"
     entries[#entries + 1] = {
         id = id,
         nameKey = "forever.preset." .. classFile .. "." .. id,
         rows = residentRows,
+        order = order,
         core = CopyIDs(core),
     }
 end
@@ -210,18 +243,6 @@ Data.treePresets.MAGE = { "arcane", "fire", "frost" }
 Data.treePresets.WARLOCK = { "affliction", "demonology", "destruction" }
 Data.treePresets.DRUID = { "balance", "cat", "restoration" }
 
-local overviewStyles = {
-    WARRIOR = { arms = "melee", fury = "melee", protection = "melee" },
-    PALADIN = { holy = "healing", protection = "hybrid", retribution = "hybrid" },
-    HUNTER = { beast = "ranged", marks = "ranged", survival = "melee" },
-    ROGUE = { assassination = "melee", combat = "melee", subtlety = "melee" },
-    PRIEST = { discipline = "healing", holy = "healing", shadow = "spell", smite = "spell" },
-    SHAMAN = { elemental = "spell", enhancement = "hybrid", restoration = "healing" },
-    MAGE = { arcane = "spell", fire = "spell", frost = "spell", frostfire = "spell" },
-    WARLOCK = { affliction = "spell", demonology = "spell", destruction = "spell" },
-    DRUID = { balance = "spell", cat = "melee", bear = "melee", restoration = "healing" },
-}
-
 local casterBasics = { "int", "sta", "spirit" }
 local rangedBasics = { "agi", "sta", "int" }
 local hybridBasics = { "str", "agi", "sta", "int" }
@@ -232,10 +253,10 @@ local meleeStats = {
     "main_damage", "main_speed", "main_skill",
 }
 local offhandStats = { "off_damage", "off_speed", "off_skill", "hit_offhand", "expertise_off" }
-local rangedStats = { "rap", "hit_ranged", "crit_ranged", "haste_ranged" }
+local rangedStats = { "rap", "hit_ranged", "crit_ranged", "haste_ranged", "armorpen" }
 local rangedWeaponStats = { "ranged_damage", "ranged_speed", "ranged_skill" }
 local spellStats = { "sp_all", "hit_spell", "crit_spell", "haste_spell", "piercing", "regen_cast", "regen_idle" }
-local healingStats = { "healing", "crit_spell", "haste_spell", "regen_cast", "regen_idle" }
+local healingStats = { "healing", "crit_spell", "haste_spell", "regen_cast", "regen_idle", "piercing" }
 local schoolOrder = { "sp_holy", "sp_fire", "sp_frost", "sp_shadow", "sp_arcane", "sp_nature" }
 local resistanceStats = { "res_arcane", "res_fire", "res_frost", "res_nature", "res_shadow" }
 local parryClasses = { WARRIOR = true, PALADIN = true, HUNTER = true, ROGUE = true, SHAMAN = true }

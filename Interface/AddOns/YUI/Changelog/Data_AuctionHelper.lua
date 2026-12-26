@@ -1,6 +1,21 @@
 -- Generated from Docs/Products/YUI_AuctionHelper/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("auction_helper", {
+-- YUI-Notes-Record: yah-140|mainline|de6e30ba92e485b3044c6c1321194cd1a4c400450ca6d0eec2d851689fc991ae
+-- YUI-Notes-Record: yah-140|forever|b909700c0442ec7d42f1683ebd2e8d3e917ea2b1bebfbf4f02c4668266babd75
+    {
+        version = "yah-140",
+        date = "2026-12-25",
+        clients = { "Retail", "Forever" },
+        content = {
+            zhCN = {
+                "优化：购物助手 改善与新版信标集合石的兼容性。",
+            },
+            enUS = {
+                "Improved: Shopping Assistant Better compatibility with the latest Beacon.",
+            },
+        },
+    },
 -- YUI-Notes-Record: yah-139|forever|5a8cc369750c9db01e6ed3dc62fd3126bf51868d10125b2e413923c52bb38f6d
     {
         version = "yah-139",
@@ -223,20 +238,6 @@ CL:Register("auction_helper", {
             },
             enUS = {
                 "Updated compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: yah-129|mainline|eee93c34699d5e02243ae1fa3d3e6ea838b2b3df8a580a199404d26093dfea78
-    {
-        version = "yah-129",
-        date = "2026-11-09",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "同步共享核心，兼容新版 YUI 系列插件。",
-            },
-            enUS = {
-                "Updated the shared core for compatibility with newer YUI addons.",
             },
         },
     },

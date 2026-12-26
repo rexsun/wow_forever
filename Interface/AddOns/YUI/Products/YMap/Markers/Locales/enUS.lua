@@ -108,6 +108,8 @@ YUI.Locale:Register("YMapMarkers", "enUS", {
     ["category.profession"] = "Professions",
     ["category.equipment"] = "Equipment Services",
     ["category.collection"] = "Collections and Vendors",
+    ["collection.potions_herbs"] = "Alchemy Supplies Vendor",
+    ["collection.potions_herbs.kixxle.tip"] = "Kixxle (Potions & Herbs) sells alchemy vials and herbs.",
     ["collection.quartermaster.watchers"] = "Watchers Quartermaster",
     ["collection.quartermaster.watchers.tip"] = "Nelanna Keeneye sells Watchers signet rings. At Honored, buy Intricate Filigree to make the key to the inner door of Barrow Deeps.",
     ["collection.quartermaster.guardians_of_hyjal"] = "Guardians of Hyjal Quartermaster",

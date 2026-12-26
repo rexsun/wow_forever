@@ -36,6 +36,7 @@ YUI.Locale:Register("YHUD", "zhCN", {
     ["raid.view.candidate.wind"] = "留意呼嚎之风",
     ["raid.view.candidate.souls"] = "留意碎魂",
     ["raid.view.candidate.boulder"] = "留意巨石",
+    ["raid.view.candidate.moonWrath"] = "留意月神之怒",
     ["raid.view.candidate.orb"] = "留意宝珠",
     ["raid.view.candidate.passion"] = "留意新星",
     ["raid.view.candidate.veil"] = "留意笼罩",

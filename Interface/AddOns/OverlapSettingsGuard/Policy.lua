@@ -134,6 +134,12 @@ OSG.policy = {
     label = "YUI: Dungeon Lockout auto-announce to party", when = { "YUI" },
     reason = "Party chat posts stay manual; the module's Announce button still posts on click.",
   },
+  -- v383: on by default; puts each newly learned active spell in the first empty slot without a click.
+  {
+    id = "yui.autoaddspells", adapter = "YUI", key = "AutoAddSpells",
+    label = "YUI: Newly learned spells added to the action bars", when = { "YUI" },
+    reason = "Empty action-bar slots are filled by hand; YUI's automatic rank upgrades of spells already on the bars stay on.",
+  },
   -- v374: on by default, priced from Auctionator by wrapping Auctionator's own tooltip function.
   {
     id = "yui.disenchantvalue", adapter = "YUI", key = "DisenchantValue",

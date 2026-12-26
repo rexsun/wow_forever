@@ -223,8 +223,22 @@ local function GetEquipmentSecondaryStatStyle(db)
     return NormalizeEquipmentSecondaryStatStyle(db.equipmentSecondaryStatStyle)
 end
 
+local function InCombat()
+    return Security and Security.InCombatLockdown and Security.InCombatLockdown()
+end
+
+local function CanAccess(frame, write, combat, aspect)
+    local overlays = YUI.CharacterEquipmentOverlays
+    if YUI.IsForever and overlays and overlays.CanAccessFrame then
+        return overlays.CanAccessFrame(frame, write, combat, aspect)
+    end
+    return frame ~= nil
+end
+
 local function IsShown(frame)
-    return frame and type(frame.IsShown) == "function" and frame:IsShown() == true
+    if not CanAccess(frame) or type(frame.IsShown) ~= "function" then return false end
+    local shown = frame:IsShown()
+    return (not YUI.IsForever or not IsSecret(shown)) and shown == true
 end
 
 local function SafeUnitName(unit)
@@ -953,9 +967,9 @@ local function CreateSection(card, key, labelKey)
 end
 
 local UpdateStatRows
-local function BuildCard(kind)
+local function BuildCard(kind, name)
     local card = GUI2:CreateFrame(UIParent, {
-        name = kind == "player" and "YUICharacterEquipmentInfoPlayer" or "YUICharacterEquipmentInfoInspect",
+        name = name or (kind == "player" and "YUICharacterEquipmentInfoPlayer" or "YUICharacterEquipmentInfoInspect"),
         width = CARD_WIDTH,
         height = 120,
         clampedToScreen = true,
@@ -1803,16 +1817,23 @@ local function AttachCardToHost(card, host)
 end
 
 local function IsCharacterPaperDollActive()
+    if YUI.IsForever then
+        if not CanAccess(_G.CharacterFrame) or IsSecret(_G.CharacterFrame.activeSubframe) then return false end
+        local pet = _G.CharacterStatsPanePetScrollBox
+        if pet then
+            if not CanAccess(pet) then return false end
+            local visible = pet:IsVisible()
+            if IsSecret(visible) or visible then return false end
+        end
+    end
     return _G.CharacterFrame
         and _G.CharacterFrame.activeSubframe == "PaperDollFrame"
-        and not (YUI.IsForever and _G.CharacterStatsPanePetScrollBox
-            and _G.CharacterStatsPanePetScrollBox:IsVisible())
 end
 
 local function ReadHostHeight(host)
     if not host or type(host.GetHeight) ~= "function" then return nil end
     local ok, height = pcall(host.GetHeight, host)
-    if ok and type(height) == "number" and height > 0 then
+    if ok and (not YUI.IsForever or not IsSecret(height)) and type(height) == "number" and height > 0 then
         return height
     end
 end
@@ -1836,42 +1857,131 @@ local function GetHostCardGap(host, card)
     if not modeTabs or not IsShown(modeTabs) or not modeTabs.Tabs
         or type(host.GetRight) ~= "function" then return CARD_GAP end
     local hostRight = host:GetRight()
-    if not hostRight then return CARD_GAP end
+    if IsSecret(hostRight) or not hostRight then return CARD_GAP end
     local hostScale = host:GetEffectiveScale()
     local cardScale = card:GetEffectiveScale()
+    if IsSecret(hostScale) or IsSecret(cardScale) or not cardScale or cardScale <= 0 then return CARD_GAP end
     local right = hostRight * hostScale
     for _, tab in ipairs(modeTabs.Tabs) do
         if IsShown(tab) and type(tab.GetRight) == "function" then
             local tabRight = tab:GetRight()
-            if tabRight then right = math.max(right, tabRight * tab:GetEffectiveScale()) end
+            local scale = tab:GetEffectiveScale()
+            if not IsSecret(tabRight) and not IsSecret(scale) and tabRight and scale then
+                right = math.max(right, tabRight * scale)
+            end
         end
     end
     return CARD_GAP + (right - hostRight * hostScale) / cardScale
 end
 
+local function HideCard(card, combat)
+    if not card then return end
+    if CanAccess(card, true, combat) then
+        local shown = card:IsShown()
+        if not IsSecret(shown) and shown then card:Hide() end
+    elseif YUI.IsForever and combat and not card.hideAfterCombat and Event and Event.Once then
+        -- 禁用会解除常规事件，受限子层仍需在脱战后完成隐藏。
+        card.hideAfterCombat = true
+        runtime.prepareAfterCombat = true
+        Event:Once("PLAYER_REGEN_ENABLED", function()
+            card.hideAfterCombat = nil
+            if not runtime.enabled or (card ~= runtime.playerCard and card ~= runtime.inspectCard) then
+                HideCard(card, false)
+            end
+        end, card)
+    end
+end
+
+local function HideCards(combat)
+    HideCard(runtime.playerCard, combat)
+    HideCard(runtime.inspectCard, combat)
+end
+
+local function NativeWindow(host, combat)
+    if not CanAccess(host, true, combat) or type(host.GetFrameLevel) ~= "function"
+        or type(host.GetParent) ~= "function" then return false end
+    local parent = host:GetParent()
+    if IsSecret(parent) or parent ~= UIParent then return false end
+    local doll = host == _G.InspectFrame and _G.InspectPaperDollFrame or nil
+    if host == _G.CharacterFrame then doll = _G.PaperDollFrame end
+    if doll then
+        if not CanAccess(doll) or type(doll.GetParent) ~= "function" then return false end
+        local owner = doll:GetParent()
+        if IsSecret(owner) or owner ~= host then return false end
+    end
+    local alpha = host.GetAlpha and host:GetAlpha()
+    return not IsSecret(alpha) and (alpha == nil or alpha > 0)
+end
+
+-- 两个原生窗口的子框架随各自的宿主升降。观察界面按需加载后才准备对照卡。
+local function AnchorCard(card, host, relative, gap)
+    if not CanAccess(card, true, false) then return end
+    AttachCardToHost(card, host)
+    if card.summaryAnchor ~= relative or card.summaryGap ~= gap then
+        card:ClearAllPoints()
+        card:SetPoint("TOPLEFT", relative, "TOPRIGHT", gap, 0)
+        card.summaryAnchor, card.summaryGap = relative, gap
+    end
+end
+
+local function PrepareCards()
+    if not runtime.playerCard or GetDB().showSummary == false then return end
+    local character, inspect = _G.CharacterFrame, _G.InspectFrame
+    if NativeWindow(character, false) then
+        AnchorCard(runtime.soloCard, character, character, GetHostCardGap(character, runtime.soloCard))
+    end
+    if NativeWindow(inspect, false) then
+        runtime.compareCard = runtime.compareCard or BuildCard("player", "YUICharacterEquipmentInfoComparison")
+        AnchorCard(runtime.inspectCard, inspect, inspect, GetHostCardGap(inspect, runtime.inspectCard))
+        AnchorCard(runtime.compareCard, inspect, runtime.inspectCard, CARD_GAP)
+    end
+end
+
+local function SelectCards(host, inspecting, combat)
+    if not NativeWindow(host, combat) then return false end
+    local player = inspecting and runtime.compareCard or runtime.soloCard
+    local leading = inspecting and runtime.inspectCard or player
+    if (inspecting and not runtime.compareCard) or not CanAccess(player, true, combat)
+        or (inspecting and not CanAccess(leading, true, combat)) then return false end
+    if not combat then
+        AnchorCard(leading, host, host, GetHostCardGap(host, leading))
+        if inspecting then AnchorCard(player, host, leading, CARD_GAP) end
+    end
+    if player:GetParent() ~= host or leading:GetParent() ~= host or leading.summaryAnchor ~= host
+        or (inspecting and player.summaryAnchor ~= leading) then return false end
+    if runtime.playerCard ~= player then
+        local old = runtime.playerCard
+        HideCard(old, combat)
+        if old.foreverUnitGUID == player.foreverUnitGUID then player.foreverManualTree = old.foreverManualTree end
+        runtime.playerCard = player
+    end
+    return true
+end
+
 local function RefreshRuntime()
     if not runtime.enabled then return end
 
-    if YUI.CharacterEquipmentOverlays then YUI.CharacterEquipmentOverlays:Refresh(GetDB()) end
-    -- 摘要属于原生窗口的子框架；结构刷新复用已有脱战事件补做。
-    if Security and Security.InCombatLockdown and Security.InCombatLockdown() then return end
+    local combat = InCombat()
+    local inspect = _G.InspectFrame
+    local waiting = ForeverSummary and inspect and (not CanAccess(inspect) or
+        (IsShown(inspect) and (not runtime.inspectCard or not ForeverSummary:IsCurrentInspection(runtime.inspectCard, inspect.unit))))
+    if YUI.CharacterEquipmentOverlays then YUI.CharacterEquipmentOverlays:Refresh(GetDB(), waiting) end
+    if (combat and not YUI.IsForever) or not runtime.playerCard then return end
     if GetDB().showSummary == false then
-        if runtime.playerCard then runtime.playerCard:Hide() end
-        if runtime.inspectCard then runtime.inspectCard:Hide() end
+        HideCards(combat)
         return
     end
     local host, inspecting = ResolveHost()
-    if not host or runtime.dismissedHosts[host] then
-        if runtime.playerCard then runtime.playerCard:Hide() end
-        if runtime.inspectCard then runtime.inspectCard:Hide() end
+    if not host or runtime.dismissedHosts[host] or (inspecting and waiting) then
+        HideCards(combat)
         return
     end
 
-    if (inspecting and YUI.IsForever and _G.InspectPaperDollFrame and not _G.InspectPaperDollFrame:IsShown())
+    if (inspecting and YUI.IsForever and _G.InspectPaperDollFrame and not IsShown(_G.InspectPaperDollFrame))
         or (not inspecting and (not IsCharacterPaperDollActive()
-        or ((YUI.IsRetail or YUI.IsForever) and IsShown(_G.GearManagerPopupFrame)))) then
-        if runtime.playerCard then runtime.playerCard:Hide() end
-        if runtime.inspectCard then runtime.inspectCard:Hide() end
+        or ((YUI.IsRetail or YUI.IsForever) and IsShown(_G.GearManagerPopupFrame))))
+        or (YUI.IsForever and not SelectCards(host, inspecting, combat)) then
+        HideCards(combat)
         return
     end
 
@@ -1883,26 +1993,34 @@ local function RefreshRuntime()
         playerCard.fitHostHeight, inspectCard.fitHostHeight = fitHostHeight, fitHostHeight
         playerCard.setPartner = inspecting and inspectCard or nil
         inspectCard.setPartner = inspecting and playerCard or nil
+    else
+        AttachCardToHost(playerCard, host)
+        AttachCardToHost(inspectCard, host)
     end
-    AttachCardToHost(playerCard, host)
-    AttachCardToHost(inspectCard, host)
     playerCard.sharedWidth, inspectCard.sharedWidth = nil, nil
     playerCard.sharedHeight, inspectCard.sharedHeight = nil, nil
     SetCardDimensions(playerCard, nil, hostHeight)
-    SetCardDimensions(inspectCard, nil, hostHeight)
+    if inspecting or not YUI.IsForever then SetCardDimensions(inspectCard, nil, hostHeight) end
     if hostHeight then
         playerCard.hostHeight = hostHeight
         inspectCard.hostHeight = hostHeight
     end
-    if inspecting then
+    if not YUI.IsForever then
         playerCard:ClearAllPoints()
-        playerCard:SetPoint("TOPLEFT", inspectCard, "TOPRIGHT", CARD_GAP, 0)
+        if inspecting then
+            playerCard:SetPoint("TOPLEFT", inspectCard, "TOPRIGHT", CARD_GAP, 0)
+        else
+            playerCard:SetPoint("TOPLEFT", host, "TOPRIGHT", CARD_GAP, 0)
+        end
         playerCard:Show()
-        UpdateCard(playerCard, "player", false)
-
-        inspectCard:ClearAllPoints()
-        inspectCard:SetPoint("TOPLEFT", host, "TOPRIGHT", GetHostCardGap(host, inspectCard), 0)
-        inspectCard:Show()
+    end
+    UpdateCard(playerCard, "player", false)
+    if inspecting then
+        if not YUI.IsForever then
+            inspectCard:ClearAllPoints()
+            inspectCard:SetPoint("TOPLEFT", host, "TOPRIGHT", GetHostCardGap(host, inspectCard), 0)
+            inspectCard:Show()
+        end
         UpdateCard(
             inspectCard,
             _G.InspectFrame and _G.InspectFrame.unit,
@@ -1910,13 +2028,11 @@ local function RefreshRuntime()
             playerCard.secondaryTotals
         )
         SyncCardWidths()
+        if YUI.IsForever and not inspectCard:IsShown() then inspectCard:Show() end
     else
-        playerCard:ClearAllPoints()
-        playerCard:SetPoint("TOPLEFT", host, "TOPRIGHT", GetHostCardGap(host, playerCard), 0)
-        playerCard:Show()
-        UpdateCard(playerCard, "player", false)
-        inspectCard:Hide()
+        HideCard(inspectCard, combat)
     end
+    if YUI.IsForever and not playerCard:IsShown() then playerCard:Show() end
 end
 
 local function RequestRefresh(delay, reason)
@@ -1948,15 +2064,24 @@ local function RequestRefresh(delay, reason)
 end
 
 local function HookFrame(frame)
-    if not frame or runtime.hookedFrames[frame] or type(frame.HookScript) ~= "function" then
+    local aspects = YUI.IsForever and Enum and Enum.ForbiddenAspect
+    if not frame or runtime.hookedFrames[frame] or not CanAccess(frame, false, false, aspects and aspects.ScriptBindings)
+        or type(frame.HookScript) ~= "function" then
         return
     end
 
     runtime.hookedFrames[frame] = true
-    frame:HookScript("OnShow", function() RequestRefresh(nil, "host.OnShow") end)
+    frame:HookScript("OnShow", function()
+        if runtime.enabled and ForeverSummary and frame == _G.InspectFrame and CanAccess(frame)
+            and not runtime.inspectCard.foreverInspectReadyGUID then
+            ForeverSummary:InspectShown(runtime.inspectCard)
+        end
+        RequestRefresh(nil, "host.OnShow")
+    end)
     frame:HookScript("OnHide", function()
         if ForeverSummary and frame == _G.InspectFrame then
             ForeverSummary:ResetInspection(runtime.inspectCard)
+            if runtime.enabled and runtime.playerCard == runtime.compareCard then HideCards(InCombat()) end
         end
         if frame == _G.CharacterFrame or frame == _G.InspectFrame then
             runtime.dismissedHosts[frame] = nil
@@ -1967,7 +2092,7 @@ local function HookFrame(frame)
 end
 
 local function HookModeTabs(host)
-    if YUI.IsForever and host and host.ModeTabs then
+    if YUI.IsForever and CanAccess(host) and CanAccess(host.ModeTabs) then
         local modeTabs = host.ModeTabs
         HookFrame(modeTabs)
         for _, tab in ipairs(modeTabs.Tabs or {}) do HookFrame(tab) end
@@ -1979,6 +2104,7 @@ local function RequestOverlayRefresh()
 end
 
 local function TryHookFrames()
+    if YUI.IsForever and InCombat() then return end
     if YUI.CharacterEquipmentOverlays then YUI.CharacterEquipmentOverlays:Hook(RequestOverlayRefresh) end
     HookFrame(_G.CharacterFrame)
     HookModeTabs(_G.CharacterFrame)
@@ -1994,6 +2120,9 @@ local function TryHookFrames()
     if YUI.IsForever then
         HookFrame(_G.CharacterStatsPanePetScrollBox)
         HookFrame(_G.PaperDollItemsFrame)
+        PrepareCards()
+        local overlays = YUI.CharacterEquipmentOverlays
+        if overlays and overlays.PrepareForever then overlays:PrepareForever(GetDB()) end
     end
 end
 
@@ -2011,6 +2140,13 @@ local function HasPendingItem(card, itemID)
         end
     end
     return false
+end
+
+local function BuildCards()
+    if runtime.playerCard then return end
+    runtime.playerCard = BuildCard("player")
+    runtime.inspectCard = BuildCard("inspect")
+    if YUI.IsForever then runtime.soloCard = runtime.playerCard end
 end
 
 local function OnRuntimeEvent(event, arg1, arg2)
@@ -2033,20 +2169,39 @@ local function OnRuntimeEvent(event, arg1, arg2)
         return
     end
 
-    TryHookFrames()
+    if not YUI.IsForever then
+        TryHookFrames()
+    elseif event == "ADDON_LOADED" or event == "PLAYER_REGEN_ENABLED" or event == "YUI_WORLD_READY" then
+        if event == "ADDON_LOADED" and arg1 ~= "Blizzard_InspectUI" and arg1 ~= "Blizzard_UIPanels_Game"
+            and arg1 ~= "Blizzard_CharacterFrame" then return end
+        if InCombat() then runtime.prepareAfterCombat = true; return end
+        if event == "PLAYER_REGEN_ENABLED" and not runtime.prepareAfterCombat and runtime.playerCard
+            and not ResolveHost() and not IsShown(_G.EquipmentFlyoutFrame) then return end
+        runtime.prepareAfterCombat = nil
+        BuildCards()
+        local recover = not runtime.hookedFrames[_G.InspectFrame]
+        TryHookFrames()
+        if recover and ForeverSummary and CanAccess(_G.InspectFrame) then ForeverSummary:InspectShown(runtime.inspectCard) end
+    elseif not runtime.playerCard then
+        return
+    elseif event == "PLAYER_TARGET_CHANGED" and not IsShown(_G.InspectFrame) then
+        return
+    end
     -- Keep visibility and combat recovery callbacks intact. Inventory events
     -- only invalidate live views, which also read fresh data when reopened.
-    if YUI.IsForever and (event == "BAG_UPDATE_DELAYED" or event == "UNIT_INVENTORY_CHANGED")
+    if YUI.IsForever and (event == "BAG_UPDATE_DELAYED" or event == "UNIT_INVENTORY_CHANGED"
+        or event == "PLAYER_EQUIPMENT_CHANGED" or event == "UPDATE_INVENTORY_DURABILITY"
+        or event == "PLAYER_AVG_ITEM_LEVEL_UPDATE" or event == "UNIT_PET")
         and not ResolveHost() and not IsShown(_G.EquipmentFlyoutFrame) then
-        local doll = _G.PaperDollFrame
-        if not doll or (doll.IsVisible and not doll:IsVisible()) then return end
+        return
     end
     if event == "UNIT_INVENTORY_CHANGED" then
         if IsSecret(arg1) then return end
-        local inspectUnit = _G.InspectFrame and _G.InspectFrame.unit
-        if arg1 ~= "player" and arg1 ~= inspectUnit then return end
+        local inspectUnit = CanAccess(_G.InspectFrame) and _G.InspectFrame.unit
+        if arg1 ~= "player" and (IsSecret(inspectUnit) or arg1 ~= inspectUnit) then return end
     elseif event == "INSPECT_READY" then
-        if ForeverSummary then ForeverSummary:InspectReady(runtime.inspectCard, arg1) end
+        if ForeverSummary and (not CanAccess(_G.InspectFrame)
+            or not ForeverSummary:InspectReady(runtime.inspectCard, arg1)) then return end
         RequestRefresh(0.05, event)
         return
     elseif event == "ADDON_LOADED" then
@@ -2058,7 +2213,9 @@ local function OnRuntimeEvent(event, arg1, arg2)
 
     if ForeverSummary and (event == "PLAYER_TALENT_UPDATE" or event == "PLAYER_SPECIALIZATION_CHANGED"
         or event == "ACTIVE_TALENT_GROUP_CHANGED" or event == "TRAIT_CONFIG_UPDATED" or event == "TRAIT_CONFIG_LIST_UPDATED") then
-        ForeverSummary:InvalidateTalents(runtime.playerCard)
+        ForeverSummary:InvalidateTalents(runtime.soloCard)
+        ForeverSummary:InvalidateTalents(runtime.compareCard)
+        if not ResolveHost() then return end
     end
     RequestRefresh(nil, event)
 end
@@ -2076,9 +2233,6 @@ local function AttachEvents()
         "UNIT_INVENTORY_CHANGED",
         "PLAYER_AVG_ITEM_LEVEL_UPDATE",
         "PLAYER_SPECIALIZATION_CHANGED",
-        "UNIT_STATS",
-        "COMBAT_RATING_UPDATE",
-        "MASTERY_UPDATE",
         "PLAYER_TALENT_UPDATE",
         "INSPECT_READY",
         "ITEM_DATA_LOAD_RESULT",
@@ -2094,6 +2248,10 @@ local function AttachEvents()
     if YUI.IsForever then
         events[#events + 1] = "UNIT_PET"
         events[#events + 1] = "YUI_CHARACTER_BOTTOM_TABS_CHANGED"
+    else
+        events[#events + 1] = "UNIT_STATS"
+        events[#events + 1] = "COMBAT_RATING_UPDATE"
+        events[#events + 1] = "MASTERY_UPDATE"
     end
     for _, event in ipairs(events) do
         Event:On(event, OnRuntimeEvent, runtime.eventOwner)
@@ -2111,19 +2269,14 @@ local function DetachEvents()
 end
 
 local function EnsureRuntime()
-    if runtime.playerCard then
-        AttachEvents()
-        TryHookFrames()
-        if ForeverSummary then ForeverSummary:InspectShown(runtime.inspectCard) end
-        RequestRefresh()
-        return
-    end
-
-    runtime.playerCard = BuildCard("player")
-    runtime.inspectCard = BuildCard("inspect")
     AttachEvents()
+    if YUI.IsForever and InCombat() then
+        runtime.prepareAfterCombat = true
+        if not runtime.playerCard then return end
+    end
+    BuildCards()
     TryHookFrames()
-    if ForeverSummary then ForeverSummary:InspectShown(runtime.inspectCard) end
+    if ForeverSummary and CanAccess(_G.InspectFrame) then ForeverSummary:InspectShown(runtime.inspectCard) end
     RequestRefresh()
 end
 
@@ -2136,8 +2289,7 @@ local function SetEnabled(enabled)
         DetachEvents()
         if ForeverSummary then ForeverSummary:HideTooltip() end
         if YUI.CharacterEquipmentOverlays then YUI.CharacterEquipmentOverlays:Hide() end
-        if runtime.playerCard then runtime.playerCard:Hide() end
-        if runtime.inspectCard then runtime.inspectCard:Hide() end
+        HideCards(InCombat())
     end
 end
 
@@ -2180,7 +2332,12 @@ function Feature:GetDetailOptions()
     local function Refresh()
         if Appearance and type(Appearance.Refresh) == "function" then
             if runtime.playerCard then Appearance:Refresh(runtime.playerCard) end
+            if runtime.soloCard and runtime.soloCard ~= runtime.playerCard then Appearance:Refresh(runtime.soloCard) end
+            if runtime.compareCard and runtime.compareCard ~= runtime.playerCard then Appearance:Refresh(runtime.compareCard) end
             if runtime.inspectCard then Appearance:Refresh(runtime.inspectCard) end
+        end
+        if YUI.IsForever then
+            if InCombat() then runtime.prepareAfterCombat = true else PrepareCards() end
         end
         RequestRefresh()
     end

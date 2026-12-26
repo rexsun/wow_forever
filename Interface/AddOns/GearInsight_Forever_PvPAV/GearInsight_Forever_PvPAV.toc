@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever Alterac Valley alerts: general / captain / summon / mine / air notices, boss health when seen, quest items to turn in, reinforcements if shown. Loaded only inside Alterac Valley by the battleground helper
 ## Notes-zhCN: GearInsight 无限版奥山提醒：将军被攻击 / 阵亡、队长阵亡、伊弗斯 / 洛克霍拉降临、矿洞易主、空军，看到时的首领血量、背包任务物品够数提醒、界面有增援数时显示；只在奥山由战场助手加载
 ## Author: GearInsight
-## Version: 1.15.5
+## Version: 1.15.7
 ## Dependencies: GearInsight_Forever, GearInsight_Forever_PvPBG
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\INV_Jewelry_Necklace_21

@@ -29,6 +29,9 @@ local function OnBetaLogin()
     end
 end
 
+local stats = YUI.IsForever and YUI.CharacterStatsPanelForever
+local sheet = stats and stats.Sheet
+
 local function NormalizeTransferPayload(payload, path, fields, layouts)
     if type(payload) ~= "table" or type(payload.data) ~= "table"
         or type(payload.present) ~= "table" or type(payload.layouts) ~= "table"
@@ -73,6 +76,11 @@ local function NormalizeTransferPayload(payload, path, fields, layouts)
                 if value ~= "auto" and value ~= "hide" and value ~= "show" then return nil, "invalid_data_field" end
             elseif key == "socialFontSize" then
                 if not Native:IsValidSocialFontSize(value) then return nil, "invalid_data_field" end
+            elseif key == "characterStatsSelections" then
+                if type(value) ~= "table" then return nil, "invalid_data_field" end
+                for identity, preset in pairs(value) do
+                    if not stats or not stats.IsPlaystyleSelection(identity, preset) then return nil, "invalid_data_field" end
+                end
             elseif type(value) ~= "boolean" then return nil, "invalid_data_field" end
         end
         local currentConfig
@@ -80,9 +88,14 @@ local function NormalizeTransferPayload(payload, path, fields, layouts)
             if config[key] == nil then
                 if key == "windowMovement" then config[key] = Native:NormalizeWindowMovement(nil)
                 elseif key == "friendsEnhancementEnabled" or key == "socialListCompact" or key == "currentGameFirst"
-                    or key == "socialFontSize" or key == "characterEnhancementEnabled" or key == "characterBottomTabs" then
+                    or key == "socialFontSize" or key == "characterEnhancementEnabled" or key == "characterBottomTabs"
+                    or key == "characterStatsEnabled" then
                     currentConfig = currentConfig or Native:GetConfig()
                     config[key] = currentConfig[key]
+                elseif key == "characterStatsSelections" then
+                    currentConfig = currentConfig or Native:GetConfig()
+                    config[key] = {}
+                    for identity, preset in pairs(currentConfig[key]) do config[key][identity] = preset end
                 else config[key] = Native:GetOptionDefault(key) end
             end
         end
@@ -199,7 +212,7 @@ local definition = {
                 traceName = "NativeInterface:external-state",
             })
         end
-        if YUI.IsForever and (self.ApplySocialListCompact or self.ApplyCharacterBottomTabs)
+        if YUI.IsForever and (self.ApplySocialListCompact or self.ApplyCharacterBottomTabs or sheet)
             and YUI.Event and YUI.Event.On then
             pcall(WatchWindowSkins)
             local options = { moduleId = self.MODULE_ID, traceName = "NativeInterface:window-skins" }
@@ -223,6 +236,7 @@ local definition = {
         if self.RefreshWindowMovement then self:RefreshWindowMovement("disable") end
         if self.ApplySocialListCompact then self:ApplySocialListCompact(false, nil, false, true) end
         if self.ApplyCharacterBottomTabs then self:ApplyCharacterBottomTabs(false) end
+        if sheet then sheet.Apply(nil) end
         if self.RefreshRetail then self:RefreshRetail("disable") end
         if self.ReleaseTutorial then self:ReleaseTutorial() end
         return true
@@ -259,6 +273,8 @@ if transfer and transfer.RegisterModule then
         fields.socialFontSize = true
         fields.characterEnhancementEnabled = true
         fields.characterBottomTabs = true
+        fields.characterStatsEnabled = true
+        fields.characterStatsSelections = true
         layouts = { Native.ERROR_MESSAGES_LAYOUT_ID }
         if Native.NormalizeWindowMovement then fields.windowMovement = true end
     end

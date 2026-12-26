@@ -116,6 +116,10 @@ L['node.chunk_of_amber'] = "Chunk of Amber"
 L['node.large_chunk_of_amber'] = "Large Chunk of Amber"
 L['node.hyjal_silphium'] = "Hyjal Silphium"
 L['node.tomb_weed'] = "Tomb Weed"
+L['node.marefoil'] = "Marefoil"
+L['node.wilting_dreamfoil'] = "Wilting Dreamfoil"
+L['node.wilting_mountain_silversage'] = "Wilting Mountain Silversage"
+L['node.gem_encrusted_thorium_vein'] = "Gem-Encrusted Thorium Vein"
 L['node.demonsage'] = "Demonsage"
 
 -- Open

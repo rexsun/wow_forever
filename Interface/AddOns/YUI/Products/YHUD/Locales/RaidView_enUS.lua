@@ -36,6 +36,7 @@ YUI.Locale:Register("YHUD", "enUS", {
     ["raid.view.candidate.wind"] = "Watch for wind",
     ["raid.view.candidate.souls"] = "Watch for souls",
     ["raid.view.candidate.boulder"] = "Watch for boulders",
+    ["raid.view.candidate.moonWrath"] = "Watch for Lunar Rage",
     ["raid.view.candidate.orb"] = "Watch for Orb",
     ["raid.view.candidate.passion"] = "Watch for Nova",
     ["raid.view.candidate.veil"] = "Watch for Shadows",

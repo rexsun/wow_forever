@@ -68,5 +68,9 @@ if HasBundle("sharedmedia-statusbars") then
     RegisterStatusBar("F2", "YUI F2.tga")
     RegisterStatusBar("1P", "YUI 1P.tga")
     RegisterStatusBar("C1", "YUI C1.tga")
+    RegisterStatusBar("Wind Shear", "YUI Wind Shear.tga")
+    RegisterStatusBar("Light Line", "YUI Light Line.tga")
+    RegisterStatusBar("Star Trail", "YUI Star Trail.tga")
+    RegisterStatusBar("Classic Line", "YUI Classic Line.tga")
     RegisterStatusBar("None", "YUI None.png")
 end

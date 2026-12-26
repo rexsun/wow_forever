@@ -633,22 +633,27 @@ function PB.Apply(nx)
     return true
 end
 
+local function clickAct(down)
+    if down == nil or not GetCVarBool then return true end
+    return (down and true or false) == (GetCVarBool("ActionButtonUseKeyDown") and true or false)
+end
+
 local function secureBtn(name, parent, w, h)
     local b = CreateFrame("Button", name, parent or UIParent, "SecureActionButtonTemplate,UIPanelButtonTemplate")
     b:SetSize(w, h)
-    if b.RegisterForClicks then b:RegisterForClicks("AnyDown") end
+    if b.RegisterForClicks then b:RegisterForClicks("AnyUp", "AnyDown") end
     if RegisterStateDriver and b.SetAttribute then
         -- 进战斗：受保护代码里清掉 type 并隐藏（插件代码战斗中不碰属性）；脱战后插件代码 PB.OnRegen 再设、再显示
         b:SetAttribute("_onstate-gipbcombat", [[ if newstate == "1" then self:SetAttribute("type", nil); self:Hide() end ]])
         RegisterStateDriver(b, "gipbcombat", "[combat] 1; 0")
     end
     if ns.SkinButton then ns.SkinButton(b) end
-    b:SetScript("PreClick", function(self)
-        if combat() then return end
+    b:SetScript("PreClick", function(self, _, down)
+        if not clickAct(down) or combat() then return end
         PB.Refresh()   -- 脱战时现算一次下一个，属性对准他
     end)
-    b:SetScript("PostClick", function(self)
-        if combat() then return end   -- 战斗中按键（绑键点到隐藏的按钮）：type 已被状态驱动清空，什么都没放
+    b:SetScript("PostClick", function(self, _, down)
+        if not clickAct(down) or combat() then return end   -- 战斗中按键（绑键点到隐藏的按钮）：type 已被状态驱动清空，什么都没放
         local nx = rawget(self, "_pbNext")
         if not nx then
             local why = PB.WhyText()

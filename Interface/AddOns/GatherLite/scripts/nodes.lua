@@ -16,7 +16,7 @@ local function InsertObject(type, ids, name, icon, levels, aliases, nameMatchMap
     })
 end
 
--- Name aliases group observed starter variants with their base resource.
+-- Name aliases group observed variants with their base resource.
 -- Only variants with verified Forever object IDs contribute predefined coordinates.
 
 -- Ores
@@ -50,6 +50,7 @@ InsertObject("ore", { 181069 }, "large_obsidian_chunk", "Ore\\darkiron", { 305 }
 InsertObject("ore", { 566779 }, "heavy_thorium_vein", "Ore\\rich_thorium", { 300 })
 InsertObject("ore", { 656332 }, "chunk_of_amber", "Ore\\copper", { 1 })
 InsertObject("ore", { 656333 }, "large_chunk_of_amber", "Ore\\copper", { 1 })
+InsertObject("ore", { 678004 }, "gem_encrusted_thorium_vein", "Ore\\rich_thorium", { 275 })
 
 -- Herbs
 -- Forever
@@ -58,7 +59,7 @@ InsertObject("herb", { 1618, 3724, 656160 }, "peacebloom", "Herb\\peacebloom", {
 InsertObject("herb", { 1619, 3726 }, "earthroot", "Herb\\earthroot", { 15, 40, 65, 115 })
 InsertObject("herb", { 1620, 3727 }, "mageroyal", "Herb\\mageroyal", { 50, 75, 100, 150 })
 InsertObject("herb", { 1621, 3729 }, "briarthorn", "Herb\\briarthorn", { 70, 95, 120, 170 })
-InsertObject("herb", { 2045 }, "stranglekelp", "Herb\\stranglekelp", { 85, 110, 135, 185 })
+InsertObject("herb", { 2045, 618987 }, "stranglekelp", "Herb\\stranglekelp", { 85, 110, 135, 185 })
 InsertObject("herb", { 1622, 3730 }, "bruiseweed", "Herb\\bruiseweed", { 100, 125, 150, 200 })
 InsertObject("herb", { 1623 }, "wild_steelbloom", "Herb\\wild_steelbloom", { 115, 140, 165, 215 })
 InsertObject("herb", { 1628 }, "grave_moss", "Herb\\grave_moss", { 120, 145, 170, 220 })
@@ -76,11 +77,11 @@ InsertObject("herb", { 142143, 183046 }, "blindweed", "Herb\\blindweed", { 235, 
 InsertObject("herb", { 142144 }, "ghost_mushroom", "Herb\\ghost_mushroom", { 245, 270, 295, 345 })
 InsertObject("herb", { 142145, 176637 }, "gromsblood", "Herb\\gromsblood", { 250, 275, 300, 350 })
 InsertObject("herb", { 176583, 176638, 180167 }, "golden_sansam", "Herb\\golden_sansam", { 260, 285, 310, 360 })
-InsertObject("herb", { 176584, 176639, 180168 }, "dreamfoil", "Herb\\dreamfoil", { 270, 295, 320, 370 })
-InsertObject("herb", { 176586, 176640, 180166 }, "mountain_silversage", "Herb\\mountain_silversage",
-    { 280, 305, 330, 380 })
+InsertObject("herb", { 176584, 176639, 180168, 677486 }, "dreamfoil", "Herb\\dreamfoil", { 270, 295, 320, 370 }, { "wilting_dreamfoil" })
+InsertObject("herb", { 176586, 176640, 180166, 677487 }, "mountain_silversage", "Herb\\mountain_silversage",
+    { 280, 305, 330, 380 }, { "wilting_mountain_silversage" })
 InsertObject("herb", { 176587, 176641 }, "plaguebloom", "Herb\\plaguebloom", { 285, 310, 335, 385 })
-InsertObject("herb", { 176588 }, "icecap", "Herb\\icecap", { 290, 315, 340, 390 })
+InsertObject("herb", { 176588, 619105 }, "icecap", "Herb\\icecap", { 290, 315, 340, 390 })
 InsertObject("herb", { 176589 }, "black_lotus", "Herb\\black_lotus", { 300, 325, 350, 400 })
 InsertObject("herb", { 439557 }, "nightmare_moss", "Herb\\grave_moss", { 125 })
 InsertObject("herb", { 439627 }, "dreamroot", "Herb\\earthroot", { 205 })
@@ -90,6 +91,7 @@ InsertObject("herb", { 439762 }, "star_lotus", "Herb\\black_lotus", { 250 })
 InsertObject("herb", { 654624 }, "hyjal_silphium", "Herb\\peacebloom", { 1 })
 InsertObject("herb", { 694732 }, "tomb_weed", "Herb\\grave_moss", { 1 })
 InsertObject("herb", { 566786 }, "demonsage", "Herb\\mountain_silversage", { 300 })
+InsertObject("herb", { 566788 }, "marefoil", "Herb\\dreamfoil", { 300 })
 
 -- Containers
 InsertObject("container", { 106319, 2843, 106318, 2849 }, "battered_chest", "Open\\Chest", nil)

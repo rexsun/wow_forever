@@ -24,7 +24,7 @@ local forever = {
     [33] = { 20, 30, 340687 },
     [34] = { 24, 32, 340688 },
     [36] = { 17, 26, 337488 },
-    [43] = { 17, 24, 340702 },
+    [43] = { 15, 24, 340702 },
     [47] = { 29, 38, 340684 },
     [48] = { 24, 32, 340655 },
     [70] = { 41, 51, 340697 },
@@ -48,7 +48,7 @@ local forever = {
     [2999] = { 15, 22, 7963782 },
     [3001] = { 60, 60, PressArt("shapers-terrace") },
     [3039] = { 40, 47, PressArt("kroldok-stronghold") },
-    [3065] = { 13, 18, 7963781 },
+    [3065] = { 13, 20, 7963781 },
 }
 
 local raids = {
@@ -101,14 +101,58 @@ local function GetForeverData(activity)
     if not activity.category or activity.category == DUNGEON_CATEGORY_ID then return forever[activity.mapID] end
 end
 
-function Dungeons:GetRecommendedLevels(activity)
+-- wowf 1.60.1.71619 GroupFinderActivity。仅补全原生建议等级缺失的部分。
+local wingLevels = {
+    [189] = { [805] = { 30, 38 }, [829] = { 33, 41 }, [827] = { 36, 44 }, [828] = { 38, 46 } },
+    [229] = { [812] = { 55, 60 }, [837] = { 59, 60 } },
+    [429] = { [813] = { 54, 60 }, [814] = { 56, 60 }, [815] = { 56, 60 } },
+}
+
+function Dungeons:GetRecommendedLevels(activity, requireWing)
     local data = GetForeverData(activity)
+    local wings = data and wingLevels[activity.mapID]
+    if wings and (requireWing or wings[activity.id]) then data = wings[activity.id] end
     local low, high = activity.low, activity.high
     if data then
         if not low and (not high or data[1] <= high) then low = data[1] end
         if not high and (not low or data[2] >= low) then high = data[2] end
     end
     return low, high
+end
+
+-- 发布只使用原生表单实际提供的活动。分翼共用地图，不能用整张地图的等级代替。
+local aliases = {
+    [796]="ah wc", [797]="tl scholo", [798]="nylg", [799]="swkj dm", [800]="yy sfk",
+    [801]="hasy bfd", [802]="jy", [803]="nmrg gnomer", [804]="tdzz rfk",
+    [805]="xs md sm 血色墓地", [806]="tdgd rfd", [807]="adm", [808]="zf",
+    [809]="mld", [810]="sm st", [811]="hssy brd", [812]="hsxc lbrs",
+    [813]="ey dm", [814]="ey dm", [815]="ey dm", [816]="stsm strat 正门",
+    [827]="xs wqk sm 血色武器库", [828]="xs jt sm 血色教堂", [829]="xs tsg sm 血色图书馆",
+    [837]="hssc ubrs", [1603]="stsm strat 后门",
+}
+
+local mapAliases = {
+    [2959]="dlrc", [2970]="cmzc", [2974]="hhys", [2994]="akzjy", [2998]="wjcsd",
+    [2999]="ldlfx", [3001]="szzzt", [3039]="kldkys", [3065]="lzdt",
+}
+
+function Dungeons:PublisherChoices(activities, level)
+    local choices = {}
+    for _, activity in ipairs(activities) do
+        local low, high = self:GetRecommendedLevels(activity, true)
+        local distance
+        if level and low and high and low <= high then distance = math.max(0, low - level, level - high) end
+        choices[#choices + 1] = {
+            id = activity.id, name = activity.name, low = low, high = high, distance = distance,
+            search = (strlower or string.lower)(activity.name) .. " " .. (aliases[activity.id] or mapAliases[activity.mapID] or ""),
+        }
+    end
+    table.sort(choices, function(a, b)
+        if a.low ~= b.low then return (a.low or math.huge) < (b.low or math.huge) end
+        if a.high ~= b.high then return (a.high or math.huge) < (b.high or math.huge) end
+        return a.id < b.id
+    end)
+    return choices
 end
 
 local function IsRecommended(low, high, playerLevel)

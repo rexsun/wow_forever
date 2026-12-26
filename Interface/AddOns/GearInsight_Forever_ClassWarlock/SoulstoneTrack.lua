@@ -656,11 +656,12 @@ local function buildWin()
     -- 整个浮标盖一层安全按钮：左键 /target（安全属性），右键菜单，拖动挪位置（战斗中不能挪：里面有安全按钮）
     local b = CreateFrame("Button", T.BTN, f, "SecureActionButtonTemplate")
     b:SetAllPoints(f)
-    if b.RegisterForClicks then b:RegisterForClicks("AnyDown") end   -- 和仓库里其它安全按钮一样按下就响（游戏里验过的写法）
+    if b.RegisterForClicks then b:RegisterForClicks("AnyUp", "AnyDown") end
     if b.RegisterForDrag then b:RegisterForDrag("LeftButton") end
     b:SetScript("OnEnter", tip)
     b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
-    b:SetScript("PostClick", function(self, mb)
+    b:SetScript("PostClick", function(self, mb, down)
+        if down ~= nil and GetCVarBool and (down and true or false) ~= (GetCVarBool("ActionButtonUseKeyDown") and true or false) then return end
         if GameTooltip then GameTooltip:Hide() end
         if mb == "RightButton" then T.Menu(self) else T.LeftClick() end
     end)

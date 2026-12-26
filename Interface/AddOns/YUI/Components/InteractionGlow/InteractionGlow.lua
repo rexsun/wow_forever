@@ -36,6 +36,21 @@ local invalidateCategory, identityChanged, cursorChanged
 local reviewClientOptions, provisionClientOptions
 local plateUnitsByGUID, plateGUIDsByUnit = {}, {}
 local classifications, rangeReads, visualUpdates, plateRechecks = 0, 0, 0, 0
+local lootGUID, lootID, lootLostAt, readyChecked
+local chestStore, learnedChests, chestEnabled
+local LOOT_GRACE = 2
+
+local function ClearLootCandidate()
+    lootGUID, lootID, lootLostAt, readyChecked = nil, nil, nil, nil
+end
+
+local function BindChestStore()
+    ClearLootCandidate()
+    chestStore = YUI.DB and YUI.DB:GetGlobal(Glow.product)
+    local saved = chestStore and chestStore.InteractionGlowChests
+    learnedChests = type(saved) == "table" and saved or nil
+    Adapter.SetLearnedChests(learnedChests)
+end
 
 local function EndRangeProbe()
     cursorChanged = nil
@@ -84,6 +99,8 @@ local function ClearPlateWait()
 end
 
 local function ForgetTarget()
+    -- 自动拾取可能先撤下软目标，保留短暂的来源核对窗口，不启动计时器。
+    if lootID and not lootLostAt then lootLostAt = GetTime() end
     Unbind()
     ClearPlateWait()
     identity, lastPublicGUID, currentKey, currentKind = nil, nil, nil, nil
@@ -123,7 +140,38 @@ end
 
 local function ReadCategory()
     classifications = classifications + 1
-    currentKind, blocked, collected = Adapter.Classify(identity, readUnit, categories.quest.enabled)
+    local candidate
+    currentKind, blocked, collected, candidate = Adapter.Classify(identity, readUnit, categories.quest.enabled)
+    if candidate and chestStore and categories.chest.enabled then
+        lootGUID, lootID, lootLostAt = identity, candidate, nil
+    else
+        ClearLootCandidate()
+    end
+end
+
+local function OnLoot(event, _, fromItem)
+    if not lootID then return end
+    if event == "LOOT_CLOSED" then
+        readyChecked = nil
+        return
+    end
+    if paused or Adapter.InCombat() or not categories.chest.enabled
+        or (lootLostAt and GetTime() - lootLostAt > LOOT_GRACE) then
+        ClearLootCandidate()
+        return
+    end
+    -- 旁边怪物的掉落不应消耗当前候选。同一次拾取只在 READY 尚无槽位时再读。
+    if event == "LOOT_OPENED" and (readyChecked or YUI.API.Security.SafeBoolean(fromItem) ~= false) then return end
+    local matched = Adapter.CheckChestLoot(lootGUID, lootID)
+    readyChecked = event == "LOOT_READY" and matched ~= nil
+    if not matched then return end
+    if not learnedChests then
+        learnedChests = {}
+        chestStore.InteractionGlowChests = learnedChests
+        Adapter.SetLearnedChests(learnedChests)
+    end
+    learnedChests[lootID] = true
+    ClearLootCandidate()
 end
 
 local function HideNativeIcons()
@@ -327,6 +375,7 @@ FlushRefresh = function()
         ForgetTarget()
         return
     end
+    if lootID and guid and guid ~= lootGUID then ClearLootCandidate() end
     if not plate then
         if not sameWait then
             ForgetTarget()
@@ -445,6 +494,7 @@ end
 
 local function SuspendFollowing(event)
     paused = true
+    ClearLootCandidate()
     if event == "PLAYER_LEAVING_WORLD" then
         plateUnitsByGUID, plateGUIDsByUnit, worldOptionsPending = {}, {}, nil
     end
@@ -489,6 +539,7 @@ end
 
 local function OnLogout()
     paused = true
+    ClearLootCandidate()
     CancelRefresh()
     CancelOptionRecheck()
     ForgetTarget()
@@ -497,6 +548,9 @@ local function OnLogout()
 end
 
 local listeners = {
+    LOOT_READY = OnLoot,
+    LOOT_OPENED = OnLoot,
+    LOOT_CLOSED = OnLoot,
     VARIABLES_LOADED = OnWorldReady,
     PLAYER_ENTERING_WORLD = OnWorldReady,
     PLAYER_LEAVING_WORLD = SuspendFollowing,
@@ -522,6 +576,8 @@ local playerOptions = { moduleId = MODULE, unit = "player" }
 local function ReadSettings()
     local settings = Glow:GetSettings()
     categories, protectCharacter = settings.categories, settings.protectCharacter
+    chestEnabled = categories.chest.enabled
+    BindChestStore()
 end
 
 local function Start()
@@ -537,6 +593,9 @@ end
 
 local function Stop()
     following, paused = nil, nil
+    ClearLootCandidate()
+    chestStore, learnedChests = nil, nil
+    Adapter.SetLearnedChests(nil)
     plateUnitsByGUID, plateGUIDsByUnit, worldOptionsPending = {}, {}, nil
     Event:OffOwner(owner)
     CancelRefresh()
@@ -553,6 +612,15 @@ end
 
 function Glow:RefreshDisplay(kind)
     if not following then return end
+    if kind == "chest" and chestEnabled ~= categories.chest.enabled then
+        chestEnabled = categories.chest.enabled
+        if not chestEnabled then
+            ClearLootCandidate()
+        elseif currentKey and (not currentKind or currentKind == "chest") then
+            QueueRefresh(true)
+            return
+        end
+    end
     if kind == "quest" and (currentKind == "quest" or currentKind == "chest") then
         QueueRefresh(true)
         return

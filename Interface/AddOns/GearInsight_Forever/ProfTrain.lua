@@ -461,10 +461,26 @@ function T.Short(r)
     return nm .. string.format(ns.L("（%s %.0f,%.0f）", " (%s %.0f,%.0f)"), zoneName(r.ui), r.x or 0, r.y or 0)
 end
 
--- 配方要几级 → 找教到第几档的训练师（经典规则：能教到这一档的训练师都教这一档的配方）
-function T.RecipeTier(learn)
+-- 配方要几级 → 找教到第几档的训练师（按各专业游戏内实测各档训练师实际教到的上限划分；高档位训练师包含低档位全部配方）
+--   12-25 GI-515：原来按 T.CAP {75, 150, 225, 300} 算，锻造 205 秘银罩帽 / 210 秘银重靴错指到奥格/铁炉堡高级训练师（实测只教到 190 钢质头盔），
+--   裁缝 205 符文布卷 / 210 符文布腰带、制皮 205 夜色/龟壳、急救 150 丝质绷带等也有同样跨档偏差。
+--   口径：每个专业前 3 档「该档训练师必教的最高配方技能」（<= cuts[i] 归第 i 档，超过则需去更高一档训练师）
+T.RECIPE_CUT = {
+    alchemy        = { 40, 140, 215 },
+    blacksmithing  = { 50, 125, 190 },
+    enchanting     = { 70, 150, 225 },
+    engineering    = { 75, 150, 215 },
+    leatherworking = { 45, 130, 200 },
+    tailoring      = { 45, 120, 185 },
+    cooking        = {  0, 200, 200 },
+    firstaid       = {  0, 150, 150 },
+}
+T.RECIPE_CUT_DEF = { 50, 125, 200 }
+
+function T.RecipeTier(learn, key)
     learn = tonumber(learn) or 1
-    for i, c in ipairs(T.CAP) do if learn < c then return i end end
+    local cuts = (key and T.RECIPE_CUT[key]) or T.RECIPE_CUT_DEF
+    for i = 1, 3 do if learn <= cuts[i] then return i end end
     return 4
 end
 
@@ -503,9 +519,9 @@ end
 
 -- 训练师教的配方：去哪学（同上，按配方要几级找对应档的训练师）
 function T.RecipeWhere(key, learn)
-    local t = T.RecipeTier(learn)
+    local t = T.RecipeTier(learn, key)
     local txt, tip, r = T.TierWhere(key, t)
     if not txt then return nil end
-    if tip then tip[#tip] = "|cff999999" .. string.format(ns.L("能教到%s的训练师都教这个配方（经典规则）· 点一下：地图上插旗", "Any trainer up to %s teaches it (Classic rule) - click: pin it"), T.TierName(key, t)) .. "|r" end
+    if tip then tip[#tip] = "|cff999999" .. string.format(ns.L("至少要找教到%s的训练师学这个配方 · 点一下：地图上插旗", "Requires at least a %s trainer - click: pin it"), T.TierName(key, t)) .. "|r" end
     return txt, tip, r
 end

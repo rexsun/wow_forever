@@ -71,25 +71,22 @@ local function CreateRegions(owner, debuff)
 end
 
 -- 原生 BuffFrame 在剩余不足 31 秒时以 1.5 秒为周期改变透明度。
--- 实战仅向客户端提交静态规则，不能从光环按钮读取时间或判断它是否即将结束。
+-- 原生容器里的光环只向客户端提交静态规则，不从受限按钮读取时间。
 local WARNING_TIME, HALF_PERIOD, MIN_ALPHA = 31, 0.75, 0.3
-local warningFormats = {}
-local function WarningFormat(texture, width, height)
-    local tag = ("|T%s:%d:%d:0:0:1:1:0:1:0:1:0:0:0|t"):format(texture, height, width)
-    local formatter = warningFormats[tag]
-    if formatter == nil then
-        formatter = C_StringUtil.CreateNumericRuleFormatter()
-        formatter:SetBreakpoints({
-            { threshold = 0, format = "" },
-            { threshold = 0.001, format = tag },
-            { threshold = WARNING_TIME, format = "" },
-        })
-        -- 只用公开样例检查格式器。无法输出空串时避免覆盖图标或出现第二份倒计时。
-        if formatter:FormatNumber(0) ~= "" or formatter:FormatNumber(1) ~= tag
-            or formatter:FormatNumber(WARNING_TIME) ~= "" then formatter = false end
-        warningFormats[tag] = formatter
-    end
-    return formatter
+local warningFormat
+local function WarningFormat()
+    if warningFormat ~= nil then return warningFormat end
+    -- 透明文字只提供排版宽度。所有皮肤和栏位共用同一条规则。
+    local marker = "00000000"
+    local formatter = C_StringUtil.CreateNumericRuleFormatter()
+    formatter:SetBreakpoints({
+        { threshold = 0, format = "" },
+        { threshold = 0.001, format = marker },
+        { threshold = WARNING_TIME, format = "" },
+    })
+    warningFormat = formatter:FormatNumber(0) == "" and formatter:FormatNumber(1) == marker
+        and formatter:FormatNumber(WARNING_TIME) == "" and formatter or false
+    return warningFormat
 end
 
 local function Pulse(owner, target, from, to)
@@ -103,47 +100,94 @@ local function Pulse(owner, target, from, to)
     return group
 end
 
--- 独立倒计时用 SetDurationText。冷却控件空出的文字层只在临期时显示黑色图标蒙层，
--- 由按钮显隐管理原生动画。关闭扇形遮罩不影响此层，也无需 Lua 定时器。
-local function BindWarning(r, owner, texture, width, height)
+-- 空串时裁剪框的右沿停在图标左侧，临期时展开并露出完整贴图。
+-- 只让客户端跟随锚点，不读取文字、尺寸或剩余时间。倒计时独立显示。
+local function CreateWarningClip(r)
     local cd = r.cooldown
-    local formatter = WarningFormat(texture, width, height)
-    if not formatter then return false end
+    local formatter = WarningFormat()
+    if not formatter then return end
+    local text = cd:GetCountdownFontString()
+    if not text:SetFont(GUI:GetDefaultFont(), BASE / 2, "") then return end
+    text:SetAlpha(0)
+    text:SetTextColor(0, 0, 0, 0)
+    text:SetShadowOffset(0, 0)
+    text:SetWordWrap(false)
+    text:ClearAllPoints()
+    text:SetWidth(0)
+    text:SetPoint("LEFT", r.icon, "LEFT", -8, 0)
     cd:SetCountdownFormatter(formatter)
+    cd:SetMinimumCountdownDuration(0)
+
+    local level = cd:GetFrameLevel()
+    local clip = GUI:CreateFrame(cd, {
+        mouse = false, level = level, template = "DisableUntrustedLayoutScriptsTemplate",
+    })
+    clip:SetClipsChildren(true)
+    clip:SetHeight(BASE + 4)
+    clip:SetPoint("LEFT", text, "LEFT", -8, 0)
+    clip:SetPoint("RIGHT", text, "RIGHT", 0, 0)
+    return GUI:CreateFrame(clip, {
+        mouse = false, level = level, allPoints = r.icon, template = "DisableUntrustedLayoutScriptsTemplate",
+    })
+end
+
+local function BindWarning(r, owner, texture)
     if r.warningGroup == nil then
-        local text = cd:GetCountdownFontString()
-        text:ClearAllPoints()
-        text:SetPoint("CENTER", r.icon, "CENTER")
-        text:SetSize(BASE + 4, BASE + 4)
-        text:SetWordWrap(false)
-        text:SetShadowOffset(0, 0)
-        cd:SetMinimumCountdownDuration(0)
-        -- 动画由按钮持有。创建失败时停用，只有注册被拒绝时才复用原组重试。
         r.warningGroup = false
-        r.warningGroup = Pulse(owner, text, 0, 1 - MIN_ALPHA) or false
+        local host = r.weaponButton and r.cooldown or CreateWarningClip(r)
+        if not host then return false end
+        local shade = host:CreateTexture(nil, "OVERLAY")
+        shade:SetAllPoints(host)
+        shade:SetVertexColor(0, 0, 0)
+        shade:SetAlpha(0)
+        r.warningShade = shade
+        r.warningGroup = Pulse(owner, shade, 0, 1 - MIN_ALPHA) or false
     end
     if not r.warningGroup then return false end
-    if not r.warningBound then
+    r.warningShade:SetTexture(texture)
+    if not r.warningBound and not r.weaponButton then
         owner:AddAuraShownAnimation(r.warningGroup)
         r.warningBound = true
     end
     return true
 end
 
-local function ApplySkin(r, recipe, outlined, owner)
+local function ApplySkin(r, recipe, outlined, owner, buff)
     local shape = recipe.shape
     local edge = outlined and not recipe.customBorder and "medium" or recipe.border
     local material = GUI:IsIconBorderMaterial(edge)
-    local override = material or recipe.customColor
+    -- 圆角内容遮罩只负责裁剪。和 GUI2 图标槽一样，在图案上方绘制独立轮廓。
+    local borders = GUI.IconAppearanceBorderTextures
+    local family = buff and _G.YUI.IsForever and borders and GUI:GetIconBorderFamily(shape, edge)
+    local stroke = family and borders[family] and borders[family][GUI:GetIconBorderThickness(edge)] or nil
+    local override = material or recipe.customColor or stroke ~= nil
     r.border:SetAlpha((override or edge == "none") and 0 or 1)
     r.paint:SetShown(override and edge ~= "none" or false)
-    if material then
-        local family = GUI:GetIconBorderFamily(shape, edge)
-        r.paint:SetTexture(GUI.IconAppearanceBorderTextures[family][GUI:GetIconBorderThickness(edge)])
-    elseif override then
-        local color = recipe.borderColor
-        r.paint:SetColorTexture(color[1], color[2], color[3], color[4])
+    if stroke then
+        r.paint:SetDrawLayer("OVERLAY", 1)
+        r.paint:SetTexture(stroke)
+        if material then
+            r.paint:SetVertexColor(1, 1, 1, 1)
+        elseif outlined and not recipe.customColor then
+            r.paint:SetVertexColor(GUI:GetColor("color.state.warning"))
+        else
+            local color = recipe.borderColor
+            r.paint:SetVertexColor(color[1], color[2], color[3], color[4])
+        end
+    else
+        if r.stroke then
+            r.paint:SetDrawLayer("BACKGROUND", 1)
+            r.paint:SetVertexColor(1, 1, 1, 1)
+        end
+        if material then
+            local materialFamily = GUI:GetIconBorderFamily(shape, edge)
+            r.paint:SetTexture(borders[materialFamily][GUI:GetIconBorderThickness(edge)])
+        elseif override then
+            local color = recipe.borderColor
+            r.paint:SetColorTexture(color[1], color[2], color[3], color[4])
+        end
     end
+    r.stroke = stroke
     local w, h = GUI:GetIconAppearanceSize(BASE, shape)
     local outer = GUI:GetIconAppearanceMask(shape, "none")
     local inner = GUI:GetIconAppearanceMask(shape, edge)
@@ -156,21 +200,26 @@ local function ApplySkin(r, recipe, outlined, owner)
         r.iconMask:SetTexture(inner, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
         if not r.masked then
             r.border:AddMaskTexture(r.borderMask)
-            r.paint:AddMaskTexture(r.borderMask)
             r.icon:AddMaskTexture(r.iconMask)
             r.masked = true
         end
     elseif r.masked then
         r.border:RemoveMaskTexture(r.borderMask)
-        r.paint:RemoveMaskTexture(r.borderMask)
         r.icon:RemoveMaskTexture(r.iconMask)
         r.masked = false
     end
+    if r.masked and not stroke and not r.paintMasked then
+        r.paint:AddMaskTexture(r.borderMask)
+        r.paintMasked = true
+    elseif r.paintMasked and (not r.masked or stroke) then
+        r.paint:RemoveMaskTexture(r.borderMask)
+        r.paintMasked = false
+    end
     local texture = GUI:GetIconCooldownTexture(shape, edge)
     r.cooldown:SetSwipeTexture(texture, 0, 0, 0, 0.8)
-    if not r.canvas and owner.AddAuraShownAnimation and r.cooldown.SetCountdownFormatter then
-        local ok, bound = pcall(BindWarning, r, owner, texture, w - 2 * inset, h - 2 * inset)
-        r.cooldown:SetHideCountdownNumbers(not (ok and bound))
+    if not r.canvas and (r.weaponButton or (owner.AddAuraShownAnimation and r.cooldown.SetCountdownFormatter)) then
+        local ok, bound = pcall(BindWarning, r, owner, texture)
+        if not r.weaponButton then r.cooldown:SetHideCountdownNumbers(not (ok and bound)) end
     end
     r.cooldown:SetUseCircularEdge(shape == "circle")
     GUI:ApplyShapeShadow(r.shadow, { enabled = recipe.shadow, shape = shape, color = recipe.shadowColor },
@@ -210,7 +259,7 @@ local function ApplyStyle(r, owner, kind, cfg, isEnchant)
     local debuff = kind == "debuffs"
     local enchant = not debuff and isEnchant == true
     if r.recipe ~= recipe or r.kind ~= kind or r.enchant ~= enchant then
-        ApplySkin(r, recipe, debuff or enchant, owner)
+        ApplySkin(r, recipe, debuff or enchant, owner, not debuff)
         if enchant then
             r.border:SetVertexColor(GUI:GetColor("color.state.warning"))
         elseif not debuff then
@@ -309,6 +358,7 @@ function A:RestyleButton(button, kind, cfg, isEnchant)
     local access = _G.YUI.API.Unit.CanAccessAuraRegion
     if not (access(r.icon) and access(r.border) and access(r.paint) and access(r.count) and access(r.duration)
         and access(r.cooldown) and access(r.iconMask) and access(r.borderMask)
+        and (not r.warningShade or access(r.warningShade))
         and (not r.shadow or access(r.shadow.texture))) then return false end
     ApplyStyle(r, button, kind, cfg, isEnchant)
     BindDuration(button, r, cfg)
@@ -345,13 +395,10 @@ local times = {
     {1860, 3600}, {11, 15}, {62, 120}, {3600, 7200}, {45, 60}, {15, 60}, {6.65, 10}, {185, 600},
 }
 
--- 原生格式由暴雪内部创建，只有静态样例需要在这里复现它的单位进位规则。
-local nativePreview
-local function SampleDuration(mode, seconds)
-    if seconds == 0 then return "" end
-    local formatter = DurationOptions(mode).textFormatter
-    if formatter then return formatter:FormatNumber(seconds) end
-    if not nativePreview then
+-- 样例和额外武器效果共用与原生按钮相同的单位进位规则。
+local nativeFormatter
+local function NativeFormatter()
+    if not nativeFormatter then
         local units = Enum.SecondsFormatterInterval
         local curve = C_CurveUtil.CreateCurve()
         curve:SetType(Enum.LuaCurveType.Step)
@@ -359,15 +406,114 @@ local function SampleDuration(mode, seconds)
         curve:AddPoint(91, units.Minutes)
         curve:AddPoint(5401, units.Hours)
         curve:AddPoint(129601, units.Days)
-        nativePreview = C_StringUtil.CreateSecondsFormatter()
-        nativePreview:SetDefaultAbbreviation(Enum.SecondsFormatterAbbreviation.OneLetter)
-        nativePreview:SetRounding(Enum.SecondsFormatterRounding.Truncate)
-        nativePreview:SetCanRoundUpLastUnit(true)
-        nativePreview:SetMinInterval(units.Seconds)
-        nativePreview:SetMaxIntervalCurve(curve)
-        nativePreview:SetDesiredUnitCount(1)
+        nativeFormatter = C_StringUtil.CreateSecondsFormatter()
+        nativeFormatter:SetDefaultAbbreviation(Enum.SecondsFormatterAbbreviation.OneLetter)
+        nativeFormatter:SetRounding(Enum.SecondsFormatterRounding.Truncate)
+        nativeFormatter:SetCanRoundUpLastUnit(true)
+        nativeFormatter:SetMinInterval(units.Seconds)
+        nativeFormatter:SetMaxIntervalCurve(curve)
+        nativeFormatter:SetDesiredUnitCount(1)
     end
-    return nativePreview:Format(seconds)
+    return nativeFormatter
+end
+
+local function SampleDuration(mode, seconds)
+    if seconds == 0 then return "" end
+    local formatter = DurationOptions(mode).textFormatter
+    if formatter then return formatter:FormatNumber(seconds) end
+    return NativeFormatter():Format(seconds)
+end
+
+-- 无限服借用的武器按钮有已核验的公开到期时间。每项至多等一次，续期和隐藏时取消。
+local function StopWeaponWarning(r)
+    if r.warningTimer then
+        r.warningTimer:Cancel()
+        r.warningTimer = nil
+    end
+    if r.warningGroup then r.warningGroup:Stop() end
+end
+
+local function ScheduleWeaponWarning(r)
+    if not r.warningGroup or not r.expires then return end
+    local left = r.expires - GetTime()
+    if left >= WARNING_TIME then
+        r.warningTimer = C_Timer.NewTimer(left - WARNING_TIME, r.playWarning)
+    elseif left > 0 then
+        r.warningGroup:Play()
+    end
+end
+
+local function WeaponShown(frame)
+    local r = regions[frame]
+    r.binding:SetEnabled(r.showTime)
+    ScheduleWeaponWarning(r)
+end
+
+local function WeaponHidden(frame)
+    local r = regions[frame]
+    r.binding:SetEnabled(false)
+    StopWeaponWarning(r)
+    if GameTooltip and GameTooltip:IsOwned(r.weaponButton) then GameTooltip:Hide() end
+end
+
+-- 鼠标与取消保持由原按钮处理。美化层只绘制该按钮的当前内容。
+function A:CreateWeaponEffect(button)
+    local frame = GUI:CreateFrame(button, { allPoints = true, mouse = false })
+    frame:Hide()
+    local r = CreateRegions(frame, false)
+    regions[frame] = r
+    r.weaponButton, r.frame = button, frame
+    r.timer = C_DurationUtil.CreateDuration()
+    r.binding = C_DurationUtil.CreateDurationTextBinding()
+    r.playWarning = function()
+        r.warningTimer = nil
+        if r.expires and r.expires > GetTime() and frame:IsVisible() then r.warningGroup:Play() end
+    end
+    frame:SetScript("OnShow", WeaponShown)
+    frame:SetScript("OnHide", WeaponHidden)
+    return r
+end
+
+function A:UpdateWeaponEffect(r, cfg, slot, icon, charges, expires)
+    if r.cfg ~= cfg then
+        ApplyStyle(r, r.frame, "buffs", cfg, true)
+        local binding = r.binding
+        binding:SetToDefaults()
+        binding:SetFontString(r.duration)
+        binding:SetFormatter(DurationOptions(cfg.timeFormat).textFormatter or NativeFormatter())
+        local color = WarningColor("buffs", cfg)
+        if color then binding:SetTextColorCurve(color.curve, color.property) end
+        binding:SetDuration(r.timer)
+        binding:SetEnabled(cfg.showTime and r.frame:IsVisible())
+        r.cfg = cfg
+    end
+    if r.iconID ~= icon then
+        r.icon:SetTexture(icon)
+        r.iconID = icon
+    end
+    if r.charges ~= charges then
+        r.count:SetText(charges > 1 and tostring(charges) or "")
+        r.charges = charges
+    end
+    -- 只知道剩余时间。以首次看到或续期时的时长为遮罩基准，消耗次数不重启计时。
+    if r.slot ~= slot or r.timerIcon ~= icon or not r.expires or math.abs(expires - r.expires) > 0.25 then
+        local left = math.max(0, expires - GetTime())
+        r.timer:SetTimeFromEnd(expires, left)
+        r.cooldown:SetCooldown(expires - left, left)
+        r.slot, r.timerIcon, r.expires = slot, icon, expires
+        if r.frame:IsVisible() then
+            StopWeaponWarning(r)
+            ScheduleWeaponWarning(r)
+        end
+    end
+    if not r.frame:IsShown() then r.frame:Show() end
+end
+
+function A:HideWeaponEffect(r)
+    if not r or not r.frame:IsShown() then return end
+    r.frame:Hide()
+    r.cooldown:Clear()
+    r.slot, r.expires = nil, nil
 end
 
 -- 预览只有静态样例，可以直接判断秒数。隐藏、过滤或回收样例时停止动画。

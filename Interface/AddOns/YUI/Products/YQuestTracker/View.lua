@@ -404,7 +404,7 @@ local function ProgressTooltip(meter)
     GameTooltip:SetOwner(meter, "ANCHOR_LEFT")
     GameTooltip:ClearLines()
     if area then
-        local region = snapshot.inDungeon and snapshot.currentDungeon or snapshot.currentAreaName
+        local region = snapshot.currentDungeon or snapshot.currentAreaName
         GameTooltip:AddDoubleLine(T("progress.area"):format(region or T("region.unknown")), meter.ratio,
             1, 0.88, 0.63, unpack(XP_COMPLETED))
     else

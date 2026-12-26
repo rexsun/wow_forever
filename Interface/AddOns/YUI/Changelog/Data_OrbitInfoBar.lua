@@ -1,6 +1,21 @@
 -- Generated from Docs/Products/YUI_OrbitInfoBar/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("ybar", {
+-- YUI-Notes-Record: orbit-145|mainline|86ad3d8a3eb56e948c84502006d0fe2036def7699e30cbfad2308ceb0aeb825a
+-- YUI-Notes-Record: orbit-145|forever|98ed7f6cfd6e2ed06112edeb356b2a017a7dd8eb85d1f7ae62e0cb111f5a38b1
+    {
+        version = "orbit-145",
+        date = "2026-12-25",
+        clients = { "Retail", "Forever" },
+        content = {
+            zhCN = {
+                "优化：信息条 改善与新版 Nova 工具箱和信标集合石的兼容性。",
+            },
+            enUS = {
+                "Improved: Orbit Better compatibility with the latest Nova Toolbox and Beacon.",
+            },
+        },
+    },
 -- YUI-Notes-Record: orbit-144|forever|8ab814e5cf7260fa4f988d416b66c756f1df8ee390b6fac28c6b5fd51cfea591
     {
         version = "orbit-144",
@@ -237,20 +252,6 @@ CL:Register("ybar", {
             },
         },
     },
--- YUI-Notes-Record: orbit-135|forever|f939df83eb241f717a215c506eb673b42e0313f4e25aca18a0e791bd508d5313
-    {
-        version = "orbit-135",
-        date = "2026-11-25",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "微菜单：修复角色按钮可能打不开的问题",
-            },
-            enUS = {
-                "Micro Menu: Fixed an issue that could prevent the Character button from opening the Character panel.",
-            },
-        },
-    },
 -- YUI-Notes-Record: orbit-134|mainline|a1bc0c04e35731231842fb24af74129a723cc86f506aaaf01d107d96e8342751
     {
         version = "orbit-134",
@@ -285,20 +286,6 @@ CL:Register("ybar", {
     {
         version = "orbit-132",
         date = "2026-11-13",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "适配新版 YUI 系列插件。",
-            },
-            enUS = {
-                "Updated compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: orbit-131|mainline|2b8678ff85865a3a537796eaeea62a5de72690dfdd8a45e0788a4e370132b61f
-    {
-        version = "orbit-131",
-        date = "2026-11-12",
         clients = { "Retail" },
         content = {
             zhCN = {

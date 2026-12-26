@@ -1,5 +1,7 @@
 <Ui xmlns="http://www.blizzard.com/wow/ui/">
     <Include file="Locales\!load.xml"/>
     <Script file="Model.lua"/>
+    <Script file="BarStyles.lua"/>
+    <Script file="LevelingBuffs.lua"/>
     <Script file="ExperienceBar.lua"/>
 </Ui>

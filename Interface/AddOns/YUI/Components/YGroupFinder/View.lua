@@ -4,6 +4,7 @@ local Finder = YUI.GroupFinder
 local API = YUI.API.GroupFinder
 local View = {}
 Finder.View = View
+View.favoriteStar = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_1"
 
 local EMPTY = {}
 local UNAVAILABLE = {}
@@ -415,7 +416,7 @@ local function PaintButton(button)
     end
     if button.finderRoleTint then
         local r, g, b = unpack(button.finderRoleTint)
-        button.roleIcon:SetAlpha(selected and 1 or .80)
+        if button.roleIcon then button.roleIcon:SetAlpha(selected and 1 or .80) end
         if selected then
             button.fill:SetColorTexture(r * .19, g * .19, b * .19, 1)
         end
@@ -603,7 +604,8 @@ local function CloseDropdown(window)
     local anchor = gui.DropdownFrame and gui.DropdownFrame.anchor
     local card = window.publisherCard
     if not anchor then return closed end
-    if anchor == window.style or anchor == window.playerSort or (card and anchor == card.style)
+    if anchor == window.style or anchor == window.playerSort or anchor == window.playerArea or (card and anchor == card.style)
+        or (window.favoriteList and anchor == window.favoriteList.filter)
     then
         gui:CloseDropdown(false)
         return true
@@ -614,7 +616,9 @@ end
 local function HandleEscape(window)
     if not CloseDropdown(window) then
         local state = View.state
-        if window.hiddenList and window.hiddenList:IsShown() then window.hiddenList:Hide()
+        if window.favoriteEditor and window.favoriteEditor:IsShown() then window.favoriteEditor:Hide()
+        elseif window.favoriteList and window.favoriteList:IsShown() then window.favoriteList:Hide()
+        elseif window.hiddenList and window.hiddenList:IsShown() then window.hiddenList:Hide()
         elseif state and state.publishing then Finder:ClosePublisher()
         elseif window.activitiesExpanded then window.setActivityPicker(false)
         elseif state and state.showDungeons and state.dungeonsFloating then Finder:DismissDungeons()
@@ -643,8 +647,23 @@ end
 
 local function PlayerSortOptions(state)
     local options = {}
-    for index, sort in ipairs({ "native", "levelDesc", "levelAsc" }) do
-        options[index] = { value = sort, text = L("sort." .. sort), checked = sort == state.playerSort }
+    local locations = state.locations
+    local current = locations and locations.sort or state.playerSort
+    for index, sort in ipairs({ "native", "levelDesc", "levelAsc", "localZone", "dungeon" }) do
+        if index <= 3 or locations then
+            options[index] = { value = sort, text = L("sort." .. sort), checked = sort == current,
+                disabled = index > 3 and not Finder.Locations.Available(locations, sort) }
+        end
+    end
+    return options
+end
+
+function View.PlayerAreaOptions(state)
+    local options = {}
+    local current = state.locations.filter or "all"
+    for index, mode in ipairs({ "all", "localZone", "localNear", "dungeon", "dungeonNear" }) do
+        options[index] = { value = mode, text = L("area." .. mode), checked = mode == current,
+            disabled = not Finder.Locations.Available(state.locations, mode) }
     end
     return options
 end
@@ -1003,6 +1022,7 @@ local function HoldResultOrder(row)
         row = row, teams = ResultIDs(layout.teams, previous), players = ResultIDs(layout.players, previous),
         previous = previous, withdrawnIDs = state.withdrawnIDs,
         hiddenLeaderRevision = state.hiddenLeaderRevision,
+        favoriteRevision = state.favoriteRevision,
         category = state.categoryID, scope = state.scope, style = state.style, query = state.query, selection = selection,
         resultFilters = state.resultFilters, playerSort = state.playerSort,
         width = layout.width, top = list.finderY, extent = list.extent,
@@ -1025,8 +1045,27 @@ local function ListingDetails(owner, entry)
                 heading = PlayerHeading(entry)
             end
             body:AddLine(heading, "body")
+            if entry.kind == "team" and View.state.favorites then
+                View:AddFavoriteDetails(body, View.state.favorites[entry.name])
+            end
         end
         body:AddLine(SpecText(entry.specName, entry.class), "secondary")
+        local locations = View.state.locations
+        if locations and (entry.id or View.state.resultsCached) then
+            local line = Format(entry.kind == "team" and "area.team" or "area.player",
+                entry.areaName and Display(entry.areaName) or L("area.unknown"))
+            if entry.proximity == 0 or entry.proximity == 1 then
+                local same = entry.proximity == 0
+                local key = locations.byDungeon and (same and "area.atDungeon" or "area.nearDungeon")
+                    or (same and "area.same" or "area.neighbor")
+                line = line .. " · " .. L(key)
+            end
+            body:AddLine(line, "secondary")
+            if entry.kind ~= "team" then
+                if entry.hasFriend then body:AddLine(L("player.friend"), "secondary") end
+                if entry.hasGuildMate then body:AddLine(L("player.guild"), "secondary") end
+            end
+        end
         body:AddLine(note)
         if owner.finderTooltip then body:AddLine(owner.finderTooltip, "secondary") end
         for _, name in ipairs(entry.activityNames or EMPTY) do body:AddLine(Display(name), "secondary") end
@@ -1292,6 +1331,21 @@ local function OpenTeamMenu(row, button)
     end
     local menu = MenuUtil.CreateContextMenu(row, function(_, root)
         root:CreateTitle(session.name)
+        local favorite = View.state.favorites and View.state.favorites[session.name]
+        if favorite then
+            root:CreateButton(L("favorite.edit"), function()
+                if not session.invalidated and TeamMenuMatchesRow(session) and View.state.favorites
+                    and View.state.favorites[session.name] == favorite then
+                    View:EditFavorite(session.name, favorite, false)
+                end
+            end)
+            root:CreateButton(L("favorite.remove"), function()
+                if not session.invalidated and TeamMenuMatchesRow(session) and View.state.favorites
+                    and View.state.favorites[session.name] == favorite then Finder:RemoveFavorite(session.name) end
+            end)
+        else
+            root:CreateButton(L("favorite.add"), function() Run("favorite") end)
+        end
         if API.CanUseTeamAction and API.CanUseTeamAction("report") then
             root:CreateButton(L("action.report_team"), function() Run("report") end)
         end
@@ -1325,7 +1379,13 @@ local function MakeRow(parent, kind)
     row.activity = Label(row)
     row.name = Label(row)
     row.level = Label(row)
+    if kind == "team" and YUI.IsForever then
+        row.star = Texture(row, "OVERLAY")
+        Atlas(row.star, View.favoriteStar)
+        row.star:Hide()
+    end
     row.comment = Label(row, FONT_SIZE - 1)
+    if Finder.Locations then row.area = Label(row, FONT_SIZE - 2) end
     row:SetScript("OnEnter", ListingTooltip)
     row:SetScript("OnLeave", LeaveListing)
     row.style = Label(row, FONT_SIZE, kind == "player" and "CENTER" or "LEFT")
@@ -1422,6 +1482,15 @@ local function BindRow(row, entry, width, kind, striped)
     row.whisper:SetShown(not unavailable)
     if row.whisper.icon and row.whisper.icon.SetDesaturated then row.whisper.icon:SetDesaturated(withdrawn) end
     local roleWidth = SetFormation(row.formation, entry, isTeam)
+    local showArea = row.area and View.state.locations and not unavailable and not withdrawn
+    if row.area then
+        row.area:SetShown(not not showArea)
+        if showArea then
+            local color = entry.proximity == 0 and "color.state.success" or entry.proximity == 1 and "gold"
+                or entry.proximity == 2 and "secondary" or "muted"
+            SetText(row.area, entry.areaName and Display(entry.areaName) or L("area.unknown"), color)
+        end
+    end
     if isTeam then
         local leader, lineup, style, action = TeamColumns(width)
         local hasArt = BindTeamArt(row, entry, leader - 1, tone, withdrawn)
@@ -1429,10 +1498,34 @@ local function BindRow(row, entry, width, kind, striped)
         Place(row.activity, row, 10, 2, leader - 15, TEAM_HEIGHT - 4)
         local nameStart = leader + (entry.level and 36 or 8)
         local hasNote = entry.commentMarkup or (entry.comment and entry.comment ~= "")
-        local nameTop = hasNote and 4 or 13
+        local nameTop = (hasNote or showArea) and 4 or 13
+        if row.star then
+            local favorite = not withdrawn and View.state.favorites and View.state.favorites[entry.name]
+            row.star:SetShown(not not favorite)
+            if favorite then
+                Place(row.star, row, nameStart, nameTop + 1, 16, 16)
+                nameStart = nameStart + 19
+            end
+        end
+        local nameWidth = lineup - nameStart - 8
+        local noteWidth = lineup - leader - 16
+        if showArea then
+            if hasNote then
+                local areaWidth = min(floor(nameWidth * .45), ceil(row.area:GetStringWidth()) + 2)
+                if nameWidth - areaWidth - 6 >= 176 then
+                    nameWidth = nameWidth - areaWidth - 6
+                    Place(row.area, row, lineup - 8 - areaWidth, 4, areaWidth, 19)
+                else
+                    noteWidth = noteWidth - areaWidth - 6
+                    Place(row.area, row, lineup - 8 - areaWidth, 24, areaWidth, 18)
+                end
+            else
+                Place(row.area, row, leader + 8, 24, lineup - leader - 16, 18)
+            end
+        end
         Place(row.level, row, leader + 8, nameTop, 25, 19)
-        Place(row.name, row, nameStart, nameTop, lineup - nameStart - 8, 19)
-        Place(row.comment, row, leader + 8, 24, lineup - leader - 16, 18)
+        Place(row.name, row, nameStart, nameTop, nameWidth, 19)
+        Place(row.comment, row, leader + 8, 24, noteWidth, 18)
         Place(row.formation, row, lineup, 3, FORMATION_WIDTH, 40)
         Place(row.style, row, style, 0, 72, TEAM_HEIGHT)
         Place(row.whisper, row, action, 11, 70, 24)
@@ -1462,7 +1555,14 @@ local function BindRow(row, entry, width, kind, striped)
         end
         SetText(row.social, social, muted or "color.state.success")
         row.social:SetShown(social ~= "")
-        Place(row.social, row, 9, 64, width - 82, 20)
+        local footer = width - 82
+        local socialStart = 9
+        if showArea then
+            local areaWidth = social ~= "" and min(floor(footer * .48), ceil(row.area:GetStringWidth()) + 2) or footer
+            Place(row.area, row, 9, 64, areaWidth, 20)
+            if social ~= "" then socialStart = socialStart + areaWidth + 6 end
+        end
+        Place(row.social, row, socialStart, 64, width - 73 - socialStart, 20)
         Place(row.whisper, row, width - 65, 62, 24, 24)
         Place(row.invite, row, width - 35, 62, 24, 24)
         SetButton(row.invite, "", entry.id ~= nil and entry.canInvite == true, false, L("action.invite"))
@@ -1832,6 +1932,7 @@ local function BuildBeaconHeader(window)
     })
     window.binding:SetPoint("LEFT", header, "LEFT", 6, 0)
     window.hiddenListButton = MakeButton(header, "header", function() View:ToggleHiddenList(window) end, g:GetSettingsIcon("eye-off"))
+    window.favoriteButton = MakeButton(header, "header", function() View:OpenFavorites(window) end, g:GetSettingsIcon("star"))
     window.settings = MakeButton(header, "header", function() Finder:OpenSettings() end, g:GetSettingsIcon("settings"))
     header.divider = Texture(header)
     header.divider:SetAlpha(.70)
@@ -1913,6 +2014,8 @@ local function MakePublisherActivity(parent)
     local button = MakeButton(parent, "control", function(owner) Finder:SetPublisherActivity(owner.finderID) end)
     button.finderHighlightCheck = true
     CheckMark(button)
+    button.level = Label(button, 11, "RIGHT")
+    button.level:SetPoint("RIGHT", -6, 0)
     return button
 end
 
@@ -1920,26 +2023,93 @@ local function DrawPublisherActivities(clip)
     local layout = clip.layout
     if not layout then return end
     local columns, step = PUBLISHER_ACTIVITY_COLUMNS, PUBLISHER_ACTIVITY_STEP
-    local firstRow, lastRow = VisibleRange(0, step, ceil(#layout.activities / columns), clip.offset, clip.extent)
-    local first, last = (firstRow - 1) * columns + 1, min(lastRow * columns, #layout.activities)
-    local visible = 0
+    local rows = layout.rows
+    local count = rows and #rows or ceil(#layout.activities / columns)
+    local first, last = VisibleRange(0, step, count, clip.offset, clip.extent)
+    local visible, headers = 0, 0
     for index = first, last do
-        visible = visible + 1
-        local entry, button = layout.activities[index], clip.buttons[visible]
-        if button.finderID ~= entry.id then HideTooltip(button) end
-        button.finderID = entry.id
-        local column, row = (index - 1) % columns, floor((index - 1) / columns)
-        Place(button, clip, column * (layout.width + GAP), row * step - clip.offset + 2, layout.width, step - 4)
-        local name = Display(entry.name)
-        SetButton(button, name, not layout.disabled, layout.selected[entry.id] == true, name)
-        button:Show()
+        local row = rows and rows[index]
+        local y = (index - 1) * step - clip.offset + 2
+        if row and row.title then
+            headers = headers + 1
+            local label = clip.headers[headers] or Label(clip)
+            clip.headers[headers] = label
+            Place(label, clip, 4, y, clip:GetWidth() - 8, step - 4)
+            SetText(label, row.title, "accent")
+            label:Show()
+        else
+            for col = 1, columns do
+                local entry
+                if row then entry = row[col] else entry = layout.activities[(index - 1) * columns + col] end
+                if not entry then break end
+                visible = visible + 1
+                local button = clip.buttons[visible]
+                if button.finderID ~= entry.id then HideTooltip(button) end
+                button.finderID = entry.id
+                Place(button, clip, (col - 1) * (layout.width + GAP), y, layout.width, step - 4)
+                local name = Display(entry.name)
+                local range = rows and entry.low and entry.high and (entry.low .. "–" .. entry.high) or ""
+                if button.range ~= range then
+                    button.range = range
+                    button.text:SetPoint("RIGHT", range ~= "" and -48 or -6, 0)
+                end
+                SetText(button.level, range, "muted")
+                SetButton(button, name, not layout.disabled, layout.selected[entry.id] == true, name)
+                button:Show()
+            end
+        end
     end
+    for index = headers + 1, #clip.headers do clip.headers[index]:Hide() end
     for index = visible + 1, #clip.buttons do
         local button = clip.buttons[index]
         HideTooltip(button)
         button.finderID = nil
         button:Hide()
     end
+end
+
+function View:PublisherRows(draft, all, query)
+    local rows, suggested, nearby = {}, {}, {}
+    local target, band, row
+    local function append(entry, title)
+        if title then
+            rows[#rows + 1] = { title = title }
+            row = nil
+        end
+        if not row or #row == PUBLISHER_ACTIVITY_COLUMNS then
+            row = {}
+            rows[#rows + 1] = row
+        end
+        row[#row + 1] = entry
+    end
+    for _, entry in ipairs(draft.choices) do
+        if all then
+            if entry.search:find(query, 1, true) then
+                local group = entry.low and min(50, floor(entry.low / 10) * 10) or -1
+                local title
+                if band ~= group then
+                    band = group
+                    title = band < 0 and L("publisher.unknown") or Format("publisher.range", band, band == 50 and 60 or band + 9)
+                    if draft.level and band == min(50, floor(draft.level / 10) * 10) then target = #rows end
+                end
+                append(entry, title)
+            end
+        elseif entry.distance == 0 then
+            suggested[#suggested + 1] = entry
+        elseif entry.distance and entry.distance <= 6 then
+            nearby[#nearby + 1] = entry
+        end
+    end
+    if not all then
+        table.sort(nearby, function(a, b)
+            if a.distance ~= b.distance then return a.distance < b.distance end
+            return a.id < b.id
+        end)
+        for i, entry in ipairs(suggested) do append(entry, i == 1 and Format("publisher.suggested_count", #suggested)) end
+        for i, entry in ipairs(nearby) do append(entry, i == 1 and Format("publisher.nearby", #nearby)) end
+    end
+    if #rows == 0 then rows[1] = { title = L(all and "publisher.no_matches" or "publisher.no_suggestions") } end
+    return rows, query == "" and target or nil
 end
 
 function View:CreateListingSlot(parent, kind)
@@ -2019,7 +2189,38 @@ local function BuildPublisherCard(window)
     card.activityWell.fill = Fill(card.activityWell)
     View:BindCorners(card.activityWell, false, "panel")
     card.activities = CreateViewport(card.activityWell, PUBLISHER_ACTIVITY_STEP, DrawPublisherActivities)
-    card.activities.buttons = {}
+    card.activities.buttons, card.activities.headers = {}, {}
+    local picker = g:CreateFrame(card)
+    card.picker = picker
+    local function refresh()
+        picker.dirty = true
+        if picker.draft then View:DrawPublisherGrid(card, picker.draft) end
+    end
+    local function switch(all)
+        picker.all = all
+        picker.query:ClearFocus()
+        picker.query:SetValue("", true)
+        refresh()
+    end
+    picker.suggested = MakeButton(picker, "control", function() switch(false) end)
+    picker.allButton = MakeButton(picker, "control", function() switch(true) end)
+    picker.bulk = MakeButton(picker, "secondary", function() Finder:SetPublisherRecommendations(false) end)
+    picker.clear = MakeButton(picker, "quiet", function() Finder:SetPublisherRecommendations(true) end)
+    picker.query = g.Form:CreateEditBox(picker, {
+        height = 26, autoFocus = false, animate = false, placeholder = L("publisher.search"), searchPlaceholder = true,
+    })
+    StyleQueryField(picker.query, "publisher.search")
+    picker.query:HookScript("OnTextChanged", function(edit, userInput)
+        if userInput and not edit.gui2SettingText then refresh() end
+    end)
+    picker.query:SetScript("OnEnterPressed", function(edit) edit:ClearFocus() end)
+    picker.query:SetScript("OnEscapePressed", function() switch(picker.all) end)
+    picker.count, picker.tags = Label(picker), {}
+    for i = 1, 3 do
+        picker.tags[i] = MakeButton(picker, "control", function(owner) Finder:SetPublisherActivity(owner.finderID) end)
+    end
+    picker.prev = MakeButton(picker, "control", function() picker.page = picker.page - 1; refresh() end)
+    picker.next = MakeButton(picker, "control", function() picker.page = picker.page + 1; refresh() end)
     card.styleLabel = Label(card)
     card.style = g.Form:CreateDropdown(card, {
         width = 172, height = 32, animate = false, placeholder = L("publisher.choose_style"),
@@ -2057,40 +2258,127 @@ local function BuildPublisherCard(window)
     return card
 end
 
+function View:DrawPublisherGrid(card, draft)
+    local picker, clip = card.picker, card.activities
+    local width, extent = picker.width, picker.extent
+    local activities = draft.activities or EMPTY
+    local columns, step = PUBLISHER_ACTIVITY_COLUMNS, PUBLISHER_ACTIVITY_STEP
+    local layout = clip.layout or {}
+    local reset = layout.activities ~= activities
+    local y, target = 66
+    if draft.choices then
+        -- 组队结果刷新不改变发布草稿。滚轮独立重绘可见行。
+        if not picker.dirty and layout.choices == draft.choices and layout.revision == draft.selectionRevision
+            and layout.disabled == draft.unavailable and layout.skin == View.skin
+            and layout.contentWidth == width and clip.extent == extent then return end
+        picker.dirty = nil
+        layout.revision, layout.skin, layout.contentWidth = draft.selectionRevision, View.skin, width
+        y = 98
+        local query = Lower(picker.query:GetText():match("^%s*(.-)%s*$"))
+        local all = picker.all or query ~= ""
+        if reset or layout.all ~= all or layout.query ~= query or layout.choices ~= draft.choices then
+            layout.rows, target = self:PublisherRows(draft, all, query)
+            layout.all, layout.query, layout.choices = all, query, draft.choices
+            reset = true
+        end
+        Place(picker.suggested, picker, 0, 0, 105, 26)
+        Place(picker.allButton, picker, 111, 0, 105, 26)
+        Place(picker.query, picker, 222, 0, width - 368, 26)
+        Place(picker.bulk, picker, width - 140, 0, 140, 26)
+        PaintQueryField(picker.query)
+        SetButton(picker.suggested, L("publisher.suggested"), true, not all)
+        SetButton(picker.allButton, L("publisher.all"), true, all)
+        local count, canAdd = 0, false
+        for _, entry in ipairs(draft.choices) do
+            if draft.selected[entry.id] then count = count + 1
+            elseif entry.distance == 0 then canAdd = true end
+        end
+        SetButton(picker.bulk, L("publisher.select"), canAdd and not draft.unavailable)
+        local line = extent + 46
+        Place(picker.count, picker, 0, line, 90, 26)
+        SetText(picker.count, Format("publisher.count", count), "accent")
+        Place(picker.clear, picker, width - 56, line, 56, 26)
+        SetButton(picker.clear, L("publisher.clear"), count > 0 and not draft.unavailable)
+        local pages = ceil(count / #picker.tags)
+        picker.page = max(1, min(picker.page, pages))
+        Place(picker.prev, picker, 92, line, 24, 26)
+        Place(picker.next, picker, width - 84, line, 24, 26)
+        SetButton(picker.prev, "<", picker.page > 1)
+        SetButton(picker.next, ">", picker.page < pages)
+        picker.prev:SetShown(pages > 1)
+        picker.next:SetShown(pages > 1)
+        local x = pages > 1 and 120 or 92
+        local tagWidth = floor((width - x - (pages > 1 and 88 or 60) - 2 * GAP) / 3)
+        local index = -(picker.page - 1) * #picker.tags
+        for _, entry in ipairs(draft.choices) do
+            if draft.selected[entry.id] then
+                index = index + 1
+                local tag = picker.tags[index]
+                if tag then
+                    tag.finderID = entry.id
+                    Place(tag, picker, x + (index - 1) * (tagWidth + GAP), line, tagWidth, 26)
+                    SetButton(tag, "×  " .. entry.name, not draft.unavailable, true, entry.name)
+                    tag:Show()
+                end
+            end
+        end
+        for i = index + 1, #picker.tags do
+            picker.tags[i].finderID = nil
+            picker.tags[i]:Hide()
+        end
+    else
+        layout.rows, layout.choices = nil, nil
+    end
+    local total = (layout.rows and #layout.rows or ceil(#activities / columns)) * step
+    local clipWidth = width - (total > extent and 24 or 12)
+    Place(card.activityWell, card, 20, y, width, extent + 8)
+    Paint(card.activityWell.fill, "well")
+    Place(clip, card, 26, y + 4, clipWidth, extent)
+    Place(clip.scrollbar, card, width + 6, y + 4, 10, extent)
+    layout.activities, layout.selected, layout.disabled = activities, draft.selected or EMPTY, draft.unavailable
+    layout.width = floor((clipWidth - (columns - 1) * GAP) / columns)
+    clip.layout = layout
+    Reserve(clip.buttons, min(#activities, (ceil(extent / step) + 1) * columns), clip, MakePublisherActivity)
+    SetScroll(clip, total, extent, reset)
+    if target then
+        clip.offset = target * step
+        SetScroll(clip, total, extent, false)
+    end
+    DrawPublisherActivities(clip)
+end
+
 local function DrawPublisherCard(window, state, draft, width, height)
     local card = window.publisherCard or BuildPublisherCard(window)
     window.publisherCard = card
-    local inset, contentWidth = 20, PUBLISHER_WIDTH - 40
-    Place(card, card.blocker, floor((width - PUBLISHER_WIDTH) / 2), floor((height - PUBLISHER_HEIGHT) / 2),
-        PUBLISHER_WIDTH, PUBLISHER_HEIGHT)
+    local expanded = draft.choices ~= nil
+    local cardWidth = expanded and min(width - 24, 744) or PUBLISHER_WIDTH
+    local extent = expanded and min(240, height - 378) or PUBLISHER_ACTIVITY_HEIGHT
+    local shift = expanded and extent - 26 or 0
+    local cardHeight = PUBLISHER_HEIGHT + shift
+    local inset, contentWidth = 20, cardWidth - 40
+    Place(card, card.blocker, floor((width - cardWidth) / 2), floor((height - cardHeight) / 2),
+        cardWidth, cardHeight)
     local action = draft.editing and "action.edit_listing" or state.inGroup and "action.list_team" or "action.list_self"
-    Place(card.header, card, 8, 8, PUBLISHER_WIDTH - 16, 30)
-    DrawHeader(card.header, PUBLISHER_WIDTH - 16, 30, L(action), L("action.back_to_results"))
+    Place(card.header, card, 8, 8, cardWidth - 16, 30)
+    DrawHeader(card.header, cardWidth - 16, 30, L(action), L("action.back_to_results"))
 
     local categoryName = ""
     for _, category in ipairs(window.categories.items) do
         if category.id == draft.category then categoryName = category.name; break end
     end
-    Place(card.category, card, 200, 45, PUBLISHER_WIDTH - 200 - inset, 20)
-    SetText(card.category, categoryName, "accent")
+    Place(card.category, card, 200, 45, cardWidth - 200 - inset, 20)
+    SetText(card.category, draft.level and (categoryName .. "    " .. Format("publisher.level", draft.level)) or categoryName, "accent")
     Place(card.activityLabel, card, inset, 45, 176, 20)
     SetText(card.activityLabel, L("publisher.activities"), "text")
-    local clip, activities = card.activities, draft.activities or EMPTY
-    local columns, step, extent = PUBLISHER_ACTIVITY_COLUMNS, PUBLISHER_ACTIVITY_STEP, PUBLISHER_ACTIVITY_HEIGHT
-    local total = ceil(#activities / columns) * step
-    local clipWidth = contentWidth - (total > extent and 24 or 12)
-    Place(card.activityWell, card, inset, 66, contentWidth, extent + 8)
-    Paint(card.activityWell.fill, "well")
-    Place(clip, card, inset + 6, 70, clipWidth, extent)
-    Place(clip.scrollbar, card, inset + contentWidth - 14, 70, 10, extent)
-    local layout = clip.layout or {}
-    layout.activities, layout.selected, layout.disabled = activities, draft.selected or EMPTY, draft.unavailable
-    layout.width = floor((clipWidth - (columns - 1) * GAP) / columns)
-    clip.layout = layout
-    SetScroll(clip, total, extent, card.categoryID ~= draft.category)
-    Reserve(clip.buttons, min(#activities, (ceil(extent / step) + 1) * columns), clip, MakePublisherActivity)
-    DrawPublisherActivities(clip)
-    card.categoryID = draft.category
+    local picker = card.picker
+    picker.width, picker.extent = contentWidth, extent
+    if expanded and picker.draft ~= draft then
+        picker.draft, picker.all, picker.page = draft, not draft.level, 1
+        picker.query:SetValue("", true)
+    end
+    Place(picker, card, inset, 66, contentWidth, extent + 72)
+    picker:SetShown(expanded)
+    View:DrawPublisherGrid(card, draft)
 
     local stylesChanged = card.styleSource ~= window.styleSource
     if stylesChanged then
@@ -2100,10 +2388,10 @@ local function DrawPublisherCard(window, state, draft, width, height)
     end
     local styleWidth = 172
     local roleX = draft.hasStyle ~= false and inset + styleWidth + 24 or inset
-    Place(card.styleLabel, card, inset, 178, styleWidth, 20)
+    Place(card.styleLabel, card, inset, 178 + shift, styleWidth, 20)
     SetText(card.styleLabel, L("filter.style"), "text")
-    Place(card.style, card, inset, 201, styleWidth, 32)
-    Place(card.styleHint, card, inset + 58, 178, styleWidth - 58, 20)
+    Place(card.style, card, inset, 201 + shift, styleWidth, 32)
+    Place(card.styleHint, card, inset + 58, 178 + shift, styleWidth - 58, 20)
     SetText(card.styleHint, L("publisher.style_locked"), "muted")
     local postedStyle = draft.editing == true and draft.hasStyle ~= false
     card.styleHint:SetShown(postedStyle)
@@ -2112,7 +2400,7 @@ local function DrawPublisherCard(window, state, draft, width, height)
     card.postedStyle:SetShown(postedStyle)
     if postedStyle then
         local name, color = Style(draft)
-        Place(card.postedStyle, card, inset + 10, 201, styleWidth - 10, 32)
+        Place(card.postedStyle, card, inset + 10, 201 + shift, styleWidth - 10, 32)
         SetText(card.postedStyle, name ~= "" and name or "—", color)
     end
     card.style:SetMenuAppearance(View.native and "native" or nil)
@@ -2129,30 +2417,30 @@ local function DrawPublisherCard(window, state, draft, width, height)
         else GUI():SetDropdownGlyphColor(card.style.arrow, card.style.gui2Disabled and "color.text.disabled" or "color.accent.primary") end
     end
 
-    Place(card.rolesLabel, card, roleX, 178, 120, 20)
+    Place(card.rolesLabel, card, roleX, 178 + shift, 120, 20)
     SetText(card.rolesLabel, L("publisher.roles"), "text")
     local roles = draft.roles or EMPTY
     local right = inset + contentWidth
     local roleWidth = floor((right - roleX - 2 * GAP) / #ROLES)
     local solo = draft.canChooseRoles == true
-    Place(card.roleHint, card, roleX, 201, right - roleX, 32)
+    Place(card.roleHint, card, roleX, 201 + shift, right - roleX, 32)
     SetText(card.roleHint, L("publisher.role_group"), "secondary")
     card.roleHint:SetShown(not solo)
     for i, role in ipairs(ROLES) do
         local key = ROLE_DATA[role][1]
         local button = card.roles[i]
         if solo then
-            Place(button, card, roleX + (i - 1) * (roleWidth + GAP), 201, roleWidth, 32)
+            Place(button, card, roleX + (i - 1) * (roleWidth + GAP), 201 + shift, roleWidth, 32)
             SetButton(button, L("role." .. key), not draft.unavailable, roles[key] == true)
         end
         button:SetShown(solo)
     end
 
-    Place(card.commentLabel, card, inset, 244, contentWidth, 20)
+    Place(card.commentLabel, card, inset, 244 + shift, contentWidth, 20)
     SetText(card.commentLabel, L(draft.noteLocked and "publisher.comment_locked" or "publisher.comment"), "text")
     local slots = card.slots
     slots.dark = not View.native
-    Place(slots.comment, card, inset, 268, contentWidth, 53)
+    Place(slots.comment, card, inset, 268 + shift, contentWidth, 53)
     if slots.comment.skin ~= View.skin then
         slots.comment.skin = View.skin
         slots.comment:RefreshTheme()
@@ -2160,14 +2448,14 @@ local function DrawPublisherCard(window, state, draft, width, height)
     Place(card.noteStatus, slots.comment, 8, 0, contentWidth - 16, 53)
     SetText(card.noteStatus, L("publisher.compact_unavailable"), "secondary")
     card.noteStatus:SetShown(draft.unavailable == true)
-    Place(card.footerRule, card, inset, 332, contentWidth, 1)
+    Place(card.footerRule, card, inset, 332 + shift, contentWidth, 1)
     Paint(card.footerRule, "rule")
     slots.post.fallbackLabel = L(action)
-    Place(slots.post, card, right - 144, 342, 144, 29)
-    Place(card.unlist, card, right - 270, 342, 118, 29)
+    Place(slots.post, card, right - 144, 342 + shift, 144, 29)
+    Place(card.unlist, card, right - 270, 342 + shift, 118, 29)
     card.unlist:SetShown(draft.editing == true)
     slots.unlist = draft.editing == true and card.unlist or nil
-    Place(card.full, card, inset, 342, 154, 29)
+    Place(card.full, card, inset, 342 + shift, 154, 29)
     SetButton(card.full, L("publisher.full"), true)
     card.blocker:Show()
 end
@@ -2175,7 +2463,11 @@ end
 local function HidePublisherCard(card)
     if not card or not card.blocker:IsShown() then return end
     card.blocker:Hide()
-    card.categoryID, card.styleSource, card.styleOptions = nil, nil, nil
+    card.picker.draft = nil
+    card.picker.query:ClearFocus()
+    card.picker.query:SetValue("", true)
+    Release(card.picker.tags)
+    card.styleSource, card.styleOptions = nil, nil
     card.activities.layout, card.activities.offset = nil, 0
     card.slots.unlist = nil
     Release(card.activities.buttons)
@@ -2273,10 +2565,10 @@ do
         DrawHiddenLeaderRows(clip)
     end
 
-    local function BuildHiddenList(window)
+    function View:CreateLeaderPanel(window, width, editor)
         local g = GUI()
         local blocker = g:CreateFrame(window.root, { allPoints = true, mouse = true, mouseWheel = true })
-        blocker:SetFrameLevel(window.publisherSurface:GetFrameLevel() + 8)
+        blocker:SetFrameLevel(window.publisherSurface:GetFrameLevel() + (editor and 28 or 8))
         blocker.scrim = Fill(blocker)
         blocker:Hide()
         local panel = g:CreateFrame(blocker, { mouse = true })
@@ -2294,7 +2586,14 @@ do
         panel.surface = Texture(panel, "BACKGROUND")
         panel.well = Texture(panel, "ARTWORK", -2)
         panel.header = CreateHeader(panel, function() panel:Hide() end)
-        Place(panel.header, panel, 8, 8, HIDDEN_LIST_WIDTH - 16, HIDDEN_HEADER_HEIGHT)
+        Place(panel.header, panel, 8, 8, width - 16, HIDDEN_HEADER_HEIGHT)
+        return panel
+    end
+
+    local function BuildHiddenList(window)
+        local g = GUI()
+        local panel = View:CreateLeaderPanel(window, HIDDEN_LIST_WIDTH)
+        local blocker = panel.blocker
         local clip = CreateViewport(panel, 1, DrawHiddenLeaderRows)
         panel.list = clip
         clip.rows = {}
@@ -2334,6 +2633,290 @@ do
         local panel = window.hiddenList
         if panel and panel:IsShown() then
             if state.publishing then panel:Hide() else UpdateHiddenList(panel, state) end
+        end
+    end
+end
+
+-- 收藏仅在打开浮层时生成控件。列表行只读名字索引，编辑草稿独立于结果行和保存表。
+do
+    local WIDTH, ROWS, ROW_HEIGHT = 504, 5, 68
+    local COLORS = { STYLE_COLOR.FunRelaxed, STYLE_COLOR.Learning, STYLE_COLOR.FunSerious }
+
+    local function TagText(tags, body)
+        local labels = {}
+        for index = 1, 18 do
+            if tags and tags[index] then
+                local color = COLORS[ceil(index / 6)]
+                labels[#labels + 1] = TintText("[" .. L("favorite.tag" .. index) .. "]", unpack(color))
+            end
+            if body and #labels > 0 and (#labels == 3 or index % 6 == 0) then
+                body:AddLine(table.concat(labels, "  "), "body")
+                labels = {}
+            end
+        end
+        if not body then return table.concat(labels, "  ") end
+    end
+
+    function View:AddFavoriteDetails(body, record)
+        if not record then return end
+        body:AddLine(L("favorite.title"), "heading")
+        TagText(record.tags, body)
+        if record.note and record.note ~= "" then body:AddLine(Format("favorite.noted", Display(record.note))) end
+        if record.source then body:AddLine(Format("favorite.source", Display(record.source)), "secondary") end
+        if record.date then body:AddLine(Format("favorite.date", Display(record.date)), "secondary") end
+        body:AddSpace()
+    end
+
+    local function PaintPanel(panel, height, title)
+        panel.skin = View.skin
+        panel:SetSize(WIDTH, height)
+        GUI().WindowAppearance:Refresh(panel)
+        Paint(panel.blocker.scrim, "color.overlay.shadow")
+        Paint(panel.surface, "panel")
+        Place(panel.surface, panel, 7, 7, WIDTH - 14, height - 14)
+        DrawHeader(panel.header, WIDTH - 16, 34, title, L("action.close"))
+    end
+
+    local function ShowPanel(panel)
+        local window = View.window
+        CloseDropdown(window)
+        if View.tooltipOwner then HideTooltip(View.tooltipOwner) end
+        window.query:ClearFocus()
+        window.activityQuery:ClearFocus()
+        panel.blocker:Show()
+        panel:Show()
+    end
+
+    local function PaintEditor(panel)
+        local draft = panel.draft
+        local bottom = panel.expanded and 422 or 388
+        PaintPanel(panel, bottom + 46, L(panel.isNew and "favorite.add" or "favorite.edit"))
+        local token = GetClassToken(draft.class)
+        local coords = token and CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[token]
+        panel.icon:SetShown(not not coords)
+        if coords then panel.icon:SetTexCoord(unpack(coords)) end
+        local info = draft.level and Format("publisher.level", draft.level) or ""
+        SetText(panel.leader, TooltipName(Display(panel.leaderName), draft.class) .. "    " .. info .. "  " .. ClassName(draft.class))
+        SetText(panel.origin, draft.source and Format("favorite.source", Display(draft.source)) or "", "muted")
+        for group = 1, 3 do SetText(panel.groups[group], L("favorite.group" .. group), COLORS[group]) end
+        for i, button in ipairs(panel.tags) do
+            SetButton(button, L("favorite.tag" .. i), true, draft.tags[i] == true)
+        end
+        SetButton(panel.toggle, (panel.expanded and "− " or "+ ") .. L("favorite.note"), true, panel.expanded)
+        panel.note:SetShown(panel.expanded)
+        panel.note:SetTextColor(Color("text"))
+        Place(panel.cancel, panel, WIDTH - 252, bottom, 106, 28)
+        Place(panel.confirm, panel, WIDTH - 138, bottom, 118, 28)
+        SetButton(panel.cancel, L("favorite.cancel"), true)
+        SetButton(panel.confirm, L(panel.isNew and "favorite.confirm" or "favorite.save"), true)
+    end
+
+    local function BuildEditor(window)
+        local panel = View:CreateLeaderPanel(window, WIDTH, true)
+        panel.icon = Texture(panel)
+        panel.icon:SetTexture("Interface\\TargetingFrame\\UI-Classes-Circles")
+        Place(panel.icon, panel, 20, 49, 32, 32)
+        panel.leader, panel.origin = Label(panel, 15), Label(panel, 12)
+        Place(panel.leader, panel, 60, 45, WIDTH - 80, 21)
+        Place(panel.origin, panel, 60, 66, WIDTH - 80, 17)
+        panel.tags, panel.groups = {}, {}
+        for group = 1, 3 do
+            local top = 87 + (group - 1) * 89
+            local label = Label(panel, 13)
+            panel.groups[group] = label
+            Place(label, panel, 20, top, WIDTH - 40, 19)
+            for slot = 0, 5 do
+                local index = (group - 1) * 6 + slot + 1
+                local button = MakeButton(panel, "control", function(owner)
+                    local tags = panel.draft.tags
+                    tags[index] = not tags[index] or nil
+                    SetButton(owner, L("favorite.tag" .. index), true, tags[index] == true)
+                end)
+                CheckMark(button)
+                button.finderHighlightCheck, button.finderRoleTint = true, COLORS[group]
+                Place(button, panel, 20 + slot % 3 * 157, top + 21 + floor(slot / 3) * 31, 150, 27)
+                panel.tags[index] = button
+            end
+        end
+        panel.note = GUI().Form:CreateEditBox(panel, { width = WIDTH - 40, height = 26, autoFocus = false, animate = false })
+        Place(panel.note, panel, 20, 384, WIDTH - 40, 26)
+        SetFieldFont(panel.note)
+        panel.note:SetMaxLetters(50)
+        panel.note:SetScript("OnEscapePressed", function() HandleEscape(window) end)
+        panel.note:SetScript("OnEnterPressed", function(owner) owner:ClearFocus() end)
+        panel.toggle = MakeButton(panel, "quiet", function()
+            panel.expanded = not panel.expanded
+            PaintEditor(panel)
+            if panel.expanded then panel.note:SetFocus() else panel.note:ClearFocus() end
+        end)
+        panel.toggle.text:SetJustifyH("LEFT")
+        Place(panel.toggle, panel, 20, 353, WIDTH - 40, 26)
+        panel.cancel = MakeButton(panel, "secondary", function() panel:Hide() end)
+        panel.confirm = MakeButton(panel, "primary", function()
+            if not panel.draft then return end
+            panel.draft.note = panel.note:GetText()
+            if Finder:SaveFavorite(panel.leaderName, panel.draft, panel.isNew) then
+                panel:Hide()
+            elseif panel:IsShown() then
+                SetText(panel.origin, Finder.L["actionUnavailable"], "gold")
+            end
+        end)
+        panel:SetScript("OnHide", function()
+            if panel.isNew then Finder:CancelFavoriteDraft() end
+            panel.note:ClearFocus()
+            panel.note:SetValue("", true)
+            panel.draft, panel.leaderName, panel.original = nil, nil, nil
+            panel.blocker:Hide()
+        end)
+        window.favoriteEditor = panel
+        return panel
+    end
+
+    function View:EditFavorite(name, record, isNew)
+        local window = self.window
+        if not self:IsShown() or not record or not self.state or self.state.publishing then return end
+        if window.favoriteList then window.favoriteList.search:ClearFocus() end
+        local panel = window.favoriteEditor or BuildEditor(window)
+        panel.leaderName, panel.isNew, panel.original = name, isNew, record
+        panel.draft = { class = record.class, level = record.level, date = record.date, source = record.source, tags = {} }
+        for id in pairs(record.tags or EMPTY) do panel.draft.tags[id] = true end
+        panel.expanded = record.note ~= nil and record.note ~= ""
+        panel.note:SetValue(record.note or "", true)
+        PaintEditor(panel)
+        ShowPanel(panel)
+    end
+
+    local function DrawFavorites(clip)
+        local width = clip:GetWidth()
+        for i, row in ipairs(clip.rows) do
+            local name = clip.names[clip.offset + i]
+            local record = name and View.state and View.state.favorites and View.state.favorites[name]
+            if View.tooltipOwner == row then HideTooltip(row) end
+            row.edit.finderID, row.remove.finderID = name, name
+            row:SetShown(record ~= nil)
+            if record then
+                Place(row, clip, 0, (i - 1) * ROW_HEIGHT, width, ROW_HEIGHT)
+                Place(row.leader, row, 10, 4, width - 178, 20)
+                Place(row.tags, row, 10, 26, width - 20, 18)
+                Place(row.note, row, 10, 46, width - 20, 17)
+                Place(row.edit, row, width - 164, 3, 84, 22)
+                Place(row.remove, row, width - 78, 3, 74, 22)
+                ClassText(row.leader, name, record.class)
+                SetText(row.tags, TagText(record.tags), "secondary")
+                local note = record.note and record.note ~= "" and Display(record.note) or ""
+                local date = record.date and Display(record.date) or ""
+                local source = record.source and Display(record.source) or ""
+                SetText(row.note, note ~= "" and note or source .. "    " .. date, "muted")
+                Paint(row.rule, "rule")
+                SetButton(row.edit, L("favorite.edit"), true)
+                SetButton(row.remove, L("favorite.remove"), true)
+            end
+        end
+    end
+
+    local function UpdateList(panel, reset)
+        local clip, state = panel.list, View.state
+        local names, count = {}, 0
+        local query = panel.search:GetText():lower():match("^%s*(.-)%s*$")
+        for name, record in pairs(state.favorites or EMPTY) do
+            count = count + 1
+            if (not panel.tag or record.tags and record.tags[panel.tag])
+                and (query == "" or name:lower():find(query, 1, true) or (record.note or ""):lower():find(query, 1, true))
+            then names[#names + 1] = name end
+        end
+        table.sort(names)
+        clip.names, panel.revision = names, state.favoriteRevision
+        PaintPanel(panel, 442, L("favorite.title") .. " (" .. #names .. ")")
+        PaintQueryField(panel.search)
+        SetButton(panel.filter, L(panel.tag and "favorite.tag" .. panel.tag or "favorite.all"), true, panel.tag ~= nil)
+        SetText(panel.empty, L(count == 0 and "favorite.empty" or "favorite.none"), "muted")
+        panel.empty:SetShown(#names == 0)
+        Paint(panel.well, "content")
+        SetScroll(clip, #names, ROWS, reset)
+        DrawFavorites(clip)
+    end
+
+    local function BuildList(window)
+        local panel = View:CreateLeaderPanel(window, WIDTH)
+        local search = GUI().Form:CreateEditBox(panel, {
+            width = 282, height = 26, autoFocus = false, animate = false, placeholder = L("favorite.search"), searchPlaceholder = true,
+        })
+        panel.search = search
+        Place(search, panel, 18, 49, 282, 26)
+        StyleQueryField(search, "favorite.search")
+        search:SetScript("OnEscapePressed", function() HandleEscape(window) end)
+        search:SetScript("OnEnterPressed", function(owner) owner:ClearFocus() end)
+        search:HookScript("OnTextChanged", function(owner, user)
+            if user and not owner.gui2SettingText and panel:IsVisible() then UpdateList(panel, true) end
+        end)
+        panel.filter = MakeResultMenu(panel, function()
+            local options = { { text = L("favorite.all"), value = 0, checked = not panel.tag } }
+            for i = 1, 18 do
+                options[i + 1] = { text = L("favorite.tag" .. i), value = i, checked = panel.tag == i }
+            end
+            return options
+        end, function(value)
+            if not panel:IsVisible() then return end
+            panel.tag = value ~= 0 and value or nil
+            UpdateList(panel, true)
+        end)
+        Place(panel.filter, panel, 308, 49, 178, 26)
+        local clip = CreateViewport(panel, 1, DrawFavorites)
+        panel.list, clip.rows, clip.names = clip, {}, EMPTY
+        Place(panel.well, panel, 18, 84, WIDTH - 36, ROWS * ROW_HEIGHT)
+        Place(clip, panel, 18, 84, WIDTH - 48, ROWS * ROW_HEIGHT)
+        Place(clip.scrollbar, panel, WIDTH - 26, 86, 8, ROWS * ROW_HEIGHT - 4)
+        panel.empty = Label(panel, FONT_SIZE, "CENTER")
+        panel.empty:SetAllPoints(panel.well)
+        for i = 1, ROWS do
+            local row = GUI():CreateFrame(clip, { mouse = true })
+            clip.rows[i] = row
+            row.leader, row.tags, row.note = Label(row), Label(row, 13), Label(row, 12)
+            row.rule = AddRule(row)
+            row.edit = MakeButton(row, "quiet", function(owner)
+                local record = View.state.favorites and View.state.favorites[owner.finderID]
+                if record then View:EditFavorite(owner.finderID, record, false) end
+            end)
+            row.remove = MakeButton(row, "quiet", function(owner) Finder:RemoveFavorite(owner.finderID) end)
+            row:SetScript("OnEnter", function(owner)
+                local name = owner.edit.finderID
+                local record = View.state.favorites and View.state.favorites[name]
+                if record then
+                    ShowTooltip(owner, Display(name), function(body) View:AddFavoriteDetails(body, record) end)
+                end
+            end)
+            row:SetScript("OnLeave", HideTooltip)
+        end
+        panel:SetScript("OnHide", function()
+            CloseDropdown(window)
+            search:ClearFocus()
+            search:SetValue("", true)
+            clip.names, panel.tag = EMPTY, nil
+            DrawFavorites(clip)
+            panel.blocker:Hide()
+        end)
+        window.favoriteList = panel
+        return panel
+    end
+
+    function View:OpenFavorites(window)
+        local panel = window.favoriteList or BuildList(window)
+        UpdateList(panel, true)
+        ShowPanel(panel)
+    end
+
+    function View:RefreshFavorites(window, state)
+        local editor, panel = window.favoriteEditor, window.favoriteList
+        local close = state.publishing or state.searchStatus == "restricted"
+        if editor and editor:IsShown() then
+            local current = state.favorites and state.favorites[editor.leaderName]
+            if close or (editor.isNew and current) or (not editor.isNew and current ~= editor.original) then
+                editor:Hide()
+            elseif editor.skin ~= View.skin then PaintEditor(editor) end
+        end
+        if panel and panel:IsShown() then
+            if close then panel:Hide()
+            elseif panel.revision ~= state.favoriteRevision or panel.skin ~= View.skin then UpdateList(panel, false) end
         end
     end
 end
@@ -2544,12 +3127,14 @@ local function Build()
         if YUI.IsForever then
             heading.filters = {}
             local function AddFilter(key, label, tooltip, compositionOnly, icon)
-                local button = MakeFilterChip(heading, function() Finder:ToggleResultFilter(scope, key) end, icon ~= nil, icon)
+                local button = MakeFilterChip(heading, function() Finder:ToggleResultFilter(scope, key) end,
+                    scope == "player" or icon ~= nil, icon)
                 button.filterKey, button.filterLabel, button.compositionOnly = key, label, compositionOnly
                 button.filterTooltip = tooltip
                 heading.filters[#heading.filters + 1] = button
             end
             if scope == "team" then
+                AddFilter("favoritesOnly", "filter.favorites", "filter.favorites_hint")
                 AddFilter("hideMultiActivity", "filter.short_hide_multi_activity", "filter.hide_multi_activity")
                 heading.roleFilters = {}
                 for index = 1, 2 do
@@ -2580,6 +3165,11 @@ local function Build()
     window.resultHeadings = { window.teamHeading, window.playerHeading }
     if YUI.IsForever then
         window.playerSort = MakeResultMenu(window.playerHeading, PlayerSortOptions, function(value) Finder:SetPlayerSort(value) end)
+        if Finder.Locations then
+            window.playerArea = MakeResultMenu(window.playerHeading, View.PlayerAreaOptions, function(value)
+                Finder:ToggleResultFilter("player", "area", value)
+            end)
+        end
         local range = g:CreateFrame(window.playerHeading)
         range.label = Label(range, FONT_SIZE - 1)
         range.separator = Label(range, FONT_SIZE - 1, "CENTER")
@@ -2649,6 +3239,8 @@ local function Build()
     root:SetScript("OnHide", function(frame)
         SetBeaconPulse(window.header.mark, false)
         if window.hiddenList then window.hiddenList:Hide() end
+        if window.favoriteEditor then window.favoriteEditor:Hide() end
+        if window.favoriteList then window.favoriteList:Hide() end
         if window.dragging then
             root:StopMovingOrSizing()
             window.dragging = nil
@@ -2880,7 +3472,7 @@ local function PaintSection(window, heading, scope, state, width, shown, empty)
         local showSort = shown and state.scope == scope
         sort:SetShown(showSort)
         if showSort then
-            local order = state.playerSort or "native"
+            local order = state.locations and state.locations.sort or state.playerSort or "native"
             local label = L(order == "native" and "sort.label" or "sort.short_" .. order)
             window.measure:SetText(label)
             local size = max(76, ceil(window.measure:GetStringWidth()) + 31)
@@ -2949,6 +3541,23 @@ local function PaintSection(window, heading, scope, state, width, shown, empty)
                 Place(range.high, range, labelWidth + 47, y, 35, FILTER_HEIGHT)
                 right = right - size - GAP
                 active = active or filters.minLevel ~= nil or filters.maxLevel ~= nil
+            end
+            local area = window.playerArea
+            if area then
+                local visible = shown and state.locations ~= nil
+                area:SetShown(visible)
+                if visible then
+                    local mode = state.locations.filter
+                    local label = L("area.short_" .. (mode or "all"))
+                    window.measure:SetText(label)
+                    local size = max(68, ceil(window.measure:GetStringWidth()) + 31)
+                    Place(area, heading, right - size, 3, size, 26)
+                    SetButton(area, label, true, mode ~= nil, L("area.hint"))
+                    right = right - size - GAP
+                    active = active or mode ~= nil
+                elseif GUI().DropdownFrame and GUI().DropdownFrame.anchor == area then
+                    CloseDropdown(window)
+                end
             end
         end
         local clear = heading.clearFilters
@@ -3401,6 +4010,9 @@ local function Apply(window, state)
         local x = settingsX - width - 8
         Place(window.hiddenListButton, window.header, x, floor((head - 22) / 2), width, 22)
         SetButton(window.hiddenListButton, "", not state.publishing, false, L("action.hidden_list"))
+        x = x - width - 8
+        Place(window.favoriteButton, window.header, x, floor((head - 22) / 2), width, 22)
+        SetButton(window.favoriteButton, "", not state.publishing and state.searchStatus ~= "restricted", false, L("favorite.title"))
         SetButton(window.settings, "", true, false, L("action.settings"))
         rightTitleInset = bodyWidth - x + 8
     end
@@ -3559,6 +4171,7 @@ local function Apply(window, state)
             or hold.resultFilters ~= state.resultFilters or hold.playerSort ~= state.playerSort
             or hold.width ~= width or hold.top ~= rowY or hold.extent ~= extent
             or hold.withdrawnIDs ~= state.withdrawnIDs or hold.hiddenLeaderRevision ~= state.hiddenLeaderRevision
+            or hold.favoriteRevision ~= state.favoriteRevision
         then
             window.resultHold = nil
         else
@@ -3781,5 +4394,6 @@ function View:Render(state)
     window.applying = true
     Apply(window, state)
     self:RefreshHiddenList(window, state)
+    self:RefreshFavorites(window, state)
     window.applying = nil
 end

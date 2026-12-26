@@ -50,12 +50,16 @@ function CP.Managed()
     return out
 end
 function CP.DB()
+    local fresh = ns.db.cityPlates == nil
     ns.db.cityPlates = ns.db.cityPlates or {}
     local d = ns.db.cityPlates
     d.off = d.off or {}   -- [设置名] = true：插件关掉的、出城要开回来的
     d.qm = d.qm or {}     -- [设置名] = true：插件关的时候，那份「开着」是组队窗口替他开的（不是玩家的原值）
-    d.keep = d.keep or {} -- [设置名] = true：这趟进城玩家自己又打开了 → 出城前不再替他关（11-14 公会截图「开了，一会自己又关了」）
-    d.seen = d.seen or {} -- [设置名] = true：这趟进城已经判过一次（12-03 GI-406：之后再变成开 = 玩家自己开的，不靠 CVAR_UPDATE）
+    -- 12-26 修复「上线直接在城里不生效、必须从外面进城」：keep / seen 是本次进城的运行态，绝不能存进跨角色/跨上线的存档
+    if d.keep ~= nil or d.seen ~= nil then d.keep, d.seen = nil, nil end
+    if fresh then CP.keep, CP.seen, CP.touched, CP._entering, CP._loginPending = {}, {}, {}, nil, nil end
+    CP.keep = CP.keep or {}
+    CP.seen = CP.seen or {}
     if d.turnedOff then   -- 11-10 旧存档：只记了一项
         if d.key then d.off[d.key] = true end
         d.turnedOff, d.key = nil, nil
@@ -67,7 +71,7 @@ function CP.AnyOff() return next(CP.DB().off) ~= nil end
 function CP.Enabled() return CP.DB().on ~= false end
 function CP.SetOn(v)
     CP.DB().on = v and true or false
-    CP.DB().seen = nil   -- 重新打开：城里当场重判
+    CP.keep, CP.seen = {}, {}   -- 重新打开：城里当场重判
     if not v then CP.Restore() else CP.Update() end
 end
 
@@ -151,20 +155,42 @@ function CP.Restore()
     return true
 end
 
-function CP.Update()
+local function mapReady()
+    if C_Map and C_Map.GetBestMapForUnit then
+        local ok, m = pcall(C_Map.GetBestMapForUnit, "player")
+        if ok and m ~= nil and not secret(m) then return true end
+    end
+    if GetRealZoneText then
+        local ok, z = pcall(GetRealZoneText)
+        if ok and type(z) == "string" and not secret(z) and z ~= "" then return true end
+    end
+    return false
+end
+
+function CP.Update(fromLogin)
     if not ns.db then return end
     local d = CP.DB()
-    if combat() then CP.pending = true; return end
-    CP.pending = nil
+    fromLogin = fromLogin or CP._loginPending
+    if combat() then CP.pending = true; if fromLogin then CP._loginPending = true end; return end
+    CP.pending, CP._loginPending = nil, nil
     if not CP.Enabled() then return end
     CP.touched = CP.touched or {}
-    if not CP.InCity() then d.keep, d.seen = {}, nil; CP.touched = {}; CP.Restore(); return end
+    if fromLogin and not mapReady() then
+        -- 登录刚过 2 秒地图/区域名仍未就绪：别误判成「在城外」把名字恢复出来，再等 3 秒补判一次
+        if not CP._loginRetry and C_Timer and C_Timer.After then
+            CP._loginRetry = true
+            C_Timer.After(3, function() CP._loginRetry = nil; pcall(CP.Update, true) end)
+        end
+        return
+    end
+    if not CP.InCity() then CP.keep, CP.seen, CP.touched = {}, {}, {}; CP.Restore(); return end
+    if fromLogin then CP.keep, CP.seen, CP.touched = {}, {}, {} end
     local changed = false
     local q = qmDB()
     for _, k in ipairs(CP.Managed()) do
         local v = cvar(k)
         local byQM = qmOpened(k)
-        if d.off[k] then
+        if d.off[k] and not fromLogin then
             if v == "1" then
                 if byQM and qmCityPause() then
                     -- 组队窗口在城里又把它打开了：城里组队扫描本来就暂停 → 关回去。
@@ -176,13 +202,13 @@ function CP.Update()
                     d.off[k], d.qm[k] = nil, nil
                 else
                     d.off[k], d.qm[k] = nil, nil   -- 城里自己（或在别处）又开了：尊重，出城不再动
-                    d.keep[k] = true               -- 11-14 ⛔ 以前只清了记账没记「他开过」：城里换个小区域（ZONE_CHANGED）下一轮又关了
+                    CP.keep[k] = true               -- 11-14 ⛔ 以前只清了记账没记「他开过」：城里换个小区域（ZONE_CHANGED）下一轮又关了
                 end
             end
-        elseif v == "1" and (CP.touched[k] or d.seen[k]) and not byQM then
-            d.keep[k] = true   -- 11-14 进城时本来就关着、玩家在城里自己打开（不是组队窗口开的）：这趟不再替他关
+        elseif v == "1" and not fromLogin and (CP.touched[k] or CP.seen[k]) and not byQM then
+            CP.keep[k] = true   -- 11-14 进城时本来就关着、玩家在城里自己打开（不是组队窗口开的）：这趟不再替他关
             -- 12-03 GI-406「切换区域就会自动取消友方玩家姓名板」：Shift+V 不一定触发 CVAR_UPDATE（touched 记不上）→ 城里换小区域又被关；seen = 一趟进城只关一次
-        elseif v == "1" and not d.keep[k] and not (byQM and not qmCityPause()) then
+        elseif v == "1" and not CP.keep[k] and not (byQM and not qmCityPause()) then
             if setCV(k, "0") then
                 d.off[k] = true
                 if byQM then d.qm[k] = true end
@@ -190,7 +216,7 @@ function CP.Update()
             end
         end
     end
-    for _, k in ipairs(CP.Managed()) do if d.keep[k] or cvar(k) ~= "1" then d.seen[k] = true end end   -- 没关成（受保护）的不算：下次换区域再试
+    for _, k in ipairs(CP.Managed()) do if CP.keep[k] or cvar(k) ~= "1" then CP.seen[k] = true end end   -- 没关成（受保护）的不算：下次换区域再试
     CP.touched = {}
     if changed and d.noteV ~= 2 then
         d.noteV, d.noted = 2, true
@@ -211,11 +237,11 @@ local function isManaged(name)
     for _, k in ipairs(CP.KEYS) do if k == name then return true end end
     return false
 end
-ev:SetScript("OnEvent", function(_, e, a1)
+ev:SetScript("OnEvent", function(_, e, a1, a2)
     if e == "PLAYER_REGEN_ENABLED" and not CP.pending then return end
     if e == "CVAR_UPDATE" then
-        -- 只管自己那几项、不是自己改的；下一帧再判（组队窗口先改设置、后记「我开的」）
-        if CP._setting or type(a1) ~= "string" or not isManaged(a1) then return end
+        -- 只管自己那几项、不是自己改的；登录/过图 2 秒稳定期内忽略系统/其它插件同步的 CVAR_UPDATE，避免误标为「玩家手动打开」
+        if CP._setting or CP._entering or type(a1) ~= "string" or not isManaged(a1) then return end
         if not (ns.db and (CP.AnyOff() or CP.InCity())) then return end
         CP.touched = CP.touched or {}
         CP.touched[a1] = true   -- 11-14 不是插件改的：记一笔，Update 里看是不是玩家自己打开的
@@ -226,10 +252,18 @@ ev:SetScript("OnEvent", function(_, e, a1)
         else CP._queued = nil; pcall(CP.Update) end
         return
     end
-    if e == "PLAYER_ENTERING_WORLD" and C_Timer and C_Timer.After then
-        C_Timer.After(2, function() pcall(CP.Update) end)   -- 刚进图地图编号可能还没好
+    if e == "PLAYER_ENTERING_WORLD" then
+        local fromLogin = (a1 == true or a2 == true or a1 == nil)
+        if fromLogin then CP.keep, CP.seen, CP.touched = {}, {}, {} end
+        if C_Timer and C_Timer.After then
+            CP._entering = true
+            C_Timer.After(2, function() CP._entering = nil; pcall(CP.Update, fromLogin) end)   -- 刚进图地图编号可能还没好
+            return
+        end
+        pcall(CP.Update, fromLogin)
         return
     end
+    if CP._entering then return end   -- 登录 2 秒稳定期内的早期 ZONE_CHANGED 等 2 秒后再统一判，防止提前锁 seen/keep
     pcall(CP.Update)
 end)
 

@@ -701,13 +701,14 @@ function B.Pop(row, brief)
     m:Show()
     return m
 end
-local function menu(self, mb)
+local function menu(self, mb, down)
+    if down ~= nil and GetCVarBool and (down and true or false) ~= (GetCVarBool("ActionButtonUseKeyDown") and true or false) then return end
     if mb == "RightButton" then B.Pop(rawget(self, "row")) end
 end
 local function rowButton(i)
     local b = CreateFrame("Button", "GearInsightForeverBuffCheckRow" .. i, win, "SecureActionButtonTemplate")
     b:SetHeight(16)
-    if b.RegisterForClicks then b:RegisterForClicks("AnyDown") end
+    if b.RegisterForClicks then b:RegisterForClicks("AnyUp", "AnyDown") end
     b.hl = b:CreateTexture(nil, "HIGHLIGHT")
     b.hl:SetAllPoints(b); b.hl:SetColorTexture(1, 1, 1, 0.08)
     b.fs = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")

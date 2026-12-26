@@ -45,6 +45,7 @@ local FOREVER_WINDOW_DEFAULTS = {
     socialFontSize = 14,
     characterEnhancementEnabled = true,
     characterBottomTabs = true,
+    characterStatsEnabled = true,
 }
 
 local COMMON_KEYS = {
@@ -93,6 +94,7 @@ local function ApplyDefaults(config)
         config.manageErrorMessages = false
     end
     if YUI.IsForever == true then
+        if type(config.characterStatsSelections) ~= "table" then config.characterStatsSelections = {} end
         for key, value in pairs(FOREVER_WINDOW_DEFAULTS) do
             if key == "socialFontSize" then
                 if not Native:IsValidSocialFontSize(config[key]) then config[key] = value end
@@ -218,13 +220,33 @@ function Native:GetWindowEnhancementController(key)
     return ReadExternal(WindowSkinController, key) or ReadExternal(ProfileSkinController, key)
 end
 
+local stats = YUI.IsForever and YUI.CharacterStatsPanelForever
+local sheet = stats and stats.Sheet
+
+local function ApplyCharacterStats(native, config, controller)
+    if not sheet then return end
+    local enabled = native.runtimeEnabled and config.characterEnhancementEnabled and config.characterStatsEnabled
+    sheet.Apply(enabled and not controller and config.characterStatsSelections or nil)
+end
+
+function Native:GetCharacterPlaystyleField()
+    if not sheet then return end
+    local selections = self:GetConfig().characterStatsSelections
+    return stats.PlaystyleField(selections, nil, function()
+        return self:GetConfig().characterStatsSelections == selections
+    end, function()
+        if sheet.selections == selections then sheet.RefreshPreset() end
+    end)
+end
+
 local lastFriends, lastCharacter, lastInspect
 local function ApplyWindowOptions(native, config, forceFriends, forceCharacter)
     local friends = native:GetWindowEnhancementController("friends")
     local character = native:GetWindowEnhancementController("character")
     local inspect = native:GetWindowEnhancementController("inspect")
     local friendsChanged = friends ~= lastFriends
-    local characterChanged = character ~= lastCharacter or inspect ~= lastInspect
+    local sheetChanged = character ~= lastCharacter
+    local characterChanged = sheetChanged or inspect ~= lastInspect
     lastFriends, lastCharacter, lastInspect = friends, character, inspect
     if native.ApplySocialListCompact and (forceFriends or friendsChanged) then
         config = config or native:GetConfig()
@@ -235,6 +257,9 @@ local function ApplyWindowOptions(native, config, forceFriends, forceCharacter)
     if native.ApplyCharacterBottomTabs and (forceCharacter or characterChanged) then
         config = config or native:GetConfig()
         native:ApplyCharacterBottomTabs(native.runtimeEnabled and config.characterEnhancementEnabled and config.characterBottomTabs)
+    end
+    if sheet and (forceCharacter or sheetChanged) then
+        ApplyCharacterStats(native, config or native:GetConfig(), character)
     end
     if not friendsChanged and not characterChanged then return false end
     local settings = YUI.Settings
@@ -270,6 +295,10 @@ function Native:SetOption(key, enabled)
         ApplyWindowOptions(self, config, true, false)
         return true
     end
+    if key == "characterStatsEnabled" then
+        ApplyCharacterStats(self, config, self:GetWindowEnhancementController("character"))
+        return true
+    end
     if key == "characterEnhancementEnabled" or key == "characterBottomTabs" then
         ApplyWindowOptions(self, config, false, true)
         return true
@@ -303,7 +332,7 @@ function Native:Refresh(reason)
     if self.PlayerAuras then self.PlayerAuras:Refresh(reason) end
     if self.RefreshQuestLootSparkles then self:RefreshQuestLootSparkles(reason) end
     if self.RefreshWindowMovement then self:RefreshWindowMovement(reason) end
-    if self.ApplySocialListCompact or self.ApplyCharacterBottomTabs then
+    if self.ApplySocialListCompact or self.ApplyCharacterBottomTabs or sheet then
         ApplyWindowOptions(self, self:GetConfig(), true, true)
     end
     if YUI.IsRetail == true then

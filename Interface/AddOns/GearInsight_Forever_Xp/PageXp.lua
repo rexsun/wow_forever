@@ -214,7 +214,7 @@ local function useBtn(row)
     local b = CreateFrame("Button", nil, UIParent, "SecureActionButtonTemplate,UIPanelButtonTemplate")
     b:SetSize(mini and 30 or 56, mini and 18 or 20)
     b.row, b.mini = row, mini
-    if b.RegisterForClicks then b:RegisterForClicks("AnyDown") end
+    if b.RegisterForClicks then b:RegisterForClicks("AnyUp", "AnyDown") end
     if ns.SkinButton then ns.SkinButton(b) end
     if RegisterStateDriver and b.SetAttribute then
         b:SetAttribute("_onstate-gixpuse", [[ if newstate == "1" then self:Hide() end ]])

@@ -18,7 +18,7 @@ end
 -- Beta diagnostics share the existing encounter lifetime. No combat log,
 -- player identity, free text, absolute clock or native child is recorded.
 -- 团本逻辑修订号只在开场时写入，历史记录不随插件更新补标。
-local RAID_REVISION = 26
+local RAID_REVISION = 35
 local FRAME_LIMIT, WILD_LIMIT, DISPLAY_LIMIT = 64, 96, 128
 local MAX_PULLS, PER_BOSS, MAX_ROWS, PEAK, MAX_TAGS = 48, 4, 256, 24, 64
 local function Numeric(v)
@@ -34,6 +34,38 @@ local function Elapsed(c)
     local now = Numeric(API.Now())
     if now then c.ms = math.max(c.ms, math.floor((now - c.start) * 1000 + .5)) end
     return c.ms
+end
+-- Q,1 仅保留实际走过的判断。编号是协议常量，不按能力清单的排序重新编号。
+-- 每场至多 32 个不同的 (步骤、目录法术、分支)，不用时不分配，不重复查游戏。
+local witnessIDs = {
+    airPhase=1, attuneMove=2, bearProof=3, breakerLead=4, cascadeEnd=5, chainWindow=6,
+    chaseBreak=7, crystalShift=8, dreamCast=9, fireTarget=10, gazeClock=11, gazeTarget=12, markGain=13,
+    mine=14, name=15, native=16, npc=17, orbStorm=18,
+    pairedYell=19, peer=20, pierceWindow=21, pulseWindow=22, self=23, slot=24,
+    snowLead=25, spray=26, squallReturn=27, tankExact=28, tearWave=29,
+    totemRevival=30, unitName=31, wildCancel=32, huntress=33, peerTarget=34,
+    wakeBreath=35,
+}
+function Context:Witness(key, spell, variant)
+    local c = self.capture
+    local run = c and c.run
+    if not run or not c.canWitness or self.faulted or self.monitoring == false then return end
+    local step = witnessIDs[key]
+    local id = Numeric(spell)
+    if not step or not id or id < 1 or id > 2147483647 or id%1 ~= 0 then return end
+    if issecretvalue and issecretvalue(variant) then return end
+    local branch = variant == nil and 1 or variant
+    if type(branch) ~= "number" or not (branch >= 1 and branch <= 9 and branch%1 == 0) then return end
+    local code = id*512 + step*10 + branch
+    local seen = c.witnessSeen
+    if seen and seen[code] then return end
+    if not seen then
+        seen = {}
+        c.witnessSeen, run.witnesses = seen, {}
+    end
+    local rows = run.witnesses
+    if #rows >= 32 then c.canWitness, run.witnessFull = false, true; return end
+    seen[code], rows[#rows+1] = true, code
 end
 -- R1 rule<n> records preserve which stages actually ran, even after the
 -- example budget is full. No engine playback or on-screen hit is inferred.
@@ -411,6 +443,7 @@ local function StartCapture(pull, size)
         end
     end
     Context.capture = { run = run, start = start, ms = 0, tags = 0, indices = indices, auraRoutes = {},
+        canWitness = not pull.unmatched and not pull.boss.practice and run.boss and run.boss > 0,
         slotStates = {}, tankRoutes = {}, bindingStates = {},
         unmatched = pull.unmatched, personal = personal, filterIndex = filterIndex,
         tokens = {}, instances = {}, actors = {}, lastAura = {},
@@ -502,6 +535,11 @@ local function CaptureSettings(pull, force)
     if not c then return end
     local role = Context.snapshot and Context.snapshot.role
     if not force and c.configured and c.role == role and c.dead == pull.dead then return end
+    -- Q,1 只有整场职责。换职责后仍保留其他回执，不把前一段判断算到新职责。
+    if c.configured and c.role ~= role then
+        c.canWitness, c.run.witnessRoleChanged = false, true
+        c.witnessSeen, c.run.witnesses, c.run.witnessFull = nil, nil, nil
+    end
     c.configured, c.role, c.dead = true, role, pull.dead
     c.run.rank = Context.snapshot.rank
     c.run.role = role == "T" and "T" or role == "H" and "H" or role == "D" and "D" or nil
@@ -613,12 +651,13 @@ local function Broadcast(self, force, roster)
                 end
             end
             if roster and pull and pull.rescueObserver and not dead then self:RefreshRescuePeers(pull) end
+            if roster and pull and pull.peerTargets then self:RefreshPeerTargets(pull, true) end
             return UpdateRank(old, rank)
         end
     end
     self.snapshot = {
         map = room.map, boss = boss, epoch = self.epoch, role = role, otherTanks = tanks, rank = rank,
-        dead = dead, difficulty = room.difficulty,
+        dead = dead, watchRaid = pull and pull.watchRaid, difficulty = room.difficulty,
     }
     local swap = pull and pull.swapObserver
     if swap and self.capture and old and old.epoch == self.epoch then
@@ -645,6 +684,7 @@ local function Broadcast(self, force, roster)
     Publish(self.snapshot)
     self.publishing = nil
     if swap and self.pull == pull then self:RefreshTank(pull) end
+    if pull and self.pull == pull and pull.peerSpec then self:RefreshPeerTargets(pull, roster) end
     if roster and pull and self.pull == pull and pull.rescueObserver and not dead then self:RefreshRescuePeers(pull) end
     if pull and self.capture then pcall(CaptureSettings, pull, swap ~= nil) end
     if pull and Timeline.pull then Timeline:Update(API.Now()) end
@@ -791,7 +831,7 @@ local function WildChange(c,pull)
     return change
 end
 local function WithdrawReason(pull,uid,why,change)
-    if pull.dead then return 8 end
+    if pull.dead and not pull.watchRaid then return 8 end
     if why then return why end
     if pull.display[pull.items.timeline] == false then return 6 end
     if change then return change end
@@ -871,7 +911,7 @@ function Context:Emit(item, edge, seconds, visualOnly, soundOnly, evidence, tank
         return
     end
     local index = self.capture and self.capture.indices[item]
-    if pull.dead or item.source == "unavailable" then
+    if pull.dead and not (pull.watchRaid and item.raidWide) or item.source == "unavailable" then
         if self.capture then self:Trace(pull.dead and "missDead" or "missUnavailable", item.id, nil, index) end
         return
     end
@@ -1214,6 +1254,7 @@ function Context:BeginPull(id, recovering, size)
     self.pull = pull
     pcall(StartCapture, pull, size)
     pull.dead = API.Dead()
+    pull.watchRaid = not boss.practice
     for _, item in ipairs(boss.items) do pull.items[item.key] = item end
     On(pull, "ENCOUNTER_END", EndEvent)
     if self.capture then On(pull, "YUI_SOUND_BINDING_STATUS_CHANGED", BindingChanged) end
@@ -1567,7 +1608,7 @@ do
     local casts = {
         [3345]={1263086,1263726},
         [3338]={1306438,1271848}, [3346]={1269546,1270498,1289434}, [3341]={1271414,1294914},
-        [3342]={1289916,1286043}, [3347]={1289129,1280472,1280634}, [3348]={1270643,1270648},
+        [3342]={1289916,1286043}, [3347]={1289129,1280472,1280634}, [3348]={1270643,1270648,1296416},
         [3339]={1291107,1291088,1291080,1291019,1291383},
     }
     local competition = { [3345]=1263086, [3346]=1269546, [3342]=1289916, [3347]=1289129, [3339]=1291107 }
@@ -1899,7 +1940,7 @@ do
         [3484]={1303673,1305127,1305867,1322304,1304518},
         [3487]={1295651,1295752,1298674,1296873,1296945,1297898,1297966,1297971},
         [3485]={1292397,1292407,1292375,1292376,1293180,1292465},
-        [3490]={1305343,1292387,1310753,1293002,1292396,1292753,1292467,1292989,1305053,1308915},
+        [3490]={1305343,1292387,1310753,1293002,1292396,1292753,1292467,1292989,1305053,1308915,1295565},
         [3488]={1295704,1295767,1295903,1295719,1295984,1295983,1296016,1295809,1295687,1295722,1296468,1296469,1301741,1304890,1304892},
         [1084]={1297517,1298428,267197,18392,22686,18431,18435,1298427,1298437,18500},
     }
@@ -2156,6 +2197,30 @@ do
         lines[header] = string.format("%s,1,%d,%d,%d",tag,math.min(MAX,(skipped or 0)+math.max(0,count-limit)),
             math.min(MAX,failed),#lines-header)
     end
+    -- 只在导出时展开。不能挤掉旧版输入或原有诊断信息。
+    local function witnessLine(run)
+        local rev = integer(rawget(run,"raidRevision"))
+        if not rev or rev < 28 or rev > RAID_REVISION or not integer(run.boss) or run.boss == 0
+            or public(rawget(run,"witnessRoleChanged")) then return end
+        local rows = rawget(run,"witnesses")
+        if secret and secret(rows) then return end
+        if rows ~= nil and (not plain(rows) or #rows > 32) then return end
+        local size = rows and #rows or 0
+        local full = public(rawget(run,"witnessFull"))
+        if full and size ~= 32 then return end
+        local fields = {"Q",1,full and 1 or 0,size}
+        local seen = {}
+        for i=1,size do
+            local code = Numeric(rawget(rows,i))
+            if not code or code%1 ~= 0 or code < 512 or code >= 2147483648*512 or seen[code] then return end
+            local id, flag = math.floor(code/512), code%512
+            local step, branch = math.floor(flag/10), flag%10
+            if step < 1 or step > (rev >= 32 and 35 or rev >= 31 and 34 or 33) or branch == 0 then return end
+            seen[code] = true
+            fields[#fields+1], fields[#fields+2], fields[#fields+3] = step, id, branch
+        end
+        return table.concat(fields,",")
+    end
     -- L,1,略去的专项行数,按 I 行顺序的公开等级（0 为未记录）。不改变旧版 I
     -- 的宽度、骷髅标志或个体序号。只写敌对读条，损坏的级别绝不原样导出。
     local function append(run,lines,inputBytes,firstEvent)
@@ -2201,6 +2266,12 @@ do
             levels = levels or {}
             for i=1,count do levels[i] = levels[i] or 0 end
             lines[#lines+1] = "L,1,"..omitted..(count > 0 and ","..table.concat(levels,",") or "")
+        end
+        local extra = witnessLine(run)
+        if extra then
+            local bytes = (inputBytes or 128*132) + #extra
+            for i=1,#lines do bytes = bytes + #lines[i]+1 end
+            if bytes <= 65536 then lines[#lines+1] = extra end
         end
     end
     function Context:AppendSamples(run,lines,inputBytes,firstEvent) pcall(append,run,lines,inputBytes,firstEvent) end
