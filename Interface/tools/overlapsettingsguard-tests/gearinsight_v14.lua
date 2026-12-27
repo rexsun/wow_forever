@@ -17,7 +17,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     -- 1.6.x
     { id = "gi.aspecttrinket", values = { aspTr = { on = false } }, owner = "YUI" },
     { id = "gi.commissiontrinket", values = { [""] = { mtComm = false } }, owner = "YUI" },
-    { id = "gi.hunterremind", values = { tsRemind = { on = false }, aspRemind = { on = false } }, owner = "YUI" },
+    -- 1.15.10 adds a Lone Wolf "dismiss your pet" icon with a message and sound in raids (lwRemind, nil = on).
+    { id = "gi.hunterremind", values = { tsRemind = { on = false }, aspRemind = { on = false }, lwRemind = { on = false } }, owner = "YUI" },
     { id = "gi.slotdurability", values = { ui = { dura = false } }, owner = "YUI" },
     -- 1.9.x: posts to party/raid chat when a quest-mate invitee joins and when the shared quest is done.
     -- 1.14.13 reads welcomeOn (true = on, nil = off) instead of welcomeOff.
@@ -54,6 +55,11 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     { id = "gi.raidtools", values = { raidCurse = { on = false }, raidTools = { hyjalAuto = false } }, owner = "YUI" },
     -- 1.15.5: records every trade and mail and shows trade alerts; guard is read even while on is false.
     { id = "gi.tradelog", values = { tradeLog = { on = false, guard = false } }, owner = "YUI" },
+    -- 1.15.10: equips other ammo by itself, docks a gear panel to the character and inspect windows, and lists
+    -- the dungeon in the group finder when a recruit message is sent; nil reads as on for all three.
+    { id = "gi.ammoswap", values = { ammoSwap = { on = false } }, owner = "YUI" },
+    { id = "gi.gearside", values = { ui = { gearSide = false } }, owner = "YUI" },
+    { id = "gi.lfglist", values = { ["dchat.rec"] = { lfgList = false } }, owner = "YUI" },
   }
   local BUFFASK = { buffAsk = { auto = false, field = false, dmode = "off", ss = false } }
 
@@ -94,7 +100,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       raidScan = { aiWords = "zu" }, trkRemind = { snd = false },
       raidTears = { pos = 4 }, soulstone = { tell = false }, pvpbg = { avMap = false, lock = true },
       raidPrep = { sched = { day = 3 } }, raidBuild = { recNote = "LF tank" },
-      raidCurse = { sound = false }, raidTools = { hyjalCM = true }, tradeLog = { bigGold = 50 } }
+      raidCurse = { sound = false }, raidTools = { hyjalCM = true }, tradeLog = { bigGold = 50 },
+      ammoSwap = { white = true }, lwRemind = { snd = false }, dchat = { rec = { noTag = true } } }
   end
 
   local function Saved(db)
@@ -132,6 +139,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       SetDMode = function(m) db.buffAsk.dmode = m end,
       SyncEvents = count("sync"),
     }
+    gi.AmmoSwap = { SetOn = onSwitch("ammoSwap", "on") }
+    gi.LoneWolfRemind = { SetOn = onSwitch("lwRemind", "on"), Check = count("loneWolf") }
     gi.TrinketWin = { SetOn = onSwitch("ui", "trinketWin"), Apply = count("trinketWin"), HyjalCheck = count("hyjal") }
     gi.Supply = { SetOpt = function(k, v) onSwitch("supply", k)(v) end }
     gi.SetFeature = function(key, v) if key == "mounttrinket" then db.mountTrinket = (not v) and false or nil end end
@@ -191,6 +200,9 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     eq(db.raidCurse.sound, false, "curse monitor sound choice kept")
     eq(db.raidTools.hyjalCM, true, "Hyjal tool choice kept")
     eq(db.tradeLog.bigGold, 50, "trade alert gold threshold kept")
+    eq(db.ammoSwap.white, true, "vendor ammo choice kept")
+    eq(db.lwRemind.snd, false, "Lone Wolf reminder sound choice kept")
+    eq(db.dchat.rec.noTag, true, "recruit message tag choice kept")
     local gi = BuildGI(db)
     w.Login()
     for _, rule in ipairs(RULES) do eq(StatusOf(w.ns.Check(), rule.id), "off", rule.id) end
@@ -213,7 +225,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       prep = calls.prep or 0, dnav = calls.dnav or 0, bags = calls.bags or 0, sync = calls.sync or 0,
       trinketWin = calls.trinketWin or 0, lockout = calls.lockout or 0, wheel = calls.wheel or 0,
       soulstone = calls.soulstone or 0, tears = calls.tears or 0, hyjal = calls.hyjal or 0,
-      bankStrip = calls.bankStrip or 0, curses = calls.curses or 0, tradeAlert = calls.tradeAlert or 0 }
+      bankStrip = calls.bankStrip or 0, curses = calls.curses or 0, tradeAlert = calls.tradeAlert or 0,
+      loneWolf = calls.loneWolf or 0 }
     gi.TradeReceipt.SetOn(true)
     w.RunTimers()
     eq(db.ui.tradeReceipt2, false, "trade receipt whisper is reverted")
@@ -254,6 +267,13 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     gi.Supply.SetOpt("auto", true)
     w.RunTimers()
     eq(db.supply.auto, false, "raid supplies auto-open is reverted")
+    gi.AmmoSwap.SetOn(true)
+    w.RunTimers()
+    eq(db.ammoSwap.on, false, "ammo swap is reverted")
+    gi.LoneWolfRemind.SetOn(true)
+    w.RunTimers()
+    eq(db.lwRemind.on, false, "Lone Wolf reminder is reverted")
+    ok((calls.loneWolf or 0) > before.loneWolf, "a shown Lone Wolf icon is hidden at once")
     db.xpcheck.prep, db.prof.quick, db.prof.btn, db.buffAsk.ss = nil, nil, nil, nil
     db.aspTr.on, db.tsRemind.on, db.aspRemind.on, db.mtComm, db.ui.dura = true, nil, nil, nil, nil
     db.qm.welcomeOn = true
@@ -267,6 +287,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     db.raidPrep.remind, db.raidPrep.bankAlert, db.raidBuild.listDetect = true, true, true
     db.raidScan.aiOpen, db.raidCurse.on, db.raidTools.hyjalAuto = true, true, nil
     db.tradeLog.on, db.tradeLog.guard = true, true
+    db.ammoSwap.on, db.lwRemind.on, db.ui.gearSide, db.dchat.rec.lfgList = nil, nil, nil, nil
     w.Tick()
     for _, rule in ipairs(RULES) do AssertValues(db, rule.values, rule.id .. " after settings-page edits") end
     AssertValues(db, BUFFASK, "gi.buffask after settings-page edits")
@@ -302,6 +323,10 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     eq(db.raidCurse.on, nil)
     eq(db.raidTools.hyjalAuto, nil)
     eq(db.tradeLog.on, nil)
+    eq(db.ammoSwap.on, nil)
+    eq(db.lwRemind.on, nil)
+    eq(db.ui.gearSide, nil)
+    eq(db.dchat.rec.lfgList, nil)
     for _, rule in ipairs(RULES) do eq(StatusOf(w.ns.Check(), rule.id), "inactive", rule.id) end
   end)
 
@@ -476,6 +501,30 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     local trades = ReadFile(root .. "../YUI/Components/TradeEnhancement/TradeEnhancement.lua")
     ok(trades:find("self:Configure(enabled and db.tradeHistory == true, enabled and db.tradeWhisper == true)", 1, true),
       "YUI's Trade History owns the trade log")
+    -- 1.15.10: the Hunter module loads at login; both read their switch each time and nil reads as on.
+    has("../GearInsight_Forever_ClassHunter/AmmoSwap.lua", { "ns.AmmoSwap = S",
+      "if type(ns.db.ammoSwap) ~= \"table\" then ns.db.ammoSwap = {} end", "function S.On() return ns.db ~= nil and S.DB().on ~= false end",
+      "    if not S.On() then return \"off\" end\n    local mode = S.DesiredMode(why)" })
+    has("../GearInsight_Forever_ClassHunter/LoneWolfRemind.lua", { "ns.LoneWolfRemind = W",
+      "if type(ns.db.lwRemind) ~= \"table\" then ns.db.lwRemind = {} end", "function W.On() return ns.db ~= nil and W.DB().on ~= false end",
+      "function W.Check(why)" })
+    local petMenu = ReadFile(root .. "../YUI/Products/YActionBar/ClassBars_Forever.lua")
+    ok(petMenu:find("{ 2641 }", 1, true), "YUI's Hunter pet menu carries Dismiss Pet")
+    -- 1.15.10: the first character or inspect window loads the panel, which stays hidden while gearSide is false.
+    has("GearSideHook.lua", { "if v == nil then return not (u and u.gearSide == false) end" })
+    has("../GearInsight_Forever_GearSide/GearSide.lua", {
+      "function GS.Enabled() return not (ns.db and ns.db.ui and ns.db.ui.gearSide == false) end",
+      "    if not GS.Enabled() and not forceShow then\n        if panels[kind] then panels[kind]:Hide() end\n        return\n    end",
+      'p:SetPoint("TOPLEFT", host, "TOPRIGHT", xOff, 0)' })
+    local gearCard = ReadFile(root .. "../YUI/Components/CharacterEquipmentInfo/CharacterEquipmentInfo.lua")
+    ok(gearCard:find("    showSummary = true,", 1, true), "YUI shows its gear summary card by default")
+    ok(gearCard:find('playerCard:SetPoint("TOPLEFT", host, "TOPRIGHT", CARD_GAP, 0)', 1, true), "YUI's gear card uses the same edge")
+    -- 1.15.10: sending a recruit message also lists the dungeon unless dchat.rec.lfgList is false.
+    has("../GearInsight_Forever_Group/DungeonChatCore.lua", { "    ns.db.dchat = ns.db.dchat or {}\n    local d = ns.db.dchat\n    d.rec = d.rec or {}" })
+    has("../GearInsight_Forever_GroupUI/LfgListAuto.lua", {
+      "function A.On() return DC.DB().rec.lfgList ~= false end",
+      "function A.OnSend(n)\n    if not A.On() then return false end" })
+    has("../GearInsight_Forever_GroupUI/DungeonChat.lua", { "local lfg = ns.LfgListAuto and ns.LfgListAuto.OnSend(n)" })
     local hudDefaults = ReadFile(root .. "../YUI/Products/YHUD/Product/Defaults.lua")
     ok(hudDefaults:find("trinkets.enabled = NormalizeBoolean(trinkets.enabled, true)", 1, true), "YUI's HUD shows trinkets by default")
   end)

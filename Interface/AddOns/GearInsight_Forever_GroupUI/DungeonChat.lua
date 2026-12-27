@@ -1885,125 +1885,108 @@ local function vbg(fr, r, g, b, a, er, eg, eb)
     fr:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
     fr:SetBackdropColor(r, g, b, a); fr:SetBackdropBorderColor(er or 0.3, eg or 0.3, eb or 0.32, 1)
 end
+local voiceSrc = [=[
+local DC,ns,L,vbg,tip,HIDE=...
+return function()
+ local W,H=330,226
+ local f=CreateFrame("Frame","GearInsightForeverDCVoice",UIParent,BackdropTemplateMixin and "BackdropTemplate" or nil)
+ f:SetSize(W,H);f:SetFrameStrata("DIALOG");f:SetToplevel(true);f:EnableMouse(true);f:SetClampedToScreen(true)
+ f:SetMovable(true);f:RegisterForDrag("LeftButton")
+ f:SetScript("OnDragStart",f.StartMoving);f:SetScript("OnDragStop",f.StopMovingOrSizing)
+ vbg(f,0.035,0.04,0.055,1,0.75,0.6,0.22)
+ local hd=CreateFrame("Frame",nil,f,BackdropTemplateMixin and "BackdropTemplate" or nil)
+ hd:SetPoint("TOPLEFT",1,-1);hd:SetPoint("TOPRIGHT",-1,-1);hd:SetHeight(26)
+ vbg(hd,0.16,0.12,0.04,1,0.16,0.12,0.04)
+ local t=hd:CreateFontString(nil,"OVERLAY","GameFontNormal");t:SetPoint("LEFT",10,0);t:SetText(L("语音","Voice"))
+ local st=hd:CreateFontString(nil,"OVERLAY","GameFontDisableSmall");st:SetPoint("LEFT",t,"RIGHT",8,0)
+ st:SetText(L("填好后可以带进喊话，也可以单独发一句","Add to your shout or send it on its own"))
+ local x=ns.Button(hd,"×",22,20,function() f:Hide() end);x:SetPoint("RIGHT",-3,0)
+ local function label(text,y)
+  local fs=f:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall");fs:SetPoint("TOPLEFT",12,y);fs:SetWidth(52);fs:SetJustifyH("RIGHT");fs:SetText(text);return fs
+ end
+ label(L("快捷","Quick"),-40)
+ f.boxes={}
+ for i,row in ipairs({{L("工具","App"),L("YY / KK / QQ","YY / KK / Discord")},{L("号码","Number"),L("频道号 / 邀请码","channel / invite code")},{L("频道","Channel"),L("选填","optional")}}) do
+  local y=-68-(i-1)*26;label(row[1],y-4)
+  local bg=CreateFrame("Frame",nil,f,BackdropTemplateMixin and "BackdropTemplate" or nil)
+  bg:SetPoint("TOPLEFT",72,y);bg:SetSize(W-72-12,20);vbg(bg,0,0,0,0.7)
+  local e=CreateFrame("EditBox",nil,bg);e:SetPoint("TOPLEFT",5,0);e:SetPoint("BOTTOMRIGHT",-5,0)
+  e:SetAutoFocus(false);e:SetFontObject(GameFontHighlightSmall);e:SetMaxLetters(24)
+  local ph=bg:CreateFontString(nil,"OVERLAY","GameFontDisableSmall");ph:SetPoint("LEFT",5,0);ph:SetText(row[2])
+  e:SetScript("OnTextChanged",function(self) ph:SetShown((self:GetText() or "")=="") end)
+  e:SetScript("OnEscapePressed",function() f:Hide() end)
+  e:SetScript("OnTabPressed",function() local nx=f.boxes[i%3+1];if nx then nx:SetFocus() end end)
+  e:SetScript("OnEditFocusGained",function() bg:SetBackdropBorderColor(0.75,0.6,0.22,1) end)
+  e:SetScript("OnEditFocusLost",function() bg:SetBackdropBorderColor(0.3,0.3,0.32,1) end)
+  f.boxes[i]=e
+ end
+ local sep=f:CreateTexture(nil,"ARTWORK");sep:SetColorTexture(0.75,0.6,0.22,0.35);sep:SetHeight(1);sep:SetPoint("TOPLEFT",10,-146);sep:SetPoint("TOPRIGHT",-10,-146)
+ local function save(on)
+  DC.SetVoice(f.boxes[1]:GetText(),f.boxes[2]:GetText(),f.boxes[3]:GetText())
+  local tool,num=DC.Voice()
+  if on and (tool=="" or num=="") then ns.Print(L("语音：工具和号码都要填","Voice: fill in both app and number"));return false end
+  DC.DB().rec.voiceOn=on or nil;f:Hide();DC.Render();return true
+ end
+ f.save=save
+ for _,e in ipairs(f.boxes) do e:SetScript("OnEnterPressed",function() save(true) end) end
+ label(L("喊话里","Shout"),-162)
+ local ok=ns.Button(f,L("带进喊话","Add to shout"),110,22,function() save(true) end);ok:SetPoint("TOPLEFT",72,-157)
+ local off=ns.Button(f,L("不带","Don't add"),70,22,function() save(false) end);off:SetPoint("LEFT",ok,"RIGHT",6,0)
+ f.okBtn,f.offBtn=ok,off
+ label(L("直接发","Send"),-192)
+ f.sendBtns={};local px=72
+ for _,c in ipairs({{"PARTY",L("小队","Party")},{"GUILD",L("公会","Guild")},{"RAID",L("团队","Raid")}}) do
+  local b=ns.Button(f,c[2],70,22,function()
+   DC.SetVoice(f.boxes[1]:GetText(),f.boxes[2]:GetText(),f.boxes[3]:GetText())
+   DC.SendVoice(c[1],f.boxes[1]:GetText(),f.boxes[2]:GetText(),f.boxes[3]:GetText())
+  end)
+  b:SetPoint("TOPLEFT",px,-187);px=px+76
+  tip(b,string.format(L("把语音发到%s","Send the voice line to %s"),c[2]),function() return DC.VoiceLine(f.boxes[1]:GetText(),f.boxes[2]:GetText(),f.boxes[3]:GetText()) or L("（先填工具和号码）","(fill in app and number first)") end)
+  f.sendBtns[c[1]]=b
+ end
+ f.quick={}
+ for i=1,5 do
+  local b=ns.Button(f,"",50,20,function(self)
+   local q=rawget(self,"_q");if not q then return end
+   if q.num then f.boxes[1]:SetText(q.tool);f.boxes[2]:SetText(q.num);f.boxes[3]:SetText(q.chan or "");save(true)
+   else f.boxes[1]:SetText(q.tool);f.boxes[2]:SetFocus() end
+  end)
+  b:Hide();f.quick[i]=b
+ end
+ f.layoutQuick=function()
+  local list={}
+  for _,q in ipairs(DC.GuildVoices()) do list[#list+1]=q end
+  for _,tt in ipairs({"YY","KK","QQ"}) do list[#list+1]={tool=tt,label=tt} end
+  local qx=72
+  for i,b in ipairs(f.quick) do
+   local q=list[i]
+   if q then
+    rawset(b,"_q",q);b:SetText(q.label);b:SetWidth(q.num and 66 or 40);b:ClearAllPoints();b:SetPoint("TOPLEFT",qx,-36);qx=qx+(q.num and 70 or 44)
+    b:SetScript("OnEnter",function(self)
+     GameTooltip:SetOwner(self,"ANCHOR_TOP")
+     if q.num then
+      GameTooltip:AddLine(q.label,1,0.82,0)
+      GameTooltip:AddLine(q.tool..L("：",": ")..q.num..((q.chan or "")~="" and (L(" 频道"," ch ")..q.chan) or ""),1,1,1,true)
+      GameTooltip:AddLine(L("点一下就填好并带进喊话","Click to fill in and add to the shout"),0.7,0.7,0.7,true)
+     else GameTooltip:AddLine(L("工具填「","App: \"")..q.tool..L("」，再填号码","\", then the number"),1,1,1,true) end
+     GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave",HIDE);b:Show()
+   else rawset(b,"_q",nil);b:Hide() end
+  end
+ end
+ return f
+end
+]=]
 function DC.ShowVoice(anchor)
     if not voiceBox then
-        local W, H = 330, 226
-        local f = CreateFrame("Frame", "GearInsightForeverDCVoice", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-        f:SetSize(W, H); f:SetFrameStrata("DIALOG"); f:SetToplevel(true); f:EnableMouse(true); f:SetClampedToScreen(true)
-        f:SetMovable(true); f:RegisterForDrag("LeftButton")
-        f:SetScript("OnDragStart", f.StartMoving); f:SetScript("OnDragStop", f.StopMovingOrSizing)
-        vbg(f, 0.035, 0.04, 0.055, 1, 0.75, 0.6, 0.22)
-        -- 标题栏
-        local hd = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
-        hd:SetPoint("TOPLEFT", 1, -1); hd:SetPoint("TOPRIGHT", -1, -1); hd:SetHeight(26)
-        vbg(hd, 0.16, 0.12, 0.04, 1, 0.16, 0.12, 0.04)
-        local t = hd:CreateFontString(nil, "OVERLAY", "GameFontNormal"); t:SetPoint("LEFT", 10, 0); t:SetText(L("语音", "Voice"))
-        local st = hd:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); st:SetPoint("LEFT", t, "RIGHT", 8, 0)
-        st:SetText(L("填好后可以带进喊话，也可以单独发一句", "Add to your shout or send it on its own"))
-        local x = ns.Button(hd, "×", 22, 20, function() f:Hide() end); x:SetPoint("RIGHT", -3, 0)
-        local function label(text, y)
-            local fs = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); fs:SetPoint("TOPLEFT", 12, y); fs:SetWidth(52); fs:SetJustifyH("RIGHT"); fs:SetText(text)
-            return fs
-        end
-        -- 快捷
-        label(L("快捷", "Quick"), -40)
-        -- 工具 / 号码 / 频道
-        f.boxes = {}
-        for i, row in ipairs({ { L("工具", "App"), L("YY / KK / QQ", "YY / KK / Discord") }, { L("号码", "Number"), L("频道号 / 邀请码", "channel / invite code") }, { L("频道", "Channel"), L("选填", "optional") } }) do
-            local y = -68 - (i - 1) * 26
-            label(row[1], y - 4)
-            local bg = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
-            bg:SetPoint("TOPLEFT", 72, y); bg:SetSize(W - 72 - 12, 20)
-            vbg(bg, 0, 0, 0, 0.7)
-            local e = CreateFrame("EditBox", nil, bg)
-            e:SetPoint("TOPLEFT", 5, 0); e:SetPoint("BOTTOMRIGHT", -5, 0)
-            e:SetAutoFocus(false); e:SetFontObject(GameFontHighlightSmall); e:SetMaxLetters(24)
-            local ph = bg:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); ph:SetPoint("LEFT", 5, 0); ph:SetText(row[2])
-            e:SetScript("OnTextChanged", function(self) ph:SetShown((self:GetText() or "") == "") end)
-            e:SetScript("OnEscapePressed", function() f:Hide() end)
-            e:SetScript("OnTabPressed", function() local nx = f.boxes[i % 3 + 1]; if nx then nx:SetFocus() end end)
-            e:SetScript("OnEditFocusGained", function(self) bg:SetBackdropBorderColor(0.75, 0.6, 0.22, 1) end)
-            e:SetScript("OnEditFocusLost", function(self) bg:SetBackdropBorderColor(0.3, 0.3, 0.32, 1) end)
-            f.boxes[i] = e
-        end
-        local sep = f:CreateTexture(nil, "ARTWORK"); sep:SetColorTexture(0.75, 0.6, 0.22, 0.35); sep:SetHeight(1)
-        sep:SetPoint("TOPLEFT", 10, -146); sep:SetPoint("TOPRIGHT", -10, -146)
-        local function save(on)
-            DC.SetVoice(f.boxes[1]:GetText(), f.boxes[2]:GetText(), f.boxes[3]:GetText())
-            local tool, num = DC.Voice()
-            if on and (tool == "" or num == "") then ns.Print(L("语音：工具和号码都要填", "Voice: fill in both app and number")); return false end
-            DC.DB().rec.voiceOn = on or nil
-            f:Hide(); DC.Render()
-            return true
-        end
-        f.save = save
-        for _, e in ipairs(f.boxes) do e:SetScript("OnEnterPressed", function() save(true) end) end
-        -- 喊话里
-        label(L("喊话里", "Shout"), -162)
-        local ok = ns.Button(f, L("带进喊话", "Add to shout"), 110, 22, function() save(true) end); ok:SetPoint("TOPLEFT", 72, -157)
-        local off = ns.Button(f, L("不带", "Don't add"), 70, 22, function() save(false) end); off:SetPoint("LEFT", ok, "RIGHT", 6, 0)
-        f.okBtn, f.offBtn = ok, off
-        -- 直接发（只发语音这一句，不改喊话）
-        label(L("直接发", "Send"), -192)
-        f.sendBtns = {}
-        local px = 72
-        for _, c in ipairs({ { "PARTY", L("小队", "Party") }, { "GUILD", L("公会", "Guild") }, { "RAID", L("团队", "Raid") } }) do
-            local b = ns.Button(f, c[2], 70, 22, function()
-                DC.SetVoice(f.boxes[1]:GetText(), f.boxes[2]:GetText(), f.boxes[3]:GetText())
-                DC.SendVoice(c[1], f.boxes[1]:GetText(), f.boxes[2]:GetText(), f.boxes[3]:GetText())
-            end)
-            b:SetPoint("TOPLEFT", px, -187); px = px + 76
-            tip(b, string.format(L("把语音发到%s", "Send the voice line to %s"), c[2]), function() return DC.VoiceLine(f.boxes[1]:GetText(), f.boxes[2]:GetText(), f.boxes[3]:GetText()) or L("（先填工具和号码）", "(fill in app and number first)") end)
-            f.sendBtns[c[1]] = b
-        end
-        -- 快捷一排：本公会 YY / KK（一点就填好并带进喊话）+ 只填工具名的 YY / KK / QQ
-        f.quick = {}
-        for i = 1, 5 do
-            local b = ns.Button(f, "", 50, 20, function(self)
-                local q = rawget(self, "_q")
-                if not q then return end
-                if q.num then
-                    f.boxes[1]:SetText(q.tool); f.boxes[2]:SetText(q.num); f.boxes[3]:SetText(q.chan or "")
-                    save(true)
-                else
-                    f.boxes[1]:SetText(q.tool); f.boxes[2]:SetFocus()
-                end
-            end)
-            b:Hide()
-            f.quick[i] = b
-        end
-        f.layoutQuick = function()
-            local list = {}
-            for _, q in ipairs(DC.GuildVoices()) do list[#list + 1] = q end
-            for _, tt in ipairs({ "YY", "KK", "QQ" }) do list[#list + 1] = { tool = tt, label = tt } end
-            local qx = 72
-            for i, b in ipairs(f.quick) do
-                local q = list[i]
-                if q then
-                    rawset(b, "_q", q)
-                    b:SetText(q.label); b:SetWidth(q.num and 66 or 40)
-                    b:ClearAllPoints(); b:SetPoint("TOPLEFT", qx, -36); qx = qx + (q.num and 70 or 44)
-                    b:SetScript("OnEnter", function(self)
-                        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-                        if q.num then
-                            GameTooltip:AddLine(q.label, 1, 0.82, 0)
-                            GameTooltip:AddLine(q.tool .. L("：", ": ") .. q.num .. ((q.chan or "") ~= "" and (L(" 频道", " ch ") .. q.chan) or ""), 1, 1, 1, true)
-                            GameTooltip:AddLine(L("点一下就填好并带进喊话", "Click to fill in and add to the shout"), 0.7, 0.7, 0.7, true)
-                        else
-                            GameTooltip:AddLine(L("工具填「", "App: \"") .. q.tool .. L("」，再填号码", "\", then the number"), 1, 1, 1, true)
-                        end
-                        GameTooltip:Show()
-                    end)
-                    b:SetScript("OnLeave", HIDE)
-                    b:Show()
-                else
-                    rawset(b, "_q", nil); b:Hide()
-                end
-            end
-        end
-        voiceBox = f
+        local fn = voiceSrc and (loadstring or load)(voiceSrc, "=DCVoiceBox")
+        voiceSrc = nil
+        local mk = fn and fn(DC, ns, L, vbg, tip, HIDE)
+        if mk then voiceBox = mk() end
     end
     local f = voiceBox
+    if not f then return end
     local tool, num, chan = DC.Voice()
     f.boxes[1]:SetText(tool); f.boxes[2]:SetText(num); f.boxes[3]:SetText(chan)
     if f.layoutQuick then pcall(f.layoutQuick) end
@@ -2015,52 +1998,61 @@ function DC.ShowVoice(anchor)
 end
 DC._VoiceBox = function() return voiceBox end   -- 测试用
 
+local copySrc = [=[
+local DC, ns, L, seg = ...
+local f = CreateFrame("Frame", "GearInsightForeverDCCopy", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+f:SetSize(440, 330); f:SetPoint("CENTER"); f:SetFrameStrata("DIALOG")
+f:EnableMouse(true); f:SetMovable(true); f:RegisterForDrag("LeftButton")
+f:SetScript("OnDragStart", f.StartMoving); f:SetScript("OnDragStop", f.StopMovingOrSizing)
+if f.SetBackdrop then
+    f:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
+    f:SetBackdropColor(0.04, 0.045, 0.06, 0.97); f:SetBackdropBorderColor(0.6, 0.5, 0.2, 1)
+end
+local t = f:CreateFontString(nil, "OVERLAY", "GameFontNormal"); t:SetPoint("TOPLEFT", 12, -10)
+t:SetText(L("复制到聊天群", "Copy for group chat"))
+local hint = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); hint:SetPoint("TOPRIGHT", -12, -12)
+hint:SetText(L("Ctrl+C 复制，粘到 QQ / 微信群", "Ctrl+C to copy"))
+f.opts = {}
+local x, y = 12, -34
+for _, o in ipairs(DC.COPY_OPTS) do
+    local key = o[1]
+    local b = seg(f, o[2], 96, function() DC.SetCopyOn(key, not DC.CopyOn(key)); DC.RefreshCopy() end)
+    if x + 100 > 430 then x, y = 12, y - 26 end
+    b:SetPoint("TOPLEFT", x, y); x = x + 102
+    f.opts[key] = b
+end
+local bg = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
+bg:SetPoint("TOPLEFT", 12, -92); bg:SetPoint("BOTTOMRIGHT", -12, 44)
+if bg.SetBackdrop then
+    bg:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
+    bg:SetBackdropColor(0, 0, 0, 0.6); bg:SetBackdropBorderColor(0.3, 0.3, 0.32, 1)
+end
+local e = CreateFrame("EditBox", nil, bg)
+e:SetPoint("TOPLEFT", 6, -6); e:SetPoint("BOTTOMRIGHT", -6, 6)
+if e.SetMultiLine then e:SetMultiLine(true) end
+e:SetAutoFocus(false); e:SetFontObject(ChatFontNormal or GameFontHighlight)
+e:SetScript("OnEscapePressed", function() f:Hide() end)
+e:SetScript("OnTextChanged", function(self, user) if user then self:SetText(rawget(f, "text") or ""); self:HighlightText() end end)
+e:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+f.edit = e
+local close = ns.Button(f, L("关闭", "Close"), 90, 24, function() f:Hide() end)
+close:SetPoint("BOTTOMRIGHT", -12, 12)
+local again = ns.Button(f, L("刷新队伍", "Refresh"), 90, 24, function() DC.RefreshCopy() end)
+again:SetPoint("RIGHT", close, "LEFT", -8, 0)
+if UISpecialFrames then table.insert(UISpecialFrames, "GearInsightForeverDCCopy") end
+return f
+]=]
+
 function DC.ShowCopy()
-    if not copyBox then
-        local f = CreateFrame("Frame", "GearInsightForeverDCCopy", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-        f:SetSize(440, 330); f:SetPoint("CENTER"); f:SetFrameStrata("DIALOG")
-        f:EnableMouse(true); f:SetMovable(true); f:RegisterForDrag("LeftButton")
-        f:SetScript("OnDragStart", f.StartMoving); f:SetScript("OnDragStop", f.StopMovingOrSizing)
-        if f.SetBackdrop then
-            f:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
-            f:SetBackdropColor(0.04, 0.045, 0.06, 0.97); f:SetBackdropBorderColor(0.6, 0.5, 0.2, 1)
+    if not copyBox and copySrc then
+        local fn = loadstring(copySrc)
+        copySrc = nil
+        if fn then
+            copyBox = fn(DC, ns, L, seg)
+            DC.copyBox = copyBox
         end
-        local t = f:CreateFontString(nil, "OVERLAY", "GameFontNormal"); t:SetPoint("TOPLEFT", 12, -10)
-        t:SetText(L("复制到聊天群", "Copy for group chat"))
-        local hint = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); hint:SetPoint("TOPRIGHT", -12, -12)
-        hint:SetText(L("Ctrl+C 复制，粘到 QQ / 微信群", "Ctrl+C to copy"))
-        f.opts = {}
-        local x, y = 12, -34
-        for _, o in ipairs(DC.COPY_OPTS) do
-            local key = o[1]
-            local b = seg(f, o[2], 96, function() DC.SetCopyOn(key, not DC.CopyOn(key)); DC.RefreshCopy() end)
-            if x + 100 > 430 then x, y = 12, y - 26 end
-            b:SetPoint("TOPLEFT", x, y); x = x + 102
-            f.opts[key] = b
-        end
-        local bg = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
-        bg:SetPoint("TOPLEFT", 12, -92); bg:SetPoint("BOTTOMRIGHT", -12, 44)
-        if bg.SetBackdrop then
-            bg:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
-            bg:SetBackdropColor(0, 0, 0, 0.6); bg:SetBackdropBorderColor(0.3, 0.3, 0.32, 1)
-        end
-        local e = CreateFrame("EditBox", nil, bg)
-        e:SetPoint("TOPLEFT", 6, -6); e:SetPoint("BOTTOMRIGHT", -6, 6)
-        if e.SetMultiLine then e:SetMultiLine(true) end
-        e:SetAutoFocus(false); e:SetFontObject(ChatFontNormal or GameFontHighlight)
-        e:SetScript("OnEscapePressed", function() f:Hide() end)
-        -- 只给复制：改了就还原
-        e:SetScript("OnTextChanged", function(self, user) if user then self:SetText(rawget(f, "text") or ""); self:HighlightText() end end)
-        e:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
-        f.edit = e
-        local close = ns.Button(f, L("关闭", "Close"), 90, 24, function() f:Hide() end)
-        close:SetPoint("BOTTOMRIGHT", -12, 12)
-        local again = ns.Button(f, L("刷新队伍", "Refresh"), 90, 24, function() DC.RefreshCopy() end)
-        again:SetPoint("RIGHT", close, "LEFT", -8, 0)
-        if UISpecialFrames then table.insert(UISpecialFrames, "GearInsightForeverDCCopy") end
-        copyBox = f
-        DC.copyBox = f
     end
+    if not copyBox then return end
     copyBox:Show()
     DC.RefreshCopy()
 end

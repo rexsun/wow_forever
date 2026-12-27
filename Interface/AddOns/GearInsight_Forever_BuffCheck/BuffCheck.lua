@@ -534,11 +534,11 @@ function B.RowText(row)
         s = table.concat(p, " · ")
     end
     local far = row.far > 0 and string.format(L("  |cff9a9a9a读不到 %d|r", "  |cff9a9a9a%d out of range|r"), row.far) or ""
-    local who = "|cff9a9a9a  ← " .. short(row.prov[1] or "") .. (#row.prov > 1 and ("+" .. (#row.prov - 1)) or "") .. "|r"
+    local who = "|cff8c96a6  ← " .. short(row.prov[1] or "") .. (#row.prov > 1 and ("+" .. (#row.prov - 1)) or "") .. "|r"
     -- 11-26 用户截图「加上图标」：行首带技能图标（内嵌贴图，不多建控件；拿不到就不带）
     local ok, tex = pcall((C_Spell and C_Spell.GetSpellTexture) or GetSpellTexture, (row.t.ids or row.t.sub[1].ids)[1])
     -- 11-26 用户截图「UI美化」：一行拆三栏（图标+名字 / 状态 / 谁给），面板按栏对齐；第一个返回值仍是整行
-    local a, b = (ok and tex and ("|T" .. tex .. ":13:13:0:0:64:64:5:59:5:59|t ") or "") .. B.Name(row.t), "|c" .. hex(c) .. s .. "|r" .. far
+    local a, b = (ok and tex and ("|T" .. tex .. ":14:14:0:0:64:64:5:59:5:59|t ") or "") .. B.Name(row.t), "|c" .. hex(c) .. s .. "|r" .. far
     return a .. "  " .. b .. who, a, b, who
 end
 local win
@@ -625,54 +625,60 @@ end
 B.MENU_W = { 200, 320 }
 -- 量宽度用一个不设宽的隐藏字（行里的字设了宽，量出来会被上次的宽度卡住）
 local function wd(fs, s) fs:SetText(s); return tonumber((fs.GetUnboundedStringWidth or fs.GetStringWidth)(fs)) or 0 end
+-- 右键菜单框只在第一次右键时编译构建（省进队加载内存；同 BuffAura UI_SRC）
+local POP_SRC = [=[
+local B,W=...
 local function tipOn(r)
-    local it = rawget(r, "it")
-    if not (it and (it.sub or it.tip) and GameTooltip) then return end
-    GameTooltip:SetOwner(r, "ANCHOR_RIGHT")
-    GameTooltip:SetText(it.text, 1, 1, 1)
-    GameTooltip:AddLine(it.sub or it.tip, 0.8, 0.8, 0.8, true)
-    GameTooltip:Show()
+ local it=rawget(r,"it")
+ if not(it and(it.sub or it.tip)and GameTooltip)then return end
+ GameTooltip:SetOwner(r,"ANCHOR_RIGHT");GameTooltip:SetText(it.text,1,1,1);GameTooltip:AddLine(it.sub or it.tip,0.8,0.8,0.8,true);GameTooltip:Show()
 end
 local function tipOff() if GameTooltip then GameTooltip:Hide() end end
-local function popRow(m, W)
-    local r = CreateFrame("Button", nil, m)
-    r.ic = r:CreateTexture(nil, "ARTWORK"); r.ic:SetSize(16, 16); r.ic:SetPoint("TOPLEFT", 6, -2)
-    r.ck = r:CreateTexture(nil, "OVERLAY"); r.ck:SetAllPoints(r.ic); r.ck:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
-    r.t = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); r.t:SetPoint("TOPLEFT", 28, -5); r.t:SetPoint("RIGHT", -8, 0); r.t:SetJustifyH("LEFT")
-    if r.t.SetWordWrap then r.t:SetWordWrap(false) end
-    r.s = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); r.s:SetPoint("TOPLEFT", 28, -19); r.s:SetPoint("RIGHT", -8, 0); r.s:SetJustifyH("LEFT")
-    r.s:SetTextColor(0.68, 0.68, 0.68)
-    if r.s.SetWordWrap then r.s:SetWordWrap(false) end
-    W.Solid(r, "HIGHLIGHT", 1, 0.82, 0, 0.12):SetAllPoints()
-    local a = W.Solid(r, "HIGHLIGHT", 1, 0.82, 0, 0.9); a:SetPoint("TOPLEFT"); a:SetPoint("BOTTOMLEFT"); a:SetWidth(2)
-    r.ln = W.Solid(r, "ARTWORK", 0.85, 0.68, 0.25, 0.3); r.ln:SetPoint("TOPLEFT", 4, 3); r.ln:SetPoint("TOPRIGHT", -4, 3); r.ln:SetHeight(1)
-    r:SetScript("OnEnter", tipOn); r:SetScript("OnLeave", tipOff)
-    r:SetScript("OnClick", function(self) m:Hide(); tipOff(); local it = rawget(self, "it"); if it then pcall(it.fn) end end)
-    return r
+local function popRow(m)
+ local r=CreateFrame("Button",nil,m)
+ r.ic=r:CreateTexture(nil,"ARTWORK");r.ic:SetSize(16,16);r.ic:SetPoint("TOPLEFT",6,-2)
+ r.ck=r:CreateTexture(nil,"OVERLAY");r.ck:SetAllPoints(r.ic);r.ck:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+ r.t=r:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall");r.t:SetPoint("TOPLEFT",28,-5);r.t:SetPoint("RIGHT",-8,0);r.t:SetJustifyH("LEFT")
+ if r.t.SetWordWrap then r.t:SetWordWrap(false) end
+ r.s=r:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall");r.s:SetPoint("TOPLEFT",28,-19);r.s:SetPoint("RIGHT",-8,0);r.s:SetJustifyH("LEFT")
+ r.s:SetTextColor(0.68,0.68,0.68);if r.s.SetWordWrap then r.s:SetWordWrap(false) end
+ W.Solid(r,"HIGHLIGHT",1,0.82,0,0.12):SetAllPoints()
+ local a=W.Solid(r,"HIGHLIGHT",1,0.82,0,0.9);a:SetPoint("TOPLEFT");a:SetPoint("BOTTOMLEFT");a:SetWidth(2)
+ r.ln=W.Solid(r,"ARTWORK",0.85,0.68,0.25,0.3);r.ln:SetPoint("TOPLEFT",4,3);r.ln:SetPoint("TOPRIGHT",-4,3);r.ln:SetHeight(1)
+ r:SetScript("OnEnter",tipOn);r:SetScript("OnLeave",tipOff)
+ r:SetScript("OnClick",function(self) m:Hide();tipOff();local it=rawget(self,"it");if it then pcall(it.fn) end end)
+ return r
 end
-local function popFrame(W)
-    local m = CreateFrame("Frame", "GearInsightForeverBuffMenu", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    W.SkinPanel(m)
-    m:SetFrameStrata("FULLSCREEN_DIALOG"); m:SetClampedToScreen(true); m:EnableMouse(true)
-    m.t = m:CreateFontString(nil, "OVERLAY", "GameFontNormal"); m.t:SetPoint("TOPLEFT", 12, -10); m.t:SetJustifyH("LEFT")
-    local c = W.CloseButton(m, function() m:Hide() end); c:SetSize(18, 18); c:SetPoint("TOPRIGHT", -6, -6)   -- 战斗中也关得掉：直接 Hide
-    local ln = W.Solid(m, "ARTWORK", 0.85, 0.68, 0.25, 0.45); ln:SetPoint("TOPLEFT", 8, -29); ln:SetPoint("TOPRIGHT", -8, -29); ln:SetHeight(1)
-    m.ms = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); m.ms:Hide()
-    m.rows = {}
-    if type(UISpecialFrames) == "table" then table.insert(UISpecialFrames, "GearInsightForeverBuffMenu") end
-    pcall(B.ev.RegisterEvent, B.ev, "GLOBAL_MOUSE_DOWN")
-    return m
+local function popFrame()
+ local m=CreateFrame("Frame","GearInsightForeverBuffMenu",UIParent,BackdropTemplateMixin and "BackdropTemplate" or nil)
+ W.SkinPanel(m);m:SetFrameStrata("FULLSCREEN_DIALOG");m:SetClampedToScreen(true);m:EnableMouse(true)
+ m.t=m:CreateFontString(nil,"OVERLAY","GameFontNormal");m.t:SetPoint("TOPLEFT",12,-10);m.t:SetJustifyH("LEFT")
+ local c=W.CloseButton(m,function() m:Hide() end);c:SetSize(18,18);c:SetPoint("TOPRIGHT",-6,-6)
+ local ln=W.Solid(m,"ARTWORK",0.85,0.68,0.25,0.45);ln:SetPoint("TOPLEFT",8,-29);ln:SetPoint("TOPRIGHT",-8,-29);ln:SetHeight(1)
+ m.ms=m:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall");m.ms:Hide();m.rows={}
+ if type(UISpecialFrames)=="table" then table.insert(UISpecialFrames,"GearInsightForeverBuffMenu") end
+ pcall(B.ev.RegisterEvent,B.ev,"GLOBAL_MOUSE_DOWN")
+ return m
 end
+return popFrame,popRow
+]=]
+local popFrame, popRow
 function B.Pop(row, brief)
     local W = ns.W or _G.GIWidgets
     if not W or not win then return end
+    if not popFrame then
+        local fn = (loadstring or load)(POP_SRC, "=BuffCheckPop")
+        POP_SRC = nil
+        if fn then popFrame, popRow = fn(B, W) end
+        if not popFrame then return end
+    end
     local items, title = B.MenuItems(row, brief)
-    local m = B.pop or popFrame(W)
+    local m = B.pop or popFrame()
     B.pop = m
     local w, y = wd(m.t, title or "") + 44, -33
     for _, r in ipairs(m.rows) do r:Hide() end
     for i, it in ipairs(items) do
-        local r = m.rows[i] or popRow(m, W)
+        local r = m.rows[i] or popRow(m)
         m.rows[i] = r
         r.it = it
         local h = it.sub and 34 or 20
@@ -705,56 +711,69 @@ local function menu(self, mb, down)
     if down ~= nil and GetCVarBool and (down and true or false) ~= (GetCVarBool("ActionButtonUseKeyDown") and true or false) then return end
     if mb == "RightButton" then B.Pop(rawget(self, "row")) end
 end
-local function rowButton(i)
-    local b = CreateFrame("Button", "GearInsightForeverBuffCheckRow" .. i, win, "SecureActionButtonTemplate")
-    b:SetHeight(16)
-    if b.RegisterForClicks then b:RegisterForClicks("AnyUp", "AnyDown") end
-    b.hl = b:CreateTexture(nil, "HIGHLIGHT")
-    b.hl:SetAllPoints(b); b.hl:SetColorTexture(1, 1, 1, 0.08)
-    b.fs = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    b.fs:SetPoint("LEFT", 4, 0); b.fs:SetWidth(78); b.fs:SetJustifyH("LEFT")
-    b.st = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    b.st:SetPoint("LEFT", 84, 0)
-    b.who = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    b.who:SetPoint("LEFT", b.st, "RIGHT", 0, 0); b.who:SetPoint("RIGHT", -4, 0); b.who:SetJustifyH("RIGHT")
-    for _, f in ipairs({ b.fs, b.st, b.who }) do if f.SetWordWrap then f:SetWordWrap(false) end end   -- 放不下就截掉，绝不折行压到下一行
-    b:SetScript("PostClick", menu)
-    ui.rows[i] = b
-    return b
+local WIN_SRC = [=[
+local B,ui,L,inCombat,savePos,menu=...
+local function rowTip(self)
+ local r=rawget(self,"row")
+ if not(r and not r.t.aura and GameTooltip and GameTooltip.SetOwner)then return end
+ GameTooltip:SetOwner(self,"ANCHOR_RIGHT");GameTooltip:AddLine("|cff33ff99GI|r "..B.Name(r.t),1,1,1)
+ local mt=B.MissText(r);if mt then GameTooltip:AddLine(mt,1,0.45,0.35,true) end
+ if r.prov[1] then GameTooltip:AddLine(table.concat(r.prov," · "),0.72,0.78,0.86,true) end
+ GameTooltip:Show()
 end
+local function rowButton(win,i)
+ local b=CreateFrame("Button","GearInsightForeverBuffCheckRow"..i,win,"SecureActionButtonTemplate")
+ b:SetHeight(19);if b.RegisterForClicks then b:RegisterForClicks("AnyUp","AnyDown") end
+ b.bg=b:CreateTexture(nil,"BACKGROUND");b.bg:SetAllPoints(b)
+ b.acc=b:CreateTexture(nil,"ARTWORK");b.acc:SetPoint("TOPLEFT",0,-1);b.acc:SetPoint("BOTTOMLEFT",0,1);b.acc:SetWidth(2)
+ b.hl=b:CreateTexture(nil,"HIGHLIGHT");b.hl:SetAllPoints(b);b.hl:SetColorTexture(1,0.82,0,0.14)
+ b.fs=b:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall");b.fs:SetPoint("LEFT",6,0);b.fs:SetWidth(76);b.fs:SetJustifyH("LEFT")
+ b.st=b:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall");b.st:SetPoint("LEFT",84,0);b.st:SetPoint("RIGHT",-6,0);b.st:SetJustifyH("LEFT")
+ b.who=b:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall");b.who:SetPoint("RIGHT",-6,0);b.who:SetJustifyH("RIGHT")
+ for _,f in ipairs({b.fs,b.st,b.who}) do if f.SetWordWrap then f:SetWordWrap(false) end end
+ b:SetScript("PostClick",menu);b:SetScript("OnEnter",rowTip);b:SetScript("OnLeave",GameTooltip_Hide)
+ ui.rows[i]=b
+ return b
+end
+return function()
+ local win=CreateFrame("Frame","GearInsightForeverBuffCheck",UIParent)
+ win:SetSize(B.W,44);win:SetFrameStrata("MEDIUM");win:SetClampedToScreen(true);win:SetMovable(true);win:EnableMouse(true)
+ if win.RegisterForDrag then win:RegisterForDrag("LeftButton") end
+ win:SetScript("OnDragStart",function(self) if not inCombat() and not B.attached then self:StartMoving() end end)
+ win:SetScript("OnDragStop",function(self) self:StopMovingOrSizing();savePos() end)
+ win:SetScript("OnMouseUp",menu)
+ win:SetScript("OnEnter",function(self)
+  if not GameTooltip then return end
+  GameTooltip:SetOwner(self,"ANCHOR_TOPLEFT")
+  GameTooltip:AddLine(L("右键标题：设置 · 右键某一行：说缺谁 / 密他要 · 左键：选中该补的人","Right-click title: options · a row: announce / whisper · left-click: target"),1,1,1)
+  GameTooltip:Show()
+ end)
+ win:SetScript("OnLeave",GameTooltip_Hide)
+ local bdr=win:CreateTexture(nil,"BACKGROUND",nil,-3);bdr:SetAllPoints(win);bdr:SetColorTexture(0.85,0.68,0.25,0.42)
+ ui.bg=win:CreateTexture(nil,"BACKGROUND",nil,-2);ui.bg:SetPoint("TOPLEFT",1,-1);ui.bg:SetPoint("BOTTOMRIGHT",-1,1);ui.bg:SetColorTexture(0.04, 0.02, 0.06, 0.72)
+ local hdr=win:CreateTexture(nil,"BACKGROUND",nil,-1);hdr:SetPoint("TOPLEFT",1,-1);hdr:SetPoint("TOPRIGHT",-1,-1);hdr:SetHeight(22);hdr:SetColorTexture(0.10,0.09,0.15,0.88)
+ local hln=win:CreateTexture(nil,"ARTWORK");hln:SetPoint("TOPLEFT",6,-23);hln:SetPoint("TOPRIGHT",-6,-23);hln:SetHeight(1);hln:SetColorTexture(0.85,0.68,0.25,0.36)
+ ui.tag=win:CreateFontString(nil,"OVERLAY","GameFontNormalSmall");ui.tag:SetPoint("TOPLEFT",8,-6)
+ ui.ms=win:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall");ui.ms:Hide()
+ ui.empty=win:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall");ui.empty:SetPoint("TOPLEFT",8,-28);ui.empty:SetPoint("RIGHT",-8,0);ui.empty:SetJustifyH("LEFT")
+ for i=1,B.ROWS do rowButton(win,i) end
+ ui.assign=CreateFrame("Button",nil,win);ui.assign:SetSize(38,16);ui.assign:SetPoint("TOPRIGHT",-6,-4)
+ local ab=ui.assign:CreateTexture(nil,"BACKGROUND",nil,-1);ab:SetAllPoints(ui.assign);ab:SetColorTexture(0.85,0.68,0.25,0.45)
+ local af=ui.assign:CreateTexture(nil,"BACKGROUND");af:SetPoint("TOPLEFT",1,-1);af:SetPoint("BOTTOMRIGHT",-1,1);af:SetColorTexture(0.13,0.12,0.18,0.92)
+ local ah=ui.assign:CreateTexture(nil,"HIGHLIGHT");ah:SetAllPoints(ui.assign);ah:SetColorTexture(1,0.82,0,0.22)
+ ui.assign.fs=ui.assign:CreateFontString(nil,"OVERLAY","GameFontNormalSmall");ui.assign.fs:SetAllPoints(ui.assign);ui.assign.fs:SetText("|cff88d8ff"..L("分配","Assign").."|r")
+ ui.assign:SetScript("OnClick",function() B.OpenAssign("") end)
+ ui.mine=win:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall");ui.mine:SetPoint("BOTTOMLEFT",8,5);ui.mine:SetPoint("RIGHT",-8,0);ui.mine:SetJustifyH("LEFT")
+ if ui.mine.SetWordWrap then ui.mine:SetWordWrap(true) end
+ win:Hide();B.win=win
+ return win
+end
+]=]
 local function build()
-    win = CreateFrame("Frame", "GearInsightForeverBuffCheck", UIParent)
-    win:SetSize(B.W, 40); win:SetFrameStrata("MEDIUM"); win:SetClampedToScreen(true); win:SetMovable(true); win:EnableMouse(true)
-    if win.RegisterForDrag then win:RegisterForDrag("LeftButton") end
-    win:SetScript("OnDragStart", function(self) if not inCombat() and not B.attached then self:StartMoving() end end)
-    win:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); savePos() end)
-    win:SetScript("OnMouseUp", menu)
-    -- 标题栏不再写「右键：…」（占宽度）：鼠标移上标题才提示
-    win:SetScript("OnEnter", function(self)
-        if not GameTooltip then return end
-        GameTooltip:SetOwner(self, "ANCHOR_TOPLEFT")
-        GameTooltip:AddLine(L("右键标题：设置 · 右键某一行：说缺谁 / 密他要 · 左键：选中该补的人", "Right-click title: options · a row: announce / whisper · left-click: target"), 1, 1, 1)
-        GameTooltip:Show()
-    end)
-    win:SetScript("OnLeave", GameTooltip_Hide)
-    ui.bg = win:CreateTexture(nil, "BACKGROUND", nil, -2)
-    ui.bg:SetAllPoints(win); ui.bg:SetColorTexture(0.04, 0.02, 0.06, 0.72)
-    ui.tag = win:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    ui.tag:SetPoint("TOPLEFT", 4, -3)
-    ui.empty = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    ui.empty:SetPoint("TOPLEFT", 4, -18); ui.empty:SetPoint("RIGHT", -4, 0); ui.empty:SetJustifyH("LEFT")
-    for i = 1, B.ROWS do rowButton(i) end
-    -- 队长分配（_Party / _PartyUI，按需加载）：标题栏「分配」按钮；有分配表时底下多一行「我的任务」
-    ui.assign = CreateFrame("Button", nil, win)
-    ui.assign:SetSize(40, 14); ui.assign:SetPoint("TOPRIGHT", -2, -1)
-    ui.assign.fs = ui.assign:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    ui.assign.fs:SetAllPoints(ui.assign); ui.assign.fs:SetText("|cff66ccff[" .. L("分配", "Assign") .. "]|r")
-    ui.assign:SetScript("OnClick", function() B.OpenAssign("") end)
-    ui.mine = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    ui.mine:SetPoint("BOTTOMLEFT", 4, 3); ui.mine:SetPoint("RIGHT", -4, 0); ui.mine:SetJustifyH("LEFT")
-    if ui.mine.SetWordWrap then ui.mine:SetWordWrap(true) end
-    win:Hide()
-    B.win = win
+    local fn = WIN_SRC and (loadstring or load)(WIN_SRC, "=BuffCheckWin")
+    WIN_SRC = nil
+    local mk = fn and fn(B, ui, L, inCombat, savePos, menu)
+    if mk then win = mk() end
 end
 -- 全队灵魂石框显示着 → 贴在它下面；否则自己的位置
 local function anchor()
@@ -786,16 +805,36 @@ function B.Draw(rows)
     end
     if not fight then anchor() end
     -- 贴在灵魂石框下面时不再重复写 GI（上面那块已经有了）
-    ui.tag:SetText((B.attached and "|cff33ff99" or "|cff33ff99GI|r |cff33ff99") .. L("BUFF 检查", "Buff check") .. "|r" .. (fight and ("  |cffffd91a" .. L("战斗中 · 暂停检查", "in combat · paused") .. "|r") or ""))
-    local n = math.min(#rows, B.ROWS)
+    ui.tag:SetText((B.attached and "|cfff5e2b0" or "|cff33ff99GI|r |cfff5e2b0") .. L("BUFF 检查", "Buff check") .. "|r" .. (fight and ("  |cffffd91a" .. L("战斗中 · 暂停检查", "in combat · paused") .. "|r") or ""))
+    local n, need = math.min(#rows, B.ROWS), 0
+    for i = 1, n do
+        local r, b = rows[i], ui.rows[i]
+        local _, a, st, who = B.RowText(r)
+        b.fs:SetText(a); b.st:SetText(st); b.who:SetText(who); b.row = r
+        b._sw, b._ww = wd(ui.ms, st), who ~= "" and wd(ui.ms, who) or 0
+        if b._sw > 0 then need = math.max(need, 100 + math.min(b._sw, 240) + (b._ww > 0 and math.min(b._ww, 88) + 10 or 0)) end
+    end
+    local curW = (not fight and not B.attached) and math.min(340, math.max(B.W, math.ceil(need))) or (tonumber(win:GetWidth()) or B.W)
+    if not fight and not B.attached and curW ~= tonumber(win:GetWidth()) then win:SetWidth(curW) end
+    local avail = curW - 98
     for i = 1, B.ROWS do
         local b, r = ui.rows[i], rows[i]
         if r and i <= n then
-            local _, a, st, who = B.RowText(r)
-            b.fs:SetText(a); b.st:SetText(st); b.who:SetText(who)
-            b.row = r
+            local lk = B.Look(r)
+            local c = B.COLOR[lk] or B.COLOR.ok
+            b.acc:SetColorTexture(c[1], c[2], c[3], 0.90)
+            if lk == "miss" then b.bg:SetColorTexture(0.26, 0.05, 0.06, 0.52)
+            elseif lk == "soon" then b.bg:SetColorTexture(0.24, 0.16, 0.03, 0.44)
+            else b.bg:SetColorTexture(0.09, 0.08, 0.14, i % 2 == 1 and 0.46 or 0.30) end
+            local sw, ww = b._sw or 0, b._ww or 0
+            if (b.who:GetText() or "") == "" or (sw > 0 and sw + 46 > avail) then
+                b.who:Hide(); b.st:ClearAllPoints(); b.st:SetPoint("LEFT", 84, 0); b.st:SetPoint("RIGHT", -6, 0)
+            else
+                b.who:ClearAllPoints(); b.who:SetPoint("RIGHT", -6, 0); b.who:SetWidth(ww > 0 and math.min(ww + 4, math.max(46, avail - sw - 6)) or math.max(46, math.floor(avail * 0.4))); b.who:Show()
+                b.st:ClearAllPoints(); b.st:SetPoint("LEFT", 84, 0); b.st:SetPoint("RIGHT", b.who, "LEFT", -6, 0)
+            end
             if not fight then
-                b:ClearAllPoints(); b:SetPoint("TOPLEFT", win, "TOPLEFT", 0, -16 - (i - 1) * 16); b:SetPoint("RIGHT", win, "RIGHT", 0, 0)
+                b:ClearAllPoints(); b:SetPoint("TOPLEFT", win, "TOPLEFT", 4, -26 - (i - 1) * 20); b:SetPoint("RIGHT", win, "RIGHT", -4, 0)
                 local due = B.Due(r)
                 local m = due[1] and ("/target " .. short(due[1])) or ""
                 if rawget(b, "_macro") ~= m then b:SetAttribute("type1", "macro"); b:SetAttribute("macrotext1", m); rawset(b, "_macro", m) end
@@ -812,9 +851,9 @@ function B.Draw(rows)
     ui.mine:SetText(mine or "")
     if not fight then
         -- 11-30 用户截图：「我的任务」太长折成两行往上压住光环行 → 改成接在最后一行下面往下折，窗口跟着加高
-        ui.mine:ClearAllPoints(); ui.mine:SetPoint("TOPLEFT", 4, -18 - math.max(n, 1) * 16); ui.mine:SetPoint("RIGHT", -4, 0)
+        ui.mine:ClearAllPoints(); ui.mine:SetPoint("TOPLEFT", 8, -28 - math.max(n, 1) * 20); ui.mine:SetPoint("RIGHT", -8, 0)
         local mh = mine and math.max(12, tonumber(ui.mine:GetStringHeight()) or 12) or 0
-        win:SetHeight(math.max(n, 1) * 16 + 20 + (mine and mh + 2 or 0))
+        win:SetHeight(math.max(n, 1) * 20 + 30 + (mine and mh + 6 or 0))
         win:Show()
         B.pendDraw = nil
     else

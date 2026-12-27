@@ -339,8 +339,23 @@ end
 function U.CalloutText(kind, place)
     local p = (type(place) == "string" and place ~= "") and place or U.CurrentPlace()
     local ef = enemyFactionName()
-    local cls = (kind == "inc1" or kind == "inc2" or kind == "inc3") and enemyTargetClass() or nil
-    if kind == "inc1" then
+    local cls = (kind == "inc1" or kind == "inc2" or kind == "inc3" or kind == "home") and enemyTargetClass() or nil
+    if kind == "efc" or kind == "escort" or kind == "gy" or kind == "tun" or kind == "ramp" then
+        local mine = M.MyFaction and M.MyFaction()
+        local side = (kind == "escort") and (mine and T and T.Other and T.Other(mine)) or mine
+        local st, who
+        if side and M.FlagLine then st, who = M.FlagLine(side) end
+        local tag = (st == "carried" and type(who) == "string" and who ~= "") and ("【" .. who .. "】") or ""
+        if kind == "efc" then return string.format(L("敌方持旗手%s在 %s，快拦截！", "EFC%s at %s!"), tag, p) end
+        if kind == "escort" then
+            return tag ~= "" and string.format(L("我方持旗手%s在 %s，快来护旗！", "FC%s at %s, escort!"), tag, p)
+                or string.format(L("%s 需要护旗支援！", "Escort at %s!"), p)
+        end
+        return string.format(L("敌旗%s走%s，快拦截！", "EFC%s %s!"), tag,
+            (kind == "gy" and L("墓地", "GY")) or (kind == "tun" and L("通道", "Tun")) or L("斜坡", "Ramp"))
+    elseif kind == "home" then
+        return string.format(L("%s 来人抢旗%s，快回防！", "%s flag inc%s, def!"), p, cls and ("（" .. cls .. "）") or "")
+    elseif kind == "inc1" then
         if cls then return string.format(L("%s 来了 1 个%s%s", "%s: 1 %s %s inc"), p, ef, cls) end
         return string.format(L("%s 来了 1 个%s", "%s: 1 %s inc"), p, ef)
     elseif kind == "inc2" then
@@ -371,25 +386,32 @@ function U.CalloutText(kind, place)
     return p
 end
 
-local CALL_BTNS = {
-    { k = "inc1", cn = "来1", en = "1", c = { 0.95, 0.85, 0.4 } },
-    { k = "inc2", cn = "来2", en = "2", c = { 1, 0.7, 0.25 } },
-    { k = "inc3", cn = "来3+", en = "3+", c = { 1, 0.45, 0.25 } },
-    { k = "zerg", cn = "大团", en = "Zerg", c = { 1, 0.25, 0.25 } },
-    { k = "safe", cn = "安全", en = "Safe", c = { 0.35, 0.95, 0.45 } },
-    { k = "save", cn = "救塔", en = "Def", c = { 0.4, 0.78, 1 } },
-}
+-- 按战场模式切换一键报点：战歌/双子峰 = 夺旗 6 键；奥山 = 救塔；阿拉希/风暴/深风 = 救点
+local CALL_C = { 0.95, 0.85, 0.4, 1, 0.7, 0.25, 1, 0.45, 0.25, 1, 0.25, 0.25, 0.35, 0.95, 0.45, 0.4, 0.78, 1 }
+local CALL_BASE = "inc1:来1:1:1,inc2:来2:2:2,inc3:来3+:3+:3,zerg:大团:Zerg:4,safe:安全:Safe:5,save:救点:Def:6"
+local CALL_WSG = "efc:敌旗:EFC:4,escort:护旗:FC:5,home:回防:Def:2,gy:墓地:GY:1,tun:通道:Tun:6,ramp:斜坡:Ramp:3"
+local function callClick(self) U.ManualSend(U.CalloutText(self.kind)) end
+local function callEnter(self)
+    if not GameTooltip then return end
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:AddLine(L("左键：弹出报点复制框（Ctrl+C 复制，回车粘贴发战场）", "Click: open copy box for BG chat (Ctrl+C -> paste)"), 1, 0.82, 0)
+    GameTooltip:AddLine(U.CalloutText(self.kind), 0.9, 0.9, 0.9)
+    GameTooltip:Show()
+end
+local function callLeave() if GameTooltip then GameTooltip:Hide() end end
 function U.LayoutCallout(show)
     if not M.Box then return end
     local f = M.Box("callout", L("一键报点", "Callouts"))
     if not show then f:Hide(); return end
     U.cbtns = U.cbtns or {}
-    local bw, bh, gap = 38, 19, 2
-    local x = 0
-    for i, def in ipairs(CALL_BTNS) do
+    local mp = M.map
+    local spec = (mp == "WSG" or mp == "TP") and CALL_WSG or CALL_BASE
+    local bw, bh, gap, x, i = 38, 19, 2, 0, 0
+    for k, cn, en, ci in spec:gmatch("([^:,]+):([^:,]+):([^:,]+):(%d+)") do
+        i = i + 1
         local b = U.cbtns[i]
         if not b then
-            b = CreateFrame("Button", "GIFvPvPCall_" .. def.k, f)
+            b = CreateFrame("Button", "GIFvPvPCall_" .. k, f)
             b:SetSize(bw, bh)
             local bg = tex(b, "BACKGROUND", 0.09, 0.11, 0.15, 0.92)
             bg:SetAllPoints(b)
@@ -398,20 +420,17 @@ function U.LayoutCallout(show)
             local lb = fs(b, "GameFontHighlightSmall")
             lb:SetJustifyH("CENTER")
             lb:SetAllPoints(b)
-            b.lb, b.kind = lb, def.k
-            b:SetScript("OnClick", function(self) U.ManualSend(U.CalloutText(self.kind)) end)
-            b:SetScript("OnEnter", function(self)
-                if not GameTooltip then return end
-                GameTooltip:SetOwner(self, "ANCHOR_TOP")
-                GameTooltip:AddLine(L("左键：弹出报点复制框（Ctrl+C 复制，回车粘贴发战场）", "Click: open copy box for BG chat (Ctrl+C -> paste)"), 1, 0.82, 0)
-                GameTooltip:AddLine(U.CalloutText(self.kind), 0.9, 0.9, 0.9)
-                GameTooltip:Show()
-            end)
-            b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+            b.lb = lb
+            b:SetScript("OnClick", callClick)
+            b:SetScript("OnEnter", callEnter)
+            b:SetScript("OnLeave", callLeave)
             U.cbtns[i] = b
         end
-        b.lb:SetText(L(def.cn, def.en))
-        b.lb:SetTextColor(def.c[1], def.c[2], def.c[3])
+        b.kind = k
+        if k == "save" and mp == "AV" then cn = "救塔" end
+        local o = (tonumber(ci) - 1) * 3
+        b.lb:SetText(L(cn, en))
+        b.lb:SetTextColor(CALL_C[o + 1], CALL_C[o + 2], CALL_C[o + 3])
         b:ClearAllPoints()
         b:SetPoint("TOPLEFT", f, "TOPLEFT", x, 0)
         b:Show()

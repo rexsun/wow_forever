@@ -148,67 +148,58 @@ function W.ManageRows()
     end
     return rows
 end
+local manageSrc = [=[
+local W,ns,L,PER=...
+return function()
+ local f=W.mf
+ if not f then
+  f=CreateFrame("Frame","GIFvWheelManage",UIParent)
+  f:SetSize(442,78+PER*26);f:SetPoint("CENTER");f:SetFrameStrata("DIALOG");f:EnableMouse(true);f:SetMovable(true)
+  f:RegisterForDrag("LeftButton");f:SetScript("OnDragStart",f.StartMoving);f:SetScript("OnDragStop",f.StopMovingOrSizing)
+  local bdr=f:CreateTexture(nil,"BACKGROUND",nil,-3);bdr:SetAllPoints();bdr:SetColorTexture(0.85,0.68,0.25,0.50)
+  local bg=f:CreateTexture(nil,"BACKGROUND",nil,-2);bg:SetPoint("TOPLEFT",1,-1);bg:SetPoint("BOTTOMRIGHT",-1,1);bg:SetColorTexture(0.04,0.04,0.07,0.95)
+  local hdr=f:CreateTexture(nil,"BACKGROUND",nil,-1);hdr:SetPoint("TOPLEFT",1,-1);hdr:SetPoint("TOPRIGHT",-1,-1);hdr:SetHeight(28);hdr:SetColorTexture(0.10,0.09,0.15,0.94)
+  local acc=f:CreateTexture(nil,"ARTWORK");acc:SetPoint("TOPLEFT",1,-1);acc:SetSize(3,28);acc:SetColorTexture(0.85,0.68,0.25,0.95)
+  local hln=f:CreateTexture(nil,"ARTWORK");hln:SetPoint("TOPLEFT",6,-29);hln:SetPoint("TOPRIGHT",-6,-29);hln:SetHeight(1);hln:SetColorTexture(0.85,0.68,0.25,0.40)
+  f.title=f:CreateFontString(nil,"OVERLAY","GameFontNormal");f.title:SetPoint("TOPLEFT",12,-8)
+  f.title:SetText("|cfff5e2b0"..L("吃药转盘 · 管理物品（置顶的排最前；隐藏的不上转盘）","Consumable wheel - pin / hide items").."|r")
+  local mkBtn=function(p,txt,w,h,fn)
+   if ns.Button then return ns.Button(p,txt,w,h,fn) end
+   local b=CreateFrame("Button",nil,p,"UIPanelButtonTemplate");b:SetSize(w,h);b:SetText(txt)
+   if fn then b:SetScript("OnClick",fn) end;return b
+  end
+  local x=mkBtn(f,"|cffff7777X|r",22,20,function() f:Hide() end);x:SetPoint("TOPRIGHT",-5,-4)
+  f.rows={}
+  for i=1,PER do
+   local r=CreateFrame("Frame",nil,f);r:SetSize(422,24);r:SetPoint("TOPLEFT",10,-35-(i-1)*26)
+   local rb=r:CreateTexture(nil,"BACKGROUND");rb:SetAllPoints();rb:SetColorTexture(0.09,0.09,0.14,i%2==1 and 0.50 or 0.28)
+   local ib=r:CreateTexture(nil,"BORDER");ib:SetSize(20,20);ib:SetPoint("LEFT",3,0);ib:SetColorTexture(0.85,0.68,0.25,0.40)
+   r.icon=r:CreateTexture(nil,"ARTWORK");r.icon:SetSize(18,18);r.icon:SetPoint("LEFT",4,0);r.icon:SetTexCoord(0.075,0.925,0.075,0.925)
+   r.name=r:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall");r.name:SetPoint("LEFT",28,0);r.name:SetWidth(196);r.name:SetJustifyH("LEFT")
+   if r.name.SetWordWrap then r.name:SetWordWrap(false) end
+   r.cat=r:CreateFontString(nil,"OVERLAY","GameFontDisableSmall");r.cat:SetPoint("LEFT",226,0);r.cat:SetWidth(74);r.cat:SetJustifyH("LEFT")
+   if r.cat.SetWordWrap then r.cat:SetWordWrap(false) end
+   r.pin=mkBtn(r,"",56,20,function(self) if self.id then W.TogglePin(self.id);W.PaintManage() end end);r.pin:SetPoint("RIGHT",-62,0)
+   r.hide=mkBtn(r,"",56,20,function(self) if self.id then W.ToggleHide(self.id);W.PaintManage() end end);r.hide:SetPoint("RIGHT",-2,0)
+   f.rows[i]=r
+  end
+  local fln=f:CreateTexture(nil,"ARTWORK");fln:SetPoint("BOTTOMLEFT",8,36);fln:SetPoint("BOTTOMRIGHT",-8,36);fln:SetHeight(1);fln:SetColorTexture(0.85,0.68,0.25,0.28)
+  f.prev=mkBtn(f,L("上一页","Prev"),72,20,function() f.page=math.max(1,(f.page or 1)-1);W.PaintManage() end);f.prev:SetPoint("BOTTOMLEFT",10,10)
+  f.next=mkBtn(f,L("下一页","Next"),72,20,function() f.page=(f.page or 1)+1;W.PaintManage() end);f.next:SetPoint("LEFT",f.prev,"RIGHT",6,0)
+  f.foot=f:CreateFontString(nil,"OVERLAY","GameFontDisableSmall");f.foot:SetPoint("BOTTOMRIGHT",-12,14)
+  W.mf=f
+ end
+ f.page=1;f:Show();W.PaintManage()
+end
+]=]
+local mkManage
 function W.OpenManage()
-    local f = W.mf
-    if not f then
-        f = CreateFrame("Frame", "GIFvWheelManage", UIParent)
-        f:SetSize(430, 70 + PER * 26)
-        f:SetPoint("CENTER")
-        f:SetFrameStrata("DIALOG")
-        f:EnableMouse(true)
-        f:SetMovable(true)
-        f:RegisterForDrag("LeftButton")
-        f:SetScript("OnDragStart", f.StartMoving)
-        f:SetScript("OnDragStop", f.StopMovingOrSizing)
-        local bg = f:CreateTexture(nil, "BACKGROUND")
-        bg:SetAllPoints()
-        bg:SetColorTexture(0.05, 0.05, 0.07, 0.94)
-        f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        f.title:SetPoint("TOPLEFT", 12, -10)
-        f.title:SetText(L("吃药转盘 · 管理物品（置顶的排最前；隐藏的不上转盘）", "Consumable wheel - pin / hide items"))
-        local x = CreateFrame("Button", nil, f, "UIPanelCloseButton")
-        x:SetPoint("TOPRIGHT", 2, 2)
-        f.rows = {}
-        for i = 1, PER do
-            local r = CreateFrame("Frame", nil, f)
-            r:SetSize(410, 24)
-            r:SetPoint("TOPLEFT", 10, -32 - (i - 1) * 26)
-            r.icon = r:CreateTexture(nil, "ARTWORK")
-            r.icon:SetSize(20, 20)
-            r.icon:SetPoint("LEFT")
-            r.name = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-            r.name:SetPoint("LEFT", 26, 0)
-            r.name:SetWidth(200)
-            r.name:SetJustifyH("LEFT")
-            r.cat = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-            r.cat:SetPoint("LEFT", 228, 0)
-            r.pin = CreateFrame("Button", nil, r, "UIPanelButtonTemplate")
-            r.pin:SetSize(56, 20)
-            r.pin:SetPoint("RIGHT", -62, 0)
-            r.hide = CreateFrame("Button", nil, r, "UIPanelButtonTemplate")
-            r.hide:SetSize(56, 20)
-            r.hide:SetPoint("RIGHT")
-            r.pin:SetScript("OnClick", function(self) if self.id then W.TogglePin(self.id); W.PaintManage() end end)
-            r.hide:SetScript("OnClick", function(self) if self.id then W.ToggleHide(self.id); W.PaintManage() end end)
-            f.rows[i] = r
-        end
-        f.prev = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-        f.prev:SetSize(70, 20)
-        f.prev:SetPoint("BOTTOMLEFT", 10, 10)
-        f.prev:SetText(L("上一页", "Prev"))
-        f.prev:SetScript("OnClick", function() f.page = math.max(1, (f.page or 1) - 1); W.PaintManage() end)
-        f.next = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-        f.next:SetSize(70, 20)
-        f.next:SetPoint("LEFT", f.prev, "RIGHT", 6, 0)
-        f.next:SetText(L("下一页", "Next"))
-        f.next:SetScript("OnClick", function() f.page = (f.page or 1) + 1; W.PaintManage() end)
-        f.foot = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        f.foot:SetPoint("BOTTOMRIGHT", -12, 14)
-        W.mf = f
+    if not mkManage then
+        local fn = manageSrc and (loadstring or load)(manageSrc, "=WheelManage")
+        manageSrc = nil
+        if fn then mkManage = fn(W, ns, L, PER) end
     end
-    f.page = 1
-    f:Show()
-    W.PaintManage()
+    if mkManage then mkManage() end
 end
 function W.PaintManage()
     local f = W.mf

@@ -75,42 +75,7 @@ function TW.Why(sl)
 end
 
 -- ---------- 动画（AnimationGroup；mock / 老客户端没有就跳过）----------
-local function group(region, fin)
-    local g = region and region.CreateAnimationGroup and region:CreateAnimationGroup()
-    if g and fin then g:SetScript("OnFinished", fin) end
-    return g
-end
-local function alpha(g, a, b, dur, order, delay)
-    local x = g:CreateAnimation("Alpha")
-    if not x then return end
-    if x.SetFromAlpha then x:SetFromAlpha(a); x:SetToAlpha(b) elseif x.SetChange then x:SetChange(b - a) end
-    x:SetDuration(dur)
-    x:SetOrder(order or 1)
-    if delay and x.SetStartDelay then x:SetStartDelay(delay) end
-    return x
-end
 local function play(g) if g then g:Stop(); g:Play() end end
-
--- 新图标：缩放弹入（0.3 → 1）+ 淡入 · 金边：亮一下再慢慢暗掉 · 旧图标：淡出后藏
-local function anims(b)
-    local x = {}   -- 动画组放普通表 b.fx（pop 弹入 / glow 金边 / old 旧图标）：没有动画接口时就是空表，播的地方判 nil
-    b.fx = x
-    x.pop = group(b.icon)
-    if x.pop then
-        local s = x.pop:CreateAnimation("Scale")
-        if s then
-            if s.SetScaleFrom then s:SetScaleFrom(0.3, 0.3); s:SetScaleTo(1, 1)
-            elseif s.SetFromScale then s:SetFromScale(0.3, 0.3); s:SetToScale(1, 1) end
-            s:SetDuration(0.25)
-            if s.SetSmoothing then s:SetSmoothing("OUT") end
-        end
-        alpha(x.pop, 0, 1, 0.15)
-    end
-    x.glow = group(b.glow, function() b.glow:Hide() end)
-    if x.glow then alpha(x.glow, 0, 1, 0.12, 1); alpha(x.glow, 1, 0, 0.9, 2) end
-    x.old = group(b.old, function() b.old:Hide() end)
-    if x.old then alpha(x.old, 1, 0, 0.4) end
-end
 
 -- 窗下一行小字：停 1.1 秒再 0.4 秒淡出（≈ 1.5 秒）
 function TW.Msg(s)
@@ -168,97 +133,81 @@ local function enter(b)
 end
 local function leave() if GameTooltip then GameTooltip:Hide() end end
 
-function TW.Button(f, i, sl)
-    local S = TW.SIZE
-    local b = CreateFrame("Button", "GearInsightForeverTrinket" .. sl, f, "SecureActionButtonTemplate")
-    b.slot = sl
-    b:SetSize(S, S)
-    b:SetPoint("TOPLEFT", f, "TOPLEFT", 4 + (i - 1) * (S + TW.GAP), -TW.HEAD)
-    b:RegisterForClicks("AnyUp", "AnyDown")   -- 新版安全按钮按「按下 / 松开」哪一下触发看 ActionButtonUseKeyDown：两个都登记
-    -- 静态属性（建好就不再改，战斗中也能点）：左键 = 用这一格的饰品；右键不设 = 没有安全动作，只走下面 PostClick 开换饰品菜单
-    b:SetAttribute("type1", "item")
-    b:SetAttribute("item", tostring(sl))
-    b:SetAttribute("shift-type1", "")   -- Shift+左键留给拖动：不使用
-    b.icon = b:CreateTexture(nil, "ARTWORK")
-    b.icon:SetAllPoints()
-    b.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-    b.old = b:CreateTexture(nil, "ARTWORK", nil, 1)
-    b.old:SetAllPoints()
-    b.old:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-    b.old:Hide()
-    b.cd = CreateFrame("Cooldown", nil, b, "CooldownFrameTemplate")
-    b.cd:SetAllPoints()
-    b.glow = b:CreateTexture(nil, "OVERLAY")
-    b.glow:SetTexture(GLOW)
-    b.glow:SetBlendMode("ADD")
-    b.glow:SetVertexColor(1, 0.82, 0.2)
-    b.glow:SetSize(S * 1.75, S * 1.75)
-    b.glow:SetPoint("CENTER")
-    b.glow:Hide()
-    b.tag = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    b.tag:SetPoint("BOTTOM", b, "BOTTOM", 0, 1)
-    local font = b.tag.GetFont and b.tag:GetFont()
-    if font then b.tag:SetFont(font, 10, "OUTLINE") end
-    b.tag:SetTextColor(0.4, 0.85, 1)
-    b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
-    b:SetScript("OnEnter", enter)
-    b:SetScript("OnLeave", leave)
-    b:SetScript("PostClick", function(self, btn, down)
-        if btn == "RightButton" and not down then TW.SwapMenu(self) end
-    end)
-    b:RegisterForDrag("LeftButton")
-    b:SetScript("OnDragStart", function() if IsShiftKeyDown and IsShiftKeyDown() then TW.StartMove() end end)
-    b:SetScript("OnDragStop", TW.StopMove)
-    anims(b)
-    return b
+local winSrc = [=[
+local TW,L,inv,GLOW,enter,leave=...
+local function group(reg,fin)
+ local g=reg and reg.CreateAnimationGroup and reg:CreateAnimationGroup()
+ if g and fin then g:SetScript("OnFinished",fin) end;return g
 end
-
-function TW.Build()
-    if TW.f then return TW.f end
-    local S = TW.SIZE
-    local f = CreateFrame("Frame", "GearInsightForeverTrinketWin", UIParent)
-    TW.f = f
-    f:SetSize(S * 2 + TW.GAP + 8, S + TW.HEAD + 4)
-    f:SetFrameStrata("MEDIUM")
-    f:SetMovable(true)
-    f:SetClampedToScreen(true)
-    local bg = f:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints()
-    bg:SetColorTexture(0, 0, 0, 0.45)
-    -- 标题条：左键拖动、右键选项菜单
-    local h = CreateFrame("Frame", nil, f)
-    h:SetPoint("TOPLEFT")
-    h:SetPoint("TOPRIGHT")
-    h:SetHeight(TW.HEAD)
-    h:EnableMouse(true)
-    h:RegisterForDrag("LeftButton")
-    h:SetScript("OnDragStart", TW.StartMove)
-    h:SetScript("OnDragStop", TW.StopMove)
-    h:SetScript("OnMouseUp", function(self, btn) if btn == "RightButton" then TW.OptMenu(self) end end)
-    h:SetScript("OnEnter", function(self)
-        if not GameTooltip then return end
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText(L("饰品小窗口", "Trinket window"))
-        GameTooltip:AddLine(L("拖动挪位置 · 右键：锁定 / 隐藏 / 自动换饰品开关", "Drag to move · Right-click: lock / hide / auto-swap options"), 0.6, 0.6, 0.6)
-        GameTooltip:Show()
-    end)
-    h:SetScript("OnLeave", leave)
-    f.head = h
-    local t = h:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    t:SetPoint("CENTER", 0, 0)
-    t:SetText(L("饰品", "Trinkets"))
-    TW.btn = {}
-    for i, sl in ipairs(TW.SLOTS) do TW.btn[i] = TW.Button(f, i, sl) end
-    -- 窗下一行小字（换上 X（换下 Y）/ 脱战后再换），普通文字不吃鼠标
-    f.msg = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    f.msg:SetPoint("TOP", f, "BOTTOM", 0, -3)
-    f.msg:Hide()
-    TW.fxMsg = group(f.msg, function() f.msg:Hide() end)
-    if TW.fxMsg then alpha(TW.fxMsg, 1, 0, 0.4, 1, 1.1) end
-    f:Hide()
-    TW.Place()
-    return f
+local function alpha(g,a,b,dur,ord,del)
+ local x=g:CreateAnimation("Alpha");if not x then return end
+ if x.SetFromAlpha then x:SetFromAlpha(a);x:SetToAlpha(b) elseif x.SetChange then x:SetChange(b-a) end
+ x:SetDuration(dur);x:SetOrder(ord or 1);if del and x.SetStartDelay then x:SetStartDelay(del) end;return x
 end
+local function anims(b)
+ local x={};b.fx=x;x.pop=group(b.icon)
+ if x.pop then
+  local s=x.pop:CreateAnimation("Scale")
+  if s then if s.SetScaleFrom then s:SetScaleFrom(0.3,0.3);s:SetScaleTo(1,1) elseif s.SetFromScale then s:SetFromScale(0.3,0.3);s:SetToScale(1,1) end;s:SetDuration(0.25);if s.SetSmoothing then s:SetSmoothing("OUT") end end
+  alpha(x.pop,0,1,0.15)
+ end
+ x.glow=group(b.glow,function() b.glow:Hide() end);if x.glow then alpha(x.glow,0,1,0.12,1);alpha(x.glow,1,0,0.9,2) end
+ x.old=group(b.old,function() b.old:Hide() end);if x.old then alpha(x.old,1,0,0.4) end
+end
+local function mkButton(f,i,sl)
+ local S=TW.SIZE
+ local b=CreateFrame("Button","GearInsightForeverTrinket"..sl,f,"SecureActionButtonTemplate")
+ b.slot=sl;b:SetSize(S,S);b:SetPoint("TOPLEFT",f,"TOPLEFT",6+(i-1)*(S+TW.GAP),-TW.HEAD-3)
+ b:RegisterForClicks("AnyUp","AnyDown")
+ b:SetAttribute("type1","item");b:SetAttribute("item",tostring(sl));b:SetAttribute("shift-type1","")
+ local sb=b:CreateTexture(nil,"BACKGROUND");sb:SetAllPoints();sb:SetColorTexture(0.85,0.68,0.25,0.45)
+ b.icon=b:CreateTexture(nil,"ARTWORK");b.icon:SetPoint("TOPLEFT",1,-1);b.icon:SetPoint("BOTTOMRIGHT",-1,1);b.icon:SetTexCoord(0.075,0.925,0.075,0.925)
+ b.old=b:CreateTexture(nil,"ARTWORK",nil,1);b.old:SetPoint("TOPLEFT",1,-1);b.old:SetPoint("BOTTOMRIGHT",-1,1);b.old:SetTexCoord(0.075,0.925,0.075,0.925);b.old:Hide()
+ b.cd=CreateFrame("Cooldown",nil,b,"CooldownFrameTemplate");b.cd:SetPoint("TOPLEFT",1,-1);b.cd:SetPoint("BOTTOMRIGHT",-1,1)
+ b.glow=b:CreateTexture(nil,"OVERLAY");b.glow:SetTexture(GLOW);b.glow:SetBlendMode("ADD");b.glow:SetVertexColor(1,0.82,0.2);b.glow:SetSize(S*1.75,S*1.75);b.glow:SetPoint("CENTER");b.glow:Hide()
+ b.tag=b:CreateFontString(nil,"OVERLAY","GameFontNormalSmall");b.tag:SetPoint("BOTTOM",b,"BOTTOM",0,1)
+ local font=b.tag.GetFont and b.tag:GetFont();if font then b.tag:SetFont(font,10,"OUTLINE") end
+ b.tag:SetTextColor(0.4,0.85,1);b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square","ADD")
+ b:SetScript("OnEnter",enter);b:SetScript("OnLeave",leave)
+ b:SetScript("PostClick",function(self,btn,down) if btn=="RightButton" and not down then TW.SwapMenu(self) end end)
+ b:RegisterForDrag("LeftButton");b:SetScript("OnDragStart",function() if IsShiftKeyDown and IsShiftKeyDown() then TW.StartMove() end end);b:SetScript("OnDragStop",TW.StopMove)
+ anims(b);return b
+end
+local function mkBuild()
+ if TW.f then return TW.f end
+ local S=TW.SIZE
+ local f=CreateFrame("Frame","GearInsightForeverTrinketWin",UIParent)
+ TW.f=f;f:SetSize(S*2+TW.GAP+12,S+TW.HEAD+9);f:SetFrameStrata("MEDIUM");f:SetMovable(true);f:SetClampedToScreen(true)
+ local bdr=f:CreateTexture(nil,"BACKGROUND",nil,-2);bdr:SetAllPoints();bdr:SetColorTexture(0.85,0.68,0.25,0.48)
+ local bg=f:CreateTexture(nil,"BACKGROUND",nil,-1);bg:SetPoint("TOPLEFT",1,-1);bg:SetPoint("BOTTOMRIGHT",-1,1);bg:SetColorTexture(0.04,0.04,0.07,0.88)
+ local hdr=f:CreateTexture(nil,"BACKGROUND",nil,0);hdr:SetPoint("TOPLEFT",1,-1);hdr:SetPoint("TOPRIGHT",-1,-1);hdr:SetHeight(TW.HEAD);hdr:SetColorTexture(0.10,0.09,0.15,0.92)
+ local hln=f:CreateTexture(nil,"ARTWORK");hln:SetPoint("TOPLEFT",4,-TW.HEAD-1);hln:SetPoint("TOPRIGHT",-4,-TW.HEAD-1);hln:SetHeight(1);hln:SetColorTexture(0.85,0.68,0.25,0.36)
+ local h=CreateFrame("Frame",nil,f);h:SetPoint("TOPLEFT");h:SetPoint("TOPRIGHT");h:SetHeight(TW.HEAD);h:EnableMouse(true);h:RegisterForDrag("LeftButton")
+ h:SetScript("OnDragStart",TW.StartMove);h:SetScript("OnDragStop",TW.StopMove)
+ h:SetScript("OnMouseUp",function(self,btn) if btn=="RightButton" then TW.OptMenu(self) end end)
+ h:SetScript("OnEnter",function(self)
+  if not GameTooltip then return end
+  GameTooltip:SetOwner(self,"ANCHOR_TOP");GameTooltip:SetText(L("饰品小窗口","Trinket window"))
+  GameTooltip:AddLine(L("拖动挪位置 · 右键：锁定 / 隐藏 / 自动换饰品开关","Drag to move · Right-click: lock / hide / auto-swap options"),0.6,0.6,0.6);GameTooltip:Show()
+ end)
+ h:SetScript("OnLeave",leave);f.head=h
+ local t=h:CreateFontString(nil,"OVERLAY","GameFontNormalSmall");t:SetPoint("CENTER",0,0);t:SetText("|cfff5e2b0"..L("饰品","Trinkets").."|r")
+ TW.btn={};for i,sl in ipairs(TW.SLOTS) do TW.btn[i]=mkButton(f,i,sl) end
+ f.msg=f:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall");f.msg:SetPoint("TOP",f,"BOTTOM",0,-3);f.msg:Hide()
+ TW.fxMsg=group(f.msg,function() f.msg:Hide() end);if TW.fxMsg then alpha(TW.fxMsg,1,0,0.4,1,1.1) end
+ f:Hide();TW.Place();return f
+end
+return mkButton,mkBuild
+]=]
+local mkBtn, mkWin
+local function ensureWin()
+    if mkWin then return end
+    local fn = winSrc and (loadstring or load)(winSrc, "=TrinketWinUI")
+    winSrc = nil
+    if fn then mkBtn, mkWin = fn(TW, L, inv, GLOW, enter, leave) end
+end
+function TW.Button(f, i, sl) ensureWin(); return mkBtn and mkBtn(f, i, sl) end
+function TW.Build() ensureWin(); return mkWin and mkWin() end
 
 -- 两格的图标 / 冷却 / 角标；anim = 装备变了（PLAYER_EQUIPMENT_CHANGED）：物品号变了的格播动画 + 窗下小字
 function TW.Refresh(anim)
@@ -306,68 +255,80 @@ function TW.Apply()
     if w then f:Show() else f:Hide(); TW.CloseMenu() end
 end
 
--- ---------- 菜单（普通框体，贴 UIParent 摆在按钮上方；点一行执行、再点同一个按钮 / Esc 关）----------
+-- ---------- 菜单（首次右键才编译构建，省登录内存）----------
 function TW.CloseMenu() if TW.m then TW.m:Hide() end end
-local function row(m, i)
-    local r = CreateFrame("Button", nil, m)
-    r:SetHeight(TW.ROW)
-    r:SetPoint("TOPLEFT", m, "TOPLEFT", 6, -6 - (i - 1) * TW.ROW)
-    r:SetPoint("RIGHT", m, "RIGHT", -6, 0)
-    r.icon = r:CreateTexture(nil, "ARTWORK")
-    r.icon:SetSize(TW.ROW - 4, TW.ROW - 4)
-    r.icon:SetPoint("LEFT", 2, 0)
-    r.text = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    r.text:SetPoint("LEFT", r.icon, "RIGHT", 6, 0)
-    r.text:SetJustifyH("LEFT")
-    r:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-    r:SetScript("OnClick", function(self)
-        local x = self.data or {}
-        if x.off then return end
-        TW.CloseMenu()
-        if x.fn then local ok, err = pcall(x.fn); if not ok then TW.lastErr = err end end
-    end)
-    m.rows[i] = r
-    return r
+local menuSrc = [=[
+local TW,L,combat=...
+local function row(m,i)
+ local r=CreateFrame("Button",nil,m);r:SetHeight(TW.ROW)
+ r:SetPoint("TOPLEFT",m,"TOPLEFT",6,-6-(i-1)*TW.ROW);r:SetPoint("RIGHT",m,"RIGHT",-6,0)
+ r.icon=r:CreateTexture(nil,"ARTWORK");r.icon:SetSize(TW.ROW-4,TW.ROW-4);r.icon:SetPoint("LEFT",2,0)
+ r.text=r:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall");r.text:SetPoint("LEFT",r.icon,"RIGHT",6,0);r.text:SetJustifyH("LEFT")
+ local hl=r:CreateTexture(nil,"HIGHLIGHT");hl:SetAllPoints();hl:SetColorTexture(1,0.82,0,0.14)
+ local ha=r:CreateTexture(nil,"HIGHLIGHT");ha:SetPoint("TOPLEFT");ha:SetPoint("BOTTOMLEFT");ha:SetWidth(2);ha:SetColorTexture(1,0.82,0,0.90)
+ r:SetScript("OnClick",function(self)
+  local x=self.data or {};if x.off then return end
+  TW.CloseMenu();if x.fn then local ok,err=pcall(x.fn);if not ok then TW.lastErr=err end end
+ end)
+ m.rows[i]=r;return r
 end
--- rows = { { text, icon = 贴图 / nil, check = true / false / nil（不是勾选行）, off = 灰掉不能点, fn } }
-function TW.Menu(owner, rows)
-    local m = TW.m
-    if m and m:IsShown() and m.owner == owner then m:Hide(); return m end   -- 再点一次同一处 = 关
-    if not m then
-        m = CreateFrame("Frame", "GearInsightForeverTrinketMenu", UIParent)
-        m:SetFrameStrata("DIALOG")
-        m:EnableMouse(true)
-        m:SetClampedToScreen(true)
-        local bg = m:CreateTexture(nil, "BACKGROUND")
-        bg:SetAllPoints()
-        bg:SetColorTexture(0.05, 0.05, 0.07, 0.94)
-        m.rows = {}
-        if type(UISpecialFrames) == "table" then table.insert(UISpecialFrames, "GearInsightForeverTrinketMenu") end   -- Esc 关（往暴雪表里加一项，不重新赋值）
-        TW.m = m
-    end
-    local w = 200
-    for i, x in ipairs(rows) do
-        local r = m.rows[i] or row(m, i)
-        local ic = x.icon
-        if x.check ~= nil then ic = x.check and "Interface\\Buttons\\UI-CheckBox-Check" or "Interface\\Buttons\\UI-CheckBox-Up" end
-        r.icon:SetTexture(ic)
-        if ic then r.icon:Show() else r.icon:Hide() end
-        r.text:SetText(x.text)
-        if x.off then r.text:SetTextColor(0.5, 0.5, 0.5) else r.text:SetTextColor(1, 1, 1) end
-        r.data = x
-        r:Show()
-        local tw = r.text.GetStringWidth and tonumber(r.text:GetStringWidth()) or 0
-        if tw + 44 > w then w = tw + 44 end
-    end
-    for i = #rows + 1, #m.rows do m.rows[i]:Hide() end
-    m:SetSize(math.min(w, 420), #rows * TW.ROW + 12)
-    m:ClearAllPoints()
-    local l, t = owner.GetLeft and owner:GetLeft(), owner.GetTop and owner:GetTop()
-    if l and t then m:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", l, t + 4) else m:SetPoint("CENTER", UIParent, "CENTER", 0, 0) end
-    m.owner, m.list = owner, rows
-    m:Show()
-    return m
+local function mkMenu(owner,rows)
+ local m=TW.m
+ if m and m:IsShown() and m.owner==owner then m:Hide();return m end
+ if not m then
+  m=CreateFrame("Frame","GearInsightForeverTrinketMenu",UIParent)
+  m:SetFrameStrata("DIALOG");m:EnableMouse(true);m:SetClampedToScreen(true)
+  local mb=m:CreateTexture(nil,"BACKGROUND",nil,-2);mb:SetAllPoints();mb:SetColorTexture(0.85,0.68,0.25,0.52)
+  local bg=m:CreateTexture(nil,"BACKGROUND",nil,-1);bg:SetPoint("TOPLEFT",1,-1);bg:SetPoint("BOTTOMRIGHT",-1,1);bg:SetColorTexture(0.04,0.04,0.07,0.95)
+  m.rows={};if type(UISpecialFrames)=="table" then table.insert(UISpecialFrames,"GearInsightForeverTrinketMenu") end
+  TW.m=m
+ end
+ local w=200
+ for i,x in ipairs(rows) do
+  local r=m.rows[i] or row(m,i);local ic=x.icon
+  if x.check~=nil then ic=x.check and "Interface\\Buttons\\UI-CheckBox-Check" or "Interface\\Buttons\\UI-CheckBox-Up" end
+  r.icon:SetTexture(ic)
+  if x.check==nil and ic then r.icon:SetTexCoord(0.07,0.93,0.07,0.93) else r.icon:SetTexCoord(0,1,0,1) end
+  if ic then r.icon:Show() else r.icon:Hide() end
+  r.text:SetText(x.text)
+  if x.off then r.text:SetTextColor(0.5,0.5,0.5) else r.text:SetTextColor(1,1,1) end
+  r.data=x;r:Show()
+  local tw=r.text.GetStringWidth and tonumber(r.text:GetStringWidth()) or 0
+  if tw+44>w then w=tw+44 end
+ end
+ for i=#rows+1,#m.rows do m.rows[i]:Hide() end
+ m:SetSize(math.min(w,420),#rows*TW.ROW+12);m:ClearAllPoints()
+ local l,t=owner.GetLeft and owner:GetLeft(),owner.GetTop and owner:GetTop()
+ if l and t then m:SetPoint("BOTTOMLEFT",UIParent,"BOTTOMLEFT",l,t+4) else m:SetPoint("CENTER",UIParent,"CENTER",0,0) end
+ m.owner,m.list=owner,rows;m:Show()
+ return m
 end
+local function mkSwap(b)
+ if combat() then TW.CloseMenu();TW.Msg(L("脱战后再换","Swap after combat"));return end
+ local rows={}
+ for _,e in ipairs(TW.BagTrinkets()) do rows[#rows+1]={text=e.link or e.name,icon=e.tex,fn=function() TW.Equip(b.slot,e) end} end
+ if #rows==0 then rows[1]={text=L("背包里没有别的饰品","No other trinkets in your bags"),off=true} end
+ table.insert(rows,1,{text=b.slot==13 and L("换到上格：","Swap into slot 1:") or L("换到下格：","Swap into slot 2:"),off=true})
+ return mkMenu(b,rows)
+end
+local function mkOpt(owner)
+ local rows={}
+ for _,o in ipairs(TW.OPTS) do local k=o[1];rows[#rows+1]={text=L(o[2],o[3]),check=TW.Opt(k),fn=function() TW.Opt(k,not TW.Opt(k)) end} end
+ rows[#rows+1]={text=L("锁定位置","Lock position"),check=TW.Locked(),fn=function() TW.SetLock(not TW.Locked()) end}
+ rows[#rows+1]={text=L("重置位置","Reset position"),fn=TW.ResetPos}
+ rows[#rows+1]={text=L("|cffff9966隐藏小窗|r","|cffff9966Hide window|r"),fn=function() TW.SetOn(false) end}
+ return mkMenu(owner,rows)
+end
+return mkMenu,mkSwap,mkOpt
+]=]
+local mkMenu, mkSwap, mkOpt
+local function ensureMenu()
+    if mkMenu then return end
+    local fn = menuSrc and (loadstring or load)(menuSrc, "=TrinketMenu")
+    menuSrc = nil
+    if fn then mkMenu, mkSwap, mkOpt = fn(TW, L, combat) end
+end
+function TW.Menu(owner, rows) ensureMenu(); return mkMenu and mkMenu(owner, rows) end
 
 -- 背包里的饰品 → { b, s, id, link, tex }（按物品名排）
 function TW.BagTrinkets()
@@ -429,16 +390,7 @@ function TW.Equip(sl, e)
 end
 
 -- 右键一格：背包饰品列表（战斗中 = 窗下小字「脱战后再换」）
-function TW.SwapMenu(b)
-    if combat() then TW.CloseMenu(); TW.Msg(L("脱战后再换", "Swap after combat")); return end
-    local rows = {}
-    for _, e in ipairs(TW.BagTrinkets()) do
-        rows[#rows + 1] = { text = e.link or e.name, icon = e.tex, fn = function() TW.Equip(b.slot, e) end }
-    end
-    if #rows == 0 then rows[1] = { text = L("背包里没有别的饰品", "No other trinkets in your bags"), off = true } end
-    table.insert(rows, 1, { text = b.slot == 13 and L("换到上格：", "Swap into slot 1:") or L("换到下格：", "Swap into slot 2:"), off = true })
-    return TW.Menu(b, rows)
-end
+function TW.SwapMenu(b) ensureMenu(); return mkSwap and mkSwap(b) end
 
 -- ---------- 自动换饰品开关（复用 _Mount 的存档键；_Mount 加载了调它的 SetOpt / Sync，没加载只写存档）----------
 local function mtSync()
@@ -480,17 +432,7 @@ function TW.Opt(k, v)
         end
     end
 end
-function TW.OptMenu(owner)
-    local rows = {}
-    for _, o in ipairs(TW.OPTS) do
-        local k = o[1]
-        rows[#rows + 1] = { text = L(o[2], o[3]), check = TW.Opt(k), fn = function() TW.Opt(k, not TW.Opt(k)) end }
-    end
-    rows[#rows + 1] = { text = L("锁定位置", "Lock position"), check = TW.Locked(), fn = function() TW.SetLock(not TW.Locked()) end }
-    rows[#rows + 1] = { text = L("重置位置", "Reset position"), fn = TW.ResetPos }
-    rows[#rows + 1] = { text = L("|cffff9966隐藏小窗|r", "|cffff9966Hide window|r"), fn = function() TW.SetOn(false) end }
-    return TW.Menu(owner, rows)
-end
+function TW.OptMenu(owner) ensureMenu(); return mkOpt and mkOpt(owner) end
 
 function TW.SetOn(v)
     if v then ui().trinketWin = nil else ui().trinketWin = false end   -- ⛔ 别写 (not v) and false or nil：恒为 nil
@@ -577,53 +519,47 @@ local function hyjalSlot()
     if a14 and not a13 then return 13 end
     return 14
 end
+local hyjalSrc = [=[
+local TW,L,hyjalSlot,leave=...
+return function()
+ if TW.hbar then return TW.hbar end
+ local bar=CreateFrame("Button","GearInsightForeverTrinketHyjalBar",UIParent)
+ bar:SetSize(240,26);bar:SetFrameStrata("MEDIUM");bar:SetClampedToScreen(true);bar:RegisterForClicks("LeftButtonUp","RightButtonUp")
+ local bd=bar:CreateTexture(nil,"BACKGROUND",nil,-2);bd:SetAllPoints();bd:SetColorTexture(0.85,0.68,0.25,0.72)
+ local bg=bar:CreateTexture(nil,"BACKGROUND",nil,-1);bg:SetPoint("TOPLEFT",1,-1);bg:SetPoint("BOTTOMRIGHT",-1,1);bg:SetColorTexture(0.05,0.07,0.06,0.92)
+ local hl=bar:CreateTexture(nil,"HIGHLIGHT");hl:SetAllPoints();hl:SetColorTexture(1,0.82,0,0.14)
+ bar.icon=bar:CreateTexture(nil,"ARTWORK");bar.icon:SetSize(18,18);bar.icon:SetPoint("LEFT",5,0);bar.icon:SetTexCoord(0.075,0.925,0.075,0.925)
+ bar.text=bar:CreateFontString(nil,"OVERLAY","GameFontNormalSmall");bar.text:SetPoint("LEFT",bar.icon,"RIGHT",6,0);bar.text:SetPoint("RIGHT",-22,0);bar.text:SetJustifyH("LEFT")
+ if bar.text.SetWordWrap then bar.text:SetWordWrap(false) end
+ local x=CreateFrame("Button",nil,bar);x:SetSize(16,16);x:SetPoint("RIGHT",-4,0)
+ x.t=x:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall");x.t:SetPoint("CENTER");x.t:SetText("|cffff7777x|r")
+ x:SetScript("OnClick",function() TW.hyjalSkip=TW.hyjalZone or true;bar:Hide() end)
+ bar.close=x
+ bar:SetScript("OnClick",function(_,mb)
+  local pick=TW.hyjalPick;if not pick then bar:Hide();return end
+  local sl=(mb=="RightButton") and (hyjalSlot()==14 and 13 or 14) or hyjalSlot()
+  if TW.Equip(sl,pick) then bar:Hide() end
+ end)
+ bar:SetScript("OnEnter",function(self)
+  if not GameTooltip or not TW.hyjalPick then return end
+  local p,m=TW.hyjalPick,TW.hyjalPick.meta;local sl=hyjalSlot()
+  GameTooltip:SetOwner(self,"ANCHOR_TOP");GameTooltip:AddLine(L("海加尔森林/草地 3 倍饰品提醒","Hyjal forest 3x trinket reminder"),1,0.82,0)
+  GameTooltip:AddLine(string.format(L("%s（当前区域：%s · 三倍效果 %s）","%s (area: %s - 3x bonus %s)"),p.name or L(m.zh,m.en),TW.hyjalWhere or L("海加尔山","Hyjal"),L(m.bZh,m.bEn)),0.4,1,0.4,true)
+  GameTooltip:AddLine(string.format(L("左键：换到饰品%d  ·  右键：换到饰品%d  ·  点 x：本次忽略","Left: equip slot %d  ·  Right: equip slot %d  ·  x: dismiss"),sl-12,(sl==14 and 13 or 14)-12),0.75,0.75,0.75,true)
+  GameTooltip:Show()
+ end)
+ bar:SetScript("OnLeave",leave);bar:Hide();TW.hbar=bar
+ return bar
+end
+]=]
+local mkHyjal
 local function buildHyjalBar()
-    if TW.hbar then return TW.hbar end
-    local bar = CreateFrame("Button", "GearInsightForeverTrinketHyjalBar", UIParent)
-    bar:SetSize(236, 26)
-    bar:SetFrameStrata("MEDIUM")
-    bar:SetClampedToScreen(true)
-    bar:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    local bg = bar:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints(); bg:SetColorTexture(0.06, 0.08, 0.06, 0.92)
-    local bd = bar:CreateTexture(nil, "BORDER")
-    bd:SetPoint("TOPLEFT", -1, 1); bd:SetPoint("BOTTOMRIGHT", 1, -1); bd:SetColorTexture(1, 0.82, 0.2, 0.75)
-    bar.icon = bar:CreateTexture(nil, "ARTWORK")
-    bar.icon:SetSize(20, 20); bar.icon:SetPoint("LEFT", 4, 0)
-    bar.text = bar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    bar.text:SetPoint("LEFT", bar.icon, "RIGHT", 5, 0); bar.text:SetPoint("RIGHT", -20, 0); bar.text:SetJustifyH("LEFT")
-    if bar.text.SetWordWrap then bar.text:SetWordWrap(false) end
-    local x = CreateFrame("Button", nil, bar)
-    x:SetSize(16, 16); x:SetPoint("RIGHT", -3, 0)
-    x.t = x:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    x.t:SetPoint("CENTER"); x.t:SetText("x")
-    x:SetScript("OnClick", function()
-        TW.hyjalSkip = TW.hyjalZone or true
-        bar:Hide()
-    end)
-    bar.close = x
-    bar:SetScript("OnClick", function(_, mb)
-        local pick = TW.hyjalPick
-        if not pick then bar:Hide(); return end
-        local sl = (mb == "RightButton") and (hyjalSlot() == 14 and 13 or 14) or hyjalSlot()
-        if TW.Equip(sl, pick) then bar:Hide() end
-    end)
-    bar:SetScript("OnEnter", function(self)
-        if not GameTooltip or not TW.hyjalPick then return end
-        local p, m = TW.hyjalPick, TW.hyjalPick.meta
-        local sl = hyjalSlot()
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine(L("海加尔森林/草地 3 倍饰品提醒", "Hyjal forest 3x trinket reminder"), 1, 0.82, 0)
-        GameTooltip:AddLine(string.format(L("%s（当前区域：%s · 三倍效果 %s）", "%s (area: %s - 3x bonus %s)"),
-            p.name or L(m.zh, m.en), TW.hyjalWhere or L("海加尔山", "Hyjal"), L(m.bZh, m.bEn)), 0.4, 1, 0.4, true)
-        GameTooltip:AddLine(string.format(L("左键：换到饰品%d  ·  右键：换到饰品%d  ·  点 x：本次忽略",
-            "Left: equip slot %d  ·  Right: equip slot %d  ·  x: dismiss"), sl - 12, (sl == 14 and 13 or 14) - 12), 0.75, 0.75, 0.75, true)
-        GameTooltip:Show()
-    end)
-    bar:SetScript("OnLeave", leave)
-    bar:Hide()
-    TW.hbar = bar
-    return bar
+    if not mkHyjal then
+        local fn = hyjalSrc and (loadstring or load)(hyjalSrc, "=TrinketHyjalBar")
+        hyjalSrc = nil
+        if fn then mkHyjal = fn(TW, L, hyjalSlot, leave) end
+    end
+    return mkHyjal and mkHyjal()
 end
 function TW.HyjalCheck()
     if not ns.db or not TW.HyjalOn() then
@@ -751,18 +687,19 @@ do
     local have = false
     for _, it in ipairs(g and g.items or {}) do if it.id == "trinketwin.on" then have = true end end
     if g and g.items and not have then
+        local same = { __index = { keys = KEYS } }
         local list = {
-            { type = "head", id = "trinketwin.head", text = function() return L("饰品小窗口", "Trinket window") end },
-            { type = "check", id = "trinketwin.on", keys = KEYS,
-              text = function() return L("屏幕上显示饰品小窗口（左键使用 · 右键换饰品 · 换的时候有动画）", "Show the trinket window (left: use · right: swap · animates on swap)") end,
-              get = function() return TW.On() end, set = function(v) TW.SetOn(v) end },
-            { type = "check", id = "trinketwin.lock", indent = 18, keys = KEYS,
-              text = function() return L("锁定位置（不能拖动）", "Lock position") end,
-              get = function() return TW.Locked() end, set = function(v) TW.SetLock(v) end },
-            { type = "check", id = "trinketwin.hyjal", indent = 18, keys = KEYS,
-              text = function() return L("进入海加尔山 / 海加尔峰森林草地区域时提醒换「净化过的邪枝徽章 / 卫兵队长符文」（3 倍加成）",
-                  "Remind to equip Cleansed Vilebranch / Guard Captain trinket in Hyjal forest/grassland areas (3x bonus)") end,
-              get = function() return TW.HyjalOn() end, set = function(v) TW.SetHyjal(v) end },
+            setmetatable({ type = "head", id = "trinketwin.head", text = L("饰品小窗口", "Trinket window") }, same),
+            setmetatable({ type = "check", id = "trinketwin.on",
+              text = L("屏幕上显示饰品小窗口（左键使用 · 右键换饰品 · 换的时候有动画）", "Show the trinket window (left: use · right: swap · animates on swap)"),
+              get = TW.On, set = TW.SetOn }, same),
+            setmetatable({ type = "check", id = "trinketwin.lock", indent = 18,
+              text = L("锁定位置（不能拖动）", "Lock position"),
+              get = TW.Locked, set = TW.SetLock }, same),
+            setmetatable({ type = "check", id = "trinketwin.hyjal", indent = 18,
+              text = L("进入海加尔山 / 海加尔峰森林草地区域时提醒换「净化过的邪枝徽章 / 卫兵队长符文」（3 倍加成）",
+                  "Remind to equip Cleansed Vilebranch / Guard Captain trinket in Hyjal forest/grassland areas (3x bonus)"),
+              get = TW.HyjalOn, set = TW.SetHyjal }, same),
         }
         for _, it in ipairs(list) do ns.AddSettingItem("ui", it) end
     end
@@ -777,8 +714,6 @@ if ns.RegisterWindow then
                 { text = L("重置位置", "Reset position"), fn = TW.ResetPos } }
         end })
 end
--- 12-21 修复晚于 PLAYER_LOGIN 加载时小窗不初始化（以前只在事件回调里调 Init → 晚加载必须换装备或读条才出来）
-if ns.db and IsLoggedIn and IsLoggedIn() then pcall(TW.Init) end
 -- ⛔ 不登记 /gi 子命令：ns.ExtraSlash 再多两个键离线会整表扩容（_BuffCheck 加载量凭空 +4.9 KB）；开关走设置 / 窗口与提醒 / 标题条右键
 
 -- 已经登录了（组队信标登录时拉起 / 手动 LoadAddOn）：当场建好；网易DD 包并进主文件夹（主插件加载期间 ns.db 还没有）→ 等 PLAYER_LOGIN

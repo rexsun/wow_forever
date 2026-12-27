@@ -1,0 +1,12 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Gear Insight Side Panel
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 角色/观察装备洞察侧边栏
+## Notes: GearInsight Forever: Sleek side panel on Character & Inspect windows with Hyjal Top 20 Boss DPS BiS rankings, enchant diagnostics, set bonuses and spec scoring. Loads on demand.
+## Notes-zhCN: GearInsight 无限版：角色面板与观察窗右侧的 GI 装备洞察面板（海山总BOSS DPS 前20实测排名/概率、附魔诊断、套装统计、专精切换与练级权重评分），按需加载
+## Author: GearInsight
+## Version: 1.15.10
+## Dependencies: GearInsight_Forever
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\INV_Misc_Spyglass_02
+
+GearSide.lua

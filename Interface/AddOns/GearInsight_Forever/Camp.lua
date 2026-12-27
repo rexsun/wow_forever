@@ -49,7 +49,22 @@ function CP.DB()
 end
 local function on(k) return CP.DB()[k] ~= false end
 function CP.Enabled() return on("on") end
-function CP.SetOn(v) CP.DB().on = v and true or false; if not v and CP.pop then CP.pop:Hide() end end
+function CP.BlockWhy()
+    if not CP.Enabled() then return L("已关闭", "Closed") end
+    if ns.QuietToday and ns.QuietToday() then return L("今天已静音（点过「今天不弹」，明天恢复）", "Muted today (resumes tomorrow)") end
+    local d = CP.DB()
+    if not d.maxLv and (tonumber(UnitLevel and UnitLevel("player")) or 0) >= CP.MAX_LV then return L("满级默认不弹（需勾「满级也弹」）", "Off at max level (enable at 60)") end
+    if d.ctrlOnly then return L("需按住 Ctrl 指帐篷才弹", "Hold Ctrl + mouseover tent") end
+    if not CP.Show and ns.ModuleAvailable and not ns.ModuleAvailable("gate") then return L("缺少子插件 GearInsight_Forever_Gate", "Missing GearInsight_Forever_Gate") end
+    return nil
+end
+function CP.SetOn(v)
+    CP.DB().on = v and true or false
+    if not v then if CP.pop then CP.pop:Hide() end return end
+    CP.whyNoted, CP.quietSaid = {}, nil
+    local why = CP.BlockWhy()
+    if why then ns.Print(L("帐篷弹窗已开，但当前仍不会自动弹：", "Tent prompt is on, but currently blocked: ") .. why) end
+end
 -- 11-24 GI-347「改成按 ctrl+鼠标指向弹窗，不然主城门口一直弹很烦；满级角色能不能就别弹了」：
 --   ctrl（11-25 用户「按ctrl是配置项，不是都改」「默认还是直接光标移上去就是」：true = 只按 Ctrl 才弹；nil = 默认鼠标路过就弹）：原 nil = 默认开，只在按住 Ctrl 指帐篷时弹 —— 主城门口帐篷一片，路过就弹正是投诉点；第一次没按 Ctrl 路过帐篷时聊天框说一次怎么用
 --   maxLv（nil = 默认满级不弹，true = 满级也弹）：60 级拿不到经验，弹了没用
@@ -249,7 +264,7 @@ CP.WHY_CD = 1800
 CP.whyNoted = {}
 function CP.NoteWhy(who, why, extra)
     if not why then return end
-    if why == "off" or why == "max" or why == "ctrl" then
+    if why == "off" or why == "max" or why == "ctrl" or why == "gate" then
         if CP.whyNoted[why] then return end
     elseif now() - (CP.whyNoted[why] or -1e9) < CP.WHY_CD then return end
     CP.whyNoted[why] = now()
@@ -272,6 +287,9 @@ function CP.NoteWhy(who, why, extra)
     elseif why == "lockout" then
         msg = string.format(L("看到 %s 的帐篷，没弹：你身上有「%s」（1 小时内帐篷给不了经验，蹭了也白蹭）",
             "Saw %s's tent, not prompting: you have \"%s\" (no tent XP for 1 hour)"), who, extra or "?")
+    elseif why == "gate" then
+        msg = L("看到帐篷，没弹：缺少或未启用子插件 GearInsight_Forever_Gate（人物选择界面插件列表里勾上它）",
+            "Saw a tent, not prompting: GearInsight_Forever_Gate sub-addon is missing or disabled")
     elseif why == "asked" then
         local left = math.ceil((CP.ASK_CD - (now() - (CP.asked[who] or 0))) / 60)
         msg = string.format(L("看到 %s 的帐篷，没弹：30 分钟内弹过这个主人的求组窗（还有 %d 分钟）",
@@ -289,7 +307,7 @@ end
 function CP.Offer(who)
     local can, why, extra = CP.CanOffer(who)
     if not can then CP.NoteWhy(who, why, extra); return false end
-    if not CP.Load() then return false end
+    if not CP.Load() then CP.NoteWhy(who, "gate"); return false end
     -- GI-384 / GI-407 玩家「所有新发现的帐篷都报 30 分钟内已经问过这个主人」「显示 30 分钟问过，但是并没有」：
     --   原来先记「问过」再弹，窗没弹出来（今天点过「今天不弹」）也记上了 → 之后每顶新帐篷都说问过。真弹出来才记
     if not CP.Show(who) then return false end
@@ -299,24 +317,32 @@ end
 
 
 -- ---------- 读提示框 ----------
-function CP.ReadTooltip(tt)
+function CP.ReadTooltip(tt, data)
     tt = tt or GameTooltip
     if tt ~= GameTooltip or not tt.NumLines then return end
     -- 自己插件的提示（经验加成提醒条的「帐篷经验」图标）不是世界里的帐篷，别当成帐篷记探针
     local owner = tt.GetOwner and tt:GetOwner()
-    local oname = owner and owner.GetName and owner:GetName()
-    if type(oname) == "string" and oname:find("^GearInsight") then return end
+    local oname = owner and owner.GetName and str(owner:GetName())
+    if oname and oname:find("^GearInsight") then return end
     local p = owner and owner.GetParent and owner:GetParent()
-    local pname = p and p.GetName and p:GetName()
-    if type(pname) == "string" and pname:find("^GearInsight") then return end
+    local pname = p and p.GetName and str(p:GetName())
+    if pname and pname:find("^GearInsight") then return end
     local n = tonumber(tt:NumLines()) or 0
-    if n == 0 then return end
     local lines = {}
     for i = 1, math.min(n, 6) do
         local fs = _G["GameTooltipTextLeft" .. i]
         lines[i] = fs and fs.GetText and fs:GetText() or nil
     end
     local tent, who = CP.Parse(lines)
+    if (not tent or not who) and type(data) == "table" and type(data.lines) == "table" then
+        local dl = {}
+        for i = 1, math.min(#data.lines, 6) do
+            local ln = data.lines[i]
+            dl[i] = type(ln) == "table" and ln.leftText or nil
+        end
+        local t2, w2 = CP.Parse(dl)
+        if t2 and (not tent or w2) then tent, who, lines = t2, w2, dl end
+    end
     if not tent then return end
     CP.seenAt = now()
     CP.seenWho = who   -- 11-17 经验加成「附近有 XX 的帐篷」用（XpCheck.lua）
@@ -329,7 +355,7 @@ end
 table.insert(ns.modules, function()
     if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall then
         local t = TooltipDataProcessor.AllTypes or (Enum and Enum.TooltipDataType and Enum.TooltipDataType.Object)
-        if t then TooltipDataProcessor.AddTooltipPostCall(t, function(tt) pcall(CP.ReadTooltip, tt) end) end
+        if t then TooltipDataProcessor.AddTooltipPostCall(t, function(tt, data) pcall(CP.ReadTooltip, tt, data) end) end
     end
     if GameTooltip and GameTooltip.HookScript then
         GameTooltip:HookScript("OnShow", function(tt) pcall(CP.ReadTooltip, tt) end)
@@ -494,13 +520,7 @@ ns.ExtraSlash.camp = campSlash
 -- 11-17「这些弹出的功能都确保能永久关闭」：弹窗「不再提示」关掉的从设置页「窗口与提醒」找回（和功能中心「帐篷蹭露营」同一个存档键 camp.on）
 if ns.RegisterWindow then ns.RegisterWindow({ key = "campPop", order = 35, title = function() return L("帐篷蹭露营弹窗", "Tent prompt") end,
     state = function()
-        if not CP.Enabled() then return L("已关闭", "Closed") end
-        if ns.QuietToday and ns.QuietToday() then return L("今天已静音（点过「今天不弹」，明天恢复）", "Muted today (resumes tomorrow)") end
-        local d = CP.DB()
-        if not d.maxLv and (tonumber(UnitLevel and UnitLevel("player")) or 0) >= CP.MAX_LV then return L("满级默认不弹（需点「满级也弹」）", "Off at max level (enable at 60)") end
-        if d.ctrlOnly then return L("需按住 Ctrl 指帐篷才弹", "Hold Ctrl + mouseover tent") end
-        if not CP.Show and ns.ModuleAvailable and not ns.ModuleAvailable("gate") then return L("缺少子插件 GearInsight_Forever_Gate", "Missing GearInsight_Forever_Gate") end
-        return L("鼠标指到别人的帐篷时弹出", "Pops up when you mouse over someone's tent")
+        return CP.BlockWhy() or L("鼠标指到别人的帐篷时弹出", "Pops up when you mouse over someone's tent")
     end,
     actions = function()
         local on = CP.Enabled()

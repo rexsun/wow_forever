@@ -312,6 +312,16 @@ PATCHES = (
         "if (canCheckForTrancation and lefttext:IsTruncated()) then",
         "if (canCheckForTrancation and not issecretvalue(lefttext:IsTruncated()) and lefttext:IsTruncated()) then",
     ),
+    # 10.2.5 saves the GUID of the character playing at every load, and the settings export would
+    # publish it. It only serves classes with an assigned profile, so without one nothing is kept.
+    Patch(
+        "EllesmereUI/EllesmereUI_Profiles.lua",
+        "        if not session or session.char ~= guid then EllesmereUIDB.profileSession = { char = guid } end\n",
+        "        -- Local patch of this pack: no character GUID in the saved data while no class has a profile.\n"
+        "        if not (EllesmereUIDB.specProfiles and next(EllesmereUIDB.specProfiles)) then\n"
+        "            EllesmereUIDB.profileSession = nil\n"
+        "        elseif not session or session.char ~= guid then EllesmereUIDB.profileSession = { char = guid } end\n",
+    ),
     # Upstream fixes the size and Unlock Mode cannot resize it; 40 was too small to read at a glance.
     Patch(
         "EllesmereUIForeverEssentials/EllesmereUIForeverEssentials_Fishing.lua",

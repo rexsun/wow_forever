@@ -36,6 +36,11 @@ D.RMODES = { "raid", "boss", "all", "never" }
 D.RMIN = 30
 function D.RMode()
     local db = D.DB()
+    -- 12-28 一次性迁移：用户「除了团本BOSS不要弹出」，把早期旧存档里残留的 all / boss 统一收回到 raid（之后在设置里再手动改会带 rmodeV2，不再覆盖）
+    if not db.rmodeV2 then
+        db.rmodeV2 = true
+        if db.rmode == "all" or db.rmode == "boss" then db.rmode = nil end
+    end
     local m = db.rmode
     if m == "raid" or m == "boss" or m == "all" or m == "never" then return m end
     if db.review == false then return "never" end
@@ -52,10 +57,15 @@ function D.ApplyBg()
     if f.bg then f.bg:SetAlpha(k) end
     if f.sheen then f.sheen:SetAlpha(k) end
 end
-function D.SetRMode(m) local db = D.DB(); db.review = nil; db.rmode = (m ~= "raid") and m or nil end
+function D.SetRMode(m) local db = D.DB(); db.review = nil; db.rmodeV2 = true; db.rmode = (m ~= "raid") and m or nil end
 local function inRaid()
     local ok, inside, kind = pcall(IsInInstance)
-    return ok and inside and kind == "raid" or false
+    if not (ok and inside and kind == "raid") then return false end
+    if GetInstanceInfo then
+        local ok2, _, itype, _, _, maxP = pcall(GetInstanceInfo)
+        if ok2 and itype == "raid" and type(maxP) == "number" and maxP > 0 and maxP < 20 then return false end
+    end
+    return true
 end
 -- 战斗结束：按档位决定自动弹不弹（手动看不受影响）
 function D.OnFightEnd(r)
@@ -1048,9 +1058,14 @@ function D.ShowReview(r)
         D.rv = v
         panelBg(v, 360, 60)
         v:SetFrameStrata("MEDIUM")
-        v.title = fs(v, 13); v.title:SetPoint("TOPLEFT", 10, -8); color(v.title, C.gold)
-        v.head = fs(v, 10); v.head:SetPoint("TOPRIGHT", -30, -10); v.head:SetJustifyH("RIGHT"); color(v.head, C.ink3)
-        local x = CreateFrame("Button", nil, v, "UIPanelCloseButton"); x:SetPoint("TOPRIGHT", 2, 2); x:SetScript("OnClick", function() v:Hide() end)
+        local hln = tex(v, "ARTWORK", { 0.85, 0.68, 0.25, 0.38 }); hln:SetPoint("TOPLEFT", 8, -26); hln:SetPoint("TOPRIGHT", -8, -26); hln:SetHeight(1)
+        v.title = fs(v, 13); v.title:SetPoint("TOPLEFT", 10, -7); color(v.title, C.gold)
+        v.head = fs(v, 10); v.head:SetPoint("TOPRIGHT", -32, -9); v.head:SetJustifyH("RIGHT"); color(v.head, C.ink3)
+        local x = CreateFrame("Button", nil, v); x:SetSize(18, 16); x:SetPoint("TOPRIGHT", -6, -5)
+        tex(x, "BACKGROUND", { 0.04, 0.04, 0.06, 0.9 }):SetAllPoints()
+        tex(x, "HIGHLIGHT", { 1, 0.82, 0, 0.18 }):SetAllPoints()
+        local xt = fs(x, 11); xt:SetPoint("CENTER"); xt:SetText("X"); color(xt, { 1, 0.45, 0.4 })
+        x:SetScript("OnClick", function() v:Hide() end)
         v.rows = {}
         v.note = fs(v, 9); color(v.note, C.ink3); v.note:SetWidth(340); v.note:SetWordWrap(true); v.note:SetJustifyV("TOP")
         v:EnableMouse(true)
@@ -1067,21 +1082,23 @@ function D.ShowReview(r)
     for i, ln in ipairs(lines) do
         local row = v.rows[i]
         if not row then
-            row = { a = fs(v, 11), b = fs(v, 11, true), c = fs(v, 11, true) }
-            row.a:SetPoint("TOPLEFT", 10, -12 - i * 17); color(row.a, C.ink2)
-            row.b:SetPoint("TOPRIGHT", -80, -12 - i * 17); row.b:SetWidth(70); row.b:SetJustifyH("RIGHT"); color(row.b, C.ink)
-            row.c:SetPoint("TOPRIGHT", -12, -12 - i * 17); row.c:SetWidth(60); row.c:SetJustifyH("RIGHT"); color(row.c, C.short)
+            local rb = tex(v, "BACKGROUND", { 0.09, 0.09, 0.14, i % 2 == 1 and 0.45 or 0.22 })
+            rb:SetPoint("TOPLEFT", 8, -14 - i * 17); rb:SetSize(344, 16)
+            row = { bg = rb, a = fs(v, 11), b = fs(v, 11, true), c = fs(v, 11, true) }
+            row.a:SetPoint("TOPLEFT", 12, -16 - i * 17); color(row.a, C.ink2)
+            row.b:SetPoint("TOPRIGHT", -80, -16 - i * 17); row.b:SetWidth(70); row.b:SetJustifyH("RIGHT"); color(row.b, C.ink)
+            row.c:SetPoint("TOPRIGHT", -12, -16 - i * 17); row.c:SetWidth(60); row.c:SetJustifyH("RIGHT"); color(row.c, C.short)
             v.rows[i] = row
         end
         row.a:SetText(ln[1]); row.b:SetText(ln[2]); row.c:SetText(ln[3])
-        row.a:Show(); row.b:Show(); row.c:Show()
+        row.bg:Show(); row.a:Show(); row.b:Show(); row.c:Show()
     end
-    for i = #lines + 1, #v.rows do v.rows[i].a:Hide(); v.rows[i].b:Hide(); v.rows[i].c:Hide() end
-    v.note:ClearAllPoints(); v.note:SetPoint("TOPLEFT", 10, -16 - (#lines + 1) * 17)
+    for i = #lines + 1, #v.rows do v.rows[i].bg:Hide(); v.rows[i].a:Hide(); v.rows[i].b:Hide(); v.rows[i].c:Hide() end
+    v.note:ClearAllPoints(); v.note:SetPoint("TOPLEFT", 10, -20 - (#lines + 1) * 17)
     local tail = ns.L("只看你自己，不发任何频道  ·  /gi rot last 再看", "Yourself only, never posted  ·  /gi rot last")
     v.note:SetText(r.bench and r.bench.src and (ns.L("基准：", "Benchmark: ") .. L(r.bench.src) .. "\n" .. tail) or tail)
     v.note:SetHeight(26)
-    v:SetHeight(58 + (#lines + 1) * 17)
+    v:SetHeight(62 + (#lines + 1) * 17)
     v.left = 25
     v:Show()
 end
@@ -1275,7 +1292,11 @@ ev:SetScript("OnEvent", function(_, e)
     if e == "ENCOUNTER_START" or e == "ENCOUNTER_END" then   -- 首领战：标记这场；脱战先到、结束事件后到 → 补弹（10 秒内）
         R.MarkBoss()
         local r = D._pending
-        if e == "ENCOUNTER_END" and r and (GetTime() - (r.at or 0)) < 10 then D._pending = nil; r.boss = true; D.ShowReview(r) end
+        if e == "ENCOUNTER_END" and r and (GetTime() - (r.at or 0)) < 10 then
+            D._pending = nil; r.boss = true
+            local m = D.RMode()
+            if m ~= "never" and (m ~= "raid" or inRaid()) then D.ShowReview(r) end
+        end
         return
     end
     if e == "UNIT_AURA" then

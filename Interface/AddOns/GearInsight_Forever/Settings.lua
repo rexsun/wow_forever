@@ -1103,6 +1103,7 @@ ns.RegisterSettings({ key = "camp", order = 60, page = "xp", avail = function() 
     items = {
         { type = "check", id = "camp.on", text = function() return L("指到别人的帐篷时弹窗问要不要密他求组蹭露营", "Offer to whisper the owner when you mouse over someone's tent") end,
           get = function() return CP().Enabled() end, set = function(v) CP().SetOn(v) end },
+        { type = "note", indent = 18, text = function() local w = CP().BlockWhy and CP().BlockWhy(); return w and ("|cffff9933" .. L("当前不会自动弹：", "Currently blocked: ") .. w .. "|r") or L("状态正常：指到别人的帐篷即弹窗", "Active: hovering another player's tent pops up") end },
         -- 11-24 GI-347「满级角色能不能就别弹了」：满级默认不弹；12-07 用户「只要有开关就行」：「只按 Ctrl 才弹」去掉
         -- 12-09 GI-444 玩家要回「按 Ctrl 才弹」→ 用户：恢复，新存档键 ctrlOnly、默认关（老键 ctrl 不读）；文字写明勾上后不按 Ctrl 不弹
         flag("ctrlOnly", { keys = "Ctrl 帐篷 弹窗", text = function() return L("只在按住 Ctrl 指帐篷时才弹窗（勾上后不按 Ctrl 不会弹）", "Only with Ctrl held over a tent") end }),

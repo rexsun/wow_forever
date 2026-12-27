@@ -505,6 +505,27 @@ class ApplyAddonPatchesTests(unittest.TestCase):
         self.assertEqual(timer_alone, "TOP TOP 0 -110")
         self.assertEqual(dragged, "TOPLEFT BOTTOMLEFT 10 20")
 
+    def test_installed_eui_keeps_no_character_guid_without_assigned_profiles(self) -> None:
+        text = (ADDONS / "EllesmereUI/EllesmereUI_Profiles.lua").read_text(encoding="utf-8").replace("\r\n", "\n")
+        start = text.index("function EllesmereUI.PreSeedSpecProfile()")
+        body = text[start : text.index("    if not targetProfile then\n", start)]
+        run = self._lua().eval(
+            """function(body)
+                local function saved(db)
+                    local env = { EllesmereUIDB = db, next = next,
+                        ResolveSpecProfile = function() end,
+                        EllesmereUI = { CharGUID = function() return "GUID-NEW" end } }
+                    assert(load(body .. "\\nend", "preseed", "t", env))()
+                    env.EllesmereUI.PreSeedSpecProfile()
+                    local session = db.profileSession
+                    return session and session.char or "none"
+                end
+                return saved({}), saved({ specProfiles = {}, profileSession = { char = "GUID-OLD" } }),
+                    saved({ specProfiles = { [1] = "Tank" }, profileSession = { char = "GUID-OLD" } })
+            end"""
+        )
+        self.assertEqual(run(body), ("none", "none", "GUID-NEW"))
+
     def test_no_patch_targets_an_addon_removed_from_the_pack(self) -> None:
         removed = {"Skinner", "YouDontNeedThis", "Details_RaidCheck"}
         self.assertEqual([p.file for p in PATCHES if p.file.split("/")[0] in removed], [])

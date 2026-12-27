@@ -470,7 +470,7 @@ function Lk.MateList(t)
 end
 
 -- ---------- 面板 ----------
-local W, ROWH = 250, 18
+local W, ROWH = 260, 20
 local function txt(parent, tmpl, x, y)
     local fs = parent:CreateFontString(nil, "OVERLAY", tmpl or "GameFontHighlightSmall")
     fs:SetPoint("TOPLEFT", x, y)
@@ -481,14 +481,16 @@ function Lk.Build()
     if Lk.f then return Lk.f end
     local f = CreateFrame("Frame", "GIFvLockoutPanel", UIParent)
     Lk.f = f
-    f:SetSize(W, 120)
+    f:SetSize(W, 136)
     f:SetFrameStrata("MEDIUM")
     f:SetMovable(true)
     f:SetClampedToScreen(true)
     f:EnableMouse(true)
-    local bg = f:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints()
-    bg:SetColorTexture(0.03, 0.03, 0.05, 0.82)
+    local bdr = f:CreateTexture(nil, "BACKGROUND", nil, -2); bdr:SetAllPoints(); bdr:SetColorTexture(0.85, 0.68, 0.25, 0.48)
+    local bg = f:CreateTexture(nil, "BACKGROUND", nil, -1)
+    bg:SetPoint("TOPLEFT", 1, -1); bg:SetPoint("BOTTOMRIGHT", -1, 1); bg:SetColorTexture(0.04, 0.04, 0.07, 0.90)
+    local hln = f:CreateTexture(nil, "ARTWORK")
+    hln:SetPoint("TOPLEFT", 6, -24); hln:SetPoint("TOPRIGHT", -6, -24); hln:SetHeight(1); hln:SetColorTexture(0.85, 0.68, 0.25, 0.38)
     f:RegisterForDrag("LeftButton")
     f:SetScript("OnDragStart", function(self) self:StartMoving() end)
     f:SetScript("OnDragStop", function(self)
@@ -496,18 +498,20 @@ function Lk.Build()
         local p, _, rp, x, y = self:GetPoint()
         Lk.Opt().pos = { p or "CENTER", rp or "CENTER", math.floor((x or 0) + 0.5), math.floor((y or 0) + 0.5) }
     end)
-    f.title = txt(f, "GameFontNormal", 8, -6)
-    f.title:SetText(L("爆本监控", "Instance cap"))
-    local x = ns.Button(f, "x", 20, 18, function() Lk.Hide() end)
-    x:SetPoint("TOPRIGHT", -4, -4)
-    f.sum = txt(f, "GameFontHighlightSmall", 8, -26)
+    f.title = txt(f, "GameFontNormal", 9, -6)
+    f.title:SetText("|cff33ff99GI|r |cfff5e2b0" .. L("爆本监控", "Instance cap") .. "|r")
+    local x = ns.Button(f, "|cffff7777x|r", 20, 18, function() Lk.Hide() end)
+    x:SetPoint("TOPRIGHT", -4, -3)
+    f.sum = txt(f, "GameFontHighlightSmall", 9, -29)
+    f.pfill = f:CreateTexture(nil, "ARTWORK")
+    f.pfill:SetPoint("TOPLEFT", 8, -45); f.pfill:SetSize(1, 3); f.pfill:SetColorTexture(0.28, 0.92, 0.52, 0.90)
     f.rows = {}
     f.mh = txt(f, "GameFontNormalSmall", 8, 0)
-    f.mh:SetText(L("队友", "Group"))
+    f.mh:SetText("|cfff5e2b0" .. L("队友", "Group") .. "|r")
     f.ml = {}
-    f.bSend = ns.Button(f, L("发送", "Send"), 70, 20, function() Lk.Send(false) end)
-    f.bAdd = ns.Button(f, L("记一次", "Log one"), 70, 20, function() Lk.AddManual() end)
-    f.bSet = ns.Button(f, L("设置", "Options"), 70, 20, function() if ns.JumpToSetting then ns.JumpToSetting("lockout.on") end end)
+    f.bSend = ns.Button(f, L("发送", "Send"), 74, 20, function() Lk.Send(false) end)
+    f.bAdd = ns.Button(f, L("记一次", "Log one"), 74, 20, function() Lk.AddManual() end)
+    f.bSet = ns.Button(f, L("设置", "Options"), 74, 20, function() if ns.JumpToSetting then ns.JumpToSetting("lockout.on") end end)
     f.bSend:SetScript("OnEnter", function(self)
         if not GameTooltip then return end
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -535,10 +539,10 @@ local function row(i)
     local r = f.rows[i]
     if r then return r end
     r = CreateFrame("Button", nil, f)
-    r:SetSize(W - 16, ROWH)
+    r:SetSize(W - 16, ROWH - 1)
     r:RegisterForClicks("RightButtonUp")
-    r.n = txt(r, "GameFontNormalSmall", 0, -2)
-    r.v = txt(r, "GameFontHighlightSmall", 22, -2)
+    r.n = txt(r, "GameFontNormalSmall", 2, -3)
+    r.v = txt(r, "GameFontHighlightSmall", 26, -3)
     r:SetScript("OnClick", function(self, btn) if btn == "RightButton" and self.used then Lk.Remove(self.idx) end end)
     r:SetScript("OnEnter", function(self)
         if not (GameTooltip and self.ev) then return end
@@ -558,8 +562,7 @@ function Lk.Refresh()
     if not (f and f:IsShown()) then return end
     local t = now()
     local used, hour, day, blk = Lk.State(t)
-    local lim = Lk.HourLimit()
-    local dl = Lk.DayLimit()
+    local lim, dl = Lk.HourLimit(), Lk.DayLimit()
     local s
     if blk > 0 then
         s = string.format(L("|cffff5555服务器拒了：约 %s 后能再进|r", "|cffff5555Blocked by the server until about %s|r"), clock(t + blk))
@@ -571,19 +574,30 @@ function Lk.Refresh()
     end
     s = s .. "  " .. (dl > 0 and string.format(L("今日 %d/%d", "today %d/%d"), day, dl) or string.format(L("今日 %d 次", "today %d"), day))
     f.sum:SetText(s)
-    local y = -44
+    local frac = lim > 0 and math.min(1, (blk > 0 and lim or used) / lim) or 0
+    local pr, pg, pb = 0.28, 0.92, 0.52
+    if blk > 0 or used >= lim then pr, pg, pb = 0.95, 0.30, 0.28
+    elseif used >= math.max(1, lim - 1) then pr, pg, pb = 1.0, 0.72, 0.18 end
+    if f.pfill then
+        f.pfill:SetWidth(math.max(1, math.floor((W - 16) * frac)))
+        f.pfill:SetShown(frac > 0)
+        if f.pfill.SetColorTexture then f.pfill:SetColorTexture(pr, pg, pb, 0.90) end
+    end
+    local y = -53
     for i = 1, math.max(lim, #f.rows) do
         local r = row(i)
         if i <= lim then
             local e = hour[i]
             r.idx, r.ev, r.used = i, e, e ~= nil
-            r.n:SetText(i .. ".")
             if e then
                 local left = e.t + Lk.HOUR - t
+                r.n:SetText("|cffffaa33" .. i .. ".|r")
                 r.v:SetText(string.format(L("|cffffaa33%s 恢复|r · 还剩 %d 分", "|cffffaa33frees %s|r · %dm left"), clock(e.t + Lk.HOUR), mins(left)))
             elseif blk > 0 then
+                r.n:SetText("|cffff5555" .. i .. ".|r")
                 r.v:SetText(L("|cffff5555受限|r", "|cffff5555blocked|r"))
             else
+                r.n:SetText("|cff33ff99" .. i .. ".|r")
                 r.v:SetText(L("|cff33ff99可用|r", "|cff33ff99free|r"))
             end
             r:ClearAllPoints(); r:SetPoint("TOPLEFT", 8, y); r:Show()
@@ -611,11 +625,11 @@ function Lk.Refresh()
             fs:Hide()
         end
     end
-    y = y - 6
+    y = y - 7
     f.bSend:ClearAllPoints(); f.bSend:SetPoint("TOPLEFT", 8, y)
     f.bAdd:ClearAllPoints(); f.bAdd:SetPoint("LEFT", f.bSend, "RIGHT", 6, 0)
     f.bSet:ClearAllPoints(); f.bSet:SetPoint("LEFT", f.bAdd, "RIGHT", 6, 0)
-    f:SetHeight(-y + 26)
+    f:SetHeight(-y + 28)
 end
 function Lk.Show(auto)
     if not Lk.On() then return end
@@ -687,32 +701,33 @@ do
     if g and g.items and ns.AddSettingItem then
         local at
         for i, it in ipairs(g.items) do if it.id == "lockout.on" then at = i + 1 end end
+        local same = { __index = { indent = 18, keys = KEYS } }
         local list = {
-            { type = "button", id = "lockout.panel", indent = 18, w = 150, keys = KEYS, text = function() return L("打开 / 收起面板", "Show / hide panel") end, click = function() Lk.Toggle() end },
-            { type = "button", id = "lockout.hour", indent = 18, w = 260, dyn = true, keys = KEYS,
-              text = function() return string.format(L("每小时上限：%d 次（点了换）", "Per hour: %d (click to change)"), Lk.HourLimit()) end, click = function() Lk.CycleHour() end },
-            { type = "button", id = "lockout.day", indent = 18, w = 260, dyn = true, keys = KEYS,
+            setmetatable({ type = "button", id = "lockout.panel", w = 150, text = function() return L("打开 / 收起面板", "Show / hide panel") end, click = function() Lk.Toggle() end }, same),
+            setmetatable({ type = "button", id = "lockout.hour", w = 260, dyn = true,
+              text = function() return string.format(L("每小时上限：%d 次（点了换）", "Per hour: %d (click to change)"), Lk.HourLimit()) end, click = function() Lk.CycleHour() end }, same),
+            setmetatable({ type = "button", id = "lockout.day", w = 260, dyn = true,
               text = function() local d = Lk.DayLimit(); return d > 0 and string.format(L("每日上限：%d 次（点了换）", "Per day: %d (click to change)"), d) or L("每日上限：不限（点了换）", "Per day: none (click to change)") end,
-              click = function() Lk.CycleDay() end },
+              click = function() Lk.CycleDay() end }, same),
             { type = "note", id = "lockout.ruleNote", indent = 18, text = function() return L("无限服现行每小时 2 次、每日不限；规则变了在这里改。被服务器拒绝时面板会标「受限」",
                 "Forever currently allows 2 per hour, no daily cap; change here if the rule changes. A server rejection shows as 'blocked'") end },
-            { type = "check", id = "lockout.tip", indent = 18, keys = KEYS, text = function() return L("记一次时在聊天框提示（只有自己看得到）", "Print a line when an entry is logged (only you see it)") end,
-              get = function() return flag("tip", true) end, set = function(v) setFlag("tip", v, true) end },
-            { type = "check", id = "lockout.autoShow", indent = 18, keys = KEYS, text = function() return L("进副本时自动显示面板", "Show the panel when entering an instance") end,
-              get = function() return flag("autoShow", true) end, set = function(v) setFlag("autoShow", v, true) end },
-            { type = "check", id = "lockout.parse", indent = 18, keys = KEYS, text = function() return L("面板里显示队友的名额（认队伍聊天里的「爆本监控信息」，别家插件发的也认；只显示不保存）",
-                "Show group members' slots (reads 'instance cap' reports in group chat, other addons too; display only, never saved)") end,
-              get = function() return flag("parse", true) end, set = function(v) setFlag("parse", v, true); if not v then Lk.mates = {} end end },
-            { type = "check", id = "lockout.sync", indent = 18, keys = KEYS, text = function() return L("和队友的 GearInsight 互相同步名额（插件消息，不发聊天）", "Sync slots with group members' GearInsight (addon messages, no chat)") end,
-              get = function() return flag("sync", true) end, set = function(v) setFlag("sync", v, true) end },
-            { type = "check", id = "lockout.reply", indent = 18, keys = KEYS, text = function() return L("队友在队伍里问「爆本了吗 / 还能进几个」时自动回复我的名额（默认关；自动发的不带插件名）",
-                "Auto-reply with my slots when someone in the group asks (off by default; auto messages carry no addon name)") end,
-              get = function() return flag("reply", false) end, set = function(v) setFlag("reply", v, false) end },
-            { type = "check", id = "lockout.leave", indent = 18, keys = KEYS, text = function() return L("出副本时自动在队伍里报一次名额（默认关；不带插件名）", "Post my slots to the group when leaving an instance (off by default; no addon name)") end,
-              get = function() return flag("leave", false) end, set = function(v) setFlag("leave", v, false) end },
-            { type = "note", id = "lockout.sendNote", indent = 18, text = function() return Lk.DD and L("面板「发送」或 /gi 爆本 发：在团队 / 小队里报名额", "Panel 'Send' or /gi lockout send posts your slots to raid / party")
-                or L("面板「发送」或 /gi 爆本 发：在团队 / 小队里报名额（自己点的才带「[GearInsight爆本]」前缀）", "Panel 'Send' or /gi lockout send posts your slots to raid / party (only manual sends carry the [GearInsight cap] prefix)") end },
         }
+        local chk = {
+            { "tip", true, "记一次时在聊天框提示（只有自己看得到）", "Print a line when an entry is logged (only you see it)" },
+            { "autoShow", true, "进副本时自动显示面板", "Show the panel when entering an instance" },
+            { "parse", true, "面板里显示队友的名额（认队伍聊天里的「爆本监控信息」，别家插件发的也认；只显示不保存）", "Show group members' slots (reads 'instance cap' reports in group chat, other addons too; display only, never saved)" },
+            { "sync", true, "和队友的 GearInsight 互相同步名额（插件消息，不发聊天）", "Sync slots with group members' GearInsight (addon messages, no chat)" },
+            { "reply", false, "队友在队伍里问「爆本了吗 / 还能进几个」时自动回复我的名额（默认关；自动发的不带插件名）", "Auto-reply with my slots when someone in the group asks (off by default; auto messages carry no addon name)" },
+            { "leave", false, "出副本时自动在队伍里报一次名额（默认关；不带插件名）", "Post my slots to the group when leaving an instance (off by default; no addon name)" },
+        }
+        for _, c in ipairs(chk) do
+            local k, def, zh, en = c[1], c[2], c[3], c[4]
+            list[#list + 1] = setmetatable({ type = "check", id = "lockout." .. k, text = function() return L(zh, en) end,
+                get = function() return flag(k, def) end,
+                set = function(v) setFlag(k, v, def); if k == "parse" and not v then Lk.mates = {} end end }, same)
+        end
+        list[#list + 1] = { type = "note", id = "lockout.sendNote", indent = 18, text = function() return Lk.DD and L("面板「发送」或 /gi 爆本 发：在团队 / 小队里报名额", "Panel 'Send' or /gi lockout send posts your slots to raid / party")
+            or L("面板「发送」或 /gi 爆本 发：在团队 / 小队里报名额（自己点的才带「[GearInsight爆本]」前缀）", "Panel 'Send' or /gi lockout send posts your slots to raid / party (only manual sends carry the [GearInsight cap] prefix)") end }
         for k, it in ipairs(list) do ns.AddSettingItem("ui", it, at and (at + k - 1) or nil) end
     end
 end

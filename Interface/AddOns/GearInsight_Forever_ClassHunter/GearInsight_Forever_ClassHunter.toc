@@ -4,7 +4,7 @@
 ## Notes: GearInsight Forever hunter-only crowdsourcing (pet taming results, beast abilities, Beast Training costs). Loads only on hunters
 ## Notes-zhCN: GearInsight 无限版的猎人专属众包（驯服结果 / 野兽会放的技能 / 训练野兽的训练点）：只有猎人角色才加载
 ## Author: GearInsight
-## Version: 1.15.7
+## Version: 1.15.10
 ## Dependencies: GearInsight_Forever
 ## LoadOnDemand: 1
 ## IconTexture: Interface\Icons\Ability_Hunter_BeastTaming
@@ -27,3 +27,7 @@ TrueshotRemind.lua
 AspectRemind.lua
 # 11-26 用户截图天赋「强化追踪」：「这个天赋亮的时候提醒」「开追踪」（HOLD）：目标类型和现在开的追踪对不上时出浮标
 TrackRemind.lua
+# 12-26 射击猎「独来独往（孤狼）」进团本解散宠物提醒：点了孤狼进团本还带着活宠物时出浮标，脱战点一下施放解散野兽
+LoneWolfRemind.lua
+# 12-27 猎人自动切换弹药：小怪 / 小副本 / 战场用省钱弹药，团本 BOSS 自动切紫色弹药（迅捷羽毛箭 / 打击弹）
+AmmoSwap.lua

@@ -29,13 +29,14 @@ K.GEN = {
     { k = "pot", zh = "喝药", en = "Potion", who = "all", t = { "喝药！", "Use your potion!" } },
 }
 local function clock() return (GetTime and GetTime()) or API.now() end
--- 现在用哪个首领的专属口令：正在打 / 演练的那个；没在打 = 人在的副本里页面上选着的那个
+local function inRaidInst() return GetInstanceInfo and select(2, GetInstanceInfo()) == "raid" or false end
+-- 现在用哪个首领的专属口令：正在打 / 演练的那个；没在打 = 人在已适配的团本里（或城里开指挥页预览）才取页面选着的那个
 function K.BossKey()
     local st = RC.Fight and RC.Fight.st
     if st then return st.key end
     local key = M.DB().boss
     local x, here = key and RC.IndexOf(key), RC.HereRaid()
-    if x and (not here or here.key == x.key) then return key end
+    if x and (here and here.key == x.key or (not here and not inRaidInst())) then return key end
 end
 function K.Find(bossKey, k)
     for _, c in ipairs(K.GEN) do if c.k == k then return c end end
@@ -110,7 +111,10 @@ end
 -- ---------- 指挥条 ----------
 local bar
 function K.Want()
-    return M.DB().strip and RC.live and API.inRaid() and A.CanAssist() and true or false
+    if not (M.DB().strip and RC.live and API.inRaid() and A.CanAssist()) then return false end
+    -- 在未适配指挥模块的团本（如黑龙 / MC 等）里不弹指挥条，避免错带其他团本口令遮挡屏幕
+    if inRaidInst() and not RC.HereRaid() and not (RC.Fight and RC.Fight.st) then return false end
+    return true
 end
 -- 12-14 用户「可以移动」：按住 Shift 拖整条（按钮上也行），或拖最左边的小把手；设置「锁定指挥条位置」开了就拖不动
 --   位置按角色存（M.BarPos / M.SetBarPos，见 RaidCmdStub.lua）；默认位置在屏幕上方报错黄字那一行（UIErrorsFrame，BUFF 检查「补 BUFF」也走它）的上面，
@@ -181,19 +185,24 @@ function K.Update()
     if not bar then
         if not (CreateFrame and UIParent) then return end
         local b = CreateFrame("Frame", "GIFRaidCmdBar", UIParent)
-        b:SetSize(300, 26)
+        b:SetSize(300, 28)
         b:SetFrameStrata("MEDIUM")
-        b.bg = b:CreateTexture(nil, "BACKGROUND"); b.bg:SetAllPoints()
-        if b.bg.SetColorTexture then b.bg:SetColorTexture(0.04, 0.04, 0.06, 0.8) end
+        local bdr = b:CreateTexture(nil, "BACKGROUND", nil, -2); bdr:SetAllPoints()
+        if bdr.SetColorTexture then bdr:SetColorTexture(0.85, 0.68, 0.25, 0.48) end
+        b.bg = b:CreateTexture(nil, "BACKGROUND", nil, -1)
+        b.bg:SetPoint("TOPLEFT", 1, -1); b.bg:SetPoint("BOTTOMRIGHT", -1, 1)
+        if b.bg.SetColorTexture then b.bg:SetColorTexture(0.05, 0.05, 0.08, 0.90) end
         b:SetMovable(true); b:EnableMouse(true); b:SetClampedToScreen(true)
         b:RegisterForDrag("LeftButton")
         b:SetScript("OnDragStart", function() dragStart(false) end)
         b:SetScript("OnDragStop", dragStop)
         -- 左边小把手：不用按 Shift 直接拖；锁定时变暗
         local h = CreateFrame("Frame", nil, b)
-        h:SetSize(12, 22); h:SetPoint("LEFT", 1, 0); h:EnableMouse(true); h:RegisterForDrag("LeftButton")
-        h.t = h:CreateTexture(nil, "ARTWORK"); h.t:SetAllPoints()
-        if h.t.SetColorTexture then h.t:SetColorTexture(0.85, 0.68, 0.25, 0.35) end
+        h:SetSize(10, 20); h:SetPoint("LEFT", 4, 0); h:EnableMouse(true); h:RegisterForDrag("LeftButton")
+        h.t = h:CreateTexture(nil, "ARTWORK"); h.t:SetPoint("TOPLEFT", 2, -2); h.t:SetPoint("BOTTOMLEFT", 2, 2); h.t:SetWidth(3)
+        if h.t.SetColorTexture then h.t:SetColorTexture(0.85, 0.68, 0.25, 0.72) end
+        local h2 = h:CreateTexture(nil, "ARTWORK"); h2:SetPoint("TOPLEFT", 7, -2); h2:SetPoint("BOTTOMLEFT", 7, 2); h2:SetWidth(1)
+        if h2.SetColorTexture then h2:SetColorTexture(0.85, 0.68, 0.25, 0.35) end
         h:SetScript("OnDragStart", function() dragStart(true) end)
         h:SetScript("OnDragStop", dragStop)
         h:SetScript("OnEnter", function(self)
@@ -205,6 +214,9 @@ function K.Update()
         end)
         h:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
         b.grip = h
+        b.sep = b:CreateTexture(nil, "ARTWORK")
+        b.sep:SetSize(1, 16)
+        if b.sep.SetColorTexture then b.sep:SetColorTexture(0.85, 0.68, 0.25, 0.35) end
         b.btn = {}
         bar = b
         K.bar = b
@@ -212,7 +224,7 @@ function K.Update()
     end
     if bar.grip and bar.grip.t and bar.grip.t.SetAlpha then bar.grip.t:SetAlpha(M.DB().lock and 0.3 or 1) end
     local list = K.List()
-    local x = 14       -- 左边留一条空白当拖动把手
+    local x = 16       -- 左边留拖动把手
     for i, c in ipairs(list) do
         local bt = bar.btn[i]
         if not bt then
@@ -227,11 +239,13 @@ function K.Update()
         bt:SetText(text .. (c.pick and " ▼" or ""))
         bt:SetScript("OnClick", function(self) click(c, self) end)
         bt:Show()
-        x = x + w + 2
+        x = x + w + 3
     end
     for i = #list + 1, #bar.btn do bar.btn[i]:Hide() end
     local Co = RC.Coord
     if Co then
+        if bar.sep then bar.sep:ClearAllPoints(); bar.sep:SetPoint("LEFT", x + 2, 0); bar.sep:Show() end
+        x = x + 4
         local function extra(k, text, fn)
             K.ext = K.ext or {}
             local bt = K.ext[k]
@@ -239,18 +253,20 @@ function K.Update()
             if not text then bt:Hide() return end
             local w = math.max(44, #text * 5 + 16)
             bt:SetSize(w, 20)
-            bt:ClearAllPoints(); bt:SetPoint("LEFT", x + 6, 0)
+            bt:ClearAllPoints(); bt:SetPoint("LEFT", x + 4, 0)
             bt:SetText(text)
             bt:SetScript("OnClick", function() if (IsShiftKeyDown and IsShiftKeyDown()) or clock() - movedAt < 0.3 then return end fn() end)
             bt:Show()
-            x = x + w + 8
+            x = x + w + 6
         end
         local on = Co.Mode()
         extra("mode", L("指挥模式：", "Command: ") .. (on and ("|cff60d060" .. L("开", "on") .. "|r") or L("关", "off")), function() Co.SetMode(not Co.Mode()) end)
         extra("recap", Co.last and L("复盘", "Recap") or nil, function() Co.ShowRecap() end)
+    elseif bar.sep then
+        bar.sep:Hide()
     end
     if not rawget(bar, "closeBtn") then
-        local cb = ns.Button(bar, "X", 20, 20)
+        local cb = ns.Button(bar, "|cffff7777X|r", 20, 20)
         cb:SetScript("OnClick", function()
             M.DB().strip = false
             K.Update()
@@ -266,8 +282,8 @@ function K.Update()
         bar.closeBtn = cb
     end
     bar.closeBtn:ClearAllPoints(); bar.closeBtn:SetPoint("LEFT", x + 4, 0); bar.closeBtn:Show()
-    x = x + 26
-    bar:SetWidth(x + 4)
+    x = x + 28
+    bar:SetWidth(x + 2)
     K.n = #list
     if not bar:IsShown() then bar:Show() end
 end

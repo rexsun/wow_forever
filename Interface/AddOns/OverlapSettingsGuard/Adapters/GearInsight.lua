@@ -46,7 +46,9 @@ local SETTINGS = {
   AmmoRemind = { values = { ammoRemind = { on = false } }, apply = function(gi) Call(gi.AmmoRemind, "Update") end },
   AspectTrinket = { values = { aspTr = { on = false } } },
   CommissionTrinket = { values = { [""] = { mtComm = false } } },
-  HunterRemind = { values = { tsRemind = { on = false }, aspRemind = { on = false } } },
+  -- 1.15.10: Check hides a shown Lone Wolf icon, after combat if needed.
+  HunterRemind = { values = { tsRemind = { on = false }, aspRemind = { on = false }, lwRemind = { on = false } },
+    apply = function(gi) Call(gi.LoneWolfRemind, "Check") end },
   SlotDurability = { values = { ui = { dura = false } } },
   -- Apply hides an open window (after combat if needed) and HyjalCheck the Hyjal bar; since 1.15.0 the main
   -- addon loads the module at login, and ns.TrinketWin is false when it could not load.
@@ -91,6 +93,13 @@ local SETTINGS = {
   -- so they would still run once something else has loaded that module.
   TradeLog = { values = { tradeLog = { on = false, guard = false } },
     apply = function(gi) Call(type(gi.TradeLog) == "table" and gi.TradeLog.UI, "HideAlert") end },
+  -- 1.15.10: Check returns before choosing ammo while on is false; the ammo loaded now stays.
+  AmmoSwap = { values = { ammoSwap = { on = false } } },
+  -- 1.15.10: the character or inspect window loads the panel. Its button on the window writes nil and shows it;
+  -- a panel opened that way stays until the window closes or the gear changes, so there is no refresh here.
+  GearSide = { values = { ui = { gearSide = false } } },
+  -- 1.15.10: read when a recruit message is sent.
+  LfgList = { values = { ["dchat.rec"] = { lfgList = false } } },
   -- Prep lives in the load-on-demand Xp module.
   XpPrep = { values = { xpcheck = { prep = false } },
     apply = function(gi) Call(type(gi.XpCheck) == "table" and gi.XpCheck.Prep, "Hide") end },
@@ -299,7 +308,8 @@ function adapter.Watch(onChange)
     { gi.LowRank, "SetWhisper" }, { gi.LowRank, "SetParty" }, { gi.BuffAsk, "SetOpt" }, { gi.BuffAsk, "SetDMode" },
     { gi.PallyBless, "SetFloat" }, { gi, "SetFeature" }, { gi.TradeReceipt, "SetOn" }, { gi.AuraRemind, "SetOn" },
     { gi.AmmoRemind, "SetOn" }, { gi.DungeonNav, "SetEnabled" }, { gi.SellCfg, "SetOpt" }, { gi.BagButtons, "SetOpt" },
-    { gi.TrinketWin, "SetOn" }, { gi.Supply, "SetOpt" }, { gi.TrackRemind, "SetOn" } }) do
+    { gi.TrinketWin, "SetOn" }, { gi.Supply, "SetOpt" }, { gi.TrackRemind, "SetOn" },
+    { gi.LoneWolfRemind, "SetOn" }, { gi.AmmoSwap, "SetOn" } }) do
     local target, name = spec[1], spec[2]
     if type(target) == "table" and type(target[name]) == "function" then
       hooksecurefunc(target, name, onChange)

@@ -2,6 +2,35 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-27 - Update two addon packages (OverlapSettingsGuard 0.55.0)
+
+- Update EllesmereUI 10.2.3 to 10.2.5 (the eight installed modules, [file 10637894](https://www.curseforge.com/wow/addons/ellesmereui/files/10637894), 2026-12-27, stable) and GearInsight Forever 1.15.7 to 1.15.10 (beta channel, which counts for it, [file 10656293](https://www.curseforge.com/wow/addons/gearinsight-forever/files/10656293), 2026-12-27). Replaced folders hold the release contents, with the local patches reapplied. Every TOC keeps Interface 16001. GearInsight adds one load-on-demand folder, `GearInsight_Forever_GearSide`; other load conditions are unchanged.
+- Held: MapUtils 1.10.87 (forever build, [file 10551896](https://www.curseforge.com/wow/addons/maputils/files/10551896), 2026-12-23) stays at 1.10.65. It is still the newest release, and its error reporter (`libs/D4Lib/D4Errors.lua`) still joins a hidden chat channel by itself with no setting to turn it off.
+- GearInsight 1.15.8-1.15.10 review:
+  - On by default, now kept off: a Hunter ammo swap (`ammoSwap.on`) that equips the best epic ammo for raid bosses and other ammo everywhere else, on target changes, zone changes and after combat.
+  - On by default, now kept off: a Lone Wolf reminder (`lwRemind.on`), a click-to-cast Dismiss Pet icon with a message and a sound while a pet is out in a raid. YUI's Hunter pet menu has Dismiss Pet.
+  - On by default, now kept off: a gear insight panel (`ui.gearSide`) that opens beside every character and inspect window, on the edge where YUI's gear summary card sits. A small GI button stays on both windows and opens it.
+  - On by default, now kept off: the button that sends a dungeon recruit message also lists the dungeon in the group finder or replaces your current listing (`dchat.rec.lfgList`). YUI's Group Finder+ owns listings.
+  - Left on: level-60 BiS lists and enchants now come from the top 20 Hyjal Summit players per specialization. The rotation review card opens by itself only after bosses in raids of 20 or more; saved choices for all fights or all bosses are reset once. The tent prompt's settings say why it is not showing. Eleven panels get a new dark and gold look.
+  - Click-only: Warsong Gulch callout buttons, which fill a copy box.
+  - No new chat posts or whispers without a click, addon messages, console settings, key bindings or login windows. What's New 1.15.10 is held by `QuietLogin.lua`.
+- EllesmereUI 10.2.4-10.2.5 review, no new guard rule needed:
+  - Most changes are fixes and preparation for clients 1.60.2 and 12.2. The client functions it newly calls are named in the installed client.
+  - Behaviour changes: click-cast keys that run a macro go back to their normal action while you are mounted, flying or in a vehicle; missing-buff icons no longer show on dead group members; ordinary friendly NPCs get a bar nameplate only while targeted; Fishing Mode remembers which everyday items belong to the fishing set and swaps weapons back more reliably.
+  - Off by default: a plain icon in place of the queue eye, buffs and debuffs on the small unit frames, and Best Rank Only for Restock at Vendors (still held off by `euife.restock`).
+  - New one-time question: whether a class without an assigned profile should go back to your last profile. It can only open once a profile is assigned to a class, which this account has not done, so `QuietLogin.lua` is unchanged.
+  - Saved settings: one-time profile migrations keep the party role icons where they are and repair a Buff Manager filter list that an older version could overwrite.
+  - No new chat or addon messages, automatic purchases or login windows.
+- Guard 0.55.0, 99 rules (three new, one extended), all written before login while YUI and GearInsight load: `gi.ammoswap`, `gi.gearside`, `gi.lfglist`, and `gi.hunterremind` also writes `lwRemind.on = false`. Tests, written first and failing before the rules, extend the rule table in `gearinsight_v14.lua` (owners, pre-login write with other choices kept, first run, revert, inactive without YUI) and pin the switches, their defaults and the YUI features they duplicate in the installed source.
+- Local patches: 44 (one new), the other 43 at their anchors. EllesmereUI 10.2.5 saves the GUID of the character playing at every load (`EllesmereUIDB.profileSession`), which the settings export would publish with the anonymous snapshot. The new patch to `EllesmereUI/EllesmereUI_Profiles.lua` keeps nothing while no class has an assigned profile, the only case the value serves. If a profile is ever assigned to a class, exclude `profileSession` in `tools/wtf_settings.py` first. The test, written first and failing before the patch, runs the installed code.
+- Backup: `WoW Addon Backups/_forever_/daily-20261227-130009`.
+- Verification:
+  - 3,462 Lua files under AddOns compile under Lua 5.1.
+  - 164 guard tests pass; the rule count is 99.
+  - 164 pytest tests, the 10 price feed tests and the patch check (44 patches) pass.
+  - The adoption suite, wizard (100), sync (250), helper (3) and watcher (43) checks pass.
+  - Nothing was run in game or checked at the three supported resolutions.
+
 ## 2026-12-26 - Update four addon packages (OverlapSettingsGuard 0.54.0)
 
 - Update YUI v382 to v383 ([Forever source](https://www.wclbox.com/games/1/PluginItem/17520?version=9), 2026-12-25, stable), GearInsight Forever 1.15.5 to 1.15.7 (beta channel, which counts for it, [file 10618912](https://www.curseforge.com/wow/addons/gearinsight-forever/files/10618912), 2026-12-26), Auctionator 360 to 361 ([file 10609357](https://www.curseforge.com/wow/addons/auctionator/files/10609357), 2026-12-25, stable) and GatherLite 8.5.5 to 8.5.6 ([file 10596018](https://www.curseforge.com/wow/addons/gatherlite/files/10596018), 2026-12-25, stable). Replaced folders hold the release contents, with the local patches reapplied. Every TOC keeps Interface 16001 and changes only its version.

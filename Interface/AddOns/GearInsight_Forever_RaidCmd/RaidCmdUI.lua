@@ -166,16 +166,26 @@ function U.Card(title, lines, act)      -- act = { 按钮上的字, 点了干什
     if not (CreateFrame and UIParent) then return end
     if not card then
         local c = CreateFrame("Frame", "GIFRaidCmdCard", UIParent)
-        c:SetSize(380, 150); c:SetPoint("TOP", 0, -170)
+        c:SetSize(384, 154); c:SetPoint("TOP", 0, -170)
         c:SetFrameStrata("DIALOG")
-        c.bg = c:CreateTexture(nil, "BACKGROUND"); c.bg:SetAllPoints()
-        if c.bg.SetColorTexture then c.bg:SetColorTexture(0.04, 0.04, 0.06, 0.92) end
-        c.title = fs(c, 12, -10, 330, "GameFontNormal")
-        c.body = fs(c, 12, -32, 356, "GameFontHighlight")
+        local bdr = c:CreateTexture(nil, "BACKGROUND", nil, -3); bdr:SetAllPoints()
+        if bdr.SetColorTexture then bdr:SetColorTexture(0.85, 0.68, 0.25, 0.50) end
+        c.bg = c:CreateTexture(nil, "BACKGROUND", nil, -2)
+        c.bg:SetPoint("TOPLEFT", 1, -1); c.bg:SetPoint("BOTTOMRIGHT", -1, 1)
+        if c.bg.SetColorTexture then c.bg:SetColorTexture(0.04, 0.04, 0.07, 0.94) end
+        local hdr = c:CreateTexture(nil, "BACKGROUND", nil, -1)
+        hdr:SetPoint("TOPLEFT", 1, -1); hdr:SetPoint("TOPRIGHT", -1, -1); hdr:SetHeight(26)
+        if hdr.SetColorTexture then hdr:SetColorTexture(0.10, 0.09, 0.15, 0.94) end
+        local acc = c:CreateTexture(nil, "ARTWORK"); acc:SetPoint("TOPLEFT", 1, -1); acc:SetSize(3, 26)
+        if acc.SetColorTexture then acc:SetColorTexture(0.85, 0.68, 0.25, 0.95) end
+        local hln = c:CreateTexture(nil, "ARTWORK"); hln:SetPoint("TOPLEFT", 6, -27); hln:SetPoint("TOPRIGHT", -6, -27); hln:SetHeight(1)
+        if hln.SetColorTexture then hln:SetColorTexture(0.85, 0.68, 0.25, 0.40) end
+        c.title = fs(c, 12, -7, 330, "GameFontNormal")
+        c.body = fs(c, 12, -35, 360, "GameFontHighlight")
         if c.body.SetWordWrap then c.body:SetWordWrap(true) end
         if c.body.SetSpacing then c.body:SetSpacing(3) end
-        c.x = R.TextButton(c, "|cff999999" .. L("关", "x") .. "|r", 28, 20)
-        c.x:SetPoint("TOPRIGHT", -4, -6)
+        c.x = R.TextButton(c, "|cffff7777" .. L("关", "x") .. "|r", 28, 20)
+        c.x:SetPoint("TOPRIGHT", -4, -4)
         c.x:SetScript("OnClick", function() c:Hide() end)
         c:EnableMouse(true)
         c:SetScript("OnMouseUp", function() c:Hide() end)
@@ -184,7 +194,7 @@ function U.Card(title, lines, act)      -- act = { 按钮上的字, 点了干什
     card.title:SetText("|cffffd200" .. tostring(title) .. "|r")
     card.body:SetText(table.concat(lines, "\n"))
     local h = card.body.GetStringHeight and tonumber(card.body:GetStringHeight()) or 0
-    card:SetHeight(math.max(90, 44 + (h > 0 and h or #lines * 18)) + (act and 26 or 0))
+    card:SetHeight(math.max(96, 48 + (h > 0 and h or #lines * 18)) + (act and 28 or 0))
     if act and not U.cardBtn then
         U.cardBtn = ns.Button(card, "", 130, 20)
         U.cardBtn:SetPoint("BOTTOMRIGHT", -8, 6)
@@ -251,22 +261,30 @@ function U.TipCard(b, preview)
             local a, _, rp, x, y = self:GetPoint(1)
             if a then M.DB().tipPos = { a, rp, math.floor((x or 0) + 0.5), math.floor((y or 0) + 0.5) } end
         end)
-        c.bg = c:CreateTexture(nil, "BACKGROUND"); c.bg:SetAllPoints()
-        if c.bg.SetColorTexture then c.bg:SetColorTexture(0.04, 0.04, 0.07, 0.90) end
+        local bdr = c:CreateTexture(nil, "BACKGROUND", nil, -3); bdr:SetAllPoints()
+        if bdr.SetColorTexture then bdr:SetColorTexture(0.85, 0.68, 0.25, 0.50) end
+        c.bg = c:CreateTexture(nil, "BACKGROUND", nil, -2)
+        c.bg:SetPoint("TOPLEFT", 1, -1); c.bg:SetPoint("BOTTOMRIGHT", -1, 1)
+        if c.bg.SetColorTexture then c.bg:SetColorTexture(0.04, 0.04, 0.07, 0.93) end
+        local hdr = c:CreateTexture(nil, "BACKGROUND", nil, -1)
+        hdr:SetPoint("TOPLEFT", 1, -1); hdr:SetPoint("TOPRIGHT", -1, -1); hdr:SetHeight(26)
+        if hdr.SetColorTexture then hdr:SetColorTexture(0.10, 0.09, 0.15, 0.94) end
+        local acc = c:CreateTexture(nil, "ARTWORK"); acc:SetPoint("TOPLEFT", 1, -1); acc:SetSize(3, 26)
+        if acc.SetColorTexture then acc:SetColorTexture(0.85, 0.68, 0.25, 0.95) end
         c.bar = c:CreateTexture(nil, "ARTWORK"); c.bar:SetHeight(1)
-        c.bar:SetPoint("TOPLEFT", 0, -26); c.bar:SetPoint("TOPRIGHT", 0, -26)
-        if c.bar.SetColorTexture then c.bar:SetColorTexture(1, 0.82, 0, 0.45) end
-        c.title = fs(c, 10, -7, 300, "GameFontNormal")
-        c.fb = R.TextButton(c, "|cff999999" .. L("收", "-") .. "|r", 26, 20)
+        c.bar:SetPoint("TOPLEFT", 6, -27); c.bar:SetPoint("TOPRIGHT", -6, -27)
+        if c.bar.SetColorTexture then c.bar:SetColorTexture(0.85, 0.68, 0.25, 0.42) end
+        c.title = fs(c, 12, -7, 296, "GameFontNormal")
+        c.fb = R.TextButton(c, "|cffb0b8c8" .. L("收", "-") .. "|r", 26, 20)
         c.fb:SetPoint("TOPRIGHT", -32, -4)
         c.fb:SetScript("OnClick", function() c._fold = not c._fold; layoutTip(c) end)
-        c.x = R.TextButton(c, "|cff999999" .. L("关", "x") .. "|r", 26, 20)
+        c.x = R.TextButton(c, "|cffff7777" .. L("关", "x") .. "|r", 26, 20)
         c.x:SetPoint("TOPRIGHT", -4, -4)
         c.x:SetScript("OnClick", function() U.HideTip() end)
-        c.body = fs(c, 10, -32, 356, "GameFontHighlightSmall")
+        c.body = fs(c, 12, -34, 352, "GameFontHighlightSmall")
         if c.body.SetWordWrap then c.body:SetWordWrap(true) end
         if c.body.SetSpacing then c.body:SetSpacing(3) end
-        c.foot = fs(c, 10, -160, 356, "GameFontHighlightSmall")
+        c.foot = fs(c, 12, -160, 352, "GameFontHighlightSmall")
         if c.foot.SetTextColor then c.foot:SetTextColor(0.6, 0.6, 0.6) end
         tipFr = c
         U.tipFr = c

@@ -314,42 +314,49 @@ local function menu(self, mb, down)
     if not P.menu then pcall((C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn, "GearInsight_Forever_SSMenu") end
     if P.menu and win then pcall(P.menu.Click, self, mb, win, lastLocks or {}) end
 end
-local function rowButton(i)
-    local b = CreateFrame("Button", "GearInsightForeverSSPartyRow" .. i, win, "SecureActionButtonTemplate")
-    b:SetHeight(16)
-    if b.RegisterForClicks then b:RegisterForClicks("AnyUp", "AnyDown") end
-    b.glow = b:CreateTexture(nil, "BACKGROUND")
-    b.glow:SetAllPoints(b); b.glow:SetColorTexture(1, 1, 1, 1); b.glow:SetAlpha(0)
-    b.pulse = newPulse(b.glow)
-    b.fs = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    b.fs:SetPoint("LEFT", 4, 0); b.fs:SetPoint("RIGHT", -4, 0); b.fs:SetJustifyH("LEFT")
-    if b.fs.SetWordWrap then b.fs:SetWordWrap(false) end   -- 一行一个人：放不下就截掉，绝不折行
-    b:SetScript("PostClick", menu)
-    b:SetScript("OnEnter", P.Tip)
-    b:SetScript("OnLeave", GameTooltip_Hide)
-    ui.rows[i] = b
-    return b
+local winSrc = [=[
+local P,ui,L,inCombat,savePos,menu,newPulse=...
+local function rowButton(win,i)
+ local b=CreateFrame("Button","GearInsightForeverSSPartyRow"..i,win,"SecureActionButtonTemplate")
+ b:SetHeight(19);if b.RegisterForClicks then b:RegisterForClicks("AnyUp","AnyDown") end
+ b.bg=b:CreateTexture(nil,"BACKGROUND",nil,-1);b.bg:SetAllPoints(b);b.bg:SetColorTexture(0.09,0.08,0.14,i%2==1 and 0.46 or 0.30)
+ b.glow=b:CreateTexture(nil,"BACKGROUND");b.glow:SetAllPoints(b);b.glow:SetColorTexture(1,1,1,1);b.glow:SetAlpha(0)
+ b.pulse=newPulse(b.glow)
+ b.acc=b:CreateTexture(nil,"ARTWORK");b.acc:SetPoint("TOPLEFT",0,-1);b.acc:SetPoint("BOTTOMLEFT",0,1);b.acc:SetWidth(2)
+ local hl=b:CreateTexture(nil,"HIGHLIGHT");hl:SetAllPoints(b);hl:SetColorTexture(1,0.82,0,0.14)
+ b.fs=b:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall");b.fs:SetPoint("LEFT",6,0);b.fs:SetPoint("RIGHT",-6,0);b.fs:SetJustifyH("LEFT")
+ if b.fs.SetWordWrap then b.fs:SetWordWrap(false) end
+ b:SetScript("PostClick",menu);b:SetScript("OnEnter",P.Tip);b:SetScript("OnLeave",GameTooltip_Hide)
+ ui.rows[i]=b
+ return b
 end
+return function()
+ local win=CreateFrame("Frame","GearInsightForeverSSParty",UIParent)
+ win:SetSize(230,44);win:SetFrameStrata("MEDIUM");win:SetClampedToScreen(true);win:SetMovable(true);win:EnableMouse(true)
+ if win.RegisterForDrag then win:RegisterForDrag("LeftButton") end
+ win:SetScript("OnDragStart",function(self)
+  if P.menu and P.menu.pop and P.menu.pop:IsShown() then P.menu.pop:Hide() end
+  if not inCombat() and not P.attached then self:StartMoving() end
+ end)
+ win:SetScript("OnDragStop",function(self) self:StopMovingOrSizing();savePos() end)
+ win:SetScript("OnMouseUp",menu)
+ local bdr=win:CreateTexture(nil,"BACKGROUND",nil,-3);bdr:SetAllPoints(win);bdr:SetColorTexture(0.85,0.68,0.25,0.42)
+ ui.bg=win:CreateTexture(nil,"BACKGROUND",nil,-2);ui.bg:SetPoint("TOPLEFT",1,-1);ui.bg:SetPoint("BOTTOMRIGHT",-1,1);ui.bg:SetColorTexture(0.04,0.02,0.06,0.72)
+ ui.hdr=win:CreateTexture(nil,"BACKGROUND",nil,-1);ui.hdr:SetPoint("TOPLEFT",1,-1);ui.hdr:SetPoint("TOPRIGHT",-1,-1);ui.hdr:SetHeight(22);ui.hdr:SetColorTexture(0.10,0.09,0.15,0.88)
+ ui.hln=win:CreateTexture(nil,"ARTWORK");ui.hln:SetPoint("TOPLEFT",6,-23);ui.hln:SetPoint("TOPRIGHT",-6,-23);ui.hln:SetHeight(1);ui.hln:SetColorTexture(0.85,0.68,0.25,0.36)
+ ui.tag=win:CreateFontString(nil,"OVERLAY","GameFontNormalSmall");ui.tag:SetPoint("TOPLEFT",8,-6);ui.tag:SetText("|cff33ff99GI|r |cfff5e2b0"..L("全队灵魂石","Party soulstones").."|r")
+ ui.empty=win:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall");ui.empty:SetPoint("TOPLEFT",8,-28);ui.empty:SetPoint("TOPRIGHT",-8,-28);ui.empty:SetJustifyH("LEFT")
+ ui.more=win:CreateFontString(nil,"OVERLAY","GameFontDisableSmall")
+ for i=1,P.ROWS do rowButton(win,i) end
+ win:Hide();P.win=win
+ return win
+end
+]=]
 local function build()
-    win = CreateFrame("Frame", "GearInsightForeverSSParty", UIParent)
-    win:SetSize(230, 40); win:SetFrameStrata("MEDIUM"); win:SetClampedToScreen(true); win:SetMovable(true); win:EnableMouse(true)
-    if win.RegisterForDrag then win:RegisterForDrag("LeftButton") end
-    win:SetScript("OnDragStart", function(self)
-        if P.menu and P.menu.pop and P.menu.pop:IsShown() then P.menu.pop:Hide() end
-        if not inCombat() and not P.attached then self:StartMoving() end
-    end)
-    win:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); savePos() end)
-    win:SetScript("OnMouseUp", menu)
-    ui.bg = win:CreateTexture(nil, "BACKGROUND", nil, -2)
-    ui.bg:SetAllPoints(win); ui.bg:SetColorTexture(0.04, 0.02, 0.06, 0.72)
-    ui.tag = win:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    ui.tag:SetPoint("TOPLEFT", 4, -3); ui.tag:SetText("|cff33ff99GI|r " .. L("全队灵魂石", "Party soulstones"))
-    ui.empty = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    ui.empty:SetPoint("TOPLEFT", 4, -18); ui.empty:SetPoint("TOPRIGHT", -4, -18); ui.empty:SetJustifyH("LEFT")
-    ui.more = win:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    for i = 1, P.ROWS do rowButton(i) end
-    win:Hide()
-    P.win = win
+    local fn = winSrc and (loadstring or load)(winSrc, "=SSPartyWin")
+    winSrc = nil
+    local mk = fn and fn(P, ui, L, inCombat, savePos, menu, newPulse)
+    if mk then win = mk() end
 end
 -- 贴在术士浮标下面（术士且浮标显示着）还是自己一个框
 local function anchor()
@@ -382,8 +389,10 @@ function P.Draw(rows, locks)
         build()
     end
     if not fight then anchor() end
-    if P.attached then ui.tag:SetText("") else ui.tag:SetText("|cff33ff99GI|r " .. L("全队灵魂石", "Party soulstones")) end
-    local top = P.attached and -2 or -16
+    if P.attached then ui.tag:SetText("") else ui.tag:SetText("|cff33ff99GI|r |cfff5e2b0" .. L("全队灵魂石", "Party soulstones") .. "|r") end
+    if ui.hdr then ui.hdr:SetShown(not P.attached) end
+    if ui.hln then ui.hln:SetShown(not P.attached) end
+    local top = P.attached and -4 or -26
     local n = math.min(#rows, P.ROWS)
     for i = 1, P.ROWS do
         local b, r = ui.rows[i], rows[i]
@@ -391,6 +400,7 @@ function P.Draw(rows, locks)
             b.fs:SetText(P.RowText(r))
             local look = P.Look(r)
             local c = P.COLOR[look]
+            if b.acc then b.acc:SetColorTexture(c[1], c[2], c[3], 0.90) end
             b.glow:SetVertexColor(c[1], c[2], c[3])
             local pulse = look == "warn" or look == "crit"
             if pulse ~= (rawget(b, "pulsing") or false) then
@@ -401,7 +411,7 @@ function P.Draw(rows, locks)
             b.look, b.name = look, r.name
             rawset(b, "row", r)
             if not fight then
-                b:ClearAllPoints(); b:SetPoint("TOPLEFT", win, "TOPLEFT", 0, top - (i - 1) * 16); b:SetPoint("RIGHT", win, "RIGHT", 0, 0)
+                b:ClearAllPoints(); b:SetPoint("TOPLEFT", win, "TOPLEFT", 4, top - (i - 1) * 20); b:SetPoint("RIGHT", win, "RIGHT", -4, 0)
                 local m = "/target " .. (r.name:match("^([^%-]+)") or r.name)
                 if rawget(b, "_macro") ~= m then b:SetAttribute("type1", "macro"); b:SetAttribute("macrotext1", m); rawset(b, "_macro", m) end
                 b:Show()
@@ -418,9 +428,9 @@ function P.Draw(rows, locks)
     --   战斗中改不了框高（挂着安全按钮）→ 这时不折行（一行放不下的截掉），脱战再按实际高度重排
     if ui.empty.SetWordWrap then ui.empty:SetWordWrap(not fight) end
     if not fight then
-        local body = math.max(n, 1) * 16
-        if n == 0 and ui.empty.GetStringHeight then body = math.max(body, math.ceil(tonumber(ui.empty:GetStringHeight()) or 0) + 2) end
-        local h = body + (P.attached and 4 or 20) + (#rows > P.ROWS and 12 or 0)
+        local body = math.max(n, 1) * 20
+        if n == 0 and ui.empty.GetStringHeight then body = math.max(body, math.ceil(tonumber(ui.empty:GetStringHeight()) or 0) + 4) end
+        local h = body + (P.attached and 8 or 30) + (#rows > P.ROWS and 12 or 0)
         win:SetHeight(h)
         -- 11-27 框宽跟最长一行走（230 起、最多 340，再长才省略）；下面贴着的 BUFF 检查跟着同宽
         local w = 0
@@ -429,7 +439,7 @@ function P.Draw(rows, locks)
         win:SetWidth(w); P.w = w
         local BC = ns.BuffCheck
         if BC and BC.attached and BC.win then BC.win:SetWidth(w) end
-        ui.more:ClearAllPoints(); ui.more:SetPoint("BOTTOMLEFT", 4, 2)
+        ui.more:ClearAllPoints(); ui.more:SetPoint("BOTTOMLEFT", 8, 4)
         win:Show()
         P.pendDraw = nil
     else

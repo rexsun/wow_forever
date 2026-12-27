@@ -660,12 +660,20 @@ function U.ToggleBossBar(forceShow)
             local a, _, rp, x, y = self:GetPoint(1)
             if a then RB.DB().bgPos = { a, rp, math.floor((x or 0) + 0.5), math.floor((y or 0) + 0.5) } end
         end)
-        f.bg = f:CreateTexture(nil, "BACKGROUND"); f.bg:SetAllPoints()
-        if f.bg.SetColorTexture then f.bg:SetColorTexture(0.04, 0.04, 0.07, 0.90) end
+        local bdr = f:CreateTexture(nil, "BACKGROUND", nil, -3); bdr:SetAllPoints()
+        if bdr.SetColorTexture then bdr:SetColorTexture(0.85, 0.68, 0.25, 0.48) end
+        f.bg = f:CreateTexture(nil, "BACKGROUND", nil, -2)
+        f.bg:SetPoint("TOPLEFT", 1, -1); f.bg:SetPoint("BOTTOMRIGHT", -1, 1)
+        if f.bg.SetColorTexture then f.bg:SetColorTexture(0.04, 0.04, 0.07, 0.92) end
+        local hdr = f:CreateTexture(nil, "BACKGROUND", nil, -1)
+        hdr:SetPoint("TOPLEFT", 1, -1); hdr:SetPoint("TOPRIGHT", -1, -1); hdr:SetHeight(24)
+        if hdr.SetColorTexture then hdr:SetColorTexture(0.10, 0.09, 0.15, 0.92) end
+        local acc = f:CreateTexture(nil, "ARTWORK"); acc:SetPoint("TOPLEFT", 1, -1); acc:SetSize(3, 24)
+        if acc.SetColorTexture then acc:SetColorTexture(0.85, 0.68, 0.25, 0.95) end
         f.bar = f:CreateTexture(nil, "ARTWORK"); f.bar:SetHeight(1)
-        f.bar:SetPoint("TOPLEFT", 0, -24); f.bar:SetPoint("TOPRIGHT", 0, -24)
-        if f.bar.SetColorTexture then f.bar:SetColorTexture(1, 0.82, 0, 0.45) end
-        f.title = fs(f, 8, -6, 260, "GameFontNormalSmall")
+        f.bar:SetPoint("TOPLEFT", 6, -25); f.bar:SetPoint("TOPRIGHT", -6, -25)
+        if f.bar.SetColorTexture then f.bar:SetColorTexture(0.85, 0.68, 0.25, 0.40) end
+        f.title = fs(f, 10, -6, 258, "GameFontNormalSmall")
         f.wsp = ns.Button(f, L("通知双修", "Whisper"), 64, 18)
         f.wsp:SetPoint("TOPRIGHT", -32, -3)
         f.wsp:SetScript("OnClick", function() RB.WhisperBossSpecs() end)

@@ -213,8 +213,9 @@ local gearInsightGroup = {
     reason = "Equipment changes stay manual; GearInsight must not swap trinkets when an aspect starts or ends." },
   { id = "commissiontrinket", key = "CommissionTrinket", label = "Argent Dawn Commission auto-equip in the Plaguelands",
     reason = "Equipment changes stay manual; GearInsight must not equip the Commission on its own." },
-  { id = "hunterremind", key = "HunterRemind", label = "Hunter Trueshot Aura and aspect reminder icons",
-    reason = "YUI's class-tools bar owns Hunter aspects and auras; GearInsight must not add click-to-cast icons of its own." },
+  -- 1.15.10 adds a Lone Wolf "dismiss your pet" icon with a message and sound in raids.
+  { id = "hunterremind", key = "HunterRemind", label = "Hunter Trueshot Aura, aspect and Lone Wolf pet reminder icons",
+    reason = "YUI's class-tools bar owns Hunter aspects, auras and pet commands; GearInsight must not add click-to-cast icons of its own." },
   { id = "slotdurability", key = "SlotDurability", label = "Durability on character equipment slots",
     reason = "YUI already shows durability on the character equipment slots." },
   -- 1.9.x: both post to visible group chat without a click after a quest-mate invite.
@@ -256,6 +257,15 @@ local gearInsightGroup = {
   -- 1.15.5: nil reads as on. Loads the Bag module at every trade and mailbox.
   { id = "tradelog", key = "TradeLog", label = "Trade and mail log with trade alerts",
     reason = "YUI's Trade History owns the trade log; GearInsight must not keep a second one, record your mail or show alerts over a trade. /gi trade still opens its window." },
+  -- 1.15.10: nil reads as on. Checked on every target change, zone change and end of combat.
+  { id = "ammoswap", key = "AmmoSwap", label = "Hunter ammo swap (epic ammo for raid bosses, cheap ammo elsewhere)",
+    reason = "Equipment changes stay manual; GearInsight must not equip other ammo on its own. /gi ammoswap boss and /gi ammoswap cheap still switch by hand." },
+  -- 1.15.10: nil reads as on. Opens with every character and inspect window.
+  { id = "gearside", key = "GearSide", label = "Gear insight panel beside the character and inspect windows",
+    reason = "YUI's gear summary card owns that edge of both windows; the GI button on both windows still opens the panel for a look." },
+  -- 1.15.10: nil reads as on. Listing rides on the click that sends a recruit message.
+  { id = "lfglist", key = "LfgList", label = "Group finder listing added when a recruit message is sent",
+    reason = "YUI's Group Finder+ owns group finder listings; GearInsight must not list a dungeon or replace your listing along with a chat message." },
 }
 
 -- Early, because each is read when its window, tooltip or button first appears after login.

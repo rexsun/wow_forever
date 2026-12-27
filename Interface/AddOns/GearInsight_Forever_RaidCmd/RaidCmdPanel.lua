@@ -17,16 +17,29 @@ RC.Panel = P
 P.W, P.BARS, P.LINES = 250, 4, 5
 
 local fr
+local function tex(p, l, sub, r, g, b, a)
+    local t = p:CreateTexture(nil, l, nil, sub)
+    if t.SetColorTexture then t:SetColorTexture(r, g, b, a) end
+    return t
+end
 local function build()
     if fr or not (CreateFrame and UIParent) then return fr end
     local f = CreateFrame("Frame", "GIFRaidCmdPanel", UIParent)
-    f:SetSize(P.W, 60)
+    f:SetSize(P.W, 64)
     local pos = M.DB().pos
     if type(pos) == "table" and pos[1] then f:SetPoint(pos[1], UIParent, pos[2] or pos[1], pos[3] or 0, pos[4] or 0)
     else f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 260, -180) end
     f:SetFrameStrata("MEDIUM")
-    f.bg = f:CreateTexture(nil, "BACKGROUND"); f.bg:SetAllPoints()
-    if f.bg.SetColorTexture then f.bg:SetColorTexture(0.04, 0.04, 0.06, 0.85) end
+    -- 12-27 暗黑曜石 + 1px 淡金描边 + 独立标题栏
+    tex(f, "BACKGROUND", -3, 0.85, 0.68, 0.25, 0.48):SetAllPoints()
+    f.bg = tex(f, "BACKGROUND", -2, 0.04, 0.04, 0.07, 0.90)
+    f.bg:SetPoint("TOPLEFT", 1, -1); f.bg:SetPoint("BOTTOMRIGHT", -1, 1)
+    local hdr = tex(f, "BACKGROUND", -1, 0.10, 0.09, 0.15, 0.92)
+    hdr:SetPoint("TOPLEFT", 1, -1); hdr:SetPoint("TOPRIGHT", -1, -1); hdr:SetHeight(24)
+    f.acc = tex(f, "ARTWORK", 0, 0.85, 0.68, 0.25, 0.95)
+    f.acc:SetPoint("TOPLEFT", 1, -1); f.acc:SetSize(3, 24)
+    local hln = tex(f, "ARTWORK", 0, 0.85, 0.68, 0.25, 0.40)
+    hln:SetPoint("TOPLEFT", 6, -25); hln:SetPoint("TOPRIGHT", -6, -25); hln:SetHeight(1)
     f:SetMovable(true); f:EnableMouse(true); f:SetClampedToScreen(true)
     f:RegisterForDrag("LeftButton")
     f:SetScript("OnDragStart", function(self) self:StartMoving() end)
@@ -36,27 +49,36 @@ local function build()
         if a then M.DB().pos = { a, b, math.floor((x or 0) + 0.5), math.floor((y or 0) + 0.5) } end
     end)
     f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    f.title:SetPoint("TOPLEFT", 8, -6); f.title:SetWidth(P.W - 16); f.title:SetJustifyH("LEFT")
+    f.title:SetPoint("TOPLEFT", 10, -6); f.title:SetWidth(P.W - 18); f.title:SetJustifyH("LEFT")
     if f.title.SetWordWrap then f.title:SetWordWrap(false) end
     f.bars = {}
     for i = 1, P.BARS do
         local b = CreateFrame("Frame", nil, f)
-        b:SetSize(P.W - 16, 16)
-        b.bg = b:CreateTexture(nil, "BACKGROUND"); b.bg:SetAllPoints()
-        if b.bg.SetColorTexture then b.bg:SetColorTexture(1, 1, 1, 0.08) end
+        b:SetSize(P.W - 16, 18)
+        tex(b, "BACKGROUND", -2, 0.25, 0.28, 0.36, 0.55):SetAllPoints()
+        b.bg = tex(b, "BACKGROUND", -1, 0.08, 0.09, 0.13, 0.92)
+        b.bg:SetPoint("TOPLEFT", 1, -1); b.bg:SetPoint("BOTTOMRIGHT", -1, 1)
         b.fill = b:CreateTexture(nil, "ARTWORK")
-        b.fill:SetPoint("TOPLEFT", 0, 0); b.fill:SetHeight(16)
+        b.fill:SetPoint("TOPLEFT", 1, -1); b.fill:SetHeight(16)
+        local sheen = tex(b, "ARTWORK", 1, 1, 1, 1, 0.08)
+        sheen:SetPoint("TOPLEFT", 1, -1); sheen:SetPoint("TOPRIGHT", -1, -1); sheen:SetHeight(2)
+        b.edge = tex(b, "ARTWORK", 2, 0.85, 0.68, 0.25, 0.90)
+        b.edge:SetPoint("TOPLEFT", 1, -1); b.edge:SetSize(2, 16)
         b.name = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        b.name:SetPoint("LEFT", 4, 0); b.name:SetWidth(P.W - 70); b.name:SetJustifyH("LEFT")
+        b.name:SetPoint("LEFT", 6, 0); b.name:SetWidth(P.W - 68); b.name:SetJustifyH("LEFT")
         if b.name.SetWordWrap then b.name:SetWordWrap(false) end
         b.time = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        b.time:SetPoint("RIGHT", -4, 0)
+        b.time:SetPoint("RIGHT", -5, 0)
         f.bars[i] = b
     end
     f.lines = {}
+    f.lbg = {}
     for i = 1, P.LINES do
+        local lb = tex(f, "BACKGROUND", -1, 0.09, 0.09, 0.14, 0.52)
+        lb:SetSize(P.W - 16, 16); lb:Hide()
+        f.lbg[i] = lb
         local s = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        s:SetWidth(P.W - 16); s:SetJustifyH("LEFT")
+        s:SetWidth(P.W - 22); s:SetJustifyH("LEFT")
         if s.SetWordWrap then s:SetWordWrap(false) end
         f.lines[i] = s
     end
@@ -77,30 +99,41 @@ function P.Refresh()
     end
     local f = build()
     if not f then return end
+    if f.acc and f.acc.SetColorTexture then
+        if v.drill then f.acc:SetColorTexture(0.35, 0.78, 1.0, 0.95) else f.acc:SetColorTexture(0.85, 0.68, 0.25, 0.95) end
+    end
     f.title:SetText((v.drill and ("|cff60c0ff" .. L("[演练] ", "[Drill] ") .. "|r") or "") .. "|cffffd200" .. tostring(v.title) .. "|r"
-        .. (v.hp and string.format("  |cffffffff%d%%|r", math.floor(v.hp + 0.5)) or "") .. "  |cff999999" .. F.mmss(v.time) .. "|r")
-    local y = -24
+        .. (v.hp and string.format("  |cffffffff%d%%|r", math.floor(v.hp + 0.5)) or "") .. "  |cff9aa3b2" .. F.mmss(v.time) .. "|r")
+    local y = -30
     for i, b in ipairs(f.bars) do
         local x = v.bars[i]
         b:SetShown(x ~= nil)
         if x then
             b:ClearAllPoints(); b:SetPoint("TOPLEFT", 8, y)
-            y = y - 18
+            y = y - 20
             local soon = x.left <= 5
-            b.fill:SetWidth(math.max(1, (P.W - 16) * math.min(1, x.left / 30)))
+            b.fill:SetWidth(math.max(1, (P.W - 18) * math.min(1, x.left / 30)))
             if b.fill.SetColorTexture then
-                if x.hot or soon then b.fill:SetColorTexture(0.85, 0.25, 0.2, 0.75) else b.fill:SetColorTexture(0.25, 0.5, 0.85, 0.65) end
+                if x.hot or soon then
+                    b.fill:SetColorTexture(0.86, 0.24, 0.22, 0.80)
+                    b.edge:SetColorTexture(1.0, 0.35, 0.30, 0.95)
+                else
+                    b.fill:SetColorTexture(0.22, 0.52, 0.86, 0.72)
+                    b.edge:SetColorTexture(0.45, 0.78, 1.0, 0.95)
+                end
             end
             b.name:SetText(tostring(x.n))
-            b.time:SetText(x.left < 10 and string.format("%.1f", x.left) or F.mmss(x.left))
+            b.time:SetText((soon and "|cffffd966" or "|cffffffff") .. (x.left < 10 and string.format("%.1f", x.left) or F.mmss(x.left)) .. "|r")
         end
     end
     for i, s in ipairs(f.lines) do
-        local t = v.lines[i]
+        local t, lb = v.lines[i], f.lbg[i]
         s:SetShown(t ~= nil)
+        if lb then lb:SetShown(t ~= nil) end
         if t then
-            s:ClearAllPoints(); s:SetPoint("TOPLEFT", 8, y - 2)
-            y = y - 15
+            if lb then lb:ClearAllPoints(); lb:SetPoint("TOPLEFT", 8, y - 1) end
+            s:ClearAllPoints(); s:SetPoint("TOPLEFT", 11, y - 3)
+            y = y - 18
             s:SetText(t)
         end
     end
