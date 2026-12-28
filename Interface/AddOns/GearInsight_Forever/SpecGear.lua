@@ -72,6 +72,12 @@ function SG.RatingFactor(lv)
 end
 
 -- 物品分数；没有属性数据 → nil（调用方退回按装等）
+local function ratingWt(w, k, r)
+    if k == "hitR" then return math.max(w.hit or 0, w.shit or 0) end
+    if k == "critR" then return math.max(w.crit or 0, w.scrit or 0) end
+    return w[r[1]] or 0
+end
+
 function SG.Score(id, slot, cls, key, lv)
     local d = D()
     local st = d and d.st and d.st[id]
@@ -79,22 +85,26 @@ function SG.Score(id, slot, cls, key, lv)
     local sp = SG.SpecInfo(cls, key)
     if not sp then return nil end
     local w, rating, f = sp.w, d.rating, SG.RatingFactor(lv)
-    local s, sd = 0, 0
+    local s, sd, hasDmg = 0, 0, false
     for k, v in pairs(st) do
         local r = rating[k]
         if r then
-            s = s + (w[r[1]] or 0) * v / (r[2] * f)
+            s = s + ratingWt(w, k, r) * v / (r[2] * f)
         elseif k:sub(-1) == "P" and PCT[k:sub(1, -2)] then
             s = s + (w[k:sub(1, -2)] or 0) * v
         elseif k == "dps" then   -- 双持副手那把只打一半伤害（经典旧世规则）
             s = s + (w[slot == "远程" and "dps_r" or "dps_m"] or 0) * v * (slot == "副手" and 0.5 or 1)
         elseif k:sub(1, 3) == "sd_" then   -- 单系法伤只算最值钱的一系（一次只打一个系）
+            if v > 0 then hasDmg = true end
             sd = math.max(sd, (w[k] or 0) * v)
         else
+            if (k == "sp" or k == "spdmg") and v > 0 then hasDmg = true end
             s = s + (w[k] or 0) * v
         end
     end
-    return s + sd
+    local tot = s + sd
+    if (st.heal or 0) > 0 and (w.heal or 0) == 0 and not hasDmg then tot = tot * 0.5 end
+    return tot
 end
 
 -- 悬停用：这件对当前天赋最值钱的几项属性（中文名 + 数值）
@@ -121,7 +131,7 @@ function SG.TopStats(id, slot, cls, key, lv, n)
     for k, v in pairs(st) do
         local r = d.rating[k]
         local c
-        if r then c = (sp.w[r[1]] or 0) * v / (r[2] * f)
+        if r then c = ratingWt(sp.w, k, r) * v / (r[2] * f)
         elseif k:sub(-1) == "P" and PCT[k:sub(1, -2)] then c = (sp.w[k:sub(1, -2)] or 0) * v
         elseif k == "dps" then c = (sp.w[slot == "远程" and "dps_r" or "dps_m"] or 0) * v
         else c = (sp.w[k] or 0) * v end

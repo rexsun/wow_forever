@@ -2,6 +2,32 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-28 - Update two addon packages (EllesmereUI 10.2.6, GearInsight Forever 1.15.12)
+
+- Update EllesmereUI 10.2.5 to 10.2.6 (the eight installed modules, [file 10675455](https://www.curseforge.com/wow/addons/ellesmereui/files/10675455), 2026-12-28, stable) and GearInsight Forever 1.15.10 to 1.15.12 (beta channel, which counts for it, [file 10671222](https://www.curseforge.com/wow/addons/gearinsight-forever/files/10671222), 2026-12-28). Replaced folders hold the release contents, with the local patches reapplied. Every TOC keeps Interface 16001, and no addon folder is added or removed.
+- Held: MapUtils 1.10.96 (forever build, [file 10687958](https://www.curseforge.com/wow/addons/maputils/files/10687958), 2026-12-28) stays at 1.10.65. Its error reporter (`libs/D4Lib/D4Errors.lua`) still joins a password-protected hidden chat channel by itself while a MapUtils error is saved and unsent, and no setting turns that off. The rest of the release was not reviewed.
+- GearInsight 1.15.11-1.15.12 review, no new guard rule needed:
+  - Item scores for caster damage specializations: a wand's own damage counts less, the game's shared hit and critical strike rating now counts for casters, Spirit and mana regeneration count less for Mages, Warlocks, Elemental Shamans and Balance Druids, and items with only healing are marked down. Leveling recommendations can change.
+  - The gear insight panel is redesigned and wider, and its rows open a list of the five best items or three best enchants. It is still kept from opening by itself (`gi.gearside`); `/gi side` or the GI button opens it. Clicking an enchant fills the auction house search or the chat box and sends nothing.
+  - No new chat posts, addon messages, console settings, key bindings or login windows. What's New 1.15.12 is held by `QuietLogin.lua`.
+- EllesmereUI 10.2.6 review, no new guard rule needed:
+  - Its larger features (bags and bank, group finder, cooldown manager) are in modules not installed here. Much of the rest prepares separate one-module builds and does nothing in the suite.
+  - TOC changes: Blizzard Skins+ gains `EUI_BlizzardSkin_Borders.lua`, `EUI_BlizzardSkin_SocialUI.lua` and `EUI_BlizzardSkin_FriendsCard.lua` (code moved out of existing files). The retail friends window (`EUI_BlizzardSkin_FriendsFrame.lua`) and its one-time move (`EllesmereUI_FriendsMove.lua`) carry `[AllowLoadGameType standard]`, so they are not meant to load on Forever; a new test pins both conditions. The Wisp & Ruin game file and the old friends options page are gone, and Ukrainian is added for English clients.
+  - Behaviour changes: a middle-click on the EllesmereUI minimap button opens its setting instead of hiding the button; enemy nameplates return to their out-of-combat color when the enemy leaves combat; click casting also works on the party frames' target frames (opt-in frames); class-colored elements use the class color picked on the Colors page; money shows letters in Colorblind Mode.
+  - Fishing Mode puts gear and weapons back on with the line still out, by ending the cast first, and keeps working after its equipment set is renamed. A volume changed during a fishing session now stays as set.
+  - Auto-accepting group invites from friends or guild members stays off by default, pinned by the same test.
+  - Saved settings: the one new registered migration, for the retail friends list, is skipped on Forever.
+  - No new chat or addon messages, automatic purchases, key bindings or login windows on Forever.
+- Guard: unchanged at 0.55.0, 99 rules.
+- Local patches: 44, all at their anchors; `tools/apply_addon_patches.py` is unchanged.
+- Backup: `WoW Addon Backups/_forever_/daily-20261228-130009`.
+- Verification:
+  - 3,467 Lua files under AddOns compile under Lua 5.1.
+  - 165 guard tests pass; the rule count is 99.
+  - 164 pytest tests, the 10 price feed tests and the patch check (44 patches) pass. The settings parser's speed test, whose limit is 5 seconds, takes about 3.6 seconds here on an idle machine; it failed twice in earlier runs and passed in the final one. Neither the parser nor the test changed.
+  - The adoption suite, wizard (100), sync (250), helper (3) and watcher (43) checks pass.
+  - Nothing was run in game or checked at the three supported resolutions.
+
 ## 2026-12-27 - Update two addon packages (OverlapSettingsGuard 0.55.0)
 
 - Update EllesmereUI 10.2.3 to 10.2.5 (the eight installed modules, [file 10637894](https://www.curseforge.com/wow/addons/ellesmereui/files/10637894), 2026-12-27, stable) and GearInsight Forever 1.15.7 to 1.15.10 (beta channel, which counts for it, [file 10656293](https://www.curseforge.com/wow/addons/gearinsight-forever/files/10656293), 2026-12-27). Replaced folders hold the release contents, with the local patches reapplied. Every TOC keeps Interface 16001. GearInsight adds one load-on-demand folder, `GearInsight_Forever_GearSide`; other load conditions are unchanged.

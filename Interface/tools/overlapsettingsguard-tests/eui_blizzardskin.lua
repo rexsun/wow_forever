@@ -119,4 +119,16 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     local trade = ReadFile(addons .. "YUI/Core/Defaults_Forever.lua")
     ok(trade:find("batchBuy = true,", 1, true), "YUI's batch buy is on by default")
   end)
+
+  test("installed EllesmereUI keeps retail's friends window off Forever and auto-accept off by default", function()
+    local addons = ADDON_ROOT .. "../"
+    ok(ReadFile(addons .. SKIN .. "/" .. SKIN .. ".toc")
+      :find("Frames\\EUI_BlizzardSkin_FriendsFrame.lua [AllowLoadGameType standard]", 1, true), "friends window is retail only")
+    ok(ReadFile(addons .. "EllesmereUI/EllesmereUI.toc")
+      :find("EllesmereUI_FriendsMove.lua [AllowLoadGameType standard]", 1, true), "its one-time move is retail only")
+    ok(ReadFile(addons .. "EllesmereUI/EllesmereUI_FriendsMove.lua")
+      :find("if EUI_CLIENT_FOREVER == true then return end", 1, true), "the move also stops itself on Forever")
+    ok(ReadFile(addons .. SKIN .. "/Frames/EUI_BlizzardSkin_FriendsCard.lua")
+      :find("autoAcceptFriendInvites = false, autoAcceptGuildInvites = false,", 1, true), "group invites are not auto-accepted")
+  end)
 end

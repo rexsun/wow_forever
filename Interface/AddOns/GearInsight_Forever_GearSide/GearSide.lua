@@ -1,11 +1,11 @@
--- 12-28 角色面板 / 观察窗「GI 装备洞察」侧边栏（按需加载子插件 GearInsight_Forever_GearSide）
---   融合 TinyInspect 紧凑列表 + 竞品洞察面板 + GI 独有特色：
---   ① 暗黑曜石 + 暗金 1px 描边统一视觉，自动吸附 CharacterFrame / InspectFrame 右侧（自动避让 TinyInspect 等已有侧栏），顶栏带 [GI洞察] 折叠开关；
---   ② 60 级直连 WCL 海加尔峰总 BOSS DPS（治疗 HPS）前 20 名实测数据：每格显示前 5 排名与使用率 %（如 #1 95%）、BiS 达标进度条、悬停直接看海山前 5 装备概率与出处；
---   ③ < 60 级直连 GI 专精属性权重（SpecGear + PlanBestGearItems）：每格显示推荐/权重评分、达标进度条，悬停看同级推荐件与提升 %；
---   ④ GI 无限服专属附魔诊断（EnchantData）：已附主流绿钻 / 非主流黄钻 / 缺附魔橙红叹号，悬停直接给出海山前 20 最常用附魔与效果；
---   ⑤ 自动扫描身上套装件数（如 克罗多克战甲 2/5、T1 4/8）、官方口径平均装等、自己耐久度、一键切换专精预览、「只看缺口」筛选、一键跳推荐装备页 / 发配装简报。
---   ⛔ 晚于主插件加载：文件头 ns = _G.GearInsightForever or ns；保密值先过 ns.Secret；不碰暴雪全局、只 HookScript；提示用 SetInventoryItem（不用 SetHyperlink）
+-- 12-28 角色面板 / 观察窗「GI 装备洞察」侧边栏 v2（按需加载子插件 GearInsight_Forever_GearSide）
+--   2026 暗黑磨砂玻璃（Linear / Midnight HUD）设计语言 + 多图标视觉体系：
+--   ① 深邃暗夜底板 + 职业色 2px 顶部辉光线 + 柔和微渐变顶栏，彻底告别老式黄框线；
+--   ② 顶部角色头像（SetPortraitTexture）+ 等级胶囊 + 职业/GI 标识 + 图标化「最佳装备 / 简报 / 关闭」微按钮；
+--   ③ Bento 战备总览卡片：28 专精真实技能图标下拉切换 + 精确套装件数（2/5）+ 渐变进度条 + 图标化平均装等 / 达标 / 附魔 / 耐久 KPI + 缺口筛选；
+--   ④ 22px 舒展行高 + 20px 裁边品质框图标 + 左侧状态色条与柔和水平渐变晕染 + 图标化附魔指示（绿勾/金钻/橙叹）+ 实时评分/海山前20排名与概率；
+--   ⑤ < 60 级自带 GetItemStats 实时权重兜底评分（世界掉落 / 无限新装一样出精准评分，不再出大片 --）；按职业区分「圣契 / 图腾 / 神像 / 远程」。
+--   ⛔ 晚于主插件加载：文件头 ns = _G.GearInsightForever or ns；保密值先过 ns.Secret；不碰暴雪全局、只 HookScript；提示用 SetInventoryItem
 local _, ns = ...; ns = _G.GearInsightForever or ns
 
 local GS = {}
@@ -24,16 +24,21 @@ local SLOTS = {
     { "waist",    "WaistSlot",         "腰部", "Waist", false },
     { "legs",     "LegsSlot",          "腿部", "Legs",  true  },
     { "feet",     "FeetSlot",          "脚部", "Feet",  true  },
-    { "finger1",  "Finger0Slot",       "戒1",  "Rng1",  false },
-    { "finger2",  "Finger1Slot",       "戒2",  "Rng2",  false },
-    { "trinket1", "Trinket0Slot",      "饰1",  "Trk1",  false },
-    { "trinket2", "Trinket1Slot",      "饰2",  "Trk2",  false },
+    { "finger1",  "Finger0Slot",       "戒 1", "Rng1",  false },
+    { "finger2",  "Finger1Slot",       "戒 2", "Rng2",  false },
+    { "trinket1", "Trinket0Slot",      "饰 1", "Trk1",  false },
+    { "trinket2", "Trinket1Slot",      "饰 2", "Trk2",  false },
     { "main",     "MainHandSlot",      "主手", "Main",  true  },
     { "off",      "SecondaryHandSlot", "副手", "Off",   true  },
     { "ranged",   "RangedSlot",        "远程", "Rngd",  true  },
 }
 GS.SLOTS = SLOTS
 
+local RANGED_LABEL = {
+    Paladin = { "圣契", "Libram" },
+    Shaman  = { "图腾", "Totem" },
+    Druid   = { "神像", "Idol" },
+}
 local CK = { finger1 = "finger", finger2 = "finger", trinket1 = "trinket", trinket2 = "trinket" }
 local PAIR = { finger1 = "finger2", finger2 = "finger1", trinket1 = "trinket2", trinket2 = "trinket1" }
 local SLOT_CN_SCORE = {
@@ -42,6 +47,7 @@ local SLOT_CN_SCORE = {
     trinket1 = "饰品", trinket2 = "饰品", main = "武器", off = "副手", ranged = "远程",
 }
 local NO_ENCH_RANGED = { Paladin = true, Shaman = true, Druid = true, Priest = true, Mage = true, Warlock = true }
+
 local SPEC_ZH_FALLBACK = {
     Arms = "武器", Fury = "狂怒", Protection = "防护", Retribution = "惩戒", Holy = "神圣",
     BeastMastery = "野兽控制", Marksmanship = "射击", Survival = "生存",
@@ -51,21 +57,108 @@ local SPEC_ZH_FALLBACK = {
     Affliction = "痛苦", Demonology = "恶魔", Destruction = "毁灭",
     Feral = "野性", Guardian = "守护", Balance = "平衡",
 }
+
+-- 28 专精原生经典图标（全部 1.12 / 1.60.1 内置贴图，绝不绿块）
+local SPEC_ICON = {
+    ["Warrior/Arms"]          = "Interface\\Icons\\INV_Sword_04",
+    ["Warrior/Fury"]          = "Interface\\Icons\\Ability_Warrior_InnerRage",
+    ["Warrior/Protection"]    = "Interface\\Icons\\Ability_Warrior_DefensiveStance",
+    ["Paladin/Retribution"]   = "Interface\\Icons\\Spell_Holy_AuraOfLight",
+    ["Paladin/Protection"]    = "Interface\\Icons\\Spell_Holy_DevotionAura",
+    ["Paladin/Holy"]          = "Interface\\Icons\\Spell_Holy_HolyBolt",
+    ["Hunter/BeastMastery"]   = "Interface\\Icons\\Ability_Hunter_BeastTaming",
+    ["Hunter/Marksmanship"]   = "Interface\\Icons\\Ability_Marksmanship",
+    ["Hunter/Survival"]       = "Interface\\Icons\\Ability_Hunter_SwiftStrike",
+    ["Rogue/Assassination"]   = "Interface\\Icons\\Ability_Rogue_Eviscerate",
+    ["Rogue/Combat"]          = "Interface\\Icons\\Ability_BackStab",
+    ["Rogue/Subtlety"]        = "Interface\\Icons\\Ability_Stealth",
+    ["Priest/Shadow"]         = "Interface\\Icons\\Spell_Shadow_ShadowWordPain",
+    ["Priest/Discipline"]     = "Interface\\Icons\\Spell_Holy_WordFortitude",
+    ["Priest/Holy"]           = "Interface\\Icons\\Spell_Holy_Renew",
+    ["Shaman/Enhancement"]    = "Interface\\Icons\\Spell_Nature_LightningShield",
+    ["Shaman/Elemental"]      = "Interface\\Icons\\Spell_Nature_Lightning",
+    ["Shaman/Restoration"]    = "Interface\\Icons\\Spell_Nature_MagicImmunity",
+    ["Mage/Arcane"]           = "Interface\\Icons\\Spell_Holy_MagicalSentry",
+    ["Mage/Fire"]             = "Interface\\Icons\\Spell_Fire_FlameBolt",
+    ["Mage/Frost"]            = "Interface\\Icons\\Spell_Frost_FrostBolt02",
+    ["Warlock/Affliction"]    = "Interface\\Icons\\Spell_Shadow_DeathCoil",
+    ["Warlock/Demonology"]    = "Interface\\Icons\\Spell_Shadow_SummonVoidWalker",
+    ["Warlock/Destruction"]   = "Interface\\Icons\\Spell_Shadow_RainOfFire",
+    ["Druid/Feral"]           = "Interface\\Icons\\Ability_Druid_CatForm",
+    ["Druid/Guardian"]        = "Interface\\Icons\\Ability_Racial_BearForm",
+    ["Druid/Balance"]         = "Interface\\Icons\\Spell_Nature_StarFall",
+    ["Druid/Restoration"]     = "Interface\\Icons\\Spell_Nature_HealingTouch",
+}
+local CLASS_ICON = {
+    WARRIOR = "Interface\\Icons\\INV_Sword_27",
+    PALADIN = "Interface\\Icons\\INV_Hammer_01",
+    HUNTER  = "Interface\\Icons\\INV_Weapon_Bow_07",
+    ROGUE   = "Interface\\Icons\\INV_ThrowingKnife_04",
+    PRIEST  = "Interface\\Icons\\INV_Staff_30",
+    SHAMAN  = "Interface\\Icons\\Spell_Nature_BloodLust",
+    MAGE    = "Interface\\Icons\\INV_Staff_13",
+    WARLOCK = "Interface\\Icons\\Spell_Nature_Drowsy",
+    DRUID   = "Interface\\Icons\\INV_Misc_MonsterClaw_04",
+}
+
+-- 现代暗黑屏高对比品质色（比 2004 原版 #0070dd 在暗底上更通透清晰）
 local QC_HEX = {
-    [0] = "9d9d9d", [1] = "ffffff", [2] = "1eff00", [3] = "0070dd", [4] = "a335ee", [5] = "ff8000",
+    [0] = "94a3b8", [1] = "e2e8f0", [2] = "4ade80", [3] = "38bdf8", [4] = "c084fc", [5] = "fb923c",
 }
 local Q_RGB = {
-    [0] = { 0.62, 0.62, 0.62 }, [1] = { 0.96, 0.96, 0.96 }, [2] = { 0.12, 1.00, 0.00 },
-    [3] = { 0.20, 0.62, 1.00 }, [4] = { 0.72, 0.34, 1.00 }, [5] = { 1.00, 0.50, 0.00 },
+    [0] = { 0.58, 0.64, 0.72 }, [1] = { 0.89, 0.91, 0.94 }, [2] = { 0.29, 0.87, 0.50 },
+    [3] = { 0.22, 0.74, 0.97 }, [4] = { 0.75, 0.52, 0.99 }, [5] = { 0.98, 0.57, 0.24 },
 }
 local CLASS_RGB = {
     WARRIOR = { 0.78, 0.61, 0.43 }, PALADIN = { 0.96, 0.55, 0.73 }, HUNTER  = { 0.67, 0.83, 0.45 },
-    ROGUE   = { 1.00, 0.96, 0.41 }, PRIEST  = { 1.00, 1.00, 1.00 }, SHAMAN  = { 0.00, 0.44, 0.87 },
-    MAGE    = { 0.25, 0.78, 0.92 }, WARLOCK = { 0.58, 0.51, 0.79 }, DRUID   = { 1.00, 0.49, 0.04 },
+    ROGUE   = { 1.00, 0.96, 0.41 }, PRIEST  = { 0.94, 0.96, 1.00 }, SHAMAN  = { 0.14, 0.58, 0.98 },
+    MAGE    = { 0.25, 0.78, 0.92 }, WARLOCK = { 0.65, 0.55, 0.92 }, DRUID   = { 1.00, 0.55, 0.16 },
 }
 
-local PW, ROW_H, HEAD_H, SUB_H, PROG_H, FOOT_H = 316, 20, 26, 24, 38, 22
-local GAP_Y = 4
+-- GetItemStats 键 → SpecGearData 统一键（<60 级世界掉落/新装实时打分兜底，彻底消除 --）
+local STAT_MAP = {
+    ITEM_MOD_STRENGTH_SHORT = "str",
+    ITEM_MOD_AGILITY_SHORT = "agi",
+    ITEM_MOD_STAMINA_SHORT = "sta",
+    ITEM_MOD_INTELLECT_SHORT = "int",
+    ITEM_MOD_SPIRIT_SHORT = "spi",
+    RESISTANCE0_NAME = "armor",
+    ITEM_MOD_ATTACK_POWER_SHORT = "ap",
+    ITEM_MOD_RANGED_ATTACK_POWER_SHORT = "rap",
+    ITEM_MOD_FERAL_ATTACK_POWER_SHORT = "fap",
+    ITEM_MOD_SPELL_POWER_SHORT = "sp",
+    ITEM_MOD_SPELL_DAMAGE_DONE_SHORT = "spdmg",
+    ITEM_MOD_SPELL_HEALING_DONE_SHORT = "heal",
+    ITEM_MOD_DEFENSE_SKILL_RATING_SHORT = "defR",
+    ITEM_MOD_DODGE_RATING_SHORT = "dodgeR",
+    ITEM_MOD_PARRY_RATING_SHORT = "parryR",
+    ITEM_MOD_BLOCK_RATING_SHORT = "blockR",
+    ITEM_MOD_BLOCK_VALUE_SHORT = "blockv",
+    ITEM_MOD_HIT_RATING_SHORT = "hitR",
+    ITEM_MOD_HIT_MELEE_RATING_SHORT = "hitR",
+    ITEM_MOD_HIT_RANGED_RATING_SHORT = "hitR",
+    ITEM_MOD_HIT_SPELL_RATING_SHORT = "shitR",
+    ITEM_MOD_CRIT_RATING_SHORT = "critR",
+    ITEM_MOD_CRIT_MELEE_RATING_SHORT = "critR",
+    ITEM_MOD_CRIT_RANGED_RATING_SHORT = "critR",
+    ITEM_MOD_CRIT_SPELL_RATING_SHORT = "scritR",
+    ITEM_MOD_HASTE_RATING_SHORT = "hasteR",
+    ITEM_MOD_MANA_REGENERATION_SHORT = "mp5",
+    ITEM_MOD_POWER_REGEN0_SHORT = "mp5",
+    ITEM_MOD_DAMAGE_PER_SECOND_SHORT = "dps",
+}
+
+local PW, ROW_H, HEAD_H, HERO_H, FOOT_H = 356, 22, 42, 68, 22
+local IC_SPYGLASS = "Interface\\Icons\\INV_Misc_Spyglass_02"
+local IC_CROWN    = "Interface\\Icons\\INV_Crown_01"
+local IC_NOTE     = "Interface\\Icons\\INV_Misc_Note_01"
+local IC_ENCH     = "Interface\\Icons\\Trade_Engraving"
+local IC_DURA     = "Interface\\Icons\\Trade_BlackSmithing"
+local IC_SET      = "Interface\\Icons\\INV_Chest_Plate06"
+local IC_ILVL     = "Interface\\Icons\\INV_Helmet_03"
+local IC_OK       = "Interface\\RaidFrame\\ReadyCheck-Ready"
+local IC_ALERT    = "Interface\\GossipFrame\\AvailableQuestIcon"
+local IC_STAR     = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_1"
 
 local function sec(v) return v ~= nil and ns.Secret and ns.Secret(v) end
 local function clean(v) if v == nil or sec(v) then return nil end return v end
@@ -84,7 +177,11 @@ end
 
 local panels = {}   -- ["player"] = frame, ["inspect"] = frame
 local toggles = {}  -- ["player"] = btn, ["inspect"] = btn
+local detailPop     -- 原地悬浮信息框（装备前5 / 推荐附魔前3，点行/点附魔胶囊直接开，不弹 GI 主窗口）
 GS.panels = panels
+
+local ARMOR_AT40 = { Warrior = "板甲", Paladin = "板甲", Hunter = "锁甲", Shaman = "锁甲" }
+local DW_CLASS = { Warrior = true, Rogue = true, Hunter = true }
 
 function GS.Enabled() return not (ns.db and ns.db.ui and ns.db.ui.gearSide == false) end
 function GS.SetEnabled(on)
@@ -95,11 +192,11 @@ function GS.SetEnabled(on)
         if panels.inspect then panels.inspect.userClosed = false end
     else
         ns.db.ui.gearSide = false
+        if detailPop and detailPop.Hide then detailPop:Hide() end
     end
     GS.RefreshAll()
 end
 
--- 解析物品链接里的 itemId 与 enchantId（item:itemId:enchantId:...）
 function GS.ParseLink(link)
     link = clean(link)
     if type(link) ~= "string" then return nil, 0 end
@@ -125,8 +222,71 @@ local function itemNameFallback(id)
     return id and ("#" .. id) or "", 1, nil, 0
 end
 
+-- 实时权重打分兜底：SpecGearData.st 里没有的世界掉落/无限新装，用 GetItemStats(link) 按同一套专精权重实时算出
+local function liveScore(link, id, slotCn, cls, sgKey, lv)
+    local SG = ns.SpecGear
+    if not (SG and SG.Available and SG.Available() and sgKey) then return nil end
+    if id then
+        local sc = SG.Score(id, slotCn, cls, sgKey, lv)
+        if sc ~= nil then return sc end
+    end
+    if not link then return nil end
+    local getSt = (C_Item and C_Item.GetItemStats) or GetItemStats
+    if not getSt then return nil end
+    local ok, raw = pcall(getSt, link)
+    if not (ok and type(raw) == "table") then return nil end
+    local d = ns.SpecGearData
+    local sp = SG.SpecInfo and SG.SpecInfo(cls, sgKey)
+    if not (d and sp and sp.w) then return nil end
+    local w, rating, f = sp.w, d.rating or {}, SG.RatingFactor and SG.RatingFactor(lv) or 1
+    local s, any, hasDmg, hasHeal = 0, false, false, false
+    for k, v in pairs(raw) do
+        local mk = STAT_MAP[k]
+        local nv = tonumber(clean(v))
+        if mk and nv and nv ~= 0 then
+            any = true
+            local r = rating[mk]
+            if r then
+                local wt = (mk == "hitR") and math.max(w.hit or 0, w.shit or 0)
+                    or (mk == "critR") and math.max(w.crit or 0, w.scrit or 0)
+                    or (w[r[1]] or 0)
+                s = s + wt * nv / (r[2] * f)
+            elseif mk == "dps" then
+                s = s + (w[slotCn == "远程" and "dps_r" or "dps_m"] or 0) * nv * (slotCn == "副手" and 0.5 or 1)
+            else
+                if (mk == "sp" or mk == "spdmg") and nv > 0 then hasDmg = true end
+                if mk == "heal" and nv > 0 then hasHeal = true end
+                s = s + (w[mk] or 0) * nv
+            end
+        end
+    end
+    if hasHeal and (w.heal or 0) == 0 and not hasDmg then s = s * 0.5 end
+    return any and s or nil
+end
+
+-- 从原生提示读套装总件数（如「克罗多克战甲 (2/5)」→ 5），失败返回 nil
+local function scanSetTotal(unit, sid, setName)
+    local TI = rawget(_G, "C_TooltipInfo")
+    if not (TI and TI.GetInventoryItem and sid and setName and setName ~= "") then return nil end
+    local ok, data = pcall(TI.GetInventoryItem, unit, sid)
+    if not (ok and type(data) == "table" and type(data.lines) == "table") then return nil end
+    for _, ln in ipairs(data.lines) do
+        local txt = clean(ln.leftText)
+        if type(txt) == "string" and txt:find(setName, 1, true) then
+            local tot = txt:match("%(%d+/(%d+)%)") or txt:match("（%d+/(%d+)）")
+            if tot then return tonumber(tot) end
+        end
+    end
+    return nil
+end
+
+local function specIconOf(cls, ws, tok)
+    if cls and ws and SPEC_ICON[cls .. "/" .. ws] then return SPEC_ICON[cls .. "/" .. ws] end
+    return (tok and CLASS_ICON[tok]) or IC_SPYGLASS
+end
+
 -- 读观察对象 / 自己的专精列表与当前专精
-local function detectSpec(unit, cls, overrideKey)
+local function detectSpec(unit, cls, tok, overrideKey)
     local SG, B = ns.SpecGear, ns.BisData
     local m = B and B.map and B.map[cls] or {}
     local specs = (SG and SG.Available and SG.Available() and SG.Specs(cls)) or {}
@@ -134,22 +294,20 @@ local function detectSpec(unit, cls, overrideKey)
     for _, s in ipairs(specs) do
         local v = m[s.k]
         if type(v) == "table" then
-            -- 牧师治疗：拆出神圣与戒律两套 WCL 专精
             local seen = {}
             for _, ws in ipairs(v) do
                 if type(ws) == "string" and not seen[ws] then
                     seen[ws] = true
-                    list[#list + 1] = { key = s.k .. ":" .. ws, sgKey = s.k, ws = ws, zh = SPEC_ZH_FALLBACK[ws] or ws }
+                    list[#list + 1] = { key = s.k .. ":" .. ws, sgKey = s.k, ws = ws, zh = SPEC_ZH_FALLBACK[ws] or ws, icon = specIconOf(cls, ws, tok) }
                 end
             end
         else
-            list[#list + 1] = { key = s.k, sgKey = s.k, ws = v, zh = (s.n and ns.L and ns.L(s.n, s.en or s.n)) or (v and SPEC_ZH_FALLBACK[v]) or s.k }
+            list[#list + 1] = { key = s.k, sgKey = s.k, ws = v, zh = (s.s and ns.L and ns.L(s.s, s.sEn or s.s)) or (v and SPEC_ZH_FALLBACK[v]) or s.k, icon = specIconOf(cls, v, tok) }
         end
     end
     if overrideKey then
         for _, o in ipairs(list) do if o.key == overrideKey or o.ws == overrideKey then return o, list, false end end
     end
-    -- 自动识别：自己走 SG.Current / MyMainTree，别人走 ns.InspBis.Spec（或 C_Traits / GetTalentTabInfo）
     if unit == "player" then
         local curKey = SG and SG.Available and SG.Available() and SG.Current(cls)
         local tree = ns.MyMainTree and select(2, pcall(ns.MyMainTree))
@@ -172,7 +330,7 @@ local function detectSpec(unit, cls, overrideKey)
             end
         end
     end
-    return list[1] or { key = "default", sgKey = nil, ws = nil, zh = cls or "" }, list, true
+    return list[1] or { key = "default", sgKey = nil, ws = nil, zh = cls or "", icon = specIconOf(cls, nil, tok) }, list, true
 end
 
 -- 读取某单位全部装备、套装、平均装等、BiS 排名与附魔状态
@@ -188,9 +346,8 @@ function GS.Scan(unit, overrideSpec)
     local lv = num(UnitLevel and UnitLevel(unit))
     if lv <= 0 then lv = 60 end
     local capLv = math.min(60, lv)
-    local specObj, specList, specGuess = detectSpec(unit, cls, overrideSpec)
+    local specObj, specList, specGuess = detectSpec(unit, cls, tok, overrideSpec)
 
-    -- 60 级：海山总BOSS DPS 前 20 实测数据（BisData S 行）+ 附魔数据（_Bis EnchantData，若已加载）
     local B = ns.BisData
     local is60 = B and capLv >= (B.lv or 60)
     local curTop
@@ -200,17 +357,13 @@ function GS.Scan(unit, overrideSpec)
             or (ns.PlanBisFor and specObj.sgKey and ns.PlanBisFor(cls, specObj.sgKey, capLv))
         if curTop and not curTop.full and full then curTop.full = full end
     end
-    -- 60 级且 _Bis 还没加载时，尝试按需加载 _Bis 以启用海山附魔诊断（不强制，没装也降级工作）
     if is60 and not ns.BisEnchSpec and not ns._gearSideBisTried then
         ns._gearSideBisTried = true
         pcall((C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn, "GearInsight_Forever_Bis")
     end
     local enchSpec = (is60 and curTop and curTop.full and ns.BisEnchSpec) and ns.BisEnchSpec(curTop.full) or nil
-
-    -- < 60 级：升级推荐（PlanBestGearItems(targetLv, cls, spec)）
     local planPicks = (not is60 and ns.PlanBestGearItems and specObj.sgKey) and ns.PlanBestGearItems(capLv, cls, specObj.sgKey) or {}
 
-    -- 第一遍：扫描 17 格身上装备 + 套装 + 装等
     local worn, setMap = {}, {}
     local ilvlSum, ilvlN, mainTwo = 0, 0, false
     for _, s in ipairs(SLOTS) do
@@ -244,7 +397,7 @@ function GS.Scan(unit, overrideSpec)
             if not sm then
                 local sname = (C_Item and C_Item.GetItemSetInfo and clean(C_Item.GetItemSetInfo(ii.setID)))
                     or (GetItemSetInfo and clean(GetItemSetInfo(ii.setID)))
-                sm = { id = ii.setID, name = sname or "", count = 0 }
+                sm = { id = ii.setID, name = sname or "", count = 0, total = nil, sampleSid = sid }
                 setMap[ii.setID] = sm
             end
             sm.count = sm.count + 1
@@ -255,12 +408,10 @@ function GS.Scan(unit, overrideSpec)
         end
         worn[key] = { id = id, link = link, enchId = enchId or 0, name = iname, q = q, ilvl = ilvl, icon = icon, slotId = sid }
     end
-    -- 双手武器且副手空：官方平均装等口径，主手计两次
     if mainTwo and worn.main and worn.main.ilvl > 0 and (not worn.off or not worn.off.id) then
         ilvlSum = ilvlSum + worn.main.ilvl
     end
 
-    -- 平均装等：自己优先 GI 官方口径，观察别人优先 C_PaperDollInfo.GetInspectItemLevel
     local avgIlvl
     if unit == "player" and ns.ItemLevel and ns.ItemLevel.Average then
         local ok, a = pcall(ns.ItemLevel.Average)
@@ -272,14 +423,15 @@ function GS.Scan(unit, overrideSpec)
     end
     if not avgIlvl then avgIlvl = ilvlN > 0 and (math.floor(ilvlSum * 10 / ilvlN + 0.5) / 10) or 0 end
 
-    -- 汇总套装（按件数降序，只保留 ≥2 件的激活套装）
     local sets = {}
     for _, sm in pairs(setMap) do
-        if sm.count >= 2 and sm.name ~= "" then sets[#sets + 1] = sm end
+        if sm.count >= 2 and sm.name ~= "" then
+            sm.total = scanSetTotal(unit, sm.sampleSid, sm.name)
+            sets[#sets + 1] = sm
+        end
     end
     table.sort(sets, function(a, b) return a.count > b.count end)
 
-    -- 耐久汇总（仅自己）
     local duraAvg, duraLo
     if unit == "player" then
         if ns.Dura and ns.Dura.Summary then
@@ -306,27 +458,26 @@ function GS.Scan(unit, overrideSpec)
         end
     end
 
-    -- 第二遍：逐格计算 BiS / 排名 / 评分 / 附魔状态与总达标度
-    local SG = ns.SpecGear
     local rows = {}
     local scorePts, slotDenom = 0, 0
-    local bisDone, top5Done, enchOk, enchNeed, enchMiss = 0, 0, 0, 0, 0
+    local bisDone, top5Done, enchOk, enchBis, enchNeed, enchMiss = 0, 0, 0, 0, 0, 0
 
     for _, s in ipairs(SLOTS) do
         local key, inv, cnLbl, enLbl, canEnch = s[1], s[2], s[3], s[4], s[5]
+        if key == "ranged" and RANGED_LABEL[cls] then
+            cnLbl, enLbl = RANGED_LABEL[cls][1], RANGED_LABEL[cls][2]
+        end
         local w = worn[key]
         local offSkipped = (key == "off" and mainTwo and not w.id)
         local row = {
             key = key, inv = inv, label = L(cnLbl, enLbl),
             worn = w, offSkipped = offSkipped,
-            state = "empty",   -- "bis" | "top5" | "upgrade" | "empty" | "skip"
+            state = "empty",
             rank = nil, pct = nil, topList = nil, rec = nil,
             score = nil, recScore = nil, gainPct = nil,
-            enchState = "none",   -- "top" | "ok" | "miss" | "none"
-            enchTop = nil,
+            enchState = "none", enchTop = nil,
         }
 
-        -- 附魔诊断
         local needEnch = canEnch and w.id and not offSkipped
         if key == "ranged" and NO_ENCH_RANGED[cls] then needEnch = false end
         if key == "off" and is60 and enchSpec and not enchSpec.off then needEnch = false end
@@ -334,19 +485,30 @@ function GS.Scan(unit, overrideSpec)
             local es = enchSpec and enchSpec[key]
             local topList = es and es.top
             row.enchTop = topList
-            -- 60 级：只有该专精该部位确实有热门附魔（或基础常附部位）才计入附魔缺口
             local trackEnch = (not is60) or (topList and #topList > 0)
             if trackEnch then
                 enchNeed = enchNeed + 1
                 if w.enchId and w.enchId > 0 then
-                    local isTop = false
+                    local enchRank = nil
                     if topList and ns.BisEnchInfo then
-                        for _, te in ipairs(topList) do
+                        for idx, te in ipairs(topList) do
                             local ei = ns.BisEnchInfo(te.spell)
-                            if ei and ei.ench == w.enchId then isTop = true; break end
+                            if ei and ei.ench == w.enchId then enchRank = idx; break end
                         end
                     end
-                    row.enchState = (is60 and topList and #topList > 0) and (isTop and "top" or "ok") or "top"
+                    if is60 and topList and #topList > 0 then
+                        if enchRank == 1 then
+                            row.enchState = "bis"
+                            enchBis = enchBis + 1
+                        elseif enchRank then
+                            row.enchState = "top"
+                        else
+                            row.enchState = "ok"
+                        end
+                    else
+                        row.enchState = "top"
+                    end
+                    row.enchRank = enchRank
                     enchOk = enchOk + 1
                 else
                     row.enchState = "miss"
@@ -355,7 +517,6 @@ function GS.Scan(unit, overrideSpec)
             end
         end
 
-        -- 装备评估
         if offSkipped then
             row.state = "skip"
         elseif is60 and curTop then
@@ -396,13 +557,10 @@ function GS.Scan(unit, overrideSpec)
                 row.state = w.id and "top5" or "empty"
             end
         else
-            -- < 60 级：GI 专精权重评分 + 同级推荐对比
             local rec = planPicks[key]
             row.rec = rec
-            local wSc = (w.id and SG and SG.Available and SG.Available() and specObj.sgKey)
-                and SG.Score(w.id, SLOT_CN_SCORE[key], cls, specObj.sgKey, capLv) or nil
-            local rSc = (rec and rec.id and SG and SG.Available and SG.Available() and specObj.sgKey)
-                and SG.Score(rec.id, SLOT_CN_SCORE[key], cls, specObj.sgKey, capLv) or nil
+            local wSc = w.id and liveScore(w.link, w.id, SLOT_CN_SCORE[key], cls, specObj.sgKey, capLv) or nil
+            local rSc = (rec and rec.id) and liveScore(nil, rec.id, SLOT_CN_SCORE[key], cls, specObj.sgKey, capLv) or nil
             row.score, row.recScore = wSc, rSc
             if rec and rec.id then
                 slotDenom = slotDenom + 1
@@ -439,17 +597,18 @@ function GS.Scan(unit, overrideSpec)
         avgIlvl = avgIlvl, sets = sets,
         duraAvg = duraAvg, duraLo = duraLo,
         readyPct = readyPct, bisDone = bisDone, top5Done = top5Done, slotDenom = slotDenom,
-        enchOk = enchOk, enchNeed = enchNeed, enchMiss = enchMiss,
+        enchOk = enchOk, enchBis = enchBis, enchNeed = enchNeed, enchMiss = enchMiss,
         rows = rows,
     }
 end
 
--- 生成一行精炼配装简报（点「发简报」放进聊天输入框，方便发给团长 / 群友）
 function GS.SummaryText(data)
     if not data then return "" end
     local setTxt = ""
     if data.sets and data.sets[1] then
-        setTxt = " · " .. data.sets[1].name .. "(" .. data.sets[1].count .. "件)"
+        local st = data.sets[1]
+        local cnt = st.total and (st.count .. "/" .. st.total) or (st.count .. "件")
+        setTxt = " · " .. st.name .. "(" .. cnt .. ")"
     end
     if data.is60 then
         return string.format("[GI洞察] %s %d级%s · 装等 %.1f · 海山BiS %d%%（毕业%d/进前5:%d/%d）· 附魔 %d/%d%s",
@@ -462,8 +621,7 @@ function GS.SummaryText(data)
         data.bisDone or 0, data.slotDenom or 0, data.enchOk or 0, data.enchNeed or 0, setTxt)
 end
 
--- ==================== UI 构建（暗黑曜石 + 暗金 1px 描边） ====================
-
+-- ==================== UI 构建（2026 暗黑磨砂玻璃 + 多图标语言） ====================
 local function border1px(f, r, g, b, a)
     local t1 = f:CreateTexture(nil, "BORDER"); t1:SetColorTexture(r, g, b, a); t1:SetHeight(1); t1:SetPoint("TOPLEFT"); t1:SetPoint("TOPRIGHT")
     local t2 = f:CreateTexture(nil, "BORDER"); t2:SetColorTexture(r, g, b, a); t2:SetHeight(1); t2:SetPoint("BOTTOMLEFT"); t2:SetPoint("BOTTOMRIGHT")
@@ -472,20 +630,73 @@ local function border1px(f, r, g, b, a)
     return { t1, t2, t3, t4 }
 end
 
-local function makePill(parent, text, w, h, onClick)
+local function setGradH(tex, r1, g1, b1, a1, r2, g2, b2, a2)
+    tex:SetColorTexture(1, 1, 1, 1)
+    if tex.SetGradient and CreateColor then
+        pcall(tex.SetGradient, tex, "HORIZONTAL", CreateColor(r1, g1, b1, a1), CreateColor(r2, g2, b2, a2))
+    elseif tex.SetGradientAlpha then
+        pcall(tex.SetGradientAlpha, tex, "HORIZONTAL", r1, g1, b1, a1, r2, g2, b2, a2)
+    else
+        tex:SetColorTexture(r1, g1, b1, a1)
+    end
+end
+
+local function setGradV(tex, r1, g1, b1, a1, r2, g2, b2, a2)
+    tex:SetColorTexture(1, 1, 1, 1)
+    if tex.SetGradient and CreateColor then
+        pcall(tex.SetGradient, tex, "VERTICAL", CreateColor(r2, g2, b2, a2), CreateColor(r1, g1, b1, a1))
+    elseif tex.SetGradientAlpha then
+        pcall(tex.SetGradientAlpha, tex, "VERTICAL", r2, g2, b2, a2, r1, g1, b1, a1)
+    else
+        tex:SetColorTexture(r1, g1, b1, a1)
+    end
+end
+
+-- 现代无硬黄框的磨砂暗灰胶囊按钮（可选 14x14 前置图标）
+local function makeChip(parent, text, iconPath, w, h, onClick, tipText)
     local b = CreateFrame("Button", nil, parent)
     b:SetSize(w, h)
-    b.bg = b:CreateTexture(nil, "BACKGROUND"); b.bg:SetAllPoints(); b.bg:SetColorTexture(0.10, 0.13, 0.19, 0.95)
-    b.bd = border1px(b, 0.56, 0.45, 0.19, 0.85)
-    b.tx = b:CreateFontString(nil, "OVERLAY"); b.tx:SetFont(FONT, 10, ""); b.tx:SetPoint("CENTER", 0, 0)
-    b.tx:SetTextColor(0.95, 0.86, 0.58); b.tx:SetText(text)
-    b:SetScript("OnEnter", function(self) self.bg:SetColorTexture(0.18, 0.22, 0.30, 0.98) end)
-    b:SetScript("OnLeave", function(self) self.bg:SetColorTexture(0.10, 0.13, 0.19, 0.95) end)
+    b.bg = b:CreateTexture(nil, "BACKGROUND"); b.bg:SetAllPoints(); b.bg:SetColorTexture(0.10, 0.13, 0.20, 0.92)
+    b.bd = border1px(b, 0.58, 0.65, 0.78, 0.16)
+    if iconPath then
+        b.ic = b:CreateTexture(nil, "OVERLAY"); b.ic:SetSize(13, 13)
+        b.ic:SetTexture(iconPath)
+        if b.ic.SetTexCoord then b.ic:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
+        if text and text ~= "" then
+            b.ic:SetPoint("LEFT", 6, 0)
+        else
+            b.ic:SetPoint("CENTER", 0, 0)
+        end
+    end
+    if text and text ~= "" then
+        b.tx = b:CreateFontString(nil, "OVERLAY"); b.tx:SetFont(FONT, 11, "")
+        if iconPath then
+            b.tx:SetPoint("LEFT", b.ic, "RIGHT", 4, 0)
+        else
+            b.tx:SetPoint("CENTER", 0, 0)
+        end
+        b.tx:SetTextColor(0.88, 0.92, 0.98)
+        b.tx:SetText(text)
+    end
+    b:SetScript("OnEnter", function(self)
+        self.bg:SetColorTexture(0.16, 0.21, 0.31, 0.98)
+        for _, t in ipairs(self.bd) do t:SetColorTexture(0.75, 0.82, 0.95, 0.32) end
+        if tipText and GameTooltip then
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:AddLine(tipText, 0.92, 0.95, 1)
+            GameTooltip:Show()
+        end
+    end)
+    b:SetScript("OnLeave", function(self)
+        self.bg:SetColorTexture(0.10, 0.13, 0.20, 0.92)
+        for _, t in ipairs(self.bd) do t:SetColorTexture(0.58, 0.65, 0.78, 0.16) end
+        if tipText and GameTooltip then GameTooltip:Hide() end
+    end)
     b:SetScript("OnClick", onClick)
     return b
 end
 
--- 专精切换下拉弹层（单实例复用）
+-- 专精下拉弹层（带 16x16 真实技能图标）
 local specMenu
 local function showSpecMenu(anchor, panel, list, curKey)
     if not list or #list == 0 then return end
@@ -493,49 +704,646 @@ local function showSpecMenu(anchor, panel, list, curKey)
         specMenu = CreateFrame("Frame", "GIFGearSideSpecMenu", UIParent)
         specMenu:SetFrameStrata("TOOLTIP")
         specMenu:EnableMouse(true)
-        specMenu.bg = specMenu:CreateTexture(nil, "BACKGROUND"); specMenu.bg:SetAllPoints(); specMenu.bg:SetColorTexture(0.05, 0.06, 0.09, 0.98)
-        border1px(specMenu, 0.65, 0.52, 0.20, 0.95)
+        specMenu.bg = specMenu:CreateTexture(nil, "BACKGROUND"); specMenu.bg:SetAllPoints(); specMenu.bg:SetColorTexture(0.06, 0.08, 0.12, 0.98)
+        border1px(specMenu, 0.58, 0.65, 0.78, 0.26)
         specMenu.btns = {}
     end
     if specMenu:IsShown() and specMenu.owner == anchor then specMenu:Hide(); return end
     specMenu.owner = anchor
     for _, b in ipairs(specMenu.btns) do b:Hide() end
-    local y = -4
+    local y = -5
     for i, sp in ipairs(list) do
         local b = specMenu.btns[i]
         if not b then
             b = CreateFrame("Button", nil, specMenu)
-            b:SetSize(112, 20)
-            b.hl = b:CreateTexture(nil, "HIGHLIGHT"); b.hl:SetAllPoints(); b.hl:SetColorTexture(0.85, 0.68, 0.22, 0.22)
-            b.tx = b:CreateFontString(nil, "OVERLAY"); b.tx:SetFont(FONT, 11, ""); b.tx:SetPoint("LEFT", 8, 0)
+            b:SetSize(124, 24)
+            b.hl = b:CreateTexture(nil, "HIGHLIGHT"); b.hl:SetAllPoints(); b.hl:SetColorTexture(0.35, 0.55, 0.85, 0.20)
+            b.ic = b:CreateTexture(nil, "OVERLAY"); b.ic:SetSize(16, 16); b.ic:SetPoint("LEFT", 6, 0)
+            if b.ic.SetTexCoord then b.ic:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
+            b.tx = b:CreateFontString(nil, "OVERLAY"); b.tx:SetFont(FONT, 12, ""); b.tx:SetPoint("LEFT", b.ic, "RIGHT", 6, 0)
             specMenu.btns[i] = b
         end
-        b:ClearAllPoints(); b:SetPoint("TOPLEFT", 4, y)
-        b.tx:SetText((sp.key == curKey and "|cff33ff99* |r" or "  ") .. (sp.zh or sp.key))
-        b.tx:SetTextColor(sp.key == curKey and 1 or 0.88, sp.key == curKey and 0.86 or 0.90, sp.key == curKey and 0.40 or 0.96)
+        b:ClearAllPoints(); b:SetPoint("TOPLEFT", 5, y)
+        b.ic:SetTexture(sp.icon or IC_SPYGLASS)
+        local active = (sp.key == curKey)
+        b.tx:SetText(sp.zh or sp.key)
+        b.tx:SetTextColor(active and 0.29 or 0.86, active and 0.87 or 0.90, active and 0.50 or 0.96)
         b:SetScript("OnClick", function()
             specMenu:Hide()
             rawset(panel, "specOverride", sp.key)
             GS.UpdatePanel(panel.kind)
+            if detailPop and detailPop:IsShown() and rawget(detailPop, "ownerPanel") == panel and panel.scan then
+                local pk, pm = rawget(detailPop, "popKey"), rawget(detailPop, "popMode")
+                rawset(detailPop, "popKey", nil)
+                for _, rr in ipairs(panel.scan.rows or {}) do
+                    if rr.key == pk then
+                        if pm == "ench" then GS.ShowEnchPop(panel, rr) else GS.ShowSlotPop(panel, rr) end
+                        break
+                    end
+                end
+            end
         end)
         b:Show()
-        y = y - 20
+        y = y - 24
     end
-    specMenu:SetSize(120, #list * 20 + 8)
+    specMenu:SetSize(134, #list * 24 + 10)
     specMenu:ClearAllPoints()
-    specMenu:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
+    specMenu:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -3)
     specMenu:Show()
 end
 
--- 行悬停：安全原生装备提示 + GI 装备洞察（海山前 20 Top 5 / 附魔推荐 / 练级对比）
-local function rowOnEnter(self)
+local function itemIconFallback(id, biIcon)
+    if biIcon and biIcon ~= "" then
+        return biIcon:find("\\") and biIcon or ("Interface\\Icons\\" .. biIcon)
+    end
+    local getIc = (C_Item and C_Item.GetItemIconByID) or GetItemIcon
+    if id and getIc then
+        local ok, ic = pcall(getIc, id)
+        if ok and clean(ic) then return clean(ic) end
+    end
+    local ii = id and itemInfo(id)
+    if ii and ii.icon then return ii.icon end
+    return "Interface\\Icons\\INV_Misc_QuestionMark"
+end
+
+local function enchIconFallback(ei)
+    local getIc = (C_Item and C_Item.GetItemIconByID) or GetItemIcon
+    if ei and getIc then
+        for _, iid in ipairs({ ei.scroll, ei.recipe, ei.kit }) do
+            if iid then
+                local ok, ic = pcall(getIc, iid)
+                if ok and clean(ic) then return clean(ic) end
+            end
+        end
+    end
+    return IC_ENCH
+end
+
+local function levelSrcText(it)
+    if not it then return "" end
+    if (it.src == "craft" or it.src == "vendor") and ns.GearSourceText then
+        local t = ns.GearSourceText(it)
+        if t and t ~= "" then return t end
+    end
+    local td = ns.TD or function(x) return x end
+    if it.src == "quest" then
+        return L("任务：", "Quest: ") .. td(it.srcName or "")
+    end
+    local sn = td(it.srcName or it.dn or "")
+    return sn ~= "" and (L("副本：", "Dungeon: ") .. sn) or L("地下城掉落", "Dungeon drop")
+end
+
+-- < 60 级同部位推荐前 5（与 PagePlan.lua 同一套筛选 + 专精打分规则，按物品 ID 去重）
+local function levelTop5(cls, capLv, sgKey, slotKey, rec)
+    local slotCn = SLOT_CN_SCORE[slotKey]
+    if not (cls and slotCn) then return {} end
+    local SG = ns.SpecGear
+    local hasSG = SG and SG.Available and SG.Available()
+    local allowT = ns.ItemRecommendIds
+    local dw = (hasSG and sgKey and SG.DualWield and SG.DualWield(cls, sgKey)) or (not sgKey and DW_CLASS[cls])
+    local function offOk(it) return dw or it.type == nil or it.type == "" or it.type == "盾牌" end
+    local seen, cand = {}, {}
+    local function addCand(it, scoreSlot)
+        if not (it and it.id) then return end
+        local sc = (hasSG and sgKey and SG.Score) and SG.Score(it.id, scoreSlot, cls, sgKey, capLv) or nil
+        local prev = seen[it.id]
+        if prev then
+            if sc and (not prev.sc or sc > prev.sc) then prev.sc = sc; prev.it = it end
+            return
+        end
+        local entry = { it = it, sc = sc }
+        seen[it.id] = entry
+        cand[#cand + 1] = entry
+    end
+    for _, it in ipairs((ns.Data and ns.Data.gear or {})[cls] or {}) do
+        local req = (it.req and it.req > 0) and it.req or (it.min or 0)
+        if req <= capLv and not (capLv < 40 and it.type == ARMOR_AT40[cls])
+            and not (SG and SG.Missing and SG.Missing(it.id))
+            and (it.src == "vendor" or not (SG and allowT) or allowT[it.id]) then
+            if it.slot == slotCn then
+                if slotKey ~= "off" or offOk(it) then addCand(it, slotCn) end
+            elseif slotKey == "off" and dw and it.slot == "武器" and not it.two then
+                addCand(it, "副手")
+            end
+        end
+    end
+    if rec and rec.id and not seen[rec.id] then addCand(rec, slotCn) end
+    table.sort(cand, function(a, b)
+        local ha, hb = a.sc ~= nil, b.sc ~= nil
+        if ha ~= hb then return ha end
+        if ha and hb and math.abs(a.sc - b.sc) > 1e-6 then return a.sc > b.sc end
+        if (a.it.ilvl or 0) ~= (b.it.ilvl or 0) then return (a.it.ilvl or 0) > (b.it.ilvl or 0) end
+        return (a.it.id or 0) < (b.it.id or 0)
+    end)
+    local out = {}
+    for i = 1, math.min(5, #cand) do out[i] = cand[i] end
+    return out
+end
+
+local POP_W = 376
+local function hideDetailPop()
+    if detailPop and detailPop.Hide then detailPop:Hide() end
+end
+GS.HidePop = hideDetailPop
+GS._PopFrame = function() return detailPop end
+
+local function placeDetailPop(f, panel)
+    f:ClearAllPoints()
+    local screenW = (UIParent and UIParent.GetWidth and UIParent:GetWidth()) or 1280
+    local pr = (panel and panel.GetRight and panel:GetRight()) or 0
+    if pr > 0 and (pr + POP_W + 10) > screenW then
+        f:SetPoint("TOPRIGHT", panel, "TOPLEFT", -6, 0)
+    else
+        f:SetPoint("TOPLEFT", panel, "TOPRIGHT", 6, 0)
+    end
+end
+
+local function enchClickAction(ei)
+    local nm = (ei and ei.zh and ei.zh ~= "") and ei.zh or ""
+    if nm == "" then return end
+    if _G.AuctionFrame and _G.AuctionFrame.IsShown and _G.AuctionFrame:IsShown() and _G.BrowseName and _G.BrowseName.SetText then
+        pcall(_G.BrowseName.SetText, _G.BrowseName, nm)
+        if ns.Print then ns.Print(L("已填入拍卖行搜索：", "Filled AH search: ") .. nm) end
+        return
+    end
+    if ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow() and ChatEdit_InsertLink then
+        ChatEdit_InsertLink(nm)
+    elseif ChatFrame_OpenChat then
+        ChatFrame_OpenChat(nm)
+    elseif ChatEdit_InsertLink then
+        ChatEdit_InsertLink(nm)
+    end
+end
+
+local function ensureDetailPop()
+    if detailPop then return detailPop end
+    local f = CreateFrame("Frame", "GIFGearSidePop", UIParent)
+    f:SetSize(POP_W, 240)
+    f:SetFrameStrata("DIALOG")
+    if f.SetFrameLevel then f:SetFrameLevel(60) end
+    f:EnableMouse(true)
+    if f.SetClampedToScreen then f:SetClampedToScreen(true) end
+    f.bg = f:CreateTexture(nil, "BACKGROUND"); f.bg:SetAllPoints(); f.bg:SetColorTexture(0.043, 0.055, 0.088, 0.97)
+    f.bd = border1px(f, 0.58, 0.66, 0.80, 0.28)
+    f.accentLine = f:CreateTexture(nil, "OVERLAY")
+    f.accentLine:SetPoint("TOPLEFT", 1, -1); f.accentLine:SetPoint("TOPRIGHT", -1, -1); f.accentLine:SetHeight(2)
+    f.accentGlow = f:CreateTexture(nil, "ARTWORK")
+    f.accentGlow:SetPoint("TOPLEFT", 1, -3); f.accentGlow:SetPoint("TOPRIGHT", -1, -3); f.accentGlow:SetHeight(34)
+
+    f.headIc = f:CreateTexture(nil, "OVERLAY"); f.headIc:SetSize(16, 16); f.headIc:SetPoint("TOPLEFT", 10, -10)
+    if f.headIc.SetTexCoord then f.headIc:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
+    f.title = f:CreateFontString(nil, "OVERLAY"); f.title:SetFont(FONT, 12, "OUTLINE")
+    f.title:SetPoint("LEFT", f.headIc, "RIGHT", 6, 0); f.title:SetPoint("RIGHT", -34, 0); f.title:SetJustifyH("LEFT")
+    if f.title.SetWordWrap then f.title:SetWordWrap(false) end
+
+    f.closeBtn = makeChip(f, "x", nil, 20, 20, function() f:Hide() end, L("关闭信息框（ESC）", "Close (ESC)"))
+    f.closeBtn:SetPoint("TOPRIGHT", -8, -8)
+    f.closeBtn.tx:SetFont(FONT, 11, "OUTLINE"); f.closeBtn.tx:SetTextColor(0.68, 0.74, 0.84)
+
+    local divTop = f:CreateTexture(nil, "ARTWORK")
+    divTop:SetPoint("TOPLEFT", 8, -35); divTop:SetPoint("TOPRIGHT", -8, -35); divTop:SetHeight(1)
+    divTop:SetColorTexture(0.58, 0.66, 0.78, 0.15)
+
+    f.cards = {}
+    for i = 1, 5 do
+        local c = CreateFrame("Button", nil, f)
+        c:SetSize(POP_W - 16, 44)
+        c:SetPoint("TOPLEFT", 8, -42 - (i - 1) * 48)
+        c.bg = c:CreateTexture(nil, "BACKGROUND"); c.bg:SetAllPoints(); c.bg:SetColorTexture(0.068, 0.088, 0.138, 0.92)
+        c.wash = c:CreateTexture(nil, "BACKGROUND", nil, 1); c.wash:SetPoint("TOPLEFT", 3, -1); c.wash:SetPoint("BOTTOMRIGHT", -1, 1)
+        c.bd = border1px(c, 0.58, 0.66, 0.78, 0.14)
+        c.hl = c:CreateTexture(nil, "ARTWORK"); c.hl:SetAllPoints(); c.hl:SetColorTexture(0.55, 0.74, 0.98, 0.12); c.hl:Hide()
+        c.bar = c:CreateTexture(nil, "OVERLAY"); c.bar:SetWidth(3); c.bar:SetPoint("TOPLEFT", 0, -2); c.bar:SetPoint("BOTTOMLEFT", 0, 2)
+
+        c.icBg = c:CreateTexture(nil, "ARTWORK"); c.icBg:SetSize(30, 30); c.icBg:SetPoint("LEFT", 8, 0)
+        c.ic = c:CreateTexture(nil, "OVERLAY"); c.ic:SetSize(28, 28); c.ic:SetPoint("CENTER", c.icBg)
+        if c.ic.SetTexCoord then c.ic:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
+
+        c.nameTx = c:CreateFontString(nil, "OVERLAY"); c.nameTx:SetFont(FONT, 12, "OUTLINE")
+        c.nameTx:SetPoint("TOPLEFT", c.icBg, "TOPRIGHT", 8, -1); c.nameTx:SetWidth(208); c.nameTx:SetJustifyH("LEFT")
+        if c.nameTx.SetWordWrap then c.nameTx:SetWordWrap(false) end
+
+        c.statTx = c:CreateFontString(nil, "OVERLAY"); c.statTx:SetFont(FONT, 11, "OUTLINE")
+        c.statTx:SetPoint("TOPRIGHT", -8, -5); c.statTx:SetWidth(104); c.statTx:SetJustifyH("RIGHT")
+        if c.statTx.SetWordWrap then c.statTx:SetWordWrap(false) end
+
+        c.subTx = c:CreateFontString(nil, "OVERLAY"); c.subTx:SetFont(FONT, 10, "")
+        c.subTx:SetPoint("BOTTOMLEFT", c.icBg, "BOTTOMRIGHT", 8, 1); c.subTx:SetPoint("RIGHT", -8, 0); c.subTx:SetJustifyH("LEFT")
+        c.subTx:SetTextColor(0.64, 0.70, 0.80)
+        if c.subTx.SetWordWrap then c.subTx:SetWordWrap(false) end
+
+        c:SetScript("OnEnter", function(self)
+            self.hl:Show()
+            local fn = rawget(self, "onEnterFn")
+            if fn then fn(self) end
+        end)
+        c:SetScript("OnLeave", function(self)
+            self.hl:Hide()
+            if GameTooltip then GameTooltip:Hide() end
+        end)
+        c:SetScript("OnClick", function(self)
+            local fn = rawget(self, "onClickFn")
+            if fn then fn(self) end
+        end)
+        c:Hide()
+        f.cards[i] = c
+    end
+
+    f.emptyTx = f:CreateFontString(nil, "OVERLAY"); f.emptyTx:SetFont(FONT, 11, "")
+    f.emptyTx:SetPoint("TOPLEFT", 14, -50); f.emptyTx:SetWidth(POP_W - 28); f.emptyTx:SetJustifyH("LEFT")
+    f.emptyTx:SetTextColor(0.66, 0.72, 0.82)
+    f.emptyTx:Hide()
+
+    f.footDiv = f:CreateTexture(nil, "ARTWORK"); f.footDiv:SetHeight(1)
+    f.footDiv:SetColorTexture(0.58, 0.66, 0.78, 0.14)
+    f.footIc = f:CreateTexture(nil, "OVERLAY"); f.footIc:SetSize(13, 13)
+    if f.footIc.SetTexCoord then f.footIc:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
+    f.footTx = f:CreateFontString(nil, "OVERLAY"); f.footTx:SetFont(FONT, 10, "")
+    f.footTx:SetJustifyH("LEFT"); f.footTx:SetTextColor(0.76, 0.82, 0.92)
+    if f.footTx.SetWordWrap then f.footTx:SetWordWrap(false) end
+    f.switchBtn = makeChip(f, L("附魔前3", "Enchants"), IC_ENCH, 76, 20, function()
+        local fn = rawget(f, "switchFn")
+        if fn then fn() end
+    end, L("切换查看该部位装备前 5 / 推荐附魔前 3", "Switch between Top 5 gear and Top 3 enchants"))
+    f.switchBtn.ic:SetSize(12, 12); f.switchBtn.tx:SetFont(FONT, 10, "OUTLINE")
+
+    f.pinHint = f:CreateFontString(nil, "OVERLAY"); f.pinHint:SetFont(FONT, 10, "")
+    f.pinHint:SetTextColor(0.58, 0.72, 0.90)
+    f.pinHint:SetText(L("点击锁定", "Click to pin"))
+    f.pinHint:Hide()
+
+    rawset(f, "popMode", nil); rawset(f, "popKey", nil); rawset(f, "ownerPanel", nil); rawset(f, "pinned", false)
+    f:SetScript("OnHide", function(self) rawset(self, "pinned", false) end)
+    if UISpecialFrames then table.insert(UISpecialFrames, "GIFGearSidePop") end
+    detailPop = f
+    return f
+end
+
+local function cardTipAnchor(card)
+    local screenW = (UIParent and UIParent.GetWidth and UIParent:GetWidth()) or 1280
+    local r = (detailPop and detailPop.GetRight and detailPop:GetRight()) or 0
+    return (r > 0 and r + 300 > screenW) and "ANCHOR_LEFT" or "ANCHOR_RIGHT"
+end
+
+local function styleCard(c, r, g, b, isTop1)
+    if isTop1 then
+        c.bar:SetColorTexture(r, g, b, 1.00)
+        setGradH(c.wash, r, g, b, 0.22, r, g, b, 0.04)
+        for _, t in ipairs(c.bd) do t:SetColorTexture(r, g, b, 0.42) end
+    else
+        c.bar:SetColorTexture(r, g, b, 0.80)
+        setGradH(c.wash, r, g, b, 0.09, r, g, b, 0.0)
+        for _, t in ipairs(c.bd) do t:SetColorTexture(0.58, 0.66, 0.78, 0.14) end
+    end
+end
+
+function GS.ShowEnchPop(p, r, preview)
+    if not (p and p.scan and r) then return nil end
+    local d = p.scan
+    local f = ensureDetailPop()
+    local isPreview = (preview == true)
+    if not isPreview and f:IsShown() and rawget(f, "pinned") == true and rawget(f, "ownerPanel") == p and rawget(f, "popMode") == "ench" and rawget(f, "popKey") == r.key then
+        f:Hide()
+        return nil
+    end
+    if specMenu and specMenu.Hide then specMenu:Hide() end
+    if not isPreview and GameTooltip then GameTooltip:Hide() end
+    rawset(f, "ownerPanel", p); rawset(f, "popMode", "ench"); rawset(f, "popKey", r.key); rawset(f, "pinned", not isPreview)
+    f:EnableMouse(not isPreview)
+    f.closeBtn:SetShown(not isPreview)
+
+    -- 秘法紫晶顶栏呼应 FM BiS #1 配色
+    f.accentLine:SetColorTexture(0.76, 0.52, 1.00, 0.95)
+    setGradV(f.accentGlow, 0.76, 0.52, 1.00, 0.16, 0.043, 0.055, 0.088, 0.0)
+    f.headIc:SetTexture(IC_ENCH)
+    local spZh = (d.spec and d.spec.zh) or ""
+    f.title:SetText(string.format("|cffd8b4fe%s|r · %s（%s）", r.label,
+        d.is60 and L("海山前20推荐附魔", "Hyjal Top 20 Enchants") or L("附魔信息", "Enchant Info"), spZh))
+
+    for _, c in ipairs(f.cards) do c:Hide() end
+    local list = r.enchTop or {}
+    local shown = 0
+    if d.is60 and #list > 0 and ns.BisEnchInfo then
+        f.emptyTx:Hide()
+        for idx = 1, math.min(3, #list) do
+            local te = list[idx]
+            local ei = ns.BisEnchInfo(te.spell) or {}
+            local c = f.cards[idx]
+            shown = idx
+            local enm = (ei.zh and ei.zh ~= "") and ei.zh or ("#" .. tostring(te.spell))
+            local wornMatch = r.worn and r.worn.enchId and r.worn.enchId > 0 and ei.ench == r.worn.enchId
+            local isTop1 = (idx == 1)
+            if isTop1 then
+                styleCard(c, 0.76, 0.52, 1.00, true)
+                c.icBg:SetColorTexture(0.76, 0.52, 1.00, 0.90)
+            else
+                styleCard(c, 0.18, 0.84, 0.74, false)
+                c.icBg:SetColorTexture(0.18, 0.84, 0.74, 0.70)
+            end
+            c.ic:SetTexture(enchIconFallback(ei))
+            local mark = wornMatch and " |cffc084fc<已附|r" or ""
+            local rkHex = isTop1 and "d8b4fe" or "5eead4"
+            c.nameTx:SetText(string.format("|cff%s#%d|r |cfff1f5f9%s|r%s", rkHex, idx, enm, mark))
+            local cnt = te.cnt or te.n or 0
+            c.statTx:SetText(string.format("|cff%s%s%%|r |cff94a3b8(%d/%d)|r",
+                isTop1 and "d8b4fe" or "5eead4", tostring(te.pct or 0), cnt, d.sampleN or 20))
+            local eff = (ei.eff and ei.eff ~= "") and ei.eff or ""
+            local src = (ei.s and ei.s ~= "") and (ns.BisSrcText and ns.BisSrcText(ei.how, ei.s, ei.sEn) or ei.s) or ""
+            local sub = eff
+            if src ~= "" then sub = (sub ~= "" and (sub .. " · ") or "") .. src end
+            c.subTx:SetText(sub ~= "" and sub or L("附魔专业制作 / 拍卖行购买卷轴", "Enchanting / AH scroll"))
+            rawset(c, "onEnterFn", function(self)
+                if not GameTooltip then return end
+                GameTooltip:SetOwner(self, cardTipAnchor(self))
+                GameTooltip:ClearLines()
+                GameTooltip:AddLine(string.format("#%d %s", idx, enm), 0.85, 0.70, 1.00)
+                if eff ~= "" then GameTooltip:AddLine(eff, 0.30, 0.95, 0.55, true) end
+                if src ~= "" then GameTooltip:AddLine(L("来源：", "Source: ") .. src, 0.78, 0.84, 0.92, true) end
+                GameTooltip:AddLine(string.format(L("海山总BOSS前 20 使用率：%s%%（%d/%d 人）", "Hyjal Top 20 usage: %s%% (%d/%d)"),
+                    tostring(te.pct or 0), cnt, d.sampleN or 20), 1, 0.84, 0.30)
+                if wornMatch then GameTooltip:AddLine(L("当前部位已附此附魔", "Currently applied"), 0.76, 0.52, 1.00) end
+                GameTooltip:AddLine(L("点击：拍卖行搜索 / 复制名称到聊天框", "Click: Search AH / paste to chat"), 0.55, 0.62, 0.72)
+                GameTooltip:Show()
+            end)
+            rawset(c, "onClickFn", function() enchClickAction(ei) end)
+            c:Show()
+        end
+    else
+        local msg
+        if not d.is60 then
+            msg = L("60 级后自动展示海山总BOSS前 20 实测附魔前 3；练级阶段建议武器/靴子/手套附性价比附魔即可。",
+                "Lv 60 unlocks Hyjal Top 20 enchant rankings. While leveling, basic enchants on weapon/boots/gloves are enough.")
+        else
+            msg = L("该部位当前专精暂无海山前 20 附魔统计数据。", "No Hyjal Top 20 enchant data for this slot.")
+        end
+        f.emptyTx:SetText(msg)
+        f.emptyTx:Show()
+    end
+
+    local bodyH = shown > 0 and (shown * 48) or 46
+    local footTop = -42 - bodyH - 4
+    f.footDiv:ClearAllPoints(); f.footDiv:SetPoint("TOPLEFT", 8, footTop); f.footDiv:SetPoint("TOPRIGHT", -8, footTop)
+    f.footIc:ClearAllPoints(); f.footIc:SetPoint("TOPLEFT", 10, footTop - 9); f.footIc:SetTexture(IC_ENCH)
+    local curSt = r.enchState == "bis" and L("当前：FM BiS #1 毕业附魔", "Current: FM BiS #1")
+        or r.enchState == "top" and L("当前：海山前 3 热门附魔", "Current: Top 3 enchant")
+        or r.enchState == "ok" and L("当前：已附魔（非海山前 3）", "Current: Applied (off-meta)")
+        or r.enchState == "miss" and L("当前：未附魔", "Current: Missing enchant")
+        or L("当前：无需附魔", "No enchant required")
+    f.footTx:ClearAllPoints(); f.footTx:SetPoint("LEFT", f.footIc, "RIGHT", 5, 0); f.footTx:SetWidth(POP_W - 118)
+    f.footTx:SetText(curSt)
+    f.switchBtn:ClearAllPoints(); f.switchBtn:SetPoint("TOPRIGHT", -8, footTop - 6)
+    f.switchBtn.ic:SetTexture(IC_CROWN)
+    f.switchBtn.tx:SetText(L("装备前5", "Top 5"))
+    rawset(f, "switchFn", function() GS.ShowSlotPop(p, r, false) end)
+    f.switchBtn:SetShown(not isPreview)
+    f.pinHint:ClearAllPoints(); f.pinHint:SetPoint("TOPRIGHT", -10, footTop - 9)
+    f.pinHint:SetShown(isPreview)
+
+    f:SetHeight(42 + bodyH + 38)
+    placeDetailPop(f, p)
+    f:Show()
+    return f
+end
+
+function GS.ShowSlotPop(p, r, preview)
+    if not (p and p.scan and r) then return nil end
+    local d = p.scan
+    local f = ensureDetailPop()
+    local isPreview = (preview == true)
+    if not isPreview and f:IsShown() and rawget(f, "pinned") == true and rawget(f, "ownerPanel") == p and rawget(f, "popMode") == "slot" and rawget(f, "popKey") == r.key then
+        f:Hide()
+        return nil
+    end
+    if specMenu and specMenu.Hide then specMenu:Hide() end
+    if not isPreview and GameTooltip then GameTooltip:Hide() end
+    rawset(f, "ownerPanel", p); rawset(f, "popMode", "slot"); rawset(f, "popKey", r.key); rawset(f, "pinned", not isPreview)
+    f:EnableMouse(not isPreview)
+    f.closeBtn:SetShown(not isPreview)
+
+    local cr = CLASS_RGB[d.tok or ""] or { 0.35, 0.78, 0.95 }
+    if d.is60 then
+        f.accentLine:SetColorTexture(0.98, 0.80, 0.22, 0.95)
+        setGradV(f.accentGlow, 0.98, 0.80, 0.22, 0.14, 0.043, 0.055, 0.088, 0.0)
+        f.headIc:SetTexture(IC_CROWN)
+        f.title:SetText(string.format("|cfffde047%s|r · %s（%s）", r.label,
+            L("海山总BOSS前20", "Hyjal Top 20"), (d.spec and d.spec.zh) or ""))
+    else
+        f.accentLine:SetColorTexture(cr[1], cr[2], cr[3], 0.95)
+        setGradV(f.accentGlow, cr[1], cr[2], cr[3], 0.14, 0.043, 0.055, 0.088, 0.0)
+        f.headIc:SetTexture((d.spec and d.spec.icon) or IC_CROWN)
+        f.title:SetText(string.format("|cff38bdf8%s|r · %s（%d级 %s）", r.label,
+            L("推荐装备前5", "Top 5 Gear"), d.lv or 1, (d.spec and d.spec.zh) or ""))
+    end
+
+    for _, c in ipairs(f.cards) do c:Hide() end
+    local shown = 0
+    local top1Sc = nil
+
+    if d.is60 then
+        local list = r.topList or {}
+        if #list > 0 then
+            f.emptyTx:Hide()
+            local ck = CK[r.key] or r.key
+            local full = d.spec and d.spec.full
+            for idx = 1, math.min(5, #list) do
+                local e = list[idx]
+                local c = f.cards[idx]
+                shown = idx
+                local nm, q, biIcon = itemNameFallback(e.id)
+                if ns.BisItemName then
+                    local okN, bn = pcall(ns.BisItemName, e.id)
+                    if okN and bn and bn ~= "" and bn:sub(1, 1) ~= "#" then nm = bn end
+                end
+                local bi = ns.BisItemInfo and ns.BisItemInfo(e.id) or {}
+                local qc = Q_RGB[q] or Q_RGB[3]
+                local hex = QC_HEX[q] or "38bdf8"
+                local isTop1 = (idx == 1)
+                local wornMatch = r.worn and r.worn.id == e.id
+                if isTop1 then
+                    styleCard(c, 0.98, 0.80, 0.22, true)
+                elseif wornMatch then
+                    styleCard(c, 0.29, 0.87, 0.50, false)
+                else
+                    styleCard(c, qc[1], qc[2], qc[3], false)
+                end
+                c.icBg:SetColorTexture(qc[1], qc[2], qc[3], 0.86)
+                c.ic:SetTexture(itemIconFallback(e.id, bi.i or biIcon))
+                local star = isTop1 and string.format("|T%s:10:10|t ", IC_STAR) or ""
+                local rkCol = isTop1 and "fde047" or "94a3b8"
+                local mark = wornMatch and " |cff4ade80<已穿|r" or ""
+                c.nameTx:SetText(string.format("%s|cff%s#%d|r |cff%s%s|r%s", star, rkCol, idx, hex, nm, mark))
+                c.statTx:SetText(string.format("|cff%s%s%%|r |cff94a3b8(%d/%d)|r",
+                    isTop1 and "fde047" or "fbbf24", tostring(e.pct or 0), e.n or e.cnt or 0, d.sampleN or 20))
+                local src = (bi.s and bi.s ~= "") and (ns.BisSrcText and ns.BisSrcText(bi.how, bi.s, bi.sEn) or bi.s) or L("来源待补", "Source TBA")
+                local scTxt = ""
+                if ns.BisScore and full then
+                    local okS, sc = pcall(ns.BisScore, full, ck, e.id)
+                    if okS and sc then scTxt = string.format(L("强度 %d · ", "Score %d · "), sc) end
+                end
+                c.subTx:SetText(scTxt .. src)
+                rawset(c, "onEnterFn", function(self)
+                    if not GameTooltip then return end
+                    GameTooltip:SetOwner(self, cardTipAnchor(self))
+                    local okT = GameTooltip.SetItemByID and pcall(GameTooltip.SetItemByID, GameTooltip, e.id)
+                    if not okT or (GameTooltip.NumLines and (GameTooltip:NumLines() or 0) == 0) then
+                        GameTooltip:ClearLines()
+                        GameTooltip:AddLine("|cff" .. hex .. nm .. "|r")
+                    end
+                    GameTooltip:AddLine(" ")
+                    GameTooltip:AddLine(string.format(L("海山总BOSS前20 第 %d 名 · %s%%（%d/%d 人）", "Hyjal Top 20 #%d · %s%% (%d/%d)"),
+                        idx, tostring(e.pct or 0), e.n or e.cnt or 0, d.sampleN or 20), 1, 0.84, 0.30)
+                    if src ~= "" then GameTooltip:AddLine(L("获取：", "Source: ") .. src, 0.78, 0.84, 0.92, true) end
+                    GameTooltip:AddLine(L("Shift + 点击发聊天 · Ctrl + 点击试穿", "Shift-click: link · Ctrl-click: DressUp"), 0.55, 0.62, 0.72)
+                    GameTooltip:Show()
+                end)
+                rawset(c, "onClickFn", function()
+                    if ns.ItemModClick and ns.ItemModClick(e.id, nm) then return end
+                    local ii = itemInfo(e.id)
+                    local lk = (ii and ii.link) or string.format("|cff%s|Hitem:%d:0:0:0:0:0:0:0|h[%s]|h|r", hex, e.id, nm)
+                    if IsShiftKeyDown and IsShiftKeyDown() and ChatEdit_InsertLink then
+                        ChatEdit_InsertLink(lk)
+                    elseif IsControlKeyDown and IsControlKeyDown() and DressUpItemLink then
+                        DressUpItemLink(lk)
+                    elseif ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow() and ChatEdit_InsertLink then
+                        ChatEdit_InsertLink(lk)
+                    end
+                end)
+                c:Show()
+            end
+        else
+            f.emptyTx:SetText(r.offSkipped and L("当前装备双手武器，副手槽位无需装备。", "Equipped 2H weapon; off-hand slot is skipped.")
+                or L("该部位暂无海山前 20 榜单数据。", "No Hyjal Top 20 data for this slot."))
+            f.emptyTx:Show()
+        end
+    else
+        local capLv = math.max(10, math.min(59, d.lv or 50))
+        local list = levelTop5(d.cls, capLv, d.spec and d.spec.sgKey, r.key, r.rec)
+        if #list > 0 then
+            f.emptyTx:Hide()
+            top1Sc = list[1].sc
+            for idx, entry in ipairs(list) do
+                local it, sc = entry.it, entry.sc
+                local c = f.cards[idx]
+                shown = idx
+                local q = tonumber((tostring(it.q or "")):match("(%d)")) or 3
+                local qc = Q_RGB[q] or Q_RGB[3]
+                local hex = QC_HEX[q] or "38bdf8"
+                local nm = (ns.ItemNm and ns.ItemNm(it)) or it.n or itemNameFallback(it.id)
+                local isTop1 = (idx == 1)
+                local wornMatch = r.worn and r.worn.id == it.id
+                if isTop1 then
+                    styleCard(c, 0.98, 0.80, 0.22, true)
+                elseif wornMatch then
+                    styleCard(c, 0.29, 0.87, 0.50, false)
+                else
+                    styleCard(c, qc[1], qc[2], qc[3], false)
+                end
+                c.icBg:SetColorTexture(qc[1], qc[2], qc[3], 0.86)
+                c.ic:SetTexture(itemIconFallback(it.id, it.i))
+                local star = isTop1 and string.format("|T%s:10:10|t ", IC_STAR) or ""
+                local rkCol = isTop1 and "fde047" or "94a3b8"
+                local mark = wornMatch and " |cff4ade80<已穿|r" or ""
+                c.nameTx:SetText(string.format("%s|cff%s#%d|r |cff%s%s|r%s", star, rkCol, idx, hex, nm, mark))
+                local stRight = sc and string.format("|cff%s%.1f|r |cff94a3b8(%d装)|r", isTop1 and "fde047" or "e2e8f0", sc, it.ilvl or 0)
+                    or string.format("|cff94a3b8装等 %d|r", it.ilvl or 0)
+                c.statTx:SetText(stRight)
+                local req = (it.req and it.req > 0) and it.req or (it.min or 0)
+                local src = levelSrcText(it)
+                c.subTx:SetText((req > 0 and string.format(L("需 %d 级 · ", "Req %d · "), req) or "") .. src)
+                rawset(c, "onEnterFn", function(self)
+                    if not GameTooltip then return end
+                    GameTooltip:SetOwner(self, cardTipAnchor(self))
+                    local okT = GameTooltip.SetItemByID and pcall(GameTooltip.SetItemByID, GameTooltip, it.id)
+                    if not okT or (GameTooltip.NumLines and (GameTooltip:NumLines() or 0) == 0) then
+                        GameTooltip:ClearLines()
+                        GameTooltip:AddLine("|cff" .. hex .. nm .. "|r")
+                    end
+                    GameTooltip:AddLine(" ")
+                    if sc then GameTooltip:AddLine(string.format(L("专精权重评分：%.1f（装等 %d）", "Spec score: %.1f (ilvl %d)"), sc, it.ilvl or 0), 1, 0.84, 0.30) end
+                    if src ~= "" then GameTooltip:AddLine(L("获取：", "Source: ") .. src, 0.78, 0.84, 0.92, true) end
+                    GameTooltip:AddLine(L("Shift + 点击发聊天 · Ctrl + 点击试穿", "Shift-click: link · Ctrl-click: DressUp"), 0.55, 0.62, 0.72)
+                    GameTooltip:Show()
+                end)
+                rawset(c, "onClickFn", function()
+                    if ns.ItemModClick and ns.ItemModClick(it.id, nm) then return end
+                    local ii = itemInfo(it.id)
+                    local lk = (ii and ii.link) or string.format("|cff%s|Hitem:%d:0:0:0:0:0:0:0|h[%s]|h|r", hex, it.id, nm)
+                    if IsShiftKeyDown and IsShiftKeyDown() and ChatEdit_InsertLink then
+                        ChatEdit_InsertLink(lk)
+                    elseif IsControlKeyDown and IsControlKeyDown() and DressUpItemLink then
+                        DressUpItemLink(lk)
+                    elseif ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow() and ChatEdit_InsertLink then
+                        ChatEdit_InsertLink(lk)
+                    end
+                end)
+                c:Show()
+            end
+        else
+            f.emptyTx:SetText(r.offSkipped and L("当前装备双手武器，副手槽位无需装备。", "Equipped 2H weapon; off-hand slot is skipped.")
+                or L("当前等级段该部位暂无副本/任务/商人推荐候选。", "No leveling gear candidates for this slot yet."))
+            f.emptyTx:Show()
+        end
+    end
+
+    local bodyH = shown > 0 and (shown * 48) or 46
+    local footTop = -42 - bodyH - 4
+    f.footDiv:ClearAllPoints(); f.footDiv:SetPoint("TOPLEFT", 8, footTop); f.footDiv:SetPoint("TOPRIGHT", -8, footTop)
+    f.footIc:ClearAllPoints(); f.footIc:SetPoint("TOPLEFT", 10, footTop - 9)
+    f.footTx:ClearAllPoints(); f.footTx:SetPoint("LEFT", f.footIc, "RIGHT", 5, 0)
+
+    local hasEnch = d.is60 and r.enchTop and #r.enchTop > 0 and ns.BisEnchInfo
+    if hasEnch then
+        local te = r.enchTop[1]
+        local ei = ns.BisEnchInfo(te.spell) or {}
+        local enm = (ei.zh and ei.zh ~= "") and ei.zh or ("#" .. tostring(te.spell))
+        f.footIc:SetTexture(IC_ENCH)
+        f.footTx:SetWidth(POP_W - 118)
+        f.footTx:SetText(string.format("|cffc084fc%s|r %s |cff94a3b8(%s%%)|r", L("推荐FM:", "Top FM:"), enm, tostring(te.pct or 0)))
+        f.switchBtn:ClearAllPoints(); f.switchBtn:SetPoint("TOPRIGHT", -8, footTop - 6)
+        f.switchBtn.ic:SetTexture(IC_ENCH)
+        f.switchBtn.tx:SetText(L("附魔前3", "Enchants"))
+        rawset(f, "switchFn", function() GS.ShowEnchPop(p, r, false) end)
+        f.switchBtn:SetShown(not isPreview)
+        f.pinHint:ClearAllPoints(); f.pinHint:SetPoint("TOPRIGHT", -10, footTop - 9)
+        f.pinHint:SetShown(isPreview)
+    else
+        f.footIc:SetTexture(IC_SPYGLASS)
+        f.footTx:SetWidth(isPreview and (POP_W - 92) or (POP_W - 34))
+        if not d.is60 and r.score and top1Sc and top1Sc > 0 then
+            local diff = top1Sc > r.score and string.format(" |cff4ade80(+%d%%)|r", math.floor((top1Sc - r.score) * 100 / math.max(1, r.score) + 0.5)) or " |cfffde047(已达标)|r"
+            f.footTx:SetText(string.format(L("当前评分 %.1f · 第1名 %.1f%s", "Current %.1f · #1 %.1f%s"), r.score, top1Sc, diff))
+        else
+            f.footTx:SetText(L("悬停看完整属性 · Shift发聊天 · Ctrl试穿", "Hover: tooltip · Shift: link · Ctrl: DressUp"))
+        end
+        f.switchBtn:Hide()
+        f.pinHint:ClearAllPoints(); f.pinHint:SetPoint("TOPRIGHT", -10, footTop - 9)
+        f.pinHint:SetShown(isPreview)
+    end
+
+    f:SetHeight(42 + bodyH + 38)
+    placeDetailPop(f, p)
+    f:Show()
+    return f
+end
+
+-- 悬停交互：不再把 15 行前 5 榜单塞到原生 GameTooltip 最底部（容易被 Auctionator/Bagnon/idTip/其他BiS插件挤出屏幕）；
+-- 改为左侧显示干净的装备原生提示，右侧同步弹出独立高置顶暗黑玻璃信息框（完全免疫其他插件挤兑），点击后锁定可交互！
+local function rowOnEnter(self, popMode)
     local p, r = self.panel, self.data
     if not (p and p.scan and r) then return end
     local d = p.scan
     self.hl:Show()
+    if not (detailPop and detailPop:IsShown() and rawget(detailPop, "pinned") == true) then
+        if popMode == "ench" then
+            GS.ShowEnchPop(p, r, true)
+        else
+            GS.ShowSlotPop(p, r, true)
+        end
+    end
     local tt = GameTooltip
     if not tt then return end
-    local anchorSide = (p:GetRight() or 0) + 280 > (UIParent and UIParent:GetWidth() or 1280) and "ANCHOR_LEFT" or "ANCHOR_RIGHT"
+    local leftSpace = (p.GetLeft and p:GetLeft()) or 320
+    local anchorSide = leftSpace >= 260 and "ANCHOR_LEFT" or "ANCHOR_RIGHT"
     tt:SetOwner(self, anchorSide)
     tt:ClearLines()
     if r.worn and r.worn.id and r.worn.slotId and tt.SetInventoryItem then
@@ -544,72 +1352,16 @@ local function rowOnEnter(self)
     else
         tt:AddLine(r.label .. L(" · 空槽", " · Empty"), 0.72, 0.75, 0.82)
     end
-    tt:AddLine(" ")
-    if d.is60 then
-        tt:AddLine("|cff33ff99GearInsight|r " .. L("海山总BOSS前20 · ", "Hyjal Top 20 · ") .. (d.spec.zh or "") .. " · " .. r.label, 1, 0.84, 0.30)
-        if r.rank then
-            tt:AddLine(string.format(L("当前装备：海山前20 第 %d 名（%s%% 玩家使用）", "Equipped: Hyjal Top 20 #%d (%s%% usage)"),
-                r.rank, tostring(r.pct or 0)), 0.30, 0.92, 0.45)
-        elseif r.worn and r.worn.id then
-            tt:AddLine(L("当前装备：未进入海山前 20 的前 5 榜单", "Equipped: Not in Hyjal Top 20 Top 5"), 0.45, 0.72, 1.00)
-        end
-        if r.topList and #r.topList > 0 then
-            for idx = 1, math.min(5, #r.topList) do
-                local e = r.topList[idx]
-                local nm, q = itemNameFallback(e.id)
-                local bi = ns.BisItemInfo and ns.BisItemInfo(e.id)
-                local srcTxt = (bi and bi.s and bi.s ~= "") and (" · " .. (ns.BisSrcText and ns.BisSrcText(bi.how, bi.s, bi.sEn) or bi.s)) or ""
-                local mark = (r.worn and r.worn.id == e.id) and " |cff4de673<已穿|r" or ""
-                local hex = QC_HEX[q] or "ffffff"
-                tt:AddDoubleLine(
-                    string.format("|cffd8c79a#%d|r |cff%s%s|r%s", idx, hex, nm, mark),
-                    string.format("|cffffd100%s%%|r |cff9aa3b2(%d/%d)|r", tostring(e.pct or 0), e.n or 0, d.sampleN or 20)
-                )
-                if srcTxt ~= "" and idx <= 2 then
-                    tt:AddLine("   " .. srcTxt:sub(4), 0.62, 0.66, 0.74, true)
-                end
-            end
-        end
-    else
-        tt:AddLine("|cff33ff99GearInsight|r " .. L("升级装备洞察 · ", "Leveling Insight · ") .. (d.spec.zh or ""), 1, 0.84, 0.30)
-        if r.rec and r.rec.id then
-            local nm, q = itemNameFallback(r.rec.id)
-            local hex = QC_HEX[q] or "ffffff"
-            local gain = (r.gainPct and r.gainPct > 0) and (" |cff4de673(+" .. r.gainPct .. "%)|r") or ""
-            tt:AddLine(L("同级推荐：", "Recommended: ") .. "|cff" .. hex .. nm .. "|r" .. gain, 0.90, 0.92, 0.96)
-            if ns.GearSourceText then
-                local st = ns.GearSourceText(r.rec)
-                if st and st ~= "" then tt:AddLine(L("获取：", "Source: ") .. st, 0.68, 0.74, 0.82, true) end
-            end
-        end
-        if r.score then
-            tt:AddLine(string.format(L("当前权重分：%.1f%s", "Current score: %.1f%s"),
-                r.score, r.recScore and string.format(L("（推荐件 %.1f）", " (rec %.1f)"), r.recScore) or ""), 0.72, 0.80, 0.90)
-        end
-    end
-    -- 附魔诊断
-    if r.enchState == "miss" then
-        tt:AddLine(L("附魔状态：未附魔", "Enchant: Missing"), 1.00, 0.32, 0.25)
-    elseif r.enchState == "top" then
-        tt:AddLine(L("附魔状态：已附魔（主流推荐）", "Enchant: Applied (Popular)"), 0.30, 0.92, 0.45)
-    elseif r.enchState == "ok" then
-        tt:AddLine(L("附魔状态：已附魔（非海山前3）", "Enchant: Applied (Off-meta)"), 1.00, 0.82, 0.25)
-    end
-    if r.enchTop and r.enchTop[1] and ns.BisEnchInfo then
-        local te = r.enchTop[1]
-        local ei = ns.BisEnchInfo(te.spell)
-        if ei then
-            local enm = (ei.zh and ei.zh ~= "") and ei.zh or ("#" .. te.spell)
-            local eff = (ei.eff and ei.eff ~= "") and (" · " .. ei.eff) or ""
-            tt:AddLine(string.format(L("推荐附魔：%s%s（%s%%）", "Top enchant: %s%s (%s%%)"), enm, eff, tostring(te.pct or 0)), 0.78, 0.88, 1.00, true)
-        end
-    end
-    if d.unit == "player" then
-        tt:AddLine(L("点击跳 GI 推荐装备 · Shift发聊天 · Ctrl试穿", "Click: GI BiS · Shift: Link · Ctrl: DressUp"), 0.52, 0.56, 0.65)
-    else
-        tt:AddLine(L("Shift发聊天 · Ctrl试穿", "Shift: Link · Ctrl: DressUp"), 0.52, 0.56, 0.65)
-    end
+    tt:AddLine("|cff33ff99GI|r " .. L("右侧独立框看前5/附魔 · 点击锁定 · Shift发聊天", "Top 5 on right · Click: pin · Shift: link"), 0.56, 0.70, 0.84)
     tt:Show()
+end
+
+local function rowOnLeave(self)
+    self.hl:Hide()
+    if GameTooltip then GameTooltip:Hide() end
+    if detailPop and detailPop:IsShown() and rawget(detailPop, "pinned") ~= true then
+        detailPop:Hide()
+    end
 end
 
 local function rowOnClick(self)
@@ -624,21 +1376,13 @@ local function rowOnClick(self)
         if DressUpItemLink then DressUpItemLink(link) end
         return
     end
-    if p.scan.unit == "player" then
-        if ns.BisOpenSlot and p.scan.is60 then
-            pcall(ns.BisOpenSlot, r.key)
-        elseif ns.ShowPage then
-            pcall(ns.ShowPage, "gear")
-        elseif ns.Toggle then
-            pcall(ns.Toggle)
-        end
-    end
+    GS.ShowSlotPop(p, r, false)
 end
 
 local function buildPanel(kind, host)
     if InCombatLockdown and InCombatLockdown() then return nil end
     local p = CreateFrame("Frame", "GIFGearSide_" .. kind, host)
-    local totalH = HEAD_H + SUB_H + PROG_H + (#SLOTS * ROW_H) + FOOT_H + GAP_Y * 2 + 6
+    local totalH = HEAD_H + HERO_H + (#SLOTS * ROW_H) + FOOT_H + 16
     p:SetSize(PW, totalH)
     p:SetFrameStrata("HIGH")
     p:EnableMouse(true)
@@ -647,148 +1391,217 @@ local function buildPanel(kind, host)
     p.onlyGap = false
     p.userClosed = false
 
-    -- 暗黑曜石底板 + 暗金 1px 外框
-    p.bg = p:CreateTexture(nil, "BACKGROUND"); p.bg:SetAllPoints(); p.bg:SetColorTexture(0.043, 0.051, 0.071, 0.96)
-    border1px(p, 0.65, 0.53, 0.20, 0.92)
+    -- 暗夜磨砂底板 + 通透冷灰 1px 细边（无刺眼黄框）
+    p.bg = p:CreateTexture(nil, "BACKGROUND"); p.bg:SetAllPoints(); p.bg:SetColorTexture(0.043, 0.055, 0.086, 0.96)
+    border1px(p, 0.58, 0.66, 0.78, 0.20)
 
-    -- 顶栏（26px）
-    p.headBg = p:CreateTexture(nil, "ARTWORK"); p.headBg:SetPoint("TOPLEFT", 1, -1); p.headBg:SetPoint("TOPRIGHT", -1, -1); p.headBg:SetHeight(HEAD_H)
-    p.headBg:SetColorTexture(0.067, 0.086, 0.133, 0.98)
-    local div1 = p:CreateTexture(nil, "ARTWORK"); div1:SetPoint("TOPLEFT", 1, -(HEAD_H + 1)); div1:SetPoint("TOPRIGHT", -1, -(HEAD_H + 1)); div1:SetHeight(1)
-    div1:SetColorTexture(0.65, 0.53, 0.20, 0.55)
+    -- 顶部 2px 职业色辉光线 + 柔和微光渐变
+    p.accentLine = p:CreateTexture(nil, "OVERLAY")
+    p.accentLine:SetPoint("TOPLEFT", 1, -1); p.accentLine:SetPoint("TOPRIGHT", -1, -1); p.accentLine:SetHeight(2)
+    p.accentGlow = p:CreateTexture(nil, "ARTWORK")
+    p.accentGlow:SetPoint("TOPLEFT", 1, -3); p.accentGlow:SetPoint("TOPRIGHT", -1, -3); p.accentGlow:SetHeight(HEAD_H)
 
-    p.title = p:CreateFontString(nil, "OVERLAY"); p.title:SetFont(FONT, 12, "OUTLINE")
-    p.title:SetPoint("LEFT", p.headBg, "LEFT", 8, 0); p.title:SetJustifyH("LEFT"); p.title:SetWidth(158)
+    -- 顶栏（42px）：头像 + 等级胶囊 + 玩家名 + GI 图标 + 无硬边图标按钮
+    p.portFrame = CreateFrame("Frame", nil, p)
+    p.portFrame:SetSize(28, 28); p.portFrame:SetPoint("TOPLEFT", 10, -8)
+    p.portBd = border1px(p.portFrame, 0.65, 0.75, 0.90, 0.45)
+    p.portTex = p.portFrame:CreateTexture(nil, "ARTWORK"); p.portTex:SetPoint("TOPLEFT", 1, -1); p.portTex:SetPoint("BOTTOMRIGHT", -1, 1)
+    if p.portTex.SetTexCoord then p.portTex:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
+
+    -- 等级微徽章贴在头像右下角
+    p.lvBg = p.portFrame:CreateTexture(nil, "OVERLAY")
+    p.lvBg:SetSize(18, 12); p.lvBg:SetPoint("BOTTOMRIGHT", 3, -2); p.lvBg:SetColorTexture(0.06, 0.08, 0.13, 0.95)
+    p.lvTx = p.portFrame:CreateFontString(nil, "OVERLAY"); p.lvTx:SetFont(FONT, 9, "OUTLINE")
+    p.lvTx:SetPoint("CENTER", p.lvBg, "CENTER", 0, 0); p.lvTx:SetTextColor(0.95, 0.97, 1)
+
+    p.title = p:CreateFontString(nil, "OVERLAY"); p.title:SetFont(FONT, 13, "OUTLINE")
+    p.title:SetPoint("TOPLEFT", p.portFrame, "TOPRIGHT", 8, -1); p.title:SetWidth(148); p.title:SetJustifyH("LEFT")
     if p.title.SetWordWrap then p.title:SetWordWrap(false) end
 
-    p.closeBtn = makePill(p, "X", 18, 18, function()
+    p.subIcon = p:CreateTexture(nil, "OVERLAY"); p.subIcon:SetSize(11, 11)
+    p.subIcon:SetPoint("BOTTOMLEFT", p.portFrame, "BOTTOMRIGHT", 8, 1); p.subIcon:SetTexture(IC_SPYGLASS)
+    if p.subIcon.SetTexCoord then p.subIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
+    p.subTag = p:CreateFontString(nil, "OVERLAY"); p.subTag:SetFont(FONT, 10, "")
+    p.subTag:SetPoint("LEFT", p.subIcon, "RIGHT", 4, 0); p.subTag:SetTextColor(0.58, 0.65, 0.76)
+    p.subTag:SetText(L("GearInsight 洞察", "GearInsight"))
+
+    -- 顶栏右侧三键：最佳装备（带皇冠图标）/ 简报（带便签图标）/ 关闭
+    p.closeBtn = makeChip(p, "x", nil, 22, 22, function()
         p.userClosed = true
         p:Hide()
-    end)
-    p.closeBtn:SetPoint("RIGHT", p.headBg, "RIGHT", -5, 0)
+        if detailPop and rawget(detailPop, "ownerPanel") == p then detailPop:Hide() end
+    end, L("收起洞察面板", "Close panel"))
+    p.closeBtn:SetPoint("TOPRIGHT", -10, -11)
+    p.closeBtn.tx:SetFont(FONT, 12, "OUTLINE"); p.closeBtn.tx:SetTextColor(0.65, 0.72, 0.82)
 
-    p.shareBtn = makePill(p, L("简报", "Copy"), 38, 18, function()
+    p.shareBtn = makeChip(p, "", IC_NOTE, 24, 22, function()
         local txt = GS.SummaryText(p.scan)
         if txt ~= "" then
             if ChatFrame_OpenChat then ChatFrame_OpenChat(txt) elseif ChatEdit_InsertLink then ChatEdit_InsertLink(txt) end
         end
-    end)
-    p.shareBtn:SetPoint("RIGHT", p.closeBtn, "LEFT", -4, 0)
+    end, L("复制配装简报到聊天框", "Copy gear summary to chat"))
+    p.shareBtn:SetPoint("RIGHT", p.closeBtn, "LEFT", -5, 0)
 
-    p.bisBtn = makePill(p, L("推荐装备", "BiS"), 58, 18, function()
-        if ns.ShowPage then pcall(ns.ShowPage, "gear") elseif ns.Toggle then pcall(ns.Toggle) end
-    end)
-    p.bisBtn:SetPoint("RIGHT", p.shareBtn, "LEFT", -4, 0)
+    p.bisBtn = makeChip(p, L("最佳装备", "Best"), IC_CROWN, 76, 22, function()
+        if ns.db and ns.db.ui then ns.db.ui.gearTgt = nil end
+        if ns.OpenPage then
+            pcall(ns.OpenPage, "gear")
+            if ns.RefreshGearPage then pcall(ns.RefreshGearPage) end
+        elseif ns.ToggleMain then
+            pcall(ns.ToggleMain, "gear")
+        end
+    end, L("打开 GI 推荐装备与海山 BiS", "Open GI BiS & Gear page"))
+    p.bisBtn:SetPoint("RIGHT", p.shareBtn, "LEFT", -5, 0)
 
-    -- 次栏：专精下拉 + 套装高亮（24px）
-    local subY = -(HEAD_H + 4)
-    p.specBtn = makePill(p, L("专精", "Spec") .. " v", 96, 19, function(self)
+    -- Bento 战备总览卡片（68px，内嵌圆润感暗面卡片）
+    local heroTop = -(HEAD_H + 4)
+    p.hero = CreateFrame("Frame", nil, p)
+    p.hero:SetPoint("TOPLEFT", 8, heroTop); p.hero:SetPoint("TOPRIGHT", -8, heroTop); p.hero:SetHeight(HERO_H)
+    p.heroBg = p.hero:CreateTexture(nil, "BACKGROUND"); p.heroBg:SetAllPoints(); p.heroBg:SetColorTexture(0.067, 0.088, 0.138, 0.94)
+    border1px(p.hero, 0.58, 0.66, 0.78, 0.13)
+
+    -- Hero 第 1 行：专精带技能图标按钮 + 激活套装胶囊
+    p.specBtn = makeChip(p.hero, L("专精", "Spec"), IC_SPYGLASS, 108, 22, function(self)
         if p.scan then showSpecMenu(self, p, p.scan.specList, p.scan.spec and p.scan.spec.key) end
-    end)
-    p.specBtn:SetPoint("TOPLEFT", 8, subY)
+    end, L("点击切换专精预览", "Switch spec preview"))
+    p.specBtn:SetPoint("TOPLEFT", 8, -6)
+    p.specBtn.ic:SetSize(15, 15)
+    p.specBtn.tx:SetFont(FONT, 11, "OUTLINE")
 
-    p.setText = p:CreateFontString(nil, "OVERLAY"); p.setText:SetFont(FONT, 10, "")
-    p.setText:SetPoint("LEFT", p.specBtn, "RIGHT", 8, 0); p.setText:SetPoint("RIGHT", p, "RIGHT", -8, 0)
-    p.setText:SetJustifyH("RIGHT")
+    p.setChip = CreateFrame("Frame", nil, p.hero)
+    p.setChip:SetSize(192, 20); p.setChip:SetPoint("TOPRIGHT", -8, -7)
+    p.setBg = p.setChip:CreateTexture(nil, "BACKGROUND"); p.setBg:SetAllPoints(); p.setBg:SetColorTexture(0.06, 0.16, 0.12, 0.85)
+    p.setIc = p.setChip:CreateTexture(nil, "OVERLAY"); p.setIc:SetSize(13, 13); p.setIc:SetPoint("LEFT", 5, 0); p.setIc:SetTexture(IC_SET)
+    if p.setIc.SetTexCoord then p.setIc:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
+    p.setText = p.setChip:CreateFontString(nil, "OVERLAY"); p.setText:SetFont(FONT, 10, "")
+    p.setText:SetPoint("LEFT", p.setIc, "RIGHT", 4, 0); p.setText:SetPoint("RIGHT", -5, 0); p.setText:SetJustifyH("LEFT")
     if p.setText.SetWordWrap then p.setText:SetWordWrap(false) end
 
-    -- 进度条 + KPI 区（38px）
-    local progY = subY - SUB_H
-    p.barBg = p:CreateTexture(nil, "ARTWORK")
-    p.barBg:SetPoint("TOPLEFT", 8, progY - 2); p.barBg:SetSize(172, 10)
-    p.barBg:SetColorTexture(0.10, 0.12, 0.17, 0.95)
-    p.barFill = p:CreateTexture(nil, "OVERLAY")
-    p.barFill:SetPoint("TOPLEFT", p.barBg, "TOPLEFT", 1, -1); p.barFill:SetSize(1, 8)
-    p.barFill:SetColorTexture(0.24, 0.72, 0.98, 0.95)
+    -- Hero 第 2 行：渐变进度条 + 百分比 + 图标装等
+    p.barTrack = CreateFrame("Frame", nil, p.hero)
+    p.barTrack:SetSize(166, 8); p.barTrack:SetPoint("TOPLEFT", 8, -34)
+    p.barBg = p.barTrack:CreateTexture(nil, "BACKGROUND"); p.barBg:SetAllPoints(); p.barBg:SetColorTexture(0.04, 0.055, 0.09, 0.98)
+    border1px(p.barTrack, 0.58, 0.66, 0.78, 0.15)
+    p.barFill = p.barTrack:CreateTexture(nil, "OVERLAY")
+    p.barFill:SetPoint("TOPLEFT", 1, -1); p.barFill:SetSize(1, 6)
 
-    p.pctText = p:CreateFontString(nil, "OVERLAY"); p.pctText:SetFont(FONT, 11, "OUTLINE")
-    p.pctText:SetPoint("LEFT", p.barBg, "RIGHT", 6, 0); p.pctText:SetTextColor(1, 0.88, 0.45)
+    p.pctText = p.hero:CreateFontString(nil, "OVERLAY"); p.pctText:SetFont(FONT, 11, "OUTLINE")
+    p.pctText:SetPoint("LEFT", p.barTrack, "RIGHT", 7, 0); p.pctText:SetTextColor(0.95, 0.97, 1)
 
-    p.ilvlText = p:CreateFontString(nil, "OVERLAY"); p.ilvlText:SetFont(FONT, 11, "OUTLINE")
-    p.ilvlText:SetPoint("TOPRIGHT", p, "TOPRIGHT", -8, progY - 1); p.ilvlText:SetTextColor(0.92, 0.95, 1)
+    p.ilvlText = p.hero:CreateFontString(nil, "OVERLAY"); p.ilvlText:SetFont(FONT, 12, "OUTLINE")
+    p.ilvlText:SetPoint("TOPRIGHT", -8, -31); p.ilvlText:SetTextColor(0.96, 0.98, 1)
+    p.ilvlIc = p.hero:CreateTexture(nil, "OVERLAY"); p.ilvlIc:SetSize(13, 13)
+    p.ilvlIc:SetPoint("RIGHT", p.ilvlText, "LEFT", -4, 0); p.ilvlIc:SetTexture(IC_ILVL)
+    if p.ilvlIc.SetTexCoord then p.ilvlIc:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
 
-    p.kpiText = p:CreateFontString(nil, "OVERLAY"); p.kpiText:SetFont(FONT, 10, "")
-    p.kpiText:SetPoint("TOPLEFT", 8, progY - 18); p.kpiText:SetWidth(246); p.kpiText:SetJustifyH("LEFT")
+    -- Hero 第 3 行：带微图标的 达标 / 附魔 / 耐久 KPI + 缺口筛选按钮
+    p.kpiText = p.hero:CreateFontString(nil, "OVERLAY"); p.kpiText:SetFont(FONT, 10, "")
+    p.kpiText:SetPoint("BOTTOMLEFT", 8, 6); p.kpiText:SetWidth(264); p.kpiText:SetJustifyH("LEFT")
     if p.kpiText.SetWordWrap then p.kpiText:SetWordWrap(false) end
 
-    p.gapBtn = makePill(p, L("缺口", "Gaps"), 42, 16, function()
+    p.gapBtn = makeChip(p.hero, L("缺口", "Gaps"), IC_SPYGLASS, 52, 17, function()
         p.onlyGap = not p.onlyGap
         GS.Render(p, p.scan)
-    end)
-    p.gapBtn:SetPoint("TOPRIGHT", p, "TOPRIGHT", -8, progY - 16)
+    end, L("高亮可提升或缺少附魔的部位", "Highlight upgrades & missing enchants"))
+    p.gapBtn:SetPoint("BOTTOMRIGHT", -8, 4)
+    p.gapBtn.ic:SetSize(11, 11); p.gapBtn.tx:SetFont(FONT, 10, "")
 
-    local div2 = p:CreateTexture(nil, "ARTWORK"); div2:SetPoint("TOPLEFT", 6, progY - PROG_H + 2); div2:SetPoint("TOPRIGHT", -6, progY - PROG_H + 2); div2:SetHeight(1)
-    div2:SetColorTexture(0.65, 0.53, 0.20, 0.32)
-
-    -- 17 行装备洞察
+    -- 17 行装备洞察（22px 舒展行高 + 20px 图标 + 柔和渐变状态晕染）
     p.rows = {}
-    local listTop = progY - PROG_H
+    local listTop = heroTop - HERO_H - 6
     for i = 1, #SLOTS do
         local row = CreateFrame("Button", nil, p)
-        row:SetSize(PW - 8, ROW_H)
-        row:SetPoint("TOPLEFT", 4, listTop - (i - 1) * ROW_H)
+        row:SetSize(PW - 16, ROW_H)
+        row:SetPoint("TOPLEFT", 8, listTop - (i - 1) * ROW_H)
         row.panel = p
 
         row.bg = row:CreateTexture(nil, "BACKGROUND"); row.bg:SetAllPoints()
-        row.bg:SetColorTexture(0.06, 0.075, 0.11, (i % 2 == 1) and 0.65 or 0.35)
+        row.bg:SetColorTexture(0.06, 0.078, 0.12, (i % 2 == 1) and 0.52 or 0.22)
+
+        -- 左侧/整条状态柔光水平渐变晕染（BiS #1 整条尊金铺满 + 微金上下发丝边；非 BiS #1 仅左侧短晕染）
+        row.wash = row:CreateTexture(nil, "BACKGROUND", nil, 1)
+        row.wash:SetPoint("TOPLEFT", 3, -1); row.wash:SetPoint("BOTTOMLEFT", 3, 1); row.wash:SetWidth(PW - 20)
+
+        row.bisEdgeT = row:CreateTexture(nil, "BORDER")
+        row.bisEdgeT:SetPoint("TOPLEFT", 3, 0); row.bisEdgeT:SetPoint("TOPRIGHT", 0, 0); row.bisEdgeT:SetHeight(1)
+        row.bisEdgeT:SetColorTexture(0.98, 0.80, 0.22, 0.24); row.bisEdgeT:Hide()
+        row.bisEdgeB = row:CreateTexture(nil, "BORDER")
+        row.bisEdgeB:SetPoint("BOTTOMLEFT", 3, 0); row.bisEdgeB:SetPoint("BOTTOMRIGHT", 0, 0); row.bisEdgeB:SetHeight(1)
+        row.bisEdgeB:SetColorTexture(0.98, 0.80, 0.22, 0.20); row.bisEdgeB:Hide()
 
         row.hl = row:CreateTexture(nil, "ARTWORK"); row.hl:SetAllPoints()
-        row.hl:SetColorTexture(0.85, 0.68, 0.22, 0.16); row.hl:Hide()
+        row.hl:SetColorTexture(0.55, 0.72, 0.98, 0.12); row.hl:Hide()
 
-        -- 左侧 2px 状态竖条
-        row.bar = row:CreateTexture(nil, "OVERLAY"); row.bar:SetWidth(2)
-        row.bar:SetPoint("TOPLEFT", 1, -2); row.bar:SetPoint("BOTTOMLEFT", 1, 2)
-        row.bar:SetColorTexture(0.3, 0.35, 0.45, 0.8)
+        -- 左侧 3px 状态色条
+        row.bar = row:CreateTexture(nil, "OVERLAY"); row.bar:SetWidth(3)
+        row.bar:SetPoint("TOPLEFT", 0, -2); row.bar:SetPoint("BOTTOMLEFT", 0, 2)
 
-        -- 部位短名
-        row.slotTx = row:CreateFontString(nil, "OVERLAY"); row.slotTx:SetFont(FONT, 10, "")
-        row.slotTx:SetPoint("LEFT", 6, 0); row.slotTx:SetWidth(28); row.slotTx:SetJustifyH("LEFT")
-        row.slotTx:SetTextColor(0.66, 0.72, 0.82)
+        -- 部位名（34px）
+        row.slotTx = row:CreateFontString(nil, "OVERLAY"); row.slotTx:SetFont(FONT, 11, "")
+        row.slotTx:SetPoint("LEFT", 7, 0); row.slotTx:SetWidth(32); row.slotTx:SetJustifyH("LEFT")
+        row.slotTx:SetTextColor(0.58, 0.65, 0.76)
 
-        -- 16x16 图标 + 品质细框
-        row.icBg = row:CreateTexture(nil, "ARTWORK"); row.icBg:SetSize(16, 16); row.icBg:SetPoint("LEFT", 36, 0)
-        row.icBg:SetColorTexture(0.18, 0.20, 0.26, 0.9)
-        row.ic = row:CreateTexture(nil, "OVERLAY"); row.ic:SetSize(14, 14); row.ic:SetPoint("CENTER", row.icBg)
+        -- 19x19 裁边图标 + 1px 品质细框
+        row.icBg = row:CreateTexture(nil, "ARTWORK"); row.icBg:SetSize(19, 19); row.icBg:SetPoint("LEFT", 40, 0)
+        row.ic = row:CreateTexture(nil, "OVERLAY"); row.ic:SetSize(17, 17); row.ic:SetPoint("CENTER", row.icBg)
         if row.ic.SetTexCoord then row.ic:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
 
-        -- 装等
-        row.ilvlTx = row:CreateFontString(nil, "OVERLAY"); row.ilvlTx:SetFont(FONT, 10, "")
-        row.ilvlTx:SetPoint("LEFT", 55, 0); row.ilvlTx:SetWidth(22); row.ilvlTx:SetJustifyH("CENTER")
+        -- 装等（24px）
+        row.ilvlTx = row:CreateFontString(nil, "OVERLAY"); row.ilvlTx:SetFont(FONT, 11, "")
+        row.ilvlTx:SetPoint("LEFT", 63, 0); row.ilvlTx:SetWidth(22); row.ilvlTx:SetJustifyH("CENTER")
 
-        -- 物品名
-        row.nameTx = row:CreateFontString(nil, "OVERLAY"); row.nameTx:SetFont(FONT, 11, "")
-        row.nameTx:SetPoint("LEFT", 80, 0); row.nameTx:SetWidth(146); row.nameTx:SetJustifyH("LEFT")
+        -- 物品名（144px，12px 清晰字号）
+        row.nameTx = row:CreateFontString(nil, "OVERLAY"); row.nameTx:SetFont(FONT, 12, "")
+        row.nameTx:SetPoint("LEFT", 87, 0); row.nameTx:SetWidth(144); row.nameTx:SetJustifyH("LEFT")
         if row.nameTx.SetWordWrap then row.nameTx:SetWordWrap(false) end
 
-        -- 附魔指示
-        row.enchTx = row:CreateFontString(nil, "OVERLAY"); row.enchTx:SetFont(FONT, 11, "OUTLINE")
-        row.enchTx:SetPoint("LEFT", 229, 0); row.enchTx:SetWidth(14); row.enchTx:SetJustifyH("CENTER")
+        -- 独立附魔染色微胶囊（28x15 可点击按钮：FM BiS #1 = 秘法紫晶 / 前3 = 翡翠青 / 非主流 = 柔琥珀 / 缺附魔 = 绯红预警；点击直接开附魔前3信息框）
+        row.enchPill = CreateFrame("Button", nil, row)
+        row.enchPill:SetSize(28, 15); row.enchPill:SetPoint("LEFT", 235, 0)
+        row.enchBg = row.enchPill:CreateTexture(nil, "BACKGROUND"); row.enchBg:SetAllPoints()
+        row.enchBd = border1px(row.enchPill, 0.75, 0.52, 0.99, 0.65)
+        row.enchIc = row.enchPill:CreateTexture(nil, "OVERLAY"); row.enchIc:SetSize(11, 11); row.enchIc:SetPoint("LEFT", 3, 0)
+        row.enchTx = row.enchPill:CreateFontString(nil, "OVERLAY"); row.enchTx:SetFont(FONT, 9, "OUTLINE")
+        row.enchTx:SetPoint("RIGHT", -3, 0)
+        row.enchPill:SetScript("OnEnter", function() rowOnEnter(row, "ench") end)
+        row.enchPill:SetScript("OnLeave", function() rowOnLeave(row) end)
+        row.enchPill:SetScript("OnClick", function()
+            if row.data then GS.ShowEnchPop(p, row.data, false) end
+        end)
+        row.enchPill:Hide()
 
-        -- 右侧榜单排名 / 概率 / 评分
-        row.badgeTx = row:CreateFontString(nil, "OVERLAY"); row.badgeTx:SetFont(FONT, 10, "OUTLINE")
-        row.badgeTx:SetPoint("RIGHT", -6, 0); row.badgeTx:SetWidth(58); row.badgeTx:SetJustifyH("RIGHT")
+        -- 右侧排名 / 概率 / 评分（70px 右对齐，11px 清晰字号）
+        row.badgeTx = row:CreateFontString(nil, "OVERLAY"); row.badgeTx:SetFont(FONT, 11, "OUTLINE")
+        row.badgeTx:SetPoint("RIGHT", -6, 0); row.badgeTx:SetWidth(70); row.badgeTx:SetJustifyH("RIGHT")
 
-        row:SetScript("OnEnter", rowOnEnter)
-        row:SetScript("OnLeave", function(self) self.hl:Hide(); if GameTooltip then GameTooltip:Hide() end end)
+        row:SetScript("OnEnter", function(self) rowOnEnter(self, "slot") end)
+        row:SetScript("OnLeave", rowOnLeave)
         row:SetScript("OnClick", rowOnClick)
         p.rows[i] = row
     end
 
     -- 底栏（22px）
-    local footY = listTop - #SLOTS * ROW_H - 2
-    local div3 = p:CreateTexture(nil, "ARTWORK"); div3:SetPoint("TOPLEFT", 6, footY); div3:SetPoint("TOPRIGHT", -6, footY); div3:SetHeight(1)
-    div3:SetColorTexture(0.65, 0.53, 0.20, 0.30)
-    p.footL = p:CreateFontString(nil, "OVERLAY"); p.footL:SetFont(FONT, 9, "")
-    p.footL:SetPoint("BOTTOMLEFT", 8, 5); p.footL:SetTextColor(0.56, 0.62, 0.72)
-    p.footR = p:CreateFontString(nil, "OVERLAY"); p.footR:SetFont(FONT, 9, "")
-    p.footR:SetPoint("BOTTOMRIGHT", -8, 5); p.footR:SetTextColor(0.75, 0.65, 0.38)
-    p.footR:SetText(L("悬停看海山前5 · 点击跳详情", "Hover: Top 5 · Click: Details"))
+    local footY = listTop - #SLOTS * ROW_H - 3
+    local divFoot = p:CreateTexture(nil, "ARTWORK"); divFoot:SetPoint("TOPLEFT", 10, footY); divFoot:SetPoint("TOPRIGHT", -10, footY); divFoot:SetHeight(1)
+    divFoot:SetColorTexture(0.58, 0.66, 0.78, 0.12)
+
+    p.footIc = p:CreateTexture(nil, "OVERLAY"); p.footIc:SetSize(11, 11); p.footIc:SetPoint("BOTTOMLEFT", 10, 5); p.footIc:SetTexture(IC_SPYGLASS)
+    if p.footIc.SetTexCoord then p.footIc:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
+    p.footL = p:CreateFontString(nil, "OVERLAY"); p.footL:SetFont(FONT, 10, "")
+    p.footL:SetPoint("LEFT", p.footIc, "RIGHT", 4, 0); p.footL:SetTextColor(0.52, 0.59, 0.70)
+
+    p.footR = p:CreateFontString(nil, "OVERLAY"); p.footR:SetFont(FONT, 10, "")
+    p.footR:SetPoint("BOTTOMRIGHT", -10, 5); p.footR:SetTextColor(0.60, 0.68, 0.80)
+    p.footR:SetText(L("悬停右侧出框 · 点击锁定交互", "Hover: side card · Click: pin"))
+
+    p:SetScript("OnHide", function(self)
+        if detailPop and rawget(detailPop, "ownerPanel") == self then detailPop:Hide() end
+    end)
 
     panels[kind] = p
     return p
 end
 
--- 智能停靠：若右侧已有 TinyInspect / MerInspect 扩展面板，自动右移避让不重叠
 local function anchorPanel(p, host)
     local xOff = 4
     if host and host.GetRight then
@@ -815,44 +1628,71 @@ end
 function GS.Render(p, d)
     if not (p and d) then return end
     p.scan = d
-    local cr = CLASS_RGB[d.tok or ""] or { 1, 0.92, 0.65 }
+    local cr = CLASS_RGB[d.tok or ""] or { 0.35, 0.78, 0.95 }
     local chex = string.format("%02x%02x%02x", math.floor(cr[1] * 255), math.floor(cr[2] * 255), math.floor(cr[3] * 255))
-    p.title:SetText("|cff33ff99GI|r |cff" .. chex .. d.name .. "|r |cff9aa3b2Lv" .. d.lv .. "|r")
-    p.specBtn.tx:SetText((d.spec and d.spec.zh or L("专精", "Spec")) .. (d.specGuess and "?" or "") .. " v")
 
+    -- 顶部职业辉光 + 头像
+    p.accentLine:SetColorTexture(cr[1], cr[2], cr[3], 0.92)
+    setGradV(p.accentGlow, cr[1], cr[2], cr[3], 0.14, 0.043, 0.055, 0.086, 0.0)
+    for _, t in ipairs(p.portBd) do t:SetColorTexture(cr[1], cr[2], cr[3], 0.65) end
+    local okPort = SetPortraitTexture and pcall(SetPortraitTexture, p.portTex, d.unit)
+    if not okPort then p.portTex:SetTexture(CLASS_ICON[d.tok or ""] or IC_SPYGLASS) end
+    p.lvTx:SetText(tostring(d.lv))
+    p.title:SetText("|cff" .. chex .. d.name .. "|r")
+
+    -- 专精按钮（带 15x15 真实专精技能图标；用 ARKai_T 确认有字形的 ▼，避免小三角缺字形变方块）
+    p.specBtn.ic:SetTexture((d.spec and d.spec.icon) or CLASS_ICON[d.tok or ""] or IC_SPYGLASS)
+    p.specBtn.tx:SetText((d.spec and d.spec.zh or L("专精", "Spec")) .. (d.specGuess and "?" or "") .. " |cff94a3b8▼|r")
+
+    -- 套装胶囊（精确 X/Y）
     if d.sets and d.sets[1] then
         local st = d.sets[1]
-        p.setText:SetText("|cff4de673" .. st.name .. " (" .. st.count .. L("件)|r", "pc)|r"))
+        local cnt = st.total and (st.count .. "/" .. st.total) or (st.count .. L("件", "pc"))
+        p.setText:SetText("|cff4ade80" .. st.name .. " " .. cnt .. "|r")
+        p.setBg:SetColorTexture(0.06, 0.18, 0.13, 0.88)
+        p.setChip:Show()
     else
-        p.setText:SetText(L("|cff667080无激活套装|r", "|cff667080No active set|r"))
+        p.setChip:Hide()
     end
 
-    -- 进度条 + 平均装等
+    -- 渐变进度条 + 百分比 + 装等
     local pct = math.max(0, math.min(100, d.readyPct or 0))
-    p.barFill:SetWidth(math.max(1, math.floor(170 * pct / 100)))
-    if pct >= 80 then p.barFill:SetColorTexture(0.95, 0.76, 0.25, 0.95)
-    elseif pct >= 50 then p.barFill:SetColorTexture(0.30, 0.88, 0.48, 0.95)
-    else p.barFill:SetColorTexture(0.26, 0.64, 0.98, 0.95) end
-    p.pctText:SetText((d.is60 and L("BiS ", "BiS ") or L("推荐 ", "Rec ")) .. pct .. "%")
+    p.barFill:SetWidth(math.max(2, math.floor(164 * pct / 100)))
+    if pct >= 80 then
+        setGradH(p.barFill, 0.85, 0.58, 0.12, 0.98, 0.98, 0.82, 0.28, 0.98)
+    elseif pct >= 50 then
+        setGradH(p.barFill, 0.12, 0.66, 0.45, 0.98, 0.29, 0.88, 0.52, 0.98)
+    else
+        setGradH(p.barFill, 0.12, 0.46, 0.86, 0.98, 0.22, 0.74, 0.97, 0.98)
+    end
+    p.pctText:SetText((d.is60 and L("BiS ", "BiS ") or L("评分 ", "Score ")) .. pct .. "%")
     p.ilvlText:SetText(string.format(L("装等 %.1f", "iLvl %.1f"), d.avgIlvl or 0))
 
-    -- 副行 KPI
+    -- 图标化微 KPI 汇总（用 |T...|t 内嵌 11x11 原生图标，紧凑利落）
     local parts = {}
     if d.is60 then
-        parts[#parts + 1] = string.format(L("|cff4de673#1 %d|r · |cfff2bf40前5 %d/%d|r", "|cff4de673#1 %d|r · |cfff2bf40T5 %d/%d|r"), d.bisDone, d.top5Done, d.slotDenom)
+        parts[#parts + 1] = string.format("|T%s:11:11|t |cff4ade80#1 %d|r · |cfffbbf24前5 %d/%d|r", IC_OK, d.bisDone, d.top5Done, d.slotDenom)
     else
-        parts[#parts + 1] = string.format(L("|cff4de673达标 %d/%d|r", "|cff4de673Rec %d/%d|r"), d.bisDone, d.slotDenom)
+        parts[#parts + 1] = string.format("|T%s:11:11|t |cff4ade80推荐 %d/%d|r", IC_OK, d.bisDone, d.slotDenom)
     end
     if d.enchNeed > 0 then
-        local ec = d.enchMiss > 0 and "|cffff5544" or "|cff4de673"
-        parts[#parts + 1] = string.format(L("附魔 %s%d/%d|r", "Ench %s%d/%d|r"), ec, d.enchOk, d.enchNeed)
+        local ec = d.enchMiss > 0 and "|cfffb7185" or (d.is60 and d.enchBis == d.enchNeed and "|cffc084fc" or "|cff2dd4bf")
+        local bisTag = (d.is60 and (d.enchBis or 0) > 0) and string.format(" |cffc084fc(BiS %d)|r", d.enchBis) or ""
+        parts[#parts + 1] = string.format("|T%s:11:11:0:0:64:64:5:59:5:59|t %s%d/%d|r%s", IC_ENCH, ec, d.enchOk, d.enchNeed, bisTag)
     end
     if d.duraAvg then
-        local dc = d.duraLo and d.duraLo < 20 and "|cffff4444" or (d.duraLo and d.duraLo < 50 and "|cffffd100" or "|cff9aa3b2")
-        parts[#parts + 1] = string.format(L("耐久 %s%d%%|r", "Dur %s%d%%|r"), dc, d.duraAvg)
+        local dc = d.duraLo and d.duraLo < 20 and "|cfffb7185" or (d.duraLo and d.duraLo < 50 and "|cfffbbf24" or "|cffcbd5e1")
+        parts[#parts + 1] = string.format("|T%s:11:11:0:0:64:64:5:59:5:59|t %s%d%%|r", IC_DURA, dc, d.duraAvg)
     end
-    p.kpiText:SetText(table.concat(parts, "  "))
-    p.gapBtn.tx:SetTextColor(p.onlyGap and 1 or 0.82, p.onlyGap and 0.45 or 0.78, p.onlyGap and 0.30 or 0.60)
+    p.kpiText:SetText(table.concat(parts, "   "))
+
+    if p.onlyGap then
+        p.gapBtn.bg:SetColorTexture(0.28, 0.16, 0.08, 0.95)
+        p.gapBtn.tx:SetTextColor(0.99, 0.78, 0.35)
+    else
+        p.gapBtn.bg:SetColorTexture(0.10, 0.13, 0.20, 0.92)
+        p.gapBtn.tx:SetTextColor(0.76, 0.82, 0.92)
+    end
 
     -- 17 行渲染
     for i, r in ipairs(d.rows) do
@@ -860,21 +1700,43 @@ function GS.Render(p, d)
         row.data = r
         row.slotTx:SetText(r.label)
         local isGap = (r.state == "upgrade" or r.state == "empty" or r.enchState == "miss")
-        local dim = p.onlyGap and not isGap
-        row:SetAlpha(dim and 0.28 or 1)
+        row:SetAlpha((p.onlyGap and not isGap) and 0.26 or 1)
 
-        -- 左状态条色
-        if r.state == "bis" then row.bar:SetColorTexture(0.30, 0.90, 0.45, 0.95)
-        elseif r.state == "top5" then row.bar:SetColorTexture(0.95, 0.75, 0.25, 0.95)
-        elseif r.state == "upgrade" then row.bar:SetColorTexture(0.30, 0.65, 1.00, 0.95)
-        elseif r.state == "skip" then row.bar:SetColorTexture(0.25, 0.28, 0.35, 0.35)
-        else row.bar:SetColorTexture(0.42, 0.45, 0.52, 0.70) end
+        -- 左状态条 + 染色体系（BiS #1 整条流光金铺满 + 淡金微边 + 亮金部位字；其余克制左侧短晕染）
+        if r.state == "bis" then
+            row.bar:SetColorTexture(0.98, 0.80, 0.22, 1.00)
+            row.wash:SetWidth(PW - 20)
+            setGradH(row.wash, 0.96, 0.75, 0.18, 0.20, 0.96, 0.75, 0.18, 0.05)
+            row.bisEdgeT:Show(); row.bisEdgeB:Show()
+            row.slotTx:SetTextColor(0.99, 0.88, 0.48)
+        elseif r.state == "top5" then
+            row.bar:SetColorTexture(0.29, 0.87, 0.50, 0.92)
+            row.wash:SetWidth(68)
+            setGradH(row.wash, 0.29, 0.87, 0.50, 0.11, 0.29, 0.87, 0.50, 0)
+            row.bisEdgeT:Hide(); row.bisEdgeB:Hide()
+            row.slotTx:SetTextColor(0.64, 0.74, 0.82)
+        elseif r.state == "upgrade" then
+            row.bar:SetColorTexture(0.22, 0.74, 0.97, 0.92)
+            row.wash:SetWidth(58)
+            setGradH(row.wash, 0.22, 0.74, 0.97, 0.11, 0.22, 0.74, 0.97, 0)
+            row.bisEdgeT:Hide(); row.bisEdgeB:Hide()
+            row.slotTx:SetTextColor(0.58, 0.65, 0.76)
+        elseif r.state == "skip" then
+            row.bar:SetColorTexture(0.22, 0.26, 0.34, 0.30)
+            row.wash:SetWidth(1); row.wash:SetColorTexture(0, 0, 0, 0)
+            row.bisEdgeT:Hide(); row.bisEdgeB:Hide()
+            row.slotTx:SetTextColor(0.45, 0.50, 0.60)
+        else
+            row.bar:SetColorTexture(0.32, 0.38, 0.48, 0.55)
+            row.wash:SetWidth(1); row.wash:SetColorTexture(0, 0, 0, 0)
+            row.bisEdgeT:Hide(); row.bisEdgeB:Hide()
+            row.slotTx:SetTextColor(0.52, 0.58, 0.68)
+        end
 
-        -- 图标 / 装等 / 物品名
         local w = r.worn
         if w and w.id then
             local qc = Q_RGB[w.q] or Q_RGB[1]
-            row.icBg:SetColorTexture(qc[1], qc[2], qc[3], 0.85)
+            row.icBg:SetColorTexture(qc[1], qc[2], qc[3], 0.78)
             row.ic:SetTexture(w.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
             row.ic:Show()
             row.ilvlTx:SetText(w.ilvl > 0 and tostring(w.ilvl) or "")
@@ -882,69 +1744,94 @@ function GS.Render(p, d)
             row.nameTx:SetText(w.name or ("#" .. w.id))
             row.nameTx:SetTextColor(qc[1], qc[2], qc[3])
         else
-            row.icBg:SetColorTexture(0.14, 0.16, 0.22, 0.65)
+            row.icBg:SetColorTexture(0.12, 0.15, 0.22, 0.70)
             row.ic:Hide()
             row.ilvlTx:SetText("")
             row.nameTx:SetText(r.offSkipped and L("双手占用", "2H occupied") or L("空", "Empty"))
-            row.nameTx:SetTextColor(0.45, 0.48, 0.56)
+            row.nameTx:SetTextColor(0.42, 0.48, 0.58)
         end
 
-        -- 附魔标记
-        if r.enchState == "miss" then
-            row.enchTx:SetText("!")
-            row.enchTx:SetTextColor(1.00, 0.35, 0.22)
+        -- 独立附魔微胶囊染色（与装备流光金形成金×紫皇家配色区分，0.1秒同时识别双毕业！）
+        local function setPillStyle(bgR, bgG, bgB, bgA, bdR, bdG, bdB, bdA)
+            row.enchBg:SetColorTexture(bgR, bgG, bgB, bgA)
+            for _, t in ipairs(row.enchBd) do t:SetColorTexture(bdR, bdG, bdB, bdA) end
+        end
+        if r.enchState == "bis" then
+            -- FM BiS #1：秘法紫晶胶囊 + 发光紫附魔图标 + "1"
+            setPillStyle(0.20, 0.08, 0.36, 0.94, 0.76, 0.52, 1.00, 0.88)
+            row.enchIc:SetTexture(IC_ENCH)
+            if row.enchIc.SetTexCoord then row.enchIc:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
+            row.enchIc:SetVertexColor(0.92, 0.76, 1.00)
+            row.enchTx:SetText("1"); row.enchTx:SetTextColor(0.90, 0.74, 1.00)
+            row.enchPill:Show()
         elseif r.enchState == "top" then
-            row.enchTx:SetText("*")
-            row.enchTx:SetTextColor(0.30, 0.92, 0.45)
+            -- FM 热门前3（非#1）或练级已附：翡翠青胶囊 + 绿勾
+            setPillStyle(0.05, 0.20, 0.18, 0.90, 0.18, 0.84, 0.74, 0.65)
+            row.enchIc:SetTexture(IC_OK)
+            if row.enchIc.SetTexCoord then row.enchIc:SetTexCoord(0, 1, 0, 1) end
+            row.enchIc:SetVertexColor(0.24, 0.92, 0.80)
+            row.enchTx:SetText(r.enchRank and tostring(r.enchRank) or ""); row.enchTx:SetTextColor(0.45, 0.95, 0.86)
+            row.enchPill:Show()
         elseif r.enchState == "ok" then
-            row.enchTx:SetText("*")
-            row.enchTx:SetTextColor(0.95, 0.78, 0.25)
+            -- 已附但非海山前3：暗琥珀胶囊 + 柔金图标
+            setPillStyle(0.22, 0.15, 0.05, 0.88, 0.92, 0.65, 0.18, 0.60)
+            row.enchIc:SetTexture(IC_ENCH)
+            if row.enchIc.SetTexCoord then row.enchIc:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
+            row.enchIc:SetVertexColor(0.96, 0.76, 0.30)
+            row.enchTx:SetText("-"); row.enchTx:SetTextColor(0.95, 0.76, 0.32)
+            row.enchPill:Show()
+        elseif r.enchState == "miss" then
+            -- 缺附魔：绯红预警胶囊 + 感叹号图标
+            setPillStyle(0.26, 0.06, 0.10, 0.92, 0.98, 0.42, 0.50, 0.78)
+            row.enchIc:SetTexture(IC_ALERT)
+            if row.enchIc.SetTexCoord then row.enchIc:SetTexCoord(0, 1, 0, 1) end
+            row.enchIc:SetVertexColor(1.00, 0.52, 0.45)
+            row.enchTx:SetText(L("缺", "!")); row.enchTx:SetTextColor(1.00, 0.52, 0.58)
+            row.enchPill:Show()
         else
-            row.enchTx:SetText("")
+            row.enchPill:Hide()
         end
 
-        -- 右侧排名 / 概率 / 评分
+        -- 右侧排名 / 概率 / 实时评分（BiS #1 尊金星标 + 亮金字；前2-5 翠绿；可提升冰蓝）
         if r.state == "skip" then
-            row.badgeTx:SetText("--"); row.badgeTx:SetTextColor(0.45, 0.48, 0.56)
+            row.badgeTx:SetText(""); row.badgeTx:SetTextColor(0.45, 0.50, 0.60)
         elseif d.is60 then
             if r.rank then
                 local pt = r.pct and (tostring(r.pct) .. "%") or ""
                 if r.state == "bis" then
-                    row.badgeTx:SetText("|cff4de673#" .. r.rank .. " " .. pt .. "|r")
+                    row.badgeTx:SetText(string.format("|T%s:10:10|t |cfffde047#%d %s|r", IC_STAR, r.rank, pt))
                 else
-                    row.badgeTx:SetText("|cfff2bf40#" .. r.rank .. " " .. pt .. "|r")
+                    row.badgeTx:SetText("|cff4ade80#" .. r.rank .. " " .. pt .. "|r")
                 end
             elseif w and w.id then
-                row.badgeTx:SetText("|cff5ab0ff" .. L("可提升", "Upgrade") .. "|r")
+                row.badgeTx:SetText("|cff38bdf8" .. L("可提升", "Upgrade") .. "|r")
             else
-                row.badgeTx:SetText("|cff667080--|r")
+                row.badgeTx:SetText("")
             end
         else
             if r.state == "bis" then
-                row.badgeTx:SetText("|cff4de673" .. L("推荐", "BiS") .. "|r")
+                row.badgeTx:SetText(string.format("|T%s:10:10|t |cfffde047%s|r", IC_STAR, L("推荐", "BiS")))
             elseif r.score then
-                local g = (r.gainPct and r.gainPct >= 5) and (" |cff5ab0ff+" .. r.gainPct .. "%|r") or ""
-                row.badgeTx:SetText(string.format("|cffc8d2e2%.1f|r%s", r.score, g))
+                row.badgeTx:SetText(string.format("|cffe2e8f0%.1f|r", r.score))
             elseif w and w.id then
-                row.badgeTx:SetText("|cff8892a4--|r")
+                row.badgeTx:SetText("|cff64748b0.0|r")
             else
-                row.badgeTx:SetText("|cff667080--|r")
+                row.badgeTx:SetText("")
             end
         end
     end
 
     if d.is60 then
-        p.footL:SetText(string.format(L("海山总BOSS前20实测 · 样本 %d 人", "Hyjal Top 20 Boss DPS · n=%d"), d.sampleN or 20))
+        p.footL:SetText(string.format(L("海山总BOSS前20实测 · 样本 %d", "Hyjal Top 20 Boss DPS · n=%d"), d.sampleN or 20))
     else
-        p.footL:SetText(L("GI 专精权重实时评估", "GI Spec-Weighted Scoring"))
+        p.footL:SetText(L("GI 专精权重实时评分", "GI Spec-Weighted Score"))
     end
 end
 
--- 宿主面板上的 [GI洞察] 快捷展开/收起按钮
 local function ensureToggle(kind, host)
     if toggles[kind] or not host then return toggles[kind] end
     if InCombatLockdown and InCombatLockdown() then return nil end
-    local b = makePill(host, L("GI洞察", "GI Side"), 48, 18, function()
+    local b = makeChip(host, L("洞察", "GI"), IC_SPYGLASS, 54, 19, function()
         local p = panels[kind]
         if p and p:IsShown() then
             p.userClosed = true
@@ -954,8 +1841,8 @@ local function ensureToggle(kind, host)
             if p then p.userClosed = false end
             GS.UpdatePanel(kind, true)
         end
-    end)
-    b:SetPoint("TOPRIGHT", host, "TOPRIGHT", -28, -4)
+    end, L("展开 / 收起 GI 装备洞察侧边栏", "Toggle GI Gear Insight panel"))
+    b:SetPoint("TOPRIGHT", host, "TOPRIGHT", -44, -4)
     b:SetFrameLevel((host.GetFrameLevel and host:GetFrameLevel() or 1) + 12)
     toggles[kind] = b
     return b
@@ -993,20 +1880,27 @@ function GS.RefreshAll()
     GS.UpdatePanel("inspect")
 end
 
--- 挂钩角色面板与观察窗
 local hooked = {}
 function GS.HookFrames()
     local pf = _G.PaperDollFrame
     if pf and not hooked.paper then
         hooked.paper = true
         pf:HookScript("OnShow", function() GS.UpdatePanel("player") end)
-        pf:HookScript("OnHide", function() if panels.player then panels.player:Hide() end if specMenu then specMenu:Hide() end end)
+        pf:HookScript("OnHide", function()
+            if panels.player then panels.player:Hide() end
+            if specMenu then specMenu:Hide() end
+            if detailPop and rawget(detailPop, "ownerPanel") == panels.player then detailPop:Hide() end
+        end)
     end
     local inf = _G.InspectFrame
     if inf and not hooked.inspect then
         hooked.inspect = true
         inf:HookScript("OnShow", function() GS.UpdatePanel("inspect") end)
-        inf:HookScript("OnHide", function() if panels.inspect then panels.inspect:Hide() end if specMenu then specMenu:Hide() end end)
+        inf:HookScript("OnHide", function()
+            if panels.inspect then panels.inspect:Hide() end
+            if specMenu then specMenu:Hide() end
+            if detailPop and rawget(detailPop, "ownerPanel") == panels.inspect then detailPop:Hide() end
+        end)
     end
 end
 
@@ -1024,7 +1918,6 @@ ev:SetScript("OnEvent", function(_, event)
     end
 end)
 
--- 斜杠命令：/gi side [on|off]
 if ns.RegisterSlash then
     ns.RegisterSlash("side", function(arg)
         arg = (arg or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
