@@ -178,6 +178,7 @@ end
 local panels = {}   -- ["player"] = frame, ["inspect"] = frame
 local toggles = {}  -- ["player"] = btn, ["inspect"] = btn
 local detailPop     -- 原地悬浮信息框（装备前5 / 推荐附魔前3，点行/点附魔胶囊直接开，不弹 GI 主窗口）
+local syncToggle    -- 同步宿主顶栏「洞察」胶囊展开/收起视觉状态
 GS.panels = panels
 
 local ARMOR_AT40 = { Warrior = "板甲", Paladin = "板甲", Hunter = "锁甲", Shaman = "锁甲" }
@@ -1594,8 +1595,12 @@ local function buildPanel(kind, host)
     p.footR:SetPoint("BOTTOMRIGHT", -10, 5); p.footR:SetTextColor(0.60, 0.68, 0.80)
     p.footR:SetText(L("悬停右侧出框 · 点击锁定交互", "Hover: side card · Click: pin"))
 
+    p:SetScript("OnShow", function()
+        if syncToggle then syncToggle(kind) end
+    end)
     p:SetScript("OnHide", function(self)
         if detailPop and rawget(detailPop, "ownerPanel") == self then detailPop:Hide() end
+        if syncToggle then syncToggle(kind) end
     end)
 
     panels[kind] = p
@@ -1828,10 +1833,68 @@ function GS.Render(p, d)
     end
 end
 
+syncToggle = function(kind, hover)
+    local b = toggles[kind]
+    if not b then return end
+    local p = panels[kind]
+    local on = (p and p.IsShown and p:IsShown()) and true or false
+    if on then
+        if hover then
+            b.bg:SetColorTexture(0.08, 0.21, 0.17, 0.96)
+            for _, t in ipairs(b.bd) do t:SetColorTexture(0.32, 0.92, 0.70, 0.72) end
+        else
+            b.bg:SetColorTexture(0.05, 0.14, 0.12, 0.92)
+            for _, t in ipairs(b.bd) do t:SetColorTexture(0.22, 0.80, 0.62, 0.46) end
+        end
+        b.sheen:SetColorTexture(0.45, 0.96, 0.78, 0.12)
+        b.ind:SetWidth(24); b.ind:SetColorTexture(0.29, 0.87, 0.50, 0.95)
+        b.tx:SetTextColor(0.94, 0.98, 0.96)
+    else
+        if hover then
+            b.bg:SetColorTexture(0.13, 0.16, 0.22, 0.96)
+            for _, t in ipairs(b.bd) do t:SetColorTexture(0.68, 0.76, 0.90, 0.48) end
+        else
+            b.bg:SetColorTexture(0.075, 0.085, 0.11, 0.88)
+            for _, t in ipairs(b.bd) do t:SetColorTexture(0.48, 0.54, 0.64, 0.24) end
+        end
+        b.sheen:SetColorTexture(1, 1, 1, 0.06)
+        b.ind:SetWidth(18); b.ind:SetColorTexture(0.48, 0.54, 0.64, 0.30)
+        b.tx:SetTextColor(0.78, 0.83, 0.90)
+    end
+end
+
 local function ensureToggle(kind, host)
     if toggles[kind] or not host then return toggles[kind] end
     if InCombatLockdown and InCombatLockdown() then return nil end
-    local b = makeChip(host, L("洞察", "GI"), IC_SPYGLASS, 54, 19, function()
+    local b = CreateFrame("Button", nil, host)
+    b:SetSize(58, 18)
+    b.bg = b:CreateTexture(nil, "BACKGROUND"); b.bg:SetAllPoints()
+    b.bd = border1px(b, 0.48, 0.54, 0.64, 0.24)
+    -- 顶部 1px 柔和玻璃高光 + 底部居中对称状态指示条（展开亮翠绿 / 收起暗冷灰）
+    b.sheen = b:CreateTexture(nil, "ARTWORK")
+    b.sheen:SetPoint("TOPLEFT", 1, -1); b.sheen:SetPoint("TOPRIGHT", -1, -1); b.sheen:SetHeight(1)
+    b.ind = b:CreateTexture(nil, "OVERLAY")
+    b.ind:SetPoint("BOTTOM", 0, 1); b.ind:SetSize(18, 2)
+    -- 图标 + 文字单段居中渲染，左右留白与垂直基线 100% 严格对称
+    b.tx = b:CreateFontString(nil, "OVERLAY"); b.tx:SetFont(FONT, 11, "")
+    b.tx:SetPoint("CENTER", 0, 1)
+    b.tx:SetText(string.format("|T%s:11:11:0:0:64:64:6:58:6:58|t %s", IC_SPYGLASS, L("洞察", "GI")))
+    b:SetScript("OnEnter", function(self)
+        syncToggle(kind, true)
+        if GameTooltip then
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            local p = panels[kind]
+            local on = p and p.IsShown and p:IsShown()
+            GameTooltip:AddLine(L("GearInsight 装备洞察", "GearInsight Gear Side"), 0.29, 0.87, 0.50)
+            GameTooltip:AddLine(on and L("点击收起右侧洞察面板", "Click to collapse side panel") or L("点击展开右侧洞察面板", "Click to expand side panel"), 0.85, 0.90, 0.96)
+            GameTooltip:Show()
+        end
+    end)
+    b:SetScript("OnLeave", function()
+        syncToggle(kind, false)
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    b:SetScript("OnClick", function()
         local p = panels[kind]
         if p and p:IsShown() then
             p.userClosed = true
@@ -1841,10 +1904,19 @@ local function ensureToggle(kind, host)
             if p then p.userClosed = false end
             GS.UpdatePanel(kind, true)
         end
-    end, L("展开 / 收起 GI 装备洞察侧边栏", "Toggle GI Gear Insight panel"))
-    b:SetPoint("TOPRIGHT", host, "TOPRIGHT", -44, -4)
+        syncToggle(kind, true)
+    end)
+    -- 紧贴宿主关闭按钮左侧并与其严格垂直居中对齐（兼容 ElvUI / 露露 / 暴雪原生皮肤）
+    local closeBtn = rawget(host, "CloseButton") or (kind == "player" and _G.CharacterFrameCloseButton or _G.InspectFrameCloseButton)
+    if type(closeBtn) == "table" and closeBtn.GetPoint then
+        local cw = (closeBtn.GetWidth and closeBtn:GetWidth()) or 20
+        b:SetPoint("RIGHT", closeBtn, "LEFT", cw >= 28 and -1 or -6, 0)
+    else
+        b:SetPoint("TOPRIGHT", host, "TOPRIGHT", -30, -3)
+    end
     b:SetFrameLevel((host.GetFrameLevel and host:GetFrameLevel() or 1) + 12)
     toggles[kind] = b
+    syncToggle(kind, false)
     return b
 end
 
@@ -1873,6 +1945,7 @@ function GS.UpdatePanel(kind, forceShow)
     anchorPanel(p, host)
     GS.Render(p, data)
     p:Show()
+    syncToggle(kind, false)
 end
 
 function GS.RefreshAll()

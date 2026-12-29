@@ -350,7 +350,7 @@ local function build(gp)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:AddLine(ns.L("数据口径", "How these numbers are made"), 1, 0.82, 0)
         for _, t in ipairs({
-            ns.L("装备（毕业）：WCL 海加尔峰总 BOSS DPS（治疗 HPS）前 20 名实测装备概率，各部位取前 5", "Gear (BiS): WCL Hyjal Summit Complete Raid top 20 boss DPS (HPS for healers), top 5 per slot"),
+            ns.L("装备（毕业）：WCL 海加尔峰总 BOSS DPS（治疗 HPS）前 20 名实测，同部位强度更高的团本/T1装备优先置顶，各部位取前 5", "Gear (BiS): WCL Hyjal Summit Complete Raid top 20 boss DPS (HPS for healers), stronger raid/T1 items promoted to #1, top 5 per slot"),
             ns.L("装备（开荒前）：wowtbc.gg 开荒前推荐（下拉可切换）", "Gear (pre-raid): wowtbc.gg pre-raid list (switch in dropdown)"),
             string.format(ns.L("附魔：海加尔峰前 20 名实测，每格前 %d（≥2 人）", "Enchants: Hyjal top 20, top %d per slot (min 2 players)"), E.top or 3),
             ns.L("附魔名字 / 效果取客户端数据；功能性附魔照实统计", "Enchant names / effects from client data; utility enchants counted as-is"),
@@ -783,9 +783,11 @@ end
 function ns.Bis60Render(gp, tgt)
     local cls = ns.MyClass()
     local full, auto = chosen(cls)
-    local vw = V and ns.BisViewSum and ns.BisSpecRaw(V.full) and V or nil
+    local vw = V and ns.BisViewSum and ns.BisSpecRaw(V.full, V.phase) and V or nil
     if vw then cls, full, auto = vw.cls, vw.full, false end
-    local cur = full and ns.BisSpecRaw(full)
+    local ph = (vw and vw.phase) or (ns.BisPhase and ns.BisPhase()) or "S"
+    local isPre = ph == "P"
+    local cur = full and ns.BisSpecRaw(full, ph)
     if not cur or not gp or not gp.page then return false end
     build(gp)
     local es = enchSpec(full)
@@ -806,7 +808,9 @@ function ns.Bis60Render(gp, tgt)
     local sub = rawget(gp.page, "_sub")   -- 页面标题旁的说明（ns.PageHeader 建的）：60 视图换成 GearInsight 品牌色标题，回 < 60 级还原
     if sub then
         if not rawget(F, "giSubOrig") then rawset(F, "giSubOrig", sub:GetText() or "") end
-        sub:SetText("|cff33ff99GearInsight|r " .. ns.L("60 级 BiS（海山总BOSS前20实测 · 各部位前5）", "Lv60 BiS (Hyjal Top 20 Boss DPS · Top 5/slot)"))
+        sub:SetText("|cff33ff99GearInsight|r " .. (isPre
+            and ns.L("60 级开荒前 BiS（wowtbc.gg 推荐 · 各部位前5）", "Lv60 Pre-Raid BiS (wowtbc.gg · Top 5/slot)")
+            or ns.L("60 级 BiS（海山总BOSS前20实测 · 团本优先 · 各部位前5）", "Lv60 BiS (Hyjal Top 20 · Raid Priority · Top 5/slot)")))
     end
     gp.curTop, gp.curLv, gp.curSpec, gp.curAlts = cur, tgt, nil, {}
     local picks = ns.BisPicks(cur, cls)
@@ -826,11 +830,10 @@ function ns.Bis60Render(gp, tgt)
         .. ns.L("（悬停看明细）", " (hover)"))
     F.sumHit:SetScript("OnEnter", sumEnter)
     local B, E = ns.BisData or {}, ns.EnchantData or {}
-    -- 12-28 团本毕业 = WCL 海山总BOSS DPS 前20实测装备概率前5；开荒前 = wowtbc.gg pre-raid
-    local isPre = ns.BisPhase() == "P"
+    -- 12-28 团本毕业 = WCL 海山总BOSS DPS 前20实测（同部位更高强度团本/T1装优先置顶）；开荒前 = wowtbc.gg pre-raid
     F.src:SetText(string.format(isPre
         and ns.L("装备：wowtbc.gg 开荒前推荐 · 附魔：海山前20实测 %s %d 人 · %s", "Gear: wowtbc.gg pre-raid - enchants: Hyjal Top 20 %s %d players - %s")
-        or ns.L("数据：WCL 海山总BOSS DPS 前20实测（%s %d 人）· 各部位前5 · %s", "Data: WCL Hyjal Top 20 Boss DPS (%s %d players) - Top 5/slot - %s"),
+        or ns.L("数据：WCL 海山总BOSS DPS 前20实测（%s %d 人）· 团本优先 · %s", "Data: WCL Hyjal Top 20 Boss DPS (%s %d players) - Raid Priority - %s"),
         ns.L(cur.zh, (cur.full or ""):match("/(.+)$") or ""), cur.n or 0, B.date or ""))
     -- 11-26 用户截图「UI」：「专精：野兽控制 · 185 人（自动）▼」比按钮宽，▼ 跑到框外 → 去掉前缀、人数和「自动」写紧凑
     F.spec:SetText(ns.L(cur.zh or "", SPEC_EN[cur.zh] or (full:match("/(.+)$") or "")) .. " · " .. (ns.BisPhase() == "P" and ns.L("开荒前", "pre") or ns.L("毕业", "BiS"))

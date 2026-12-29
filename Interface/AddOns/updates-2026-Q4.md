@@ -2,6 +2,33 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-29 - Update two addon packages (EllesmereUI 10.2.7, GearInsight Forever 1.15.13)
+
+- Update EllesmereUI 10.2.6 to 10.2.7 (the eight installed modules, [file 10696506](https://www.curseforge.com/wow/addons/ellesmereui/files/10696506), 2026-12-29, stable) and GearInsight Forever 1.15.12 to 1.15.13 (beta channel, which counts for it, [file 10698529](https://www.curseforge.com/wow/addons/gearinsight-forever/files/10698529), 2026-12-29). Replaced folders hold the release contents, with the local patches reapplied. Every TOC keeps Interface 16001 and changes only its version, and no addon folder is added or removed.
+- Held: MapUtils 1.10.100 (forever build, [file 10708285](https://www.curseforge.com/wow/addons/maputils/files/10708285), 2026-12-29) stays at 1.10.65. Its error reporter (`libs/D4Lib/D4Errors.lua`) still joins a password-protected hidden chat channel by itself while a MapUtils error is saved and unsent, and no setting turns that off. The rest of the release was not reviewed.
+- GearInsight 1.15.13 review, no new guard rule needed:
+  - Level-60 BiS lists: stronger raid and tier 1 items come first again within the top 20 Hyjal Summit data, so many first choices change. Shared sets are labelled BiS or pre-raid.
+  - Group assignments (`/gi ps`, or Assign on the group buff check): a new look, filters and scrolling, and targets by role or player. In raids its suggestions now include Paladin auras, Warlock curses and soulstone targets. Leaders see how many assigned players still have buffs missing.
+  - Click-only: a Nudge button whispers the players responsible for missing buffs, never in combat or while chat is locked, and at most every 30 seconds.
+  - Saved settings: assignment plans can be saved per zone (`party.tpls`, with player names). The settings export does not include them.
+  - The gear insight button on the character and inspect windows moves next to their close button. The panel is still kept from opening by itself (`gi.gearside`).
+  - No new automatic chat posts, addon message types, console settings, key bindings or login windows. What's New 1.15.13 is held by `QuietLogin.lua`.
+- EllesmereUI 10.2.7 review, no new guard rule needed:
+  - Professions window: the skill-up chance follows each skill point, and its panel leaves room for an enchant's item slot and can sit below a long recipe.
+  - Tooltips switch to their own font when the game loads it late, and Undo works on the first press after Edit Blacklist or Edit Tracked Auras.
+  - Sparkles prints a line in your own chat when the game's Interact key option is switched off while it is on. Sparkles stays off (`euife.lootsparkles`).
+  - Some fallbacks for older clients are removed. The item functions now called directly are named in the installed client.
+  - Its other fixes are in modules not installed here or for retail. No new default-on automation, chat or addon messages, saved-settings migrations or login windows.
+- Guard: unchanged at 0.55.0, 99 rules.
+- Local patches: 45 (one new), the other 44 at their anchors. GearInsight 1.15.13 calls `SetWordWrap` without its font string while it builds the group assignments window, which stops the window from opening. The new patch to `GearInsight_Forever_PartyUI/PartyPanel.lua` corrects the call. The test, written first and failing before the patch, runs the installed function.
+- Backup: `WoW Addon Backups/_forever_/daily-20261229-130009`.
+- Verification:
+  - 3,467 Lua files under AddOns compile under Lua 5.1.
+  - 165 guard tests pass; the rule count is 99.
+  - 165 pytest tests, the 10 price feed tests and the patch check (45 patches) pass.
+  - The adoption suite, wizard (100), sync (250), helper (3) and watcher (43) checks pass.
+  - Nothing was run in game or checked at the three supported resolutions.
+
 ## 2026-12-28 - Update two addon packages (EllesmereUI 10.2.6, GearInsight Forever 1.15.12)
 
 - Update EllesmereUI 10.2.5 to 10.2.6 (the eight installed modules, [file 10675455](https://www.curseforge.com/wow/addons/ellesmereui/files/10675455), 2026-12-28, stable) and GearInsight Forever 1.15.10 to 1.15.12 (beta channel, which counts for it, [file 10671222](https://www.curseforge.com/wow/addons/gearinsight-forever/files/10671222), 2026-12-28). Replaced folders hold the release contents, with the local patches reapplied. Every TOC keeps Interface 16001, and no addon folder is added or removed.

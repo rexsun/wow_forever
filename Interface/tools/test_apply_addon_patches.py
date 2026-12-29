@@ -505,6 +505,30 @@ class ApplyAddonPatchesTests(unittest.TestCase):
         self.assertEqual(timer_alone, "TOP TOP 0 -110")
         self.assertEqual(dragged, "TOPLEFT BOTTOMLEFT 10 20")
 
+    def test_installed_gi_assignments_window_text_is_built_without_word_wrap(self) -> None:
+        relative = "GearInsight_Forever_PartyUI/PartyPanel.lua"
+        text = (ADDONS / relative).read_text(encoding="utf-8").replace("\r\n", "\n")
+        start = text.index("local function text(parent, sz, outline)")
+        body = text[start : text.index("\nend\n", start) + len("\nend\n")]
+        run = self._lua().eval(
+            """function(body)
+                local label, wrap = {}, nil
+                function label:SetFont() end
+                function label:SetJustifyH() end
+                function label:SetTextColor() end
+                function label.SetWordWrap(self, value)
+                    assert(self == label, "SetWordWrap called without its font string")
+                    wrap = value
+                end
+                local parent = { CreateFontString = function() return label end }
+                local ok, err = pcall(assert(load(body .. "return text", "text", "t", { FONT = "font" }))(), parent, 11)
+                return ok, tostring(err), wrap
+            end"""
+        )
+        ok, error, wrap = run(body)
+        self.assertTrue(ok, error)
+        self.assertIs(wrap, False)
+
     def test_installed_eui_keeps_no_character_guid_without_assigned_profiles(self) -> None:
         text = (ADDONS / "EllesmereUI/EllesmereUI_Profiles.lua").read_text(encoding="utf-8").replace("\r\n", "\n")
         start = text.index("function EllesmereUI.PreSeedSpecProfile()")

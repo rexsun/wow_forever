@@ -534,7 +534,14 @@ function B.RowText(row)
         s = table.concat(p, " · ")
     end
     local far = row.far > 0 and string.format(L("  |cff9a9a9a读不到 %d|r", "  |cff9a9a9a%d out of range|r"), row.far) or ""
-    local who = "|cff8c96a6  ← " .. short(row.prov[1] or "") .. (#row.prov > 1 and ("+" .. (#row.prov - 1)) or "") .. "|r"
+    local who
+    if row.planned and row.who then
+        local bad = {}
+        for w, r in pairs(row.who) do if #(r.miss or {}) > 0 or #(r.soon or {}) > 0 then bad[#bad + 1] = short(w) end end
+        table.sort(bad)
+        if #bad > 0 then who = "|cfffb7185  ← " .. L("未刷:", "miss:") .. bad[1] .. (#bad > 1 and ("+" .. (#bad - 1)) or "") .. "|r" end
+    end
+    if not who then who = "|cff8c96a6  ← " .. short(row.prov[1] or "") .. (#row.prov > 1 and ("+" .. (#row.prov - 1)) or "") .. "|r" end
     -- 11-26 用户截图「加上图标」：行首带技能图标（内嵌贴图，不多建控件；拿不到就不带）
     local ok, tex = pcall((C_Spell and C_Spell.GetSpellTexture) or GetSpellTexture, (row.t.ids or row.t.sub[1].ids)[1])
     -- 11-26 用户截图「UI美化」：一行拆三栏（图标+名字 / 状态 / 谁给），面板按栏对齐；第一个返回值仍是整行
@@ -712,11 +719,19 @@ local function menu(self, mb, down)
     if mb == "RightButton" then B.Pop(rawget(self, "row")) end
 end
 local WIN_SRC = [=[
-local B,ui,L,inCombat,savePos,menu=...
+local B,ui,L,inCombat,savePos,menu,ns=...
 local function rowTip(self)
  local r=rawget(self,"row")
  if not(r and not r.t.aura and GameTooltip and GameTooltip.SetOwner)then return end
  GameTooltip:SetOwner(self,"ANCHOR_RIGHT");GameTooltip:AddLine("|cff33ff99GI|r "..B.Name(r.t),1,1,1)
+ if r.planned and r.who then
+  local ks={};for k in pairs(r.who) do ks[#ks+1]=k end;table.sort(ks)
+  for _,k in ipairs(ks) do
+   local w=r.who[k]
+   if w and #w.miss>0 then GameTooltip:AddLine(L("未刷 · ","Miss · ")..k.." "..string.format(L("缺%d：","-%d: "),#w.miss)..table.concat(w.miss,L("、",", ")),1,0.45,0.45,true) end
+   if w and #w.soon>0 then local sn={};for _,x in ipairs(w.soon) do sn[#sn+1]=x.name end;GameTooltip:AddLine(L("快到期 · ","Exp · ")..k.."："..table.concat(sn,L("、",", ")),1,0.82,0.25,true) end
+  end
+ end
  local mt=B.MissText(r);if mt then GameTooltip:AddLine(mt,1,0.45,0.35,true) end
  if r.prov[1] then GameTooltip:AddLine(table.concat(r.prov," · "),0.72,0.78,0.86,true) end
  GameTooltip:Show()
@@ -763,6 +778,22 @@ return function()
  local ah=ui.assign:CreateTexture(nil,"HIGHLIGHT");ah:SetAllPoints(ui.assign);ah:SetColorTexture(1,0.82,0,0.22)
  ui.assign.fs=ui.assign:CreateFontString(nil,"OVERLAY","GameFontNormalSmall");ui.assign.fs:SetAllPoints(ui.assign);ui.assign.fs:SetText("|cff88d8ff"..L("分配","Assign").."|r")
  ui.assign:SetScript("OnClick",function() B.OpenAssign("") end)
+ ui.miss=CreateFrame("Button",nil,win);ui.miss:SetSize(48,16);ui.miss:SetPoint("RIGHT",ui.assign,"LEFT",-4,0)
+ ui.miss.bd=ui.miss:CreateTexture(nil,"BACKGROUND",nil,-1);ui.miss.bd:SetAllPoints(ui.miss);ui.miss.bd:SetColorTexture(0.98,0.44,0.52,0.65)
+ local mf=ui.miss:CreateTexture(nil,"BACKGROUND");mf:SetPoint("TOPLEFT",1,-1);mf:SetPoint("BOTTOMRIGHT",-1,1);mf:SetColorTexture(0.16,0.08,0.11,0.92)
+ local mh=ui.miss:CreateTexture(nil,"HIGHLIGHT");mh:SetAllPoints(ui.miss);mh:SetColorTexture(1,0.82,0,0.22)
+ ui.miss.fs=ui.miss:CreateFontString(nil,"OVERLAY","GameFontNormalSmall");ui.miss.fs:SetAllPoints(ui.miss)
+ ui.miss:SetScript("OnClick",function() B.OpenAssign("miss") end)
+ ui.miss:SetScript("OnEnter",function(self)
+  local PP=ns.PartyPlan
+  if not(PP and PP.MissTip and GameTooltip and GameTooltip.SetOwner) then return end
+  local ok,ls=pcall(PP.MissTip,B.rows);if not(ok and ls and #ls>0) then return end
+  GameTooltip:SetOwner(self,"ANCHOR_RIGHT");GameTooltip:ClearLines()
+  for _,l in ipairs(ls) do GameTooltip:AddLine(l[1],l[2],l[3],l[4],true) end
+  GameTooltip:Show()
+ end)
+ ui.miss:SetScript("OnLeave",GameTooltip_Hide)
+ ui.miss:Hide()
  ui.mine=win:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall");ui.mine:SetPoint("BOTTOMLEFT",8,5);ui.mine:SetPoint("RIGHT",-8,0);ui.mine:SetJustifyH("LEFT")
  if ui.mine.SetWordWrap then ui.mine:SetWordWrap(true) end
  win:Hide();B.win=win
@@ -772,7 +803,7 @@ end
 local function build()
     local fn = WIN_SRC and (loadstring or load)(WIN_SRC, "=BuffCheckWin")
     WIN_SRC = nil
-    local mk = fn and fn(B, ui, L, inCombat, savePos, menu)
+    local mk = fn and fn(B, ui, L, inCombat, savePos, menu, ns)
     if mk then win = mk() end
 end
 -- 全队灵魂石框显示着 → 贴在它下面；否则自己的位置
@@ -849,6 +880,17 @@ function B.Draw(rows)
     local PP, mine = ns.PartyPlan, nil
     if PP and PP.MineLine then local ok, v = pcall(PP.MineLine, rows); mine = ok and v or nil end
     ui.mine:SetText(mine or "")
+    if ui.miss then
+        local ok, cnt
+        if PP and PP.MissCount then ok, cnt = pcall(PP.MissCount, rows) end
+        if ok and cnt ~= nil then
+            ui.miss.fs:SetText(cnt > 0 and ("|cfffb7185" .. L("未刷", "Miss") .. " " .. cnt .. "|r") or ("|cff4ade80" .. L("全齐", "OK") .. "|r"))
+            ui.miss.bd:SetColorTexture(cnt > 0 and 0.98 or 0.29, cnt > 0 and 0.44 or 0.87, cnt > 0 and 0.52 or 0.50, cnt > 0 and 0.72 or 0.45)
+            if not fight then ui.miss:Show() end
+        elseif not fight then
+            ui.miss:Hide()
+        end
+    end
     if not fight then
         -- 11-30 用户截图：「我的任务」太长折成两行往上压住光环行 → 改成接在最后一行下面往下折，窗口跟着加高
         ui.mine:ClearAllPoints(); ui.mine:SetPoint("TOPLEFT", 8, -28 - math.max(n, 1) * 20); ui.mine:SetPoint("RIGHT", -8, 0)

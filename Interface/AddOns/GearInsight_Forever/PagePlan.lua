@@ -495,8 +495,8 @@ end
 -- 12-16 外网推荐：S 行 = 毕业（wowtbc t1），P 行 = 开荒前（wowtbc pre-raid）；BiS 页下拉选（ns.db.ui.bisPhase = "pre"），没有 P 行退回 S 行
 local function bisPhase() local u = ns.db and ns.db.ui; return (u and u.bisPhase == "pre") and "P" or "S" end
 ns.BisPhase = bisPhase
-local function bisSpec(full)
-    local fac, ph = bisFaction(), bisPhase()
+local function bisSpec(full, phase)
+    local fac, ph = bisFaction(), phase or bisPhase()
     local ck = full .. "|" .. (fac or "") .. ph
     local c = bisSpC[ck]
     if c then return c end

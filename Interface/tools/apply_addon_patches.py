@@ -522,6 +522,13 @@ PATCHES = (
         "local function leave(name, any)\n"
         "    if C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() then return end\n",
     ),
+    # 1.15.13 calls this method without its font string, so building the group assignments window
+    # (/gi ps) throws at its title and the window never opens.
+    Patch(
+        "GearInsight_Forever_PartyUI/PartyPanel.lua",
+        "    if f.SetWordWrap then f.SetWordWrap(false) end\n",
+        "    if f.SetWordWrap then f:SetWordWrap(false) end\n",
+    ),
 )
 
 # Any other use of these markers means upstream added a reference the patches do not cover.

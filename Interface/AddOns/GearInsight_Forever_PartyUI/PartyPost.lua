@@ -126,3 +126,87 @@ function UI.TellClick()
     ns.Print(n > 0 and string.format(L("分配已密给 %d 人", "Whispered assignments to %d"), n) or L("除了你没有别的负责人", "No one else to whisper"))
     return n
 end
+
+-- 12-28 团长开怪前实战提效：「催补缺口」= 只私聊当前真正有缺口（缺人 / 快到期 / 没开光环或开错光环）的负责人，不打扰已经补齐的人
+--   ⛔ 只由「催补缺口」按钮点击调用；只查已下发分配表；战斗中 / 聊天锁不发；30 秒内不重复催
+function UI.NudgeLines(plan)
+    local B = ns.BuffCheck
+    if not (plan and B) then return {} end
+    local me, by, order = PP.Me(), {}, {}
+    local rows = B.rows or {}
+    local function addGap(who, msg)
+        if not who or who == me then return end
+        if not by[who] then by[who] = {}; order[#order + 1] = who end
+        local t = by[who]
+        for _, x in ipairs(t) do if x == msg then return end end
+        t[#t + 1] = msg
+    end
+    for _, e in ipairs(plan.a or {}) do
+        local s = PP.BYK[e.s]
+        if s and e.who and e.who ~= me then
+            if s.t then
+                for _, row in ipairs(rows) do
+                    if row.t == s.t and row.who and row.who[e.who] then
+                        local w = row.who[e.who]
+                        if #w.miss > 0 then
+                            local ns3 = {}
+                            for i = 1, math.min(3, #w.miss) do ns3[i] = PP.Short(w.miss[i]) end
+                            local tail = #w.miss > 3 and (C("等", "+") .. #w.miss .. C("人", "")) or ""
+                            addGap(e.who, string.format(C("%s缺%d（%s%s）", "%s missing %d (%s%s)"),
+                                PP.SvcName(e.s, true), #w.miss, table.concat(ns3, C("、", ",")), tail))
+                        elseif #w.soon > 0 then
+                            addGap(e.who, string.format(C("%s快到期%d人", "%s expiring (%d)"), PP.SvcName(e.s, true), #w.soon))
+                        end
+                    end
+                end
+            elseif s.auraKey then
+                for _, row in ipairs(rows) do
+                    if row.t and row.t.k == "aura" and row.qs then
+                        for _, q in ipairs(row.qs) do
+                            if q.n == e.who then
+                                if q.st == "off" then
+                                    addGap(e.who, string.format(C("%s（当前未开）", "%s (off)"), PP.SvcName(e.s, true)))
+                                elseif q.st == "on" and q.s and q.s.k ~= s.auraKey then
+                                    addGap(e.who, string.format(C("请切%s（当前开了%s）", "switch to %s (now %s)"),
+                                        PP.SvcName(e.s, true), C(q.s.cn, q.s.en)))
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local out = {}
+    for _, w in ipairs(order) do
+        out[#out + 1] = { w, C("【催补】麻烦补一下：", "[Rebuff] Please refresh: ") .. table.concat(by[w], C("｜", " | ")) }
+    end
+    return out
+end
+
+function UI.NudgeClick()
+    if not UI.CanEdit() then return false end
+    local BA = ns.BuffAsk
+    if not (BA and BA.Send and BA.CanChat) then return false end
+    if UI.state ~= "pub" or not PP.cur then ns.Print(L("先点「下发」，再催补缺口", "Send the plan first")); return false end
+    if not BA.CanChat() then ns.Print(L("战斗中 / 聊天被锁，现在发不了", "Can't whisper in combat / chat lockdown")); return false end
+    if UI.nudgeAt and gt() - UI.nudgeAt < UI.POST_AGAIN then ns.Print(L("刚催补过，30 秒内不重复密", "Just nudged; wait 30s")); return false end
+    local r = PP.Roster(ns.BuffCheck and ns.BuffCheck.members or {})
+    local list, n = UI.NudgeLines(PP.cur), 0
+    if #list == 0 then
+        ns.Print(L("当前已下发的分配里没有检测到缺口（都补齐了）", "No missing buffs or auras detected for current plan"))
+        return 0
+    end
+    for _, x in ipairs(list) do
+        local m = PP.Find(r, x[1])
+        if not m or m.online ~= false then
+            local to, text = m and m.full or x[1], x[2]
+            if n == 0 then BA.Send(text, "WHISPER", to)
+            elseif C_Timer and C_Timer.After then C_Timer.After(n * UI.POST_GAP, function() if BA.CanChat() then BA.Send(text, "WHISPER", to) end end) end
+            n = n + 1
+        end
+    end
+    UI.nudgeAt = gt()
+    ns.Print(string.format(L("已精准催补 %d 位负责人", "Nudged %d responsible player(s)"), n))
+    return n
+end

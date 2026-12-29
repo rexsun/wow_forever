@@ -54,12 +54,14 @@ function ns.BisCodeDecode(code)
     return { cls = cls, ws = s.ws, full = s.full, zh = s.zh, items = items, ench = ench }
 end
 
--- 当前页面显示的那一套：{ cls, ws, full, zh, items, ench, n }；页面没开 → nil
+-- 当前页面显示的那一套：{ cls, ws, full, zh, phase, items, ench, n }；页面没开 → nil
 function ns.BisCurSet()
     local F, cells = ns._BisFrame()
     local cur = (ns.GearPage or {}).curTop
     if not (F and F:IsShown() and cells and cur and cur.full) then return nil end
-    local set = { full = cur.full, zh = cur.zh, items = {}, ench = {}, n = 0 }
+    local vw = ns._BisViewState and ns._BisViewState()
+    local ph = (vw and vw.phase) or (ns.BisPhase and ns.BisPhase()) or "S"
+    local set = { full = cur.full, zh = cur.zh, phase = ph, items = {}, ench = {}, n = 0 }
     set.cls, set.ws = cur.full:match("^(%a+)/(%a+)$")
     for _, c in ipairs(cells) do
         if c.it then set.items[c.key] = c.it.id; set.n = set.n + 1 end
@@ -79,11 +81,14 @@ ns._BisItemLink = itemLink   -- 测试用
 -- 拼要发的几行（每行 ≤ 255 字节，UTF-8 按字节算）→ lines, 用了纯文本名字的件数
 function ns.BisShareLines(set, mode)
     local nm = ns._BisSetName(set.cls, set.zh, set.ws, true)
+    local pre = set.phase == "P"
     if mode == "short" then
         local code = ns.BisCodeEncode(set.cls, set.ws, set.items, set.ench)
-        return { ns.ChatL("【GearInsight 配装】", "[GearInsight set] ") .. nm .. ns.ChatL(" 60级BiS ", " Lv60 BiS ") .. (code or "") }, 0
+        local tag = pre and ns.ChatL(" 60级开荒前BiS ", " Lv60 Pre-Raid BiS ") or ns.ChatL(" 60级BiS ", " Lv60 BiS ")
+        return { ns.ChatL("【GearInsight 配装】", "[GearInsight set] ") .. nm .. tag .. (code or "") }, 0
     end
-    local lines, cur, miss = { ns.ChatL("【GearInsight】", "[GearInsight] ") .. nm .. string.format(ns.ChatL(" 60 级 BiS（%d 件）", " Lv60 BiS (%d items)"), set.n) }, "", 0
+    local hdr = pre and ns.ChatL(" 60 级开荒前 BiS（%d 件）", " Lv60 Pre-Raid BiS (%d items)") or ns.ChatL(" 60 级 BiS（%d 件）", " Lv60 BiS (%d items)")
+    local lines, cur, miss = { ns.ChatL("【GearInsight】", "[GearInsight] ") .. nm .. string.format(hdr, set.n) }, "", 0
     for _, k in ipairs(SLOTS) do
         local id = set.items[k]
         if id then
@@ -216,10 +221,31 @@ function ns.BisViewSum(F, vw, cls, cur, n)
     b:Show()
     F.sum:SetPoint("RIGHT", b, "LEFT", -6, 0)
     local nm = ns._BisSetName(cls, cur.zh, (cur.full or ""):match("/(.+)$"))
-    F.sum:SetText("|cff33ff99GI|r " .. (vw.by and string.format(ns.L("|cffffffff%s|r 分享的 |cffffd100%s|r 60 级 BiS（%d 件）", "|cffffffff%s|r shared |cffffd100%s|r Lv60 BiS (%d)"), vw.by, nm, n)
-        or string.format(ns.L("正在看：|cffffd100%s|r 60 级 BiS", "Viewing: |cffffd100%s|r Lv60 BiS"), nm)))
+    local pre = vw.phase == "P"
+    F.sum:SetText("|cff33ff99GI|r " .. (vw.by and string.format(pre
+        and ns.L("|cffffffff%s|r 分享的 |cffffd100%s|r 60 级开荒前 BiS（%d 件）", "|cffffffff%s|r shared |cffffd100%s|r Lv60 Pre-Raid BiS (%d)")
+        or ns.L("|cffffffff%s|r 分享的 |cffffd100%s|r 60 级 BiS（%d 件）", "|cffffffff%s|r shared |cffffd100%s|r Lv60 BiS (%d)"), vw.by, nm, n)
+        or string.format(pre
+        and ns.L("正在看：|cffffd100%s|r 60 级开荒前 BiS", "Viewing: |cffffd100%s|r Lv60 Pre-Raid BiS")
+        or ns.L("正在看：|cffffd100%s|r 60 级 BiS", "Viewing: |cffffd100%s|r Lv60 BiS"), nm)))
     F.sumHit:SetScript("OnEnter", viewTip)
-    F.spec:SetText(nm .. ns.L(" · 查看 ▼", " · view ▼"))
+    F.spec:SetText(nm .. (pre and ns.L(" · 开荒前 ▼", " · pre ▼") or ns.L(" · 查看 ▼", " · view ▼")))
+end
+
+-- 12-28 识别分享串属于「毕业 (S)」还是「开荒前 (P)」（兼容旧版无阶段位的 GIB1 串，避免把别人分享的开荒前套装错挂海山实测标题）
+local function detectSharedPhase(d)
+    if not (d and d.full and d.items and ns.BisSpecRaw and ns.BisPicks) then return nil end
+    local curS, curP = ns.BisSpecRaw(d.full, "S"), ns.BisSpecRaw(d.full, "P")
+    if not (curS and curP) then return nil end
+    local pS, pP = ns.BisPicks(curS, d.cls), ns.BisPicks(curP, d.cls)
+    local hs, hp = 0, 0
+    for k, id in pairs(d.items) do
+        if pS[k] and pS[k].id == id then hs = hs + 1 end
+        if pP[k] and pP[k].id == id then hp = hp + 1 end
+    end
+    if hp > hs then return "P" end
+    if hs > hp then return "S" end
+    return nil
 end
 
 -- 聊天里点「查看整套配装」（_Group/BisLinkFilter.lua 转来）：打开推荐装备页的 60 级 BiS，进查看模式显示发送人那一套
@@ -227,6 +253,7 @@ function ns.BisOpenShared(code, who)
     local d = ns.BisCodeDecode(code)
     if not d then ns.Print(ns.L("这条配装认不出来（可能是更新版本的插件发的）", "Can't read this shared set (maybe from a newer addon version)")); return false end
     d.by = (type(who) == "string" and who ~= "") and who or ns.L("队友", "Someone")
+    d.phase = detectSharedPhase(d)
     local B, db = ns.BisData, ns.db
     db.ui = db.ui or {}
     db.ui.gearTgt = ((UnitLevel and UnitLevel("player")) or 0) < (B.lv or 60) and (B.lv or 60) or nil   -- 同 BisOpenSlot：不到 60 级把目标等级定到 60
