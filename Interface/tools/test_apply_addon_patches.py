@@ -123,6 +123,34 @@ class ApplyAddonPatchesTests(unittest.TestCase):
         self.assertIn('MapUtils:IsModuleEnabled("MAPWINDOW")', line)
         self.assertIn('MAUTTAB["WORLDMAPFADE"] ~= false', line)
 
+    def test_installed_maputils_does_not_load_its_error_reporter(self) -> None:
+        maputils = ADDONS / "MapUtils"
+        for manifest in [*maputils.rglob("*.xml"), *maputils.rglob("*.toc")]:
+            for line in manifest.read_text(encoding="utf-8").splitlines():
+                if "D4Errors" in line:
+                    self.assertTrue(line.startswith("<!--"), f"{manifest.name}: {line}")
+
+    def test_installed_maputils_joins_only_its_switchable_channel(self) -> None:
+        # comm.lua's transport channel has a switch in /maputils; any other join needs a review.
+        joins = {
+            path.name
+            for path in (ADDONS / "MapUtils").rglob("*.lua")
+            if any(call in path.read_text(encoding="utf-8") for call in ("JoinTemporaryChannel", "JoinChannelByName"))
+        }
+        self.assertEqual(joins, {"comm.lua", "D4Errors.lua"})
+
+    def test_installed_maputils_tolerates_the_missing_error_reporter(self) -> None:
+        # Every other file must fetch the registry into a local and check it before use.
+        for path in (ADDONS / "MapUtils").rglob("*.lua"):
+            if path.name.startswith("D4Errors"):
+                continue
+            lines = path.read_text(encoding="utf-8").splitlines()
+            for number, line in enumerate(lines):
+                if "D4ErrorsRegistry" not in line:
+                    continue
+                name = line.split("=")[0].replace("local", "").strip()
+                self.assertIn(f'type({name}) ', "\n".join(lines[number + 1 : number + 3]), f"{path.name}:{number + 1}")
+
     def test_installed_auctionator_loads_classic_crafting_data_once_on_forever(self) -> None:
         # 349 moves Forever's disenchant, prospect and mill data into camelot-gated TOC lines; the
         # classic and mainline manifests must not load a second copy on this client.

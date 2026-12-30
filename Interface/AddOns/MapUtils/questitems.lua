@@ -67,8 +67,19 @@ function QI.NpcIDFromGUID(guid)
 	return tonumber(npcID)
 end
 
+function QI.CanAccessTable(tbl)
+	if type(tbl) ~= "table" or QI.IsSecret(tbl) then return false end
+	if canaccesstable ~= nil then return canaccesstable(tbl) == true end
+	if issecrettable ~= nil then
+		local ok, secret = pcall(issecrettable, tbl)
+		if ok and secret == true then return false end
+	end
+
+	return true
+end
+
 function QI.GetUnitNpcID(tooltip, data)
-	if type(data) == "table" then
+	if QI.CanAccessTable(data) then
 		local npcID = QI.NpcIDFromGUID(data.guid)
 		if npcID ~= nil then return npcID end
 	end
@@ -107,15 +118,15 @@ end
 function QI.GetItemName(itemID)
 	if C_Item and C_Item.GetItemNameByID then
 		local name = C_Item.GetItemNameByID(itemID)
-		if type(name) == "string" and name ~= "" and not QI.IsSecret(name) then return name end
+		if type(name) == "string" and not QI.IsSecret(name) and name ~= "" then return name end
 	end
 
 	if C_Item and C_Item.GetItemInfo then
 		local name = C_Item.GetItemInfo(itemID)
-		if type(name) == "string" and name ~= "" and not QI.IsSecret(name) then return name end
+		if type(name) == "string" and not QI.IsSecret(name) and name ~= "" then return name end
 	elseif GetItemInfo then
 		local name = GetItemInfo(itemID)
-		if type(name) == "string" and name ~= "" and not QI.IsSecret(name) then return name end
+		if type(name) == "string" and not QI.IsSecret(name) and name ~= "" then return name end
 	end
 
 	if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, itemID) end
@@ -137,7 +148,24 @@ function QI.GetItemIcon(itemID)
 	return nil
 end
 
+function QI.GetStanding(factionID)
+	if C_Reputation and C_Reputation.GetFactionDataByID then
+		local data = C_Reputation.GetFactionDataByID(factionID)
+		if data and data.name and type(data.currentStanding) == "number" and not QI.IsSecret(data.currentStanding) then return data.currentStanding end
+
+		return nil
+	end
+
+	if GetFactionInfoByID then
+		local name, _, _, _, _, barValue = GetFactionInfoByID(factionID)
+		if name and type(barValue) == "number" and not QI.IsSecret(barValue) then return barValue end
+	end
+
+	return nil
+end
+
 function QI.CanStartQuest(questID, quest, playerSide, playerRace, playerClass, playerLevel)
+	if MapUtils.IsQuestIgnored ~= nil and MapUtils:IsQuestIgnored(questID) then return false end
 	if QI.active[questID] ~= nil or QI.IsQuestDone(questID) then return false end
 	if quest == nil then return true end
 	if quest[6] and playerLevel and playerLevel > quest[6] then return false end
@@ -148,8 +176,16 @@ function QI.CanStartQuest(questID, quest, playerSide, playerRace, playerClass, p
 	if quest[10] and not QI.AnyDone(quest[10]) then return false end
 	if quest[11] and QI.AnyTaken(quest[11]) then return false end
 	if quest[12] and (QI.active[quest[12]] ~= nil or QI.IsQuestDone(quest[12])) then return false end
+	if quest[14] and MapUtils:GetConfig("QUESTGIVERHIDEREPUTATION", true) == true then
+		local standing = QI.GetStanding(quest[14][1])
+		local isInst = MapUtils.GetQuestInstanceKind ~= nil and MapUtils:GetQuestInstanceKind(questID, quest, true) ~= nil
+		if not isInst and (standing == nil or standing < quest[14][2]) then return false end
+	end
+
+	if quest[15] and (QI.GetStanding(quest[15][1]) or -math.huge) >= quest[15][2] then return false end
 	if quest[16] and QI.KnowsSpell(math.abs(quest[16])) ~= (quest[16] > 0) then return false end
 	if quest[17] and QI.active[quest[17]] == nil then return false end
+	if quest[27] and QI.IsQuestDone(quest[27]) then return false end
 
 	return true
 end
@@ -222,7 +258,8 @@ function QI.ItemIDFromLink(link)
 end
 
 function QI.CleanObjectiveName(text)
-	local cleaned = string.gsub(text, "%s*[:ï¼š]%s*%d+%s*/%s*%d+%s*$", "")
+	local cleaned = string.gsub(text, "\239\188\154", ":")
+	cleaned = string.gsub(cleaned, "%s*:?%s*%d+%s*/%s*%d+%s*$", "")
 	cleaned = string.gsub(cleaned, "^%s*%d+%s*/%s*%d+%s*", "")
 	cleaned = string.gsub(cleaned, "%s*%(%s*%d+%s*/%s*%d+%s*%)%s*$", "")
 	cleaned = string.match(cleaned, "^%s*(.-)%s*$") or ""
@@ -272,11 +309,11 @@ function QI.IndexQuestObjectives(questID, logIndex)
 		local ok, objectives = pcall(C_QuestLog.GetQuestObjectives, questID)
 		if ok and type(objectives) == "table" then
 			for _, obj in ipairs(objectives) do
-				if type(obj) == "table" and obj.type == "item" and type(obj.text) == "string" and not QI.IsSecret(obj.text) then
+				if type(obj) == "table" and not QI.IsSecret(obj.type) and obj.type == "item" and type(obj.text) == "string" and not QI.IsSecret(obj.text) then
 					local fulfilled = type(obj.numFulfilled) == "number" and not QI.IsSecret(obj.numFulfilled) and obj.numFulfilled or nil
 					local required = type(obj.numRequired) == "number" and not QI.IsSecret(obj.numRequired) and obj.numRequired or nil
 					fulfilled, required = QI.ParseObjectiveCounts(obj.text, fulfilled, required)
-					QI.IndexObjective(questID, obj.text, fulfilled, required, obj.finished == true)
+					QI.IndexObjective(questID, obj.text, fulfilled, required, not QI.IsSecret(obj.finished) and obj.finished == true)
 				end
 			end
 
@@ -329,7 +366,7 @@ function QI.EnsureLog()
 				QI.active[questID] = {
 					["title"] = title,
 					["level"] = level,
-					["complete"] = done == true or done == 1
+					["complete"] = not QI.IsSecret(done) and (done == true or done == 1)
 				}
 				QI.IndexQuestObjectives(questID, index)
 				QI.IndexSpecialItem(questID, index)
@@ -342,7 +379,7 @@ function QI.EnsureLog()
 				QI.active[questID] = {
 					["title"] = type(title) == "string" and not QI.IsSecret(title) and title or nil,
 					["level"] = type(level) == "number" and not QI.IsSecret(level) and level or nil,
-					["complete"] = isComplete == 1 or isComplete == true
+					["complete"] = not QI.IsSecret(isComplete) and (isComplete == 1 or isComplete == true)
 				}
 				QI.IndexQuestObjectives(questID, index)
 				QI.IndexSpecialItem(questID, index)
@@ -360,6 +397,7 @@ end
 
 function QI.GetPlayerSide()
 	local faction = UnitFactionGroup and UnitFactionGroup("player")
+	if QI.IsSecret(faction) then return 0 end
 	if faction == "Alliance" then return 1 end
 	if faction == "Horde" then return 2 end
 
@@ -368,10 +406,10 @@ end
 
 function QI.GetItemDetails(tooltip, data)
 	local itemID, itemName = nil, nil
-	if type(data) == "table" and type(data.id) == "number" and not QI.IsSecret(data.id) then itemID = data.id end
+	if QI.CanAccessTable(data) and type(data.id) == "number" and not QI.IsSecret(data.id) then itemID = data.id end
 	if tooltip.GetItem then
 		local name, link = tooltip:GetItem()
-		if type(name) == "string" and name ~= "" and not QI.IsSecret(name) then itemName = name end
+		if type(name) == "string" and not QI.IsSecret(name) and name ~= "" then itemName = name end
 		if itemID == nil then itemID = QI.ItemIDFromLink(link) end
 	end
 
@@ -386,12 +424,12 @@ function QI.GetItemDetails(tooltip, data)
 	if itemName == nil then
 		if C_Item and C_Item.GetItemNameByID then
 			local name = C_Item.GetItemNameByID(itemID)
-			if type(name) == "string" and name ~= "" and not QI.IsSecret(name) then itemName = name end
+			if type(name) == "string" and not QI.IsSecret(name) and name ~= "" then itemName = name end
 		end
 
 		if itemName == nil then
 			local name = C_Item and C_Item.GetItemInfo and C_Item.GetItemInfo(itemID) or (GetItemInfo and GetItemInfo(itemID))
-			if type(name) == "string" and name ~= "" and not QI.IsSecret(name) then itemName = name end
+			if type(name) == "string" and not QI.IsSecret(name) and name ~= "" then itemName = name end
 		end
 	end
 
@@ -400,9 +438,9 @@ end
 
 function QI.ScanTooltipFlags(tooltip, data)
 	local isQuestLine, isStartLine = false, false
-	if type(data) == "table" and type(data.lines) == "table" then
+	if QI.CanAccessTable(data) and QI.CanAccessTable(data.lines) then
 		for _, entry in ipairs(data.lines) do
-			local text = type(entry) == "table" and entry.leftText or nil
+			local text = QI.CanAccessTable(entry) and entry.leftText or nil
 			if type(text) == "string" and not QI.IsSecret(text) then
 				if ITEM_BIND_QUEST and text == ITEM_BIND_QUEST then isQuestLine = true end
 				if ITEM_STARTS_QUEST and text == ITEM_STARTS_QUEST then
@@ -451,19 +489,21 @@ function QI.GetBagQuestInfo(tooltip, itemID)
 		bagItemID = GetContainerItemID(bag, slot)
 	end
 
-	if bagItemID ~= itemID then return false, nil end
+	if QI.IsSecret(bagItemID) or bagItemID ~= itemID then return false, nil end
 	if C_Container and C_Container.GetContainerItemQuestInfo then
 		local info = C_Container.GetContainerItemQuestInfo(bag, slot)
-		if type(info) == "table" then
-			local qid = type(info.questID) == "number" and info.questID > 0 and info.questID or nil
+		if QI.CanAccessTable(info) then
+			local qid = not QI.IsSecret(info.questID) and type(info.questID) == "number" and info.questID > 0 and info.questID or nil
+			local isQ = not QI.IsSecret(info.isQuestItem) and info.isQuestItem == true
 
-			return info.isQuestItem == true or qid ~= nil, qid
+			return isQ or qid ~= nil, qid
 		end
 	elseif GetContainerItemQuestInfo then
 		local isQuest, questID = GetContainerItemQuestInfo(bag, slot)
-		local qid = type(questID) == "number" and questID > 0 and questID or nil
+		local qid = not QI.IsSecret(questID) and type(questID) == "number" and questID > 0 and questID or nil
+		local isQ = not QI.IsSecret(isQuest) and (isQuest == true or isQuest == 1)
 
-		return isQuest == true or isQuest == 1 or qid ~= nil, qid
+		return isQ or qid ~= nil, qid
 	end
 
 	return false, nil
@@ -497,7 +537,7 @@ function QI.GetQuestTitle(questID, activeInfo, quest)
 	end
 
 	local title = C_QuestLog and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(questID)
-	if type(title) == "string" and title ~= "" and not QI.IsSecret(title) then return title, true end
+	if type(title) == "string" and not QI.IsSecret(title) and title ~= "" then return title, true end
 
 	return fallback, false
 end
@@ -691,18 +731,26 @@ function QI.OnTooltipSetItem(tooltip, data)
 	local icon = MapUtils.GetAddonIcon and MapUtils:GetAddonIcon()
 	local prefix = icon and ("|T" .. icon .. ":14:14:0:0|t ") or ""
 	for _, entry in ipairs(entries) do
-		local color = QI.GetQuestColor(entry.questID, entry.quest, entry.muted)
-		local levelText = entry.level and ("[" .. entry.level .. "] ") or ""
-		local left = prefix .. color .. levelText .. entry.title .. "|r"
+		local formatted
+		if MapUtils.FormatQuestTitle ~= nil then
+			formatted = MapUtils:FormatQuestTitle(entry.questID, entry.title, entry.level, entry.quest, entry.muted) .. MapUtils:FormatQuestGroupSuffix(entry.questID, entry.quest, entry.muted)
+		else
+			local color = QI.GetQuestColor(entry.questID, entry.quest, entry.muted)
+			local levelText = entry.level and ("[" .. entry.level .. "] ") or ""
+			formatted = color .. levelText .. entry.title .. "|r"
+		end
+
+		local left = prefix .. formatted
 		local right = entry.statusColor .. entry.status .. "|r"
 		tooltip:AddDoubleLine(left, right)
 		if not entry.loaded and MapUtils.WatchQuestTitleLine ~= nil then
 			local lineIndex = tooltip:NumLines()
-			local qid, questData, linePrefix, lineColor, lineLevel = entry.questID, entry.quest, prefix, color, levelText
+			local qid, questData, linePrefix, lineLevel, lineMuted = entry.questID, entry.quest, prefix, entry.level, entry.muted
 			MapUtils:WatchQuestTitleLine(tooltip, qid, lineIndex, function()
 				local updatedTitle = QI.GetQuestTitle(qid, nil, questData)
+				if MapUtils.FormatQuestTitle ~= nil then return linePrefix .. MapUtils:FormatQuestTitle(qid, updatedTitle, lineLevel, questData, lineMuted) .. MapUtils:FormatQuestGroupSuffix(qid, questData, lineMuted) end
 
-				return linePrefix .. lineColor .. lineLevel .. updatedTitle .. "|r"
+				return linePrefix .. QI.GetQuestColor(qid, questData, lineMuted) .. (lineLevel and ("[" .. lineLevel .. "] ") or "") .. updatedTitle .. "|r"
 			end)
 		end
 	end
@@ -730,16 +778,24 @@ function QI.OnTooltipSetUnit(tooltip, data)
 		local left = prefix .. format(MapUtils:Trans("LID_QUESTITEMDROPS"), itemText)
 		tooltip:AddDoubleLine(left, startsLabel, 0.7, 0.7, 0.7)
 		for _, entry in ipairs(group.quests) do
-			local color = QI.GetQuestColor(entry.questID, entry.quest, false)
-			local levelText = entry.level and ("[" .. entry.level .. "] ") or ""
-			tooltip:AddLine("   " .. color .. levelText .. entry.title .. "|r")
+			local formatted
+			if MapUtils.FormatQuestTitle ~= nil then
+				formatted = MapUtils:FormatQuestTitle(entry.questID, entry.title, entry.level, entry.quest, false) .. MapUtils:FormatQuestGroupSuffix(entry.questID, entry.quest, false)
+			else
+				local color = QI.GetQuestColor(entry.questID, entry.quest, false)
+				local levelText = entry.level and ("[" .. entry.level .. "] ") or ""
+				formatted = color .. levelText .. entry.title .. "|r"
+			end
+
+			tooltip:AddLine("   " .. formatted)
 			if not entry.loaded and MapUtils.WatchQuestTitleLine ~= nil then
 				local lineIndex = tooltip:NumLines()
-				local qid, questData, lineColor, lineLevel = entry.questID, entry.quest, color, levelText
+				local qid, questData, lineLevel = entry.questID, entry.quest, entry.level
 				MapUtils:WatchQuestTitleLine(tooltip, qid, lineIndex, function()
 					local updatedTitle = QI.GetQuestTitle(qid, nil, questData)
+					if MapUtils.FormatQuestTitle ~= nil then return "   " .. MapUtils:FormatQuestTitle(qid, updatedTitle, lineLevel, questData, false) .. MapUtils:FormatQuestGroupSuffix(qid, questData, false) end
 
-					return "   " .. lineColor .. lineLevel .. updatedTitle .. "|r"
+					return "   " .. QI.GetQuestColor(qid, questData, false) .. (lineLevel and ("[" .. lineLevel .. "] ") or "") .. updatedTitle .. "|r"
 				end)
 			end
 		end
@@ -811,10 +867,10 @@ for _, event in ipairs({"PLAYER_ENTERING_WORLD", "QUEST_LOG_UPDATE", "QUEST_ACCE
 	end
 end
 
-eventFrame:SetScript("OnEvent", function(_, event)
+eventFrame:SetScript("OnEvent", MapUtils.ProfileEvent("questitems OnEvent", function(_, event)
 	QI.dirty = true
 	if event == "PLAYER_ENTERING_WORLD" then QI.RegisterCompendiumProvider() end
-end)
+end))
 
 QI.RegisterCompendiumProvider()
 

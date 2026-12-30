@@ -55,6 +55,55 @@ function MapUtils:GetDiscoveryAreaTintChoices()
 	return choices
 end
 
+local function MergeSegments(buckets)
+	local segments = {}
+	for axis, list in pairs(buckets) do
+		table.sort(list)
+		local startVal = list[1]
+		local prevVal = startVal
+		for i = 2, #list do
+			local v = list[i]
+			if v == prevVal + 1 then
+				prevVal = v
+			elseif v ~= prevVal then
+				tinsert(segments, {axis, startVal, prevVal})
+				startVal = v
+				prevVal = v
+			end
+		end
+
+		if startVal ~= nil then tinsert(segments, {axis, startVal, prevVal}) end
+	end
+
+	return segments
+end
+
+local function AddEdge(buckets, axis, value)
+	local b = buckets[axis]
+	if b == nil then
+		b = {}
+		buckets[axis] = b
+	end
+
+	tinsert(b, value)
+end
+
+local function BuildAreaEdges(runs, cells)
+	local hBuckets = {}
+	local vBuckets = {}
+	for _, run in ipairs(runs) do
+		local cy, cx1, cx2 = run[1], run[2], run[3]
+		for cx = cx1, cx2 do
+			if not cells[(cy - 1) * 4096 + cx] then AddEdge(hBuckets, cy, cx) end
+			if not cells[(cy + 1) * 4096 + cx] then AddEdge(hBuckets, cy + 1, cx) end
+			if not cells[cy * 4096 + (cx - 1)] then AddEdge(vBuckets, cx, cy) end
+			if not cells[cy * 4096 + (cx + 1)] then AddEdge(vBuckets, cx + 1, cy) end
+		end
+	end
+
+	return MergeSegments(hBuckets), MergeSegments(vBuckets)
+end
+
 local function MergeRects(runs)
 	local rects = {}
 	local active = {}
@@ -62,14 +111,17 @@ local function MergeRects(runs)
 	for i = 1, #runs do
 		local run = runs[i]
 		local cy, cx1, cx2 = run[1], run[2], run[3]
-		if prevCy ~= nil and cy ~= prevCy + 1 then wipe(active) end
 		if prevCy ~= nil and cy ~= prevCy then
-			local nextActive = {}
-			for k, rect in pairs(active) do
-				if rect[2] == prevCy then nextActive[k] = rect end
-			end
+			if cy ~= prevCy + 1 then
+				wipe(active)
+			else
+				local nextActive = {}
+				for k, rect in pairs(active) do
+					if rect[2] == prevCy then nextActive[k] = rect end
+				end
 
-			active = nextActive
+				active = nextActive
+			end
 		end
 
 		prevCy = cy
@@ -137,6 +189,7 @@ local function ParseZoneData(mapID)
 
 			if #runs > 0 then
 				local rects = MergeRects(runs)
+				local hEdges, vEdges = BuildAreaEdges(runs, cells)
 				idx = idx + 1
 				tinsert(
 					areas,
@@ -148,6 +201,8 @@ local function ParseZoneData(mapID)
 						["ly"] = ly,
 						["rects"] = rects,
 						["cells"] = cells,
+						["hEdges"] = hEdges,
+						["vEdges"] = vEdges,
 					}
 				)
 			end
@@ -177,6 +232,8 @@ end
 local overlayFrame = nil
 local fillPool = {}
 local fillCount = 0
+local borderPool = {}
+local borderCount = 0
 local labelPool = {}
 local labelCount = 0
 local activeParsed = nil
@@ -203,6 +260,11 @@ local function HideAll()
 	end
 
 	fillCount = 0
+	for i = 1, borderCount do
+		borderPool[i]:Hide()
+	end
+
+	borderCount = 0
 	for i = 1, labelCount do
 		labelPool[i]:Hide()
 	end
@@ -253,6 +315,18 @@ local function AcquireFill()
 	return tex
 end
 
+local function AcquireBorder()
+	borderCount = borderCount + 1
+	local tex = borderPool[borderCount]
+	if tex == nil then
+		tex = overlayFrame:CreateTexture(nil, "ARTWORK", nil, 2)
+		if tex.SetSnapToPixelGrid ~= nil then tex:SetSnapToPixelGrid(false) end
+		borderPool[borderCount] = tex
+	end
+
+	return tex
+end
+
 local function AcquireLabel()
 	labelCount = labelCount + 1
 	local badge = labelPool[labelCount]
@@ -273,8 +347,26 @@ local function AcquireLabel()
 	return badge
 end
 
+local function LayoutBorder(tex, borderPx, halfBorder)
+	tex:ClearAllPoints()
+	tex:SetPoint("TOPLEFT", overlayFrame, "TOPLEFT", tex.bx - halfBorder, -(tex.by - halfBorder))
+	if tex.isH then
+		tex:SetSize(tex.len + borderPx, borderPx)
+	else
+		tex:SetSize(borderPx, tex.len + borderPx)
+	end
+end
+
 local function UpdateScaleOnly(scale)
+	lastCursorX = nil
+	lastCursorY = nil
 	local labelScale = 1 / scale
+	local borderPx = math.max(0.2, 1.4 / scale)
+	local halfBorder = borderPx * 0.5
+	for i = 1, borderCount do
+		LayoutBorder(borderPool[i], borderPx, halfBorder)
+	end
+
 	for i = 1, labelCount do
 		local badge = labelPool[i]
 		badge:SetScale(labelScale)
@@ -300,8 +392,10 @@ local function DrawCurrentZone(mapID, width, height, scale, tint)
 	local originX = ox * width
 	local originY = oy * height
 	local labelScale = 1 / scale
+	local borderPx = math.max(0.2, 1.4 / scale)
+	local halfBorder = borderPx * 0.5
 	local fillR, fillG, fillB, fillA = tint[1], tint[2], tint[3], tint[4]
-	local textR, textG, textB = tint[5], tint[6], tint[7]
+	local edgeR, edgeG, edgeB, edgeA = tint[5], tint[6], tint[7], tint[8]
 	local drawnAny = false
 
 	for _, area in ipairs(parsed.areas) do
@@ -321,6 +415,30 @@ local function DrawCurrentZone(mapID, width, height, scale, tint)
 				tex:Show()
 			end
 
+			for _, edge in ipairs(area.hEdges) do
+				local y, x1, x2 = edge[1], edge[2], edge[3]
+				local tex = AcquireBorder()
+				tex.isH = true
+				tex.bx = originX + x1 * cellW
+				tex.by = originY + y * cellH
+				tex.len = (x2 - x1 + 1) * cellW
+				LayoutBorder(tex, borderPx, halfBorder)
+				tex:SetColorTexture(edgeR, edgeG, edgeB, edgeA)
+				tex:Show()
+			end
+
+			for _, edge in ipairs(area.vEdges) do
+				local x, y1, y2 = edge[1], edge[2], edge[3]
+				local tex = AcquireBorder()
+				tex.isH = false
+				tex.bx = originX + x * cellW
+				tex.by = originY + y1 * cellH
+				tex.len = (y2 - y1 + 1) * cellH
+				LayoutBorder(tex, borderPx, halfBorder)
+				tex:SetColorTexture(edgeR, edgeG, edgeB, edgeA)
+				tex:Show()
+			end
+
 			local px = originX + area.lx * cellW
 			local py = originY + area.ly * cellH
 			local badge = AcquireLabel()
@@ -329,7 +447,7 @@ local function DrawCurrentZone(mapID, width, height, scale, tint)
 			badge:ClearAllPoints()
 			badge:SetPoint("CENTER", overlayFrame, "TOPLEFT", px / labelScale, -py / labelScale)
 			badge.text:SetText(tostring(area.index))
-			badge.text:SetTextColor(textR, textG, textB, 1)
+			badge.text:SetTextColor(edgeR, edgeG, edgeB, 1)
 			badge:Show()
 		end
 	end
@@ -389,8 +507,10 @@ local function UpdateOverlay()
 
 	EnsureOverlayFrame(canvas)
 	local prevFill = fillCount
+	local prevBorder = borderCount
 	local prevLabel = labelCount
 	fillCount = 0
+	borderCount = 0
 	labelCount = 0
 	activeParsed = nil
 	wipe(activeCellOwner)
@@ -400,6 +520,10 @@ local function UpdateOverlay()
 
 	for i = fillCount + 1, prevFill do
 		fillPool[i]:Hide()
+	end
+
+	for i = borderCount + 1, prevBorder do
+		borderPool[i]:Hide()
 	end
 
 	for i = labelCount + 1, prevLabel do
@@ -415,14 +539,15 @@ local function UpdateOverlay()
 end
 
 local function IsCursorOnCanvas(scroll, canvas)
+	local top = nil
 	if GetMouseFoci ~= nil then
 		local foci = GetMouseFoci()
-		local top = foci and foci[1]
-		if top ~= nil and top ~= scroll and top ~= canvas and top ~= scroll.Child and top ~= WorldMapFrame then return false end
+		top = foci and foci[1]
 	elseif GetMouseFocus ~= nil then
-		local top = GetMouseFocus()
-		if top ~= nil and top ~= scroll and top ~= canvas and top ~= scroll.Child and top ~= WorldMapFrame then return false end
+		top = GetMouseFocus()
 	end
+
+	if top ~= nil and top ~= scroll and top ~= canvas and top ~= scroll.Child and top ~= WorldMapFrame and not (MapUtils.IsWorldMapCatcher ~= nil and MapUtils:IsWorldMapCatcher(top)) then return false end
 
 	return true
 end
@@ -494,13 +619,14 @@ end
 local updater = CreateFrame("Frame", nil, WorldMapFrame)
 updater:Hide()
 updater:RegisterEvent("MAP_EXPLORATION_UPDATED")
-updater:SetScript("OnEvent", function()
+updater:SetScript("OnEvent", MapUtils.ProfileEvent("discoveryareas OnEvent", function()
 	dirty = true
 	if WorldMapFrame:IsShown() and MapUtils:IsDiscoveryAreasEnabled() then UpdateOverlay() end
-end)
+end))
 
 local function SyncUpdater()
-	if WorldMapFrame:IsShown() and MapUtils:IsDiscoveryAreasEnabled() then
+	local mapID = WorldMapFrame ~= nil and WorldMapFrame.GetMapID ~= nil and WorldMapFrame:GetMapID() or nil
+	if WorldMapFrame ~= nil and WorldMapFrame:IsShown() and MapUtils:IsDiscoveryAreasEnabled() and mapID ~= nil and rawData[mapID] ~= nil then
 		updater:Show()
 	else
 		updater:Hide()
@@ -527,6 +653,7 @@ if WorldMapFrame.OnMapChanged ~= nil then
 	hooksecurefunc(WorldMapFrame, "OnMapChanged", function()
 		dirty = true
 		HideTooltip()
+		SyncUpdater()
 		if WorldMapFrame:IsShown() and MapUtils:IsDiscoveryAreasEnabled() then UpdateOverlay() end
 	end)
 end

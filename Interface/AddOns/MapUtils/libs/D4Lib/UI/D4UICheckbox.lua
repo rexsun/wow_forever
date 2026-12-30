@@ -33,19 +33,20 @@ function UI.WindowMixin:AddCheckbox(tab)
     cb.uiElement = element
     element.checkbox = cb
     element.whatsNewControl = tab.whatsNewControl
-    if tab.tooltip then
+    if tab.tooltip or tab.tooltipTitle then
         local tooltipTarget = row or cb
-        if not row then cb:SetHitRectInsets(0, UI.ROW - holder:GetWidth(), 0, 0) end
-        local function HideTooltip(sel)
-            if GameTooltip:GetOwner() == sel then GameTooltip:Hide() end
+        if not row then
+            local function UpdateHitRect()
+                local w = holder:GetWidth() or UI.ROW
+                if tab.onReset then w = math.max(UI.ROW, w - 68) end
+                cb:SetHitRectInsets(0, math.min(0, UI.ROW - w), 0, 0)
+            end
+
+            UpdateHitRect()
+            holder:HookScript("OnSizeChanged", UpdateHitRect)
         end
-        tooltipTarget:HookScript("OnEnter", function(sel)
-            GameTooltip:SetOwner(sel, "ANCHOR_RIGHT")
-            GameTooltip:SetText(UI:Text(tab.tooltip), 1, 1, 1, 1, true)
-            GameTooltip:Show()
-        end)
-        tooltipTarget:HookScript("OnLeave", HideTooltip)
-        tooltipTarget:HookScript("OnHide", HideTooltip)
+
+        UI:AttachTooltip({tooltipTarget, holder}, tab.tooltipTitle, tab.tooltip)
     end
 
     function cb:UpdateLabel()
@@ -55,9 +56,26 @@ function UI.WindowMixin:AddCheckbox(tab)
         UI:SetLabel(element, newText)
     end
 
+    local resetBtn = nil
+    if tab.onReset then
+        resetBtn = D4:CreateButton(name .. "Reset", holder)
+        resetBtn:SetSize(64, 20)
+        resetBtn:SetPoint("RIGHT", holder, "RIGHT", 0, 0)
+        resetBtn:SetText(RESET or "Reset")
+        if win.SkinButton then win:SkinButton(resetBtn) end
+        resetBtn:SetEnabled(tab.isCustom == true)
+        resetBtn:SetScript("OnClick", function() tab.onReset(cb) end)
+        cb.resetButton = resetBtn
+    end
+
+    function cb:SetResetEnabled(enabled)
+        if resetBtn then resetBtn:SetEnabled(enabled == true) end
+    end
+
     local oldSetEnabled = cb.SetEnabled
     function cb:SetEnabled(value)
         oldSetEnabled(self, value)
+        if resetBtn and not value then resetBtn:SetEnabled(false) end
         if row == nil then return end
         if value then
             row:Enable()
@@ -75,6 +93,8 @@ function UI.WindowMixin:AddCheckbox(tab)
             cb:UpdateLabel()
         end
     )
+
+    if win.SkinCheckButton then win:SkinCheckButton(cb) end
 
     return cb
 end

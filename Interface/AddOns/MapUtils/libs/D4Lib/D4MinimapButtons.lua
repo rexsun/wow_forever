@@ -1,39 +1,111 @@
 local _, D4 = ...
-local d4_isMouseDown = {}
 local deg, atan2 = math.deg, math.atan2
 local rad, cos, sin, sqrt, max, min = math.rad, math.cos, math.sin, math.sqrt, math.max, math.min
 local floor, ceil = math.floor, math.ceil
-local mmShapes = {
-    ["ROUND"] = {true, true, true, true},
-    ["SQUARE"] = {false, false, false, false},
-    ["CORNER-TOPLEFT"] = {false, false, false, true},
-    ["CORNER-TOPRIGHT"] = {false, false, true, false},
-    ["CORNER-BOTTOMLEFT"] = {false, true, false, false},
-    ["CORNER-BOTTOMRIGHT"] = {true, false, false, false},
-    ["SIDE-LEFT"] = {false, true, false, true},
-    ["SIDE-RIGHT"] = {true, false, true, false},
-    ["SIDE-TOP"] = {false, false, true, true},
-    ["SIDE-BOTTOM"] = {true, true, false, false},
-    ["TRICORNER-TOPLEFT"] = {false, true, true, true},
-    ["TRICORNER-TOPRIGHT"] = {true, false, true, true},
-    ["TRICORNER-BOTTOMLEFT"] = {true, true, false, true},
-    ["TRICORNER-BOTTOMRIGHT"] = {true, true, true, false},
-}
+local MM_VERSION = 2
+local mmRegistry = _G["D4MinimapRegistry"]
+if type(mmRegistry) ~= "table" then
+    mmRegistry = {
+        version = 0,
+        pos = {},
+        buttons = {},
+        isMouseDown = {},
+        hoverButtons = {},
+        initButtons = {},
+        insideMinimap = false,
+        minimapHooked = false,
+        ltpScheduled = false,
+        bagEvents = nil,
+        tooltip = nil,
+        mmShapes = {
+            ["ROUND"] = {true, true, true, true},
+            ["SQUARE"] = {false, false, false, false},
+            ["CORNER-TOPLEFT"] = {false, false, false, true},
+            ["CORNER-TOPRIGHT"] = {false, false, true, false},
+            ["CORNER-BOTTOMLEFT"] = {false, true, false, false},
+            ["CORNER-BOTTOMRIGHT"] = {true, false, false, false},
+            ["SIDE-LEFT"] = {false, true, false, true},
+            ["SIDE-RIGHT"] = {true, false, true, false},
+            ["SIDE-TOP"] = {false, false, true, true},
+            ["SIDE-BOTTOM"] = {true, true, false, false},
+            ["TRICORNER-TOPLEFT"] = {false, true, true, true},
+            ["TRICORNER-TOPRIGHT"] = {true, false, true, true},
+            ["TRICORNER-BOTTOMLEFT"] = {true, true, false, true},
+            ["TRICORNER-BOTTOMRIGHT"] = {true, true, true, false},
+        },
+    }
+
+    _G["D4MinimapRegistry"] = mmRegistry
+end
+
+mmRegistry.pos = mmRegistry.pos or {}
+mmRegistry.buttons = mmRegistry.buttons or {}
+mmRegistry.isMouseDown = mmRegistry.isMouseDown or {}
+mmRegistry.hoverButtons = mmRegistry.hoverButtons or {}
+mmRegistry.initButtons = mmRegistry.initButtons or {}
+local d4_isMouseDown = mmRegistry.isMouseDown
+local mmShapes = mmRegistry.mmShapes
+local pos = mmRegistry.pos
+
+local function GetSharedTooltip()
+    if mmRegistry.tooltip == nil then
+        mmRegistry.tooltip = CreateFrame("GameTooltip", "D4LibMinimapButtonTooltip", UIParent, "GameTooltipTemplate")
+    end
+
+    return mmRegistry.tooltip
+end
+
+local function EnsureMinimapHoverHooks()
+    if mmRegistry.minimapHooked or Minimap == nil or Minimap.HookScript == nil then return end
+    mmRegistry.minimapHooked = true
+    Minimap:HookScript("OnEnter", function()
+        mmRegistry.insideMinimap = true
+        for btn in pairs(mmRegistry.hoverButtons) do
+            if btn.D4Think then btn.D4Think() end
+        end
+    end)
+
+    Minimap:HookScript("OnLeave", function()
+        mmRegistry.insideMinimap = false
+        for btn in pairs(mmRegistry.hoverButtons) do
+            if btn.D4Think then btn.D4Think() end
+        end
+    end)
+end
 
 local BTNPREFIX = "MinimapButton_D4Lib_LibDBIcon_"
 local ALWAYSSHOWKEY = "D4MMBTNALWAYSSHOW"
 
+local function AddRegisteredButton(list, seen, child, skip)
+    if type(child) ~= "table" or child == skip or seen[child] then return end
+    if child.IsForbidden ~= nil and child:IsForbidden() then return end
+    if D4:GetParent(child) ~= Minimap then return end
+    local nam = D4:GetName(child)
+    if nam and string.find(nam, BTNPREFIX, 1, true) == 1 then
+        seen[child] = true
+        tinsert(list, child)
+    end
+end
+
 local function CollectD4Buttons(skip)
     local list = {}
-    D4:ForeachChildren(
-        Minimap,
-        function(child)
-            if child == skip then return end
-            local nam = D4:GetName(child)
-            if nam and string.find(nam, BTNPREFIX, 1, true) == 1 then tinsert(list, child) end
-        end,
-        "[D4] CollectD4Buttons"
-    )
+    if Minimap == nil then return list end
+    local seen = {}
+    for child in pairs(mmRegistry.buttons) do
+        AddRegisteredButton(list, seen, child, skip)
+    end
+
+    for child in pairs(mmRegistry.pos) do
+        AddRegisteredButton(list, seen, child, skip)
+    end
+
+    for child in pairs(mmRegistry.hoverButtons) do
+        AddRegisteredButton(list, seen, child, skip)
+    end
+
+    for child in pairs(mmRegistry.initButtons) do
+        AddRegisteredButton(list, seen, child, skip)
+    end
 
     return list
 end
@@ -194,7 +266,12 @@ local function LayoutButtonBag()
         otherRows = max(otherRows, row + 1)
     end
 
-    table.sort(own, function(a, b) return strlower(D4:GetName(a)) < strlower(D4:GetName(b)) end)
+    local sortNames = {}
+    for _, child in ipairs(own) do
+        sortNames[child] = strlower(D4:GetName(child) or "")
+    end
+
+    table.sort(own, function(a, b) return sortNames[a] < sortNames[b] end)
     local total = #otherPos + #own
     local perRow = max(otherCols, min(10, ceil(total / 4)))
     local cols = otherCols
@@ -235,11 +312,12 @@ local function LayoutButtonBag()
     bagResizing = false
 end
 
-local function MoveToButtonBag(btn)
+local hookedButtonBags = setmetatable({}, {__mode = "k"})
+local function MoveToButtonBag(btn, skipLayout)
     local bag = GetButtonBag()
-    if bag == nil or btn.d4NoBag or D4:GetParent(btn) == bag or IsExcludedByLeatrix(btn) then return end
-    if not bag.d4Hooked then
-        bag.d4Hooked = true
+    if bag == nil or btn.d4NoBag or D4:GetParent(btn) == bag or IsExcludedByLeatrix(btn) then return false end
+    if not hookedButtonBags[bag] then
+        hookedButtonBags[bag] = true
         bag:HookScript("OnShow", function() D4:After(0, LayoutButtonBag, "[D4] ButtonBagLayout") end)
         hooksecurefunc(bag, "SetHeight", function()
             if not bagResizing then LayoutButtonBag() end
@@ -258,7 +336,9 @@ local function MoveToButtonBag(btn)
         btn.d4BagBg:SetVertexColor(0, 0, 0, 0.5)
     end
 
-    LayoutButtonBag()
+    if not skipLayout then LayoutButtonBag() end
+
+    return true
 end
 
 local function IgnoreInButtonBags(btn)
@@ -282,12 +362,12 @@ local function RegisterWithDBIcon(btn)
     return true
 end
 
-local function UpdateButtonBags(btn)
+local function UpdateButtonBags(btn, skipLayout)
     IgnoreInButtonBags(btn)
-    if not RegisterWithDBIcon(btn) then MoveToButtonBag(btn) end
-end
+    if not RegisterWithDBIcon(btn) then return MoveToButtonBag(btn, skipLayout) end
 
-local pos = {}
+    return false
+end
 function D4:UpdatePosition(button, position, parent)
     if parent == nil and GetButtonBag() ~= nil and D4:GetParent(button) == GetButtonBag() then return false end
     if InCombatLockdown() and button:IsProtected() then
@@ -386,6 +466,7 @@ function D4:CreateMinimapButton(params)
     params.dbtab[params.name] = params.dbtab[params.name] or {}
     _G["MinimapButton_D4Lib_LibDBIcon_" .. params.name] = CreateFrame("Button", "MinimapButton_D4Lib_LibDBIcon_" .. params.name, params.parent or Minimap)
     local btn = _G["MinimapButton_D4Lib_LibDBIcon_" .. params.name]
+    mmRegistry.buttons[btn] = true
     btn:SetFrameLevel(501)
     btn.d4Name = params.name
     btn.d4border = params.border
@@ -427,11 +508,13 @@ function D4:CreateMinimapButton(params)
     btn.icon = btn:CreateTexture(nil, "ARTWORK")
     if params.icon ~= nil then
         btn.icon:SetTexture(params.icon)
-    elseif params.atlas ~= nil then
+    elseif params.atlas ~= nil and C_Texture and C_Texture.GetAtlasInfo then
         local info = C_Texture.GetAtlasInfo(params.atlas)
-        iconTex = info.file
-        atlasCoords = {info.leftTexCoord, info.rightTexCoord, info.topTexCoord, info.bottomTexCoord}
-        btn.icon:SetTexture(info.file)
+        if info ~= nil then
+            iconTex = info.file
+            atlasCoords = {info.leftTexCoord, info.rightTexCoord, info.topTexCoord, info.bottomTexCoord}
+            btn.icon:SetTexture(info.file)
+        end
     end
 
     btn.icon.UpdateCoord = function(tex)
@@ -477,6 +560,7 @@ function D4:CreateMinimapButton(params)
                 local mx, my = Minimap:GetCenter()
                 local px, py = GetCursorPosition()
                 local scale = Minimap:GetEffectiveScale()
+                if not mx or not my or not scale or scale <= 0 then return end
                 px, py = px / scale, py / scale
                 local posi = 0
                 if se.db then
@@ -536,29 +620,32 @@ function D4:CreateMinimapButton(params)
     end
 
     btn:SetScript("OnClick", handleClick)
-    btn.tooltip = CreateFrame("GameTooltip", params.name .. "_tooltip", UIParent, "GameTooltipTemplate")
+    btn.tooltip = GetSharedTooltip()
     local function handleEnter(sel)
-        btn.tooltip:SetOwner(sel, "ANCHOR_RIGHT")
+        local tooltip = GetSharedTooltip()
+        btn.tooltip = tooltip
+        tooltip:SetOwner(sel, "ANCHOR_RIGHT")
         if params.vTT then
             for i, v in pairs(params.vTT) do
-                btn.tooltip:AddDoubleLine(v[1], v[2])
+                tooltip:AddDoubleLine(v[1], v[2])
             end
         end
 
-        if params.vTTUpdate then params:vTTUpdate(btn.tooltip) end
-        if btn.D4Think and IsOnMinimap(btn) then btn.tooltip:AddDoubleLine(D4:Trans("LID_SHIFTMIDDLECLICK"), D4:Trans("LID_MMBTNAUTOHIDE")) end
-        btn.tooltip:Show()
+        if params.vTTUpdate then params:vTTUpdate(tooltip) end
+        if btn.D4Think and IsOnMinimap(btn) then tooltip:AddDoubleLine(D4:Trans("LID_SHIFTMIDDLECLICK"), D4:Trans("LID_MMBTNAUTOHIDE")) end
+        tooltip:Show()
     end
 
     local function handleLeave(sel)
-        btn.tooltip:Hide()
+        local tooltip = GetSharedTooltip()
+        if tooltip.IsOwned == nil or tooltip:IsOwned(sel) then tooltip:Hide() end
     end
 
     btn:SetScript("OnEnter", handleEnter)
     btn:SetScript("OnLeave", handleLeave)
     btn.dataObject = {
         type = "launcher",
-        label = params.name,
+        label = params.label or params.name,
         icon = iconTex,
         iconCoords = atlasCoords,
         OnClick = handleClick,
@@ -567,7 +654,7 @@ function D4:CreateMinimapButton(params)
     }
     if AddonCompartmentFrame and (params.addoncomp == nil or params.addoncomp == true) then
         btn.d4CompartmentEntry = {
-            text = params.name,
+            text = params.label or params.name,
             icon = params.icon,
             registerForAnyClick = true,
             notCheckable = true,
@@ -597,7 +684,11 @@ function D4:CreateMinimapButton(params)
             end,
             funcOnLeave = function(button) MenuUtil.HideTooltip(button) end,
         }
-        D4:SetAddonCompartmentEnabled(params.name, params.addoncompEnabled ~= false)
+        local compEnabled = params.addoncompEnabled
+        if compEnabled == nil and type(params.dbtab) == "table" and params.dbtab["ADDONCOMPARTMENT"] ~= nil then
+            compEnabled = params.dbtab["ADDONCOMPARTMENT"] ~= false
+        end
+        D4:SetAddonCompartmentEnabled(params.name, compEnabled ~= false)
     end
 
     if not params.noalpha then
@@ -618,7 +709,6 @@ function D4:CreateMinimapButton(params)
         animIn:SetStartDelay(0.1)
         if btn.fadeIn and btn.fadeIn.SetToFinalAlpha then btn.fadeIn:SetToFinalAlpha(true) end
         local insideBtn = false
-        local insideMinimap = false
         local oldState = false
         local function BtnThink(force)
             if btn.showOnMouseover then return end
@@ -628,7 +718,7 @@ function D4:CreateMinimapButton(params)
                 and leatrix["MinimapButtonBag"] == "Off" and leatrix["HideMiniAddonButtons"] == "On"
                 and not IsExcludedByLeatrix(btn)
             local alwaysShow = btn.db[ALWAYSSHOWKEY] ~= false and not hideWithLeatrix
-            local shouldShow = not onMinimap or alwaysShow or insideBtn or insideMinimap or d4_isMouseDown[btn] == true
+            local shouldShow = not onMinimap or alwaysShow or insideBtn or mmRegistry.insideMinimap or d4_isMouseDown[btn] == true
             if force then oldState = nil end
             if oldState ~= shouldShow then
                 oldState = shouldShow
@@ -650,6 +740,9 @@ function D4:CreateMinimapButton(params)
         end
 
         btn.D4Think = BtnThink
+        mmRegistry.hoverButtons[btn] = true
+        mmRegistry.initButtons[btn] = true
+        EnsureMinimapHoverHooks()
         hooksecurefunc(btn, "SetParent", function() BtnThink() end)
         hooksecurefunc(btn, "SetPoint", function() BtnThink() end)
         btn:HookScript("OnEnter", function()
@@ -662,17 +755,9 @@ function D4:CreateMinimapButton(params)
             BtnThink()
         end)
 
-        Minimap:HookScript("OnEnter", function()
-            insideMinimap = true
-            BtnThink()
-        end)
-
-        Minimap:HookScript("OnLeave", function()
-            insideMinimap = false
-            BtnThink()
-        end)
-
-        D4:After(4, function() BtnThink(true) end, "[D4] MinimapInit")
+        if mmRegistry.ltpDone then
+            BtnThink(true)
+        end
         if D4.RegisterSharedSettings then
             D4:RegisterSharedSettings({
                 ["keys"] = {ALWAYSSHOWKEY},
@@ -721,6 +806,12 @@ function D4:ShowMMBtn(name)
             btn:Show()
             if not btn.d4RegisteredDBIcon then LayoutButtonBag() end
         end
+
+        if D4.UI ~= nil and D4.UI.windows ~= nil then
+            for win in pairs(D4.UI.windows) do
+                if win.SyncMMBtn then win:SyncMMBtn(name, true) end
+            end
+        end
     else
         D4:MSG("[ShowMMBtn] Missing Button", name)
     end
@@ -737,6 +828,11 @@ function D4:HideMMBtn(name)
         if btn.db then btn.db.hide = true end
         btn:Hide()
         if not btn.d4RegisteredDBIcon then LayoutButtonBag() end
+        if D4.UI ~= nil and D4.UI.windows ~= nil then
+            for win in pairs(D4.UI.windows) do
+                if win.SyncMMBtn then win:SyncMMBtn(name, false) end
+            end
+        end
     else
         D4:MSG("[HideMMBtn] Missing Button", name)
     end
@@ -749,13 +845,35 @@ function D4:UpdateLTP()
     end
 end
 
-D4:After(4, function() D4:UpdateLTP() end, "UpdateLTP")
-local bagEvents = CreateFrame("Frame")
-bagEvents:RegisterEvent("PLAYER_LOGIN")
-bagEvents:RegisterEvent("PLAYER_ENTERING_WORLD")
-bagEvents:SetScript("OnEvent", function(sel, event)
-    sel:UnregisterEvent(event)
-    for _, child in ipairs(CollectD4Buttons()) do
-        UpdateButtonBags(child)
-    end
-end)
+if not mmRegistry.ltpScheduled then
+    mmRegistry.ltpScheduled = true
+    D4:After(4, function()
+        mmRegistry.ltpDone = true
+        D4:UpdateLTP()
+        for btn in pairs(mmRegistry.initButtons) do
+            if btn.D4Think then btn.D4Think(true) end
+        end
+
+        wipe(mmRegistry.initButtons)
+    end, "UpdateLTP")
+end
+
+if mmRegistry.bagEvents == nil then
+    local bagEvents = CreateFrame("Frame")
+    mmRegistry.bagEvents = bagEvents
+    bagEvents:RegisterEvent("PLAYER_LOGIN")
+    bagEvents:RegisterEvent("PLAYER_ENTERING_WORLD")
+end
+
+if (mmRegistry.version or 0) < MM_VERSION then
+    mmRegistry.version = MM_VERSION
+    mmRegistry.bagEvents:SetScript("OnEvent", function(sel, event)
+        sel:UnregisterEvent(event)
+        local movedAny = false
+        for _, child in ipairs(CollectD4Buttons()) do
+            if UpdateButtonBags(child, true) then movedAny = true end
+        end
+
+        if movedAny then LayoutButtonBag() end
+    end)
+end

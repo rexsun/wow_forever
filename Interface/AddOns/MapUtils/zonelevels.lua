@@ -219,6 +219,11 @@ function ZoneInfo.GetZoneName(zoneID)
 end
 
 function ZoneInfo.GetZoneID(mapID, x, y)
+	if MapUtils.GetHoveredWorldShortcutMapID ~= nil then
+		local shortcutID = MapUtils:GetHoveredWorldShortcutMapID()
+		if shortcutID ~= nil then return shortcutID end
+	end
+
 	local container = WorldMapFrame.ScrollContainer
 	if container == nil or not container:IsMouseOver() or WorldMapFrame.GetNormalizedCursorPosition == nil or C_Map.GetMapInfoAtPosition == nil then return mapID end
 	if x == nil or y == nil then x, y = ZoneInfo.CursorPosition() end
@@ -259,6 +264,14 @@ function ZoneInfo.GetTitle(zoneID, levelsOn)
 	ZoneInfo.titleCache[zoneID] = title
 
 	return title
+end
+
+function MapUtils:GetZoneLevelRangeText(zoneID)
+	if zoneID == nil then return nil end
+	local levels = zoneLevels[zoneID] or ZoneInfo.GetBlizzardLevels(zoneID)
+	if levels == nil then return nil end
+
+	return FormatLevels(levels)
 end
 
 function ZoneInfo.FindAreaName(mapID, zoneID, x, y)
@@ -367,12 +380,17 @@ function ZoneInfo.GetLabelContent()
 	local label = ZoneInfo.label
 	if label == nil or MAP_AREA_LABEL_TYPE == nil or label.labelInfoByType == nil or label.GetHighestPriorityLabelInfo == nil then return nil end
 	local info = label:GetHighestPriorityLabelInfo()
-	if info == nil or info.name == nil or info.name == "" or info == label.labelInfoByType[MAP_AREA_LABEL_TYPE.AREA_NAME] then return nil end
+	if info == nil or info == label.labelInfoByType[MAP_AREA_LABEL_TYPE.AREA_NAME] then return nil end
+	local name = info.name
+	if name == nil or MapUtils:IsSecret(name) or type(name) ~= "string" or name == "" then return nil end
 	local description = info.description
-	if type(description) == "function" then description = description() end
-	if type(description) ~= "string" or description == "" then return ZoneInfo.Colorize(info.name, info.nameColor), "" end
+	if type(description) == "function" then
+		local ok, res = pcall(description)
+		description = ok and res or nil
+	end
+	if MapUtils:IsSecret(description) or type(description) ~= "string" or description == "" then return ZoneInfo.Colorize(name, info.nameColor), "" end
 
-	return ZoneInfo.Colorize(info.name, info.nameColor), ZoneInfo.Colorize(description, info.descriptionColor)
+	return ZoneInfo.Colorize(name, info.nameColor), ZoneInfo.Colorize(description, info.descriptionColor)
 end
 
 function ZoneInfo.GetSample()
@@ -410,9 +428,10 @@ function ZoneInfo.OnLeave(frame)
 	ZoneInfo.Refresh()
 end
 
-function ZoneInfo.UpdateMouse(frame, zoneID)
+function ZoneInfo.UpdateMouse(frame, zoneID, modOn)
 	local editMode = MapUtils.IsMapEditMode ~= nil and MapUtils:IsMapEditMode()
-	local canHover = not editMode and zoneID ~= nil and MapUtils.HasLegacyProgress ~= nil and MapUtils:HasLegacyProgress(zoneID)
+	local legacyOn = modOn ~= false and MapUtils:GetConfig("LEGACYPROGRESS", true) ~= false
+	local canHover = not editMode and legacyOn and zoneID ~= nil and MapUtils.HasLegacyProgress ~= nil and MapUtils:HasLegacyProgress(zoneID)
 	ZoneInfo.zoneID = canHover and zoneID or nil
 	if InCombatLockdown ~= nil and InCombatLockdown() and frame:IsProtected() then return end
 	frame:EnableMouse(canHover == true)
@@ -450,25 +469,29 @@ function ZoneInfo.Update()
 		if sameCursor and now - quick.time < ZoneInfo.quickRecheck then
 			local label = ZoneInfo.label
 			local labelInfo = label and label.GetHighestPriorityLabelInfo and label:GetHighestPriorityLabelInfo()
-			if quick.label == labelInfo and quick.name == (labelInfo and labelInfo.name) and quick.mapID == WorldMapFrame:GetMapID() then return end
+			local curName = labelInfo and labelInfo.name
+			if MapUtils:IsSecret(curName) then curName = nil end
+			if quick.label == labelInfo and quick.name == curName and quick.mapID == WorldMapFrame:GetMapID() then return end
 		end
 	end
 
 	local label = ZoneInfo.label
 	local labelInfo = label and label.GetHighestPriorityLabelInfo and label:GetHighestPriorityLabelInfo()
 	local labelName = labelInfo and labelInfo.name
+	if MapUtils:IsSecret(labelName) then labelName = nil end
 	local mapID = WorldMapFrame:GetMapID()
 	local container = WorldMapFrame.ScrollContainer
 	quick.cursorX, quick.cursorY, quick.mapID, quick.label, quick.name, quick.time = cursorX, cursorY, mapID, labelInfo, labelName, now
 	local x, y = ZoneInfo.CursorPosition()
 	local modOn = MapUtils.IsModuleEnabled == nil or MapUtils:IsModuleEnabled("MAPWINDOW")
-	local changed = ZoneInfo.Changed(mapID, container ~= nil and container:IsMouseOver(), x, y, labelInfo or false, labelName or false, MapUtils.IsMapEditMode ~= nil and MapUtils:IsMapEditMode() or false, modOn and MapUtils:GetConfig("ZONELEVELS", true), modOn and MapUtils:GetConfig("ZONERECLEVELS", true), modOn and MapUtils:GetConfig("FISHINGLEVELS", true), modOn and MapUtils:GetConfig("LEGACYPROGRESS", true), MapUtils.GetLegacyProgressVersion ~= nil and MapUtils:GetLegacyProgressVersion() or 0)
+	local shortcutID = MapUtils.GetHoveredWorldShortcutMapID ~= nil and MapUtils:GetHoveredWorldShortcutMapID() or false
+	local changed = ZoneInfo.Changed(mapID, container ~= nil and container:IsMouseOver(), x, y, shortcutID, labelInfo or false, labelName or false, MapUtils.IsMapEditMode ~= nil and MapUtils:IsMapEditMode() or false, modOn and MapUtils:GetConfig("ZONELEVELS", true), modOn and MapUtils:GetConfig("ZONERECLEVELS", true), modOn and MapUtils:GetConfig("FISHINGLEVELS", true), modOn and MapUtils:GetConfig("LEGACYPROGRESS", true), MapUtils.GetLegacyProgressVersion ~= nil and MapUtils:GetLegacyProgressVersion() or 0)
 	if not changed and ZoneInfo.key ~= nil then return end
 	local title, body = ZoneInfo.GetLabelContent()
 	local zoneID = nil
 	if title == nil then title, body, zoneID = ZoneInfo.GetZoneContent(mapID, x, y) end
 	body = body or ""
-	ZoneInfo.UpdateMouse(frame, zoneID)
+	ZoneInfo.UpdateMouse(frame, zoneID, modOn)
 	if MapUtils.IsMapEditElementVisible ~= nil and not MapUtils:IsMapEditElementVisible(ZoneInfo.element) then
 		ZoneInfo.key = nil
 		frame:Hide()
@@ -477,6 +500,8 @@ function ZoneInfo.Update()
 	end
 
 	if MapUtils.IsMapEditMode ~= nil and MapUtils:IsMapEditMode() then title, body = ZoneInfo.GetSample() end
+	if MapUtils:IsSecret(title) then title = nil end
+	if MapUtils:IsSecret(body) then body = "" end
 	local align = MapUtils.GetMapEditAlign ~= nil and MapUtils:GetMapEditAlign(ZoneInfo.element) or "LEFT"
 	local key = format("%s|%s|%s", tostring(title), body, align)
 	if ZoneInfo.key == key then return end

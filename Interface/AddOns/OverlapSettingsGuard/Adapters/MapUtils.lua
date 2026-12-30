@@ -23,6 +23,9 @@ local FIELDS = {
   RareAlertWorld = "RAREALERT_WORLD",
   -- 1.10.1: read on every nameplate update, so a pre-login write needs no reload.
   QuestNameplates = "QUESTNAMEPLATES",
+  -- 1.10.81: the module switch; the category switch alone would leave the minimap pins on.
+  NpcServices = "MOD_NPCSERVICES",
+  SearchWidget = "SEARCHWIDGET",
 }
 
 -- The exceptions to "missing counts as on"; leaving them missing keeps first runs quiet.

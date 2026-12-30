@@ -544,8 +544,9 @@ end
 
 function UI.ListMixin:GetColumnAt(frame)
     local left = frame:GetLeft()
-    if left == nil then return nil end
-    local x = GetCursorPosition() / frame:GetEffectiveScale() - left
+    local scale = frame.GetEffectiveScale and frame:GetEffectiveScale() or 0
+    if left == nil or type(scale) ~= "number" or scale <= 0 then return nil end
+    local x = GetCursorPosition() / scale - left
     for _, column in ipairs(self.columns) do
         if x >= column.x and x < column.x + column.actualWidth then return column end
     end
@@ -628,6 +629,36 @@ function UI.ListMixin:Refresh()
     if self.uiElement == nil or self.uiElement.height == height then return end
     self.uiElement.height = height
     self.win:Layout()
+end
+
+function UI.ListMixin:UpdateLabel()
+    self:LayoutHeader()
+    self:Refresh()
+end
+
+function UI.ListMixin:ApplyTheme(p)
+    p = p or UI:GetPalette(self.win)
+    for _, button in ipairs(self.headerButtons) do
+        if button.Label then button.Label:SetTextColor(unpack(p.labelText or p.textActive)) end
+    end
+
+    for _, group in ipairs(self.groupLabels) do
+        if group.Label then group.Label:SetTextColor(unpack(p.sectionText or p.muted)) end
+        if group.Line then UI:SetSolidColor(group.Line, unpack(p.sectionLine or p.navLine)) end
+    end
+
+    for index, row in ipairs(self.rowFrames) do
+        if row.Background then
+            local c = (index % 2 == 0) and p.rowEven or p.rowOdd
+            UI:SetSolidColor(row.Background, unpack(c))
+        end
+
+        for _, cell in ipairs(row.cells) do
+            cell:SetTextColor(unpack(p.text))
+        end
+    end
+
+    if self.Empty then self.Empty:SetTextColor(unpack(p.muted)) end
 end
 
 function UI.WindowMixin:AddList(tab)

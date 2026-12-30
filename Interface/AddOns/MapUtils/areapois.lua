@@ -151,6 +151,10 @@ local function GetPlayerFaction()
 	return pf
 end
 
+function MapUtils:GetTownData()
+	return AreaPOIs.data
+end
+
 function MapUtils:SetTownData(dataFlavor, data)
 	if dataFlavor ~= flavor or type(data) ~= "table" then return end
 	AreaPOIs.data = data
@@ -200,11 +204,18 @@ function AreaPOIs.GetLocalizedName(areaID, fallback)
 end
 
 function AreaPOIs.GetID(pin)
-	if pin.areaPoiID ~= nil then return pin.areaPoiID end
-	if type(pin.poiInfo) == "table" and pin.poiInfo.areaPoiID ~= nil then return pin.poiInfo.areaPoiID end
-	if pin.GetAreaPOIID ~= nil then return pin:GetAreaPOIID() end
+	local id = nil
+	if pin.areaPoiID ~= nil then
+		id = pin.areaPoiID
+	elseif type(pin.poiInfo) == "table" and pin.poiInfo.areaPoiID ~= nil then
+		id = pin.poiInfo.areaPoiID
+	elseif pin.GetAreaPOIID ~= nil then
+		id = pin:GetAreaPOIID()
+	end
 
-	return nil
+	if id ~= nil and issecretvalue ~= nil and issecretvalue(id) then return nil end
+
+	return id
 end
 
 function AreaPOIs.GetKind(mapID, pin)
@@ -213,8 +224,8 @@ function AreaPOIs.GetKind(mapID, pin)
 	if AreaPOIs.capitals[id] then return "capital" end
 	if AreaPOIs.coveredPOIs[id] == "t" or AreaPOIs.coveredPOIs[id] == "e" then return "town" end
 	local info = mapID and C_AreaPoiInfo ~= nil and C_AreaPoiInfo.GetAreaPOIInfo ~= nil and C_AreaPoiInfo.GetAreaPOIInfo(mapID, id) or nil
-	if info == nil and type(pin.poiInfo) == "table" and pin.poiInfo.areaPoiID == id then info = pin.poiInfo end
-	if info ~= nil and AreaPOIs.towns[info.textureIndex] == true then return "town" end
+	if info == nil and type(pin.poiInfo) == "table" and (issecretvalue == nil or not issecretvalue(pin.poiInfo.areaPoiID)) and pin.poiInfo.areaPoiID == id then info = pin.poiInfo end
+	if info ~= nil and info.textureIndex ~= nil and (issecretvalue == nil or not issecretvalue(info.textureIndex)) and AreaPOIs.towns[info.textureIndex] == true then return "town" end
 
 	return nil
 end
@@ -225,7 +236,7 @@ function AreaPOIs.GetFaction(mapID, pin)
 	local faction = AreaPOIs.factions[id]
 	if faction ~= nil then return faction end
 	local info = mapID and C_AreaPoiInfo ~= nil and C_AreaPoiInfo.GetAreaPOIInfo ~= nil and C_AreaPoiInfo.GetAreaPOIInfo(mapID, id) or nil
-	if info == nil and type(pin.poiInfo) == "table" and pin.poiInfo.areaPoiID == id then info = pin.poiInfo end
+	if info == nil and type(pin.poiInfo) == "table" and (issecretvalue == nil or not issecretvalue(pin.poiInfo.areaPoiID)) and pin.poiInfo.areaPoiID == id then info = pin.poiInfo end
 	if info ~= nil and info.factionID ~= nil and (issecretvalue == nil or not issecretvalue(info.factionID)) then
 		if info.factionID == 469 then return "Alliance" end
 		if info.factionID == 67 then return "Horde" end
@@ -283,10 +294,22 @@ function AreaPOIs.ApplyNativeTint(mapID, pin, kind)
 		local c = AreaPOIs.GetFactionColor(faction)
 		if tex.SetDesaturated ~= nil then tex:SetDesaturated(true) end
 		if tex.SetVertexColor ~= nil then tex:SetVertexColor(c[1], c[2], c[3], 1) end
+		AreaPOIs.tinted = AreaPOIs.tinted or setmetatable({}, {__mode = "k"})
+		AreaPOIs.tinted[pin] = true
 	else
 		if tex.SetDesaturated ~= nil then tex:SetDesaturated(false) end
 		if tex.SetVertexColor ~= nil then tex:SetVertexColor(1, 1, 1, 1) end
+		if AreaPOIs.tinted ~= nil then AreaPOIs.tinted[pin] = nil end
 	end
+end
+
+function AreaPOIs.ResetNativeTint(pin)
+	if AreaPOIs.tinted == nil or not AreaPOIs.tinted[pin] then return end
+	AreaPOIs.tinted[pin] = nil
+	local tex = pin.Texture or pin.texture
+	if tex == nil then return end
+	if tex.SetDesaturated ~= nil then tex:SetDesaturated(false) end
+	if tex.SetVertexColor ~= nil then tex:SetVertexColor(1, 1, 1, 1) end
 end
 
 function AreaPOIs.GetIcon(kind)
@@ -341,10 +364,18 @@ function AreaPOIs.OnPinShow(pin)
 	local mapID = map:GetMapID()
 	local kind = AreaPOIs.GetKind(mapID, pin)
 	AreaPOIs.Capture(pin, kind)
-	if AreaPOIs.IsHidden(mapID, pin, kind) then
-		pin:Hide()
-	elseif kind == "town" or kind == "capital" then
-		AreaPOIs.ApplyNativeTint(mapID, pin, kind)
+	if kind == "town" or kind == "capital" then
+		if AreaPOIs.IsHidden(mapID, pin, kind) then
+			AreaPOIs.hiddenPins = AreaPOIs.hiddenPins or setmetatable({}, {__mode = "k"})
+			AreaPOIs.hiddenPins[pin] = true
+			pin:Hide()
+		else
+			if AreaPOIs.hiddenPins ~= nil then AreaPOIs.hiddenPins[pin] = nil end
+			AreaPOIs.ApplyNativeTint(mapID, pin, kind)
+		end
+	else
+		if AreaPOIs.hiddenPins ~= nil then AreaPOIs.hiddenPins[pin] = nil end
+		AreaPOIs.ResetNativeTint(pin)
 	end
 end
 
@@ -359,10 +390,24 @@ function AreaPOIs.Apply(map)
 
 		local kind = AreaPOIs.GetKind(mapID, pin)
 		AreaPOIs.Capture(pin, kind)
-		local hidden = AreaPOIs.IsHidden(mapID, pin, kind)
-		pin:SetShown(not hidden)
-		if not hidden and (kind == "town" or kind == "capital") then
-			AreaPOIs.ApplyNativeTint(mapID, pin, kind)
+		if kind == "town" or kind == "capital" then
+			local hidden = AreaPOIs.IsHidden(mapID, pin, kind)
+			AreaPOIs.hiddenPins = AreaPOIs.hiddenPins or setmetatable({}, {__mode = "k"})
+			if hidden then
+				AreaPOIs.hiddenPins[pin] = true
+				pin:Hide()
+			else
+				AreaPOIs.hiddenPins[pin] = nil
+				pin:Show()
+				AreaPOIs.ApplyNativeTint(mapID, pin, kind)
+			end
+		else
+			if AreaPOIs.hiddenPins ~= nil and AreaPOIs.hiddenPins[pin] then
+				AreaPOIs.hiddenPins[pin] = nil
+				pin:Show()
+			end
+
+			AreaPOIs.ResetNativeTint(pin)
 		end
 	end
 end

@@ -975,23 +975,47 @@ function D4:CreateInstanceMap(provider)
 
         if not multi then return levels end
         local cached = wingCache[instanceMapID]
-        local playerMapID = GetPlayerMapID()
         local wing = nil
-        if playerMapID ~= nil then
-            local target = tostring(playerMapID)
+        local wingID = provider.getWing ~= nil and provider.getWing(instanceMapID) or nil
+        if wingID ~= nil then
             for _, level in ipairs(levels) do
-                if tostring(level.key) == target then
+                if type(level.inst) == "table" and level.inst.id == wingID then
                     wing = LevelGroup(level)
                     break
                 end
             end
         end
 
-        if wing == nil and D4.IsInstancePositionInArt ~= nil then
+        if wing == nil and instanceMapID ~= 229 then
+            local keyGroup = {}
+            local keyShared = {}
             for _, level in ipairs(levels) do
-                if D4:IsInstancePositionInArt(level.file, 0.02) then
-                    wing = LevelGroup(level)
-                    break
+                local k = tostring(level.key)
+                local g = LevelGroup(level)
+                if keyGroup[k] == nil then
+                    keyGroup[k] = g
+                elseif keyGroup[k] ~= g then
+                    keyShared[k] = true
+                end
+            end
+
+            local playerMapID = GetPlayerMapID()
+            if playerMapID ~= nil then
+                local target = tostring(playerMapID)
+                if not keyShared[target] and keyGroup[target] ~= nil then
+                    wing = keyGroup[target]
+                end
+            end
+
+            if wing == nil and D4.FindBestInstanceLevelForPosition ~= nil then
+                local bestLevel = D4:FindBestInstanceLevelForPosition(levels, 0.02)
+                if bestLevel ~= nil and not keyShared[tostring(bestLevel.key)] then wing = LevelGroup(bestLevel) end
+            elseif wing == nil and D4.IsInstancePositionInArt ~= nil then
+                for _, level in ipairs(levels) do
+                    if not keyShared[tostring(level.key)] and D4:IsInstancePositionInArt(level.file, 0.02) then
+                        wing = LevelGroup(level)
+                        break
+                    end
                 end
             end
         end
@@ -1003,7 +1027,10 @@ function D4:CreateInstanceMap(provider)
             if LevelGroup(level) == wing then tinsert(out, level) end
         end
 
-        if cached ~= nil and cached.group ~= wing then selected[instanceMapID] = nil end
+        if cached ~= nil and cached.group ~= wing then
+            selected[instanceMapID] = nil
+            if D4.ResetInstanceAutoFloor ~= nil then D4:ResetInstanceAutoFloor(autoFloor) end
+        end
         wingCache[instanceMapID] = {
             ["group"] = wing,
             ["source"] = levels,
@@ -1333,6 +1360,8 @@ function D4:CreateInstanceMap(provider)
         tooltip:SetText(row[5] or format("NPC %s", tostring(row[4] or "?")), 1, 0.82, 0)
         local _, _, _, entries = D4:GetInstanceNpcPinState(row)
         local turnInLabel = provider.getQuestTurnInLabel and provider.getQuestTurnInLabel() or (D4.Trans ~= nil and D4:Trans("LID_QUESTTURNIN")) or "Turn in"
+        local objTrans = D4.Trans ~= nil and D4:Trans("LID_QUESTOBJECTIVE") or nil
+        local objectiveLabel = (type(objTrans) == "string" and objTrans ~= "" and objTrans ~= "LID_QUESTOBJECTIVE") and objTrans or "Objective"
         local shown = 0
         for _, item in ipairs(entries or {}) do
             local title = C_QuestLog ~= nil and C_QuestLog.GetTitleForQuestID ~= nil and C_QuestLog.GetTitleForQuestID(item.id)
@@ -1349,6 +1378,11 @@ function D4:CreateInstanceMap(provider)
                 local color = level > 0 and GetQuestDifficultyColor and GetQuestDifficultyColor(level) or nil
                 local r, g, b = color and color.r or 1, color and color.g or 0.82, color and color.b or 0
                 tooltip:AddLine("  " .. titleText, r, g, b, true)
+                shown = shown + 1
+            end
+            if item.hasObjective then
+                if shown > 0 then tooltip:AddLine(" ") end
+                tooltip:AddLine(format("  %s: %s", objectiveLabel, titleText), 0.6, 0.9, 1, true)
                 shown = shown + 1
             end
             if C_QuestLog ~= nil and C_QuestLog.RequestLoadQuestByID ~= nil then pcall(C_QuestLog.RequestLoadQuestByID, item.id) end
@@ -1369,6 +1403,7 @@ function D4:CreateInstanceMap(provider)
                 GameTooltip:AddLine((row[6] >= 999 or row[6] <= 0) and format("%s ??", LEVEL or "Level") or format("%s %d", LEVEL or "Level", row[6]), 1, 1, 1)
             end
             if provider.addBossTooltipLines ~= nil then provider.addBossTooltipLines(GameTooltip, row) end
+            if row.hint ~= nil and row.hint ~= "" then GameTooltip:AddLine(row.hint, 0.6, 0.9, 1, true) end
             local hint = provider.getBossHint and provider.getBossHint(row)
             if hint then GameTooltip:AddLine(hint, 0.6, 0.6, 0.6) end
         elseif row[1] == "item" then
@@ -1693,7 +1728,8 @@ function D4:CreateInstanceMap(provider)
 
     local function ShowOverlayMenu(owner, entries)
         if entries == nil or #entries == 0 then return end
-        if D4.IsGamepadUI ~= nil and D4:IsGamepadUI() and D4.ShowCustomContextMenu ~= nil then
+        local useCustom = (D4.ShouldUseCustomContextMenu ~= nil and D4:ShouldUseCustomContextMenu()) or (D4.IsGamepadUI ~= nil and D4:IsGamepadUI()) or (D4.IsForever ~= nil and D4:IsForever())
+        if useCustom and D4.ShowCustomContextMenu ~= nil then
             D4:ShowCustomContextMenu(owner, entries)
             return
         end
@@ -2302,6 +2338,7 @@ function D4:CreateInstanceMap(provider)
             mapPinSet:Hide()
         else
             mapPinSet:Update(rows, pinArt, scale, project, artScale, {instanceID = routeInst, artID = info.key})
+            if mapPinSet.hasPendingPins then mapPinKey = nil end
             if provider.getPinAlpha ~= nil then
                 for _, pin in ipairs(mapPinSet.pins) do
                     local alpha = pin:IsShown() and pin.row ~= nil and provider.getPinAlpha(pin.row) or nil

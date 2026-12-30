@@ -81,16 +81,21 @@ end
 
 function MapUtils:PrintPlayerPosition()
 	local mapID = C_Map.GetBestMapForUnit("player")
+	if MapUtils:IsSecret(mapID) then mapID = nil end
 	local pos = mapID and C_Map.GetPlayerMapPosition(mapID, "player")
 	if pos ~= nil then
 		local x, y = pos:GetXY()
-		MapUtils:INFO(format("uiMapID: %s  %.3f, %.3f", tostring(mapID), x * 100, y * 100))
+		if not MapUtils:AnySecret(x, y) and type(x) == "number" and type(y) == "number" then
+			MapUtils:INFO(format("uiMapID: %s  %.3f, %.3f", tostring(mapID), x * 100, y * 100))
+		else
+			MapUtils:INFO(format("uiMapID: %s  secret map position", tostring(mapID)))
+		end
 	else
 		MapUtils:INFO(format("uiMapID: %s  no map position", tostring(mapID)))
 	end
 
 	local wy, wx, wz, instanceID = UnitPosition("player")
-	if wx ~= nil then
+	if wx ~= nil and not MapUtils:AnySecret(wy, wx, wz, instanceID) then
 		MapUtils:INFO(format("World: x %.2f, y %.2f, z %.2f, instanceID %s", wx, wy, wz or 0, tostring(instanceID)))
 	else
 		MapUtils:INFO("World position not available here")
@@ -264,7 +269,7 @@ function PinEdit.Track(mapID, entry)
 		entry.name = PinEdit.GetMapName(edit.dest)
 	end
 
-	for _, field in ipairs({"name", "instance", "target", "faction", "entrance"}) do
+	for _, field in ipairs({"name", "instance", "target", "faction", "entrance", "pair"}) do
 		if edit[field] ~= nil then entry[field] = edit[field] end
 	end
 	if edit.path == false then
@@ -299,6 +304,7 @@ function PinEdit.GetAddEntry(record)
 	entry.target = record.target
 	entry.faction = record.faction or ((entry.kind == "pier" or entry.kind == "flight") and "Neutral" or nil)
 	entry.entrance = record.entrance
+	entry.pair = record.pair
 	entry.path = PinEdit.ClonePath(record.path)
 	entry.loop = record.loop == true
 	entry.speed = tonumber(record.speed)
@@ -328,7 +334,7 @@ function MapUtils:ApplyPinEdits(mapID, list, enabledKinds)
 end
 
 function MapUtils:GetDebugInstancePins(info, skipRefresh)
-	if info.key == nil then return nil end
+	if info == nil or info.key == nil then return nil end
 	local mapKey = "instance:" .. info.key
 	PinEdit.instanceMapKey = mapKey
 	if PinEdit.instanceRows[mapKey] ~= nil then return PinEdit.instanceRows[mapKey] end
@@ -370,7 +376,7 @@ function MapUtils:GetDebugInstancePins(info, skipRefresh)
 			row.speed = entry.speed
 		end
 		if entry.kind == "item" and row[4] == nil then row[4] = 134400 end
-		row.debugEntry, row.debugMapKey = entry, mapKey
+		if debugging then row.debugEntry, row.debugMapKey = entry, mapKey end
 		tinsert(rows, row)
 	end
 	PinEdit.instanceRows[mapKey] = rows
@@ -693,18 +699,26 @@ function PinEdit.ShowPairMenu(owner)
 	local entry = PinEdit.selected
 	if entry == nil or entry.kind ~= "level" then return end
 	local letters = {"", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L"}
-	if MenuUtil ~= nil and MenuUtil.CreateContextMenu ~= nil then
-		MenuUtil.CreateContextMenu(owner, function(_, root)
-			for _, letter in ipairs(letters) do
-				local label = letter == "" and "Auto" or letter
-				root:CreateRadio(label, function() return (entry.pair or "") == letter end, function()
+	if MapUtils.ShowEntryMenu ~= nil then
+		local entries = {}
+		for _, letter in ipairs(letters) do
+			local label = letter == "" and "Auto" or letter
+			tinsert(entries, {
+				["text"] = label,
+				["radio"] = true,
+				["checked"] = function() return (entry.pair or "") == letter end,
+				["func"] = function()
 					entry.pair = letter ~= "" and letter or nil
 					PinEdit.Update(entry)
-				end)
-			end
-		end)
+				end,
+			})
+		end
+
+		MapUtils:ShowEntryMenu(owner, entries)
+
 		return
 	end
+
 	local cur = entry.pair or ""
 	local nextIdx = 1
 	for i, letter in ipairs(letters) do
@@ -797,7 +811,7 @@ function PinEdit.ResetAll()
 		entry.instanceMap = entry.origInstanceMap
 		entry.instanceMapLevel = entry.origInstanceMapLevel
 		entry.name = entry.origName
-		for _, field in ipairs({"instance", "target", "faction", "entrance"}) do
+		for _, field in ipairs({"instance", "target", "faction", "entrance", "pair"}) do
 			entry[field] = entry["orig" .. field:sub(1, 1):upper() .. field:sub(2)]
 		end
 		entry.path = PinEdit.ClonePath(entry.origPath)
@@ -813,6 +827,7 @@ function PinEdit.ResetAll()
 		MAUTTAB["PINADDS"] = {}
 	end
 	if MapUtils.InstanceRouteDebug ~= nil then MapUtils.InstanceRouteDebug:ResetAll(PinEdit.GetRouteHost()) end
+	if MapUtils.InvalidateInstanceLevelPairs ~= nil then MapUtils:InvalidateInstanceLevelPairs() end
 
 	wipe(PinEdit.addEntries)
 	PinEdit.selected = nil
@@ -837,7 +852,7 @@ function PinEdit.CreateWindow(name, width, height)
 end
 
 function PinEdit.CreateTypeDropdown(parent)
-	local modern = MapUtils:CheckTemplates("WowStyle1DropdownTemplate")
+	local modern = not MapUtils:IsForever() and not MapUtils:IsGamepadUI() and MapUtils:CheckTemplates("WowStyle1DropdownTemplate")
 	local dropdown = modern and CreateFrame("DropdownButton", nil, parent, "WowStyle1DropdownTemplate") or MapUtils:CreateButton(nil, parent)
 	dropdown:SetSize(160, 24)
 	local function Select(index)
@@ -1436,6 +1451,12 @@ function MapUtils:ToggleDebugMaskWindow()
 		return
 	end
 
+	if InCombatLockdown() then
+		MapUtils:INFO("Cannot open world map in combat.")
+
+		return
+	end
+
 	WorldMapFrame:Show()
 	if window == nil then
 		window = PinEdit.CreateWindow("MapUtilsDebugMasks", 340, 416)
@@ -1577,6 +1598,7 @@ function MapUtils:PrintDebugHelp()
 	self:INFO("/maputils fade - Diagnose zum Ein-/Ausblenden von Weltkarte und Gebietskarte ausgeben")
 	self:INFO("/maputils tiles - Diagnose der Minimap-Kacheln (One Map) für die offene Weltkarte ausgeben")
 	self:INFO("/maputils transports - Bekannte Fahrpläne von Schiffen, Zeppelinen und Tram mit Quelle, Alter und Position ausgeben")
+	self:INFO("/mumute (/maputils mute) - Addon-Nachrichten-Monitor (MapUtils, GuildHelper Guild Map, andere Addons) mit Live-Graph & Send-Mute; /mureport - Bericht kopieren")
 	self:INFO("/mappins debug - Karten-, Symbol- und Wegpunktstatus ausgeben")
 	self:INFO("/mappins debug <Name> - Nur passende Symbole prüfen, z. B. /mappins debug ratchet")
 	self:INFO("Für Symbol-Diagnosen zuerst die betroffene Karte öffnen. Der Namensfilter ignoriert Groß-/Kleinschreibung.")
@@ -1601,8 +1623,20 @@ function MapUtils:PrintTaintReport()
 		counts[line] = (counts[line] or 0) + 1
 	end
 
+	local function CanAccessTable(tab)
+		if type(tab) ~= "table" or MapUtils:IsSecret(tab) then return false end
+		if canaccesstable ~= nil then return canaccesstable(tab) == true end
+		if issecrettable ~= nil then
+			local ok, secret = pcall(issecrettable, tab)
+			if ok and secret == true then return false end
+		end
+
+		return true
+	end
+
 	local function Check(label, tab)
-		if type(tab) ~= "table" or seen[tab] then return end
+		if not CanAccessTable(tab) or seen[tab] then return end
+		if tab.IsForbidden ~= nil and tab:IsForbidden() then return end
 		seen[tab] = true
 		for key, value in pairs(tab) do
 			if type(key) == "string" then
@@ -1622,6 +1656,16 @@ function MapUtils:PrintTaintReport()
 	if map ~= nil then
 		Check("WorldMapFrame", map)
 		Check("WorldMapFrame.ScrollContainer", map.ScrollContainer)
+		if map.ScrollContainer ~= nil then
+			Check("WorldMapFrame.ScrollContainer.mouseButtonInfo", map.ScrollContainer.mouseButtonInfo)
+			if type(map.ScrollContainer.mouseButtonInfo) == "table" then
+				Check("WorldMapFrame.ScrollContainer.mouseButtonInfo.LeftButton", map.ScrollContainer.mouseButtonInfo.LeftButton)
+				Check("WorldMapFrame.ScrollContainer.mouseButtonInfo.RightButton", map.ScrollContainer.mouseButtonInfo.RightButton)
+			end
+
+			Check("WorldMapFrame.ScrollContainer.zoomLevels", map.ScrollContainer.zoomLevels)
+		end
+
 		Check("WorldMapFrame.ScrollContainer.Child", map.ScrollContainer and map.ScrollContainer.Child)
 		Check("WorldMapFrame.BorderFrame", map.BorderFrame)
 		Check("WorldMapFrame.CloseButton", map.CloseButton)
@@ -1641,6 +1685,32 @@ function MapUtils:PrintTaintReport()
 					Check("pin " .. tostring(template), pin)
 				end
 			end
+		end
+	end
+
+	local bgMap = BattlefieldMapFrame
+	if bgMap ~= nil then
+		Check("BattlefieldMapFrame", bgMap)
+		Check("BattlefieldMapFrame.ScrollContainer", bgMap.ScrollContainer)
+		for provider in pairs(bgMap.dataProviders or {}) do
+			Check("BattlefieldMap.dataProvider", provider)
+		end
+
+		for template, pool in pairs(bgMap.pinPools or {}) do
+			Check("BattlefieldMap.pool " .. tostring(template), pool)
+			if pool.EnumerateActive ~= nil then
+				for pin in pool:EnumerateActive() do
+					Check("BattlefieldMap.pin " .. tostring(template), pin)
+				end
+			end
+		end
+	end
+
+	if Menu ~= nil and Menu.GetManager ~= nil then
+		local okM, mgr = pcall(Menu.GetManager)
+		if okM and mgr ~= nil then
+			Check("MenuManager", mgr)
+			if CanAccessTable(mgr) and CanAccessTable(mgr.openMenu) then Check("MenuManager.openMenu", mgr.openMenu) end
 		end
 	end
 
@@ -1687,7 +1757,8 @@ function MapUtils:PrintTaintReport()
 	Check("UISpecialFrames", UISpecialFrames)
 
 	local function CheckEntries(label, tab)
-		if type(tab) ~= "table" then return end
+		if not CanAccessTable(tab) then return end
+		if tab.IsForbidden ~= nil and tab:IsForbidden() then return end
 		for key, value in pairs(tab) do
 			local ok, secure, owner = pcall(issecurevariable, tab, key)
 			if ok and not secure then
@@ -2160,10 +2231,12 @@ function InstProbe.PickTaxiNodes()
 	local fBit = 3
 	if UnitFactionGroup ~= nil then
 		local f = UnitFactionGroup("player")
-		if f == "Alliance" then
-			fBit = 1
-		elseif f == "Horde" then
-			fBit = 2
+		if not InstProbe.IsSecret(f) then
+			if f == "Alliance" then
+				fBit = 1
+			elseif f == "Horde" then
+				fBit = 2
+			end
 		end
 	end
 	local avail = {}

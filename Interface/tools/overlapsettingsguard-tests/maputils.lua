@@ -14,6 +14,10 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     { id = "mu.rarealertworld", field = "RAREALERT_WORLD", owner = "GearInsight_Forever", defaultOff = true },
     -- 1.10.1: quest icons on enemy nameplates, which EllesmereUI owns and already marks.
     { id = "mu.questnameplates", field = "QUESTNAMEPLATES", owner = "EllesmereUINameplates" },
+    -- 1.10.81: the module switch covers the world map, the minimap and the map-icons bar.
+    { id = "mu.npcservices", field = "MOD_NPCSERVICES" },
+    -- 1.10.90: MapUtils switches the bar on for every profile that has no value yet.
+    { id = "mu.searchwidget", field = "SEARCHWIDGET" },
   }
   local FLIGHT = "travel.flight"
 
@@ -136,14 +140,15 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     local settings = ReadFile(addons .. "MapUtils/settings.lua")
     local mapframe = ReadFile(addons .. "MapUtils/mapframe.lua")
     for _, setting in ipairs(GUARDED) do
-      if setting.id ~= "mu.pierpins" and setting.id ~= "mu.friendpins" and setting.id ~= "mu.communitypins" then
+      if setting.id ~= "mu.pierpins" and setting.id ~= "mu.friendpins" and setting.id ~= "mu.communitypins"
+        and setting.id ~= "mu.npcservices" then
         ok(settings:find('"' .. setting.field .. '"', 1, true), setting.field .. " in MapUtils settings")
       end
     end
     -- 1.7.x: WORLDMAPPINS only covers zone maps; the category switch covers every map.
     local visibility = ReadFile(addons .. "MapUtils/pinvisibility.lua")
     local pins = ReadFile(addons .. "MapUtils/pins.lua")
-    ok(settings:find('AddPinCategory("WORLDMAPPINS", RefreshPins)', 1, true), "pier category in MapUtils settings")
+    ok(settings:find('%["key"%] = "WORLDMAPPINS",\r?\n%s*%["mod"%] = "PIERS",'), "pier category in MapUtils settings")
     ok(settings:find('AddCheckbox(key .. "_ENABLED", true', 1, true), "category switch defaults on")
     -- 1.9.11 reads MAUTTAB directly and caches the key name.
     ok(visibility:find('ek = key .. "_ENABLED"', 1, true) and visibility:find("local db = MAUTTAB", 1, true)
@@ -158,7 +163,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     -- 1.7.10 adds window resizing to the scale grip: with mu.worldmapscale off, YUI keeps the size too.
     ok(mapframe:find('if not ScaleEnabled() or not MAP_SIZE.CanResize() or type(size) ~= "table"', 1, true),
       "MapUtils applies a saved map size only with the scale switch on")
-    ok(mapframe:find("if foreign or not ScaleEnabled%(%) or IsMaximized%(%) then\r?\n\t\tgrip:Hide%(%)"),
+    ok(mapframe:find("if foreign or not ScaleEnabled%(%) or [^\n]+ then\r?\n\t\tgrip:Hide%(%)"),
       "MapUtils hides the resize grip with the scale switch off")
     local markers = ReadFile(addons .. "YUI/Products/YMap/Markers/MapEnhancement.lua")
     local data = ReadFile(addons .. "YUI/Products/YMap/Markers/MapDataShared.lua")
@@ -187,7 +192,9 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     ok(friends:find("if name == nil or Friends.online[name] == nil or not Friends.IsShown() then return end", 1, true),
       "OpenMap replies need the pins")
     local _, sends = friends:gsub("Friends%.Queue%(", "")
-    eq(sends, 6, "no unreviewed send site (5 sends and the definition)")
+    eq(sends, 7, "no unreviewed send site (6 sends and the definition)")
+    -- 1.10.88: answers a greeting with one position message at once.
+    ok(friends:find("function Friends%.SendPositionTo%(name%)\r?\n\tif not Friends%.IsSharing%(%) "), "the direct position needs sharing")
   end)
 
   -- 1.10.14 greets up to 50 online members of your character communities with hidden addon
@@ -210,7 +217,9 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     ok(community:find("if name == nil or Community.online[name] == nil or not Community.IsActive() then return end", 1, true),
       "replies need a switch")
     local _, sends = community:gsub("Community%.Queue%(", "")
-    eq(sends, 4, "no unreviewed send site (3 sends and the definition)")
+    eq(sends, 5, "no unreviewed send site (4 sends and the definition)")
+    ok(community:find("function Community%.SendPositionTo%(name%)\r?\n\tif not Community%.IsSharing%(%) "),
+      "the direct position needs sharing")
   end)
 
   test("MapUtils community switches are written off before login and kept with YUI absent", function()
@@ -372,6 +381,44 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     w2.Login()
     eq(kept.QUESTNAMEPLATES, true, "kept without EllesmereUI nameplates")
     eq(StatusOf(w2.ns.Check(), "mu.questnameplates"), "inactive")
+  end)
+
+  -- 1.10.81 marks repairers, innkeepers, bankers, mailboxes, auctioneers and trainers by default;
+  -- YUI's map markers already show the same services.
+  test("MapUtils NPC service pins are off with YUI and hidden on both maps by one switch", function()
+    local addons = ADDON_ROOT .. "../"
+    local services = ReadFile(addons .. "MapUtils/npcservices.lua")
+    local visibility = ReadFile(addons .. "MapUtils/pinvisibility.lua")
+    ok(visibility:find('["NPCSERVICEWORLDMAPPINS"] = "NPCSERVICES"', 1, true), "world map pins belong to the module")
+    ok(visibility:find('return db["MOD_" .. key] ~= false', 1, true), "the module switch reads MAUTTAB, on by default")
+    ok(services:find('not MapUtils:IsModuleEnabled("NPCSERVICES") then return false end', 1, true), "minimap pins need the module")
+    ok(services:find("return MapUtils:IsPinShownOnMap(Services.pinsKey, true, mapID)", 1, true), "world map pins need the category")
+    local names = ReadFile(addons .. "YUI/Products/YMap/Markers/Locales/enUS.lua")
+    for _, service in ipairs({ "bank", "auction", "inn" }) do
+      ok(names:find('["service.' .. service .. '"]', 1, true), "YUI marks service." .. service)
+    end
+    local saved = { MOD_NPCSERVICES = true, NPCSERVICEMINIMAPPINS = true, MOD_QUESTS = true }
+    local w = Stubs.Fresh(ADDON_ROOT, { loaded = Loaded(), beforeGuard = Saved(saved) })
+    eq(saved.MOD_NPCSERVICES, false, "module off before login")
+    eq(saved.NPCSERVICEMINIMAPPINS, true, "the minimap choice inside it is kept")
+    eq(saved.MOD_QUESTS, true, "other modules are kept")
+    w.Login()
+    eq(StatusOf(w.ns.Check(), "mu.npcservices"), "off")
+  end)
+
+  test("MapUtils map search bar is written off before MapUtils switches it on", function()
+    local settings = ReadFile(ADDON_ROOT .. "../MapUtils/settings.lua")
+    local search = ReadFile(ADDON_ROOT .. "../MapUtils/mapsearch.lua")
+    ok(settings:find('if not isFirstUse and MAUTTAB["SEARCHWIDGET"] == nil then', 1, true), "only a missing value is switched on")
+    ok(search:find('MAUTTAB["SEARCHWIDGET"] == true', 1, true), "the bar reads MAUTTAB")
+    local saved = { MMBTN = true }
+    local w = Stubs.Fresh(ADDON_ROOT, { loaded = Loaded(), beforeGuard = Saved(saved) })
+    eq(saved.SEARCHWIDGET, false, "a missing value is written off before login")
+    w.Login()
+    eq(StatusOf(w.ns.Check(), "mu.searchwidget"), "off")
+    saved.SEARCHWIDGET = true
+    w.Tick()
+    eq(saved.SEARCHWIDGET, false, "switching it back on is caught")
   end)
 
   test("MapUtils saved overlaps are off before login and other settings are preserved", function()

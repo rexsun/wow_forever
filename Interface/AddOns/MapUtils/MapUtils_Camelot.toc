@@ -1,6 +1,6 @@
 ## Interface: 16001
 
-## Version: 1.10.65
+## Version: 1.10.106
 ## Title: MapUtils by |cff55d2ffD4KiR |T132115:16:16:0:0|t 
 ## Notes: Better world map: boats, zeppelins, flight points and dungeon entrances as clickable waypoints, dungeon & raid maps, available quests, party and guild members, unexplored areas, zone levels and a movable, scalable map
 ## Notes-deDE: Bessere Weltkarte: Schiffe, Zeppeline, Flugpunkte und Dungeon-Eingänge als anklickbare Wegpunkte, Dungeon- & Raidkarten, verfügbare Quests, Gruppen- und Gildenmitglieder, unerforschte Gebiete, Zonenlevel und eine verschieb- und skalierbare Karte
@@ -73,6 +73,8 @@ data\forever\librarybooks.lua
 librarybooks.lua
 professionlocations.lua
 darkmoonfaire.lua
+data\forever\npcservices.lua
+npcservices.lua
 discovery.lua
 gathernodes.lua
 questturnins.lua
@@ -96,6 +98,8 @@ instanceminimap.lua
 mapframe.lua
 editmode.lua
 widgets.lua
+mapsearch.lua
+navwidget.lua
 mapmenu.lua
 simpleframe.lua
 coords.lua
@@ -114,5 +118,6 @@ data\forever\minimapcoarse.lua
 data\forever\extraart.lua
 citylabels.lua
 debug.lua
+commdebug.lua
 importexport.lua
 settings.lua

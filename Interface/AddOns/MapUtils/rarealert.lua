@@ -91,13 +91,28 @@ function MapUtils:SetDesign(value, fromShared)
 	MAUTTAB = MAUTTAB or {}
 	MapUtils:SV(MAUTTAB, "DESIGN", value)
 	RareAlert:ApplyDesign()
+	if MapUtils.SetUIDesign ~= nil then MapUtils:SetUIDesign(value) end
+	if MapUtils.MapSearch ~= nil and MapUtils.MapSearch.ApplyDesign ~= nil then MapUtils.MapSearch.ApplyDesign() end
+	if MapUtils.NavWidget ~= nil and MapUtils.NavWidget.ApplyTheme ~= nil then MapUtils.NavWidget:ApplyTheme() end
+	if MapUtils.CommDebug ~= nil and MapUtils.CommDebug.OnDesignChanged ~= nil then MapUtils.CommDebug:OnDesignChanged() end
 	if not fromShared and MapUtils.SetSharedSetting ~= nil then MapUtils:SetSharedSetting("DESIGN", value) end
 	if MapUtils.SyncDesignControl ~= nil then MapUtils:SyncDesignControl(value) end
 end
 
+RareAlert.baseEvents = {"PLAYER_LOGIN", "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_ENABLED"}
+RareAlert.scanEvents = {"NAME_PLATE_UNIT_ADDED", "UPDATE_MOUSEOVER_UNIT", "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED"}
+RareAlert.shownEvents = {"UNIT_HEALTH", "UNIT_PORTRAIT_UPDATE", "PORTRAITS_UPDATED", "UNIT_NAME_UPDATE"}
+RareAlert.scanEventsActive = false
+RareAlert.shownEventsActive = false
+
+function RareAlert:RefreshOwnerCache()
+	self.compendiumActive = MapUtils.IsAddOnActive ~= nil and MapUtils:IsAddOnActive("AzerothCompendium") or false
+end
+
 function RareAlert:IsOwner()
 	if _G["D4RareAlertOwner"] == "AzerothCompendium" then return false end
-	if MapUtils.IsAddOnActive ~= nil and MapUtils:IsAddOnActive("AzerothCompendium") then return false end
+	if self.compendiumActive == nil then self:RefreshOwnerCache() end
+	if self.compendiumActive then return false end
 
 	return true
 end
@@ -174,7 +189,9 @@ end
 
 function RareAlert:IsEnabledHere()
 	if not self:IsOwner() then return false end
-	if IsInInstance ~= nil and IsInInstance() then return MapUtils:GetConfig("RAREALERT_DUNGEON", true) == true end
+	local inInstance = self.inInstance
+	if inInstance == nil then inInstance = IsInInstance ~= nil and IsInInstance() == true end
+	if inInstance then return MapUtils:GetConfig("RAREALERT_DUNGEON", true) == true end
 
 	return MapUtils:GetConfig("RAREALERT_WORLD", false) == true
 end
@@ -246,7 +263,7 @@ function RareAlert:GetUnitName(unit, info)
 end
 
 function RareAlert:CheckUnit(unit, allowElite, force)
-	if unit == nil or (not force and not self:IsEnabledHere()) then return false end
+	if unit == nil or IsSecret(unit) or type(unit) ~= "string" or (not force and not self:IsEnabledHere()) then return false end
 	local exists = UnitExists(unit)
 	if IsSecret(exists) or not exists then return false end
 	local key, info = self:IdentifyUnit(unit, allowElite)
@@ -283,10 +300,33 @@ function RareAlert:Announce(name)
 	if PlaySound and SOUNDKIT and SOUNDKIT.RAID_WARNING then pcall(PlaySound, SOUNDKIT.RAID_WARNING, "Master") end
 end
 
+function RareAlert:Plain(func, ...)
+	if func == nil then return nil end
+	local value = func(...)
+	if IsSecret(value) then return nil end
+
+	return value
+end
+
 function RareAlert:Rescan()
 	if not self:IsOwner() then return end
+	if self.shownKey == nil and not self:IsEnabledHere() and next(self.pending) == nil then return end
 	for _, unit in ipairs(self.scanUnits) do
+		if next(self.pending) ~= nil and self:Plain(UnitExists, unit) and self:Plain(UnitIsDead, unit) then
+			local deadKey = self:IdentifyUnit(unit)
+			if deadKey ~= nil and self.pending[deadKey] ~= nil then
+				self.pending[deadKey] = nil
+				self.seen[deadKey] = true
+			end
+		end
+
 		if not self:RefreshShown(unit) then self:CheckUnit(unit) end
+	end
+
+	if not self:IsEnabledHere() then
+		wipe(self.pending)
+
+		return
 	end
 
 	for key, entry in pairs(self.pending) do
@@ -309,7 +349,7 @@ end
 
 function RareAlert:RestorePosition()
 	local frame = self.frame
-	if frame == nil then return end
+	if frame == nil or self:InCombat() then return end
 	local pos = MapUtils:GetConfig("RAREALERTPOS", nil)
 	frame:ClearAllPoints()
 	if type(pos) == "table" and pos[1] and pos[2] then
@@ -317,6 +357,30 @@ function RareAlert:RestorePosition()
 	else
 		frame:SetPoint("TOP", UIParent, "TOP", 0, -180)
 	end
+end
+
+function RareAlert:StartDrag(frame)
+	frame = frame or self.frame
+	if frame == nil or self:InCombat() then return end
+	self.isMoving = true
+	self.stopMovingAfterCombat = nil
+	frame:StartMoving()
+end
+
+function RareAlert:StopDrag(frame)
+	frame = frame or self.frame
+	if frame == nil then return end
+	if self:InCombat() then
+		if self.isMoving then self.stopMovingAfterCombat = true end
+
+		return
+	end
+
+	if not self.isMoving then return end
+	self.isMoving = nil
+	self.stopMovingAfterCombat = nil
+	frame:StopMovingOrSizing()
+	self:SavePosition()
 end
 
 function RareAlert:CreateSecureButton(parent, width, height, template)
@@ -405,11 +469,8 @@ function RareAlert:CreateFrame()
 	frame:SetMovable(true)
 	frame:EnableMouse(true)
 	frame:RegisterForDrag("LeftButton")
-	frame:SetScript("OnDragStart", function(sel) sel:StartMoving() end)
-	frame:SetScript("OnDragStop", function(sel)
-		sel:StopMovingOrSizing()
-		RareAlert:SavePosition()
-	end)
+	frame:SetScript("OnDragStart", function(sel) RareAlert:StartDrag(sel) end)
+	frame:SetScript("OnDragStop", function(sel) RareAlert:StopDrag(sel) end)
 	MapUtils:SetClampedToScreen(frame, true)
 
 	local baseLevel = frame:GetFrameLevel()
@@ -595,18 +656,21 @@ end
 
 function RareAlert:ApplyTargetMacros(frame, unit, name, names)
 	if #names > 0 then
-		self:SetTargetMacros(frame, self:BuildCandidateMacros(names))
+		local target, mark = self:BuildCandidateMacros(names)
+		if target ~= nil then
+			self:SetTargetMacros(frame, target, mark)
 
-		return true
+			return true
+		end
 	end
 
-	if not IsSecret(name) then
+	if type(name) == "string" and name ~= "" and not IsSecret(name) then
 		self:SetTargetMacros(frame, "/target " .. name)
 
 		return true
 	end
 
-	if unit ~= nil and unit ~= "mouseover" then
+	if unit ~= nil and not IsSecret(unit) and unit ~= "mouseover" then
 		self:SetTargetMacros(frame, "/target " .. unit)
 
 		return true
@@ -652,7 +716,8 @@ function RareAlert:ApplyPortrait(frame, unit, boss, preserveExisting)
 	end
 
 	local priority = self:GetUnitPriority(unit)
-	if unit ~= nil and UnitExists(unit) and SetPortraitTexture and (not preserveExisting or not self.shownPortraitApplied or priority >= (self.shownPortraitPriority or 0)) then
+	local exists = unit ~= nil and not IsSecret(unit) and self:Plain(UnitExists, unit)
+	if exists and SetPortraitTexture and (not preserveExisting or not self.shownPortraitApplied or priority >= (self.shownPortraitPriority or 0)) then
 		local visible = UnitIsVisible == nil or UnitIsVisible(unit)
 		if (IsSecret(visible) or visible) and pcall(SetPortraitTexture, frame.rarePortrait, unit) then
 			self.shownPortraitApplied = true
@@ -700,7 +765,7 @@ function RareAlert:MatchesShown(key, info)
 end
 
 function RareAlert:RefreshShown(unit)
-	if self.shownKey == nil or self.frame == nil or not self.frame:IsShown() or unit == nil then return false end
+	if self.shownKey == nil or self.frame == nil or not self.frame:IsShown() or unit == nil or IsSecret(unit) or type(unit) ~= "string" then return false end
 	local exists = UnitExists(unit)
 	if IsSecret(exists) or not exists then return false end
 	local dead = UnitIsDead(unit)
@@ -739,7 +804,7 @@ function RareAlert:RefreshShownFromScan()
 end
 
 function RareAlert:CheckDeath(unit)
-	if self.shownKey == nil or self.frame == nil or not self.frame:IsShown() or unit == nil then return end
+	if self.shownKey == nil or self.frame == nil or not self.frame:IsShown() or unit == nil or IsSecret(unit) or type(unit) ~= "string" then return end
 	local exists = UnitExists(unit)
 	if IsSecret(exists) or not exists then return end
 	local dead = UnitIsDead(unit)
@@ -775,11 +840,11 @@ function RareAlert:Show(unit, name, boss, candidates, key)
 	frame.target:SetShown(targetable)
 	frame.mark:SetShown(targetable)
 	frame:Show()
+	self:SyncEvents()
 	if PlaySound and SOUNDKIT and SOUNDKIT.RAID_WARNING then pcall(PlaySound, SOUNDKIT.RAID_WARNING, "Master") end
 end
 
 function RareAlert:Hide()
-	if self.frame == nil then return end
 	self.shownKey = nil
 	self.shownBoss = nil
 	self.shownCandidates = nil
@@ -788,10 +853,18 @@ function RareAlert:Hide()
 	self.shownPortraitFixed = false
 	self.shownPortraitApplied = false
 	self.shownPortraitPriority = 0
+	self:SyncEvents()
+	if self.frame == nil then return end
 	if self:InCombat() then
 		self.hideAfterCombat = true
 
 		return
+	end
+
+	if self.isMoving then
+		self.isMoving = nil
+		self.stopMovingAfterCombat = nil
+		self.frame:StopMovingOrSizing()
 	end
 
 	self.frame:Hide()
@@ -834,9 +907,63 @@ function RareAlert:HandleUnit(unit)
 	if not self:RefreshShown(unit) then self:CheckUnit(unit) end
 end
 
+function RareAlert:SyncEvents()
+	local frame = self.eventFrame
+	if frame == nil then return end
+	local isOwner = self:IsOwner()
+	local wantShown = isOwner and self.shownKey ~= nil
+	local wantScan = isOwner and (wantShown or self:IsEnabledHere())
+	if wantScan ~= self.scanEventsActive then
+		self.scanEventsActive = wantScan
+		local fn = wantScan and frame.RegisterEvent or frame.UnregisterEvent
+		for _, event in ipairs(self.scanEvents) do
+			pcall(fn, frame, event)
+		end
+	end
+
+	if wantShown ~= self.shownEventsActive then
+		self.shownEventsActive = wantShown
+		local fn = wantShown and frame.RegisterEvent or frame.UnregisterEvent
+		for _, event in ipairs(self.shownEvents) do
+			pcall(fn, frame, event)
+		end
+	end
+end
+
 function RareAlert:OnEvent(event, ...)
+	if event == "ADDON_LOADED" then
+		local addonName = ...
+		if addonName == "AzerothCompendium" then
+			self.compendiumActive = true
+			if self.frame ~= nil and self.frame:IsShown() then
+				self:Hide()
+			else
+				self:SyncEvents()
+			end
+		elseif addonName == "MapUtils" then
+			self:SyncEvents()
+		end
+
+		return
+	elseif event == "PLAYER_LOGIN" then
+		self:RefreshOwnerCache()
+		self.inInstance = IsInInstance ~= nil and IsInInstance() == true
+		if not self:IsOwner() and self.frame ~= nil and self.frame:IsShown() then
+			self:Hide()
+		else
+			self:SyncEvents()
+		end
+
+		return
+	end
+
 	if not self:IsOwner() then
-		if self.frame ~= nil and self.frame:IsShown() then self:Hide() end
+		if self.frame ~= nil and self.frame:IsShown() then
+			self:Hide()
+		else
+			self:SyncEvents()
+		end
+
 		return
 	end
 
@@ -855,10 +982,13 @@ function RareAlert:OnEvent(event, ...)
 	elseif event == "PORTRAITS_UPDATED" then
 		if self.shownKey ~= nil and not self.shownPortraitFixed then self:RefreshShownFromScan() end
 	elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
+		self.inInstance = IsInInstance ~= nil and IsInInstance() == true
 		self.watch = nil
 		wipe(self.seen)
 		wipe(self.pending)
+		self:SyncEvents()
 	elseif event == "PLAYER_REGEN_ENABLED" then
+		if self.stopMovingAfterCombat then self:StopDrag(self.frame) end
 		if self.hideAfterCombat then
 			self.hideAfterCombat = nil
 			self:Hide()
@@ -869,8 +999,9 @@ function RareAlert:OnEvent(event, ...)
 end
 
 RareAlert.eventFrame = CreateFrame("Frame")
-for _, event in ipairs({"UNIT_HEALTH", "NAME_PLATE_UNIT_ADDED", "UPDATE_MOUSEOVER_UNIT", "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED", "UNIT_PORTRAIT_UPDATE", "PORTRAITS_UPDATED", "UNIT_NAME_UPDATE", "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_ENABLED"}) do
+for _, event in ipairs(RareAlert.baseEvents) do
 	pcall(RareAlert.eventFrame.RegisterEvent, RareAlert.eventFrame, event)
 end
 
-RareAlert.eventFrame:SetScript("OnEvent", MapUtils.Profile("rarealert OnEvent", function(_, event, ...) RareAlert:OnEvent(event, ...) end))
+RareAlert.eventFrame:SetScript("OnEvent", MapUtils.ProfileEvent("rarealert OnEvent", function(_, event, ...) RareAlert:OnEvent(event, ...) end))
+if MapUtils.ProfileTable ~= nil then MapUtils.ProfileTable("RareAlert", RareAlert) end

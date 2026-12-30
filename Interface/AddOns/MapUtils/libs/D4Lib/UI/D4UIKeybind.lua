@@ -65,10 +65,29 @@ function UI.WindowMixin:AddKeybind(tab)
 		button:SetText(holder.value)
 	end
 
+	local function SetPropagateSafe(propagate)
+		if InCombatLockdown and InCombatLockdown() then
+			if propagate and D4.SafeExec then
+				D4:SafeExec(function()
+					if not recording then
+						button:EnableKeyboard(false)
+						button:SetPropagateKeyboardInput(true)
+					end
+				end, "D4KeybindPropagate_" .. name)
+			end
+
+			return false
+		end
+
+		button:SetPropagateKeyboardInput(propagate)
+
+		return true
+	end
+
 	local function StopRecording()
 		recording = false
 		button:EnableKeyboard(false)
-		button:SetPropagateKeyboardInput(true)
+		SetPropagateSafe(true)
 		Display()
 	end
 
@@ -91,9 +110,10 @@ function UI.WindowMixin:AddKeybind(tab)
 		"OnClick",
 		function(sel, mouseButton)
 			if recording == false then
+				if InCombatLockdown and InCombatLockdown() then return end
 				recording = true
 				sel:EnableKeyboard(true)
-				sel:SetPropagateKeyboardInput(false)
+				SetPropagateSafe(false)
 				Display()
 
 				return
@@ -127,8 +147,15 @@ function UI.WindowMixin:AddKeybind(tab)
 
 	button:SetScript("OnHide", function() if recording then StopRecording() end end)
 	button:EnableKeyboard(false)
+	if win.SkinButton then win:SkinButton(button) end
 	Display()
-	UI:Add(win, holder, UI.ROW, text, true, tab.search, tab.added, tab)
+	local element = UI:Add(win, holder, UI.ROW, text, true, tab.search, tab.added, tab)
+	function holder:UpdateLabel()
+		local newText = UI:Text(tab.label)
+		holder.Label:SetText(newText)
+		UI:SetLabel(element, newText)
+		Display()
+	end
 
 	return holder
 end

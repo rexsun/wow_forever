@@ -5,7 +5,6 @@ local BOSS_PIN_BASE_SCALE = 0.72
 local PIN_REF_ART_SIZE = 620
 local PIN_ART_SCALE_MIN = 0.35
 local PIN_ART_SCALE_MAX = 4
-local PIN_RING_SCALE = 1.55
 local PIN_RING_TEXTURE = "Interface\\Minimap\\MiniMap-TrackingBorder"
 local PIN_MASK = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
 local BOSS_PORTRAIT_FALLBACK = "Interface\\Icons\\INV_Misc_QuestionMark"
@@ -24,6 +23,7 @@ local PIN_ICONS = {
     ["up"] = {{"CaveUnderground-Up", "CaveUnderground-Down"}, "Interface\\Icons\\INV_Misc_Map_01"},
     ["queststart"] = {{"QuestNormal", "Quest-Available"}, "Interface\\GossipFrame\\AvailableQuestIcon"},
     ["questend"] = {{"QuestTurnin", "Quest-Complete"}, "Interface\\GossipFrame\\ActiveQuestIcon"},
+    ["questobjective"] = {{}, "Interface\\GossipFrame\\GossipGossipIcon"},
 }
 
 local QUEST_KINDS = {
@@ -50,6 +50,11 @@ local ITEM_PIN_QUESTS = {
     [7671] = {2201, 2339},
     [7672] = {2204, 2339},
     [11309] = {4123},
+    [13176] = {5213},
+    [13448] = {5341, 5343},
+    [13450] = {5341, 5343},
+    [13451] = {5341, 5343},
+    [13471] = {5341, 5343},
     [17696] = {7029, 7041},
     [17757] = {7067},
     [17761] = {7067},
@@ -57,6 +62,8 @@ local ITEM_PIN_QUESTS = {
     [17763] = {7067},
     [17764] = {7067},
     [17765] = {7067},
+    [249693] = {92066},
+    [249694] = {92066},
     [258296] = {93404},
     [267137] = {-94973, -94980},
     [267138] = {-94973, -94980},
@@ -299,6 +306,7 @@ function D4:GetInstanceNpcPinState(row)
     local npcInfo = D4.INSTANCEPININFO and D4.INSTANCEPININFO.npcs and D4.INSTANCEPININFO.npcs[npcID]
     local starts = type(row.starts) == "table" and row.starts or (npcInfo and type(npcInfo[2]) == "table" and npcInfo[2]) or {}
     local ends = type(row.ends) == "table" and row.ends or (npcInfo and type(npcInfo[3]) == "table" and npcInfo[3]) or {}
+    local objectives = D4.NPC_OBJECTIVE_QUESTS and type(D4.NPC_OBJECTIVE_QUESTS[npcID]) == "table" and D4.NPC_OBJECTIVE_QUESTS[npcID] or {}
     local questsInfo = D4.INSTANCEPININFO and D4.INSTANCEPININFO.quests or {}
     local fullInfo = D4.QUESTINFO
     local playerLevel = UnitLevel and UnitLevel("player") or 0
@@ -374,6 +382,7 @@ function D4:GetInstanceNpcPinState(row)
                 level = GetQuestLevel(qid),
                 hasStart = false,
                 hasEnd = false,
+                hasObjective = false,
                 ready = false,
                 priority = 9,
             }
@@ -383,7 +392,7 @@ function D4:GetInstanceNpcPinState(row)
         return item
     end
 
-    local hasReadyEnd, hasAvailableStart = false, false
+    local hasReadyEnd, hasAvailableStart, hasActiveObjective = false, false, false
     for _, qid in ipairs(ends) do
         if type(qid) == "number" and not D4:IsInstanceQuestCompleted(qid) and D4:IsInstanceQuestActive(qid) and D4:IsInstanceQuestReady(qid) then
             local item = EnsureEntry(qid)
@@ -403,6 +412,18 @@ function D4:GetInstanceNpcPinState(row)
         end
     end
 
+    for _, qid in ipairs(objectives) do
+        if type(qid) == "number" and not D4:IsInstanceQuestCompleted(qid) and D4:IsInstanceQuestActive(qid) and not D4:IsInstanceQuestReady(qid) then
+            local fi = fullInfo and fullInfo[qid]
+            if playerSide == 0 or fi == nil or fi[4] == nil or fi[4] == 0 or fi[4] == 3 or fi[4] == playerSide then
+                hasActiveObjective = true
+                local item = EnsureEntry(qid)
+                item.hasObjective = true
+                if item.priority > 3 then item.priority = 3 end
+            end
+        end
+    end
+
     table.sort(order, function(a, b)
         if a.priority ~= b.priority then return a.priority < b.priority end
         if a.level ~= b.level then return a.level < b.level end
@@ -411,8 +432,9 @@ function D4:GetInstanceNpcPinState(row)
 
     if hasReadyEnd then return true, "questend", false, order end
     if hasAvailableStart then return true, "queststart", false, order end
+    if hasActiveObjective then return true, "questobjective", false, order end
     if isDebug then
-        local iconKind = (#starts > 0 and #ends == 0) and "queststart" or "questend"
+        local iconKind = (#starts > 0 and #ends == 0) and "queststart" or (#ends > 0 and "questend") or (#objectives > 0 and "questobjective") or "questend"
         return true, iconKind, true, order
     end
     return false, "queststart", false, order
@@ -728,9 +750,11 @@ function D4:GetInstancePinFactionSide(row)
         local npcInfo = D4.INSTANCEPININFO and D4.INSTANCEPININFO.npcs and D4.INSTANCEPININFO.npcs[arg]
         local starts = type(row.starts) == "table" and row.starts or (npcInfo and type(npcInfo[2]) == "table" and npcInfo[2]) or {}
         local ends = type(row.ends) == "table" and row.ends or (npcInfo and type(npcInfo[3]) == "table" and npcInfo[3]) or {}
+        local objectives = D4.NPC_OBJECTIVE_QUESTS and type(D4.NPC_OBJECTIVE_QUESTS[arg]) == "table" and D4.NPC_OBJECTIVE_QUESTS[arg] or {}
         local all = {}
         for _, qid in ipairs(starts) do tinsert(all, qid) end
         for _, qid in ipairs(ends) do tinsert(all, qid) end
+        for _, qid in ipairs(objectives) do tinsert(all, qid) end
         return CombineStandaloneQuestSides(all)
     end
     if kind == "item" and type(arg) == "number" then
@@ -746,63 +770,101 @@ function D4:GetInstancePinFactionSide(row)
     return nil
 end
 
-local function CreatePin(parent, options)
-    local pin = CreateFrame("Button", nil, parent)
-    pin.icon = pin:CreateTexture(nil, "ARTWORK")
-    pin.icon:SetAllPoints(pin)
-    pin.highlight = pin:CreateTexture(nil, "HIGHLIGHT")
-    pin.highlight:SetAllPoints(pin)
-    pin.highlight:SetBlendMode("ADD")
-    pin.highlight:SetAlpha(0.5)
+local PIN_CREATE_BATCH_MAX = 8
+local PIN_CREATE_MIN_PER_FRAME = 2
+local PIN_CREATE_BUDGET_MS = 10
+local PinParts = {}
+
+function PinParts.EnsurePortrait(pin)
+    if pin.portrait ~= nil then return end
     pin.portrait = pin:CreateTexture(nil, "ARTWORK")
     pin.portrait:SetPoint("TOPLEFT", pin, "TOPLEFT", 2, -2)
     pin.portrait:SetPoint("BOTTOMRIGHT", pin, "BOTTOMRIGHT", -2, 2)
-    pin.ring = pin:CreateTexture(nil, "OVERLAY", nil, 1)
-    pin.ring:SetTexture(PIN_RING_TEXTURE)
-    pin.ring:SetTexCoord(0, 0.6, 0, 0.6)
-    pin.ring:SetPoint("CENTER", pin.portrait, "CENTER", 0, 0)
     pin.rankBorder = pin:CreateTexture(nil, "BACKGROUND", nil, 1)
     pin.rankBorder:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask")
     pin.rankBorder:SetPoint("CENTER", pin.portrait, "CENTER", 0, 0)
     pin.rankBorder:Hide()
+    AddMask(pin, pin.portrait)
+end
+
+function PinParts.EnsureDragon(pin)
+    if pin.dragon ~= nil then return end
     local scale = (BOSS_PIN_SIZE - 4) / 64
-    local badgeSize = BOSS_PIN_SIZE * 0.5
     pin.dragon = pin:CreateTexture(nil, "OVERLAY", nil, 2)
     pin.dragon:SetSize(256 * scale, 128 * scale)
     pin.dragon:SetPoint("CENTER", pin, "CENTER", -54 * scale, -20 * scale)
+    pin.dragon:Hide()
+end
+
+function PinParts.EnsureDead(pin)
+    if pin.dead ~= nil then return end
+    if pin.portrait == nil then PinParts.EnsurePortrait(pin) end
     pin.dead = pin:CreateTexture(nil, "OVERLAY", nil, 3)
     pin.dead:SetTexture(DEAD_MARK)
     pin.dead:SetPoint("TOPLEFT", pin.portrait, "TOPLEFT", 1, -1)
     pin.dead:SetPoint("BOTTOMRIGHT", pin.portrait, "BOTTOMRIGHT", -1, 1)
     pin.dead:Hide()
+end
+
+function PinParts.EnsureOwned(pin)
+    if pin.owned ~= nil then return end
+    if pin.portrait == nil then PinParts.EnsurePortrait(pin) end
     pin.owned = pin:CreateTexture(nil, "OVERLAY", nil, 3)
     pin.owned:SetTexture(OWNED_MARK)
     pin.owned:SetPoint("TOPLEFT", pin.portrait, "TOPLEFT", 1, -1)
     pin.owned:SetPoint("BOTTOMRIGHT", pin.portrait, "BOTTOMRIGHT", -1, 1)
     pin.owned:Hide()
+end
+
+function PinParts.EnsureBadge(pin)
+    if pin.badge ~= nil then return end
+    local scale = (BOSS_PIN_SIZE - 4) / 64
+    local badgeSize = BOSS_PIN_SIZE * 0.5
     pin.badge = CreateFrame("Frame", nil, pin)
     pin.badge:SetSize(badgeSize, badgeSize)
     pin.badge:SetPoint("CENTER", pin, "CENTER", 32 * scale, -30 * scale)
+    if pin.GetFrameLevel ~= nil then pin.badge:SetFrameLevel((pin:GetFrameLevel() or 0) + 2) end
     pin.badgeRing = pin.badge:CreateTexture(nil, "BORDER")
     pin.badgeRing:SetAllPoints(pin.badge)
     pin.badgeFill = pin.badge:CreateTexture(nil, "ARTWORK")
     pin.badgeFill:SetPoint("TOPLEFT", pin.badge, "TOPLEFT", 1.5, -1.5)
     pin.badgeFill:SetPoint("BOTTOMRIGHT", pin.badge, "BOTTOMRIGHT", -1.5, 1.5)
     pin.badgeFill:SetColorTexture(0.05, 0.04, 0.03, 0.95)
+    AddMask(pin.badge, pin.badgeRing)
+    AddMask(pin.badge, pin.badgeFill)
+    pin.badge:Hide()
+end
+
+function PinParts.EnsureBadgeText(pin)
+    if pin.badge == nil then PinParts.EnsureBadge(pin) end
+    if pin.badgeText ~= nil then return end
     pin.badgeText = pin.badge:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     pin.badgeText:SetAllPoints(pin.badge)
     pin.badgeText:SetJustifyH("CENTER")
     pin.badgeText:SetJustifyV("MIDDLE")
     pin.badgeText:SetWordWrap(false)
-    local fontFile = pin.badgeText:GetFont()
-    if fontFile then pin.badgeText:SetFont(fontFile, 10, "OUTLINE") end
+    if PinParts.smallFont == nil then PinParts.smallFont = pin.badgeText:GetFont() or false end
+    if PinParts.smallFont then pin.badgeText:SetFont(PinParts.smallFont, 10, "OUTLINE") end
+end
+
+function PinParts.EnsureBadgeSkull(pin)
+    if pin.badge == nil then PinParts.EnsureBadge(pin) end
+    if pin.badgeSkull ~= nil then return end
+    local badgeSize = BOSS_PIN_SIZE * 0.5
     pin.badgeSkull = pin.badge:CreateTexture(nil, "OVERLAY")
     pin.badgeSkull:SetSize(badgeSize - 5, badgeSize - 5)
     pin.badgeSkull:SetPoint("CENTER", pin.badge, "CENTER", 0, 0)
     pin.badgeSkull:SetTexture("Interface\\TargetingFrame\\UI-TargetingFrame-Skull")
+end
+
+function PinParts.EnsureRealBadge(pin)
+    if pin.realBadge ~= nil then return end
+    local scale = (BOSS_PIN_SIZE - 4) / 64
+    local badgeSize = BOSS_PIN_SIZE * 0.5
     pin.realBadge = CreateFrame("Frame", nil, pin)
     pin.realBadge:SetSize(badgeSize, badgeSize)
     pin.realBadge:SetPoint("CENTER", pin, "CENTER", 32 * scale, 30 * scale)
+    if pin.GetFrameLevel ~= nil then pin.realBadge:SetFrameLevel((pin:GetFrameLevel() or 0) + 2) end
     pin.realRing = pin.realBadge:CreateTexture(nil, "BORDER")
     pin.realRing:SetAllPoints(pin.realBadge)
     pin.realFill = pin.realBadge:CreateTexture(nil, "ARTWORK", nil, 0)
@@ -813,36 +875,61 @@ local function CreatePin(parent, options)
     pin.realIcon:SetPoint("TOPLEFT", pin.realBadge, "TOPLEFT", 2, -2)
     pin.realIcon:SetPoint("BOTTOMRIGHT", pin.realBadge, "BOTTOMRIGHT", -2, 2)
     pcall(pin.realIcon.SetTexCoord, pin.realIcon, 0.08, 0.92, 0.08, 0.92)
+    pin.realCheck = pin.realBadge:CreateTexture(nil, "OVERLAY", nil, 2)
+    pin.realCheck:SetSize(badgeSize - 2, badgeSize - 2)
+    pin.realCheck:SetPoint("CENTER", pin.realBadge, "CENTER", 0, 0)
+    pin.realCheck:SetTexture(OWNED_MARK)
+    pin.realCheck:Hide()
+    AddMask(pin.realBadge, pin.realRing)
+    AddMask(pin.realBadge, pin.realFill)
+    AddMask(pin.realBadge, pin.realIcon)
+    pin.realBadge:Hide()
+end
+
+function PinParts.EnsureRealCount(pin)
+    if pin.realBadge == nil then PinParts.EnsureRealBadge(pin) end
+    if pin.realCount ~= nil then return end
     pin.realCount = pin.realBadge:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
     pcall(pin.realCount.SetDrawLayer, pin.realCount, "ARTWORK", 3)
     pin.realCount:SetAllPoints(pin.realBadge)
     pin.realCount:SetJustifyH("CENTER")
     pin.realCount:SetJustifyV("MIDDLE")
     pin.realCount:SetWordWrap(false)
-    if fontFile then pin.realCount:SetFont(fontFile, 11, "THICKOUTLINE") end
+    if PinParts.smallFont == nil then PinParts.smallFont = pin.realCount:GetFont() or false end
+    if PinParts.smallFont then pin.realCount:SetFont(PinParts.smallFont, 11, "THICKOUTLINE") end
     pin.realCount:SetTextColor(1, 0.96, 0.72)
     pin.realCount:Hide()
-    pin.realCheck = pin.realBadge:CreateTexture(nil, "OVERLAY", nil, 2)
-    pin.realCheck:SetSize(badgeSize - 2, badgeSize - 2)
-    pin.realCheck:SetPoint("CENTER", pin.realBadge, "CENTER", 0, 0)
-    pin.realCheck:SetTexture(OWNED_MARK)
-    pin.realCheck:Hide()
-    pin.realBadge:Hide()
+end
+
+function PinParts.EnsureLabel(pin)
+    if pin.label ~= nil then return end
     pin.label = pin:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     pin.label:SetPoint("BOTTOMRIGHT", pin, "BOTTOMRIGHT", 4, -2)
-    local labelFont, labelSize = pin.label:GetFont()
-    if labelFont then pin.label:SetFont(labelFont, labelSize + 2, "THICKOUTLINE") end
+    if PinParts.labelFont == nil then
+        local labelFont, labelSize = pin.label:GetFont()
+        PinParts.labelFont = labelFont or false
+        PinParts.labelSize = labelSize or 12
+    end
+    if PinParts.labelFont then pin.label:SetFont(PinParts.labelFont, PinParts.labelSize + 2, "THICKOUTLINE") end
     pin.label:Hide()
+end
+
+function PinParts.EnsureFactionBadge(pin)
+    if pin.factionBadge ~= nil then return end
     pin.factionBadge = pin:CreateTexture(nil, "OVERLAY", nil, 6)
     pin.factionBadge:SetSize(14, 14)
     pin.factionBadge:SetPoint("TOPLEFT", pin, "TOPLEFT", -4, 4)
     pin.factionBadge:Hide()
-    AddMask(pin, pin.portrait)
-    AddMask(pin.badge, pin.badgeRing)
-    AddMask(pin.badge, pin.badgeFill)
-    AddMask(pin.realBadge, pin.realRing)
-    AddMask(pin.realBadge, pin.realFill)
-    AddMask(pin.realBadge, pin.realIcon)
+end
+
+local function CreatePin(parent, options)
+    local pin = CreateFrame("Button", nil, parent)
+    pin.icon = pin:CreateTexture(nil, "ARTWORK")
+    pin.icon:SetAllPoints(pin)
+    pin.highlight = pin:CreateTexture(nil, "HIGHLIGHT")
+    pin.highlight:SetAllPoints(pin)
+    pin.highlight:SetBlendMode("ADD")
+    pin.highlight:SetAlpha(0.5)
     if options.onEnter then pin:SetScript("OnEnter", options.onEnter) end
     if options.onLeave then pin:SetScript("OnLeave", options.onLeave) end
     if options.onMouseUp then pin:SetScript("OnMouseUp", options.onMouseUp) end
@@ -858,54 +945,77 @@ local function StylePin(pin, row, media, killed, realInfo)
     local usePortrait = isBoss or isItem or isRoundMarker
     local size = isBoss and BOSS_PIN_SIZE or PIN_SIZE
     pin:SetSize(size, size)
-    pin.portrait:SetShown(usePortrait)
-    pin.portrait:SetDesaturated(false)
-    pin.portrait:SetVertexColor(1, 1, 1)
+    if usePortrait then
+        PinParts.EnsurePortrait(pin)
+        pin.portrait:Show()
+        pin.portrait:SetDesaturated(false)
+        pin.portrait:SetVertexColor(1, 1, 1)
+        pin.rankBorder:SetSize(size - 1, size - 1)
+        pin.rankBorder:Show()
+        pin.rankBorder:SetVertexColor(1, 1, 1, 1)
+        pin.rankBorder:SetDesaturated(false)
+    else
+        if pin.portrait ~= nil then pin.portrait:Hide() end
+        if pin.rankBorder ~= nil then pin.rankBorder:Hide() end
+    end
     pin.icon:SetShown(not usePortrait)
     pin.icon:SetDesaturated(false)
     pin.icon:SetAlpha(1)
-    pin.ring:SetSize((size - 4) * PIN_RING_SCALE, (size - 4) * PIN_RING_SCALE)
-    pin.ring:Hide()
-    pin.rankBorder:SetSize(size - 1, size - 1)
-    pin.rankBorder:SetShown(usePortrait)
-    pin.rankBorder:SetVertexColor(1, 1, 1, 1)
-    pin.rankBorder:SetDesaturated(false)
-    pin.dragon:Hide()
-    pin.dead:Hide()
-    pin.owned:Hide()
-    pin.badge:Hide()
-    pin.realBadge:Hide()
-    pin.realCount:Hide()
-    pin.realCheck:Hide()
-    pin.label:Hide()
+    if pin.dragon ~= nil then pin.dragon:Hide() end
+    if pin.dead ~= nil then pin.dead:Hide() end
+    if pin.owned ~= nil then pin.owned:Hide() end
+    if pin.badge ~= nil then pin.badge:Hide() end
+    if pin.realBadge ~= nil then pin.realBadge:Hide() end
+    if pin.realCount ~= nil then pin.realCount:Hide() end
+    if pin.realCheck ~= nil then pin.realCheck:Hide() end
+    if pin.label ~= nil then pin.label:Hide() end
     local showFaction = row.debugEntry ~= nil or (D4.InstanceRouteDebug ~= nil and D4.InstanceRouteDebug:IsEditing())
     local fSide = showFaction and D4:GetInstancePinFactionSide(row) or nil
     if fSide ~= nil and FACTION_ICONS[fSide] ~= nil then
+        PinParts.EnsureFactionBadge(pin)
         local fSize = isBoss and 16 or 14
         pin.factionBadge:SetSize(fSize, fSize)
         pin.factionBadge:SetTexture(FACTION_ICONS[fSide])
         pin.factionBadge:Show()
-    else
+    elseif pin.factionBadge ~= nil then
         pin.factionBadge:Hide()
     end
     pin.highlight:SetTexture(nil)
     if isBoss then
         pcall(pin.portrait.SetTexCoord, pin.portrait, 0, 1, 0, 1)
-        if not row[7] or SetPortraitTextureFromCreatureDisplayID == nil or not pcall(SetPortraitTextureFromCreatureDisplayID, pin.portrait, row[7]) then pin.portrait:SetTexture(BOSS_PORTRAIT_FALLBACK) end
+        if row[7] and SetPortraitTextureFromCreatureDisplayID ~= nil then
+            if pin._d4PortraitKind ~= "display" or pin._d4PortraitValue ~= row[7] then
+                if pcall(SetPortraitTextureFromCreatureDisplayID, pin.portrait, row[7]) then
+                    pin._d4PortraitKind = "display"
+                    pin._d4PortraitValue = row[7]
+                else
+                    pin.portrait:SetTexture(BOSS_PORTRAIT_FALLBACK)
+                    pin._d4PortraitKind = "fallback"
+                    pin._d4PortraitValue = nil
+                end
+            end
+        elseif pin._d4PortraitKind ~= "fallback" then
+            pin.portrait:SetTexture(BOSS_PORTRAIT_FALLBACK)
+            pin._d4PortraitKind = "fallback"
+            pin._d4PortraitValue = nil
+        end
         if killed then
             pin.portrait:SetDesaturated(true)
             pin.portrait:SetVertexColor(0.6, 0.6, 0.6)
+            PinParts.EnsureDead(pin)
             pin.dead:Show()
         end
         local style = BADGE_STYLES[row[8]] or BADGE_STYLES[0]
         pin.rankBorder:SetVertexColor(style.ring[1], style.ring[2], style.ring[3], 1)
         pin.rankBorder:SetDesaturated(killed == true)
         if style.dragon and media and D4.IsBossDragonShown ~= nil and D4:IsBossDragonShown(row[8]) then
+            PinParts.EnsureDragon(pin)
             pin.dragon:SetTexture(media .. style.dragon)
             pin.dragon:Show()
         end
 
         if type(realInfo) == "table" then
+            PinParts.EnsureRealBadge(pin)
             local collected = realInfo.collected == true
             if collected then
                 pin.realRing:SetColorTexture(0.28, 0.85, 0.38, 1)
@@ -917,10 +1027,11 @@ local function StylePin(pin, row, media, killed, realInfo)
             pin.realIcon:SetAlpha(collected and 0.55 or 1)
             local worth = tonumber(realInfo.worth) or 1
             if worth > 1 then
+                PinParts.EnsureRealCount(pin)
                 pin.realCount:SetText(tostring(worth))
                 pin.realCount:SetAlpha(collected and 0.65 or 1)
                 pin.realCount:Show()
-            else
+            elseif pin.realCount ~= nil then
                 pin.realCount:Hide()
             end
             pin.realCheck:SetShown(collected)
@@ -930,17 +1041,23 @@ local function StylePin(pin, row, media, killed, realInfo)
         local level = row[6] or nil
         local isSkull = row[8] == 3 or (level ~= nil and level >= LEVEL_SKULL_MIN)
         if level == nil and not isSkull then return end
+        PinParts.EnsureBadge(pin)
         pin.badgeRing:SetColorTexture(style.ring[1], style.ring[2], style.ring[3], 1)
-        pin.badgeText:SetShown(not isSkull)
-        pin.badgeSkull:SetShown(isSkull)
         local badgeSize = BOSS_PIN_SIZE * 0.5
-        if not isSkull then
+        if isSkull then
+            PinParts.EnsureBadgeSkull(pin)
+            pin.badgeSkull:Show()
+            if pin.badgeText ~= nil then pin.badgeText:Hide() end
+        else
+            PinParts.EnsureBadgeText(pin)
+            if pin.badgeSkull ~= nil then pin.badgeSkull:Hide() end
             local levelString = tostring(level)
             pin.badgeText:ClearAllPoints()
             pin.badgeText:SetPoint("TOPLEFT", pin.badge, "TOPLEFT", 1, 0)
             pin.badgeText:SetPoint("BOTTOMRIGHT", pin.badge, "BOTTOMRIGHT", 1, 0)
             pin.badgeText:SetText(levelString)
             pin.badgeText:SetTextColor(D4:GetLevelDifficultyColor(level))
+            pin.badgeText:Show()
             badgeSize = math.max(badgeSize, math.ceil(pin.badgeText.GetUnboundedStringWidth and pin.badgeText:GetUnboundedStringWidth() or pin.badgeText:GetStringWidth()) + 5)
         end
 
@@ -948,16 +1065,22 @@ local function StylePin(pin, row, media, killed, realInfo)
 
         pin.badge:Show()
     elseif isItem then
-        pin.portrait:SetTexture(GetItemTexture(row[4]))
+        local tex = GetItemTexture(row[4])
+        pin.portrait:SetTexture(tex)
+        pin._d4PortraitKind = "texture"
+        pin._d4PortraitValue = tex
         pcall(pin.portrait.SetTexCoord, pin.portrait, 0.07, 0.93, 0.07, 0.93)
         if row.debugEntry == nil and D4:IsInstanceItemOwned(row[4]) then
             pin.portrait:SetVertexColor(0.65, 0.65, 0.65)
+            PinParts.EnsureOwned(pin)
             pin.owned:Show()
         end
     elseif isMarker then
         local icon = row[4] or ITEM_ICON_FALLBACK
         if isRoundMarker then
             pin.portrait:SetTexture(icon)
+            pin._d4PortraitKind = "texture"
+            pin._d4PortraitValue = icon
             pcall(pin.portrait.SetTexCoord, pin.portrait, 0.07, 0.93, 0.07, 0.93)
             if row[1] == "objective" or row.quest ~= nil then pin.rankBorder:SetVertexColor(1, 0.82, 0.2, 1) end
         else
@@ -965,6 +1088,7 @@ local function StylePin(pin, row, media, killed, realInfo)
             D4:SetIconTexture(pin.highlight, icon, true)
         end
         if row.label ~= nil and row.label ~= "" then
+            PinParts.EnsureLabel(pin)
             pin.label:SetText(row.label)
             pin.label:Show()
         end
@@ -981,9 +1105,10 @@ local function StylePin(pin, row, media, killed, realInfo)
         ApplyIcon(pin.highlight, def)
         local pairLabel = row[1] == "level" and D4:GetInstanceLevelPairLabel(row[2], row[3], row.pair) or nil
         if pairLabel == nil then return end
+        PinParts.EnsureBadgeText(pin)
         local badgeSize = BOSS_PIN_SIZE * 0.5
         pin.badgeRing:SetColorTexture(LEVEL_PAIR_RING[1], LEVEL_PAIR_RING[2], LEVEL_PAIR_RING[3], 1)
-        pin.badgeSkull:Hide()
+        if pin.badgeSkull ~= nil then pin.badgeSkull:Hide() end
         pin.badgeText:ClearAllPoints()
         pin.badgeText:SetPoint("TOPLEFT", pin.badge, "TOPLEFT", 1, 0)
         pin.badgeText:SetPoint("BOTTOMRIGHT", pin.badge, "BOTTOMRIGHT", 1, 0)
@@ -1593,9 +1718,27 @@ function InstancePins:StepPatrols(now)
     end
 end
 
+function InstancePins:SchedulePendingUpdate()
+    if self.pendingScheduled or C_Timer == nil or C_Timer.After == nil then return end
+    self.pendingScheduled = true
+    C_Timer.After(0, function()
+        self.pendingScheduled = false
+        local pending = self.pendingUpdate
+        if pending == nil then return end
+        self.pendingUpdate = nil
+        if self.parent ~= nil and self.parent.IsShown ~= nil and not self.parent:IsShown() then
+            self.hasPendingPins = false
+            return
+        end
+        self:Update(pending[1], pending[2], pending[3], pending[4], pending[5], pending[6])
+    end)
+end
+
 function InstancePins:Update(rows, art, scale, project, artScale, routeContext)
     scale = scale or 1
     artScale = artScale or 1
+    self.hasPendingPins = false
+    self.pendingUpdate = nil
     local options = self.options
     local w = art:GetWidth()
     local h = art:GetHeight()
@@ -1618,6 +1761,10 @@ function InstancePins:Update(rows, art, scale, project, artScale, routeContext)
             patrolDrawing = tbl.drawing == true
         end
     end
+    local canDefer = C_Timer ~= nil and C_Timer.After ~= nil
+    local startMs = canDefer and debugprofilestop ~= nil and debugprofilestop() or nil
+    local createdThisCall = 0
+    local pendingMore = false
     local count = 0
     for _, row in ipairs(rows or {}) do
         local level = nil
@@ -1641,13 +1788,19 @@ function InstancePins:Update(rows, art, scale, project, artScale, routeContext)
                 end
             end
             if px ~= nil and py ~= nil and px >= -0.15 and px <= 1.15 and py >= -0.15 and py <= 1.15 then
-                count = count + 1
-                local pin = self.pins[count]
+                local nextIndex = count + 1
+                local pin = self.pins[nextIndex]
                 if pin == nil then
+                    if canDefer and (createdThisCall >= PIN_CREATE_BATCH_MAX or (createdThisCall >= PIN_CREATE_MIN_PER_FRAME and startMs ~= nil and (debugprofilestop() - startMs) >= PIN_CREATE_BUDGET_MS)) then
+                        pendingMore = true
+                        break
+                    end
                     pin = CreatePin(self.parent, options)
-                    self.pins[count] = pin
+                    self.pins[nextIndex] = pin
+                    createdThisCall = createdThisCall + 1
                 end
 
+                count = nextIndex
                 pin.row = row
                 pin.level = level
                 local pinScale = (row[1] == "boss" and bossScale or 1) * artScale / scale
@@ -1697,14 +1850,24 @@ function InstancePins:Update(rows, art, scale, project, artScale, routeContext)
                 local frameLevel = baseLevel + 20 + order * 3
                 if frameLevel > baseLevel + 240 then frameLevel = baseLevel + 240 end
                 pin:SetFrameLevel(frameLevel)
-                pin.badge:SetFrameLevel(frameLevel + 2)
-                pin.realBadge:SetFrameLevel(frameLevel + 2)
+                if pin.badge ~= nil then pin.badge:SetFrameLevel(frameLevel + 2) end
+                if pin.realBadge ~= nil then pin.realBadge:SetFrameLevel(frameLevel + 2) end
             end
         end
     end
 
     for i = count + 1, #self.pins do
         self.pins[i]:Hide()
+    end
+
+    if pendingMore then
+        if self.patrolLayer ~= nil then self.patrolLayer:Hide() end
+        if self.routeLayer ~= nil then self.routeLayer:Hide() end
+        if self.patrolTicker ~= nil then self.patrolTicker:Hide() end
+        self.hasPendingPins = true
+        self.pendingUpdate = {rows, art, scale, project, artScale, routeContext}
+        self:SchedulePendingUpdate()
+        return
     end
 
     self.hasPatrols = #patrolItems > 0
@@ -1788,6 +1951,8 @@ function InstancePins:IsMarkerRowVisible(row)
 end
 
 function InstancePins:Hide()
+    self.hasPendingPins = false
+    self.pendingUpdate = nil
     for _, pin in ipairs(self.pins) do
         pin:Hide()
     end
@@ -1823,6 +1988,7 @@ function InstanceRoute:ClonePoint(pt)
     local copy = {pt[1], Round3(pt[2]), Round3(pt[3])}
     if pt.kind ~= nil then copy.kind = pt.kind end
     if pt.boss ~= nil then copy.boss = pt.boss end
+    if type(pt.optional) == "boolean" then copy.optional = pt.optional end
     if pt.id ~= nil then copy.id = pt.id end
     if pt.label ~= nil then copy.label = pt.label end
     if pt.side == 1 or pt.side == 2 then copy.side = pt.side end
@@ -1936,7 +2102,8 @@ function InstanceRoute:GetSelectedKey(instanceID)
     local tracker = D4.DungeonTracker
     if tracker ~= nil and tracker.GetRun ~= nil and tracker.GetRunRoute ~= nil then
         local run = tracker:GetRun()
-        if run ~= nil and run.instanceID == instanceID and run.active then
+        local runInstID = run ~= nil and (tracker.GetRouteInstanceID ~= nil and tracker:GetRouteInstanceID(run) or tracker.GetRunInstanceID ~= nil and tracker:GetRunInstanceID(run) or run.instanceID) or nil
+        if run ~= nil and (run.instanceID == instanceID or runInstID == instanceID) and run.active then
             local r = tracker:GetRunRoute(run)
             if r ~= nil and r.key ~= nil then return r.key end
         end
@@ -1961,6 +2128,19 @@ function InstanceRoute:GetActiveRoute(instanceID, preferredKey)
     return fullRoute or routes[1]
 end
 
+function InstanceRoute:IsBossOptional(npcID, ptOptional)
+    if ptOptional == true then return true end
+    if ptOptional == false then return false end
+    if npcID == nil then return false end
+    if D4.OPTIONALBOSSES ~= nil and D4.OPTIONALBOSSES[npcID] == true then return true end
+    local rank = D4.BOSSRANKS and D4.BOSSRANKS[npcID]
+    if rank == nil and D4.INSTANCEPININFO ~= nil and D4.INSTANCEPININFO.bosses ~= nil then
+        local bInfo = D4.INSTANCEPININFO.bosses[npcID]
+        rank = type(bInfo) == "table" and bInfo[4] or nil
+    end
+    return rank == 2 or rank == 4
+end
+
 function InstanceRoute:SplitLegs(points)
     local legs = {}
     if type(points) ~= "table" or #points == 0 then return legs end
@@ -1975,6 +2155,7 @@ function InstanceRoute:SplitLegs(points)
                 to = i,
                 boss = pt.boss,
                 bossOrder = bossOrder,
+                optional = self:IsBossOptional(pt.boss, pt.optional),
             })
             legStart = i
         end
@@ -2070,6 +2251,7 @@ function InstanceRoute:BuildViewState(route, artID, isBossKilled, showFull, isDe
                     kind = pt.kind,
                     boss = pt.boss,
                     bossNum = pt.boss ~= nil and bossNum or nil,
+                    optional = pt.boss ~= nil and self:IsBossOptional(pt.boss, pt.optional) or nil,
                     id = pt.id,
                     label = pt.label,
                     side = pt.side,
@@ -2086,7 +2268,8 @@ function InstanceRoute:BuildViewState(route, artID, isBossKilled, showFull, isDe
     local points = self:FilterPointsForSide(rawPoints, side)
     if #points == 0 then return state end
     local legs = self:SplitLegs(points)
-    local activeLegIdx = nil
+    local activeLegs = {}
+    local activeLegSet = {}
     local hasBossLeg = false
     local lastKilledLegIdx = 0
     for idx, leg in ipairs(legs) do
@@ -2095,18 +2278,29 @@ function InstanceRoute:BuildViewState(route, artID, isBossKilled, showFull, isDe
             if isBossKilled ~= nil and isBossKilled(leg.boss) == true then lastKilledLegIdx = idx end
         end
     end
+    local hitRequired = false
     for idx = lastKilledLegIdx + 1, #legs do
         local leg = legs[idx]
         if leg.boss ~= nil and not (isBossKilled ~= nil and isBossKilled(leg.boss) == true) then
-            activeLegIdx = idx
-            state.activeBoss = leg.boss
-            break
+            tinsert(activeLegs, idx)
+            activeLegSet[idx] = true
+            if state.activeBoss == nil then state.activeBoss = leg.boss end
+            if not leg.optional then
+                state.activeBoss = leg.boss
+                local nextLeg = legs[idx + 1]
+                if nextLeg == nil or nextLeg.boss ~= leg.boss then
+                    hitRequired = true
+                    break
+                end
+            end
         end
     end
     if not hasBossLeg then
-        activeLegIdx = 1
-    elseif activeLegIdx == nil and #legs > 0 and legs[#legs].boss == nil and legs[#legs].to > legs[#legs].from then
-        activeLegIdx = #legs
+        tinsert(activeLegs, 1)
+        activeLegSet[1] = true
+    elseif not hitRequired and #legs > 0 and legs[#legs].boss == nil and legs[#legs].to > legs[#legs].from then
+        tinsert(activeLegs, #legs)
+        activeLegSet[#legs] = true
     end
 
     local function AppendLegSegments(leg, status)
@@ -2129,13 +2323,15 @@ function InstanceRoute:BuildViewState(route, artID, isBossKilled, showFull, isDe
             local status = "future"
             if leg.boss ~= nil and isBossKilled ~= nil and isBossKilled(leg.boss) == true then
                 status = "done"
-            elseif idx == activeLegIdx then
+            elseif activeLegSet[idx] then
                 status = "active"
             end
             AppendLegSegments(leg, status)
         end
-    elseif activeLegIdx ~= nil then
-        AppendLegSegments(legs[activeLegIdx], "active")
+    elseif #activeLegs > 0 then
+        for _, idx in ipairs(activeLegs) do
+            AppendLegSegments(legs[idx], "active")
+        end
     end
 
     return state
@@ -2282,7 +2478,8 @@ local function CreateRouteDot(parent, onPointClick)
             title = format("Step %s%s - Entrance", stepTag, sideTag)
         elseif info.boss ~= nil then
             local bName = sel.getBossName ~= nil and sel.getBossName(info.boss) or tostring(info.boss)
-            title = format("Step %s%s - Boss %d: %s", stepTag, sideTag, info.bossNum or 1, bName)
+            local optTag = info.optional and " [Optional]" or ""
+            title = format("Step %s%s - Boss %d: %s%s", stepTag, sideTag, info.bossNum or 1, bName, optTag)
         elseif info.to ~= nil then
             title = format("Step %s%s - Floor -> %s", stepTag, sideTag, tostring(info.to))
         elseif info.from ~= nil then
@@ -2649,7 +2846,11 @@ function D4:CreateInstanceRouteLayer(parent)
                     rr, rg, rb = 0.25, 0.95, 0.45
                 elseif info.boss ~= nil then
                     label = "B" .. tostring(info.bossNum or 1)
-                    rr, rg, rb = 1.0, 0.82, 0.2
+                    if info.optional then
+                        rr, rg, rb = 0.45, 0.78, 0.95
+                    else
+                        rr, rg, rb = 1.0, 0.82, 0.2
+                    end
                 elseif info.to ~= nil then
                     label = ">"
                     rr, rg, rb = 0.85, 0.45, 1.0
@@ -2771,10 +2972,10 @@ function RouteDebug:LoadSaved(host)
     end
 end
 
-function RouteDebug:Save()
-    local host = self.host
-    if host == nil or host.getSavedStore == nil then return end
-    local store = host.getSavedStore()
+function RouteDebug:Save(host)
+    local h = host or self.host
+    if h == nil or h.getSavedStore == nil then return end
+    local store = h.getSavedStore()
     if type(store) ~= "table" then return end
     store.INSTANCEROUTEEDITS = store.INSTANCEROUTEEDITS or {}
     for instID, isDirty in pairs(self.dirty) do
@@ -2786,6 +2987,63 @@ function RouteDebug:Save()
             store.INSTANCEROUTEEDITS[instID] = saved
         end
     end
+end
+
+local function DoesRoutePointMatchPin(pt, kind, arg, oldArt, oldX, oldY)
+    if type(pt) ~= "table" or pt[1] ~= oldArt then return false end
+    if math.abs((pt[2] or -1) - oldX) > 0.002 or math.abs((pt[3] or -1) - oldY) > 0.002 then return false end
+    if kind == "boss" then return pt.boss ~= nil and pt.boss == arg end
+    if kind == "entrance" then return pt.kind == "entrance" end
+    if kind == "level" then return arg ~= nil and (pt.to == arg or pt.from == arg) end
+    if kind == "item" or kind == "npc" or kind == "queststart" or kind == "questend" or kind == "objective" then
+        return pt.kind == kind and (arg == nil or pt.id == arg)
+    end
+    if kind == "marker" then return pt.kind == "marker" end
+    return false
+end
+
+local function RouteListMatchesPin(routes, kind, arg, oldArt, oldX, oldY)
+    if type(routes) ~= "table" then return false end
+    for _, route in ipairs(routes) do
+        for _, pt in ipairs(route.points or {}) do
+            if DoesRoutePointMatchPin(pt, kind, arg, oldArt, oldX, oldY) then return true end
+        end
+    end
+    return false
+end
+
+function RouteDebug:SyncPinMove(kind, arg, oldArt, oldX, oldY, newArt, newX, newY, host)
+    if oldArt == nil or oldX == nil or oldY == nil or newArt == nil or newX == nil or newY == nil then return false end
+    if oldArt ~= newArt then return false end
+    if math.abs(newX - oldX) <= 0.0005 and math.abs(newY - oldY) <= 0.0005 then return false end
+
+    local candidateInsts = {}
+    for instID in pairs(self.edits) do candidateInsts[instID] = true end
+    for instID in pairs(D4.INSTANCEROUTES or {}) do candidateInsts[instID] = true end
+
+    local changed = false
+    for instID in pairs(candidateInsts) do
+        local sourceRoutes = self.edits[instID] or (D4.INSTANCEROUTES and D4.INSTANCEROUTES[instID]) or nil
+        if RouteListMatchesPin(sourceRoutes, kind, arg, oldArt, oldX, oldY) then
+            local editRoutes = self:EnsureInstanceEdits(instID)
+            for _, route in ipairs(editRoutes or {}) do
+                for _, pt in ipairs(route.points or {}) do
+                    if DoesRoutePointMatchPin(pt, kind, arg, oldArt, oldX, oldY) then
+                        pt[2] = newX
+                        pt[3] = newY
+                        changed = true
+                    end
+                end
+            end
+            self.dirty[instID] = true
+        end
+    end
+
+    if changed then
+        self:Save(host)
+        if self.window ~= nil and self.window:IsShown() then self:RefreshUI() end
+    end
+    return changed
 end
 
 function RouteDebug:ResetAll(host)
@@ -2830,6 +3088,22 @@ function RouteDebug:CycleSelectedPointSide()
         pt.side = 2
     else
         pt.side = nil
+    end
+    self:Notify()
+end
+
+function RouteDebug:ToggleSelectedPointOptional()
+    local route = self.selectedRoute
+    if route == nil or self.selectedPoint == nil or route.points[self.selectedPoint] == nil then return end
+    local pt = route.points[self.selectedPoint]
+    if pt.boss == nil then return end
+    local defaultOpt = InstanceRoute:IsBossOptional(pt.boss, nil)
+    local curOpt = InstanceRoute:IsBossOptional(pt.boss, pt.optional)
+    local nextOpt = not curOpt
+    if nextOpt == defaultOpt then
+        pt.optional = nil
+    else
+        pt.optional = nextOpt
     end
     self:Notify()
 end
@@ -3150,6 +3424,11 @@ function RouteDebug:FormatExportLines(getBossName)
                     extra = ", kind = \"entrance\""
                 elseif pt.boss ~= nil then
                     extra = format(", boss = %d", pt.boss)
+                    if pt.optional == true then
+                        extra = extra .. ", optional = true"
+                    elseif pt.optional == false then
+                        extra = extra .. ", optional = false"
+                    end
                     local bName = getBossName ~= nil and getBossName(pt.boss) or nil
                     if bName ~= nil and bName ~= "" then comment = " -- " .. bName end
                 elseif pt.to ~= nil then
@@ -3177,6 +3456,20 @@ function RouteDebug:FormatExportLines(getBossName)
 end
 
 local function CreateRouteMenu(owner, items)
+    local useCustom = (D4.ShouldUseCustomContextMenu ~= nil and D4:ShouldUseCustomContextMenu()) or (D4.IsGamepadUI ~= nil and D4:IsGamepadUI()) or (D4.IsForever ~= nil and D4:IsForever())
+    if useCustom and D4.ShowCustomContextMenu ~= nil then
+        local entries = {}
+        for _, item in ipairs(items) do
+            tinsert(entries, {
+                ["text"] = item.text,
+                ["radio"] = item.checked ~= nil,
+                ["checked"] = item.checked,
+                ["func"] = item.func,
+            })
+        end
+        D4:ShowCustomContextMenu(owner, entries)
+        return
+    end
     if MenuUtil ~= nil and MenuUtil.CreateContextMenu ~= nil then
         MenuUtil.CreateContextMenu(owner, function(_, root)
             for _, item in ipairs(items) do
@@ -3329,14 +3622,16 @@ function RouteDebug:EnsureWindow()
     win.delBtn = MakeBtn("Delete", 60, function() RouteDebug:DeleteSelectedRoute() end)
     win.delBtn:SetPoint("LEFT", win.clearBtn, "RIGHT", 6, 0)
 
-    win.sideBoth = MakeBtn("Both", 70, function() RouteDebug:SetDrawSide(nil) end)
+    win.sideBoth = MakeBtn("Both", 50, function() RouteDebug:SetDrawSide(nil) end)
     win.sideBoth:SetPoint("TOPLEFT", win, "TOPLEFT", 10, -106)
-    win.sideAlliance = MakeBtn("Alliance", 74, function() RouteDebug:SetDrawSide(1) end)
-    win.sideAlliance:SetPoint("LEFT", win.sideBoth, "RIGHT", 6, 0)
-    win.sideHorde = MakeBtn("Horde", 70, function() RouteDebug:SetDrawSide(2) end)
-    win.sideHorde:SetPoint("LEFT", win.sideAlliance, "RIGHT", 6, 0)
-    win.tagPtBtn = MakeBtn("Pt: Both", 68, function() RouteDebug:CycleSelectedPointSide() end)
-    win.tagPtBtn:SetPoint("LEFT", win.sideHorde, "RIGHT", 6, 0)
+    win.sideAlliance = MakeBtn("Alliance", 62, function() RouteDebug:SetDrawSide(1) end)
+    win.sideAlliance:SetPoint("LEFT", win.sideBoth, "RIGHT", 5, 0)
+    win.sideHorde = MakeBtn("Horde", 54, function() RouteDebug:SetDrawSide(2) end)
+    win.sideHorde:SetPoint("LEFT", win.sideAlliance, "RIGHT", 5, 0)
+    win.tagPtBtn = MakeBtn("Pt: Both", 60, function() RouteDebug:CycleSelectedPointSide() end)
+    win.tagPtBtn:SetPoint("LEFT", win.sideHorde, "RIGHT", 5, 0)
+    win.optPtBtn = MakeBtn("Opt", 54, function() RouteDebug:ToggleSelectedPointOptional() end)
+    win.optPtBtn:SetPoint("LEFT", win.tagPtBtn, "RIGHT", 5, 0)
 
     win.status = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     win.status:SetPoint("TOPLEFT", win, "TOPLEFT", 10, -132)
@@ -3385,6 +3680,10 @@ function RouteDebug:RefreshUI()
         local selPtObj = self.selectedPoint ~= nil and route.points[self.selectedPoint] or nil
         win.tagPtBtn:SetEnabled(selPtObj ~= nil)
         win.tagPtBtn:SetText(selPtObj == nil and "Pt: -" or (selPtObj.side == 1 and "|cff4da6ffPt: A|r" or selPtObj.side == 2 and "|cffff5050Pt: H|r" or "Pt: Both"))
+        local selIsBoss = selPtObj ~= nil and selPtObj.boss ~= nil
+        local selOpt = selIsBoss and InstanceRoute:IsBossOptional(selPtObj.boss, selPtObj.optional)
+        win.optPtBtn:SetEnabled(selIsBoss)
+        win.optPtBtn:SetText(not selIsBoss and "Opt" or (selOpt and "|cff73c7f2[Opt]|r" or "Opt"))
         local stepLabels = InstanceRoute:ComputeStepLabels(route.points)
         local bossCount = 0
         local summary = {}
@@ -3398,7 +3697,8 @@ function RouteDebug:RefreshUI()
             elseif pt.boss ~= nil then
                 bossCount = bossCount + 1
                 local bName = getBossName ~= nil and getBossName(pt.boss) or tostring(pt.boss)
-                tinsert(summary, format("%s|cffffd100%d. %s|r", sPrefix, bossCount, bName))
+                local optSuffix = InstanceRoute:IsBossOptional(pt.boss, pt.optional) and " |cff73c7f2(Optional)|r" or ""
+                tinsert(summary, format("%s|cffffd100%d. %s|r%s", sPrefix, bossCount, bName, optSuffix))
             elseif pt.to ~= nil then
                 local lName = getLevelName ~= nil and getLevelName(pt.to) or tostring(pt.to)
                 tinsert(summary, format("%s|cffd870ff-> %s|r", sPrefix, lName))

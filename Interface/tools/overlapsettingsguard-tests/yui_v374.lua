@@ -175,7 +175,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       "YUI filters by marker type")
     ok(ReadFile(addons .. "MapUtils/libs/D4Lib/D4ZoneCrossings.lua"):find("function D4:GetZoneCrossings(uiMapID)", 1, true),
       "MapUtils draws zone crossings")
-    ok(ReadFile(addons .. "MapUtils/settings.lua"):find('MakeModuleEntry("ZONECROSSINGS"', 1, true),
+    ok(ReadFile(addons .. "MapUtils/settings.lua"):find('["mod"] = "ZONECROSSINGS"', 1, true),
       "MapUtils has its own crossing module")
   end)
 end

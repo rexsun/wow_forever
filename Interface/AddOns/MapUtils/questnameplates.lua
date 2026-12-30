@@ -49,6 +49,9 @@ end
 local QN = {
 	["containers"] = setmetatable({}, {__mode = "k"}),
 	["units"] = {},
+	["shownUnits"] = {},
+	["shownCount"] = 0,
+	["eventsActive"] = false,
 	["log"] = {},
 	["logIndex"] = {},
 	["questTitles"] = {},
@@ -57,6 +60,15 @@ local QN = {
 	["logDirty"] = true,
 	["pending"] = false
 }
+
+local ACTIVE_EVENTS = {"NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "UNIT_QUEST_LOG_CHANGED", "BAG_UPDATE_DELAYED", "PLAYER_ENTERING_WORLD", "GET_ITEM_INFO_RECEIVED", "GROUP_ROSTER_UPDATE"}
+local daylightActive = nil
+local questieActive = nil
+
+local function RefreshAddonOwners()
+	daylightActive = MapUtils:IsAddOnActive("DaylightUI_Nameplates")
+	questieActive = MapUtils:IsAddOnActive("Questie")
+end
 
 function QN.IsSecret(value)
 	return MapUtils.IsSecret ~= nil and MapUtils:IsSecret(value)
@@ -70,8 +82,9 @@ function QN.Plain(func, unit)
 end
 
 function MapUtils:GetQuestNameplatesOwner()
-	if MapUtils:IsAddOnActive("DaylightUI_Nameplates") then return "DaylightUI" end
-	if MapUtils:IsAddOnActive("Questie") then
+	if daylightActive == nil then RefreshAddonOwners() end
+	if daylightActive then return "DaylightUI" end
+	if questieActive then
 		local questie = _G.Questie
 		local db = type(questie) == "table" and type(questie.db) == "table" and questie.db or nil
 		local profile = db ~= nil and (type(db.profile) == "table" and db.profile or type(db.global) == "table" and db.global) or nil
@@ -156,7 +169,12 @@ function QN.ReadObjectives(questID, logIndex, questTitle)
 		local ok, objectives = pcall(C_QuestLog.GetQuestObjectives, questID)
 		if ok and type(objectives) == "table" then
 			for _, obj in ipairs(objectives) do
-				if type(obj) == "table" then QN.AddObjective(list, questTitle, obj.text, obj.type, obj.finished == true, obj.numFulfilled, obj.numRequired) end
+				if type(obj) == "table" then
+					local objType = obj.type
+					if QN.IsSecret(objType) then objType = nil end
+					local finished = not QN.IsSecret(obj.finished) and obj.finished == true
+					QN.AddObjective(list, questTitle, obj.text, objType, finished, obj.numFulfilled, obj.numRequired)
+				end
 			end
 
 			return list
@@ -166,7 +184,9 @@ function QN.ReadObjectives(questID, logIndex, questTitle)
 	if logIndex and GetNumQuestLeaderBoards and GetQuestLogLeaderBoard then
 		for i = 1, GetNumQuestLeaderBoards(logIndex) or 0 do
 			local text, objType, finished = GetQuestLogLeaderBoard(i, logIndex)
-			QN.AddObjective(list, questTitle, text, objType, finished == true or finished == 1)
+			if QN.IsSecret(objType) then objType = nil end
+			local done = not QN.IsSecret(finished) and (finished == true or finished == 1)
+			QN.AddObjective(list, questTitle, text, objType, done)
 		end
 	end
 
@@ -184,7 +204,7 @@ function QN.ReadLog()
 	if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
 		for index = 1, C_QuestLog.GetNumQuestLogEntries() or 0 do
 			local info = C_QuestLog.GetInfo(index)
-			if info and not info.isHeader and info.questID then
+			if info and not info.isHeader and info.questID and not QN.IsSecret(info.questID) then
 				local title = type(info.title) == "string" and not QN.IsSecret(info.title) and string.lower(info.title) or nil
 				QN.questTitles[info.questID] = title
 				QN.log[info.questID] = QN.ReadObjectives(info.questID, index, title)
@@ -194,7 +214,7 @@ function QN.ReadLog()
 	elseif GetNumQuestLogEntries and GetQuestLogTitle then
 		for index = 1, GetNumQuestLogEntries() or 0 do
 			local rawTitle, _, _, isHeader, _, _, _, questID = GetQuestLogTitle(index)
-			if not isHeader and questID then
+			if not isHeader and questID and not QN.IsSecret(questID) then
 				local title = type(rawTitle) == "string" and not QN.IsSecret(rawTitle) and string.lower(rawTitle) or nil
 				QN.questTitles[questID] = title
 				QN.log[questID] = QN.ReadObjectives(questID, index, title)
@@ -233,7 +253,14 @@ end
 function QN.GetItemName(itemID)
 	local name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(itemID)
 	if name == nil and GetItemInfo then name = GetItemInfo(itemID) end
-	if type(name) ~= "string" or QN.IsSecret(name) then return nil end
+	if type(name) ~= "string" or QN.IsSecret(name) then
+		if type(itemID) == "number" and itemID > 0 then
+			QN.pendingItems = QN.pendingItems or {}
+			QN.pendingItems[itemID] = true
+		end
+
+		return nil
+	end
 
 	return string.lower(name)
 end
@@ -320,17 +347,29 @@ function QN.AddEntry(entries, seen, kind, level, progress, have, need, dedupeKey
 	if dedupeKey ~= nil then seen[dedupeKey] = entry end
 end
 
+function QN.CanAccessTable(tbl)
+	if type(tbl) ~= "table" or QN.IsSecret(tbl) then return false end
+	if canaccesstable ~= nil then return canaccesstable(tbl) == true end
+	if issecrettable ~= nil then
+		local ok, secret = pcall(issecrettable, tbl)
+		if ok and secret == true then return false end
+	end
+
+	return true
+end
+
 function QN.FromTooltip(unit, entries, seen, tipMine)
 	if not MapUtils:IsForever() or C_TooltipInfo == nil or C_TooltipInfo.GetUnit == nil then return end
 	local types = Enum and Enum.TooltipDataLineType
 	if types == nil or types.QuestObjective == nil then return end
 	local ok, data = pcall(C_TooltipInfo.GetUnit, unit)
-	if not ok or type(data) ~= "table" or type(data.lines) ~= "table" then return end
+	if not ok or not QN.CanAccessTable(data) or not QN.CanAccessTable(data.lines) then return end
 	local me = QN.Plain(UnitName, "player")
 	local mine = true
 	local questTitle = nil
 	for _, line in ipairs(data.lines) do
-		local kind, text = line.type, line.leftText
+		local kind, text = nil, nil
+		if QN.CanAccessTable(line) then kind, text = line.type, line.leftText end
 		if not QN.IsSecret(kind) and not QN.IsSecret(text) and type(text) == "string" then
 			if kind == types.QuestTitle then
 				questTitle = string.lower(text)
@@ -500,7 +539,7 @@ function QN.ApplyBarStyle(bar, plate)
 	local tex = healthBar and healthBar.GetStatusBarTexture and healthBar:GetStatusBarTexture()
 	if tex ~= nil then
 		local okAtlas, atlas = pcall(tex.GetAtlas, tex)
-		if okAtlas and type(atlas) == "string" and atlas ~= "" and not QN.IsSecret(atlas) then
+		if okAtlas and type(atlas) == "string" and not QN.IsSecret(atlas) and atlas ~= "" then
 			if bar.SetStatusBarAtlas ~= nil and pcall(bar.SetStatusBarAtlas, bar, atlas) then return end
 			local fill = bar:GetStatusBarTexture()
 			if fill ~= nil and fill.SetAtlas ~= nil and pcall(fill.SetAtlas, fill, atlas) then return end
@@ -629,29 +668,112 @@ function QN.Layout(container, plate, entries)
 	end
 end
 
-function QN.UpdateUnit(unit)
-	local plate = C_NamePlate.GetNamePlateForUnit(unit)
-	if plate == nil or plate:IsForbidden() then return end
-	local entries = {}
-	if QN.IsEnabled() and QN.Plain(UnitIsPlayer, unit) == false and not QN.Plain(UnitIsDead, unit) then
-		QN.ReadLog()
-		local seen = {}
-		local tipMine = {}
-		QN.FromTooltip(unit, entries, seen, tipMine)
-		local npcID = QN.GetNpcID(unit)
-		if npcID ~= nil then
-			local name = QN.Plain(UnitName, unit)
-			name = type(name) == "string" and not QN.IsSecret(name) and string.lower(name) or nil
-			QN.FromData(npcID, name, entries, seen, tipMine)
-			QN.FromStarters(npcID, entries, seen)
+local frame = CreateFrame("Frame")
+
+function QN.SetShownUnit(unit, shown)
+	if unit == nil or QN.IsSecret(unit) then return end
+	if shown then
+		if not QN.shownUnits[unit] then
+			QN.shownUnits[unit] = true
+			QN.shownCount = QN.shownCount + 1
+			if QN.shownCount == 1 and QN.eventsActive then pcall(frame.RegisterEvent, frame, "UNIT_HEALTH") end
+		end
+	elseif QN.shownUnits[unit] then
+		QN.shownUnits[unit] = nil
+		QN.shownCount = QN.shownCount - 1
+		if QN.shownCount <= 0 then
+			QN.shownCount = 0
+			pcall(frame.UnregisterEvent, frame, "UNIT_HEALTH")
+		end
+	end
+end
+
+function QN.HideAll()
+	for _, container in pairs(QN.containers) do
+		if container ~= nil then container:Hide() end
+	end
+
+	wipe(QN.shownUnits)
+	QN.shownCount = 0
+	pcall(frame.UnregisterEvent, frame, "UNIT_HEALTH")
+end
+
+function QN.SeedUnits()
+	wipe(QN.units)
+	if C_NamePlate.GetNamePlates ~= nil then
+		local plates = C_NamePlate.GetNamePlates(false)
+		if type(plates) == "table" then
+			for _, plate in ipairs(plates) do
+				local unit = plate ~= nil and not (plate.IsForbidden ~= nil and plate:IsForbidden()) and plate.namePlateUnitToken or nil
+				if type(unit) == "string" and not QN.IsSecret(unit) then QN.units[unit] = true end
+			end
+
+			return
+		end
+	end
+
+	for i = 1, 40 do
+		local unit = "nameplate" .. i
+		if C_NamePlate.GetNamePlateForUnit(unit) ~= nil then QN.units[unit] = true end
+	end
+end
+
+function QN.SyncEvents()
+	local enabled = QN.IsEnabled()
+	if enabled == QN.eventsActive then return enabled end
+	QN.eventsActive = enabled
+	if enabled then
+		for _, event in ipairs(ACTIVE_EVENTS) do
+			pcall(frame.RegisterEvent, frame, event)
 		end
 
-		entries = QN.OrderEntries(entries)
+		QN.SeedUnits()
+	else
+		for _, event in ipairs(ACTIVE_EVENTS) do
+			pcall(frame.UnregisterEvent, frame, event)
+		end
+
+		wipe(QN.units)
+		QN.HideAll()
+		QN.pending = false
+	end
+
+	return enabled
+end
+
+function QN.UpdateUnit(unit)
+	local plate = C_NamePlate.GetNamePlateForUnit(unit)
+	if plate == nil or plate:IsForbidden() then
+		QN.SetShownUnit(unit, false)
+
+		return
 	end
 
 	local container = QN.containers[plate]
+	if not QN.IsEnabled() or QN.Plain(UnitIsPlayer, unit) ~= false or QN.Plain(UnitIsDead, unit) then
+		if container ~= nil then container:Hide() end
+		QN.SetShownUnit(unit, false)
+
+		return
+	end
+
+	local entries = {}
+	QN.ReadLog()
+	local seen = {}
+	local tipMine = {}
+	QN.FromTooltip(unit, entries, seen, tipMine)
+	local npcID = QN.GetNpcID(unit)
+	if npcID ~= nil then
+		local name = QN.Plain(UnitName, unit)
+		name = type(name) == "string" and not QN.IsSecret(name) and string.lower(name) or nil
+		QN.FromData(npcID, name, entries, seen, tipMine)
+		QN.FromStarters(npcID, entries, seen)
+	end
+
+	entries = QN.OrderEntries(entries)
 	if #entries == 0 then
 		if container ~= nil then container:Hide() end
+		QN.SetShownUnit(unit, false)
 
 		return
 	end
@@ -659,23 +781,26 @@ function QN.UpdateUnit(unit)
 	container = QN.GetContainer(plate)
 	QN.Layout(container, plate, entries)
 	container:Show()
+	QN.SetShownUnit(unit, true)
 end
 
 function QN.HideUnit(unit)
 	local plate = C_NamePlate.GetNamePlateForUnit(unit)
 	local container = plate and QN.containers[plate]
 	if container ~= nil then container:Hide() end
+	QN.SetShownUnit(unit, false)
 end
 
 function QN.UpdateAll()
 	QN.pending = false
+	if not QN.eventsActive then return end
 	for unit in pairs(QN.units) do
 		QN.UpdateUnit(unit)
 	end
 end
 
 function QN.ScheduleUpdate()
-	if QN.pending then return end
+	if QN.pending or not QN.eventsActive then return end
 	QN.pending = true
 	C_Timer.After(0.2, QN.UpdateAll)
 end
@@ -683,33 +808,49 @@ end
 function MapUtils:RefreshQuestNameplates()
 	QN.logDirty = true
 	if MapUtils.InvalidateQuestItemsLog then MapUtils:InvalidateQuestItemsLog() end
+	if not QN.SyncEvents() then return end
 	QN.ScheduleUpdate()
 end
 
-local frame = CreateFrame("Frame")
-for _, event in ipairs({"NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "UNIT_QUEST_LOG_CHANGED", "BAG_UPDATE_DELAYED", "PLAYER_ENTERING_WORLD", "GET_ITEM_INFO_RECEIVED", "UNIT_HEALTH", "GROUP_ROSTER_UPDATE"}) do
-	pcall(frame.RegisterEvent, frame, event)
-end
+pcall(frame.RegisterEvent, frame, "PLAYER_LOGIN")
+pcall(frame.RegisterEvent, frame, "ADDON_LOADED")
 
 frame:SetScript(
 	"OnEvent",
-	function(_, event, unit)
-		if event == "NAME_PLATE_UNIT_ADDED" then
+	MapUtils.ProfileEvent("questnameplates OnEvent", function(_, event, unit)
+		if event == "PLAYER_LOGIN" then
+			RefreshAddonOwners()
+			if QN.SyncEvents() then QN.ScheduleUpdate() end
+		elseif event == "ADDON_LOADED" then
+			if unit == "DaylightUI_Nameplates" or unit == "Questie" then
+				RefreshAddonOwners()
+				QN.SyncEvents()
+			end
+		elseif event == "NAME_PLATE_UNIT_ADDED" then
+			if QN.IsSecret(unit) then return end
 			QN.units[unit] = true
 			QN.UpdateUnit(unit)
 		elseif event == "NAME_PLATE_UNIT_REMOVED" then
+			if QN.IsSecret(unit) then return end
 			QN.units[unit] = nil
 			QN.HideUnit(unit)
 		elseif event == "UNIT_HEALTH" then
-			if QN.units[unit] and QN.Plain(UnitIsDead, unit) then QN.HideUnit(unit) end
+			if not QN.IsSecret(unit) and QN.shownUnits[unit] and QN.Plain(UnitIsDead, unit) then QN.HideUnit(unit) end
 		elseif event == "UNIT_QUEST_LOG_CHANGED" then
-			if unit == "player" or type(unit) == "string" and string.find(unit, "^party%d") then MapUtils:RefreshQuestNameplates() end
+			if not QN.IsSecret(unit) and (unit == "player" or (type(unit) == "string" and string.find(unit, "^party%d"))) then MapUtils:RefreshQuestNameplates() end
 		elseif event == "GET_ITEM_INFO_RECEIVED" then
-			QN.ScheduleUpdate()
+			if QN.pendingItems ~= nil and not QN.IsSecret(unit) and QN.pendingItems[unit] then
+				QN.pendingItems[unit] = nil
+				QN.ScheduleUpdate()
+			end
+		elseif event == "PLAYER_ENTERING_WORLD" then
+			QN.HideAll()
+			QN.SeedUnits()
+			MapUtils:RefreshQuestNameplates()
 		else
 			MapUtils:RefreshQuestNameplates()
 		end
-	end
+	end)
 )
 
 if MapUtils.ProfileTable ~= nil then MapUtils.ProfileTable("QN", QN) end

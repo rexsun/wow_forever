@@ -373,6 +373,9 @@ local mapUtilsSettings = {
   { id = "rarealertworld", key = "RareAlertWorld", owner = "GearInsight_Forever", label = "Rare alerts in the open world", reason = "GearInsight already pops a window for open-world rares; MapUtils keeps its dungeon rare alerts." },
   -- 1.10.1: it yields only to DaylightUI nameplates, so it would draw beside EllesmereUI's quest indicator.
   { id = "questnameplates", key = "QuestNameplates", owner = "EllesmereUINameplates", label = "Quest icons and progress on enemy nameplates", reason = "EllesmereUI owns nameplates and already shows quest objectives on them." },
+  { id = "npcservices", key = "NpcServices", label = "NPC service pins on the world map and minimap", reason = "YUI's map markers already show banks, inns, auction houses, trainers and other services." },
+  -- 1.10.90: MapUtils writes a missing value as on at login for every profile that is not new.
+  { id = "searchwidget", key = "SearchWidget", label = "Map search bar", reason = "YUI owns the world map window; MapUtils switches this bar on by itself after an update." },
 }
 
 -- Early, because MapUtils applies its map window and fade settings at PLAYER_LOGIN.

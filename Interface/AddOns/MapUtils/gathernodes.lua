@@ -253,11 +253,24 @@ function GatherNodes.GetPlayer()
 	return wx, wy, instanceID
 end
 
+function GatherNodes.CanAccessTable(tbl)
+	if type(tbl) ~= "table" or GatherNodes.IsSecret(tbl) then return false end
+	if canaccesstable ~= nil then return canaccesstable(tbl) == true end
+	if issecrettable ~= nil then
+		local ok, secret = pcall(issecrettable, tbl)
+		if ok and secret == true then return false end
+	end
+
+	return true
+end
+
 function GatherNodes.FinderActive()
 	if C_Minimap == nil or C_Minimap.GetNumTrackingTypes == nil or C_Minimap.GetTrackingInfo == nil then return true end
-	for index = 1, C_Minimap.GetNumTrackingTypes() do
+	local count = C_Minimap.GetNumTrackingTypes()
+	if type(count) ~= "number" or GatherNodes.IsSecret(count) then return true end
+	for index = 1, count do
 		local info = C_Minimap.GetTrackingInfo(index)
-		if type(info) ~= "table" or GatherNodes.IsSecret(info, info.active, info.spellID) then return true end
+		if not GatherNodes.CanAccessTable(info) or GatherNodes.IsSecret(info.active, info.spellID) then return true end
 		if info.active and GatherNodes.finderSpells[info.spellID] then return true end
 	end
 
@@ -303,10 +316,10 @@ function GatherNodes.Probe(scan, i, j)
 	local offsetY = j * GatherNodes.step
 	Minimap:UpdateMouseoverAtPoint((scan.centerX + offsetX) * scan.scale, (scan.centerY + offsetY) * scan.scale)
 	local data = C_TooltipInfo.GetMinimapMouseover()
-	if type(data) ~= "table" or GatherNodes.IsSecret(data) or type(data.lines) ~= "table" then return end
+	if not GatherNodes.CanAccessTable(data) or not GatherNodes.CanAccessTable(data.lines) then return end
 	local first = #scan.hits + 1
 	for _, line in ipairs(data.lines) do
-		local text = line.leftText
+		local text = GatherNodes.CanAccessTable(line) and line.leftText or nil
 		if type(text) == "string" and not GatherNodes.IsSecret(text) then
 			for _, itemID in ipairs(GatherNodes.ItemsIn(text)) do
 				if not GatherNodes.HasHit(scan.hits, first, itemID) then
@@ -657,6 +670,7 @@ function GatherNodes.GetIcon(index)
 end
 
 function GatherNodes.UpdateIcons()
+	if #GatherNodes.nodes == 0 and (GatherNodes.lastShown or 0) == 0 then return end
 	local shown = 0
 	local wx, wy, instanceID = GatherNodes.GetPlayer()
 	local facing = GatherNodes.GetFacing()
@@ -692,6 +706,8 @@ function GatherNodes.UpdateIcons()
 	for index = shown + 1, #GatherNodes.icons do
 		GatherNodes.icons[index]:Hide()
 	end
+
+	GatherNodes.lastShown = shown
 end
 
 function GatherNodes.OnUpdate()
@@ -754,6 +770,7 @@ function GatherNodes.CursorToWorld(wx, wy, facing)
 	local radius = GatherNodes.GetViewRadius()
 	if width == nil or width <= 0 or centerX == nil or scale == nil or scale <= 0 or radius == nil then return nil end
 	local cursorX, cursorY = GetCursorPosition()
+	if cursorX == nil or cursorY == nil or GatherNodes.IsSecret(cursorX, cursorY) then return nil end
 	local yardsPerUnit = radius / (width / 2)
 	local a = (cursorX / scale - centerX) * yardsPerUnit
 	local b = (cursorY / scale - centerY) * yardsPerUnit
@@ -774,10 +791,22 @@ function GatherNodes.Refine(node, x, y, mergeYards)
 end
 
 function GatherNodes.UpdateHover()
+	local isHovering = not InCombatLockdown() and not IsInInstance() and Minimap:IsMouseOver() and GameTooltip ~= nil and (GameTooltip.IsForbidden == nil or not GameTooltip:IsForbidden()) and GameTooltip:IsShown() and GameTooltip:IsOwned(Minimap)
+	if not isHovering then
+		if GatherNodes.lastSignature ~= nil or GatherNodes.activeNode ~= nil or GatherNodes.activeItem ~= nil or #GatherNodes.nodes > 0 then
+			GatherNodes.lastSignature = nil
+			GatherNodes.activeNode = nil
+			GatherNodes.activeItem = nil
+			wipe(GatherNodes.nodes)
+		end
+
+		return
+	end
+
 	local wx, wy, instanceID = GatherNodes.GetPlayer()
 	local facing = GatherNodes.GetFacing()
 	local signature = nil
-	if wx ~= nil and facing ~= nil and not InCombatLockdown() and not IsInInstance() and Minimap:IsMouseOver() and GameTooltip:IsShown() then signature = GatherNodes.TooltipSignature() end
+	if wx ~= nil and facing ~= nil then signature = GatherNodes.TooltipSignature() end
 	if signature ~= GatherNodes.lastSignature then
 		GatherNodes.activeNode = nil
 		GatherNodes.activeItem = nil
@@ -810,12 +839,8 @@ function GatherNodes.UpdateHover()
 	end
 
 	local node = GatherNodes.activeNode
-	if node ~= nil and GatherNodes.KindOf(node.item) == GatherNodes.GetTrackedKind() then
-		GatherNodes.nodes = {node}
-	else
-		GatherNodes.nodes = {}
-	end
-
+	wipe(GatherNodes.nodes)
+	if node ~= nil and GatherNodes.KindOf(node.item) == GatherNodes.GetTrackedKind() then GatherNodes.nodes[1] = node end
 	GatherNodes.instanceID = instanceID
 end
 
@@ -823,7 +848,7 @@ function GatherNodes.Refresh()
 	if GatherNodes.overlay == nil then return end
 	GatherNodes.Clear()
 	GatherNodes.nextScan = 0
-	if GatherNodes.IsEnabled() then
+	if GatherNodes.IsEnabled() and not (IsInInstance ~= nil and IsInInstance()) then
 		GatherNodes.overlay:Show()
 	else
 		GatherNodes.overlay:Hide()
@@ -885,7 +910,7 @@ end
 function GatherNodes.OnEvent(_, event, ...)
 	if event == "UNIT_SPELLCAST_SENT" then
 		local unit, target, _, spellID = ...
-		if unit ~= "player" or type(target) ~= "string" or GatherNodes.IsSecret(target) or target == "" then return end
+		if GatherNodes.IsSecret(unit, target) or unit ~= "player" or type(target) ~= "string" or target == "" then return end
 		if not GatherNodes.IsGatherSpell(spellID) then return end
 		GatherNodes.castTarget = target
 		GatherNodes.castTime = GetTime()
@@ -893,7 +918,7 @@ function GatherNodes.OnEvent(_, event, ...)
 		GatherNodes.Learn()
 	elseif event == "GET_ITEM_INFO_RECEIVED" then
 		local itemID = ...
-		if GatherNodes.herbNamesMissing and GatherNodes.knownItems[itemID] then
+		if itemID ~= nil and not GatherNodes.IsSecret(itemID) and GatherNodes.herbNamesMissing and GatherNodes.knownItems[itemID] then
 			GatherNodes.LoadHerbNames()
 			GatherNodes.ResetLines()
 		end
@@ -943,18 +968,21 @@ end
 
 function GatherNodes.GetTrackedKind()
 	if C_Minimap ~= nil and C_Minimap.GetNumTrackingTypes ~= nil and C_Minimap.GetTrackingInfo ~= nil then
-		for index = 1, C_Minimap.GetNumTrackingTypes() do
-			local info = C_Minimap.GetTrackingInfo(index)
-			if type(info) == "table" and info.active then
-				for kind, spellID in pairs(GatherNodes.blipSpells) do
-					if info.spellID == spellID then return kind end
+		local count = C_Minimap.GetNumTrackingTypes()
+		if type(count) == "number" and not GatherNodes.IsSecret(count) then
+			for index = 1, count do
+				local info = C_Minimap.GetTrackingInfo(index)
+				if GatherNodes.CanAccessTable(info) and not GatherNodes.IsSecret(info.active, info.spellID) and info.active then
+					for kind, spellID in pairs(GatherNodes.blipSpells) do
+						if info.spellID == spellID then return kind end
+					end
 				end
 			end
 		end
 	end
 
 	local texture = GetTrackingTexture ~= nil and GetTrackingTexture() or nil
-	if texture == nil then return nil end
+	if texture == nil or GatherNodes.IsSecret(texture) then return nil end
 	for kind, spellID in pairs(GatherNodes.blipSpells) do
 		if GatherNodes.GetSpellTexture(spellID) == texture then return kind end
 	end
@@ -965,7 +993,7 @@ end
 function GatherNodes.UpdateBlips()
 	if not GatherNodes.UsesBlips() then return end
 	local kind = nil
-	if MapUtils:GetConfig(GatherNodes.optionKey, true) == true then kind = GatherNodes.GetTrackedKind() end
+	if GatherNodes.IsEnabled() then kind = GatherNodes.GetTrackedKind() end
 	local file = GatherNodes.GetBlipFiles()[kind or "default"]
 	if file == GatherNodes.blipCurrent or kind == nil and GatherNodes.blipCurrent == nil then return end
 	GatherNodes.blipCurrent = file

@@ -111,17 +111,19 @@ end
 
 function Discovery.Scan()
 	if not Discovery.ready or C_Map == nil or C_Map.GetBestMapForUnit == nil then return end
+	if InCombatLockdown ~= nil and InCombatLockdown() then return end
 	if IsInInstance ~= nil and IsInInstance() then return end
 	local mapID = C_Map.GetBestMapForUnit("player")
 	local wx, wy = UnitPosition("player")
-	if mapID == nil or wx == nil or wy == nil or Discovery.IsSecret(mapID, wx, wy) then return end
+	if mapID == nil or wx == nil or wy == nil or MapUtils:AnySecret(mapID, wx, wy) then return end
 	local last = Discovery.last
 	if last ~= nil and last.mapID == mapID and math.abs(last.x - wx) < Discovery.moveYards and math.abs(last.y - wy) < Discovery.moveYards then return end
-	Discovery.last = {
-		mapID = mapID,
-		x = wx,
-		y = wy
-	}
+	if last == nil then
+		last = {}
+		Discovery.last = last
+	end
+
+	last.mapID, last.x, last.y = mapID, wx, wy
 
 	local store = Discovery.GetStore()
 	local changed = {}
@@ -143,18 +145,29 @@ function Discovery.Scan()
 	end
 end
 
+local profiledScan = MapUtils.Profile("discovery Scan", Discovery.Scan)
+
+function Discovery.SyncTicker()
+	if not Discovery.ready or C_Timer == nil or C_Timer.NewTicker == nil then return end
+	if IsInInstance ~= nil and IsInInstance() then
+		if Discovery.ticker ~= nil then
+			Discovery.ticker:Cancel()
+			Discovery.ticker = nil
+		end
+	elseif Discovery.ticker == nil then
+		Discovery.ticker = C_Timer.NewTicker(Discovery.interval, profiledScan)
+	end
+end
+
 Discovery.frame = CreateFrame("FRAME")
 Discovery.frame:RegisterEvent("PLAYER_LOGIN")
 Discovery.frame:RegisterEvent("PLAYER_ENTERING_WORLD")
 Discovery.frame:SetScript(
 	"OnEvent",
-	function(_, event)
-		if event == "PLAYER_LOGIN" then
-			Discovery.ready = true
-			if C_Timer ~= nil and C_Timer.NewTicker ~= nil then Discovery.ticker = C_Timer.NewTicker(Discovery.interval, MapUtils.Profile("discovery Scan", Discovery.Scan)) end
-		end
-
+	MapUtils.ProfileEvent("discovery OnEvent", function(_, event)
+		if event == "PLAYER_LOGIN" then Discovery.ready = true end
+		Discovery.SyncTicker()
 		Discovery.last = nil
 		Discovery.Scan()
-	end
+	end)
 )

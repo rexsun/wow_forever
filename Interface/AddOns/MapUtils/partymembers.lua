@@ -30,9 +30,7 @@ local Party = {
 	["mixinTooltipHook"] = nil,
 	["elapsed"] = 0,
 	["dirty"] = true,
-	["lastMapID"] = nil,
-	["lastScale"] = nil,
-	["lastWidth"] = nil,
+	["hasShownPins"] = false,
 }
 
 MapUtils.PartyMembers = Party
@@ -257,8 +255,10 @@ local function GetTaxiIcon(faction)
 	if faction == "Alliance" then return TAXI_ALLIANCE end
 	if UnitFactionGroup ~= nil then
 		local pf = UnitFactionGroup("player")
-		if pf == "Horde" then return TAXI_HORDE end
-		if pf == "Alliance" then return TAXI_ALLIANCE end
+		if not IsSecret(pf) then
+			if pf == "Horde" then return TAXI_HORDE end
+			if pf == "Alliance" then return TAXI_ALLIANCE end
+		end
 	end
 	return nil
 end
@@ -626,28 +626,29 @@ function Party.HidePins()
 		local pin = Party.pins[i]
 		if pin ~= nil and pin:IsShown() then pin:Hide() end
 	end
+	Party.hasShownPins = false
 end
 
 function Party.UpdatePins()
 	if WorldMapFrame == nil or not WorldMapFrame:IsShown() then
-		Party.HidePins()
+		if Party.hasShownPins then Party.HidePins() end
 		return
 	end
-	if IsInRaid ~= nil and IsInRaid() then
-		Party.HidePins()
+	if (IsInGroup ~= nil and not IsInGroup()) or (IsInRaid ~= nil and IsInRaid()) then
+		if Party.hasShownPins then Party.HidePins() end
 		return
 	end
 	local canvas = WorldMapFrame.GetCanvas ~= nil and WorldMapFrame:GetCanvas() or nil
 	local mapID = WorldMapFrame.GetMapID ~= nil and WorldMapFrame:GetMapID() or nil
 	if canvas == nil or mapID == nil or not IsEnabledForMap(mapID) then
-		Party.HidePins()
+		if Party.hasShownPins then Party.HidePins() end
 		return
 	end
 	local scale = MapUtils.GetCanvasScale ~= nil and MapUtils:GetCanvasScale() or canvas:GetScale()
 	local width = canvas:GetWidth() or 0
 	local height = canvas:GetHeight() or 0
 	if scale == nil or scale <= 0 or width <= 0 or height <= 0 then
-		Party.HidePins()
+		if Party.hasShownPins then Party.HidePins() end
 		return
 	end
 
@@ -688,6 +689,7 @@ function Party.UpdatePins()
 		local pin = Party.pins[i]
 		if pin ~= nil and pin:IsShown() then pin:Hide() end
 	end
+	Party.hasShownPins = count > 0
 end
 
 function MapUtils:RefreshPartyMembers()
@@ -708,36 +710,87 @@ if WorldMapFrame ~= nil then
 		MapUtils:RegisterRenderLayer("Party pins", function() return Party.pins end)
 	end
 
+	local PARTY_UNITS = {
+		["party1"] = true,
+		["party2"] = true,
+		["party3"] = true,
+		["party4"] = true,
+	}
+	local ROSTER_EVENTS = {"GROUP_ROSTER_UPDATE", "PARTY_MEMBERS_CHANGED"}
+	local UNIT_EVENTS = {"UNIT_FLAGS", "UNIT_AURA", "UNIT_NAME_UPDATE", "UNIT_CONNECTION"}
+
 	local updater = CreateFrame("Frame", nil, WorldMapFrame)
 	updater:SetScript("OnUpdate", MapUtils.Profile("partymembers OnUpdate", function(_, elapsed)
 		Party.elapsed = Party.elapsed + elapsed
-		if Party.elapsed < UPDATE_INTERVAL then return end
+		if not Party.dirty and Party.elapsed < UPDATE_INTERVAL then return end
 		Party.elapsed = 0
+		Party.dirty = false
 		Party.UpdatePins()
 	end))
-	WorldMapFrame:HookScript("OnShow", function()
+
+	local rosterEvents = CreateFrame("Frame")
+	local unitEvents1 = CreateFrame("Frame")
+	local unitEvents2 = CreateFrame("Frame")
+	local mapEventsActive = false
+
+	local onPartyEvent = MapUtils.ProfileEvent("partymembers OnEvent", function(_, event, unit)
+		if not WorldMapFrame:IsShown() then return end
+		if event ~= "GROUP_ROSTER_UPDATE" and event ~= "PARTY_MEMBERS_CHANGED" and (IsSecret(unit) or not PARTY_UNITS[unit]) then return end
 		Party.dirty = true
-		Party.elapsed = UPDATE_INTERVAL
+	end)
+
+	rosterEvents:SetScript("OnEvent", onPartyEvent)
+	unitEvents1:SetScript("OnEvent", onPartyEvent)
+	unitEvents2:SetScript("OnEvent", onPartyEvent)
+
+	local function SetMapEvents(active)
+		if active == mapEventsActive then return end
+		mapEventsActive = active
+		if active then
+			for _, ev in ipairs(ROSTER_EVENTS) do
+				pcall(rosterEvents.RegisterEvent, rosterEvents, ev)
+			end
+			if unitEvents1.RegisterUnitEvent ~= nil then
+				for _, ev in ipairs(UNIT_EVENTS) do
+					local ok1 = pcall(unitEvents1.RegisterUnitEvent, unitEvents1, ev, "party1", "party2")
+					local ok2 = pcall(unitEvents2.RegisterUnitEvent, unitEvents2, ev, "party3", "party4")
+					if not ok1 or not ok2 then pcall(rosterEvents.RegisterEvent, rosterEvents, ev) end
+				end
+			else
+				for _, ev in ipairs(UNIT_EVENTS) do
+					pcall(rosterEvents.RegisterEvent, rosterEvents, ev)
+				end
+			end
+		else
+			rosterEvents:UnregisterAllEvents()
+			unitEvents1:UnregisterAllEvents()
+			unitEvents2:UnregisterAllEvents()
+		end
+	end
+
+	WorldMapFrame:HookScript("OnShow", function()
+		SetMapEvents(true)
+		Party.dirty = false
+		Party.elapsed = 0
 		Party.UpdatePins()
 	end)
-	WorldMapFrame:HookScript("OnHide", Party.HidePins)
+	WorldMapFrame:HookScript("OnHide", function()
+		SetMapEvents(false)
+		Party.dirty = false
+		Party.HidePins()
+	end)
+	if WorldMapFrame:IsShown() then SetMapEvents(true) end
 
-	local events = CreateFrame("Frame")
-	for _, ev in ipairs({"GROUP_ROSTER_UPDATE", "PARTY_MEMBERS_CHANGED", "UNIT_FLAGS", "UNIT_AURA", "UNIT_NAME_UPDATE", "UNIT_CONNECTION", "ADDON_LOADED"}) do
-		pcall(events.RegisterEvent, events, ev)
-	end
-	events:SetScript("OnEvent", function(_, event, addonName)
-		if event == "ADDON_LOADED" then
+	if BattlefieldMapFrame == nil then
+		local addonEvents = CreateFrame("Frame")
+		pcall(addonEvents.RegisterEvent, addonEvents, "ADDON_LOADED")
+		addonEvents:SetScript("OnEvent", MapUtils.ProfileEvent("partymembers AddOnLoaded", function(sel, _, addonName)
 			if addonName == "Blizzard_BattlefieldMap" and BattlefieldMapFrame ~= nil then
 				WatchMapUnitTooltipPins(BattlefieldMapFrame)
+				sel:UnregisterEvent("ADDON_LOADED")
 			end
-			return
-		end
-		if WorldMapFrame:IsShown() then
-			Party.dirty = true
-			Party.UpdatePins()
-		end
-	end)
+		end))
+	end
 end
 
 if BattlefieldMapFrame ~= nil then WatchMapUnitTooltipPins(BattlefieldMapFrame) end

@@ -237,6 +237,8 @@ function MapUtils:GetOneMapQuestSources(mapID)
 	return list
 end
 
+MapUtils.QUEST_NORMAL_COLOR = "|cffffd100"
+MapUtils.QUEST_REPEATABLE_COLOR = "|cff3399ff"
 MapUtils.QUEST_CLOTH_COLOR = "|cffff8c1a"
 MapUtils.QUEST_EVENT_COLOR = "|cffb366ff"
 MapUtils.QUEST_PVP_COLOR = "|cffff4d4d"
@@ -274,13 +276,62 @@ MapUtils.QUEST_KIND_TURNIN_ICONS = {
 	[5] = MapUtils.QUEST_RAID_TURNIN_ICON
 }
 MapUtils.QUEST_MAX_PIN_KIND = 5
+local questTagCache = {}
+function MapUtils:ClearQuestTagCache(questID)
+	if questID ~= nil then
+		questTagCache[questID] = nil
+	else
+		for k, v in pairs(questTagCache) do
+			if v == false then questTagCache[k] = nil end
+		end
+	end
+end
+
+function MapUtils:GetCachedQuestTagInfo(questID)
+	if self:IsSecret(questID) or type(questID) ~= "number" or questID <= 0 then return nil end
+	local cached = questTagCache[questID]
+	if cached ~= nil then return cached ~= false and cached or nil end
+	if C_QuestLog == nil or C_QuestLog.GetQuestTagInfo == nil then return nil end
+	local tag = C_QuestLog.GetQuestTagInfo(questID)
+	if type(tag) == "table" and not self:IsSecret(tag) and (canaccesstable == nil or canaccesstable(tag)) then
+		local tagID = tag.tagID
+		local tagName = tag.tagName
+		local isElite = tag.isElite
+		if tagID ~= nil and self:IsSecret(tagID) then tagID = nil end
+		if tagName ~= nil and self:IsSecret(tagName) then tagName = nil end
+		if isElite ~= nil and self:IsSecret(isElite) then isElite = nil end
+		if tagID ~= nil or isElite == true then
+			local entry = {
+				["tagID"] = tagID,
+				["tagName"] = type(tagName) == "string" and tagName ~= "" and tagName or nil,
+				["isElite"] = isElite == true,
+			}
+			questTagCache[questID] = entry
+
+			return entry
+		end
+	end
+
+	local title = C_QuestLog.GetTitleForQuestID ~= nil and C_QuestLog.GetTitleForQuestID(questID) or nil
+	if type(title) == "string" and not self:IsSecret(title) and title ~= "" then
+		questTagCache[questID] = false
+	end
+
+	return nil
+end
+
+function MapUtils:GetCachedQuestTagID(questID)
+	local info = self:GetCachedQuestTagInfo(questID)
+
+	return info and info.tagID or nil
+end
+
 function MapUtils:GetQuestInstanceKind(questID, quest, allowTagFallback)
 	if quest == nil and MapUtils.QUESTINFO ~= nil then quest = MapUtils.QUESTINFO[questID] end
 	if quest and (quest[22] == 1 or quest[22] == 2) then return quest[22] end
-	if (quest == nil or allowTagFallback) and C_QuestLog and C_QuestLog.GetQuestTagInfo then
-		local tag = C_QuestLog.GetQuestTagInfo(questID)
-		local tagID = tag and tag.tagID
-		if tagID and not self:IsSecret(tagID) then
+	if quest == nil or allowTagFallback then
+		local tagID = self:GetCachedQuestTagID(questID)
+		if tagID ~= nil then
 			if tagID == 62 or tagID == 88 or tagID == 89 then return 2 end
 			if tagID == 81 or tagID == 85 then return 1 end
 		end
@@ -344,15 +395,15 @@ function MapUtils:GetInstanceDisplayName(instanceMapID, fallbackName)
 	local uiMapID = self.INSTANCEDATA and self.INSTANCEDATA.instanceToMap and self.INSTANCEDATA.instanceToMap[instanceMapID]
 	if uiMapID and C_Map and C_Map.GetMapInfo then
 		local info = C_Map.GetMapInfo(uiMapID)
-		if info and type(info.name) == "string" and info.name ~= "" and not self:IsSecret(info.name) then name = info.name end
+		if info and type(info.name) == "string" and not self:IsSecret(info.name) and info.name ~= "" then name = info.name end
 	end
 
 	if name == nil and GetRealZoneText ~= nil then
 		local ok, localized = pcall(GetRealZoneText, instanceMapID)
-		if ok and type(localized) == "string" and localized ~= "" and not self:IsSecret(localized) then
+		if ok and type(localized) == "string" and not self:IsSecret(localized) and localized ~= "" then
 			local okCur, current = pcall(GetRealZoneText)
 			local curInst = GetInstanceInfo and select(8, GetInstanceInfo())
-			if not okCur or localized ~= current or curInst == instanceMapID then name = localized end
+			if not okCur or (not self:IsSecret(current) and localized ~= current) or curInst == instanceMapID then name = localized end
 		end
 	end
 
@@ -368,7 +419,7 @@ function MapUtils:ResolveDirectInstanceName(questID, quest)
 		local cached = MapUtils.QuestAreaNames[area]
 		if cached == nil then
 			local name = C_Map and C_Map.GetAreaInfo and C_Map.GetAreaInfo(area)
-			if type(name) ~= "string" or name == "" or self:IsSecret(name) then name = false end
+			if self:IsSecret(name) or type(name) ~= "string" or name == "" then name = false end
 			MapUtils.QuestAreaNames[area] = name
 			cached = name
 		end
@@ -378,11 +429,11 @@ function MapUtils:ResolveDirectInstanceName(questID, quest)
 
 	if GetQuestUiMapID ~= nil and C_Map ~= nil and C_Map.GetMapInfo ~= nil then
 		local ok, uiMapID = pcall(GetQuestUiMapID, questID)
-		if ok and type(uiMapID) == "number" and uiMapID > 0 and not self:IsSecret(uiMapID) then
+		if ok and type(uiMapID) == "number" and not self:IsSecret(uiMapID) and uiMapID > 0 then
 			local info = C_Map.GetMapInfo(uiMapID)
 			local instData = self.INSTANCEDATA
 			local isDungeonMap = (info and Enum and Enum.UIMapType and info.mapType == Enum.UIMapType.Dungeon) or (instData and ((instData.dungeonMaps and instData.dungeonMaps[uiMapID]) or (instData.raidMaps and instData.raidMaps[uiMapID])))
-			if isDungeonMap and info and type(info.name) == "string" and info.name ~= "" and not self:IsSecret(info.name) then return info.name end
+			if isDungeonMap and info and type(info.name) == "string" and not self:IsSecret(info.name) and info.name ~= "" then return info.name end
 		end
 	end
 
@@ -509,11 +560,7 @@ end
 function MapUtils:IsPvPQuest(questID, quest, allowTagFallback)
 	if quest == nil and MapUtils.QUESTINFO ~= nil then quest = MapUtils.QUESTINFO[questID] end
 	if quest and quest[23] and math.floor(quest[23] / 2) % 2 == 1 then return true end
-	if (quest == nil or allowTagFallback) and C_QuestLog and C_QuestLog.GetQuestTagInfo then
-		local tag = C_QuestLog.GetQuestTagInfo(questID)
-		local tagID = tag and tag.tagID
-		if tagID and not self:IsSecret(tagID) and tagID == 41 then return true end
-	end
+	if (quest == nil or allowTagFallback) and self:GetCachedQuestTagID(questID) == 41 then return true end
 
 	return false
 end
@@ -521,11 +568,7 @@ end
 function MapUtils:IsEventQuest(questID, quest, allowTagFallback)
 	if quest == nil and MapUtils.QUESTINFO ~= nil then quest = MapUtils.QUESTINFO[questID] end
 	if quest and quest[5] == 1 then return true end
-	if (quest == nil or allowTagFallback) and C_QuestLog and C_QuestLog.GetQuestTagInfo then
-		local tag = C_QuestLog.GetQuestTagInfo(questID)
-		local tagID = tag and tag.tagID
-		if tagID and not self:IsSecret(tagID) and tagID == 82 then return true end
-	end
+	if (quest == nil or allowTagFallback) and self:GetCachedQuestTagID(questID) == 82 then return true end
 
 	return false
 end
@@ -549,12 +592,82 @@ function MapUtils:GetQuestPinKind(questID, quest, allowTagFallback)
 	return 0
 end
 
+function MapUtils:IsRepeatableQuest(questID, quest)
+	if quest == nil and MapUtils.QUESTINFO ~= nil then quest = MapUtils.QUESTINFO[questID] end
+	if quest and (quest[5] == 2 or quest[5] == 3 or (quest[23] and math.floor(quest[23]) % 2 == 1)) then return true end
+
+	return C_QuestLog ~= nil and C_QuestLog.IsRepeatableQuest ~= nil and C_QuestLog.IsRepeatableQuest(questID) == true
+end
+
+function MapUtils:GetQuestGroupTag(questID, quest)
+	local info = self:GetCachedQuestTagInfo(questID)
+	if info == nil then return nil end
+	local groupTagID = Enum and Enum.QuestTag and Enum.QuestTag.Group or 1
+	if info.tagID == groupTagID then return info.tagName or GROUP or ELITE end
+	if info.isElite and self:GetQuestInstanceKind(questID, quest, true) == nil then return ELITE or GROUP end
+
+	return nil
+end
+
+function MapUtils:GetQuestTypeColor(questID, quest)
+	local kind = self:GetQuestPinKind(questID, quest, true)
+	local color = self.QUEST_KIND_COLORS[kind]
+	if color then return color end
+	if self:IsRepeatableQuest(questID, quest) then return self.QUEST_REPEATABLE_COLOR end
+
+	return self.QUEST_NORMAL_COLOR
+end
+
+function MapUtils:DimColorHex(hex)
+	if type(hex) ~= "string" then return "|cff888888" end
+	self.DimmedColorCache = self.DimmedColorCache or {}
+	local cached = self.DimmedColorCache[hex]
+	if cached ~= nil then return cached end
+	local rHex, gHex, bHex = hex:match("^|cff(%x%x)(%x%x)(%x%x)$")
+	if rHex == nil then return hex end
+	local r = math.floor(tonumber(rHex, 16) * 0.58 + 120 * 0.42 + 0.5)
+	local g = math.floor(tonumber(gHex, 16) * 0.58 + 120 * 0.42 + 0.5)
+	local b = math.floor(tonumber(bHex, 16) * 0.58 + 120 * 0.42 + 0.5)
+	local out = format("|cff%02x%02x%02x", r, g, b)
+	self.DimmedColorCache[hex] = out
+
+	return out
+end
+
+function MapUtils:GetQuestDifficultyHex(level, dimmed)
+	local color = type(level) == "number" and GetQuestDifficultyColor and GetQuestDifficultyColor(level)
+	local hex = color and format("|cff%02x%02x%02x", math.floor((color.r or 1) * 255 + 0.5), math.floor((color.g or 0.82) * 255 + 0.5), math.floor((color.b or 0) * 255 + 0.5)) or self.QUEST_NORMAL_COLOR
+	if dimmed then return self:DimColorHex(hex) end
+
+	return hex
+end
+
+function MapUtils:FormatQuestTitle(questID, title, level, quest, dimmed)
+	local titleHex = self:GetQuestTypeColor(questID, quest)
+	if dimmed then titleHex = self:DimColorHex(titleHex) end
+	if type(level) == "number" and level > 0 then
+		local levelHex = self:GetQuestDifficultyHex(level, dimmed)
+		local plus = self:GetQuestGroupTag(questID, quest) ~= nil and "+" or ""
+
+		return format("%s[%s%d%s%s] %s|r", titleHex, levelHex, level, plus, titleHex, title), titleHex
+	end
+
+	return format("%s%s|r", titleHex, title), titleHex
+end
+
+function MapUtils:FormatQuestGroupSuffix(questID, quest, dimmed)
+	local groupTag = self:GetQuestGroupTag(questID, quest)
+	if groupTag == nil then return "" end
+
+	return (dimmed and " |cff787878(" or " |cff9d9d9d(") .. groupTag .. ")|r"
+end
+
 function MapUtils:GetQuestLevel(questID, fallbackLevel)
 	if type(fallbackLevel) == "number" and fallbackLevel > 0 then return fallbackLevel end
 	if C_QuestLog and C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetInfo then
 		local idx = C_QuestLog.GetLogIndexForQuestID(questID)
 		local info = idx and C_QuestLog.GetInfo(idx)
-		if info and type(info.level) == "number" and info.level > 0 and not self:IsSecret(info.level) then return info.level end
+		if info and type(info.level) == "number" and not self:IsSecret(info.level) and info.level > 0 then return info.level end
 	end
 
 	local quest = MapUtils.QUESTINFO and MapUtils.QUESTINFO[questID]
@@ -589,7 +702,7 @@ end
 function QTL.ReadTitle(questID)
 	if type(questID) ~= "number" or questID <= 0 then return nil end
 	local title = C_QuestLog and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(questID)
-	if type(title) == "string" and title ~= "" and not MapUtils:IsSecret(title) then
+	if type(title) == "string" and not MapUtils:IsSecret(title) and title ~= "" then
 		QTL.state[questID] = "loaded"
 		QTL.requestedAt[questID] = nil
 
@@ -782,7 +895,7 @@ function QTL.Flush()
 end
 
 function QTL.OnQuestDataLoadResult(questID, success)
-	if type(questID) ~= "number" or questID <= 0 then return end
+	if MapUtils:IsSecret(questID) or type(questID) ~= "number" or questID <= 0 then return end
 	QTL.requestedAt[questID] = nil
 	if success then
 		QTL.state[questID] = "loaded"
@@ -791,6 +904,11 @@ function QTL.OnQuestDataLoadResult(questID, success)
 
 		return
 	end
+
+	if questID ~= nil then questTagCache[questID] = nil end
+	if MapUtils.MarkQuestTurnInsTagDirty ~= nil then MapUtils:MarkQuestTurnInsTagDirty() end
+	if MapUtils.OnQuestMetadataLoaded ~= nil then MapUtils:OnQuestMetadataLoaded(questID) end
+	if MapUtils.OnIgnoredQuestTitleLoaded ~= nil then MapUtils:OnIgnoredQuestTitleLoaded(questID) end
 
 	local matched = false
 	for _, entry in pairs(QTL.tooltips) do
@@ -828,9 +946,9 @@ if titleEventFrame ~= nil then
 		pcall(titleEventFrame.RegisterEvent, titleEventFrame, "QUEST_DATA_LOAD_RESULT")
 	end
 
-	titleEventFrame:SetScript("OnEvent", function(_, event, questID, success)
+	titleEventFrame:SetScript("OnEvent", MapUtils.ProfileEvent("questturnins TitleOnEvent", function(_, event, questID, success)
 		if event == "QUEST_DATA_LOAD_RESULT" then QTL.OnQuestDataLoadResult(questID, success) end
-	end)
+	end))
 end
 
 function MapUtils:GetLocalizedQuestTitle(questID, fallback)
@@ -959,18 +1077,17 @@ function MapUtils:WatchQuestTitleLine(tooltip, questID, lineIndex, buildText, on
 	})
 end
 
-function MapUtils:FormatQuestTitleWithLevel(questID, fallbackTitle, fallbackLevel)
-	local title, loaded = self:GetLocalizedQuestTitle(questID, fallbackTitle)
+function MapUtils:FormatQuestTitleWithLevel(questID, fallbackTitle, fallbackLevel, dimmed)
+	local quest = MapUtils.QUESTINFO and MapUtils.QUESTINFO[questID]
+	local title, loaded = self:GetLocalizedQuestTitle(questID, fallbackTitle or (quest and quest[3]))
 	if type(title) ~= "string" or title == "" then title = QUESTS_LABEL or tostring(questID) end
 	local level = self:GetQuestLevel(questID, fallbackLevel)
 	local color = GetQuestDifficultyColor and GetQuestDifficultyColor(level)
 	local r, g, b = 1, 0.82, 0
 	if color then r, g, b = color.r, color.g, color.b end
-	local kind = self:GetQuestPinKind(questID, nil, true)
-	local titleColor = self.QUEST_KIND_COLORS[kind]
-	if titleColor then return format("%s[|r%d%s]|r %s%s|r", titleColor, level, titleColor, titleColor, title), r, g, b, loaded end
+	local formatted = self:FormatQuestTitle(questID, title, level, quest, dimmed)
 
-	return format("[%d] %s", level, title), r, g, b, loaded
+	return formatted, r, g, b, loaded
 end
 
 if WorldMapFrame == nil or C_Map == nil or C_QuestLog == nil then return end
@@ -1052,19 +1169,23 @@ local function CollectEntries(mapID)
 	wipe(seen)
 
 	for _, source in ipairs(GetZoneChildren(mapID)) do
-		for _, poi in ipairs(C_QuestLog.GetQuestsOnMap(source.mapID) or {}) do
-			local questID = poi.questID
-			if questID and not seen[questID] and C_QuestLog.ReadyForTurnIn(questID) and type(poi.x) == "number" and type(poi.y) == "number" and poi.x >= 0 and poi.x <= 1 and poi.y >= 0 and poi.y <= 1 then
-				local x, y = ProjectPosition(source.mapID, mapID, poi.x, poi.y)
-				if x and y and x >= 0 and x <= 1 and y >= 0 and y <= 1 then
-					seen[questID] = true
-					table.insert(entries, {
-						questID = questID,
-						mapID = source.mapID,
-						name = source.name,
-						x = x,
-						y = y
-					})
+		local pois = C_QuestLog.GetQuestsOnMap(source.mapID)
+		if type(pois) == "table" and not MapUtils:IsSecret(pois) and (canaccesstable == nil or canaccesstable(pois)) then
+			for _, poi in ipairs(pois) do
+				local accessible = type(poi) == "table" and not MapUtils:IsSecret(poi) and (canaccesstable == nil or canaccesstable(poi))
+				local questID = accessible and poi.questID or nil
+				if questID and not MapUtils:IsSecret(questID) and not seen[questID] and C_QuestLog.ReadyForTurnIn(questID) and not MapUtils:AnySecret(poi.x, poi.y) and type(poi.x) == "number" and type(poi.y) == "number" and poi.x >= 0 and poi.x <= 1 and poi.y >= 0 and poi.y <= 1 then
+					local x, y = ProjectPosition(source.mapID, mapID, poi.x, poi.y)
+					if x and y and x >= 0 and x <= 1 and y >= 0 and y <= 1 then
+						seen[questID] = true
+						table.insert(entries, {
+							questID = questID,
+							mapID = source.mapID,
+							name = source.name,
+							x = x,
+							y = y
+						})
+					end
 				end
 			end
 		end
@@ -1073,18 +1194,22 @@ local function CollectEntries(mapID)
 	for _, source in ipairs(MapUtils:GetOneMapQuestSources(mapID) or {}) do
 		local sourceID, left, right, top, bottom = source[1], source[2], source[3], source[4], source[5]
 		if GetMapType(sourceID) == Enum.UIMapType.Zone then
-			for _, poi in ipairs(C_QuestLog.GetQuestsOnMap(sourceID) or {}) do
-				local questID = poi.questID
-				if questID and not seen[questID] and C_QuestLog.ReadyForTurnIn(questID) and type(poi.x) == "number" and type(poi.y) == "number" and poi.x >= 0 and poi.x <= 1 and poi.y >= 0 and poi.y <= 1 then
-					seen[questID] = true
-					local info = C_Map.GetMapInfo(sourceID)
-					table.insert(entries, {
-						questID = questID,
-						mapID = sourceID,
-						name = info and info.name,
-						x = left + poi.x * (right - left),
-						y = top + poi.y * (bottom - top)
-					})
+			local pois = C_QuestLog.GetQuestsOnMap(sourceID)
+			if type(pois) == "table" and not MapUtils:IsSecret(pois) and (canaccesstable == nil or canaccesstable(pois)) then
+				for _, poi in ipairs(pois) do
+					local accessible = type(poi) == "table" and not MapUtils:IsSecret(poi) and (canaccesstable == nil or canaccesstable(poi))
+					local questID = accessible and poi.questID or nil
+					if questID and not MapUtils:IsSecret(questID) and not seen[questID] and C_QuestLog.ReadyForTurnIn(questID) and type(poi.x) == "number" and type(poi.y) == "number" and not MapUtils:AnySecret(poi.x, poi.y) and poi.x >= 0 and poi.x <= 1 and poi.y >= 0 and poi.y <= 1 then
+						seen[questID] = true
+						local info = C_Map.GetMapInfo(sourceID)
+						table.insert(entries, {
+							questID = questID,
+							mapID = sourceID,
+							name = info and info.name,
+							x = left + poi.x * (right - left),
+							y = top + poi.y * (bottom - top)
+						})
+					end
 				end
 			end
 		end
@@ -1121,7 +1246,7 @@ local function IsTextureLoaded(texture)
 	end
 
 	local tex = texture.GetTexture ~= nil and texture:GetTexture() or nil
-	return tex ~= nil and tex ~= "" and not MapUtils:IsSecret(tex)
+	return tex ~= nil and not MapUtils:IsSecret(tex) and tex ~= ""
 end
 
 local function IsCustomTurnInIconReady(tex)
@@ -1212,10 +1337,12 @@ local function CreatePin(canvas)
 	pin:SetPushedTexture(pin.pushed)
 	pin:SetHighlightTexture(pin.highlight, "ADD")
 	local function ShowPinTooltip(self)
+		updater.hoveredPin = self
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		MapUtils:BeginQuestTitleTooltip(GameTooltip, function()
 			if self:IsShown() and GameTooltip:IsOwned(self) then ShowPinTooltip(self) end
 		end)
+		local hasFollowUps = false
 		for index, item in ipairs(self.cluster) do
 			local entry = item.entry
 			if index > 1 then GameTooltip:AddLine(" ") end
@@ -1227,7 +1354,15 @@ local function CreatePin(canvas)
 			end
 			GameTooltip:AddLine(title, r, g, b)
 			GameTooltip:AddLine(entry.name or "", 1, 1, 1)
-			if MapUtils.AddQuestFollowUpLines then MapUtils:AddQuestFollowUpLines(GameTooltip, entry.questID, "", "  ") end
+			if MapUtils.AddQuestFollowUpLines and MapUtils:AddQuestFollowUpLines(GameTooltip, entry.questID, "", "  ") then
+				hasFollowUps = true
+			elseif not hasFollowUps and MapUtils.HasQuestFollowUps ~= nil and MapUtils:HasQuestFollowUps(entry.questID) then
+				hasFollowUps = true
+			end
+		end
+		if hasFollowUps and (IsShiftKeyDown == nil or not IsShiftKeyDown()) then
+			GameTooltip:AddLine(" ")
+			GameTooltip:AddLine(format("|cffffd100%s|r %s", MapUtils:Trans("LID_SHIFT"), MapUtils:Trans("LID_QUESTMOREINFO")), 1, 1, 1)
 		end
 		GameTooltip:Show()
 		MapUtils:EndQuestTitleTooltip(GameTooltip)
@@ -1235,8 +1370,14 @@ local function CreatePin(canvas)
 
 	pin:SetScript("OnEnter", ShowPinTooltip)
 
-	pin:SetScript("OnLeave", function(self) GameTooltip:Hide() end)
-	pin:SetScript("OnHide", function(self) if GameTooltip:IsOwned(self) then GameTooltip:Hide() end end)
+	pin:SetScript("OnLeave", function(self)
+		if updater.hoveredPin == self then updater.hoveredPin = nil end
+		GameTooltip:Hide()
+	end)
+	pin:SetScript("OnHide", function(self)
+		if updater.hoveredPin == self then updater.hoveredPin = nil end
+		if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+	end)
 	pin:SetScript("OnClick", function(self, button)
 		if button == "RightButton" then
 			local info = C_Map.GetMapInfo(WorldMapFrame:GetMapID())
@@ -1259,59 +1400,64 @@ end
 
 local function UpdateNativeTurnInPins()
 	if WorldMapFrame == nil or WorldMapFrame.EnumeratePinsByTemplate == nil then return end
+	local moduleOn = MapUtils.IsModuleEnabled == nil or MapUtils:IsModuleEnabled("QUESTS")
 	for pin in WorldMapFrame:EnumeratePinsByTemplate("QuestPinTemplate") do
-		local questID = pin.GetQuestID and pin:GetQuestID() or pin.questID
-		local icon = pin.Display and pin.Display.Icon or pin.Texture
-		local overlay = nativeTurnInOverlays[pin]
-		local kind = 0
-		local pinAlpha = pin:GetAlpha()
-		if questID and not MapUtils:IsSecret(questID) and pin:IsVisible() and not MapUtils:IsSecret(pinAlpha) and pinAlpha > 0 and C_QuestLog.ReadyForTurnIn(questID) and IsNativeTurnInPin(pin) then
-			kind = MapUtils:GetQuestPinKind(questID, nil, true)
-		end
-
-		local tex = MapUtils.QUEST_KIND_TURNIN_ICONS[kind]
-		if tex ~= nil and icon ~= nil and icon:IsShown() then
-			if overlay == nil then
-				overlay = (icon:GetParent() or pin):CreateTexture(nil, "OVERLAY", nil, 7)
-				overlay:SetPoint("CENTER", icon, "CENTER")
-				overlay:SetTexCoord(0, 1, 0, 1)
-				nativeTurnInOverlays[pin] = overlay
+		if not moduleOn then
+			if nativeTurnInOverlays[pin] ~= nil then RestoreNativePinIcon(pin) end
+		else
+			local questID = pin.GetQuestID and pin:GetQuestID() or pin.questID
+			local icon = pin.Display and pin.Display.Icon or pin.Texture
+			local overlay = nativeTurnInOverlays[pin]
+			local kind = 0
+			local pinAlpha = pin:GetAlpha()
+			if questID and not MapUtils:IsSecret(questID) and pin:IsVisible() and not MapUtils:IsSecret(pinAlpha) and pinAlpha > 0 and C_QuestLog.ReadyForTurnIn(questID) and IsNativeTurnInPin(pin) then
+				kind = MapUtils:GetQuestPinKind(questID, nil, true)
 			end
 
-			if not nativeOverlayHooked[pin] and pin.HookScript ~= nil then
-				nativeOverlayHooked[pin] = true
-				pin:HookScript("OnHide", function(self)
-					RestoreNativePinIcon(self)
-					updater.nativeDirty = true
-				end)
-			end
+			local tex = MapUtils.QUEST_KIND_TURNIN_ICONS[kind]
+			if tex ~= nil and icon ~= nil and icon:IsShown() then
+				if overlay == nil then
+					overlay = (icon:GetParent() or pin):CreateTexture(nil, "OVERLAY", nil, 7)
+					overlay:SetPoint("CENTER", icon, "CENTER")
+					overlay:SetTexCoord(0, 1, 0, 1)
+					nativeTurnInOverlays[pin] = overlay
+				end
 
-			local normal = pin.NormalTexture or (pin.GetNormalTexture and pin:GetNormalTexture())
-			local normalH = normal and normal:GetHeight() or 0
-			if MapUtils:IsSecret(normalH) then normalH = 0 end
-			local pinH = pin:GetHeight() or 24
-			if MapUtils:IsSecret(pinH) then pinH = 24 end
-			local size = normalH > 20 and normalH * 0.5 or math.max(14, pinH * 0.65)
-			if overlay.turnInTex ~= tex then
-				overlay.turnInTex = tex
-				overlay:SetTexture(tex)
-			end
+				if not nativeOverlayHooked[pin] and pin.HookScript ~= nil then
+					nativeOverlayHooked[pin] = true
+					pin:HookScript("OnHide", function(self)
+						RestoreNativePinIcon(self)
+						updater.nativeDirty = true
+					end)
+				end
 
-			overlay:SetSize(size, size)
-			if IsCustomTurnInIconReady(tex) and IsTextureLoaded(overlay) then
-				overlay:SetAlpha(1)
-				overlay:Show()
-				local iconAlpha = icon:GetAlpha()
-				if not MapUtils:IsSecret(iconAlpha) and iconAlpha ~= 0 then icon:SetAlpha(0) end
-			else
-				overlay:SetAlpha(0)
-				overlay:Show()
-				local iconAlpha = icon:GetAlpha()
-				if not MapUtils:IsSecret(iconAlpha) and iconAlpha == 0 then icon:SetAlpha(1) end
-				ScheduleTurnInLoadRetry()
+				local normal = pin.NormalTexture or (pin.GetNormalTexture and pin:GetNormalTexture())
+				local normalH = normal and normal:GetHeight() or 0
+				if MapUtils:IsSecret(normalH) then normalH = 0 end
+				local pinH = pin:GetHeight() or 24
+				if MapUtils:IsSecret(pinH) then pinH = 24 end
+				local size = normalH > 20 and normalH * 0.5 or math.max(14, pinH * 0.65)
+				if overlay.turnInTex ~= tex then
+					overlay.turnInTex = tex
+					overlay:SetTexture(tex)
+				end
+
+				overlay:SetSize(size, size)
+				if IsCustomTurnInIconReady(tex) and IsTextureLoaded(overlay) then
+					overlay:SetAlpha(1)
+					overlay:Show()
+					local iconAlpha = icon:GetAlpha()
+					if not MapUtils:IsSecret(iconAlpha) and iconAlpha ~= 0 then icon:SetAlpha(0) end
+				else
+					overlay:SetAlpha(0)
+					overlay:Show()
+					local iconAlpha = icon:GetAlpha()
+					if not MapUtils:IsSecret(iconAlpha) and iconAlpha == 0 then icon:SetAlpha(1) end
+					ScheduleTurnInLoadRetry()
+				end
+			elseif overlay ~= nil then
+				RestoreNativePinIcon(pin)
 			end
-		elseif overlay ~= nil then
-			RestoreNativePinIcon(pin)
 		end
 	end
 end
@@ -1319,7 +1465,8 @@ end
 UpdatePins = function()
 	local mapID = WorldMapFrame:GetMapID()
 	local nativeChanged = MapUtils:UpdateVisibleQuestPins(nativeQuests)
-	if dirty or nativeChanged or mapID ~= lastMapID or updater.nativeDirty then
+	if dirty or nativeChanged or mapID ~= updater.lastNativeMapID or updater.nativeDirty then
+		updater.lastNativeMapID = mapID
 		updater.nativeDirty = false
 		UpdateNativeTurnInPins()
 	end
@@ -1327,8 +1474,9 @@ UpdatePins = function()
 	local mapType = GetMapType(mapID)
 	local getter = C_CVar and C_CVar.GetCVarBool or GetCVarBool
 	if mapType == nil or Enum == nil or Enum.UIMapType == nil or (mapType ~= Enum.UIMapType.World and mapType ~= Enum.UIMapType.Continent and MapUtils:GetOneMapQuestSources(mapID) == nil) or not MapUtils:IsPinShownOnMap("QUESTTURNINWORLDMAPPINS", true, mapID) or (getter and not getter("questPOI")) then
-		HidePins()
+		if lastMapID ~= nil or #pins > 0 then HidePins() end
 		lastMapID = nil
+		dirty = false
 		return
 	end
 
@@ -1351,6 +1499,7 @@ UpdatePins = function()
 
 	local pinScale = scale / MapUtils:GetPinSizeFactor("QUESTTURNINWORLDMAPPINS")
 	local superTracked = C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID and C_SuperTrack.GetSuperTrackedQuestID() or 0
+	if MapUtils:IsSecret(superTracked) then superTracked = 0 end
 	if not collected and not nativeChanged and updater.layoutMapID == mapID and updater.layoutScale == scale and updater.layoutWidth == width and updater.layoutHeight == height and updater.layoutPinScale == pinScale and updater.layoutSuperTracked == superTracked then return end
 	updater.layoutMapID, updater.layoutScale, updater.layoutWidth, updater.layoutHeight, updater.layoutPinScale, updater.layoutSuperTracked = mapID, scale, width, height, pinScale, superTracked
 	local items = updater.items
@@ -1413,6 +1562,11 @@ UpdatePins = function()
 end
 
 tinsert(MapUtils.CanvasPinUpdaters, UpdatePins)
+function MapUtils:MarkQuestTurnInsTagDirty()
+	updater.nativeDirty = true
+	updater.layoutMapID = nil
+end
+
 function MapUtils:RefreshQuestTurnIns()
 	dirty = true
 	updater.nativeDirty = true
@@ -1423,12 +1577,23 @@ end
 updater:RegisterEvent("QUEST_LOG_UPDATE")
 updater:RegisterEvent("QUEST_POI_UPDATE")
 updater:RegisterEvent("CVAR_UPDATE")
+updater:RegisterEvent("MODIFIER_STATE_CHANGED")
 pcall(updater.RegisterEvent, updater, "SUPER_TRACKING_CHANGED")
-updater:SetScript("OnEvent", function()
+updater:SetScript("OnEvent", MapUtils.ProfileEvent("questturnins OnEvent", function(_, event)
+	if event == "MODIFIER_STATE_CHANGED" then
+		local pin = updater.hoveredPin
+		if pin ~= nil and pin:IsShown() and GameTooltip:IsOwned(pin) then
+			local onEnter = pin:GetScript("OnEnter")
+			if onEnter ~= nil then onEnter(pin) end
+		end
+
+		return
+	end
+
 	dirty = true
 	updater.nativeDirty = true
 	updater.loadRetryCount = 0
-end)
+end))
 updater:SetScript("OnUpdate", MapUtils.Profile("questturnins OnUpdate", function(_, elapsed)
 	elapsedTime = elapsedTime + elapsed
 	if elapsedTime < 0.25 then return end

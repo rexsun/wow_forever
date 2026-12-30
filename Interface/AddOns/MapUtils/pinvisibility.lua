@@ -19,6 +19,7 @@ local PinVisibility = {
 		["librarybook"] = "LIBRARYBOOKWORLDMAPPINS",
 		["profession"] = "PROFESSIONWORLDMAPPINS",
 		["darkmoonfaire"] = "DARKMOONWORLDMAPPINS",
+		["npcservice"] = "NPCSERVICEWORLDMAPPINS",
 		["town"] = "TOWNPOIS",
 		["capital"] = "CAPITALPOIS",
 	},
@@ -26,12 +27,14 @@ local PinVisibility = {
 	sizeDefaults = {
 		["LIBRARYBOOKWORLDMAPPINS"] = 65,
 		["PROFESSIONWORLDMAPPINS"] = 75,
+		["NPCSERVICEWORLDMAPPINS"] = 75,
 	},
 	zoneOnly = {
 		["CROSSINGWORLDMAPPINS"] = true,
 		["SPIRITHEALERWORLDMAPPINS"] = true,
 		["MEETINGSTONEWORLDMAPPINS"] = true,
 		["CONVERGENCEWORLDMAPPINS"] = true,
+		["NPCSERVICEWORLDMAPPINS"] = true,
 	},
 	azerothDefaults = {
 		["WORLDMAPPINS"] = true,
@@ -49,6 +52,7 @@ local PinVisibility = {
 		["LIBRARYBOOKWORLDMAPPINS"] = false,
 		["PROFESSIONWORLDMAPPINS"] = true,
 		["DARKMOONWORLDMAPPINS"] = true,
+		["CUSTOMMARKERWORLDMAPPINS"] = true,
 	},
 	parentModules = {
 		["PIERS"] = "MAPICONS",
@@ -63,6 +67,7 @@ local PinVisibility = {
 		["LIBRARYBOOKS"] = "MAPICONS",
 		["PROFESSIONLOCATIONS"] = "MAPICONS",
 		["DARKMOONFAIRE"] = "MAPICONS",
+		["NPCSERVICES"] = "MAPICONS",
 		["QUESTS"] = "MAPICONS",
 	},
 	moduleKeys = {
@@ -77,6 +82,7 @@ local PinVisibility = {
 		["LIBRARYBOOKWORLDMAPPINS"] = "LIBRARYBOOKS",
 		["PROFESSIONWORLDMAPPINS"] = "PROFESSIONLOCATIONS",
 		["DARKMOONWORLDMAPPINS"] = "DARKMOONFAIRE",
+		["NPCSERVICEWORLDMAPPINS"] = "NPCSERVICES",
 		["TOWNPOIS"] = "AREAPOIS",
 		["CAPITALPOIS"] = "AREAPOIS",
 		["QUESTGIVERWORLDMAPPINS"] = "QUESTS",

@@ -2,6 +2,29 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-30 - Adopt MapUtils 1.10.106 without its error reporter (OverlapSettingsGuard 0.57.0)
+
+- Update MapUtils 1.10.65 to 1.10.106 (forever build, [file 10747634](https://www.curseforge.com/wow/addons/maputils/files/10747634), 2026-12-30, stable), held since 2026-12-21. The folder holds the release contents, with two local patches applied. The TOC keeps Interface 16001.
+- Why it was held: `libs/D4Lib/D4Errors.lua` joins a password-protected hidden chat channel by itself while a MapUtils error is saved and unsent, again at every login until the author collects it, and no setting stops it. It answers only four listed characters of the author, all on EU realms, with the version, locale, build, error text and call stack. In a simulation of a US realm it joined but sent nothing.
+- New local patch: `D4Lib.xml` no longer loads `D4Errors.lua` and `D4ErrorsUI.lua`. The other files that read the reporter check for it first. Lost with it: MapUtils' own error list, its D4Bugs button and `/d4bugs`. !BugGrabber still records MapUtils errors.
+- Unchanged: the separate `MapUtils` channel for transport times (`COMMCHANNEL`, on), which has a switch in `/maputils`.
+- Guard 0.57.0, 103 rules (two new, before login):
+  - `mu.npcservices` (MapUtils, YUI) writes `MOD_NPCSERVICES = false`. The new NPC service pins, on by default, duplicate YUI's service markers.
+  - `mu.searchwidget` (MapUtils, YUI) writes `SEARCHWIDGET = false`. MapUtils switches its new map search bar on at login for every existing profile.
+- Left on: more dungeon routes, explored-zone and dungeon counts in Zone Info, reputation requirements on quests (quests with unmet reputation are hidden, `QUESTGIVERHIDEREPUTATION`), and a notice in your own chat when group or guild members report that your version is outdated.
+- Off by default: the travel navigator (`NAVENABLED`) with its automatic flight choice, and fullscreen on Blizzard's maximize arrow, which replaces MapUtils' fullscreen button.
+- Upstream also fixes blocked-action errors in combat, among them `SetPassThroughButtons`, which this pack had logged.
+- Login windows: What's New still honours the switch `QuietLogin.lua` writes. No change there.
+- Review scope: the reporter, chat and addon messages, console settings, flight and waypoint calls, login windows and changed defaults. The other changes were not read line by line.
+- Tests: written first and failing before the rules and the patch. Three new source tests check that the reporter is not loaded, that no other file joins a channel, and that the remaining files check for the reporter. Four older source pins follow moved upstream code; the new direct position messages to friends and communities still need sharing, which the guard keeps off.
+- Local patches: 46.
+- Backup: `WoW Addon Backups/_forever_/daily-20261230-130011` holds MapUtils 1.10.65.
+- Verification:
+  - 3,550 Lua files under AddOns compile under Lua 5.1.
+  - 174 guard tests, 168 pytest tests, the price feed tests, the CharacterUIBaseline tests and the patch check (46 patches) pass.
+  - The adoption suite, wizard (100), sync (250), helper (3) and watcher (43) checks pass.
+  - Nothing was run in game or checked at the three supported resolutions.
+
 ## 2026-12-30 - Update four addon packages (OverlapSettingsGuard 0.56.0)
 
 - Update YUI v383 to v384 ([Forever source](https://www.wclbox.com/games/1/PluginItem/17520?version=9), 2026-12-30, stable), EllesmereUI 10.2.7 to 10.2.8 (the eight installed modules, [file 10736282](https://www.curseforge.com/wow/addons/ellesmereui/files/10736282), 2026-12-30, stable), GearInsight Forever 1.15.13 to 1.15.16 (beta channel, which counts for it, [file 10742005](https://www.curseforge.com/wow/addons/gearinsight-forever/files/10742005), 2026-12-30) and Details 15472 to 15473 (the five installed folders, [file 10737354](https://www.curseforge.com/wow/addons/details/files/10737354), 2026-12-30, stable). Replaced folders hold the release contents, with the local patches reapplied. Every TOC keeps Interface 16001. GearInsight adds two load-on-demand folders, `GearInsight_Forever_AutoInv` and `GearInsight_Forever_PvPUp`; YUI's TOC also lists 16002. No existing folder's load conditions change.

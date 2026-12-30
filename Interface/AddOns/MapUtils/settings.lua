@@ -1,15 +1,12 @@
 local _, MapUtils = ...
 local ICON = MapUtils:GetAddonIcon()
-local DEFAULT_WIDTH = 680
-local DEFAULT_HEIGHT = 480
-local MIN_WIDTH = 540
-local DISCORD = "https://discord.gg/RaQas87749"
+local DEFAULT_WIDTH = 760
+local DEFAULT_HEIGHT = 540
+local MIN_WIDTH = 620
 local PREVIEW_DIR = "Interface\\AddOns\\MapUtils\\media\\previews\\"
 local ADDED_0927 = "2026-09-27"
 local ADDED_0928 = "2026-09-28"
-local ADDED_1003 = "2026-10-03"
 local ADDED_1004 = "2026-10-04"
-local ADDED_1017 = "2026-10-17"
 local ADDED_1019 = "2026-10-19"
 local ADDED_1022 = "2026-10-22"
 local ADDED_1104 = "2026-11-04"
@@ -66,6 +63,7 @@ Preset.LIST = {
 			["LIBRARYBOOKWORLDMAPPINS"] = false,
 			["PROFESSIONWORLDMAPPINS"] = false,
 			["DARKMOONWORLDMAPPINS"] = false,
+			["NPCSERVICEWORLDMAPPINS"] = false,
 			["CONVERGENCEWORLDMAPPINS"] = false
 		},
 		["pinAzeroth"] = {
@@ -108,6 +106,7 @@ Preset.LIST = {
 			["LIBRARYBOOKWORLDMAPPINS"] = true,
 			["PROFESSIONWORLDMAPPINS"] = true,
 			["DARKMOONWORLDMAPPINS"] = true,
+			["NPCSERVICEWORLDMAPPINS"] = true,
 			["CONVERGENCEWORLDMAPPINS"] = true,
 			["VESSELWORLDMAPPINS"] = false,
 			["CROSSINGWORLDMAPPINS"] = false,
@@ -157,6 +156,7 @@ Preset.LIST = {
 			["LIBRARYBOOKWORLDMAPPINS"] = true,
 			["PROFESSIONWORLDMAPPINS"] = true,
 			["DARKMOONWORLDMAPPINS"] = true,
+			["NPCSERVICEWORLDMAPPINS"] = true,
 			["CONVERGENCEWORLDMAPPINS"] = true
 		},
 		["pinAzeroth"] = {
@@ -231,9 +231,6 @@ function MapUtils:SetModuleEnabled(key, enabled)
 		if MapUtils.RefreshGatherNodes then MapUtils:RefreshGatherNodes() end
 	else
 		MapUtils:SV(MAUTTAB, "MOD_" .. key, val)
-		if maset ~= nil and maset.SyncModuleToggle ~= nil then
-			maset:SyncModuleToggle(key, MapUtils:IsModuleEnabled(key))
-		end
 		if key == "MAPWINDOW" then
 			if MapUtils.RefreshWorldMapFrame then MapUtils:RefreshWorldMapFrame() end
 			if MapUtils.RefreshSimpleMapFrame then MapUtils:RefreshSimpleMapFrame() end
@@ -249,13 +246,17 @@ function MapUtils:SetModuleEnabled(key, enabled)
 			if MapUtils.RefreshLibraryBooks then MapUtils:RefreshLibraryBooks() end
 			if MapUtils.RefreshProfessionLocations then MapUtils:RefreshProfessionLocations() end
 			if MapUtils.RefreshDarkmoonFaire then MapUtils:RefreshDarkmoonFaire() end
+			if MapUtils.RefreshNpcServices then MapUtils:RefreshNpcServices() end
 			if MapUtils.RefreshGatherNodes then MapUtils:RefreshGatherNodes() end
 			if MapUtils.RefreshQuestGivers then MapUtils:RefreshQuestGivers() end
 			if MapUtils.RefreshQuestTurnIns then MapUtils:RefreshQuestTurnIns() end
+			if MapUtils.RefreshQuestNameplates then MapUtils:RefreshQuestNameplates() end
 			if MapUtils.RefreshPinToggles then MapUtils:RefreshPinToggles() end
 			if key == "MAPICONS" then Appearance.Sync() end
 		elseif key == "NAVIGATION" then
 			if MapUtils.UpdateWaypointPinBadge then MapUtils:UpdateWaypointPinBadge() end
+			if MapUtils.RefreshMapSearch then MapUtils:RefreshMapSearch() end
+			if MapUtils.RefreshNavWidget then MapUtils:RefreshNavWidget() end
 		elseif key == "SOCIAL" then
 			if MapUtils.RefreshPartyMembers then MapUtils:RefreshPartyMembers() end
 			if MapUtils.RefreshGuildMembers then MapUtils:RefreshGuildMembers() end
@@ -294,8 +295,8 @@ function Appearance.Sync()
 		Appearance.moduleGrid:Refresh()
 	end
 
-	if Appearance.mapIconsGrid ~= nil then
-		Appearance.mapIconsGrid:Refresh()
+	if maset ~= nil and maset.RefreshIconMatrices ~= nil then
+		maset:RefreshIconMatrices()
 	end
 
 	if maset ~= nil and maset.moduleCategories ~= nil then
@@ -333,7 +334,12 @@ function Preset.Apply(entry, overrides)
 	if MAUTTAB["PRESETSHOWN"] == false then Preset.MarkWhatsNewSeen() end
 	MapUtils:SV(MAUTTAB, "PRESETSHOWN", true)
 	MapUtils:SV(MAUTTAB, "MAPPRESET", entry.key)
-	local useOneMap = overrides and overrides.oneMap ~= nil and overrides.oneMap or (entry.oneMap == true)
+	local useOneMap
+	if overrides ~= nil and overrides.oneMap ~= nil then
+		useOneMap = overrides.oneMap == true
+	else
+		useOneMap = entry.oneMap == true
+	end
 	if (useOneMap or entry.zoom ~= nil) and MapUtils.IsWorldMapWheelZoomAvailable and MapUtils:IsWorldMapWheelZoomAvailable() then
 		MapUtils:SetMapOption("WORLDMAPZOOM", useOneMap or entry.zoom == true)
 	end
@@ -354,7 +360,12 @@ function Preset.Apply(entry, overrides)
 		)
 	end
 
-	local useSimple = overrides and overrides.simple ~= nil and overrides.simple or entry.simple
+	local useSimple
+	if overrides ~= nil and overrides.simple ~= nil then
+		useSimple = overrides.simple == true
+	else
+		useSimple = entry.simple
+	end
 	if useSimple ~= nil and MapUtils.IsSimpleMapFrameAvailable and MapUtils:IsSimpleMapFrameAvailable() and not MapUtils:IsSimpleMapFrameByLeatrix() and not MapUtils:IsSimpleMapFrameByEllesmere() then
 		MapUtils:SetMapOption("WORLDMAPSIMPLE", useSimple == true, function() MapUtils:RefreshSimpleMapFrame() end)
 	end
@@ -367,6 +378,14 @@ function Preset.Apply(entry, overrides)
 
 	for key, enabled in pairs(entry.pins or {}) do
 		MapUtils:SetMapOption(key .. "_ENABLED", enabled == true)
+		if enabled == true and key ~= "GUILDMEMBERPINS" then
+			if MapUtils.KeepPinAzerothState ~= nil then MapUtils:KeepPinAzerothState(key, true) end
+			if (key == "DUNGEONWORLDMAPPINS" or key == "MEETINGSTONEWORLDMAPPINS") and MapUtils.SetSharedSetting ~= nil then
+				MapUtils:SetSharedSetting(key, true)
+			else
+				MapUtils:SV(MAUTTAB, key, true)
+			end
+		end
 	end
 
 	for key, azeroth in pairs(entry.pinAzeroth or {}) do
@@ -391,6 +410,7 @@ function Preset.Apply(entry, overrides)
 	if MapUtils.RefreshFriendMembers ~= nil then MapUtils:RefreshFriendMembers() end
 	if MapUtils.RefreshCommunityMembers ~= nil then MapUtils:RefreshCommunityMembers() end
 	if MapUtils.RefreshLibraryBooks ~= nil then MapUtils:RefreshLibraryBooks() end
+	if MapUtils.RefreshNpcServices ~= nil then MapUtils:RefreshNpcServices() end
 	if MapUtils.RefreshPinToggles ~= nil then MapUtils:RefreshPinToggles() end
 	Appearance.Sync()
 	if maset ~= nil then maset:UpdateDependencies() end
@@ -686,6 +706,8 @@ function MapUtils:SyncDesignControl(value)
 	if Appearance.designDropdown ~= nil and Appearance.designDropdown.SetValue ~= nil and Appearance.designDropdown.value ~= value then
 		Appearance.designDropdown:SetValue(value)
 	end
+
+	if maset ~= nil and maset.SetDesign ~= nil then maset:SetDesign(value) end
 end
 
 function MapUtils:OnSharedOptionChanged(key, value)
@@ -697,7 +719,13 @@ function MapUtils:OnSharedOptionChanged(key, value)
 	if sharedCheckboxes[key] ~= nil then sharedCheckboxes[key]:SetChecked(value) end
 	if maset ~= nil then maset:UpdateDependencies() end
 	if key == "RAREALERT_DUNGEON" or key == "RAREALERT_WORLD" then
-		if not MapUtils:IsModuleEnabled("RAREALERTS") and MapUtils.RareAlert ~= nil then MapUtils.RareAlert:Hide() end
+		if MapUtils.RareAlert ~= nil then
+			if not MapUtils:IsModuleEnabled("RAREALERTS") then
+				MapUtils.RareAlert:Hide()
+			elseif MapUtils.RareAlert.SyncEvents ~= nil then
+				MapUtils.RareAlert:SyncEvents()
+			end
+		end
 		if maset ~= nil and maset.SyncModuleToggle ~= nil then maset:SyncModuleToggle("RAREALERTS", MapUtils:IsModuleEnabled("RAREALERTS")) end
 		Appearance.Sync()
 		return
@@ -807,7 +835,7 @@ local function SetCollapsed(key, collapsed)
 	end
 end
 
-local function AddCategory(key, level, label, added, desc, toggle, isPage)
+local function AddCategory(key, level, label, added, desc, toggle, isPage, navIcon, navSection, hideInNav)
 	return maset:AddCategory({
 		["label"] = label or ("LID_" .. key),
 		["desc"] = desc,
@@ -816,7 +844,10 @@ local function AddCategory(key, level, label, added, desc, toggle, isPage)
 		["level"] = level,
 		["added"] = added,
 		["toggle"] = toggle,
-		["isPage"] = isPage
+		["isPage"] = isPage,
+		["navIcon"] = navIcon,
+		["navSection"] = navSection,
+		["hideInNav"] = hideInNav
 	})
 end
 
@@ -824,32 +855,38 @@ local function Requires(control, key)
 	return maset:AddDependency(control, function() return type(MAUTTAB) == "table" and MAUTTAB[key] == true end)
 end
 
+local function MakeCheckboxTextFunc(labelKey, icon, suffixFunc)
+	if icon == nil and suffixFunc == nil then return nil end
+
+	return function()
+		local prefix
+		if type(icon) == "table" then
+			local atlas = icon.atlas
+			if atlas ~= nil and C_Texture ~= nil and C_Texture.GetAtlasInfo ~= nil and C_Texture.GetAtlasInfo(atlas) then
+				prefix = CreateAtlasMarkup ~= nil and CreateAtlasMarkup(atlas, 16, 16) or format("|A:%s:16:16|a", atlas)
+			elseif icon.fallback ~= nil then
+				prefix = format("|T%s:16:16:0:0|t", icon.fallback)
+			end
+		elseif icon ~= nil then
+			prefix = format("|T%s:16:16:0:0|t", icon)
+		end
+
+		local text = MapUtils:Trans(labelKey)
+		if prefix ~= nil then text = prefix .. " " .. text end
+		if suffixFunc ~= nil then
+			local suffix = suffixFunc()
+			if suffix ~= nil and suffix ~= "" then text = text .. " " .. suffix end
+		end
+
+		return text
+	end
+end
+
 local function AddCheckbox(key, default, func, label, added, icon, suffixFunc)
 	local labelKey = label or ("LID_" .. key)
 	optionCheckboxes[key] = maset:AddCheckbox({
 		["label"] = labelKey,
-		["textFunc"] = (icon ~= nil or suffixFunc ~= nil) and function()
-			local prefix
-			if type(icon) == "table" then
-				local atlas = icon.atlas
-				if atlas ~= nil and C_Texture ~= nil and C_Texture.GetAtlasInfo ~= nil and C_Texture.GetAtlasInfo(atlas) then
-					prefix = CreateAtlasMarkup ~= nil and CreateAtlasMarkup(atlas, 16, 16) or format("|A:%s:16:16|a", atlas)
-				elseif icon.fallback ~= nil then
-					prefix = format("|T%s:16:16:0:0|t", icon.fallback)
-				end
-			elseif icon ~= nil then
-				prefix = format("|T%s:16:16:0:0|t", icon)
-			end
-
-			local text = MapUtils:Trans(labelKey)
-			if prefix ~= nil then text = prefix .. " " .. text end
-			if suffixFunc ~= nil then
-				local suffix = suffixFunc()
-				if suffix ~= nil and suffix ~= "" then text = text .. " " .. suffix end
-			end
-
-			return text
-		end or nil,
+		["textFunc"] = MakeCheckboxTextFunc(labelKey, icon, suffixFunc),
 		["search"] = key,
 		["added"] = added,
 		["value"] = MapUtils:GetConfig(key, default),
@@ -862,6 +899,12 @@ local function AddCheckbox(key, default, func, label, added, icon, suffixFunc)
 	})
 
 	return optionCheckboxes[key]
+end
+
+function MapUtils:SyncOptionCheckbox(key, value)
+	local box = optionCheckboxes[key]
+	if box ~= nil and box.SetChecked ~= nil then box:SetChecked(value == true) end
+	if maset ~= nil and maset.RefreshIconMatrices ~= nil then maset:RefreshIconMatrices() end
 end
 
 local function AddSharedCheckbox(key, label, added)
@@ -909,7 +952,8 @@ local function IsAnyCoordsShown()
 end
 
 local function AddTooltip(control, titleKey, textKey)
-	if control == nil then return end
+	if control == nil then return nil end
+	if maset ~= nil and maset.AddTooltip ~= nil then return maset:AddTooltip(control, titleKey, textKey) end
 	local function OnEnter(sel)
 		GameTooltip:SetOwner(sel, "ANCHOR_RIGHT")
 		GameTooltip:SetText(MapUtils:Trans(titleKey), 1, 1, 1)
@@ -926,10 +970,8 @@ local function AddTooltip(control, titleKey, textKey)
 		region:HookScript("OnEnter", OnEnter)
 		region:HookScript("OnLeave", OnLeave)
 	end
-end
 
-local function AddExploreCheckbox(prefix)
-	AddTooltip(AddCheckbox(prefix .. "SHOWUNEXPLORED", true, function() MapUtils:RefreshExploredPins() end, "LID_SHOWUNEXPLORED", ADDED_1022), "LID_SHOWUNEXPLORED", "LID_SHOWUNEXPLOREDDESC")
+	return control
 end
 
 local function AddDropdown(key, default, choices, func, label, added)
@@ -1016,8 +1058,8 @@ local function AddTerrainFadeSliders(prefix, city, dep)
 			"CITYTERRAINFADEMODE",
 			MapUtils:GetCityTerrainFadeMode(),
 			{
-				{["value"] = "MAP", ["label"] = MapUtils:Trans("LID_CITYTERRAINFADEMAP")},
-				{["value"] = "CUSTOM", ["label"] = MapUtils:Trans("LID_CITYTERRAINFADECUSTOM")}
+				{["value"] = "MAP", ["label"] = "LID_CITYTERRAINFADEMAP"},
+				{["value"] = "CUSTOM", ["label"] = "LID_CITYTERRAINFADECUSTOM"}
 			},
 			function()
 				UpdateVisibility()
@@ -1098,6 +1140,10 @@ local function HandleSlash(args)
 		MapUtils:ToggleTransportLog()
 	elseif sub == "taint" and MapUtils.PrintTaintReport ~= nil then
 		MapUtils:PrintTaintReport()
+	elseif sub == "mute" and MapUtils.CommDebug ~= nil then
+		MapUtils.CommDebug:Toggle()
+	elseif sub == "netreport" and MapUtils.CommDebug ~= nil then
+		MapUtils.CommDebug:ShowReport()
 	elseif sub == "preset" then
 		MapUtils:ShowPresetDialog(true)
 	elseif sub == "raretest" or sub:match("^raretest%s") then
@@ -1117,8 +1163,20 @@ function MapUtils:InitSetting()
 		MAUTTAB["PRESETSHOWN"] = true
 	end
 
+	if not isFirstUse and MAUTTAB["SEARCHWIDGET"] == nil then
+		MAUTTAB["SEARCHWIDGET"] = true
+		if MapUtils.RefreshMapSearch ~= nil then MapUtils:RefreshMapSearch() end
+	end
+
 	MapUtils:SetVersion()
 	MapUtils:SetAppendTab(MAUTTAB)
+	local importBtn = nil
+	MapUtils:InitLanguage({
+		["getDB"] = function() return MAUTTAB end,
+		["onChange"] = function()
+			if importBtn ~= nil then importBtn:SetText(MapUtils:Trans("LID_IMPORTEXPORT")) end
+		end,
+	})
 	maset = MapUtils:CreateUIWindow({
 		["name"] = "MapUtilsSettings",
 		["pTab"] = {"CENTER"},
@@ -1126,7 +1184,9 @@ function MapUtils:InitSetting()
 		["height"] = MapUtils:GetConfig("WINDOWHEIGHT", DEFAULT_HEIGHT),
 		["minWidth"] = MIN_WIDTH,
 		["navigation"] = "pages",
-		["minHeight"] = 280,
+		["navWidth"] = 192,
+		["design"] = MapUtils.GetDesign ~= nil and MapUtils:GetDesign() or "forever",
+		["minHeight"] = 300,
 		["onResize"] = function(width, height)
 			MapUtils:SV(MAUTTAB, "WINDOWWIDTH", width)
 			MapUtils:SV(MAUTTAB, "WINDOWHEIGHT", height)
@@ -1169,29 +1229,13 @@ function MapUtils:InitSetting()
 	local canImport = MapUtils:CanImportExport()
 	maset:AddSearch({["rightInset"] = canImport and 128 or 0})
 	if canImport then
-		local importBtn = CreateFrame("Button", "MapUtilsSettingsImportExport", maset.header, "UIPanelButtonTemplate")
+		importBtn = CreateFrame("Button", "MapUtilsSettingsImportExport", maset.header, "UIPanelButtonTemplate")
 		importBtn:SetSize(120, 22)
 		importBtn:SetPoint("RIGHT", maset.header, "RIGHT", -2, 1)
 		importBtn:SetText(MapUtils:Trans("LID_IMPORTEXPORT"))
 		importBtn:SetScript("OnClick", function() MapUtils:ToggleImportExport() end)
+		if maset.SkinButton then maset:SkinButton(importBtn) end
 	end
-
-	local footer = maset:AddFooter({["height"] = 24})
-	footer.Discord = CreateFrame("EditBox", "MapUtilsSettingsDiscord", footer, "InputBoxTemplate")
-	footer.Discord:SetPoint("LEFT", footer, "LEFT", 12, 0)
-	footer.Discord:SetSize(220, 20)
-	footer.Discord:SetAutoFocus(false)
-	footer.Discord:SetText(DISCORD)
-	footer.Discord:SetCursorPosition(0)
-	footer.Discord:SetScript("OnTextChanged", function(sel, userInput)
-		if userInput then
-			sel:SetText(DISCORD)
-			sel:HighlightText()
-		end
-	end)
-
-	footer.Discord:SetScript("OnEditFocusGained", function(sel) sel:HighlightText() end)
-	footer.Discord:SetScript("OnEscapePressed", function(sel) sel:ClearFocus() end)
 
 	local wheelZoomAvailable = MapUtils.IsWorldMapWheelZoomAvailable and MapUtils:IsWorldMapWheelZoomAvailable()
 	local simpleAvail = MapUtils.IsSimpleMapFrameAvailable and MapUtils:IsSimpleMapFrameAvailable()
@@ -1199,7 +1243,27 @@ function MapUtils:InitSetting()
 	local simpleByEllesmere = simpleAvail and MapUtils:IsSimpleMapFrameByEllesmere()
 	local simpleExt = simpleByLeatrix and MapUtils:Trans("LID_REVEALLEATRIX") or simpleByEllesmere and "EllesmereUI" or nil
 
-	AddCategory("APPEARANCE", 1, "LID_APPEARANCE", ADDED_1202, "LID_APPEARANCEDESC")
+	local function MakeModuleEntry(key, label, desc, icon, hasPage)
+		return {
+			["key"] = key,
+			["label"] = label,
+			["desc"] = desc,
+			["icon"] = icon,
+			["hasPage"] = hasPage,
+			["getEnabled"] = function() return MapUtils:IsModuleEnabled(key) end,
+			["setEnabled"] = function(val) MapUtils:SetModuleEnabled(key, val) end,
+		}
+	end
+
+	local function MakeModuleToggle(key)
+		return {
+			["value"] = MapUtils:IsModuleEnabled(key),
+			["hideChildrenWhenOff"] = true,
+			["func"] = function(val) MapUtils:SetModuleEnabled(key, val) end,
+		}
+	end
+
+	AddCategory("MODULES", 1, "LID_MODULES", ADDED_1202, "LID_MODULESDESC", nil, nil, "Interface\\Icons\\Trade_Engineering", "LID_NAV_OVERVIEW")
 	maset:AddActionRow({
 		["search"] = "editmode layout preset wizard",
 		["whatsNew"] = false,
@@ -1216,6 +1280,31 @@ function MapUtils:InitSetting()
 			},
 		},
 	})
+
+	local mainModules = {
+		MakeModuleEntry("MAPWINDOW", "LID_MODMAPBEHAVIOR", "LID_MODMAPBEHAVIORDESC", "Interface\\Icons\\INV_Misc_Map_01"),
+		MakeModuleEntry("MAPICONS", "LID_MAPICONS", "LID_MODMAPICONSDESC", "Interface\\Icons\\Ability_Tracking"),
+	}
+	if MapUtils.HasNpcServicesData ~= nil and MapUtils:HasNpcServicesData() then
+		tinsert(mainModules, MakeModuleEntry("NPCSERVICES", "LID_NPCSERVICES", "LID_SUBNPCSERVICESDESC", "Interface\\Icons\\INV_Misc_Coin_02"))
+	end
+	if MapUtils:IsForever() or MapUtils.RefreshQuestTurnIns or MapUtils.RefreshQuestGivers or MapUtils.HasQuestItemTooltip then
+		tinsert(mainModules, MakeModuleEntry("QUESTS", "LID_QUESTS", "LID_MODQUESTSDESC", "Interface\\GossipFrame\\AvailableQuestIcon"))
+	end
+	tinsert(mainModules, MakeModuleEntry("SOCIAL", "LID_SOCIAL", "LID_MODSOCIALDESC", "Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend"))
+	tinsert(mainModules, MakeModuleEntry("INSTANCEMAPS", "LID_INSTANCEMAPS", "LID_MODINSTANCESDESC", "Interface\\Icons\\INV_Misc_Key_14"))
+	tinsert(mainModules, MakeModuleEntry("RAREALERTS", "LID_RAREALERTS", "LID_MODRAREALERTSDESC", "Interface\\TargetingFrame\\UI-RaidTargetingIcon_8"))
+	tinsert(mainModules, MakeModuleEntry("BATTLEFIELDMAP", "LID_BATTLEFIELDMAP", "LID_MODBATTLEFIELDDESC", "Interface\\Icons\\INV_Misc_Map02"))
+	tinsert(mainModules, MakeModuleEntry("NAVIGATION", "LID_NAVIGATION", "LID_MODNAVIGATIONDESC", "Interface\\Icons\\INV_Misc_Spyglass_02"))
+	Appearance.moduleGrid = maset:AddModuleGrid({
+		["label"] = "LID_MODULES",
+		["search"] = "modules overview",
+		["whatsNew"] = false,
+		["columns"] = 2,
+		["modules"] = mainModules,
+	})
+
+	AddCategory("APPEARANCE", 1, "LID_APPEARANCE_ONLY", ADDED_1202, "LID_APPEARANCE_ONLYDESC", nil, nil, "Interface\\Icons\\INV_Misc_Map_01", "LID_NAV_OVERVIEW")
 
 	MapUtils:IsOneMap()
 	Appearance.modeCards = maset:AddChoiceCards({
@@ -1331,86 +1420,39 @@ function MapUtils:InitSetting()
 	styleControls["MAPSTYLE"] = {Appearance.styleCards, AddTerrainFadeSliders("ZONETERRAINFADE", false, IsMapWindowEnabled)}
 	styleControls["MAPSTYLE"][2](MapUtils:GetMapStyleOption("MAPSTYLE"))
 
-	local function MakeModuleEntry(key, label, desc, icon, hasPage)
-		return {
-			["key"] = key,
-			["label"] = label,
-			["desc"] = desc,
-			["icon"] = icon,
-			["hasPage"] = hasPage,
-			["getEnabled"] = function() return MapUtils:IsModuleEnabled(key) end,
-			["setEnabled"] = function(val) MapUtils:SetModuleEnabled(key, val) end,
-		}
-	end
-
-	local function MakeModuleToggle(key)
-		return {
-			["value"] = MapUtils:IsModuleEnabled(key),
-			["hideChildrenWhenOff"] = true,
-			["func"] = function(val) MapUtils:SetModuleEnabled(key, val) end,
-		}
-	end
-
-	Appearance.moduleGrid = maset:AddModuleGrid({
-		["label"] = "LID_MODULES",
-		["search"] = "modules overview",
+	Appearance.cityStyleCards = maset:AddChoiceCards({
+		["label"] = "LID_CITYMAPSTYLE",
+		["search"] = "citymapstyle terrain mixed map " .. MapUtils:Trans("LID_CITYMAPSTYLE"),
+		["added"] = ADDED_1022,
 		["whatsNew"] = false,
-		["columns"] = 2,
-		["modules"] = {
-			MakeModuleEntry("MAPWINDOW", "LID_MODMAPBEHAVIOR", "LID_MODMAPBEHAVIORDESC", "Interface\\Icons\\INV_Misc_Map_01"),
-			MakeModuleEntry("MAPICONS", "LID_MAPICONS", "LID_MODMAPICONSDESC", "Interface\\Icons\\Ability_Tracking"),
-			MakeModuleEntry("NAVIGATION", "LID_NAVIGATION", "LID_MODNAVIGATIONDESC", "Interface\\Icons\\INV_Misc_Spyglass_02"),
-			MakeModuleEntry("INSTANCEMAPS", "LID_INSTANCEMAPS", "LID_MODINSTANCESDESC", "Interface\\Icons\\INV_Misc_Key_14"),
-			MakeModuleEntry("RAREALERTS", "LID_RAREALERTS", "LID_MODRAREALERTSDESC", "Interface\\TargetingFrame\\UI-RaidTargetingIcon_8"),
-			MakeModuleEntry("SOCIAL", "LID_SOCIAL", "LID_MODSOCIALDESC", "Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend"),
-			MakeModuleEntry("BATTLEFIELDMAP", "LID_BATTLEFIELDMAP", "LID_MODBATTLEFIELDDESC", "Interface\\Icons\\INV_Misc_Map02"),
-		},
+		["columns"] = 3,
+		["imageHeight"] = 66,
+		["cardHeight"] = 120,
+		["value"] = MapUtils:GetMapStyleOption("CITYMAPSTYLE"),
+		["choices"] = MakeStyleChoices(true),
+		["func"] = function(val) MapUtils:SetMapStyleOption("CITYMAPSTYLE", val) end,
 	})
-
-	AddCategory("GENERAL", 1, nil, nil, "LID_MODGENERALDESC")
-	if MapUtils.GetDesign ~= nil then
-		Appearance.designDropdown = maset:AddDropdown({
-			["label"] = "LID_DESIGN",
-			["search"] = "DESIGN",
-			["added"] = ADDED_1202,
-			["value"] = MapUtils:GetDesign(),
-			["choices"] = {
-				{["value"] = "modern", ["label"] = MapUtils:Trans("LID_DESIGNMODERN")},
-				{["value"] = "materialdark", ["label"] = MapUtils:Trans("LID_DESIGNMATERIALDARK")},
-				{["value"] = "materiallight", ["label"] = MapUtils:Trans("LID_DESIGNMATERIALLIGHT")},
-				{["value"] = "forever", ["label"] = MapUtils:Trans("LID_DESIGNFOREVER")},
-			},
-			["func"] = function(value) MapUtils:SetDesign(value) end
-		})
+	maset:AddDependency(Appearance.cityStyleCards, IsMapWindowEnabled, 0)
+	styleControls["CITYMAPSTYLE"] = {Appearance.cityStyleCards, AddTerrainFadeSliders("CITYTERRAINFADE", true, IsMapWindowEnabled)}
+	styleControls["CITYMAPSTYLE"][2](MapUtils:GetMapStyleOption("CITYMAPSTYLE"))
+	if MapUtils.HasMinimapCaves and MapUtils:HasMinimapCaves() then
+		AddTooltip(maset:AddDependency(AddCheckbox("WORLDMAPCAVES", true, function() MapUtils:RefreshZoneDetail() end, nil, "2026-11-27"), IsMapWindowEnabled, 0), "LID_WORLDMAPCAVES", "LID_WORLDMAPCAVESDESC")
+	end
+	if MapUtils.HasMinimapBuildings and MapUtils:HasMinimapBuildings() then
+		AddTooltip(maset:AddDependency(AddCheckbox("WORLDMAPBUILDINGS", true, function() MapUtils:RefreshZoneDetail() end, nil, "2026-11-28"), IsMapWindowEnabled, 0), "LID_WORLDMAPBUILDINGS", "LID_WORLDMAPBUILDINGSDESC")
 	end
 
-	AddCheckbox("MMBTN", MapUtils:GetWoWBuild() ~= "RETAIL", function()
-		if MAUTTAB["MMBTN"] then
-			MapUtils:ShowMMBtn("MapUtils")
-		else
-			MapUtils:HideMMBtn("MapUtils")
-		end
-	end)
-
-	if AddonCompartmentFrame and AddonCompartmentFrame.RegisterAddon and MapUtils.SetAddonCompartmentEnabled then
-		AddCheckbox("ADDONCOMPARTMENT", true, function()
-			MapUtils:SetAddonCompartmentEnabled("MapUtils", MapUtils:GetConfig("ADDONCOMPARTMENT", true))
-		end, nil, "2026-11-16")
-	end
-
-	MapUtils.WhatsNew:AddSettingsCheckbox(maset, "2026-11-13")
-	if MapUtils.RefreshCommChannel then AddTooltip(AddCheckbox("COMMCHANNEL", true, function() MapUtils:RefreshCommChannel() end, nil, "2026-10-28"), "LID_COMMCHANNEL", "LID_COMMCHANNELDESC") end
-
-	AddCategory("MAPWINDOW", 1, "LID_MODMAPBEHAVIOR", ADDED_0927, "LID_MODMAPBEHAVIORDESC", MakeModuleToggle("MAPWINDOW"))
+	AddCategory("MAPWINDOW", 1, "LID_MODMAPBEHAVIOR", ADDED_0927, "LID_MODMAPBEHAVIORDESC", MakeModuleToggle("MAPWINDOW"), nil, "Interface\\Icons\\INV_Misc_Spyglass_02", "LID_NAV_MAP")
 	AddCategory("MAPWINDOWOPTS", 2, "LID_MAPWINDOW", ADDED_0927)
 	local mover = MapUtils:GetWorldMapMover()
 	local moverSuffix = mover and function() return "|cffff8000(" .. MapUtils:Trans("LID_HANDLEDBYADDON", nil, mover) .. ")|r" end or nil
-	for _, key in ipairs({"WORLDMAPMOVE", "WORLDMAPSCALE"}) do
-		local checkbox = AddCheckbox(key, true, function() MapUtils:RefreshWorldMapFrame() end, nil, ADDED_0927, nil, moverSuffix)
-		if mover then maset:AddDependency(checkbox, function() return false end, 0) end
-	end
+	local moveCheckbox = AddCheckbox("WORLDMAPMOVE", true, function() MapUtils:RefreshWorldMapFrame() end, nil, ADDED_0927, nil, moverSuffix)
+	if mover then maset:AddDependency(moveCheckbox, function() return false end, 0) end
+	AddCheckbox("WORLDMAPSCALE", true, function() MapUtils:RefreshWorldMapFrame() end, nil, ADDED_0927)
 
-	if MapUtils.FullscreenButton ~= nil then AddTooltip(AddCheckbox("WORLDMAPFULLSCREEN", true, function() MapUtils:RefreshWorldMapFrame() end, nil, "2026-12-17"), "LID_WORLDMAPFULLSCREEN", "LID_WORLDMAPFULLSCREENDESC") end
+	if MapUtils.HasWorldMapFullscreen ~= nil and MapUtils:HasWorldMapFullscreen() then AddTooltip(AddCheckbox("WORLDMAPMAXIMIZEFULLSCREEN", false, function() MapUtils:RefreshWorldMapFrame() end, nil, "2026-12-28"), "LID_WORLDMAPMAXIMIZEFULLSCREEN", "LID_WORLDMAPMAXIMIZEFULLSCREENDESC") end
+	if MapUtils.HasAzerothNoText ~= nil and MapUtils:HasAzerothNoText() then AddTooltip(AddCheckbox("WORLDMAPAZEROTHNOTEXT", true, function() if MapUtils.RefreshZoneDetail ~= nil then MapUtils:RefreshZoneDetail() end end, nil, "2026-12-23"), "LID_WORLDMAPAZEROTHNOTEXT", "LID_WORLDMAPAZEROTHNOTEXTDESC") end
+	if MapUtils.HasZephrasShortcut ~= nil and MapUtils:HasZephrasShortcut() then AddTooltip(AddCheckbox("WORLDMAPZEPHRAS", false, function() if MapUtils.RefreshZoneDetail ~= nil then MapUtils:RefreshZoneDetail() end end, nil, "2026-12-23"), "LID_WORLDMAPZEPHRAS", "LID_WORLDMAPZEPHRASDESC") end
 	if wheelZoomAvailable then AddCheckbox("WORLDMAPZOOM", true, nil, nil, "2026-10-08") end
 	MapUtils:GetMapViewMode()
 	AddTooltip(
@@ -1418,10 +1460,11 @@ function MapUtils:InitSetting()
 			"MAPVIEWMODE",
 			"PLAYER",
 			{
-				{["value"] = "PLAYER", ["label"] = MapUtils:Trans("LID_MAPVIEWPLAYER")},
-				{["value"] = "CENTERED", ["label"] = MapUtils:Trans("LID_MAPVIEWCENTERED")},
-				{["value"] = "ZOOM", ["label"] = MapUtils:Trans("LID_MAPVIEWZOOM")},
-				{["value"] = "LOCATION", ["label"] = MapUtils:Trans("LID_MAPVIEWLOCATION")}
+				{["value"] = "PLAYER", ["label"] = "LID_MAPVIEWPLAYER"},
+				{["value"] = "CENTERED", ["label"] = "LID_MAPVIEWCENTERED"},
+				{["value"] = "CENTEREDZOOM", ["label"] = "LID_MAPVIEWCENTEREDZOOM"},
+				{["value"] = "ZOOM", ["label"] = "LID_MAPVIEWZOOM"},
+				{["value"] = "LOCATION", ["label"] = "LID_MAPVIEWLOCATION"}
 			}, nil, nil, "2026-11-14"
 		),
 		"LID_MAPVIEWMODE",
@@ -1449,28 +1492,6 @@ function MapUtils:InitSetting()
 		function() return IsOneMapSelected() and MAUTTAB["ONEMAPHOVER"] == true end,
 		1
 	)
-	AddCategory("TERRAINVIEW", 2, nil, ADDED_1022)
-	Appearance.cityStyleCards = maset:AddChoiceCards({
-		["label"] = "LID_CITYMAPSTYLE",
-		["search"] = "citymapstyle terrain mixed map " .. MapUtils:Trans("LID_CITYMAPSTYLE"),
-		["added"] = ADDED_1022,
-		["whatsNew"] = false,
-		["columns"] = 3,
-		["imageHeight"] = 66,
-		["cardHeight"] = 120,
-		["value"] = MapUtils:GetMapStyleOption("CITYMAPSTYLE"),
-		["choices"] = MakeStyleChoices(true),
-		["func"] = function(val) MapUtils:SetMapStyleOption("CITYMAPSTYLE", val) end,
-	})
-	styleControls["CITYMAPSTYLE"] = {Appearance.cityStyleCards, AddTerrainFadeSliders("CITYTERRAINFADE", true)}
-	styleControls["CITYMAPSTYLE"][2](MapUtils:GetMapStyleOption("CITYMAPSTYLE"))
-	if MapUtils.HasMinimapCaves and MapUtils:HasMinimapCaves() then
-		AddTooltip(AddCheckbox("WORLDMAPCAVES", true, function() MapUtils:RefreshZoneDetail() end, nil, "2026-11-27"), "LID_WORLDMAPCAVES", "LID_WORLDMAPCAVESDESC")
-	end
-	if MapUtils.HasMinimapBuildings and MapUtils:HasMinimapBuildings() then
-		AddTooltip(AddCheckbox("WORLDMAPBUILDINGS", true, function() MapUtils:RefreshZoneDetail() end, nil, "2026-11-28"), "LID_WORLDMAPBUILDINGS", "LID_WORLDMAPBUILDINGSDESC")
-	end
-
 	AddCategory("MAPFADE", 2, nil, ADDED_0927)
 	AddCheckbox("WORLDMAPFADE", true, function() MapUtils:RefreshWorldMapFrame() end, nil, ADDED_0927)
 	Requires(AddSlider("WORLDMAPFADEOPACITY", 50, 0, 100, 5, nil, nil, ADDED_0927), "WORLDMAPFADE")
@@ -1483,8 +1504,8 @@ function MapUtils:InitSetting()
 			"COORDSSTYLE",
 			"WIDGET",
 			{
-				{["value"] = "WIDGET", ["label"] = MapUtils:Trans("LID_COORDSSTYLEWIDGET")},
-				{["value"] = "POSITION", ["label"] = MapUtils:Trans("LID_COORDSSTYLEPOSITION")}
+				{["value"] = "WIDGET", ["label"] = "LID_COORDSSTYLEWIDGET"},
+				{["value"] = "POSITION", ["label"] = "LID_COORDSSTYLEPOSITION"}
 			},
 			function() MapUtils:RefreshCoords() end, nil, "2026-11-12"
 		),
@@ -1512,138 +1533,700 @@ function MapUtils:InitSetting()
 		end
 	end
 
-	AddCategory("MAPICONS", 1, nil, nil, "LID_MODMAPICONSDESC", MakeModuleToggle("MAPICONS"))
-	local iconModules = {
-		MakeModuleEntry("PIERS", "LID_PIERS", "LID_SUBPIERSDESC", "Interface\\AddOns\\MapUtils\\media\\vessel_ship"),
-		MakeModuleEntry("DUNGEONS", "LID_DUNGEONS", "LID_SUBDUNGEONSDESC", "Interface\\Icons\\INV_Misc_Bone_Skull_02"),
-		MakeModuleEntry("MEETINGSTONES", "LID_MEETINGSTONES", "LID_SUBMEETINGSTONESDESC", "Interface\\AddOns\\MapUtils\\media\\meetingstone"),
+	AddCategory("MAPICONS", 1, nil, nil, "LID_MODMAPICONSDESC", MakeModuleToggle("MAPICONS"), nil, "Interface\\Icons\\Ability_Tracking", "LID_NAV_ONTHEMAP")
+	local pv = MapUtils.PinVisibility
+	local function MakeExtraCheckbox(key, default, label, desc, refreshFn, isShared, isEnabled)
+		return {
+			["kind"] = "checkbox",
+			["label"] = label or ("LID_" .. key),
+			["desc"] = desc,
+			["search"] = key,
+			["isEnabled"] = isEnabled,
+			["get"] = function()
+				if isShared then return MapUtils:GetConfig(key, SharedDefault(key)) end
+
+				return MapUtils:GetConfig(key, default)
+			end,
+			["set"] = function(val)
+				if isShared then
+					MapUtils:SetSharedOption(key, val)
+				else
+					MapUtils:SV(MAUTTAB, key, val)
+					if refreshFn then refreshFn(val) end
+				end
+			end,
+		}
+	end
+
+	local function MakeExtraMinimapSize(key, minimapKey, refreshFn, minimapDefault, isShared)
+		return {
+			["kind"] = "slider",
+			["label"] = "LID_MINIMAPPINSIZE",
+			["search"] = key .. "_MINIMAPSIZE minimap size",
+			["min"] = pv.sizeMin,
+			["max"] = pv.sizeMax,
+			["step"] = pv.sizeStep,
+			["default"] = 100,
+			["resetHint"] = "LID_ICONMATRIX_SIZE_RESET",
+			["isEnabled"] = function()
+				if isShared then return MapUtils:GetConfig(minimapKey, SharedDefault(minimapKey)) end
+
+				return MapUtils:GetConfig(minimapKey, minimapDefault)
+			end,
+			["get"] = function() return MapUtils:GetConfig(key .. "_MINIMAPSIZE", 100) end,
+			["set"] = function(val)
+				MapUtils:SV(MAUTTAB, key .. "_MINIMAPSIZE", val)
+				if refreshFn then refreshFn() else RefreshPins() end
+			end,
+		}
+	end
+
+	local function MakeExtraExplore(prefix)
+		return MakeExtraCheckbox(prefix .. "SHOWUNEXPLORED", true, "LID_SHOWUNEXPLORED", "LID_SHOWUNEXPLOREDDESC", function() MapUtils:RefreshExploredPins() end)
+	end
+
+	local function MakeMatrixPinRow(cfg)
+		local key = cfg.key
+		local mod = cfg.mod
+		local mmKey = cfg.minimapKey
+		local mmDef = cfg.minimapDefault ~= false
+		local mmShared = cfg.minimapShared == true
+		local zoneDef = cfg.zoneDefault ~= false
+		local refreshFn = cfg.refresh or RefreshPins
+		local isZoneOnly = cfg.zoneOnly == true or MapUtils:IsPinZoneOnly(key)
+		local function SyncControls()
+			local enCb = optionCheckboxes[key .. "_ENABLED"]
+			if enCb ~= nil then enCb:SetChecked(MapUtils:GetConfig(key .. "_ENABLED", true) == true) end
+			if mmKey ~= nil then
+				local mmCb = optionCheckboxes[mmKey]
+				if mmCb ~= nil then mmCb:SetChecked(MapUtils:GetConfig(mmKey, mmShared and SharedDefault(mmKey) or mmDef) == true) end
+			end
+			if mod ~= nil and maset ~= nil and maset.SyncModuleToggle ~= nil then maset:SyncModuleToggle(mod, MapUtils:IsModuleEnabled(mod)) end
+		end
+
+		local function NotifyAll()
+			refreshFn()
+			SyncControls()
+			if MapUtils.RefreshPinToggles then MapUtils:RefreshPinToggles() end
+			Appearance.Sync()
+			if maset ~= nil then maset:UpdateDependencies() end
+		end
+
+		local function GetMM()
+			if mmKey == nil then return false end
+			if mod ~= nil and not MapUtils:IsModuleEnabled(mod) then return false end
+			if mmShared then return MapUtils:GetConfig(mmKey, SharedDefault(mmKey)) end
+
+			return MapUtils:GetConfig(mmKey, mmDef)
+		end
+
+		local function SetMM(val)
+			if mmKey == nil then return end
+			if val and mod ~= nil and not MapUtils:IsModuleEnabled(mod) then MapUtils:SV(MAUTTAB, "MOD_" .. mod, true) end
+			if mmShared then
+				MapUtils:SetSharedOption(mmKey, val)
+			else
+				MapUtils:SV(MAUTTAB, mmKey, val)
+				NotifyAll()
+			end
+		end
+
+		local function EnsureEnabled()
+			if mod ~= nil and not MapUtils:IsModuleEnabled(mod) then MapUtils:SV(MAUTTAB, "MOD_" .. mod, true) end
+			MapUtils:SV(MAUTTAB, key .. "_ENABLED", true)
+		end
+
+		local worldShared = cfg.worldShared == true
+		local function SetWorldKey(val)
+			if worldShared and MapUtils.SetSharedSetting ~= nil then
+				MapUtils:SetSharedSetting(key, val)
+			else
+				MapUtils:SV(MAUTTAB, key, val)
+			end
+		end
+
+		local row = {
+			["label"] = cfg.label,
+			["desc"] = cfg.desc,
+			["icon"] = cfg.icon,
+			["added"] = cfg.added,
+			["search"] = (cfg.search or "") .. " " .. key .. " " .. (mod or ""),
+			["extras"] = cfg.extras,
+			["onConfigure"] = cfg.onConfigure,
+			["configureTooltip"] = cfg.configureTooltip,
+			["pageTooltip"] = cfg.pageTooltip,
+			["getEnabled"] = function()
+				local worldOn = MapUtils:IsPinCategoryEnabled(key) and (MapUtils:GetPinScopeSetting(key, zoneDef, false) or (not isZoneOnly and MapUtils:GetPinScopeSetting(key, zoneDef, true)))
+
+				return worldOn or GetMM()
+			end,
+			["setEnabled"] = function(val)
+				if val then
+					EnsureEnabled()
+					MapUtils:KeepPinAzerothState(key, zoneDef)
+					if not MapUtils:GetPinScopeSetting(key, zoneDef, false) and (isZoneOnly or not MapUtils:GetPinScopeSetting(key, zoneDef, true)) then
+						SetWorldKey(true)
+					end
+					if mmKey ~= nil and mmDef then SetMM(true) end
+				else
+					MapUtils:SV(MAUTTAB, key .. "_ENABLED", false)
+					if mmKey ~= nil then SetMM(false) end
+				end
+
+				NotifyAll()
+			end,
+			["getZone"] = function() return MapUtils:IsPinCategoryEnabled(key) and MapUtils:GetPinScopeSetting(key, zoneDef, false) end,
+			["setZone"] = function(val)
+				MapUtils:KeepPinAzerothState(key, zoneDef)
+				if val then EnsureEnabled() end
+				SetWorldKey(val)
+				NotifyAll()
+			end,
+			["resetRow"] = function()
+				if mod ~= nil then MapUtils:SV(MAUTTAB, "MOD_" .. mod, true) end
+				MAUTTAB[key .. "_ENABLED"] = nil
+				if worldShared and MapUtils.SetSharedSetting ~= nil then
+					MapUtils:SetSharedSetting(key, SharedDefault(key))
+				else
+					MAUTTAB[key] = nil
+				end
+				MAUTTAB[key .. "_AZEROTH"] = nil
+				MAUTTAB[key .. "_SIZE"] = nil
+				MAUTTAB[key .. "_MINIMAPSIZE"] = nil
+				if mmKey ~= nil then
+					if mmShared then
+						MapUtils:SetSharedOption(mmKey, SharedDefault(mmKey))
+					else
+						MAUTTAB[mmKey] = nil
+					end
+				end
+
+				SyncControls()
+			end,
+		}
+
+		if not isZoneOnly then
+			row.getAzeroth = function() return MapUtils:IsPinCategoryEnabled(key) and MapUtils:GetPinScopeSetting(key, zoneDef, true) end
+			row.setAzeroth = function(val)
+				if val then EnsureEnabled() end
+				MapUtils:SetPinAzerothShown(key, zoneDef, val)
+				NotifyAll()
+			end
+		end
+
+		if mmKey ~= nil then
+			row.getMinimap = GetMM
+			row.setMinimap = SetMM
+		end
+
+		if cfg.hasSize ~= false then
+			row.sizeMin = pv.sizeMin
+			row.sizeMax = pv.sizeMax
+			row.sizeStep = pv.sizeStep
+			row.sizeDefault = MapUtils:GetPinSizeDefault(key)
+			row.getSize = function() return MapUtils:GetConfig(key .. "_SIZE", row.sizeDefault) end
+			row.setSize = function(val)
+				MapUtils:SV(MAUTTAB, key .. "_SIZE", val)
+				NotifyAll()
+			end
+		end
+
+		return row
+	end
+
+	local travelRows = {
+		MakeMatrixPinRow({
+			["key"] = "WORLDMAPPINS",
+			["mod"] = "PIERS",
+			["label"] = "LID_PIERS",
+			["desc"] = "LID_SUBPIERSDESC",
+			["icon"] = "Interface\\AddOns\\MapUtils\\media\\vessel_ship",
+			["minimapKey"] = "MINIMAPPINS",
+			["extras"] = {
+				{
+					["kind"] = "cycle",
+					["label"] = "LID_PIERICONSTYLE",
+					["search"] = "PIERICONSTYLE",
+					["choices"] = {
+						{["value"] = "NEW", ["label"] = "LID_PIERICONNEW"},
+						{["value"] = "PORTALS", ["label"] = "LID_PIERICONPORTALS"},
+					},
+					["get"] = function() return MapUtils:GetConfig("PIERICONSTYLE", "NEW") end,
+					["set"] = function(v)
+						MapUtils:SV(MAUTTAB, "PIERICONSTYLE", v)
+						RefreshPins()
+					end,
+				},
+				MakeExtraMinimapSize("WORLDMAPPINS", "MINIMAPPINS", RefreshPins, true),
+				MakeExtraExplore("PIER"),
+			},
+		}),
 	}
-	if MapUtils:IsForever() then
-		tinsert(iconModules, MakeModuleEntry("SPIRITHEALERS", "LID_SPIRITHEALERS", "LID_SUBSPIRITHEALERSDESC", "Interface\\AddOns\\MapUtils\\media\\spirithealer"))
-		tinsert(iconModules, MakeModuleEntry("CONVERGENCES", "LID_CONVERGENCES", "LID_SUBCONVERGENCESDESC", "Interface\\Icons\\Spell_Arcane_Arcane04"))
-	end
-	if MapUtils.CanShowGatherNodes ~= nil and MapUtils:CanShowGatherNodes() then
-		tinsert(iconModules, MakeModuleEntry("GATHERNODES", "LID_GATHERNODES", "LID_SUBGATHERNODESDESC", "Interface\\Icons\\Trade_Herbalism", false))
-	end
-	tinsert(iconModules, MakeModuleEntry("FLIGHTPOINTS", "LID_FLIGHTPOINTS", "LID_SUBFLIGHTPOINTSDESC", "Interface\\Icons\\Ability_Mount_Gryphon_01"))
-	tinsert(iconModules, MakeModuleEntry("ZONECROSSINGS", "LID_ZONECROSSINGS", "LID_SUBZONECROSSINGSDESC", "Interface\\Icons\\INV_Misc_Map_01"))
-	if MapUtils.RefreshAreaPOIs ~= nil then
-		tinsert(iconModules, MakeModuleEntry("AREAPOIS", "LID_AREAPOIS", "LID_SUBAREAPOISDESC", "Interface\\Icons\\Spell_Arcane_TeleportStormWind"))
-	end
-	if MapUtils.LibraryBookPinsAvailable ~= nil and MapUtils:LibraryBookPinsAvailable() then
-		tinsert(iconModules, MakeModuleEntry("LIBRARYBOOKS", "LID_LIBRARYBOOKS", "LID_SUBLIBRARYBOOKSDESC", "Interface\\Icons\\INV_Misc_Book_09"))
-	end
-	if MapUtils.RefreshProfessionLocations ~= nil then
-		tinsert(iconModules, MakeModuleEntry("PROFESSIONLOCATIONS", "LID_PROFESSIONLOCATIONS", "LID_SUBPROFESSIONLOCATIONSDESC", "Interface\\Icons\\Spell_Nature_MoonGlow"))
-	end
-	if MapUtils.RefreshDarkmoonFaire ~= nil then
-		tinsert(iconModules, MakeModuleEntry("DARKMOONFAIRE", "LID_DARKMOONFAIRE", "LID_SUBDARKMOONFAIREDESC", "Interface\\Icons\\INV_Misc_Ticket_Darkmoon_01"))
-	end
-	if MapUtils:IsForever() or MapUtils.RefreshQuestTurnIns or MapUtils.RefreshQuestGivers or MapUtils.HasQuestItemTooltip then
-		tinsert(iconModules, MakeModuleEntry("QUESTS", "LID_QUESTS", "LID_MODQUESTSDESC", "Interface\\GossipFrame\\AvailableQuestIcon"))
-	end
-	Appearance.mapIconsGrid = maset:AddModuleGrid({
-		["label"] = "LID_SUBMODULES",
-		["search"] = "mapicons submodules",
-		["whatsNew"] = false,
-		["columns"] = 2,
-		["modules"] = iconModules,
-	})
-
-	AddCategory("PIERS", 2, nil, nil, "LID_SUBPIERSDESC", MakeModuleToggle("PIERS"), true)
-	AddDropdown("PIERICONSTYLE", "NEW", {
-		{value = "NEW", label = MapUtils:Trans("LID_PIERICONNEW")},
-		{value = "PORTALS", label = MapUtils:Trans("LID_PIERICONPORTALS")},
-	}, function() MapUtils:RefreshPins() end)
-	AddPinCategory("WORLDMAPPINS", RefreshPins)
-	AddCheckbox("MINIMAPPINS", true, function() MapUtils:RefreshPins() end)
-	AddPinMinimapSize("WORLDMAPPINS", "MINIMAPPINS")
 	if MapUtils.TRANSPORTROUTES ~= nil then
-		AddPinCategory("VESSELWORLDMAPPINS", function() MapUtils:RefreshTransports() end, "LID_VESSELWORLDMAPPINS", "2026-10-28")
-		AddCheckbox("VESSELMINIMAPPINS", true, function() MapUtils:RefreshTransports() end, nil, "2026-10-28")
-		AddPinMinimapSize("VESSELWORLDMAPPINS", "VESSELMINIMAPPINS", function() MapUtils:RefreshTransports() end)
+		tinsert(travelRows, MakeMatrixPinRow({
+			["key"] = "VESSELWORLDMAPPINS",
+			["mod"] = "PIERS",
+			["label"] = "LID_VESSELS",
+			["desc"] = "LID_VESSELWORLDMAPPINS",
+			["icon"] = "Interface\\AddOns\\MapUtils\\media\\vessel_zeppelin",
+			["minimapKey"] = "VESSELMINIMAPPINS",
+			["refresh"] = function() MapUtils:RefreshTransports() end,
+			["extras"] = {
+				MakeExtraMinimapSize("VESSELWORLDMAPPINS", "VESSELMINIMAPPINS", function() MapUtils:RefreshTransports() end, true),
+			},
+		}))
 	end
 
-	AddExploreCheckbox("PIER")
-	AddCategory("DUNGEONS", 2, nil, nil, "LID_SUBDUNGEONSDESC", MakeModuleToggle("DUNGEONS"), true)
-	AddPinCategory("DUNGEONWORLDMAPPINS", RefreshPins)
-	AddSharedCheckbox("DUNGEONMINIMAPPINS", "LID_MINIMAPPINS")
-	AddPinMinimapSize("DUNGEONWORLDMAPPINS", "DUNGEONMINIMAPPINS")
-	AddExploreCheckbox("DUNGEON")
-	AddCategory("MEETINGSTONES", 2, nil, ADDED_0928, "LID_SUBMEETINGSTONESDESC", MakeModuleToggle("MEETINGSTONES"), true)
-	AddPinCategory("MEETINGSTONEWORLDMAPPINS", RefreshPins, nil, ADDED_0928)
-	AddSharedCheckbox("MEETINGSTONEMINIMAPPINS", "LID_MINIMAPPINS", ADDED_0928)
-	AddPinMinimapSize("MEETINGSTONEWORLDMAPPINS", "MEETINGSTONEMINIMAPPINS")
-	AddExploreCheckbox("MEETINGSTONE")
-
+	tinsert(travelRows, MakeMatrixPinRow({
+		["key"] = "DUNGEONWORLDMAPPINS",
+		["mod"] = "DUNGEONS",
+		["label"] = "LID_DUNGEONS",
+		["desc"] = "LID_SUBDUNGEONSDESC",
+		["icon"] = "Interface\\Icons\\INV_Misc_Bone_Skull_02",
+		["minimapKey"] = "DUNGEONMINIMAPPINS",
+		["minimapShared"] = true,
+		["worldShared"] = true,
+		["extras"] = {
+			MakeExtraMinimapSize("DUNGEONWORLDMAPPINS", "DUNGEONMINIMAPPINS", RefreshPins, true, true),
+			MakeExtraExplore("DUNGEON"),
+		},
+	}))
+	tinsert(travelRows, MakeMatrixPinRow({
+		["key"] = "MEETINGSTONEWORLDMAPPINS",
+		["mod"] = "MEETINGSTONES",
+		["label"] = "LID_MEETINGSTONES",
+		["desc"] = "LID_SUBMEETINGSTONESDESC",
+		["icon"] = "Interface\\AddOns\\MapUtils\\media\\meetingstone",
+		["minimapKey"] = "MEETINGSTONEMINIMAPPINS",
+		["minimapShared"] = true,
+		["worldShared"] = true,
+		["extras"] = {
+			MakeExtraMinimapSize("MEETINGSTONEWORLDMAPPINS", "MEETINGSTONEMINIMAPPINS", RefreshPins, true, true),
+			MakeExtraExplore("MEETINGSTONE"),
+		},
+	}))
+	tinsert(travelRows, MakeMatrixPinRow({
+		["key"] = "FLIGHTWORLDMAPPINS",
+		["mod"] = "FLIGHTPOINTS",
+		["label"] = "LID_FLIGHTPOINTS",
+		["desc"] = "LID_SUBFLIGHTPOINTSDESC",
+		["icon"] = "Interface\\Icons\\Ability_Mount_Gryphon_01",
+		["minimapKey"] = "FLIGHTMINIMAPPINS",
+		["extras"] = {
+			MakeExtraMinimapSize("FLIGHTWORLDMAPPINS", "FLIGHTMINIMAPPINS", RefreshPins, true),
+			MakeExtraCheckbox("FLIGHTOPPOSITEFACTION", false, "LID_FLIGHTOPPOSITEFACTION", "LID_FLIGHTOPPOSITEFACTIONDESC", RefreshPins),
+			MakeExtraExplore("FLIGHT"),
+		},
+	}))
+	tinsert(travelRows, MakeMatrixPinRow({
+		["key"] = "CROSSINGWORLDMAPPINS",
+		["mod"] = "ZONECROSSINGS",
+		["label"] = "LID_ZONECROSSINGS",
+		["desc"] = "LID_SUBZONECROSSINGSDESC",
+		["icon"] = "Interface\\Icons\\INV_Misc_Map_01",
+		["extras"] = {
+			MakeExtraExplore("CROSSING"),
+		},
+	}))
 	if MapUtils:IsForever() then
-		AddCategory("SPIRITHEALERS", 2, nil, "2026-10-06", "LID_SUBSPIRITHEALERSDESC", MakeModuleToggle("SPIRITHEALERS"), true)
-		AddPinCategory("SPIRITHEALERWORLDMAPPINS", RefreshPins)
-		AddCheckbox("SPIRITHEALERMINIMAPPINS", false, function() MapUtils:RefreshPins() end, "LID_MINIMAPPINS")
-		AddPinMinimapSize("SPIRITHEALERWORLDMAPPINS", "SPIRITHEALERMINIMAPPINS")
-		AddDropdown("SPIRITHEALERSTYLE", "NORMAL", {
-			{value = "NORMAL", label = MapUtils:Trans("LID_NORMAL")},
-			{value = "CHIBI", label = "Chibi"},
-			{value = "SIMPLE", label = MapUtils:Trans("LID_SPIRITHEALERSIMPLE")},
-		}, function() MapUtils:RefreshPins() end)
-		AddExploreCheckbox("SPIRITHEALER")
-		AddCategory("CONVERGENCES", 2, nil, ADDED_1017, "LID_SUBCONVERGENCESDESC", MakeModuleToggle("CONVERGENCES"), true)
-		AddPinCategory("CONVERGENCEWORLDMAPPINS", RefreshPins, nil, ADDED_1017)
-		AddCheckbox("CONVERGENCEMINIMAPPINS", false, function() MapUtils:RefreshPins() end, "LID_MINIMAPPINS", ADDED_1017)
-		AddPinMinimapSize("CONVERGENCEWORLDMAPPINS", "CONVERGENCEMINIMAPPINS")
-		AddCheckbox("CONVERGENCENONSKYBORNE", false, function()
-			MapUtils:RefreshPins()
-			if MapUtils.RefreshPinToggles ~= nil then MapUtils:RefreshPinToggles() end
-		end, "LID_CONVERGENCENONSKYBORNE", ADDED_1017)
-		AddExploreCheckbox("CONVERGENCE")
+		tinsert(travelRows, MakeMatrixPinRow({
+			["key"] = "SPIRITHEALERWORLDMAPPINS",
+			["mod"] = "SPIRITHEALERS",
+			["label"] = "LID_SPIRITHEALERS",
+			["desc"] = "LID_SUBSPIRITHEALERSDESC",
+			["icon"] = "Interface\\AddOns\\MapUtils\\media\\spirithealer",
+			["zoneDefault"] = false,
+			["minimapKey"] = "SPIRITHEALERMINIMAPPINS",
+			["minimapDefault"] = false,
+			["extras"] = {
+				{
+					["kind"] = "cycle",
+					["label"] = "LID_SPIRITHEALERSTYLE",
+					["search"] = "SPIRITHEALERSTYLE",
+					["choices"] = {
+						{["value"] = "NORMAL", ["label"] = "LID_NORMAL"},
+						{["value"] = "CHIBI", ["label"] = "Chibi"},
+						{["value"] = "SIMPLE", ["label"] = "LID_SPIRITHEALERSIMPLE"},
+					},
+					["get"] = function() return MapUtils:GetConfig("SPIRITHEALERSTYLE", "NORMAL") end,
+					["set"] = function(v)
+						MapUtils:SV(MAUTTAB, "SPIRITHEALERSTYLE", v)
+						RefreshPins()
+					end,
+				},
+				MakeExtraMinimapSize("SPIRITHEALERWORLDMAPPINS", "SPIRITHEALERMINIMAPPINS", RefreshPins, false),
+				MakeExtraExplore("SPIRITHEALER"),
+			},
+		}))
 	end
 
-	AddCategory("FLIGHTPOINTS", 2, nil, nil, "LID_SUBFLIGHTPOINTSDESC", MakeModuleToggle("FLIGHTPOINTS"), true)
-	AddPinCategory("FLIGHTWORLDMAPPINS", RefreshPins)
-	AddCheckbox("FLIGHTMINIMAPPINS", true, function() MapUtils:RefreshPins() end, "LID_MINIMAPPINS")
-	AddPinMinimapSize("FLIGHTWORLDMAPPINS", "FLIGHTMINIMAPPINS")
-	AddTooltip(AddCheckbox("FLIGHTOPPOSITEFACTION", false, RefreshPins, nil, "2026-12-12"), "LID_FLIGHTOPPOSITEFACTION", "LID_FLIGHTOPPOSITEFACTIONDESC")
-	AddExploreCheckbox("FLIGHT")
-	AddCategory("ZONECROSSINGS", 2, nil, ADDED_1003, "LID_SUBZONECROSSINGSDESC", MakeModuleToggle("ZONECROSSINGS"), true)
-	AddPinCategory("CROSSINGWORLDMAPPINS", RefreshPins, nil, ADDED_1003)
-	AddExploreCheckbox("CROSSING")
+	local worldRows = {}
 	if MapUtils.RefreshAreaPOIs ~= nil then
-		AddCategory("AREAPOIS", 2, nil, "2026-10-28", "LID_SUBAREAPOISDESC", MakeModuleToggle("AREAPOIS"), true)
-		AddPinEnabled("TOWNPOIS", function() MapUtils:RefreshAreaPOIs() end, "LID_TOWNPOIS", "2026-10-28")
-		AddTooltip(Requires(AddCheckbox("TOWNPOISEXTENDED", false, function() MapUtils:RefreshAreaPOIs() end, nil, "2026-12-17"), "TOWNPOIS_ENABLED"), "LID_TOWNPOISEXTENDED", "LID_TOWNPOISEXTENDEDDESC")
-		AddTooltip(Requires(AddCheckbox("TOWNPOISOPPOSITEFACTION", false, function() MapUtils:RefreshAreaPOIs() end, nil, "2026-12-12"), "TOWNPOIS_ENABLED"), "LID_TOWNPOISOPPOSITEFACTION", "LID_TOWNPOISOPPOSITEFACTIONDESC")
-		AddPinEnabled("CAPITALPOIS", function() MapUtils:RefreshAreaPOIs() end, "LID_CAPITALPOIS", "2026-10-28")
-		AddTooltip(Requires(AddCheckbox("CAPITALPOISOPPOSITEFACTION", false, function() MapUtils:RefreshAreaPOIs() end, nil, "2026-12-12"), "CAPITALPOIS_ENABLED"), "LID_CAPITALPOISOPPOSITEFACTION", "LID_CAPITALPOISOPPOSITEFACTIONDESC")
-	end
-
-	if MapUtils.LibraryBookPinsAvailable ~= nil and MapUtils:LibraryBookPinsAvailable() then
-		AddCategory("LIBRARYBOOKS", 2, nil, "2026-11-13", "LID_SUBLIBRARYBOOKSDESC", MakeModuleToggle("LIBRARYBOOKS"), true)
-		AddPinCategory("LIBRARYBOOKWORLDMAPPINS", function() MapUtils:RefreshLibraryBooks() end, nil, "2026-11-13")
-		AddCheckbox("LIBRARYBOOKMINIMAPPINS", true, function() MapUtils:RefreshPins() end, "LID_MINIMAPPINS", "2026-11-13")
-		AddPinMinimapSize("LIBRARYBOOKWORLDMAPPINS", "LIBRARYBOOKMINIMAPPINS")
-		AddTooltip(AddCheckbox("LIBRARYBOOKSHOWUNEXPLORED", true, function() MapUtils.LibraryBooks.Set("LIBRARYBOOKSHOWUNEXPLORED", MAUTTAB["LIBRARYBOOKSHOWUNEXPLORED"] == true) end, "LID_SHOWUNEXPLORED", "2026-11-13"), "LID_SHOWUNEXPLORED", "LID_LIBRARYBOOKSHOWUNEXPLOREDDESC")
-	end
-
-	if MapUtils.RefreshProfessionLocations ~= nil then
-		local refreshProf = function() MapUtils:RefreshProfessionLocations() end
-		AddCategory("PROFESSIONLOCATIONS", 2, nil, "2026-12-12", "LID_SUBPROFESSIONLOCATIONSDESC", MakeModuleToggle("PROFESSIONLOCATIONS"), true)
-		AddTooltip(AddPinCategory("PROFESSIONWORLDMAPPINS", refreshProf, "LID_PROFESSIONWORLDMAPPINS", "2026-12-12"), "LID_PROFESSIONWORLDMAPPINS", "LID_PROFESSIONWORLDMAPPINSDESC")
-		AddCheckbox("PROFESSIONMINIMAPPINS", true, refreshProf, "LID_MINIMAPPINS", "2026-12-12")
-		AddPinMinimapSize("PROFESSIONWORLDMAPPINS", "PROFESSIONMINIMAPPINS", refreshProf)
-		AddExploreCheckbox("PROFESSION")
+		local refreshPoi = function() MapUtils:RefreshAreaPOIs() end
+		tinsert(worldRows, MakeMatrixPinRow({
+			["key"] = "TOWNPOIS",
+			["mod"] = "AREAPOIS",
+			["label"] = "LID_ICONROW_TOWNS",
+			["desc"] = "LID_TOWNPOIS",
+			["icon"] = "Interface\\Icons\\Spell_Arcane_TeleportStormWind",
+			["zoneDefault"] = false,
+			["refresh"] = refreshPoi,
+			["extras"] = {
+				MakeExtraCheckbox("TOWNPOISEXTENDED", false, "LID_TOWNPOISEXTENDED", "LID_TOWNPOISEXTENDEDDESC", refreshPoi),
+				MakeExtraCheckbox("TOWNPOISOPPOSITEFACTION", false, "LID_TOWNPOISOPPOSITEFACTION", "LID_TOWNPOISOPPOSITEFACTIONDESC", refreshPoi),
+			},
+		}))
+		tinsert(worldRows, MakeMatrixPinRow({
+			["key"] = "CAPITALPOIS",
+			["mod"] = "AREAPOIS",
+			["label"] = "LID_ICONROW_CAPITALS",
+			["desc"] = "LID_CAPITALPOIS",
+			["icon"] = "Interface\\Icons\\INV_BannerPVP_02",
+			["zoneDefault"] = false,
+			["refresh"] = refreshPoi,
+			["extras"] = {
+				MakeExtraCheckbox("CAPITALPOISOPPOSITEFACTION", false, "LID_CAPITALPOISOPPOSITEFACTION", "LID_CAPITALPOISOPPOSITEFACTIONDESC", refreshPoi),
+			},
+		}))
 	end
 
 	if MapUtils.RefreshDarkmoonFaire ~= nil then
 		local refreshDmf = function() MapUtils:RefreshDarkmoonFaire() end
-		AddCategory("DARKMOONFAIRE", 2, nil, "2026-12-16", "LID_SUBDARKMOONFAIREDESC", MakeModuleToggle("DARKMOONFAIRE"), true)
-		AddTooltip(AddPinCategory("DARKMOONWORLDMAPPINS", refreshDmf, "LID_DARKMOONWORLDMAPPINS", "2026-12-16"), "LID_DARKMOONWORLDMAPPINS", "LID_DARKMOONWORLDMAPPINSDESC")
-		AddCheckbox("DARKMOONMINIMAPPINS", true, refreshDmf, "LID_MINIMAPPINS", "2026-12-16")
-		AddPinMinimapSize("DARKMOONWORLDMAPPINS", "DARKMOONMINIMAPPINS", refreshDmf)
+		tinsert(worldRows, MakeMatrixPinRow({
+			["key"] = "DARKMOONWORLDMAPPINS",
+			["mod"] = "DARKMOONFAIRE",
+			["label"] = "LID_DARKMOONFAIRE",
+			["desc"] = "LID_SUBDARKMOONFAIREDESC",
+			["icon"] = "Interface\\Icons\\INV_Misc_Ticket_Darkmoon_01",
+			["minimapKey"] = "DARKMOONMINIMAPPINS",
+			["refresh"] = refreshDmf,
+			["extras"] = {
+				MakeExtraMinimapSize("DARKMOONWORLDMAPPINS", "DARKMOONMINIMAPPINS", refreshDmf, true),
+			},
+		}))
+	end
+
+	if MapUtils:IsForever() then
+		tinsert(worldRows, MakeMatrixPinRow({
+			["key"] = "CONVERGENCEWORLDMAPPINS",
+			["mod"] = "CONVERGENCES",
+			["label"] = "LID_CONVERGENCES",
+			["desc"] = "LID_SUBCONVERGENCESDESC",
+			["icon"] = "Interface\\Icons\\Spell_Arcane_Arcane04",
+			["minimapKey"] = "CONVERGENCEMINIMAPPINS",
+			["minimapDefault"] = false,
+			["extras"] = {
+				MakeExtraMinimapSize("CONVERGENCEWORLDMAPPINS", "CONVERGENCEMINIMAPPINS", RefreshPins, false),
+				MakeExtraCheckbox("CONVERGENCENONSKYBORNE", false, "LID_CONVERGENCENONSKYBORNE", nil, function()
+					RefreshPins()
+					if MapUtils.RefreshPinToggles ~= nil then MapUtils:RefreshPinToggles() end
+				end),
+				MakeExtraExplore("CONVERGENCE"),
+			},
+		}))
+	end
+
+	if MapUtils.LibraryBookPinsAvailable ~= nil and MapUtils:LibraryBookPinsAvailable() then
+		local refreshBooks = function() MapUtils:RefreshLibraryBooks() end
+		tinsert(worldRows, MakeMatrixPinRow({
+			["key"] = "LIBRARYBOOKWORLDMAPPINS",
+			["mod"] = "LIBRARYBOOKS",
+			["label"] = "LID_LIBRARYBOOKS",
+			["desc"] = "LID_SUBLIBRARYBOOKSDESC",
+			["icon"] = "Interface\\Icons\\INV_Misc_Book_09",
+			["minimapKey"] = "LIBRARYBOOKMINIMAPPINS",
+			["refresh"] = refreshBooks,
+			["extras"] = {
+				MakeExtraMinimapSize("LIBRARYBOOKWORLDMAPPINS", "LIBRARYBOOKMINIMAPPINS", RefreshPins, true),
+				MakeExtraCheckbox("LIBRARYBOOKSHOWUNEXPLORED", true, "LID_SHOWUNEXPLORED", "LID_LIBRARYBOOKSHOWUNEXPLOREDDESC", function(v)
+					MapUtils.LibraryBooks.Set("LIBRARYBOOKSHOWUNEXPLORED", v == true)
+				end),
+			},
+		}))
+	end
+
+	if MapUtils.RefreshProfessionLocations ~= nil then
+		local refreshProf = function() MapUtils:RefreshProfessionLocations() end
+		tinsert(worldRows, MakeMatrixPinRow({
+			["key"] = "PROFESSIONWORLDMAPPINS",
+			["mod"] = "PROFESSIONLOCATIONS",
+			["label"] = "LID_PROFESSIONLOCATIONS",
+			["desc"] = "LID_SUBPROFESSIONLOCATIONSDESC",
+			["icon"] = "Interface\\Icons\\Spell_Nature_MoonGlow",
+			["minimapKey"] = "PROFESSIONMINIMAPPINS",
+			["refresh"] = refreshProf,
+			["extras"] = {
+				MakeExtraMinimapSize("PROFESSIONWORLDMAPPINS", "PROFESSIONMINIMAPPINS", refreshProf, true),
+				MakeExtraExplore("PROFESSION"),
+			},
+		}))
+	end
+
+	if MapUtils.CanShowGatherNodes ~= nil and MapUtils:CanShowGatherNodes() then
+		tinsert(worldRows, {
+			["label"] = "LID_GATHERNODES",
+			["desc"] = "LID_SUBGATHERNODESDESC",
+			["icon"] = "Interface\\Icons\\Trade_Herbalism",
+			["search"] = "GATHERNODES GATHERNODEMINIMAPICONS",
+			["getEnabled"] = function() return MapUtils:IsModuleEnabled("GATHERNODES") end,
+			["setEnabled"] = function(val) MapUtils:SetModuleEnabled("GATHERNODES", val) end,
+			["getMinimap"] = function() return MapUtils:IsModuleEnabled("GATHERNODES") end,
+			["setMinimap"] = function(val) MapUtils:SetModuleEnabled("GATHERNODES", val) end,
+			["resetRow"] = function() MapUtils:SetModuleEnabled("GATHERNODES", true) end,
+		})
+	end
+
+	local serviceQuestRows = {}
+	if MapUtils.HasNpcServicesData ~= nil and MapUtils:HasNpcServicesData() then
+		local refreshNpc = function() MapUtils:RefreshNpcServices() end
+		tinsert(serviceQuestRows, MakeMatrixPinRow({
+			["key"] = "NPCSERVICEWORLDMAPPINS",
+			["mod"] = "NPCSERVICES",
+			["label"] = "LID_NPCSERVICES",
+			["desc"] = "LID_SUBNPCSERVICESDESC",
+			["icon"] = "Interface\\Icons\\INV_Misc_Coin_02",
+			["minimapKey"] = "NPCSERVICEMINIMAPPINS",
+			["refresh"] = refreshNpc,
+			["extras"] = {
+				MakeExtraMinimapSize("NPCSERVICEWORLDMAPPINS", "NPCSERVICEMINIMAPPINS", refreshNpc, true),
+			},
+			["onConfigure"] = function() maset:SelectPage("NPCSERVICES") end,
+			["pageTooltip"] = "LID_NPCSERVICES",
+		}))
+	end
+
+	if MapUtils.RefreshQuestGivers then
+		tinsert(serviceQuestRows, MakeMatrixPinRow({
+			["key"] = "QUESTGIVERWORLDMAPPINS",
+			["mod"] = "QUESTS",
+			["label"] = "LID_ICONROW_QUESTGIVERS",
+			["desc"] = "LID_QUESTGIVERWORLDMAPPINSDESC",
+			["icon"] = "Interface\\GossipFrame\\AvailableQuestIcon",
+			["refresh"] = function() MapUtils:RefreshQuestGivers() end,
+			["onConfigure"] = function() maset:SelectPage("QUESTS") end,
+			["pageTooltip"] = "LID_QUESTS",
+		}))
+	end
+
+	if MapUtils.RefreshQuestTurnIns then
+		tinsert(serviceQuestRows, MakeMatrixPinRow({
+			["key"] = "QUESTTURNINWORLDMAPPINS",
+			["mod"] = "QUESTS",
+			["label"] = "LID_ICONROW_QUESTTURNINS",
+			["desc"] = "LID_QUESTTURNINWORLDMAPPINS",
+			["icon"] = "Interface\\GossipFrame\\ActiveQuestIcon",
+			["refresh"] = function() MapUtils:RefreshQuestTurnIns() end,
+			["onConfigure"] = function() maset:SelectPage("QUESTS") end,
+			["pageTooltip"] = "LID_QUESTS",
+		}))
+	end
+
+	local iconMatrixGroups = {
+		{
+			["key"] = "TRAVEL",
+			["label"] = "LID_ICONGRP_TRAVEL",
+			["icon"] = "Interface\\Icons\\Ability_Mount_Gryphon_01",
+			["rows"] = travelRows,
+		},
+	}
+	if #worldRows > 0 then
+		tinsert(iconMatrixGroups, {
+			["key"] = "WORLD",
+			["label"] = "LID_ICONGRP_WORLD",
+			["icon"] = "Interface\\Icons\\Spell_Arcane_TeleportStormWind",
+			["rows"] = worldRows,
+		})
+	end
+	if #serviceQuestRows > 0 then
+		tinsert(iconMatrixGroups, {
+			["key"] = "SERVICESQUESTS",
+			["label"] = "LID_ICONGRP_SERVICESQUESTS",
+			["icon"] = "Interface\\Icons\\INV_Misc_Coin_02",
+			["rows"] = serviceQuestRows,
+		})
+	end
+
+	local function SetAllIconMatrix(val)
+		for _, grp in ipairs(iconMatrixGroups) do
+			for _, row in ipairs(grp.rows) do
+				if row.setEnabled then row.setEnabled(val) end
+			end
+		end
+	end
+
+	local function ResetAllIconMatrix()
+		for _, grp in ipairs(iconMatrixGroups) do
+			for _, row in ipairs(grp.rows) do
+				if row.resetRow then row.resetRow() end
+			end
+		end
+		MapUtils:RefreshPins()
+		if MapUtils.RefreshTransports then MapUtils:RefreshTransports() end
+		if MapUtils.RefreshAreaPOIs then MapUtils:RefreshAreaPOIs() end
+		if MapUtils.RefreshLibraryBooks then MapUtils:RefreshLibraryBooks() end
+		if MapUtils.RefreshProfessionLocations then MapUtils:RefreshProfessionLocations() end
+		if MapUtils.RefreshDarkmoonFaire then MapUtils:RefreshDarkmoonFaire() end
+		if MapUtils.RefreshNpcServices then MapUtils:RefreshNpcServices() end
+		if MapUtils.RefreshQuestGivers then MapUtils:RefreshQuestGivers() end
+		if MapUtils.RefreshQuestTurnIns then MapUtils:RefreshQuestTurnIns() end
+		if MapUtils.RefreshPinToggles then MapUtils:RefreshPinToggles() end
+		Appearance.Sync()
+		if maset ~= nil then maset:UpdateDependencies() end
+	end
+
+	maset:AddIconMatrix({
+		["label"] = "LID_MAPICONS",
+		["search"] = "mapicons pins icons zone azeroth minimap size",
+		["whatsNew"] = false,
+		["summaryFunc"] = function()
+			local total, active = 0, 0
+			for _, grp in ipairs(iconMatrixGroups) do
+				for _, row in ipairs(grp.rows) do
+					total = total + 1
+					if row.getEnabled and row.getEnabled() then active = active + 1 end
+				end
+			end
+
+			return format(MapUtils:Trans("LID_ICONMATRIX_SUMMARY"), active, total)
+		end,
+		["actions"] = {
+			{["label"] = "LID_DEFAULTS", ["func"] = ResetAllIconMatrix},
+			{["label"] = "LID_SHOWALL", ["func"] = function() SetAllIconMatrix(true) end},
+			{["label"] = "LID_HIDEALL", ["func"] = function() SetAllIconMatrix(false) end},
+		},
+		["columns"] = {
+			["nameLabel"] = "LID_ICONCOL_CATEGORY",
+			["zoneLabel"] = "LID_ICONCOL_ZONE",
+			["zoneDesc"] = "LID_ICONMATRIX_COL_ZONE_DESC",
+			["azerothLabel"] = "LID_ICONCOL_WORLD",
+			["azerothDesc"] = "LID_ICONMATRIX_COL_AZEROTH_DESC",
+			["minimapLabel"] = "LID_ICONCOL_MINIMAP",
+			["minimapDesc"] = "LID_ICONMATRIX_COL_MINIMAP_DESC",
+			["sizeLabel"] = "LID_ICONCOL_SIZE",
+			["sizeDesc"] = "LID_ICONMATRIX_COL_SIZE_DESC",
+			["sizeResetHint"] = "LID_ICONMATRIX_SIZE_RESET",
+		},
+		["groups"] = iconMatrixGroups,
+	})
+
+	if MapUtils.HasNpcServicesData ~= nil and MapUtils:HasNpcServicesData() then
+		local refreshNpc = function() MapUtils:RefreshNpcServices() end
+		AddCategory("NPCSERVICES", 1, nil, "2026-12-22", "LID_SUBNPCSERVICESDESC", MakeModuleToggle("NPCSERVICES"), nil, "Interface\\Icons\\INV_Misc_Coin_02", "LID_NAV_ONTHEMAP")
+		AddTooltip(AddPinCategory("NPCSERVICEWORLDMAPPINS", refreshNpc, "LID_NPCSERVICEWORLDMAPPINS", "2026-12-22"), "LID_NPCSERVICEWORLDMAPPINS", "LID_NPCSERVICEWORLDMAPPINSDESC")
+		AddCheckbox("NPCSERVICEMINIMAPPINS", true, refreshNpc, "LID_MINIMAPPINS", "2026-12-22")
+		AddPinMinimapSize("NPCSERVICEWORLDMAPPINS", "NPCSERVICEMINIMAPPINS", refreshNpc)
+		AddTooltip(
+			maset:AddDependency(
+				AddCheckbox("NPCSERVICEALLCLASSES", false, refreshNpc, nil, "2026-12-22"),
+				function() return MapUtils:GetConfig("NPCSERVICEWORLDMAPPINS_ENABLED", true) or MapUtils:GetConfig("NPCSERVICEMINIMAPPINS", true) end
+			),
+			"LID_NPCSERVICEALLCLASSES",
+			"LID_NPCSERVICEALLCLASSESDESC"
+		)
+		AddTooltip(
+			maset:AddDependency(
+				AddCheckbox("NPCSERVICEPATROLPATH", true, refreshNpc, nil, "2026-12-30"),
+				function() return MapUtils:GetConfig("NPCSERVICEWORLDMAPPINS_ENABLED", true) end
+			),
+			"LID_NPCSERVICEPATROLPATH",
+			"LID_NPCSERVICEPATROLPATHDESC"
+		)
+		AddTooltip(
+			maset:AddDependency(
+				AddCheckbox("NPCSERVICEPATROLMOVE", true, refreshNpc, nil, "2026-12-30"),
+				function() return MapUtils:GetConfig("NPCSERVICEWORLDMAPPINS_ENABLED", true) end
+			),
+			"LID_NPCSERVICEPATROLMOVE",
+			"LID_NPCSERVICEPATROLMOVEDESC"
+		)
+
+		local npcGroups = {}
+		local allNpcLeaves = {}
+		local function MakeNpcServiceRow(leaf)
+			local iconSpec = leaf.atlas ~= nil and {["atlas"] = leaf.atlas[1], ["fallback"] = leaf.file} or leaf.file
+
+			return {
+				["label"] = leaf.label,
+				["icon"] = iconSpec,
+				["added"] = leaf.added,
+				["search"] = leaf.key .. " " .. leaf.id,
+				["getEnabled"] = function()
+					return MapUtils:GetNpcServiceOption(leaf.key, leaf.default) or MapUtils:GetNpcServiceMinimapOption(leaf.key, leaf.default)
+				end,
+				["setEnabled"] = function(v) MapUtils:SetNpcServiceBothOptions(leaf.key, v) end,
+				["getZone"] = function() return MapUtils:GetNpcServiceOption(leaf.key, leaf.default) end,
+				["setZone"] = function(v) MapUtils:SetNpcServiceOption(leaf.key, v) end,
+				["getMinimap"] = function() return MapUtils:GetNpcServiceMinimapOption(leaf.key, leaf.default) end,
+				["setMinimap"] = function(v) MapUtils:SetNpcServiceMinimapOption(leaf.key, v) end,
+			}
+		end
+
+		local function CollectNpcLeaves(nodes, outRows)
+			for _, node in ipairs(nodes or {}) do
+				local avail = MapUtils:IsNpcServiceNodeAvailable(node)
+				if avail and node.children ~= nil then
+					CollectNpcLeaves(node.children, outRows)
+				elseif avail and node.key ~= nil then
+					tinsert(allNpcLeaves, node)
+					tinsert(outRows, MakeNpcServiceRow(node))
+				end
+			end
+		end
+
+		for _, topNode in ipairs(MapUtils:GetNpcServiceTree() or {}) do
+			if MapUtils:IsNpcServiceNodeAvailable(topNode) then
+				local grpRows = {}
+				CollectNpcLeaves(topNode.children, grpRows)
+				if #grpRows > 0 then
+					local curNode = topNode
+					local iconSpec = topNode.atlas ~= nil and {["atlas"] = topNode.atlas[1], ["fallback"] = topNode.file} or topNode.file
+					tinsert(npcGroups, {
+						["key"] = "NPC_" .. strupper(topNode.id),
+						["label"] = topNode.label,
+						["icon"] = iconSpec,
+						["setGroup"] = function(v) MapUtils:SetNpcServiceGroupBoth(curNode, v) end,
+						["rows"] = grpRows,
+					})
+				end
+			end
+		end
+
+		maset:AddIconMatrix({
+			["label"] = "LID_NPCSERVICES",
+			["search"] = "npcservices vendors facilities trainers minimap",
+			["whatsNew"] = false,
+			["summaryFunc"] = function()
+				local active = 0
+				for _, leaf in ipairs(allNpcLeaves) do
+					if MapUtils:GetNpcServiceOption(leaf.key, leaf.default) or MapUtils:GetNpcServiceMinimapOption(leaf.key, leaf.default) then active = active + 1 end
+				end
+
+				return format(MapUtils:Trans("LID_NPCSERVICES_MATRIX_SUMMARY"), active, #allNpcLeaves)
+			end,
+			["actions"] = {
+				{["label"] = "LID_DEFAULTS", ["func"] = function() MapUtils:ResetNpcServiceDefaults() end},
+				{["label"] = "LID_SHOWALL", ["func"] = function() MapUtils:SetAllNpcServices(true) end},
+				{["label"] = "LID_HIDEALL", ["func"] = function() MapUtils:SetAllNpcServices(false) end},
+			},
+			["columns"] = {
+				["nameLabel"] = "LID_ICONCOL_CATEGORY",
+				["zoneLabel"] = "LID_ICONCOL_ZONE",
+				["zoneDesc"] = "LID_ICONMATRIX_COL_ZONE_DESC",
+				["azeroth"] = false,
+				["minimap"] = true,
+				["minimapLabel"] = "LID_ICONCOL_MINIMAP",
+				["minimapDesc"] = "LID_ICONMATRIX_COL_MINIMAP_DESC",
+				["size"] = false,
+				["configure"] = false,
+			},
+			["groups"] = npcGroups,
+		})
 	end
 
 	if MapUtils:IsForever() or MapUtils.RefreshQuestTurnIns or MapUtils.RefreshQuestGivers or MapUtils.HasQuestItemTooltip then
-		AddCategory("QUESTS", 2, nil, ADDED_1104, "LID_MODQUESTSDESC", MakeModuleToggle("QUESTS"), true)
+		AddCategory("QUESTS", 1, nil, ADDED_1104, "LID_MODQUESTSDESC", MakeModuleToggle("QUESTS"), nil, "Interface\\GossipFrame\\AvailableQuestIcon", "LID_NAV_ONTHEMAP")
 		if MapUtils.RefreshQuestGivers then
+			AddCategory("QUESTSGIVERS", 2, "LID_QUESTS_GIVERS_GRP", ADDED_1104)
 			local questIcons = {
 				["QUESTGIVERNORMAL"] = "Interface\\GossipFrame\\AvailableQuestIcon",
 				["QUESTGIVERDUNGEON"] = MapUtils.QUEST_DUNGEON_START_ICON or "Interface\\AddOns\\MapUtils\\media\\quest_dungeon_start",
@@ -1667,16 +2250,50 @@ function MapUtils:InitSetting()
 				Requires(AddCheckbox(key, false, function() MapUtils:RefreshQuestGivers() end, nil, added, questIcons[key]), "QUESTGIVERWORLDMAPPINS_ENABLED")
 			end
 
+			if MapUtils.IsLowLevelQuestsShown ~= nil and MapUtils.SetLowLevelQuestsShown ~= nil then
+				local lowLevelIcon = {
+					["atlas"] = "TrivialQuests",
+					["fallback"] = "Interface\\Minimap\\Tracking\\TrivialQuests",
+				}
+				local lowLevel = maset:AddCheckbox({
+					["label"] = "LID_QUESTGIVERLOWLEVEL",
+					["textFunc"] = MakeCheckboxTextFunc("LID_QUESTGIVERLOWLEVEL", lowLevelIcon),
+					["search"] = "QUESTGIVERLOWLEVEL low level trivial",
+					["added"] = "2026-12-30",
+					["value"] = MapUtils:IsLowLevelQuestsShown(),
+					["func"] = function(value)
+						MapUtils:SetLowLevelQuestsShown(value)
+						Appearance.Sync()
+						maset:UpdateDependencies()
+					end,
+				})
+				optionCheckboxes["QUESTGIVERLOWLEVEL"] = lowLevel
+				Requires(lowLevel, "QUESTGIVERWORLDMAPPINS_ENABLED")
+				AddTooltip(lowLevel, "LID_QUESTGIVERLOWLEVEL", "LID_QUESTGIVERLOWLEVELDESC")
+			end
+
 			local unexplored = AddCheckbox("QUESTGIVERSHOWUNEXPLORED", true, function() MapUtils:RefreshQuestGivers() end, "LID_SHOWUNEXPLORED", "2026-12-07")
 			Requires(unexplored, "QUESTGIVERWORLDMAPPINS_ENABLED")
 			AddTooltip(unexplored, "LID_SHOWUNEXPLORED", "LID_QUESTGIVERSHOWUNEXPLOREDDESC")
+			local hideRep = AddCheckbox("QUESTGIVERHIDEREPUTATION", true, function()
+				MapUtils:RefreshQuestGivers()
+				if MapUtils.RefreshQuestNameplates ~= nil then MapUtils:RefreshQuestNameplates() end
+			end, nil, "2026-12-20")
+			Requires(hideRep, "QUESTGIVERWORLDMAPPINS_ENABLED")
+			AddTooltip(hideRep, "LID_QUESTGIVERHIDEREPUTATION", "LID_QUESTGIVERHIDEREPUTATIONDESC")
+			if hideRep.uiElement ~= nil and hideRep.uiElement.setting ~= nil then hideRep.uiElement.setting.tooltip = "LID_QUESTGIVERHIDEREPUTATIONDESC" end
 			if MapUtils:GetQuestTurnInDefault() then AddTooltip(AddCheckbox("QUESTGIVERTURNIN", true, function() MapUtils:RefreshQuestGivers() end, nil, ADDED_1104, "Interface\\GossipFrame\\ActiveQuestIcon"), "LID_QUESTGIVERTURNIN", "LID_QUESTGIVERTURNINDESC") end
 		end
 
-		if MapUtils.RefreshQuestTurnIns then AddPinCategory("QUESTTURNINWORLDMAPPINS", function() MapUtils:RefreshQuestTurnIns() end, "LID_QUESTTURNINWORLDMAPPINS", "2026-10-07", "Interface\\GossipFrame\\ActiveQuestIcon") end
-		if MapUtils.HasQuestItemTooltip then AddTooltip(AddCheckbox("QUESTITEMTOOLTIP", true, nil, nil, "2026-11-24"), "LID_QUESTITEMTOOLTIP", "LID_QUESTITEMTOOLTIPDESC") end
-		if MapUtils.HasQuestNpcTooltip then AddTooltip(AddCheckbox("QUESTNPCTOOLTIP", true, nil, nil, "2026-12-12"), "LID_QUESTNPCTOOLTIP", "LID_QUESTNPCTOOLTIPDESC") end
+		if MapUtils.RefreshQuestTurnIns or MapUtils.HasQuestItemTooltip or MapUtils.HasQuestNpcTooltip then
+			AddCategory("QUESTSTURNINS", 2, "LID_QUESTS_TURNINS_GRP")
+			if MapUtils.RefreshQuestTurnIns then AddPinCategory("QUESTTURNINWORLDMAPPINS", function() MapUtils:RefreshQuestTurnIns() end, "LID_QUESTTURNINWORLDMAPPINS", "2026-10-07", "Interface\\GossipFrame\\ActiveQuestIcon") end
+			if MapUtils.HasQuestItemTooltip then AddTooltip(AddCheckbox("QUESTITEMTOOLTIP", true, nil, nil, "2026-11-24"), "LID_QUESTITEMTOOLTIP", "LID_QUESTITEMTOOLTIPDESC") end
+			if MapUtils.HasQuestNpcTooltip then AddTooltip(AddCheckbox("QUESTNPCTOOLTIP", true, nil, nil, "2026-12-12"), "LID_QUESTNPCTOOLTIP", "LID_QUESTNPCTOOLTIPDESC") end
+		end
+
 		if MapUtils.RefreshQuestNameplates then
+			AddCategory("QUESTSNAMEPLATES", 2, "LID_QUESTS_NAMEPLATES_GRP", "2026-12-03")
 			local function RefreshNameplates()
 				MapUtils:RefreshQuestNameplates()
 			end
@@ -1703,9 +2320,9 @@ function MapUtils:InitSetting()
 					"QUESTNAMEPLATEANCHOR",
 					"LEFT",
 					{
-						{["value"] = "LEFT", ["label"] = MapUtils:Trans("LID_QUESTNAMEPLATELEFT")},
-						{["value"] = "RIGHT", ["label"] = MapUtils:Trans("LID_QUESTNAMEPLATERIGHT")},
-						{["value"] = "TOP", ["label"] = MapUtils:Trans("LID_QUESTNAMEPLATETOP")}
+						{["value"] = "LEFT", ["label"] = "LID_QUESTNAMEPLATELEFT"},
+						{["value"] = "RIGHT", ["label"] = "LID_QUESTNAMEPLATERIGHT"},
+						{["value"] = "TOP", ["label"] = "LID_QUESTNAMEPLATETOP"}
 					},
 					RefreshNameplates,
 					nil,
@@ -1719,71 +2336,7 @@ function MapUtils:InitSetting()
 		end
 	end
 
-	AddCategory("NAVIGATION", 1, nil, ADDED_0928, "LID_MODNAVIGATIONDESC", MakeModuleToggle("NAVIGATION"))
-	AddTooltip(AddCheckbox("ALWAYSSHOWWAYPOINT", false, nil, nil, ADDED_0928), "LID_ALWAYSSHOWWAYPOINT", "LID_ALWAYSSHOWWAYPOINTDESC")
-	AddTooltip(AddCheckbox("WAYPOINTPINICON", true, function() if MapUtils.UpdateWaypointPinBadge ~= nil then MapUtils:UpdateWaypointPinBadge() end end, nil, "2026-12-01"), "LID_WAYPOINTPINICON", "LID_WAYPOINTPINICONDESC")
-	AddTooltip(AddCheckbox("WAYPOINTFADE", true, nil, nil, "2026-11-30"), "LID_WAYPOINTFADE", "LID_WAYPOINTFADEDESC")
-	Requires(AddSlider("WAYPOINTFADERADIUS", 15, 5, 100, 5, nil, nil, "2026-11-30"), "WAYPOINTFADE")
-	if (C_Navigation and C_Navigation.GetDistance) or WorldMapPin_GetDistance then
-		AddDropdown("WAYPOINTDISTANCE", "METERS", {
-			{["value"] = "METERS", ["label"] = MapUtils:Trans("LID_DISTANCEMETERS")},
-			{["value"] = "YARDS", ["label"] = MapUtils:Trans("LID_DISTANCEYARDS")}
-		})
-	end
-
-	AddCategory("INSTANCEMAPS", 1, nil, ADDED_1004, "LID_MODINSTANCESDESC", MakeModuleToggle("INSTANCEMAPS"))
-	if MapUtils.nativeInstanceMaps then
-		AddCheckbox("DUNGEONMAPS", true, nil, nil, ADDED_0927)
-		AddCheckbox("RAIDMAPS", true, nil, nil, ADDED_0927)
-	else
-		if MapUtils.IsInstancePositionAvailable ~= nil and MapUtils:IsInstancePositionAvailable() then
-			AddTooltip(AddSharedCheckbox("INSTANCEPLAYERPOS", "LID_INSTANCEPLAYERPOS", "2026-11-26"), "LID_INSTANCEPLAYERPOS", "LID_INSTANCEPLAYERPOSDESC")
-			AddTooltip(AddSharedCheckbox("INSTANCEGROUPPOS", "LID_INSTANCEGROUPPOS", "2026-11-28"), "LID_INSTANCEGROUPPOS", "LID_INSTANCEGROUPPOSDESC")
-		end
-		if MapUtils.GetInstancePinScale ~= nil then
-			local pinScale = maset:AddSlider({
-				["label"] = "LID_INSTANCEPINSCALE",
-				["search"] = "INSTANCEPINSCALE",
-				["added"] = "2026-11-30",
-				["value"] = math.floor(MapUtils:GetInstancePinScale() * 100 + 0.5),
-				["min"] = 50,
-				["max"] = 250,
-				["step"] = 5,
-				["decimals"] = 0,
-				["func"] = function(value) MapUtils:SetInstancePinScale(value / 100) end
-			})
-			maset:AddDependency(pinScale, function() return type(MAUTTAB) ~= "table" or MAUTTAB["INSTANCEPLAYERPOS"] ~= false or MAUTTAB["INSTANCEGROUPPOS"] ~= false end, 0)
-		end
-		AddTooltip(AddSharedCheckbox("INSTANCEMAPTOOLBAR", "LID_INSTANCEMAPTOOLBAR", "2026-12-17"), "LID_INSTANCEMAPTOOLBAR", "LID_INSTANCEMAPTOOLBARDESC")
-		AddTooltip(AddSharedCheckbox("INSTANCEMAPGROUPLIST", "LID_INSTANCEMAPGROUPLIST", "2026-12-17"), "LID_INSTANCEMAPGROUPLIST", "LID_INSTANCEMAPGROUPLISTDESC")
-		AddSharedCheckbox("INSTANCEPINS_BOSS", "LID_SHOWBOSSPINS", ADDED_1004)
-		AddTooltip(AddSharedCheckbox("INSTANCEPINS_PATROL", "LID_ANIMATEPATROLBOSSES", "2026-12-11"), "LID_ANIMATEPATROLBOSSES", "LID_ANIMATEPATROLBOSSESDESC")
-		AddTooltip(AddSharedCheckbox("INSTANCEPINS_ROUTE", "LID_SHOWINSTANCEROUTE", "2026-12-17"), "LID_SHOWINSTANCEROUTE", "LID_SHOWINSTANCEROUTEDESC")
-		AddTooltip(AddSharedCheckbox("BOSSDRAGONS", "LID_BOSSDRAGONS", "2026-11-30"), "LID_BOSSDRAGONS", "LID_BOSSDRAGONSDESC")
-		AddTooltip(AddSharedCheckbox("BOSSRAREDRAGONS", "LID_BOSSRAREDRAGONS", "2026-11-30"), "LID_BOSSRAREDRAGONS", "LID_BOSSRAREDRAGONSDESC")
-		AddSharedCheckbox("INSTANCEPINS_ITEM", "LID_SHOWQUESTITEMPINS", ADDED_1004)
-		AddSharedCheckbox("INSTANCEPINS_QUEST", "LID_SHOWQUESTPINS", "2026-11-15")
-		AddSharedCheckbox("INSTANCEPINS_ENTRANCE", "LID_SHOWENTRANCEPINS", ADDED_1004)
-		AddSharedCheckbox("INSTANCEPINS_LEVEL", "LID_SHOWLEVELPINS", ADDED_1004)
-	end
-
-	AddCategory("RAREALERTS", 1, nil, ADDED_1202, "LID_MODRAREALERTSDESC", MakeModuleToggle("RAREALERTS"))
-	AddSharedCheckbox("RAREALERT_DUNGEON", "LID_RAREALERT_DUNGEON", ADDED_1202)
-	AddSharedCheckbox("RAREALERT_WORLD", "LID_RAREALERT_WORLD", ADDED_1202)
-	maset:AddActionRow({
-		["search"] = "rarealert raretest test",
-		["whatsNew"] = false,
-		["buttons"] = {
-			{
-				["label"] = "LID_RAREALERTTEST",
-				["func"] = function()
-					if MapUtils.RareAlert ~= nil then MapUtils.RareAlert:Test() end
-				end,
-			},
-		},
-	})
-
-	AddCategory("SOCIAL", 1, nil, ADDED_1202, "LID_MODSOCIALDESC", MakeModuleToggle("SOCIAL"))
+	AddCategory("SOCIAL", 1, nil, ADDED_1202, "LID_MODSOCIALDESC", MakeModuleToggle("SOCIAL"), nil, "Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend", "LID_NAV_ONTHEMAP")
 	if MapUtils.RefreshPartyMembers then
 		AddCategory("SOCIALPARTY", 2, "LID_PARTYWIDGET", "2026-11-28")
 		local refreshParty = function() MapUtils:RefreshPartyMembers() end
@@ -1828,13 +2381,140 @@ function MapUtils:InitSetting()
 		AddTooltip(AddPinCategory("CUSTOMMARKERWORLDMAPPINS", function() MapUtils:RefreshCustomMarkers() end, "LID_CUSTOMMARKERWORLDMAPPINS", "2026-11-13"), "LID_CUSTOMMARKERWORLDMAPPINS", "LID_CUSTOMMARKERWORLDMAPPINSDESC")
 	end
 
-	AddCategory("BATTLEFIELDMAP", 1, nil, ADDED_0927, "LID_MODBATTLEFIELDDESC", MakeModuleToggle("BATTLEFIELDMAP"))
+	AddCategory("INSTANCEMAPS", 1, nil, ADDED_1004, "LID_MODINSTANCESDESC", MakeModuleToggle("INSTANCEMAPS"), nil, "Interface\\Icons\\INV_Misc_Key_14", "LID_NAV_WORLD")
+	if MapUtils.nativeInstanceMaps then
+		AddCheckbox("DUNGEONMAPS", true, nil, nil, ADDED_0927)
+		AddCheckbox("RAIDMAPS", true, nil, nil, ADDED_0927)
+	else
+		if MapUtils.IsInstancePositionAvailable ~= nil and MapUtils:IsInstancePositionAvailable() then
+			AddTooltip(AddSharedCheckbox("INSTANCEPLAYERPOS", "LID_INSTANCEPLAYERPOS", "2026-11-26"), "LID_INSTANCEPLAYERPOS", "LID_INSTANCEPLAYERPOSDESC")
+			AddTooltip(AddSharedCheckbox("INSTANCEGROUPPOS", "LID_INSTANCEGROUPPOS", "2026-11-28"), "LID_INSTANCEGROUPPOS", "LID_INSTANCEGROUPPOSDESC")
+		end
+		if MapUtils.GetInstancePinScale ~= nil then
+			local pinScale = maset:AddSlider({
+				["label"] = "LID_INSTANCEPINSCALE",
+				["search"] = "INSTANCEPINSCALE",
+				["added"] = "2026-11-30",
+				["value"] = math.floor(MapUtils:GetInstancePinScale() * 100 + 0.5),
+				["min"] = 50,
+				["max"] = 250,
+				["step"] = 5,
+				["decimals"] = 0,
+				["func"] = function(value) MapUtils:SetInstancePinScale(value / 100) end
+			})
+			maset:AddDependency(pinScale, function() return type(MAUTTAB) ~= "table" or MAUTTAB["INSTANCEPLAYERPOS"] ~= false or MAUTTAB["INSTANCEGROUPPOS"] ~= false end, 0)
+		end
+		AddTooltip(AddSharedCheckbox("INSTANCEMAPTOOLBAR", "LID_INSTANCEMAPTOOLBAR", "2026-12-17"), "LID_INSTANCEMAPTOOLBAR", "LID_INSTANCEMAPTOOLBARDESC")
+		AddTooltip(AddSharedCheckbox("INSTANCEMAPGROUPLIST", "LID_INSTANCEMAPGROUPLIST", "2026-12-17"), "LID_INSTANCEMAPGROUPLIST", "LID_INSTANCEMAPGROUPLISTDESC")
+		AddSharedCheckbox("INSTANCEPINS_BOSS", "LID_SHOWBOSSPINS", ADDED_1004)
+		AddTooltip(AddSharedCheckbox("INSTANCEPINS_PATROL", "LID_ANIMATEPATROLBOSSES", "2026-12-11"), "LID_ANIMATEPATROLBOSSES", "LID_ANIMATEPATROLBOSSESDESC")
+		AddTooltip(AddSharedCheckbox("INSTANCEPINS_ROUTE", "LID_SHOWINSTANCEROUTE", "2026-12-17"), "LID_SHOWINSTANCEROUTE", "LID_SHOWINSTANCEROUTEDESC")
+		AddTooltip(AddSharedCheckbox("BOSSDRAGONS", "LID_BOSSDRAGONS", "2026-11-30"), "LID_BOSSDRAGONS", "LID_BOSSDRAGONSDESC")
+		AddTooltip(AddSharedCheckbox("BOSSRAREDRAGONS", "LID_BOSSRAREDRAGONS", "2026-11-30"), "LID_BOSSRAREDRAGONS", "LID_BOSSRAREDRAGONSDESC")
+		AddSharedCheckbox("INSTANCEPINS_ITEM", "LID_SHOWQUESTITEMPINS", ADDED_1004)
+		AddSharedCheckbox("INSTANCEPINS_QUEST", "LID_SHOWQUESTPINS", "2026-11-15")
+		AddSharedCheckbox("INSTANCEPINS_ENTRANCE", "LID_SHOWENTRANCEPINS", ADDED_1004)
+		AddSharedCheckbox("INSTANCEPINS_LEVEL", "LID_SHOWLEVELPINS", ADDED_1004)
+	end
+
+	AddCategory("RAREALERTS", 1, nil, ADDED_1202, "LID_MODRAREALERTSDESC", MakeModuleToggle("RAREALERTS"), nil, "Interface\\TargetingFrame\\UI-RaidTargetingIcon_8", "LID_NAV_WORLD")
+	AddSharedCheckbox("RAREALERT_DUNGEON", "LID_RAREALERT_DUNGEON", ADDED_1202)
+	AddSharedCheckbox("RAREALERT_WORLD", "LID_RAREALERT_WORLD", ADDED_1202)
+	maset:AddActionRow({
+		["search"] = "rarealert raretest test",
+		["whatsNew"] = false,
+		["buttons"] = {
+			{
+				["label"] = "LID_RAREALERTTEST",
+				["func"] = function()
+					if MapUtils.RareAlert ~= nil then MapUtils.RareAlert:Test() end
+				end,
+			},
+		},
+	})
+
+	AddCategory("BATTLEFIELDMAP", 1, nil, ADDED_0927, "LID_MODBATTLEFIELDDESC", MakeModuleToggle("BATTLEFIELDMAP"), nil, "Interface\\Icons\\INV_Misc_Map02", "LID_NAV_WORLD")
 	AddCheckbox("BATTLEFIELDMAPSCALE", true, function() MapUtils:RefreshBattlefieldMap() end, nil, ADDED_0927)
 	AddCheckbox("BATTLEFIELDMAPFADE", true, function() MapUtils:RefreshBattlefieldMap() end, nil, ADDED_0927)
 	Requires(AddSlider("BATTLEFIELDMAPFADEOPACITY", 50, 0, 100, 5, function() MapUtils:RefreshBattlefieldMap() end, "LID_WORLDMAPFADEOPACITY", ADDED_0927), "BATTLEFIELDMAPFADE")
 
+	AddCategory("NAVIGATION", 1, nil, ADDED_0928, "LID_MODNAVIGATIONDESC", MakeModuleToggle("NAVIGATION"), nil, "Interface\\Icons\\INV_Misc_Map_01", "LID_NAV_ADDON")
+	if MapUtils.RefreshMapSearch ~= nil then
+		AddCategory("MAPSEARCH", 2, "LID_SEARCHWIDGET", "2026-12-28")
+		local refreshSearch = function() MapUtils:RefreshMapSearch() end
+		AddTooltip(AddCheckbox("SEARCHWIDGET", false, refreshSearch, nil, "2026-12-28"), "LID_SEARCHWIDGET", "LID_SEARCHWIDGETDESC")
+		Requires(AddDropdown("SEARCHWIDGETMODE", "BAR", {
+			{["value"] = "BAR", ["label"] = "LID_SEARCHMODE_BAR"},
+			{["value"] = "BUTTON", ["label"] = "LID_SEARCHMODE_BUTTON"},
+		}, refreshSearch, nil, "2026-12-28"), "SEARCHWIDGET")
+		AddTooltip(Requires(AddCheckbox("SEARCHSETWAYPOINT", true, nil, nil, "2026-12-28"), "SEARCHWIDGET"), "LID_SEARCHSETWAYPOINT", "LID_SEARCHSETWAYPOINTDESC")
+	end
+
+	AddCategory("WAYPOINTNAV", 2, "LID_NAVIGATION", ADDED_0928)
+	AddTooltip(AddCheckbox("ALWAYSSHOWWAYPOINT", false, nil, nil, ADDED_0928), "LID_ALWAYSSHOWWAYPOINT", "LID_ALWAYSSHOWWAYPOINTDESC")
+	AddTooltip(AddCheckbox("WAYPOINTPINICON", true, function() if MapUtils.UpdateWaypointPinBadge ~= nil then MapUtils:UpdateWaypointPinBadge() end end, nil, "2026-12-01"), "LID_WAYPOINTPINICON", "LID_WAYPOINTPINICONDESC")
+	AddTooltip(AddCheckbox("WAYPOINTFADE", true, nil, nil, "2026-11-30"), "LID_WAYPOINTFADE", "LID_WAYPOINTFADEDESC")
+	Requires(AddSlider("WAYPOINTFADERADIUS", 15, 5, 100, 5, nil, nil, "2026-11-30"), "WAYPOINTFADE")
+	if (C_Navigation and C_Navigation.GetDistance) or WorldMapPin_GetDistance then
+		AddDropdown("WAYPOINTDISTANCE", "METERS", {
+			{["value"] = "METERS", ["label"] = "LID_DISTANCEMETERS"},
+			{["value"] = "YARDS", ["label"] = "LID_DISTANCEYARDS"}
+		})
+	end
+
+	if MapUtils.RefreshNavWidget ~= nil then
+		AddCategory("NAVROUTE", 2, "LID_NAV_TITLE", "2026-12-29")
+		if maset.AddWarningBanner ~= nil then
+			maset:AddWarningBanner({
+				["title"] = "LID_NAV_IMMERSION_TITLE",
+				["text"] = "LID_NAV_IMMERSION_WARN",
+			})
+		end
+		local refreshNav = function() MapUtils:RefreshNavWidget() end
+		AddTooltip(AddCheckbox("NAVENABLED", false, refreshNav, "LID_NAVENABLED", "2026-12-29"), "LID_NAVENABLED", "LID_NAVENABLEDDESC")
+		AddTooltip(Requires(AddCheckbox("NAVONWAYPOINT", true, refreshNav, "LID_NAVONWAYPOINT", "2026-12-29"), "NAVENABLED"), "LID_NAVONWAYPOINT", "LID_NAVONWAYPOINTDESC")
+		AddTooltip(Requires(AddCheckbox("NAVMAPROUTE", true, refreshNav, "LID_NAVMAPROUTE", "2026-12-29"), "NAVENABLED"), "LID_NAVMAPROUTE", "LID_NAVMAPROUTEDESC")
+		AddTooltip(Requires(AddCheckbox("NAVHIGHLIGHTTAXI", true, refreshNav, "LID_NAVHIGHLIGHTTAXI", "2026-12-29"), "NAVENABLED"), "LID_NAVHIGHLIGHTTAXI", "LID_NAVHIGHLIGHTTAXIDESC")
+		AddTooltip(Requires(AddCheckbox("NAVAUTOFLY", false, refreshNav, "LID_NAVAUTOFLY", "2026-12-29"), "NAVENABLED"), "LID_NAVAUTOFLY", "LID_NAVAUTOFLYDESC")
+	end
+
+	AddCategory("GENERAL", 1, nil, nil, "LID_MODGENERALDESC", nil, nil, "Interface\\Icons\\Trade_Engineering", "LID_NAV_ADDON")
+	if MapUtils.GetDesign ~= nil then
+		Appearance.designDropdown = maset:AddDropdown({
+			["label"] = "LID_DESIGN",
+			["search"] = "DESIGN",
+			["added"] = ADDED_1202,
+			["value"] = MapUtils:GetDesign(),
+			["choices"] = {
+				{["value"] = "modern", ["label"] = "LID_DESIGNMODERN"},
+				{["value"] = "materialdark", ["label"] = "LID_DESIGNMATERIALDARK"},
+				{["value"] = "materiallight", ["label"] = "LID_DESIGNMATERIALLIGHT"},
+				{["value"] = "forever", ["label"] = "LID_DESIGNFOREVER"},
+			},
+			["func"] = function(value) MapUtils:SetDesign(value) end
+		})
+	end
+
+	AddCheckbox("MMBTN", MapUtils:GetWoWBuild() ~= "RETAIL", function()
+		if MAUTTAB["MMBTN"] then
+			MapUtils:ShowMMBtn("MapUtils")
+		else
+			MapUtils:HideMMBtn("MapUtils")
+		end
+	end)
+
+	if AddonCompartmentFrame and AddonCompartmentFrame.RegisterAddon and MapUtils.SetAddonCompartmentEnabled then
+		AddCheckbox("ADDONCOMPARTMENT", true, function()
+			MapUtils:SetAddonCompartmentEnabled("MapUtils", MapUtils:GetConfig("ADDONCOMPARTMENT", true))
+		end, nil, "2026-11-16")
+	end
+
+	MapUtils.WhatsNew:AddSettingsCheckbox(maset, "2026-11-13")
+	if MapUtils.RefreshCommChannel then AddTooltip(AddCheckbox("COMMCHANNEL", true, function() MapUtils:RefreshCommChannel() end, nil, "2026-10-28"), "LID_COMMCHANNEL", "LID_COMMCHANNELDESC") end
+
 	Appearance.Sync()
 	maset:UpdateDependencies()
+	if maset.ApplyDesign ~= nil then maset:ApplyDesign() end
 	maset:ResumeLayout()
 	MapUtils:CreateMinimapButton({
 		["name"] = "MapUtils",

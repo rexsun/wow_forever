@@ -195,59 +195,70 @@ MapUtils.SPIRITHEALERS = {
 		{kind = "spirithealer", x = 0.7590, y = 0.5450},
 	},
 }
-local ICON_SIZE = 20
-local DUNGEON_ICON_SIZE = 32
-local POI_START_SCALE = 1
-local POI_END_SCALE = 1.2
-local WAYPOINT_TOLERANCE = 0.001
-local SUPERTRACKED_ALPHA = 0.5
-local SUPERTRACKED_MIN_DISTANCE = 1000
-local TRACKED_ICON_SCALE = 0.72
-local MEETING_STONE_ICON_SCALE = 0.8
-local SHIP_ICON_SCALE = 1.4
-local PUSHED_OFFSET = 1
-local CIRCLE_TRACKED = "UI-QuestPoi-QuestNumber-SuperTracked"
-local CIRCLE_TRACKED_PUSHED = "UI-QuestPoi-QuestNumber-Pressed-SuperTracked"
-local CIRCLE_PUSHED = "UI-QuestPoi-QuestNumber-Pressed"
-local UPDATE_INTERVAL = 0.05
-local WORLD_PIN_LEVEL = 2000
-local MINIMAP_PIN_LEVEL = 10
-local DEFAULT_ICON = "Interface\\Icons\\Spell_Arcane_PortalStormwind"
-local DEFAULT_FACTION = "Alliance"
-local FACTION_ICONS = {}
-FACTION_ICONS["Alliance"] = "TaxiNode_Continent_Alliance"
-FACTION_ICONS["Horde"] = "TaxiNode_Continent_Horde"
-FACTION_ICONS["Neutral"] = "TaxiNode_Continent_Neutral"
-local FACTION_ORDER = {"Alliance", "Horde", "Neutral"}
-local ICON_CANDIDATES = {"TaxiNode_Continent", "MagePortalAlliance", "MagePortalHorde", "Portal", "Ferry", "TransportShip", "Vehicle-Temporary-Zone-Boat", "FlightMaster_Neutral"}
-local LFG_SCAN_MAX = 4000
-local MAP_SCAN_MAX = 5000
-local MAP_PRINT_LIMIT = 80
-local DEFAULT_DUNGEON_ICON = "Interface\\Icons\\INV_Misc_Bone_Skull_02"
-local DUNGEON_ICON_CANDIDATES = {"questlog-questtypeicon-dungeon", "Dungeon", "DungeonSkull", "Dungeon-Normal"}
-local PATH_ICON_CANDIDATES = {"CaveUnderground-Down", "CaveUnderground-Up"}
-local RAID_ICON_CANDIDATES = {"questlog-questtypeicon-raid", "Raid"}
-local CROSSING_ICON_CANDIDATES = {}
-CROSSING_ICON_CANDIDATES["down"] = {"CaveUnderground-Down", "Garr_LevelUpgradeArrow"}
-CROSSING_ICON_CANDIDATES["up"] = {"CaveUnderground-Up", "Garr_LevelUpgradeArrow"}
-local DEFAULT_CROSSING_ICON = "Interface\\Icons\\INV_Misc_Map_01"
-local MEETING_STONE_ICON = "Interface\\AddOns\\MapUtils\\media\\meetingstone"
-local TRANSPORT_ICONS = {}
-TRANSPORT_ICONS["ship"] = "ShipMissionIcon-Training-Map"
-TRANSPORT_ICONS["zeppelin"] = "Interface\\AddOns\\MapUtils\\media\\pier_zeppelin_orc"
-TRANSPORT_ICONS["zeppelin_undead"] = "Interface\\AddOns\\MapUtils\\media\\pier_zeppelin_undead"
-TRANSPORT_ICONS["tram"] = "Interface\\AddOns\\MapUtils\\media\\pier_tram"
-local DEFAULT_FLIGHT_ICON = "Interface\\TaxiFrame\\UI-Taxi-Icon-Green"
-local FLIGHT_ICONS = {}
-FLIGHT_ICONS["Alliance"] = "TaxiNode_Alliance"
-FLIGHT_ICONS["Horde"] = "TaxiNode_Horde"
-FLIGHT_ICONS["Neutral"] = "TaxiNode_Neutral"
-local TAXI_FACTIONS = {}
-TAXI_FACTIONS[0] = "Neutral"
-TAXI_FACTIONS[1] = "Horde"
-TAXI_FACTIONS[2] = "Alliance"
-local ZONE_MAP_TYPE = 3
-local COVERED_PIN_LEVELS = {"PIN_FRAME_LEVEL_DUNGEON_ENTRANCE", "PIN_FRAME_LEVEL_FLIGHT_POINT"}
+local CONST = {
+	ICON_SIZE = 20,
+	DUNGEON_ICON_SIZE = 32,
+	POI_START_SCALE = 1,
+	POI_END_SCALE = 1.2,
+	WAYPOINT_TOLERANCE = 0.001,
+	SUPERTRACKED_ALPHA = 0.5,
+	SUPERTRACKED_MIN_DISTANCE = 1000,
+	TRACKED_ICON_SCALE = 0.72,
+	MEETING_STONE_ICON_SCALE = 0.8,
+	SHIP_ICON_SCALE = 1.4,
+	PUSHED_OFFSET = 1,
+	CIRCLE_TRACKED = "UI-QuestPoi-QuestNumber-SuperTracked",
+	CIRCLE_TRACKED_PUSHED = "UI-QuestPoi-QuestNumber-Pressed-SuperTracked",
+	CIRCLE_PUSHED = "UI-QuestPoi-QuestNumber-Pressed",
+	UPDATE_INTERVAL = 0.05,
+	WORLD_PIN_LEVEL = 2000,
+	MINIMAP_PIN_LEVEL = 10,
+	DEFAULT_ICON = "Interface\\Icons\\Spell_Arcane_PortalStormwind",
+	DEFAULT_FACTION = "Alliance",
+	FACTION_ICONS = {
+		["Alliance"] = "TaxiNode_Continent_Alliance",
+		["Horde"] = "TaxiNode_Continent_Horde",
+		["Neutral"] = "TaxiNode_Continent_Neutral",
+	},
+	FACTION_ORDER = {"Alliance", "Horde", "Neutral"},
+	ICON_CANDIDATES = {"TaxiNode_Continent", "MagePortalAlliance", "MagePortalHorde", "Portal", "Ferry", "TransportShip", "Vehicle-Temporary-Zone-Boat", "FlightMaster_Neutral"},
+	LFG_SCAN_MAX = 4000,
+	MAP_SCAN_MAX = 5000,
+	MAP_PRINT_LIMIT = 80,
+	DEFAULT_DUNGEON_ICON = "Interface\\Icons\\INV_Misc_Bone_Skull_02",
+	DUNGEON_ICON_CANDIDATES = {"questlog-questtypeicon-dungeon", "Dungeon", "DungeonSkull", "Dungeon-Normal"},
+	PATH_ICON_CANDIDATES = {"CaveUnderground-Down", "CaveUnderground-Up"},
+	RAID_ICON_CANDIDATES = {"questlog-questtypeicon-raid", "Raid"},
+	CROSSING_ICON_CANDIDATES = {
+		["down"] = {"CaveUnderground-Down", "Garr_LevelUpgradeArrow"},
+		["up"] = {"CaveUnderground-Up", "Garr_LevelUpgradeArrow"},
+	},
+	DEFAULT_CROSSING_ICON = "Interface\\Icons\\INV_Misc_Map_01",
+	MEETING_STONE_ICON = "Interface\\AddOns\\MapUtils\\media\\meetingstone",
+	TRANSPORT_ICONS = {
+		["ship"] = "ShipMissionIcon-Training-Map",
+		["zeppelin"] = "Interface\\AddOns\\MapUtils\\media\\pier_zeppelin_orc",
+		["zeppelin_undead"] = "Interface\\AddOns\\MapUtils\\media\\pier_zeppelin_undead",
+		["tram"] = "Interface\\AddOns\\MapUtils\\media\\pier_tram",
+	},
+	DEFAULT_FLIGHT_ICON = "Interface\\TaxiFrame\\UI-Taxi-Icon-Green",
+	FLIGHT_ICONS = {
+		["Alliance"] = "TaxiNode_Alliance",
+		["Horde"] = "TaxiNode_Horde",
+		["Neutral"] = "TaxiNode_Neutral",
+	},
+	TAXI_FACTIONS = {
+		[0] = "Neutral",
+		[1] = "Horde",
+		[2] = "Alliance",
+	},
+	ZONE_MAP_TYPE = 3,
+	COVERED_PIN_LEVELS = {"PIN_FRAME_LEVEL_DUNGEON_ENTRANCE", "PIN_FRAME_LEVEL_FLIGHT_POINT"},
+	MINIMAP_YARDS = {
+		["outdoor"] = {[0] = 466.66666, 400, 333.33333, 266.66666, 200, 133.33333},
+		["indoor"] = {[0] = 300, 240, 180, 120, 80, 50},
+	},
+}
 local PinCache = {
 	["templates"] = {"LeaMapsGlobalPinTemplate", "FlightPointPinTemplate"},
 	["atlas"] = {},
@@ -259,9 +270,6 @@ local PinCache = {
 	["zoomLayoutInterval"] = 0.25
 }
 
-local MINIMAP_YARDS = {}
-MINIMAP_YARDS["outdoor"] = {[0] = 466.66666, 400, 333.33333, 266.66666, 200, 133.33333}
-MINIMAP_YARDS["indoor"] = {[0] = 300, 240, 180, 120, 80, 50}
 local piers = {}
 piers[1411] = {
 	{
@@ -724,6 +732,10 @@ for mapID, list in pairs(piers) do
 end
 
 local dungeons = {}
+function MapUtils:GetDungeonEntries()
+	return dungeons
+end
+
 local function AddDungeon(info, positions)
 	local forever = MapUtils:IsForever()
 	local era = MapUtils:GetFlavor() == "era"
@@ -1511,7 +1523,7 @@ AddDungeon(
 		["maxLevel"] = 60,
 	},
 	{
-		[2482] = {0.890, 0.320},
+		[2482] = {0.853, 0.330},
 	}
 )
 
@@ -1910,7 +1922,7 @@ local function GetPlayerMapPos(mapID)
 	local rect = GetMapRect(mapID)
 	if rect == nil then return nil end
 	local wx, wy, _, instanceID = UnitPosition("player")
-	if wx == nil or wy == nil then return nil end
+	if wx == nil or wy == nil or MapUtils:AnySecret(wx, wy, instanceID) then return nil end
 	if rect.continentID ~= nil and instanceID ~= nil and rect.continentID ~= instanceID then return nil end
 
 	return (wy - rect[1].y) / rect[2].y, (wx - rect[1].x) / rect[2].x
@@ -1962,7 +1974,7 @@ end
 
 local resolvedIcons = {}
 local function GetIcon(faction)
-	if faction == nil or FACTION_ICONS[faction] == nil then faction = DEFAULT_FACTION end
+	if faction == nil or CONST.FACTION_ICONS[faction] == nil then faction = CONST.DEFAULT_FACTION end
 	if resolvedIcons[faction] ~= nil then return resolvedIcons[faction] end
 	if MAUTTAB ~= nil and MAUTTAB["icon"] ~= nil and MAUTTAB["icon"] ~= "" then
 		resolvedIcons[faction] = MAUTTAB["icon"]
@@ -1970,34 +1982,34 @@ local function GetIcon(faction)
 		return resolvedIcons[faction]
 	end
 
-	if IsAtlas(FACTION_ICONS[faction]) then
-		resolvedIcons[faction] = FACTION_ICONS[faction]
+	if IsAtlas(CONST.FACTION_ICONS[faction]) then
+		resolvedIcons[faction] = CONST.FACTION_ICONS[faction]
 
 		return resolvedIcons[faction]
 	end
 
-	resolvedIcons[faction] = MapUtils:FindAtlas(ICON_CANDIDATES) or DEFAULT_ICON
+	resolvedIcons[faction] = MapUtils:FindAtlas(CONST.ICON_CANDIDATES) or CONST.DEFAULT_ICON
 
 	return resolvedIcons[faction]
 end
 
 local resolvedDungeonIcon = nil
 local function GetDungeonIcon()
-	if resolvedDungeonIcon == nil then resolvedDungeonIcon = MapUtils:FindAtlas(DUNGEON_ICON_CANDIDATES) or DEFAULT_DUNGEON_ICON end
+	if resolvedDungeonIcon == nil then resolvedDungeonIcon = MapUtils:FindAtlas(CONST.DUNGEON_ICON_CANDIDATES) or CONST.DEFAULT_DUNGEON_ICON end
 
 	return resolvedDungeonIcon
 end
 
 local resolvedRaidIcon = nil
 local function GetRaidIcon()
-	if resolvedRaidIcon == nil then resolvedRaidIcon = MapUtils:FindAtlas(RAID_ICON_CANDIDATES) or GetDungeonIcon() end
+	if resolvedRaidIcon == nil then resolvedRaidIcon = MapUtils:FindAtlas(CONST.RAID_ICON_CANDIDATES) or GetDungeonIcon() end
 
 	return resolvedRaidIcon
 end
 
 local resolvedPathIcon = nil
 local function GetPathIcon()
-	if resolvedPathIcon == nil then resolvedPathIcon = MapUtils:FindAtlas(PATH_ICON_CANDIDATES) or false end
+	if resolvedPathIcon == nil then resolvedPathIcon = MapUtils:FindAtlas(CONST.PATH_ICON_CANDIDATES) or false end
 
 	return resolvedPathIcon or nil
 end
@@ -2005,7 +2017,7 @@ end
 local resolvedCrossingIcons = {}
 local function GetCrossingIcon(up)
 	local direction = up == true and "up" or "down"
-	if resolvedCrossingIcons[direction] == nil then resolvedCrossingIcons[direction] = MapUtils:FindAtlas(CROSSING_ICON_CANDIDATES[direction]) or DEFAULT_CROSSING_ICON end
+	if resolvedCrossingIcons[direction] == nil then resolvedCrossingIcons[direction] = MapUtils:FindAtlas(CONST.CROSSING_ICON_CANDIDATES[direction]) or CONST.DEFAULT_CROSSING_ICON end
 
 	return resolvedCrossingIcons[direction]
 end
@@ -2025,7 +2037,7 @@ local function GetEntryIcon(entry)
 	if entry.kind == "dungeon" and entry.entrance == "raid" then return GetRaidIcon() end
 	if entry.kind == "dungeon" and entry.entrance == "both" then return SPLIT_ICON end
 	if entry.kind == "dungeon" then return GetDungeonIcon() end
-	if entry.kind == "meetingstone" then return MEETING_STONE_ICON end
+	if entry.kind == "meetingstone" then return CONST.MEETING_STONE_ICON end
 	if entry.kind == "spirithealer" then
 		local style = MapUtils:GetConfig("SPIRITHEALERSTYLE", "NORMAL")
 		if style == "SIMPLE" and IsAtlas(PinCache.simpleSpiritHealer) then return PinCache.simpleSpiritHealer end
@@ -2036,7 +2048,7 @@ local function GetEntryIcon(entry)
 	if entry.kind == nil and MapUtils:GetConfig("PIERICONSTYLE", "NEW") == "PORTALS" then return GetIcon(entry.faction) end
 	if entry.kind == nil and (MAUTTAB == nil or MAUTTAB["icon"] == nil or MAUTTAB["icon"] == "") then
 		local key = entry.transport or "ship"
-		local icon = entry.iconStyle ~= nil and TRANSPORT_ICONS[key .. "_" .. entry.iconStyle] or TRANSPORT_ICONS[key]
+		local icon = entry.iconStyle ~= nil and CONST.TRANSPORT_ICONS[key .. "_" .. entry.iconStyle] or CONST.TRANSPORT_ICONS[key]
 		if icon ~= nil and (IsAtlas(icon) or string.find(icon, "\\", 1, true)) then return icon end
 
 		return GetIcon(entry.faction)
@@ -2255,7 +2267,7 @@ function PinCache.GetEntryPinAlpha(entry)
 end
 
 function PinCache.ApplyBookBorder(pin, entry)
-	local isRinged = entry.kind == "librarybook" or entry.kind == "profession" or entry.kind == "darkmoonfaire"
+	local isRinged = entry.kind == "librarybook" or entry.kind == "profession" or entry.kind == "darkmoonfaire" or entry.ringed == true
 	local icon = pin.texture
 	if isRinged then
 		if pin.bookMask == nil and pin.CreateMaskTexture ~= nil and icon.AddMaskTexture ~= nil then
@@ -2338,9 +2350,9 @@ local function GetFlightIcon(node, faction)
 	local atlas = node.atlasName
 	if atlas ~= nil and atlas ~= "" and node.textureKit ~= nil and node.textureKit ~= "" then atlas = format("%s-%s", node.textureKit, atlas) end
 	if IsAtlas(atlas) then return atlas end
-	if IsAtlas(FLIGHT_ICONS[faction]) then return FLIGHT_ICONS[faction] end
+	if IsAtlas(CONST.FLIGHT_ICONS[faction]) then return CONST.FLIGHT_ICONS[faction] end
 
-	return DEFAULT_FLIGHT_ICON
+	return CONST.DEFAULT_FLIGHT_ICON
 end
 
 function MapUtils:GetFlightKnowledge()
@@ -2371,7 +2383,7 @@ function MapUtils:CaptureNearbyFlightNode()
 	local ok, nodes = pcall(C_TaxiMap.GetTaxiNodesForMap, mapID)
 	if ok and type(nodes) == "table" then
 		for _, node in ipairs(nodes) do
-			local faction = TAXI_FACTIONS[node.faction] or "Neutral"
+			local faction = CONST.TAXI_FACTIONS[node.faction] or "Neutral"
 			if node.nodeID ~= nil and node.position ~= nil and (faction == "Neutral" or faction == playerFaction) then
 				local nx, ny = node.position:GetXY()
 				local pos = GetEntryWorldPos(mapID, {x = nx, y = ny})
@@ -2488,11 +2500,11 @@ local function GetFlights(mapID)
 	local list = {}
 	local _, playerClass = UnitClass("player")
 	local showOpposite = MapUtils:GetConfig("FLIGHTOPPOSITEFACTION", false) == true
-	if info.mapType ~= nil and info.mapType >= ZONE_MAP_TYPE then
+	if info.mapType ~= nil and info.mapType >= CONST.ZONE_MAP_TYPE then
 		local ok, nodes = pcall(C_TaxiMap.GetTaxiNodesForMap, mapID)
 		if ok and type(nodes) == "table" then
 			for _, node in ipairs(nodes) do
-				local faction = TAXI_FACTIONS[node.faction] or "Neutral"
+				local faction = CONST.TAXI_FACTIONS[node.faction] or "Neutral"
 				local oppositeFaction = faction ~= "Neutral" and faction ~= playerFaction
 				local druidFlight = PinCache.druidFlights[node.nodeID] == true
 				if node.position ~= nil and not PinCache.hiddenFlights[node.nodeID] and (type(node.name) ~= "string" or strfind(strlower(node.name), "^zzold") == nil) and (not oppositeFaction or showOpposite) and (not druidFlight or playerClass == "DRUID") then
@@ -2506,7 +2518,7 @@ local function GetFlights(mapID)
 					entry.icon = GetFlightIcon(node, faction)
 					entry.x, entry.y = node.position:GetXY()
 					local transportNode = type(entry.icon) == "string" and strfind(strlower(entry.icon), "taxinode_continent", 1, true) ~= nil
-					if transportNode and IsAtlas(TRANSPORT_ICONS["ship"]) then entry.icon = TRANSPORT_ICONS["ship"] end
+					if transportNode and IsAtlas(CONST.TRANSPORT_ICONS["ship"]) then entry.icon = CONST.TRANSPORT_ICONS["ship"] end
 					if not transportNode or not MapUtils:IsNearPier(mapID, entry.x, entry.y) then tinsert(list, entry) end
 				end
 			end
@@ -2597,7 +2609,7 @@ local function GetLFGIndex()
 	end
 
 	local found = false
-	for id = 1, LFG_SCAN_MAX do
+	for id = 1, CONST.LFG_SCAN_MAX do
 		local name, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, lfgMapID = GetLFGDungeonInfo(id)
 		if name ~= nil and name ~= "" then
 			found = true
@@ -2839,7 +2851,7 @@ local function GetClickHints(pin)
 end
 
 function MapUtils:ShowPinHighlight(pin)
-	local sources = pin.row ~= nil and {pin.portrait:IsShown() and pin.portrait or pin.icon} or (pin.splitIcon and {pin.textureLeft, pin.textureRight} or {pin.texture})
+	local sources = pin.row ~= nil and {pin.portrait ~= nil and pin.portrait:IsShown() and pin.portrait or pin.icon} or (pin.splitIcon and {pin.textureLeft, pin.textureRight} or {pin.texture})
 	pin.hoverTextures = pin.hoverTextures or {}
 	MapUtils:HidePinHighlight(pin)
 	for _, source in ipairs(sources) do
@@ -2923,6 +2935,8 @@ function PinCache.AddTooltipLines(entry, mapID)
 		MapUtils:AddProfessionLocationTooltip(entry, mapID)
 	elseif entry.kind == "darkmoonfaire" and MapUtils.AddDarkmoonFaireTooltip ~= nil then
 		MapUtils:AddDarkmoonFaireTooltip(entry, mapID)
+	elseif entry.kind == "npcservice" and MapUtils.AddNpcServiceTooltip ~= nil then
+		MapUtils:AddNpcServiceTooltip(entry, mapID)
 	elseif (entry.kind == "town" or entry.kind == "capital") and MapUtils.AddTownTooltip ~= nil then
 		MapUtils:AddTownTooltip(entry, mapID)
 	elseif entry.kind == "crossing" then
@@ -2947,7 +2961,13 @@ function PinCache.AddTooltipLines(entry, mapID)
 	elseif entry.ext ~= nil and MapUtils.AddExternalPinTooltip ~= nil then
 		MapUtils:AddExternalPinTooltip(entry, mapID)
 	else
-		local name, description = GetPierLabel(entry, mapID or C_Map.GetBestMapForUnit("player"))
+		local bestMap = mapID
+		if bestMap == nil then
+			bestMap = C_Map.GetBestMapForUnit("player")
+			if MapUtils:IsSecret(bestMap) then bestMap = nil end
+		end
+
+		local name, description = GetPierLabel(entry, bestMap)
 		GameTooltip:AddLine(name, 1, 1, 1)
 		for line in (description .. "\n"):gmatch("(.-)\n") do
 			GameTooltip:AddLine(line, 0.6, 0.6, 0.6)
@@ -2957,6 +2977,10 @@ end
 
 local function OnPinEnter(pin)
 	MapUtils:ShowPinHighlight(pin)
+	if pin.patrolPaths ~= nil then
+		pin.patrolHovered = true
+		if PinCache.npcPatrolShowPaths and PinCache.RefreshNpcPatrolLayer ~= nil then PinCache.RefreshNpcPatrolLayer() end
+	end
 	local entry = pin.entry
 	if entry == nil then return end
 	GameTooltip:SetOwner(pin, "ANCHOR_RIGHT")
@@ -3023,6 +3047,9 @@ local function IsSameEntry(a, b)
 
 		return sa.pinMapID == sb.pinMapID and sa.entrance == sb.entrance and sa.x == sb.x and sa.y == sb.y
 	end
+	if a.kind == "npcservice" then
+		return a.npcID == b.npcID and a.x == b.x and a.y == b.y and (a.sourceMapID == nil or b.sourceMapID == nil or a.sourceMapID == b.sourceMapID)
+	end
 	if a.kind == "librarybook" or a.kind == "profession" or a.kind == "darkmoonfaire" or a.kind == "town" or a.kind == "capital" then
 		local sa, sb = a.source or a, b.source or b
 
@@ -3050,7 +3077,7 @@ local function IsEntryWaypoint(mapID, entry)
 	if pos == false then return false end
 	local x, y = pos:GetXY()
 
-	return math.abs(x - entry.x) < WAYPOINT_TOLERANCE and math.abs(y - entry.y) < WAYPOINT_TOLERANCE
+	return math.abs(x - entry.x) < CONST.WAYPOINT_TOLERANCE and math.abs(y - entry.y) < CONST.WAYPOINT_TOLERANCE
 end
 
 local function ToggleWaypoint(mapID, entry, displayEntry)
@@ -3058,6 +3085,10 @@ local function ToggleWaypoint(mapID, entry, displayEntry)
 	if IsEntryWaypoint(mapID, entry) then
 		if MapUtils:IsWaypointTracked() then
 			MapUtils:ClearUserWaypoint()
+			waypointCache.valid = false
+			waypointCache.key = nil
+			wipe(waypointCache.positions)
+			if MapUtils.StopNavRoute ~= nil then MapUtils:StopNavRoute() end
 			waypointEntry = nil
 			waypointKey = nil
 			MapUtils:SetWaypointTracked(false)
@@ -3079,20 +3110,28 @@ local function ToggleWaypoint(mapID, entry, displayEntry)
 		return
 	end
 
+	waypointCache.valid = false
+	waypointCache.key = nil
+	wipe(waypointCache.positions)
 	waypointEntry = entry
 	waypointKey = GetWaypointKey()
 	MapUtils:SetWaypointPinIcon(PinCache.BuildWaypointIconSpec(displayEntry or entry))
+	if MapUtils:GetConfig("NAVONWAYPOINT", true) == true and MapUtils.StartNavRoute ~= nil then
+		local title = (displayEntry and displayEntry.name) or entry.name
+		MapUtils:StartNavRoute(mapID, entry.x, entry.y, title)
+	end
+
 	PlayWaypointSound("UI_MAP_WAYPOINT_SUPER_TRACK_ON")
 end
 
 local function GetCircleAtlas(tracked, pushed)
 	local atlas = nil
 	if tracked and pushed then
-		atlas = CIRCLE_TRACKED_PUSHED
+		atlas = CONST.CIRCLE_TRACKED_PUSHED
 	elseif tracked then
-		atlas = CIRCLE_TRACKED
+		atlas = CONST.CIRCLE_TRACKED
 	elseif pushed then
-		atlas = CIRCLE_PUSHED
+		atlas = CONST.CIRCLE_PUSHED
 	end
 
 	if MapUtils:HasAtlasOrFallback(atlas) then return atlas end
@@ -3116,10 +3155,10 @@ local function GetWaypointPinLevel()
 end
 
 local function GetWorldPinLevel(child)
-	local level = child:GetFrameLevel() + WORLD_PIN_LEVEL
+	local level = child:GetFrameLevel() + CONST.WORLD_PIN_LEVEL
 	local manager = GetPinLevelsManager()
 	if manager ~= nil then
-		for _, levelType in ipairs(COVERED_PIN_LEVELS) do
+		for _, levelType in ipairs(CONST.COVERED_PIN_LEVELS) do
 			level = math.max(level, manager:GetValidFrameLevel(levelType) + 1)
 		end
 	end
@@ -3147,7 +3186,7 @@ local function UpdatePinLevel(pin, isWaypoint)
 end
 
 local function GetEntryIconScale(entry)
-	if entry ~= nil and entry.kind == "meetingstone" then return MEETING_STONE_ICON_SCALE end
+	if entry ~= nil and entry.kind == "meetingstone" then return CONST.MEETING_STONE_ICON_SCALE end
 
 	return 1
 end
@@ -3166,7 +3205,7 @@ local function UpdatePinStyle(pin)
 		MapUtils:SetAtlasOrFallback(pin.circle, atlas)
 		pin.circle:SetSize(circleSize, circleSize)
 		pin.circle:Show()
-		size = math.min(pinSize, circleSize * TRACKED_ICON_SCALE)
+		size = math.min(pinSize, circleSize * CONST.TRACKED_ICON_SCALE)
 		extend = (circleSize - pinSize) / 2
 	else
 		pin.circle:Hide()
@@ -3179,7 +3218,7 @@ local function UpdatePinStyle(pin)
 	end
 
 	local offset = 0
-	if pin.pushed then offset = PUSHED_OFFSET * (pin.pixel or 1) end
+	if pin.pushed then offset = CONST.PUSHED_OFFSET * (pin.pixel or 1) end
 	LayoutPinIcon(pin, size, offset, -offset)
 end
 
@@ -3189,6 +3228,11 @@ end
 
 local function OnPinLeave(pin)
 	MapUtils:HidePinHighlight(pin)
+	if pin.patrolHovered then
+		pin.patrolHovered = nil
+		pin.patrolLastStep = GetTime()
+		if PinCache.npcPatrolShowPaths and PinCache.RefreshNpcPatrolLayer ~= nil then PinCache.RefreshNpcPatrolLayer() end
+	end
 	if pin.pushed then
 		pin.pushed = false
 		UpdatePinStyle(pin)
@@ -3219,7 +3263,7 @@ local function OnPinClick(pin, button)
 			UpdatePinStyle(pin)
 
 			return
-		elseif button == "LeftButton" and entry.source ~= nil then
+		elseif button == "LeftButton" and entry.source ~= nil and entry.source.x ~= nil and entry.source.y ~= nil then
 			ToggleWaypoint(entry.sourceMapID, entry.source, entry)
 		elseif button == "LeftButton" then
 			ToggleWaypoint(pin.mapID, entry)
@@ -3242,7 +3286,7 @@ end
 
 local function SetupPin(pin, parent, levelOffset, clickable)
 	if MapUtils.RegisterOwnCanvasFrame ~= nil then MapUtils:RegisterOwnCanvasFrame(pin) end
-	pin:SetSize(ICON_SIZE, ICON_SIZE)
+	pin:SetSize(CONST.ICON_SIZE, CONST.ICON_SIZE)
 	pin.clickable = clickable
 	pin.baseLevel = parent:GetFrameLevel() + levelOffset
 	pin:SetFrameLevel(pin.baseLevel)
@@ -3713,10 +3757,11 @@ local function GetPoiScale()
 	if oneMap then
 		zoom = oneMap
 	elseif WorldMapFrame.GetCanvasZoomPercent ~= nil then
-		zoom = WorldMapFrame:GetCanvasZoomPercent() or 0
+		local scroll = WorldMapFrame.ScrollContainer
+		if scroll == nil or (type(scroll.zoomLevels) == "table" and scroll.zoomLevels[1] ~= nil) then zoom = WorldMapFrame:GetCanvasZoomPercent() or 0 end
 	end
 	zoom = math.min(math.max(zoom, 0), 1)
-	local scale = POI_START_SCALE + (POI_END_SCALE - POI_START_SCALE) * zoom
+	local scale = CONST.POI_START_SCALE + (CONST.POI_END_SCALE - CONST.POI_START_SCALE) * zoom
 	if WorldMapFrame.GetGlobalPinScale ~= nil then scale = scale * (WorldMapFrame:GetGlobalPinScale() or 1) end
 
 	return scale
@@ -3746,6 +3791,206 @@ local worldSpiritHealers = nil
 local worldConvergences = nil
 PinCache.worldByItem = {}
 PinCache.worldView = {}
+PinCache.npcPatrolPins = {}
+PinCache.npcPatrolPathPins = {}
+PinCache.npcPatrolSpeed = 0.012
+PinCache.npcPatrolInterval = 0.05
+
+function PinCache.IsZoneMapView(mapID)
+	if mapID == nil or C_Map == nil or C_Map.GetMapInfo == nil then return false end
+	local info = C_Map.GetMapInfo(mapID)
+	if info == nil or info.mapType == nil then return false end
+	local zoneType = Enum ~= nil and Enum.UIMapType ~= nil and Enum.UIMapType.Zone or CONST.ZONE_MAP_TYPE
+
+	return info.mapType == zoneType
+end
+
+function PinCache.EvalNpcPatrol(poly, t)
+	if poly == nil or poly.total == nil or poly.total <= 0 then return nil, nil end
+	local pts = poly.points
+	local n = #pts
+	if n < 2 then return nil, nil end
+	local dist = t * PinCache.npcPatrolSpeed
+	local pos
+	if poly.loop then
+		pos = dist % poly.total
+	else
+		local period = poly.total * 2
+		pos = dist % period
+		if pos > poly.total then pos = period - pos end
+	end
+	local count = poly.loop and n or (n - 1)
+	local acc = 0
+	for i = 1, count do
+		local len = poly.segs[i] or 0
+		if pos <= acc + len or i == count then
+			local frac = len > 0 and math.min(1, math.max(0, (pos - acc) / len)) or 0
+			local a = pts[i]
+			local b = pts[(i % n) + 1]
+
+			return a[1] + (b[1] - a[1]) * frac, a[2] + (b[2] - a[2]) * frac
+		end
+		acc = acc + len
+	end
+
+	return pts[1][1], pts[1][2]
+end
+
+function PinCache.GetNpcPatrolLayer(child)
+	if PinCache.npcPatrolLayer ~= nil then return PinCache.npcPatrolLayer end
+	if child == nil then return nil end
+	local frame = CreateFrame("Frame", nil, child)
+	frame:SetAllPoints(child)
+	frame:EnableMouse(false)
+	frame:Hide()
+	if MapUtils.RegisterOwnCanvasFrame ~= nil then MapUtils:RegisterOwnCanvasFrame(frame) end
+	PinCache.npcPatrolLayer = {
+		frame = frame,
+		lines = {},
+	}
+
+	return PinCache.npcPatrolLayer
+end
+
+function PinCache.HideNpcPatrols()
+	local layer = PinCache.npcPatrolLayer
+	if layer ~= nil then
+		for i = 1, #layer.lines do
+			layer.lines[i]:Hide()
+		end
+		layer.frame:Hide()
+	end
+	if PinCache.npcPatrolTicker ~= nil then PinCache.npcPatrolTicker:Hide() end
+end
+
+function PinCache.RefreshNpcPatrolLayer()
+	local child = GetWorldCanvas()
+	local list = PinCache.npcPatrolPathPins
+	if not PinCache.npcPatrolShowPaths or child == nil or list == nil or #list == 0 or WorldMapFrame == nil or not WorldMapFrame:IsShown() or IsCovered() then
+		local layer = PinCache.npcPatrolLayer
+		if layer ~= nil then
+			for i = 1, #layer.lines do
+				layer.lines[i]:Hide()
+			end
+			layer.frame:Hide()
+		end
+
+		return
+	end
+	local w = child:GetWidth() or 0
+	local h = child:GetHeight() or 0
+	local scale = child:GetScale() or 1
+	if w <= 0 or h <= 0 or scale <= 0 then return end
+	local layer = PinCache.GetNpcPatrolLayer(child)
+	if layer == nil then return end
+	local baseLevel = PinCache.npcPatrolBaseLevel or GetWorldPinLevel(child)
+	layer.frame:SetFrameLevel(math.max(1, baseLevel - 5))
+	layer.frame:Show()
+	local lineCount = 0
+	for _, pin in ipairs(list) do
+		local paths = pin.patrolPaths
+		if type(paths) == "table" then
+			local hovered = pin.patrolHovered == true
+			local baseColor = pin.entry ~= nil and pin.entry.ringColor or nil
+			local r = baseColor ~= nil and baseColor[1] or 1
+			local g = baseColor ~= nil and baseColor[2] or 0.82
+			local b = baseColor ~= nil and baseColor[3] or 0.25
+			if hovered then
+				r = math.min(1, r + (1 - r) * 0.35)
+				g = math.min(1, g + (1 - g) * 0.35)
+				b = math.min(1, b + (1 - b) * 0.35)
+			end
+			local alpha = hovered and 0.92 or 0.48
+			local thickness = math.max(hovered and 1.1 or 0.7, (hovered and 3.0 or 2.0) / scale)
+			for _, poly in ipairs(paths) do
+				local pts = poly.points
+				local n = #pts
+				local segCount = poly.loop and n or (n - 1)
+				for i = 1, segCount do
+					local a = pts[i]
+					local bpt = pts[(i % n) + 1]
+					lineCount = lineCount + 1
+					local line = layer.lines[lineCount]
+					if line == nil then
+						line = layer.frame:CreateLine(nil, "ARTWORK")
+						layer.lines[lineCount] = line
+					end
+					line:SetThickness(thickness)
+					line:SetColorTexture(r, g, b, alpha)
+					line:SetStartPoint("TOPLEFT", child, w * a[1], -h * a[2])
+					line:SetEndPoint("TOPLEFT", child, w * bpt[1], -h * bpt[2])
+					line:Show()
+				end
+			end
+		end
+	end
+	for i = lineCount + 1, #layer.lines do
+		layer.lines[i]:Hide()
+	end
+	if lineCount == 0 then layer.frame:Hide() end
+end
+
+function PinCache.StepNpcPatrols()
+	local list = PinCache.npcPatrolPins
+	local child = GetWorldCanvas()
+	if not PinCache.npcPatrolMove or list == nil or #list == 0 or child == nil or WorldMapFrame == nil or not WorldMapFrame:IsShown() or IsCovered() then
+		if PinCache.npcPatrolTicker ~= nil then PinCache.npcPatrolTicker:Hide() end
+
+		return
+	end
+	local w = child:GetWidth() or 0
+	local h = child:GetHeight() or 0
+	if w <= 0 or h <= 0 then return end
+	local now = GetTime()
+	for i = 1, #list do
+		local pin = list[i]
+		local dt = math.min(0.25, math.max(0, now - (pin.patrolLastStep or now)))
+		pin.patrolLastStep = now
+		if pin.patrolPoly ~= nil and not pin.patrolHovered and not IsPinMouseOver(pin) then
+			pin.patrolTime = (pin.patrolTime or 0) + dt
+			local px, py = PinCache.EvalNpcPatrol(pin.patrolPoly, pin.patrolTime)
+			if px ~= nil and py ~= nil then
+				local nx, ny = w * px, h * py
+				pin.worldX, pin.worldY = nx, ny
+				if pin:IsShown() and (pin.patrolAx == nil or math.abs(nx - pin.patrolAx) > 0.15 or math.abs(ny - pin.patrolAy) > 0.15) then
+					local factor = pin.rescaleFactor or 1
+					pin.patrolAx, pin.patrolAy = nx, ny
+					if pin.basePoint ~= nil then pin.baseX, pin.baseY = nx, -ny end
+					pin:ClearAllPoints()
+					pin:SetPoint("CENTER", child, "TOPLEFT", nx / factor, -ny / factor)
+				end
+			end
+		end
+	end
+end
+
+function PinCache.SyncNpcPatrols(child, baseLevel, showPaths, movePins)
+	PinCache.npcPatrolShowPaths = showPaths == true
+	PinCache.npcPatrolMove = movePins == true
+	PinCache.npcPatrolBaseLevel = baseLevel
+	PinCache.RefreshNpcPatrolLayer()
+	local activeMove = PinCache.npcPatrolMove and #PinCache.npcPatrolPins > 0 and WorldMapFrame ~= nil and WorldMapFrame:IsShown() and not IsCovered()
+	if activeMove then
+		if PinCache.npcPatrolTicker == nil then
+			local ticker = CreateFrame("Frame", nil, WorldMapFrame)
+			ticker.elapsed = 0
+			ticker:SetScript("OnUpdate", function(self, elapsed)
+				self.elapsed = self.elapsed + elapsed
+				if self.elapsed < PinCache.npcPatrolInterval then return end
+				self.elapsed = 0
+				PinCache.StepNpcPatrols()
+			end)
+			PinCache.npcPatrolTicker = ticker
+		end
+		local now = GetTime()
+		for i = 1, #PinCache.npcPatrolPins do
+			PinCache.npcPatrolPins[i].patrolLastStep = now
+		end
+		PinCache.npcPatrolTicker:Show()
+	elseif PinCache.npcPatrolTicker ~= nil then
+		PinCache.npcPatrolTicker:Hide()
+	end
+end
 
 function PinCache.ApplyWorldLayout(pin, child, scale)
 	pin.layoutDirty = nil
@@ -3817,6 +4062,7 @@ local function UpdateWorldPins()
 	local townsOn = MapUtils.GetTownPins ~= nil and MapUtils:IsPinShownOnMap("TOWNPOIS", false, mapID)
 	local capitalsOn = MapUtils.GetTownPins ~= nil and MapUtils:IsPinShownOnMap("CAPITALPOIS", false, mapID)
 	local areaPoiState = MapUtils.GetAreaPoiWorldState ~= nil and MapUtils:GetAreaPoiWorldState(mapID) or ""
+	local npcServicesState = MapUtils.GetNpcServicesWorldState ~= nil and MapUtils:GetNpcServicesWorldState(mapID) or ""
 	local extVersion = MapUtils.GetExternalPinsVersion ~= nil and MapUtils:GetExternalPinsVersion() or 0
 	local extState = MapUtils.GetExternalWorldState ~= nil and MapUtils:GetExternalWorldState(mapID) or ""
 	if MapUtils:IsDebug() then
@@ -3825,7 +4071,7 @@ local function UpdateWorldPins()
 		convergencesOn = MapUtils:IsForever()
 	end
 	local baseLevel = GetWorldPinLevel(child)
-	local sameState = mapID == worldMapID and piersOn == worldPiers and dungeonsOn == worldDungeons and flightsOn == worldFlights and meetingStonesOn == worldMeetingStones and crossingsOn == worldCrossings and spiritHealersOn == worldSpiritHealers and convergencesOn == worldConvergences and libraryBooksOn == PinCache.worldLibraryBooks and profLocsOn == PinCache.worldProfLocs and darkmoonOn == PinCache.worldDarkmoon and areaPoiState == PinCache.worldAreaPoiState and extVersion == PinCache.worldExtVersion and extState == PinCache.worldExtState
+	local sameState = mapID == worldMapID and piersOn == worldPiers and dungeonsOn == worldDungeons and flightsOn == worldFlights and meetingStonesOn == worldMeetingStones and crossingsOn == worldCrossings and spiritHealersOn == worldSpiritHealers and convergencesOn == worldConvergences and libraryBooksOn == PinCache.worldLibraryBooks and profLocsOn == PinCache.worldProfLocs and darkmoonOn == PinCache.worldDarkmoon and areaPoiState == PinCache.worldAreaPoiState and npcServicesState == PinCache.worldNpcServicesState and extVersion == PinCache.worldExtVersion and extState == PinCache.worldExtState
 	local w, h = child:GetWidth(), child:GetHeight()
 	if scale == nil or scale <= 0 or w <= 0 or h <= 0 then return end
 	local zoneShown = PinCache.ZoneShown()
@@ -3834,6 +4080,12 @@ local function UpdateWorldPins()
 	local now = GetTime()
 	if sameView and (scale == worldScale or MapUtils.IsSmoothZooming ~= nil and MapUtils:IsSmoothZooming() and now - (PinCache.worldLayoutTime or 0) < PinCache.zoomLayoutInterval) then
 		PinCache.CullWorldPins(child, w, h, baseLevel, false)
+		if PinCache.npcPatrolShowPaths and PinCache.npcPatrolLayer ~= nil and not PinCache.npcPatrolLayer.frame:IsShown() and #PinCache.npcPatrolPathPins > 0 then
+			PinCache.RefreshNpcPatrolLayer()
+		end
+		if PinCache.npcPatrolMove and #PinCache.npcPatrolPins > 0 and PinCache.npcPatrolTicker ~= nil and not PinCache.npcPatrolTicker:IsShown() and WorldMapFrame:IsShown() and not IsCovered() then
+			PinCache.SyncNpcPatrols(child, baseLevel, PinCache.npcPatrolShowPaths, PinCache.npcPatrolMove)
+		end
 
 		return
 	end
@@ -3854,6 +4106,7 @@ local function UpdateWorldPins()
 	PinCache.worldProfLocs = profLocsOn
 	PinCache.worldDarkmoon = darkmoonOn
 	PinCache.worldAreaPoiState = areaPoiState
+	PinCache.worldNpcServicesState = npcServicesState
 	PinCache.worldExtVersion = extVersion
 	PinCache.worldExtState = extState
 	wipe(worldPins)
@@ -3875,6 +4128,12 @@ local function UpdateWorldPins()
 			end
 		end
 
+		if MapUtils.GetNpcServiceWorldItems ~= nil and npcServicesState ~= "" then
+			for _, item in ipairs(MapUtils:GetNpcServiceWorldItems(mapID) or {}) do
+				tinsert(list, item)
+			end
+		end
+
 		if MapUtils.GetExternalWorldItems ~= nil then
 			for _, item in ipairs(MapUtils:GetExternalWorldItems(mapID) or {}) do
 				tinsert(list, item)
@@ -3886,10 +4145,13 @@ local function UpdateWorldPins()
 
 	PinCache.worldZoneShown = zoneShown
 	local entries = PinCache.worldEntries
+	local isZoneView = PinCache.IsZoneMapView(mapID)
+	local showPatrolPaths = isZoneView and MapUtils.IsNpcServicePatrolPathEnabled ~= nil and MapUtils:IsNpcServicePatrolPathEnabled()
+	local movePatrolPins = isZoneView and MapUtils.IsNpcServicePatrolMoveEnabled ~= nil and MapUtils:IsNpcServicePatrolMoveEnabled()
 
-	local size = ICON_SIZE / scale
+	local size = CONST.ICON_SIZE / scale
 	local poiScale = GetPoiScale()
-	local dungeonSize = DUNGEON_ICON_SIZE * poiScale / scale
+	local dungeonSize = CONST.DUNGEON_ICON_SIZE * poiScale / scale
 	local sizeFactors = {}
 	local clusters
 	if MapUtils:IsDebug() then
@@ -3902,7 +4164,16 @@ local function UpdateWorldPins()
 			local kind = item.entry.kind
 			local baseSize = (kind == "dungeon" or kind == "flight") and dungeonSize or size
 			if kind == "crossing" then baseSize = dungeonSize * 0.7 end
-			item.kind = kind or item.entry.transport or "ship"
+			if kind == "npcservice" then
+				local hasPatrol = isZoneView and (showPatrolPaths or movePatrolPins) and item.mapID == mapID and item.entry.npcID ~= nil and item.entry.npcID > 0 and MapUtils.GetNpcServicePatrolPaths ~= nil and MapUtils:GetNpcServicePatrolPaths(mapID, item.entry.npcID) ~= nil
+				if hasPatrol then
+					item.kind = "npcservice:patrol:" .. tostring(item.entry.npcID)
+				else
+					item.kind = "npcservice:" .. (item.entry.primary and item.entry.primary.id or "")
+				end
+			else
+				item.kind = kind or item.entry.transport or "ship"
+			end
 			local key = kind or ""
 			if sizeFactors[key] == nil then sizeFactors[key] = MapUtils:GetPinKindSizeFactor(kind) end
 			item.distance = baseSize * sizeFactors[key]
@@ -3922,6 +4193,8 @@ local function UpdateWorldPins()
 		pin.keepWorldPin = nil
 	end
 
+	wipe(PinCache.npcPatrolPins)
+	wipe(PinCache.npcPatrolPathPins)
 	for i, cluster in ipairs(clusters) do
 		local item = cluster.items[1]
 		local entry, entryMapID = item.entry, item.mapID
@@ -3929,7 +4202,7 @@ local function UpdateWorldPins()
 		local acquired = pin == nil
 		if acquired then
 			pin = worldPinPool:Acquire()
-			SetupPin(pin, child, WORLD_PIN_LEVEL, true)
+			SetupPin(pin, child, CONST.WORLD_PIN_LEVEL, true)
 			PinCache.worldByItem[item] = pin
 			pin.worldMap = true
 			pin.entry = entry
@@ -3958,7 +4231,7 @@ local function UpdateWorldPins()
 			ApplyIcon(pin, GetEntryIcon(entry))
 			ApplyEntryTint(pin, entry)
 			pin:SetAlpha(MapUtils:GetDebugPinAlpha(entry) * PinCache.GetEntryPinAlpha(entry))
-		elseif entry.kind == "librarybook" or entry.kind == "profession" or entry.kind == "darkmoonfaire" then
+		elseif entry.kind == "librarybook" or entry.kind == "profession" or entry.kind == "darkmoonfaire" or entry.ringed == true then
 			PinCache.ApplyBookBorder(pin, entry)
 			pin:SetAlpha(MapUtils:GetDebugPinAlpha(entry) * PinCache.GetEntryPinAlpha(entry))
 		end
@@ -3968,15 +4241,15 @@ local function UpdateWorldPins()
 			pinSize = dungeonSize * 0.7 * factor
 		elseif entry.kind == "dungeon" then
 			local sizeIcon = pin.icon == SPLIT_ICON and GetDungeonIcon() or pin.icon
-			pinSize = math.min(DUNGEON_ICON_SIZE, GetAtlasWidth(sizeIcon) or DUNGEON_ICON_SIZE) * poiScale / scale * factor
+			pinSize = math.min(CONST.DUNGEON_ICON_SIZE, GetAtlasWidth(sizeIcon) or CONST.DUNGEON_ICON_SIZE) * poiScale / scale * factor
 		elseif entry.kind == "flight" then
-			pinSize = (GetAtlasWidth(entry.icon) or ICON_SIZE) * poiScale / scale * factor
+			pinSize = (GetAtlasWidth(entry.icon) or CONST.ICON_SIZE) * poiScale / scale * factor
 		elseif entry.kind == "capital" then
-			pinSize = ICON_SIZE * 1.15 * poiScale / scale * factor
+			pinSize = CONST.ICON_SIZE * 1.15 * poiScale / scale * factor
 		elseif entry.kind == "town" then
-			pinSize = ICON_SIZE * 0.9 * poiScale / scale * factor
+			pinSize = CONST.ICON_SIZE * 0.9 * poiScale / scale * factor
 		else
-			local shipScale = pin.icon == TRANSPORT_ICONS["ship"] and SHIP_ICON_SCALE or 1
+			local shipScale = pin.icon == CONST.TRANSPORT_ICONS["ship"] and CONST.SHIP_ICON_SCALE or 1
 			pinSize = size * factor * shipScale
 		end
 
@@ -3984,7 +4257,32 @@ local function UpdateWorldPins()
 		for _, member in ipairs(cluster.items) do
 			x, y = x + member.x, y + member.y
 		end
+		local patrolPaths = nil
+		if isZoneView and (showPatrolPaths or movePatrolPins) and entry.kind == "npcservice" and entryMapID == mapID and entry.npcID ~= nil and entry.npcID > 0 and #cluster.items == 1 and MapUtils.GetNpcServicePatrolPaths ~= nil then
+			patrolPaths = MapUtils:GetNpcServicePatrolPaths(mapID, entry.npcID)
+		end
+		pin.patrolPaths = patrolPaths
+		pin.patrolPoly = patrolPaths ~= nil and patrolPaths[1] or nil
+		if patrolPaths ~= nil then
+			if showPatrolPaths then tinsert(PinCache.npcPatrolPathPins, pin) end
+			if movePatrolPins and pin.patrolPoly ~= nil then
+				if pin.patrolTime == nil then pin.patrolTime = (entry.npcID * 7.3) % 120 end
+				pin.patrolLastStep = now
+				local px, py = PinCache.EvalNpcPatrol(pin.patrolPoly, pin.patrolTime)
+				if px ~= nil and py ~= nil then
+					x, y = px, py
+				end
+				tinsert(PinCache.npcPatrolPins, pin)
+			end
+		else
+			pin.patrolHovered = nil
+			pin.patrolTime = nil
+			pin.patrolLastStep = nil
+			pin.patrolAx = nil
+			pin.patrolAy = nil
+		end
 		pin.worldX, pin.worldY = w * x / #cluster.items, h * y / #cluster.items
+		pin.patrolAx, pin.patrolAy = pin.worldX, pin.worldY
 		pin.worldRadius = math.max(pinSize, dungeonSize) / 2 + 3 / scale
 		pin.layoutSize = pinSize
 		if pin:IsShown() then
@@ -3997,6 +4295,7 @@ local function UpdateWorldPins()
 		end
 	end
 	PinCache.CullWorldPins(child, w, h, baseLevel, true)
+	PinCache.SyncNpcPatrols(child, baseLevel, showPatrolPaths, movePatrolPins)
 end
 
 PinCache.layoutReasons = {
@@ -4066,13 +4365,13 @@ local function GetMinimapYards()
 
 	local zoom = Minimap:GetZoom()
 	if zoom == nil then return nil end
-	local list = MINIMAP_YARDS["outdoor"]
+	local list = CONST.MINIMAP_YARDS["outdoor"]
 	if IsIndoors ~= nil then
-		if IsIndoors() then list = MINIMAP_YARDS["indoor"] end
+		if IsIndoors() then list = CONST.MINIMAP_YARDS["indoor"] end
 	else
 		local inside = tonumber(MapUtils:GetCVar("minimapInsideZoom") or "")
 		local outside = tonumber(MapUtils:GetCVar("minimapZoom") or "")
-		if inside == zoom and outside ~= zoom then list = MINIMAP_YARDS["indoor"] end
+		if inside == zoom and outside ~= zoom then list = CONST.MINIMAP_YARDS["indoor"] end
 	end
 
 	return list[zoom] or list[0]
@@ -4095,12 +4394,14 @@ local function GetMinimapList(mapID, piersOn, dungeonsOn, flightsOn, meetingSton
 	local libraryBooksOn = MapUtils.LibraryBookPinsEnabled ~= nil and MapUtils:LibraryBookPinsEnabled(true)
 	local profLocsOn = MapUtils.ProfessionLocationPinsEnabled ~= nil and MapUtils:ProfessionLocationPinsEnabled(true)
 	local darkmoonOn = MapUtils.DarkmoonFairePinsEnabled ~= nil and MapUtils:DarkmoonFairePinsEnabled(true)
+	local npcServicesState = MapUtils.GetNpcServicesMinimapState ~= nil and MapUtils:GetNpcServicesMinimapState() or ""
 	local extVersion = MapUtils.GetExternalPinsVersion ~= nil and MapUtils:GetExternalPinsVersion() or 0
 	local extState = MapUtils.GetExternalMinimapState ~= nil and MapUtils:GetExternalMinimapState() or ""
-	if mapID == minimapMapID and piersOn == minimapPiers and dungeonsOn == minimapDungeons and flightsOn == minimapFlights and meetingStonesOn == minimapMeetingStones and spiritHealersOn == minimapSpiritHealers and convergencesOn == minimapConvergences and libraryBooksOn == PinCache.minimapLibraryBooks and profLocsOn == PinCache.minimapProfLocs and darkmoonOn == PinCache.minimapDarkmoon and extVersion == PinCache.minimapExtVersion and extState == PinCache.minimapExtState then return minimapList end
+	if mapID == minimapMapID and piersOn == minimapPiers and dungeonsOn == minimapDungeons and flightsOn == minimapFlights and meetingStonesOn == minimapMeetingStones and spiritHealersOn == minimapSpiritHealers and convergencesOn == minimapConvergences and libraryBooksOn == PinCache.minimapLibraryBooks and profLocsOn == PinCache.minimapProfLocs and darkmoonOn == PinCache.minimapDarkmoon and npcServicesState == PinCache.minimapNpcServicesState and extVersion == PinCache.minimapExtVersion and extState == PinCache.minimapExtState then return minimapList end
 	PinCache.minimapLibraryBooks = libraryBooksOn
 	PinCache.minimapProfLocs = profLocsOn
 	PinCache.minimapDarkmoon = darkmoonOn
+	PinCache.minimapNpcServicesState = npcServicesState
 	PinCache.minimapExtVersion = extVersion
 	PinCache.minimapExtState = extState
 	minimapMapID = mapID
@@ -4114,6 +4415,13 @@ local function GetMinimapList(mapID, piersOn, dungeonsOn, flightsOn, meetingSton
 	for _, item in ipairs(PinCache.GetParentPins(mapID, dungeonsOn, false) or {}) do
 		minimapList = minimapList or {}
 		tinsert(minimapList, item.entry)
+	end
+
+	if MapUtils.GetNpcServiceMinimapPins ~= nil and npcServicesState ~= "" then
+		for _, entry in ipairs(MapUtils:GetNpcServiceMinimapPins(mapID) or {}) do
+			minimapList = minimapList or {}
+			tinsert(minimapList, entry)
+		end
 	end
 
 	if MapUtils.GetExternalMinimapPins ~= nil then
@@ -4151,10 +4459,14 @@ local function UpdateMinimapPins()
 	local facing = GetPlayerFacing ~= nil and GetPlayerFacing() or 0
 	local zoom = Minimap:GetZoom()
 	local now = GetTime()
-	if issecretvalue == nil or not (issecretvalue(mapID) or issecretvalue(wx) or issecretvalue(wy) or issecretvalue(facing) or issecretvalue(zoom)) then
-		if state.mapID == mapID and state.x == wx and state.y == wy and state.facing == facing and state.zoom == zoom and now - state.time < 1 then return end
-		state.mapID, state.x, state.y, state.facing, state.zoom, state.time = mapID, wx, wy, facing, zoom, now
+	if issecretvalue ~= nil and (issecretvalue(mapID) or issecretvalue(wx) or issecretvalue(wy) or issecretvalue(facing) or issecretvalue(zoom)) then
+		HideAll(minimapPins)
+
+		return
 	end
+
+	if state.mapID == mapID and state.x == wx and state.y == wy and state.facing == facing and state.zoom == zoom and now - state.time < 1 then return end
+	state.mapID, state.x, state.y, state.facing, state.zoom, state.time = mapID, wx, wy, facing, zoom, now
 
 	local list = GetMinimapList(mapID, PiersEnabled(false), DungeonsEnabled(false), FlightsEnabled(false), MeetingStonesEnabled(false))
 	if list == nil or #list == 0 then
@@ -4182,16 +4494,17 @@ local function UpdateMinimapPins()
 	for i, entry in ipairs(list) do
 		local pin = minimapPins[i]
 		if pin == nil then
-			pin = CreatePin(Minimap, MINIMAP_PIN_LEVEL)
+			pin = CreatePin(Minimap, CONST.MINIMAP_PIN_LEVEL)
 			minimapPins[i] = pin
 		end
 
+		pin.mapID = entry.pinMapID or mapID
 		if restyle or pin.entry ~= entry then
 			pin.entry = entry
 			ApplyIcon(pin, GetEntryIcon(entry))
 			ApplyEntryTint(pin, entry)
 			pin:SetAlpha(PinCache.GetEntryPinAlpha(entry))
-			local minimapSize = ICON_SIZE * (pin.icon == TRANSPORT_ICONS["ship"] and SHIP_ICON_SCALE or 1) * MapUtils:GetPinKindMinimapSizeFactor(entry.kind)
+			local minimapSize = CONST.ICON_SIZE * (pin.icon == CONST.TRANSPORT_ICONS["ship"] and CONST.SHIP_ICON_SCALE or 1) * MapUtils:GetPinKindMinimapSizeFactor(entry.kind)
 			pin:SetSize(minimapSize, minimapSize)
 			LayoutPinIcon(pin, minimapSize * GetEntryIconScale(entry), 0, 0)
 		end
@@ -4226,7 +4539,7 @@ local function CreateUpdater(parent, callback)
 		"OnUpdate",
 		function(self, elapsed)
 			self.elapsed = self.elapsed + elapsed
-			if self.elapsed < UPDATE_INTERVAL then return end
+			if self.elapsed < CONST.UPDATE_INTERVAL then return end
 			self.elapsed = 0
 			callback()
 		end
@@ -4253,21 +4566,24 @@ if worldCanvas ~= nil and CreateFramePool ~= nil then
 			pin.pushed = false
 			pin.hitExtend = nil
 			pin.icon = nil
+			pin.patrolPaths = nil
+			pin.patrolPoly = nil
+			pin.patrolHovered = nil
+			pin.patrolTime = nil
+			pin.patrolLastStep = nil
+			pin.patrolAx = nil
+			pin.patrolAy = nil
 		end
 	)
 	worldUpdater = CreateUpdater(WorldMapFrame, PinCache.PollWorldPins)
+	WorldMapFrame:HookScript("OnHide", PinCache.HideNpcPatrols)
+	WorldMapFrame:HookScript("OnShow", function()
+		if PinCache.npcPatrolShowPaths and #PinCache.npcPatrolPathPins > 0 then PinCache.RefreshNpcPatrolLayer() end
+		if PinCache.npcPatrolMove and #PinCache.npcPatrolPins > 0 then PinCache.SyncNpcPatrols(GetWorldCanvas(), PinCache.npcPatrolBaseLevel, PinCache.npcPatrolShowPaths, PinCache.npcPatrolMove) end
+	end)
 	MapUtils.UpdateWorldPinsNow = UpdateWorldPins
 	MapUtils.CanvasPinUpdaters = MapUtils.CanvasPinUpdaters or {}
 	tinsert(MapUtils.CanvasPinUpdaters, UpdateWorldPins)
-	WorldMapFrame:HookScript(
-		"OnHide",
-		function()
-			worldPinPool:ReleaseAll()
-			wipe(PinCache.worldByItem)
-			wipe(worldPins)
-			worldMapID = nil
-		end
-	)
 end
 
 if Minimap ~= nil then
@@ -4290,7 +4606,7 @@ end
 MapUtils:EnableWaypointFallback(function() return MAUTTABPC end)
 MapUtils:RegisterWaypointMarker(function(mapID, x, y)
 	for _, pin in ipairs(worldPins) do
-		if pin:IsShown() and pin.entry ~= nil and pin.mapID == mapID and math.abs(pin.entry.x - x) < WAYPOINT_TOLERANCE and math.abs(pin.entry.y - y) < WAYPOINT_TOLERANCE then return true end
+		if pin:IsShown() and pin.entry ~= nil and pin.mapID == mapID and math.abs(pin.entry.x - x) < CONST.WAYPOINT_TOLERANCE and math.abs(pin.entry.y - y) < CONST.WAYPOINT_TOLERANCE then return true end
 	end
 
 	return false
@@ -4475,7 +4791,7 @@ local function SetIcon(value)
 		MAUTTAB["icon"] = nil
 		wipe(resolvedIcons)
 		RefreshIcons()
-		for _, faction in ipairs(FACTION_ORDER) do
+		for _, faction in ipairs(CONST.FACTION_ORDER) do
 			MapUtils:INFO("Icon reset to:", GetIcon(faction), "-", faction)
 		end
 
@@ -4493,22 +4809,22 @@ local function SetIcon(value)
 end
 
 local function ReportIcons()
-	for _, faction in ipairs(FACTION_ORDER) do
+	for _, faction in ipairs(CONST.FACTION_ORDER) do
 		MapUtils:INFO("current icon", faction, "-", GetIcon(faction), "- is atlas:", IsAtlas(GetIcon(faction)))
-		MapUtils:INFO("atlas", FACTION_ICONS[faction], "exists:", IsAtlas(FACTION_ICONS[faction]))
+		MapUtils:INFO("atlas", CONST.FACTION_ICONS[faction], "exists:", IsAtlas(CONST.FACTION_ICONS[faction]))
 	end
 
-	for _, atlas in ipairs(ICON_CANDIDATES) do
+	for _, atlas in ipairs(CONST.ICON_CANDIDATES) do
 		MapUtils:INFO("atlas", atlas, "exists:", IsAtlas(atlas))
 	end
 
 	MapUtils:INFO("current dungeon icon:", GetDungeonIcon(), "- is atlas:", IsAtlas(GetDungeonIcon()))
-	for _, atlas in ipairs(DUNGEON_ICON_CANDIDATES) do
+	for _, atlas in ipairs(CONST.DUNGEON_ICON_CANDIDATES) do
 		MapUtils:INFO("atlas", atlas, "exists:", IsAtlas(atlas))
 	end
 
 	MapUtils:INFO("current raid icon:", GetRaidIcon(), "- is atlas:", IsAtlas(GetRaidIcon()))
-	MapUtils:INFO("current meeting stone icon:", MEETING_STONE_ICON)
+	MapUtils:INFO("current meeting stone icon:", CONST.MEETING_STONE_ICON)
 
 	MapUtils:INFO("Use /mappins icon <atlas or texture path> to try one, /mappins icon reset to go back")
 end
@@ -4604,7 +4920,7 @@ local function ReportState(filter)
 	MapUtils:INFO("player uiMapID:", tostring(playerMapID), "-", GetMapName(playerMapID), "- piers:", playerPiers, "- dungeons:", playerDungeons, "- flights:", playerFlights, "- meeting stones:", playerMeetingStones)
 	MapUtils:INFO("canvas uiMapID:", tostring(canvasMapID), "-", GetMapName(canvasMapID), "- piers:", canvasPiers, "- dungeons:", canvasDungeons, "- flights:", canvasFlights, "- meeting stones:", canvasMeetingStones)
 	MapUtils:INFO("C_TaxiMap.GetTaxiNodesForMap:", C_TaxiMap ~= nil and C_TaxiMap.GetTaxiNodesForMap ~= nil, "- world pin base level:", worldUpdater ~= nil and GetWorldPinLevel(GetWorldCanvas()) or "?")
-	MapUtils:INFO("world pins:", #worldPins, "minimap pins:", #minimapPins, "icon:", GetIcon(DEFAULT_FACTION), "is atlas:", IsAtlas(GetIcon(DEFAULT_FACTION)))
+	MapUtils:INFO("world pins:", #worldPins, "minimap pins:", #minimapPins, "icon:", GetIcon(CONST.DEFAULT_FACTION), "is atlas:", IsAtlas(GetIcon(CONST.DEFAULT_FACTION)))
 	MapUtils:INFO("user waypoint:", tostring(GetWaypointKey()), "- set by pin:", tostring(waypointKey), "- tracked:", tostring(MapUtils:IsWaypointTracked()))
 	if canvasMapID ~= nil then
 		local pos = MapUtils:GetUserWaypointPositionForMap(canvasMapID)
@@ -4643,7 +4959,7 @@ local function ReportLFG(filter)
 	if filter ~= nil and filter ~= "" then needle = strlower(filter) end
 	local list = GetCaptures()
 	local hits = 0
-	for id = 1, LFG_SCAN_MAX do
+	for id = 1, CONST.LFG_SCAN_MAX do
 		local name, _, _, minLevel, maxLevel, recLevel, minRecLevel, maxRecLevel, _, _, _, _, _, _, _, _, _, _, _, _, _, lfgMapID = GetLFGDungeonInfo(id)
 		if name ~= nil and name ~= "" and (needle == nil or strfind(strlower(name), needle, 1, true) ~= nil) then
 			hits = hits + 1
@@ -4692,7 +5008,7 @@ local function ReportMaps(filter)
 	local needle = nil
 	if filter ~= nil and filter ~= "" then needle = strlower(filter) end
 	local texts = {}
-	for id = 1, MAP_SCAN_MAX do
+	for id = 1, CONST.MAP_SCAN_MAX do
 		local info = C_Map.GetMapInfo(id)
 		if info ~= nil then
 			local name = info.name or ""
@@ -4703,10 +5019,10 @@ local function ReportMaps(filter)
 	local list = GetCaptures()
 	for _, text in ipairs(texts) do
 		tinsert(list, text)
-		if #texts <= MAP_PRINT_LIMIT then MapUtils:INFO(text) end
+		if #texts <= CONST.MAP_PRINT_LIMIT then MapUtils:INFO(text) end
 	end
 
-	if #texts > MAP_PRINT_LIMIT then
+	if #texts > CONST.MAP_PRINT_LIMIT then
 		MapUtils:INFO(format("%d maps saved to SavedVariables, too many to print - use /mappins maps <text> to filter by name", #texts))
 	else
 		MapUtils:INFO(format("%d maps found, also saved to SavedVariables", #texts))
@@ -4730,7 +5046,7 @@ local function ReportEntrances()
 
 	local list = GetCaptures()
 	local hits = 0
-	for id = 1, MAP_SCAN_MAX do
+	for id = 1, CONST.MAP_SCAN_MAX do
 		local info = C_Map.GetMapInfo(id)
 		if info ~= nil then
 			local ok, entrances = pcall(C_EncounterJournal.GetDungeonEntrancesForMap, id)
@@ -4856,6 +5172,14 @@ function PinCache.BuildWaypointIconSpec(entry)
 		}
 	end
 
+	if entry.ringed == true then
+		return {
+			icon = icon,
+			round = true,
+			ringColor = entry.ringColor,
+		}
+	end
+
 	return {
 		icon = icon,
 		desaturated = IsDesaturatedEntry(entry),
@@ -4969,18 +5293,21 @@ end
 function PinCache.GetSuperTrackedTurnInSpec()
 	if C_SuperTrack == nil or C_SuperTrack.GetSuperTrackedQuestID == nil or C_QuestLog == nil then return nil end
 	if C_SuperTrack.GetHighestPrioritySuperTrackingType ~= nil and Enum ~= nil and Enum.SuperTrackingType ~= nil then
-		if C_SuperTrack.GetHighestPrioritySuperTrackingType() ~= Enum.SuperTrackingType.Quest then return nil end
+		local top = C_SuperTrack.GetHighestPrioritySuperTrackingType()
+		if MapUtils:IsSecret(top) or top ~= Enum.SuperTrackingType.Quest then return nil end
 	elseif MapUtils:IsWaypointTracked() then
 		return nil
 	end
 
 	local questID = C_SuperTrack.GetSuperTrackedQuestID()
-	if type(questID) ~= "number" or questID <= 0 or MapUtils:IsSecret(questID) then return nil end
+	if MapUtils:IsSecret(questID) or type(questID) ~= "number" or questID <= 0 then return nil end
 	local ready = false
 	if C_QuestLog.ReadyForTurnIn ~= nil then
-		ready = C_QuestLog.ReadyForTurnIn(questID) == true
+		local val = C_QuestLog.ReadyForTurnIn(questID)
+		ready = not MapUtils:IsSecret(val) and val == true
 	elseif C_QuestLog.IsComplete ~= nil then
-		ready = C_QuestLog.IsComplete(questID) == true
+		local val = C_QuestLog.IsComplete(questID)
+		ready = not MapUtils:IsSecret(val) and val == true
 	end
 
 	if not ready then return nil end
@@ -5033,7 +5360,7 @@ function MapUtils:UpdateWaypointPinBadge()
 	local saved = PinCache.waypointBadgeSpec
 	if saved ~= nil then
 		local point = MapUtils:HasUserWaypoint() and MapUtils:GetUserWaypoint() or nil
-		if point == nil or point.position == nil or point.uiMapID ~= saved.mapID or math.abs(point.position.x - saved.x) > WAYPOINT_TOLERANCE or math.abs(point.position.y - saved.y) > WAYPOINT_TOLERANCE then
+		if point == nil or point.position == nil or point.uiMapID ~= saved.mapID or math.abs(point.position.x - saved.x) > CONST.WAYPOINT_TOLERANCE or math.abs(point.position.y - saved.y) > CONST.WAYPOINT_TOLERANCE then
 			PinCache.waypointBadgeSpec = nil
 		elseif PinCache.IsUserWaypointTopPriority() then
 			spec = saved.spec
@@ -5153,7 +5480,7 @@ function PinCache.IsPlayerInQuestObjectiveArea()
 	end
 
 	local questID = C_SuperTrack.GetSuperTrackedQuestID()
-	if type(questID) ~= "number" or questID <= 0 or MapUtils:IsSecret(questID) then
+	if MapUtils:IsSecret(questID) or type(questID) ~= "number" or questID <= 0 then
 		PinCache.HideQuestBlobProbe()
 
 		return false
@@ -5180,7 +5507,7 @@ function PinCache.IsPlayerInQuestObjectiveArea()
 	end
 
 	local mapID = C_Map.GetBestMapForUnit("player")
-	if type(mapID) ~= "number" or mapID <= 0 or MapUtils:IsSecret(mapID) then
+	if MapUtils:IsSecret(mapID) or type(mapID) ~= "number" or mapID <= 0 then
 		PinCache.HideQuestBlobProbe()
 
 		return false
@@ -5260,10 +5587,12 @@ local function FixSuperTrackedFrame()
 		if MapUtils.IsModuleEnabled ~= nil and not MapUtils:IsModuleEnabled("NAVIGATION") then return false end
 		if not MapUtils:IsWaypointTracked() and not MapUtils:GetConfig("ALWAYSSHOWWAYPOINT", false) then return false end
 		if C_Navigation == nil or C_Navigation.GetDistance == nil then return false end
-		local distance = C_Navigation.GetDistance() or 0
+		local distance = C_Navigation.GetDistance()
+		if MapUtils:IsSecret(distance) then return false end
+		distance = distance or 0
 		if MapUtils:IsForever() then return frame.navFrame ~= nil and distance > 0 end
 
-		return distance >= SUPERTRACKED_MIN_DISTANCE
+		return distance >= CONST.SUPERTRACKED_MIN_DISTANCE
 	end
 
 	local function ShouldForceAlpha()
@@ -5287,7 +5616,7 @@ local function FixSuperTrackedFrame()
 	end
 
 	local function IsBlizzardHidden(self)
-		if C_Navigation.HasValidScreenPosition ~= nil and not C_Navigation.HasValidScreenPosition() then return true end
+		if C_Navigation ~= nil and C_Navigation.HasValidScreenPosition ~= nil and not C_Navigation.HasValidScreenPosition() then return true end
 		if self.transparentUntil ~= nil and self.transparentUntil > GetTime() then return true end
 		if self.GetTargetAlphaBaseValue == nil then return false end
 		local base = self:GetTargetAlphaBaseValue()
@@ -5321,7 +5650,7 @@ local function FixSuperTrackedFrame()
 					elseif PinCache.waypointBadgeActive then
 						target = (not hidden or ShouldForceAlpha()) and 1 or 0
 					elseif hidden then
-						target = ShouldForceAlpha() and SUPERTRACKED_ALPHA or 0
+						target = ShouldForceAlpha() and CONST.SUPERTRACKED_ALPHA or 0
 					else
 						target = self.GetTargetAlphaBaseValue ~= nil and self:GetTargetAlphaBaseValue() or 1
 					end
@@ -5356,8 +5685,8 @@ local function FixSuperTrackedFrame()
 
 					if PinCache.waypointBadgeActive then
 						if (not IsBlizzardHidden(self) or ShouldForceAlpha()) and self:GetAlpha() ~= 1 then self:SetAlpha(1) end
-					elseif ShouldForceAlpha() and IsBlizzardHidden(self) and self:GetAlpha() ~= SUPERTRACKED_ALPHA then
-						self:SetAlpha(SUPERTRACKED_ALPHA)
+					elseif ShouldForceAlpha() and IsBlizzardHidden(self) and self:GetAlpha() ~= CONST.SUPERTRACKED_ALPHA then
+						self:SetAlpha(CONST.SUPERTRACKED_ALPHA)
 					end
 				end
 			end

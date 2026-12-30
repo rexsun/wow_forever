@@ -39,9 +39,12 @@ function MapMenu.AddParty(entries)
 			end
 
 			local _, class = UnitClass(unit)
+			if MapUtils:IsSecret(class) then class = nil end
+			local name = UnitName(unit)
+			if MapUtils:IsSecret(name) or type(name) ~= "string" or name == "" then name = unit end
 			local color = class and RAID_CLASS_COLORS[class] or MapMenu.offColor
 			tinsert(entries, {
-				["text"] = MapMenu.Circle(color) .. (UnitName(unit) or unit),
+				["text"] = MapMenu.Circle(color) .. name,
 				["disabled"] = MapUtils:GetUnitMapPosition(unit) == nil,
 				["func"] = function() MapUtils:CenterWorldMapOnUnit(unit) end,
 			})
@@ -114,6 +117,15 @@ function MapMenu.GetEntries()
 	}
 
 	if not isInstanceMap then MapMenu.AddDiscoveryAreas(entries) end
+	if MapUtils.ToggleIgnoredQuestsWindow ~= nil then
+		local ignoredCount = MapUtils.GetIgnoredQuestCount ~= nil and MapUtils:GetIgnoredQuestCount() or 0
+		local ignoredText = ignoredCount > 0 and format("%s (%d)", MapUtils:Trans("LID_IGNOREDQUESTS"), ignoredCount) or MapUtils:Trans("LID_IGNOREDQUESTS")
+		tinsert(entries, {
+			["text"] = ignoredText,
+			["func"] = function() MapUtils:ToggleIgnoredQuestsWindow() end,
+		})
+	end
+
 	tinsert(entries, {
 		["text"] = MapUtils:Trans("LID_OPENSETTINGS"),
 		["func"] = function() MapUtils:ToggleSettings() end,
@@ -211,7 +223,15 @@ function MapMenu.AddModernEntry(root, entry)
 	elseif entry.checked ~= nil and entry.radio then
 		element = root:CreateRadio(entry.text, entry.checked, entry.func)
 	elseif entry.checked ~= nil then
-		element = root:CreateCheckbox(entry.text, entry.checked, entry.func)
+		if entry.rightClick then
+			element = root:CreateCheckbox(entry.text, entry.checked, function(_, inputData)
+				return entry.func(inputData and inputData.buttonName or "LeftButton")
+			end)
+			element:AddInitializer(function(button) button:RegisterForClicks("LeftButtonUp", "RightButtonUp") end)
+			if element.AddResetter ~= nil then element:AddResetter(MapMenu.ResetDual) end
+		else
+			element = root:CreateCheckbox(entry.text, entry.checked, entry.func)
+		end
 	else
 		element = root:CreateButton(entry.text, entry.func)
 	end
@@ -238,7 +258,7 @@ function MapMenu.PrepareCustomEntries(entries)
 end
 
 function MapUtils:ShowEntryMenu(owner, entries)
-	if MapUtils:IsGamepadUI() then
+	if MapUtils:IsGamepadUI() or MapUtils:IsForever() then
 		MapMenu.PrepareCustomEntries(entries)
 		MapUtils:ShowCustomContextMenu(owner, entries)
 
@@ -282,7 +302,7 @@ function MapUtils:ShowEntryMenu(owner, entries)
 				info.menuList = entry.children
 			else
 				info.text = entry.text
-				info.func = entry.func
+				info.func = entry.rightClick and function() entry.func(GetMouseButtonClicked ~= nil and GetMouseButtonClicked() or "LeftButton") end or entry.func
 				info.disabled = entry.disabled
 				info.keepShownOnClick = entry.keepOpen == true
 				info.hasArrow = entry.children ~= nil
@@ -299,29 +319,31 @@ end
 function MapMenu.RestoreFilter()
 	local filter = map.WorldMapTrackingOptionsButton
 	if MapMenu.filterOffset == nil or filter == nil or filter:GetNumPoints() ~= 1 then return end
+	if InCombatLockdown() and filter:IsProtected() then
+		MapMenu.pendingLayout = true
+
+		return
+	end
+
 	local point, relativeFrame, relativePoint, _, y = filter:GetPoint(1)
 	filter:SetPoint(point, relativeFrame, relativePoint, MapMenu.filterOffset, y)
 	MapMenu.filterOffset = nil
-end
-
-function MapMenu.GetFullscreenAnchor()
-	if MapUtils.IsWorldMapFullscreenButtonShown ~= nil then
-		if MapUtils:IsWorldMapFullscreenButtonShown() then return MapUtils.FullscreenButton end
-
-		return nil
-	end
-
-	return MapUtils.FullscreenButton
+	MapMenu.filterWrittenX = nil
 end
 
 function MapMenu.ReserveNav()
 	local nav = map.NavBar
 	local button = MapMenu.button
 	if not MapMenu.daylightLayout or MapMenu.reserving or nav == nil or button == nil then return end
+	if InCombatLockdown() and nav:IsProtected() then
+		MapMenu.pendingLayout = true
+
+		return
+	end
+
 	if map.QuestLog ~= nil and map.QuestLog:IsShown() then return end
-	local fullscreen = MapMenu.GetFullscreenAnchor()
 	local gap = MapUtils:GetWorldMapBoxGap()
-	local reserve = button:GetWidth() + MapMenu.navGap + (fullscreen and (fullscreen:GetWidth() + gap) or 0) + gap
+	local reserve = button:GetWidth() + MapMenu.navGap + gap
 	for index = 1, nav:GetNumPoints() do
 		local point, relativeFrame, relativePoint, x, y = nav:GetPoint(index)
 		if point == "BOTTOMRIGHT" then
@@ -362,7 +384,7 @@ function MapUtils:LayoutMapMenuButton()
 	MapMenu.daylightLayout = false
 	if MapUtils.IsWorldMapByDaylight ~= nil and MapUtils:IsWorldMapByDaylight() and map.BorderFrame ~= nil then
 		local arrow = map.BorderFrame.MaximizeMinimizeFrame
-		local anchor = MapMenu.GetFullscreenAnchor() or (MapUtils.GetWorldMapBoxSource ~= nil and MapUtils:GetWorldMapBoxSource()) or arrow or map.BorderFrame.CloseButton
+		local anchor = (MapUtils.GetWorldMapBoxSource ~= nil and MapUtils:GetWorldMapBoxSource()) or arrow or map.BorderFrame.CloseButton
 		if anchor ~= nil then
 			MapMenu.RestoreFilter()
 			button:SetSize(anchor:GetSize())
@@ -379,7 +401,7 @@ function MapUtils:LayoutMapMenuButton()
 	MapMenu.SetDaylightLook(false)
 	if MapUtils:IsClassicWorldMapSkinned() then
 		local arrow = map.BorderFrame.MaximizeMinimizeFrame
-		local anchor = MapMenu.GetFullscreenAnchor() or arrow or map.BorderFrame.CloseButton
+		local anchor = arrow or map.BorderFrame.CloseButton
 		if anchor ~= nil then
 			button:SetSize(MapMenu.navSize, MapMenu.navSize)
 			button:SetPoint("RIGHT", anchor, "LEFT", 2, 0)
@@ -391,19 +413,32 @@ function MapUtils:LayoutMapMenuButton()
 	if nav ~= nil then
 		button:SetSize(MapMenu.navSize, MapMenu.navSize)
 		button:SetPoint("LEFT", nav, "RIGHT", MapMenu.navGap + MapMenu.buttonShift, -3)
-		for index = 1, nav:GetNumPoints() do
-			local point, relativeFrame, relativePoint, x, y = nav:GetPoint(index)
-			if point == "BOTTOMRIGHT" or point == "TOPRIGHT" or point == "RIGHT" then
-				MapMenu.navRightOffset = MapMenu.navRightOffset or x
-				nav:SetPoint(point, relativeFrame, relativePoint, MapMenu.navRightOffset - MapMenu.navSize - MapMenu.navGap, y)
-				break
+		if InCombatLockdown() and nav:IsProtected() then
+			MapMenu.pendingLayout = true
+		else
+			for index = 1, nav:GetNumPoints() do
+				local point, relativeFrame, relativePoint, x, y = nav:GetPoint(index)
+				if point == "BOTTOMRIGHT" or point == "TOPRIGHT" or point == "RIGHT" then
+					if x ~= MapMenu.navWrittenX then MapMenu.navRightOffset = x end
+					local targetX = (MapMenu.navRightOffset or x) - MapMenu.navSize - MapMenu.navGap
+					MapMenu.navWrittenX = targetX
+					nav:SetPoint(point, relativeFrame, relativePoint, targetX, y)
+					break
+				end
 			end
 		end
+
 		local filter = map.WorldMapTrackingOptionsButton
 		if filter ~= nil and filter:GetNumPoints() == 1 then
-			local point, relativeFrame, relativePoint, x, y = filter:GetPoint(1)
-			MapMenu.filterOffset = MapMenu.filterOffset or x
-			filter:SetPoint(point, relativeFrame, relativePoint, MapMenu.filterOffset + MapMenu.filterShift, y)
+			if InCombatLockdown() and filter:IsProtected() then
+				MapMenu.pendingLayout = true
+			else
+				local point, relativeFrame, relativePoint, x, y = filter:GetPoint(1)
+				if x ~= MapMenu.filterWrittenX then MapMenu.filterOffset = x end
+				local targetX = (MapMenu.filterOffset or x) + MapMenu.filterShift
+				MapMenu.filterWrittenX = targetX
+				filter:SetPoint(point, relativeFrame, relativePoint, targetX, y)
+			end
 		end
 
 		button:SetFrameLevel(nav:GetFrameLevel() + 5)
@@ -413,8 +448,7 @@ function MapUtils:LayoutMapMenuButton()
 
 	local border = map.BorderFrame
 	local arrow = border and border.MaximizeMinimizeFrame or map.MaximizeMinimizeFrame
-	local fullscreen = MapMenu.GetFullscreenAnchor()
-	if fullscreen == nil and map.MiniBorderFrame ~= nil then
+	if map.MiniBorderFrame ~= nil then
 		local visible = MapUtils.GetWorldMapBoxSource ~= nil and MapUtils:GetWorldMapBoxSource() or arrow
 		local close = WorldMapFrameCloseButton
 		if visible ~= nil and close ~= nil then
@@ -430,35 +464,11 @@ function MapUtils:LayoutMapMenuButton()
 			return
 		end
 	end
-	local anchor = fullscreen or arrow or (border and border.CloseButton) or WorldMapFrameCloseButton or MapMenu.anchor
+	local anchor = arrow or (border and border.CloseButton) or WorldMapFrameCloseButton or MapMenu.anchor
 	if anchor == nil then return end
 	button:SetSize(anchor:GetSize())
 	button:SetPoint("RIGHT", anchor, "LEFT", -2, 0)
 	button:SetFrameLevel(anchor:GetFrameLevel())
-end
-
-function MapMenu.AddNewBadge(button)
-	local added = time({year = 2026, month = 11, day = 11, hour = 0})
-	local age = time() - added
-	local duration = 14 * 24 * 60 * 60
-	if age < 0 or age >= duration then return end
-
-	local template = "NewFeatureLabelTemplate"
-	local badge
-	if C_XMLUtil ~= nil and C_XMLUtil.GetTemplateInfo ~= nil and C_XMLUtil.GetTemplateInfo(template) ~= nil then
-		badge = CreateFrame("Frame", nil, button, template)
-		badge:SetScale(0.5)
-		badge:EnableMouse(false)
-		badge:Show()
-	else
-		badge = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-		local font = badge:GetFont()
-		badge:SetFont(font, 7, "OUTLINE")
-		badge:SetTextColor(0.4, 0.8, 1)
-		badge:SetText(MapUtils.UI:Text("LID_NEW"))
-	end
-	badge:SetPoint("CENTER", button, "BOTTOMRIGHT", -7, 10)
-	C_Timer.After(duration - age, function() badge:Hide() end)
 end
 
 function MapMenu.Create()
@@ -467,7 +477,7 @@ function MapMenu.Create()
 	local parent = map
 	if map.NavBar == nil then
 		parent = arrow or border
-		MapMenu.anchor = MapUtils.FullscreenButton or arrow or (border and border.CloseButton) or WorldMapFrameCloseButton
+		MapMenu.anchor = arrow or (border and border.CloseButton) or WorldMapFrameCloseButton
 		if parent == nil or MapMenu.anchor == nil then return end
 	end
 
@@ -498,7 +508,6 @@ function MapMenu.Create()
 	MapMenu.LayoutIcon = LayoutIcon
 	button:SetScript("OnSizeChanged", LayoutIcon)
 	LayoutIcon(button, button:GetSize())
-	MapMenu.AddNewBadge(button)
 	button:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
 	local function SetPressed(down)
 		MapMenu.pressed = down
@@ -616,17 +625,18 @@ end
 
 function QuestMenu.GetPlayerZone()
 	local playerMapID = C_Map ~= nil and C_Map.GetBestMapForUnit ~= nil and C_Map.GetBestMapForUnit("player") or nil
-	local mapInfo = type(playerMapID) == "number" and playerMapID > 0 and C_Map.GetMapInfo ~= nil and C_Map.GetMapInfo(playerMapID) or nil
+	if MapUtils:IsSecret(playerMapID) or type(playerMapID) ~= "number" or playerMapID <= 0 then playerMapID = nil end
+	local mapInfo = playerMapID ~= nil and C_Map.GetMapInfo ~= nil and C_Map.GetMapInfo(playerMapID) or nil
 	local zoneName = mapInfo and mapInfo.name or (GetRealZoneText ~= nil and GetRealZoneText()) or nil
-	if zoneName == "" then zoneName = nil end
+	if MapUtils:IsSecret(zoneName) or zoneName == "" then zoneName = nil end
 
-	return (type(playerMapID) == "number" and playerMapID > 0) and playerMapID or nil, zoneName
+	return playerMapID, zoneName
 end
 
 function QuestMenu.GetViewedZone()
 	if C_Map == nil or C_Map.GetMapInfo == nil then return nil, nil end
 	local viewedMapID = map.GetMapID ~= nil and map:GetMapID() or nil
-	if type(viewedMapID) ~= "number" or viewedMapID <= 0 then return nil, nil end
+	if MapUtils:IsSecret(viewedMapID) or type(viewedMapID) ~= "number" or viewedMapID <= 0 then return nil, nil end
 	local info = C_Map.GetMapInfo(viewedMapID)
 	if info == nil or info.mapType == nil or info.mapType < 3 then return nil, nil end
 
@@ -696,7 +706,7 @@ end
 function QuestMenu.ClearUnkeptSuperTrack(keepSet)
 	if C_SuperTrack == nil or C_SuperTrack.GetSuperTrackedQuestID == nil or C_SuperTrack.SetSuperTrackedQuestID == nil then return end
 	local superID = C_SuperTrack.GetSuperTrackedQuestID()
-	if type(superID) == "number" and superID > 0 and (keepSet == nil or not keepSet[superID]) then
+	if not MapUtils:IsSecret(superID) and type(superID) == "number" and superID > 0 and (keepSet == nil or not keepSet[superID]) then
 		C_SuperTrack.SetSuperTrackedQuestID(0)
 	end
 end
@@ -858,6 +868,7 @@ end
 function QuestMenu.AbandonQuests(entries)
 	if C_QuestLog.SetSelectedQuest == nil or C_QuestLog.SetAbandonQuest == nil or C_QuestLog.AbandonQuest == nil then return end
 	local before = C_QuestLog.GetSelectedQuest ~= nil and C_QuestLog.GetSelectedQuest() or nil
+	if MapUtils:IsSecret(before) then before = nil end
 	local abandoned = {}
 	local removed = 0
 	for _, entry in ipairs(entries or {}) do
@@ -1045,6 +1056,12 @@ function QuestMenu.ApplyAutoTrack(force)
 	if not QuestMenu.IsAvailable() then return end
 	local cfg = QuestMenu.GetAutoTrackConfig()
 	if not cfg.enabled then return end
+	if InCombatLockdown() then
+		QuestMenu.pendingAutoTrack = true
+		QuestMenu.pendingAutoForce = QuestMenu.pendingAutoForce or force
+
+		return
+	end
 	local list = QuestMenu.GetLogQuests()
 	local playerMapID, playerZoneName = QuestMenu.GetPlayerZone()
 	local currentZoneSet = nil
@@ -1125,14 +1142,15 @@ function QuestMenu.ApplyAutoTrack(force)
 	end
 
 	QuestMenu.applying = true
-	for _, questID in ipairs(watched) do
-		C_QuestLog.RemoveQuestWatch(questID)
-	end
+	pcall(function()
+		for _, questID in ipairs(watched) do
+			C_QuestLog.RemoveQuestWatch(questID)
+		end
 
-	for index = limit, 1, -1 do
-		C_QuestLog.AddQuestWatch(ordered[index].questID)
-	end
-
+		for index = limit, 1, -1 do
+			C_QuestLog.AddQuestWatch(ordered[index].questID)
+		end
+	end)
 	QuestMenu.applying = false
 	QuestMenu.lastAutoOrderKey = orderKey
 	QuestMenu.watchDirty = false
@@ -1407,8 +1425,14 @@ function MapUtils:BindQuestCountMenu(button)
 	if button == nil or not QuestMenu.IsAvailable() then return end
 	button:EnableMouse(true)
 	button:RegisterForClicks("RightButtonUp")
-	if not InCombatLockdown() and button.SetPassThroughButtons ~= nil then
-		button:SetPassThroughButtons("LeftButton")
+	if button.SetPassThroughButtons ~= nil then
+		if InCombatLockdown() then
+			QuestMenu.pendingPassThrough = QuestMenu.pendingPassThrough or {}
+			QuestMenu.pendingPassThrough[button] = true
+		else
+			button:SetPassThroughButtons("LeftButton")
+			if QuestMenu.pendingPassThrough ~= nil then QuestMenu.pendingPassThrough[button] = nil end
+		end
 	end
 
 	button:SetScript("OnEnter", function(btn) QuestMenu.ShowTooltip(btn) end)
@@ -1437,9 +1461,9 @@ function MapUtils:RaiseQuestCountButton(button, minLevel)
 		QuestLogCount,
 	}
 	for _, other in ipairs(frames) do
-		if other ~= nil and other.IsObjectType ~= nil and other:IsObjectType("Frame") and other:IsShown() then
+		if other ~= nil and (other.IsForbidden == nil or not other:IsForbidden()) and other.IsObjectType ~= nil and other:IsObjectType("Frame") and other:IsShown() then
 			local strata = other:GetFrameStrata()
-			local rank = strata ~= nil and QuestMenu.strataOrder[strata] or 0
+			local rank = strata ~= nil and not MapUtils:IsSecret(strata) and QuestMenu.strataOrder[strata] or 0
 			if rank > bestRank then
 				bestRank = rank
 				bestStrata = strata
@@ -1498,11 +1522,26 @@ function MapUtils:RefreshQuestCountMenu()
 	C_Timer.After(0, QuestMenu.SyncBlizzardButton)
 end
 
+if map.SynchronizeDisplayState ~= nil then
+	hooksecurefunc(map, "SynchronizeDisplayState", function()
+		MapUtils:LayoutMapMenuButton()
+		if QuestMenu.IsAvailable() then MapUtils:RefreshQuestCountMenu() end
+	end)
+end
+
+local mapMenuRegenFrame = CreateFrame("Frame")
+mapMenuRegenFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+mapMenuRegenFrame:SetScript("OnEvent", function()
+	if MapMenu.pendingLayout then
+		MapMenu.pendingLayout = nil
+		MapUtils:LayoutMapMenuButton()
+	end
+end)
+
 if QuestMenu.IsAvailable() then
 	QuestMenu.AttachBlizzard()
 	map:HookScript("OnShow", function() MapUtils:RefreshQuestCountMenu() end)
 	map:HookScript("OnHide", function() if QuestMenu.dialog ~= nil and QuestMenu.dialog:IsShown() then QuestMenu.dialog:Hide() end end)
-	if map.SynchronizeDisplayState ~= nil then hooksecurefunc(map, "SynchronizeDisplayState", function() MapUtils:RefreshQuestCountMenu() end) end
 	if QuestMapFrame ~= nil then
 		QuestMapFrame:HookScript("OnShow", function() MapUtils:RefreshQuestCountMenu() end)
 		QuestMapFrame:HookScript("OnHide", function() MapUtils:RefreshQuestCountMenu() end)
@@ -1510,11 +1549,30 @@ if QuestMenu.IsAvailable() then
 
 	QuestMenu.watchDirty = true
 	local autoFrame = CreateFrame("Frame")
-	for _, event in ipairs({"PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED", "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN", "QUEST_WATCH_LIST_CHANGED"}) do
+	for _, event in ipairs({"PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED", "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN", "QUEST_WATCH_LIST_CHANGED", "PLAYER_REGEN_ENABLED"}) do
 		pcall(autoFrame.RegisterEvent, autoFrame, event)
 	end
 
 	autoFrame:SetScript("OnEvent", function(_, event)
+		if event == "PLAYER_REGEN_ENABLED" then
+			if QuestMenu.pendingPassThrough ~= nil then
+				for btn in pairs(QuestMenu.pendingPassThrough) do
+					if btn.SetPassThroughButtons ~= nil then btn:SetPassThroughButtons("LeftButton") end
+				end
+
+				wipe(QuestMenu.pendingPassThrough)
+			end
+
+			if QuestMenu.pendingAutoTrack then
+				local force = QuestMenu.pendingAutoForce
+				QuestMenu.pendingAutoTrack = nil
+				QuestMenu.pendingAutoForce = nil
+				QuestMenu.ApplyAutoTrack(force)
+			end
+
+			return
+		end
+
 		if event == "QUEST_WATCH_LIST_CHANGED" then
 			if QuestMenu.applying then return end
 			QuestMenu.watchDirty = true

@@ -385,6 +385,13 @@ PATCHES = (
         '["isEnabled"] = function() return (MapUtils.IsModuleEnabled == nil or MapUtils:IsModuleEnabled("MAPWINDOW"))'
         ' and type(MAUTTAB) == "table" and MAUTTAB["WORLDMAPFADE"] ~= false end,',
     ),
+    # 1.10.78 adds an error reporter that, while a MapUtils error is unsent, joins a hidden chat
+    # channel by itself and answers its author there. No setting stops it, so it is not loaded.
+    Patch(
+        "MapUtils/libs/D4Lib/D4Lib.xml",
+        '<Script file="D4Errors.lua"/>\n\n<Script file="D4ErrorsUI.lua"/>\n',
+        "<!-- Local patch of this pack: the D4Errors reporter is not loaded. -->\n",
+    ),
     # YUI Bags handles PLAYER_REGEN_DISABLED through its queued dispatcher, so the lockdown is
     # already on when a protected item input changes route: the call is blocked, yet the route is
     # recorded and never retried. Leaving it unrecorded lets the post-combat repaint apply it.
